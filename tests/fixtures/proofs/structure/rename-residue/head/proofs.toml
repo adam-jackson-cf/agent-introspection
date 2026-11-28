@@ -30,7 +30,7 @@ test_name_patterns = ["test_*.py"]
 
 [structure.tier_modules]
 core = ["__init__", "money"]
-service = ["billing", "catalog"]
+service = ["billing", "pricing"]
 interface = ["api", "cli"]
 
 [structure.owners]

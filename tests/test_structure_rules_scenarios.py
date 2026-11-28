@@ -72,6 +72,17 @@ def test_a_single_word_rename_flags_its_path_references_but_not_the_plain_word(
     assert flagged == ["docs/guide.md:5"]
 
 
+def test_a_renamed_python_module_is_flagged_in_imports_but_not_in_prose(
+    checker: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert checker.main(["--scenario", str(_SCENARIOS / "rename-residue")]) == 1
+    output = capsys.readouterr().out.splitlines()
+    flagged = [
+        line.split(": RENAME.residue")[0] for line in output if "retired name 'catalog'" in line
+    ]
+    assert flagged == ["src/shop/cli.py:2"]
+
+
 def _scenario_repo(git: ModuleType, tmp_path: Path, name: str) -> Path:
     return Path(git.build_scenario(_SCENARIOS / name, tmp_path))
 

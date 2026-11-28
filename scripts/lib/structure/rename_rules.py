@@ -48,6 +48,17 @@ def _word_reference(name: str, old_path: str) -> str:
     return rf"{_EDGE_BEFORE}{word}/|(?<=/){word}{_EDGE_AFTER}"
 
 
+_PYTHON_IMPORT = re.compile(r"^\s*(?:from\s+[\w.]+\s+import|import)\s")
+
+
+def _python_module(name: str, old_path: str) -> re.Pattern[str] | None:
+    old_name = old_path.rsplit("/", 1)[-1]
+    is_folder = name_stem(old_name) != name
+    if not _WORD.fullmatch(name) or not (is_folder or old_name.endswith(".py")):
+        return None
+    return re.compile(rf"{_EDGE_BEFORE}{re.escape(name)}{_EDGE_AFTER}")
+
+
 def _pattern(name: str, old_path: str) -> re.Pattern[str]:
     if _WORD.fullmatch(name):
         return re.compile(_word_reference(name, old_path))
@@ -69,12 +80,22 @@ def _text(root: Path, path: str) -> str | None:
         return None
 
 
-def _line_findings(
-    path: str, text: str, retired: list[tuple[str, str, Change, re.Pattern[str]]]
-) -> Iterator[Finding]:
+Retired = tuple[str, str, Change, re.Pattern[str], re.Pattern[str] | None]
+
+
+def _imports(path: str, line: str, module: re.Pattern[str] | None) -> bool:
+    return (
+        module is not None
+        and path.endswith(".py")
+        and _PYTHON_IMPORT.match(line) is not None
+        and module.search(line) is not None
+    )
+
+
+def _line_findings(path: str, text: str, retired: list[Retired]) -> Iterator[Finding]:
     for number, line in enumerate(text.splitlines(), start=1):
-        for name, replacement, change, pattern in retired:
-            if pattern.search(line):
+        for name, replacement, change, pattern, module in retired:
+            if pattern.search(line) or _imports(path, line, module):
                 yield Finding(
                     path,
                     number,
@@ -88,7 +109,13 @@ def _line_findings(
 def residue_findings(root: Path, scope: Scope) -> set[Finding]:
     alive = _alive(scope.head_paths)
     retired = [
-        (name, replacement, change, _pattern(name, change.old_path or ""))
+        (
+            name,
+            replacement,
+            change,
+            _pattern(name, change.old_path or ""),
+            _python_module(name, change.old_path or ""),
+        )
         for change in scope.renames
         for name, replacement in retired_names(change)
         if name not in alive
