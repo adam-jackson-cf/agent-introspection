@@ -295,7 +295,7 @@ timeout_seconds = 60
 
 [[claim.canary]]
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ101/passing/repo/scripts/render-measures.py"
+passing = "tests/fixtures/proofs/python.quality/PYQ101/passing/repo/scripts/render-harnesses.py"
 violating = "tests/fixtures/proofs/python.quality/PYQ101/violating/repo/scripts/unapproved-tool.py"
 expect = ": PYQ101: "
 rule = "PYQ101"
@@ -1502,7 +1502,7 @@ script_names = [
     "check-test-tiers.py",
     "check-verification-surface.py",
     "list-python-scope.py",
-    "render-measures.py",
+    "render-harnesses.py",
     "run-evidence.py",
     "validate-rule-coverage.py",
 ]
@@ -1562,7 +1562,7 @@ large_module_fanout_max = 3
 "tests/test_preflight_cli_startup.py" = ["_run_python"]
 "tests/test_python_checker_scripts.py" = ["_run"]
 "tests/test_quality_scripts.py" = ["_git", "_run"]
-"tests/test_render_measures_script.py" = ["_render"]
+"tests/test_render_harnesses_script.py" = ["_render"]
 "tests/test_signoz_install_script.py" = ["_run_install"]
 "tests/test_structure_rules_scenarios.py" = ["_git"]
 "tests/test_test_evidence_canaries.py" = ["_gate", "_run_fixture"]
@@ -1884,7 +1884,6 @@ files = ["SKILL.md", "README.md", "references/*.md", "assets/**", "scripts/**"]
 "tests/test_harness_*.py" = "harnesses"
 "tests/test_hook*.py" = "hooks"
 "tests/test_inbox.py" = "spool"
-"tests/test_measures_doc.py" = "facts"
 "tests/test_preflight*.py" = "doctor"
 "tests/test_producers.py" = "producers"
 "tests/test_profiles.py" = "harnesses"
@@ -1897,7 +1896,7 @@ files = ["SKILL.md", "README.md", "references/*.md", "assets/**", "scripts/**"]
 "tests/test_spool*.py" = "spool"
 "tests/test_python_*.py" = "quality-gates"
 "tests/test_quality_scripts.py" = "quality-gates"
-"tests/test_render_measures_script.py" = "quality-gates"
+"tests/test_render_harnesses_script.py" = "quality-gates"
 "tests/test_small_checkers.py" = "quality-gates"
 "tests/test_*_check.py" = "quality-gates"
 "tests/test_*_checks.py" = "quality-gates"

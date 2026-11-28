@@ -173,7 +173,7 @@ def test_compound_names_holding_a_banned_word_stay_valid(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     ("name", "expected"),
-    [("render-measures.py", 0), ("unlisted-tool.py", 1), ("snake_tool.py", 1)],
+    [("render-harnesses.py", 0), ("unlisted-tool.py", 1), ("snake_tool.py", 1)],
 )
 def test_command_scripts_need_kebab_case_and_an_approved_name(
     tmp_path: Path, name: str, expected: int

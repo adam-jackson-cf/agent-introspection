@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -48,6 +49,38 @@ def _word_reference(name: str, old_path: str) -> str:
     return rf"{_EDGE_BEFORE}{word}/|(?<=/){word}{_EDGE_AFTER}"
 
 
+def _is_module(name: str, old_path: str) -> bool:
+    old_name = old_path.rsplit("/", 1)[-1]
+    is_folder = name_stem(old_name) != name
+    return _WORD.fullmatch(name) is not None and (is_folder or old_name.endswith(".py"))
+
+
+def _imports_from_parent(node: ast.ImportFrom, parent: str) -> bool:
+    if node.module is None:
+        return node.level > 0
+    return node.module.split(".")[-1] == parent
+
+
+def _import_lines(text: str, name: str, old_path: str) -> set[int]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    parts = _names(old_path)
+    index = parts.index(name)
+    parent = parts[index - 1] if index > 0 else ""
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            lines.update(alias.lineno for alias in node.names if name in alias.name.split("."))
+        elif isinstance(node, ast.ImportFrom):
+            if name in (node.module or "").split("."):
+                lines.add(node.lineno)
+            elif _imports_from_parent(node, parent):
+                lines.update(alias.lineno for alias in node.names if alias.name == name)
+    return lines
+
+
 def _pattern(name: str, old_path: str) -> re.Pattern[str]:
     if _WORD.fullmatch(name):
         return re.compile(_word_reference(name, old_path))
@@ -69,12 +102,24 @@ def _text(root: Path, path: str) -> str | None:
         return None
 
 
-def _line_findings(
-    path: str, text: str, retired: list[tuple[str, str, Change, re.Pattern[str]]]
-) -> Iterator[Finding]:
+Retired = tuple[str, str, Change, re.Pattern[str]]
+
+
+def _module_lines(path: str, text: str, retired: list[Retired]) -> dict[str, set[int]]:
+    if not path.endswith(".py"):
+        return {}
+    return {
+        name: _import_lines(text, name, change.old_path or "")
+        for name, _, change, _ in retired
+        if _is_module(name, change.old_path or "")
+    }
+
+
+def _line_findings(path: str, text: str, retired: list[Retired]) -> Iterator[Finding]:
+    modules = _module_lines(path, text, retired)
     for number, line in enumerate(text.splitlines(), start=1):
         for name, replacement, change, pattern in retired:
-            if pattern.search(line):
+            if pattern.search(line) or number in modules.get(name, set()):
                 yield Finding(
                     path,
                     number,
@@ -88,7 +133,12 @@ def _line_findings(
 def residue_findings(root: Path, scope: Scope) -> set[Finding]:
     alive = _alive(scope.head_paths)
     retired = [
-        (name, replacement, change, _pattern(name, change.old_path or ""))
+        (
+            name,
+            replacement,
+            change,
+            _pattern(name, change.old_path or ""),
+        )
         for change in scope.renames
         for name, replacement in retired_names(change)
         if name not in alive

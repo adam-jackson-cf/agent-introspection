@@ -37,7 +37,7 @@ overstates speed for models that do not stream their reasoning.
    start to the usage span end, and join the log for time to first token. This also gives
    `provider.latency` a real Codex call duration.
 4. Redefine `provider.throughput` as the output rate, aligned for all three harnesses, and add
-   `provider.generation_rate` with Codex `differs`. Run `scripts/render-measures.py`.
+   `provider.generation_rate` with Codex `differs`. Run `scripts/render-harnesses.py`.
 5. On the Provider page, add last-complete-hour and window KPIs, a trend and by-model columns. Break down
    by model, not by harness.
 6. Check that `codex_exec` and `codex_cli_rs` carry the same span names before marking them.

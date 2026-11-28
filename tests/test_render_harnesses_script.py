@@ -15,7 +15,7 @@ LIBRARIES = ("harness_render.py", "filesystem.py")
 
 def _render(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(root / "scripts" / "render-measures.py"), *args],
+        [sys.executable, str(root / "scripts" / "render-harnesses.py"), *args],
         cwd=root,
         capture_output=True,
         text=True,
@@ -24,11 +24,11 @@ def _render(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_render_measures_writes_a_missing_harness_module_and_then_reports_it_current(
+def test_render_harnesses_writes_a_missing_harness_module_and_then_reports_it_current(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "scripts" / "lib").mkdir(parents=True)
-    shutil.copy(SCRIPTS / "render-measures.py", tmp_path / "scripts")
+    shutil.copy(SCRIPTS / "render-harnesses.py", tmp_path / "scripts")
     for name in LIBRARIES:
         shutil.copy(SCRIPTS / "lib" / name, tmp_path / "scripts" / "lib")
     (tmp_path / "dashboard" / "src").mkdir(parents=True)

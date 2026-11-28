@@ -11,7 +11,7 @@ def main(argv: list[str]) -> int:
     if "--check" in argv:
         if filesystem.exists(HARNESSES_MODULE) and filesystem.read_text(HARNESSES_MODULE) == text:
             return 0
-        print(f"{HARNESSES_MODULE.name} is out of date; run scripts/render-measures.py")
+        print(f"{HARNESSES_MODULE.name} is out of date; run scripts/render-harnesses.py")
         return 1
     filesystem.write_text(HARNESSES_MODULE, text)
     return 0

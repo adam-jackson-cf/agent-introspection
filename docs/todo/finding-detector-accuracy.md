@@ -39,4 +39,4 @@ harmless exploration whose unclean rate equalled the omp baseline (30% against 3
 
 - Two failures on unrelated paths land in separate clusters in a test.
 - A test pins a bare `/private/tmp` workdir as excluded.
-- The registry formula states the impact rule, and `render-measures.py --check` passes.
+- The registry formula states the impact rule, and `render-harnesses.py --check` passes.
