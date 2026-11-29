@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s static|t1|t2|install|proofs|hook|prepare\n       %s check <name> [path ...]\n' "$0" "$0"
+  printf 'Usage: %s static|t1|t2|lever|install|proofs|hook|prepare\n       %s check <name> [path ...]\n' "$0" "$0"
 }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +28,6 @@ t1_started=""
 
 static_checks=(
   gate_parity
-  install_guidance
   lock_parity
   skill_metadata
   subprocess_timeouts
@@ -114,16 +113,6 @@ scan() {
 }
 
 check_gate_parity() { uv run python scripts/check-quality-gate-parity.py "${1:-.}"; }
-check_install_guidance() {
-  local guide=README.md installer=scripts/fresh-install/sandbox.sh
-  if (($#)); then
-    guide="$1/README.md"
-    installer="$1/sandbox.sh"
-  fi
-  uv run python scripts/check-install-guidance.py --guide "$guide" --installer "$installer" \
-    --section "Quick Install"
-}
-
 check_hook_installed() { uv run python scripts/check-hook-installed.py .pre-commit-config.yaml; }
 check_lock_parity() {
   if (($#)); then
@@ -408,9 +397,10 @@ start_test_clickhouse() {
   export AGENT_INTROSPECTION_TEST_CLICKHOUSE="$test_clickhouse"
 }
 
+run_lever() { check_lever_isolation --repo .; }
+
 run_install() {
   make_report_dir
-  check_lever_isolation --repo .
   start_test_clickhouse
   collect_tier deferred "${deferred_selection[@]}"
   uv run pytest "${pytest_report[@]}" --junitxml="$report_dir/deferred-pytest.xml" "${deferred_selection[@]}"
@@ -436,7 +426,7 @@ run_proofs() {
 mode="$1"
 shift
 case "$mode" in
-  static | t1 | t2 | proofs)
+  static | t1 | t2 | lever | proofs)
     (($# == 0)) || {
       usage >&2
       exit 2

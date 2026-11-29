@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from lib import bun_adapter, filesystem, pytest_adapter
+from lib import bun_adapter, pytest_adapter
 from lib.git_changes import (
     DiffBase,
     GitError,
@@ -64,7 +64,9 @@ def collect(root: Path, files: list[str]) -> Collection:
     unparsable: dict[str, str] = {}
     for path in (item for item in files if item.endswith(".py")):
         try:
-            cases.extend(pytest_adapter.static_cases(path, filesystem.read_text(root / path)))
+            cases.extend(
+                pytest_adapter.static_cases(path, (root / path).read_text(encoding="utf-8"))
+            )
         except (SyntaxError, UnicodeDecodeError) as error:
             unparsable[path] = str(error)
     bun_cases, bun_unparsable = bun_adapter.static_cases(
@@ -78,8 +80,8 @@ def _snapshot(files: list[str], read: Callable[[str], str | None]) -> Collection
         snapshot = Path(raw)
         for path in files:
             target = snapshot / path
-            filesystem.mkdir(target.parent, parents=True, exist_ok=True)
-            filesystem.write_text(target, read(path) or "")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(read(path) or "", encoding="utf-8")
         return collect(snapshot, files)
 
 

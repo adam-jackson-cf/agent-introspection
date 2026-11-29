@@ -39,19 +39,19 @@ def _reports(seconds: list[float], wall: float) -> list[object]:
 
 
 def _limits(checker: ModuleType) -> object:
-    return checker.Limits(wall_seconds=10.0, per_test_seconds=1.0)
+    return checker.Limits(wall_seconds=10.0)
 
 
-def test_a_run_within_the_approved_limits_passes() -> None:
+def test_a_run_within_the_approved_limit_passes() -> None:
     checker = _script("check-test-budget")
 
-    assert checker.judge(_reports([0.1, 0.9], 4.0), _limits(checker), "machine", set()) == []
+    assert checker.judge(_reports([0.1, 0.9], 4.0), _limits(checker), "machine") == []
 
 
 def test_a_run_over_the_wall_limit_names_the_rule_and_machine() -> None:
     checker = _script("check-test-budget")
 
-    problems = checker.judge(_reports([0.1], 12.5), _limits(checker), "machine", set())
+    problems = checker.judge(_reports([0.1], 12.5), _limits(checker), "machine")
 
     assert problems == [
         "proofs.toml: TEST.budget.t1-time: T1 took 12.50s on machine, over the approved 10s; "
@@ -59,36 +59,17 @@ def test_a_run_over_the_wall_limit_names_the_rule_and_machine() -> None:
     ]
 
 
-def test_a_slow_test_gets_a_speed_up_fix_never_a_tier_move() -> None:
-    checker = _script("check-test-budget")
-
-    problems = checker.judge(_reports([0.1, 1.5], 4.0), _limits(checker), "machine", set())
-
-    assert problems == [
-        "tests/test_a.py::test_case_1: TEST.budget.per-test-time: took 1.500s on machine, over the "
-        "approved 1s; speed the test up, never move it to another tier"
-    ]
-
-
-def test_an_approved_deferred_test_is_not_judged() -> None:
-    checker = _script("check-test-budget")
-    deferred = {"tests/test_a.py::test_case_1"}
-
-    assert checker.judge(_reports([0.1, 1.5], 4.0), _limits(checker), "machine", deferred) == []
-
-
 def test_machine_limits_are_read_for_the_probed_machine() -> None:
     checker = _script("check-test-budget")
     entry = {
         "id": "m1",
         "wall_limit_s": 30,
-        "per_test_limit_s": 1.5,
-        "approval": "owner, 2026-11-27",
+        "approved_by": "owner, 2026-11-27",
     }
 
     limits = checker.machine_limits({"test_budget": {"machine": [entry]}}, "m1")
 
-    assert limits == checker.Limits(30.0, 1.5)
+    assert limits == checker.Limits(30.0)
 
 
 def test_an_unknown_machine_has_no_limits() -> None:
@@ -100,9 +81,9 @@ def test_an_unknown_machine_has_no_limits() -> None:
 @pytest.mark.parametrize(
     ("entry", "message"),
     [
-        ({"id": "m1", "wall_limit_s": 30, "per_test_limit_s": 1}, "no approval"),
-        ({"id": "m1", "wall_limit_s": -1, "per_test_limit_s": 1, "approval": "o"}, "positive"),
-        ({"id": "m1", "wall_limit_s": "30", "per_test_limit_s": 1, "approval": "o"}, "number"),
+        ({"id": "m1", "wall_limit_s": 30}, "no approved_by"),
+        ({"id": "m1", "wall_limit_s": -1, "approved_by": "o"}, "positive"),
+        ({"id": "m1", "wall_limit_s": "30", "approved_by": "o"}, "number"),
     ],
 )
 def test_invalid_machine_limits_are_rejected(entry: dict[str, object], message: str) -> None:

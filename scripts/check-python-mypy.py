@@ -9,7 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import filesystem
 from lib.python_tool_scope import as_list, load_pyproject, maintained_python_files
 
 _DESCRIPTION = """Type-check every maintained Python file and fail when the mypy target list drifts.
@@ -33,8 +32,7 @@ def _entries(settings: dict[str, object], root: Path) -> list[str]:
     for item in as_list(settings.get("files")):
         if any(char in item for char in "*?["):
             matches = sorted(
-                match.relative_to(root).as_posix()
-                for match in filesystem.glob(root, item.removeprefix("./"))
+                match.relative_to(root).as_posix() for match in root.glob(item.removeprefix("./"))
             )
             entries.extend(matches or [item])
         else:
@@ -44,7 +42,7 @@ def _entries(settings: dict[str, object], root: Path) -> list[str]:
         matches = [
             _normalise_entry((base / package_path).as_posix())
             for base in bases
-            if filesystem.exists(root / base / package_path)
+            if (root / base / package_path).exists()
         ]
         entries.extend(matches or [f"<package:{package}>"])
     return entries
@@ -70,7 +68,7 @@ def coverage_problems(root: Path, config: Path) -> list[str]:
         f"{config.name}: MYPY.package-coverage: configured entry does not exist: {entry}; "
         "delete the entry or restore its path"
         for entry in entries
-        if entry.startswith("<package:") or not filesystem.exists(root / entry)
+        if entry.startswith("<package:") or not (root / entry).exists()
     ]
     excludes = [re.compile(pattern) for pattern in as_list(settings.get("exclude"))]
     maintained = maintained_python_files(root)

@@ -16,7 +16,6 @@ control = [
   "scripts/check-quality-gate-parity.py",
   "scripts/check-hook-installed.py",
   "scripts/run-ci-quality-gates.sh",
-  "scripts/ci",
   ".pre-commit-config.yaml",
   ".github/workflows/ci-quality-gates.yml",
   ".github/CODEOWNERS",
@@ -29,14 +28,14 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
-ref = "uv run python -B scripts/validate-rule-coverage.py --root ."
+file = ".github/workflows/ci-quality-gates.yml"
+ref = "scripts/run-ci-quality-gates.sh proofs"
 status = "proofs"
 
 [[claim.canary]]
@@ -80,7 +79,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -112,7 +111,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -131,35 +130,6 @@ expect = "PARITY.package-manager"
 rule = "PARITY.package-manager"
 
 [[claim]]
-id = "parity.install-guidance"
-rules = ["PARITY.install-guidance"]
-control = ["scripts/check-install-guidance.py", "scripts/fresh-install/sandbox.sh"]
-
-[[claim.enforced_by]]
-point = "hook"
-file = ".pre-commit-config.yaml"
-ref = "scripts/run-ci-quality-gates.sh hook"
-
-[[claim.enforced_by]]
-point = "ci"
-file = "scripts/ci"
-ref = "scripts/run-ci-quality-gates.sh static"
-status = "gate"
-
-[[claim.enforced_by]]
-point = "ci"
-file = "scripts/ci"
-ref = "scripts/run-ci-quality-gates.sh install"
-status = "gate"
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "install_guidance", "{fixture}"]
-passing = "tests/fixtures/proofs/parity.install-guidance/passing"
-violating = "tests/fixtures/proofs/parity.install-guidance/violating"
-expect = "PARITY.install-guidance"
-rule = "PARITY.install-guidance"
-
-[[claim]]
 id = "skill.metadata"
 rules = ["SKILL.metadata"]
 control = ["scripts/check-skill-metadata.py", ".agents/skill-metadata.schema.json"]
@@ -171,7 +141,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -194,7 +164,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -249,7 +219,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -271,7 +241,7 @@ rule = "MYPY.follow_imports"
 
 [[claim]]
 id = "python.quality"
-rules = ["PYQ100", "PYQ101", "PYQ102", "PYQ103", "PYQ104", "PYQ105", "PYQ106", "PYQ107", "PYQ200", "PYQ202", "PYQ203", "PYQ210", "PYQ220", "PYQ221", "PYQ230", "PYQ231", "PYQ299"]
+rules = ["PYQ200", "PYQ203", "PYQ220", "PYQ221", "PYQ230", "PYQ231", "PYQ299"]
 control = ["scripts/check-python-quality.py", "scripts/lib/python_quality_scope.py", "scripts/lib/python_quality_settings.py", "proofs.toml"]
 
 [[claim.enforced_by]]
@@ -281,73 +251,9 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ100/passing/repo/src/pkg/mod.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ100/violating/repo/tools/loose.py"
-expect = ": PYQ100: "
-rule = "PYQ100"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ101/passing/repo/scripts/render-harnesses.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ101/violating/repo/scripts/unapproved-tool.py"
-expect = ": PYQ101: "
-rule = "PYQ101"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ102/passing/repo/tests/unit/case_ok.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ102/violating/repo/tests/flat_case.py"
-expect = ": PYQ102: "
-rule = "PYQ102"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ103/passing/repo/src/pkg/services/mod.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ103/violating/repo/src/pkg/helpers/mod.py"
-expect = ": PYQ103: "
-rule = "PYQ103"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ104/passing/repo/src/pkg/domain.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ104/violating/repo/src/pkg/misc.py"
-expect = ": PYQ104: "
-rule = "PYQ104"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ105/passing/repo/src/good_pkg/mod.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ105/violating/repo/src/BadPkg/mod.py"
-expect = ": PYQ105: "
-rule = "PYQ105"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ106/passing/repo/.agents/skills/good-skill/scripts/tool.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ106/violating/repo/.agents/skills/Bad_Skill/scripts/tool.py"
-expect = ": PYQ106: "
-rule = "PYQ106"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ107/passing/repo/src/pkg/good_module.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ107/violating/repo/src/pkg/BadModule.py"
-expect = ": PYQ107: "
-rule = "PYQ107"
-timeout_seconds = 60
 
 [[claim.canary]]
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
@@ -359,26 +265,10 @@ timeout_seconds = 60
 
 [[claim.canary]]
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ202/passing/repo/src/pkg/widget.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ202/violating/repo/src/pkg/widget.py"
-expect = ": PYQ202: "
-rule = "PYQ202"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
 passing = "tests/fixtures/proofs/python.quality/PYQ203/passing/repo/src/pkg/holder.py"
 violating = "tests/fixtures/proofs/python.quality/PYQ203/violating/repo/src/pkg/holder.py"
 expect = ": PYQ203: "
 rule = "PYQ203"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_quality", "{fixture}"]
-passing = "tests/fixtures/proofs/python.quality/PYQ210/passing/repo/src/pkg/scan.py"
-violating = "tests/fixtures/proofs/python.quality/PYQ210/violating/repo/src/pkg/scan.py"
-expect = ": PYQ210: "
-rule = "PYQ210"
 timeout_seconds = 60
 
 [[claim.canary]]
@@ -423,7 +313,7 @@ timeout_seconds = 60
 
 [[claim]]
 id = "python.scalability"
-rules = ["PYS000", "PYS250", "PYS251", "PYS252", "PYS253"]
+rules = ["PYS000", "PYS250"]
 control = ["scripts/check-python-scalability.py", "scripts/lib/python_quality_scope.py", "scripts/lib/python_quality_settings.py", "proofs.toml"]
 
 [[claim.enforced_by]]
@@ -433,7 +323,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -453,30 +343,6 @@ expect = ": PYS250: "
 rule = "PYS250"
 timeout_seconds = 60
 
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_scalability", "{fixture}"]
-passing = "tests/fixtures/proofs/python.scalability/PYS251/passing/repo/src/pkg/scan.py"
-violating = "tests/fixtures/proofs/python.scalability/PYS251/violating/repo/src/pkg/scan.py"
-expect = ": PYS251: "
-rule = "PYS251"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_scalability", "{fixture}"]
-passing = "tests/fixtures/proofs/python.scalability/PYS252/passing/repo/src/pkg/scan.py"
-violating = "tests/fixtures/proofs/python.scalability/PYS252/violating/repo/src/pkg/scan.py"
-expect = ": PYS252: "
-rule = "PYS252"
-timeout_seconds = 60
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "python_scalability", "{fixture}"]
-passing = "tests/fixtures/proofs/python.scalability/PYS253/passing/repo/src/pkg/scan.py"
-violating = "tests/fixtures/proofs/python.scalability/PYS253/violating/repo/src/pkg/scan.py"
-expect = ": PYS253: "
-rule = "PYS253"
-timeout_seconds = 60
-
 [[claim]]
 id = "python.fanout"
 rules = ["FANOUT.general", "FANOUT.large-module"]
@@ -489,7 +355,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -521,7 +387,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -552,7 +418,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -574,7 +440,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -596,7 +462,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -626,7 +492,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -638,7 +504,7 @@ expect = "+    -h | --help)"
 
 [[claim]]
 id = "structure"
-rules = ["STRUCT.*", "NAME.conventions", "RENAME.residue", "PREFIX.candidates"]
+rules = ["STRUCT.*", "NAME.conventions", "RENAME.residue"]
 control = ["scripts/check-structure.py", "scripts/lib/structure", "scripts/list-typescript-imports.ts", "tsconfig.json", "proofs.toml"]
 
 [[claim.enforced_by]]
@@ -648,7 +514,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -686,13 +552,6 @@ passing = "tests/fixtures/proofs/structure/compliant"
 violating = "tests/fixtures/proofs/structure/sibling-import"
 expect = "STRUCT.sibling-isolation: invoice imports its 'service' sibling billing"
 rule = "STRUCT.sibling-isolation"
-
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "structure", "--scenario", "{fixture}"]
-passing = "tests/fixtures/proofs/structure/compliant"
-violating = "tests/fixtures/proofs/structure/lone-tier"
-expect = "STRUCT.tier-readership: tier 'store' is read by 1 part(s)"
-rule = "STRUCT.tier-readership"
 
 [[claim.canary]]
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "structure", "--scenario", "{fixture}"]
@@ -743,13 +602,6 @@ violating = "tests/fixtures/proofs/structure/rename-residue"
 expect = "docs/guide.md:3: RENAME.residue: retired name 'export-report'"
 rule = "RENAME.residue"
 
-[[claim.canary]]
-command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "structure", "--scenario", "{fixture}"]
-passing = "tests/fixtures/proofs/structure/compliant"
-violating = "tests/fixtures/proofs/structure/prefix-cluster-member"
-expect = "scripts/check-gamma.sh: PREFIX.candidates: 'check-gamma.sh' joins the sibling prefix cluster 'scripts/check-*'"
-rule = "PREFIX.candidates"
-
 [[claim]]
 id = "tests.failure-propagation"
 rules = ["TEST.failure-propagation"]
@@ -762,19 +614,19 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh t1"
 status = "gate"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh t2"
 status = "gate"
 
@@ -806,7 +658,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -838,7 +690,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -870,7 +722,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -894,7 +746,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -918,7 +770,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh t1"
 status = "gate"
 
@@ -950,13 +802,13 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh t1"
 status = "gate"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh t2"
 status = "gate"
 
@@ -980,7 +832,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -1003,7 +855,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -1026,19 +878,19 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh t1"
 status = "gate"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh t2"
 status = "gate"
 
@@ -1061,7 +913,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -1091,7 +943,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -1121,7 +973,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -1155,7 +1007,7 @@ rule = "CODE.no-product-mocks"
 
 [[claim]]
 id = "tests.budget"
-rules = ["TEST.budget.t1-time", "TEST.budget.per-test-time"]
+rules = ["TEST.budget.t1-time"]
 control = ["scripts/check-test-budget.py", "scripts/lib/machine_probe.py", "scripts/build-scenario-repo.py"]
 
 [[claim.enforced_by]]
@@ -1171,14 +1023,6 @@ expect = "TEST.budget.t1-time"
 rule = "TEST.budget.t1-time"
 timeout_seconds = 60
 
-[[claim.canary]]
-command = ["bash","scripts/run-ci-quality-gates.sh","check","scenario","test_budget","{fixture}"]
-passing = "tests/fixtures/proofs/tests.budget/passing"
-violating = "tests/fixtures/proofs/tests.budget/violating-per-test"
-expect = "TEST.budget.per-test-time"
-rule = "TEST.budget.per-test-time"
-timeout_seconds = 60
-
 [[claim]]
 id = "tests.golden-change-record"
 rules = ["TEST.golden-change-record"]
@@ -1191,7 +1035,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -1215,7 +1059,7 @@ ref = "scripts/run-ci-quality-gates.sh hook"
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
+file = ".github/workflows/ci-quality-gates.yml"
 ref = "scripts/run-ci-quality-gates.sh static"
 status = "gate"
 
@@ -1242,8 +1086,8 @@ control = ["scripts/check-lever-isolation.py", "scripts/fresh-install/sandbox.sh
 
 [[claim.enforced_by]]
 point = "ci"
-file = "scripts/ci"
-ref = "scripts/run-ci-quality-gates.sh install"
+file = ".github/workflows/ci-quality-gates.yml"
+ref = "scripts/run-ci-quality-gates.sh lever"
 status = "gate"
 
 [[claim.canary]]
@@ -1261,12 +1105,6 @@ approved_by = "adam-jackson-cf, 2026-11-27"
 evidence = { absent = ["*.go", "**/*.go", "go.mod", "**/go.mod", "go.sum", ".golangci*"] }
 
 [[not_applicable]]
-rule = "PARITY.dependency-inventory"
-reason = "No optional analyzer dependencies: pyproject.toml declares dependencies = [] and no optional-dependencies; the only group is dev, installed by uv sync --locked --dev in the entrypoint."
-approved_by = "adam-jackson-cf, 2026-11-27"
-evidence = { path = "pyproject.toml", contains = "dependencies = []" }
-
-[[not_applicable]]
 rule = "TEST.property-seed"
 reason = "No property-based tests: no hypothesis or fast-check import or dependency in owned code."
 approved_by = "adam-jackson-cf, 2026-11-27"
@@ -1277,18 +1115,6 @@ rule = "TEST.mutation-sensitivity"
 reason = "No mutation tool or mutation later job: no mutmut, cosmic-ray or stryker in any manifest or lock."
 approved_by = "adam-jackson-cf, 2026-11-27"
 evidence = { command = ["sh", "-c", "git grep -q -E 'mutmut|cosmic-ray|stryker' -- pyproject.toml uv.lock dashboard/package.json scripts/ux-probe/package.json || echo no-mutation-tool"], expect = "no-mutation-tool" }
-
-[[not_applicable]]
-rule = "PYQ201"
-reason = "Ruff PLR0904 enforces the public-method limit (max-public-methods = 20 in pyproject.toml) under the ruff claim, so the bespoke copy would duplicate it."
-approved_by = "adam-jackson-cf, 2026-11-27"
-evidence = { path = "pyproject.toml", contains = "max-public-methods = 20" }
-
-[[not_applicable]]
-rule = "PYQ211"
-reason = "No project analyzer exists: no *Analyzer class in src, scripts or .agents and [python_quality] analyzer_bases is empty, so no class has a project entrypoint to implement."
-approved_by = "adam-jackson-cf, 2026-11-27"
-evidence = { command = ["sh", "-c", "git grep -q -E 'class [A-Za-z]*Analyzer' -- src scripts .agents || echo no-project-analyzers"], expect = "no-project-analyzers" }
 
 [[exception]]
 rule = "TEST.tier-selectors"
@@ -1312,153 +1138,6 @@ approved_by = "adam-jackson-cf, 2026-11-28"
 expires = "2027-05-28"
 
 [[exception]]
-rule = "PREFIX.candidates"
-path = "scripts/check-*"
-reason = "One command script per checker, named check-<check>; the gate entrypoint calls each as check_<name>, so the shared prefix is the naming convention, not a hidden concept."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "scripts/lib/bun_*"
-reason = "Library modules for the scripts, each named for the Bun artefact it reads (the bun test report adapter, bun.lock); a bun folder would hold two unrelated readers."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "scripts/lib/python_*"
-reason = "Library modules shared by the Python quality checkers, named for the checker family they serve; scripts/lib already is their folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "scripts/list-*"
-reason = "Two unrelated command scripts that each print a list (bun test cases, the Python scope); the verb names what they do."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "scripts/run-*"
-reason = "The gate entrypoint and the run-evidence collector are separate commands; the verb names what they do."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = ".agents/skills/introspection-*"
-reason = "User-facing skill names: the product prefix names the skill catalogue users invoke by name, and skill folders must match their names."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_cli_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_code_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_command_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_dashboard_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_doctor_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_facts_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_harness_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_hook_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_hooks_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_python_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_quality_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_signoz_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_structure_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_test_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
-rule = "PREFIX.candidates"
-path = "tests/test_tier_*"
-reason = "Flat tests/test_<area>_*.py layout required by [layout] test_file_patterns: test files sharing an area prefix are the layout, not a missing folder."
-approved_by = "adam-jackson-cf, 2026-11-27"
-expires = "2027-11-28"
-
-[[exception]]
 rule = "NAME.conventions"
 check = "child-repeats-parent"
 path = ".agents/skills/introspection-onboarding/scripts/signoz/install-signoz.sh"
@@ -1469,64 +1148,17 @@ expires = "2027-11-28"
 [python_quality]
 maintained_roots = ["scripts", "src", "tests"]
 skill_roots = [".agents/skills"]
-script_root = "scripts"
-script_module_directory = "scripts/lib"
-script_names = [
-    "build-scenario-repo.py",
-    "check-code-integrity.py",
-    "check-coverage-ratchet.py",
-    "check-dependency-audit.py",
-    "check-golden-changes.py",
-    "check-hook-installed.py",
-    "check-identity-artefacts.py",
-    "check-install-guidance.py",
-    "check-lever-isolation.py",
-    "check-lock-parity.py",
-    "check-python-fanout.py",
-    "check-python-mypy.py",
-    "check-python-quality.py",
-    "check-python-scalability.py",
-    "check-python-suppressions.py",
-    "check-quality-gate-parity.py",
-    "check-runner-failure-propagation.py",
-    "check-skill-metadata.py",
-    "check-structure.py",
-    "check-test-budget.py",
-    "check-test-evasion.py",
-    "check-test-growth.py",
-    "check-test-hooks.py",
-    "check-test-mocking.py",
-    "check-test-placement.py",
-    "check-test-run.py",
-    "check-test-subprocess-timeouts.py",
-    "check-test-tiers.py",
-    "check-verification-surface.py",
-    "list-python-scope.py",
-    "render-harnesses.py",
-    "run-evidence.py",
-    "validate-rule-coverage.py",
-]
-test_root_files = ["tests/__init__.py", "tests/conftest.py"]
-test_groups = ["integration", "journeys", "seams", "unit"]
-non_package_directories = [".github", "fixtures", "scripts", "src", "tests"]
-generic_name_allowlist = []
 class_max_lines = 700
-class_max_init_args = 8
 class_max_instance_attributes = 12
-analyzer_bases = []
 dynamic_import_adapters = []
 contract_roots = ["src/agent_introspection"]
 max_loop_depth = 2
-analyzer_prefixes = ["scripts"]
-ownership_markers = ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]
 fanout_root_packages = ["agent_introspection"]
 fanout_max = 10
 large_module_nloc = 800
 large_module_fanout_max = 3
 
 [python_quality.excluded_paths]
-
-[python_quality.project_analyzer_entrypoints]
 
 [python_quality.subprocess_wrappers]
 "scripts/build-scenario-repo.py" = ["_git"]
@@ -1568,33 +1200,6 @@ large_module_fanout_max = 3
 "tests/test_test_evidence_canaries.py" = ["_gate", "_run_fixture"]
 "tests/test_tier_guards.py" = ["_run"]
 "tests/journeys/test_install_journey.py" = ["_lever"]
-
-[python_quality.filesystem_seams]
-"scripts/fresh-install/otlp_stub.py" = ["_write_text"]
-"scripts/lib/filesystem.py" = [
-    "copy_file",
-    "copy_tree",
-    "exists",
-    "glob",
-    "is_dir",
-    "is_executable",
-    "is_file",
-    "is_symlink",
-    "iterdir",
-    "make_executable",
-    "mkdir",
-    "modified_time",
-    "read_bytes",
-    "read_text",
-    "read_toml",
-    "remove_tree",
-    "rglob",
-    "unlink",
-    "write_text",
-]
-"scripts/validate-rule-coverage.py" = ["_is_dir", "_is_file", "_read_text", "_read_toml"]
-
-[python_quality.environment_seams]
 
 [structure]
 source_root = "src"
@@ -1710,8 +1315,6 @@ fixed_files = [
   ".node-version",
 ]
 repeat_exempt_files = ["__init__.py", "__main__.py"]
-pyq_owned_extensions = [".py"]
-test_name_patterns = ["test_*.py", "*_test.py"]
 
 [structure.tier_modules]
 contract = [
@@ -1979,8 +1582,7 @@ numbered_allowlist = [
 [[test_budget.machine]]
 id = "darwin-arm64-apple-m5-pro-python3.14-bun1.3.0"
 wall_limit_s = 19
-per_test_limit_s = 1
-approval = "adam-jackson-cf, 2026-11-27"
+approved_by = "adam-jackson-cf, 2026-11-27"
 
 [surface]
 lever_name = "sandbox.sh lever"

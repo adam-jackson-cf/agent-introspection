@@ -31,9 +31,11 @@ removes the container and closes both forwards.
 Run `verify` and `agent` on separate sandboxes: each expects a machine where nothing
 has been installed yet. Commit first, because the sandbox clones `HEAD`. It runs on
 macOS and Linux; CI runs it on Linux for every push and pull request, since GitHub's
-macOS runners have no Docker: the `fresh-install` job runs
-`bash scripts/run-ci-quality-gates.sh install`, which drives the lever below twice
-(`check lever_isolation`) and then the journeys under `tests/journeys/`.
+macOS runners have no Docker. The required `lever` job runs
+`bash scripts/run-ci-quality-gates.sh lever`, which drives the lever below twice
+(`check lever_isolation`). The `fresh-install` job runs
+`bash scripts/run-ci-quality-gates.sh install`, the journeys under `tests/journeys/`;
+it is not a required merge status.
 
 ## The lever
 

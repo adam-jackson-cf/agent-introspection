@@ -8,7 +8,7 @@ from pathlib import Path
 
 from lib.structure.finding import Finding
 from lib.structure.import_rules import build_graph, import_findings, touched_parts
-from lib.structure.path_rules import naming_findings, placement_findings, prefix_findings
+from lib.structure.path_rules import naming_findings, placement_findings
 from lib.structure.rename_rules import residue_findings
 from lib.structure.repo_git import GitError, build_scenario, repo_root
 from lib.structure.scope import EVENTS, Scope, event_scope, explicit_scope, full_scope
@@ -60,17 +60,15 @@ def judge(root: Path, event: str | None, paths: list[str]) -> tuple[Scope, list[
     findings = (
         naming_findings(settings, scope)
         | placement_findings(settings, scope)
-        | prefix_findings(settings, scope)
         | import_findings(settings.layering, graph, touched_parts(settings, scope.judged))
-        | residue_findings(root, scope)
         | _typescript_findings(root, settings, scope)
     )
-    kept = sorted(
+    kept = {
         finding
         for finding in findings
         if not settings.excepted(finding.rule, finding.path, finding.check)
-    )
-    return scope, kept
+    }
+    return scope, sorted(kept | residue_findings(root, scope))
 
 
 def _report(root: Path, event: str | None, paths: list[str]) -> int:

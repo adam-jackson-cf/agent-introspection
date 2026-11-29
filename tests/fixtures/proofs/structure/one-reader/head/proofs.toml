@@ -25,8 +25,6 @@ banned_words = [
 catalogue_plurals = ["docs", "scripts", "tests"]
 fixed_files = ["__init__.py", "README.md"]
 repeat_exempt_files = ["__init__.py", "__main__.py"]
-pyq_owned_extensions = [".py"]
-test_name_patterns = ["test_*.py"]
 
 [structure.tier_modules]
 core = ["__init__", "money", "rounding"]

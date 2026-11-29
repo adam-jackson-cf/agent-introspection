@@ -37,7 +37,7 @@ def quality_scope() -> Iterator[ModuleType]:
             True,
         ),
         (".agents/skills/introspection-onboarding/tool.py", False),
-        ("tests/fixtures/proofs/python.quality/PYQ100/passing/repo/src/pkg/mod.py", False),
+        ("tests/fixtures/proofs/python.quality/PYQ200/passing/repo/src/pkg/big.py", False),
         ("docs/reference/generated.py", False),
         (".ruff_cache/0.15.0/cache.py", False),
     ],

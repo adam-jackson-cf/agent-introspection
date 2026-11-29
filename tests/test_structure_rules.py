@@ -106,16 +106,6 @@ def test_glob_star_stays_in_one_segment(
     assert paths.glob_match(pattern, path) is matches
 
 
-def test_cluster_key_strips_the_test_affix_and_skips_dated_records(
-    paths: ModuleType, settings_module: ModuleType
-) -> None:
-    settings = settings_module.load_settings(_scenario_root("compliant"))
-    assert paths.cluster_key(settings, "test_cli_spool.py") == "cli"
-    assert paths.cluster_key(settings, "test_cli.py") is None
-    assert paths.cluster_key(settings, "check-structure.py") == "check"
-    assert paths.cluster_key(settings, "2026-09-30-ux-review.md") is None
-
-
 def _write_settings(tmp_path: Path, replace: tuple[str, str]) -> Path:
     text = (_scenario_root("compliant") / "proofs.toml").read_text(encoding="utf-8")
     assert replace[0] in text
@@ -147,11 +137,7 @@ def test_exception_covers_its_rule_check_and_path_only(settings_module: ModuleTy
     assert entry.covers("NAME.conventions", "docs/billing/billing-notes.md", "child-repeats-parent")
     assert not entry.covers("NAME.conventions", "docs/billing/billing-notes.md", "banned-word")
     assert not entry.covers("NAME.conventions", "docs/billings/x.md", "child-repeats-parent")
-    cluster = settings_module.StructureException(
-        rule="PREFIX.candidates", path="scripts/check-*", check=None
-    )
-    assert cluster.covers("PREFIX.candidates", "scripts/check-gamma.sh", "cluster")
-    assert not cluster.covers("STRUCT.folder-placement", "scripts/check-gamma.sh", "owner")
+    assert not entry.covers("STRUCT.folder-placement", "docs/billing/billing-notes.md", "owner")
 
 
 def test_settings_reject_unknown_exception_fields(
@@ -161,11 +147,26 @@ def test_settings_reject_unknown_exception_fields(
         tmp_path,
         (
             "[layout]",
-            '[[exception]]\nrule = "PREFIX.candidates"\npath = "scripts/check-*"\n'
+            '[[exception]]\nrule = "NAME.conventions"\npath = "scripts/check-*"\n'
             'reason = "r"\napproved_by = "owner"\nscope = "all"\n\n[layout]',
         ),
     )
     with pytest.raises(settings_module.SettingsError, match="unknown keys: scope"):
+        settings_module.load_settings(root)
+
+
+def test_settings_reject_a_rename_residue_exception(
+    settings_module: ModuleType, tmp_path: Path
+) -> None:
+    root = _write_settings(
+        tmp_path,
+        (
+            "[layout]",
+            '[[exception]]\nrule = "RENAME.residue"\npath = "docs/guide.md"\n'
+            'reason = "r"\napproved_by = "owner"\nexpires = "2099-01-01"\n\n[layout]',
+        ),
+    )
+    with pytest.raises(settings_module.SettingsError, match=r"RENAME\.residue takes no exceptions"):
         settings_module.load_settings(root)
 
 

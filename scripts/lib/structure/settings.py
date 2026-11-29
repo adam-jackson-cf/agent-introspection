@@ -5,19 +5,16 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from lib import filesystem
 from lib.proofs_settings import matches
 
 STRUCTURE_RULES = frozenset({
     "NAME.conventions",
-    "PREFIX.candidates",
-    "RENAME.residue",
     "STRUCT.dependency-direction",
     "STRUCT.folder-placement",
     "STRUCT.sibling-isolation",
     "STRUCT.single-owner-placement",
-    "STRUCT.tier-readership",
 })
+RESIDUE = "RENAME.residue"
 _STRUCTURE_KEYS = frozenset({
     "banned_words",
     "casing",
@@ -27,11 +24,9 @@ _STRUCTURE_KEYS = frozenset({
     "import_package",
     "owners",
     "ownership_areas",
-    "pyq_owned_extensions",
     "repeat_exempt_files",
     "skill_layout",
     "source_root",
-    "test_name_patterns",
     "tier_modules",
     "tiers",
     "typescript",
@@ -96,8 +91,6 @@ class Settings:
     catalogue_plurals: frozenset[str]
     fixed_files: tuple[str, ...]
     repeat_exempt_files: frozenset[str]
-    pyq_owned_extensions: frozenset[str]
-    test_name_patterns: tuple[str, ...]
     casing: dict[str, str]
     casing_patterns: dict[str, str]
     skill_layout: SkillLayout
@@ -199,6 +192,10 @@ def _skill_layout(structure: dict[str, object]) -> SkillLayout:
 def _exception(entry: object, index: int) -> StructureException | None:
     if not isinstance(entry, dict):
         raise SettingsError(f"exception[{index}] must be a table")
+    if entry.get("rule") == RESIDUE:
+        raise SettingsError(
+            f"exception[{index}]: {RESIDUE} takes no exceptions; rename the retired name instead"
+        )
     if entry.get("rule") not in STRUCTURE_RULES:
         return None
     where = f"exception[{index}]"
@@ -238,8 +235,6 @@ def _settings(document: dict[str, object]) -> Settings:
         catalogue_plurals=frozenset(_strings(structure, "catalogue_plurals", where)),
         fixed_files=_strings(structure, "fixed_files", where),
         repeat_exempt_files=frozenset(_strings(structure, "repeat_exempt_files", where)),
-        pyq_owned_extensions=frozenset(_strings(structure, "pyq_owned_extensions", where)),
-        test_name_patterns=_strings(structure, "test_name_patterns", where),
         casing=_string_map(structure, "casing", where),
         casing_patterns=_string_map(structure, "casing_patterns", where),
         skill_layout=_skill_layout(structure),
@@ -252,7 +247,7 @@ def _settings(document: dict[str, object]) -> Settings:
 def load_settings(root: Path) -> Settings:
     path = root / "proofs.toml"
     try:
-        document = tomllib.loads(filesystem.read_text(path))
+        document = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise SettingsError(f"cannot read proofs.toml: {error}") from error
     settings = _settings(document)

@@ -10,7 +10,7 @@ import pytest
 pytestmark = pytest.mark.boundary
 
 SCRIPTS = Path(__file__).parents[1] / "scripts"
-LIBRARIES = ("harness_render.py", "filesystem.py")
+LIBRARIES = ("harness_render.py",)
 
 
 def _render(root: Path, *args: str) -> subprocess.CompletedProcess[str]:

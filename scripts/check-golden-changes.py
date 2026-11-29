@@ -5,7 +5,6 @@ import argparse
 import sys
 from pathlib import Path
 
-from lib import filesystem
 from lib.git_changes import (
     DiffBase,
     GitError,
@@ -31,7 +30,7 @@ def check(repo: Path, base: DiffBase) -> list[str]:
     golden = table(load_proofs(repo), "golden")
     globs = strings(golden, "globs", "golden")
     record = string(golden, "change_record", "golden")
-    if not filesystem.is_file(repo / record):
+    if not (repo / record).is_file():
         return [f"{PROOFS_FILE}: {RULE}: [golden] change_record {record} does not exist; create it"]
     commit = base.commit
     changed = sorted({

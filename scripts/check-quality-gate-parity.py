@@ -13,27 +13,16 @@ from pathlib import Path
 
 import yaml
 
-from lib import filesystem
-
 _PARITY = "GATE.parity"
 _SELF_CHECK = "GATE.self-check"
 _ARGUMENT = re.compile(r"^[A-Za-z0-9_./=-]+$")
 _HOOK_MODES = re.compile(r"^hook_modes=\((?P<modes>[^)]*)\)$", re.MULTILINE)
 _BRANCH = re.compile(r"^\s*(?P<labels>[A-Za-z0-9_-]+(?:\s*\|\s*[A-Za-z0-9_-]+)*)\)\s*$")
-_SHEBANGS = ("#!/bin/sh", "#!/usr/bin/env sh")
 _SHELLS = ("bash", "sh")
 _WORKFLOWS = ".github/workflows"
 _CODEOWNERS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 
-
-@dataclass
-class EntryScript:
-    path: str
-    branches: dict[str, list[list[str]]]
-
-    def runs(self, branch: str) -> list[str] | None:
-        commands = self.branches.get(branch)
-        return commands[-1] if commands else None
+type Jobs = dict[str, object]
 
 
 @dataclass
@@ -48,7 +37,7 @@ class Gate:
 
 
 def _yaml(path: Path) -> dict[str, object]:
-    data = yaml.safe_load(filesystem.read_text(path)) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
         raise ValueError(f"{path} is not a YAML mapping")
     return {str(key): value for key, value in data.items()}
@@ -103,56 +92,18 @@ def _invocation(command: str, entrypoint: str) -> list[str] | None:
     return tokens if tokens is not None and tokens[0] == entrypoint else None
 
 
-def _branch_commands(gate: Gate, path: str, lines: list[str]) -> list[list[str]] | None:
-    commands: list[list[str]] = []
-    for line in lines:
-        tokens = _tokens(line.removeprefix("exec ").strip())
-        if tokens is None:
-            gate.fail(
-                path,
-                _PARITY,
-                f"branch line '{line}' is masked or not a plain command",
-                "run one plain command per line with no shell operators",
-            )
-            return None
-        commands.append(tokens)
-    if not lines or not lines[-1].startswith("exec "):
-        gate.fail(
-            path,
-            _PARITY,
-            "a branch does not end by exec-ing its command",
-            "end every case branch with 'exec <command>'",
-        )
-        return None
-    return commands
+def _mode(command: str, entrypoint: str) -> str | None:
+    tokens = _invocation(command, entrypoint)
+    return tokens[1] if tokens is not None and len(tokens) == 2 else None
 
 
-def _entry_script(gate: Gate, path: str) -> EntryScript | None:
-    text = filesystem.read_text(gate.root / path)
-    lines = [line.strip() for line in text.splitlines()]
-    if not lines or lines[0] not in _SHEBANGS or "set -eu" not in lines:
-        gate.fail(
-            path,
-            _PARITY,
-            "the CI entry script is not a POSIX sh script with set -eu",
-            "start it with #!/bin/sh and set -eu",
-        )
-        return None
-    branches: dict[str, list[list[str]]] = {}
-    labels: list[str] = []
-    body: list[str] = []
-    for line in lines:
+def _modes(gate: Gate, entrypoint: str) -> set[str]:
+    modes: set[str] = set()
+    for line in (gate.root / entrypoint).read_text(encoding="utf-8").splitlines():
         match = _BRANCH.match(line)
         if match is not None:
-            labels, body = [label.strip() for label in match["labels"].split("|")], []
-        elif line == ";;" and labels:
-            commands = _branch_commands(gate, path, body)
-            if commands is not None:
-                branches.update(dict.fromkeys(labels, commands))
-            labels = []
-        elif labels and line:
-            body.append(line)
-    return EntryScript(path, branches)
+            modes.update(label.strip() for label in match["labels"].split("|"))
+    return modes
 
 
 def _hooks(config: dict[str, object]) -> list[dict[str, object]]:
@@ -189,14 +140,12 @@ def _check_hook_file(gate: Gate, path: str, entrypoint: str, refs: set[str]) -> 
             gate.fail(path, _PARITY, f"hook {hook_id} filters files", "remove its file filters")
 
 
-def _workflows(gate: Gate) -> dict[str, dict[str, object]]:
+def _workflows(gate: Gate) -> dict[str, Jobs]:
     folder = gate.root / _WORKFLOWS
-    if not filesystem.is_dir(folder):
+    if not folder.is_dir():
         return {}
-    files = sorted(
-        path for pattern in ("*.yml", "*.yaml") for path in filesystem.glob(folder, pattern)
-    )
-    workflows: dict[str, dict[str, object]] = {}
+    files = sorted(path for pattern in ("*.yml", "*.yaml") for path in folder.glob(pattern))
+    workflows: dict[str, Jobs] = {}
     for path in files:
         jobs = _yaml(path).get("jobs", {})
         if isinstance(jobs, dict):
@@ -210,12 +159,9 @@ def _needs(job: object) -> list[str]:
     return [str(need) for need in needs] if isinstance(needs, list) else []
 
 
-def _job_branch(job: object, entry: EntryScript) -> str | None:
+def _job_mode(job: object, entrypoint: str) -> str | None:
     runs = [str(step["run"]).strip() for step in _steps(job) if "run" in step]
-    tokens = _tokens(runs[0]) if len(runs) == 1 else None
-    if tokens is None or tokens[0] != entry.path or len(tokens) != 2:
-        return None
-    return tokens[1] if entry.runs(tokens[1]) is not None else None
+    return _mode(runs[0], entrypoint) if len(runs) == 1 else None
 
 
 def _check_aggregate(gate: Gate, path: str, name: str, job: dict[str, object]) -> None:
@@ -233,112 +179,58 @@ def _check_aggregate(gate: Gate, path: str, name: str, job: dict[str, object]) -
             )
 
 
-def _check_jobs(gate: Gate, workflows: dict[str, dict[str, object]], entry: EntryScript) -> None:
+def _check_jobs(gate: Gate, workflows: dict[str, Jobs], entrypoint: str, modes: set[str]) -> None:
     for path, jobs in workflows.items():
         for name, job in jobs.items():
             if _needs(job):
                 _check_aggregate(gate, path, name, job if isinstance(job, dict) else {})
-            elif _job_branch(job, entry) is None:
+                continue
+            mode = _job_mode(job, entrypoint)
+            if mode is None:
                 gate.fail(
                     path,
                     _PARITY,
-                    f"job {name} does not run exactly one unmasked {entry.path} step",
-                    f"make its only run step '{entry.path} <branch>' with a branch {entry.path} "
-                    "declares",
+                    f"job {name} does not run exactly one unmasked {entrypoint} step",
+                    f"make its only run step 'bash {entrypoint} <mode>'",
+                )
+            elif mode not in modes:
+                gate.fail(
+                    path,
+                    _PARITY,
+                    f"job {name} runs mode {mode}, which {entrypoint} does not declare",
+                    f"call a mode {entrypoint} handles ({', '.join(sorted(modes))})",
                 )
 
 
-def _status_job(
-    workflows: dict[str, dict[str, object]], status: str
-) -> tuple[dict[str, object], object] | None:
-    for jobs in workflows.values():
-        if status in jobs:
-            return jobs, jobs[status]
-    return None
-
-
-def _status_commands(
-    workflows: dict[str, dict[str, object]], status: str, entry: EntryScript
-) -> list[list[str]] | None:
-    found = _status_job(workflows, status)
-    if found is None:
+def _status_modes(jobs: Jobs, status: str, entrypoint: str) -> list[str] | None:
+    if status not in jobs:
         return None
-    jobs, job = found
-    names = _needs(job) or [status]
-    branches = [_job_branch(jobs.get(name), entry) for name in names]
-    return [command for branch in branches if branch for command in [entry.runs(branch)] if command]
+    names = _needs(jobs[status]) or [status]
+    return [mode for name in names if (mode := _job_mode(jobs.get(name), entrypoint))]
 
 
-def _entry_path(gate: Gate) -> str | None:
-    files = sorted({point["file"] for point in _all_points(gate) if point.get("point") == "ci"})
-    if len(files) > 1:
-        gate.fail(
-            "proofs.toml",
-            _PARITY,
-            f"ci points name {len(files)} files ({', '.join(files)})",
-            "name the one CI entry script as the file of every ci point",
-        )
-        return None
-    return files[0] if files else None
-
-
-def _validator_point(point: dict[str, str], claim: dict[str, object], entrypoint: str) -> bool:
-    ref = point.get("ref", "").split()
-    return (
-        point.get("point") == "ci"
-        and _covers_self_check(claim)
-        and "--root" in ref
-        and ref[0] != entrypoint
-    )
-
-
-def _later_command(point: dict[str, str], entry: EntryScript | None) -> list[str]:
-    tokens = _tokens(point.get("ref", ""))
-    if entry is None or tokens is None or tokens[0] != entry.path or len(tokens) != 2:
-        return point.get("ref", "").split()
-    return entry.runs(tokens[1]) or []
-
-
-def _effective(point: dict[str, str], entry: EntryScript | None) -> list[str]:
-    if point.get("point") == "later":
-        return _later_command(point, entry)
-    return point.get("ref", "").split()
-
-
-def _invoked(
-    claim: dict[str, object], entry: EntryScript | None, entrypoint: str | None
-) -> set[str]:
-    commands = [
-        _effective(point, entry)
-        for point in _points(claim)
-        if entrypoint is None or not _validator_point(point, claim, entrypoint)
-    ]
-    return {command[0] for command in commands if command}
-
-
-def _check_entrypoints(gate: Gate, entry: EntryScript | None) -> str | None:
+def _check_entrypoints(gate: Gate) -> str | None:
     hook_refs = {
         point["ref"].split()[0]
         for point in _all_points(gate)
         if point.get("point") == "hook" and point.get("ref", "").split()
     }
     candidates = hook_refs or {
-        command
-        for claim in _claims(gate)
-        if not _covers_self_check(claim)
-        for command in _invoked(claim, entry, None)
+        point["ref"].split()[0] for point in _all_points(gate) if point.get("ref", "").split()
     }
     if len(candidates) != 1:
         gate.fail(
             "proofs.toml",
             _PARITY,
             f"claims name {len(candidates)} entrypoints",
-            "route every hook and CI point through one entrypoint script",
+            "route every hook, CI and later point through one entrypoint script",
         )
         return None
     entrypoint = candidates.pop()
     for claim in _claims(gate):
-        found = _invoked(claim, entry, entrypoint)
+        found = {
+            point["ref"].split()[0] for point in _points(claim) if point.get("ref", "").split()
+        }
         if found - {entrypoint}:
             gate.fail(
                 "proofs.toml",
@@ -349,64 +241,94 @@ def _check_entrypoints(gate: Gate, entry: EntryScript | None) -> str | None:
     return entrypoint
 
 
-def _check_ci_points(
-    gate: Gate, workflows: dict[str, dict[str, object]], entry: EntryScript, entrypoint: str
-) -> None:
+def _point_jobs(gate: Gate, workflows: dict[str, Jobs], point: dict[str, str]) -> Jobs | None:
+    jobs = workflows.get(point.get("file", ""))
+    if jobs is None:
+        gate.fail(
+            "proofs.toml",
+            _PARITY,
+            f"{point.get('point')} point '{point.get('ref')}' names {point.get('file')}, "
+            "which is not a workflow",
+            f"name the workflow under {_WORKFLOWS} whose job runs it",
+        )
+    return jobs
+
+
+def _check_ci_points(gate: Gate, workflows: dict[str, Jobs], entrypoint: str) -> None:
     for point in _all_points(gate):
         if point.get("point") != "ci":
             continue
-        commands = _status_commands(workflows, point["status"], entry)
-        if commands is None:
+        jobs = _point_jobs(gate, workflows, point)
+        if jobs is None:
+            continue
+        modes = _status_modes(jobs, point["status"], entrypoint)
+        if modes is None:
             gate.fail(
-                _WORKFLOWS,
+                point["file"],
                 _PARITY,
                 f"no job posts status {point['status']}",
                 f"add a job named {point['status']}",
             )
             continue
-        gate.ci_modes |= {
-            command[1] for command in commands if len(command) > 1 and command[0] == entrypoint
-        }
-        if point["ref"].split() not in commands:
-            gate.fail(
-                entry.path,
-                _PARITY,
-                f"status {point['status']} does not run '{point['ref']}'",
-                f"exec '{point['ref']}' in a {entry.path} branch a job under {point['status']} "
-                "calls",
-            )
-
-
-def _check_later_points(gate: Gate, entry: EntryScript | None, entrypoint: str) -> None:
-    for point in _all_points(gate):
-        if point.get("point") != "later":
-            continue
-        command = _later_command(point, entry)
-        if not command or command[0] != entrypoint:
+        gate.ci_modes |= set(modes)
+        if _mode(point["ref"], entrypoint) not in modes:
             gate.fail(
                 point["file"],
                 _PARITY,
-                f"later point '{point['ref']}' does not run {entrypoint}",
-                f"call a CI entry script branch that execs {entrypoint}",
+                f"status {point['status']} does not run '{point['ref']}'",
+                f"run 'bash {point['ref']}' in a job under {point['status']}",
             )
 
 
+def _aggregated(jobs: Jobs) -> set[str]:
+    return {need for job in jobs.values() for need in _needs(job)}
+
+
+def _required_jobs(gate: Gate, workflows: dict[str, Jobs]) -> set[str]:
+    statuses = {point["status"] for point in _all_points(gate) if point.get("point") == "ci"}
+    return statuses.union(*(_aggregated(jobs) for jobs in workflows.values()))
+
+
+def _check_later_points(gate: Gate, workflows: dict[str, Jobs], entrypoint: str) -> None:
+    required = _required_jobs(gate, workflows)
+    for point in _all_points(gate):
+        if point.get("point") != "later":
+            continue
+        jobs = _point_jobs(gate, workflows, point)
+        if jobs is None:
+            continue
+        mode = _mode(point["ref"], entrypoint)
+        names = [name for name, job in jobs.items() if mode and _job_mode(job, entrypoint) == mode]
+        if not names:
+            gate.fail(
+                point["file"],
+                _PARITY,
+                f"no job runs later point '{point['ref']}'",
+                f"add a job whose only run step is 'bash {point['ref']}'",
+            )
+        for name in names:
+            if name in required:
+                gate.fail(
+                    point["file"],
+                    _PARITY,
+                    f"later job {name} is a required merge status",
+                    f"drop {name} from every aggregate's needs and from every ci point status",
+                )
+
+
 def _own_job(
-    workflows: dict[str, dict[str, object]], point: dict[str, str], entry: EntryScript
+    workflows: dict[str, Jobs], point: dict[str, str], entrypoint: str, hook_modes: set[str]
 ) -> bool:
-    found = _status_job(workflows, point["status"])
-    if found is None or _needs(found[1]):
+    job = workflows.get(point.get("file", ""), {}).get(point.get("status", ""))
+    if job is None or _needs(job):
         return False
-    branch = _job_branch(found[1], entry)
-    ref = point["ref"].split()
-    return branch is not None and entry.runs(branch) == ref and "--root" in ref
+    mode = _mode(point["ref"], entrypoint)
+    return mode is not None and mode not in hook_modes and _job_mode(job, entrypoint) == mode
 
 
 def _check_validator(
-    gate: Gate, workflows: dict[str, dict[str, object]], entry: EntryScript | None
+    gate: Gate, workflows: dict[str, Jobs], entrypoint: str, hook_modes: set[str]
 ) -> None:
-    if entry is None:
-        return
     points = [
         point
         for claim in _claims(gate)
@@ -414,31 +336,31 @@ def _check_validator(
         for point in _points(claim)
         if point.get("point") == "ci"
     ]
-    if any(_own_job(workflows, point, entry) for point in points):
+    if any(_own_job(workflows, point, entrypoint, hook_modes) for point in points):
         return
     gate.fail(
-        entry.path,
+        "proofs.toml",
         _SELF_CHECK,
         "no ci point of a GATE.self-check claim runs the validator as its own job",
-        f"add a ci point whose status job runs only '{entry.path} proofs' and whose branch "
-        "execs the shipped validator with --root",
+        f"add a ci point whose status job runs only 'bash {entrypoint} <mode>', where the mode "
+        "runs the shipped validator and no hook mode",
     )
 
 
-def _check_hook_modes(gate: Gate, entrypoint: str) -> None:
-    match = _HOOK_MODES.search(filesystem.read_text(gate.root / entrypoint))
+def _hook_modes(gate: Gate, entrypoint: str) -> set[str]:
+    match = _HOOK_MODES.search((gate.root / entrypoint).read_text(encoding="utf-8"))
     if match is None:
         gate.fail(entrypoint, _PARITY, "no hook_modes array", "declare hook_modes=(<mode> ...)")
-        return
-    for mode in match.group("modes").split():
-        if mode not in gate.ci_modes:
-            gate.fail(
-                entrypoint,
-                _PARITY,
-                f"the hook runs {mode} but no CI job under a claimed status runs it",
-                f"add a job whose CI entry script branch execs '{entrypoint} {mode}' under the "
-                "gate status",
-            )
+        return set()
+    modes = set(match.group("modes").split())
+    for mode in sorted(modes - gate.ci_modes):
+        gate.fail(
+            entrypoint,
+            _PARITY,
+            f"the hook runs {mode} but no CI job under a claimed status runs it",
+            f"add a job that runs 'bash {entrypoint} {mode}' under the gate status",
+        )
+    return modes
 
 
 def _owned(patterns: list[tuple[str, list[str]]], path: str) -> bool:
@@ -478,9 +400,7 @@ def _check_owners(gate: Gate, entrypoint: str, protected: set[str]) -> None:
 
 
 def _check(gate: Gate) -> None:
-    path = _entry_path(gate)
-    entry = _entry_script(gate, path) if path is not None else None
-    entrypoint = _check_entrypoints(gate, entry)
+    entrypoint = _check_entrypoints(gate)
     if entrypoint is None:
         return
     points = _all_points(gate)
@@ -488,18 +408,16 @@ def _check(gate: Gate) -> None:
         refs = {point["ref"] for point in points if point["file"] == hook_file}
         _check_hook_file(gate, hook_file, entrypoint, refs)
     workflows = _workflows(gate)
-    if entry is not None:
-        _check_jobs(gate, workflows, entry)
-        _check_ci_points(gate, workflows, entry, entrypoint)
-    _check_later_points(gate, entry, entrypoint)
-    _check_validator(gate, workflows, entry)
-    _check_hook_modes(gate, entrypoint)
+    _check_jobs(gate, workflows, entrypoint, _modes(gate, entrypoint))
+    _check_ci_points(gate, workflows, entrypoint)
+    _check_later_points(gate, workflows, entrypoint)
+    _check_validator(gate, workflows, entrypoint, _hook_modes(gate, entrypoint))
     _check_owners(gate, entrypoint, set(workflows))
 
 
 def check(root: Path) -> list[str]:
     try:
-        proofs = tomllib.loads(filesystem.read_text(root / "proofs.toml"))
+        proofs = tomllib.loads((root / "proofs.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         return [f"proofs.toml: {_PARITY}: cannot read: {error}; restore proofs.toml"]
     gate = Gate(root, proofs)
