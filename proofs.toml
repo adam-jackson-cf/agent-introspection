@@ -1118,21 +1118,21 @@ evidence = { command = ["sh", "-c", "git grep -q -E 'mutmut|cosmic-ray|stryker' 
 [[exception]]
 rule = "TEST.tier-selectors"
 path = "tests/journeys/test_install_journey.py::test_a_new_machine_installs_and_every_dashboard_view_answers"
-reason = "Deferred T2: drives a sandboxed fresh install through the lever in Docker, so only the install mode (CI install job) runs it."
+reason = "Deferred T2: drives a sandboxed fresh install through the lever in Docker, so only the install mode (CI install job) runs it. Cost: about 55 s in the CI install job (run 46308929512, 2026-11-29), inside the 15 min T2 budget; it is deferred because it needs Docker, not for time."
 approved_by = "adam-jackson-cf, 2026-11-28"
 expires = "2027-05-28"
 
 [[exception]]
 rule = "TEST.tier-selectors"
 path = "tests/test_command_shape_parity.py::test_sql_fragment_matches_the_python_shape_for_every_fixture_case"
-reason = "Deferred T2: runs the command-shape SQL in a ClickHouse container, which only the install mode starts, so commits never need Docker."
+reason = "Deferred T2: runs the command-shape SQL in a ClickHouse container, which only the install mode starts, so commits never need Docker. Cost: about 1 s in the CI install job (run 46308929512, 2026-11-29), inside the 15 min T2 budget; it is deferred because it needs Docker, not for time."
 approved_by = "adam-jackson-cf, 2026-11-28"
 expires = "2027-05-28"
 
 [[exception]]
 rule = "TEST.tier-selectors"
 path = "dashboard/server/pipeline.deferred.ts"
-reason = "Deferred T2: runs the spool-delivery SQL in a ClickHouse container, which only the install mode starts, so commits never need Docker."
+reason = "Deferred T2: runs the spool-delivery SQL in a ClickHouse container, which only the install mode starts, so commits never need Docker. Cost: about 0.5 s in the CI install job (run 46308929512, 2026-11-29), inside the 15 min T2 budget; it is deferred because it needs Docker, not for time."
 approved_by = "adam-jackson-cf, 2026-11-28"
 expires = "2027-05-28"
 

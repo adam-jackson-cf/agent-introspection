@@ -58,6 +58,6 @@ includes it.
 
 Candidate checks, not yet enforced: no colour literals outside the token mirror (`git grep -nE` with the
 rubric's `colour_literal_pattern` over `dashboard/src`); no calculations in pages; every marked term exists in
-the signal registry; every page is listed in navigation. Add one as a `check_<name>` function in
+the signal registry; every page is listed in navigation. Add one as a `gate_<name>` function in
 `scripts/run-ci-quality-gates.sh` with a claim in [`proofs.toml`](../../proofs.toml) that names its
 enforcement points and canaries; an instruction here enforces nothing.
