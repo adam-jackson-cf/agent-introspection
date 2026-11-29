@@ -63,8 +63,9 @@ Complements Ruff `pep8-naming`; does not replace deterministic lint checks.
   files `*.deferred.ts`) and run only in the `install` mode, each under an approved
   `proofs.toml` exception.
 - `bash scripts/run-ci-quality-gates.sh hook` is the commit suite (static checks, T1 and
-  T2, including the dashboard); CI runs the `static`, `t1`, `t2` and `proofs` modes as
-  required statuses, and the `install` mode in the `install` job, which is not a
+  T2, including the dashboard); CI runs the `static`, `t1`, `t2`, `lever` and `proofs`
+  modes, branch protection requires `gate` (which needs `static`, `t1`, `t2` and
+  `lever`) and `proofs`, and the `install` mode runs in the `install` job, which is not a
   required status.
   Every mode checks only and lints only files git tracks: `git add` a new file, or pass it
   explicitly, as in `bash scripts/run-ci-quality-gates.sh check ruff <path>`. Fix with

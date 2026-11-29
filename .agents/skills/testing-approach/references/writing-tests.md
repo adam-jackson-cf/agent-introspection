@@ -16,6 +16,13 @@ Read this when writing, changing, moving or deleting a test.
   non-deterministic runs such as agent exploration, `mutation` for mutation testing, and `load` for soak, stress and
   performance runs. Their design makes them too costly or unstable for every merge. When several tags fit, use the
   first in that order. A failure is triaged as an issue; it blocks a release only where the repository gates releases on it.
+- Each tier has a budget for its whole run, as the skill's tier lines state. When a test would break its tier's budget,
+  fix its cost first (suite-maintenance `Time`). If it still cannot fit, ask the user to defer it: it keeps its design tag,
+  adds the tag `deferred` and runs on the next schedule (a deferred T1 with T2 before merge, a deferred T2 by hand or as a
+  release gate), tagged for example `pytestmark = [pytest.mark.boundary, pytest.mark.deferred]`, a `.boundary.deferred.test.ts`
+  name or a Go `//go:build boundary && deferred` line. Never defer a test, or remove a deferral, without the user. Record the
+  approval, its reason and the budget it breaks where the skill's deferral approvals line says, else as a Repository decisions
+  bullet in the skill; never in a comment.
 - Give each assertion one owner. T1 owns the exact values of each input class; a T2 test asserts what crosses the boundary,
   with one representative value per path; a T3 test asserts trends or thresholds. A T1 and a T2 test of one value are not duplicates.
 - Add a T2 journey only when the outcome crosses a process, build or UI boundary that no existing T2 test proves.
