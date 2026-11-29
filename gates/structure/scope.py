@@ -61,7 +61,9 @@ def event_scope(root: Path, settings: Settings, event: str) -> Scope:
         renames=tuple(
             change
             for change in changes
-            if change.old_path is not None and not settings.is_fixture(change.path)
+            if change.old_path is not None
+            and not settings.is_fixture(change.path)
+            and not settings.is_fixture(change.old_path)
         ),
     )
 

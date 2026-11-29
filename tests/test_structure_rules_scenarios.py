@@ -98,6 +98,22 @@ def test_a_separator_only_rename_flags_the_old_spelling_but_not_the_new_name(
     assert residue == ["docs/guide.md:1"]
 
 
+def test_a_deleted_fixture_paired_with_a_new_file_retires_no_name(
+    checker: ModuleType, git: ModuleType, tmp_path: Path
+) -> None:
+    repo = _scenario_repo(git, tmp_path, "compliant")
+    (repo / "tests" / "fixtures" / "sample").mkdir(parents=True)
+    (repo / "tests" / "fixtures" / "sample" / "__init__.py").write_text("", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "head")
+    _git(repo, "rm", "-q", "tests/fixtures/sample/__init__.py")
+    (repo / "src" / "shop" / "orders").mkdir()
+    (repo / "src" / "shop" / "orders" / "__init__.py").write_text("", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _, findings = checker.judge(repo, "staged", [])
+    assert [finding for finding in findings if finding.rule == "RENAME.residue"] == []
+
+
 def _scenario_repo(git: ModuleType, tmp_path: Path, name: str) -> Path:
     return scenario_repo.staged(_SCENARIOS / name, tmp_path / "repo")
 
