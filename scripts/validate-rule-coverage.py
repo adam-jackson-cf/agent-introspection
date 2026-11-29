@@ -20,18 +20,19 @@ Usage:
 
 Reads proofs.toml (default <root>/proofs.toml) and the repo files it names. For every claim
 it checks that each enforcement point's file invokes the control and runs every canary through
-the enforcement entrypoint; it runs the hook installation check once. When any claim names a ci
-point, a claim covering GATE.self-check must name one too. A later point names no status, so it
-never sets a required merge status. Command-evidence exclusions run every time, except
-host = true ones, which run with host claims only under --live-host-query. With --catalog it
-also proves that every catalogue rule is covered by exactly one claim, with the enforcement
-point its evidence kind needs and, for a bespoke rule, a canary naming it, or by one approved
-exclusion of a conditional rule. --structure-only checks every field and path without running
-canaries or the hook check.
-Writes nothing.
-Exit 0: prints proofs PASS, proofs PASS_WITH_APPROVED_EXCLUSIONS or proofs STRUCTURE_ONLY,
-preceded by proofs HOST_NOT_QUERIED: <claim ids> when host checks were not queried.
-Exit 1: prints every error as proofs FAIL: <error>. Exit 2: the root is missing.
+the check entrypoint; it runs the hook installation check once. When any claim names a ci
+point, a claim covering GATE.self-check must name one too. A later point (a scheduled or manual
+job) names no status, so it never sets a required merge status. Command-evidence exclusions run
+every time, except `host = true` ones, which run with host claims only under
+--live-host-query. With --catalog it also proves that every catalogue rule is covered by
+exactly one claim, with the enforcement point its evidence kind needs and, for a bespoke rule,
+a canary naming it, or by one approved exclusion of a conditional rule. --structure-only checks
+every field and path without running canaries or the hook check: planning evidence, never
+proof. Writes nothing. Its behaviour is the setup-repo-proofs shipped-validator contract; the
+vendored conformance cases prove it.
+Exit 0: prints `proofs PASS`, `proofs PASS_WITH_APPROVED_EXCLUSIONS` or `proofs STRUCTURE_ONLY`,
+preceded by `proofs HOST_NOT_QUERIED: <claim ids>` when host checks were not queried.
+Exit 1: prints every error as `proofs FAIL: <error>`. Exit 2: the root is missing.
 """
 
 CONFIG_TABLES = frozenset({
@@ -42,6 +43,7 @@ CONFIG_TABLES = frozenset({
     "surface",
     "identity_artefacts",
     "golden",
+    "dependency_audit",
 })
 TOP_LEVEL = (
     frozenset({
@@ -54,8 +56,13 @@ TOP_LEVEL = (
     })
     | CONFIG_TABLES
 )
-FIXTURE = "{fixture}"
 SCOPE_MODES = frozenset({"whole", "changed", "paths"})
+SCOPE_FIELDS = frozenset({"mode", "base_ref", "paths", "claims"})
+AUDIT_SHAPE = "invalid dependency_audit: excluded must be an array of {path, origin} tables"
+AUDIT_PATH = "invalid dependency_audit: excluded path must be an exact repo-relative path"
+REF_SPACE = " \t\n\r\v\f"
+REF_TAIL = r"(?![A-Za-z0-9_-]|[./][A-Za-z0-9_])"
+FIXTURE = "{fixture}"
 SELF_CHECK = "GATE.self-check"
 EVIDENCE_POINTS = {"local_ci": "ci", "git_hook": "hook", "later_job": "later"}
 GITHUB_REMOTE = re.compile(
@@ -110,6 +117,20 @@ def _contains(root: Path, path: object, text: object, owner: str, label: str) ->
         raise CoverageError(f"{owner}: {path} lacks {label}: {needle}")
 
 
+def _has_ref(root: Path, path: object, ref: object, owner: str) -> None:
+    needle = _text(ref, owner, "ref")
+    if "\n" in needle or "\r" in needle or needle != needle.strip(REF_SPACE):
+        shown = needle.replace("\n", "\\n").replace("\r", "\\r")
+        raise CoverageError(
+            f"{owner}: ref must be one line without surrounding whitespace: {shown}"
+        )
+    text = _repo_path(root, path, owner).read_text(encoding="utf-8")
+    pattern = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(needle) + REF_TAIL)
+    lines = (line for line in text.split("\n") if not line.lstrip(" \t").startswith(("#", "//")))
+    if not any(pattern.search(line) for line in lines):
+        raise CoverageError(f"{owner}: {path} lacks ref: {needle}")
+
+
 def _spawn(argv: list[str], root: Path, timeout: int) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv, cwd=root, capture_output=True, text=True, check=False, timeout=timeout
@@ -127,6 +148,9 @@ def _scope(proofs: dict[str, Any]) -> list[str]:
     scope = proofs.get("scope")
     if not isinstance(scope, dict) or scope.get("mode") not in SCOPE_MODES:
         return ["invalid scope: mode must be whole, changed or paths"]
+    unknown = sorted(scope.keys() - SCOPE_FIELDS)
+    if unknown:
+        return [f"invalid scope: unknown scope field: {', '.join(unknown)}"]
     mode, base, paths = scope["mode"], scope.get("base_ref"), scope.get("paths")
     if mode == "changed" and (not isinstance(base, str) or not base.strip()):
         return ["invalid scope: changed mode needs base_ref"]
@@ -142,7 +166,55 @@ def _scope(proofs: dict[str, Any]) -> list[str]:
         )
     ):
         return ["invalid scope: paths mode needs repo-relative paths without '..'"]
-    return []
+    return _scope_claims(mode, scope, proofs.get("claim"))
+
+
+def _scope_claims(mode: str, scope: dict[str, Any], claims: object) -> list[str]:
+    if mode == "whole":
+        return ["invalid scope: whole mode takes no claims"] if "claims" in scope else []
+    named = scope.get("claims")
+    if (
+        not isinstance(named, list)
+        or not named
+        or not all(isinstance(item, str) and item.strip() for item in named)
+    ):
+        return [f"invalid scope: {mode} mode needs claims"]
+    entries = claims if isinstance(claims, list) else []
+    known = {entry.get("id") for entry in entries if isinstance(entry, dict)}
+    return [
+        f"invalid scope: claims names unknown claim: {item}" for item in named if item not in known
+    ]
+
+
+def _exact_path(value: str) -> bool:
+    return (
+        bool(value)
+        and not value.startswith("/")
+        and not set("*?[") & set(value)
+        and ".." not in value.split("/")
+    )
+
+
+def _dependency_audit(proofs: dict[str, Any]) -> list[str]:
+    audit = proofs.get("dependency_audit")
+    if not isinstance(audit, dict):
+        return []
+    excluded = audit.get("excluded")
+    if audit.keys() != {"excluded"} or not isinstance(excluded, list):
+        return [AUDIT_SHAPE]
+    for entry in excluded:
+        origin = entry.get("origin") if isinstance(entry, dict) else None
+        if (
+            not isinstance(entry, dict)
+            or entry.keys() != {"path", "origin"}
+            or not isinstance(entry["path"], str)
+            or not isinstance(origin, str)
+            or not origin.strip()
+        ):
+            return [AUDIT_SHAPE]
+    return [
+        f"{AUDIT_PATH}: {entry['path']}" for entry in excluded if not _exact_path(entry["path"])
+    ]
 
 
 def _points(root: Path, claim_id: str, value: object) -> list[dict[str, Any]]:
@@ -158,7 +230,7 @@ def _points(root: Path, claim_id: str, value: object) -> list[dict[str, Any]]:
             _text(point.get("status"), claim_id, "ci status")
         elif "status" in point:
             raise CoverageError(f"{claim_id}: only a ci point names a status")
-        _contains(root, point.get("file"), point.get("ref"), claim_id, "ref")
+        _has_ref(root, point.get("file"), point.get("ref"), claim_id)
         points.append(point)
     return points
 
@@ -338,7 +410,6 @@ def _exclusion(root: Path, value: object, index: int, *, live: bool) -> dict[str
                 "git",
                 "ls-files",
                 "--cached",
-                "--others",
                 "--exclude-standard",
                 "--",
                 *patterns,
@@ -365,7 +436,9 @@ def _exclusion(root: Path, value: object, index: int, *, live: bool) -> dict[str
 
 
 def _exceptions(value: object) -> None:
-    for index, item in enumerate(value if isinstance(value, list) else [value]):
+    if not isinstance(value, list):
+        raise CoverageError("exception must be an array of tables ([[exception]])")
+    for index, item in enumerate(value):
         owner = f"exception[{index}]"
         allowed = {"rule", "path", "reason", "approved_by", "expires", "check"}
         entry = _table(item, owner, "exception", allowed)
@@ -398,7 +471,7 @@ def _shape(proofs: dict[str, Any]) -> list[str]:
         for key in sorted(CONFIG_TABLES & proofs.keys())
         if not isinstance(proofs[key], dict)
     ]
-    return errors + _scope(proofs)
+    return errors + _scope(proofs) + _dependency_audit(proofs)
 
 
 def _guard(errors: list[str], check: Any, *args: Any, **kwargs: Any) -> Any:
@@ -446,7 +519,7 @@ def _fit(rule_id: str, row: dict[str, Any], owner: dict[str, Any]) -> list[str]:
         if row.get("applicability") != "conditional":
             return [f"{rule_id}: always-applicable rule cannot be excluded"]
         return []
-    kind = row.get("evidence_kind", "local_ci")
+    kind = row["evidence_kind"]
     if kind == "host_query":
         return [] if "host" in owner else [f"{rule_id}: claim {owner['id']} lacks a host query"]
     point = EVIDENCE_POINTS[kind]
@@ -464,7 +537,7 @@ def _rows(catalog: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raise CoverageError("invalid catalog rule")
         if row["id"] in rows:
             raise CoverageError(f"duplicate catalog rule: {row['id']}")
-        if row.get("evidence_kind", "local_ci") not in {*EVIDENCE_POINTS, "host_query"}:
+        if row.get("evidence_kind") not in {*EVIDENCE_POINTS, "host_query"}:
             raise CoverageError(f"{row['id']}: unknown evidence kind")
         rows[row["id"]] = row
     if not rows:
@@ -499,9 +572,12 @@ def validate(
     for claim in hosts:
         _guard(errors, _host, root, claim, statuses, live=live_host_query)
     entries = proofs.get("not_applicable", [])
+    if not isinstance(entries, list):
+        errors.append("not_applicable must be an array of tables ([[not_applicable]])")
+        entries = []
     exclusions = [
         entry
-        for index, item in enumerate(entries if isinstance(entries, list) else [entries])
+        for index, item in enumerate(entries)
         if (entry := _guard(errors, _exclusion, root, item, index, live=live_host_query))
     ]
     if "exception" in proofs:

@@ -128,6 +128,7 @@ class Failure:
 @dataclass
 class Policy:
     path: str
+    proofs: str
     excluded: dict[str, str] = field(default_factory=dict)
     exceptions: list[object] = field(default_factory=list)
     failures: list[Failure] = field(default_factory=list)
@@ -146,39 +147,53 @@ def _run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProces
     )
 
 
-def load_policy(path: Path) -> Policy:
-    policy = Policy(path.as_posix())
+def _load_exclusions(proofs: Path, policy: Policy) -> None:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        policy.failures.append(Failure("exception", policy.path, f"cannot read: {error}"))
-        return policy
-    if not isinstance(data, dict) or set(data) != {"excluded", "exceptions"}:
-        reason = "must be an object with exactly the keys excluded and exceptions"
-        policy.failures.append(Failure("exception", policy.path, reason))
-        return policy
-    excluded, exceptions = data["excluded"], data["exceptions"]
-    if not isinstance(exceptions, list) or not isinstance(excluded, list):
-        policy.failures.append(
-            Failure("exception", policy.path, "excluded and exceptions must be lists")
-        )
-        return policy
-    policy.exceptions = exceptions
+        data = tomllib.loads(proofs.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        policy.failures.append(Failure("exception", policy.proofs, f"cannot read: {error}"))
+        return
+    audit = data.get("dependency_audit", {"excluded": []})
+    excluded = audit.get("excluded") if isinstance(audit, dict) else None
+    if not isinstance(excluded, list):
+        reason = "[dependency_audit] excluded must be an array of {path, origin} tables"
+        policy.failures.append(Failure("exception", policy.proofs, reason))
+        return
     for index, entry in enumerate(excluded):
         if (
             not isinstance(entry, dict)
             or set(entry) != {"path", "origin"}
             or not all(isinstance(value, str) and value.strip() for value in entry.values())
         ):
-            reason = f"excluded[{index}] needs exactly a nonblank path and origin"
-            policy.failures.append(Failure("exception", policy.path, reason))
+            reason = (
+                f"[dependency_audit] excluded[{index}] needs exactly a nonblank path and origin"
+            )
+            policy.failures.append(Failure("exception", policy.proofs, reason))
             continue
         policy.excluded[entry["path"]] = entry["origin"]
+
+
+def load_policy(proofs: Path, exceptions: Path) -> Policy:
+    policy = Policy(exceptions.as_posix(), proofs.as_posix())
+    _load_exclusions(proofs, policy)
+    try:
+        data = json.loads(exceptions.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        policy.failures.append(Failure("exception", policy.path, f"cannot read: {error}"))
+        return policy
+    if not isinstance(data, dict) or set(data) != {"exceptions"}:
+        reason = "must be an object with exactly the key exceptions"
+        policy.failures.append(Failure("exception", policy.path, reason))
+        return policy
+    if not isinstance(data["exceptions"], list):
+        policy.failures.append(Failure("exception", policy.path, "exceptions must be a list"))
+        return policy
+    policy.exceptions = data["exceptions"]
     return policy
 
 
 def listed_files(paths: Sequence[str]) -> list[str]:
-    argv = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths]
+    argv = ["git", "ls-files", "-z", "--cached", "--", *paths]
     result = _run(argv)
     if result.returncode != 0:
         raise AuditError(f"git ls-files failed: {result.stderr.strip()}")
@@ -248,7 +263,7 @@ def classify(files: Iterable[str]) -> Scope:
 def routine_scope(files: list[str], policy: Policy) -> list[str]:
     for path in sorted(set(policy.excluded) - set(files)):
         policy.failures.append(
-            Failure("exception", policy.path, f"excluded path is not listed: {path}")
+            Failure("exception", policy.proofs, f"excluded path is not listed: {path}")
         )
     return [item for item in files if item not in policy.excluded]
 
@@ -519,10 +534,11 @@ def apply_exceptions(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit every tracked lock file for advisories.")
-    parser.add_argument("--policy", type=Path, required=True)
+    parser.add_argument("--proofs", type=Path, default=Path("proofs.toml"))
+    parser.add_argument("--exceptions", type=Path, required=True)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
-    policy = load_policy(args.policy)
+    policy = load_policy(args.proofs, args.exceptions)
     try:
         files = listed_files(args.paths)
     except AuditError as error:

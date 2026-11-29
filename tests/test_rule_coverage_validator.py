@@ -79,8 +79,18 @@ def test_catalogue_rule_needs_exactly_one_owner(tmp_path: Path) -> None:
     catalog = {
         "schema_version": 1,
         "rules": [
-            {"id": "GATE.self-check", "kind": "process", "applicability": "always"},
-            {"id": "B.rule", "kind": "process", "applicability": "always"},
+            {
+                "id": "GATE.self-check",
+                "kind": "process",
+                "applicability": "always",
+                "evidence_kind": "local_ci",
+            },
+            {
+                "id": "B.rule",
+                "kind": "process",
+                "applicability": "always",
+                "evidence_kind": "local_ci",
+            },
         ],
     }
 

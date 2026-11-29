@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -33,10 +34,11 @@ _ZOD = (
 )
 
 
-def _policy(tmp_path: Path, exceptions: list[dict[str, str]]) -> object:
-    path = tmp_path / "policy.json"
-    path.write_text(json.dumps({"excluded": [], "exceptions": exceptions}), encoding="utf-8")
-    return audit.load_policy(path)
+def _policy(tmp_path: Path, exceptions: list[dict[str, str]], proofs: str = "schema = 1\n") -> Any:
+    path = tmp_path / "exceptions.json"
+    path.write_text(json.dumps({"exceptions": exceptions}), encoding="utf-8")
+    (tmp_path / "proofs.toml").write_text(proofs, encoding="utf-8")
+    return audit.load_policy(tmp_path / "proofs.toml", path)
 
 
 def _advisory(fixes: tuple[str, ...]) -> object:
@@ -117,13 +119,12 @@ def test_classify_fails_unknown_locks_and_manifests_without_locks(
 
 
 def test_routine_scope_drops_named_exclusions_and_fails_stale_ones(tmp_path: Path) -> None:
-    path = tmp_path / "policy.json"
-    excluded = [
-        {"path": "a/bun.lock", "origin": "fixture"},
-        {"path": "gone/uv.lock", "origin": "x"},
-    ]
-    path.write_text(json.dumps({"excluded": excluded, "exceptions": []}), encoding="utf-8")
-    policy = audit.load_policy(path)
+    proofs = (
+        "[dependency_audit]\n"
+        'excluded = [{ path = "a/bun.lock", origin = "fixture" }, '
+        '{ path = "gone/uv.lock", origin = "x" }]\n'
+    )
+    policy = _policy(tmp_path, [], proofs)
 
     files = audit.routine_scope(["a/bun.lock", "b/bun.lock"], policy)
 

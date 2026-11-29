@@ -25,7 +25,6 @@ def _load(name: str) -> ModuleType:
 
 lock_parity = _load("check-lock-parity")
 skill_metadata = _load("check-skill-metadata")
-hook_installed = _load("check-hook-installed")
 _SCHEMA = Path(__file__).parents[1] / ".agents" / "skill-metadata.schema.json"
 
 
@@ -104,41 +103,3 @@ def test_open_skill_schema_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(skill_metadata.SchemaError, match="closed object"):
         skill_metadata.load_schema(schema)
-
-
-def _hook(tmp_path: Path, text: str) -> Path:
-    hook = tmp_path / "pre-commit"
-    hook.write_text(text, encoding="utf-8")
-    hook.chmod(0o755)
-    return hook
-
-
-def test_generated_pre_commit_hook_is_accepted(tmp_path: Path) -> None:
-    python = _hook(tmp_path, "")
-    hooks = tmp_path / "hooks"
-    hooks.mkdir()
-    hook = _hook(
-        hooks,
-        f"{hook_installed._MARKER}\nINSTALL_PYTHON={python}\n"
-        "ARGS=(hook-impl --config=.pre-commit-config.yaml --hook-type=pre-commit)\n",
-    )
-
-    assert hook_installed.hook_problems(hook, ".pre-commit-config.yaml", "pre-commit") == []
-
-
-@pytest.mark.parametrize(
-    ("text", "problem"),
-    [
-        (None, "pre-commit hook is not installed"),
-        ("#!/bin/sh\nexit 0\n", "hook does not run pre-commit with .pre-commit-config.yaml"),
-    ],
-    ids=["missing", "foreign-hook"],
-)
-def test_missing_or_foreign_hook_is_rejected(
-    tmp_path: Path, text: str | None, problem: str
-) -> None:
-    hook = tmp_path / "pre-commit" if text is None else _hook(tmp_path, text)
-
-    problems = hook_installed.hook_problems(hook, ".pre-commit-config.yaml", "pre-commit")
-
-    assert any(problem in item for item in problems)

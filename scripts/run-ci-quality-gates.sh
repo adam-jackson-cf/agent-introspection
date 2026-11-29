@@ -113,7 +113,6 @@ scan() {
 }
 
 check_gate_parity() { uv run python scripts/check-quality-gate-parity.py "${1:-.}"; }
-check_hook_installed() { uv run python scripts/check-hook-installed.py .pre-commit-config.yaml; }
 check_lock_parity() {
   if (($#)); then
     uv run python scripts/check-lock-parity.py "$@"
@@ -126,7 +125,7 @@ check_skill_metadata() {
 }
 check_subprocess_timeouts() { uv run python scripts/check-test-subprocess-timeouts.py "$@"; }
 check_dependency_audit() {
-  uv run python scripts/check-dependency-audit.py --policy .github/dependency-audit.json "$@"
+  uv run python scripts/check-dependency-audit.py --exceptions .github/dependency-audit-exceptions.json "$@"
 }
 
 check_structure() {
