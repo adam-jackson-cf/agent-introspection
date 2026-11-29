@@ -1,38 +1,15 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
-_SCRIPTS = Path(__file__).parents[1] / "scripts"
-
-
-def _lib(name: str) -> ModuleType:
-    if str(_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(_SCRIPTS))
-    __import__(f"lib.{name}")
-    return sys.modules[f"lib.{name}"]
-
-
-def _script(name: str) -> ModuleType:
-    _lib("run_evidence")
-    module_name = name.replace("-", "_")
-    spec = importlib.util.spec_from_file_location(module_name, _SCRIPTS / f"{name}.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
-
+from gates.test_evidence import bun_adapter, growth, pytest_adapter
 
 _CONFORMANCE = Path(__file__).parent / "fixtures" / "proofs" / "adapter-conformance"
 
 
 def _cases(path: str, source: str) -> list[Any]:
-    adapter = _lib("pytest_adapter")
+    adapter = pytest_adapter
     cases: list[Any] = adapter.static_cases(path, source)
     return cases
 
@@ -74,7 +51,6 @@ def test_different_inputs_give_different_fingerprints() -> None:
 
 
 def test_a_new_duplicate_names_both_tests_and_the_fix() -> None:
-    growth = _script("check-test-growth")
     source = (
         "def test_adds_two_amounts():\n    assert total([1, 2]) == 3\n\n\n"
         "def test_sums_a_pair():\n    assert total([1, 2]) == 3\n"
@@ -91,7 +67,6 @@ def test_a_new_duplicate_names_both_tests_and_the_fix() -> None:
 
 
 def test_two_new_duplicates_are_reported_once() -> None:
-    growth = _script("check-test-growth")
     source = (
         "def test_adds_two_amounts():\n    assert total([1, 2]) == 3\n\n\n"
         "def test_sums_a_pair():\n    assert total([1, 2]) == 3\n"
@@ -102,6 +77,6 @@ def test_two_new_duplicates_are_reported_once() -> None:
 
 
 def test_bun_titles_split_into_behaviour_words() -> None:
-    adapter = _lib("bun_adapter")
+    adapter = bun_adapter
 
     assert adapter.behaviour_words("rejects a foreign host") == ["rejects", "a", "foreign", "host"]

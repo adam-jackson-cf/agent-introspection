@@ -1,29 +1,15 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
-from collections.abc import Iterator
-from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-SCRIPTS = Path(__file__).parents[1] / "scripts"
+from gates.python_quality import scope
 
 
 @pytest.fixture(scope="module")
-def quality_scope() -> Iterator[ModuleType]:
-    with pytest.MonkeyPatch.context() as patch:
-        patch.syspath_prepend(str(SCRIPTS))
-        spec = importlib.util.spec_from_file_location(
-            "python_quality_scope", SCRIPTS / "lib/python_quality_scope.py"
-        )
-        assert spec is not None
-        assert spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        patch.setitem(sys.modules, spec.name, module)
-        spec.loader.exec_module(module)
-        yield module
+def quality_scope() -> ModuleType:
+    return scope
 
 
 @pytest.mark.parametrize(
@@ -31,7 +17,7 @@ def quality_scope() -> Iterator[ModuleType]:
     [
         ("src/agent_introspection/session_context.py", True),
         ("tests/test_session_context.py", True),
-        ("scripts/lib/python_quality_scope.py", True),
+        ("gates/python_quality/scope.py", True),
         (
             ".agents/skills/introspection-onboarding/scripts/tool.py",
             True,

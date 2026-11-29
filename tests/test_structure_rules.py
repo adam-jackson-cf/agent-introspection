@@ -1,48 +1,43 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-_SCRIPTS = Path(__file__).parents[1] / "scripts"
+from gates import git as git_layer
+from gates.proof.settings import SettingsError, matches
+from gates.structure import (
+    import_rules,
+    judge,
+    path_rules,
+    rename_rules,
+    scope as structure_scope,
+    settings as structure_settings,
+    typescript_imports,
+)
+
 _SCENARIOS = Path(__file__).parent / "fixtures" / "proofs" / "structure"
-
-
-def _load(name: str, path: Path) -> ModuleType:
-    if str(_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(_SCRIPTS))
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.fixture(scope="module")
 def checker() -> ModuleType:
-    return _load("check_structure", _SCRIPTS / "check-structure.py")
+    return judge
 
 
 @pytest.fixture(scope="module")
 def paths() -> ModuleType:
-    _load("check_structure", _SCRIPTS / "check-structure.py")
-    return sys.modules["lib.structure.path_rules"]
+    return path_rules
 
 
 @pytest.fixture(scope="module")
 def settings_module() -> ModuleType:
-    _load("check_structure", _SCRIPTS / "check-structure.py")
-    return sys.modules["lib.structure.settings"]
+    return structure_settings
 
 
 @pytest.fixture(scope="module")
 def git() -> ModuleType:
-    _load("check_structure", _SCRIPTS / "check-structure.py")
-    return sys.modules["lib.structure.repo_git"]
+    return git_layer
 
 
 def _scenario_root(name: str) -> Path:
@@ -92,18 +87,16 @@ def test_version_tokens_are_rejected_outside_standalone_folders(
 
 
 @pytest.mark.parametrize(
-    ("pattern", "path", "matches"),
+    ("pattern", "path", "expected"),
     [
-        ("scripts/*", "scripts/check-structure.py", True),
-        ("scripts/*", "scripts/lib/x.py", False),
+        ("scripts/*", "scripts/run-ci-quality-gates.sh", True),
+        ("scripts/*", "scripts/sandbox/otlp_stub.py", False),
         ("assets/**", "assets/a/b.png", True),
         ("references/*.md", "references/deep/x.md", False),
     ],
 )
-def test_glob_star_stays_in_one_segment(
-    paths: ModuleType, pattern: str, path: str, matches: bool
-) -> None:
-    assert paths.glob_match(pattern, path) is matches
+def test_glob_star_stays_in_one_segment(pattern: str, path: str, expected: bool) -> None:
+    assert matches(path, [pattern]) is expected
 
 
 def _write_settings(tmp_path: Path, replace: tuple[str, str]) -> Path:
@@ -126,7 +119,7 @@ def test_settings_reject_unknown_or_ambiguous_values(
     settings_module: ModuleType, tmp_path: Path, replace: tuple[str, str], message: str
 ) -> None:
     root = _write_settings(tmp_path, replace)
-    with pytest.raises(settings_module.SettingsError, match=message):
+    with pytest.raises(SettingsError, match=message):
         settings_module.load_settings(root)
 
 
@@ -151,7 +144,7 @@ def test_settings_reject_unknown_exception_fields(
             'reason = "r"\napproved_by = "owner"\nscope = "all"\n\n[layout]',
         ),
     )
-    with pytest.raises(settings_module.SettingsError, match="unknown keys: scope"):
+    with pytest.raises(SettingsError, match="unknown keys: scope"):
         settings_module.load_settings(root)
 
 
@@ -166,19 +159,38 @@ def test_settings_reject_a_rename_residue_exception(
             'reason = "r"\napproved_by = "owner"\nexpires = "2099-01-01"\n\n[layout]',
         ),
     )
-    with pytest.raises(settings_module.SettingsError, match=r"RENAME\.residue takes no exceptions"):
+    with pytest.raises(SettingsError, match=r"RENAME\.residue takes no exceptions"):
         settings_module.load_settings(root)
 
 
 def test_retired_names_keep_unchanged_segments(git: ModuleType) -> None:
-    rename = sys.modules["lib.structure.rename_rules"]
-    change = git.Change(path="scripts/gate/effort_gate.py", old_path="scripts/gate/gate_effort.py")
+    rename = rename_rules
+    change = git.Change(
+        "R", path="scripts/gate/effort_gate.py", old_path="scripts/gate/gate_effort.py"
+    )
     assert rename.retired_names(change) == [("gate_effort", "effort_gate")]
+
+
+def test_a_renamed_nested_folder_is_flagged_only_under_its_old_path(
+    git: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/guide.md").write_text(
+        "Run tools/kit/probe.py first.\nInstalls go to ~/.local/kit/tool.\n", encoding="utf-8"
+    )
+    scope = structure_scope.Scope(
+        judged=("tools/probe.py",),
+        base_entries=frozenset(),
+        head_paths=("docs/guide.md", "tools/probe.py"),
+        renames=(git.Change("R", path="tools/probe.py", old_path="tools/kit/probe.py"),),
+    )
+    findings = rename_rules.residue_findings(tmp_path, scope)
+    assert sorted(f"{finding.path}:{finding.line}" for finding in findings) == ["docs/guide.md:1"]
 
 
 def test_typescript_settings_map_module_paths_to_their_tiers(settings_module: ModuleType) -> None:
     settings = settings_module.load_settings(_SCENARIOS / "ts-compliant" / "head")
-    imports = sys.modules["lib.structure.typescript_imports"]
+    imports = typescript_imports
 
     assert settings.typescript.layering.tier_of["web/format"] == "contract"
     assert imports.part_of(settings, "web/view.ts") == "web/view"
@@ -195,16 +207,14 @@ def test_typescript_settings_reject_unknown_keys(
         text.replace('tsconfig = "tsconfig.json"', 'tsconfig = "tsconfig.json"\nroots = []'),
         encoding="utf-8",
     )
-    with pytest.raises(
-        settings_module.SettingsError, match=r"\[structure\.typescript\] has unknown"
-    ):
+    with pytest.raises(SettingsError, match=r"\[structure\.typescript\] has unknown"):
         settings_module.load_settings(tmp_path)
 
 
 def test_a_module_inside_its_one_readers_folder_already_sits_under_its_owner(
     settings_module: ModuleType,
 ) -> None:
-    rules = sys.modules["lib.structure.import_rules"]
+    rules = import_rules
     layering = settings_module.Layering(
         "[structure.typescript].tier_modules",
         ("model", "entry"),

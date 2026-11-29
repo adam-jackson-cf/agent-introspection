@@ -4,11 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.script_loader import load_script as _load
+from gates.dependency import lock_parity
+from gates.proof import skill_metadata
+from gates.python_quality import suppressions, type_check
+from gates.test_evidence import subprocess_timeouts
 
 
 def test_timeout_none_counts_as_missing(tmp_path: Path) -> None:
-    checker = _load("check-test-subprocess-timeouts")
+    checker = subprocess_timeouts
     source = tmp_path / "test_x.py"
     source.write_text(
         "import subprocess\n"
@@ -37,7 +40,7 @@ def _lock_fixture(tmp_path: Path, specifier: str) -> Path:
 
 
 def test_lock_parity_detects_specifier_change(tmp_path: Path) -> None:
-    checker = _load("check-lock-parity")
+    checker = lock_parity
     assert checker.check_python(_lock_fixture(tmp_path, ">=2.0")) == []
     problems = checker.check_python(_lock_fixture(tmp_path, ">=1.0"))
     assert len(problems) == 1
@@ -45,7 +48,7 @@ def test_lock_parity_detects_specifier_change(tmp_path: Path) -> None:
 
 
 def test_lock_parity_detects_marker_change(tmp_path: Path) -> None:
-    checker = _load("check-lock-parity")
+    checker = lock_parity
     pyproject = _lock_fixture(tmp_path, ">=2.0")
     pyproject.write_text(
         '[project]\nname = "demo"\nversion = "1.0"\n'
@@ -66,7 +69,7 @@ def test_lock_parity_detects_marker_change(tmp_path: Path) -> None:
 
 
 def test_mypy_coverage_accepts_dot_dot_slash_and_globs(tmp_path: Path) -> None:
-    checker = _load("check-python-mypy")
+    checker = type_check
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg/a.py").write_text("", encoding="utf-8")
     (tmp_path / "b.py").write_text("", encoding="utf-8")
@@ -77,7 +80,7 @@ def test_mypy_coverage_accepts_dot_dot_slash_and_globs(tmp_path: Path) -> None:
 
 
 def test_suppressions_report_each_comment_with_its_line() -> None:
-    checker = _load("check-python-suppressions")
+    checker = suppressions
     source = 'import os  # noqa: F401\nTEXT = "# noqa"\nvalue = 1  # type: ignore[assignment]\n'
     assert checker.comment_findings("src/a.py", source) == [
         "src/a.py:1: RUFF.IGNORES: suppression comment '# noqa: F401'; "
@@ -88,7 +91,7 @@ def test_suppressions_report_each_comment_with_its_line() -> None:
 
 
 def test_suppressions_fail_on_source_that_cannot_be_tokenized() -> None:
-    checker = _load("check-python-suppressions")
+    checker = suppressions
     [finding] = checker.comment_findings("src/a.py", 'TEXT = """open\n')
     assert finding.startswith("src/a.py: RUFF.IGNORES: cannot be tokenized")
 
@@ -102,7 +105,7 @@ def _suppression_repo(tmp_path: Path, settings: str) -> Path:
 
 
 def test_suppressions_reject_every_ignore_setting(tmp_path: Path) -> None:
-    checker = _load("check-python-suppressions")
+    checker = suppressions
     config = _suppression_repo(
         tmp_path,
         '[tool.ruff.lint]\nignore = ["E501"]\n\n'
@@ -120,7 +123,7 @@ def test_suppressions_reject_every_ignore_setting(tmp_path: Path) -> None:
 
 
 def test_suppressions_reject_an_exclude_that_hides_maintained_code(tmp_path: Path) -> None:
-    checker = _load("check-python-suppressions")
+    checker = suppressions
     config = _suppression_repo(
         tmp_path, '[tool.ruff]\nexclude = [".venv", "tests/fixtures/", "src/pkg"]\n'
     )
@@ -142,12 +145,12 @@ def test_suppressions_reject_an_exclude_that_hides_maintained_code(tmp_path: Pat
     ],
 )
 def test_ruff_exclude_patterns_match_like_ruff(pattern: str, relpath: str, matches: bool) -> None:
-    checker = _load("check-python-suppressions")
+    checker = suppressions
     assert checker.ruff_pattern_matches(pattern, relpath) is matches
 
 
 def test_suppressions_pass_a_clean_repository_and_check_named_files(tmp_path: Path) -> None:
-    checker = _load("check-python-suppressions")
+    checker = suppressions
     config = _suppression_repo(tmp_path, '[tool.ruff]\nexclude = [".venv"]\n')
     named = tmp_path / "named.py"
     named.write_text("import os  # ruff: noqa\n", encoding="utf-8")
@@ -156,7 +159,7 @@ def test_suppressions_pass_a_clean_repository_and_check_named_files(tmp_path: Pa
 
 
 def test_mypy_exclude_must_not_hide_maintained_code(tmp_path: Path) -> None:
-    checker = _load("check-python-mypy")
+    checker = type_check
     (tmp_path / "src/pkg").mkdir(parents=True)
     (tmp_path / "src/pkg/module.py").write_text("", encoding="utf-8")
     config = tmp_path / "pyproject.toml"
@@ -168,7 +171,7 @@ def test_mypy_exclude_must_not_hide_maintained_code(tmp_path: Path) -> None:
 
 
 def test_mypy_reports_an_uncovered_maintained_file(tmp_path: Path) -> None:
-    checker = _load("check-python-mypy")
+    checker = type_check
     (tmp_path / "src").mkdir()
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/tool.py").write_text("", encoding="utf-8")
@@ -181,7 +184,7 @@ def test_mypy_reports_an_uncovered_maintained_file(tmp_path: Path) -> None:
 
 
 def test_skill_metadata_uses_real_yaml(tmp_path: Path) -> None:
-    checker = _load("check-skill-metadata")
+    checker = skill_metadata
     schema = checker.load_schema(
         Path(__file__).parents[1] / ".agents" / "skill-metadata.schema.json"
     )
@@ -215,7 +218,7 @@ def test_skill_metadata_uses_real_yaml(tmp_path: Path) -> None:
 def test_an_unbounded_or_non_positive_process_call_is_reported(
     tmp_path: Path, source: str, expected: str
 ) -> None:
-    checker = _load("check-test-subprocess-timeouts")
+    checker = subprocess_timeouts
     path = tmp_path / "test_x.py"
     path.write_text(source, encoding="utf-8")
     (problem,) = checker.check_file(path)
@@ -224,7 +227,7 @@ def test_an_unbounded_or_non_positive_process_call_is_reported(
 
 
 def test_a_bounded_async_process_wait_is_accepted(tmp_path: Path) -> None:
-    checker = _load("check-test-subprocess-timeouts")
+    checker = subprocess_timeouts
     path = tmp_path / "test_x.py"
     path.write_text(
         "import asyncio\nasync def go() -> None:\n"
@@ -239,6 +242,6 @@ def test_a_bounded_async_process_wait_is_accepted(tmp_path: Path) -> None:
     [("passing/bounded.test.ts", 0), ("violating/unbounded.test.ts", 1)],
 )
 def test_a_bun_process_call_needs_a_timeout_option(name: str, problems: int) -> None:
-    checker = _load("check-test-subprocess-timeouts")
+    checker = subprocess_timeouts
     path = Path(__file__).parent / "fixtures" / "proofs" / "tests.subprocess-timeouts" / name
     assert len(checker.check_file(path)) == problems

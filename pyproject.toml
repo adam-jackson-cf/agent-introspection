@@ -37,7 +37,7 @@ markers = [
 ]
 testpaths = ["tests"]
 norecursedirs = ["tests/fixtures"]
-pythonpath = ["src", "scripts", "."]
+pythonpath = ["src", "."]
 filterwarnings = ["error::ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.coverage.report]
@@ -93,7 +93,7 @@ select = [
     "PLR0917",
 ]
 [tool.ruff.lint.isort]
-known-first-party = ["agent_introspection", "lib", "tests"]
+known-first-party = ["agent_introspection", "gates", "scripts", "tests"]
 force-single-line = false
 combine-as-imports = true
 split-on-trailing-comma = true
@@ -120,8 +120,8 @@ python_version = "3.12"
 strict = true
 warn_unused_ignores = true
 follow_imports = "normal"
-mypy_path = ["src", "scripts"]
+mypy_path = ["src", "."]
 explicit_package_bases = true
-files = ["src", "scripts", "tests"]
+files = ["src", "gates", "scripts", "tests"]
 show_error_codes = true
 exclude = ["^tests/fixtures/"]

@@ -12,9 +12,9 @@ The `agent-introspection dashboard install|status|remove` commands that run the 
 
 Run `agent-introspection dashboard install --repo <checkout>` on the SigNoz host. macOS uses a launchd agent (`dev.agent-introspection.dashboard`); Linux uses a systemd user unit (`agent-introspection-dashboard`). The service logs to `dashboard.log` beside the sync log. `setup` runs `install` unless given `--no-dashboard`.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. After `setup`, the lever checks that the service started and answers on its port. The `dashboard-remove` step runs `agent-introspection dashboard remove`.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. After `setup`, the lever checks that the service started and answers on its port. The `dashboard-remove` step runs `agent-introspection dashboard remove`.
 
 Outcome tests: [tests/test_dashboard_service.py](../../tests/test_dashboard_service.py).
 

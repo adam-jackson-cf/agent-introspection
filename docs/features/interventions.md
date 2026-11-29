@@ -13,9 +13,9 @@ The Findings and fixes view of the dashboard, in its Learning group.
 
 The dashboard listens on `127.0.0.1` at `[dashboard] port` in the agent-introspection config (default 4173). Open `http://127.0.0.1:<port>/interventions` in a browser, or pick Findings and fixes under Learning in the navigation. From a terminal, `agent-introspection dashboard view interventions` prints what the page shows as JSON.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox, serves the dashboard on a free port, and saves this view's `/api/view` response as `state/verify/view-interventions.json` in the evidence directory. The [install journey](../../tests/journeys/test_install_journey.py) drives it and checks that the response has no errors.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox, serves the dashboard on a free port, and saves this view's `/api/view` response as `state/verify/view-interventions.json` in the evidence directory. The [install journey](../../tests/journeys/test_install_journey.py) drives it and checks that the response has no errors.
 
 Outcome tests: [dashboard/server/interventions.test.ts](../../dashboard/server/interventions.test.ts), [dashboard/src/views/Interventions.test.ts](../../dashboard/src/views/Interventions.test.ts).
 

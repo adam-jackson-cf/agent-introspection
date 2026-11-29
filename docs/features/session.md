@@ -14,9 +14,9 @@ The drill-down into one session that exemplar tables link to.
 
 The dashboard listens on `127.0.0.1` at `[dashboard] port` in the agent-introspection config (default 4173). Follow a session link from an exemplar table, or open `http://127.0.0.1:<port>/session?harness=<harness>&session=<id>`. From a terminal, `agent-introspection dashboard session <harness> <id>` prints it as JSON.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and serves the dashboard on a free port; the [install journey](../../tests/journeys/test_install_journey.py) drives it. The lever never calls `/api/session`, so it does not prove this page.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and serves the dashboard on a free port; the [install journey](../../tests/journeys/test_install_journey.py) drives it. The lever never calls `/api/session`, so it does not prove this page.
 
 Outcome tests: [dashboard/server.test.ts](../../dashboard/server.test.ts), [dashboard/src/app-state.test.ts](../../dashboard/src/app-state.test.ts).
 

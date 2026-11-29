@@ -14,7 +14,7 @@ _SCRIPTS = Path(__file__).parents[1] / "scripts"
 _STUB = """#!/bin/sh
 printf '%s %s\\n' "$(basename "$0")" "$*" >>"$STUB_CALLS"
 case "$*" in
-  *list-python-scope.py*) printf 'module.py\\000' ;;
+  *gates.python_quality.scope*) printf 'module.py\\000' ;;
 esac
 exit 0
 """
@@ -136,7 +136,7 @@ def test_the_fix_script_is_the_only_route_that_rewrites_files(gate_repo: Path) -
 
     assert result.returncode == 0, result.stderr
     assert _calls(gate_repo) == [
-        "uv run python scripts/list-python-scope.py",
+        "uv run python -m gates.python_quality.scope",
         "uv run ruff format --force-exclude module.py",
         "uv run ruff check --fix --force-exclude module.py",
         "bun run --cwd dashboard format",

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from tests.support.script_loader import load_script
+from gates.test_evidence import tiers as checker
 
-checker = load_script("check-test-tiers")
 EVERYTHING = [
     "tests/test_a.py::test_one",
     "tests/test_a.py::test_two",

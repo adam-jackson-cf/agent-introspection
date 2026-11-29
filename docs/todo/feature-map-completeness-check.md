@@ -11,9 +11,9 @@ doctor, facts, hooks and spool, harness, producers) has no feature document.
 
 ## Evidence
 
-- `scripts/check-verification-surface.py:78-113`: checks the four H2 sections, relative links and a test
+- `gates/test_evidence/verification_surface.py:78-113`: checks the four H2 sections, relative links and a test
   link per document, and that at least one document exists.
-- `scripts/check-verification-surface.py` never reads `dashboard/src/routes.tsx` `NAV_GROUPS` or the CLI
+- `gates/test_evidence/verification_surface.py` never reads `dashboard/src/routes.tsx` `NAV_GROUPS` or the CLI
   parsers.
 
 ## Proposed change

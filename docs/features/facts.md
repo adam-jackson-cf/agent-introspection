@@ -14,9 +14,9 @@ The `agent-introspection facts` commands that build the facts store in SigNoz's 
 
 `setup` runs `install`, `backfill` and `schedule install`. Run the others by hand on the SigNoz host. `sync --log` writes its summary and errors to the rotated sync log instead of stdout.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `facts-verify` and `facts-sync` steps run those commands, and the lever checks that a hook record reached the facts store. The `schedule-remove` step removes the schedule.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `facts-verify` and `facts-sync` steps run those commands, and the lever checks that a hook record reached the facts store. The `schedule-remove` step removes the schedule.
 
 Outcome tests: [tests/test_facts.py](../../tests/test_facts.py), [tests/test_cli_sync.py](../../tests/test_cli_sync.py), [tests/test_facts_schedule.py](../../tests/test_facts_schedule.py).
 

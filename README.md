@@ -131,7 +131,7 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
 1. Activate [mise](https://mise.jdx.dev) in your shell, then run `mise trust` and
    `mise install` in the checkout, so `bun` resolves to the pinned 1.3.0. With another
    Bun, the T1 time budget finds no approved machine entry and only reports timing.
-   `uv run python scripts/check-test-budget.py --print-machine-id` prints the id it
+   `uv run python -m gates.test_evidence.budget --print-machine-id` prints the id it
    looks up.
 2. Docker is needed only for the gate's `install` mode.
 3. Run `bash scripts/run-ci-quality-gates.sh hook` before you commit. The commit hook

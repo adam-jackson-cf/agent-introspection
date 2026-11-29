@@ -12,7 +12,7 @@ import pytest
 pytestmark = pytest.mark.boundary
 
 _REPO = Path(__file__).parents[1]
-_VALIDATOR = _REPO / "scripts" / "validate-rule-coverage.py"
+_VALIDATOR = _REPO / "gates" / "proof" / "validate_rule_coverage.py"
 _CASES: dict[str, Any] = json.loads(
     (_REPO / "tests" / "fixtures" / "proofs" / "validator-conformance" / "cases.json").read_text(
         encoding="utf-8"

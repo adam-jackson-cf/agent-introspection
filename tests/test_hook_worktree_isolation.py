@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.script_loader import REPO_ROOT
+from tests.support.repo_paths import REPO_ROOT
 
 pytestmark = pytest.mark.boundary
 

@@ -1,36 +1,16 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-_SCRIPTS = Path(__file__).parents[1] / "scripts"
+from gates.proof import settings
+from gates.test_evidence import budget, run_report
 
 
-def _lib(name: str) -> ModuleType:
-    if str(_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(_SCRIPTS))
-    __import__(f"lib.{name}")
-    return sys.modules[f"lib.{name}"]
-
-
-def _script(name: str) -> ModuleType:
-    _lib("run_evidence")
-    module_name = name.replace("-", "_")
-    spec = importlib.util.spec_from_file_location(module_name, _SCRIPTS / f"{name}.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _reports(seconds: list[float], wall: float) -> list[object]:
-    evidence = _lib("run_evidence")
+def _reports(seconds: list[float], wall: float) -> list[run_report.RunReport]:
+    evidence = run_report
     cases = tuple(
         evidence.CaseRecord(f"tests/test_a.py::test_case_{index}", "passed", "", value, 0)
         for index, value in enumerate(seconds)
@@ -38,18 +18,18 @@ def _reports(seconds: list[float], wall: float) -> list[object]:
     return [evidence.RunReport("t1", "pytest", 100.0, wall, cases)]
 
 
-def _limits(checker: ModuleType) -> object:
-    return checker.Limits(wall_seconds=10.0)
+def _limits(checker: ModuleType) -> budget.Limits:
+    return budget.Limits(wall_seconds=10.0)
 
 
 def test_a_run_within_the_approved_limit_passes() -> None:
-    checker = _script("check-test-budget")
+    checker = budget
 
     assert checker.judge(_reports([0.1, 0.9], 4.0), _limits(checker), "machine") == []
 
 
 def test_a_run_over_the_wall_limit_names_the_rule_and_machine() -> None:
-    checker = _script("check-test-budget")
+    checker = budget
 
     problems = checker.judge(_reports([0.1], 12.5), _limits(checker), "machine")
 
@@ -60,7 +40,7 @@ def test_a_run_over_the_wall_limit_names_the_rule_and_machine() -> None:
 
 
 def test_machine_limits_are_read_for_the_probed_machine() -> None:
-    checker = _script("check-test-budget")
+    checker = budget
     entry = {
         "id": "m1",
         "wall_limit_s": 30,
@@ -73,7 +53,7 @@ def test_machine_limits_are_read_for_the_probed_machine() -> None:
 
 
 def test_an_unknown_machine_has_no_limits() -> None:
-    checker = _script("check-test-budget")
+    checker = budget
 
     assert checker.machine_limits({}, "m1") is None
 
@@ -87,16 +67,15 @@ def test_an_unknown_machine_has_no_limits() -> None:
     ],
 )
 def test_invalid_machine_limits_are_rejected(entry: dict[str, object], message: str) -> None:
-    checker = _script("check-test-budget")
-    settings = _lib("proofs_settings")
+    checker = budget
 
     with pytest.raises(settings.SettingsError, match=message):
         checker.machine_limits({"test_budget": {"machine": [entry]}}, "m1")
 
 
 def test_a_stale_or_wrong_tier_report_is_rejected(tmp_path: Path) -> None:
-    checker = _script("check-test-budget")
-    evidence = _lib("run_evidence")
+    checker = budget
+    evidence = run_report
     stale = tmp_path / "t1.json"
     other = tmp_path / "t2.json"
     evidence.write_report(evidence.RunReport("t1", "pytest", 100.0, 1.0, ()), stale)

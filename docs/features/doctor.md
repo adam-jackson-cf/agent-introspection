@@ -12,9 +12,9 @@ The `agent-introspection doctor` command: read-only checks of every part of the 
 
 Run `agent-introspection doctor`. Each check is `pass`, `warn`, `fail`, `off` or `info`. The JSON report goes to stdout; every check that is not a pass, with its fix, goes to stderr. `setup` runs doctor as its last step.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `doctor` step runs `agent-introspection doctor` and checks that no check fails.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `doctor` step runs `agent-introspection doctor` and checks that no check fails.
 
 Outcome tests: [tests/test_doctor.py](../../tests/test_doctor.py), [tests/test_doctor_harness.py](../../tests/test_doctor_harness.py).
 

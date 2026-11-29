@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from tests.support.script_loader import CANARIES, REPO_ROOT, load_script
+from gates.test_evidence import placement as checker
+from tests.support.repo_paths import CANARIES, REPO_ROOT
 
-checker = load_script("check-test-placement")
 LAYOUT = checker.load_layout(REPO_ROOT)
 
 

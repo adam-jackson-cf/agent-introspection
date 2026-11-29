@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.script_loader import SCRIPTS
+from tests.support.repo_paths import REPO_ROOT
 
 pytestmark = pytest.mark.boundary
 
@@ -44,6 +44,7 @@ def _run(repo: Path, *command: str) -> subprocess.CompletedProcess[str]:
         env={
             **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
             "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": str(REPO_ROOT),
         },
     )
 
@@ -59,8 +60,8 @@ def _write(repo: Path, path: str, text: str) -> None:
     target.write_text(text, encoding="utf-8")
 
 
-def _check(repo: Path, script: str, event: str) -> subprocess.CompletedProcess[str]:
-    return _run(repo, sys.executable, str(SCRIPTS / script), "--repo", ".", event)
+def _check(repo: Path, module: str, event: str) -> subprocess.CompletedProcess[str]:
+    return _run(repo, sys.executable, "-m", f"gates.test_evidence.{module}", "--repo", ".", event)
 
 
 @pytest.fixture
@@ -84,9 +85,9 @@ def repo(tmp_path: Path) -> Path:
 def test_a_staged_pragma_fails_the_commit_and_an_unstaged_one_waits(repo: Path) -> None:
     _write(repo, "src/app.py", f"VALUE = 1  {PRAGMA}\n")
 
-    assert _check(repo, "check-coverage-ratchet.py", "--staged").returncode == 0
+    assert _check(repo, "coverage_ratchet", "--staged").returncode == 0
     _git(repo, "add", "-A")
-    staged = _check(repo, "check-coverage-ratchet.py", "--staged")
+    staged = _check(repo, "coverage_ratchet", "--staged")
 
     assert staged.returncode == 1
     assert "src/app.py:1: TEST.coverage-ratchet" in staged.stderr
@@ -96,8 +97,8 @@ def test_a_committed_floor_drop_fails_against_the_merge_base(repo: Path) -> None
     _write(repo, "pyproject.toml", PYPROJECT.replace("85", "80"))
     _git(repo, "commit", "-q", "-am", "lower the floor")
 
-    staged = _check(repo, "check-coverage-ratchet.py", "--staged")
-    merged = _check(repo, "check-coverage-ratchet.py", "--merge-base")
+    staged = _check(repo, "coverage_ratchet", "--staged")
+    merged = _check(repo, "coverage_ratchet", "--merge-base")
 
     assert staged.returncode == 0, staged.stderr
     assert merged.returncode == 1
@@ -107,11 +108,11 @@ def test_a_committed_floor_drop_fails_against_the_merge_base(repo: Path) -> None
 def test_a_staged_test_without_a_behaviour_name_fails_growth(repo: Path) -> None:
     _write(repo, "tests/test_extra.py", "def test_works():\n    assert 2 == 2\n")
 
-    unstaged = _check(repo, "check-test-growth.py", "--staged")
+    unstaged = _check(repo, "growth", "--staged")
     _git(repo, "add", "-A")
-    staged = _check(repo, "check-test-growth.py", "--staged")
+    staged = _check(repo, "growth", "--staged")
     _git(repo, "commit", "-q", "-m", "add a test")
-    merged = _check(repo, "check-test-growth.py", "--merge-base")
+    merged = _check(repo, "growth", "--merge-base")
 
     assert unstaged.returncode == 0, unstaged.stderr
     assert staged.returncode == 1
@@ -125,7 +126,7 @@ def test_a_staged_test_only_change_to_an_identity_artefact_fails(repo: Path) -> 
     _write(repo, "tests/test_app.py", "def test_value_is_one():\n    assert 1 == 1 + 0\n")
     _git(repo, "add", "-A")
 
-    staged = _check(repo, "check-identity-artefacts.py", "--staged")
+    staged = _check(repo, "identity_artefacts", "--staged")
 
     assert staged.returncode == 1
     assert "schema.sql: TEST.identity-artefacts" in staged.stderr
@@ -134,11 +135,11 @@ def test_a_staged_test_only_change_to_an_identity_artefact_fails(repo: Path) -> 
 def test_a_staged_golden_change_needs_a_staged_record_entry(repo: Path) -> None:
     _write(repo, "tests/golden.json", '{"a": 1}\n')
     _git(repo, "add", "-A")
-    missing = _check(repo, "check-golden-changes.py", "--staged")
+    missing = _check(repo, "golden_changes", "--staged")
     _write(repo, "docs/golden-changes.md", "# Golden changes\n\n- tests/golden.json: adds a\n")
-    unstaged_record = _check(repo, "check-golden-changes.py", "--staged")
+    unstaged_record = _check(repo, "golden_changes", "--staged")
     _git(repo, "add", "-A")
-    recorded = _check(repo, "check-golden-changes.py", "--staged")
+    recorded = _check(repo, "golden_changes", "--staged")
 
     assert missing.returncode == 1
     assert "tests/golden.json: TEST.golden-change-record" in missing.stderr

@@ -16,7 +16,7 @@ The `agent-introspection candidates` and `proposal` commands behind the fix cycl
 
 Run the commands on the machine that holds the workflow store (`INTROSPECTION_WORKFLOW_DB`). Findings come from `facts findings` and from each `facts sync`. The `introspection-improvement` skill walks the whole cycle, and the [Interventions view](interventions.md) shows the results when `[experimental]` turns it on.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
 The lever does not run these commands; the [install journey](../../tests/journeys/test_install_journey.py) covers install, not the fix cycle.
 

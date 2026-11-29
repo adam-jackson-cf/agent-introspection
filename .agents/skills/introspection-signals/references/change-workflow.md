@@ -48,9 +48,9 @@ shows them per harness for the machine.
    come only from the registry. Wrap a panel of a signal some harness does not emit in
    a visibility check, so it renders only where every enabled harness reaches it.
 5. **Apply**:
-   - `uv run python scripts/render-harnesses.py` when the registry's `[harnesses]`
+   - `uv run python scripts/render_harnesses.py` when the registry's `[harnesses]`
      table changed (regenerates `dashboard/src/harnesses.generated.ts`, which carries no
-     header naming its origin; `render-harnesses.py --check` and a test fail when it
+     header naming its origin; `render_harnesses.py --check` and a test fail when it
      drifts);
    - check that the dashboard's Glossary and Pipeline pages show the changed signal
      with the registry's question, unit, formula, and per-harness cells;
@@ -74,8 +74,8 @@ signal has a route or a recorded reason, or the user has decided which signals t
 exclude (exclusion removes a signal for every harness).
 
 The harness identity lists are generated from the registry's `[harnesses]` table;
-never edit them by hand: `scripts/render-harnesses.py` is their only source.
-`uv run python scripts/render-harnesses.py` regenerates
+never edit them by hand: `scripts/render_harnesses.py` is their only source.
+`uv run python scripts/render_harnesses.py` regenerates
 `dashboard/src/harnesses.generated.ts` (`HARNESSES`, `HARNESS_LABEL`, and the services
 list that `contracts.ts`, `format.ts`, and `pipeline.ts` import). The
 projections' service lists (`{services}` in `select_spans.sql` and `select_logs.sql`)

@@ -13,9 +13,9 @@ The `agent-introspection harness` commands that list, configure and preview prod
 
 `setup` runs `configure` for each enabled harness. Run the commands by hand to add a harness later or to undo its hooks. `configure` and `remove-hooks` take `--dry-run` and `--root PATH` for an extra config directory, such as another Codex home.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. After `setup`, the lever checks that Claude Code hooks and Codex export are configured. The `remove-hooks` step checks that the hooks are gone and the export settings stay.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. After `setup`, the lever checks that Claude Code hooks and Codex export are configured. The `remove-hooks` step checks that the hooks are gone and the export settings stay.
 
 Outcome tests: [tests/test_harness_config.py](../../tests/test_harness_config.py).
 

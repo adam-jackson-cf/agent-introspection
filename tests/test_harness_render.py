@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from agent_introspection import facts
-from lib.harness_render import render_harnesses
+from scripts.render_harnesses import render_harnesses
 
 _REGISTRY = facts.Registry(signals=[], routes=[], support=[], strays=[], excluded=[])
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -9,16 +8,18 @@ from typing import Any
 
 import pytest
 
+from gates.proof.settings import SettingsError
+from gates.python_quality import settings as quality_settings
+
 pytestmark = pytest.mark.boundary
 
 REPO_ROOT = Path(__file__).parents[1]
-SCRIPTS = REPO_ROOT / "scripts"
 PROOF_FIXTURES = REPO_ROOT / "tests/fixtures/proofs"
 
 
-def _run(script: str, *args: str) -> subprocess.CompletedProcess[str]:
+def _run(module: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-B", str(SCRIPTS / script), *args],
+        [sys.executable, "-B", "-m", f"gates.python_quality.{module}", *args],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -34,21 +35,9 @@ def _write_module(root: Path, relpath: str, body: str) -> Path:
     return module
 
 
-def _load_settings_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "python_quality_settings", SCRIPTS / "lib/python_quality_settings.py"
-    )
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture(scope="module")
 def settings_module() -> ModuleType:
-    return _load_settings_module()
+    return quality_settings
 
 
 @pytest.fixture
@@ -68,14 +57,14 @@ def test_repository_settings_parse_with_every_key(settings_module: ModuleType) -
 def test_settings_reject_a_missing_key(settings_module: ModuleType, table: dict[str, Any]) -> None:
     del table["class_max_lines"]
 
-    with pytest.raises(settings_module.SettingsError, match="class_max_lines is missing"):
+    with pytest.raises(SettingsError, match="class_max_lines is missing"):
         settings_module.parse_python_quality(table)
 
 
 def test_settings_reject_an_unknown_key(settings_module: ModuleType, table: dict[str, Any]) -> None:
     table["max_public_methods"] = 20
 
-    with pytest.raises(settings_module.SettingsError, match="unknown keys max_public_methods"):
+    with pytest.raises(SettingsError, match="unknown keys max_public_methods"):
         settings_module.parse_python_quality(table)
 
 
@@ -94,13 +83,13 @@ def test_settings_reject_a_mistyped_value(
 ) -> None:
     table[key] = value
 
-    with pytest.raises(settings_module.SettingsError, match=key):
+    with pytest.raises(SettingsError, match=key):
         settings_module.parse_python_quality(table)
 
 
 @pytest.mark.parametrize(
     "script",
-    ["check-python-scalability.py", "check-python-quality.py", "check-python-fanout.py"],
+    ["scalability", "code_rules", "fanout"],
 )
 def test_unknown_path_filter_fails_with_diagnostic(script: str) -> None:
     result = _run(script, "does/not/exist")
@@ -112,9 +101,9 @@ def test_unknown_path_filter_fails_with_diagnostic(script: str) -> None:
 @pytest.mark.parametrize(
     ("script", "fixture", "rule"),
     [
-        ("check-python-quality.py", "python.quality/PYQ200/violating", "PYQ200"),
-        ("check-python-scalability.py", "python.scalability/PYS250/violating", "PYS250"),
-        ("check-python-fanout.py", "python.fanout/FANOUT.general/violating", "FANOUT.general"),
+        ("code_rules", "python.quality/PYQ200/violating", "PYQ200"),
+        ("scalability", "python.scalability/PYS250/violating", "PYS250"),
+        ("fanout", "python.fanout/FANOUT.general/violating", "FANOUT.general"),
     ],
 )
 def test_an_excluded_fixture_passed_explicitly_is_still_judged(
@@ -133,7 +122,7 @@ def test_test_modules_get_no_subprocess_exemption(tmp_path: Path) -> None:
         "import subprocess\n\n\ndef test_runs() -> None:\n    subprocess.run(['true'])\n",
     )
 
-    result = _run("check-python-quality.py", str(module))
+    result = _run("code_rules", str(module))
 
     assert result.returncode == 1
     assert "tests/test_runner.py:5: PYQ220: subprocess.run in test_runs" in result.stderr
@@ -153,7 +142,7 @@ def test_test_modules_get_no_subprocess_exemption(tmp_path: Path) -> None:
 def test_quality_flags_aliased_and_alternative_subprocess_calls(tmp_path: Path, body: str) -> None:
     module = _write_module(tmp_path, "src/pkg/scan.py", body)
 
-    result = _run("check-python-quality.py", str(module))
+    result = _run("code_rules", str(module))
 
     assert result.returncode == 1
     assert "PYQ220" in result.stderr
@@ -166,7 +155,7 @@ def test_loop_depth_limit_comes_from_settings(tmp_path: Path, depth: int, expect
 
     module = _write_module(tmp_path, "src/pkg/loops.py", body)
 
-    result = _run("check-python-scalability.py", str(module))
+    result = _run("scalability", str(module))
 
     assert result.returncode == expected, result.stdout
     if expected:
@@ -178,7 +167,7 @@ def test_fanout_limit_comes_from_settings(tmp_path: Path, imports: int, expected
     body = "".join(f"import thirdparty_{index}\n" for index in range(imports))
     module = _write_module(tmp_path, "src/pkg/wide.py", body)
 
-    result = _run("check-python-fanout.py", str(module))
+    result = _run("fanout", str(module))
 
     assert result.returncode == expected, result.stderr
     if expected:
@@ -190,7 +179,7 @@ def test_fanout_limit_comes_from_settings(tmp_path: Path, imports: int, expected
 def test_fanout_reports_an_unparsable_module_instead_of_crashing(tmp_path: Path) -> None:
     module = _write_module(tmp_path, "src/pkg/broken.py", "def broken(:\n")
 
-    result = _run("check-python-fanout.py", str(module))
+    result = _run("fanout", str(module))
 
     assert result.returncode == 1
     assert "src/pkg/broken.py:1: FANOUT.general: could not parse Python file" in result.stderr
