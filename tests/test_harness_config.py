@@ -501,13 +501,13 @@ def test_omp_dotenv_lines_are_updated_in_place(
 
 
 def test_every_harness_exports_to_the_configured_collector_over_one_transport(
-    capsys: pytest.CaptureFixture[str], home: Path, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], home: Path, tmp_path: Path, fake_omp: FakeOmp
 ) -> None:
     endpoint = "http://127.0.0.1:14318"
     config = config_file(tmp_path, f'[signoz]\notlp_endpoint = "{endpoint}"\n')
 
     results = [
-        run_harness(capsys, config, "configure", key, "--dry-run")[0]
+        run_harness(capsys, config, "configure", key, "--dry-run", omp=fake_omp.program)[0]
         for key in ("claude-code", "codex", "omp")
     ]
 
