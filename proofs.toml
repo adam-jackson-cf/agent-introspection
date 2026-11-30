@@ -895,7 +895,7 @@ status = "gate"
 
 [[claim.canary]]
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "test_mocking", "{fixture}"]
-passing = "tests/fixtures/proofs/tests.mocking/passing/test_fakes_a_seam.py"
+passing = "tests/fixtures/proofs/tests.mocking/passing/test_passes_a_substitute_in.py"
 violating = "tests/fixtures/proofs/tests.mocking/violating/test_patches_owned_code.py"
 expect = "TEST.no-self-mocking"
 rule = "TEST.no-self-mocking"
@@ -1637,7 +1637,6 @@ test_like_patterns = [
   "**/__tests__/**",
 ]
 test_marker_tokens = ["jest", "pytest", "test", "testing", "tests", "vitest"]
-adapter_seams = []
 
 [layout.test_names]
 ignored = ["test", "tests", "spec"]

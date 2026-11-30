@@ -53,10 +53,12 @@ Complements Ruff `pep8-naming`; does not replace deterministic lint checks.
   folder names follow `proofs.toml` `[structure]` naming, like every other path.
 - A function that starts a process does only that and is listed in `proofs.toml`
   `[python_quality.subprocess_wrappers]`.
-- Tests substitute only the adapter seams in `proofs.toml` `[layout]` `adapter_seams`. A
-  new third-party call gets a one-call seam function and a seams entry; a test of the
-  seam itself is T2 against the real third party. Product code takes no test-only
-  parameters or environment flags.
+- Tests pass substitutes through production inputs (a parameter with a production default,
+  or a field on an existing options or probes object); never patch owned code, adapters
+  included (`TEST.no-self-mocking`, `gates/test_evidence/mocking.py`). A new third-party
+  call gets a one-call owned adapter that the code under test receives through such an
+  input; a test of the adapter itself is T2 against the real third party. Product code
+  takes no test-only parameters or environment flags.
 - A test file holds one tier: T1 files are untagged and start no process or socket; T2
   files set a module-level `pytestmark = pytest.mark.boundary`; journeys under
   `tests/journeys/` and tests that need a ClickHouse container add `deferred` (dashboard

@@ -22,7 +22,7 @@ description: "Use when writing, changing, moving or deleting tests in agent-intr
 - T3: no tests yet; ask the user where the first one goes.
 - Public entry points: agent_introspection: the `agent-introspection` CLI (`agent_introspection.cli:main`) and the package's modules; dashboard: the HTTP app `createApp` in `dashboard/server.ts`.
 - Layout: flat `tests/test_<area>_*.py` files and journeys in `tests/journeys/test_*.py`; dashboard tests beside their code as `*.test.ts`, `*.test.tsx` and `*.deferred.ts` (`proofs.toml` `[layout] test_file_patterns`). Fixtures: `tests/conftest.py` (`isolated_home`, `fake_omp`, `open_workflow`, `collector`, `inbox`). Support code: `tests/support/` and `dashboard/server/test-fixtures.ts`.
-- Production inputs: parameters with production defaults, such as a clock argument; process runners and third-party clients are the one-call seam functions listed in `proofs.toml` `[layout] adapter_seams`.
+- Production inputs: parameters with production defaults, such as a clock argument, or fields on an existing options or probes object, such as `spool.SpoolAccess`; pass substitutes for process runners and third-party clients through them and never patch owned code (`TEST.no-self-mocking`).
 - Name tests like `test_failed_decisions_are_recorded_with_a_reason_and_retried_later`.
 - Coverage: floors in `pyproject.toml` `[tool.coverage.report]`: `fail_under = 85` (T1 pytest). Per-test limits: none configured.
 - Boundary launch: `subprocess.run([...], capture_output=True, text=True, timeout=<seconds>, check=False)` inside a one-call wrapper listed for its file in `proofs.toml` `[python_quality.subprocess_wrappers]`, such as `_run_activity_shim` in `tests/test_hooks_runtime_scripts.py`.
@@ -47,7 +47,6 @@ description: "Use when writing, changing, moving or deleting tests in agent-intr
 
 ## Repository decisions
 
-- Mechanism gap, not installed: the rule against mocking, stubbing, faking or runtime-patching this repository's own code. The enforced `TEST.no-self-mocking` check (`gates/test_evidence/mocking.py`) lets tests runtime-patch the owned functions listed in `proofs.toml` `[layout] adapter_seams`, so adopting the rule needs a gate change; tests keep substituting only those seams until the owner decides (owner follow-up, 2026-11-29).
 - Not installed: the property-tests runbook (no property library; `TEST.property-seed` is approved as not applicable) (owner, 2026-11-28).
 - Deferred T2: `tests/journeys/test_install_journey.py::test_a_new_machine_installs_and_every_dashboard_view_answers`; runs with the CI `install` job; approval in `proofs.toml`.
 - Deferred T2: `tests/test_command_shape_parity.py::test_sql_fragment_matches_the_python_shape_for_every_fixture_case`; runs with the CI `install` job; approval in `proofs.toml`.
