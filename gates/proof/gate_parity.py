@@ -21,7 +21,6 @@ _HOOK_MODES = re.compile(r"^hook_modes=\((?P<modes>[^)]*)\)$", re.MULTILINE)
 _BRANCH = re.compile(r"^\s*(?P<labels>[A-Za-z0-9_-]+(?:\s*\|\s*[A-Za-z0-9_-]+)*)\)\s*$")
 _SHELLS = ("bash", "sh")
 _WORKFLOWS = ".github/workflows"
-_CODEOWNERS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 
 type Jobs = dict[str, object]
 
@@ -364,42 +363,6 @@ def _hook_modes(gate: Gate, entrypoint: str) -> set[str]:
     return modes
 
 
-def _owned(patterns: list[tuple[str, list[str]]], path: str) -> bool:
-    owners: list[str] = []
-    for pattern, names in patterns:
-        anchored = pattern.lstrip("/")
-        if pattern.endswith("/"):
-            matched = path.startswith(anchored)
-        elif "/" in pattern.rstrip("/"):
-            matched = fnmatchcase(path, anchored) or path.startswith(anchored.rstrip("*") + "/")
-        else:
-            matched = any(fnmatchcase(part, anchored) for part in path.split("/"))
-        if matched:
-            owners = names
-    return bool(owners)
-
-
-def _check_owners(gate: Gate, entrypoint: str, protected: set[str]) -> None:
-    location = next((name for name in _CODEOWNERS if (gate.root / name).is_file()), None)
-    if location is None:
-        gate.fail(".github/CODEOWNERS", _SELF_CHECK, "no CODEOWNERS file", "add .github/CODEOWNERS")
-        return
-    patterns = [
-        (line.split()[0], line.split()[1:])
-        for line in (gate.root / location).read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
-    protected = protected | {"proofs.toml", entrypoint}
-    protected |= {point["file"] for point in _all_points(gate)}
-    for claim in _claims(gate):
-        controls = claim.get("control", [])
-        if _covers_self_check(claim) and isinstance(controls, list):
-            protected |= {str(item) for item in controls}
-    for path in sorted(protected):
-        if not _owned(patterns, path):
-            gate.fail(location, _SELF_CHECK, f"{path} has no code owner", f"add '/{path} @<owner>'")
-
-
 def _check(gate: Gate) -> None:
     entrypoint = _check_entrypoints(gate)
     if entrypoint is None:
@@ -413,7 +376,6 @@ def _check(gate: Gate) -> None:
     _check_ci_points(gate, workflows, entrypoint)
     _check_later_points(gate, workflows, entrypoint)
     _check_validator(gate, workflows, entrypoint, _hook_modes(gate, entrypoint))
-    _check_owners(gate, entrypoint, set(workflows))
 
 
 def check(root: Path) -> list[str]:

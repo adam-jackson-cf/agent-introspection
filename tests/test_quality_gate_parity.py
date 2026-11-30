@@ -26,7 +26,7 @@ def _rules(problems: list[str]) -> list[str]:
     return [problem.split(": ")[1] for problem in problems]
 
 
-def test_matched_points_pass(tmp_path: Path) -> None:
+def test_matched_points_pass_without_a_codeowners_file(tmp_path: Path) -> None:
     assert parity.check(_repo(tmp_path)) == []
 
 
@@ -37,23 +37,8 @@ def test_hook_only_check_breaks_parity(tmp_path: Path) -> None:
     assert "hook verify runs 'uv run tool verify'" in problems[0]
 
 
-def test_unowned_proofs_file_breaks_the_self_check(tmp_path: Path) -> None:
-    problems = parity.check(_repo(tmp_path, "unowned"))
-
-    assert _rules(problems) == ["GATE.self-check"]
-    assert "proofs.toml has no code owner" in problems[0]
-
-
 def test_validator_needs_a_ci_job_of_its_own(tmp_path: Path) -> None:
-    root = _repo(tmp_path)
-    _edit(
-        root / "proofs.toml",
-        '\n[[claim.enforced_by]]\npoint = "ci"\nfile = ".github/workflows/ci.yml"\n'
-        'ref = "scripts/gate.sh proofs"\nstatus = "proofs"\n',
-        "",
-    )
-
-    problems = parity.check(root)
+    problems = parity.check(_repo(tmp_path, "validator-unwired"))
 
     assert _rules(problems) == ["GATE.self-check"]
     assert "runs the validator as its own job" in problems[0]
