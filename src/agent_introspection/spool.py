@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from importlib import metadata
 from itertools import islice
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from agent_introspection import hooks
 from agent_introspection.config import AppConfig, ConfigurationError, load_config
@@ -60,6 +60,26 @@ def cli_version() -> str:
 
 def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
     return urllib.request.urlopen(request, timeout=timeout)
+
+
+type HttpOpener = Callable[[urllib.request.Request, float], Any]
+type IdentityProbe = Callable[[], str]
+
+
+@dataclass(frozen=True, slots=True)
+class SpoolAccess:
+    urlopen: HttpOpener = _urlopen
+    host: IdentityProbe = host_name
+    version: IdentityProbe = cli_version
+
+
+SYSTEM_SPOOL: Final = SpoolAccess()
+
+
+@dataclass(frozen=True, slots=True)
+class _Destination:
+    endpoint: str
+    access: SpoolAccess = SYSTEM_SPOOL
 
 
 def _directory(inbox: Path | None) -> Path:
@@ -114,7 +134,7 @@ def _attribute(key: str, value: str) -> dict[str, Any]:
     return {"key": key, "value": {"stringValue": value}}
 
 
-def build_body(records: list[Record]) -> bytes:
+def build_body(records: list[Record], access: SpoolAccess = SYSTEM_SPOOL) -> bytes:
     entries = []
     for item in records:
         family = FAMILIES[item["schema"]]
@@ -134,8 +154,8 @@ def build_body(records: list[Record]) -> bytes:
                 "resource": {
                     "attributes": [
                         _attribute("service.name", SERVICE_NAME),
-                        _attribute("host.name", host_name()),
-                        _attribute("agent_introspection.cli_version", cli_version()),
+                        _attribute("host.name", access.host()),
+                        _attribute("agent_introspection.cli_version", access.version()),
                     ]
                 },
                 "scopeLogs": [{"scope": {"name": SCOPE_NAME}, "logRecords": entries}],
@@ -198,12 +218,17 @@ def classify_response(status: int, body: bytes) -> Outcome:
     return Outcome("keep", "endpoint_misconfigured")
 
 
-def send(endpoint: str, body: bytes, timeout: float = CONNECT_TIMEOUT_SECONDS) -> Outcome:
+def send(
+    endpoint: str,
+    body: bytes,
+    timeout: float = CONNECT_TIMEOUT_SECONDS,
+    access: SpoolAccess = SYSTEM_SPOOL,
+) -> Outcome:
     request = urllib.request.Request(
         endpoint, data=body, method="POST", headers={"Content-Type": "application/json"}
     )
     try:
-        with _urlopen(request, timeout) as response:
+        with access.urlopen(request, timeout) as response:
             return classify_response(response.status, response.read(_MAX_RESPONSE_BYTES))
     except urllib.error.HTTPError as exc:
         with exc:
@@ -284,7 +309,7 @@ def _quarantine(paths: list[Path], directory: Path) -> None:
 
 
 def _ship(
-    endpoint: str,
+    destination: _Destination,
     paths: list[Path],
     directory: Path,
     state: dict[str, Any],
@@ -305,7 +330,10 @@ def _ship(
         hooks.log("spool", "invalid_record", str(len(invalid)))
     if not batch:
         return True
-    outcome = send(endpoint, build_body([item for _, item in batch]))
+    access = destination.access
+    outcome = send(
+        destination.endpoint, build_body([item for _, item in batch], access), access=access
+    )
     result.batches += 1
     files = [path for path, _ in batch]
     if outcome.action == "delete":
@@ -345,12 +373,14 @@ def drain(
             result.busy = True
             return result
         deadline = clock() + budget
-        _drain_held(endpoint, directory, result, lambda: clock() < deadline, max_batches)
+        _drain_held(
+            _Destination(endpoint), directory, result, lambda: clock() < deadline, max_batches
+        )
     return result
 
 
 def _drain_held(
-    endpoint: str,
+    destination: _Destination,
     directory: Path,
     result: DrainResult,
     in_budget: Callable[[], bool],
@@ -361,7 +391,7 @@ def _drain_held(
         paths = pending_paths(directory, BATCH_SIZE)
         if not paths:
             break
-        keep_going = _ship(endpoint, paths, directory, state, result)
+        keep_going = _ship(destination, paths, directory, state, result)
         _save_state(directory, state)
         if not keep_going or all(path.exists() for path in paths):
             break
@@ -382,7 +412,12 @@ def hook_endpoint(config: Path | None = None) -> str | None:
         return None
 
 
-def status_record(inbox: Path | None = None, *, now: datetime | None = None) -> Record:
+def status_record(
+    inbox: Path | None = None,
+    *,
+    now: datetime | None = None,
+    access: SpoolAccess = SYSTEM_SPOOL,
+) -> Record:
     directory = _directory(inbox)
     moment = now if now is not None else datetime.now(UTC)
     oldest: float | None = None
@@ -394,7 +429,7 @@ def status_record(inbox: Path | None = None, *, now: datetime | None = None) -> 
             oldest = modified if oldest is None else min(oldest, modified)
     state = read_state(directory)
     reported_at = hooks.timestamp(moment)
-    host = host_name()
+    host = access.host()
     return {
         "schema": STATUS_SCHEMA,
         "event_id": hashlib.sha256(f"{STATUS_SCHEMA}\0{host}\0{reported_at}".encode()).hexdigest(),
@@ -406,7 +441,7 @@ def status_record(inbox: Path | None = None, *, now: datetime | None = None) -> 
         ),
         "sent_total": {name: state["sent_total"].get(name, 0) for name in _COUNTED},
         "last_error_class": state["last_error_class"],
-        "cli_version": cli_version(),
+        "cli_version": access.version(),
     }
 
 
@@ -414,9 +449,10 @@ def sync(
     config: AppConfig,
     *,
     inbox: Path | None = None,
+    access: SpoolAccess = SYSTEM_SPOOL,
 ) -> dict[str, Any]:
     directory = _directory(inbox)
-    endpoint = config.otlp_logs_endpoint
+    destination = _Destination(config.otlp_logs_endpoint, access)
     sent = DrainResult()
     directory.mkdir(parents=True, exist_ok=True)
     with _lock(directory) as held:
@@ -425,11 +461,11 @@ def sync(
             return {"drain": sent.as_dict()}
         _prune_heartbeats(directory)
         deadline = time.monotonic() + DRAIN_BUDGET_SECONDS
-        _drain_held(endpoint, directory, sent, lambda: time.monotonic() < deadline, None)
-        status = status_record(directory)
+        _drain_held(destination, directory, sent, lambda: time.monotonic() < deadline, None)
+        status = status_record(directory, access=access)
         beat = hooks.write(status, directory)
         state = read_state(directory)
-        _ship(endpoint, [beat], directory, state, sent)
+        _ship(destination, [beat], directory, state, sent)
         _save_state(directory, state)
     return {
         "status": {key: status[key] for key in ("pending", "rejected")},

@@ -1,6 +1,7 @@
 import json
 import plistlib
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from agent_introspection.cli import (
     EXIT_VALIDATION,
     main,
 )
-from agent_introspection.facts import FactsError
+from agent_introspection.facts import ClickHouseAccess, FactsError
 from agent_introspection.proposals import (
     ProposalState,
     TransitionProposalRequest,
@@ -25,7 +26,7 @@ from agent_introspection.proposals import (
 from agent_introspection.review import create_review_session
 from agent_introspection.schedule import SchedulerHost
 from tests.conftest import OpenWorkflow
-from tests.support.cli_config import config_file
+from tests.support.cli_config import clickhouse_machine, config_file
 from tests.test_drafting import facts_runner, insert_finding
 from tests.test_proposals import proposal_database, proposal_input
 
@@ -60,15 +61,16 @@ def test_cli_emits_diagnostics_on_stderr_with_stable_exit_codes(
 
 
 def test_facts_failures_exit_with_the_facts_code(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     def failing(_statement: str) -> str:
         raise FactsError("Code: 81. DB::Exception: Database introspection does not exist")
 
-    monkeypatch.setattr(facts, "runner", lambda _config: failing)
-
     with pytest.raises(SystemExit) as raised:
-        main(["--config", str(config_file(tmp_path)), "facts", "status"])
+        main(
+            ["--config", str(config_file(tmp_path)), "facts", "status"],
+            machine=clickhouse_machine(failing),
+        )
 
     assert raised.value.code == EXIT_FACTS
     assert "does not exist" in capsys.readouterr().err
@@ -274,7 +276,7 @@ def test_proposal_create_rejects_a_proposal_for_an_unreviewed_finding(
 
 
 def test_an_additional_machine_refuses_every_command_that_needs_clickhouse(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     config = config_file(tmp_path)
     config.write_text(
@@ -285,7 +287,10 @@ def test_an_additional_machine_refuses_every_command_that_needs_clickhouse(
     def reached(*_args: object) -> Any:
         pytest.fail("an additional machine reached ClickHouse or a scheduler")
 
-    monkeypatch.setattr(facts, "_urlopen", reached)
+    machine = replace(
+        clickhouse_machine(reached),
+        clickhouse=ClickHouseAccess(run_command=reached, urlopen=reached),
+    )
     scheduler = SchedulerHost(launchctl=reached, systemctl=reached)
     refusal = 'which this additional machine ([machine] role = "additional") does not have'
 
@@ -297,7 +302,7 @@ def test_an_additional_machine_refuses_every_command_that_needs_clickhouse(
         ["facts", "schedule", "install"],
     ):
         with pytest.raises(SystemExit) as raised:
-            main(["--config", str(config), *argv], scheduler=scheduler)
+            main(["--config", str(config), *argv], scheduler=scheduler, machine=machine)
         assert raised.value.code == EXIT_CONFIG, argv
         assert refusal in capsys.readouterr().err, argv
 
@@ -331,15 +336,14 @@ def install_runner(failing: str = "") -> tuple[list[str], facts.SqlRunner]:
 
 
 def test_facts_install_creates_the_workflow_store(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     ran, run = install_runner()
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
 
     config = config_file(tmp_path)
     config.write_text(config.read_text() + '[harnesses]\nenabled = ["claude-code", "codex"]\n')
 
-    assert main(["--config", str(config), "facts", "install"]) == 0
+    assert main(["--config", str(config), "facts", "install"], machine=clickhouse_machine(run)) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["harnesses"]["enabled"] == [
         "codex-app-server",
@@ -357,45 +361,49 @@ LIVE_LOADER = "CREATE MATERIALIZED VIEW introspection.load_spans"
 
 
 def test_facts_install_still_creates_the_workflow_store_when_the_install_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     _, run = install_runner(LIVE_LOADER)
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
 
     with pytest.raises(SystemExit):
-        main(["--config", str(config_file(tmp_path)), "facts", "install"])
+        main(
+            ["--config", str(config_file(tmp_path)), "facts", "install"],
+            machine=clickhouse_machine(run),
+        )
     assert (tmp_path / "workflow.sqlite3").exists()
 
 
 def test_an_operating_system_error_exits_internal_and_a_defect_raises(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    argv = ["--config", str(config_file(tmp_path)), "facts", "install"]
+
     def unreachable(_sql: str) -> str:
         raise ConnectionRefusedError("clickhouse refused")
 
-    monkeypatch.setattr(facts, "runner", lambda _config: unreachable)
     with pytest.raises(SystemExit) as failed:
-        main(["--config", str(config_file(tmp_path)), "facts", "install"])
+        main(argv, machine=clickhouse_machine(unreachable))
     assert failed.value.code == EXIT_INTERNAL
     assert "ConnectionRefusedError: clickhouse refused" in capsys.readouterr().err
 
     def defect(_sql: str) -> str:
         raise TypeError("defect")
 
-    monkeypatch.setattr(facts, "runner", lambda _config: defect)
     with pytest.raises(TypeError):
-        main(["--config", str(config_file(tmp_path)), "facts", "install"])
+        main(argv, machine=clickhouse_machine(defect))
 
 
 def test_facts_install_failure_survives_a_workflow_store_error(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     _, run = install_runner(LIVE_LOADER)
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
     (tmp_path / "workflow.sqlite3").mkdir()
 
     with pytest.raises(SystemExit) as failed:
-        main(["--config", str(config_file(tmp_path)), "facts", "install"])
+        main(
+            ["--config", str(config_file(tmp_path)), "facts", "install"],
+            machine=clickhouse_machine(run),
+        )
     assert failed.value.code == EXIT_FACTS
     err = capsys.readouterr().err
     assert "Code: 241. DB::Exception: boom" in err
@@ -403,19 +411,21 @@ def test_facts_install_failure_survives_a_workflow_store_error(
 
 
 def test_facts_install_still_fails_when_only_the_workflow_store_errors(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     _, run = install_runner()
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
     (tmp_path / "workflow.sqlite3").mkdir()
 
     with pytest.raises(SystemExit) as failed:
-        main(["--config", str(config_file(tmp_path)), "facts", "install"])
+        main(
+            ["--config", str(config_file(tmp_path)), "facts", "install"],
+            machine=clickhouse_machine(run),
+        )
     assert failed.value.code == EXIT_DATABASE
 
 
 def test_facts_refresh_refreshes_one_named_refresher(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     ran: list[str] = []
 
@@ -423,22 +433,22 @@ def test_facts_refresh_refreshes_one_named_refresher(
         ran.append(sql)
         return ""
 
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
+    machine = clickhouse_machine(run)
     config = str(config_file(tmp_path))
 
-    assert main(["--config", config, "facts", "refresh", "refresh_tool_calls_recent"]) == 0
+    argv = ["--config", config, "facts", "refresh", "refresh_tool_calls_recent"]
+    assert main(argv, machine=machine) == 0
     assert json.loads(capsys.readouterr().out) == {"refreshed": "refresh_tool_calls_recent"}
     assert ran[0] == "SYSTEM REFRESH VIEW introspection.refresh_tool_calls_recent"
 
     with pytest.raises(SystemExit) as unknown:
-        main(["--config", config, "facts", "refresh", "nope"])
+        main(["--config", config, "facts", "refresh", "nope"], machine=machine)
     assert unknown.value.code == EXIT_VALIDATION
     assert len(ran) == 2
 
 
 def test_candidates_export_picks_the_highest_impact_cluster_with_its_evidence(
     capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     open_workflow: OpenWorkflow,
 ) -> None:
@@ -450,9 +460,9 @@ def test_candidates_export_picks_the_highest_impact_cluster_with_its_evidence(
         connection, "c-retired", impact=9, last_seen_ns=9, detector_id="facts.repeated_correction"
     )
     _, run = facts_runner()
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
 
-    assert main(["--config", config, "candidates", "export", "--reserved-model-budget", "10"]) == 0
+    argv = ["--config", config, "candidates", "export", "--reserved-model-budget", "10"]
+    assert main(argv, machine=clickhouse_machine(run)) == 0
 
     review = json.loads(capsys.readouterr().out)["review"]
     assert review["ordered_candidate_ids"] == ["b-high"]
@@ -464,7 +474,6 @@ def test_candidates_export_picks_the_highest_impact_cluster_with_its_evidence(
 
 def test_proposal_draft_dry_run_and_evaluate_commands(
     capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     open_workflow: OpenWorkflow,
 ) -> None:
@@ -472,18 +481,19 @@ def test_proposal_draft_dry_run_and_evaluate_commands(
     connection = open_workflow(tmp_path / "workflow.sqlite3")
     insert_finding(connection, "a-cluster", impact=3, last_seen_ns=9)
     _, run = facts_runner()
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
+    machine = clickhouse_machine(run)
 
     argv = ["--config", config, "proposal", "draft", "--reserved-model-budget", "100", "--dry-run"]
-    assert main(argv) == 0
+    assert main(argv, machine=machine) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "dry_run"
     assert result["command_line"].startswith("codex exec --model gpt-5.5")
     assert connection.execute("SELECT COUNT(*) FROM review_sessions").fetchone() == (0,)
 
-    assert main(["--config", config, "proposal", "evaluate", "--now", "2026-10-01T00:00:00Z"]) == 0
+    evaluate = ["--config", config, "proposal", "evaluate", "--now"]
+    assert main([*evaluate, "2026-10-01T00:00:00Z"], machine=machine) == 0
     assert json.loads(capsys.readouterr().out) == {"evaluated": [], "skipped": []}
 
     with pytest.raises(SystemExit) as raised:
-        main(["--config", config, "proposal", "evaluate", "--now", "2026-10-01T00:00:00"])
+        main([*evaluate, "2026-10-01T00:00:00"], machine=machine)
     assert raised.value.code == EXIT_VALIDATION

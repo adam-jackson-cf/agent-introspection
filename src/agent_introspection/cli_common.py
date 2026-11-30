@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from agent_introspection import doctor, doctor_harness, signoz_detect
+from agent_introspection import doctor, doctor_harness, facts, signoz_detect
 from agent_introspection.config import AppConfig, load_config
+from agent_introspection.spool import SYSTEM_SPOOL, SpoolAccess
 from agent_introspection.workflow import connect_workflow
 
 type Handler = Callable[[argparse.Namespace], dict[str, Any]]
@@ -21,6 +22,8 @@ class MachineAccess:
     network: doctor.Network = doctor.SYSTEM_NETWORK
     signoz: signoz_detect.DetectAccess = signoz_detect.SYSTEM_DETECT
     version: doctor_harness.VersionProbe = doctor_harness.installed_version
+    clickhouse: facts.ClickHouseAccess = facts.SYSTEM_CLICKHOUSE
+    spool: SpoolAccess = SYSTEM_SPOOL
 
 
 SYSTEM_MACHINE: Final = MachineAccess()

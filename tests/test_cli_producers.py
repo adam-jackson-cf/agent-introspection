@@ -9,6 +9,7 @@ import pytest
 
 from agent_introspection import facts, producers
 from agent_introspection.cli import EXIT_VALIDATION, main
+from tests.support.cli_config import clickhouse_machine
 from tests.support.producer_clickhouse import FakeClickHouse, FakeService, fake_services
 
 
@@ -21,10 +22,8 @@ def _config(tmp_path: Path, enabled: tuple[str, ...] = ("claude-code", "codex"))
 
 
 @pytest.fixture
-def clickhouse(monkeypatch: pytest.MonkeyPatch) -> FakeClickHouse:
-    run = FakeClickHouse(fake_services())
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
-    return run
+def clickhouse() -> FakeClickHouse:
+    return FakeClickHouse(fake_services())
 
 
 @pytest.fixture
@@ -32,8 +31,10 @@ def fingerprints() -> Path:
     return producers.fingerprint_dir()
 
 
-def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[dict[str, Any], str]:
-    assert main(list(argv)) == 0
+def _run(
+    capsys: pytest.CaptureFixture[str], run: facts.SqlRunner, *argv: str
+) -> tuple[dict[str, Any], str]:
+    assert main(list(argv), machine=clickhouse_machine(run)) == 0
     captured = capsys.readouterr()
     return json.loads(captured.out), captured.err
 
@@ -41,7 +42,9 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[dict[str, Any]
 def test_discover_prints_every_service_classed_with_the_configured_harnesses(
     capsys: pytest.CaptureFixture[str], tmp_path: Path, clickhouse: FakeClickHouse
 ) -> None:
-    result, _err = _run(capsys, "--config", str(_config(tmp_path)), "producers", "discover")
+    result, _err = _run(
+        capsys, clickhouse, "--config", str(_config(tmp_path)), "producers", "discover"
+    )
 
     assert result["days"] == producers.DEFAULT_DAYS
     services = {entry["service"]: entry for entry in result["services"]}
@@ -51,13 +54,21 @@ def test_discover_prints_every_service_classed_with_the_configured_harnesses(
 
 
 def test_profile_prints_names_and_logs_dropped_names_on_stderr(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     many = FakeService(spans={f"span.{index:03d}": 1 for index in range(201)}, span_rows=201)
-    monkeypatch.setattr(facts, "runner", lambda _config: FakeClickHouse({"many": many}))
+    clickhouse = FakeClickHouse({"many": many})
 
     result, err = _run(
-        capsys, "--config", str(_config(tmp_path)), "producers", "profile", "many", "--days", "2"
+        capsys,
+        clickhouse,
+        "--config",
+        str(_config(tmp_path)),
+        "producers",
+        "profile",
+        "many",
+        "--days",
+        "2",
     )
 
     assert (result["service"], result["days"], result["written"]) == ("many", 2, None)
@@ -72,6 +83,7 @@ def test_profile_write_saves_the_draft_as_toml(
 
     result, _err = _run(
         capsys,
+        clickhouse,
         "--config",
         str(_config(tmp_path)),
         "producers",
@@ -92,15 +104,18 @@ def test_profile_write_refuses_an_existing_file_before_any_query(
     draft.write_text("kept")
 
     with pytest.raises(SystemExit) as raised:
-        main([
-            "--config",
-            str(_config(tmp_path)),
-            "producers",
-            "profile",
-            "toolbox",
-            "--write",
-            str(draft),
-        ])
+        main(
+            [
+                "--config",
+                str(_config(tmp_path)),
+                "producers",
+                "profile",
+                "toolbox",
+                "--write",
+                str(draft),
+            ],
+            machine=clickhouse_machine(clickhouse),
+        )
 
     assert raised.value.code == EXIT_VALIDATION
     assert "ProducerError" in capsys.readouterr().err
@@ -116,6 +131,7 @@ def test_profile_write_force_replaces_an_existing_file(
 
     _run(
         capsys,
+        clickhouse,
         "--config",
         str(_config(tmp_path)),
         "producers",
@@ -136,7 +152,12 @@ def test_fingerprint_defaults_to_the_enabled_harnesses_and_writes_nothing(
     fingerprints: Path,
 ) -> None:
     result, _err = _run(
-        capsys, "--config", str(_config(tmp_path, ("claude-code",))), "producers", "fingerprint"
+        capsys,
+        clickhouse,
+        "--config",
+        str(_config(tmp_path, ("claude-code",))),
+        "producers",
+        "fingerprint",
     )
 
     assert list(result["fingerprints"]) == ["claude-code"]
@@ -152,6 +173,7 @@ def test_fingerprint_save_writes_one_file_per_named_service(
 ) -> None:
     result, _err = _run(
         capsys,
+        clickhouse,
         "--config",
         str(_config(tmp_path)),
         "producers",
@@ -175,16 +197,19 @@ def test_fingerprint_save_refuses_a_name_that_cannot_be_a_file_before_any_query(
     fingerprints: Path,
 ) -> None:
     with pytest.raises(SystemExit) as raised:
-        main([
-            "--config",
-            str(_config(tmp_path)),
-            "producers",
-            "fingerprint",
-            "--save",
-            "toolbox",
-            "my service",
-            "opencode",
-        ])
+        main(
+            [
+                "--config",
+                str(_config(tmp_path)),
+                "producers",
+                "fingerprint",
+                "--save",
+                "toolbox",
+                "my service",
+                "opencode",
+            ],
+            machine=clickhouse_machine(clickhouse),
+        )
 
     assert raised.value.code == EXIT_VALIDATION
     assert "cannot name a fingerprint file" in capsys.readouterr().err
@@ -195,7 +220,6 @@ def test_fingerprint_save_refuses_a_name_that_cannot_be_a_file_before_any_query(
 def test_fingerprint_logs_lists_the_limit_cut(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     fingerprints: Path,
 ) -> None:
     limit = producers.FINGERPRINT_LIMIT
@@ -205,10 +229,16 @@ def test_fingerprint_logs_lists_the_limit_cut(
         span_keys={("string", f"key.{index:04d}"): 1 for index in range(limit + 4)},
         span_rows=1,
     )
-    monkeypatch.setattr(facts, "runner", lambda _config: FakeClickHouse({"toolbox": toolbox}))
+    clickhouse = FakeClickHouse({"toolbox": toolbox})
 
     _result, err = _run(
-        capsys, "--config", str(_config(tmp_path)), "producers", "fingerprint", "toolbox"
+        capsys,
+        clickhouse,
+        "--config",
+        str(_config(tmp_path)),
+        "producers",
+        "fingerprint",
+        "toolbox",
     )
 
     assert err.splitlines() == [
@@ -222,7 +252,10 @@ def test_a_window_below_one_day_is_a_usage_error(
     capsys: pytest.CaptureFixture[str], tmp_path: Path, clickhouse: FakeClickHouse
 ) -> None:
     with pytest.raises(SystemExit) as raised:
-        main(["--config", str(_config(tmp_path)), "producers", "discover", "--days", "0"])
+        main(
+            ["--config", str(_config(tmp_path)), "producers", "discover", "--days", "0"],
+            machine=clickhouse_machine(clickhouse),
+        )
 
     assert raised.value.code == 2
     assert "days must be at least 1" in capsys.readouterr().err

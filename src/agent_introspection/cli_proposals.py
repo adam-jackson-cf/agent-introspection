@@ -17,7 +17,7 @@ from agent_introspection.proposals import (
 
 
 def candidates_export(args: argparse.Namespace) -> dict[str, Any]:
-    run = facts.runner(app_config(args))
+    run = facts.runner(app_config(args), args.machine.clickhouse)
     connection = open_store(args)
     try:
         return candidate_export.export(
@@ -44,7 +44,7 @@ def _create(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _draft(args: argparse.Namespace) -> dict[str, Any]:
-    run = facts.runner(app_config(args))
+    run = facts.runner(app_config(args), args.machine.clickhouse)
     connection = open_store(args)
     try:
         request = drafting.DraftRequest(args.reserved_model_budget, args.batch_id, args.dry_run)
@@ -57,7 +57,7 @@ def _evaluate(args: argparse.Namespace) -> dict[str, Any]:
     now = datetime.fromisoformat(args.now) if args.now is not None else None
     if now is not None and now.tzinfo is None:
         raise ValueError("--now must include a UTC offset")
-    run = facts.runner(app_config(args))
+    run = facts.runner(app_config(args), args.machine.clickhouse)
     connection = open_store(args)
     try:
         return evaluation.evaluate_due(run, connection, now)

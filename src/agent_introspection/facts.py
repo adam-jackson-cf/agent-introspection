@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from importlib.resources import files
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from agent_introspection import command_shape
 from agent_introspection.config import (
@@ -770,7 +770,20 @@ def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
     return urllib.request.urlopen(request, timeout=timeout)
 
 
-def clickhouse_password(signoz: SigNozConfig) -> str:
+type LocalCommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+type HttpOpener = Callable[[urllib.request.Request, float], Any]
+
+
+@dataclass(frozen=True, slots=True)
+class ClickHouseAccess:
+    run_command: LocalCommandRunner = _run_local_command
+    urlopen: HttpOpener = _urlopen
+
+
+SYSTEM_CLICKHOUSE: Final = ClickHouseAccess()
+
+
+def clickhouse_password(signoz: SigNozConfig, access: ClickHouseAccess = SYSTEM_CLICKHOUSE) -> str:
     if signoz.clickhouse_password_env is not None:
         value = os.environ.get(signoz.clickhouse_password_env)
         if not value:
@@ -781,7 +794,7 @@ def clickhouse_password(signoz: SigNozConfig) -> str:
         return value
     if signoz.clickhouse_password_command is not None:
         try:
-            result = _run_local_command(signoz.clickhouse_password_command)
+            result = access.run_command(signoz.clickhouse_password_command)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ConfigurationError("signoz.clickhouse_password_command could not run") from exc
         password = result.stdout.strip()
@@ -793,9 +806,9 @@ def clickhouse_password(signoz: SigNozConfig) -> str:
     return ""
 
 
-def http_runner(config: AppConfig) -> SqlRunner:
+def http_runner(config: AppConfig, access: ClickHouseAccess = SYSTEM_CLICKHOUSE) -> SqlRunner:
     signoz = config.signoz
-    password = clickhouse_password(signoz)
+    password = clickhouse_password(signoz, access)
     token = base64.b64encode(f"{signoz.clickhouse_user}:{password}".encode()).decode()
     url = f"{signoz.clickhouse_url}/?wait_end_of_query=1"
 
@@ -807,7 +820,7 @@ def http_runner(config: AppConfig) -> SqlRunner:
             headers={"Authorization": f"Basic {token}"},
         )
         try:
-            with _urlopen(request, _QUERY_TIMEOUT_SECONDS) as response:
+            with access.urlopen(request, _QUERY_TIMEOUT_SECONDS) as response:
                 return cast(bytes, response.read()).decode()
         except urllib.error.HTTPError as exc:
             with exc:
@@ -824,9 +837,9 @@ def http_runner(config: AppConfig) -> SqlRunner:
     return run
 
 
-def runner(config: AppConfig) -> SqlRunner:
+def runner(config: AppConfig, access: ClickHouseAccess = SYSTEM_CLICKHOUSE) -> SqlRunner:
     require_host(config, "this command needs SigNoz's ClickHouse")
-    return http_runner(config)
+    return http_runner(config, access)
 
 
 def scratch_database_name(now: float | None = None) -> str:

@@ -6,11 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from agent_introspection import facts, schedule, spool
+from agent_introspection import schedule
 from agent_introspection.cli import main
+from agent_introspection.cli_common import MachineAccess
 from agent_introspection.facts import FactsError
 from agent_introspection.findings import WINDOW_QUERY
+from agent_introspection.spool import SpoolAccess
 from tests.support.cli_config import config_file
+from tests.support.clickhouse_http import clickhouse_access
 from tests.support.http_response import CannedResponse
 
 SUCCESS_METRIC = {
@@ -49,14 +52,14 @@ def seed_applied_proposal(path: Path) -> None:
 
 
 def test_facts_sync_ships_the_spool_then_runs_the_loaders_before_labels_and_findings(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     steps: list[str] = []
 
     def run(statement: str) -> str:
         if "FROM signoz_logs.distributed_logs_v2" in statement:
             steps.append("labels")
-        elif statement == WINDOW_QUERY:
+        elif statement == WINDOW_QUERY.strip():
             steps.append("findings")
         elif "AS matched_tasks" in statement:
             steps.append("evaluations")
@@ -68,15 +71,14 @@ def test_facts_sync_ships_the_spool_then_runs_the_loaders_before_labels_and_find
         steps.append("spool")
         return CannedResponse(b"{}")
 
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
-    monkeypatch.setattr(spool, "_urlopen", post)
+    machine = MachineAccess(clickhouse=clickhouse_access(run), spool=SpoolAccess(urlopen=post))
     config = config_file(tmp_path)
     config.write_text(config.read_text() + '[labels]\nopenrouter_key_command = ["security"]\n')
     assert main(["--config", str(config), "proposal", "list"]) == 0
     capsys.readouterr()
     seed_applied_proposal(tmp_path / "workflow.sqlite3")
 
-    assert main(["--config", str(config), "facts", "sync"]) == 0
+    assert main(["--config", str(config), "facts", "sync"], machine=machine) == 0
 
     assert steps == [
         "spool",
@@ -93,7 +95,7 @@ def test_facts_sync_ships_the_spool_then_runs_the_loaders_before_labels_and_find
 
 
 def test_a_logged_sync_writes_its_summary_and_errors_to_the_timestamped_log(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     log = schedule.log_file()
     down: list[bool] = []
@@ -103,13 +105,16 @@ def test_a_logged_sync_writes_its_summary_and_errors_to_the_timestamped_log(
             raise FactsError("clickhouse is down")
         return ""
 
-    monkeypatch.setattr(facts, "runner", lambda _config: run)
-    monkeypatch.setattr(spool, "_urlopen", lambda _request, _timeout: CannedResponse(b"{}"))
+    machine = MachineAccess(
+        clickhouse=clickhouse_access(run),
+        spool=SpoolAccess(urlopen=lambda _request, _timeout: CannedResponse(b"{}")),
+    )
+    argv = ["--config", str(config_file(tmp_path)), "facts", "sync", "--log"]
 
-    assert main(["--config", str(config_file(tmp_path)), "facts", "sync", "--log"]) == 0
+    assert main(argv, machine=machine) == 0
     down.append(True)
     with pytest.raises(SystemExit):
-        main(["--config", str(config_file(tmp_path)), "facts", "sync", "--log"])
+        main(argv, machine=machine)
 
     stamped = [line.split(" ", 1) for line in log.read_text().splitlines()]
     summary, error = (rest for _, rest in stamped)

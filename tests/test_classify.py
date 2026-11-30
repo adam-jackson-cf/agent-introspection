@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import classify, cli_facts, facts
+from agent_introspection import classify, cli_facts
 from agent_introspection.classify import OpenRouterAccess
 from agent_introspection.cli import main
 from agent_introspection.config import parse_config
-from tests.support.cli_config import config_file
+from tests.support.cli_config import clickhouse_machine, config_file
 from tests.support.http_response import CannedResponse
 
 PROMPT = "no, you ignored me: use uv, not pip. token=supersecret123"
@@ -222,7 +222,7 @@ def test_no_key_command_names_the_setting_even_with_a_key_in_the_environment(
 
 
 def test_labels_resolve_the_key_with_the_configured_command(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     commands = KeyCommands(security=printed("k\n"))
     sent: list[tuple[str | None, float]] = []
@@ -232,7 +232,6 @@ def test_labels_resolve_the_key_with_the_configured_command(
         return CannedResponse(json.dumps(jev_response()).encode())
 
     ch = FakeClickHouse(pending("a"))
-    monkeypatch.setattr(facts, "runner", lambda _config: ch)
     config = config_file(tmp_path)
     config.write_text(
         config.read_text() + '[labels]\nopenrouter_key_command = ["security", "-w"]\n'
@@ -241,7 +240,7 @@ def test_labels_resolve_the_key_with_the_configured_command(
     argv = ["--config", str(config), "facts", "classify", "--days", "5", "--limit", "7"]
     access = OpenRouterAccess(run_key_command=commands, urlopen=post)
 
-    assert main(argv, openrouter=access) == 0
+    assert main(argv, openrouter=access, machine=clickhouse_machine(ch)) == 0
 
     assert json.loads(capsys.readouterr().out)["labelled"] == 1
     assert "INTERVAL 5 DAY" in ch.statements[0]

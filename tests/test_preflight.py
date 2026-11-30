@@ -5,6 +5,7 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -155,11 +156,11 @@ def test_checked_columns_and_services_are_the_ones_the_projections_read() -> Non
     assert not [sql for sql in rendered if "{services}" in sql]
 
 
-def _local_command(monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str) -> None:
+def _local_command(returncode: int, stdout: str) -> facts.ClickHouseAccess:
     def run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(command, returncode, stdout, "")
 
-    monkeypatch.setattr(facts, "_run_local_command", run)
+    return facts.ClickHouseAccess(run_command=run)
 
 
 @dataclass(frozen=True)
@@ -207,9 +208,9 @@ def test_preflight_reports_setup_errors_as_a_failing_connection_check(
     config = tmp_path / "config.toml"
     config.write_text(case.config)
     monkeypatch.delenv("AI_PREFLIGHT_TEST_PASSWORD", raising=False)
-    _local_command(monkeypatch, case.returncode, case.stdout)
+    access = _local_command(case.returncode, case.stdout)
 
-    result = preflight.report(lambda: load_config(config), facts.runner)
+    result = preflight.report(lambda: load_config(config), partial(facts.runner, access=access))
     connection = {check["name"]: check for check in result["checks"]}["connection"]
 
     assert result["passed"] is False

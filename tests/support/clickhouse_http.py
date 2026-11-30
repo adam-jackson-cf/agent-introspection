@@ -1,8 +1,20 @@
 from __future__ import annotations
 
+import io
+import subprocess
 import threading
+import urllib.error
+import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import cast
+
+from agent_introspection import facts
+from tests.support.http_response import CannedResponse
+
+PRINTED_PASSWORD = "printed-password"
 
 
 @dataclass(frozen=True)
@@ -46,3 +58,23 @@ class ClickHouseHttp:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+
+
+def _printed_password(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(list(command), 0, f"{PRINTED_PASSWORD}\n", "")
+
+
+def clickhouse_access(run: facts.SqlRunner) -> facts.ClickHouseAccess:
+    def urlopen(request: urllib.request.Request, _timeout: float) -> CannedResponse:
+        statement = cast(bytes, request.data).decode()
+        try:
+            return CannedResponse(run(statement).encode())
+        except facts.StatementTimeoutError as exc:
+            raise TimeoutError(str(exc)) from exc
+        except facts.FactsError as exc:
+            body = io.BytesIO(str(exc).encode())
+            raise urllib.error.HTTPError(
+                request.full_url, 500, "Internal Server Error", Message(), body
+            ) from exc
+
+    return facts.ClickHouseAccess(run_command=_printed_password, urlopen=urlopen)

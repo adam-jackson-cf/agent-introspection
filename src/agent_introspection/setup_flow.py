@@ -7,6 +7,7 @@ import time
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -162,8 +163,10 @@ def write_config(options: SetupOptions) -> tuple[AppConfig, dict[str, Any]]:
     return config, report
 
 
-def _signoz(config: AppConfig) -> dict[str, Any]:
-    result = preflight.report(lambda: config, facts.runner)
+def _signoz(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
+    result = preflight.report(
+        lambda: config, partial(facts.runner, access=options.machine.clickhouse)
+    )
     if not result["passed"]:
         failing = [
             f"{item['name']}: {item['detail']}"
@@ -177,7 +180,7 @@ def _signoz(config: AppConfig) -> dict[str, Any]:
 def _facts(config: AppConfig, options: SetupOptions, progress: Progress) -> dict[str, Any]:
     if options.dry_run:
         return {"planned": ["facts install", f"facts backfill --days {options.backfill_days}"]}
-    run = facts.runner(config)
+    run = facts.runner(config, options.machine.clickhouse)
     installed = facts.install(run, config.harnesses_enabled)
     connect_workflow(config.database.path, busy_timeout_ms=config.database.busy_timeout_ms).close()
     backfilled = facts.backfill(run, days=options.backfill_days, progress=progress)
@@ -280,7 +283,7 @@ def run(options: SetupOptions, progress: Progress = _silent) -> dict[str, Any]:
         config, steps["config"] = _announced(
             "config", lambda: write_config(options), progress, options.dry_run
         )
-        step("signoz", lambda: _signoz(config))
+        step("signoz", lambda: _signoz(config, options))
         step("facts", lambda: _facts(config, options, progress))
         step("harnesses", lambda: _harnesses(config, options))
         step("schedule", lambda: _schedule(config, options))

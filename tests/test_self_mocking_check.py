@@ -35,8 +35,24 @@ def test_patching_owned_code_is_reported_with_its_target(relative: str, target: 
     assert "owned code" in problem
 
 
-def test_faking_only_a_declared_adapter_seam_is_clean() -> None:
+def test_passing_a_substitute_in_through_a_production_input_is_clean() -> None:
     assert _problems("passing/test_fakes_a_seam.py") == []
+
+
+HOST_NAME_PATCH = (
+    "from agent_introspection import spool\n\n\ndef test_x(monkeypatch):\n"
+    "    monkeypatch.setattr(spool, 'host_name', lambda: 'canary')\n"
+)
+
+
+def test_patching_only_a_declared_adapter_seam_is_clean(tmp_path: Path) -> None:
+    layout = replace(
+        checker.load_layout(REPO_ROOT), seams=frozenset({"agent_introspection.spool.host_name"})
+    )
+    source = tmp_path / "test_x.py"
+    source.write_text(HOST_NAME_PATCH, encoding="utf-8")
+
+    assert checker.check_python(layout, source, "test_x.py") == []
 
 
 def test_a_third_party_patch_is_reported(tmp_path: Path) -> None:
@@ -58,8 +74,9 @@ def test_a_declared_seam_that_does_not_exist_is_reported() -> None:
     assert "agent_introspection.spool:no_such_seam" in problem
 
 
-def test_an_empty_seam_list_allows_no_substitution() -> None:
+def test_an_empty_seam_list_allows_no_substitution(tmp_path: Path) -> None:
     layout = replace(checker.load_layout(REPO_ROOT), seams=frozenset())
-    path = CASES / "passing" / "test_fakes_a_seam.py"
-    (problem,) = checker.check_python(layout, path, "test_fakes_a_seam.py")
+    source = tmp_path / "test_x.py"
+    source.write_text(HOST_NAME_PATCH, encoding="utf-8")
+    (problem,) = checker.check_python(layout, source, "test_x.py")
     assert "agent_introspection.spool.host_name" in problem

@@ -36,7 +36,7 @@ def default_probes(
     machine: MachineAccess = SYSTEM_MACHINE,
 ) -> doctor.Probes:
     return doctor.Probes(
-        connect=facts.runner,
+        connect=partial(facts.runner, access=machine.clickhouse),
         tcp_open=partial(doctor.tcp_open, network=machine.network),
         post_json=partial(doctor.post_json, network=machine.network),
         http_get=partial(doctor.http_get, network=machine.network),

@@ -10,14 +10,11 @@ from agent_introspection import hooks, spool
 from tests.support.otlp_collector import hook_record
 
 
-def test_the_body_is_one_resource_with_a_compact_record_per_log(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(spool, "host_name", lambda: "omarchy")
-    monkeypatch.setattr(spool, "cli_version", lambda: "9.9.9")
+def test_the_body_is_one_resource_with_a_compact_record_per_log() -> None:
+    access = spool.SpoolAccess(host=lambda: "omarchy", version=lambda: "9.9.9")
     item = hook_record(1)
 
-    document = json.loads(spool.build_body([item]))
+    document = json.loads(spool.build_body([item], access))
 
     (resource_logs,) = document["resourceLogs"]
     resource = {
@@ -82,14 +79,15 @@ def test_responses_are_classified_by_what_they_say_about_the_batch(
     assert (outcome.action, outcome.error_class) == (action, error_class)
 
 
-def test_an_http_error_response_is_read_then_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_http_error_response_is_read_then_closed() -> None:
     body = io.BytesIO(b"unavailable")
     error = urllib.error.HTTPError("http://collector/v1/logs", 503, "Busy", Message(), body)
 
     def failing(request: object, timeout: float) -> None:
         raise error
 
-    monkeypatch.setattr(spool, "_urlopen", failing)
+    access = spool.SpoolAccess(urlopen=failing)
 
-    assert spool.send("http://collector/v1/logs", b"{}") == spool.Outcome("keep", "http_503")
+    outcome = spool.send("http://collector/v1/logs", b"{}", access=access)
+    assert outcome == spool.Outcome("keep", "http_503")
     assert body.closed

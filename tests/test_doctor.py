@@ -73,7 +73,7 @@ def test_secret_values_never_appear_in_the_report(
         "} }\n"
     )
     monkeypatch.setenv("OPENROUTER_API_KEY", SECRET)
-    scheduler, access = through_seams(machine, monkeypatch)
+    scheduler, access = through_seams(machine)
 
     code = main(
         ["--config", str(machine.config), "doctor", "--live", "--drift"],
@@ -577,11 +577,10 @@ def test_an_absent_default_config_means_the_defaults(machine: Machine) -> None:
 
 def test_the_command_prints_one_json_report_and_exits_by_its_result(
     machine: Machine,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     inbox: Path,
 ) -> None:
-    scheduler, access = through_seams(machine, monkeypatch)
+    scheduler, access = through_seams(machine)
     argv = ["--config", str(machine.config), "doctor"]
 
     assert main(argv, scheduler=scheduler, machine=access) == 0
@@ -604,7 +603,12 @@ def test_the_command_wires_the_probes_that_touch_this_machine(tmp_path: Path) ->
     producers.save_fingerprint(baseline, producers.fingerprint_dir())
     probes = cli_doctor.default_probes(machine=access)
 
-    assert probes.connect is facts.runner
+    assert probes.connect(config.AppConfig())("SELECT version()") == "25.5.6.14"
+    additional = config.parse_config({
+        "machine": {"role": "additional", "export_endpoint": "http://signoz-host.example:4318"}
+    })
+    with pytest.raises(config.ConfigurationError, match='role = "additional"'):
+        probes.connect(additional)
     assert probes.tcp_open("127.0.0.1", 4318) is True
     assert probes.post_json("http://127.0.0.1:4318/v1/logs", b"{}") == 200
     assert posted == [("http://127.0.0.1:4318/v1/logs", b"{}")]

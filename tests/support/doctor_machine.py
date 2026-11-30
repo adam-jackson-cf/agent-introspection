@@ -256,11 +256,8 @@ def make_additional(machine: Machine) -> None:
     )
 
 
-def through_seams(
-    machine: Machine, monkeypatch: pytest.MonkeyPatch
-) -> tuple[SchedulerHost, MachineAccess]:
-    monkeypatch.setattr(facts, "runner", lambda _config: machine.run_sql())
-    access, machine.posted = fake_machine_access()
+def through_seams(machine: Machine) -> tuple[SchedulerHost, MachineAccess]:
+    access, machine.posted = fake_machine_access(machine.run_sql())
     scheduler, _calls = fake_systemd(machine.home.parent / "linger")
     for unit in (schedule.service_file(), schedule.timer_file()):
         write(unit, "[Unit]\n")
