@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agent_introspection import config, doctor_harness, harness_config, hook_install
-from agent_introspection.hook_install import HookInstallError, HookOptions
+from agent_introspection.hook_install import HookInstallError, HookOptions, OmpProgram
 from tests.conftest import FakeOmp
 
 ORCA = {
@@ -107,10 +107,10 @@ def test_a_settings_file_that_is_not_an_object_is_refused(tmp_path: Path) -> Non
 def test_omp_links_the_managed_plugin_once_and_uninstalls_it(fake_omp: FakeOmp) -> None:
     home = Path.home()
     omp = fake_omp
-    run = HookOptions(home=home)
+    run = HookOptions(home=home, omp=omp.program)
     hook_install.install_runtime(run, "omp")
 
-    assert hook_install.link_omp_plugin(HookOptions(home=home, dry_run=True)) == {
+    assert hook_install.link_omp_plugin(HookOptions(home=home, dry_run=True, omp=omp.program)) == {
         "plugin": "agent-introspection-activity",
         "action": "link",
     }
@@ -125,11 +125,11 @@ def test_omp_links_the_managed_plugin_once_and_uninstalls_it(fake_omp: FakeOmp) 
     assert omp.calls[-1] == ["plugin", "uninstall", "agent-introspection-activity"]
 
 
-def test_omp_hooks_need_omp_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hook_install, "_which", lambda _name: None)
+def test_omp_hooks_need_omp_on_path(tmp_path: Path, fake_omp: FakeOmp) -> None:
+    absent = OmpProgram(locate=lambda _name: None, run=fake_omp)
 
     with pytest.raises(HookInstallError, match="omp is not on PATH"):
-        hook_install.link_omp_plugin(HookOptions(home=tmp_path))
+        hook_install.link_omp_plugin(HookOptions(home=tmp_path, omp=absent))
 
 
 def test_configure_installs_the_hooks_and_doctor_then_passes_them(
@@ -193,14 +193,15 @@ def test_hooks_go_into_every_root_and_remove_hooks_reaches_them(
 
 
 def test_omp_missing_stops_configure_before_any_file_is_written(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_omp: FakeOmp
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(hook_install, "_which", lambda _name: None)
+    absent = OmpProgram(locate=lambda _name: None, run=fake_omp)
 
     for dry_run in (True, False):
+        options = harness_config.ConfigureOptions(dry_run=dry_run, omp=absent)
         with pytest.raises(HookInstallError, match="omp is not on PATH"):
-            harness_config.configure("omp", None, harness_config.ConfigureOptions(dry_run=dry_run))
+            harness_config.configure("omp", None, options)
     assert not (tmp_path / ".omp").exists()
 
 
@@ -208,8 +209,9 @@ def test_a_hung_omp_is_reported_as_a_hook_install_error(tmp_path: Path) -> None:
     def hang(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(list(command), 60)
 
+    hung = OmpProgram(locate=lambda name: f"/fake/bin/{name}", run=hang)
     with pytest.raises(HookInstallError, match=r"`omp plugin link .*` failed"):
-        hook_install.link_omp_plugin(HookOptions(home=tmp_path, run=hang))
+        hook_install.link_omp_plugin(HookOptions(home=tmp_path, omp=hung))
 
 
 def test_a_selected_config_is_pointed_at_and_the_default_removes_the_pointer(

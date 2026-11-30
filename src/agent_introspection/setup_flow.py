@@ -6,7 +6,7 @@ import subprocess
 import time
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -61,6 +61,7 @@ class SetupOptions:
     dashboard_port: int | None = None
     repo: Path = Path()
     dry_run: bool = False
+    omp: harness_config.OmpProgram = field(default_factory=harness_config.OmpProgram)
 
 
 class SetupError(RuntimeError):
@@ -185,6 +186,7 @@ def _harnesses(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
         dry_run=options.dry_run,
         prompt_export=options.prompt_export,
         config_path=options.config_path,
+        omp=options.omp,
     )
     return {
         key: harness_config.configure(key, config.collector_endpoint, configure)

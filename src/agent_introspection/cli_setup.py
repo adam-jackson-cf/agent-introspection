@@ -87,6 +87,7 @@ def setup_command(args: argparse.Namespace) -> dict[str, Any]:
         dashboard_port=args.dashboard_port,
         repo=Path(args.repo),
         dry_run=args.dry_run,
+        omp=args.omp,
     )
     report = setup_flow.run(options, progress=diagnostic)
     for line in report_summary.setup_lines(report):

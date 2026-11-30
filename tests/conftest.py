@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_introspection.hook_install import OmpProgram
 from tests.support import home_guard, tier_guard
 from tests.support.otlp_collector import Collector
 
@@ -37,6 +38,10 @@ class FakeOmp:
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
 
+    @property
+    def program(self) -> OmpProgram:
+        return OmpProgram(locate=lambda name: f"/fake/bin/{name}", run=self)
+
     def __call__(self, command: Sequence[str]) -> subprocess.CompletedProcess[str]:
         from agent_introspection import doctor_harness
 
@@ -50,14 +55,9 @@ class FakeOmp:
         return subprocess.CompletedProcess(list(command), 0, "", "")
 
 
-@pytest.fixture(autouse=True)
-def fake_omp(monkeypatch: pytest.MonkeyPatch) -> FakeOmp:
-    from agent_introspection import hook_install
-
-    omp = FakeOmp()
-    monkeypatch.setattr(hook_install, "_which", lambda name: f"/fake/bin/{name}")
-    monkeypatch.setattr(hook_install, "_run_omp", omp)
-    return omp
+@pytest.fixture
+def fake_omp() -> FakeOmp:
+    return FakeOmp()
 
 
 @pytest.fixture

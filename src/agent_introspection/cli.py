@@ -25,6 +25,7 @@ from agent_introspection.cli_proposals import (
     candidates_export,
 )
 from agent_introspection.config import ConfigurationError
+from agent_introspection.hook_install import SYSTEM_OMP, OmpProgram
 from agent_introspection.schedule import log_line
 
 EXIT_CONFIG = 10
@@ -43,8 +44,9 @@ def _emit(value: object, log: bool = False) -> None:
         print(line)
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(omp: OmpProgram) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-introspection")
+    parser.set_defaults(omp=omp)
     parser.add_argument("--config", default=os.environ.get("AGENT_INTROSPECTION_CONFIG"))
     commands = parser.add_subparsers(dest="command", required=True)
     add_facts_parser(commands)
@@ -80,8 +82,8 @@ def _fail(code: int, exc: BaseException, log: bool = False) -> NoReturn:
     raise SystemExit(code)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+def main(argv: list[str] | None = None, omp: OmpProgram = SYSTEM_OMP) -> int:
+    args = _parser(omp).parse_args(argv)
     if args.command == "hook":
         return hooks.main(
             args.producer, args.event, Path(args.config) if args.config is not None else None

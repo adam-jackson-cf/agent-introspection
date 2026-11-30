@@ -15,6 +15,7 @@ import pytest
 
 from agent_introspection import doctor_harness, facts, harness_config, hook_install, profiles
 from agent_introspection.cli import main
+from tests.conftest import FakeOmp
 from tests.support.harness_commands import config_file, fake_binary, run_harness
 
 _SENTINEL = "sk-sentinel-0123456789"
@@ -189,7 +190,11 @@ _CREDENTIALED_FILES = {
 
 @pytest.mark.parametrize("harness", list(_CREDENTIALED_FILES))
 def test_a_managed_url_is_shown_as_doctor_shows_it_without_credentials(
-    harness: str, capsys: pytest.CaptureFixture[str], home: Path, tmp_path: Path
+    harness: str,
+    capsys: pytest.CaptureFixture[str],
+    home: Path,
+    tmp_path: Path,
+    fake_omp: FakeOmp,
 ) -> None:
     path, text, key = _CREDENTIALED_FILES[harness]
     settings = home / path
@@ -197,8 +202,9 @@ def test_a_managed_url_is_shown_as_doctor_shows_it_without_credentials(
     settings.write_text(text)
     config = config_file(tmp_path)
 
-    planned, dry_out = run_harness(capsys, config, "configure", harness, "--dry-run")
-    written, out = run_harness(capsys, config, "configure", harness)
+    omp = fake_omp.program
+    planned, dry_out = run_harness(capsys, config, "configure", harness, "--dry-run", omp=omp)
+    written, out = run_harness(capsys, config, "configure", harness, omp=omp)
 
     assert _SENTINEL not in dry_out + out
     shown = doctor_harness.shown_text(_CREDENTIALED)
@@ -450,7 +456,7 @@ def test_an_unparseable_config_file_is_refused_unchanged(
 
 
 def test_omp_dotenv_lines_are_updated_in_place(
-    capsys: pytest.CaptureFixture[str], home: Path, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], home: Path, tmp_path: Path, fake_omp: FakeOmp
 ) -> None:
     env = home / ".omp" / ".env"
     env.parent.mkdir()
@@ -462,7 +468,14 @@ def test_omp_dotenv_lines_are_updated_in_place(
     )
     env.write_text(original)
 
-    result, out = run_harness(capsys, config_file(tmp_path), "configure", "omp", "--prompt-export")
+    result, out = run_harness(
+        capsys,
+        config_file(tmp_path),
+        "configure",
+        "omp",
+        "--prompt-export",
+        omp=fake_omp.program,
+    )
 
     assert _SENTINEL not in out
     assert _actions(result["files"][0]) == {

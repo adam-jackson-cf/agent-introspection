@@ -19,6 +19,8 @@ from agent_introspection import (
 )
 from agent_introspection.profiles import ConfigFile, Profile, Setting, SettingValue
 
+OmpProgram = hook_install.OmpProgram
+
 _SHOWN_PARTS = frozenset({"otlp-http", "otlp-grpc", "endpoint", "protocol"})
 _NOT_SHOWN = "(not shown)"
 
@@ -30,6 +32,7 @@ class ConfigureOptions:
     force: bool = False
     roots: tuple[str, ...] = ()
     config_path: Path | None = None
+    omp: OmpProgram = hook_install.SYSTEM_OMP
 
 
 class SettingChange(TypedDict):
@@ -274,9 +277,15 @@ def _settings_files(profile: Profile, roots: Sequence[str]) -> list[Path]:
     ]
 
 
-def remove_hooks(name: str, *, dry_run: bool = False, roots: Sequence[str] = ()) -> dict[str, Any]:
+def remove_hooks(
+    name: str,
+    *,
+    dry_run: bool = False,
+    roots: Sequence[str] = (),
+    omp: OmpProgram = hook_install.SYSTEM_OMP,
+) -> dict[str, Any]:
     profile = _registered(name)
-    options = hook_install.HookOptions(home=Path.home(), dry_run=dry_run)
+    options = hook_install.HookOptions(home=Path.home(), dry_run=dry_run, omp=omp)
     hooks = hook_install.remove(profile.hook_adapter, _settings_files(profile, roots), options)
     return {
         "harness": profile.key,
@@ -289,7 +298,7 @@ def remove_hooks(name: str, *, dry_run: bool = False, roots: Sequence[str] = ())
 def configure(name: str, otlp_endpoint: str | None, options: ConfigureOptions) -> dict[str, Any]:
     profile = _registered(name)
     context = profiles.export_context(profile, otlp_endpoint)
-    hook_install.require(profile.hook_adapter)
+    hook_install.require(profile.hook_adapter, options.omp)
     files = [
         _configure_file(profile, config_file, path, options, context)
         for config_file in profile.config_files
@@ -305,6 +314,7 @@ def configure(name: str, otlp_endpoint: str | None, options: ConfigureOptions) -
                 dry_run=options.dry_run,
                 backed_up=written,
                 config_path=options.config_path,
+                omp=options.omp,
             ),
         )
         if profile.hook_adapter
