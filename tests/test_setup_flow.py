@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import dashboard_service, facts, schedule, setup_flow
+from agent_introspection import dashboard_service, facts, setup_flow
 from agent_introspection.cli import EXIT_FACTS, main
 from agent_introspection.config import AppConfig, load_config
 from agent_introspection.setup_flow import SetupOptions
@@ -32,11 +32,14 @@ class Host:
         executable.parent.mkdir(parents=True)
         executable.with_name("agent-introspection").touch()
         monkeypatch.setattr(facts, "runner", self.runner)
-        monkeypatch.setattr(schedule, "_python_executable", lambda: str(executable))
-        monkeypatch.setattr(schedule, "_which", lambda name: f"/usr/bin/{name}")
         monkeypatch.setattr(dashboard_service, "_bun", lambda: Path("/fake/bin/bun"))
         monkeypatch.setattr(dashboard_service, "_run_bun", self.run_bun)
-        self.systemctl = fake_systemd(monkeypatch)
+        self.scheduler, self.systemctl = fake_systemd(
+            tmp_path / "linger",
+            python_executable=str(executable),
+            which=lambda name: f"/usr/bin/{name}",
+        )
+        self.config_path = tmp_path / "config.toml"
         fake_network(monkeypatch)
         fake_version_probe(monkeypatch)
 
@@ -63,6 +66,11 @@ class Host:
     def installed(self) -> list[str]:
         return [sql for sql in self.statements if sql.lstrip().startswith(_INSTALLS)]
 
+    def options(self, **overrides: Any) -> SetupOptions:
+        return SetupOptions(
+            config_path=self.config_path, repo=REPO, scheduler=self.scheduler, **overrides
+        )
+
 
 @pytest.fixture
 def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Host:
@@ -76,16 +84,11 @@ def configured(result: dict[str, Any]) -> list[tuple[str, bool, bool]]:
     ]
 
 
-def options(tmp_path: Path, **overrides: Any) -> SetupOptions:
-    return SetupOptions(config_path=tmp_path / "config.toml", repo=REPO, **overrides)
-
-
 def test_setup_writes_only_the_given_settings_and_runs_every_step_in_order(
     host: Host, tmp_path: Path
 ) -> None:
     result = setup_flow.run(
-        options(
-            tmp_path,
+        host.options(
             harnesses=("claude-code", "codex", "oh-my-pi"),
             openrouter_key_command=("security", "-w"),
             prompt_export=True,
@@ -123,7 +126,7 @@ def test_setup_writes_only_the_given_settings_and_runs_every_step_in_order(
 
 
 def test_a_dashboard_port_is_written_to_the_config_and_served(host: Host, tmp_path: Path) -> None:
-    result = setup_flow.run(options(tmp_path, dashboard_port=5174))
+    result = setup_flow.run(host.options(dashboard_port=5174))
 
     assert result["passed"] is True, result.get("doctor", result)
     assert load_config(tmp_path / "config.toml").dashboard.port == 5174
@@ -131,9 +134,7 @@ def test_a_dashboard_port_is_written_to_the_config_and_served(host: Host, tmp_pa
 
 
 def test_a_dry_run_changes_nothing_and_previews_each_harness(host: Host, tmp_path: Path) -> None:
-    result = setup_flow.run(
-        options(tmp_path, dry_run=True, clickhouse_url="http://localhost:18123")
-    )
+    result = setup_flow.run(host.options(dry_run=True, clickhouse_url="http://localhost:18123"))
 
     assert not (tmp_path / "config.toml").exists()
     assert '+clickhouse_url = "http://localhost:18123"' in result["steps"]["config"]["diff"]
@@ -153,7 +154,7 @@ def test_a_dry_run_changes_nothing_and_previews_each_harness(host: Host, tmp_pat
 def test_a_failing_preflight_stops_before_anything_is_installed(host: Host, tmp_path: Path) -> None:
     host.preflight_passed = False
 
-    result = setup_flow.run(options(tmp_path))
+    result = setup_flow.run(host.options())
 
     assert (result["passed"], result["stopped_at"]) == (False, "signoz")
     assert result["error"].startswith("clickhouse_version: ClickHouse 23.8.1.1; ")
@@ -170,7 +171,7 @@ def test_an_existing_config_keeps_its_comments_and_gets_a_backup(
     path.write_text('# mine\n[harnesses]\nenabled = ["claude-code"]  # just Claude\n')
     path.chmod(0o640)
 
-    setup_flow.run(options(tmp_path, harnesses=("claude-code", "codex")))
+    setup_flow.run(host.options(harnesses=("claude-code", "codex")))
 
     text = path.read_text()
     assert text.startswith("# mine\n")
@@ -185,7 +186,7 @@ def test_an_additional_machine_stops_at_the_config(host: Host, tmp_path: Path) -
     existing = '[machine]\nrole = "additional"\nexport_endpoint = "http://host.local:4318"\n'
     (tmp_path / "config.toml").write_text(existing)
 
-    result = setup_flow.run(options(tmp_path))
+    result = setup_flow.run(host.options())
 
     assert result["stopped_at"] == "config"
     assert 'which this additional machine ([machine] role = "additional")' in result["error"]
@@ -214,10 +215,10 @@ def test_an_upgrade_removes_retired_settings_and_moves_the_dashboard_url(
 ) -> None:
     (tmp_path / "config.toml").write_text(OLD_CONFIG)
 
-    dry = setup_flow.run(options(tmp_path, dry_run=True))
+    dry = setup_flow.run(host.options(dry_run=True))
     assert dry["passed"] is True
     assert (tmp_path / "config.toml").read_text() == OLD_CONFIG
-    result = setup_flow.run(options(tmp_path))
+    result = setup_flow.run(host.options())
 
     report = result["steps"]["config"]
     assert report["retired_removed"] == [
@@ -244,7 +245,7 @@ def test_an_older_config_keeps_omp_while_its_plugin_is_installed(
         link.parent.mkdir(parents=True)
         link.symlink_to(tmp_path)
 
-    result = setup_flow.run(options(tmp_path, omp=host.omp.program))
+    result = setup_flow.run(host.options(omp=host.omp.program))
 
     expected = ("claude-code", "codex", "oh-my-pi") if plugin else ("claude-code", "codex")
     assert load_config(tmp_path / "config.toml").harnesses_enabled == expected
@@ -252,7 +253,7 @@ def test_an_older_config_keeps_omp_while_its_plugin_is_installed(
 
 
 def test_a_new_config_path_is_written_even_with_nothing_to_set(host: Host, tmp_path: Path) -> None:
-    result = setup_flow.run(options(tmp_path))
+    result = setup_flow.run(host.options())
 
     assert result["passed"] is True
     assert (tmp_path / "config.toml").exists()
@@ -264,7 +265,7 @@ def test_a_clickhouse_password_skips_the_dashboard_service(
     host: Host, tmp_path: Path, dry_run: bool
 ) -> None:
     result = setup_flow.run(
-        options(tmp_path, dry_run=dry_run, clickhouse_password_command=("sh", "-c", "echo pw"))
+        host.options(dry_run=dry_run, clickhouse_password_command=("sh", "-c", "echo pw"))
     )
 
     assert result["steps"]["dashboard"]["skipped"].startswith("a ClickHouse password")
@@ -272,7 +273,7 @@ def test_a_clickhouse_password_skips_the_dashboard_service(
 
 
 def test_no_dashboard_skips_the_service(host: Host, tmp_path: Path) -> None:
-    result = setup_flow.run(options(tmp_path, dashboard=False))
+    result = setup_flow.run(host.options(dashboard=False))
 
     assert result["steps"]["dashboard"] == {"skipped": "--no-dashboard"}
     assert host.bun == []
@@ -281,7 +282,7 @@ def test_no_dashboard_skips_the_service(host: Host, tmp_path: Path) -> None:
 def test_each_step_is_announced_as_it_starts_and_ends(host: Host, tmp_path: Path) -> None:
     lines: list[str] = []
 
-    setup_flow.run(options(tmp_path), progress=lines.append)
+    setup_flow.run(host.options(), progress=lines.append)
 
     started = [line.split(":")[1].strip() for line in lines if line.endswith("...")]
     assert started == [
@@ -308,7 +309,7 @@ def test_a_failing_step_is_announced_as_failed(host: Host, tmp_path: Path) -> No
     host.preflight_passed = False
     lines: list[str] = []
 
-    setup_flow.run(options(tmp_path, dry_run=True), progress=lines.append)
+    setup_flow.run(host.options(dry_run=True), progress=lines.append)
 
     assert lines[-1].startswith("setup: signoz: failed in ")
     assert not any("backfill" in line for line in lines)
@@ -329,7 +330,7 @@ def test_the_command_passes_its_options_and_exits_non_zero_when_a_step_fails(
         "--no-dashboard",
     ]
 
-    assert main(argv) == 0, capsys.readouterr().out
+    assert main(argv, scheduler=host.scheduler) == 0, capsys.readouterr().out
     printed = capsys.readouterr()
     assert json.loads(printed.out)["passed"] is True
     assert "setup: doctor: done in " in printed.err
@@ -342,13 +343,13 @@ def test_the_command_passes_its_options_and_exits_non_zero_when_a_step_fails(
     )
 
     host.preflight_passed = False
-    assert main(argv) == EXIT_FACTS
+    assert main(argv, scheduler=host.scheduler) == EXIT_FACTS
     assert json.loads(capsys.readouterr().out)["stopped_at"] == "signoz"
 
 
 def test_an_unknown_harness_key_stops_both_runs_at_the_config(host: Host, tmp_path: Path) -> None:
     for dry_run in (True, False):
-        result = setup_flow.run(options(tmp_path, harnesses=("omp",), dry_run=dry_run))
+        result = setup_flow.run(host.options(harnesses=("omp",), dry_run=dry_run))
 
         assert (result["stopped_at"], result["passed"]) == ("config", False)
         assert "unknown harness omp" in result["error"]
@@ -359,7 +360,7 @@ def test_an_unknown_harness_key_stops_both_runs_at_the_config(host: Host, tmp_pa
 def test_a_zero_dashboard_port_stops_at_the_config_instead_of_using_the_default(
     host: Host, tmp_path: Path
 ) -> None:
-    result = setup_flow.run(options(tmp_path, dashboard_port=0))
+    result = setup_flow.run(host.options(dashboard_port=0))
 
     assert (result["stopped_at"], result["passed"]) == ("config", False)
     assert "TCP port" in result["error"]
@@ -373,7 +374,7 @@ def test_a_symlinked_config_is_written_through(host: Host, tmp_path: Path) -> No
     link = tmp_path / "config.toml"
     link.symlink_to(target)
 
-    setup_flow.run(options(tmp_path, backfill_days=1))
+    setup_flow.run(host.options(backfill_days=1))
 
     assert link.is_symlink()
     assert "# kept" in target.read_text()

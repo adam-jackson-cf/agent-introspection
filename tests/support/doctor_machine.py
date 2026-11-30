@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import doctor, doctor_harness, facts, hook_install, hooks, schedule
+from agent_introspection.schedule import SchedulerHost
 from tests.support.host_probes import (
     fake_network,
     fake_systemd,
@@ -259,10 +260,11 @@ def make_additional(machine: Machine) -> None:
     )
 
 
-def through_seams(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+def through_seams(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> SchedulerHost:
     monkeypatch.setattr(facts, "runner", lambda _config: machine.run_sql())
     machine.posted = fake_network(monkeypatch)
-    fake_systemd(monkeypatch)
+    scheduler, _calls = fake_systemd(machine.home.parent / "linger")
     fake_version_probe(monkeypatch)
     for unit in (schedule.service_file(), schedule.timer_file()):
         write(unit, "[Unit]\n")
+    return scheduler

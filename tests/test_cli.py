@@ -23,6 +23,7 @@ from agent_introspection.proposals import (
     transition_proposal,
 )
 from agent_introspection.review import create_review_session
+from agent_introspection.schedule import SchedulerHost
 from tests.conftest import OpenWorkflow
 from tests.support.cli_config import config_file
 from tests.test_drafting import facts_runner, insert_finding
@@ -285,8 +286,7 @@ def test_an_additional_machine_refuses_every_command_that_needs_clickhouse(
         pytest.fail("an additional machine reached ClickHouse or a scheduler")
 
     monkeypatch.setattr(facts, "_urlopen", reached)
-    monkeypatch.setattr(schedule, "launchctl", reached)
-    monkeypatch.setattr(schedule, "systemctl", reached)
+    scheduler = SchedulerHost(launchctl=reached, systemctl=reached)
     refusal = 'which this additional machine ([machine] role = "additional") does not have'
 
     for argv in (
@@ -297,26 +297,23 @@ def test_an_additional_machine_refuses_every_command_that_needs_clickhouse(
         ["facts", "schedule", "install"],
     ):
         with pytest.raises(SystemExit) as raised:
-            main(["--config", str(config), *argv])
+            main(["--config", str(config), *argv], scheduler=scheduler)
         assert raised.value.code == EXIT_CONFIG, argv
         assert refusal in capsys.readouterr().err, argv
 
 
-def test_schedule_install_passes_the_selected_configuration(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_schedule_install_passes_the_selected_configuration(tmp_path: Path) -> None:
     config = config_file(tmp_path)
     (tmp_path / "agent-introspection").write_text("")
-    monkeypatch.setattr(schedule, "platform_name", lambda: "darwin")
-    monkeypatch.setattr(schedule, "_python_executable", lambda: str(tmp_path / "python"))
-    monkeypatch.setattr(schedule, "launchd_domain", lambda: "gui/501")
 
     def launchctl(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 113 if args[0] == "list" else 0, "", "")
 
-    monkeypatch.setattr(schedule, "launchctl", launchctl)
+    scheduler = SchedulerHost(
+        platform="darwin", python_executable=str(tmp_path / "python"), launchctl=launchctl
+    )
 
-    assert main(["--config", str(config), "facts", "schedule", "install"]) == 0
+    assert main(["--config", str(config), "facts", "schedule", "install"], scheduler=scheduler) == 0
     arguments = plistlib.loads(schedule.plist_file().read_bytes())["ProgramArguments"]
     assert arguments[1:3] == ["--config", str(config.resolve())]
 

@@ -6,11 +6,11 @@ import plistlib
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, Final, NoReturn, Protocol
 
 from agent_introspection import spool
 from agent_introspection.config import AppConfig, load_config, require_host
@@ -73,22 +73,6 @@ def launchd_log_file() -> Path:
 
 def backups_dir() -> Path:
     return log_file().with_name("schedule-backups")
-
-
-def platform_name() -> str:
-    return sys.platform
-
-
-def _python_executable() -> str:
-    return sys.executable
-
-
-def _which(name: str) -> str | None:
-    return shutil.which(name)
-
-
-def _linger_file_exists(user: str) -> bool:
-    return (LINGER / user).exists()
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +184,7 @@ def log_line(message: str, path: Path | None = None, now: datetime | None = None
         print(text, end="", file=sys.stderr)
 
 
-def launchctl(*args: str) -> subprocess.CompletedProcess[str]:
+def run_launchctl(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ("launchctl", *args),
         capture_output=True,
@@ -210,7 +194,7 @@ def launchctl(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def systemctl(*args: str) -> subprocess.CompletedProcess[str]:
+def run_systemctl(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ("systemctl", "--user", *args),
         capture_output=True,
@@ -220,25 +204,44 @@ def systemctl(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def platform_scheduler() -> str:
-    platform = platform_name()
-    scheduler = SCHEDULERS.get(platform)
+type ToolLocator = Callable[[str], str | None]
+
+
+class SchedulerCommand(Protocol):
+    def __call__(self, *args: str) -> subprocess.CompletedProcess[str]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SchedulerHost:
+    platform: str = sys.platform
+    python_executable: str = sys.executable
+    linger_directory: Path = LINGER
+    launchctl: SchedulerCommand = run_launchctl
+    systemctl: SchedulerCommand = run_systemctl
+    which: ToolLocator = shutil.which
+
+
+SYSTEM_HOST: Final = SchedulerHost()
+
+
+def platform_scheduler(host: SchedulerHost) -> str:
+    scheduler = SCHEDULERS.get(host.platform)
     if scheduler is None:
         raise RuntimeError(
             "facts schedule supports macOS (launchd) and Linux (systemd user units), "
-            f"not {platform}"
+            f"not {host.platform}"
         )
     return scheduler
 
 
-def _tool_directory(name: str) -> str:
-    found = _which(name)
+def _tool_directory(name: str, host: SchedulerHost) -> str:
+    found = host.which(name)
     if found is None:
         raise RuntimeError(f"{name} not found on PATH")
     return str(Path(found).parent)
 
 
-def job_path(config: AppConfig) -> list[str]:
+def job_path(config: AppConfig, host: SchedulerHost) -> list[str]:
     signoz = config.signoz
     required: list[str] = []
     if signoz.clickhouse_password_env is not None:
@@ -250,7 +253,7 @@ def job_path(config: AppConfig) -> list[str]:
         required.append(signoz.clickhouse_password_command[0])
     if config.labels_openrouter_key_command is not None:
         required.append(config.labels_openrouter_key_command[0])
-    return [_tool_directory(name) for name in required]
+    return [_tool_directory(name, host) for name in required]
 
 
 def _backup_path(path: Path) -> Path:
@@ -259,30 +262,33 @@ def _backup_path(path: Path) -> Path:
     return backups / f"{path.name}.bak-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
 
 
-def check(loaded: AppConfig) -> tuple[str, Path, tuple[str, ...]]:
-    scheduler = platform_scheduler()
+def check(loaded: AppConfig, host: SchedulerHost) -> tuple[str, Path, tuple[str, ...]]:
+    scheduler = platform_scheduler(host)
     require_host(loaded, "the scheduled `facts sync` needs SigNoz's ClickHouse")
-    executable = Path(_python_executable()).with_name("agent-introspection")
+    executable = Path(host.python_executable).with_name("agent-introspection")
     if not executable.exists():
         raise RuntimeError(f"{executable} not found; cannot schedule a missing executable")
-    return scheduler, executable, (*job_path(loaded), *SYSTEM_PATH)
+    return scheduler, executable, (*job_path(loaded, host), *SYSTEM_PATH)
 
 
-def schedule_install(config: Path | None = None) -> dict[str, Any]:
-    scheduler, executable, path_dirs = check(load_config(config))
+def schedule_install(
+    config: Path | None = None, host: SchedulerHost = SYSTEM_HOST
+) -> dict[str, Any]:
+    scheduler, executable, path_dirs = check(load_config(config), host)
     if scheduler == "launchd":
-        return _install_launchd(executable, path_dirs, config)
-    return _install_systemd(executable, path_dirs, config)
+        return _install_launchd(executable, path_dirs, config, host)
+    return _install_systemd(executable, path_dirs, config, host)
 
 
-def schedule_remove() -> dict[str, Any]:
-    if platform_scheduler() == "launchd":
-        return _remove_launchd()
-    return _remove_systemd()
+def schedule_remove(host: SchedulerHost = SYSTEM_HOST) -> dict[str, Any]:
+    if platform_scheduler(host) == "launchd":
+        return _remove_launchd(host)
+    return _remove_systemd(host)
 
 
-def schedule_status() -> dict[str, Any]:
-    status = _launchd_status() if platform_scheduler() == "launchd" else _systemd_status()
+def schedule_status(host: SchedulerHost = SYSTEM_HOST) -> dict[str, Any]:
+    launchd = platform_scheduler(host) == "launchd"
+    status = _launchd_status(host) if launchd else _systemd_status(host)
     return status | {
         "inbox_backlog": spool.backlog(),
         "inbox_rejected": spool.rejected_count(),
@@ -293,23 +299,23 @@ def launchd_domain() -> str:
     return f"gui/{os.getuid()}"
 
 
-def launchd_loaded(label: str) -> bool:
-    return launchctl("list", label).returncode == 0
+def launchd_loaded(label: str, host: SchedulerHost) -> bool:
+    return host.launchctl("list", label).returncode == 0
 
 
-def _bootout(domain: str, label: str, *, loaded: bool) -> str | None:
-    stopped = launchctl("bootout", f"{domain}/{label}")
+def _bootout(domain: str, label: str, host: SchedulerHost, *, loaded: bool) -> str | None:
+    stopped = host.launchctl("bootout", f"{domain}/{label}")
     if loaded and stopped.returncode != 0:
         return stopped.stderr.strip() or "launchctl bootout failed"
     return None
 
 
-def _retire_legacy_job(domain: str) -> RetiredJob | None:
+def _retire_legacy_job(domain: str, host: SchedulerHost) -> RetiredJob | None:
     legacy = legacy_plist_file()
-    loaded = launchd_loaded(LEGACY_LABEL)
+    loaded = launchd_loaded(LEGACY_LABEL, host)
     if not (loaded or legacy.exists()):
         return None
-    if (detail := _bootout(domain, LEGACY_LABEL, loaded=loaded)) is not None:
+    if (detail := _bootout(domain, LEGACY_LABEL, host, loaded=loaded)) is not None:
         raise RuntimeError(f"could not stop the legacy job {LEGACY_LABEL}: {detail}")
     backup = None
     if legacy.exists():
@@ -319,26 +325,26 @@ def _retire_legacy_job(domain: str) -> RetiredJob | None:
 
 
 def _install_launchd(
-    executable: Path, path_dirs: Iterable[str], config: Path | None
+    executable: Path, path_dirs: Iterable[str], config: Path | None, host: SchedulerHost
 ) -> dict[str, Any]:
     job = plist_file()
     job.parent.mkdir(parents=True, exist_ok=True)
     previous = job.read_bytes() if job.exists() else None
     domain = launchd_domain()
-    retired = _retire_legacy_job(domain)
+    retired = _retire_legacy_job(domain, host)
     job.write_bytes(plist(executable, path_dirs, config))
-    was_loaded = launchd_loaded(LABEL)
-    if (detail := _bootout(domain, LABEL, loaded=was_loaded)) is not None:
+    was_loaded = launchd_loaded(LABEL, host)
+    if (detail := _bootout(domain, LABEL, host, loaded=was_loaded)) is not None:
         if previous is None:
             job.unlink()
         else:
             job.write_bytes(previous)
         raise RuntimeError(_still_running(detail, retired))
-    loaded = launchctl("bootstrap", domain, str(job))
+    loaded = host.launchctl("bootstrap", domain, str(job))
     if loaded.returncode != 0:
         message = loaded.stderr.strip() or "launchctl bootstrap failed"
         replaced = ReplacedJob(previous, was_loaded) if previous is not None else None
-        _restore_launchd_job(domain, replaced, retired, message)
+        _restore_launchd_job(domain, replaced, retired, message, host)
     return {
         "installed": True,
         "scheduler": "launchd",
@@ -357,7 +363,11 @@ def _still_running(detail: str, retired: RetiredJob | None) -> str:
 
 
 def _restore_launchd_job(
-    domain: str, previous: ReplacedJob | None, retired: RetiredJob | None, message: str
+    domain: str,
+    previous: ReplacedJob | None,
+    retired: RetiredJob | None,
+    message: str,
+    host: SchedulerHost,
 ) -> NoReturn:
     job = plist_file()
     restored: Path | None = None
@@ -377,7 +387,7 @@ def _restore_launchd_job(
         raise RuntimeError(message)
     if not reload:
         raise RuntimeError(f"{message}; {restored.name} is back in place, not loaded, as it was")
-    reloaded = launchctl("bootstrap", domain, str(restored))
+    reloaded = host.launchctl("bootstrap", domain, str(restored))
     if reloaded.returncode != 0:
         detail = reloaded.stderr.strip() or "launchctl bootstrap failed"
         raise RuntimeError(
@@ -387,14 +397,14 @@ def _restore_launchd_job(
     raise RuntimeError(f"{message}; {restored.name} is back in place and loaded")
 
 
-def _remove_launchd() -> dict[str, Any]:
+def _remove_launchd(host: SchedulerHost) -> dict[str, Any]:
     domain = launchd_domain()
-    if (detail := _bootout(domain, LABEL, loaded=launchd_loaded(LABEL))) is not None:
+    if (detail := _bootout(domain, LABEL, host, loaded=launchd_loaded(LABEL, host))) is not None:
         raise RuntimeError(_still_running(detail, None))
     job = plist_file()
     existed = job.exists()
     job.unlink(missing_ok=True)
-    retired = _retire_legacy_job(domain)
+    retired = _retire_legacy_job(domain, host)
     return {
         "removed": existed,
         "scheduler": "launchd",
@@ -403,14 +413,14 @@ def _remove_launchd() -> dict[str, Any]:
     }
 
 
-def _launchd_status() -> dict[str, Any]:
-    legacy_loaded = launchd_loaded(LEGACY_LABEL)
+def _launchd_status(host: SchedulerHost) -> dict[str, Any]:
+    legacy_loaded = launchd_loaded(LEGACY_LABEL, host)
     legacy_installed = legacy_plist_file().exists()
     return {
         "scheduler": "launchd",
         "label": LABEL,
         "installed": plist_file().exists(),
-        "loaded": launchd_loaded(LABEL),
+        "loaded": launchd_loaded(LABEL, host),
         "legacy": (
             {"label": LEGACY_LABEL, "installed": legacy_installed, "loaded": legacy_loaded}
             if legacy_installed or legacy_loaded
@@ -419,22 +429,22 @@ def _launchd_status() -> dict[str, Any]:
     }
 
 
-def _systemctl_failure(*commands: tuple[str, ...]) -> str | None:
+def _systemctl_failure(host: SchedulerHost, *commands: tuple[str, ...]) -> str | None:
     for command in commands:
-        result = systemctl(*command)
+        result = host.systemctl(*command)
         if result.returncode != 0:
             return result.stderr.strip() or f"systemctl --user {' '.join(command)} failed"
     return None
 
 
 def _install_systemd(
-    executable: Path, path_dirs: Iterable[str], config: Path | None
+    executable: Path, path_dirs: Iterable[str], config: Path | None, host: SchedulerHost
 ) -> dict[str, Any]:
     service, timer = service_file(), timer_file()
     service.parent.mkdir(parents=True, exist_ok=True)
     units = {service: service_unit(executable, path_dirs, config), timer: timer_unit()}
     previous = {path: path.read_bytes() for path in units if path.exists()}
-    state = _timer_state(timer) if timer in previous else None
+    state = _timer_state(timer, host) if timer in previous else None
     backups: list[str] = []
     for path in previous:
         backup = _backup_path(path)
@@ -442,33 +452,33 @@ def _install_systemd(
         backups.append(str(backup))
     for path, text in units.items():
         path.write_text(text, encoding="utf-8")
-    failure = _systemctl_failure(*_START)
+    failure = _systemctl_failure(host, *_START)
     if failure is not None:
-        _restore_systemd_units(previous, state, failure)
+        _restore_systemd_units(previous, state, failure, host)
     return {
         "installed": True,
         "scheduler": "systemd",
         "unit": TIMER_NAME,
         "interval_seconds": INTERVAL_SECONDS,
         "backups": backups,
-        "linger": _lingering(),
+        "linger": _lingering(host),
     }
 
 
 def _restore_systemd_units(
-    previous: Mapping[Path, bytes], state: TimerState | None, message: str
+    previous: Mapping[Path, bytes], state: TimerState | None, message: str, host: SchedulerHost
 ) -> NoReturn:
     if state is None:
-        systemctl("disable", "--now", TIMER_NAME)
+        host.systemctl("disable", "--now", TIMER_NAME)
     for path in (service_file(), timer_file()):
         if path in previous:
             path.write_bytes(previous[path])
         else:
             path.unlink(missing_ok=True)
     if state is None:
-        systemctl("daemon-reload")
+        host.systemctl("daemon-reload")
         raise RuntimeError(message)
-    detail = _systemctl_failure(*state.restore())
+    detail = _systemctl_failure(host, *state.restore())
     if detail is not None:
         raise RuntimeError(
             f"new job failed to start ({message}) and the previous job could not be "
@@ -479,10 +489,10 @@ def _restore_systemd_units(
     raise RuntimeError(f"{message}; {TIMER_NAME} is back in place and active")
 
 
-def _remove_systemd() -> dict[str, Any]:
+def _remove_systemd(host: SchedulerHost) -> dict[str, Any]:
     service, timer = service_file(), timer_file()
-    before = _timer_state(timer)
-    stopped = systemctl("disable", "--now", TIMER_NAME)
+    before = _timer_state(timer, host)
+    stopped = host.systemctl("disable", "--now", TIMER_NAME)
     if stopped.returncode != 0 and (before.enabled or before.active):
         detail = stopped.stderr.strip() or "systemctl disable failed"
         raise RuntimeError(
@@ -492,43 +502,42 @@ def _remove_systemd() -> dict[str, Any]:
     existed = service.exists() or timer.exists()
     service.unlink(missing_ok=True)
     timer.unlink(missing_ok=True)
-    systemctl("daemon-reload")
+    host.systemctl("daemon-reload")
     return {"removed": existed, "scheduler": "systemd", "unit": TIMER_NAME}
 
 
-def _lingering() -> bool:
+def _lingering(host: SchedulerHost) -> bool:
     try:
         user = getpass.getuser()
     except (OSError, KeyError):
         return False
-    return _linger_file_exists(user)
+    return (host.linger_directory / user).exists()
 
 
-def _timer_state(timer: Path) -> TimerState:
+def _timer_state(timer: Path, host: SchedulerHost) -> TimerState:
     return TimerState(
-        enabled=systemctl("is-enabled", timer.name).stdout.strip() == "enabled",
-        active=systemctl("is-active", timer.name).returncode == 0,
+        enabled=host.systemctl("is-enabled", timer.name).stdout.strip() == "enabled",
+        active=host.systemctl("is-active", timer.name).returncode == 0,
     )
 
 
-def _timer_status(service: Path, timer: Path) -> dict[str, Any]:
-    state = _timer_state(timer)
+def _timer_status(service: Path, timer: Path, host: SchedulerHost) -> dict[str, Any]:
+    state = _timer_state(timer, host)
     return {
         "scheduler": "systemd",
         "unit": timer.name,
         "installed": service.exists() and timer.exists(),
         "enabled": state.enabled,
         "loaded": state.active,
-        "linger": _lingering(),
+        "linger": _lingering(host),
     }
 
 
-def _systemd_status() -> dict[str, Any]:
-    return _timer_status(service_file(), timer_file())
+def _systemd_status(host: SchedulerHost) -> dict[str, Any]:
+    return _timer_status(service_file(), timer_file(), host)
 
 
-def spool_sync_status() -> dict[str, Any]:
-    platform = platform_name()
-    if SCHEDULERS.get(platform) != "systemd":
-        return {"scheduler": None, "platform": platform}
-    return _timer_status(spool_sync_service_file(), spool_sync_timer_file())
+def spool_sync_status(host: SchedulerHost = SYSTEM_HOST) -> dict[str, Any]:
+    if SCHEDULERS.get(host.platform) != "systemd":
+        return {"scheduler": None, "platform": host.platform}
+    return _timer_status(spool_sync_service_file(), spool_sync_timer_file(), host)

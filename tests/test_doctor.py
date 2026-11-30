@@ -73,9 +73,11 @@ def test_secret_values_never_appear_in_the_report(
         "} }\n"
     )
     monkeypatch.setenv("OPENROUTER_API_KEY", SECRET)
-    through_seams(machine, monkeypatch)
+    scheduler = through_seams(machine, monkeypatch)
 
-    code = main(["--config", str(machine.config), "doctor", "--live", "--drift"])
+    code = main(
+        ["--config", str(machine.config), "doctor", "--live", "--drift"], scheduler=scheduler
+    )
 
     output = capsys.readouterr().out
     assert code == EXIT_FACTS
@@ -577,9 +579,9 @@ def test_the_command_prints_one_json_report_and_exits_by_its_result(
     capsys: pytest.CaptureFixture[str],
     inbox: Path,
 ) -> None:
-    through_seams(machine, monkeypatch)
+    scheduler = through_seams(machine, monkeypatch)
 
-    assert main(["--config", str(machine.config), "doctor"]) == 0
+    assert main(["--config", str(machine.config), "doctor"], scheduler=scheduler) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["passed"] is True, [c for c in report["checks"] if c["status"] == "fail"]
     assert set(report["summary"]) == {"pass", "warn", "fail", "off", "info"}
@@ -588,7 +590,7 @@ def test_the_command_prints_one_json_report_and_exits_by_its_result(
         raise ConnectionRefusedError
 
     monkeypatch.setattr(doctor, "_connect", refused)
-    assert main(["--config", str(machine.config), "doctor"]) == EXIT_FACTS
+    assert main(["--config", str(machine.config), "doctor"], scheduler=scheduler) == EXIT_FACTS
     assert json.loads(capsys.readouterr().out)["passed"] is False
 
 

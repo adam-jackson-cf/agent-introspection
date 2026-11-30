@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import plistlib
 import subprocess
 from collections.abc import Sequence
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_introspection import dashboard_service, schedule
+from agent_introspection import dashboard_service
 from agent_introspection.config import (
     AppConfig,
     ConfigurationError,
@@ -18,6 +19,7 @@ from agent_introspection.config import (
     SigNozConfig,
     parse_config,
 )
+from agent_introspection.schedule import SchedulerHost
 
 REPO = Path(__file__).parents[1]
 BUN = Path("/opt/bun/bin/bun")
@@ -39,25 +41,24 @@ class Recorder:
         code = 0 if args[0] != "list" or self.loaded else 113
         return subprocess.CompletedProcess(list(args), code, "", "")
 
+    def host(self, platform: str) -> SchedulerHost:
+        return SchedulerHost(platform=platform, launchctl=self.control, systemctl=self.control)
+
 
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     recorded = Recorder()
     monkeypatch.setattr(dashboard_service, "_run_bun", recorded.run_bun)
     monkeypatch.setattr(dashboard_service, "_bun", lambda: BUN)
-    monkeypatch.setattr(schedule, "launchctl", recorded.control)
-    monkeypatch.setattr(schedule, "systemctl", recorded.control)
-    monkeypatch.setattr(schedule, "launchd_domain", lambda: "gui/501")
     return recorded
 
 
 def test_install_builds_in_the_checkout_then_starts_a_kept_alive_launchd_agent(
-    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+    recorder: Recorder,
 ) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: "darwin")
     config = Path("/etc/ai.toml")
 
-    result = dashboard_service.install(AppConfig(), REPO, config)
+    result = dashboard_service.install(AppConfig(), REPO, config, recorder.host("darwin"))
 
     directory = REPO / "dashboard"
     assert recorder.bun == [
@@ -75,7 +76,7 @@ def test_install_builds_in_the_checkout_then_starts_a_kept_alive_launchd_agent(
     }
     assert recorder.scheduler == [
         ("list", dashboard_service.LABEL),
-        ("bootstrap", "gui/501", str(dashboard_service.plist_file())),
+        ("bootstrap", f"gui/{os.getuid()}", str(dashboard_service.plist_file())),
     ]
     assert result == {
         "installed": True,
@@ -85,27 +86,21 @@ def test_install_builds_in_the_checkout_then_starts_a_kept_alive_launchd_agent(
     }
 
 
-def test_install_reports_the_configured_port(
-    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: "darwin")
+def test_install_reports_the_configured_port(recorder: Recorder) -> None:
+    settings = AppConfig(dashboard=DashboardConfig(port=5174))
 
-    result = dashboard_service.install(AppConfig(dashboard=DashboardConfig(port=5174)), REPO)
+    result = dashboard_service.install(settings, REPO, host=recorder.host("darwin"))
 
     assert result["url"] == "http://127.0.0.1:5174"
 
 
-def test_install_restarts_a_systemd_user_service(
-    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: "linux")
-
+def test_install_restarts_a_systemd_user_service(recorder: Recorder) -> None:
     settings = AppConfig(
         signoz=SigNozConfig(clickhouse_user="reader"),
         database=DatabaseConfig(path=Path("/srv/ai/workflow.sqlite3")),
     )
 
-    dashboard_service.install(settings, REPO)
+    dashboard_service.install(settings, REPO, host=recorder.host("linux"))
 
     unit = dashboard_service.service_file().read_text()
     assert f"WorkingDirectory={REPO / 'dashboard'}\n" in unit
@@ -118,23 +113,19 @@ def test_install_restarts_a_systemd_user_service(
     assert recorder.scheduler == [("daemon-reload",), ("enable", name), ("restart", name)]
 
 
-def test_a_failed_build_stops_before_the_service(
-    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: "darwin")
+def test_a_failed_build_stops_before_the_service(recorder: Recorder) -> None:
     recorder.code = 1
 
     with pytest.raises(RuntimeError, match="bun install --frozen-lockfile failed: bun: lockfile"):
-        dashboard_service.install(AppConfig(), REPO)
+        dashboard_service.install(AppConfig(), REPO, host=recorder.host("darwin"))
 
     assert recorder.scheduler == []
     assert not dashboard_service.plist_file().exists()
 
 
 def test_a_replacement_that_will_not_start_puts_the_running_agent_back(
-    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+    recorder: Recorder,
 ) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: "darwin")
     dashboard_service.plist_file().parent.mkdir(parents=True)
     dashboard_service.plist_file().write_bytes(b"previous")
     bootstraps: list[bytes] = []
@@ -147,45 +138,41 @@ def test_a_replacement_that_will_not_start_puts_the_running_agent_back(
         code = 5 if len(bootstraps) == 1 else 0
         return subprocess.CompletedProcess(list(args), code, "", "Bootstrap failed: 5")
 
-    monkeypatch.setattr(schedule, "launchctl", control)
+    host = SchedulerHost(platform="darwin", launchctl=control)
 
     with pytest.raises(RuntimeError, match="the previous service was restored"):
-        dashboard_service.install(AppConfig(), REPO)
+        dashboard_service.install(AppConfig(), REPO, host=host)
 
     assert bootstraps[1] == b"previous"
     assert dashboard_service.plist_file().read_bytes() == b"previous"
 
 
-def test_install_refuses_a_path_that_is_not_a_checkout(
-    recorder: Recorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: "darwin")
-
+def test_install_refuses_a_path_that_is_not_a_checkout(recorder: Recorder, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="is not an agent-introspection checkout"):
-        dashboard_service.install(AppConfig(), tmp_path)
+        dashboard_service.install(AppConfig(), tmp_path, host=recorder.host("darwin"))
     assert recorder.bun == []
 
 
 def test_install_refuses_a_password_and_an_additional_machine(recorder: Recorder) -> None:
     password = AppConfig(signoz=SigNozConfig(clickhouse_password_command=("security", "-w")))
     with pytest.raises(RuntimeError, match="cannot run a ClickHouse password command"):
-        dashboard_service.install(password, REPO)
+        dashboard_service.install(password, REPO, host=recorder.host("darwin"))
     additional = AppConfig(
         machine=MachineConfig(role=MachineRole.ADDITIONAL, export_endpoint="http://host:4318")
     )
     with pytest.raises(ConfigurationError, match="additional machine"):
-        dashboard_service.install(additional, REPO)
+        dashboard_service.install(additional, REPO, host=recorder.host("darwin"))
     assert recorder.bun == []
 
 
-def test_remove_stops_and_deletes_the_service(
-    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: "linux")
+def test_remove_stops_and_deletes_the_service(recorder: Recorder) -> None:
     dashboard_service.service_file().parent.mkdir(parents=True)
     dashboard_service.service_file().write_text("[Unit]\n")
 
-    assert dashboard_service.remove() == {"removed": True, "scheduler": "systemd"}
+    assert dashboard_service.remove(recorder.host("linux")) == {
+        "removed": True,
+        "scheduler": "systemd",
+    }
 
     assert not dashboard_service.service_file().exists()
     name = dashboard_service.service_file().name

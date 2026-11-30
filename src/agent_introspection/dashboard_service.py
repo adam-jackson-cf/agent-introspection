@@ -117,52 +117,57 @@ def service_unit(
     )
 
 
-def _start_launchd(content: bytes) -> None:
+def _start_launchd(content: bytes, host: schedule.SchedulerHost) -> None:
     domain = schedule.launchd_domain()
     agent = plist_file()
     previous: bytes | None = None
-    if schedule.launchd_loaded(LABEL):
+    if schedule.launchd_loaded(LABEL, host):
         previous = agent.read_bytes() if agent.exists() else None
-        stopped = schedule.launchctl("bootout", f"{domain}/{LABEL}")
+        stopped = host.launchctl("bootout", f"{domain}/{LABEL}")
         if stopped.returncode != 0:
             raise RuntimeError(f"could not stop {LABEL}: {stopped.stderr.strip()}")
     agent.parent.mkdir(parents=True, exist_ok=True)
     agent.write_bytes(content)
-    started = schedule.launchctl("bootstrap", domain, str(agent))
+    started = host.launchctl("bootstrap", domain, str(agent))
     if started.returncode != 0:
         restored = ""
         if previous is not None:
             agent.write_bytes(previous)
-            back = schedule.launchctl("bootstrap", domain, str(agent)).returncode == 0
+            back = host.launchctl("bootstrap", domain, str(agent)).returncode == 0
             restored = "; the previous service was restored" if back else ""
         raise RuntimeError(f"launchctl bootstrap failed: {started.stderr.strip()}{restored}")
 
 
-def _start_systemd(content: str) -> None:
+def _start_systemd(content: str, host: schedule.SchedulerHost) -> None:
     service = service_file()
     service.parent.mkdir(parents=True, exist_ok=True)
     service.write_text(content, encoding="utf-8")
     for command in (("daemon-reload",), ("enable", service.name), ("restart", service.name)):
-        result = schedule.systemctl(*command)
+        result = host.systemctl(*command)
         if result.returncode != 0:
             raise RuntimeError(
                 f"systemctl --user {' '.join(command)} failed: {result.stderr.strip()}"
             )
 
 
-def check(config: AppConfig, repo: Path) -> tuple[str, Path, Path]:
+def check(config: AppConfig, repo: Path, host: schedule.SchedulerHost) -> tuple[str, Path, Path]:
     require_host(config, "the dashboard reads the host's ClickHouse")
     _require_no_password(config)
-    return schedule.platform_scheduler(), dashboard_directory(repo), _bun()
+    return schedule.platform_scheduler(host), dashboard_directory(repo), _bun()
 
 
-def install(config: AppConfig, repo: Path, config_path: Path | None = None) -> dict[str, Any]:
-    scheduler, directory, bun = check(config, repo)
+def install(
+    config: AppConfig,
+    repo: Path,
+    config_path: Path | None = None,
+    host: schedule.SchedulerHost = schedule.SYSTEM_HOST,
+) -> dict[str, Any]:
+    scheduler, directory, bun = check(config, repo, host)
     build(directory, bun)
     if scheduler == "launchd":
-        _start_launchd(plist(config, directory, bun, config_path))
+        _start_launchd(plist(config, directory, bun, config_path), host)
     else:
-        _start_systemd(service_unit(config, directory, bun, config_path))
+        _start_systemd(service_unit(config, directory, bun, config_path), host)
     return {
         "installed": True,
         "scheduler": scheduler,
@@ -171,10 +176,10 @@ def install(config: AppConfig, repo: Path, config_path: Path | None = None) -> d
     }
 
 
-def remove() -> dict[str, Any]:
-    if schedule.platform_scheduler() == "launchd":
-        if schedule.launchd_loaded(LABEL):
-            schedule.launchctl("bootout", f"{schedule.launchd_domain()}/{LABEL}")
+def remove(host: schedule.SchedulerHost = schedule.SYSTEM_HOST) -> dict[str, Any]:
+    if schedule.platform_scheduler(host) == "launchd":
+        if schedule.launchd_loaded(LABEL, host):
+            host.launchctl("bootout", f"{schedule.launchd_domain()}/{LABEL}")
         agent = plist_file()
         existed = agent.exists()
         agent.unlink(missing_ok=True)
@@ -182,22 +187,22 @@ def remove() -> dict[str, Any]:
     service = service_file()
     existed = service.exists()
     if existed:
-        schedule.systemctl("disable", "--now", service.name)
+        host.systemctl("disable", "--now", service.name)
         service.unlink()
-        schedule.systemctl("daemon-reload")
+        host.systemctl("daemon-reload")
     return {"removed": existed, "scheduler": "systemd"}
 
 
-def status() -> dict[str, Any]:
-    scheduler = schedule.SCHEDULERS.get(schedule.platform_name())
+def status(host: schedule.SchedulerHost = schedule.SYSTEM_HOST) -> dict[str, Any]:
+    scheduler = schedule.SCHEDULERS.get(host.platform)
     if scheduler == "launchd":
         return {
             "scheduler": scheduler,
             "installed": plist_file().exists(),
-            "loaded": schedule.launchd_loaded(LABEL),
+            "loaded": schedule.launchd_loaded(LABEL, host),
         }
     if scheduler == "systemd":
         service = service_file()
-        active = schedule.systemctl("is-active", service.name).stdout.strip() == "active"
+        active = host.systemctl("is-active", service.name).stdout.strip() == "active"
         return {"scheduler": scheduler, "installed": service.exists(), "loaded": active}
     return {"scheduler": None, "installed": False, "loaded": False}

@@ -1268,7 +1268,7 @@ large_module_fanout_max = 3
 "src/agent_introspection/drafting.py" = ["run_codex"]
 "src/agent_introspection/facts.py" = ["run", "_run_local_command"]
 "src/agent_introspection/hook_install.py" = ["_run_omp"]
-"src/agent_introspection/schedule.py" = ["launchctl", "systemctl"]
+"src/agent_introspection/schedule.py" = ["run_launchctl", "run_systemctl"]
 "src/agent_introspection/signoz_detect.py" = ["_run_docker"]
 "tests/test_command_shape_parity.py" = ["_clickhouse_query"]
 "tests/test_code_integrity_git_modes.py" = ["_git", "_typescript_limits"]
@@ -1649,13 +1649,6 @@ adapter_seams = [
   "agent_introspection.facts:_run_local_command",
   "agent_introspection.facts:_urlopen",
   "agent_introspection.facts:runner",
-  "agent_introspection.schedule:_linger_file_exists",
-  "agent_introspection.schedule:_python_executable",
-  "agent_introspection.schedule:_which",
-  "agent_introspection.schedule:launchctl",
-  "agent_introspection.schedule:launchd_domain",
-  "agent_introspection.schedule:platform_name",
-  "agent_introspection.schedule:systemctl",
   "agent_introspection.signoz_detect:_docker_cli",
   "agent_introspection.signoz_detect:_run_docker",
   "agent_introspection.signoz_detect:clickhouse_answers",

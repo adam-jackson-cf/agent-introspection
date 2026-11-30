@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import contextlib
+import getpass
 import subprocess
 import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
-from agent_introspection import doctor, doctor_harness, profiles, schedule
+from agent_introspection import doctor, doctor_harness, profiles
+from agent_introspection.schedule import SchedulerHost
 from tests.support.http_response import CannedResponse
 
 
@@ -43,7 +45,9 @@ def fake_network(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bytes]]:
     return posted
 
 
-def fake_systemd(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+def fake_systemd(
+    linger_directory: Path, **overrides: Any
+) -> tuple[SchedulerHost, list[tuple[str, ...]]]:
     calls: list[tuple[str, ...]] = []
 
     def systemctl(*args: str) -> subprocess.CompletedProcess[str]:
@@ -51,7 +55,9 @@ def fake_systemd(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
         printed = {"is-enabled": "enabled\n", "is-active": "active\n"}.get(args[0], "")
         return subprocess.CompletedProcess(("systemctl", "--user", *args), 0, printed, "")
 
-    monkeypatch.setattr(schedule, "platform_name", lambda: "linux")
-    monkeypatch.setattr(schedule, "systemctl", systemctl)
-    monkeypatch.setattr(schedule, "_linger_file_exists", lambda _user: True)
-    return calls
+    linger_directory.mkdir(parents=True, exist_ok=True)
+    (linger_directory / getpass.getuser()).touch()
+    host = SchedulerHost(
+        platform="linux", systemctl=systemctl, linger_directory=linger_directory, **overrides
+    )
+    return host, calls

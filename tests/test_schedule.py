@@ -4,7 +4,7 @@ import plistlib
 import re
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,6 +12,7 @@ import pytest
 
 from agent_introspection import schedule
 from agent_introspection.config import AppConfig, ConfigurationError, SigNozConfig
+from agent_introspection.schedule import SchedulerCommand, SchedulerHost
 
 EXECUTABLE = Path("/venv/bin/agent-introspection")
 
@@ -76,25 +77,22 @@ class Systemd:
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inbox: Path) -> Path:
-    monkeypatch.setattr(schedule, "launchctl", _never)
-    monkeypatch.setattr(schedule, "systemctl", _never)
+def home(tmp_path: Path, inbox: Path) -> Path:
     (tmp_path / "agent-introspection").write_text("")
-    monkeypatch.setattr(schedule, "_python_executable", lambda: str(tmp_path / "python"))
-    monkeypatch.setattr(schedule, "_which", lambda name: f"/opt/tools/{name}")
-    monkeypatch.setattr(
-        schedule, "_linger_file_exists", lambda user: (tmp_path / "linger" / user).exists()
-    )
     (tmp_path / "config.toml").write_text('[labels]\nopenrouter_key_command = ["tool", "key"]\n')
     return tmp_path
 
 
-def _on(monkeypatch: pytest.MonkeyPatch, platform: str, scheduler: Launchd | Systemd) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: platform)
-    if isinstance(scheduler, Launchd):
-        monkeypatch.setattr(schedule, "launchctl", scheduler)
-    else:
-        monkeypatch.setattr(schedule, "systemctl", scheduler)
+def _on(home: Path, platform: str, scheduler: SchedulerCommand = _never) -> SchedulerHost:
+    darwin = platform == "darwin"
+    return SchedulerHost(
+        platform=platform,
+        python_executable=str(home / "python"),
+        linger_directory=home / "linger",
+        launchctl=scheduler if darwin else _never,
+        systemctl=_never if darwin else scheduler,
+        which=lambda name: f"/opt/tools/{name}",
+    )
 
 
 def _legacy_plist() -> bytes:
@@ -154,51 +152,50 @@ def test_host_units_do_not_collide_with_the_spool_sync_units_of_other_machines()
     assert not names & {schedule.SERVICE_NAME, schedule.TIMER_NAME}
 
 
-def test_scheduled_job_path_follows_the_password_and_key_sources(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_scheduled_job_path_follows_the_password_and_key_sources() -> None:
     found = {
         "security": "/usr/bin/security",
         "pass": "/opt/pass/bin/pass",
         "omp": "/opt/omp/bin/omp",
     }
-    monkeypatch.setattr(schedule, "_which", found.get)
+    host = SchedulerHost(which=found.get)
     command = SigNozConfig(
         clickhouse_url="http://localhost:8123", clickhouse_password_command=("security", "-w")
     )
 
-    assert schedule.job_path(AppConfig()) == []
-    assert schedule.job_path(AppConfig(signoz=command)) == ["/usr/bin"]
+    assert schedule.job_path(AppConfig(), host) == []
+    assert schedule.job_path(AppConfig(signoz=command), host) == ["/usr/bin"]
     keyed = AppConfig(labels_openrouter_key_command=("pass", "show", "openrouter"))
-    assert schedule.job_path(keyed) == ["/opt/pass/bin"]
+    assert schedule.job_path(keyed, host) == ["/opt/pass/bin"]
 
     variable = SigNozConfig(clickhouse_url="http://localhost:8123", clickhouse_password_env="CH")
     with pytest.raises(RuntimeError, match="clickhouse_password_command"):
-        schedule.job_path(AppConfig(signoz=variable))
+        schedule.job_path(AppConfig(signoz=variable), host)
     missing = AppConfig(labels_openrouter_key_command=("op", "read", "x"))
     with pytest.raises(RuntimeError, match="op not found on PATH"):
-        schedule.job_path(missing)
+        schedule.job_path(missing, host)
 
 
 @pytest.mark.parametrize("platform", ["win32", "cygwin", "freebsd14"])
-def test_other_platforms_are_refused_by_name(
-    monkeypatch: pytest.MonkeyPatch, home: Path, platform: str
-) -> None:
-    monkeypatch.setattr(schedule, "platform_name", lambda: platform)
-    for action in (schedule.schedule_install, schedule.schedule_remove, schedule.schedule_status):
+def test_other_platforms_are_refused_by_name(home: Path, platform: str) -> None:
+    host = _on(home, platform)
+    actions: tuple[Callable[[], object], ...] = (
+        lambda: schedule.schedule_install(host=host),
+        lambda: schedule.schedule_remove(host),
+        lambda: schedule.schedule_status(host),
+    )
+    for action in actions:
         with pytest.raises(RuntimeError, match=f"macOS \\(launchd\\) and Linux.*not {platform}"):
             action()
 
 
-def test_launchd_install_retires_the_legacy_job_before_loading_the_new_one(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_launchd_install_retires_the_legacy_job_before_loading_the_new_one(home: Path) -> None:
     schedule.legacy_plist_file().parent.mkdir(parents=True)
     schedule.legacy_plist_file().write_bytes(_legacy_plist())
     launchd = Launchd(loaded={schedule.LEGACY_LABEL})
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
-    result = schedule.schedule_install(home / "config.toml")
+    result = schedule.schedule_install(home / "config.toml", host)
 
     assert launchd.loaded == {schedule.LABEL}
     assert not schedule.legacy_plist_file().exists()
@@ -219,28 +216,24 @@ def test_launchd_install_retires_the_legacy_job_before_loading_the_new_one(
     assert path.split(":") == ["/opt/tools", *schedule.SYSTEM_PATH]
 
 
-def test_launchd_install_without_a_legacy_job_reports_none(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_launchd_install_without_a_legacy_job_reports_none(home: Path) -> None:
     launchd = Launchd()
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
-    assert schedule.schedule_install()["legacy"] is None
+    assert schedule.schedule_install(host=host)["legacy"] is None
     assert launchd.loaded == {schedule.LABEL}
     assert not schedule.backups_dir().exists()
 
 
-def test_launchd_reinstall_stops_the_loaded_job_before_loading_the_new_one(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_launchd_reinstall_stops_the_loaded_job_before_loading_the_new_one(home: Path) -> None:
     schedule.plist_file().parent.mkdir(parents=True)
     schedule.plist_file().write_bytes(
         schedule.plist(Path("/old/agent-introspection"), ["/usr/bin"])
     )
     launchd = Launchd(loaded={schedule.LABEL})
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
-    result = schedule.schedule_install()
+    result = schedule.schedule_install(host=host)
 
     assert (result["installed"], result["legacy"]) == (True, None)
     assert launchd.loaded == {schedule.LABEL}
@@ -270,7 +263,7 @@ _STILL_RUNNING = (
     ids=["legacy-install", "reinstall", "reinstall-without-plist", "remove"],
 )
 def test_a_loaded_job_that_cannot_be_stopped_blocks_the_change_and_is_left_as_it_was(
-    monkeypatch: pytest.MonkeyPatch, home: Path, job: str, change: str, error: str
+    home: Path, job: str, change: str, error: str
 ) -> None:
     label, path, content = (
         (schedule.LEGACY_LABEL, schedule.legacy_plist_file(), _legacy_plist())
@@ -283,10 +276,10 @@ def test_a_loaded_job_that_cannot_be_stopped_blocks_the_change_and_is_left_as_it
     plists = (schedule.plist_file(), schedule.legacy_plist_file())
     before = {plist: plist.read_bytes() if plist.exists() else None for plist in plists}
     launchd = Launchd(loaded={label}, stuck=True)
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
     with pytest.raises(RuntimeError, match=error):
-        getattr(schedule, f"schedule_{change}")()
+        getattr(schedule, f"schedule_{change}")(host=host)
     assert launchd.loaded == {label}
     assert {plist: plist.read_bytes() if plist.exists() else None for plist in plists} == before
     assert "bootstrap" not in [call[0] for call in launchd.calls]
@@ -294,17 +287,17 @@ def test_a_loaded_job_that_cannot_be_stopped_blocks_the_change_and_is_left_as_it
 
 
 def test_a_job_that_cannot_be_stopped_after_the_legacy_plist_was_retired_says_so(
-    monkeypatch: pytest.MonkeyPatch, home: Path
+    home: Path,
 ) -> None:
     previous = schedule.plist(Path("/old/ai"), ["/usr/bin"])
     schedule.plist_file().parent.mkdir(parents=True)
     schedule.plist_file().write_bytes(previous)
     schedule.legacy_plist_file().write_bytes(_legacy_plist())
     launchd = Launchd(loaded={schedule.LABEL}, stuck=True)
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
     with pytest.raises(RuntimeError) as raised:
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     (backup,) = schedule.backups_dir().iterdir()
     assert str(raised.value) == (
         f"could not stop the job {schedule.LABEL}: Operation not permitted; it is still "
@@ -316,81 +309,71 @@ def test_a_job_that_cannot_be_stopped_after_the_legacy_plist_was_retired_says_so
     assert schedule.plist_file().read_bytes() == previous
 
 
-def test_failed_bootstrap_restores_and_reloads_the_previous_job(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_failed_bootstrap_restores_and_reloads_the_previous_job(home: Path) -> None:
     previous = schedule.plist(Path("/old/agent-introspection"), ["/usr/bin"])
     schedule.plist_file().parent.mkdir(parents=True)
     schedule.plist_file().write_bytes(previous)
     launchd = Launchd(
         loaded={schedule.LABEL}, refuse=lambda plist: "" if plist == previous else "boom"
     )
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
     with pytest.raises(RuntimeError, match="boom"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert schedule.plist_file().read_bytes() == previous
     assert launchd.calls[-1] == ("bootstrap", f"gui/{os.getuid()}", str(schedule.plist_file()))
     assert launchd.loaded == {schedule.LABEL}
 
 
-def test_failed_bootstrap_after_a_migration_brings_the_legacy_job_back(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_failed_bootstrap_after_a_migration_brings_the_legacy_job_back(home: Path) -> None:
     schedule.legacy_plist_file().parent.mkdir(parents=True)
     schedule.legacy_plist_file().write_bytes(_legacy_plist())
     launchd = Launchd(
         loaded={schedule.LEGACY_LABEL},
         refuse=lambda plist: "" if plist == _legacy_plist() else "boom",
     )
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
     with pytest.raises(RuntimeError, match=r"boom; .* is back in place and loaded"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert launchd.loaded == {schedule.LEGACY_LABEL}
     assert schedule.legacy_plist_file().read_bytes() == _legacy_plist()
     assert not schedule.plist_file().exists()
     assert not list(schedule.backups_dir().iterdir())
 
 
-def test_failed_bootstrap_puts_back_a_legacy_job_that_was_not_loaded_unloaded(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_failed_bootstrap_puts_back_a_legacy_job_that_was_not_loaded_unloaded(home: Path) -> None:
     schedule.legacy_plist_file().parent.mkdir(parents=True)
     schedule.legacy_plist_file().write_bytes(_legacy_plist())
     launchd = Launchd(refuse=lambda plist: "" if plist == _legacy_plist() else "boom")
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
     with pytest.raises(RuntimeError, match=r"boom; .* is back in place, not loaded, as it was"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert launchd.loaded == set()
     assert schedule.legacy_plist_file().read_bytes() == _legacy_plist()
     assert not schedule.plist_file().exists()
     assert not list(schedule.backups_dir().iterdir())
 
 
-def test_failed_bootstrap_puts_back_a_previous_job_that_was_not_loaded_unloaded(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_failed_bootstrap_puts_back_a_previous_job_that_was_not_loaded_unloaded(home: Path) -> None:
     previous = schedule.plist(Path("/old/agent-introspection"), ["/usr/bin"])
     schedule.plist_file().parent.mkdir(parents=True)
     schedule.plist_file().write_bytes(previous)
     launchd = Launchd(refuse=lambda plist: "" if plist == previous else "boom")
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
     with pytest.raises(
         RuntimeError,
         match=rf"boom; {schedule.plist_file().name} is back in place, not loaded, as it was",
     ):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert launchd.loaded == set()
     assert schedule.plist_file().read_bytes() == previous
     assert [call[0] for call in launchd.calls].count("bootstrap") == 1
 
 
-def test_failed_reload_of_the_previous_job_reports_both_failures(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_failed_reload_of_the_previous_job_reports_both_failures(home: Path) -> None:
     previous = schedule.plist(Path("/old/agent-introspection"), ["/usr/bin"])
     schedule.plist_file().parent.mkdir(parents=True)
     schedule.plist_file().write_bytes(previous)
@@ -398,10 +381,10 @@ def test_failed_reload_of_the_previous_job_reports_both_failures(
         loaded={schedule.LABEL},
         refuse=lambda plist: "old-boom" if plist == previous else "new-boom",
     )
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
     with pytest.raises(RuntimeError) as raised:
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     text = str(raised.value)
     assert "new-boom" in text
     assert "old-boom" in text
@@ -409,41 +392,33 @@ def test_failed_reload_of_the_previous_job_reports_both_failures(
     assert schedule.plist_file().read_bytes() == previous
 
 
-def test_missing_executable_is_rejected_before_the_loaded_job_is_stopped(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_missing_executable_is_rejected_before_the_loaded_job_is_stopped(home: Path) -> None:
     (home / "agent-introspection").unlink()
     for platform in ("darwin", "linux"):
-        monkeypatch.setattr(schedule, "platform_name", lambda platform=platform: platform)
         with pytest.raises(RuntimeError, match="not found"):
-            schedule.schedule_install()
+            schedule.schedule_install(host=_on(home, platform))
 
 
-def test_an_additional_machine_is_refused_before_any_job_changes(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_an_additional_machine_is_refused_before_any_job_changes(home: Path) -> None:
     config = home / "config.toml"
     config.write_text(
         '[machine]\nrole = "additional"\nexport_endpoint = "http://signoz-host.example:4318"\n'
     )
     for platform in ("darwin", "linux"):
-        monkeypatch.setattr(schedule, "platform_name", lambda platform=platform: platform)
         with pytest.raises(ConfigurationError, match="needs SigNoz's ClickHouse, which this addi"):
-            schedule.schedule_install(config)
+            schedule.schedule_install(config, _on(home, platform))
     assert not schedule.plist_file().exists()
     assert not schedule.systemd_units_dir().exists()
 
 
-def test_launchd_remove_unloads_and_retires_both_jobs(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_launchd_remove_unloads_and_retires_both_jobs(home: Path) -> None:
     schedule.plist_file().parent.mkdir(parents=True)
     schedule.plist_file().write_bytes(schedule.plist(EXECUTABLE, ["/usr/bin"]))
     schedule.legacy_plist_file().write_bytes(_legacy_plist())
     launchd = Launchd(loaded={schedule.LABEL, schedule.LEGACY_LABEL})
-    _on(monkeypatch, "darwin", launchd)
+    host = _on(home, "darwin", launchd)
 
-    result = schedule.schedule_remove()
+    result = schedule.schedule_remove(host)
 
     assert launchd.loaded == set()
     assert not schedule.plist_file().exists()
@@ -453,17 +428,15 @@ def test_launchd_remove_unloads_and_retires_both_jobs(
     assert Path(result["legacy"]["backup"]).read_bytes() == _legacy_plist()
 
 
-def test_launchd_status_reports_the_job_and_any_legacy_job(
-    monkeypatch: pytest.MonkeyPatch, home: Path, inbox: Path
-) -> None:
-    _on(monkeypatch, "darwin", Launchd(loaded={schedule.LEGACY_LABEL}))
+def test_launchd_status_reports_the_job_and_any_legacy_job(home: Path, inbox: Path) -> None:
+    host = _on(home, "darwin", Launchd(loaded={schedule.LEGACY_LABEL}))
     schedule.legacy_plist_file().parent.mkdir(parents=True)
     schedule.legacy_plist_file().write_bytes(_legacy_plist())
     for name in ("a.json", "b.json", "rejected/c.json"):
         (inbox / name).parent.mkdir(parents=True, exist_ok=True)
         (inbox / name).write_text("{}")
 
-    status = schedule.schedule_status()
+    status = schedule.schedule_status(host)
 
     assert (status["scheduler"], status["installed"], status["loaded"]) == ("launchd", False, False)
     assert (status["inbox_backlog"], status["inbox_rejected"]) == (2, 1)
@@ -473,22 +446,20 @@ def test_launchd_status_reports_the_job_and_any_legacy_job(
         "loaded": True,
     }
     schedule.legacy_plist_file().unlink()
-    _on(monkeypatch, "darwin", Launchd(loaded={schedule.LABEL}))
-    assert schedule.schedule_status()["legacy"] is None
-    assert schedule.schedule_status()["loaded"] is True
+    host = _on(home, "darwin", Launchd(loaded={schedule.LABEL}))
+    assert schedule.schedule_status(host)["legacy"] is None
+    assert schedule.schedule_status(host)["loaded"] is True
 
 
-def test_systemd_install_backs_up_writes_and_starts_the_timer(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_systemd_install_backs_up_writes_and_starts_the_timer(home: Path) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("old service")
     systemd = Systemd()
-    _on(monkeypatch, "linux", systemd)
+    host = _on(home, "linux", systemd)
     (home / "linger").mkdir()
     (home / "linger" / getpass.getuser()).write_text("")
 
-    result = schedule.schedule_install(home / "config.toml")
+    result = schedule.schedule_install(home / "config.toml", host)
 
     assert systemd.calls == [("daemon-reload",), ("enable", "--now", schedule.TIMER_NAME)]
     assert schedule.service_file().read_text() == schedule.service_unit(
@@ -508,7 +479,7 @@ def test_systemd_install_backs_up_writes_and_starts_the_timer(
 
 
 def test_systemd_install_that_fails_to_start_restores_and_restarts_the_previous_units(
-    monkeypatch: pytest.MonkeyPatch, home: Path
+    home: Path,
 ) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("old service")
@@ -521,11 +492,10 @@ def test_systemd_install_that_fails_to_start_restores_and_restarts_the_previous_
         )
         return systemd(*args)
 
-    _on(monkeypatch, "linux", systemd)
-    monkeypatch.setattr(schedule, "systemctl", enable_only_the_old_units)
+    host = _on(home, "linux", enable_only_the_old_units)
 
     with pytest.raises(RuntimeError, match=r"bad unit; .*\.timer is back in place and active"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert (schedule.service_file().read_text(), schedule.timer_file().read_text()) == (
         "old service",
         "old timer",
@@ -542,7 +512,7 @@ def test_systemd_install_that_fails_to_start_restores_and_restarts_the_previous_
     [(True, ("enable", schedule.TIMER_NAME)), (False, ("disable", schedule.TIMER_NAME))],
 )
 def test_systemd_install_that_fails_puts_back_a_stopped_timer_stopped(
-    monkeypatch: pytest.MonkeyPatch, home: Path, enabled: bool, kept: tuple[str, ...]
+    home: Path, enabled: bool, kept: tuple[str, ...]
 ) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("old service")
@@ -555,11 +525,10 @@ def test_systemd_install_that_fails_puts_back_a_stopped_timer_stopped(
         )
         return systemd(*args)
 
-    _on(monkeypatch, "linux", systemd)
-    monkeypatch.setattr(schedule, "systemctl", enable_only_the_old_units)
+    host = _on(home, "linux", enable_only_the_old_units)
 
     with pytest.raises(RuntimeError, match=r"bad unit; .*\.timer is back in place, not active"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert schedule.timer_file().read_text() == "old timer"
     failed = systemd.calls.index(("enable", "--now", schedule.TIMER_NAME))
     assert systemd.calls[failed + 1 :] == [
@@ -570,13 +539,13 @@ def test_systemd_install_that_fails_puts_back_a_stopped_timer_stopped(
 
 
 def test_systemd_install_that_fails_with_no_previous_units_leaves_nothing_enabled(
-    monkeypatch: pytest.MonkeyPatch, home: Path
+    home: Path,
 ) -> None:
     systemd = Systemd(fail={"enable": "bad unit"})
-    _on(monkeypatch, "linux", systemd)
+    host = _on(home, "linux", systemd)
 
     with pytest.raises(RuntimeError, match="bad unit"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert not schedule.service_file().exists()
     assert not schedule.timer_file().exists()
     assert ("disable", "--now", schedule.TIMER_NAME) in systemd.calls
@@ -584,41 +553,39 @@ def test_systemd_install_that_fails_with_no_previous_units_leaves_nothing_enable
 
 
 def test_systemd_install_that_replaced_only_the_service_puts_it_back_with_no_timer(
-    monkeypatch: pytest.MonkeyPatch, home: Path
+    home: Path,
 ) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("old service")
     systemd = Systemd(fail={"enable": "bad unit"})
-    _on(monkeypatch, "linux", systemd)
+    host = _on(home, "linux", systemd)
 
     with pytest.raises(RuntimeError, match=r"^bad unit$"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
     assert schedule.service_file().read_text() == "old service"
     assert not schedule.timer_file().exists()
     assert ("disable", "--now", schedule.TIMER_NAME) in systemd.calls
     assert systemd.calls[-1] == ("daemon-reload",)
 
 
-def test_systemd_restart_failure_after_a_failed_install_reports_both(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_systemd_restart_failure_after_a_failed_install_reports_both(home: Path) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("old service")
     schedule.timer_file().write_text("old timer")
-    _on(monkeypatch, "linux", Systemd(active=True, fail={"enable": "bad unit"}))
+    host = _on(home, "linux", Systemd(active=True, fail={"enable": "bad unit"}))
 
     with pytest.raises(RuntimeError, match=r"bad unit.*could not be restarted.*stopped"):
-        schedule.schedule_install()
+        schedule.schedule_install(host=host)
 
 
-def test_systemd_remove_and_status(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+def test_systemd_remove_and_status(home: Path) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("service")
     schedule.timer_file().write_text("timer")
     systemd = Systemd(active=True)
-    _on(monkeypatch, "linux", systemd)
+    host = _on(home, "linux", systemd)
 
-    status = schedule.schedule_status()
+    status = schedule.schedule_status(host)
     assert {key: status[key] for key in ("scheduler", "installed", "enabled", "loaded")} == {
         "scheduler": "systemd",
         "installed": True,
@@ -628,7 +595,7 @@ def test_systemd_remove_and_status(monkeypatch: pytest.MonkeyPatch, home: Path) 
     assert status["linger"] is False
     assert (status["inbox_backlog"], status["inbox_rejected"]) == (0, 0)
 
-    assert schedule.schedule_remove() == {
+    assert schedule.schedule_remove(host) == {
         "removed": True,
         "scheduler": "systemd",
         "unit": schedule.TIMER_NAME,
@@ -637,35 +604,31 @@ def test_systemd_remove_and_status(monkeypatch: pytest.MonkeyPatch, home: Path) 
     assert not schedule.timer_file().exists()
     assert systemd.calls[-2:] == [("disable", "--now", schedule.TIMER_NAME), ("daemon-reload",)]
     systemd.active = False
-    assert schedule.schedule_status()["installed"] is False
+    assert schedule.schedule_status(host)["installed"] is False
 
 
-def test_systemd_remove_refuses_when_a_scheduled_timer_cannot_be_stopped(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_systemd_remove_refuses_when_a_scheduled_timer_cannot_be_stopped(home: Path) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("service")
     schedule.timer_file().write_text("timer")
     systemd = Systemd(active=True, fail={"disable": "Failed to connect to bus"})
-    _on(monkeypatch, "linux", systemd)
+    host = _on(home, "linux", systemd)
 
     with pytest.raises(RuntimeError, match=r"Failed to connect to bus.*still scheduled"):
-        schedule.schedule_remove()
+        schedule.schedule_remove(host)
 
     assert schedule.service_file().read_text() == "service"
     assert schedule.timer_file().read_text() == "timer"
     assert ("daemon-reload",) not in systemd.calls
 
 
-def test_systemd_remove_ignores_a_failed_stop_of_a_timer_that_is_not_scheduled(
-    monkeypatch: pytest.MonkeyPatch, home: Path
-) -> None:
+def test_systemd_remove_ignores_a_failed_stop_of_a_timer_that_is_not_scheduled(home: Path) -> None:
     schedule.systemd_units_dir().mkdir(parents=True)
     schedule.service_file().write_text("service")
     schedule.timer_file().write_text("timer")
-    _on(monkeypatch, "linux", Systemd(active=False, fail={"disable": "Unit not loaded"}))
+    host = _on(home, "linux", Systemd(active=False, fail={"disable": "Unit not loaded"}))
 
-    assert schedule.schedule_remove()["removed"] is True
+    assert schedule.schedule_remove(host)["removed"] is True
     assert not schedule.service_file().exists()
     assert not schedule.timer_file().exists()
 
@@ -712,13 +675,13 @@ def test_an_unwritable_sync_log_falls_back_to_stderr(
 
 
 def test_the_spool_sync_timer_of_an_additional_machine_is_bundled_for_linux_only(
-    monkeypatch: pytest.MonkeyPatch, home: Path
+    home: Path,
 ) -> None:
     systemd = Systemd(active=True)
-    _on(monkeypatch, "linux", systemd)
+    host = _on(home, "linux", systemd)
     timer = schedule.spool_sync_timer_file().name
 
-    assert schedule.spool_sync_status() == {
+    assert schedule.spool_sync_status(host) == {
         "scheduler": "systemd",
         "unit": timer,
         "installed": False,
@@ -731,9 +694,9 @@ def test_the_spool_sync_timer_of_an_additional_machine_is_bundled_for_linux_only
     schedule.spool_sync_timer_file().write_text("timer")
     (home / "linger").mkdir()
     (home / "linger" / getpass.getuser()).write_text("")
-    status = schedule.spool_sync_status()
+    status = schedule.spool_sync_status(host)
     assert (status["installed"], status["linger"]) == (True, True)
     assert systemd.calls == [("is-enabled", timer), ("is-active", timer)] * 2
 
-    monkeypatch.setattr(schedule, "platform_name", lambda: "darwin")
-    assert schedule.spool_sync_status() == {"scheduler": None, "platform": "darwin"}
+    darwin = replace(host, platform="darwin")
+    assert schedule.spool_sync_status(darwin) == {"scheduler": None, "platform": "darwin"}

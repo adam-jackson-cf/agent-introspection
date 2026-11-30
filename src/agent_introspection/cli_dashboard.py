@@ -252,8 +252,8 @@ def _base(args: argparse.Namespace) -> str:
 
 def dashboard_command(args: argparse.Namespace) -> dict[str, Any]:
     reads: dict[str, Callable[[], dict[str, Any]]] = {
-        "status": dashboard_service.status,
-        "remove": dashboard_service.remove,
+        "status": lambda: dashboard_service.status(args.scheduler),
+        "remove": lambda: dashboard_service.remove(args.scheduler),
         "views": lambda: views(_base(args)),
         "view": lambda: view(_base(args), args.view, _window(args), args.rows),
         "overview": lambda: overview(_base(args), _window(args)),
@@ -262,4 +262,4 @@ def dashboard_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.dashboard_command in reads:
         return reads[args.dashboard_command]()
     config_path = Path(args.config).expanduser().resolve() if args.config else None
-    return dashboard_service.install(app_config(args), Path(args.repo), config_path)
+    return dashboard_service.install(app_config(args), Path(args.repo), config_path, args.scheduler)
