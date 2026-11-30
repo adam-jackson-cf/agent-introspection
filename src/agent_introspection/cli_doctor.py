@@ -4,10 +4,12 @@ import argparse
 import os
 import shutil
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from agent_introspection import (
+    cli_common,
     dashboard_service,
     doctor,
     doctor_harness,
@@ -19,6 +21,9 @@ from agent_introspection import (
 )
 from agent_introspection.cli_common import diagnostic
 
+MachineAccess = cli_common.MachineAccess
+SYSTEM_MACHINE = cli_common.SYSTEM_MACHINE
+
 
 def _drift_report(
     run: facts.SqlRunner, saved_dir: Path | None, services: Sequence[str]
@@ -26,20 +31,23 @@ def _drift_report(
     return producers.drift_report(run, saved_dir or producers.fingerprint_dir(), services)
 
 
-def default_probes(scheduler: schedule.SchedulerHost = schedule.SYSTEM_HOST) -> doctor.Probes:
+def default_probes(
+    scheduler: schedule.SchedulerHost = schedule.SYSTEM_HOST,
+    machine: MachineAccess = SYSTEM_MACHINE,
+) -> doctor.Probes:
     return doctor.Probes(
         connect=facts.runner,
-        tcp_open=doctor.tcp_open,
-        post_json=doctor.post_json,
-        http_get=doctor.http_get,
+        tcp_open=partial(doctor.tcp_open, network=machine.network),
+        post_json=partial(doctor.post_json, network=machine.network),
+        http_get=partial(doctor.http_get, network=machine.network),
         schedule_status=lambda: schedule.schedule_status(scheduler),
         spool_sync_status=lambda: schedule.spool_sync_status(scheduler),
         dashboard_status=lambda: dashboard_service.status(scheduler),
-        detect=signoz_detect.detect,
+        detect=partial(signoz_detect.detect, access=machine.signoz),
         drift_report=_drift_report,
         harness=doctor_harness.HarnessProbes(
             which=shutil.which,
-            version=doctor_harness.installed_version,
+            version=machine.version,
             environ=os.environ,
             home=Path.home(),
         ),
@@ -73,7 +81,7 @@ def doctor_command(args: argparse.Namespace) -> dict[str, Any]:
         live=args.live,
         drift=args.drift,
     )
-    report = doctor.report(options, default_probes(args.scheduler))
+    report = doctor.report(options, default_probes(args.scheduler, args.machine))
     for line in report_summary.doctor_lines(report):
         diagnostic(line)
     return report

@@ -23,10 +23,11 @@ def test_endpoint_open_reads_host_and_port() -> None:
 
 
 def test_the_docker_seams_find_and_run_commands() -> None:
-    completed = signoz_detect._run_docker((sys.executable, "-c", "print('ok')"))
+    access = signoz_detect.SYSTEM_DETECT
+    completed = access.run_docker((sys.executable, "-c", "print('ok')"))
 
     assert (completed.returncode, completed.stdout) == (0, "ok\n")
-    assert signoz_detect._docker_cli() == shutil.which("docker")
+    assert access.locate("docker") == shutil.which("docker")
 
 
 def test_port_open_sees_a_listener_on_loopback() -> None:

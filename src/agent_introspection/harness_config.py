@@ -61,18 +61,29 @@ def profile_keys(enabled: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(profiles.resolve(name, known).key for name in enabled))
 
 
-def harness_list(enabled: Sequence[str] | None, *, versions: bool = True) -> dict[str, Any]:
+def harness_list(
+    enabled: Sequence[str] | None,
+    *,
+    versions: bool = True,
+    version: doctor_harness.VersionProbe = doctor_harness.installed_version,
+) -> dict[str, Any]:
     registry = facts.load_registry()
     harnesses = facts.enabled_harnesses(registry, enabled)
     return {
         "enabled": list(harnesses),
         "harnesses": [
-            _listing(profile, harnesses, versions) for profile in profiles.load_profiles(registry)
+            _listing(profile, harnesses, versions, version)
+            for profile in profiles.load_profiles(registry)
         ],
     }
 
 
-def listed_version(profile: Profile, binary_path: str | None, run: bool) -> dict[str, Any]:
+def listed_version(
+    profile: Profile,
+    binary_path: str | None,
+    run: bool,
+    version_probe: doctor_harness.VersionProbe = doctor_harness.installed_version,
+) -> dict[str, Any]:
     unknown: dict[str, Any] = {"installed_version": None, "version_verified": None}
     if binary_path is None:
         return unknown
@@ -81,7 +92,7 @@ def listed_version(profile: Profile, binary_path: str | None, run: bool) -> dict
         reason = "--no-version" if not run else "the profile names no version_args"
         return {**unknown, "version_note": f"not run ({reason})"}
     try:
-        version = doctor_harness.installed_version([binary_path, *profile.version_args])
+        version = version_probe([binary_path, *profile.version_args])
     except (OSError, subprocess.SubprocessError) as exc:
         return {**unknown, "version_note": f"`{command}` failed ({type(exc).__name__})"}
     if not version:
@@ -89,7 +100,12 @@ def listed_version(profile: Profile, binary_path: str | None, run: bool) -> dict
     return {"installed_version": version, "version_verified": version in profile.verified_versions}
 
 
-def _listing(profile: Profile, harnesses: Sequence[str], versions: bool) -> dict[str, Any]:
+def _listing(
+    profile: Profile,
+    harnesses: Sequence[str],
+    versions: bool,
+    version: doctor_harness.VersionProbe,
+) -> dict[str, Any]:
     enabled = [key for key in profile.registry_keys if key in harnesses]
     binary_path = shutil.which(profile.binary)
     return {
@@ -103,7 +119,7 @@ def _listing(profile: Profile, harnesses: Sequence[str], versions: bool) -> dict
         "binary": profile.binary,
         "binary_found": binary_path is not None,
         "binary_path": binary_path,
-        **listed_version(profile, binary_path, versions),
+        **listed_version(profile, binary_path, versions, version),
         "verified_versions": list(profile.verified_versions),
         "hook_adapter": profile.hook_adapter,
     }

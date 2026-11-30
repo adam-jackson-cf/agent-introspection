@@ -86,7 +86,9 @@ def add_harness_parser(commands: Any) -> None:
 def harness_command(args: argparse.Namespace) -> dict[str, Any]:
     config = app_config(args)
     if args.harness_command == "list":
-        return harness_config.harness_list(config.harnesses_enabled, versions=not args.no_version)
+        return harness_config.harness_list(
+            config.harnesses_enabled, versions=not args.no_version, version=args.machine.version
+        )
     if args.harness_command == "impact":
         return harness_config.harness_impact(args.profile, config.harnesses_enabled)
     if args.harness_command == "remove-hooks":

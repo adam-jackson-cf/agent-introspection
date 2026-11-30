@@ -7,7 +7,9 @@ from agent_introspection import signoz_detect
 from agent_introspection.cli_common import Handler
 
 _HANDLERS: dict[str, Handler] = {
-    "detect": lambda args: signoz_detect.detect(args.clickhouse_url, args.otlp_endpoint),
+    "detect": lambda args: signoz_detect.detect(
+        args.clickhouse_url, args.otlp_endpoint, args.machine.signoz
+    ),
 }
 
 

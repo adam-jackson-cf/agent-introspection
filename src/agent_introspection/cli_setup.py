@@ -89,6 +89,7 @@ def setup_command(args: argparse.Namespace) -> dict[str, Any]:
         dry_run=args.dry_run,
         omp=args.omp,
         scheduler=args.scheduler,
+        machine=args.machine,
     )
     report = setup_flow.run(options, progress=diagnostic)
     for line in report_summary.setup_lines(report):

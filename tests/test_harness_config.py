@@ -7,6 +7,7 @@ import re
 import subprocess
 import tomllib
 from collections.abc import Sequence
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import pytest
 
 from agent_introspection import doctor_harness, facts, harness_config, hook_install, profiles
 from agent_introspection.cli import main
+from agent_introspection.cli_common import MachineAccess
 from tests.conftest import FakeOmp
 from tests.support.harness_commands import config_file, fake_binary, run_harness
 
@@ -685,9 +687,9 @@ def test_a_failing_version_probe_is_reported_per_harness(
         calls.append(list(argv))
         raise subprocess.TimeoutExpired(list(argv), doctor_harness.VERSION_TIMEOUT_SECONDS)
 
-    monkeypatch.setattr(doctor_harness, "_run_version", hangs)
+    machine = MachineAccess(version=partial(doctor_harness.installed_version, run=hangs))
 
-    result, _ = run_harness(capsys, config_file(tmp_path), "list")
+    result, _ = run_harness(capsys, config_file(tmp_path), "list", machine=machine)
 
     notes = {item["key"]: item.get("version_note") for item in result["harnesses"]}
     assert notes["claude-code"] == "`claude --version` failed (TimeoutExpired)"

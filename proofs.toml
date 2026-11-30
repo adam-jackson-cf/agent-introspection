@@ -1638,17 +1638,9 @@ test_like_patterns = [
 ]
 test_marker_tokens = ["jest", "pytest", "test", "testing", "tests", "vitest"]
 adapter_seams = [
-  "agent_introspection.doctor:_connect",
-  "agent_introspection.doctor:_open_local",
-  "agent_introspection.doctor:_urlopen",
-  "agent_introspection.doctor_harness:_run_version",
   "agent_introspection.facts:_run_local_command",
   "agent_introspection.facts:_urlopen",
   "agent_introspection.facts:runner",
-  "agent_introspection.signoz_detect:_docker_cli",
-  "agent_introspection.signoz_detect:_run_docker",
-  "agent_introspection.signoz_detect:clickhouse_answers",
-  "agent_introspection.signoz_detect:port_open",
   "agent_introspection.spool:_urlopen",
   "agent_introspection.spool:cli_version",
   "agent_introspection.spool:host_name",

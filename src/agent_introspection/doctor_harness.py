@@ -66,6 +66,7 @@ _TELEMETRY_SQL = (
 type Check = dict[str, Any]
 type Which = Callable[[str], str | None]
 type VersionProbe = Callable[[Sequence[str]], str]
+type VersionRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
 
 def check(name: str, status: str, detail: str, fix: str = "", **extra: object) -> Check:
@@ -188,8 +189,8 @@ def _run_version(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def installed_version(argv: Sequence[str]) -> str:
-    completed = _run_version(argv)
+def installed_version(argv: Sequence[str], run: VersionRunner = _run_version) -> str:
+    completed = run(argv)
     match = _VERSION.search(completed.stdout) or _VERSION.search(completed.stderr)
     return match.group(0) if match else ""
 
