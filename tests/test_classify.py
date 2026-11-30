@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import classify, cli_facts, facts
+from agent_introspection.classify import OpenRouterAccess
 from agent_introspection.cli import main
 from agent_introspection.config import parse_config
 from tests.support.cli_config import config_file
@@ -146,17 +147,15 @@ def test_unexpected_model_stops_the_run() -> None:
     ("status", "error"), [(403, classify.JevUnavailableError), (500, RuntimeError)]
 )
 def test_http_poster_closes_the_error_response_and_withholds_its_body(
-    monkeypatch: pytest.MonkeyPatch, status: int, error: type[Exception]
+    status: int, error: type[Exception]
 ) -> None:
     body = io.BytesIO(b"echoed prompt text")
 
     def failing(request: object, timeout: float) -> None:
         raise urllib.error.HTTPError("http://jev", status, "err", Message(), body)
 
-    monkeypatch.setattr(classify, "_urlopen", failing)
-
     with pytest.raises(error, match=str(status)) as raised:
-        classify.http_poster(b"{}", "key")
+        classify.http_poster(b"{}", "key", OpenRouterAccess(urlopen=failing))
     assert "echoed" not in str(raised.value)
     assert body.closed
 
@@ -182,10 +181,10 @@ def test_the_key_comes_only_from_the_configured_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     commands = KeyCommands(security=printed("command-key\n"))
-    monkeypatch.setattr(classify, "_run_key_command", commands)
     monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
 
-    assert classify.api_key(("security", "-w")) == "command-key"
+    access = OpenRouterAccess(run_key_command=commands)
+    assert classify.api_key(("security", "-w"), access) == "command-key"
     assert commands.ran == [("security", "-w")]
 
 
@@ -202,11 +201,10 @@ def test_a_failing_key_command_is_an_error_without_its_output(
     monkeypatch: pytest.MonkeyPatch, outcome: subprocess.CompletedProcess[str] | Exception
 ) -> None:
     commands = KeyCommands(security=outcome)
-    monkeypatch.setattr(classify, "_run_key_command", commands)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
 
     with pytest.raises(classify.JevUnavailableError, match="openrouter_key_command") as raised:
-        classify.api_key(("security", "-w"))
+        classify.api_key(("security", "-w"), OpenRouterAccess(run_key_command=commands))
     assert "leaked" not in str(raised.value)
     assert "stderr" not in str(raised.value)
     assert commands.ran == [("security", "-w")]
@@ -216,11 +214,10 @@ def test_no_key_command_names_the_setting_even_with_a_key_in_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     commands = KeyCommands()
-    monkeypatch.setattr(classify, "_run_key_command", commands)
     monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
 
     with pytest.raises(classify.JevUnavailableError, match=r"\[labels\] openrouter_key_command"):
-        classify.api_key(None)
+        classify.api_key(None, OpenRouterAccess(run_key_command=commands))
     assert commands.ran == []
 
 
@@ -236,14 +233,15 @@ def test_labels_resolve_the_key_with_the_configured_command(
 
     ch = FakeClickHouse(pending("a"))
     monkeypatch.setattr(facts, "runner", lambda _config: ch)
-    monkeypatch.setattr(classify, "_run_key_command", commands)
-    monkeypatch.setattr(classify, "_urlopen", post)
     config = config_file(tmp_path)
     config.write_text(
         config.read_text() + '[labels]\nopenrouter_key_command = ["security", "-w"]\n'
     )
 
-    assert main(["--config", str(config), "facts", "classify", "--days", "5", "--limit", "7"]) == 0
+    argv = ["--config", str(config), "facts", "classify", "--days", "5", "--limit", "7"]
+    access = OpenRouterAccess(run_key_command=commands, urlopen=post)
+
+    assert main(argv, openrouter=access) == 0
 
     assert json.loads(capsys.readouterr().out)["labelled"] == 1
     assert "INTERVAL 5 DAY" in ch.statements[0]
@@ -255,7 +253,7 @@ def test_labels_resolve_the_key_with_the_configured_command(
 def test_labels_are_off_without_a_key_command() -> None:
     ch = FakeClickHouse(pending("a"))
 
-    labels = cli_facts._labels(ch, parse_config({}))
+    labels = cli_facts._labels(ch, parse_config({}), classify.SYSTEM_OPENROUTER)
 
     assert labels["status"] == "off"
     assert ch.statements == []

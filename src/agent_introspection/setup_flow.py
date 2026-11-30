@@ -63,6 +63,7 @@ class SetupOptions:
     dry_run: bool = False
     omp: harness_config.OmpProgram = field(default_factory=harness_config.OmpProgram)
     scheduler: schedule.SchedulerHost = schedule.SYSTEM_HOST
+    bun: dashboard_service.BunProgram = dashboard_service.SYSTEM_BUN
 
 
 class SetupError(RuntimeError):
@@ -211,10 +212,14 @@ def _dashboard(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
             "skipped": "a ClickHouse password: run the dashboard by hand "
             "(`bun run --cwd dashboard start`) with INTROSPECTION_CLICKHOUSE_PASSWORD set"
         }
-    _scheduler, directory, _bun = dashboard_service.check(config, options.repo, options.scheduler)
+    _scheduler, directory, _bun = dashboard_service.check(
+        config, options.repo, options.scheduler, options.bun
+    )
     if options.dry_run:
         return {"planned": f"dashboard install --repo {directory.parent}"}
-    return dashboard_service.install(config, options.repo, options.config_path, options.scheduler)
+    return dashboard_service.install(
+        config, options.repo, options.config_path, options.scheduler, options.bun
+    )
 
 
 def _doctor(options: SetupOptions) -> dict[str, Any]:

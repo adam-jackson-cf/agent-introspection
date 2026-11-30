@@ -1638,10 +1638,6 @@ test_like_patterns = [
 ]
 test_marker_tokens = ["jest", "pytest", "test", "testing", "tests", "vitest"]
 adapter_seams = [
-  "agent_introspection.classify:_run_key_command",
-  "agent_introspection.classify:_urlopen",
-  "agent_introspection.dashboard_service:_bun",
-  "agent_introspection.dashboard_service:_run_bun",
   "agent_introspection.doctor:_connect",
   "agent_introspection.doctor:_open_local",
   "agent_introspection.doctor:_urlopen",

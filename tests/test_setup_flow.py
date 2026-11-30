@@ -9,9 +9,10 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import dashboard_service, facts, setup_flow
+from agent_introspection import facts, setup_flow
 from agent_introspection.cli import EXIT_FACTS, main
 from agent_introspection.config import AppConfig, load_config
+from agent_introspection.dashboard_service import BunProgram
 from agent_introspection.setup_flow import SetupOptions
 from tests.conftest import FakeOmp
 from tests.support.host_probes import fake_network, fake_systemd, fake_version_probe
@@ -32,8 +33,7 @@ class Host:
         executable.parent.mkdir(parents=True)
         executable.with_name("agent-introspection").touch()
         monkeypatch.setattr(facts, "runner", self.runner)
-        monkeypatch.setattr(dashboard_service, "_bun", lambda: Path("/fake/bin/bun"))
-        monkeypatch.setattr(dashboard_service, "_run_bun", self.run_bun)
+        self.bun_program = BunProgram(locate=lambda _name: "/fake/bin/bun", run=self.run_bun)
         self.scheduler, self.systemctl = fake_systemd(
             tmp_path / "linger",
             python_executable=str(executable),
@@ -68,7 +68,11 @@ class Host:
 
     def options(self, **overrides: Any) -> SetupOptions:
         return SetupOptions(
-            config_path=self.config_path, repo=REPO, scheduler=self.scheduler, **overrides
+            config_path=self.config_path,
+            repo=REPO,
+            scheduler=self.scheduler,
+            bun=self.bun_program,
+            **overrides,
         )
 
 

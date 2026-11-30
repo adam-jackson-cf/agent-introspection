@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from agent_introspection import facts, hooks
+from agent_introspection.classify import SYSTEM_OPENROUTER, OpenRouterAccess
 from agent_introspection.cli_common import Handler, diagnostic
 from agent_introspection.cli_facts import (
     add_facts_parser,
@@ -44,9 +45,11 @@ def _emit(value: object, log: bool = False) -> None:
         print(line)
 
 
-def _parser(omp: OmpProgram, scheduler: SchedulerHost) -> argparse.ArgumentParser:
+def _parser(
+    omp: OmpProgram, scheduler: SchedulerHost, openrouter: OpenRouterAccess
+) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-introspection")
-    parser.set_defaults(omp=omp, scheduler=scheduler)
+    parser.set_defaults(omp=omp, scheduler=scheduler, openrouter=openrouter)
     parser.add_argument("--config", default=os.environ.get("AGENT_INTROSPECTION_CONFIG"))
     commands = parser.add_subparsers(dest="command", required=True)
     add_facts_parser(commands)
@@ -86,8 +89,9 @@ def main(
     argv: list[str] | None = None,
     omp: OmpProgram = SYSTEM_OMP,
     scheduler: SchedulerHost = SYSTEM_HOST,
+    openrouter: OpenRouterAccess = SYSTEM_OPENROUTER,
 ) -> int:
-    args = _parser(omp, scheduler).parse_args(argv)
+    args = _parser(omp, scheduler, openrouter).parse_args(argv)
     if args.command == "hook":
         return hooks.main(
             args.producer, args.event, Path(args.config) if args.config is not None else None

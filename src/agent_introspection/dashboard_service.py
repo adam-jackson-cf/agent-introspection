@@ -3,7 +3,8 @@ from __future__ import annotations
 import plistlib
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -33,6 +34,19 @@ def _run_bun(command: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[s
     )
 
 
+type BinaryLocator = Callable[[str], str | None]
+type BunRunner = Callable[[Sequence[str], Path], subprocess.CompletedProcess[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class BunProgram:
+    locate: BinaryLocator = shutil.which
+    run: BunRunner = _run_bun
+
+
+SYSTEM_BUN: Final = BunProgram()
+
+
 def dashboard_directory(repo: Path) -> Path:
     directory = repo.expanduser().resolve() / "dashboard"
     if not (directory / "package.json").is_file() or not (directory / "server.ts").is_file():
@@ -43,8 +57,8 @@ def dashboard_directory(repo: Path) -> Path:
     return directory
 
 
-def _bun() -> Path:
-    found = shutil.which("bun")
+def _bun(program: BunProgram) -> Path:
+    found = program.locate("bun")
     if found is None:
         raise RuntimeError("bun not found on PATH: install Bun (https://bun.sh) first")
     return Path(found)
@@ -60,9 +74,9 @@ def _require_no_password(config: AppConfig) -> None:
         )
 
 
-def build(directory: Path, bun: Path) -> None:
+def build(directory: Path, bun: Path, program: BunProgram) -> None:
     for step in (("install", "--frozen-lockfile"), ("run", "build")):
-        result = _run_bun((str(bun), *step), directory)
+        result = program.run((str(bun), *step), directory)
         if result.returncode != 0:
             lines = (result.stderr or result.stdout).strip().splitlines()
             raise RuntimeError(f"bun {' '.join(step)} failed: {lines[-1] if lines else ''}")
@@ -150,10 +164,12 @@ def _start_systemd(content: str, host: schedule.SchedulerHost) -> None:
             )
 
 
-def check(config: AppConfig, repo: Path, host: schedule.SchedulerHost) -> tuple[str, Path, Path]:
+def check(
+    config: AppConfig, repo: Path, host: schedule.SchedulerHost, program: BunProgram
+) -> tuple[str, Path, Path]:
     require_host(config, "the dashboard reads the host's ClickHouse")
     _require_no_password(config)
-    return schedule.platform_scheduler(host), dashboard_directory(repo), _bun()
+    return schedule.platform_scheduler(host), dashboard_directory(repo), _bun(program)
 
 
 def install(
@@ -161,9 +177,10 @@ def install(
     repo: Path,
     config_path: Path | None = None,
     host: schedule.SchedulerHost = schedule.SYSTEM_HOST,
+    program: BunProgram = SYSTEM_BUN,
 ) -> dict[str, Any]:
-    scheduler, directory, bun = check(config, repo, host)
-    build(directory, bun)
+    scheduler, directory, bun = check(config, repo, host, program)
+    build(directory, bun, program)
     if scheduler == "launchd":
         _start_launchd(plist(config, directory, bun, config_path), host)
     else:
