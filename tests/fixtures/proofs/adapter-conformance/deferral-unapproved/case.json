@@ -1,0 +1,7 @@
+{
+ "id": "deferral-unapproved",
+ "rule": "TEST.tier-selectors",
+ "evidence": "collection",
+ "situation": "a test the deferred selector collects has no TEST.tier-selectors exception naming its test ID or its file",
+ "expect": "finding"
+}

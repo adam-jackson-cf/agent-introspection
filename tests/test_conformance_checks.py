@@ -127,5 +127,5 @@ def test_a_conformance_case_with_no_owning_checker_is_an_approved_exclusion() ->
 def test_every_conformance_case_names_a_known_evidence_layer() -> None:
     layers = {_case(path)["evidence"] for path in _cases()}
 
-    assert len(_cases()) == 28
+    assert len(_cases()) == 31
     assert layers == {"source", "static-cases", "run-report", "collection"}

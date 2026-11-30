@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from gates.test_evidence import bun_adapter, machine_probe, pytest_adapter, run_report
+from gates.proof import settings
+from gates.test_evidence import bun_adapter, machine_probe, pytest_adapter, run_report, tiers
 
 pytestmark = pytest.mark.boundary
 
@@ -129,11 +130,17 @@ _GUARD_CASES = sorted(
     for path in _CONFORMANCE.iterdir()
     if (path / "case.json").is_file() and _spec(path.name)["rule"] in _GUARD_RULES
 )
+_DEFERRAL_CASES = [
+    "deferral-approved-by-file",
+    "deferral-approved-by-test-id",
+    "deferral-unapproved",
+]
 _RECORD_CASES = {
     "runtime-skip-recorded",
     "expected-failure-recorded",
     "tier-selection",
     "empty-collection",
+    *_DEFERRAL_CASES,
 }
 
 
@@ -193,6 +200,25 @@ def test_conformance_tier_selection_lists_exactly_its_tests() -> None:
     listing = adapter.collect(_CONFORMANCE / "tier-selection", "t1", ["-m", "not boundary"], 120)
 
     assert list(listing.ids) == ["tests/test_case.py::test_fast_total"]
+
+
+@pytest.mark.parametrize("case_id", _DEFERRAL_CASES)
+def test_a_deferral_conformance_case_gets_its_verdict_from_the_tier_check(case_id: str) -> None:
+    spec = _spec(case_id)
+    case = _CONFORMANCE / case_id
+    listing = pytest_adapter.collect(case, "deferred", ["-m", "boundary and deferred"], 120)
+    document = settings.read_proofs(case / "proofs.toml")
+
+    problems = tiers.deferral_problems(
+        tiers.Deferred(list(listing.ids), []), document, "proofs.toml"
+    )
+
+    if spec["expect"] == "finding":
+        assert problems
+        assert all(f": {spec['rule']}: " in problem for problem in problems), problems
+    else:
+        assert spec["expect"] == "clean"
+        assert problems == []
 
 
 def test_conformance_empty_collection_is_a_finding() -> None:

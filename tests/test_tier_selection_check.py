@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from gates.test_evidence import tiers as checker
 
 EVERYTHING = [
@@ -44,8 +48,98 @@ def test_an_empty_tier_is_reported() -> None:
 
 
 def test_every_tier_must_be_named_with_its_selector() -> None:
-    tiers, paths = checker.parse_tiers(["--tier", "t1=not boundary", "--tier", "t2=boundary", "x"])
-    assert (tiers, paths) == ({"t1": "not boundary", "t2": "boundary"}, ["x"])
+    arguments = checker.parse_arguments([
+        "--tier",
+        "t1=not boundary",
+        "--tier",
+        "t2=boundary",
+        "--proofs",
+        "proofs.toml",
+        "x",
+    ])
+    assert (arguments.tiers, arguments.paths) == ({"t1": "not boundary", "t2": "boundary"}, ["x"])
+
+
+def test_the_proofs_file_and_deferred_files_are_read_from_the_arguments() -> None:
+    arguments = checker.parse_arguments([
+        "--tier",
+        "t1=not boundary",
+        "--tier",
+        "deferred=boundary and deferred",
+        "--proofs",
+        "proofs.toml",
+        "--deferred-file",
+        "dashboard/server/pipeline.deferred.ts",
+    ])
+    assert arguments.proofs == Path("proofs.toml")
+    assert arguments.deferred_files == ["dashboard/server/pipeline.deferred.ts"]
+
+
+def test_the_proofs_file_is_required() -> None:
+    with pytest.raises(ValueError, match="--proofs"):
+        checker.parse_arguments(["--tier", "t1=not boundary", "--tier", "t2=boundary"])
+
+
+JOURNEY = "tests/journeys/test_install_journey.py::test_a_new_machine_installs"
+BUN_FILE = "dashboard/server/pipeline.deferred.ts"
+
+
+def _approvals(*paths: str) -> dict[str, list[dict[str, str]]]:
+    return {
+        "exception": [
+            {
+                "rule": "TEST.tier-selectors",
+                "path": path,
+                "reason": "Deferred T2: needs Docker, which the commit hook lacks.",
+                "approved_by": "owner, 2026-11-30",
+                "expires": "2027-05-30",
+            }
+            for path in paths
+        ]
+    }
+
+
+def test_a_deferred_test_approved_by_its_test_id_or_file_is_clean() -> None:
+    deferred = checker.Deferred([JOURNEY], [BUN_FILE])
+    assert checker.deferral_problems(deferred, _approvals(JOURNEY, BUN_FILE), "proofs.toml") == []
+    by_file = _approvals("tests/journeys/test_install_journey.py", BUN_FILE)
+    assert checker.deferral_problems(deferred, by_file, "proofs.toml") == []
+
+
+def test_a_parametrised_deferred_test_is_approved_by_its_function_id() -> None:
+    deferred = checker.Deferred([f"{JOURNEY}[linux]", f"{JOURNEY}[macos]"], [])
+    assert checker.deferral_problems(deferred, _approvals(JOURNEY), "proofs.toml") == []
+
+
+def test_a_deferred_test_with_no_approval_is_reported_with_its_fix() -> None:
+    deferred = checker.Deferred([JOURNEY], [BUN_FILE])
+    problems = checker.deferral_problems(deferred, _approvals(), "proofs.toml")
+    assert problems == [
+        f"tests/journeys/test_install_journey.py: TEST.tier-selectors: {JOURNEY} is deferred "
+        "but no TEST.tier-selectors [[exception]] in proofs.toml names its test ID or file; "
+        f'add an owner-approved exception with path = "{JOURNEY}", or drop the deferred tag',
+        f"{BUN_FILE}: TEST.tier-selectors: {BUN_FILE} is deferred but no TEST.tier-selectors "
+        "[[exception]] in proofs.toml names its test ID or file; add an owner-approved "
+        f'exception with path = "{BUN_FILE}", or drop the deferred tag',
+    ]
+
+
+def test_an_exception_for_another_rule_does_not_approve_a_deferral() -> None:
+    document = _approvals(JOURNEY)
+    document["exception"][0]["rule"] = "TEST.no-evasion"
+    problems = checker.deferral_problems(checker.Deferred([JOURNEY], []), document, "proofs.toml")
+    assert [problem.split(": ")[1] for problem in problems] == ["TEST.tier-selectors"]
+    assert f"{JOURNEY} is deferred" in problems[0]
+
+
+def test_an_exception_that_names_no_deferred_test_is_reported() -> None:
+    stale = "tests/test_retired.py::test_gone"
+    document = _approvals(JOURNEY, stale)
+    problems = checker.deferral_problems(checker.Deferred([JOURNEY], []), document, "proofs.toml")
+    assert problems == [
+        f"proofs.toml: TEST.tier-selectors: exception path {stale} names no test the deferred "
+        "selector collects; point it at a deferred test ID or file, or remove the exception"
+    ]
 
 
 def test_a_collected_id_with_spaces_in_its_parameters_is_kept() -> None:
