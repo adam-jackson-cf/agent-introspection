@@ -40,14 +40,24 @@ for (let index = 0; index < args.length; index += 1) {
   }
 }
 
-const ts = createRequire(resolve(root, "dashboard/package.json"))("typescript") as typeof TS;
-const builtins = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
+const ts = createRequire(resolve(root, "dashboard/package.json"))(
+  "typescript",
+) as typeof TS;
+const builtins = new Set(
+  builtinModules.map((name) => name.replace(/^node:/, "")),
+);
 
 function isBuiltin(specifier: string): boolean {
-  if (specifier.startsWith("node:") || specifier.startsWith("bun:") || specifier === "bun") {
+  if (
+    specifier.startsWith("node:") ||
+    specifier.startsWith("bun:") ||
+    specifier === "bun"
+  ) {
     return true;
   }
-  return builtins.has(specifier.split("/")[0] as string) && builtins.has(specifier);
+  return (
+    builtins.has(specifier.split("/")[0] as string) && builtins.has(specifier)
+  );
 }
 
 function trackedFiles(): string[] {
@@ -61,7 +71,12 @@ function trackedFiles(): string[] {
   }
   return listed.stdout
     .split("\0")
-    .filter((path) => path.length > 0 && !path.includes("node_modules/") && !path.includes("tests/fixtures/"));
+    .filter(
+      (path) =>
+        path.length > 0 &&
+        !path.includes("node_modules/") &&
+        !path.includes("tests/fixtures/"),
+    );
 }
 
 interface Finding {
@@ -72,21 +87,29 @@ interface Finding {
 }
 
 function literalText(node: Node | undefined): string | undefined {
-  return node !== undefined && ts.isStringLiteralLike(node) ? node.text : undefined;
+  return node !== undefined && ts.isStringLiteralLike(node)
+    ? node.text
+    : undefined;
 }
 
 function callSpecifier(node: TS.CallExpression): string | undefined {
   const callee = node.expression;
   const isLoader =
-    callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require");
-  return isLoader && node.arguments.length === 1 ? literalText(node.arguments[0]) : undefined;
+    callee.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(callee) && callee.text === "require");
+  return isLoader && node.arguments.length === 1
+    ? literalText(node.arguments[0])
+    : undefined;
 }
 
 function importSpecifier(node: Node): string | undefined {
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     return literalText(node.moduleSpecifier);
   }
-  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+  if (
+    ts.isImportEqualsDeclaration(node) &&
+    ts.isExternalModuleReference(node.moduleReference)
+  ) {
     return literalText(node.moduleReference.expression);
   }
   return ts.isCallExpression(node) ? callSpecifier(node) : undefined;
@@ -104,28 +127,41 @@ function isLoop(node: Node): boolean {
 
 function isIteratorCallback(node: Node): boolean {
   const call = node.parent;
-  if (call === undefined || !ts.isCallExpression(call) || !call.arguments.includes(node as TS.Expression)) {
+  if (
+    call === undefined ||
+    !ts.isCallExpression(call) ||
+    !call.arguments.includes(node as TS.Expression)
+  ) {
     return false;
   }
   return (
-    ts.isPropertyAccessExpression(call.expression) && Object.hasOwn(ARRAY_ITERATORS, call.expression.name.text)
+    ts.isPropertyAccessExpression(call.expression) &&
+    Object.hasOwn(ARRAY_ITERATORS, call.expression.name.text)
   );
 }
 
-function isDeclaredFunction(node: Node): node is TS.FunctionLikeDeclarationBase {
+function isDeclaredFunction(
+  node: Node,
+): node is TS.FunctionLikeDeclarationBase {
   if (!ts.isFunctionLike(node) || ts.isConstructorDeclaration(node)) {
     return false;
   }
   const isValue = ts.isArrowFunction(node) || ts.isFunctionExpression(node);
-  return !isValue || (node.parent !== undefined && ts.isVariableDeclaration(node.parent));
+  return (
+    !isValue ||
+    (node.parent !== undefined && ts.isVariableDeclaration(node.parent))
+  );
 }
 
-function thrownMessage(statement: TS.Statement | undefined): string | undefined {
+function thrownMessage(
+  statement: TS.Statement | undefined,
+): string | undefined {
   if (statement === undefined || !ts.isThrowStatement(statement)) {
     return undefined;
   }
   const thrown = statement.expression;
-  const isConstruction = ts.isNewExpression(thrown) || ts.isCallExpression(thrown);
+  const isConstruction =
+    ts.isNewExpression(thrown) || ts.isCallExpression(thrown);
   return literalText(isConstruction ? thrown.arguments?.[0] : thrown);
 }
 
@@ -137,14 +173,24 @@ function placeholderKind(node: Node): string | undefined {
   if (body.statements.length === 0) {
     return "empty body";
   }
-  const message = body.statements.length === 1 ? thrownMessage(body.statements[0]) : undefined;
-  return message !== undefined && PLACEHOLDER_MESSAGE.test(message) ? "throws a not-implemented error" : undefined;
+  const message =
+    body.statements.length === 1
+      ? thrownMessage(body.statements[0])
+      : undefined;
+  return message !== undefined && PLACEHOLDER_MESSAGE.test(message)
+    ? "throws a not-implemented error"
+    : undefined;
 }
 
 function nonBlankLines(text: string): number {
   return text.split("\n").filter((line) => {
     const stripped = line.trim();
-    return stripped.length > 0 && !stripped.startsWith("//") && !stripped.startsWith("*") && !stripped.startsWith("/*");
+    return (
+      stripped.length > 0 &&
+      !stripped.startsWith("//") &&
+      !stripped.startsWith("*") &&
+      !stripped.startsWith("/*")
+    );
   }).length;
 }
 
@@ -152,20 +198,43 @@ function checkFile(path: string): Finding[] {
   const displayPath = relative(root, resolve(root, path));
   const text = readFileSync(resolve(root, path), "utf8");
   const languageName = path.replace(/\.fixture$/, "");
-  const source = ts.createSourceFile(languageName, text, ts.ScriptTarget.Latest, true);
-  const parseErrors = (source as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics;
+  const source = ts.createSourceFile(
+    languageName,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const parseErrors = (source as unknown as { parseDiagnostics: unknown[] })
+    .parseDiagnostics;
   if (parseErrors.length > 0) {
-    return [{ file: displayPath, line: 1, rule: "TS.parse", message: "unparsable source fails closed" }];
+    return [
+      {
+        file: displayPath,
+        line: 1,
+        rule: "TS.parse",
+        message: "unparsable source fails closed",
+      },
+    ];
   }
 
   const findings: Finding[] = [];
   const dependencies = new Set<string>();
-  const lineOf = (node: Node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const lineOf = (node: Node) =>
+    source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
 
   const placeholderFindings = (node: Node): Finding[] => {
     const kind = placeholderKind(node);
     const message = `function has only a placeholder body (${kind}); implement it, or declare it abstract, as an overload or with declare`;
-    return kind === undefined ? [] : [{ file: displayPath, line: lineOf(node), rule: "CODE.no-placeholder-bodies", message }];
+    return kind === undefined
+      ? []
+      : [
+          {
+            file: displayPath,
+            line: lineOf(node),
+            rule: "CODE.no-placeholder-bodies",
+            message,
+          },
+        ];
   };
 
   const visit = (node: Node, depth: number): void => {
@@ -174,9 +243,15 @@ function checkFile(path: string): Finding[] {
       dependencies.add(specifier);
     }
     if (ts.isClassLike(node)) {
-      const lines = source.getLineAndCharacterOfPosition(node.end).line - lineOf(node) + 2;
+      const lines =
+        source.getLineAndCharacterOfPosition(node.end).line - lineOf(node) + 2;
       if (lines > MAX_CLASS_LINES) {
-        findings.push({ file: displayPath, line: lineOf(node), rule: "TS.class-lines", message: `class spans ${lines} lines > ${MAX_CLASS_LINES}` });
+        findings.push({
+          file: displayPath,
+          line: lineOf(node),
+          rule: "TS.class-lines",
+          message: `class spans ${lines} lines > ${MAX_CLASS_LINES}`,
+        });
       }
     }
     findings.push(...placeholderFindings(node));
@@ -186,7 +261,12 @@ function checkFile(path: string): Finding[] {
     } else if (isLoop(node) || isIteratorCallback(node)) {
       nextDepth = depth + 1;
       if (nextDepth === MAX_LOOP_DEPTH + 1) {
-        findings.push({ file: displayPath, line: lineOf(node), rule: "TS.loop-depth", message: `nested loop depth ${nextDepth} > ${MAX_LOOP_DEPTH}` });
+        findings.push({
+          file: displayPath,
+          line: lineOf(node),
+          rule: "TS.loop-depth",
+          message: `nested loop depth ${nextDepth} > ${MAX_LOOP_DEPTH}`,
+        });
       }
     }
     ts.forEachChild(node, (child) => visit(child, nextDepth));
@@ -195,7 +275,12 @@ function checkFile(path: string): Finding[] {
 
   const nloc = nonBlankLines(text);
   if (nloc > LARGE_MODULE_NLOC && dependencies.size > MAX_LARGE_MODULE_FANOUT) {
-    findings.push({ file: displayPath, line: 1, rule: "TS.fanout-large-module", message: `large module ${nloc} NLOC with non-builtin imports ${dependencies.size} > ${MAX_LARGE_MODULE_FANOUT}` });
+    findings.push({
+      file: displayPath,
+      line: 1,
+      rule: "TS.fanout-large-module",
+      message: `large module ${nloc} NLOC with non-builtin imports ${dependencies.size} > ${MAX_LARGE_MODULE_FANOUT}`,
+    });
   }
   return findings;
 }
@@ -203,7 +288,11 @@ function checkFile(path: string): Finding[] {
 const files = explicitFiles.length > 0 ? explicitFiles : trackedFiles();
 const all = files.flatMap((file) => checkFile(file));
 for (const finding of all) {
-  console.error(`${finding.file}:${finding.line}: ${finding.rule} ${finding.message}`);
+  console.error(
+    `${finding.file}:${finding.line}: ${finding.rule} ${finding.message}`,
+  );
 }
-console.error(`gates/code_integrity/typescript_limits.ts: ${files.length} files, ${all.length} findings`);
+console.error(
+  `gates/code_integrity/typescript_limits.ts: ${files.length} files, ${all.length} findings`,
+);
 process.exit(all.length > 0 ? 1 : 0);

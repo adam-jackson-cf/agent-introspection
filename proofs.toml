@@ -127,6 +127,13 @@ violating = "tests/fixtures/proofs/parity.locks/package-manager"
 expect = "PARITY.package-manager"
 rule = "PARITY.package-manager"
 
+[[claim.canary]]
+command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "lock_parity", "{fixture}"]
+passing = "tests/fixtures/proofs/parity.locks/passing"
+violating = "tests/fixtures/proofs/parity.locks/uv-pin"
+expect = "PARITY.package-manager: [tool.uv] required-version"
+rule = "PARITY.package-manager"
+
 [[claim]]
 id = "skill.metadata"
 rules = ["SKILL.metadata"]
@@ -446,6 +453,12 @@ status = "gate"
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "prettier", "{fixture}"]
 passing = "tests/fixtures/proofs/docs.prettier/passing.md"
 violating = "tests/fixtures/proofs/docs.prettier/violating.md"
+expect = "Code style issues"
+
+[[claim.canary]]
+command = ["bash", "-c", "set -eu; repo=$PWD; t=$(mktemp -d); trap 'rm -rf \"$t\"' EXIT; mkdir -p \"$t/scripts\" \"$t/src\" \"$t/dashboard\"; cp scripts/run-ci-quality-gates.sh \"$t/scripts/\"; ln -s \"$repo/dashboard/node_modules\" \"$t/dashboard/node_modules\"; cp \"$1\" \"$t/src/total.ts\"; git -C \"$t\" init -q; git -C \"$t\" add scripts src; bash \"$t/scripts/run-ci-quality-gates.sh\" check prettier", "_", "{fixture}"]
+passing = "tests/fixtures/proofs/docs.prettier/passing.ts"
+violating = "tests/fixtures/proofs/docs.prettier/violating.ts"
 expect = "Code style issues"
 
 [[claim]]
@@ -785,6 +798,14 @@ command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "bun_t1_isolation
 passing = "tests/fixtures/proofs/tests.t1-guard/passing/in-memory.test.ts"
 violating = "tests/fixtures/proofs/tests.t1-guard/violating/spawns.test.ts"
 expect = "TEST.t1-isolation"
+rule = "TEST.t1-isolation"
+timeout_seconds = 60
+
+[[claim.canary]]
+command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "bun_t1_isolation", "{fixture}"]
+passing = "tests/fixtures/proofs/tests.t1-guard/passing/in-memory.test.ts"
+violating = "tests/fixtures/proofs/tests.t1-guard/violating/spawns-async.test.ts"
+expect = "TEST.t1-isolation: a T1 bun test called child_process.spawn"
 rule = "TEST.t1-isolation"
 timeout_seconds = 60
 
@@ -1158,6 +1179,8 @@ excluded = [
   { path = "tests/fixtures/proofs/parity.locks/passing/dashboard/package.json", origin = "canary fixture for PARITY.lock-version and PARITY.package-manager (claim parity.locks), run explicitly by its canary" },
   { path = "tests/fixtures/proofs/parity.locks/passing/pyproject.toml", origin = "canary fixture for PARITY.lock-version and PARITY.package-manager (claim parity.locks), run explicitly by its canary" },
   { path = "tests/fixtures/proofs/parity.locks/passing/uv.lock", origin = "canary fixture for PARITY.lock-version and PARITY.package-manager (claim parity.locks), run explicitly by its canary" },
+  { path = "tests/fixtures/proofs/parity.locks/uv-pin/pyproject.toml", origin = "canary fixture for PARITY.lock-version and PARITY.package-manager (claim parity.locks), run explicitly by its canary" },
+  { path = "tests/fixtures/proofs/parity.locks/uv-pin/uv.lock", origin = "canary fixture for PARITY.lock-version and PARITY.package-manager (claim parity.locks), run explicitly by its canary" },
   { path = "tests/fixtures/proofs/security.dependency-audit/advisory/bun.lock", origin = "canary fixture for SECURITY.dependency-audit (claim security.dependency-audit), run explicitly by its canary" },
   { path = "tests/fixtures/proofs/security.dependency-audit/advisory/package.json", origin = "canary fixture for SECURITY.dependency-audit (claim security.dependency-audit), run explicitly by its canary" },
   { path = "tests/fixtures/proofs/security.dependency-audit/manifest-without-lock/package.json", origin = "canary fixture for SECURITY.dependency-audit (claim security.dependency-audit), run explicitly by its canary" },
@@ -1550,7 +1573,17 @@ test_file_patterns = [
   "dashboard/**/*.test.tsx",
   "dashboard/**/*.deferred.ts",
 ]
-test_like_patterns = ["**/test*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*", "**/__tests__/**"]
+test_like_patterns = [
+  "**/test*.py",
+  "**/*_test.py",
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*_test.*",
+  "**/*.tests.*",
+  "**/*_spec.*",
+  "**/*.specs.*",
+  "**/__tests__/**",
+]
 test_marker_tokens = ["jest", "pytest", "test", "testing", "tests", "vitest"]
 adapter_seams = [
   "agent_introspection.classify:_run_key_command",

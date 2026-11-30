@@ -15,6 +15,10 @@ const bun = Bun as unknown as Record<string, unknown>;
 const global = globalThis as unknown as Record<string, unknown>;
 const processes = childProcess as unknown as Record<string, unknown>;
 const sockets = net as unknown as Record<string, unknown>;
+const socketInstances = net.Socket.prototype as unknown as Record<
+  string,
+  unknown
+>;
 
 const guarded: Array<[Record<string, unknown>, string, string]> = [
   [bun, "spawn", "Bun.spawn"],
@@ -35,6 +39,7 @@ const guarded: Array<[Record<string, unknown>, string, string]> = [
   [sockets, "connect", "net.connect"],
   [sockets, "createConnection", "net.createConnection"],
   [sockets, "createServer", "net.createServer"],
+  [socketInstances, "connect", "net.Socket.prototype.connect"],
 ];
 
 for (const [owner, key, name] of guarded) {

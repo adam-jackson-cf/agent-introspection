@@ -115,6 +115,14 @@ def test_an_excluded_fixture_passed_explicitly_is_still_judged(
     assert f": {rule}: " in result.stdout + result.stderr
 
 
+def test_fanout_stops_when_a_configured_source_root_is_missing() -> None:
+    result = _run("fanout", "--repo-root", str(REPO_ROOT / "dashboard"))
+
+    assert result.returncode == 2
+    assert "[python_quality] maintained_roots" in result.stderr
+    assert "gates" in result.stderr
+
+
 def test_test_modules_get_no_subprocess_exemption(tmp_path: Path) -> None:
     module = _write_module(
         tmp_path,

@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from gates.proof.settings import SettingsError
+from gates.proof.settings import PROOFS_FILE, SettingsError
 from gates.python_quality.scope import (
     SourceFile,
     candidate_python_relpaths,
@@ -17,7 +17,7 @@ from gates.python_quality.scope import (
     report_settings_error,
     select_sources,
 )
-from gates.python_quality.settings import PythonQuality, python_quality
+from gates.python_quality.settings import TABLE, PythonQuality, python_quality
 
 LABEL = "[fanout]"
 GENERAL_FIX = "split the module or route the imports through an owned adapter module"
@@ -64,17 +64,27 @@ def _canonical_relpath(repo_root: Path, path: Path) -> str:
         raise SystemExit(f"path is outside repo root: {path}") from exc
 
 
-def _normalise_source_roots(repo_root: Path, values: list[str]) -> tuple[SourceRoot, ...]:
+def _normalise_source_roots(repo_root: Path, settings: PythonQuality) -> tuple[SourceRoot, ...]:
     roots: list[SourceRoot] = []
-    for value in values:
-        root_path = (repo_root / value).resolve()
-        if not root_path.is_dir():
-            continue
-        relpath = _canonical_relpath(repo_root, root_path)
-        if is_excluded_python_path(f"{relpath}/"):
-            raise SystemExit(f"source root is excluded: {value}")
-        roots.append(SourceRoot(path=root_path, relpath=relpath))
+    for key, values in (
+        ("maintained_roots", settings.maintained_roots),
+        ("skill_roots", settings.skill_roots),
+    ):
+        roots.extend(_source_root(repo_root, key, value) for value in values)
     return tuple(sorted(roots, key=lambda item: len(item.path.parts), reverse=True))
+
+
+def _source_root(repo_root: Path, key: str, value: str) -> SourceRoot:
+    root_path = (repo_root / value).resolve()
+    if not root_path.is_dir():
+        raise SettingsError(
+            f"{PROOFS_FILE}: [{TABLE}] {key} names {value!r}, which is not a directory under "
+            f"{repo_root}; create it or remove it from {key}"
+        )
+    relpath = _canonical_relpath(repo_root, root_path)
+    if is_excluded_python_path(f"{relpath}/"):
+        raise SystemExit(f"source root is excluded: {value}")
+    return SourceRoot(path=root_path, relpath=relpath)
 
 
 def discover_python_files(
@@ -403,9 +413,7 @@ def _fixture_file(source: SourceFile) -> PythonFile:
 
 
 def _repo_files(repo_root: Path, settings: PythonQuality) -> list[PythonFile]:
-    source_roots = _normalise_source_roots(
-        repo_root, [*settings.maintained_roots, *settings.skill_roots]
-    )
+    source_roots = _normalise_source_roots(repo_root, settings)
     return collect_python_files(repo_root, source_roots=source_roots)
 
 

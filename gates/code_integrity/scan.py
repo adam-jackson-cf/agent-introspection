@@ -740,9 +740,24 @@ def targets_for(options: argparse.Namespace) -> list[Target] | None:
     return None
 
 
+def _missing_explicit_paths(options: argparse.Namespace) -> list[str]:
+    if options.all or options.staged or options.base:
+        return []
+    return [raw for raw in options.paths if not Path(raw).exists()]
+
+
 def main(argv: list[str]) -> int:
     parser = _parser()
-    targets = targets_for(parser.parse_args(argv))
+    options = parser.parse_args(argv)
+    missing = _missing_explicit_paths(options)
+    if missing:
+        print(
+            f"gates.code_integrity.scan: no such path: {', '.join(missing)}; "
+            "pass existing files or directories, or a git pathspec with --all",
+            file=sys.stderr,
+        )
+        return 2
+    targets = targets_for(options)
     if targets is None:
         parser.print_usage(sys.stderr)
         return 2

@@ -65,6 +65,41 @@ def test_mise_and_ci_must_read_the_package_manager_pin(tmp_path: Path) -> None:
     assert any("use bun-version-file" in problem for problem in problems)
 
 
+def _uv_project(root: Path, uv_table: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    pyproject = root / "pyproject.toml"
+    pyproject.write_text(
+        f'[project]\nname = "app"\nversion = "0.1.0"\ndependencies = []\n{uv_table}',
+        encoding="utf-8",
+    )
+    (root / "uv.lock").write_text(
+        'version = 1\n\n[[package]]\nname = "app"\nversion = "0.1.0"\n',
+        encoding="utf-8",
+    )
+    return pyproject
+
+
+def test_a_uv_project_pinned_to_an_exact_uv_version_passes(tmp_path: Path) -> None:
+    pyproject = _uv_project(tmp_path, '\n[tool.uv]\nrequired-version = "==0.13.7"\n')
+
+    assert lock_parity.check_files([pyproject]) == []
+
+
+@pytest.mark.parametrize(
+    "uv_table",
+    ["", "\n[tool.uv]\npackage = true\n", '\n[tool.uv]\nrequired-version = ">=0.13"\n'],
+)
+def test_a_uv_project_without_an_exact_required_version_fails_package_manager(
+    tmp_path: Path, uv_table: str
+) -> None:
+    pyproject = _uv_project(tmp_path, uv_table)
+
+    (problem,) = lock_parity.check_files([pyproject])
+
+    assert "PARITY.package-manager" in problem
+    assert 'required-version = "==<x.y.z>"' in problem
+
+
 def test_skill_frontmatter_must_match_the_schema(tmp_path: Path) -> None:
     schema = skill_metadata.load_schema(_SCHEMA)
     skill = tmp_path / "demo" / "SKILL.md"

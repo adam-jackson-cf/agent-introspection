@@ -98,7 +98,12 @@ def test_writes_under_tmp_path_and_the_redirected_home_pass(tmp_path: Path) -> N
 
 @pytest.mark.parametrize(
     ("fixture", "returncode"),
-    [("violating/spawns.test.ts", 1), ("passing/in-memory.test.ts", 0)],
+    [
+        ("violating/spawns.test.ts", 1),
+        ("violating/spawns-async.test.ts", 1),
+        ("cases/socket-connect.test.ts", 1),
+        ("passing/in-memory.test.ts", 0),
+    ],
 )
 def test_the_bun_t1_guard_fails_a_process_started_by_a_dashboard_test(
     fixture: str, returncode: int

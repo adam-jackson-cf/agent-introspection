@@ -231,3 +231,12 @@ def test_glob_patterns_match_path_segments() -> None:
     assert pattern.fullmatch("dashboard/src/views/a.test.ts")
     assert not pattern.fullmatch("dashboard/src/a.ts")
     assert not glob_regex("tests/test_*.py").fullmatch("tests/sub/test_a.py")
+
+
+def test_an_explicit_path_that_does_not_exist_is_a_usage_error(
+    checker: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "gates" / "mistyped.py"
+
+    assert checker.main([str(missing)]) == 2
+    assert f"no such path: {missing}" in capsys.readouterr().err

@@ -26,6 +26,9 @@ dev = [
   "types-pyyaml>=6.0.12",
 ]
 
+[tool.uv]
+required-version = "==0.13.7"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_introspection"]
 

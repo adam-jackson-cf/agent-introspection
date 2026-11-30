@@ -141,3 +141,16 @@ def test_the_fix_script_is_the_only_route_that_rewrites_files(gate_repo: Path) -
         "uv run ruff check --fix --force-exclude module.py",
         "bun run --cwd dashboard format",
     ]
+
+
+def test_the_fix_script_formats_tracked_typescript_outside_the_dashboard(gate_repo: Path) -> None:
+    (gate_repo / "gates").mkdir()
+    (gate_repo / "gates" / "lister.ts").write_text("export const a=1\n")
+    _git(gate_repo, "add", "gates/lister.ts")
+
+    result = _run(gate_repo, "fix-quality-gates.sh")
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        _calls(gate_repo)[-1] == "bun dashboard/node_modules/.bin/prettier --write gates/lister.ts"
+    )
