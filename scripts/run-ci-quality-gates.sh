@@ -19,9 +19,9 @@ deferred_tier='boundary and deferred'
 t1_selection=(-m "$t1_tier")
 t2_selection=(-m "$t2_tier")
 deferred_selection=(-m "$deferred_tier")
-bun_deferred_tests=('dashboard/*.deferred.ts' 'dashboard/**/*.deferred.ts')
-test_clickhouse=agent-introspection-test-clickhouse
-pytest_report=(-p no:cacheprovider -o junit_family=xunit1)
+bun_deferred_globs=('dashboard/*.deferred.ts' 'dashboard/**/*.deferred.ts')
+clickhouse_container=agent-introspection-test-clickhouse
+junit_options=(-p no:cacheprovider -o junit_family=xunit1)
 collect_timeout_seconds=300
 report_dir=""
 t1_started=""
@@ -142,7 +142,7 @@ gate_test_tiers() {
   local args=("$@") file
   ((${#args[@]})) || {
     args=(--proofs proofs.toml)
-    scan tracked "${bun_deferred_tests[@]}"
+    scan tracked "${bun_deferred_globs[@]}"
     for file in ${scanned[@]+"${scanned[@]}"}; do
       args+=(--deferred-file "$file")
     done
@@ -363,7 +363,7 @@ run_t1() {
   make_report_dir
   t1_started="$(date +%s)"
   collect_tier t1 "${t1_selection[@]}"
-  COVERAGE_FILE="$report_dir/.coverage" uv run pytest "${pytest_report[@]}" \
+  COVERAGE_FILE="$report_dir/.coverage" uv run pytest "${junit_options[@]}" \
     --junitxml="$report_dir/t1-pytest.xml" --cov=agent_introspection --cov-report= "${t1_selection[@]}"
   normalise_report pytest --tier t1 "$report_dir/t1-pytest.xml" "$report_dir/t1-pytest.json"
   bun run --cwd dashboard test --reporter=junit --reporter-outfile="$report_dir/t1-bun.xml"
@@ -375,7 +375,7 @@ run_t1() {
 run_t2() {
   make_report_dir
   collect_tier t2 "${t2_selection[@]}"
-  uv run pytest "${pytest_report[@]}" --junitxml="$report_dir/t2-pytest.xml" "${t2_selection[@]}"
+  uv run pytest "${junit_options[@]}" --junitxml="$report_dir/t2-pytest.xml" "${t2_selection[@]}"
   normalise_report pytest --tier t2 "$report_dir/t2-pytest.xml" "$report_dir/t2-pytest.json"
   gate_test_run --listing "$report_dir/t2-listing.json" "$report_dir/t2-pytest.json"
   gate_test_evasion --report "$report_dir/t2-pytest.xml"
@@ -390,18 +390,18 @@ start_test_clickhouse() {
     echo "scripts/sandbox/control.sh names no CLICKHOUSE_IMAGE default" >&2
     return 1
   }
-  docker rm -f "$test_clickhouse" >/dev/null 2>&1 || true
-  docker run -d --rm --name "$test_clickhouse" -e CLICKHOUSE_SKIP_USER_SETUP=1 "$image" >/dev/null
-  trap 'docker rm -f "$test_clickhouse" >/dev/null 2>&1; rm -rf "$report_dir"' EXIT
+  docker rm -f "$clickhouse_container" >/dev/null 2>&1 || true
+  docker run -d --rm --name "$clickhouse_container" -e CLICKHOUSE_SKIP_USER_SETUP=1 "$image" >/dev/null
+  trap 'docker rm -f "$clickhouse_container" >/dev/null 2>&1; rm -rf "$report_dir"' EXIT
   for attempt in $(seq 60); do
-    docker exec "$test_clickhouse" clickhouse-client --query 'SELECT 1' >/dev/null 2>&1 && break
+    docker exec "$clickhouse_container" clickhouse-client --query 'SELECT 1' >/dev/null 2>&1 && break
     sleep 1
   done
-  docker exec "$test_clickhouse" clickhouse-client --query 'SELECT 1' >/dev/null || {
-    echo "the test ClickHouse did not start after $attempt attempts; see: docker logs $test_clickhouse" >&2
+  docker exec "$clickhouse_container" clickhouse-client --query 'SELECT 1' >/dev/null || {
+    echo "the test ClickHouse did not start after $attempt attempts; see: docker logs $clickhouse_container" >&2
     return 1
   }
-  export AGENT_INTROSPECTION_TEST_CLICKHOUSE="$test_clickhouse"
+  export AGENT_INTROSPECTION_TEST_CLICKHOUSE="$clickhouse_container"
 }
 
 run_lever() { gate_lever_isolation --repo .; }
@@ -410,9 +410,9 @@ run_install() {
   make_report_dir
   start_test_clickhouse
   collect_tier deferred "${deferred_selection[@]}"
-  uv run pytest "${pytest_report[@]}" --junitxml="$report_dir/deferred-pytest.xml" "${deferred_selection[@]}"
+  uv run pytest "${junit_options[@]}" --junitxml="$report_dir/deferred-pytest.xml" "${deferred_selection[@]}"
   normalise_report pytest --tier deferred "$report_dir/deferred-pytest.xml" "$report_dir/deferred-pytest.json"
-  scan tracked "${bun_deferred_tests[@]}"
+  scan tracked "${bun_deferred_globs[@]}"
   local files=("${scanned[@]/#/./}")
   bun test --reporter=junit --reporter-outfile="$report_dir/deferred-bun.xml" "${files[@]}"
   normalise_report bun --tier deferred "$report_dir/deferred-bun.xml" "$report_dir/deferred-bun.json"

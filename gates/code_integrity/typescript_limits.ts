@@ -12,7 +12,8 @@ const MAX_CLASS_LINES = 700;
 const LARGE_MODULE_NLOC = 800;
 const MAX_LARGE_MODULE_FANOUT = 3;
 const TRACKED_GLOBS = ["*.ts", "*.tsx", "*.mts", "*.cts"];
-const PLACEHOLDER_MESSAGE = /not[ _-]?implemented|\btodo\b/i;
+const PLACEHOLDER_MESSAGE =
+  /\b(?:todo|tbd|not[ _-]?(?:yet[ _-]?)?implemented|unimplemented|implement me)\b/i;
 const ARRAY_ITERATORS: Record<string, true> = {
   every: true,
   filter: true,

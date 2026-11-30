@@ -169,6 +169,46 @@ def test_declarations_and_stub_files_may_have_placeholder_bodies(
     assert _findings(checker, repo, "src/a.pyi", "def d() -> None: ...\n") == []
 
 
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "stub() { :; }",
+        "stub() {\n  true\n}",
+        'function stub {\n  echo "TODO: write the export"\n}',
+        "stub()\n{\n  printf 'not yet implemented\\n' >&2\n  exit 2\n}",
+        'function stub() { echo "tbd"; return 1; }',
+    ],
+)
+def test_shell_placeholder_bodies_are_findings(
+    checker: ModuleType, repo: Path, definition: str
+) -> None:
+    text = f"#!/usr/bin/env bash\n{definition}\n"
+    assert _findings(checker, repo, "scripts/export.sh", text) == [
+        "scripts/export.sh:2: CODE.no-placeholder-bodies: function 'stub' has only a "
+        "placeholder body; implement it or delete the function"
+    ]
+
+
+def test_shell_functions_with_real_bodies_or_under_test_paths_are_clean(
+    checker: ModuleType, repo: Path
+) -> None:
+    real = (
+        "#!/usr/bin/env bash\nready() { :; true; }\n"
+        'report() {\n  echo "todo list: $1"\n  return 0\n}\n'
+        "probe() {\n  local brace='{'\n  true\n}\n"
+    )
+    placeholder = "#!/usr/bin/env bash\nstub() { :; }\n"
+    assert _findings(checker, repo, "scripts/export.sh", real) == []
+    assert _findings(checker, repo, "tests/support/stub.sh", placeholder) == []
+    assert _findings(checker, repo, "scripts/export", placeholder) != []
+
+
+def test_shell_placeholder_scope_is_the_added_body_lines(checker: ModuleType, repo: Path) -> None:
+    text = "#!/usr/bin/env bash\nstub() {\n  :\n}\n\nkept() { :; }\n"
+    found = _findings(checker, repo, "scripts/export.sh", text, scope={3})
+    assert [line.split(": ")[0] for line in found] == ["scripts/export.sh:2"]
+
+
 def test_python_mock_imports_outside_test_paths_are_findings(
     checker: ModuleType, repo: Path
 ) -> None:

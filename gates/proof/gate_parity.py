@@ -13,6 +13,15 @@ from pathlib import Path
 import yaml
 
 from gates.proof.settings import SettingsError, load_proofs
+from gates.proof.tier_scope import (
+    DEFERRED,
+    REQUIRED_TIERS,
+    Entrypoint,
+    SelectorError,
+    missing_events,
+    read_entrypoint,
+    uncovered,
+)
 
 _PARITY = "GATE.parity"
 _SELF_CHECK = "GATE.self-check"
@@ -316,6 +325,96 @@ def _check_later_points(gate: Gate, workflows: dict[str, Jobs], entrypoint: str)
                 )
 
 
+def _check_triggers(gate: Gate) -> None:
+    files = {
+        point["file"]
+        for point in _all_points(gate)
+        if point.get("point") == "ci" and point.get("file", "").startswith(f"{_WORKFLOWS}/")
+    }
+    for path in sorted(files):
+        if not (gate.root / path).is_file():
+            continue
+        for event in missing_events(_yaml(gate.root / path)):
+            gate.fail(
+                path,
+                _PARITY,
+                f"the workflow does not run on every {event}",
+                f"list {event} under on: with no branch, path or tag filter",
+            )
+
+
+def _selector_gaps(gate: Gate, entrypoint: str, selectors: dict[str, str]) -> bool:
+    absent = [tier for tier in REQUIRED_TIERS if tier not in selectors]
+    if absent:
+        gate.fail(
+            entrypoint,
+            _PARITY,
+            f"no {' or '.join(absent)} tier selector",
+            "declare <tier>_tier='<marker expression>' for t1 and t2",
+        )
+        return True
+    try:
+        gaps = uncovered(selectors)
+    except SelectorError as error:
+        gate.fail(
+            entrypoint, _PARITY, str(error), "write the selector with and, or, not and markers"
+        )
+        return True
+    for gap in gaps:
+        gate.fail(
+            entrypoint,
+            _PARITY,
+            f"tests marked {gap} match neither t1 nor t2 nor the deferred selector",
+            "widen the t1 or t2 selector so CI runs every test that is not deferred",
+        )
+    return False
+
+
+def _job_tiers(
+    workflows: dict[str, Jobs], entrypoint: str, entry: Entrypoint
+) -> list[tuple[str, str, set[str]]]:
+    return [
+        (path, name, entry.mode_tiers.get(_job_mode(job, entrypoint) or "", set()))
+        for path, jobs in workflows.items()
+        for name, job in jobs.items()
+    ]
+
+
+def _check_tier_scope(gate: Gate, workflows: dict[str, Jobs], entrypoint: str) -> None:
+    entry = read_entrypoint((gate.root / entrypoint).read_text(encoding="utf-8"))
+    if not entry.selectors or _selector_gaps(gate, entrypoint, entry.selectors):
+        return
+    required = _required_jobs(gate, workflows)
+    job_tiers = _job_tiers(workflows, entrypoint, entry)
+    run = set().union(*(tiers for _, name, tiers in job_tiers if name in required))
+    for tier in REQUIRED_TIERS:
+        if tier not in run:
+            gate.fail(
+                entrypoint,
+                _PARITY,
+                f"no required CI job runs the {tier} selector",
+                f"run the {tier} selector in a mode whose job is under a ci point status",
+            )
+    if DEFERRED not in entry.selectors:
+        return
+    deferred = [(path, name) for path, name, tiers in job_tiers if DEFERRED in tiers]
+    if not deferred:
+        gate.fail(
+            entrypoint,
+            _PARITY,
+            "no CI job runs the deferred selector",
+            "run it in a later job that is not a required merge status",
+        )
+    for path, name in deferred:
+        if name in required:
+            gate.fail(
+                path,
+                _PARITY,
+                f"job {name} runs deferred tests and is a required merge status",
+                f"drop {name} from every aggregate's needs and from every ci point status",
+            )
+
+
 def _own_job(
     workflows: dict[str, Jobs], point: dict[str, str], entrypoint: str, hook_modes: set[str]
 ) -> bool:
@@ -375,6 +474,8 @@ def _check(gate: Gate) -> None:
     _check_jobs(gate, workflows, entrypoint, _modes(gate, entrypoint))
     _check_ci_points(gate, workflows, entrypoint)
     _check_later_points(gate, workflows, entrypoint)
+    _check_triggers(gate)
+    _check_tier_scope(gate, workflows, entrypoint)
     _check_validator(gate, workflows, entrypoint, _hook_modes(gate, entrypoint))
 
 

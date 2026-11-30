@@ -245,6 +245,23 @@ def test_bun_static_cases_report_titles_and_unparsable_files(tmp_path: Path) -> 
     assert list(unparsable) == ["b.test.ts"]
 
 
+def test_bun_each_rows_on_two_sides_of_a_threshold_keep_distinct_fingerprints(
+    tmp_path: Path,
+) -> None:
+    adapter = bun_adapter
+    (tmp_path / "band.test.ts").write_text(
+        'test.each([[99, "low"]])("puts %d in the %s band", (amount, expected) => {\n'
+        "  expect(band(amount)).toBe(expected);\n});\n"
+        'test.each([[100, "high"]])("puts %d in the %s band", (amount, expected) => {\n'
+        "  expect(band(amount)).toBe(expected);\n});\n",
+        encoding="utf-8",
+    )
+
+    (below, at), _ = adapter.static_cases(tmp_path, ["band.test.ts"])
+
+    assert below.fingerprint != at.fingerprint
+
+
 def test_machine_id_names_platform_cpu_and_runtimes() -> None:
     probe = machine_probe
 

@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from gates.code_integrity.shell_placeholders import placeholder_functions
 from gates.git import git_text
 from gates.proof.settings import (
     PROOFS_FILE,
@@ -520,6 +521,22 @@ def _placeholder_findings(
     return findings
 
 
+def _shell_placeholder_findings(
+    path: PurePosixPath, text: str, scope: set[int] | None
+) -> list[Finding]:
+    return [
+        Finding(
+            path.as_posix(),
+            function.start,
+            PLACEHOLDERS,
+            f"function '{function.name}' has only a placeholder body; implement it or delete "
+            "the function",
+        )
+        for function in placeholder_functions(text)
+        if scope is None or not scope.isdisjoint(range(function.start, function.end + 1))
+    ]
+
+
 def _library(name: str, libraries: tuple[str, ...], separator: str) -> str | None:
     for library in libraries:
         if name == library or name.startswith(f"{library}{separator}"):
@@ -630,6 +647,8 @@ def check_text(
         findings = _comment_findings(path, text, scope)
         if path.suffix in _SCRIPT_SUFFIXES and not layouts.for_path(path).is_test_path(path):
             findings += _mock_findings(path, _script_mock_uses(text), scope)
+        if lexer_for(path, text) is _shell_spans and not layouts.for_path(path).is_test_path(path):
+            findings += _shell_placeholder_findings(path, text, scope)
     except LookupError:
         message = "no comment syntax is known for this file type; add its lexer to "
         return [Finding(path.as_posix(), 0, COMMENTS, f"{message}{sys.argv[0]}")]
