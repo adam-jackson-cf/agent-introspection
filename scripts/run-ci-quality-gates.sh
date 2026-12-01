@@ -139,8 +139,16 @@ gate_structure() {
 gate_test_mocking() { uv run python -B -m gates.test_evidence.mocking "$@"; }
 gate_production_test_hooks() { uv run python -B -m gates.test_evidence.production_test_hooks "$@"; }
 gate_test_tiers() {
+  local args=("$@") file
+  ((${#args[@]})) || {
+    args=(--proofs proofs.toml)
+    scan tracked "${bun_deferred_tests[@]}"
+    for file in ${scanned[@]+"${scanned[@]}"}; do
+      args+=(--deferred-file "$file")
+    done
+  }
   uv run python -B -m gates.test_evidence.tiers --tier "t1=$t1_tier" --tier "t2=$t2_tier" \
-    --tier "deferred=$deferred_tier" "$@"
+    --tier "deferred=$deferred_tier" "${args[@]}"
 }
 
 gate_test_placement() {
