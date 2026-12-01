@@ -10,6 +10,8 @@ from gates.code_integrity import scan
 
 pytestmark = pytest.mark.boundary
 
+_REPO = Path(__file__).parents[1]
+
 _LAYOUT = (
     '[layout]\nsupport_dir = "tests/support"\nfixtures_dir = "tests/fixtures"\n'
     'test_file_patterns = ["tests/test_*.py", "web/**/*.test.ts"]\n'
@@ -91,3 +93,40 @@ def test_all_mode_scans_every_tracked_file_the_pathspec_selects(
     assert checker.main(["--all"]) == 1
     assert "a.py:1: CODE.no-comments: comment '# old'" in capsys.readouterr().err
     assert checker.main([]) == 2
+
+
+def _typescript_limits(repo: Path, *paths: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bun", str(_REPO / "gates/code_integrity/typescript_limits.ts"), "--root", str(_REPO)]
+        + [str(repo / path) for path in paths],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["TODO", "tbd", "not implemented", "Not yet implemented", "unimplemented", "implement me"],
+)
+def test_typescript_bodies_throwing_placeholder_text_are_findings(
+    tmp_path: Path, message: str
+) -> None:
+    (tmp_path / "render.ts").write_text(
+        f'export function render(): string {{\n  throw new Error("{message}");\n}}\n',
+        encoding="utf-8",
+    )
+    completed = _typescript_limits(tmp_path, "render.ts")
+    assert completed.returncode == 1
+    assert ":1: CODE.no-placeholder-bodies " in completed.stderr
+
+
+def test_typescript_bodies_throwing_a_real_error_are_clean(tmp_path: Path) -> None:
+    (tmp_path / "guard.ts").write_text(
+        "export function guard(): never {\n"
+        '  throw new Error("the implementation of this format is missing upstream");\n}\n',
+        encoding="utf-8",
+    )
+    completed = _typescript_limits(tmp_path, "guard.ts")
+    assert completed.returncode == 0, completed.stderr

@@ -14,6 +14,7 @@ rules = ["GATE.*"]
 control = [
   "gates/proof/validate_rule_coverage.py",
   "gates/proof/gate_parity.py",
+  "gates/proof/tier_scope.py",
   "scripts/run-ci-quality-gates.sh",
   ".pre-commit-config.yaml",
   ".github/workflows/ci-quality-gates.yml",
@@ -56,6 +57,27 @@ passing = "tests/fixtures/proofs/proofs.gate/parity-matched"
 violating = "tests/fixtures/proofs/proofs.gate/validator-unwired"
 expect = "GATE.self-check"
 rule = "GATE.self-check"
+
+[[claim.canary]]
+command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "gate_parity", "{fixture}"]
+passing = "tests/fixtures/proofs/proofs.gate/parity-matched"
+violating = "tests/fixtures/proofs/proofs.gate/parity-push-only"
+expect = "does not run on every pull_request"
+rule = "GATE.parity"
+
+[[claim.canary]]
+command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "gate_parity", "{fixture}"]
+passing = "tests/fixtures/proofs/proofs.gate/parity-matched"
+violating = "tests/fixtures/proofs/proofs.gate/parity-tier-gap"
+expect = "match neither t1 nor t2"
+rule = "GATE.parity"
+
+[[claim.canary]]
+command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "gate_parity", "{fixture}"]
+passing = "tests/fixtures/proofs/proofs.gate/parity-matched"
+violating = "tests/fixtures/proofs/proofs.gate/parity-deferred-required"
+expect = "runs deferred tests and is a required merge status"
+rule = "GATE.parity"
 
 [[claim]]
 id = "host.required-checks"
@@ -689,6 +711,14 @@ expect = "TEST.duplicate-path"
 rule = "TEST.duplicate-path"
 timeout_seconds = 60
 
+[[claim.canary]]
+command = ["bash","scripts/run-ci-quality-gates.sh","check","scenario","test_growth","{fixture}"]
+passing = "tests/fixtures/proofs/tests.growth/passing-threshold"
+violating = "tests/fixtures/proofs/tests.growth/violating-duplicate"
+expect = "TEST.duplicate-path"
+rule = "TEST.duplicate-path"
+timeout_seconds = 60
+
 [[claim]]
 id = "tests.coverage-ratchet"
 rules = ["TEST.coverage-ratchet"]
@@ -873,7 +903,7 @@ rule = "TEST.no-self-mocking"
 [[claim]]
 id = "tests.hooks"
 rules = ["TEST.no-test-hooks"]
-control = ["gates/test_evidence/production_test_hooks.py", "gates/proof/settings.py"]
+control = ["gates/test_evidence/production_test_hooks.py", "gates/test_evidence/declared_exports.py", "gates/proof/settings.py"]
 
 [[claim.enforced_by]]
 point = "hook"
@@ -890,6 +920,13 @@ status = "gate"
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "production_test_hooks", "{fixture}"]
 passing = "tests/fixtures/proofs/tests.hooks/passing/real_configuration.py"
 violating = "tests/fixtures/proofs/tests.hooks/violating/test_marker_branch.py"
+expect = "TEST.no-test-hooks"
+rule = "TEST.no-test-hooks"
+
+[[claim.canary]]
+command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "production_test_hooks", "{fixture}"]
+passing = "tests/fixtures/proofs/tests.hooks/passing/real_configuration.sh"
+violating = "tests/fixtures/proofs/tests.hooks/violating/test_marker_branch.sh"
 expect = "TEST.no-test-hooks"
 rule = "TEST.no-test-hooks"
 
@@ -991,7 +1028,7 @@ rule = "NAME.test-files"
 [[claim]]
 id = "code-integrity"
 rules = ["CODE.no-comments", "CODE.no-placeholder-bodies", "CODE.no-product-mocks"]
-control = ["gates/code_integrity/scan.py", "gates/code_integrity/typescript_limits.ts", "scripts/run-ci-quality-gates.sh", "proofs.toml"]
+control = ["gates/code_integrity/scan.py", "gates/code_integrity/shell_placeholders.py", "gates/code_integrity/typescript_limits.ts", "scripts/run-ci-quality-gates.sh", "proofs.toml"]
 
 [[claim.enforced_by]]
 point = "hook"
@@ -1022,6 +1059,13 @@ rule = "CODE.no-placeholder-bodies"
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "typescript_limits", "{fixture}"]
 passing = "tests/fixtures/proofs/code-integrity/no-placeholder-bodies/passing.ts"
 violating = "tests/fixtures/proofs/code-integrity/no-placeholder-bodies/violating.ts"
+expect = "CODE.no-placeholder-bodies"
+rule = "CODE.no-placeholder-bodies"
+
+[[claim.canary]]
+command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "code_integrity", "{fixture}"]
+passing = "tests/fixtures/proofs/code-integrity/no-placeholder-bodies/shell-passing"
+violating = "tests/fixtures/proofs/code-integrity/no-placeholder-bodies/shell-violating"
 expect = "CODE.no-placeholder-bodies"
 rule = "CODE.no-placeholder-bodies"
 
@@ -1227,7 +1271,7 @@ large_module_fanout_max = 3
 "src/agent_introspection/schedule.py" = ["launchctl", "systemctl"]
 "src/agent_introspection/signoz_detect.py" = ["_run_docker"]
 "tests/test_command_shape_parity.py" = ["_clickhouse_query"]
-"tests/test_code_integrity_git_modes.py" = ["_git"]
+"tests/test_code_integrity_git_modes.py" = ["_git", "_typescript_limits"]
 "tests/test_diff_base_checks.py" = ["_run"]
 "tests/test_facts_registry_package.py" = ["_run_registry_probe"]
 "tests/test_hook_install_shim_process.py" = ["_run_shim"]

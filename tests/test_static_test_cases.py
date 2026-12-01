@@ -50,6 +50,21 @@ def test_different_inputs_give_different_fingerprints() -> None:
     assert left.fingerprint != right.fingerprint
 
 
+def test_cases_on_two_sides_of_a_threshold_keep_distinct_fingerprints() -> None:
+    below = (
+        "def test_below():\n    amount = 99\n    expected = 'low'\n"
+        "    assert band(amount) == expected\n"
+    )
+    at = (
+        "def test_at():\n    amount = 100\n    expected = 'high'\n"
+        "    assert band(amount) == expected\n"
+    )
+
+    left, right = _cases("tests/test_x.py", below + "\n\n" + at)
+
+    assert left.fingerprint != right.fingerprint
+
+
 def test_a_new_duplicate_names_both_tests_and_the_fix() -> None:
     source = (
         "def test_adds_two_amounts():\n    assert total([1, 2]) == 3\n\n\n"

@@ -134,9 +134,14 @@ def fingerprint(function: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     module = ast.Module(body=statements, type_ignores=[])
     calls = [_dump(node) for node in ast.walk(module) if isinstance(node, ast.Call)]
     checks = [_dump(node) for node in ast.walk(module) if isinstance(node, ast.Assert | ast.With)]
+    assigned = [
+        _dump(node.value)
+        for node in ast.walk(module)
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value is not None
+    ]
     decorators = [_dump(node) for node in clone.decorator_list]
     parameters = [argument.arg for argument in clone.args.args]
-    payload = json.dumps([decorators, parameters, sorted(calls), sorted(checks)])
+    payload = json.dumps([decorators, parameters, sorted(calls), sorted(checks), sorted(assigned)])
     return hashlib.sha256(payload.encode()).hexdigest()[:20]
 
 

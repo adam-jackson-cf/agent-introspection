@@ -116,11 +116,11 @@ def test_aggregate_must_always_run_and_test_each_tier(tmp_path: Path) -> None:
 
 def test_hook_mode_without_a_ci_job_breaks_parity(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    _edit(root / "scripts/gate.sh", "hook_modes=(static)", "hook_modes=(static t2)")
+    _edit(root / "scripts/gate.sh", "hook_modes=(static t1 t2)", "hook_modes=(static t1 t2 lint)")
 
     problems = parity.check(root)
 
-    assert any("the hook runs t2 but no CI job" in item for item in problems)
+    assert any("the hook runs lint but no CI job" in item for item in problems)
 
 
 def test_points_of_one_claim_share_an_entrypoint(tmp_path: Path) -> None:
@@ -200,7 +200,7 @@ def test_a_later_job_is_never_a_required_merge_status(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _add_later_job(root)
     workflow = root / ".github/workflows/ci.yml"
-    _edit(workflow, "needs: [static]", "needs: [static, live]")
+    _edit(workflow, "needs: [static, t1, t2]", "needs: [static, t1, t2, live]")
     _edit(
         workflow,
         'test "${{ needs.static.result }}" = success\n',
@@ -212,3 +212,67 @@ def test_a_later_job_is_never_a_required_merge_status(tmp_path: Path) -> None:
 
     assert _rules(problems) == ["GATE.parity"]
     assert "later job live is a required merge status" in problems[0]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_a_workflow_that_skips_push_or_pull_request_breaks_parity(
+    tmp_path: Path, event: str
+) -> None:
+    root = _repo(tmp_path)
+    _edit(root / ".github/workflows/ci.yml", f"  {event}:\n", "")
+
+    problems = parity.check(root)
+
+    assert _rules(problems) == ["GATE.parity"]
+    assert f"does not run on every {event}" in problems[0]
+
+
+def test_a_filtered_trigger_breaks_parity(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _edit(root / ".github/workflows/ci.yml", "  push:\n", "  push:\n    branches: [main]\n")
+
+    problems = parity.check(root)
+
+    assert any("does not run on every push" in item for item in problems)
+
+
+def test_tier_selectors_that_leave_a_marker_combination_unrun_break_parity(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    _edit(
+        root / "scripts/gate.sh",
+        "t2_tier='(boundary or deferred) and not (boundary and deferred)'",
+        "t2_tier='boundary and not deferred'",
+    )
+
+    problems = parity.check(root)
+
+    assert _rules(problems) == ["GATE.parity"]
+    assert "tests marked deferred and not boundary match neither t1 nor t2" in problems[0]
+
+
+def test_a_tier_selector_no_required_job_runs_breaks_parity(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _edit(root / "scripts/gate.sh", 'uv run pytest -m "$t2_tier"', "uv run tool check")
+
+    problems = parity.check(root)
+
+    assert any("no required CI job runs the t2 selector" in item for item in problems)
+
+
+def test_a_required_job_running_deferred_tests_breaks_parity(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    workflow = root / ".github/workflows/ci.yml"
+    _edit(workflow, "needs: [static, t1, t2]", "needs: [static, t1, t2, install]")
+    _edit(
+        workflow,
+        'test "${{ needs.t2.result }}" = success\n',
+        'test "${{ needs.t2.result }}" = success\n'
+        '          test "${{ needs.install.result }}" = success\n',
+    )
+
+    problems = parity.check(root)
+
+    assert _rules(problems) == ["GATE.parity"]
+    assert "job install runs deferred tests and is a required merge status" in problems[0]

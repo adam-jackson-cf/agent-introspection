@@ -16,12 +16,20 @@ from gates.proof.settings import (
     suite_layout,
     under,
 )
+from gates.test_evidence.declared_exports import (
+    Symbol,
+    declared_exports,
+    python_symbols,
+    typescript_symbols,
+)
 
 RULE = "TEST.no-test-hooks"
 SOURCE_PATTERNS = ("**/*.py", "**/*.ts", "**/*.tsx")
+SHELL_SUFFIXES = (".sh", ".bash")
 REFERENCE_PATTERNS = (
     *SOURCE_PATTERNS,
     "**/*.sh",
+    "**/*.bash",
     "**/*.toml",
     "**/*.json",
     "**/*.yml",
@@ -32,9 +40,8 @@ TS_ENV_READ = re.compile(
     r"\b(?:process\.env|Bun\.env|import\.meta\.env)(?:\.(\w+)|\[\s*[\"'](\w+)[\"']\s*\])"
 )
 TS_MODULE_READ = re.compile(r"\b(?:require\.cache|import\.meta\.vitest)\b")
-TS_EXPORT = re.compile(
-    r"^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)", re.M
-)
+SHELL_SHEBANG = re.compile(r"^#!.*[/\s](?:ba|da|k)?sh(?:\s|$)")
+SHELL_READ = re.compile(r"(?<!\\)\$(?:\{([A-Za-z_]\w*)|([A-Za-z_]\w*))")
 STRING_LITERAL = re.compile(r"[\"'`]([^\"'`]*)[\"'`]")
 WORD_SPLIT = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
 
@@ -65,13 +72,30 @@ def load_scope(root: Path) -> Scope:
             or under(path, test_root)
         )
 
-    listed = [
-        path for path in tracked_files(root, REFERENCE_PATTERNS) if not suite.is_fixture(path)
-    ]
-    production = [path for path in listed if not is_test(path) and matches(path, SOURCE_PATTERNS)]
-    tests = [path for path in listed if is_test(path) and matches(path, SOURCE_PATTERNS)]
+    shell = {path for path in tracked_files(root, ("**",)) if is_shell_script(root, path)}
+    listed = sorted(
+        path
+        for path in {*tracked_files(root, REFERENCE_PATTERNS), *shell}
+        if not suite.is_fixture(path)
+    )
+    sources = [path for path in listed if matches(path, SOURCE_PATTERNS) or path in shell]
+    production = [path for path in sources if not is_test(path)]
+    tests = [path for path in sources if is_test(path) and matches(path, SOURCE_PATTERNS)]
     references = [path for path in listed if not is_test(path)]
     return Scope(root, production, tests, references, markers)
+
+
+def is_shell_script(root: Path, path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    if name.endswith(SHELL_SUFFIXES):
+        return True
+    if "." in name:
+        return False
+    try:
+        with (root / path).open(encoding="utf-8") as handle:
+            return bool(SHELL_SHEBANG.match(handle.readline()))
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def _literal(node: ast.expr | None) -> str | None:
@@ -159,27 +183,38 @@ def typescript_findings(scope: Scope, path: str) -> list[str]:
     return findings
 
 
-def _python_symbols(source: str) -> list[tuple[str, int]]:
-    tree = ast.parse(source)
-    symbols: list[tuple[str, int]] = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            symbols.append((node.name, node.lineno))
-        elif isinstance(node, ast.Assign):
-            symbols.extend((t.id, node.lineno) for t in node.targets if isinstance(t, ast.Name))
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            symbols.append((node.target.id, node.lineno))
-    return [(name, line) for name, line in symbols if not name.startswith("__")]
+def shell_findings(scope: Scope, path: str) -> list[str]:
+    findings: list[str] = []
+    for number, line in enumerate((scope.root / path).read_text(encoding="utf-8").splitlines(), 1):
+        for match in SHELL_READ.finditer(line):
+            name = match.group(1) or match.group(2)
+            if tokens(name) & scope.markers:
+                findings.append(
+                    f"{path}:{number}: {RULE}: reads the test marker {name} from the "
+                    "environment; rename a variable the script owns, or take the behaviour "
+                    "from real configuration"
+                )
+    return findings
 
 
-def _declared(scope: Scope, path: str) -> list[tuple[str, int]]:
+def source_findings(scope: Scope, path: str) -> list[str]:
+    if path.endswith(".py"):
+        return python_findings(scope, path)
+    if path.endswith((".ts", ".tsx")):
+        return typescript_findings(scope, path)
+    if is_shell_script(scope.root, path):
+        return shell_findings(scope, path)
+    return []
+
+
+def _declared(scope: Scope, path: str) -> list[Symbol]:
     source = (scope.root / path).read_text(encoding="utf-8")
     if path.endswith(".py"):
         try:
-            return _python_symbols(source)
+            return python_symbols(ast.parse(source))
         except SyntaxError:
             return []
-    return [(m.group(1), source.count("\n", 0, m.start()) + 1) for m in TS_EXPORT.finditer(source)]
+    return typescript_symbols(source) if path.endswith((".ts", ".tsx")) else []
 
 
 def _word_counts(scope: Scope, paths: list[str]) -> dict[str, int]:
@@ -195,10 +230,13 @@ def _word_counts(scope: Scope, paths: list[str]) -> dict[str, int]:
 def test_only_findings(scope: Scope) -> list[str]:
     production_words = _word_counts(scope, scope.references)
     test_words = _word_counts(scope, scope.tests)
+    exported = declared_exports(scope.root, scope.production)
     findings: list[str] = []
     for path in scope.production:
-        for name, line in _declared(scope, path):
-            if production_words.get(name, 0) <= 1 and test_words.get(name, 0) > 0:
+        for name, line, mentions in _declared(scope, path):
+            if name in exported:
+                continue
+            if production_words.get(name, 0) <= mentions and test_words.get(name, 0) > 0:
                 findings.append(
                     f"{path}:{line}: {RULE}: {name} is referenced only from tests; delete it, or "
                     "make the tests reach the behaviour through the production entry point"
@@ -217,10 +255,8 @@ def main(argv: list[str]) -> int:
     for path in paths:
         if not (scope.root / path).is_file():
             findings.append(f"{path}: {RULE}: no such production source; pass an existing path")
-        elif path.endswith(".py"):
-            findings.extend(python_findings(scope, path))
-        elif path.endswith((".ts", ".tsx")):
-            findings.extend(typescript_findings(scope, path))
+        else:
+            findings.extend(source_findings(scope, path))
     if not argv:
         findings.extend(test_only_findings(scope))
     for finding in findings:

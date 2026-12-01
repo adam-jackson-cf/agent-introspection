@@ -73,9 +73,20 @@ function canonical(
   return tokens.join(" ");
 }
 
+function eachRows(callee: TS.Expression, source: TS.SourceFile): string[] {
+  if (ts.isPropertyAccessExpression(callee))
+    return eachRows(callee.expression, source);
+  if (!ts.isCallExpression(callee)) return [];
+  const rows = callee.arguments.map((argument) =>
+    canonical(argument, source, new Map()),
+  );
+  return [...eachRows(callee.expression, source), ...rows];
+}
+
 function fingerprint(
   callback: TS.Node | undefined,
   source: TS.SourceFile,
+  rows: string[],
 ): string {
   if (callback === undefined) return "";
   const locals = new Map<string, string>();
@@ -89,7 +100,7 @@ function fingerprint(
   ts.forEachChild(callback, visit);
   calls.sort();
   return createHash("sha256")
-    .update(JSON.stringify(calls))
+    .update(JSON.stringify([rows, calls]))
     .digest("hex")
     .slice(0, 20);
 }
@@ -114,7 +125,11 @@ function collect(file: string, source: TS.SourceFile): Case[] {
           file,
           line,
           name,
-          fingerprint: fingerprint(node.arguments[1], source),
+          fingerprint: fingerprint(
+            node.arguments[1],
+            source,
+            eachRows(node.expression, source),
+          ),
         });
         return;
       }
