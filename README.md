@@ -133,8 +133,10 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
    Bun, the T1 time budget finds no approved machine entry and only reports timing.
    `uv run python -m gates.test_evidence.budget --print-machine-id` prints the id it
    looks up.
-2. Docker is needed only for the gate's `install` mode.
-3. Run `bash scripts/run-ci-quality-gates.sh hook` before you commit. The commit hook
+2. Run `bash scripts/run-ci-quality-gates.sh prepare` once in the checkout. It installs
+   the locked Python and Bun dependencies and the commit hook.
+3. Docker is needed only for the gate's `install` mode.
+4. Run `bash scripts/run-ci-quality-gates.sh hook` before you commit. The commit hook
    runs the same command, and every CI job runs the same entrypoint.
-4. Fix what a tool can fix with `bash scripts/fix-quality-gates.sh`. The gate itself
+5. Fix what a tool can fix with `bash scripts/fix-quality-gates.sh`. The gate itself
    never changes a file.
