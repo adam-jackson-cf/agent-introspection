@@ -44,7 +44,7 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
         "backfill": lambda: facts.backfill(run, days=args.days, progress=diagnostic),
         "findings": lambda: _findings(args, run),
         "sync": lambda: _sync(args, run),
-        "classify": lambda: _labels(run, config, days=args.days, limit=args.limit),
+        "classify": lambda: _labels(run, config, args.openrouter, days=args.days, limit=args.limit),
         "status": lambda: facts.status(run),
     }
     return handlers[args.facts_command]()
@@ -72,13 +72,24 @@ def _findings(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
 
 
 def _labels(
-    run: facts.SqlRunner, config: AppConfig, *, days: int = 2, limit: int = 60
+    run: facts.SqlRunner,
+    config: AppConfig,
+    access: classify.OpenRouterAccess,
+    *,
+    days: int = 2,
+    limit: int = 60,
 ) -> dict[str, Any]:
     command = config.labels_openrouter_key_command
     if command is None:
         return {"status": "off", "reason": "no [labels] openrouter_key_command (optional)"}
     try:
-        return classify.run(run, days=days, limit=limit, key=lambda: classify.api_key(command))
+        return classify.run(
+            run,
+            days=days,
+            limit=limit,
+            key=lambda: classify.api_key(command, access),
+            post=lambda body, key: classify.http_poster(body, key, access),
+        )
     except classify.JevUnavailableError as exc:
         diagnostic(f"prompt labels skipped: {exc}")
         return {"status": "skipped", "reason": str(exc)}
@@ -96,7 +107,7 @@ def _sync(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
     config = app_config(args)
     shipped = spool.sync(config)
     _load_spooled(run)
-    labels = _labels(run, config)
+    labels = _labels(run, config, args.openrouter)
     connection = open_store(args)
     try:
         refreshed = findings.refresh(run, connection)

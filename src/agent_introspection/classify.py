@@ -7,8 +7,9 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 from agent_introspection.facts import DATABASE, SqlRunner
 from agent_introspection.inbox import insert_statements
@@ -128,9 +129,26 @@ def _run_key_command(command: Sequence[str]) -> subprocess.CompletedProcess[str]
     return subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
 
 
-def _command_key(command: Sequence[str], missing: str) -> str:
+def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+type KeyCommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+type HttpOpener = Callable[[urllib.request.Request, float], Any]
+
+
+@dataclass(frozen=True, slots=True)
+class OpenRouterAccess:
+    run_key_command: KeyCommandRunner = _run_key_command
+    urlopen: HttpOpener = _urlopen
+
+
+SYSTEM_OPENROUTER: Final = OpenRouterAccess()
+
+
+def _command_key(command: Sequence[str], missing: str, access: OpenRouterAccess) -> str:
     try:
-        result = _run_key_command(command)
+        result = access.run_key_command(command)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise JevUnavailableError(missing) from exc
     key = result.stdout.strip()
@@ -139,17 +157,17 @@ def _command_key(command: Sequence[str], missing: str) -> str:
     return key
 
 
-def api_key(key_command: Sequence[str] | None) -> str:
+def api_key(key_command: Sequence[str] | None, access: OpenRouterAccess = SYSTEM_OPENROUTER) -> str:
     if key_command is None:
         raise JevUnavailableError("no OpenRouter key: set [labels] openrouter_key_command")
-    return _command_key(key_command, "labels.openrouter_key_command printed no OpenRouter key")
+    return _command_key(
+        key_command, "labels.openrouter_key_command printed no OpenRouter key", access
+    )
 
 
-def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
-    return urllib.request.urlopen(request, timeout=timeout)
-
-
-def http_poster(body: bytes, key: str) -> dict[str, Any]:
+def http_poster(
+    body: bytes, key: str, access: OpenRouterAccess = SYSTEM_OPENROUTER
+) -> dict[str, Any]:
     request = urllib.request.Request(
         JEV_ENDPOINT,
         data=body,
@@ -157,7 +175,7 @@ def http_poster(body: bytes, key: str) -> dict[str, Any]:
         method="POST",
     )
     try:
-        with _urlopen(request, TIMEOUT_SECONDS) as response:
+        with access.urlopen(request, TIMEOUT_SECONDS) as response:
             return dict(json.load(response))
     except urllib.error.HTTPError as exc:
         with exc:
