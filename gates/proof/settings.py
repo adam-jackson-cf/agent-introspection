@@ -104,7 +104,6 @@ class SuiteLayout:
     test_like_patterns: tuple[str, ...]
     instruction_files: tuple[str, ...]
     test_marker_tokens: tuple[str, ...]
-    adapter_seams: tuple[str, ...]
 
     def is_test_file(self, path: str) -> bool:
         return matches(path, self.test_file_patterns)
@@ -151,5 +150,4 @@ def suite_layout(
         test_like_patterns=listed("test_like_patterns"),
         instruction_files=listed("instruction_files"),
         test_marker_tokens=listed("test_marker_tokens"),
-        adapter_seams=listed("adapter_seams"),
     )

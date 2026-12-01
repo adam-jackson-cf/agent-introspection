@@ -8,63 +8,37 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from gates.git import GitError, tracked_files
-from gates.proof.settings import (
-    SUITE_LAYOUT_KEYS,
-    SettingsError,
-    SuiteLayout,
-    load_proofs,
-    suite_layout,
-)
+from gates.proof.settings import SettingsError, SuiteLayout, load_proofs, suite_layout
 
 RULE = "TEST.no-self-mocking"
+MONKEYPATCH = "monkeypatch"
 PATCH_METHODS = frozenset({"setattr", "delattr", "setitem", "delitem"})
+BUILTIN_PATCHERS = frozenset({"setattr", "delattr"})
 MOCK_FACTORIES = frozenset({"Mock", "MagicMock", "NonCallableMock", "AsyncMock", "create_autospec"})
 MOCK_PATCHERS = frozenset({"patch", "object", "dict", "multiple"})
+INPUT_FIX = (
+    "a production input of the code under test (a parameter with a production default, "
+    "or a field on its options or probes object)"
+)
 TS_PATTERNS = (
     re.compile(r"\bmock\.module\s*\("),
     re.compile(r"\bspyOn\s*\("),
     re.compile(r"\b(?:vi|jest)\.(?:mock|spyOn|doMock)\s*\("),
 )
+TS_MODULE = re.compile(
+    r"\b(?:mock\.module|(?:vi|jest)\.(?:mock|doMock))\s*\(\s*(['\"`])(?P<module>[^'\"`]+)\1"
+)
+TS_SPY = re.compile(r"\bspyOn\s*\(\s*(?P<owner>[\w$.]+)\s*,\s*(['\"`])(?P<member>[^'\"`]+)\2")
 
 
 @dataclass(frozen=True, slots=True)
 class Layout:
     root: Path
-    seams: frozenset[str]
     suite: SuiteLayout
 
 
 def load_layout(root: Path) -> Layout:
-    suite = suite_layout(load_proofs(root), require=(*SUITE_LAYOUT_KEYS, "adapter_seams"))
-    seams = suite.adapter_seams
-    malformed = [seam for seam in seams if seam.count(":") != 1]
-    if malformed:
-        raise SettingsError(
-            f"proofs.toml: [layout] adapter_seams entries must read module:attribute: {malformed}"
-        )
-    return Layout(
-        root=root,
-        seams=frozenset(seam.replace(":", ".") for seam in seams),
-        suite=suite,
-    )
-
-
-def seam_problems(layout: Layout) -> list[str]:
-    problems: list[str] = []
-    for seam in sorted(layout.seams):
-        module, _, attribute = seam.rpartition(".")
-        source = _module_source(layout.root, module)
-        if source is None:
-            problems.append(
-                f"proofs.toml: {RULE}: adapter seam {module}:{attribute} names no owned module; "
-                "remove it or fix the module path"
-            )
-        elif attribute not in _top_level_names(source):
-            problems.append(
-                f"proofs.toml: {RULE}: adapter seam {module}:{attribute} is not defined at the top "
-                f"of {source.relative_to(layout.root).as_posix()}; remove it or fix the name"
-            )
-    return problems
+    return Layout(root=root, suite=suite_layout(load_proofs(root)))
 
 
 def _module_source(root: Path, module: str) -> Path | None:
@@ -75,19 +49,6 @@ def _module_source(root: Path, module: str) -> Path | None:
             if path.is_file():
                 return path
     return None
-
-
-def _top_level_names(source: Path) -> set[str]:
-    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
-    names: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names.add(node.name)
-        elif isinstance(node, ast.Assign):
-            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            names.add(node.target.id)
-    return names
 
 
 def _bindings(tree: ast.Module) -> dict[str, str]:
@@ -123,47 +84,132 @@ def _literal(node: ast.expr | None) -> str | None:
     return None
 
 
+def _is_monkeypatch(receiver: ast.expr) -> bool:
+    if isinstance(receiver, ast.Name):
+        return receiver.id == MONKEYPATCH
+    return isinstance(receiver, ast.Attribute) and receiver.attr == MONKEYPATCH
+
+
+def _mock_leaf(node: ast.Call, bound: dict[str, str]) -> str | None:
+    name = _dotted(node.func, bound) or ""
+    if not name.startswith("unittest.mock."):
+        return None
+    return name.rsplit(".", 1)[-1]
+
+
+def _passes_inputs(node: ast.Call, bound: dict[str, str]) -> bool:
+    func = node.func
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr in PATCH_METHODS
+        and _is_monkeypatch(func.value)
+    ):
+        return False
+    if isinstance(func, ast.Name) and func.id in BUILTIN_PATCHERS:
+        return False
+    return _mock_leaf(node, bound) not in MOCK_PATCHERS | MOCK_FACTORIES
+
+
+def _call_inputs(node: ast.Call) -> list[ast.expr]:
+    values = [*node.args, *(keyword.value for keyword in node.keywords)]
+    return [value.value if isinstance(value, ast.Starred) else value for value in values]
+
+
+def _assigned_names(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+    else:
+        return []
+    return [target.id for target in targets if isinstance(target, ast.Name)]
+
+
+def _scope_passed_in(scope: ast.stmt, bound: dict[str, str]) -> set[int]:
+    nodes = list(ast.walk(scope))
+    passed: set[int] = set()
+    names: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Call) and _passes_inputs(node, bound):
+            for value in _call_inputs(node):
+                if isinstance(value, ast.Call):
+                    passed.add(id(value))
+                elif isinstance(value, ast.Name):
+                    names.add(value.id)
+    for node in nodes:
+        assigned = getattr(node, "value", None)
+        if isinstance(assigned, ast.Call) and names.intersection(_assigned_names(node)):
+            passed.add(id(assigned))
+    return passed
+
+
+def _passed_in(tree: ast.Module, bound: dict[str, str]) -> frozenset[int]:
+    return frozenset(
+        passed for statement in tree.body for passed in _scope_passed_in(statement, bound)
+    )
+
+
 class MockingVisitor(ast.NodeVisitor):
-    def __init__(self, layout: Layout, path: str, bound: dict[str, str]) -> None:
+    def __init__(
+        self, layout: Layout, path: str, bound: dict[str, str], passed: frozenset[int]
+    ) -> None:
         self.layout = layout
         self.path = path
         self.bound = bound
-        self.function = "<module>"
+        self.passed = passed
+        self.scope: list[str] = []
         self.problems: list[str] = []
 
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        outer, self.function = self.function, node.name
+    def scoped(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> None:
+        self.scope.append(node.name)
         self.generic_visit(node)
-        self.function = outer
+        self.scope.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self.scoped(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        outer, self.function = self.function, node.name
-        self.generic_visit(node)
-        self.function = outer
+        self.scoped(node)
 
-    def report(self, node: ast.AST, how: str, target: str | None) -> None:
-        if target is not None and target in self.layout.seams:
-            return
-        line = getattr(node, "lineno", 0)
-        shown = target or "an object that is not an imported module"
-        owner = "owned code" if target and self.owned(target) else "a third party"
-        if target is None:
-            owner = "an unresolved target"
-        self.problems.append(
-            f"{self.path}:{line}: {RULE}: {self.function} {how} {shown} ({owner}, not a declared "
-            "adapter seam); call the public entry point and substitute only a [layout] "
-            "adapter_seams seam, or declare an owned adapter that wraps the third party"
-        )
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self.scoped(node)
+
+    def test_id(self) -> str:
+        return "::".join([self.path, *self.scope])
 
     def owned(self, target: str) -> bool:
         return _module_source(self.layout.root, target.split(".")[0]) is not None
 
+    def report(self, node: ast.AST, how: str, target: str | None) -> None:
+        line = getattr(node, "lineno", 0)
+        if target is None:
+            shown, fix = (
+                "an object that is not an imported module (an unresolved target)",
+                f"pass the substitute in through {INPUT_FIX} instead of patching it",
+            )
+        elif self.owned(target):
+            shown, fix = (
+                f"{target} (owned code)",
+                f"pass a substitute for {target} in through {INPUT_FIX} "
+                "instead of patching it; never patch owned code, adapters included",
+            )
+        else:
+            shown, fix = (
+                f"{target} (a third party)",
+                f"wrap {target} in an owned adapter and pass a substitute for that adapter "
+                f"in through {INPUT_FIX}",
+            )
+        self.problems.append(f"{self.path}:{line}: {RULE}: {self.test_id()} {how} {shown}; {fix}")
+
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
-        if isinstance(func, ast.Attribute) and func.attr in PATCH_METHODS:
-            receiver = func.value
-            if isinstance(receiver, ast.Name) and receiver.id == "monkeypatch" and node.args:
-                self.patch_call(node, func.attr)
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr in PATCH_METHODS
+            and _is_monkeypatch(func.value)
+            and node.args
+        ):
+            self.patch_call(node, func.attr)
         self.mock_call(node)
         self.generic_visit(node)
 
@@ -178,28 +224,30 @@ class MockingVisitor(ast.NodeVisitor):
             target = f"{base}.{name}" if base is not None and name is not None else None
             self.report(node, f"monkeypatch.{method}", target)
             return
-        if method in {"setitem", "delitem"}:
-            base = _dotted(first, self.bound)
-            if base is not None and (base == "sys.modules" or self.owned(base)):
-                self.report(node, f"monkeypatch.{method}", base)
+        base = _dotted(first, self.bound)
+        if base is not None and (base == "sys.modules" or self.owned(base)):
+            self.report(node, f"monkeypatch.{method}", base)
 
     def mock_call(self, node: ast.Call) -> None:
-        name = _dotted(node.func, self.bound) or ""
-        leaf = name.rsplit(".", 1)[-1]
-        if name.startswith("unittest.mock.") and leaf in MOCK_PATCHERS:
+        leaf = _mock_leaf(node, self.bound)
+        if leaf in MOCK_PATCHERS:
             target = _literal(node.args[0]) if node.args else None
             if leaf != "patch" and node.args:
                 base = _dotted(node.args[0], self.bound)
                 attr = _literal(node.args[1]) if len(node.args) > 1 else None
                 target = f"{base}.{attr}" if base and attr else base
             self.report(node, "patches", target)
-        elif name.startswith("unittest.mock.") and leaf in MOCK_FACTORIES:
+        elif leaf in MOCK_FACTORIES and id(node) not in self.passed:
             spec = node.args[0] if leaf == "create_autospec" and node.args else None
             for keyword in node.keywords:
                 if keyword.arg in {"spec", "spec_set"}:
                     spec = keyword.value
             if spec is not None:
-                self.report(node, f"builds {leaf} specced on", _dotted(spec, self.bound))
+                self.report(
+                    node,
+                    f"builds a {leaf} it does not pass in, specced on",
+                    _dotted(spec, self.bound),
+                )
 
     def visit_Assign(self, node: ast.Assign) -> None:
         for target in node.targets:
@@ -223,18 +271,31 @@ def check_python(layout: Layout, path: Path, shown: str) -> list[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (SyntaxError, UnicodeDecodeError) as error:
         return [f"{shown}: {RULE}: cannot parse the test source: {error}; fix the syntax"]
-    visitor = MockingVisitor(layout, shown, _bindings(tree))
+    bound = _bindings(tree)
+    visitor = MockingVisitor(layout, shown, bound, _passed_in(tree, bound))
     visitor.visit(tree)
     return visitor.problems
+
+
+def _typescript_finding(line: str) -> tuple[str, str]:
+    spy = TS_SPY.search(line)
+    if spy:
+        return "spies on", f"{spy['owner']}.{spy['member']}"
+    module = TS_MODULE.search(line)
+    if module:
+        return "replaces the module", module["module"]
+    return "replaces or spies on", "an unresolved target"
 
 
 def check_typescript(path: Path, shown: str) -> list[str]:
     problems: list[str] = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if any(pattern.search(line) for pattern in TS_PATTERNS):
+            how, target = _typescript_finding(line)
             problems.append(
-                f"{shown}:{number}: {RULE}: the test replaces a module or spies on owned code; "
-                "pass an owned adapter interface into the code under test instead"
+                f"{shown}:{number}: {RULE}: the test {how} {target}; pass a substitute for the "
+                f"owned adapter in through {INPUT_FIX} instead of replacing it; never patch "
+                "owned code, adapters included"
             )
     return problems
 
@@ -264,8 +325,7 @@ def main(argv: list[str]) -> int:
     except (SettingsError, GitError, OSError) as error:
         print(f"{RULE}: {error}", file=sys.stderr)
         return 1
-    problems = seam_problems(layout)
-    problems.extend(problem for raw in paths for problem in check_path(layout, raw))
+    problems = [problem for raw in paths for problem in check_path(layout, raw)]
     for problem in problems:
         print(problem, file=sys.stderr)
     print(
