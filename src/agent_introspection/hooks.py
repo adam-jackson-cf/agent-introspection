@@ -531,9 +531,14 @@ def _drain_one_batch(config: Path | None) -> None:
         spool.drain(endpoint, max_batches=1)
 
 
-def main(producer: str, hook_event: str, config: Path | None = None) -> int:
+def main(
+    producer: str,
+    hook_event: str,
+    config: Path | None = None,
+    read_envelope: Callable[[], str] = read_stdin,
+) -> int:
     try:
-        envelope = json.loads(read_stdin())
+        envelope = json.loads(read_envelope())
         if not isinstance(envelope, dict):
             raise ValueError("envelope must be a JSON object")
         for item in iter_records(producer, hook_event, envelope):

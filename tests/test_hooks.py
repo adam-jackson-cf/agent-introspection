@@ -463,33 +463,27 @@ def test_no_raw_argument_or_output_text_in_records(tmp_path: Path) -> None:
     )
 
 
-def test_write_is_atomic_and_main_never_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_write_is_atomic_and_main_never_fails(tmp_path: Path) -> None:
     envelope = {"session_id": SESSION, "tool_name": "Bash", "tool_input": {"command": "ls"}}
-    monkeypatch.setattr(hooks, "read_stdin", lambda: json.dumps(envelope))
-    assert hooks.main("claude-code", "PreToolUse", tmp_path / "missing.toml") == 0
+    missing = tmp_path / "missing.toml"
+    assert hooks.main("claude-code", "PreToolUse", missing, lambda: json.dumps(envelope)) == 0
     (written,) = hooks.inbox_dir().iterdir()
     assert json.loads(written.read_text())["schema"] == hooks.SCHEMA
     assert written.name == json.loads(written.read_text())["event_id"] + ".json"
 
-    monkeypatch.setattr(hooks, "read_stdin", lambda: '{"prompt": "' + PROMPT + '"')
-    assert hooks.main("claude-code", "UserPromptSubmit", tmp_path / "missing.toml") == 0
+    truncated = '{"prompt": "' + PROMPT + '"'
+    assert hooks.main("claude-code", "UserPromptSubmit", missing, lambda: truncated) == 0
     log = hooks.log_file().read_text()
     assert "claude-code UserPromptSubmit JSONDecodeError" in log
     assert PROMPT not in log
 
 
-def test_main_lets_a_normalizer_defect_raise(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_main_lets_a_normalizer_defect_raise(tmp_path: Path) -> None:
     def defect() -> str:
         raise TypeError("normalizer defect")
 
-    monkeypatch.setattr(hooks, "read_stdin", defect)
-
     with pytest.raises(TypeError):
-        hooks.main("claude-code", "PreToolUse", tmp_path / "missing.toml")
+        hooks.main("claude-code", "PreToolUse", tmp_path / "missing.toml", defect)
     assert not hooks.log_file().exists()
 
 

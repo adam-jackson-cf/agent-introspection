@@ -90,12 +90,15 @@ def harness_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.harness_command == "impact":
         return harness_config.harness_impact(args.profile, config.harnesses_enabled)
     if args.harness_command == "remove-hooks":
-        return harness_config.remove_hooks(args.key, dry_run=args.dry_run, roots=args.root)
+        return harness_config.remove_hooks(
+            args.key, dry_run=args.dry_run, roots=args.root, omp=args.omp
+        )
     options = harness_config.ConfigureOptions(
         dry_run=args.dry_run,
         prompt_export=args.prompt_export,
         force=args.force,
         roots=tuple(args.root),
         config_path=Path(args.config) if args.config else None,
+        omp=args.omp,
     )
     return harness_config.configure(args.key, config.collector_endpoint, options)

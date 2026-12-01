@@ -30,17 +30,33 @@ TIMEOUT_SECONDS: Final = 10
 _OMP_TIMEOUT_SECONDS: Final = 60
 
 type CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+type BinaryLocator = Callable[[str], str | None]
 
 
 class HookInstallError(ValueError):
     pass
 
 
+def _run_omp(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command, capture_output=True, text=True, timeout=_OMP_TIMEOUT_SECONDS, check=False
+    )
+
+
+@dataclass(frozen=True)
+class OmpProgram:
+    locate: BinaryLocator = shutil.which
+    run: CommandRunner = _run_omp
+
+
+SYSTEM_OMP: Final = OmpProgram()
+
+
 @dataclass(frozen=True)
 class HookOptions:
     home: Path
     dry_run: bool = False
-    run: CommandRunner | None = None
+    omp: OmpProgram = SYSTEM_OMP
     backed_up: frozenset[Path] = frozenset()
     config_path: Path | None = None
 
@@ -184,29 +200,19 @@ def write_claude_hooks(path: Path, options: HookOptions, *, remove: bool = False
     }
 
 
-def _run_omp(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        command, capture_output=True, text=True, timeout=_OMP_TIMEOUT_SECONDS, check=False
-    )
-
-
-def _which(name: str) -> str | None:
-    return shutil.which(name)
-
-
-def require(adapter: str) -> str:
+def require(adapter: str, omp: OmpProgram) -> str:
     if adapter != "omp":
         return ""
-    binary = _which("omp")
+    binary = omp.locate("omp")
     if binary is None:
         raise HookInstallError("omp is not on PATH: install omp before its activity hooks")
     return binary
 
 
 def _omp(arguments: Sequence[str], options: HookOptions) -> None:
-    binary = require("omp")
+    binary = require("omp", options.omp)
     try:
-        result = (options.run or _run_omp)([binary, *arguments])
+        result = options.omp.run([binary, *arguments])
     except subprocess.SubprocessError as exc:
         raise HookInstallError(f"`omp {' '.join(arguments)}` failed: {exc}") from None
     if result.returncode != 0:
@@ -231,7 +237,7 @@ def link_omp_plugin(options: HookOptions, *, remove: bool = False) -> dict[str, 
 
 
 def install(adapter: str, settings: Sequence[Path], options: HookOptions) -> dict[str, Any]:
-    require(adapter)
+    require(adapter, options.omp)
     result: dict[str, Any] = {"runtime": install_runtime(options, adapter)}
     if adapter == "claude-code":
         if not settings:

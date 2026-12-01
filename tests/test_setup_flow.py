@@ -13,6 +13,7 @@ from agent_introspection import dashboard_service, facts, schedule, setup_flow
 from agent_introspection.cli import EXIT_FACTS, main
 from agent_introspection.config import AppConfig, load_config
 from agent_introspection.setup_flow import SetupOptions
+from tests.conftest import FakeOmp
 from tests.support.host_probes import fake_network, fake_systemd, fake_version_probe
 from tests.support.preflight_clickhouse import fake_clickhouse
 
@@ -26,6 +27,7 @@ class Host:
         self.statements: list[str] = []
         self.bun: list[list[str]] = []
         self.preflight_passed = True
+        self.omp = FakeOmp()
         executable = tmp_path / "venv/bin/python"
         executable.parent.mkdir(parents=True)
         executable.with_name("agent-introspection").touch()
@@ -88,6 +90,7 @@ def test_setup_writes_only_the_given_settings_and_runs_every_step_in_order(
             openrouter_key_command=("security", "-w"),
             prompt_export=True,
             backfill_days=30,
+            omp=host.omp.program,
         )
     )
 
@@ -241,7 +244,7 @@ def test_an_older_config_keeps_omp_while_its_plugin_is_installed(
         link.parent.mkdir(parents=True)
         link.symlink_to(tmp_path)
 
-    result = setup_flow.run(options(tmp_path))
+    result = setup_flow.run(options(tmp_path, omp=host.omp.program))
 
     expected = ("claude-code", "codex", "oh-my-pi") if plugin else ("claude-code", "codex")
     assert load_config(tmp_path / "config.toml").harnesses_enabled == expected
