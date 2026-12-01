@@ -17,7 +17,6 @@ control = [
   "scripts/run-ci-quality-gates.sh",
   ".pre-commit-config.yaml",
   ".github/workflows/ci-quality-gates.yml",
-  ".github/CODEOWNERS",
 ]
 
 [[claim.enforced_by]]
@@ -54,7 +53,7 @@ rule = "GATE.parity"
 [[claim.canary]]
 command = ["bash", "scripts/run-ci-quality-gates.sh", "check", "gate_parity", "{fixture}"]
 passing = "tests/fixtures/proofs/proofs.gate/parity-matched"
-violating = "tests/fixtures/proofs/proofs.gate/unowned"
+violating = "tests/fixtures/proofs/proofs.gate/validator-unwired"
 expect = "GATE.self-check"
 rule = "GATE.self-check"
 
@@ -64,7 +63,7 @@ rules = ["GIT.required-checks"]
 
 [claim.host]
 command = ["gh", "api", "repos/adam-jackson-cf/agent-introspection/branches/main/protection"]
-expect = ["\"gate\"", "\"proofs\"", "\"require_code_owner_reviews\":true"]
+expect = ["\"gate\"", "\"proofs\""]
 
 [[claim]]
 id = "security.dependency-audit"

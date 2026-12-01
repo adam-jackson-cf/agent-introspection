@@ -18,9 +18,3 @@ point = "ci"
 file = ".github/workflows/ci.yml"
 ref = "scripts/gate.sh static"
 status = "gate"
-
-[[claim.enforced_by]]
-point = "ci"
-file = ".github/workflows/ci.yml"
-ref = "scripts/gate.sh proofs"
-status = "proofs"
