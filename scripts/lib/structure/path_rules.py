@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 from collections.abc import Iterator
-from fnmatch import fnmatchcase
 from functools import lru_cache
-from pathlib import PurePosixPath
 
 from lib.structure.finding import Finding
 from lib.structure.scope import Scope
@@ -13,7 +10,6 @@ from lib.structure.settings import Settings
 
 NAME = "NAME.conventions"
 PLACEMENT = "STRUCT.folder-placement"
-PREFIX = "PREFIX.candidates"
 _SEPARATORS = re.compile(r"[_.\-]+")
 _CASE_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _VERSION = re.compile(r"(?<![A-Za-z0-9])v\d+(?![A-Za-z0-9])")
@@ -105,11 +101,9 @@ def _repeat_finding(segment_path: str, parent: str, name: str) -> Iterator[Findi
         )
 
 
-def _directory_findings(
-    settings: Settings, segment_path: str, parent: str, python_owned: bool
-) -> Iterator[Finding]:
+def _directory_findings(settings: Settings, segment_path: str, parent: str) -> Iterator[Finding]:
     name = segment_path.rsplit("/", 1)[-1]
-    if name in settings.banned_words and not python_owned:
+    if name in settings.banned_words:
         yield _finding(
             segment_path,
             PLACEMENT,
@@ -150,8 +144,7 @@ def _file_findings(settings: Settings, path: str, parent: str) -> Iterator[Findi
     if settings.is_fixed(name):
         return
     stem = name_stem(name)
-    python_owned = PurePosixPath(name).suffix in settings.pyq_owned_extensions
-    if stem in settings.banned_words and not python_owned:
+    if stem in settings.banned_words:
         yield _finding(
             path,
             NAME,
@@ -160,8 +153,7 @@ def _file_findings(settings: Settings, path: str, parent: str) -> Iterator[Findi
             "rename it with a plain domain word for what it holds or does",
         )
     yield from _version_finding(path, stem)
-    if not python_owned:
-        yield from _casing_finding(settings, path, stem)
+    yield from _casing_finding(settings, path, stem)
     if name not in settings.repeat_exempt_files:
         yield from _repeat_finding(path, parent, stem)
 
@@ -178,12 +170,11 @@ def naming_findings(settings: Settings, scope: Scope) -> set[Finding]:
     findings: set[Finding] = set()
     for path in scope.judged:
         last = path.count("/")
-        python_owned = PurePosixPath(path).suffix in settings.pyq_owned_extensions
         for index, segment_path, parent in _new_segments(scope, path):
             if index == last:
                 findings.update(_file_findings(settings, path, parent))
             else:
-                findings.update(_directory_findings(settings, segment_path, parent, python_owned))
+                findings.update(_directory_findings(settings, segment_path, parent))
     return findings
 
 
@@ -238,67 +229,4 @@ def placement_findings(settings: Settings, scope: Scope) -> set[Finding]:
     for path in scope.judged:
         findings.update(_owner_finding(settings, path))
         findings.update(_skill_findings(settings, path, head))
-    return findings
-
-
-def _test_core(settings: Settings, name: str) -> str:
-    for pattern in settings.test_name_patterns:
-        if pattern.count("*") == 1 and fnmatchcase(name, pattern):
-            prefix, suffix = pattern.split("*")
-            return name[len(prefix) : len(name) - len(suffix)]
-    return name
-
-
-def cluster_key(settings: Settings, name: str) -> str | None:
-    tokens = name_tokens(name_stem(_test_core(settings, name)))
-    if len(tokens) < 2 or tokens[0].isdigit():
-        return None
-    return tokens[0]
-
-
-def _children(paths: tuple[str, ...]) -> dict[str, set[str]]:
-    children: dict[str, set[str]] = defaultdict(set)
-    for path in paths:
-        parts = path.split("/")
-        for index, name in enumerate(parts):
-            children["/".join(parts[:index])].add(name)
-    return children
-
-
-def _cluster_glob(parent: str, name: str, key: str) -> str:
-    end = name.lower().find(key) + len(key)
-    if end < len(name) and name[end] in "_-.":
-        end += 1
-    return f"{parent}/{name[:end]}*" if parent else f"{name[:end]}*"
-
-
-def _prefix_finding(
-    settings: Settings, siblings: set[str], parent: str, name: str
-) -> Iterator[Finding]:
-    key = cluster_key(settings, name)
-    if key is None:
-        return
-    members = sorted(sibling for sibling in siblings if cluster_key(settings, sibling) == key)
-    stems = {name_stem(_test_core(settings, member)) for member in members}
-    if len(stems) < 2:
-        return
-    segment_path = f"{parent}/{name}" if parent else name
-    glob = _cluster_glob(parent, name, key)
-    yield _finding(
-        segment_path,
-        PREFIX,
-        "cluster",
-        f"'{name}' joins the sibling prefix cluster '{glob}' ({', '.join(members)})",
-        f"extract the '{key}' concept into its own folder, or have the owner record "
-        f'[[exception]] rule = "{PREFIX}" path = "{glob}"',
-    )
-
-
-def prefix_findings(settings: Settings, scope: Scope) -> set[Finding]:
-    children = _children(scope.head_paths + scope.judged)
-    findings: set[Finding] = set()
-    for path in scope.judged:
-        for _, segment_path, _ in _new_segments(scope, path):
-            parent, _, name = segment_path.rpartition("/")
-            findings.update(_prefix_finding(settings, children[parent], parent, name))
     return findings

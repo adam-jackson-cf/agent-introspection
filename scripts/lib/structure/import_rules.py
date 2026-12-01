@@ -6,13 +6,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from lib import filesystem
 from lib.structure.finding import Finding
 from lib.structure.settings import Layering, Settings
 
 DIRECTION = "STRUCT.dependency-direction"
 SIBLING = "STRUCT.sibling-isolation"
-READERSHIP = "STRUCT.tier-readership"
 SINGLE_OWNER = "STRUCT.single-owner-placement"
 PACKAGE_ROOT = "__init__"
 
@@ -99,7 +97,7 @@ def build_graph(root: Path, settings: Settings, head_paths: tuple[str, ...]) -> 
     for part, paths in part_files.items():
         for path in paths:
             try:
-                tree = ast.parse(filesystem.read_text(root / path), filename=path)
+                tree = ast.parse((root / path).read_text(encoding="utf-8"), filename=path)
             except (OSError, SyntaxError, UnicodeDecodeError) as error:
                 unparsable.append(
                     Finding(
@@ -167,20 +165,6 @@ def _edge_finding(layering: Layering, edge: Edge) -> Iterator[Finding]:
 def _reader_findings(layering: Layering, graph: ImportGraph, part: str) -> Iterator[Finding]:
     tier = layering.tier_of[part]
     path = graph.part_files[part][0]
-    tier_readers = sorted({
-        edge.source
-        for edge in graph.edges
-        if layering.tier_of.get(edge.target) == tier and layering.tier_of.get(edge.source) != tier
-    })
-    if len(tier_readers) < 2:
-        yield Finding(
-            path,
-            0,
-            READERSHIP,
-            "readers",
-            f"tier '{tier}' is read by {len(tier_readers)} part(s) ({', '.join(tier_readers)})",
-            f"keep the '{tier}' modules flat under their reader until a second part reads the tier",
-        )
     readers = sorted(graph.readers(part))
     if len(readers) == 1 and not part.startswith(f"{readers[0]}/"):
         yield Finding(

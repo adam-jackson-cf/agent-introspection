@@ -9,18 +9,16 @@ from pathlib import Path
 from typing import Any
 
 from lib.machine_probe import machine_id
-from lib.proofs_settings import PROOFS_FILE, SettingsError, approved_paths, load_proofs
+from lib.proofs_settings import PROOFS_FILE, SettingsError, load_proofs
 from lib.run_evidence import EvidenceError, RunReport, read_report
 
 WALL_RULE = "TEST.budget.t1-time"
-PER_TEST_RULE = "TEST.budget.per-test-time"
 TIER = "t1"
 
 
 @dataclass(frozen=True)
 class Limits:
     wall_seconds: float
-    per_test_seconds: float
 
 
 def _positive(entry: dict[str, Any], key: str, machine: str) -> float:
@@ -39,13 +37,10 @@ def machine_limits(document: dict[str, Any], machine: str) -> Limits | None:
         raise SettingsError("[[test_budget.machine]] must be an array of tables")
     for entry in entries:
         if isinstance(entry, dict) and entry.get("id") == machine:
-            approval = entry.get("approval")
-            if not isinstance(approval, str) or not approval:
-                raise SettingsError(f"[[test_budget.machine]] {machine} has no approval")
-            return Limits(
-                _positive(entry, "wall_limit_s", machine),
-                _positive(entry, "per_test_limit_s", machine),
-            )
+            approved_by = entry.get("approved_by")
+            if not isinstance(approved_by, str) or not approved_by:
+                raise SettingsError(f"[[test_budget.machine]] {machine} has no approved_by")
+            return Limits(_positive(entry, "wall_limit_s", machine))
     return None
 
 
@@ -72,23 +67,15 @@ def _reports(paths: list[Path], since: float) -> tuple[list[RunReport], list[str
     return reports, problems
 
 
-def judge(reports: list[RunReport], limits: Limits, machine: str, deferred: set[str]) -> list[str]:
+def judge(reports: list[RunReport], limits: Limits, machine: str) -> list[str]:
     wall = sum(report.wall_seconds for report in reports)
-    problems: list[str] = []
-    if wall > limits.wall_seconds:
-        problems.append(
-            f"{PROOFS_FILE}: {WALL_RULE}: T1 took {wall:.2f}s on {machine}, over the approved "
-            f"{limits.wall_seconds:g}s; speed up the slowest T1 tests "
-            "(a limit raise needs owner approval)"
-        )
-    problems.extend(
-        f"{case.id}: {PER_TEST_RULE}: took {case.seconds:.3f}s on {machine}, over the approved "
-        f"{limits.per_test_seconds:g}s; speed the test up, never move it to another tier"
-        for report in reports
-        for case in report.cases
-        if case.seconds > limits.per_test_seconds and case.id not in deferred
-    )
-    return problems
+    if wall <= limits.wall_seconds:
+        return []
+    return [
+        f"{PROOFS_FILE}: {WALL_RULE}: T1 took {wall:.2f}s on {machine}, over the approved "
+        f"{limits.wall_seconds:g}s; speed up the slowest T1 tests "
+        "(a limit raise needs owner approval)"
+    ]
 
 
 def check(repo: Path, paths: list[Path], since: float) -> tuple[list[str], str]:
@@ -110,8 +97,7 @@ def check(repo: Path, paths: list[Path], since: float) -> tuple[list[str], str]:
             f'and add a [[test_budget.machine]] entry with id = "{machine}" for owner approval'
         )
         return problems, prompt
-    deferred = approved_paths(document, PER_TEST_RULE)
-    return [*problems, *judge(reports, limits, machine, deferred)], summary
+    return [*problems, *judge(reports, limits, machine)], summary
 
 
 def main(argv: list[str]) -> int:

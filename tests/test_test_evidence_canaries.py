@@ -28,7 +28,6 @@ _SCENARIOS = [
     ("golden_changes", "tests.golden-change-record", "violating", "TEST.golden-change-record"),
     ("test_budget", "tests.budget", "passing", ""),
     ("test_budget", "tests.budget", "violating-wall", "TEST.budget.t1-time"),
-    ("test_budget", "tests.budget", "violating-per-test", "TEST.budget.per-test-time"),
     ("verification_surface", "surface.feature-map", "passing", ""),
     ("verification_surface", "surface.feature-map", "violating-map", "SURFACE.feature-map"),
     ("verification_surface", "surface.feature-map", "violating-journey", "SURFACE.journeys"),

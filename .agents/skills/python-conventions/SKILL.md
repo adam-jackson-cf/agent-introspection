@@ -45,11 +45,10 @@ Complements Ruff `pep8-naming`; does not replace deterministic lint checks.
   ones included: pass a dataclass or `**overrides`), PLR0914, PLR0915 and PLR0917. Split a
   function rather than suppress a rule.
 - `mypy --strict` over `src`, `scripts` and `tests`.
-- Python under `.agents/skills/*/scripts` is in the quality scope. A new command script
-  under `scripts/` needs an entry in `proofs.toml` `[python_quality]` `script_names`.
+- Python under `.agents/skills/*/scripts` is in the quality scope. New Python file and
+  folder names follow `proofs.toml` `[structure]` naming, like every other path.
 - A function that starts a process does only that and is listed in `proofs.toml`
-  `[python_quality.subprocess_wrappers]`; environment reads in analyzer-like code go
-  through a function listed in `[python_quality.environment_seams]`.
+  `[python_quality.subprocess_wrappers]`.
 - Tests substitute only the adapter seams in `proofs.toml` `[layout]` `adapter_seams`. A
   new third-party call gets a one-call seam function and a seams entry; a test of the
   seam itself is T2 against the real third party. Product code takes no test-only
@@ -60,8 +59,9 @@ Complements Ruff `pep8-naming`; does not replace deterministic lint checks.
   files `*.deferred.ts`) and run only in the `install` mode, each under an approved
   `proofs.toml` exception.
 - `bash scripts/run-ci-quality-gates.sh hook` is the commit suite (static checks, T1 and
-  T2, including the dashboard); CI runs the `static`, `t1`, `t2`, `proofs` and
-  `install` modes.
+  T2, including the dashboard); CI runs the `static`, `t1`, `t2` and `proofs` modes as
+  required statuses, and the `install` mode in the `fresh-install` job, which is not a
+  required status.
   Every mode checks only and lints only files git tracks: `git add` a new file, or pass it
   explicitly, as in `bash scripts/run-ci-quality-gates.sh check ruff <path>`. Fix with
   `bash scripts/fix-quality-gates.sh`.

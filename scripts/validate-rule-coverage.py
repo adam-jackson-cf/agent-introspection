@@ -98,7 +98,7 @@ def _repo_path(root: Path, value: object, owner: str, *, directory_ok: bool = Fa
     if Path(relative).is_absolute():
         raise CoverageError(f"{owner}: absolute paths are forbidden: {relative}")
     resolved = (root / relative).resolve()
-    present = _is_file(resolved) or (directory_ok and _is_dir(resolved))
+    present = resolved.is_file() or (directory_ok and resolved.is_dir())
     if not resolved.is_relative_to(root) or not present:
         raise CoverageError(f"{owner}: missing or outside target path: {relative}")
     return resolved
@@ -517,34 +517,18 @@ def validate(
     return sorted(errors), unqueried
 
 
-def _is_file(path: Path) -> bool:
-    return path.is_file()
-
-
-def _is_dir(path: Path) -> bool:
-    return path.is_dir()
-
-
-def _read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
-
-
-def _read_toml(path: Path) -> dict[str, Any]:
-    with path.open("rb") as handle:
-        data: dict[str, Any] = tomllib.load(handle)
-        return data
-
-
 def _load(path: Path) -> dict[str, Any]:
     try:
-        return _read_toml(path)
+        with path.open("rb") as handle:
+            data: dict[str, Any] = tomllib.load(handle)
+            return data
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise CoverageError(f"cannot read proofs file: {path.name}: {exc}") from exc
 
 
 def _catalog(path: Path) -> dict[str, Any]:
     try:
-        data = json.loads(_read_text(path))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise CoverageError(f"cannot read catalog: {path.name}") from exc
     if not isinstance(data, dict):
@@ -565,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    if not _is_dir(root):
+    if not root.is_dir():
         print("proofs FAIL: target root is missing", file=sys.stderr)
         return 2
     try:

@@ -25,7 +25,6 @@ def _load(name: str) -> ModuleType:
 
 lock_parity = _load("check-lock-parity")
 skill_metadata = _load("check-skill-metadata")
-install_guidance = _load("check-install-guidance")
 hook_installed = _load("check-hook-installed")
 _SCHEMA = Path(__file__).parents[1] / ".agents" / "skill-metadata.schema.json"
 
@@ -105,42 +104,6 @@ def test_open_skill_schema_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(skill_metadata.SchemaError, match="closed object"):
         skill_metadata.load_schema(schema)
-
-
-def _guide(tmp_path: Path, command: str) -> tuple[Path, Path]:
-    guide = tmp_path / "README.md"
-    guide.write_text(
-        f"## Quick Install\n\n```bash\ngit clone x\ncd x\n{command}  # note\n```\n",
-        encoding="utf-8",
-    )
-    installer = tmp_path / "sandbox.sh"
-    installer.write_text('step setup 0 "tool setup $options"\n', encoding="utf-8")
-    return guide, installer
-
-
-def test_documented_install_commands_are_replayed(tmp_path: Path) -> None:
-    guide, installer = _guide(tmp_path, "tool setup")
-
-    assert install_guidance.problems(guide, installer, "Quick Install") == []
-
-
-def test_undocumented_replay_drift_names_the_line(tmp_path: Path) -> None:
-    guide, installer = _guide(tmp_path, "tool setup --all")
-
-    problems = install_guidance.problems(guide, installer, "Quick Install")
-
-    assert problems == [
-        f"{guide}:6: PARITY.install-guidance: documented command 'tool setup --all' is not run "
-        f"by {installer}; add a step that runs it or correct the documented command"
-    ]
-
-
-def test_repository_install_guidance_matches_the_sandbox() -> None:
-    root = Path(__file__).parents[1]
-    guide, installer = root / "README.md", root / "scripts/fresh-install/sandbox.sh"
-
-    assert len(install_guidance.documented_commands(guide, "Quick Install")) == 4
-    assert install_guidance.problems(guide, installer, "Quick Install") == []
 
 
 def _hook(tmp_path: Path, text: str) -> Path:

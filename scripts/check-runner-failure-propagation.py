@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from lib import filesystem
 from lib.command_runner import isolated_environment
 
 _STUBBED_TOOLS = ("uv", "bun", "bunx", "npx", "pre-commit")
@@ -43,18 +44,16 @@ def _run(
 def _scratch_repository(runner: Path, directory: Path) -> Path:
     root = runner.resolve().parent.parent
     repository = directory / "repo"
-    filesystem.copy_tree(
-        root / runner.resolve().parent.name, repository / runner.resolve().parent.name
-    )
+    shutil.copytree(root / runner.resolve().parent.name, repository / runner.resolve().parent.name)
     for optional in (".pre-commit-config.yaml", ".github"):
         source = root / optional
-        if filesystem.is_dir(source):
-            filesystem.copy_tree(source, repository / optional)
-        elif filesystem.is_file(source):
-            filesystem.copy_file(source, repository / optional)
-    filesystem.write_text(repository / "oxlint.config.ts", "export default {};\n")
-    filesystem.write_text(repository / "README.md", "# Scratch\n")
-    filesystem.write_text(repository / "scripts" / "stub.py", "")
+        if source.is_dir():
+            shutil.copytree(source, repository / optional)
+        elif source.is_file():
+            shutil.copy(source, repository / optional)
+    (repository / "oxlint.config.ts").write_text("export default {};\n", encoding="utf-8")
+    (repository / "README.md").write_text("# Scratch\n", encoding="utf-8")
+    (repository / "scripts" / "stub.py").write_text("", encoding="utf-8")
     for argv in (
         ["git", "init", "-q"],
         ["git", "add", "-A"],
@@ -62,19 +61,19 @@ def _scratch_repository(runner: Path, directory: Path) -> Path:
     ):
         _run(argv, repository, None, check=True)
     bin_dir = directory / "bin"
-    filesystem.mkdir(bin_dir)
+    bin_dir.mkdir()
     for tool in _STUBBED_TOOLS:
         stub = bin_dir / tool
-        filesystem.write_text(stub, _STUB)
-        filesystem.make_executable(stub)
+        stub.write_text(_STUB, encoding="utf-8")
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     return repository
 
 
 def _run_runner(runner: Path, repository: Path, directory: Path, mode: str, fail_at: int) -> int:
     state = directory / "state"
-    filesystem.mkdir(state, exist_ok=True)
-    for leftover in filesystem.iterdir(state):
-        filesystem.unlink(leftover)
+    state.mkdir(exist_ok=True)
+    for leftover in list(state.iterdir()):
+        leftover.unlink()
     scratch = isolated_environment()
     env = {
         **scratch,
@@ -99,7 +98,7 @@ def _check_mode(runner: Path, repository: Path, directory: Path, mode: str) -> l
             "make the control run pass"
         ]
     count = directory / "state" / "count"
-    calls = int(filesystem.read_text(count)) if filesystem.exists(count) else 0
+    calls = int(count.read_text(encoding="utf-8")) if count.exists() else 0
     if calls == 0:
         return [
             f"{runner}: TEST.failure-propagation: mode {mode} invoked no stubbed tools; "
@@ -112,7 +111,9 @@ def _check_mode(runner: Path, repository: Path, directory: Path, mode: str) -> l
     problems: list[str] = []
     for index in range(1, calls + 1):
         if _run_runner(runner, repository, directory, mode, index) == 0:
-            call = filesystem.read_text(directory / "state" / "calls").splitlines()[index - 1]
+            call = (
+                (directory / "state" / "calls").read_text(encoding="utf-8").splitlines()[index - 1]
+            )
             problems.append(
                 f"{runner}: TEST.failure-propagation: mode {mode} passed although tool call "
                 f"#{index} failed ({call}); propagate that call's nonzero exit"

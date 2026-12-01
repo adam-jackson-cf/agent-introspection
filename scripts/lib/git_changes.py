@@ -4,7 +4,6 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from lib import filesystem
 from lib.command_runner import run_command
 from lib.proofs_settings import base_ref
 
@@ -132,11 +131,11 @@ def head_files(repo: Path, base: DiffBase | None) -> list[str]:
     files = tracked_files(repo)
     if base is not None and base.staged:
         return files
-    return [path for path in files if filesystem.is_file(repo / path)]
+    return [path for path in files if (repo / path).is_file()]
 
 
 def head_text(repo: Path, base: DiffBase | None, path: str) -> str | None:
     if base is not None and base.staged:
         return file_at(repo, "", path)
     target = repo / path
-    return filesystem.read_text(target) if filesystem.is_file(target) else None
+    return target.read_text(encoding="utf-8") if target.is_file() else None

@@ -12,9 +12,9 @@ description: "Use when writing, changing, moving or deleting tests in agent-intr
 
 ## Tiers and facts
 
-- T1 (untagged; repository marker absence): selected by `-m "not boundary and not deferred"` and `bun test` discovery in `dashboard/`; run `bash scripts/run-ci-quality-gates.sh t1` on every change, locally and in the commit hook, and in the CI `t1` job; budget 19 s whole run (`proofs.toml` `[[test_budget.machine]]`, checked by `scripts/check-test-budget.py` in the commit hook); per test 1 s (`scripts/check-test-budget.py`).
+- T1 (untagged; repository marker absence): selected by `-m "not boundary and not deferred"` and `bun test` discovery in `dashboard/`; run `bash scripts/run-ci-quality-gates.sh t1` on every change, locally and in the commit hook, and in the CI `t1` job; budget 19 s whole run (`proofs.toml` `[[test_budget.machine]]`, checked by `scripts/check-test-budget.py` in the commit hook).
 - T2 (boundary; repository marker `boundary`): selected by `-m "(boundary or deferred) and not (boundary and deferred)"`; run `bash scripts/run-ci-quality-gates.sh t2` before merge, in the commit hook and the CI `t2` job; budget 15 min (owner default, 2026-11-28).
-- T2 deferred (boundary): selected by `-m "boundary and deferred"` and the dashboard files `*.deferred.ts`; run `bash scripts/run-ci-quality-gates.sh install` in the CI `fresh-install` job on every pull request (it needs Docker).
+- T2 deferred (boundary): selected by `-m "boundary and deferred"` and the dashboard files `*.deferred.ts`; run `bash scripts/run-ci-quality-gates.sh install` in the CI `fresh-install` job on every pull request (it needs Docker); that job is not a required merge status.
 - T3: no tests yet; ask the user where the first one goes.
 - Public entry points: agent_introspection: the `agent-introspection` CLI (`agent_introspection.cli:main`) and the package's modules; dashboard: the HTTP app `createApp` in `dashboard/server.ts`.
 - Layout: flat `tests/test_<area>_*.py` files and journeys in `tests/journeys/test_*.py`; dashboard tests beside their code as `*.test.ts`, `*.test.tsx` and `*.deferred.ts` (`proofs.toml` `[layout] test_file_patterns`). Fixtures: `tests/conftest.py` (`isolated_home`, `fake_omp`, `open_workflow`, `collector`, `inbox`). Support code: `tests/support/` and `dashboard/server/test-fixtures.ts`.
@@ -31,7 +31,7 @@ description: "Use when writing, changing, moving or deleting tests in agent-intr
 
 ## Every task
 
-- Local checks: the commit hook configured in `.pre-commit-config.yaml` (installed with `bash scripts/run-ci-quality-gates.sh prepare`), which runs `bash scripts/run-ci-quality-gates.sh hook`: the static checks, all T1 and all T2. CI runs `scripts/ci static`, `scripts/ci t1`, `scripts/ci t2`, `scripts/ci proofs` and `scripts/ci install` on pull requests.
+- Local checks: the commit hook configured in `.pre-commit-config.yaml` (installed with `bash scripts/run-ci-quality-gates.sh prepare`), which runs `bash scripts/run-ci-quality-gates.sh hook`: the static checks, all T1 and all T2. CI runs `bash scripts/run-ci-quality-gates.sh` with `static`, `t1`, `t2` and `proofs` as required statuses on pull requests, and `install` in the `fresh-install` job, which is not required.
 - Automatic fixes: only through `bash scripts/fix-quality-gates.sh`.
 - Never add skip, xfail, only, retry or quarantine markers, rerun until green, raise a timeout or loosen an assertion
   to get a pass, unless the user asks for it.

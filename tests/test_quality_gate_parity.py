@@ -65,8 +65,8 @@ def test_validator_needs_a_ci_job_of_its_own(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _edit(
         root / "proofs.toml",
-        '\n[[claim.enforced_by]]\npoint = "ci"\nfile = "scripts/ci"\n'
-        'ref = "uv run tool validate --root ."\nstatus = "proofs"\n',
+        '\n[[claim.enforced_by]]\npoint = "ci"\nfile = ".github/workflows/ci.yml"\n'
+        'ref = "scripts/gate.sh proofs"\nstatus = "proofs"\n',
         "",
     )
 
@@ -76,15 +76,62 @@ def test_validator_needs_a_ci_job_of_its_own(tmp_path: Path) -> None:
     assert "runs the validator as its own job" in problems[0]
 
 
+def test_a_validator_job_running_a_hook_mode_is_not_its_own_job(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _edit(
+        root / ".github/workflows/ci.yml",
+        "bash scripts/gate.sh proofs",
+        "bash scripts/gate.sh static",
+    )
+    _edit(root / "proofs.toml", 'ref = "scripts/gate.sh proofs"', 'ref = "scripts/gate.sh static"')
+
+    problems = parity.check(root)
+
+    assert any("runs the validator as its own job" in item for item in problems)
+
+
 @pytest.mark.parametrize("suffix", [" || true", " ; true", " && true", " | cat"])
 def test_masked_ci_invocation_breaks_parity(tmp_path: Path, suffix: str) -> None:
     root = _repo(tmp_path)
     workflow = root / ".github/workflows/ci.yml"
-    _edit(workflow, "run: scripts/ci static", f"run: scripts/ci static{suffix}")
+    _edit(workflow, "run: bash scripts/gate.sh static", f"run: bash scripts/gate.sh static{suffix}")
 
     problems = parity.check(root)
 
     assert any("job static does not run exactly one unmasked" in item for item in problems)
+
+
+def test_a_job_that_bypasses_the_entrypoint_breaks_parity(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _edit(
+        root / ".github/workflows/ci.yml",
+        "run: bash scripts/gate.sh static",
+        "run: uv run tool check",
+    )
+
+    problems = parity.check(root)
+
+    assert any(
+        "job static does not run exactly one unmasked scripts/gate.sh step" in item
+        for item in problems
+    )
+
+
+def test_a_job_calling_an_undeclared_mode_breaks_parity(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _edit(
+        root / ".github/workflows/ci.yml",
+        "bash scripts/gate.sh static",
+        "bash scripts/gate.sh lint",
+    )
+    _edit(root / "proofs.toml", 'ref = "scripts/gate.sh static"', 'ref = "scripts/gate.sh lint"')
+
+    problems = parity.check(root)
+
+    assert any(
+        "job static runs mode lint, which scripts/gate.sh does not declare" in item
+        for item in problems
+    )
 
 
 def test_aggregate_must_always_run_and_test_each_tier(tmp_path: Path) -> None:
@@ -130,75 +177,70 @@ def test_commented_hook_entry_does_not_count(tmp_path: Path) -> None:
     assert any("hook gate runs 'echo'" in item for item in problems)
 
 
-def test_a_ci_point_must_name_the_ci_entry_script(tmp_path: Path) -> None:
+def test_a_ci_point_must_name_the_workflow_of_its_job(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _edit(
         root / "proofs.toml",
-        'file = "scripts/ci"\nref = "scripts/gate.sh static"',
         'file = ".github/workflows/ci.yml"\nref = "scripts/gate.sh static"',
+        'file = "scripts/gate.sh"\nref = "scripts/gate.sh static"',
     )
 
     problems = parity.check(root)
 
-    assert any("ci points name 2 files" in item for item in problems)
+    assert any("names scripts/gate.sh, which is not a workflow" in item for item in problems)
 
 
-def test_a_branch_that_does_not_exec_its_command_breaks_parity(tmp_path: Path) -> None:
+def test_a_ci_point_must_be_run_under_its_status(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    _edit(
-        root / "scripts/ci",
-        "    exec bash scripts/gate.sh static\n",
-        "    bash scripts/gate.sh static || true\n",
-    )
+    _edit(root / "proofs.toml", 'ref = "scripts/gate.sh static"', 'ref = "scripts/gate.sh proofs"')
 
     problems = parity.check(root)
 
-    assert any("is masked or not a plain command" in item for item in problems)
+    assert any("status gate does not run 'scripts/gate.sh proofs'" in item for item in problems)
 
 
-def test_a_job_that_bypasses_the_ci_entry_script_breaks_parity(tmp_path: Path) -> None:
-    root = _repo(tmp_path)
+def _add_later_job(root: Path) -> None:
+    _edit(root / "scripts/gate.sh", "  *)\n", "  t3)\n    uv run tool live\n    ;;\n  *)\n")
     _edit(
         root / ".github/workflows/ci.yml",
-        "run: scripts/ci static",
-        "run: bash scripts/gate.sh static",
-    )
-
-    problems = parity.check(root)
-
-    assert any(
-        "job static does not run exactly one unmasked scripts/ci step" in item for item in problems
-    )
-
-
-def test_a_ci_entry_script_without_posix_sh_breaks_parity(tmp_path: Path) -> None:
-    root = _repo(tmp_path)
-    _edit(root / "scripts/ci", "#!/bin/sh\nset -eu\n", "#!/usr/bin/env bash\n")
-
-    problems = parity.check(root)
-
-    assert any("is not a POSIX sh script with set -eu" in item for item in problems)
-
-
-def test_a_later_point_runs_the_entrypoint_through_the_ci_entry_script(tmp_path: Path) -> None:
-    root = _repo(tmp_path)
-    _edit(root / "scripts/ci", "  *)\n", "  t3)\n    exec bash scripts/gate.sh t3\n    ;;\n  *)\n")
-    (root / ".github/workflows/live.yml").write_text(
-        "on:\n  workflow_dispatch:\njobs:\n  t3:\n    runs-on: ubuntu-latest\n    steps:\n"
-        "      - run: scripts/ci t3\n",
-        encoding="utf-8",
+        "  gate:\n",
+        "  live:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/gate.sh t3\n"
+        "  gate:\n",
     )
     with (root / "proofs.toml").open("a", encoding="utf-8") as handle:
         handle.write(
-            '\n[[claim.enforced_by]]\npoint = "later"\nfile = ".github/workflows/live.yml"\n'
-            'ref = "scripts/ci t3"\n'
+            '\n[[claim.enforced_by]]\npoint = "later"\nfile = ".github/workflows/ci.yml"\n'
+            'ref = "scripts/gate.sh t3"\n'
         )
 
+
+def test_a_later_point_runs_the_entrypoint_in_a_job_of_its_own(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _add_later_job(root)
+
     assert parity.check(root) == []
-    _edit(root / "scripts/ci", "exec bash scripts/gate.sh t3", "exec uv run other t3")
+    _edit(
+        root / ".github/workflows/ci.yml", "bash scripts/gate.sh t3", "bash scripts/gate.sh static"
+    )
 
     problems = parity.check(root)
 
-    assert any(
-        "later point 'scripts/ci t3' does not run scripts/gate.sh" in item for item in problems
+    assert any("no job runs later point 'scripts/gate.sh t3'" in item for item in problems)
+
+
+def test_a_later_job_is_never_a_required_merge_status(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _add_later_job(root)
+    workflow = root / ".github/workflows/ci.yml"
+    _edit(workflow, "needs: [static]", "needs: [static, live]")
+    _edit(
+        workflow,
+        'test "${{ needs.static.result }}" = success\n',
+        'test "${{ needs.static.result }}" = success\n'
+        '          test "${{ needs.live.result }}" = success\n',
     )
+
+    problems = parity.check(root)
+
+    assert _rules(problems) == ["GATE.parity"]
+    assert "later job live is a required merge status" in problems[0]
