@@ -9,18 +9,14 @@ from typing import Any
 import pytest
 
 from agent_introspection.cli import main
-from tests.support.signoz_machine import CLICKHOUSE, FakeMachine
+from agent_introspection.cli_common import MachineAccess
+from tests.support.signoz_machine import CLICKHOUSE, fake_detect_access
 
 pytestmark = pytest.mark.boundary
 
 ROOT = Path(__file__).resolve().parents[1]
 SIGNOZ_SCRIPTS = ROOT / ".agents/skills/introspection-onboarding/scripts/signoz"
 INSTALL = SIGNOZ_SCRIPTS / "install-signoz.sh"
-
-
-@pytest.fixture
-def machine(monkeypatch: pytest.MonkeyPatch) -> FakeMachine:
-    return FakeMachine(monkeypatch)
 
 
 _FAKE_DOCKER = """#!/bin/sh
@@ -56,10 +52,10 @@ def _executable(path: Path, text: str) -> None:
 
 
 @pytest.fixture
-def detect_output(machine: FakeMachine, capsys: pytest.CaptureFixture[str]) -> Any:
+def detect_output(capsys: pytest.CaptureFixture[str]) -> Any:
     def render(*args: Any, **kwargs: Any) -> str:
-        machine(*args, **kwargs)
-        assert main(["signoz", "detect"]) == 0
+        access = fake_detect_access(*args, **kwargs)
+        assert main(["signoz", "detect"], machine=MachineAccess(signoz=access)) == 0
         return capsys.readouterr().out.strip()
 
     return render

@@ -5,13 +5,25 @@ import json
 import sqlite3
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
+from agent_introspection import doctor, doctor_harness, signoz_detect
 from agent_introspection.config import AppConfig, load_config
 from agent_introspection.workflow import connect_workflow
 
 type Handler = Callable[[argparse.Namespace], dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class MachineAccess:
+    network: doctor.Network = doctor.SYSTEM_NETWORK
+    signoz: signoz_detect.DetectAccess = signoz_detect.SYSTEM_DETECT
+    version: doctor_harness.VersionProbe = doctor_harness.installed_version
+
+
+SYSTEM_MACHINE: Final = MachineAccess()
 
 
 def diagnostic(message: str) -> None:

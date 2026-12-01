@@ -15,7 +15,7 @@ from agent_introspection.config import AppConfig, load_config
 from agent_introspection.dashboard_service import BunProgram
 from agent_introspection.setup_flow import SetupOptions
 from tests.conftest import FakeOmp
-from tests.support.host_probes import fake_network, fake_systemd, fake_version_probe
+from tests.support.host_probes import fake_machine_access, fake_systemd
 from tests.support.preflight_clickhouse import fake_clickhouse
 
 REPO = Path(__file__).parents[1]
@@ -40,8 +40,7 @@ class Host:
             which=lambda name: f"/usr/bin/{name}",
         )
         self.config_path = tmp_path / "config.toml"
-        fake_network(monkeypatch)
-        fake_version_probe(monkeypatch)
+        self.machine, _posted = fake_machine_access()
 
     def runner(self, config: AppConfig) -> facts.SqlRunner:
         self.connected.append(config.signoz.clickhouse_url)
@@ -72,6 +71,7 @@ class Host:
             repo=REPO,
             scheduler=self.scheduler,
             bun=self.bun_program,
+            machine=self.machine,
             **overrides,
         )
 
@@ -334,7 +334,7 @@ def test_the_command_passes_its_options_and_exits_non_zero_when_a_step_fails(
         "--no-dashboard",
     ]
 
-    assert main(argv, scheduler=host.scheduler) == 0, capsys.readouterr().out
+    assert main(argv, scheduler=host.scheduler, machine=host.machine) == 0, capsys.readouterr().out
     printed = capsys.readouterr()
     assert json.loads(printed.out)["passed"] is True
     assert "setup: doctor: done in " in printed.err
@@ -347,7 +347,7 @@ def test_the_command_passes_its_options_and_exits_non_zero_when_a_step_fails(
     )
 
     host.preflight_passed = False
-    assert main(argv, scheduler=host.scheduler) == EXIT_FACTS
+    assert main(argv, scheduler=host.scheduler, machine=host.machine) == EXIT_FACTS
     assert json.loads(capsys.readouterr().out)["stopped_at"] == "signoz"
 
 

@@ -6,7 +6,9 @@ import shutil
 import socket
 import subprocess
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
@@ -25,8 +27,7 @@ _PING_TIMEOUT_SECONDS: Final = 2
 type Container = dict[str, Any]
 
 
-def _docker_cli() -> str | None:
-    return shutil.which("docker")
+_LOCAL_OPENER: Final = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _run_docker(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -35,9 +36,34 @@ def _run_docker(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _docker_output(docker: str, *args: str) -> str | None:
+def _connect(host: str, port: int) -> socket.socket:
+    return socket.create_connection((host, port), timeout=_CONNECT_TIMEOUT_SECONDS)
+
+
+def _open_local(url: str) -> http.client.HTTPResponse:
+    return cast(http.client.HTTPResponse, _LOCAL_OPENER.open(url, timeout=_PING_TIMEOUT_SECONDS))
+
+
+type BinaryLocator = Callable[[str], str | None]
+type DockerRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+type Connector = Callable[[str, int], AbstractContextManager[object]]
+type LocalOpener = Callable[[str], AbstractContextManager[Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class DetectAccess:
+    locate: BinaryLocator = shutil.which
+    run_docker: DockerRunner = _run_docker
+    connect: Connector = _connect
+    open_local: LocalOpener = _open_local
+
+
+SYSTEM_DETECT: Final = DetectAccess()
+
+
+def _docker_output(access: DetectAccess, docker: str, *args: str) -> str | None:
     try:
-        completed = _run_docker((docker, *args))
+        completed = access.run_docker((docker, *args))
     except (OSError, subprocess.TimeoutExpired):
         return None
     return completed.stdout if completed.returncode == 0 else None
@@ -67,9 +93,9 @@ def signoz_containers(listing: str) -> list[Container]:
     ]
 
 
-def port_open(port: int, host: str = LOOPBACK) -> bool:
+def port_open(port: int, host: str = LOOPBACK, access: DetectAccess = SYSTEM_DETECT) -> bool:
     try:
-        with socket.create_connection((host, port), timeout=_CONNECT_TIMEOUT_SECONDS):
+        with access.connect(host, port):
             return True
     except OSError:
         return False
@@ -79,31 +105,30 @@ def default_clickhouse_url() -> str:
     return f"http://{LOOPBACK}:{CLICKHOUSE_HTTP_PORT}"
 
 
-def clickhouse_answers(url: str | None = None) -> bool:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def clickhouse_answers(url: str | None = None, access: DetectAccess = SYSTEM_DETECT) -> bool:
     base = (url or default_clickhouse_url()).rstrip("/")
     try:
-        with opener.open(f"{base}/ping", timeout=_PING_TIMEOUT_SECONDS) as response:
+        with access.open_local(f"{base}/ping") as response:
             return cast(bytes, response.read(64)).strip() == b"Ok."
     except (OSError, ValueError, http.client.HTTPException):
         return False
 
 
-def endpoint_open(url: str) -> bool:
+def endpoint_open(url: str, access: DetectAccess = SYSTEM_DETECT) -> bool:
     try:
         parts = urlsplit(url if "://" in url else f"http://{url}")
         port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError:
         return False
-    return port_open(port, parts.hostname or LOOPBACK)
+    return port_open(port, parts.hostname or LOOPBACK, access)
 
 
-def _docker_state() -> tuple[dict[str, Any], list[Container]]:
-    docker = _docker_cli()
+def _docker_state(access: DetectAccess) -> tuple[dict[str, Any], list[Container]]:
+    docker = access.locate("docker")
     if docker is None:
         return {"cli": False, "context": None, "reachable": False}, []
-    context = (_docker_output(docker, "context", "show") or "").strip() or None
-    listing = _docker_output(docker, "ps", "--format", "{{json .}}")
+    context = (_docker_output(access, docker, "context", "show") or "").strip() or None
+    listing = _docker_output(access, docker, "ps", "--format", "{{json .}}")
     state = {"cli": True, "context": context, "reachable": listing is not None}
     return state, signoz_containers(listing or "")
 
@@ -202,14 +227,18 @@ def _install_notes(present: bool, ports: dict[str, bool], searched: bool) -> lis
     ]
 
 
-def detect(clickhouse_url: str | None = None, otlp_endpoint: str | None = None) -> dict[str, Any]:
-    docker, containers = _docker_state()
-    ports = {str(port): port_open(port) for port in PORTS}
+def detect(
+    clickhouse_url: str | None = None,
+    otlp_endpoint: str | None = None,
+    access: DetectAccess = SYSTEM_DETECT,
+) -> dict[str, Any]:
+    docker, containers = _docker_state(access)
+    ports = {str(port): port_open(port, LOOPBACK, access) for port in PORTS}
     if clickhouse_url:
-        ping = clickhouse_answers(clickhouse_url)
+        ping = clickhouse_answers(clickhouse_url, access)
     else:
-        ping = ports[str(CLICKHOUSE_HTTP_PORT)] and clickhouse_answers()
-    otlp_open = endpoint_open(otlp_endpoint) if otlp_endpoint else None
+        ping = ports[str(CLICKHOUSE_HTTP_PORT)] and clickhouse_answers(None, access)
+    otlp_open = endpoint_open(otlp_endpoint, access) if otlp_endpoint else None
     refusal = setup_refusal(clickhouse_url, otlp_endpoint)
     present = bool(containers) or ping
     return {

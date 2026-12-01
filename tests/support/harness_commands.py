@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from agent_introspection.cli import main
+from agent_introspection.cli_common import SYSTEM_MACHINE, MachineAccess
 from agent_introspection.hook_install import SYSTEM_OMP, OmpProgram
 
 
@@ -17,9 +18,13 @@ def config_file(tmp_path: Path, text: str = "") -> Path:
 
 
 def run_harness(
-    capsys: pytest.CaptureFixture[str], config: Path, *argv: str, omp: OmpProgram = SYSTEM_OMP
+    capsys: pytest.CaptureFixture[str],
+    config: Path,
+    *argv: str,
+    omp: OmpProgram = SYSTEM_OMP,
+    machine: MachineAccess = SYSTEM_MACHINE,
 ) -> tuple[dict[str, Any], str]:
-    assert main(["--config", str(config), "harness", *argv], omp) == 0
+    assert main(["--config", str(config), "harness", *argv], omp, machine=machine) == 0
     out = capsys.readouterr().out
     return json.loads(out), out
 

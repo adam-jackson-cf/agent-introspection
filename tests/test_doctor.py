@@ -15,7 +15,6 @@ from agent_introspection import (
     doctor,
     facts,
     producers,
-    signoz_detect,
 )
 from agent_introspection.cli import EXIT_FACTS, main
 from tests.support.doctor_machine import (
@@ -33,6 +32,7 @@ from tests.support.doctor_machine import (
     tree,
     write,
 )
+from tests.support.host_probes import fake_machine_access
 from tests.support.producer_clickhouse import FakeClickHouse, FakeService
 
 
@@ -73,10 +73,12 @@ def test_secret_values_never_appear_in_the_report(
         "} }\n"
     )
     monkeypatch.setenv("OPENROUTER_API_KEY", SECRET)
-    scheduler = through_seams(machine, monkeypatch)
+    scheduler, access = through_seams(machine, monkeypatch)
 
     code = main(
-        ["--config", str(machine.config), "doctor", "--live", "--drift"], scheduler=scheduler
+        ["--config", str(machine.config), "doctor", "--live", "--drift"],
+        scheduler=scheduler,
+        machine=access,
     )
 
     output = capsys.readouterr().out
@@ -579,9 +581,10 @@ def test_the_command_prints_one_json_report_and_exits_by_its_result(
     capsys: pytest.CaptureFixture[str],
     inbox: Path,
 ) -> None:
-    scheduler = through_seams(machine, monkeypatch)
+    scheduler, access = through_seams(machine, monkeypatch)
+    argv = ["--config", str(machine.config), "doctor"]
 
-    assert main(["--config", str(machine.config), "doctor"], scheduler=scheduler) == 0
+    assert main(argv, scheduler=scheduler, machine=access) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["passed"] is True, [c for c in report["checks"] if c["status"] == "fail"]
     assert set(report["summary"]) == {"pass", "warn", "fail", "off", "info"}
@@ -589,24 +592,23 @@ def test_the_command_prints_one_json_report_and_exits_by_its_result(
     def refused(_host: str, _port: int) -> socket.socket:
         raise ConnectionRefusedError
 
-    monkeypatch.setattr(doctor, "_connect", refused)
-    assert main(["--config", str(machine.config), "doctor"], scheduler=scheduler) == EXIT_FACTS
+    closed = replace(access, network=replace(access.network, connect=refused))
+    assert main(argv, scheduler=scheduler, machine=closed) == EXIT_FACTS
     assert json.loads(capsys.readouterr().out)["passed"] is False
 
 
-def test_the_command_wires_the_probes_that_touch_this_machine(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(signoz_detect, "_docker_cli", lambda: None)
-    monkeypatch.setattr(signoz_detect, "port_open", lambda _port, _host="127.0.0.1": False)
-    monkeypatch.setattr(signoz_detect, "clickhouse_answers", lambda _url=None: False)
+def test_the_command_wires_the_probes_that_touch_this_machine(tmp_path: Path) -> None:
+    access, posted = fake_machine_access()
     run = FakeClickHouse({"claude-code": FakeService(spans={"claude_code.interaction": 5})})
     baseline = producers.fingerprint(run, ["claude-code"], 7)["claude-code"]
     producers.save_fingerprint(baseline, producers.fingerprint_dir())
-    probes = cli_doctor.default_probes()
+    probes = cli_doctor.default_probes(machine=access)
 
     assert probes.connect is facts.runner
-    assert probes.tcp_open is doctor.tcp_open
+    assert probes.tcp_open("127.0.0.1", 4318) is True
+    assert probes.post_json("http://127.0.0.1:4318/v1/logs", b"{}") == 200
+    assert posted == [("http://127.0.0.1:4318/v1/logs", b"{}")]
+    assert probes.http_get("http://127.0.0.1:8123/ping") == (200, b"Ok.\n")
     assert probes.harness.home == Path.home()
     assert probes.detect()["signoz_present"] is False
     saved = probes.drift_report(run, None, ["claude-code"])["services"]

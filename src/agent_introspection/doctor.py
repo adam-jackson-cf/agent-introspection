@@ -6,6 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -109,29 +110,44 @@ def _open_local(url: str) -> http.client.HTTPResponse:
     return cast(http.client.HTTPResponse, _LOCAL_OPENER.open(url, timeout=HTTP_TIMEOUT_SECONDS))
 
 
-def tcp_open(host: str, port: int) -> bool:
+type Connector = Callable[[str, int], AbstractContextManager[object]]
+type RequestOpener = Callable[[urllib.request.Request], AbstractContextManager[Any]]
+type LocalOpener = Callable[[str], AbstractContextManager[Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class Network:
+    connect: Connector = _connect
+    urlopen: RequestOpener = _urlopen
+    open_local: LocalOpener = _open_local
+
+
+SYSTEM_NETWORK: Final = Network()
+
+
+def tcp_open(host: str, port: int, network: Network = SYSTEM_NETWORK) -> bool:
     try:
-        with _connect(host, port):
+        with network.connect(host, port):
             return True
     except OSError:
         return False
 
 
-def post_json(url: str, body: bytes) -> int:
+def post_json(url: str, body: bytes, network: Network = SYSTEM_NETWORK) -> int:
     request = urllib.request.Request(
         url, data=body, method="POST", headers={"Content-Type": "application/json"}
     )
     try:
-        with _urlopen(request) as response:
+        with network.urlopen(request) as response:
             return int(response.status)
     except urllib.error.HTTPError as exc:
         with exc:
             return exc.code
 
 
-def http_get(url: str) -> tuple[int, bytes]:
+def http_get(url: str, network: Network = SYSTEM_NETWORK) -> tuple[int, bytes]:
     try:
-        with _open_local(url) as response:
+        with network.open_local(url) as response:
             return int(response.status), response.read(64)
     except urllib.error.HTTPError as exc:
         with exc:

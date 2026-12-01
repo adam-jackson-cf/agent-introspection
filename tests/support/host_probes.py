@@ -5,44 +5,44 @@ import getpass
 import subprocess
 import urllib.request
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
-import pytest
-
 from agent_introspection import doctor, doctor_harness, profiles
+from agent_introspection.cli_common import MachineAccess
 from agent_introspection.schedule import SchedulerHost
 from tests.support.http_response import CannedResponse
+from tests.support.signoz_machine import fake_detect_access
 
 
 def verified_versions() -> dict[str, str]:
     return {profile.binary: profile.verified_versions[0] for profile in profiles.load_profiles()}
 
 
-def fake_version_probe(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    versions = verified_versions()
-    ran: list[list[str]] = []
-
-    def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        ran.append(list(argv))
-        printed = versions.get(Path(argv[0]).name, "")
-        return subprocess.CompletedProcess(list(argv), 0, f"{printed}\n", "")
-
-    monkeypatch.setattr(doctor_harness, "_run_version", run)
-    return ran
+def _print_verified_version(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    printed = verified_versions().get(Path(argv[0]).name, "")
+    return subprocess.CompletedProcess(list(argv), 0, f"{printed}\n", "")
 
 
-def fake_network(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bytes]]:
+def fake_machine_access() -> tuple[MachineAccess, list[tuple[str, bytes]]]:
     posted: list[tuple[str, bytes]] = []
 
     def urlopen(request: urllib.request.Request) -> CannedResponse:
         posted.append((request.full_url, cast(bytes, request.data)))
         return CannedResponse(b"{}")
 
-    monkeypatch.setattr(doctor, "_connect", lambda _host, _port: contextlib.nullcontext())
-    monkeypatch.setattr(doctor, "_urlopen", urlopen)
-    monkeypatch.setattr(doctor, "_open_local", lambda _url: CannedResponse(b"Ok.\n"))
-    return posted
+    network = doctor.Network(
+        connect=lambda _host, _port: contextlib.nullcontext(),
+        urlopen=urlopen,
+        open_local=lambda _url: CannedResponse(b"Ok.\n"),
+    )
+    machine = MachineAccess(
+        network=network,
+        signoz=fake_detect_access(docker=None),
+        version=partial(doctor_harness.installed_version, run=_print_verified_version),
+    )
+    return machine, posted
 
 
 def fake_systemd(
