@@ -6,11 +6,10 @@ purpose: >
   criterion is three fixed pass/fail checks, so two scorers on the same page get the same score. It ranks UX
   fixes; it never judges the domain logic behind the numbers.
 method: >
-  Run the probe (scripts/ux-probe, see its usage line) against the running dashboard at 2560 × 1330 with the
-  live "Last 7 days" range. It answers every `auto` check from the rendered page and the page's source file and
-  writes <page>.checks.json. A scorer answers each `inspect` check yes or no with evidence (capture file and
-  position, or source file:line), using only the check's wording. The probe's `score` command then turns the
-  answers into criterion scores and scores.json for score_rubric.py. Never score a criterion by hand.
+  Open the running dashboard at 2560 × 1330 with the live "Last 7 days" range. Answer every check yes or no
+  with evidence (capture file and position, or source file:line), using only the check's wording: `auto`
+  checks from the rendered page and the page's source file, `inspect` checks by a scorer. Turn the answers
+  into criterion scores only by the scoring rule below, never by judging a criterion as a whole.
 scoring_rule: >
   A criterion's score is the highest level L such that its checks at levels 1..L all pass (0 when level 1
   fails). A check marked `views_only` passes on the Session drill-down, which has no filter bar or KPI band by
