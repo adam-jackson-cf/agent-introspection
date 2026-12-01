@@ -26,15 +26,15 @@ def _drift_report(
     return producers.drift_report(run, saved_dir or producers.fingerprint_dir(), services)
 
 
-def default_probes() -> doctor.Probes:
+def default_probes(scheduler: schedule.SchedulerHost = schedule.SYSTEM_HOST) -> doctor.Probes:
     return doctor.Probes(
         connect=facts.runner,
         tcp_open=doctor.tcp_open,
         post_json=doctor.post_json,
         http_get=doctor.http_get,
-        schedule_status=schedule.schedule_status,
-        spool_sync_status=schedule.spool_sync_status,
-        dashboard_status=dashboard_service.status,
+        schedule_status=lambda: schedule.schedule_status(scheduler),
+        spool_sync_status=lambda: schedule.spool_sync_status(scheduler),
+        dashboard_status=lambda: dashboard_service.status(scheduler),
         detect=signoz_detect.detect,
         drift_report=_drift_report,
         harness=doctor_harness.HarnessProbes(
@@ -73,7 +73,7 @@ def doctor_command(args: argparse.Namespace) -> dict[str, Any]:
         live=args.live,
         drift=args.drift,
     )
-    report = doctor.report(options, default_probes())
+    report = doctor.report(options, default_probes(args.scheduler))
     for line in report_summary.doctor_lines(report):
         diagnostic(line)
     return report

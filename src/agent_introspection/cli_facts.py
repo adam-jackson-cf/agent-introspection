@@ -22,12 +22,12 @@ def _schedule_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.schedule_command == "install":
         config = Path(args.config).expanduser().resolve() if args.config else None
         load_config(config)
-        return schedule.schedule_install(config)
-    handlers: dict[str, Callable[[], dict[str, Any]]] = {
+        return schedule.schedule_install(config, args.scheduler)
+    handlers: dict[str, Callable[[schedule.SchedulerHost], dict[str, Any]]] = {
         "remove": schedule.schedule_remove,
         "status": schedule.schedule_status,
     }
-    return handlers[args.schedule_command]()
+    return handlers[args.schedule_command](args.scheduler)
 
 
 def facts_command(args: argparse.Namespace) -> dict[str, Any]:

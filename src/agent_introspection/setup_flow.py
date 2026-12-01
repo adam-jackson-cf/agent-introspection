@@ -62,6 +62,7 @@ class SetupOptions:
     repo: Path = Path()
     dry_run: bool = False
     omp: harness_config.OmpProgram = field(default_factory=harness_config.OmpProgram)
+    scheduler: schedule.SchedulerHost = schedule.SYSTEM_HOST
 
 
 class SetupError(RuntimeError):
@@ -196,9 +197,9 @@ def _harnesses(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
 
 def _schedule(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
     if options.dry_run:
-        schedule.check(config)
+        schedule.check(config, options.scheduler)
         return {"planned": "facts schedule install"}
-    return schedule.schedule_install(options.config_path)
+    return schedule.schedule_install(options.config_path, options.scheduler)
 
 
 def _dashboard(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
@@ -210,15 +211,16 @@ def _dashboard(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
             "skipped": "a ClickHouse password: run the dashboard by hand "
             "(`bun run --cwd dashboard start`) with INTROSPECTION_CLICKHOUSE_PASSWORD set"
         }
-    _scheduler, directory, _bun = dashboard_service.check(config, options.repo)
+    _scheduler, directory, _bun = dashboard_service.check(config, options.repo, options.scheduler)
     if options.dry_run:
         return {"planned": f"dashboard install --repo {directory.parent}"}
-    return dashboard_service.install(config, options.repo, options.config_path)
+    return dashboard_service.install(config, options.repo, options.config_path, options.scheduler)
 
 
 def _doctor(options: SetupOptions) -> dict[str, Any]:
     report = doctor.report(
-        doctor.Options(config_path=options.config_path), cli_doctor.default_probes()
+        doctor.Options(config_path=options.config_path),
+        cli_doctor.default_probes(options.scheduler),
     )
     return {
         "passed": report["passed"],
