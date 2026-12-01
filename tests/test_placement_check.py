@@ -29,8 +29,18 @@ def test_a_behaviour_name_with_an_allowlisted_number_is_clean() -> None:
     assert checker.naming_problems(LAYOUT, "tests/test_spool_utf8_records.py") == []
 
 
-def test_a_test_like_file_outside_the_declared_patterns_is_reported() -> None:
-    (problem,) = checker.naming_problems(LAYOUT, "tests/tests_spool.py")
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/tests_spool.py",
+        "dashboard/src/charts_test.ts",
+        "dashboard/src/charts.tests.tsx",
+        "dashboard/server/pipeline_spec.mts",
+        "dashboard/server/pipeline.specs.js",
+    ],
+)
+def test_a_test_like_file_outside_the_declared_patterns_is_reported(path: str) -> None:
+    (problem,) = checker.naming_problems(LAYOUT, path)
     assert "matches no [layout] test_file_patterns" in problem
 
 

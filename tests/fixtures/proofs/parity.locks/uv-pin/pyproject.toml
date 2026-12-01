@@ -1,0 +1,10 @@
+[project]
+name = "fixture-project"
+version = "0.1.0"
+dependencies = []
+
+[tool.uv]
+required-version = ">=0.13.7"
+
+[dependency-groups]
+dev = ["pytest>=9.0.0"]

@@ -9,17 +9,18 @@ from gates.git import index_paths, listed_paths
 from gates.proof.settings import PROOFS_FILE, SettingsError
 from gates.python_quality.settings import TABLE, python_quality
 
-_BUNDLED_EXCLUDED_PREFIXES = (
-    ".git/",
-    ".mypy_cache/",
-    ".pytest_cache/",
-    ".ruff_cache/",
-    ".venv/",
-    "build/",
-    "dist/",
-    "node_modules/",
-    "venv/",
-)
+_EXCLUDED_AT_ANY_DEPTH = frozenset({
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".venv",
+    "__pycache__",
+    "node_modules",
+    "venv",
+})
+_EXCLUDED_AT_ROOT = (".build/", "build/", "dist/")
 FIXTURE_ROOT_NAME = "repo"
 
 
@@ -36,7 +37,10 @@ def path_matches_prefix(relpath: str, prefix: str) -> bool:
 
 
 def _is_bundled_exclusion(normalized: str) -> bool:
-    return normalized.startswith(_BUNDLED_EXCLUDED_PREFIXES) or "/__pycache__/" in f"/{normalized}/"
+    folders = normalized.split("/")[:-1]
+    return normalized.startswith(_EXCLUDED_AT_ROOT) or not _EXCLUDED_AT_ANY_DEPTH.isdisjoint(
+        folders
+    )
 
 
 def is_excluded_python_path(path: str) -> bool:

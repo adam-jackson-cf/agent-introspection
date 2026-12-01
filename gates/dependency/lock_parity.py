@@ -16,6 +16,7 @@ from gates.git import listed_paths
 
 _REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _PACKAGE_MANAGER = re.compile(r"^bun@(\d+\.\d+\.\d+)$")
+_UV_PIN = re.compile(r"^==\d+\.\d+\.\d+$")
 _FOREIGN_LOCKS = frozenset({
     "bun.lockb",
     "npm-shrinkwrap.json",
@@ -78,32 +79,40 @@ def _locked_map(deps: list[dict[str, object]]) -> set[tuple[str, str, str, str]]
     return found
 
 
+def _uv_pin_problems(pyproject_path: Path, document: dict[str, object]) -> list[str]:
+    tool = document.get("tool")
+    uv = tool.get("uv") if isinstance(tool, dict) else None
+    pin = uv.get("required-version") if isinstance(uv, dict) else None
+    if isinstance(pin, str) and _UV_PIN.match(pin):
+        return []
+    return [
+        f"{pyproject_path}: {_MANAGER}: [tool.uv] required-version {pin!r} is not an exact uv pin; "
+        'declare required-version = "==<x.y.z>" at the uv version CI and the hook use'
+    ]
+
+
 def check_python(pyproject_path: Path) -> list[str]:
     lock_path = pyproject_path.with_name("uv.lock")
-    project = tomllib.loads(pyproject_path.read_text(encoding="utf-8")).get("project")
+    document = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    project = document.get("project")
     if project is None:
         return []
     if not lock_path.is_file():
         return [f"{pyproject_path}: {_LOCK}: uv.lock is missing; run uv lock and commit it"]
+    problems = _uv_pin_problems(pyproject_path, document)
     lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
     name = _normalise(project["name"])
     entries = [pkg for pkg in lock.get("package", []) if _normalise(pkg["name"]) == name]
     if len(entries) != 1:
-        return [f"{lock_path}: {_LOCK}: no root package entry for {name}; run uv lock"]
+        return [*problems, f"{lock_path}: {_LOCK}: no root package entry for {name}; run uv lock"]
     entry = entries[0]
-    problems: list[str] = []
     if entry.get("version") != project.get("version"):
         problems.append(
             f"{lock_path}: {_LOCK}: version {entry.get('version')!r} "
             f"!= pyproject {project.get('version')!r}; run uv lock"
         )
     declared = _requirement_map(project.get("dependencies", []))
-    for group in (
-        tomllib
-        .loads(pyproject_path.read_text(encoding="utf-8"))
-        .get("dependency-groups", {})
-        .values()
-    ):
+    for group in document.get("dependency-groups", {}).values():
         declared |= _requirement_map([item for item in group if isinstance(item, str)])
     metadata = entry.get("metadata", {})
     locked = _locked_map(metadata.get("requires-dist", []))

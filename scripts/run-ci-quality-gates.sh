@@ -235,7 +235,7 @@ gate_markdownlint() {
 gate_prettier() {
   local files=("$@")
   ((${#files[@]})) || {
-    scan tracked '*.md' '*.markdown' '*.yml' '*.yaml'
+    scan tracked '*.md' '*.markdown' '*.yml' '*.yaml' '*.ts' '*.tsx' '*.mts' '*.cts'
     files=("${scanned[@]}")
   }
   dashboard_tool prettier --check "${files[@]}"
