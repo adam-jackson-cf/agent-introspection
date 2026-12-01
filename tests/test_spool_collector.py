@@ -181,10 +181,9 @@ def test_the_logged_class_never_includes_record_text_or_the_endpoint(
 
 
 def test_the_status_record_reports_backlog_age_counters_and_last_error(
-    collector: Collector, inbox: Path, monkeypatch: pytest.MonkeyPatch
+    collector: Collector, inbox: Path
 ) -> None:
-    monkeypatch.setattr(spool, "host_name", lambda: "omarchy")
-    monkeypatch.setattr(spool, "cli_version", lambda: "1.2.3")
+    access = spool.SpoolAccess(host=lambda: "omarchy", version=lambda: "1.2.3")
     spool_records(inbox, 2)
     spool.drain(collector.url)
     (inbox / "rejected").mkdir()
@@ -197,7 +196,7 @@ def test_the_status_record_reports_backlog_age_counters_and_last_error(
     collector.default = (503, "")
     spool.drain(collector.url)
 
-    status = spool.status_record(inbox, now=now)
+    status = spool.status_record(inbox, now=now, access=access)
 
     assert status["schema"] == spool.STATUS_SCHEMA
     assert (status["pending"], status["rejected"], status["oldest_pending_seconds"]) == (3, 1, 90)
@@ -205,8 +204,8 @@ def test_the_status_record_reports_backlog_age_counters_and_last_error(
     assert status["last_error_class"] == "http_503"
     assert status["cli_version"] == "1.2.3"
     assert status["reported_at"] == "2026-10-12T12:00:00.000000Z"
-    assert status["event_id"] == spool.status_record(inbox, now=now)["event_id"]
-    empty = spool.status_record(inbox.parent / "none", now=now)
+    assert status["event_id"] == spool.status_record(inbox, now=now, access=access)["event_id"]
+    empty = spool.status_record(inbox.parent / "none", now=now, access=access)
     assert (empty["pending"], empty["oldest_pending_seconds"]) == (0, None)
 
 

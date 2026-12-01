@@ -2,19 +2,22 @@ from __future__ import annotations
 
 import json
 import subprocess
+import urllib.request
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_introspection import facts, setup_flow
+from agent_introspection import setup_flow
 from agent_introspection.cli import EXIT_FACTS, main
-from agent_introspection.config import AppConfig, load_config
+from agent_introspection.config import load_config
 from agent_introspection.dashboard_service import BunProgram
 from agent_introspection.setup_flow import SetupOptions
 from tests.conftest import FakeOmp
+from tests.support.clickhouse_http import clickhouse_access
 from tests.support.host_probes import fake_machine_access, fake_systemd
 from tests.support.preflight_clickhouse import fake_clickhouse
 
@@ -23,7 +26,7 @@ _INSTALLS = ("CREATE ", "DROP ", "INSERT ", "SYSTEM ", "ALTER ", "EXCHANGE ", "R
 
 
 class Host:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path) -> None:
         self.connected: list[str] = []
         self.statements: list[str] = []
         self.bun: list[list[str]] = []
@@ -32,7 +35,6 @@ class Host:
         executable = tmp_path / "venv/bin/python"
         executable.parent.mkdir(parents=True)
         executable.with_name("agent-introspection").touch()
-        monkeypatch.setattr(facts, "runner", self.runner)
         self.bun_program = BunProgram(locate=lambda _name: "/fake/bin/bun", run=self.run_bun)
         self.scheduler, self.systemctl = fake_systemd(
             tmp_path / "linger",
@@ -40,23 +42,27 @@ class Host:
             which=lambda name: f"/usr/bin/{name}",
         )
         self.config_path = tmp_path / "config.toml"
-        self.machine, _posted = fake_machine_access()
+        machine, _posted = fake_machine_access()
+        served = clickhouse_access(self.run)
 
-    def runner(self, config: AppConfig) -> facts.SqlRunner:
-        self.connected.append(config.signoz.clickhouse_url)
+        def urlopen(request: urllib.request.Request, timeout: float) -> Any:
+            url = request.full_url.split("/?", 1)[0]
+            if url not in self.connected:
+                self.connected.append(url)
+            return served.urlopen(request, timeout)
+
+        self.machine = replace(machine, clickhouse=replace(served, urlopen=urlopen))
+
+    def run(self, sql: str) -> str:
+        self.statements.append(sql)
         version = "25.5.6.14" if self.preflight_passed else "23.8.1.1"
         _executed, preflight = fake_clickhouse(version=version, grants={})
-
-        def run(sql: str) -> str:
-            self.statements.append(sql)
-            if sql.startswith("SELECT count() FROM introspection.") and sql.endswith(" FINAL"):
-                return "0\n"
-            if "system.databases WHERE name LIKE" in sql or "rows_24h" in sql:
-                return ""
-            answer: str = preflight(sql)
-            return answer
-
-        return run
+        if sql.startswith("SELECT count() FROM introspection.") and sql.endswith(" FINAL"):
+            return "0\n"
+        if "system.databases WHERE name LIKE" in sql or "rows_24h" in sql:
+            return ""
+        answer: str = preflight(sql)
+        return answer
 
     def run_bun(self, command: Sequence[str], _cwd: Path) -> subprocess.CompletedProcess[str]:
         self.bun.append(list(command))
@@ -72,13 +78,13 @@ class Host:
             scheduler=self.scheduler,
             bun=self.bun_program,
             machine=self.machine,
-            **overrides,
+            **{"backfill_days": 1, **overrides},
         )
 
 
 @pytest.fixture
-def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Host:
-    return Host(monkeypatch, tmp_path)
+def host(tmp_path: Path) -> Host:
+    return Host(tmp_path)
 
 
 def configured(result: dict[str, Any]) -> list[tuple[str, bool, bool]]:
@@ -332,6 +338,8 @@ def test_the_command_passes_its_options_and_exits_non_zero_when_a_step_fails(
         "--openrouter-key-command",
         "security find-generic-password -s openrouter -w",
         "--no-dashboard",
+        "--backfill-days",
+        "1",
     ]
 
     assert main(argv, scheduler=host.scheduler, machine=host.machine) == 0, capsys.readouterr().out

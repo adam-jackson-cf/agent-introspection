@@ -119,7 +119,7 @@ def producers_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.producers_command == "fingerprint" and args.save:
         for service in _fingerprint_services(args, registry, config):
             producers.fingerprint_path(producers.fingerprint_dir(), service)
-    run = facts.runner(config)
+    run = facts.runner(config, args.machine.clickhouse)
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
         "discover": lambda: producers.discover(run, registry, config.harnesses_enabled, args.days),
         "profile": lambda: _profile(args, run, registry, config),

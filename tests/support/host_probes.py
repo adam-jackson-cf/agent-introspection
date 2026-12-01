@@ -9,10 +9,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
-from agent_introspection import doctor, doctor_harness, profiles
+from agent_introspection import doctor, doctor_harness, facts, profiles
 from agent_introspection.cli_common import MachineAccess
 from agent_introspection.schedule import SchedulerHost
+from tests.support.clickhouse_http import clickhouse_access
 from tests.support.http_response import CannedResponse
+from tests.support.preflight_clickhouse import fake_clickhouse
 from tests.support.signoz_machine import fake_detect_access
 
 
@@ -25,7 +27,9 @@ def _print_verified_version(argv: Sequence[str]) -> subprocess.CompletedProcess[
     return subprocess.CompletedProcess(list(argv), 0, f"{printed}\n", "")
 
 
-def fake_machine_access() -> tuple[MachineAccess, list[tuple[str, bytes]]]:
+def fake_machine_access(
+    run: facts.SqlRunner | None = None,
+) -> tuple[MachineAccess, list[tuple[str, bytes]]]:
     posted: list[tuple[str, bytes]] = []
 
     def urlopen(request: urllib.request.Request) -> CannedResponse:
@@ -41,6 +45,7 @@ def fake_machine_access() -> tuple[MachineAccess, list[tuple[str, bytes]]]:
         network=network,
         signoz=fake_detect_access(docker=None),
         version=partial(doctor_harness.installed_version, run=_print_verified_version),
+        clickhouse=clickhouse_access(run or fake_clickhouse(grants={})[1]),
     )
     return machine, posted
 

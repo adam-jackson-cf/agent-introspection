@@ -1637,14 +1637,7 @@ test_like_patterns = [
   "**/__tests__/**",
 ]
 test_marker_tokens = ["jest", "pytest", "test", "testing", "tests", "vitest"]
-adapter_seams = [
-  "agent_introspection.facts:_run_local_command",
-  "agent_introspection.facts:_urlopen",
-  "agent_introspection.facts:runner",
-  "agent_introspection.spool:_urlopen",
-  "agent_introspection.spool:cli_version",
-  "agent_introspection.spool:host_name",
-]
+adapter_seams = []
 
 [layout.test_names]
 ignored = ["test", "tests", "spec"]

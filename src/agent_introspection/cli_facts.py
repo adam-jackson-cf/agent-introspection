@@ -34,7 +34,7 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.facts_command == "schedule":
         return _schedule_command(args)
     config = app_config(args)
-    run = facts.runner(config)
+    run = facts.runner(config, args.machine.clickhouse)
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
         "verify": lambda: (
             facts.compare(run) if args.compare else facts.verify(run, config.harnesses_enabled)
@@ -105,7 +105,7 @@ def _load_spooled(run: facts.SqlRunner) -> None:
 
 def _sync(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
     config = app_config(args)
-    shipped = spool.sync(config)
+    shipped = spool.sync(config, access=args.machine.spool)
     _load_spooled(run)
     labels = _labels(run, config, args.openrouter)
     connection = open_store(args)
@@ -174,4 +174,4 @@ def spool_command(args: argparse.Namespace) -> dict[str, Any]:
             "rejected": spool.rejected_count(),
             **spool.read_state(),
         }
-    return spool.sync(app_config(args))
+    return spool.sync(app_config(args), access=args.machine.spool)

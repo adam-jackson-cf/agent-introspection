@@ -848,17 +848,21 @@ def test_http_runner_sends_one_statement_per_request_with_basic_auth(
         return _Response(b"1\n")
 
     monkeypatch.setenv("CH_PASSWORD", "s3cret")
-    monkeypatch.setattr(facts, "_urlopen", fake_urlopen)
+    access = facts.ClickHouseAccess(urlopen=fake_urlopen)
 
-    assert facts.http_runner(_http_config())("SELECT 1;\nSELECT ';';") == "1\n1\n"
+    assert facts.http_runner(_http_config(), access)("SELECT 1;\nSELECT ';';") == "1\n1\n"
     assert [request.data for request, _ in requests] == [b"SELECT 1", b"SELECT ';'"]
     request, timeout = requests[0]
     assert request.full_url == "http://localhost:8123/?wait_end_of_query=1"
     expected = base64.b64encode(b"facts:s3cret").decode()
     assert request.get_header("Authorization") == f"Basic {expected}"
     assert timeout == pytest.approx(600.0)
-    assert facts.runner(_http_config()).__qualname__.startswith("http_runner")
-    assert facts.runner(AppConfig()).__qualname__.startswith("http_runner")
+
+    assert facts.runner(_http_config(), access)("SELECT 2") == "1\n"
+    assert facts.runner(AppConfig(), access)("SELECT 3") == "1\n"
+    assert [request.data for request, _ in requests[2:]] == [b"SELECT 2", b"SELECT 3"]
+    assert requests[2][0].get_header("Authorization") == f"Basic {expected}"
+    assert requests[3][0].full_url == "http://127.0.0.1:8123/?wait_end_of_query=1"
 
 
 def test_http_runner_surfaces_the_exception_line_and_never_the_password(
@@ -875,17 +879,17 @@ def test_http_runner_surfaces_the_exception_line_and_never_the_password(
     def failing(request: Any, timeout: float) -> _Response:
         raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", Message(), body)
 
-    monkeypatch.setattr(facts, "_urlopen", failing)
+    access = facts.ClickHouseAccess(urlopen=failing)
     monkeypatch.setenv("CH_PASSWORD", "s3cret")
 
     with pytest.raises(FactsError, match="Code: 497") as raised:
-        facts.http_runner(_http_config())("SELECT 1")
+        facts.http_runner(_http_config(), access)("SELECT 1")
     assert "s3cret" not in str(raised.value)
     assert body.closed
 
     monkeypatch.delenv("CH_PASSWORD")
     with pytest.raises(ConfigurationError, match="CH_PASSWORD") as missing:
-        facts.http_runner(_http_config())
+        facts.http_runner(_http_config(), access)
     assert "s3cret" not in str(missing.value)
 
 
