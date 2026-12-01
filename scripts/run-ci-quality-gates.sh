@@ -331,7 +331,6 @@ prepare() {
   uv lock --check
   uv run pre-commit install
   bun install --cwd dashboard --frozen-lockfile
-  bun install --cwd scripts/ux-probe --frozen-lockfile
 }
 
 run_static() {

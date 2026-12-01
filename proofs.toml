@@ -1185,7 +1185,7 @@ evidence = { command = ["sh", "-c", "git grep -q -E '^(from|import) hypothesis|f
 rule = "TEST.mutation-sensitivity"
 reason = "No mutation tool or mutation later job: no mutmut, cosmic-ray or stryker in any manifest or lock."
 approved_by = "adam-jackson-cf, 2026-11-27"
-evidence = { command = ["sh", "-c", "git grep -q -E 'mutmut|cosmic-ray|stryker' -- pyproject.toml uv.lock dashboard/package.json scripts/ux-probe/package.json || echo no-mutation-tool"], expect = "no-mutation-tool" }
+evidence = { command = ["sh", "-c", "git grep -q -E 'mutmut|cosmic-ray|stryker' -- pyproject.toml uv.lock dashboard/package.json || echo no-mutation-tool"], expect = "no-mutation-tool" }
 
 [[exception]]
 rule = "TEST.tier-selectors"
@@ -1521,8 +1521,6 @@ entry = [
   "gates/structure/import_lister",
   "gates/test_evidence/bun_case_lister",
   "oxlint.config",
-  "scripts/ux-probe/probe",
-  "scripts/ux-probe/score",
   "src/agent_introspection/hook_runtime/omp/activity",
 ]
 

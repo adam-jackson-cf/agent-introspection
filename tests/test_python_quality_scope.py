@@ -27,7 +27,7 @@ def quality_scope() -> ModuleType:
         ("docs/reference/generated.py", False),
         (".ruff_cache/0.15.0/cache.py", False),
         ("src/agent_introspection/.venv/lib/site.py", False),
-        ("scripts/ux-probe/node_modules/pkg/tool.py", False),
+        ("dashboard/node_modules/pkg/tool.py", False),
         ("tests/.tox/py312/lib/site.py", False),
         ("gates/.mypy_cache/3.12/cache.py", False),
         (".tox/py312/lib/site.py", False),
