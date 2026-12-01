@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.script_loader import CANARIES, load_script
+from gates.test_evidence import evasion as checker
+from tests.support.repo_paths import CANARIES
 
-checker = load_script("check-test-evasion")
 CASES = CANARIES / "tests.evasion"
 
 

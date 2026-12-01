@@ -12,9 +12,9 @@ The page that explains every signal the dashboard shows, from the signal registr
 
 The dashboard listens on `127.0.0.1` at `[dashboard] port` in the agent-introspection config (default 4173). Open `http://127.0.0.1:<port>/glossary`. From a terminal, `agent-introspection dashboard views` prints each view's signals (title, question, unit), the features turned on, the enabled harnesses and the hidden signals as JSON.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and serves the dashboard on a free port; the [install journey](../../tests/journeys/test_install_journey.py) drives it, and the registry it loads is the one this page lists.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and serves the dashboard on a free port; the [install journey](../../tests/journeys/test_install_journey.py) drives it, and the registry it loads is the one this page lists.
 
 Outcome tests: [dashboard/server.test.ts](../../dashboard/server.test.ts), [dashboard/server/features.test.ts](../../dashboard/server/features.test.ts), [tests/test_dashboard_api.py](../../tests/test_dashboard_api.py).
 

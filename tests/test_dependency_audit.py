@@ -1,31 +1,14 @@
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
 import json
-import sys
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 
-_SCRIPTS = Path(__file__).parents[1] / "scripts"
+from gates.dependency import audit
 
-
-def _load(name: str) -> ModuleType:
-    if str(_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(_SCRIPTS))
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), _SCRIPTS / f"{name}.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-audit = _load("check-dependency-audit")
 _TODAY = dt.date(2026, 11, 27)
 _ZOD = (
     '{"zod":[{"id":1243066,"url":"https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",'
@@ -41,7 +24,7 @@ def _policy(tmp_path: Path, exceptions: list[dict[str, str]], proofs: str = "sch
     return audit.load_policy(tmp_path / "proofs.toml", path)
 
 
-def _advisory(fixes: tuple[str, ...]) -> object:
+def _advisory(fixes: tuple[str, ...]) -> audit.Advisory:
     return audit.Advisory("app/bun.lock", "npm", "zod", "3.25.76", "GHSA-x", (), fixes)
 
 

@@ -1,6 +1,6 @@
 ---
 name: "python-conventions"
-description: "Use when writing or refactoring Python code in agent-introspection (src/, tests/, scripts/, or .agents adapters). Guides Python naming, package structure, code-object choices, and this repository's Python quality gates."
+description: "Use when writing or refactoring Python code in agent-introspection (src/, gates/, tests/, scripts/, or .agents adapters). Guides Python naming, package structure, code-object choices, and this repository's Python quality gates."
 ---
 
 # Guidance
@@ -35,8 +35,8 @@ Complements Ruff `pep8-naming`; does not replace deterministic lint checks.
 - No comments or docstrings anywhere in the repository, tests included. Only tool
   directives are allowed (`noqa`, `type: ignore`, `fmt`, `shellcheck`,
   `@ts-expect-error`, `oxlint`/`eslint`, `prettier-ignore`, `markdownlint`), and
-  `scripts/check-python-suppressions.py` still rejects every `noqa` and `type: ignore`.
-  `scripts/check-code-integrity.py` owns the rule. Make the code explain itself
+  `gates/python_quality/suppressions.py` still rejects every `noqa` and `type: ignore`.
+  `gates/code_integrity/scan.py` owns the rule. Make the code explain itself
   through names, types, small functions and tests; no document records why it was
   written that way.
 - Ruff (line length 100, `fix = false`): exceptions end in `Error`; no blind
@@ -44,7 +44,11 @@ Complements Ruff `pep8-naming`; does not replace deterministic lint checks.
   methods), PLR0911 (at most 6 returns), PLR0912, PLR0913 (at most 5 arguments, keyword-only
   ones included: pass a dataclass or `**overrides`), PLR0914, PLR0915 and PLR0917. Split a
   function rather than suppress a rule.
-- `mypy --strict` over `src`, `scripts` and `tests`.
+- `mypy --strict` over `src`, `gates`, `scripts` and `tests`.
+- Gate code lives in the `gates` package, grouped by responsibility (`gates/git.py`,
+  `gates/proof/`, `gates/python_quality/`, `gates/structure/`, `gates/test_evidence/`, ...);
+  run a checker as `uv run python -m gates.<area>.<module>` and import it normally. Python
+  file and folder names are snake_case everywhere.
 - Python under `.agents/skills/*/scripts` is in the quality scope. New Python file and
   folder names follow `proofs.toml` `[structure]` naming, like every other path.
 - A function that starts a process does only that and is listed in `proofs.toml`
@@ -60,7 +64,7 @@ Complements Ruff `pep8-naming`; does not replace deterministic lint checks.
   `proofs.toml` exception.
 - `bash scripts/run-ci-quality-gates.sh hook` is the commit suite (static checks, T1 and
   T2, including the dashboard); CI runs the `static`, `t1`, `t2` and `proofs` modes as
-  required statuses, and the `install` mode in the `fresh-install` job, which is not a
+  required statuses, and the `install` mode in the `install` job, which is not a
   required status.
   Every mode checks only and lints only files git tracks: `git add` a new file, or pass it
   explicitly, as in `bash scripts/run-ci-quality-gates.sh check ruff <path>`. Fix with

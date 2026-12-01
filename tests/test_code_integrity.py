@@ -6,7 +6,8 @@ from types import ModuleType
 
 import pytest
 
-from tests.support.script_loader import load_script
+from gates.code_integrity import scan
+from gates.proof.settings import glob_regex
 
 _LAYOUT = (
     '[layout]\nsupport_dir = "tests/support"\nfixtures_dir = "tests/fixtures"\n'
@@ -16,7 +17,7 @@ _LAYOUT = (
 
 @pytest.fixture(scope="module")
 def checker() -> ModuleType:
-    return load_script("check-code-integrity")
+    return scan
 
 
 @pytest.fixture
@@ -204,7 +205,7 @@ def test_missing_layout_names_the_proofs_file(checker: ModuleType, tmp_path: Pat
     ]
     (tmp_path / "proofs.toml").write_text('[layout]\nsupport_dir = "s"\n', encoding="utf-8")
     problem = _findings(checker, tmp_path, "src/a.py", "x = 1\n")[0]
-    assert "lacks test_file_patterns, fixtures_dir" in problem
+    assert "[layout] test_file_patterns must be a list" in problem
 
 
 def test_nearest_proofs_file_sets_the_layout_root(checker: ModuleType, repo: Path) -> None:
@@ -224,9 +225,9 @@ def test_added_lines_reads_unified_zero_context_hunks(checker: ModuleType) -> No
     assert checker.added_lines(diff) == {"a.py": {2, 3, 4, 12}}
 
 
-def test_glob_patterns_match_path_segments(checker: ModuleType) -> None:
-    pattern = checker.glob_regex("dashboard/**/*.test.ts")
+def test_glob_patterns_match_path_segments() -> None:
+    pattern = glob_regex("dashboard/**/*.test.ts")
     assert pattern.fullmatch("dashboard/a.test.ts")
     assert pattern.fullmatch("dashboard/src/views/a.test.ts")
     assert not pattern.fullmatch("dashboard/src/a.ts")
-    assert not checker.glob_regex("tests/test_*.py").fullmatch("tests/sub/test_a.py")
+    assert not glob_regex("tests/test_*.py").fullmatch("tests/sub/test_a.py")

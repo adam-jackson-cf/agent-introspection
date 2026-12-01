@@ -13,9 +13,9 @@ The commands that find SigNoz and explore the services that send it telemetry, u
 
 Run the commands on the SigNoz host. `discover`, `profile` and `fingerprint` take `--days N`. `fingerprint` defaults to the enabled harnesses and saves to `~/.local/share/agent-introspection/fingerprints/`.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `signoz-detect` step runs `agent-introspection signoz detect` and accepts any exit code. The lever does not run the `producers` commands.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `signoz-detect` step runs `agent-introspection signoz detect` and accepts any exit code. The lever does not run the `producers` commands.
 
 Outcome tests: [tests/test_signoz_detect.py](../../tests/test_signoz_detect.py), [tests/test_cli_producers.py](../../tests/test_cli_producers.py).
 

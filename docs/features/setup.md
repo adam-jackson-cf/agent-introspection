@@ -12,9 +12,9 @@ The `agent-introspection setup` command that installs Agent Introspection on thi
 
 Run `agent-introspection setup --dry-run`, then `agent-introspection setup`, from a checkout (or pass `--repo`). It prints each step's start and end on stderr, then a summary of changed files, doctor's result and next steps. The JSON report goes to stdout.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `setup-dry-run` step checks that no config or hooks were written. The `setup` step checks that every step ran, and `setup-rerun` runs it again.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `setup-dry-run` step checks that no config or hooks were written. The `setup` step checks that every step ran, and `setup-rerun` runs it again.
 
 Outcome tests: [tests/test_setup_flow.py](../../tests/test_setup_flow.py).
 

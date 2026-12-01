@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.script_loader import CANARIES, load_script
+from gates.test_evidence import production_test_hooks as checker
+from tests.support.repo_paths import CANARIES
 
-checker = load_script("check-test-hooks")
 CASES = CANARIES / "tests.hooks"
 MARKERS = frozenset({"pytest", "test", "testing", "tests", "vitest", "jest"})
 
 
-def _scope(root: Path, production: list[str], tests: list[str]) -> object:
+def _scope(root: Path, production: list[str], tests: list[str]) -> checker.Scope:
     return checker.Scope(root, production, tests, production, MARKERS)
 
 

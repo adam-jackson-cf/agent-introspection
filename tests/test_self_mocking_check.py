@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.script_loader import CANARIES, REPO_ROOT, load_script
+from gates.test_evidence import mocking as checker
+from tests.support.repo_paths import CANARIES, REPO_ROOT
 
-checker = load_script("check-test-mocking")
 CASES = CANARIES / "tests.mocking"
 
 

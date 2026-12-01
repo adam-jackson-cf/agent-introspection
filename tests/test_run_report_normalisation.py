@@ -1,21 +1,11 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
-_SCRIPTS = Path(__file__).parents[1] / "scripts"
-
-
-def _lib(name: str) -> ModuleType:
-    if str(_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(_SCRIPTS))
-    __import__(f"lib.{name}")
-    return sys.modules[f"lib.{name}"]
-
+from gates.test_evidence import bun_adapter, pytest_adapter, run_report
 
 _PYTEST_JUNIT = """<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">
 <testsuite name="pytest" errors="0" failures="1" skipped="2" tests="5" time="1.250"
@@ -56,7 +46,7 @@ _BUN_JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def _pytest_records(tmp_path: Path) -> dict[str, tuple[str, str]]:
-    adapter = _lib("pytest_adapter")
+    adapter = pytest_adapter
     junit = tmp_path / "t1.xml"
     junit.write_text(_PYTEST_JUNIT, encoding="utf-8")
     report = adapter.report(junit, "t1")
@@ -89,7 +79,7 @@ def test_pytest_report_marks_hang_timeouts(tmp_path: Path) -> None:
 
 
 def test_pytest_report_records_session_wall_and_start(tmp_path: Path) -> None:
-    adapter = _lib("pytest_adapter")
+    adapter = pytest_adapter
     junit = tmp_path / "t1.xml"
     junit.write_text(_PYTEST_JUNIT, encoding="utf-8")
 
@@ -100,7 +90,7 @@ def test_pytest_report_records_session_wall_and_start(tmp_path: Path) -> None:
 
 
 def test_bun_report_ids_join_the_describe_chain(tmp_path: Path) -> None:
-    adapter = _lib("bun_adapter")
+    adapter = bun_adapter
     junit = tmp_path / "bun.xml"
     junit.write_text(_BUN_JUNIT, encoding="utf-8")
 
@@ -115,8 +105,8 @@ def test_bun_report_ids_join_the_describe_chain(tmp_path: Path) -> None:
 
 
 def test_unreadable_junit_is_an_evidence_error(tmp_path: Path) -> None:
-    adapter = _lib("pytest_adapter")
-    evidence = _lib("run_evidence")
+    adapter = pytest_adapter
+    evidence = run_report
     junit = tmp_path / "t1.xml"
     junit.write_text("<testsuites", encoding="utf-8")
 
@@ -131,7 +121,7 @@ def test_unreadable_junit_is_an_evidence_error(tmp_path: Path) -> None:
 def test_normalised_report_rejects_invalid_durations(
     tmp_path: Path, seconds: object, message: str
 ) -> None:
-    evidence = _lib("run_evidence")
+    evidence = run_report
     path = tmp_path / "t1.json"
     case = {"id": "tests/test_a.py::test_x", "outcome": "passed", "seconds": seconds}
     payload = {"schema": 1, "tier": "t1", "framework": "pytest", "started_at": 1, "wall_seconds": 1}
@@ -142,7 +132,7 @@ def test_normalised_report_rejects_invalid_durations(
 
 
 def test_normalised_report_round_trips(tmp_path: Path) -> None:
-    evidence = _lib("run_evidence")
+    evidence = run_report
     record = evidence.CaseRecord("tests/test_a.py::test_x", "passed", "", 0.5, 0)
     report = evidence.RunReport("t1", "pytest", 10.0, 2.0, (record,))
     path = tmp_path / "t1.json"
@@ -153,7 +143,7 @@ def test_normalised_report_round_trips(tmp_path: Path) -> None:
 
 
 def test_collection_output_lists_stable_ids() -> None:
-    adapter = _lib("pytest_adapter")
+    adapter = pytest_adapter
     output = (
         "tests/test_a.py::test_x\ntests/test_a.py::TestK::test_m[1]\n\n2 tests collected in 0.01s\n"
     )
@@ -168,7 +158,7 @@ def test_collection_output_lists_stable_ids() -> None:
     ("ids", "message"), [([], "collected no tests"), (["a::b", "a::b"], "duplicate")]
 )
 def test_tier_listing_rejects_empty_or_duplicate_collections(ids: list[str], message: str) -> None:
-    evidence = _lib("run_evidence")
+    evidence = run_report
 
     with pytest.raises(evidence.EvidenceError, match=message):
         evidence.listing_from_ids("t1", "pytest", ids)

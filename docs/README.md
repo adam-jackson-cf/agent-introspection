@@ -8,8 +8,8 @@ Start at the root [README](../README.md) for install and first run.
 
 ## Other folders
 
-- [features/](features/pipeline.md): the feature map, one page per dashboard view and per CLI feature: what it does, how to reach it, how the `sandbox.sh lever` drives it, its gotchas, and the tests that prove it; `scripts/check-verification-surface.py` checks each page (anyone checking a feature).
+- [features/](features/pipeline.md): the feature map, one page per dashboard view and per CLI feature: what it does, how to reach it, how the `control.sh lever` drives it, its gotchas, and the tests that prove it; `gates/test_evidence/verification_surface.py` checks each page (anyone checking a feature).
 - [ux/](ux/AGENTS.md): design and UX standards; `ux/AGENTS.md` is the index.
 - [todo/](todo/AGENTS.md): unscheduled feature work, one file per feature. Agents need the user's explicit permission to open it.
-- [proofs.toml](../proofs.toml): the repository's rule contract (claims, enforcement points, canaries), read by `scripts/validate-rule-coverage.py`; not the dashboard's Guardrails page (contributors).
-- [scripts/fresh-install/](../scripts/fresh-install/README.md): the fresh-install sandbox behind the gate's `install` mode (contributors).
+- [proofs.toml](../proofs.toml): the repository's rule contract (claims, enforcement points, canaries), read by `gates/proof/validate_rule_coverage.py`; not the dashboard's Guardrails page (contributors).
+- [scripts/sandbox/](../scripts/sandbox/README.md): the sandbox behind the gate's `install` mode (contributors).

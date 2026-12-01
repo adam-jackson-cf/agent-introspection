@@ -13,7 +13,7 @@ The `agent-introspection dashboard` commands that read what the dashboard shows 
 
 Run the commands on the machine that serves the dashboard. `view` and `overview` take `--days N` (default 7, at most 92), or `--start` and `--end` together, and `--harness` for one enabled harness. `view` and `session` take `--rows N` to keep the first N rows of each dataset; the response then names each cut dataset under `truncated`.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
 The lever does not run these commands. It reads the same `/api/view` responses with `curl`; the [install journey](../../tests/journeys/test_install_journey.py) checks they have no errors.
 

@@ -12,9 +12,9 @@ The activity hooks that record what harness telemetry lacks, and the spool that 
 
 `setup` and `harness configure` install the hooks, so the harness runs them on its own. Each hook run also sends one batch of the spool. `facts sync` sends the rest every minute on the SigNoz host. Run `agent-introspection spool status` to see the backlog.
 
-## Driving it with sandbox.sh lever
+## Driving it with control.sh lever
 
-`bash scripts/fresh-install/sandbox.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `hook-event` step pipes one Claude Code `PreToolUse` envelope (session `fresh-1`) to the installed shim. After `facts-sync`, the lever checks that the record reached the facts store.
+`bash scripts/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR` installs the committed `HEAD` in a sandbox and runs the [install journey](../../tests/journeys/test_install_journey.py) steps. Each step writes its output to `state/verify/NN-<step>.log` in the evidence directory. The `hook-event` step pipes one Claude Code `PreToolUse` envelope (session `fresh-1`) to the installed shim. After `facts-sync`, the lever checks that the record reached the facts store.
 
 Outcome tests: [tests/test_hooks.py](../../tests/test_hooks.py), [tests/test_cli_spool.py](../../tests/test_cli_spool.py), [tests/test_spool.py](../../tests/test_spool.py).
 

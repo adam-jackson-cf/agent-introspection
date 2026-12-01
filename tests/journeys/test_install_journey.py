@@ -29,7 +29,7 @@ def _lever(work: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             "bash",
-            "scripts/fresh-install/sandbox.sh",
+            "scripts/sandbox/control.sh",
             "lever",
             "--data-dir",
             str(work / "data"),

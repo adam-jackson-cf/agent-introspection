@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.script_loader import CANARIES, REPO_ROOT, SCRIPTS, load_script
+from gates.test_evidence import tiers
+from tests.support.repo_paths import CANARIES, REPO_ROOT
 
 pytestmark = pytest.mark.boundary
 
@@ -27,7 +28,7 @@ def _run(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         text=True,
         check=False,
         timeout=120,
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(REPO_ROOT)},
     )
 
 
@@ -110,7 +111,7 @@ def test_the_bun_t1_guard_fails_a_process_started_by_a_dashboard_test(
 
 
 def test_a_tier_selector_lists_exactly_the_tests_it_selects() -> None:
-    checker = load_script("check-test-tiers")
+    checker = tiers
     passing = (CANARIES / "tests.tiers" / "passing").relative_to(REPO_ROOT).as_posix()
     t1, failure = checker.collect("not boundary and not deferred", [passing])
     assert failure is None
@@ -155,14 +156,14 @@ def test_a_raised_test_timeout_is_reported_against_the_base(tmp_path: Path) -> N
     test.write_text(test.read_text().replace("timeout=5", "timeout=50"))
     _git(repo, "add", "-A")
     for event in ("--staged", "--merge-base"):
-        completed = _run([sys.executable, str(SCRIPTS / "check-test-evasion.py"), event], repo)
+        completed = _run([sys.executable, "-m", "gates.test_evidence.evasion", event], repo)
         assert completed.returncode == 1
         assert "raises its timeout from 5 to 50" in completed.stderr
 
 
 def test_an_unchanged_timeout_is_clean_against_the_base(tmp_path: Path) -> None:
     repo = _scenario(tmp_path)
-    completed = _run([sys.executable, str(SCRIPTS / "check-test-evasion.py"), "--staged"], repo)
+    completed = _run([sys.executable, "-m", "gates.test_evidence.evasion", "--staged"], repo)
     assert completed.returncode == 0, completed.stderr
 
 
@@ -173,7 +174,7 @@ def test_naming_and_placement_judge_only_added_paths_in_the_event(tmp_path: Path
     _git(repo, "commit", "-q", "-m", "misplaced file already on the base")
     (repo / "tests" / "test_spool_batches_v2.py").write_text("def test_x() -> None:\n    pass\n")
     _git(repo, "add", "-A")
-    completed = _run([sys.executable, str(SCRIPTS / "check-test-placement.py"), "--staged"], repo)
+    completed = _run([sys.executable, "-m", "gates.test_evidence.placement", "--staged"], repo)
     assert completed.returncode == 1
     assert "tests/test_spool_batches_v2.py: NAME.test-files" in completed.stderr
     assert "spool_cases.py" not in completed.stderr

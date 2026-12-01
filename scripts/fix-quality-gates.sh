@@ -6,7 +6,7 @@ cd "$repo_root"
 
 python_files=()
 python_list="$(mktemp)"
-uv run python scripts/list-python-scope.py >"$python_list"
+uv run python -m gates.python_quality.scope >"$python_list"
 while IFS= read -r -d '' file; do
   python_files+=("$file")
 done <"$python_list"

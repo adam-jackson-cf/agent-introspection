@@ -5,14 +5,14 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
+
+from gates.test_evidence import bun_adapter, machine_probe, pytest_adapter, run_report
 
 pytestmark = pytest.mark.boundary
 
 _REPO = Path(__file__).parents[1]
-_SCRIPTS = _REPO / "scripts"
 _PROOFS = _REPO / "tests" / "fixtures" / "proofs"
 _CONFORMANCE = _PROOFS / "adapter-conformance"
 _SCENARIOS = [
@@ -34,13 +34,6 @@ _SCENARIOS = [
     ("lever_isolation", "surface.lever", "passing", ""),
     ("lever_isolation", "surface.lever", "violating", "SURFACE.lever-isolation"),
 ]
-
-
-def _lib(name: str) -> ModuleType:
-    if str(_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(_SCRIPTS))
-    __import__(f"lib.{name}")
-    return sys.modules[f"lib.{name}"]
 
 
 def _environment() -> dict[str, str]:
@@ -96,7 +89,7 @@ def test_run_report_canary_proves_failure_propagation(fixture: str, failing: boo
 def _run_fixture(
     case_id: str, tmp_path: Path, *, guarded: bool = False
 ) -> dict[str, tuple[str, str]]:
-    adapter = _lib("pytest_adapter")
+    adapter = pytest_adapter
     junit = tmp_path / "report.xml"
     tests = _CONFORMANCE / case_id / "tests"
     guards = ["-c", "pyproject.toml", "--rootdir", ".", str(tests)] if guarded else ["tests"]
@@ -195,7 +188,7 @@ def test_conformance_expected_failure_is_recorded(tmp_path: Path) -> None:
 
 
 def test_conformance_tier_selection_lists_exactly_its_tests() -> None:
-    adapter = _lib("pytest_adapter")
+    adapter = pytest_adapter
 
     listing = adapter.collect(_CONFORMANCE / "tier-selection", "t1", ["-m", "not boundary"], 120)
 
@@ -203,15 +196,15 @@ def test_conformance_tier_selection_lists_exactly_its_tests() -> None:
 
 
 def test_conformance_empty_collection_is_a_finding() -> None:
-    adapter = _lib("pytest_adapter")
-    evidence = _lib("run_evidence")
+    adapter = pytest_adapter
+    evidence = run_report
 
     with pytest.raises(evidence.EvidenceError, match="collected no tests"):
         adapter.collect(_CONFORMANCE / "empty-collection", "t1", ["-m", "not boundary"], 120)
 
 
 def test_bun_static_cases_report_titles_and_unparsable_files(tmp_path: Path) -> None:
-    adapter = _lib("bun_adapter")
+    adapter = bun_adapter
     (tmp_path / "a.test.ts").write_text(
         'describe("registry", () => {\n'
         '  test("answers with the harness list", () => { expect(1).toBe(1); });\n'
@@ -227,7 +220,7 @@ def test_bun_static_cases_report_titles_and_unparsable_files(tmp_path: Path) -> 
 
 
 def test_machine_id_names_platform_cpu_and_runtimes() -> None:
-    probe = _lib("machine_probe")
+    probe = machine_probe
 
     machine = probe.machine_id()
 

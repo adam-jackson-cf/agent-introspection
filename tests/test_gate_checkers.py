@@ -1,30 +1,13 @@
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
-_SCRIPTS = Path(__file__).parents[1] / "scripts"
+from gates.dependency import lock_parity
+from gates.proof import skill_metadata
 
-
-def _load(name: str) -> ModuleType:
-    if str(_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(_SCRIPTS))
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), _SCRIPTS / f"{name}.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-lock_parity = _load("check-lock-parity")
-skill_metadata = _load("check-skill-metadata")
 _SCHEMA = Path(__file__).parents[1] / ".agents" / "skill-metadata.schema.json"
 
 

@@ -1,20 +1,21 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.support.script_loader import CANARIES, REPO_ROOT, load_script
+from gates.proof import settings
+from gates.test_evidence import (
+    evasion,
+    growth,
+    mocking,
+    production_test_hooks as hooks,
+    pytest_adapter as adapter,
+)
+from tests.support.repo_paths import CANARIES, REPO_ROOT
 
-mocking = load_script("check-test-mocking")
-evasion = load_script("check-test-evasion")
-hooks = load_script("check-test-hooks")
-growth = load_script("check-test-growth")
-settings = sys.modules["lib.proofs_settings"]
-adapter = sys.modules["lib.pytest_adapter"]
 _CONFORMANCE = CANARIES / "adapter-conformance"
 _IN_MEMORY = frozenset({"source", "static-cases"})
 
@@ -62,9 +63,10 @@ def _evasion(case: Path) -> list[str]:
 
 
 def _test_hooks(case: Path) -> list[str]:
-    layout = settings.table(settings.load_proofs(REPO_ROOT), "layout")
+    suite = settings.suite_layout(settings.load_proofs(REPO_ROOT))
+    markers = frozenset(token.lower() for token in suite.test_marker_tokens)
     sources = _sources(case)
-    scope = hooks.Scope(case, sources, [], sources, hooks.marker_tokens(layout))
+    scope = hooks.Scope(case, sources, [], sources, markers)
     return [problem for relative in sources for problem in hooks.python_findings(scope, relative)]
 
 

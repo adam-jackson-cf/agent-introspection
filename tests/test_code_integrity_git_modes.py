@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 
-from tests.support.script_loader import load_script
+from gates.code_integrity import scan
 
 pytestmark = pytest.mark.boundary
 
@@ -18,7 +18,7 @@ _LAYOUT = (
 
 @pytest.fixture(scope="module")
 def checker() -> ModuleType:
-    return load_script("check-code-integrity")
+    return scan
 
 
 @pytest.fixture

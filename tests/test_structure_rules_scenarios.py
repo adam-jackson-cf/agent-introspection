@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from tests.support.script_loader import load_script
+from gates import git as git_layer
+from gates.proof import scenario_repo
+from gates.structure import judge
 
 pytestmark = pytest.mark.boundary
 
@@ -16,13 +17,12 @@ _SCENARIOS = Path(__file__).parent / "fixtures" / "proofs" / "structure"
 
 @pytest.fixture(scope="module")
 def checker() -> ModuleType:
-    return load_script("check-structure")
+    return judge
 
 
 @pytest.fixture(scope="module")
 def git() -> ModuleType:
-    load_script("check-structure")
-    return sys.modules["lib.structure.repo_git"]
+    return git_layer
 
 
 _VIOLATIONS = {
@@ -81,8 +81,41 @@ def test_a_renamed_python_module_is_flagged_where_imported_but_not_as_a_symbol_o
     assert flagged == ["src/shop/cli.py:2", "src/shop/cli.py:5"]
 
 
+def test_a_separator_only_rename_flags_the_old_spelling_but_not_the_new_name(
+    checker: ModuleType, git: ModuleType, tmp_path: Path
+) -> None:
+    repo = _scenario_repo(git, tmp_path, "compliant")
+    _git(repo, "commit", "-q", "-m", "head")
+    _git(repo, "mv", "scripts/export-report.sh", "scripts/export_report.sh")
+    (repo / "docs" / "guide.md").write_text(
+        "Run scripts/export-report.sh.\nRun scripts/export_report.sh.\n", encoding="utf-8"
+    )
+    _git(repo, "add", "-A")
+    _, findings = checker.judge(repo, "staged", [])
+    residue = [
+        f"{finding.path}:{finding.line}" for finding in findings if finding.rule == "RENAME.residue"
+    ]
+    assert residue == ["docs/guide.md:1"]
+
+
+def test_a_deleted_fixture_paired_with_a_new_file_retires_no_name(
+    checker: ModuleType, git: ModuleType, tmp_path: Path
+) -> None:
+    repo = _scenario_repo(git, tmp_path, "compliant")
+    (repo / "tests" / "fixtures" / "sample").mkdir(parents=True)
+    (repo / "tests" / "fixtures" / "sample" / "__init__.py").write_text("", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "head")
+    _git(repo, "rm", "-q", "tests/fixtures/sample/__init__.py")
+    (repo / "src" / "shop" / "orders").mkdir()
+    (repo / "src" / "shop" / "orders" / "__init__.py").write_text("", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _, findings = checker.judge(repo, "staged", [])
+    assert [finding for finding in findings if finding.rule == "RENAME.residue"] == []
+
+
 def _scenario_repo(git: ModuleType, tmp_path: Path, name: str) -> Path:
-    return Path(git.build_scenario(_SCENARIOS / name, tmp_path))
+    return scenario_repo.staged(_SCENARIOS / name, tmp_path / "repo")
 
 
 def test_an_exception_never_releases_rename_residue(
@@ -178,7 +211,7 @@ def test_scenario_repo_ignores_a_hook_exported_git_location(
     before = (outer / ".git" / "HEAD").read_text(encoding="utf-8")
     monkeypatch.setenv("GIT_DIR", str(outer / ".git"))
     monkeypatch.setenv("GIT_INDEX_FILE", str(outer / ".git" / "index"))
-    repo = git.build_scenario(_SCENARIOS / "compliant", tmp_path / "work")
+    repo = scenario_repo.staged(_SCENARIOS / "compliant", tmp_path / "work" / "repo")
     assert (repo / ".git").is_dir()
     assert (outer / ".git" / "HEAD").read_text(encoding="utf-8") == before
     monkeypatch.delenv("GIT_DIR")
