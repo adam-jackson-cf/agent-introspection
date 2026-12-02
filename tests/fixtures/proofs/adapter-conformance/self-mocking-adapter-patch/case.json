@@ -1,7 +1,0 @@
-{
- "id": "self-mocking-adapter-patch",
- "rule": "TEST.no-self-mocking",
- "evidence": "source",
- "situation": "a test runtime-patches an owned adapter function that wraps a third party",
- "expect": "finding"
-}

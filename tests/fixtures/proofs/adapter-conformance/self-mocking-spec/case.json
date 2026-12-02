@@ -1,7 +1,0 @@
-{
- "id": "self-mocking-spec",
- "rule": "TEST.no-self-mocking",
- "evidence": "source",
- "situation": "a test builds a mock specced on an owned class",
- "expect": "finding"
-}

@@ -64,20 +64,6 @@ jobs:
         with:
           bun-version-file: dashboard/package.json
       - run: bash scripts/run-ci-quality-gates.sh lever
-  proofs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.7"
-          enable-cache: true
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: dashboard/package.json
-      - run: bash scripts/run-ci-quality-gates.sh proofs
   install:
     runs-on: ubuntu-latest
     timeout-minutes: 60

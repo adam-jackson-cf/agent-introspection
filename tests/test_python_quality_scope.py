@@ -23,7 +23,7 @@ def quality_scope() -> ModuleType:
             True,
         ),
         (".agents/skills/introspection-onboarding/tool.py", False),
-        ("tests/fixtures/proofs/python.quality/PYQ200/passing/repo/src/pkg/big.py", False),
+        ("tests/fixtures/sample.py", False),
         ("docs/reference/generated.py", False),
         (".ruff_cache/0.15.0/cache.py", False),
         ("src/agent_introspection/.venv/lib/site.py", False),
@@ -43,6 +43,6 @@ def test_maintained_python_scope_is_explicit(
     assert quality_scope.is_maintained_python_path(path) is expected
 
 
-def test_excluded_paths_come_from_the_settings_table(quality_scope: ModuleType) -> None:
+def test_fixtures_are_excluded_from_python_quality_scope(quality_scope: ModuleType) -> None:
     assert quality_scope.is_excluded_python_path("tests/fixtures/x.py")
     assert not quality_scope.is_excluded_python_path("tests/test_x.py")

@@ -12,13 +12,6 @@ from tests.support.repo_paths import REPO_ROOT
 
 pytestmark = pytest.mark.boundary
 
-_SCRATCH_GIT_TESTS = (
-    "tests/test_code_integrity_git_modes.py",
-    "tests/test_structure_rules_scenarios.py",
-    "tests/test_tier_guards.py",
-    "tests/test_diff_base_checks.py",
-)
-
 
 def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=600, check=False)
@@ -51,11 +44,11 @@ def test_a_linked_worktree_commit_leaves_the_repository_refs_and_config_unchange
     _git(main, "commit", "-q", "--allow-empty", "-m", "base")
     _git(main, "worktree", "add", "-q", "-b", "feature", str(linked))
     hook = main / ".git" / "hooks" / "pre-commit"
-    targets = " ".join(_SCRATCH_GIT_TESTS)
     hook.write_text(
         '#!/bin/sh\n[ -z "$WORKTREE_HOOK_PROBE" ] || exit 0\nexport WORKTREE_HOOK_PROBE=1\n'
         f'cd "{REPO_ROOT}" || exit 1\n'
-        f'exec "{sys.executable}" -m pytest -q -p no:cacheprovider -m boundary {targets}\n',
+        f'exec "{sys.executable}" -m pytest -q -p no:cacheprovider -m boundary '
+        "tests/test_quality_scripts.py\n",
         encoding="utf-8",
     )
     hook.chmod(hook.stat().st_mode | stat.S_IXUSR)

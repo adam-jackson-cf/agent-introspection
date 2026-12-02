@@ -1,7 +1,0 @@
-{
- "id": "self-mocking-assignment",
- "rule": "TEST.no-self-mocking",
- "evidence": "source",
- "situation": "a test rebinds an attribute of an owned module by assignment",
- "expect": "finding"
-}

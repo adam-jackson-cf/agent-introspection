@@ -1,7 +1,0 @@
-{
- "id": "deferral-approved-by-file",
- "rule": "TEST.tier-selectors",
- "evidence": "collection",
- "situation": "a test the deferred selector collects is covered by an owner-approved TEST.tier-selectors exception whose path is its file",
- "expect": "clean"
-}

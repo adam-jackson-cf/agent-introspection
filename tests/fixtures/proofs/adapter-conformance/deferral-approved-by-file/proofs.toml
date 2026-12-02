@@ -1,8 +1,0 @@
-schema = 1
-
-[[exception]]
-rule = "TEST.tier-selectors"
-path = "tests/test_install_journey.py"
-reason = "Deferred T2: needs Docker (sandboxed install), which the commit hook lacks; runs in the CI install job."
-approved_by = "fixture owner, 2026-11-30"
-expires = "2027-05-30"

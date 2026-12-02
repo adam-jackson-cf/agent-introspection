@@ -92,10 +92,8 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
     read what the dashboard shows from the terminal and route its themes.
   - [`introspection-improvement`](.agents/skills/introspection-improvement/SKILL.md):
     the fix cycle: findings → proposal → decision → evaluation.
-  - [`python-conventions`](.agents/skills/python-conventions/SKILL.md): this
-    repository's Python rules and quality gates.
-  - [`testing-approach`](.agents/skills/testing-approach/SKILL.md): how to write,
-    change, move, or delete tests here.
+  - [`python-conventions`](.agents/skills/python-conventions/SKILL.md): Python naming, package structure,
+    and code-object choices.
 
 ## Core Concepts
 
@@ -129,13 +127,10 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
 ## Contributing
 
 1. Activate [mise](https://mise.jdx.dev) in your shell, then run `mise trust` and
-   `mise install` in the checkout, so `bun` resolves to the pinned 1.3.0. With another
-   Bun, the T1 time budget finds no approved machine entry and only reports timing.
-   `uv run python -m gates.test_evidence.budget --print-machine-id` prints the id it
-   looks up.
+   `mise install` in the checkout, so `bun` resolves to the pinned version.
 2. Run `bash scripts/run-ci-quality-gates.sh prepare` once in the checkout. It installs
    the locked Python and Bun dependencies and the commit hook.
-3. Docker is needed only for the gate's `install` mode.
+3. Docker is needed for the `lever` and `install` modes.
 4. Run `bash scripts/run-ci-quality-gates.sh hook` before you commit. The commit hook
    runs the same command, and every CI job runs the same entrypoint.
 5. Fix what a tool can fix with `bash scripts/fix-quality-gates.sh`. The gate itself
