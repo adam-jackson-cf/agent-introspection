@@ -1,3 +1,0 @@
-# Title
-
-<!-- Explain the title. -->

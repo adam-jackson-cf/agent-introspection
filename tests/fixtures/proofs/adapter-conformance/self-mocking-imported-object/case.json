@@ -1,7 +1,0 @@
-{
- "id": "self-mocking-imported-object",
- "rule": "TEST.no-self-mocking",
- "evidence": "source",
- "situation": "a test patches an attribute of an imported owned module object",
- "expect": "finding"
-}
