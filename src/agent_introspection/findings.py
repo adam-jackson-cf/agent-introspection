@@ -25,17 +25,27 @@ RETIRED_DETECTORS = (
     "facts.repeated_correction",
 )
 
-EVALUATION_PATH = r"(^|\\W)(/private)?/(tmp|var/folders)/"
+EVALUATION_PATH = r"(^|\\W)(/private)?/(tmp|var/folders)(/|$|[^\\w.-])"
+AUTOMATED_TEST_SESSION = (
+    r"(?i)(^|[^a-z0-9])(pytest|ephemeral|slow[_-]?seam|smoke[_-]?test|e2e[_-]?test|test[_-]?session)"
+    r"($|[^a-z0-9])"
+)
 
 
 def outside_evaluation(alias: str = "c.") -> str:
     return (
         f"NOT match({alias}workdir, '{EVALUATION_PATH}')"
         f" AND NOT match({alias}failure_signature, '{EVALUATION_PATH}')"
+        f" AND NOT match({alias}session_id, '{AUTOMATED_TEST_SESSION}')"
         f" AND ({alias}harness, {alias}session_id) NOT IN (SELECT harness, session_id"
         f" FROM {DATABASE}.tool_calls_snapshot"
         " WHERE session_id != '' AND workdir != '' GROUP BY harness, session_id"
         f" HAVING min(match(workdir, '{EVALUATION_PATH}')) = 1)"
+        f" AND NOT ({alias}harness = 'codex_exec'"
+        f" AND ({alias}session_id = '' OR ({alias}harness, {alias}session_id) NOT IN ("
+        f"SELECT harness, session_id FROM {DATABASE}.tool_calls_snapshot"
+        " WHERE harness = 'codex_exec' AND session_id != '' AND workdir != ''"
+        f" AND NOT match(workdir, '{EVALUATION_PATH}'))))"
     )
 
 
@@ -45,22 +55,40 @@ GENERIC_CLASS = re.compile(
 )
 
 WINDOW_QUERY = f"""
-SELECT c.tool_family AS tool_family, c.failure_class AS failure_class,
-    count() AS occurrences, uniqExact(c.harness, c.task_id) AS tasks,
-    uniqExact(toDate(c.ts, 'Europe/London')) AS days,
-    uniqExactIf((c.harness, c.task_id), t.clean_completion = 0) AS unclean_tasks,
-    arraySort(groupUniqArray(c.harness)) AS harnesses,
-    arraySort(groupUniqArray(c.tool)) AS tools,
-    arraySort(topK(3)(c.failure_signature)) AS examples,
-    toUnixTimestamp64Nano(min(c.ts)) AS first_seen_ns,
-    toUnixTimestamp64Nano(max(c.ts)) AS last_seen_ns
-FROM {DATABASE}.tool_calls_snapshot AS c
+WITH
+    failed AS (
+        SELECT c.harness AS harness, c.task_id AS task_id, c.ts AS ts,
+            c.tool_family AS tool_family, c.failure_class AS failure_class,
+            c.tool AS tool, c.failure_signature AS failure_signature
+        FROM {DATABASE}.tool_calls_snapshot AS c
+        WHERE {_LONDON_WEEK.format(ts="c.ts")} AND {enabled_filter("c.harness")}
+            AND c.outcome = 'failed' AND c.failure_class != '' AND c.task_id != ''
+            AND {outside_evaluation()}
+    ),
+    task_last_failure AS (
+        SELECT harness, task_id,
+            argMax((tool_family, failure_class), ts) AS last_cluster
+        FROM failed
+        GROUP BY harness, task_id
+    )
+SELECT f.tool_family AS tool_family, f.failure_class AS failure_class,
+    count() AS occurrences, uniqExact(f.harness, f.task_id) AS tasks,
+    uniqExact(toDate(f.ts, 'Europe/London')) AS days,
+    uniqExactIf(
+        (f.harness, f.task_id),
+        t.clean_completion = 0 AND lf.last_cluster = (f.tool_family, f.failure_class)
+    ) AS unclean_tasks,
+    arraySort(groupUniqArray(f.harness)) AS harnesses,
+    arraySort(groupUniqArray(f.tool)) AS tools,
+    arraySort(topK(3)(f.failure_signature)) AS examples,
+    toUnixTimestamp64Nano(min(f.ts)) AS first_seen_ns,
+    toUnixTimestamp64Nano(max(f.ts)) AS last_seen_ns
+FROM failed AS f
 LEFT JOIN {DATABASE}.task_outcomes_snapshot AS t
-    ON t.harness = c.harness AND t.task_id = c.task_id
-WHERE {_LONDON_WEEK.format(ts="c.ts")} AND {enabled_filter("c.harness")}
-    AND c.outcome = 'failed' AND c.failure_class != '' AND c.task_id != ''
-    AND {outside_evaluation()}
-GROUP BY tool_family, failure_class
+    ON t.harness = f.harness AND t.task_id = f.task_id
+INNER JOIN task_last_failure AS lf
+    ON lf.harness = f.harness AND lf.task_id = f.task_id
+GROUP BY f.tool_family, f.failure_class
 HAVING tasks >= 2
 FORMAT JSONEachRow
 """
@@ -77,8 +105,8 @@ class Detector:
     subject: SubjectBuilder
 
 
-def impact(tasks: int, unclean_tasks: int) -> int:
-    return tasks + unclean_tasks
+def impact(tasks: int, causal_unclean_tasks: int) -> int:
+    return tasks + causal_unclean_tasks
 
 
 def _failure_subject(row: dict[str, Any]) -> dict[str, Any]:

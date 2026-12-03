@@ -1,6 +1,19 @@
 import { afterEach } from "bun:test";
 import childProcess from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const isolatedHome = mkdtempSync(join(tmpdir(), "dashboard-t1-home-"));
+process.env["HOME"] = isolatedHome;
+process.env["XDG_CONFIG_HOME"] = join(isolatedHome, ".config");
+process.env["XDG_DATA_HOME"] = join(isolatedHome, ".local", "share");
+process.env["XDG_STATE_HOME"] = join(isolatedHome, ".local", "state");
+process.env["XDG_CACHE_HOME"] = join(isolatedHome, ".cache");
+process.on("exit", () => {
+  rmSync(isolatedHome, { recursive: true, force: true });
+});
 
 const RULE = "TEST.t1-isolation";
 const violations: string[] = [];

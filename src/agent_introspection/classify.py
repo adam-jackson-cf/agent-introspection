@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -99,6 +100,7 @@ _SECRETS = (
 
 type Poster = Callable[[bytes, str], dict[str, Any]]
 type KeySource = Callable[[], str]
+type Clock = Callable[[], float]
 
 
 class JevUnavailableError(RuntimeError):
@@ -106,9 +108,14 @@ class JevUnavailableError(RuntimeError):
 
 
 class DecisionError(RuntimeError):
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, latency_ms: int = 0) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.latency_ms = latency_ms
+
+
+def _elapsed_ms(start: float, clock: Clock) -> int:
+    return max(0, round((clock() - start) * 1000))
 
 
 def redact(text: str) -> str:
@@ -187,7 +194,7 @@ def http_poster(
         raise RuntimeError(f"Jev returned HTTP {code}") from None
 
 
-def label(answers: dict[str, Any], cost: float) -> dict[str, Any]:
+def label(answers: dict[str, Any], cost: float, latency_ms: int = 0) -> dict[str, Any]:
     task_type = answers["task_type"]
     sentiment = answers["sentiment"]
     level = max(range(len(SENTIMENTS)), key=lambda i: sentiment["probabilities"][str(i)])
@@ -201,6 +208,7 @@ def label(answers: dict[str, Any], cost: float) -> dict[str, Any]:
         "classifier_model": JEV_PINNED_MODEL,
         "classifier_version": CLASSIFIER_VERSION,
         "cost_usd": cost,
+        "latency_ms": latency_ms,
     }
 
 
@@ -229,24 +237,33 @@ def _answers_match(answers: dict[str, Any]) -> bool:
     return True
 
 
-def decide(harness: str, prompt: str, key: str, post: Poster) -> dict[str, Any]:
+def decide(
+    harness: str,
+    prompt: str,
+    key: str,
+    post: Poster,
+    *,
+    clock: Clock = time.monotonic,
+) -> dict[str, Any]:
     state = {"harness": harness, "message": clip(redact(prompt))}
     body = json.dumps({"model": JEV_PINNED_MODEL, "state": state, "questions": QUESTIONS}).encode()
+    start = clock()
     try:
         response = post(body, key)
     except JevUnavailableError:
         raise
     except (RuntimeError, OSError, ValueError) as exc:
-        raise DecisionError("request_failed") from exc
+        raise DecisionError("request_failed", _elapsed_ms(start, clock)) from exc
+    latency_ms = _elapsed_ms(start, clock)
     if response.get("model") != JEV_PINNED_MODEL:
         raise JevUnavailableError("Jev resolved to an unexpected model; re-evaluate the questions")
     answers = response.get("answers", {})
     if not isinstance(answers, dict) or not _answers_match(answers):
-        raise DecisionError("unexpected_answers")
+        raise DecisionError("unexpected_answers", latency_ms)
     try:
-        return label(answers, float(response.get("usage", {}).get("cost", 0.0)))
+        return label(answers, float(response.get("usage", {}).get("cost", 0.0)), latency_ms)
     except (KeyError, TypeError, ValueError, IndexError) as exc:
-        raise DecisionError("unexpected_answers") from exc
+        raise DecisionError("unexpected_answers", latency_ms) from exc
 
 
 PENDING_QUERY = """
@@ -297,10 +314,17 @@ UNLABELLED: dict[str, Any] = {
     "classifier_model": JEV_PINNED_MODEL,
     "classifier_version": CLASSIFIER_VERSION,
     "cost_usd": 0.0,
+    "latency_ms": 0,
 }
 
 
-def _row(prompt: dict[str, Any], key: str, post: Poster) -> dict[str, Any]:
+def _row(
+    prompt: dict[str, Any],
+    key: str,
+    post: Poster,
+    *,
+    clock: Clock = time.monotonic,
+) -> dict[str, Any]:
     base = {
         "harness": prompt["harness"],
         "session_id": prompt["session_id"],
@@ -312,9 +336,14 @@ def _row(prompt: dict[str, Any], key: str, post: Poster) -> dict[str, Any]:
         "classified_at": datetime.now(UTC).isoformat(),
     }
     try:
-        labels = decide(prompt["harness"], prompt["prompt"], key, post)
+        labels = decide(prompt["harness"], prompt["prompt"], key, post, clock=clock)
     except DecisionError as exc:
-        return base | {"status": "failed", "reason": exc.reason} | UNLABELLED
+        return (
+            base
+            | {"status": "failed", "reason": exc.reason}
+            | UNLABELLED
+            | {"latency_ms": exc.latency_ms}
+        )
     return base | {"status": "labelled", "reason": ""} | labels
 
 

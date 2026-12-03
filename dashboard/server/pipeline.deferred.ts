@@ -12,7 +12,7 @@ const container = (): string => {
   const name = process.env[CONTAINER_SETTING];
   if (!name) {
     throw new Error(
-      `${CONTAINER_SETTING} names no ClickHouse container; run bash scripts/run-ci-quality-gates.sh install, which starts one`,
+      `${CONTAINER_SETTING} names no ClickHouse container; run bash checks/run.sh install, which starts one`,
     );
   }
   return name;

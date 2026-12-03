@@ -148,7 +148,7 @@ function OutcomeSection(props: { data: Record<string, Row[]>; count: number }) {
       <Panel
         title="Recurrence baseline"
         source="baseline_daily"
-        subtitle="Per Europe/London day: failure-cluster failures per 100 tasks, and next-prompt corrections per 100 tasks with a next-prompt label"
+        subtitle="Failure-cluster failures per 100 tasks, and next-prompt corrections per 100 tasks with a next-prompt label (UTC days)"
         signals={["intervene.post_recurrence"]}
         span={12}
       >

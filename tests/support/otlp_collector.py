@@ -1,6 +1,5 @@
 import json
 import threading
-import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,6 +8,7 @@ from typing import Any
 from agent_introspection import hooks
 
 OCCURRED = "2026-09-30T12:00:00.123456Z"
+_BLOCK_TIMEOUT_SECONDS = 30.0
 
 
 class Collector:
@@ -16,7 +16,7 @@ class Collector:
         self.bodies: list[dict[str, Any]] = []
         self.script: list[tuple[int, str]] = []
         self.default: tuple[int, str] = (200, "{}")
-        self.delay = 0.0
+        self.block: threading.Event | None = None
         self.on_request: Callable[[], None] | None = None
         collector = self
 
@@ -26,13 +26,17 @@ class Collector:
                 collector.bodies.append(json.loads(self.rfile.read(length)))
                 if collector.on_request is not None:
                     collector.on_request()
-                time.sleep(collector.delay)
+                if collector.block is not None:
+                    collector.block.wait(timeout=_BLOCK_TIMEOUT_SECONDS)
                 status, text = collector.script.pop(0) if collector.script else collector.default
                 payload = text.encode()
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    return
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
@@ -56,6 +60,8 @@ class Collector:
         ]
 
     def close(self) -> None:
+        if self.block is not None:
+            self.block.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)

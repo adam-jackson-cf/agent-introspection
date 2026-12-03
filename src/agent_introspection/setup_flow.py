@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any, Final
 
 from agent_introspection import (
-    cli_doctor,
     config_writers,
     dashboard_service,
     doctor,
@@ -65,7 +64,7 @@ class SetupOptions:
     omp: harness_config.OmpProgram = field(default_factory=harness_config.OmpProgram)
     scheduler: schedule.SchedulerHost = schedule.SYSTEM_HOST
     bun: dashboard_service.BunProgram = dashboard_service.SYSTEM_BUN
-    machine: cli_doctor.MachineAccess = cli_doctor.SYSTEM_MACHINE
+    machine: doctor.MachineAccess = doctor.SYSTEM_MACHINE
 
 
 class SetupError(RuntimeError):
@@ -229,7 +228,7 @@ def _dashboard(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
 def _doctor(options: SetupOptions) -> dict[str, Any]:
     report = doctor.report(
         doctor.Options(config_path=options.config_path),
-        cli_doctor.default_probes(options.scheduler, options.machine),
+        doctor.default_probes(options.scheduler, options.machine),
     )
     return {
         "passed": report["passed"],

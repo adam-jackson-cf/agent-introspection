@@ -186,9 +186,9 @@ export function createApp(
   };
   const { query, features } = dependencies;
   let cached: { at: number; registry: Promise<Registry> } | null = null;
-  const registry = (): Promise<Registry> => {
+  const registry = (force = false): Promise<Registry> => {
     const now = dependencies.now().getTime();
-    if (!cached || now - cached.at > REGISTRY_TTL_MS) {
+    if (force || !cached || now - cached.at > REGISTRY_TTL_MS) {
       const pending = loadRegistry(query, features);
       cached = { at: now, registry: pending };
       pending.catch(() => {
@@ -329,7 +329,8 @@ export function createApp(
 
   async function apiResponse(url: URL): Promise<Response | undefined> {
     try {
-      if (url.pathname === "/api/registry") return json(await registry());
+      if (url.pathname === "/api/registry")
+        return json(await registry(url.searchParams.get("refresh") === "1"));
       if (url.pathname === "/api/view") return await viewResponse(url);
       if (url.pathname === "/api/session") return await sessionResponse(url);
     } catch (error) {

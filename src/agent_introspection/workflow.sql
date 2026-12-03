@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS review_sessions (
     payload_hash TEXT NOT NULL CHECK (length(payload_hash) = 64),
     byte_count INTEGER NOT NULL CHECK (byte_count >= 0),
     reserved_model_budget INTEGER NOT NULL CHECK (reserved_model_budget >= 0),
-    status TEXT NOT NULL CHECK (status IN ('exported', 'imported')),
+    status TEXT NOT NULL CHECK (status IN ('exported', 'imported', 'released')),
     entity_version INTEGER NOT NULL CHECK (entity_version > 0),
     created_at TEXT NOT NULL,
     imported_at TEXT
@@ -121,9 +121,10 @@ WHEN OLD.id IS NOT NEW.id
   OR OLD.reserved_model_budget IS NOT NEW.reserved_model_budget
   OR OLD.created_at IS NOT NEW.created_at
   OR OLD.status != 'exported'
-  OR NEW.status != 'imported'
   OR OLD.imported_at IS NOT NULL
-  OR NEW.imported_at IS NULL
+  OR NEW.status NOT IN ('imported', 'released')
+  OR (NEW.status = 'imported' AND NEW.imported_at IS NULL)
+  OR (NEW.status = 'released' AND NEW.imported_at IS NOT NULL)
   OR NEW.entity_version != OLD.entity_version + 1
 BEGIN
     SELECT RAISE(ABORT, 'review session history is immutable');

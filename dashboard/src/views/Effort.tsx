@@ -204,7 +204,7 @@ export default function Effort({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily reasoning tokens by effort"
           source="daily_reasoning"
-          subtitle="Model calls (Claude Code per turn); unset means the provider default, not no reasoning"
+          subtitle="Model calls (Claude Code per turn); unset means the provider default, not no reasoning (UTC days)"
           signals={["effort.reasoning_tokens", "effort.level"]}
         >
           <DailyChart
@@ -228,7 +228,7 @@ export default function Effort({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily task mix by effort"
           source="daily_tasks"
-          subtitle="Tasks started per day"
+          subtitle="Tasks started per day (UTC days)"
           signals={["task.count", "effort.level"]}
         >
           <DailyChart

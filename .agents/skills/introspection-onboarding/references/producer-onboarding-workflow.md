@@ -73,7 +73,8 @@ without `--force`, a directory, or a missing parent directory.
 A producer that sends large volumes of internal spans or text can be filtered at the
 collector. `scripts/signoz/otel-collector-opencode-filter.yaml` drops opencode's
 plumbing spans and its SQL text; applying it changes SigNoz, so it is the user's
-decision, and its header says how to apply and revert it.
+decision (see [SigNoz scripts README](../scripts/signoz/README.md#applying-the-filter)
+to apply and revert it).
 
 ## Assess
 

@@ -92,7 +92,7 @@ export default function Tools({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily tool failure rate"
           source="daily"
-          subtitle="Failed / calls with an explicit outcome, per harness; a hollow marker has fewer outcomes than the minimum sample, and its n is in the readout"
+          subtitle="Failed / calls with an explicit outcome, per harness (UTC days); a hollow marker has fewer outcomes than the minimum sample, and its n is in the readout"
           signals={["tools.failure_rate"]}
           span={7}
         >
@@ -114,7 +114,7 @@ export default function Tools({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily tool calls"
           source="daily"
-          subtitle="Stacked by harness"
+          subtitle="Stacked by harness (UTC days)"
           signals={["tools.calls"]}
           span={5}
         >

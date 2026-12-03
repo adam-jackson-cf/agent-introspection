@@ -30,7 +30,8 @@ _STRUCTURES = {
         "classified_at DateTime64(3, 'UTC'), status String, reason String, "
         "task_type String, task_type_confidence Float32, correction Float32, "
         "correction_kind String, sentiment String, sentiment_confidence Float32, "
-        "classifier_model String, classifier_version UInt16, cost_usd Float64"
+        "classifier_model String, classifier_version UInt16, cost_usd Float64, "
+        "latency_ms UInt32"
     ),
 }
 

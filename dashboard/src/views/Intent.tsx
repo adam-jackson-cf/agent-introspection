@@ -107,7 +107,7 @@ export default function Intent({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily corrected-by-next-prompt rate"
           source="daily"
-          subtitle="Tasks whose next prompt within 10 minutes corrected the agent, per harness"
+          subtitle="Tasks whose next prompt within 10 minutes corrected the agent, per harness (UTC days)"
           signals={["intent.corrected"]}
           span={12}
         >

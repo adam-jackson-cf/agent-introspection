@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from agent_introspection.cli_common import MachineAccess
+from agent_introspection.cli.common import MachineAccess
 from agent_introspection.facts import SqlRunner
 from tests.support.clickhouse_http import clickhouse_access
 

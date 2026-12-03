@@ -220,7 +220,9 @@ function SupportRow(props: {
             <summary>How it&apos;s captured</summary>
             {route && <span>{plain(route.description)}</span>}
             <small>
-              {fmtCount(rows ?? 0)} rows on this route in the window
+              {rows === undefined
+                ? "Row count unavailable"
+                : `${fmtCount(rows)} rows on this route in the window`}
             </small>
           </details>
         )}
@@ -300,8 +302,11 @@ class Boundary extends Component<
 export const failedSources = (
   errors: Record<string, string>,
   source: string | string[] = [],
-): string[] =>
-  [source].flat().flatMap((key) => (key in errors ? [errors[key]!] : []));
+): string[] => [
+  ...new Set(
+    [source].flat().flatMap((key) => (key in errors ? [errors[key]!] : [])),
+  ),
+];
 
 export function PanelError({ messages }: { messages: string[] }) {
   return (

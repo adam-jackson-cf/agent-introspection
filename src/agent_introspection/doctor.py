@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import http.client
+import os
+import shutil
 import socket
 import time
 import urllib.error
@@ -17,9 +19,13 @@ from agent_introspection import (
     dashboard_service,
     doctor_harness,
     facts,
+    facts_backup,
     hooks,
     preflight,
+    producers,
     profiles,
+    schedule,
+    signoz_detect,
     spool,
 )
 from agent_introspection.config import (
@@ -80,6 +86,7 @@ class Options:
     drift: bool = False
     inbox: Path | None = None
     fingerprints: Path | None = None
+    backup_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,7 @@ def _open_local(url: str) -> http.client.HTTPResponse:
 type Connector = Callable[[str, int], AbstractContextManager[object]]
 type RequestOpener = Callable[[urllib.request.Request], AbstractContextManager[Any]]
 type LocalOpener = Callable[[str], AbstractContextManager[Any]]
+type DashboardOpener = Callable[[str, float], Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +131,48 @@ class Network:
 
 
 SYSTEM_NETWORK: Final = Network()
+
+
+@dataclass(frozen=True, slots=True)
+class MachineAccess:
+    network: Network = SYSTEM_NETWORK
+    signoz: signoz_detect.DetectAccess = signoz_detect.SYSTEM_DETECT
+    version: doctor_harness.VersionProbe = doctor_harness.installed_version
+    clickhouse: facts.ClickHouseAccess = facts.SYSTEM_CLICKHOUSE
+    spool: spool.SpoolAccess = spool.SYSTEM_SPOOL
+    dashboard_open: DashboardOpener | None = None
+
+
+SYSTEM_MACHINE: Final = MachineAccess()
+
+
+def _drift_report(
+    run: facts.SqlRunner, saved_dir: Path | None, services: Sequence[str]
+) -> dict[str, Any]:
+    return producers.drift_report(run, saved_dir or producers.fingerprint_dir(), services)
+
+
+def default_probes(
+    scheduler: schedule.SchedulerHost = schedule.SYSTEM_HOST,
+    machine: MachineAccess = SYSTEM_MACHINE,
+) -> Probes:
+    return Probes(
+        connect=partial(facts.runner, access=machine.clickhouse),
+        tcp_open=partial(tcp_open, network=machine.network),
+        post_json=partial(post_json, network=machine.network),
+        http_get=partial(http_get, network=machine.network),
+        schedule_status=lambda: schedule.schedule_status(scheduler),
+        spool_sync_status=lambda: schedule.spool_sync_status(scheduler),
+        dashboard_status=lambda: dashboard_service.status(scheduler),
+        detect=partial(signoz_detect.detect, access=machine.signoz),
+        drift_report=_drift_report,
+        harness=doctor_harness.HarnessProbes(
+            which=shutil.which,
+            version=machine.version,
+            environ=os.environ,
+            home=Path.home(),
+        ),
+    )
 
 
 def tcp_open(host: str, port: int, network: Network = SYSTEM_NETWORK) -> bool:
@@ -224,6 +274,7 @@ class _Doctor:
                 ("prompt_labels", self.labels_check),
                 ("dashboard", self.dashboard_check),
                 ("dashboard_service", self.dashboard_service_check),
+                ("facts_backup", self.facts_backup_check),
             )
         return (
             ("signoz", partial(_not_on_this_machine, "signoz")),
@@ -678,6 +729,55 @@ class _Doctor:
             "warn",
             f"ClickHouse at {source} answered /ping with HTTP {status}",
             _CLICKHOUSE_HTTP_FIX,
+        )
+
+    def facts_backup_check(self) -> Check:
+        if self.run is None:
+            return check("facts_backup", "info", f"not checked: {self.no_run}")
+        backup_dir = self.options.backup_dir or facts_backup.default_backup_dir()
+        try:
+            status = facts_backup.backup_status(self.run, backup_dir)
+        except (facts.FactsError, ValueError, KeyError) as exc:
+            return check(
+                "facts_backup",
+                "info",
+                f"not checked: {type(exc).__name__}",
+                "run `agent-introspection facts install` if the facts store is not set up yet",
+            )
+        if not status["needs_backup"]:
+            oldest = status["oldest_ts"]
+            detail = (
+                f"no facts history older than {status['retention_days']} days"
+                if oldest is None
+                else f"facts history starts at {oldest} (within {status['retention_days']} days)"
+            )
+            return check("facts_backup", "pass", detail)
+        if status["has_recent_backup"]:
+            return check(
+                "facts_backup",
+                "pass",
+                f"facts history starts at {status['oldest_ts']}; "
+                f"latest backup at {status['latest_backup_at']}",
+                latest_manifest=status["latest_manifest"],
+            )
+        tables = ", ".join(status["tables_past_retention"])
+        latest = status["latest_backup_at"]
+        detail = (
+            f"{tables} hold history older than {status['retention_days']} days "
+            f"(oldest {status['oldest_ts']}) and no backup exists"
+            if latest is None
+            else f"{tables} hold history older than {status['retention_days']} days "
+            f"(oldest {status['oldest_ts']}); latest backup {latest} is older than "
+            f"{status['max_age_days']} days"
+        )
+        return check(
+            "facts_backup",
+            "warn",
+            detail,
+            "run `agent-introspection facts backup` before any SigNoz upgrade or stack recreation",
+            tables_past_retention=status["tables_past_retention"],
+            oldest_ts=status["oldest_ts"],
+            latest_backup_at=latest,
         )
 
     def drift_checks(self) -> list[Check]:

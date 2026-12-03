@@ -58,6 +58,12 @@
     },
     {
       "page": "pipeline",
+      "title": "Hook spool by host",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "pipeline",
       "title": "Freshness by harness",
       "feature": "PIPE-F10",
       "removed": null
@@ -76,6 +82,24 @@
     },
     {
       "page": "pipeline",
+      "title": "Coverage summary",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "pipeline",
+      "title": "Coverage by view",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "pipeline",
+      "title": "Every cell",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "pipeline",
       "title": "Coverage grid",
       "feature": "PIPE-F13",
       "removed": null
@@ -90,6 +114,12 @@
       "page": "pipeline",
       "title": "All = Σ harnesses",
       "feature": "PIPE-F18",
+      "removed": null
+    },
+    {
+      "page": "pipeline",
+      "title": "Prompt labelling (Jev usage)",
+      "feature": null,
       "removed": null
     },
     {
@@ -256,6 +286,24 @@
     },
     {
       "page": "effort",
+      "title": "Is heavier effort cleaner or slower?",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "effort",
+      "title": "Clean completion by effort",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "effort",
+      "title": "Task duration by effort",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "effort",
       "title": "Does heavier effort earn its cost?",
       "feature": "EFF-F04",
       "removed": null
@@ -375,6 +423,12 @@
       "removed": "DC9"
     },
     {
+      "page": "tools",
+      "title": "Repeated calls",
+      "feature": null,
+      "removed": null
+    },
+    {
       "page": "friction",
       "title": "At a glance",
       "feature": "FRIC-F01",
@@ -454,6 +508,12 @@
     },
     {
       "page": "friction",
+      "title": "Failure classes in friction tasks",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "friction",
       "title": "Latest interrupted, steered, or errored tasks",
       "feature": "FRIC-F12",
       "removed": null
@@ -510,6 +570,66 @@
       "page": "guardrails",
       "title": "Daily sandbox denials",
       "feature": "GUARD-F13",
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Does the agent verify its work?",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Verification runs",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Verification runs by kind",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Failures caught in the task",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Policy refusals",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Policy-blocked tool calls",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Daily policy refusals",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Policy refusals by tool",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Who approves, and what is denied?",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "guardrails",
+      "title": "Who approves?",
+      "feature": null,
       "removed": null
     },
     {
@@ -574,6 +694,18 @@
     },
     {
       "page": "provider",
+      "title": "Output rate (last hour)",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "provider",
+      "title": "Output rate (window)",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "provider",
       "title": "Daily trend",
       "feature": "PROV-F07",
       "removed": null
@@ -592,8 +724,38 @@
     },
     {
       "page": "provider",
+      "title": "Daily output rate by model",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "provider",
       "title": "Where does provider time go?",
       "feature": "PROV-F11",
+      "removed": null
+    },
+    {
+      "page": "provider",
+      "title": "Latency, time to first token, and throughput by model",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "provider",
+      "title": "Latency and time to first token by model",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "provider",
+      "title": "Errors, retries, and conformance",
+      "feature": null,
+      "removed": null
+    },
+    {
+      "page": "provider",
+      "title": "Errors and retries",
+      "feature": null,
       "removed": null
     },
     {

@@ -16,6 +16,7 @@ DEFAULT_OTLP_ENDPOINT: Final = f"http://127.0.0.1:{OTLP_HTTP_PORT}"
 DEFAULT_CLICKHOUSE_URL: Final = "http://127.0.0.1:8123"
 DEFAULT_HARNESSES: Final = ("claude-code", "codex")
 DEFAULT_DASHBOARD_PORT: Final = 4173
+DEFAULT_DRAFTING_MODEL: Final = "gpt-5.4"
 MAX_PORT: Final = 65_535
 
 
@@ -51,6 +52,11 @@ class DashboardConfig:
     port: int = DEFAULT_DASHBOARD_PORT
 
 
+@dataclass(frozen=True, slots=True)
+class DraftingConfig:
+    model: str = DEFAULT_DRAFTING_MODEL
+
+
 class MachineRole(StrEnum):
     HOST = "host"
     ADDITIONAL = "additional"
@@ -72,6 +78,7 @@ class AppConfig:
     signoz: SigNozConfig = SigNozConfig()
     machine: MachineConfig = MachineConfig()
     dashboard: DashboardConfig = DashboardConfig()
+    drafting: DraftingConfig = DraftingConfig()
     harnesses_enabled: tuple[str, ...] = DEFAULT_HARNESSES
     hooks_otlp_logs_endpoint: str | None = None
     labels_openrouter_key_command: tuple[str, ...] | None = None
@@ -98,11 +105,13 @@ _ROOT_KEYS = frozenset({
     "labels",
     "machine",
     "dashboard",
+    "drafting",
     "experimental",
 })
 _EXPERIMENTAL_KEYS = frozenset({"intervention_outcomes"})
 _MACHINE_KEYS = frozenset({"role", "export_endpoint"})
 _DASHBOARD_KEYS = frozenset({"port"})
+_DRAFTING_KEYS = frozenset({"model"})
 _HOOKS_KEYS = frozenset({"otlp_logs_endpoint"})
 _LABELS_KEYS = frozenset({"openrouter_key_command"})
 _HARNESSES_KEYS = frozenset({"enabled"})
@@ -156,6 +165,21 @@ def _port(value: object, *, field: str) -> int:
 def _non_empty_string(value: object, *, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigurationError(f"{field} must be a non-empty string")
+    return value
+
+
+def is_valid_model_name(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and not any(char.isspace() for char in value)
+        and not value.startswith("-")
+    )
+
+
+def _model_name(value: object, *, field: str) -> str:
+    if not isinstance(value, str) or not is_valid_model_name(value):
+        raise ConfigurationError(f"{field} must be a valid model name without whitespace")
     return value
 
 
@@ -355,6 +379,8 @@ def parse_config(data: dict[str, Any]) -> AppConfig:
     _reject_unknown(set(machine), _MACHINE_KEYS, location="machine")
     dashboard = _table(data, "dashboard")
     _reject_unknown(set(dashboard), _DASHBOARD_KEYS, location="dashboard")
+    drafting = _table(data, "drafting")
+    _reject_unknown(set(drafting), _DRAFTING_KEYS, location="drafting")
     experimental = _table(data, "experimental")
     _reject_unknown(set(experimental), _EXPERIMENTAL_KEYS, location="experimental")
     defaults = AppConfig()
@@ -378,6 +404,13 @@ def parse_config(data: dict[str, Any]) -> AppConfig:
                 _port(dashboard["port"], field="dashboard.port")
                 if "port" in dashboard
                 else defaults.dashboard.port
+            )
+        ),
+        drafting=DraftingConfig(
+            model=(
+                _model_name(drafting["model"], field="drafting.model")
+                if "model" in drafting
+                else defaults.drafting.model
             )
         ),
         harnesses_enabled=_enabled_harnesses(harnesses),

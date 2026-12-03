@@ -332,29 +332,153 @@ FROM (
 );
 
 CREATE OR REPLACE VIEW introspection.model_calls AS
+WITH
+    -- Codex sampling spans (`try_run_sampling_request` -> `receiving_stream` -> usage-bearing
+    -- `handle_responses`) give per-call duration from attempt start to usage span end.
+    -- `codex_exec` and `codex_cli_rs` share this sampling span path when present and gracefully
+    -- yield NULL duration when unmatched (or for failed streams without a usage span).
+    codex_attempts AS (
+        SELECT
+            harness,
+            trace_id,
+            span_id,
+            ts AS attempt_ts,
+            toNullable(toInt64(toUnixTimestamp64Nano(ts))) AS attempt_start_ns
+        FROM introspection.spans FINAL
+        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND name = 'try_run_sampling_request'
+    ),
+    codex_streams AS (
+        SELECT
+            harness,
+            trace_id,
+            span_id,
+            parent_span_id
+        FROM introspection.spans FINAL
+        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND name = 'receiving_stream'
+    ),
+    codex_span_calls AS (
+        SELECT
+            u.harness AS harness,
+            toInt64(u.output_tokens) AS output_tokens_key,
+            u.usage_end_ns AS usage_end_ns,
+            if(
+                coalesce(a_parent.attempt_start_ns, a_asof.attempt_start_ns) IS NOT NULL,
+                toNullable(greatest(0.0, (u.usage_end_ns - coalesce(a_parent.attempt_start_ns, a_asof.attempt_start_ns)) / 1e9)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS duration_seconds
+        FROM (
+            SELECT
+                harness,
+                trace_id,
+                span_id,
+                parent_span_id,
+                ts,
+                toInt64(toUnixTimestamp64Nano(ts)) + toInt64(duration_ns) AS usage_end_ns,
+                attrs_number['gen_ai.usage.output_tokens'] AS output_tokens
+            FROM introspection.spans FINAL
+            WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                AND name = 'handle_responses'
+                AND mapContains(attrs_number, 'gen_ai.usage.input_tokens')
+                AND mapContains(attrs_number, 'gen_ai.usage.output_tokens')
+                AND attrs_number['gen_ai.usage.output_tokens'] >= 0
+        ) AS u
+        LEFT JOIN codex_streams AS rs
+            ON rs.harness = u.harness AND rs.trace_id = u.trace_id AND rs.span_id = u.parent_span_id
+        LEFT JOIN codex_attempts AS a_parent
+            ON a_parent.harness = u.harness AND a_parent.trace_id = u.trace_id AND a_parent.span_id = rs.parent_span_id
+        ASOF LEFT JOIN codex_attempts AS a_asof
+            ON a_asof.harness = u.harness AND a_asof.trace_id = u.trace_id AND u.ts >= a_asof.attempt_ts
+        WHERE coalesce(a_parent.attempt_start_ns, a_asof.attempt_start_ns) IS NOT NULL
+    ),
+    codex_responses AS (
+        SELECT
+            ts,
+            harness,
+            attrs_string['conversation.id'] AS session_id,
+            attrs_string['model'] AS model,
+            if(attrs_string['error.message'] = '', 'succeeded', 'failed') AS outcome,
+            multiIf(
+                attrs_string['error.message'] = '', '',
+                startsWith(attrs_string['error.message'], 'stream disconnected before completion'), 'stream_disconnect',
+                'error'
+            ) AS error_class,
+            if(
+                mapContains(attrs_number, 'ttft_ms'),
+                toNullable(greatest(0.0, attrs_number['ttft_ms'] / 1000)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS raw_ttft_seconds,
+            if(
+                mapContains(attrs_number, 'output_token_count'),
+                toNullable(attrs_number['output_token_count']),
+                toFloat64OrNull(attrs_string['output_token_count'])
+            ) AS output_tokens,
+            toInt64(coalesce(
+                if(
+                    mapContains(attrs_number, 'output_token_count'),
+                    toNullable(attrs_number['output_token_count']),
+                    toFloat64OrNull(attrs_string['output_token_count'])
+                ),
+                -1
+            )) AS output_tokens_key,
+            toNullable(toUInt8(startsWith(attrs_string['error.message'], 'stream disconnected before completion'))) AS stream_disconnect,
+            log_id AS source_id,
+            toInt64(toUnixTimestamp64Nano(ts)) AS log_ts_ns
+        FROM introspection.logs FINAL
+        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND event_name = 'codex.sse_event'
+            AND attrs_string['event.kind'] = 'response.completed'
+    ),
+    codex_calls AS (
+        SELECT
+            r.ts AS ts,
+            r.harness AS harness,
+            r.session_id AS session_id,
+            'OpenAI' AS provider,
+            r.model AS model,
+            '' AS response_model,
+            r.outcome AS outcome,
+            r.error_class AS error_class,
+            multiIf(
+                sb.duration_seconds IS NOT NULL AND (r.log_ts_ns - sb.usage_end_ns) <= 3000000000
+                    AND (sa.duration_seconds IS NULL OR (r.log_ts_ns - sb.usage_end_ns) <= (sa.usage_end_ns - r.log_ts_ns)),
+                sb.duration_seconds,
+                sa.duration_seconds IS NOT NULL AND (sa.usage_end_ns - r.log_ts_ns) <= 3000000000,
+                sa.duration_seconds,
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS duration_seconds,
+            r.raw_ttft_seconds AS raw_ttft_seconds,
+            r.output_tokens AS output_tokens,
+            CAST(NULL, 'Nullable(UInt16)') AS attempt,
+            r.stream_disconnect AS stream_disconnect,
+            r.source_id AS source_id
+        FROM codex_responses AS r
+        ASOF LEFT JOIN codex_span_calls AS sb
+            ON sb.harness = r.harness AND sb.output_tokens_key = r.output_tokens_key AND r.log_ts_ns >= sb.usage_end_ns
+        ASOF LEFT JOIN codex_span_calls AS sa
+            ON sa.harness = r.harness AND sa.output_tokens_key = r.output_tokens_key AND r.log_ts_ns <= sa.usage_end_ns
+    )
 SELECT
     ts,
     harness,
-    attrs_string['conversation.id'] AS session_id,
-    'OpenAI' AS provider,
-    attrs_string['model'] AS model,
-    '' AS response_model,
-    if(attrs_string['error.message'] = '', 'succeeded', 'failed') AS outcome,
-    multiIf(
-        attrs_string['error.message'] = '', '',
-        startsWith(attrs_string['error.message'], 'stream disconnected before completion'), 'stream_disconnect',
-        'error'
-    ) AS error_class,
-    CAST(NULL, 'Nullable(Float64)') AS duration_seconds,
-    if(mapContains(attrs_number, 'ttft_ms'), toNullable(attrs_number['ttft_ms'] / 1000), NULL) AS ttft_seconds,
-    if(mapContains(attrs_number, 'output_token_count'), toNullable(attrs_number['output_token_count']), toFloat64OrNull(attrs_string['output_token_count'])) AS output_tokens,
-    CAST(NULL, 'Nullable(UInt16)') AS attempt,
-    toNullable(toUInt8(startsWith(attrs_string['error.message'], 'stream disconnected before completion'))) AS stream_disconnect,
-    log_id AS source_id
-FROM introspection.logs FINAL
-WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-    AND event_name = 'codex.sse_event'
-    AND attrs_string['event.kind'] = 'response.completed'
+    session_id,
+    provider,
+    model,
+    response_model,
+    outcome,
+    error_class,
+    duration_seconds,
+    if(
+        raw_ttft_seconds IS NOT NULL AND (duration_seconds IS NULL OR raw_ttft_seconds < duration_seconds),
+        raw_ttft_seconds,
+        CAST(NULL, 'Nullable(Float64)')
+    ) AS ttft_seconds,
+    output_tokens,
+    attempt,
+    stream_disconnect,
+    source_id
+FROM codex_calls
 UNION ALL
 SELECT
     ts,
@@ -470,8 +594,14 @@ SELECT
         windowed_signature = '',
         '',
         replaceRegexpOne(replaceRegexpOne(trimBoth(replaceRegexpAll(
-            replaceRegexpAll(substringUTF8(windowed_signature, 1, 80), '\'[^\']*\'|"[^"]*"|`[^`]*`', '\'…\''),
-            '[^\\s:\'"(),]*/[^\\s:\'"(),]+', '<path>'
+            replaceRegexpAll(
+                replaceRegexpAll(
+                    replaceRegexpAll(substringUTF8(windowed_signature, 1, 80), '/(?:Users|home)/[^/\\s:\'"(),]+|/root($|[/\\s:\'"(),])', '~\\1'),
+                    '[0-9a-f]{8,}|\\d+', 'N'
+                ),
+                '\'[^\'/]*\'|"[^"/]*"|`[^`/]*`', '\'…\''
+            ),
+            '[^\\s:\'"(),]*/([^\\s:\'"(),/]+)', '<path>/\\1'
         )), '^\\(eval\\):(\\w+:)?N: ', ''), '^=+\\w* not found$', '')
     ) AS failure_class
 FROM (

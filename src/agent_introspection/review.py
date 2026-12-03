@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
+from agent_introspection.config import DEFAULT_DRAFTING_MODEL, is_valid_model_name
 from agent_introspection.json_types import JsonMapping
 
 PURPOSE = "proposal"
-PROPOSAL_MODEL = "gpt-5.5"
+PROPOSAL_MODEL = DEFAULT_DRAFTING_MODEL
 PROPOSAL_EFFORT = "high"
 SCHEMA_VERSION = 1
 
@@ -120,14 +121,22 @@ def _token_usage(provenance: dict[str, Any]) -> TokenUsage:
     )
 
 
+def _validated_model(model: str) -> str:
+    if not is_valid_model_name(model):
+        raise ValueError("drafting model must be a valid model name without whitespace")
+    return model
+
+
 def create_review_session(
     connection: sqlite3.Connection,
     *,
     candidates: list[dict[str, Any]],
     reserved_model_budget: int,
     batch_id: str | None = None,
+    model: str = PROPOSAL_MODEL,
 ) -> ReviewEnvelope:
     limits = PROPOSAL_LIMITS
+    requested_model = _validated_model(model)
     if not 0 < len(candidates) <= limits.items_per_call:
         raise ValueError(f"candidate count per call must be between 1 and {limits.items_per_call}")
     ids = tuple(str(candidate["id"]) for candidate in candidates)
@@ -144,7 +153,7 @@ def create_review_session(
         batch_id=batch_id or str(uuid.uuid4()),
         nonce=secrets.token_urlsafe(32),
         schema_version=SCHEMA_VERSION,
-        requested_model=PROPOSAL_MODEL,
+        requested_model=requested_model,
         requested_effort=PROPOSAL_EFFORT,
         ordered_candidate_ids=ids,
         payload_hash=hashlib.sha256(raw).hexdigest(),
@@ -177,7 +186,7 @@ def create_review_session(
                 envelope.nonce,
                 envelope.schema_version,
                 PURPOSE,
-                PROPOSAL_MODEL,
+                envelope.requested_model,
                 PROPOSAL_EFFORT,
                 json.dumps(ids),
                 envelope.payload_hash,
@@ -195,6 +204,36 @@ def create_review_session(
             (str(uuid.uuid4()), envelope.session_id, reserved_model_budget, now),
         )
     return envelope
+
+
+def release_review_session(connection: sqlite3.Connection, session_id: str) -> bool:
+    now = datetime.now(UTC).isoformat()
+    with connection:
+        row = connection.execute(
+            "SELECT status, reserved_model_budget FROM review_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        if row is None or row[0] != "exported":
+            return False
+        cursor = connection.execute(
+            """
+            UPDATE review_sessions
+            SET status = 'released', entity_version = entity_version + 1
+            WHERE id = ? AND status = 'exported'
+            """,
+            (session_id,),
+        )
+        if cursor.rowcount == 0:
+            return False
+        connection.execute(
+            """
+            INSERT INTO model_budget_ledger (
+                id, review_session_id, entry_type, amount, created_at
+            ) VALUES (?, ?, 'released', ?, ?)
+            """,
+            (str(uuid.uuid4()), session_id, -int(row[1]), now),
+        )
+    return True
 
 
 def _required_output_fields(document: dict[str, Any]) -> None:
@@ -237,6 +276,8 @@ def _validate_output_identity(document: dict[str, Any], row: sqlite3.Row) -> Non
     for key, value in expected.items():
         if document[key] != value:
             raise ValueError(f"model output {key} mismatch")
+    if row[7] == "released":
+        raise ValueError("review session has already been released")
     if row[7] != "exported":
         raise ValueError("review session has already been imported")
 

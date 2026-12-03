@@ -63,6 +63,7 @@ class CapabilityClaim:
     evidence: str
     route: str = ""
     lacks: tuple[str, ...] = ()
+    not_applicable: tuple[str, ...] = ()
 
 
 class HiddenSignal(TypedDict):
@@ -197,8 +198,12 @@ def statuses_for(
         claim = claims.get(capability)
         if claim is None:
             statuses[capability] = "unverified"
+        elif signal in claim.not_applicable:
+            statuses[capability] = "not_applicable"
+        elif signal in claim.lacks:
+            statuses[capability] = "missing"
         else:
-            statuses[capability] = "missing" if signal in claim.lacks else claim.status
+            statuses[capability] = claim.status
     return statuses
 
 

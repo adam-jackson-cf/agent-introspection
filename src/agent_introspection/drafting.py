@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -11,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_introspection import candidates
+from agent_introspection.config import is_valid_model_name
 from agent_introspection.facts import SqlRunner
 from agent_introspection.interventions import CANONICAL_TIER_LABELS, InterventionType
 from agent_introspection.proposals import (
@@ -27,6 +30,7 @@ from agent_introspection.review import (
     PROPOSAL_LIMITS,
     PROPOSAL_MODEL,
     import_model_output,
+    release_review_session,
     validate_model_output,
 )
 
@@ -51,6 +55,7 @@ class CodexResult:
 
 
 type CodexRunner = Callable[[list[str], str], CodexResult]
+type BinaryLocator = Callable[[str], str | None]
 
 
 def run_codex(command: list[str], prompt: str) -> CodexResult:
@@ -68,18 +73,28 @@ def run_codex(command: list[str], prompt: str) -> CodexResult:
     return CodexResult(completed.returncode, completed.stdout, completed.stderr)
 
 
-def codex_command(cwd: Path, schema_path: str) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class CodexAccess:
+    run: CodexRunner = run_codex
+    locate: BinaryLocator = shutil.which
+
+
+SYSTEM_CODEX = CodexAccess()
+
+
+def codex_command(cwd: Path, schema_path: str, model: str = PROPOSAL_MODEL) -> list[str]:
     overrides = [item for value in TELEMETRY_OFF for item in ("-c", value)]
     return [
         "codex",
         "exec",
         "--model",
-        PROPOSAL_MODEL,
+        model,
         "-c",
         f'model_reasoning_effort="{PROPOSAL_EFFORT}"',
         *overrides,
         "--sandbox",
         "read-only",
+        "--skip-git-repo-check",
         "-C",
         str(cwd),
         "--json",
@@ -261,12 +276,18 @@ def build_prompt(review: dict[str, Any]) -> str:
     )
 
 
+def _usable_directory(path: Path) -> bool:
+    return path.is_dir() and os.access(path, os.R_OK | os.X_OK)
+
+
 def working_directory(review: dict[str, Any], fallback: Path) -> Path:
     for candidate in review["payload"]["candidates"]:
         for entry in candidate.get("evidence", {}).get("workdirs", []):
-            path = Path(str(entry.get("workdir", ""))).expanduser()
-            if entry.get("workdir") and path.is_dir():
-                return path
+            raw = entry.get("workdir")
+            if raw:
+                path = Path(str(raw)).expanduser()
+                if _usable_directory(path):
+                    return path
     return fallback
 
 
@@ -308,7 +329,7 @@ def parse_events(stdout: str) -> CodexRun:
     return run
 
 
-def provenance(run: CodexRun) -> dict[str, Any]:
+def provenance(run: CodexRun, model: str = PROPOSAL_MODEL) -> dict[str, Any]:
     if not run.thread_id:
         raise DraftingError("codex exec reported no thread id")
     input_tokens = run.usage.get("input_tokens")
@@ -316,7 +337,7 @@ def provenance(run: CodexRun) -> dict[str, Any]:
     if input_tokens is None or output_tokens is None:
         raise DraftingError("codex exec reported no token usage")
     return {
-        "model": PROPOSAL_MODEL,
+        "model": model,
         "effort": PROPOSAL_EFFORT,
         "trace_id": run.thread_id,
         "token_count": input_tokens + output_tokens,
@@ -355,6 +376,30 @@ class DraftRequest:
     reserved_model_budget: int
     batch_id: str | None = None
     dry_run: bool = False
+    model: str = PROPOSAL_MODEL
+
+
+def _resolve_codex(codex: CodexRunner | CodexAccess) -> CodexAccess:
+    if isinstance(codex, CodexAccess):
+        return codex
+    return CodexAccess(run=codex, locate=lambda _name: "/fake/codex")
+
+
+def _validate_model(model: str) -> str:
+    if not is_valid_model_name(model):
+        raise ValueError("drafting model must be a valid model name without whitespace")
+    return model
+
+
+def _validate_working_directory(cwd: Path) -> Path:
+    if not _usable_directory(cwd):
+        raise DraftingError(f"drafting working directory is not an accessible directory: {cwd}")
+    return cwd
+
+
+def _validate_codex_binary(locate: BinaryLocator) -> None:
+    if locate("codex") is None:
+        raise DraftingError("codex executable not found on PATH")
 
 
 def _export(
@@ -365,6 +410,7 @@ def _export(
         run,
         reserved_model_budget=request.reserved_model_budget,
         batch_id=request.batch_id,
+        model=request.model,
     )
 
 
@@ -380,7 +426,8 @@ def _dry_run(
     if exported["status"] != "exported":
         return exported
     review = exported["review"]
-    command = codex_command(working_directory(review, fallback_cwd), SCHEMA_PLACEHOLDER)
+    cwd = _validate_working_directory(working_directory(review, fallback_cwd))
+    command = codex_command(cwd, SCHEMA_PLACEHOLDER, review["requested_model"])
     return {
         "status": "dry_run",
         "review": review,
@@ -407,29 +454,24 @@ def _output_document(result: CodexResult, parsed: CodexRun) -> dict[str, Any]:
     return document
 
 
-def draft(
+def _execute_draft(
     connection: sqlite3.Connection,
-    run: SqlRunner,
-    request: DraftRequest,
-    *,
-    codex: CodexRunner = run_codex,
-    fallback_cwd: Path | None = None,
+    review: dict[str, Any],
+    cwd: Path,
+    access: CodexAccess,
 ) -> dict[str, Any]:
-    cwd_fallback = fallback_cwd or Path.cwd()
-    if request.dry_run:
-        return _dry_run(connection, run, request, cwd_fallback)
-    exported = _export(connection, run, request)
-    if exported["status"] != "exported":
-        return exported
-    review = exported["review"]
-    cwd = working_directory(review, cwd_fallback)
+    _validate_working_directory(cwd)
+    requested_model = str(review["requested_model"])
     with tempfile.TemporaryDirectory(prefix="agent-introspection-draft-") as directory:
         schema_path = Path(directory) / "output-schema.json"
         schema_path.write_text(json.dumps(output_schema(review)))
-        result = codex(codex_command(cwd, str(schema_path)), build_prompt(review))
+        result = access.run(
+            codex_command(cwd, str(schema_path), requested_model),
+            build_prompt(review),
+        )
     parsed = parse_events(result.stdout)
     document = _output_document(result, parsed)
-    model_provenance = provenance(parsed)
+    model_provenance = provenance(parsed, model=requested_model)
     proposal_ids = import_proposals(connection, document, model_provenance)
     return {
         "status": "created",
@@ -439,3 +481,33 @@ def draft(
         "trace_id": model_provenance["trace_id"],
         "token_count": model_provenance["token_count"],
     }
+
+
+def draft(
+    connection: sqlite3.Connection,
+    run: SqlRunner,
+    request: DraftRequest,
+    *,
+    codex: CodexRunner | CodexAccess = SYSTEM_CODEX,
+    fallback_cwd: Path | None = None,
+) -> dict[str, Any]:
+    access = _resolve_codex(codex)
+    _validate_model(request.model)
+    _validate_codex_binary(access.locate)
+    cwd_fallback = fallback_cwd or Path.cwd()
+    if request.dry_run:
+        return _dry_run(connection, run, request, cwd_fallback)
+    exported = _export(connection, run, request)
+    if exported["status"] != "exported":
+        return exported
+    review = exported["review"]
+    imported = False
+    try:
+        outcome = _execute_draft(
+            connection, review, working_directory(review, cwd_fallback), access
+        )
+        imported = True
+        return outcome
+    finally:
+        if not imported:
+            release_review_session(connection, review["session_id"])

@@ -178,19 +178,26 @@ def age(seconds: float) -> str:
     return f"{minutes // (24 * 60)} d"
 
 
-def _run_version(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+def _run_version(
+    argv: Sequence[str], timeout: float = VERSION_TIMEOUT_SECONDS
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
-        timeout=VERSION_TIMEOUT_SECONDS,
+        timeout=timeout,
         check=False,
     )
 
 
-def installed_version(argv: Sequence[str], run: VersionRunner = _run_version) -> str:
-    completed = run(argv)
+def installed_version(
+    argv: Sequence[str],
+    run: VersionRunner | None = None,
+    *,
+    timeout: float = VERSION_TIMEOUT_SECONDS,
+) -> str:
+    completed = _run_version(argv, timeout=timeout) if run is None else run(argv)
     match = _VERSION.search(completed.stdout) or _VERSION.search(completed.stderr)
     return match.group(0) if match else ""
 

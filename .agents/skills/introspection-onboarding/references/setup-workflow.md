@@ -41,7 +41,8 @@ On its own, a Foundry install publishes the
 OTLP ports 4317 and 4318 and the UI port 8080 on all interfaces, and does not publish
 ClickHouse's HTTP port 8123. The override, which the guided install applies, publishes
 all four on `127.0.0.1` only and needs Docker Compose 2.24.4 or later. For a
-`deploy/docker` install, rename its three service keys first (its header says how).
+`deploy/docker` install, rename its three service keys first (see
+[SigNoz scripts README](../scripts/signoz/README.md#applying-the-override)).
 
 ## Steps
 
