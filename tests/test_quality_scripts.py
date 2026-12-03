@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import select
 import shutil
+import signal
 import stat
 import subprocess
+import sys
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -160,3 +164,43 @@ def test_the_fix_script_formats_tracked_typescript_outside_the_dashboard(gate_re
     assert (
         _calls(gate_repo)[-1] == "bun dashboard/node_modules/.bin/prettier --write gates/lister.ts"
     )
+
+
+def test_budget_sigterm_reaps_worker_and_kills_remaining_group() -> None:
+    worker = (
+        "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]], check=True)"
+    )
+    descendant = (
+        "import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "print(os.getppid(), flush=True); signal.pause()"
+    )
+    command = [
+        sys.executable,
+        "-m",
+        "gates.budget",
+        "30",
+        "test",
+        sys.executable,
+        "-c",
+        worker,
+        descendant,
+    ]
+    with subprocess.Popen(command, cwd=_SCRIPTS.parent, stdout=subprocess.PIPE) as budget:
+        assert budget.stdout is not None
+        worker_pid = None
+        try:
+            ready, _, _ = select.select([budget.stdout], [], [], 5)
+            assert ready, "worker group did not start"
+            worker_pid = int(budget.stdout.readline())
+            budget.terminate()
+            # The inherited pipe stays open while any member of the group survives.
+            budget.communicate(timeout=5)
+            assert budget.returncode == 143
+            with pytest.raises(ProcessLookupError):
+                os.kill(worker_pid, 0)
+        finally:
+            if worker_pid is not None:
+                with suppress(ProcessLookupError):
+                    os.killpg(worker_pid, signal.SIGKILL)
+            if budget.poll() is None:
+                budget.kill()
