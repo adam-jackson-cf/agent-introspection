@@ -28,6 +28,7 @@ t2_selection=(-m "$t2_tier")
 deferred_selection=(-m "$deferred_tier")
 bun_deferred_globs=('dashboard/*.deferred.ts' 'dashboard/**/*.deferred.ts')
 clickhouse_container=agent-introspection-test-clickhouse
+bun_lock_stamp=dashboard/node_modules/.bun-lock.sha256
 
 static_checks=(
   lock_parity
@@ -198,9 +199,26 @@ gate_dashboard_format() { bun run --cwd dashboard format:check; }
 gate_dashboard_build() { bun run --cwd dashboard build; }
 
 prepare() {
+  local bun_lock_digest
   uv sync --locked --dev
   uv lock --check
+  bun_lock_digest="$(shasum -a 256 <dashboard/bun.lock)"
+  rm -f "$bun_lock_stamp"
   bun install --cwd dashboard --frozen-lockfile
+  printf '%s\n' "$bun_lock_digest" >"$bun_lock_stamp"
+}
+
+verify_prepared() {
+  local bun_lock_digest
+  if ! uv sync --locked --dev --check --offline; then
+    echo 'Python dependencies are out of sync with uv.lock. Run: bash scripts/install-quality-gates.sh' >&2
+    return 1
+  fi
+  if ! bun_lock_digest="$(shasum -a 256 <dashboard/bun.lock)" \
+    || [[ ! -r "$bun_lock_stamp" || $(<"$bun_lock_stamp") != "$bun_lock_digest" ]]; then
+    echo 'Dashboard dependencies are missing or out of sync with dashboard/bun.lock. Run: bash scripts/install-quality-gates.sh' >&2
+    return 1
+  fi
 }
 
 prepare_if_online() {
@@ -362,8 +380,14 @@ case "$mode" in
       uv_options=(--locked --no-sync)
     fi
     case "$tier" in
-      commit) run_commit ;;
-      ci) uv_run python -m gates.budget 300 CI bash "${BASH_SOURCE[0]}" --run-ci "$@" ;;
+      commit)
+        verify_prepared
+        run_commit
+        ;;
+      ci)
+        verify_prepared
+        uv_run python -m gates.budget 300 CI bash "${BASH_SOURCE[0]}" --run-ci "$@"
+        ;;
       *)
         usage >&2
         exit 2
