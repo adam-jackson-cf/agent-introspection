@@ -74,8 +74,8 @@ def test_install_drops_the_removed_attribution_objects_after_the_refreshers() ->
 
 def test_no_select_reads_the_agent_introspection_service_without_a_family_filter() -> None:
     for name in ("select_logs.sql", "select_spans.sql"):
-        assert "agent-introspection" not in facts._sql(name)
-    select = facts._sql("select_hook_events.sql")
+        assert "agent-introspection" not in facts.render_select(name, "1")
+    select = facts.render_select("select_hook_events.sql", "1")
     assert select.count("'agent-introspection'") == 1
     assert select.count("attributes_string['event.name']") == 1
     assert select.count("JSONExtractString(body, 'schema')") == 1

@@ -3,6 +3,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s static|t1|t2|lever|install|hook|prepare\n       %s check <name> [path ...]\n' "$0" "$0"
+  printf '       %s --prepare-only\n       %s --tier commit|ci [--skip-audit]\n' "$0" "$0"
 }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,6 +11,13 @@ cd "$repo_root"
 export PYTHONDONTWRITEBYTECODE=1
 
 fixtures_exclude=':(exclude)tests/fixtures/**'
+uv_options=()
+offline=0
+if [[ "${CI_GATE_OFFLINE:-0}" == 1 || "${UV_OFFLINE:-0}" == 1 ]]; then
+  offline=1
+  export UV_OFFLINE=1
+  uv_options=(--offline --no-sync)
+fi
 
 hook_modes=(static t1 t2)
 t1_tier='not boundary and not deferred'
@@ -26,6 +34,7 @@ static_checks=(
   ruff_format
   ruff
   mypy
+  architecture
   oxlint
   markdownlint
   prettier
@@ -35,6 +44,8 @@ static_checks=(
   dashboard_format
   dashboard_build
 )
+
+uv_run() { uv run ${uv_options[@]+"${uv_options[@]}"} "$@"; }
 
 tracked() {
   local file
@@ -46,7 +57,7 @@ tracked() {
 }
 
 python_scope() {
-  uv run python -B -m gates.python_quality.scope
+  uv_run python -B -m gates.python_quality.scope
 }
 
 shell_scope() {
@@ -87,9 +98,9 @@ scan() {
 
 gate_lock_parity() {
   if (($#)); then
-    uv run python -m gates.dependency.lock_parity "$@"
+    uv_run python -m gates.dependency.lock_parity "$@"
   else
-    uv run python -m gates.dependency.lock_parity --exclude "$fixtures_exclude" .
+    uv_run python -m gates.dependency.lock_parity --exclude "$fixtures_exclude" .
   fi
 }
 gate_ruff_format() {
@@ -98,7 +109,7 @@ gate_ruff_format() {
     scan python_scope
     files=("${scanned[@]}")
   }
-  uv run ruff format --check --no-cache "${files[@]}"
+  uv_run ruff format --check --no-cache "${files[@]}"
 }
 
 gate_ruff() {
@@ -107,19 +118,21 @@ gate_ruff() {
     scan python_scope
     files=("${scanned[@]}")
   }
-  uv run ruff check --no-fix --no-cache "${files[@]}"
+  uv_run ruff check --no-fix --no-cache "${files[@]}"
 }
 
 gate_mypy() {
-  uv run mypy --cache-dir /dev/null "$@"
+  uv_run mypy --cache-dir /dev/null "$@"
   if (($# == 0)); then
     local file
     scan tracked '.agents/skills/*/scripts/*.py'
     for file in ${scanned[@]+"${scanned[@]}"}; do
-      uv run mypy --cache-dir /dev/null "$file"
+      uv_run mypy --cache-dir /dev/null "$file"
     done
   fi
 }
+
+gate_architecture() { uv_run python -m gates.python_quality.architecture "$@"; }
 
 gate_oxlint() {
   local files=("$@")
@@ -136,7 +149,7 @@ gate_markdownlint() {
     scan tracked '*.md' '*.markdown'
     files=("${scanned[@]}")
   }
-  bunx --bun markdownlint-cli2@0.23.2 "${files[@]}"
+  dashboard_tool markdownlint-cli2 "${files[@]}"
 }
 
 gate_prettier() {
@@ -169,7 +182,7 @@ gate_shellcheck() {
     scan shell_scope
     files=("${scanned[@]}")
   }
-  uv run shellcheck --format=gcc "${files[@]}"
+  uv_run shellcheck --format=gcc "${files[@]}"
 }
 
 gate_shfmt() {
@@ -178,7 +191,7 @@ gate_shfmt() {
     scan shell_scope
     files=("${scanned[@]}")
   }
-  uv run shfmt --diff "${files[@]}"
+  uv_run shfmt --diff "${files[@]}"
 }
 
 gate_dashboard_format() { bun run --cwd dashboard format:check; }
@@ -187,8 +200,13 @@ gate_dashboard_build() { bun run --cwd dashboard build; }
 prepare() {
   uv sync --locked --dev
   uv lock --check
-  uv run pre-commit install
   bun install --cwd dashboard --frozen-lockfile
+}
+
+prepare_if_online() {
+  if ((offline == 0)); then
+    prepare
+  fi
 }
 
 run_static() {
@@ -198,17 +216,94 @@ run_static() {
   done
 }
 
-run_t1() (
+check_dashboard_coverage() {
+  # Bun 1.3 applies coverageThreshold per file. Enforce aggregate LCOV counters.
+  awk -F: '
+    /^(FNF|FNH|LF|LH):/ { total[$1] += $2 }
+    END {
+      if (!total["FNF"] || !total["LF"]) {
+        print "Dashboard coverage report has no function or line counts" > "/dev/stderr"
+        exit 1
+      }
+      functions = 100 * total["FNH"] / total["FNF"]
+      lines = 100 * total["LH"] / total["LF"]
+      printf "Dashboard coverage: %.2f%% functions (floor 60%%), %.2f%% lines (floor 39%%)\n", functions, lines
+      exit (functions < 60 || lines < 39)
+    }
+  ' "$1"
+}
+
+run_covered_tests() (
   local coverage_dir
   coverage_dir="$(mktemp -d)"
   trap 'rm -rf "$coverage_dir"' EXIT
-  COVERAGE_FILE="$coverage_dir/.coverage" uv run pytest -p no:cacheprovider \
-    --cov=agent_introspection --cov-report= "${t1_selection[@]}"
-  bun run --cwd dashboard test
+  COVERAGE_FILE="$coverage_dir/.coverage" uv_run pytest -p no:cacheprovider \
+    --cov=agent_introspection --cov-report=term:skip-covered --durations=5 "$@"
+  bun run --cwd dashboard test --coverage --coverage-reporter=lcov --coverage-dir="$coverage_dir"
+  check_dashboard_coverage "$coverage_dir/lcov.info"
 )
 
+run_t1() { run_covered_tests "${t1_selection[@]}"; }
+
 run_t2() {
-  uv run pytest -p no:cacheprovider "${t2_selection[@]}"
+  uv_run pytest -p no:cacheprovider "${t2_selection[@]}" "$@"
+}
+
+staged_changes() { git diff --cached --name-only --no-renames -z --; }
+
+run_affected_t2() {
+  local file status=0
+  local tests=()
+  scan staged_changes
+  for file in ${scanned[@]+"${scanned[@]}"}; do
+    case "$file" in
+      # These test modules also supply fixtures or are run by other test modules.
+      tests/test_drafting.py | tests/test_proposals.py | tests/test_quality_scripts.py)
+        run_t2
+        return
+        ;;
+      tests/test_*.py | tests/journeys/test_*.py)
+        if [[ -f "$file" ]]; then
+          tests+=("$file")
+        else
+          run_t2
+          return
+        fi
+        ;;
+      *.md | *.markdown) ;;
+      *)
+        run_t2
+        return
+        ;;
+    esac
+  done
+  if ((${#tests[@]})); then
+    # Inspect pytest's exit code explicitly for a test file with no T2 cases.
+    # shellcheck disable=SC2310
+    run_t2 "${tests[@]}" || status=$?
+    [[ "$status" == 5 ]] || return "$status"
+  fi
+}
+
+run_commit() {
+  local untracked
+  untracked="$(git ls-files --others --exclude-standard)"
+  if ! git diff --quiet --ignore-submodules=none -- \
+    || [[ -n "$untracked" ]]; then
+    echo 'Commit gate requires a staged-only tree. Stage or set aside unstaged and untracked files.' >&2
+    return 1
+  fi
+  run_static
+  uv_run python -m gates.budget 120 T1 bash "${BASH_SOURCE[0]}" --run-t1
+  run_affected_t2
+}
+
+run_ci() {
+  run_static
+  run_covered_tests -m "not ($deferred_tier)"
+  if ((offline == 0)) && [[ "${1:-}" != --skip-audit ]]; then
+    bash scripts/audit-dependencies.sh
+  fi
 }
 
 start_test_clickhouse() {
@@ -234,13 +329,13 @@ start_test_clickhouse() {
   export AGENT_INTROSPECTION_TEST_CLICKHOUSE="$clickhouse_container"
 }
 
-gate_lever_isolation() { uv run python -m gates.lever_isolation "$@"; }
+gate_lever_isolation() { uv_run python -m gates.lever_isolation "$@"; }
 
 run_lever() { gate_lever_isolation --repo .; }
 
 run_install() {
   start_test_clickhouse
-  uv run pytest -p no:cacheprovider "${deferred_selection[@]}"
+  uv_run pytest -p no:cacheprovider "${deferred_selection[@]}"
   scan tracked "${bun_deferred_globs[@]}"
   if ((${#scanned[@]} == 0)); then
     echo 'No deferred dashboard tests found' >&2
@@ -256,12 +351,42 @@ run_install() {
 mode="$1"
 shift
 case "$mode" in
+  --tier)
+    if (($# < 1 || $# > 2)) || [[ "${2:---skip-audit}" != --skip-audit ]]; then
+      usage >&2
+      exit 2
+    fi
+    tier="$1"
+    shift
+    if ((offline == 0)); then
+      uv_options=(--locked --no-sync)
+    fi
+    case "$tier" in
+      commit) run_commit ;;
+      ci) uv_run python -m gates.budget 300 CI bash "${BASH_SOURCE[0]}" --run-ci "$@" ;;
+      *)
+        usage >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  --run-t1 | --run-ci)
+    # This worker runs inside the budget supervisor's process group.
+    if ((offline == 0)); then
+      uv_options=(--locked --no-sync)
+    fi
+    if [[ "$mode" == --run-t1 ]]; then
+      run_t1
+    else
+      run_ci "$@"
+    fi
+    ;;
   static | t1 | t2 | lever)
     (($# == 0)) || {
       usage >&2
       exit 2
     }
-    prepare
+    prepare_if_online
     "run_$mode"
     ;;
   install)
@@ -269,22 +394,29 @@ case "$mode" in
       usage >&2
       exit 2
     }
-    prepare
+    prepare_if_online
     run_install
     ;;
-  prepare)
+  prepare | --prepare-only)
     (($# == 0)) || {
       usage >&2
       exit 2
     }
+    if ((offline)); then
+      echo 'Preparation requires network access. Prepare dependencies before entering offline mode.' >&2
+      exit 2
+    fi
     prepare
+    if [[ "$mode" == prepare ]] && ! git config --get core.hooksPath >/dev/null; then
+      uv_run pre-commit install
+    fi
     ;;
   hook)
     (($# == 0)) || {
       usage >&2
       exit 2
     }
-    prepare
+    prepare_if_online
     for mode in "${hook_modes[@]}"; do
       "run_$mode"
     done

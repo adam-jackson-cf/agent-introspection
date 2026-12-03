@@ -1,55 +1,16 @@
-name: CI quality gates
+name: T3 ClickHouse quality gates
 
 on:
-  pull_request:
   push:
+    branches: [main]
+  schedule:
+    - cron: "21 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  static:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.7"
-          enable-cache: true
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: dashboard/package.json
-      - run: bash scripts/run-ci-quality-gates.sh static
-  t1:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.7"
-          enable-cache: true
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: dashboard/package.json
-      - run: bash scripts/run-ci-quality-gates.sh t1
-  t2:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.7"
-          enable-cache: true
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: dashboard/package.json
-      - run: bash scripts/run-ci-quality-gates.sh t2
   lever:
     runs-on: ubuntu-latest
     steps:
@@ -79,13 +40,3 @@ jobs:
         with:
           bun-version-file: dashboard/package.json
       - run: bash scripts/run-ci-quality-gates.sh install
-  gate:
-    needs: [static, t1, t2, lever]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          test "${{ needs.static.result }}" = success
-          test "${{ needs.t1.result }}" = success
-          test "${{ needs.t2.result }}" = success
-          test "${{ needs.lever.result }}" = success

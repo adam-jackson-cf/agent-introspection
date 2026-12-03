@@ -197,15 +197,18 @@ describe("batch", () => {
     let active = 0;
     let peak = 0;
     const sent: string[] = [];
+    const firstWave = Promise.withResolvers<void>();
     const query: Query = async (sql) => {
       sent.push(sql);
       active += 1;
       peak = Math.max(peak, active);
-      await Bun.sleep(5);
+      await firstWave.promise;
       active -= 1;
       return sql === named.empty ? [] : [{ sql }];
     };
-    const results = await batch(query, named);
+    const pending = batch(query, named);
+    firstWave.resolve();
+    const results = await pending;
     expect(sent.toSorted()).toEqual(Object.values(named).toSorted());
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(BRANCH_CONCURRENCY);
