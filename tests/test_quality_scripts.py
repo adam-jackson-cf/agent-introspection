@@ -60,6 +60,12 @@ def _calls(repo: Path) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
+def _uv_run_prefix() -> str:
+    if any(os.environ.get(flag) == "1" for flag in ("UV_OFFLINE", "CI_GATE_OFFLINE")):
+        return "uv run --offline --no-sync"
+    return "uv run"
+
+
 def _make_gate_repo(root: Path) -> Path:
     (root / "scripts").mkdir(parents=True)
     for script in ("run-ci-quality-gates.sh", "fix-quality-gates.sh"):
@@ -104,7 +110,7 @@ def test_git_hook_environment_does_not_leak_into_temp_repos(
     result = _run(repo, "run-ci-quality-gates.sh", "check", "ruff_format", "module.py")
 
     assert result.returncode == 0, result.stderr
-    assert _calls(repo) == ["uv run ruff format --check --no-cache module.py"]
+    assert _calls(repo) == [f"{_uv_run_prefix()} ruff format --check --no-cache module.py"]
     assert _git(host, "rev-parse", "HEAD") == head_before
     assert _git(host, "ls-files") == "tracked.txt\n"
     assert _git(host, "config", "user.email") == "host@example.com\n"
@@ -127,7 +133,7 @@ def test_a_named_check_only_reports_and_leaves_the_tree_unchanged(gate_repo: Pat
     result = _run(gate_repo, "run-ci-quality-gates.sh", "check", "ruff", "module.py")
 
     assert result.returncode == 0, result.stderr
-    assert _calls(gate_repo) == ["uv run ruff check --no-fix --no-cache module.py"]
+    assert _calls(gate_repo) == [f"{_uv_run_prefix()} ruff check --no-fix --no-cache module.py"]
     assert _git(gate_repo, "status", "--porcelain") == ""
 
 

@@ -128,10 +128,9 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
 
 1. Activate [mise](https://mise.jdx.dev) in your shell, then run `mise trust` and
    `mise install` in the checkout, so `bun` resolves to the pinned version.
-2. Run `bash scripts/run-ci-quality-gates.sh prepare` once in the checkout. It installs
+2. Run `bash scripts/install-quality-gates.sh` once in the checkout. It installs
    the locked Python and Bun dependencies and the commit hook.
-3. Docker is needed for the `lever` and `install` modes.
-4. Run `bash scripts/run-ci-quality-gates.sh hook` before you commit. The commit hook
-   runs the same command, and every CI job runs the same entrypoint.
+3. Stage all intended changes before committing. The hook runs static, T1, and affected T2 checks with a 120-second T1 budget.
+4. Run `bash scripts/run-ci-quality-gates.sh --tier ci` for full static, T1, and T2 checks and an online dependency audit. For offline CI, prepare dependencies first with `--prepare-only`, then set `CI_GATE_OFFLINE=1` for the CI tier.
 5. Fix what a tool can fix with `bash scripts/fix-quality-gates.sh`. The gate itself
-   never changes a file.
+   does not rewrite source files. Docker is needed for the deferred `lever` and `install` modes.
