@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_introspection import doctor, doctor_harness, facts, profiles
-from agent_introspection.cli_common import MachineAccess
+from agent_introspection.cli.common import MachineAccess
 from agent_introspection.schedule import SchedulerHost
 from tests.support.clickhouse_http import clickhouse_access
 from tests.support.http_response import CannedResponse

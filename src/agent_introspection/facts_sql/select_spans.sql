@@ -100,6 +100,7 @@ WHERE serviceName IN ({services})
         serviceName NOT LIKE 'codex%'
         OR distributed_signoz_index_v3.name IN (
             'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request',
+            'receiving_stream',
             'turn/start', 'turn/interrupt', 'turn/steer'
         )
         OR (distributed_signoz_index_v3.name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens'))

@@ -290,6 +290,7 @@ class Registry:
     strays: list[Row]
     excluded: list[Row]
     harnesses: dict[str, str] = field(default_factory=dict)
+    views: dict[str, str] = field(default_factory=dict)
     requires: dict[str, tuple[str, ...]] = field(default_factory=dict)
     producers: dict[str, str] = field(default_factory=dict)
 
@@ -298,7 +299,7 @@ def _sql(name: str) -> str:
     return files("agent_introspection.facts_sql").joinpath(name).read_text()
 
 
-def _command_shape_fragment() -> str:
+def command_shape_sql() -> str:
     return command_shape.fill(_sql("command_shape.sql"), command_shape.sql_parts())
 
 
@@ -313,9 +314,7 @@ def registry_harnesses() -> tuple[str, ...]:
 def render_select(select_file: str, window: str) -> str:
     select = _sql(select_file)
     if "{" + "command_shape}" in select:
-        select = command_shape.fill(
-            select, {"command_shape": _command_shape_fragment().rstrip("\n")}
-        )
+        select = command_shape.fill(select, {"command_shape": command_shape_sql().rstrip("\n")})
     services = ", ".join(map(sql_string, registry_harnesses()))
     return command_shape.fill(select, {"services": services, "window": window})
 
@@ -567,6 +566,7 @@ def parse_registry(document: dict[str, Any]) -> Registry:
         strays=_parse_strays(document.get("stray", []), harnesses, document.get("producers", {})),
         excluded=excluded,
         harnesses=dict(harnesses),
+        views=dict(views),
         requires=_requirements(document),
         producers=dict(document.get("producers", {})),
     )

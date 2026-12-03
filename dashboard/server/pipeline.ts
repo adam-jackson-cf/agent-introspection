@@ -18,7 +18,7 @@ import {
   shortMessage,
   type Query,
 } from "./clickhouse";
-import { HARNESS_FILTER, inWindow } from "./views";
+import { ENABLED_HARNESSES, HARNESS_FILTER, inWindow } from "./views";
 import {
   AFTER_CUTOFF,
   HOME_PATH,
@@ -56,7 +56,7 @@ const NAME_COLUMN: Record<Source, string> = {
   hooks: "event_type",
 };
 const CODEX_SPAN_NAMES =
-  "'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request', 'turn/start', 'turn/interrupt', 'turn/steer'";
+  "'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request', 'receiving_stream', 'turn/start', 'turn/interrupt', 'turn/steer'";
 const CODEX_LOADED = `(name IN (${CODEX_SPAN_NAMES}) OR (name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')))`;
 const FORBIDDEN_KEYS =
   "['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent']";
@@ -537,7 +537,7 @@ const measureNames = (measures: string[]) =>
 export function recombinationQueries(): Record<string, string> {
   const queries: Record<string, string> = {};
   for (const [check, spec] of Object.entries(RECOMBINATION)) {
-    const where = `${spec.ts} >= {start:DateTime64(3, 'UTC')} AND ${spec.ts} < {end:DateTime64(3, 'UTC')}`;
+    const where = `${spec.ts} >= {start:DateTime64(3, 'UTC')} AND ${spec.ts} < {end:DateTime64(3, 'UTC')} AND harness IN ${ENABLED_HARNESSES}`;
     queries[`${check}:all`] =
       `SELECT ${spec.measures.join(", ")} FROM ${spec.table} WHERE ${where}`;
     queries[`${check}:harness`] =
@@ -692,6 +692,27 @@ const DAILY_ROWS = `SELECT toString(toDate(ts)) AS day, harness, count() AS n FR
         AND (${HARNESS_FILTER} OR (harness = '' AND {harness:String} = ''))
 ) GROUP BY day, harness ORDER BY day, harness`;
 
+const PROMPT_LABELS_USAGE = `SELECT
+    count() AS calls,
+    countIf(status = 'labelled') AS labelled,
+    countIf(status != 'labelled' OR reason != '') AS failed,
+    sum(cost_usd) AS cost_usd,
+    countIf(latency_ms > 0) AS timed,
+    if(timed > 0, quantileExactIf(0.5)(latency_ms, latency_ms > 0), NULL) AS p50_latency_ms,
+    if(timed > 0, quantileExactIf(0.95)(latency_ms, latency_ms > 0), NULL) AS p95_latency_ms
+FROM introspection.prompt_labels FINAL
+WHERE ${WINDOW}`;
+
+const PROMPT_LABELS_FAILURES = `SELECT
+    if(reason != '', reason, status) AS reason,
+    count() AS failures,
+    sum(attempts) AS attempts,
+    toString(max(classified_at)) AS last_seen
+FROM introspection.prompt_labels FINAL
+WHERE ${WINDOW} AND (status != 'labelled' OR reason != '')
+GROUP BY reason
+ORDER BY failures DESC, reason`;
+
 export const sanitizationRows = (query: Query): Promise<Row[]> =>
   query(SANITIZATION);
 
@@ -743,6 +764,8 @@ export async function pipelineData(
     parity: PARITY,
     parity_summary: PARITY_SUMMARY,
     daily_rows: DAILY_ROWS,
+    prompt_labels_usage: PROMPT_LABELS_USAGE,
+    prompt_labels_failures: PROMPT_LABELS_FAILURES,
     spool_status: SPOOL_STATUS,
     spool_delivery: SPOOL_DELIVERY,
     ...recombinationQueries(),
@@ -780,6 +803,8 @@ export async function pipelineData(
       recombination: recombine(results, settled.errors),
       sanitization: sanitization ?? [],
       daily_rows: results["daily_rows"]!,
+      prompt_labels_usage: results["prompt_labels_usage"]!,
+      prompt_labels_failures: results["prompt_labels_failures"]!,
       coverage,
       coverage_summary: [coverageSummary(coverage)],
       coverage_states: coverageStates(coverage),

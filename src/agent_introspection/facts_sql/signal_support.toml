@@ -242,7 +242,7 @@ id = "omp.execute_tool"
 harnesses = ["oh-my-pi"]
 source = "spans"
 match = "name LIKE 'execute_tool %'"
-description = "`execute_tool <tool>` span with `pi.gen_ai.tool.status` ok/error/aborted."
+description = "`execute_tool <tool>` span with `pi.gen_ai.tool.status` ok/error/aborted/blocked."
 
 [[route]]
 id = "claude.tool_result"
@@ -286,6 +286,13 @@ harnesses = ["codex-app-server", "codex_cli_rs", "codex_exec"]
 source = "spans"
 match = "name = 'try_run_sampling_request'"
 description = "`try_run_sampling_request` span: one attempt inside a sampling step."
+
+[[route]]
+id = "codex.handle_responses"
+harnesses = ["codex-app-server", "codex_cli_rs", "codex_exec"]
+source = "spans"
+match = "name = 'handle_responses' AND mapContains(attrs_number, 'gen_ai.usage.input_tokens')"
+description = "Usage-bearing `handle_responses` span paired with its `try_run_sampling_request` attempt (via `receiving_stream`) for per-call duration, and joined to `response.completed` for time to first token."
 
 [[route]]
 id = "codex.response_completed"
@@ -476,6 +483,15 @@ title = "Coverage grid"
 question = "Does the data match what the registry says each harness emits?"
 unit = "state"
 formula = "Per signal × harness: registry alignment versus rows on the harness's route and rows matching another harness's route. Healthy, idle, possible break, no events, not applicable, stray (explained or not), or not in use (a harness this machine does not enable; flagged when its routes still have rows). Signals hidden on this machine are listed separately."
+scope = "system"
+
+[[signal]]
+id = "labels.jev_usage"
+view = "pipeline"
+title = "Prompt labelling (Jev usage)"
+question = "How many prompts did Jev label, at what cost and latency, and why did labelling fail?"
+unit = "calls"
+formula = "From `prompt_labels` in the selected window: total labelling rows, labelled and failed counts, total cost (USD), P50 and P95 `latency_ms` over timed calls (`latency_ms > 0`), and failures grouped by `reason`."
 scope = "system"
 
 [[signal]]
@@ -673,6 +689,7 @@ codex = { route = "codex.sampling", alignment = "differs", note = "`run_sampling
 oh-my-pi = { route = "omp.chat", alignment = "differs", note = "Every chat span in the run's trace, including subagents and advisors." }
 claude-code = { route = "claude.llm_request", alignment = "differs", note = "`claude_code.llm_request` spans in the interaction's trace." }
 
+# Caveat: Codex CLI TUI turns omit `codex.turn.token_usage.*` (~55% below usage totals).
 [[signal]]
 id = "task.reasoning_tokens"
 view = "effort"
@@ -738,6 +755,7 @@ codex = { route = "codex.tool_result", alignment = "aligned", note = "`x.failure
 oh-my-pi = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line of the `tool_result` error text from the `tool_failure` hook; from the deploy date. The first error-like line of the span status message before." }
 claude-code = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line of the `PostToolUseFailure` error; before the hooks, and when the hook has no error text, the `error_type` class." }
 
+# Caveat: Only ~54% of Codex CLI tool calls fall inside an exported turn span (vs 93% app-server, 99.7% exec).
 [[signal]]
 id = "tools.tasks_affected"
 view = "tools"
@@ -777,6 +795,7 @@ codex = { route = "codex.tool_result", alignment = "aligned", note = "Ordered by
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Argument hash from the `tool_call` hook. From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Argument hash from the `PreToolUse` hook. From the activity hooks' install date; earlier rows have no value." }
 
+# Caveat: Claude Code interrupts/steers are inferred from hook timing and not yet live-tested (queued prompts may start a new interaction).
 [[signal]]
 id = "friction.interrupt"
 view = "friction"
@@ -924,6 +943,7 @@ codex = { route = "codex.tool_result", alignment = "differs", note = "Targets ar
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Targets from the `tool_call` hook (edit paths, `path` arguments, path-like command arguments). From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Targets from the `PreToolUse` hook (`file_path`, edit paths, path-like command arguments). From the activity hooks' install date; earlier rows have no value." }
 
+# Caveat: Verification `command_shape` / `verification_kinds` / gate-run flag are populated from 2026-10-12 (`f563c3d`); earlier hook rows are omitted rather than read as zero.
 [[signal]]
 id = "guard.verification"
 view = "guardrails"
@@ -949,6 +969,19 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "Kinds and outcomes as for verification runs; calls outside a user turn are unattributed." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Kinds from the `tool_call` hook, outcome from the `execute_tool` span; call → root run of the same trace. From the deploy date." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Kinds from the `PreToolUse` hook, outcome from `tool_result`; call → interaction of the same trace. From the deploy date." }
+
+[[signal]]
+id = "guard.policy_blocked"
+view = "guardrails"
+title = "Policy refusals"
+question = "How often does policy block a tool call?"
+unit = "calls"
+formula = "Tool calls with outcome `policy_blocked`, plus their share of all omp tool calls (100 × policy_blocked / all omp calls). Policy refusals stay out of tool failure rates and denominators."
+requires = ["tool_calls"]
+[signal.support]
+codex = { alignment = "not applicable", note = "Codex has no jev-guard policy refusal status; tool denials appear under approval decisions and sandbox outcomes." }
+oh-my-pi = { route = "omp.execute_tool", alignment = "aligned", note = "`execute_tool` spans with `pi.gen_ai.tool.status = 'blocked'` (jev-guard policy refusals)." }
+claude-code = { alignment = "not applicable", note = "Claude Code has no jev-guard policy refusal status; tool denials appear under approval decisions." }
 
 [[signal]]
 id = "provider.calls"
@@ -998,7 +1031,7 @@ unit = "seconds"
 formula = "P50 / P95 of the model call duration."
 requires = ["model_outcome"]
 [signal.support]
-codex = { route = "codex.sampling", alignment = "differs", note = "`run_sampling_request` span, which includes retries, response processing, and in-flight tool draining." }
+codex = { route = "codex.handle_responses", alignment = "aligned", note = "Attempt start (`try_run_sampling_request`) to usage-bearing `handle_responses` end (via `receiving_stream`); unmatched calls yield NULL." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Chat span duration." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "LLM request span duration." }
 
@@ -1018,13 +1051,26 @@ claude-code = { route = "claude.llm_request", alignment = "aligned", note = "`tt
 [[signal]]
 id = "provider.throughput"
 view = "provider"
-title = "Output throughput"
-question = "Is generation speed degraded independently of response size?"
+title = "Output rate"
+question = "How fast are output tokens produced over full model-call duration?"
 unit = "tokens/s"
-formula = "P50 of output tokens / (duration − time to first token) for calls with both timings and positive generation time."
+formula = "Aggregate Σ output_tokens / Σ call_seconds; per-call P50 and P10 over calls with ≥ 50 output tokens (buckets with < 5 calls show \"—\")."
 requires = ["model_usage", "model_outcome"]
 [signal.support]
-codex = { alignment = "not emitted", note = "Completed responses carry time to first token but no per-call duration; a per-turn rate would be a different signal." }
+codex = { route = "codex.handle_responses", alignment = "aligned", note = "Attempt start (`try_run_sampling_request`) to usage-bearing `handle_responses` end." }
+oh-my-pi = { route = "omp.chat", alignment = "aligned" }
+claude-code = { route = "claude.llm_request", alignment = "aligned" }
+
+[[signal]]
+id = "provider.generation_rate"
+view = "provider"
+title = "Generation rate"
+question = "What is the post-TTFT token generation rate (diagnostic)?"
+unit = "tokens/s"
+formula = "Diagnostic: P50 of output_tokens / (call_seconds − ttft_seconds) over calls with ≥ 50 output tokens and call_seconds > ttft_seconds (buckets with < 5 calls show \"—\"). Overstates speed for models that do not stream reasoning tokens."
+requires = ["model_usage", "model_outcome"]
+[signal.support]
+codex = { route = "codex.handle_responses", alignment = "differs", note = "Diagnostic only: hidden reasoning tokens are included in `output_tokens` while TTFT measures time to first visible token, overstating post-TTFT generation rate." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "claude.llm_request", alignment = "aligned" }
 
@@ -1086,7 +1132,7 @@ view = "recurrence"
 title = "Recurring failure signatures"
 question = "Which failure signatures recur across tasks and days?"
 unit = "tasks"
-formula = "Failure clusters (tool family × failure class: the signature with quoted values and paths generalized) seen in ≥2 tasks, with occurrences, tasks, and days."
+formula = "Failure clusters (tool family × failure class: the signature with non-path quoted values generalized and paths normalized to `<path>/<name>`) seen in ≥2 tasks, with occurrences, tasks, and days."
 requires = ["task_boundary", "tool_calls", "tool_failure"]
 [signal.support]
 codex = { route = "codex.tool_result", alignment = "aligned" }
@@ -1099,7 +1145,7 @@ view = "recurrence"
 title = "Actionable repeats"
 question = "Which repeated failures cross the evidence threshold for intervention?"
 unit = "signatures"
-formula = "Failure clusters over the 7 Europe/London calendar days ending on the window end: ≥3 occurrences across ≥2 tasks and ≥2 days, or ≥5 occurrences across ≥3 tasks. Evaluation workspaces (a tool call's working directory or failure path under a temporary directory) are excluded."
+formula = "Failure clusters over the 7 Europe/London calendar days ending on the window end: ≥3 occurrences across ≥2 tasks and ≥2 days, or ≥5 occurrences across ≥3 tasks. Impact = tasks + causal unclean tasks, where an unclean task counts only when its last failed tool call belongs to the cluster. Evaluation workspaces (working directory or failure path under `/tmp`, `/private/tmp`, or `/var/folders`, including bare temp directories) and automated test traffic (test-marked session IDs and headless `codex_exec` sessions with no non-temporary working directory) are excluded."
 requires = ["task_boundary", "tool_calls", "tool_failure"]
 [signal.support]
 codex = { route = "codex.tool_result", alignment = "aligned" }

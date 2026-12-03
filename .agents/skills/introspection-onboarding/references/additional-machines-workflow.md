@@ -18,8 +18,9 @@ hook records ──────────────▶ spool ─▶ spool sy
    exports over gRPC). On its own, SigNoz publishes 4317 and 4318 on all interfaces,
    but `docker-compose.clickhouse-http.yaml` binds them to `127.0.0.1`, and
    `install-signoz.sh` starts SigNoz with it. If the host's stack runs with that
-   override, ask the user to delete its collector entry and recreate the stack (the
-   override's header gives the command); its ClickHouse HTTP port stays on loopback.
+   override, ask the user to delete its collector entry and recreate the stack (see
+   [SigNoz scripts README](../scripts/signoz/README.md#the-override-and-the-filter));
+   its ClickHouse HTTP port stays on loopback.
    For another install, check the ports its Compose file publishes. The host's
    firewall must also allow them. Additional machines never reach ClickHouse.
 2. **Harnesses enabled.** Parity is judged on the host: its `[harnesses] enabled` must

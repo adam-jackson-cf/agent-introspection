@@ -20,57 +20,26 @@ still prints.
 | `off`  | An optional feature is not in use (prompt export, prompt labels, the dashboard service); turn it on only if the user wants it. |
 | `info` | Nothing to fix here, for the record (for example, a harness version newer than the verified ones).                             |
 
-The checks run in this order: `config`, `signoz` (every preflight check folded into
-one, with each failing check's detail), `collector_http`, `collector_grpc`,
-`hooks_endpoint`, and `collector_live` (with `--live`); then, per enabled harness,
-`binary`, `config_files`, `export_settings`, `prompt_export`, `activity_hooks`,
-`activity_shim`, `hook_config`, and `telemetry` (rows over 24 hours);
-`disabled_harnesses`; then `spool`, `schedule`, `schedule_legacy`, `schedule_linger`,
-`prompt_labels`, `dashboard`, and `dashboard_service`. Points to know:
+Non-obvious check semantics:
 
-- `collector_grpc` is `info` when port 4317 is closed: every harness profile exports
-  over OTLP/HTTP, so only an exporter set to OTLP/gRPC by hand needs it. When an
-  enabled harness's export settings are satisfied over gRPC, it warns.
-- An exporter that reaches the local collector by another route (OTLP/gRPC on 4317,
-  or OTLP/HTTP on 4318 or the configured port) satisfies the export settings, as it
-  does for `harness configure`; `127.0.0.1` and `localhost` both name this machine.
-- On an additional machine (`[machine] role = "additional"`), the checks that belong
-  to the host are `info` and `host_collector` and `spool_sync` take their place; the
-  [additional machines workflow](additional-machines-workflow.md) lists them.
-- Config files checked: the ones `harness configure` writes. A set `CLAUDE_CONFIG_DIR`
-  or `CODEX_HOME` names the file even when it does not exist yet, and `config_files`
-  then fails as missing. Codex homes: every configured home that is set or exists,
-  plus every directory the codex profile's `home_globs` matches (Orca's account homes).
-- `prompt_export` reads a file's first prompt-export setting as its switch (Claude
-  Code's `OTEL_LOG_USER_PROMPTS`, Codex's `log_user_prompt`). While the switch is not
-  on, the check is `off`, whatever the file's other settings hold. It warns when the
-  switch is on and another setting is unset, such as `OTEL_LOG_USER_PROMPTS=1` without
-  `OTEL_LOG_ASSISTANT_RESPONSES=0`, which also exports assistant response text, and
-  when some Codex homes export prompts and others do not: its detail names the homes
-  that do, and its fix has a `--root` for each home that differs. A value set by hand
-  beside a switch that is on, such as `OTEL_LOG_ASSISTANT_RESPONSES=1` (assistant
-  responses exported on purpose), is `info`: its detail names the value, and its fix
-  says what `--prompt-export` would write over it. Leave it if the user chose it.
-- `prompt_labels` reads only `[labels] openrouter_key_command`: a key in the shell or
-  omp's stored credential is never used.
-- `disabled_harnesses` warns when a registry harness left out of `[harnesses] enabled`
-  sent rows this week: the dashboard and findings leave its data out.
-- The dashboard needs ClickHouse's HTTP interface at a local address: a port published
-  on loopback (for example with the opt-in
-  `scripts/signoz/docker-compose.clickhouse-http.yaml`) or a container name the runtime
-  resolves.
-- When ClickHouse is unreachable, `schedule` is `info` (this is not the SigNoz host),
-  and `telemetry` and `drift` report that they were not checked.
-
-Options:
-
-- `doctor --live` adds `collector_live`: it sends one empty OTLP/HTTP logs request,
-  which stores nothing, to the hooks endpoint (or `<otlp_endpoint>/v1/logs` when none
-  is set), proving the collector accepts records from this machine.
-- `doctor --drift` adds `drift`: each enabled harness's telemetry against its saved
-  fingerprint (see the producer onboarding workflow's
-  [Watch](producer-onboarding-workflow.md#watch) step), and `drift_unnamed` when rows
-  arrive with an empty `service.name`.
+- **Transport equivalence:** an exporter reaching the local collector over OTLP/gRPC
+  (4317) or OTLP/HTTP (4318 or configured port) satisfies `export_settings`;
+  `collector_grpc` only warns if an enabled harness relies on gRPC while 4317 is closed.
+- **Additional machines (`[machine] role = "additional"`):** host-only checks report
+  `info`; `host_collector` and `spool_sync` replace them (see the
+  [additional machines workflow](additional-machines-workflow.md)). When ClickHouse is
+  unreachable, `telemetry` and `drift` are not checked.
+- **`prompt_export`:** reads a file's first prompt-export switch (`OTEL_LOG_USER_PROMPTS`
+  or `log_user_prompt`). Off while the switch is off; warns if on without its companion
+  guard (`OTEL_LOG_ASSISTANT_RESPONSES=0`) or if Codex homes disagree; reports `info`
+  for a companion value set intentionally by hand (leave it if the user chose it).
+- **`prompt_labels`:** reads only `[labels] openrouter_key_command`, never shell or omp
+  credentials.
+- **`disabled_harnesses`:** warns when a registry harness excluded from
+  `[harnesses] enabled` still sent rows this week.
+- **Options:** `--live` posts one empty OTLP/HTTP logs request (stores nothing) to verify
+  collector reachability; `--drift` compares enabled harnesses against saved fingerprints
+  (see [Watch](producer-onboarding-workflow.md#watch)).
 
 Beyond `doctor`, check by hand:
 

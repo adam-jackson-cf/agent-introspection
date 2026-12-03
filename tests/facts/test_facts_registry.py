@@ -1,0 +1,302 @@
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_introspection import facts
+from agent_introspection.config import ConfigurationError
+
+
+def _document(**support: dict[str, str]) -> dict[str, Any]:
+    harnesses = {
+        h: h for h in ("oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code")
+    }
+    return {
+        "harnesses": harnesses,
+        "views": {"cache": "Cache efficiency"},
+        "route": [
+            {
+                "id": "omp.chat",
+                "harnesses": ["oh-my-pi"],
+                "source": "spans",
+                "match": "1",
+                "description": "d",
+            },
+            {
+                "id": "codex.usage",
+                "harnesses": ["codex-app-server", "codex_cli_rs", "codex_exec"],
+                "source": "logs",
+                "match": "1",
+                "description": "d",
+            },
+            {
+                "id": "claude.usage",
+                "harnesses": ["claude-code"],
+                "source": "hooks",
+                "match": "1",
+                "description": "d",
+            },
+        ],
+        "signal": [
+            {
+                "id": "s",
+                "view": "cache",
+                "title": "t",
+                "question": "q",
+                "unit": "u",
+                "formula": "f",
+                "support": support,
+            }
+        ],
+    }
+
+
+def test_registry_expands_the_codex_group_and_lets_a_surface_override_it() -> None:
+    registry = facts.parse_registry(
+        _document(
+            codex={"route": "codex.usage", "alignment": "aligned"},
+            codex_exec={"alignment": "not applicable", "note": "headless"},
+            **{
+                "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+                "claude-code": {"route": "claude.usage", "alignment": "differs", "note": "n"},
+            },
+        )
+    )
+
+    by_harness = {row["harness"]: row for row in registry.support}
+    assert by_harness["codex_cli_rs"]["route"] == "codex.usage"
+    assert by_harness["codex_exec"] == {
+        **by_harness["codex_exec"],
+        "route": "",
+        "alignment": "not applicable",
+    }
+    assert len(registry.routes) == 5
+
+
+@pytest.mark.parametrize(
+    ("support", "message"),
+    [
+        ({"codex": {"route": "codex.usage", "alignment": "aligned"}}, "every harness"),
+        (
+            {
+                "codex": {"route": "omp.chat", "alignment": "aligned"},
+                "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+                "claude-code": {"route": "claude.usage", "alignment": "aligned"},
+            },
+            "bad route",
+        ),
+        (
+            {
+                "codex": {"route": "codex.usage", "alignment": "differs"},
+                "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+                "claude-code": {"route": "claude.usage", "alignment": "aligned"},
+            },
+            "needs a note",
+        ),
+        (
+            {
+                "codex": {"route": "codex.usage", "alignment": "aligned"},
+                "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+                "claude-code": {"alignment": "not applicable"},
+            },
+            "needs a note",
+        ),
+        (
+            {
+                "codex": {"route": "codex.usage", "alignment": "aligned"},
+                "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+                "claude-code": {"alignment": "not emitted"},
+            },
+            "needs a note",
+        ),
+        (
+            {
+                "codex": {"route": "codex.usage", "alignment": "aligned"},
+                "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+                "claude-code": {"route": "claude.usage", "alignment": "not emitted", "note": "n"},
+            },
+            "not emitted has no route",
+        ),
+        (
+            {
+                "codex": {"alignment": "not emitted", "note": "n"},
+                "oh-my-pi": {"alignment": "not emitted", "note": "n"},
+                "claude-code": {"alignment": "not applicable", "note": "n"},
+            },
+            "no harness emits it",
+        ),
+    ],
+)
+def test_registry_rejects_incomplete_or_undisclosed_support(
+    support: dict[str, dict[str, str]], message: str
+) -> None:
+    with pytest.raises(facts.RegistryError, match=message):
+        facts.parse_registry(_document(**support))
+
+
+def _visibility_registry() -> facts.Registry:
+    return facts.parse_registry(
+        _document(
+            codex={"alignment": "not emitted", "note": "no duration"},
+            codex_exec={"alignment": "not applicable", "note": "headless"},
+            **{
+                "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+                "claude-code": {"route": "claude.usage", "alignment": "differs", "note": "n"},
+            },
+        )
+    )
+
+
+def test_not_emitted_cells_hide_a_signal_only_where_that_harness_is_enabled() -> None:
+    registry = _visibility_registry()
+
+    every = facts.enabled_harnesses(registry, None)
+    assert facts.hidden_signals(registry, every) == [
+        {
+            "signal": "s",
+            "view": "cache",
+            "title": "t",
+            "missing": "codex-app-server, codex_cli_rs",
+            "note": "no duration",
+        }
+    ]
+    assert facts.hidden_signals(registry, ("claude-code", "oh-my-pi", "codex_exec")) == []
+    assert facts.hidden_signals(registry, ("claude-code", "codex_cli_rs"))[0]["missing"] == (
+        "codex_cli_rs"
+    )
+
+
+def test_enabled_harnesses_expand_codex_keep_registry_order_and_reject_unknown_keys() -> None:
+    registry = _visibility_registry()
+
+    assert facts.enabled_harnesses(registry, None) == tuple(registry.harnesses)
+    assert facts.enabled_harnesses(registry, ["claude-code", "codex"]) == (
+        "codex-app-server",
+        "codex_cli_rs",
+        "codex_exec",
+        "claude-code",
+    )
+    with pytest.raises(ConfigurationError, match="unknown harness gemini"):
+        facts.enabled_harnesses(registry, ["claude-code", "gemini"])
+
+
+def test_excluded_is_only_for_signals_no_harness_produces() -> None:
+    document = _document(
+        codex={"route": "codex.usage", "alignment": "aligned"},
+        **{
+            "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+            "claude-code": {"route": "claude.usage", "alignment": "aligned"},
+        },
+    )
+    document["excluded"] = [
+        {"id": "x", "view": "cache", "title": "x", "missing": ["oh-my-pi"], "reason": "r"}
+    ]
+
+    with pytest.raises(facts.RegistryError, match="no harness produces"):
+        facts.parse_registry(document)
+
+
+def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> None:
+    registry = facts.load_registry()
+    restored = {
+        "usage.cache_creation",
+        "guard.sandbox",
+        "provider.stream_disconnects",
+        "provider.model_conformance",
+    }
+
+    assert [row["signal"] for row in registry.excluded] == ["intervene.rule_adherence"]
+    every = facts.enabled_harnesses(registry, None)
+    assert {row["signal"] for row in facts.hidden_signals(registry, every)} == restored
+    codex_only = facts.enabled_harnesses(registry, ["codex"])
+    assert "provider.throughput" not in {
+        row["signal"] for row in facts.hidden_signals(registry, codex_only)
+    }
+    assert "provider.stream_disconnects" not in {
+        row["signal"] for row in facts.hidden_signals(registry, codex_only)
+    }
+    support = {(row["signal"], row["harness"]): row for row in registry.support}
+    for harness in ("codex-app-server", "codex_cli_rs", "codex_exec"):
+        assert support["provider.throughput", harness]["alignment"] == "aligned"
+        assert support["provider.throughput", harness]["route"] == "codex.handle_responses"
+        assert support["provider.generation_rate", harness]["alignment"] == "differs"
+    jev = next(row for row in registry.signals if row["signal"] == "labels.jev_usage")
+    assert (jev["scope"], jev["view"]) == ("system", "pipeline")
+
+
+def test_install_loads_this_machines_harnesses_before_the_registry_rows() -> None:
+    statements = facts.install_statements(["claude-code", "codex"])
+
+    harnesses = next(s for s in statements if "INSERT INTO introspection.harnesses" in s)
+    assert '{"harness": "oh-my-pi", "label": "omp", "enabled": 0}' in harnesses
+    assert '{"harness": "codex_exec", "label": "Codex exec", "enabled": 1}' in harnesses
+    create = next(
+        i
+        for i, s in enumerate(statements)
+        if "CREATE OR REPLACE TABLE introspection.harnesses" in s
+    )
+    assert create < statements.index(harnesses)
+    with pytest.raises(ConfigurationError):
+        facts.install_statements(["claude"])
+    every = next(s for s in facts.install_statements() if "introspection.harnesses SELECT" in s)
+    assert '"enabled": 0' not in every
+
+
+def test_repo_registry_gives_every_harness_signal_a_record_for_every_harness() -> None:
+    registry = facts.load_registry()
+
+    harness_signals = [s["signal"] for s in registry.signals if s["scope"] == "harness"]
+    assert len(registry.support) == 5 * len(harness_signals)
+    views = {s["view"] for s in registry.signals}
+    assert views == set(registry.views)
+
+
+def test_registry_rows_are_inserted_as_escaped_json_literals() -> None:
+    registry = facts.Registry(
+        signals=[],
+        routes=[],
+        support=[],
+        strays=[{"stray": "x", "match": "name = 'a\\b'"}],
+        excluded=[],
+    )
+
+    (statement,) = facts.registry_statements(registry, ())
+
+    assert statement.startswith(
+        "INSERT INTO introspection.signal_strays SELECT * FROM format(JSONEachRow, '"
+    )
+    assert "\\'a" in statement
+
+
+def test_registry_harnesses_reads_the_harness_table() -> None:
+    assert facts.registry_harnesses() == tuple(facts.load_registry().harnesses)
+
+
+def test_opencode_is_a_known_producer_and_not_a_harness() -> None:
+    registry = facts.load_registry()
+
+    assert "opencode" in registry.producers
+    assert "opencode" not in registry.harnesses
+    assert all(row["harness"] != "opencode" for row in [*registry.routes, *registry.strays])
+    base = _document(
+        codex={"route": "codex.usage", "alignment": "aligned"},
+        **{
+            "oh-my-pi": {"route": "omp.chat", "alignment": "aligned"},
+            "claude-code": {"route": "claude.usage", "alignment": "aligned"},
+        },
+    )
+    with_producer = {
+        **base,
+        "producers": {"opencode": "OpenCode"},
+        "stray": [
+            {"id": "x", "harness": "opencode", "source": "spans", "match": "1", "reason": "r"}
+        ],
+    }
+    assert facts.parse_registry(with_producer).strays[0]["harness"] == "opencode"
+    with_unknown = {
+        **base,
+        "stray": [{"id": "x", "harness": "gemini", "source": "spans", "match": "1", "reason": "r"}],
+    }
+    with pytest.raises(facts.RegistryError, match="unknown harness"):
+        facts.parse_registry(with_unknown)

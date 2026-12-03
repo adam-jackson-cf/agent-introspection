@@ -146,7 +146,7 @@ export default function Recurrence({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily tool failures with a failure class"
           source="daily"
-          subtitle="Europe/London days, stacked by harness; evaluation workspaces excluded"
+          subtitle="Stacked by harness (UTC days); evaluation workspaces excluded"
           signals={["recur.signatures"]}
           span={12}
         >

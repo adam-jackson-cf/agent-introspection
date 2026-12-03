@@ -71,10 +71,7 @@ function SandboxOrDecisionsKpi(props: {
   );
 }
 
-const sandboxLayout = (shown: boolean) =>
-  shown
-    ? { span: 6 as const, approvals: "Who approves, and what is denied?" }
-    : { span: 12 as const, approvals: "Who approves?" };
+const sandboxSpan = (shown: boolean) => (shown ? 6 : 12) as 6 | 12;
 
 const NO_SHAPE =
   "No verification runs yet: the command shape is stored from the deploy date, and earlier rows are left out, not counted as no verification.";
@@ -223,6 +220,80 @@ function VerificationSection({ data }: { data: Record<string, Row[]> }) {
   );
 }
 
+function PolicyRefusalsSection({
+  data,
+  series,
+}: {
+  data: Record<string, Row[]>;
+  series: { key: string; label: string; color: string }[];
+}) {
+  const kpi = allRow(data["policy_refusals_kpi"]);
+  const daily = wideDaily(data["policy_refusals_daily"] ?? [], "refused");
+  const byTool = data["policy_refusals_by_tool"] ?? [];
+  const ompSeries = series.filter((entry) => entry.key === "oh-my-pi");
+  const chartSeries = ompSeries.length > 0 ? ompSeries : series;
+  const totalTools = byTool[0] ? num(byTool[0]["total_rows"]) : 0;
+  return (
+    <Section title="Policy refusals">
+      <Kpi
+        title="Policy-blocked tool calls"
+        source="policy_refusals_kpi"
+        value={fmtCount(num(kpi["refused"]))}
+        detail={`${fmtPct(maybe(kpi["refused_rate"]), 2)} of ${fmtCount(num(kpi["calls"]))} omp tool calls`}
+        signals={["guard.policy_blocked"]}
+      />
+      <Panel
+        title="Daily policy refusals"
+        source="policy_refusals_daily"
+        subtitle="omp tool calls refused by jev-guard (UTC days)"
+        signals={["guard.policy_blocked"]}
+        span={5}
+      >
+        <DailyChart
+          rows={daily}
+          series={chartSeries}
+          kind="stack"
+          format={fmtCount}
+        />
+        <TableView
+          columns={[
+            { key: "day", label: "Day" },
+            ...chartSeries.map((entry) => ({
+              key: entry.key,
+              label: entry.label,
+              numeric: true,
+            })),
+          ]}
+          rows={daily}
+        />
+      </Panel>
+      <Panel
+        title="Policy refusals by tool"
+        source="policy_refusals_by_tool"
+        subtitle="omp tool calls blocked by policy"
+        signals={["guard.policy_blocked"]}
+        span={4}
+      >
+        <DataTable
+          columns={[
+            { key: "tool", label: "Tool" },
+            { key: "refused", label: "Refused", numeric: true },
+            { key: "tasks", label: "Tasks", numeric: true },
+            {
+              key: "last_seen",
+              label: "Last seen (UTC)",
+              render: (row) => String(row["last_seen"]).slice(0, 16),
+            },
+          ]}
+          rows={byTool}
+          total={totalTools}
+          empty="No policy-blocked tool calls in the selected range."
+        />
+      </Panel>
+    </Section>
+  );
+}
+
 function guardrailsModel(data: Record<string, Row[]>) {
   return {
     decisions: data["decisions"] ?? [],
@@ -260,7 +331,7 @@ export default function Guardrails({ data }: { data: Record<string, Row[]> }) {
     label: HARNESS_LABEL[harness],
     color: HARNESS_COLOR[harness],
   }));
-  const layout = sandboxLayout(sandboxShown);
+  const span = sandboxSpan(sandboxShown);
   return (
     <>
       <Section title="At a glance">
@@ -296,9 +367,9 @@ export default function Guardrails({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily rejection rate"
           source="decisions_daily"
-          subtitle="Rejected / all approval decisions, per harness"
+          subtitle="Rejected / all approval decisions, per harness (UTC days)"
           signals={["guard.rejections"]}
-          span={layout.span}
+          span={span}
         >
           <DailyChart
             rows={rejectionDaily}
@@ -318,7 +389,7 @@ export default function Guardrails({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily sandbox denials"
           source="sandbox_daily"
-          subtitle="Stacked by harness"
+          subtitle="Stacked by harness (UTC days)"
           signals={["guard.sandbox"]}
         >
           <DailyChart
@@ -341,13 +412,18 @@ export default function Guardrails({ data }: { data: Record<string, Row[]> }) {
         </Panel>
       </Section>
       <VerificationSection data={data} />
-      <Section title={layout.approvals}>
+      <PolicyRefusalsSection data={data} series={series} />
+      <Section
+        title={
+          sandboxShown ? "Who approves, and what is denied?" : "Who approves?"
+        }
+      >
         <Panel
           title="Approval decisions by source"
           source={["decision_sources", "decisions"]}
           subtitle="Config policy, the user, or the automated approval reviewer"
           signals={["guard.decisions"]}
-          span={layout.span}
+          span={span}
         >
           <BarList
             items={sources.map((entry) => ({

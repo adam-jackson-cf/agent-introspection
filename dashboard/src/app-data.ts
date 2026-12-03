@@ -78,18 +78,27 @@ export const matchingSession = (
 export const visibleFailure = (registryFailure: string, viewFailure: string) =>
   registryFailure || viewFailure;
 
+export const registryUrl = (attempt: number) =>
+  attempt > 0 ? "/api/registry?refresh=1" : "/api/registry";
+
+export async function fetchRegistry(
+  attempt: number,
+  signal: AbortSignal,
+  load: typeof getJson = getJson,
+): Promise<Registry> {
+  const body = await load(registryUrl(attempt), signal);
+  if (!isRegistry(body)) throw new Error("The registry response is malformed.");
+  return body;
+}
+
 function useRegistry() {
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const loaded = useRef(false);
   useEffect(() => {
     const abort = new AbortController();
-    getJson("/api/registry", abort.signal)
+    fetchRegistry(attempt, abort.signal)
       .then((body) => {
-        if (!isRegistry(body))
-          throw new Error("The registry response is malformed.");
-        loaded.current = true;
         setRegistry(body);
         setFailure("");
       })
@@ -99,7 +108,7 @@ function useRegistry() {
     return () => abort.abort();
   }, [attempt]);
   const reload = useCallback(() => {
-    if (!loaded.current) setAttempt((count) => count + 1);
+    setAttempt((count) => count + 1);
   }, []);
   return { registry, registryFailure: failure, reload };
 }

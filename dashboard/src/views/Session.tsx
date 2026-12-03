@@ -171,7 +171,7 @@ export default function Session({ response }: { response: SessionResponse }) {
                 {
                   key: "at",
                   label: "At (UTC)",
-                  render: (row) => String(row["at"]).slice(11, 19),
+                  render: (row) => String(row["at"]).slice(0, 19),
                 },
                 { key: "tool", label: "Tool" },
                 { key: "outcome", label: "Outcome" },

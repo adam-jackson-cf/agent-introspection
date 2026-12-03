@@ -75,8 +75,10 @@ CREATE TABLE IF NOT EXISTS introspection.prompt_labels
     classifier_model LowCardinality(String) DEFAULT '',
     classifier_version UInt16 DEFAULT 0,
     cost_usd Float64 DEFAULT 0,
+    latency_ms UInt32 DEFAULT 0,
     classified_at DateTime64(3, 'UTC'),
     loaded_at DateTime64(3, 'UTC') DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(classified_at)
 ORDER BY (harness, session_id, prompt_key);
+ALTER TABLE introspection.prompt_labels ADD COLUMN IF NOT EXISTS latency_ms UInt32 DEFAULT 0;

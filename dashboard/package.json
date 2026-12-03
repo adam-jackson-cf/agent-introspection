@@ -6,8 +6,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "bun test",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" server.ts server.test.ts build.ts swap-dist.ts swap-dist.test.ts package.json tsconfig.json index.html && prettier --write --parser html \"public/**/*.svg\"",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" server.ts server.test.ts build.ts swap-dist.ts swap-dist.test.ts package.json tsconfig.json index.html && prettier --check --parser html \"public/**/*.svg\"",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" \"*.ts\" package.json tsconfig.json index.html && prettier --write --parser html \"public/**/*.svg\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" \"*.ts\" package.json tsconfig.json index.html && prettier --check --parser html \"public/**/*.svg\"",
     "build": "bun build.ts",
     "start": "bun server.ts"
   },

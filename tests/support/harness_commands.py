@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from agent_introspection.cli import main
-from agent_introspection.cli_common import SYSTEM_MACHINE, MachineAccess
+from agent_introspection.cli.common import SYSTEM_MACHINE, MachineAccess
 from agent_introspection.hook_install import SYSTEM_OMP, OmpProgram
 
 

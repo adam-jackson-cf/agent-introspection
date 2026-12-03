@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-exec bash scripts/run-ci-quality-gates.sh --tier commit
+exec bash checks/run.sh --tier commit

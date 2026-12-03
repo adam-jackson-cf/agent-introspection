@@ -1,0 +1,691 @@
+from __future__ import annotations
+
+import base64
+import io
+import itertools
+import re
+import urllib.error
+from datetime import UTC, datetime
+from email.message import Message
+from typing import Any
+
+import pytest
+
+from agent_introspection import facts, hooks
+from agent_introspection.config import AppConfig, ConfigurationError, parse_config
+from agent_introspection.facts import FactsError
+from tests.support.http_response import CannedResponse
+
+
+def _view_sql(views_file: str, name: str) -> str:
+    prefix = f"CREATE OR REPLACE VIEW {facts.DATABASE}.{name} AS"
+    for statement in facts.split_statements(facts.view_file_statements(views_file)[0]):
+        if prefix in statement:
+            return statement
+    raise AssertionError(f"view {name} not found in {views_file}")
+
+
+def test_every_loader_renders_its_window_into_an_append_refresh() -> None:
+    for loader in facts.LOADERS:
+        ddl = facts.loader_ddl(loader)
+
+        assert ddl.startswith(f"CREATE MATERIALIZED VIEW introspection.{loader.name}")
+        retry = (
+            facts.LOADER_RETRY_SETTINGS
+            if loader.schedule == facts.MINUTE_SCHEDULE
+            else facts.SWEEP_RETRY_SETTINGS
+        )
+        assert (
+            f"REFRESH {loader.schedule}\nSETTINGS {retry}\n"
+            f"APPEND TO introspection.{loader.target} EMPTY\nAS\n"
+        ) in ddl
+        assert loader.window in ddl
+        assert "{window}" not in ddl
+        assert ddl.count("SETTINGS") == 2
+        assert ddl.endswith(f"\nSETTINGS {facts.LOAD_SETTINGS}")
+        assert "max_memory_usage = 1610612736" in ddl
+
+
+def test_span_loaders_select_by_end_time_and_log_loader_by_ingest_time() -> None:
+    windows = {loader.name: loader.window for loader in facts.LOADERS}
+
+    assert "toIntervalNanosecond(duration_nano)" in windows["load_spans"]
+    assert windows["load_logs"].startswith("observed_timestamp")
+
+
+def test_record_loaders_window_on_collector_time_and_filter_their_family() -> None:
+    loaders = {loader.name: loader for loader in facts.LOADERS}
+    minute, sweep = loaders["load_hook_events"], loaders["sweep_hook_events"]
+
+    assert (minute.schedule, minute.target) == ("EVERY 1 MINUTE", "hook_events")
+    assert sweep.schedule.startswith("EVERY 1 HOUR OFFSET ")
+    assert sweep.target == "hook_events"
+    assert "INTERVAL 30 MINUTE" in minute.window
+    assert "INTERVAL 3 DAY" in sweep.window
+    for loader in (minute, sweep):
+        assert loader.window.startswith("observed_timestamp")
+        assert "timestamp >" not in loader.window.replace("observed_timestamp", "")
+        ddl = facts.loader_ddl(loader)
+        assert "resources_string['service.name'] = 'agent-introspection'" in ddl
+        assert "attributes_string['event.name'] = 'agent_introspection.hook_event'" in ddl
+        assert "JSONExtractString(body, 'schema') = 'agent-introspection.hook-event/1'" in ddl
+
+
+def test_install_drops_the_removed_attribution_objects_after_the_refreshers() -> None:
+    statements = facts.install_statements()
+    drops = [statements.index(drop) for drop in facts.RETIRED_OBJECTS]
+    last_loader_drop = statements.index(
+        f"DROP VIEW IF EXISTS {facts.DATABASE}.{facts.LOADERS[-1].name}"
+    )
+
+    assert drops == sorted(drops)
+    assert drops[0] == last_loader_drop + 1
+    assert facts.RETIRED_OBJECTS[-1] == "DROP TABLE IF EXISTS introspection.session_projects"
+    assert not any("session_project" in loader.target for loader in facts.LOADERS)
+
+
+def test_no_select_reads_the_agent_introspection_service_without_a_family_filter() -> None:
+    for name in ("select_logs.sql", "select_spans.sql"):
+        assert "agent-introspection" not in facts.render_select(name, "1")
+    select = facts.render_select("select_hook_events.sql", "1")
+    assert select.count("'agent-introspection'") == 1
+    assert select.count("attributes_string['event.name']") == 1
+    assert select.count("JSONExtractString(body, 'schema')") == 1
+
+
+def test_hook_event_select_flattens_attrs_by_json_type() -> None:
+    select = facts.render_select("select_hook_events.sql", "1")
+
+    assert "'Map(LowCardinality(String), String)'" in select
+    assert "'Map(LowCardinality(String), Float64)'" in select
+    assert select.count("IN ('Int64', 'UInt64', 'Double', 'Bool')") == 2
+    assert "NOT IN ('Int64', 'UInt64', 'Double', 'Bool')" in select
+    assert "toFloat64(JSONExtractBool(body, 'attrs', k))" in select
+    assert "JSONExtractRaw(body, 'attrs', k)" in select
+    assert "resources_string['host.name'] AS host" in select
+    assert select.index("AS loaded_at") < select.index("AS host")
+
+
+def test_tables_add_the_cross_machine_columns_after_their_create() -> None:
+    statements = facts.split_statements(facts.install_statements()[0])
+
+    def index(fragment: str) -> int:
+        return next(i for i, s in enumerate(statements) if fragment in s)
+
+    alter = index("ALTER TABLE introspection.hook_events ADD COLUMN IF NOT EXISTS host ")
+    assert index("CREATE TABLE IF NOT EXISTS introspection.hook_events") < alter
+
+
+def test_home_redaction_covers_users_home_and_root_everywhere() -> None:
+    for name in ("select_logs.sql", "select_spans.sql"):
+        select = facts.render_select(name, "1")
+        assert "/Users/[" not in select
+    assert facts.render_select("select_logs.sql", "1").count("/root(") == 3
+    assert facts.render_select("select_spans.sql", "1").count("/root(") == 2
+
+
+def test_install_orders_tables_loaders_views_snapshots_then_registry_rows() -> None:
+    statements = facts.install_statements()
+
+    def first(fragment: str) -> int:
+        return next(i for i, s in enumerate(statements) if fragment in s)
+
+    assert "CREATE TABLE IF NOT EXISTS introspection.spans" in statements[0]
+    assert (
+        "CREATE OR REPLACE TABLE introspection.signal_support"
+        in statements[first("CREATE OR REPLACE TABLE introspection.signal_support")]
+    )
+    checks = [i for i, s in enumerate(statements) if s.endswith("FORMAT Null")]
+    assert checks
+    assert max(checks) < first("CREATE OR REPLACE TABLE introspection.signal_support")
+    assert max(checks) < first("INSERT INTO introspection.harnesses")
+    loaders = [s for s in statements if "APPEND TO" in s]
+    assert len(loaders) == len(facts.LOADERS)
+    views = first("CREATE OR REPLACE VIEW introspection.usage_events")
+    assert first("APPEND TO") < views < first("CREATE MATERIALIZED VIEW introspection.refresh_")
+    assert first("DROP VIEW IF EXISTS introspection.refresh_") < first(
+        "DROP VIEW IF EXISTS introspection.load_spans"
+    )
+    assert first("CREATE VIEW introspection.task_outcomes_snapshot") < first(
+        "CREATE OR REPLACE VIEW introspection.task_labels"
+    )
+    assert statements[-1].startswith("INSERT INTO introspection.signal_exclusions")
+
+
+def test_verify_builds_only_a_scratch_store_that_never_refreshes() -> None:
+    statements = facts.verify_statements()
+    refreshers = [s for s in statements if "REFRESH EVERY" in s]
+
+    scratch = re.fullmatch(
+        r"DROP DATABASE IF EXISTS (introspection_verify_\d+_\d+) SYNC", statements[0]
+    )
+    assert scratch
+    database = scratch.group(1)
+    assert not [s for s in statements if re.search(r"\bintrospection[.;]", s)]
+    assert len(refreshers) == len(facts.LOADERS) + 2 * len(facts.SNAPSHOTS)
+    for refresher in refreshers:
+        assert "REFRESH EVERY 1 YEAR" in refresher
+        assert " EMPTY\nAS" in refresher
+        assert "refresh_retries" in refresher
+    history = [s for s in refreshers if "_history\nREFRESH" in s]
+    assert len(history) == len(facts.SNAPSHOTS)
+    assert all(re.search(r"EVERY 1 YEAR OFFSET \d+ MINUTE DEPENDS", s) for s in history)
+    recent = [s for s in refreshers if "_recent\nREFRESH" in s]
+    assert len(recent) == len(facts.SNAPSHOTS)
+    assert all(re.search(r"EVERY 1 YEAR OFFSET \d+ MINUTE DEPENDS", s) for s in recent)
+    sweeps = [s for s in refreshers if f"{database}.sweep_" in s]
+    assert len(sweeps) == 3
+    assert all(re.search(r"REFRESH EVERY 1 YEAR OFFSET \d+ MINUTE\n", s) for s in sweeps)
+
+
+def test_install_stops_before_the_live_store_when_a_statement_is_rejected() -> None:
+    ran: list[str] = []
+
+    def run(sql: str) -> str:
+        ran.append(sql)
+        if re.search(r"VIEW introspection_verify_\d+_\d+\.task_labels", sql):
+            raise facts.FactsError("Unknown table expression identifier")
+        return ""
+
+    with pytest.raises(facts.FactsError):
+        facts.install(run)
+
+    assert not [s for s in ran if re.search(r"\bintrospection[.;]", s)]
+    assert re.fullmatch(r"DROP DATABASE IF EXISTS introspection_verify_\d+_\d+ SYNC", ran[-1])
+
+
+def _refresher_settings(refresher: str) -> dict[str, str]:
+    clause = refresher.rsplit("SETTINGS ", 1)[1].split(", additional")[0]
+    return dict(part.split(" = ", 1) for part in clause.split(", "))
+
+
+def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_parts() -> None:
+    for snapshot in facts.SNAPSHOTS:
+        statements = facts.snapshot_statements(snapshot)
+        refreshers = [s for s in statements if s.startswith("CREATE MATERIALIZED VIEW")]
+
+        assert any(
+            s.startswith(f"CREATE VIEW introspection.{snapshot.view}_snapshot") for s in statements
+        )
+        assert len(refreshers) == 2
+        for refresher in refreshers:
+            assert "APPEND" not in refresher
+            assert re.search(r"\nTO introspection\.\w+ EMPTY\nAS SELECT", refresher)
+            assert (
+                "DEPENDS ON introspection.load_spans, introspection.load_logs,"
+                " introspection.load_hook_events"
+            ) in refresher
+            settings = _refresher_settings(refresher)
+            ceiling = int(settings["max_memory_usage"])
+            assert ceiling <= 2 * 1024**3
+            assert int(settings["max_bytes_before_external_group_by"]) <= ceiling // 2
+            assert int(settings["max_bytes_before_external_sort"]) <= ceiling // 2
+            assert "grace_hash" in settings["join_algorithm"]
+    labels = next(s for s in facts.SNAPSHOTS if s.view == "task_labels")
+    waits = [s for s in facts.snapshot_statements(labels) if "DEPENDS ON" in s]
+    assert "introspection.refresh_task_outcomes_history" in waits[0]
+    assert "introspection.refresh_task_outcomes_recent" in waits[1]
+    views = "".join(facts.view_file_statements(name)[0] for name in facts.VIEW_FILES)
+    fact_views = set(re.findall(r"CREATE OR REPLACE VIEW introspection\.(\w+)\b", views))
+    helpers = {"hook_rows", "hook_tool_calls"}
+    assert {s.view for s in facts.SNAPSHOTS} == fact_views - helpers
+
+
+def test_compare_rebuilds_sources_first_and_fails_on_any_mismatch() -> None:
+    ran: list[str] = []
+
+    def run(sql: str) -> str:
+        ran.append(sql)
+        if "FORMAT JSONEachRow" not in sql:
+            return ""
+        held = "2" if "introspection.tool_calls_snapshot" in sql else "1"
+        return (
+            f'{{"side":"snapshot","rows":"5","hash":"{held}"}}\n'
+            '{"side":"view","rows":"5","hash":"1"}\n'
+        )
+
+    result = facts.compare(run)
+
+    assert result["passed"] is False
+    assert [v for v, r in result["snapshots"].items() if not r["match"]] == ["tool_calls"]
+    refreshed = [s for s in ran if s.startswith("SYSTEM REFRESH VIEW")]
+    assert refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_outcomes_recent") < (
+        refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_labels_recent")
+    )
+
+
+def test_backfill_windows_cover_the_range_exactly() -> None:
+    start = datetime(2026, 9, 1, tzinfo=UTC)
+    end = datetime(2026, 9, 3, 12, 30, tzinfo=UTC)
+
+    windows = facts.backfill_windows(start, end)
+
+    assert windows[0][0] == start
+    assert windows[-1][1] == end
+    assert all(a[1] == b[0] for a, b in itertools.pairwise(windows))
+    assert all(lo < hi and hi - lo <= facts.BACKFILL_WINDOW for lo, hi in windows)
+    assert len(windows) == 11
+
+
+def test_backfill_statements_are_memory_bounded_inserts() -> None:
+    ran: list[str] = []
+
+    def run(sql: str) -> str:
+        ran.append(sql)
+        return "0\n" if sql.startswith("SELECT count()") else ""
+
+    facts.backfill(run, days=0, now=datetime(2026, 9, 1, 13, tzinfo=UTC))
+
+    statements = [sql for sql in ran if sql.startswith("INSERT INTO introspection.logs\n")]
+
+    assert len(statements) == 3
+    assert "'2026-09-01 00:00:00'" in statements[0]
+    assert "'2026-09-01 13:00:00'" in statements[-1]
+    for statement in statements:
+        assert statement.startswith("INSERT INTO introspection.logs")
+        assert statement.count("SETTINGS") == 1
+        assert statement.rstrip().endswith(f"SETTINGS {facts.LOAD_SETTINGS}")
+        assert "max_memory_usage = 1610612736" in statement
+        assert "max_threads = 2" in statement
+
+
+def test_backfill_failure_names_the_target_and_window() -> None:
+    def run(sql: str) -> str:
+        if "INSERT INTO introspection.logs" in sql:
+            raise facts.FactsError("Code: 241")
+        return "0\n" if sql.startswith("SELECT count()") else ""
+
+    with pytest.raises(facts.FactsError, match=r"backfill of logs failed for window 2026-09-27"):
+        facts.backfill(run, days=1, now=datetime(2026, 9, 28, 6, tzinfo=UTC))
+
+
+def test_backfill_reports_final_row_counts() -> None:
+    executed: list[str] = []
+
+    def run(sql: str) -> str:
+        executed.append(sql)
+        return "7\n" if sql.startswith("SELECT count()") else ""
+
+    lines: list[str] = []
+    result = facts.backfill(
+        run, days=1, now=datetime(2026, 9, 28, 6, tzinfo=UTC), progress=lines.append
+    )
+
+    assert result["rows"] == {"spans": 7, "logs": 7, "hook_events": 7}
+    assert lines[:3] == [
+        "facts backfill: spans (table 1 of 3): 20%",
+        "facts backfill: spans (table 1 of 3): 40%",
+        "facts backfill: spans (table 1 of 3): 60%",
+    ]
+    assert lines[-1] == "facts backfill: hook_events (table 3 of 3): 100%"
+    assert len(lines) == 3 * 5
+    assert result["start"] == "2026-09-27T00:00:00+00:00"
+    assert sum(sql.startswith("INSERT INTO") for sql in executed) == 3 * 5
+    inserted = {sql.split("\n")[0] for sql in executed if sql.startswith("INSERT INTO")}
+    assert inserted == {f"INSERT INTO introspection.{t}" for t in ("spans", "logs", "hook_events")}
+
+
+_ATTRIBUTE_FILTER = re.compile(
+    r"mapFilter\(\s*\(\s*(?P<key>\w+)\s*,\s*\w+\s*\)\s*->\s*(?P<subject>\w+)\s+"
+    r"(?P<negated>NOT\s+)?IN\s*\((?P<keys>[^()]*)\)"
+    r"(?:\s+AND\s+NOT\s+endsWith\(\s*(?P<suffix_subject>\w+)\s*,\s*'(?P<suffix>[^']+)'\s*\))?"
+    r"\s*,\s*(?P<source>attributes_string|mapApply\(.*?'\^(?P<old>[^']+)',\s*'(?P<new>[^']+)'\),"
+    r"\s*v\)\s*,\s*attributes_string\))\s*\)",
+    re.DOTALL,
+)
+
+
+def _filter_attributes(select: str, attributes: dict[str, str]) -> dict[str, str]:
+    (match,) = _ATTRIBUTE_FILTER.finditer(select)
+    assert match["subject"] == match["key"], "predicate must test the attribute key"
+    assert match["suffix_subject"] in (None, match["key"]), "suffix must test the attribute key"
+    listed = re.findall(r"'([^']*)'", match["keys"])
+    assert re.fullmatch(r"[\s,]*", re.sub(r"'[^']*'", "", match["keys"])), "keys must be literals"
+    if match["old"] is not None:
+        old = match["old"].replace("\\\\", "\\").replace("\\.", ".")
+        attributes = {
+            (match["new"] + k[len(old) :] if k.startswith(old) else k): v
+            for k, v in attributes.items()
+        }
+    keep_listed = match["negated"] is None
+    return {
+        k: v
+        for k, v in attributes.items()
+        if (k in listed) == keep_listed and not (match["suffix"] and k.endswith(match["suffix"]))
+    }
+
+
+_HARMLESS = {"gen_ai.tool.name": "bash", "session.id": "s1", "model": "m", "event.name": "e"}
+
+
+@pytest.mark.parametrize(
+    ("template", "sensitive"),
+    [
+        (
+            "select_logs.sql",
+            ["prompt", "arguments", "output", "content", "user.email", "user.account_id"],
+        ),
+        (
+            "select_spans.sql",
+            [
+                "user_prompt",
+                "prompt",
+                "gen_ai.tool.description",
+                "pi.gen_ai.tool.call.intent",
+                "omp.gen_ai.tool.call.intent",
+                "user.email",
+                "user.id",
+                "organization.id",
+            ],
+        ),
+    ],
+)
+def test_projection_drops_raw_text_and_identity_attributes_and_keeps_the_rest(
+    template: str, sensitive: list[str]
+) -> None:
+    select = facts.render_select(template, "1")
+    attributes = {**_HARMLESS, **dict.fromkeys(sensitive, "secret")}
+
+    assert _filter_attributes(select, attributes) == _HARMLESS
+
+
+def test_span_projection_normalizes_status() -> None:
+    select = facts.render_select("select_spans.sql", "1")
+    normalising = select.split("AS status_normalised")[0]
+    assert "'~\\\\1'" in normalising
+    assert "'N'" in normalising
+
+
+def test_span_projection_keeps_only_the_codex_spans_the_facts_use() -> None:
+    select = facts.render_select("select_spans.sql", "1")
+    allowlist_match = re.search(
+        r"serviceName NOT LIKE 'codex%'(.*?)AND \(1\)", select, flags=re.DOTALL
+    )
+    assert allowlist_match is not None
+    allowlist = allowlist_match.group(1)
+    views = facts.view_file_statements("003_views.sql")[0]
+
+    for name in (
+        "session_task.turn",
+        "run_sampling_request",
+        "try_run_sampling_request",
+        "receiving_stream",
+        "handle_responses",
+        "turn/interrupt",
+        "turn/steer",
+    ):
+        assert f"'{name}'" in allowlist
+        assert f"'{name}'" in views
+
+
+def test_model_calls_codex_duration_is_non_negative_and_preserves_response_cardinality() -> None:
+    view = _view_sql("003_views.sql", "model_calls")
+
+    assert "name = 'receiving_stream'" in view
+    assert "name = 'try_run_sampling_request'" in view
+    assert "name = 'handle_responses'" in view
+    assert "greatest(0.0, (u.usage_end_ns -" in view
+    assert "ASOF LEFT JOIN codex_span_calls AS sb" in view
+    assert "ASOF LEFT JOIN codex_span_calls AS sa" in view
+    assert "<= 3000000000" in view
+    assert "raw_ttft_seconds < duration_seconds" in view
+    assert "FROM codex_responses AS r" in view
+
+
+def test_codex_commands_come_from_cmd_or_nested_exec_code_and_bypass_scans_all_arguments() -> None:
+    select = facts.render_select("select_logs.sql", "1")
+
+    command_match = re.search(r"AS json_cmd,(.*?)AS cmd,", select, flags=re.DOTALL)
+    assert command_match is not None
+    command = command_match.group(1)
+    assert "json_cmd != ''" in command
+    assert re.search(r"extract\(args,.*cmd", command, flags=re.DOTALL)
+    assert re.search(r"'x\.gate_bypass',\s*toString\(match\(args,", select)
+    targets_match = re.search(r"AS command_paths,(.*?)AS targets,", select, flags=re.DOTALL)
+    assert targets_match is not None
+    targets = targets_match.group(1)
+    assert "command_paths" in targets
+    assert "'~\\\\1'" in targets
+
+
+@pytest.mark.parametrize(
+    ("args", "bypass"),
+    [
+        ('{"cmd":"HUSKY=0 git commit -m x"}', True),
+        ('{"cmd":"SKIP=lint git commit"}', True),
+        ('["bash","-lc","HUSKY=0 git push"]', True),
+        ('{"cmd":"git commit --no-verify"}', True),
+        ('{"cmd":"env FOO=1 HUSKY=0 git commit"}', True),
+        ('{"cmd":"echo NOHUSKY=0"}', False),
+        ('{"cmd":"git commit -m x"}', False),
+    ],
+)
+def test_gate_bypass_matches_leading_environment_assignments(args: str, bypass: bool) -> None:
+    select = facts.render_select("select_logs.sql", "1")
+    match = re.search(r"'x\.gate_bypass',\s*toString\(match\(args,\s*'([^']+)'\)", select)
+    assert match is not None
+    pattern = match.group(1).replace("\\\\", "\\").replace("\\x27", "'")
+
+    assert bool(re.search(pattern, args)) is bypass
+
+
+def test_failure_signature_never_falls_back_to_an_arbitrary_output_line() -> None:
+    select = facts.render_select("select_logs.sql", "1")
+
+    assert "output_lines[1]" not in select
+    signature_match = re.search(r"'x\.failure_signature',\s*if\((.*?)'x\.", select, flags=re.DOTALL)
+    assert signature_match is not None
+    assert "error_window" in signature_match.group(1)
+    error_line_match = re.search(
+        r"arrayFirst\((?:(?!arrayFirst\().)*?\)\s+AS error_line\b", select, flags=re.DOTALL
+    )
+    assert error_line_match is not None
+    assert "(?i)(error|fail" in error_line_match.group(0)
+
+
+def test_span_status_never_falls_back_to_an_arbitrary_line() -> None:
+    select = facts.render_select("select_spans.sql", "1")
+
+    assert "status_lines[1]" not in select
+    status_line_match = re.search(
+        r"arrayFirst\((?:(?!arrayFirst\().)*?\)\s+AS status_line\b", select, flags=re.DOTALL
+    )
+    assert status_line_match is not None
+    assert "(?i)(error|fail" in status_line_match.group(0)
+
+
+def test_span_sweep_keys_on_end_time_so_long_spans_are_loaded() -> None:
+    sweep = next(loader for loader in facts.LOADERS if loader.name == "sweep_spans")
+
+    assert "timestamp + toIntervalNanosecond(duration_nano) > now() - INTERVAL 3 DAY" in (
+        sweep.window
+    )
+    assert "timestamp > now() - INTERVAL 3 DAY" not in sweep.window
+
+
+@pytest.mark.parametrize(
+    ("select_file", "line", "window", "normalised"),
+    [
+        ("select_spans.sql", "status_line", "status_window", "status_normalised"),
+        ("select_logs.sql", "error_line", "error_window", "error_normalised"),
+    ],
+)
+def test_capped_text_starts_at_the_keyword_when_it_lies_past_the_cap(
+    select_file: str, line: str, window: str, normalised: str
+) -> None:
+    select = facts.render_select(select_file, "1")
+
+    window_match = re.search(rf"if\((?:(?!if\().)*?\)\s+AS {window}\b", select, flags=re.DOTALL)
+    assert window_match is not None
+    chosen = window_match.group(0)
+    assert f"match(substringUTF8({line}, 1, 80), '(?i)(error|fail" in chosen
+    assert f"extract({line}, '(?i)((error|fail" in chosen
+    assert ".*)')" in chosen
+    assert "160" not in select
+    between = re.search(rf"AS {window}\b(.*?)AS {normalised}\b", select, flags=re.DOTALL)
+    assert between is not None
+    assert f"{window}," in between.group(1)
+
+
+def test_span_projection_stores_a_hash_of_the_uncapped_normalized_line() -> None:
+    select = facts.render_select("select_spans.sql", "1")
+
+    assert "'x.status_hash', lower(substring(hex(SHA256(status_normalised)), 1, 16))" in select
+    assert "status_normalised = ''" in select
+
+
+def test_log_projection_stores_a_hash_of_the_uncapped_normalized_line() -> None:
+    select = facts.render_select("select_logs.sql", "1")
+
+    signature_match = re.search(
+        r"'x\.failure_signature',\s*if\((.*?)'x\.failure_signature_hash'", select, flags=re.DOTALL
+    )
+    assert signature_match is not None
+    assert re.search(r"AS error_normalised,\s+1,\s+80\s*\)", signature_match.group(1))
+    digest_match = re.search(
+        r"'x\.failure_signature_hash',\s*if\((.*?),\s*''\s*\)", select, flags=re.DOTALL
+    )
+    assert digest_match is not None
+    digest_section = digest_match.group(1)
+    assert "failed AND error_normalised != ''" in digest_section
+    assert "lower(substring(hex(SHA256(error_normalised)), 1, 16))" in digest_section
+
+
+def test_tool_calls_view_keeps_policy_blocked_calls_out_of_failures_and_signatures() -> None:
+    view = _view_sql("003_views.sql", "tool_calls")
+
+    outcome_match = re.search(
+        r"attrs_string\['pi\.gen_ai\.tool\.status'\] = 'ok'(.*?)'unknown'", view, flags=re.DOTALL
+    )
+    assert outcome_match is not None
+    outcome = outcome_match.group(1)
+    assert outcome.index("= 'blocked', 'policy_blocked'") < outcome.index("has_error, 'failed'")
+    assert view.count("attrs_string['pi.gen_ai.tool.status'] != 'blocked'") == 2
+
+
+def test_tool_calls_view_unifies_old_and_new_signature_rows_for_every_source() -> None:
+    view = _view_sql("003_views.sql", "tool_calls")
+
+    assert view.count("AS stored_signature") == 1
+    assert view.count("AS stored_hash") == 1
+    for stored in (
+        "attrs_string['x.failure_signature_hash']",
+        "attrs_string['x.status_hash']",
+        "hf.hf_signature_hash",
+    ):
+        assert stored in view
+    assert "substringUTF8(windowed_signature, 1, 80) AS failure_signature" in view
+    assert "length(stored_signature) < 160" in view
+    assert "* EXCEPT (stored_signature, stored_hash, windowed_signature)" in view
+
+
+def test_split_statements_ignores_semicolons_in_literals_identifiers_and_comments() -> None:
+    sql = (
+        "-- header; with a semicolon\n"
+        "CREATE TABLE t (a String) ENGINE = Memory;\n"
+        "SELECT 'a;b', 'it''s;', 'esc\\';', `x;y`, \"z;w\" /* c; */ FROM t;\n"
+        "-- trailing comment only;\n"
+    )
+
+    assert facts.split_statements(sql) == [
+        "-- header; with a semicolon\nCREATE TABLE t (a String) ENGINE = Memory",
+        "SELECT 'a;b', 'it''s;', 'esc\\';', `x;y`, \"z;w\" /* c; */ FROM t",
+    ]
+
+
+def test_split_statements_matches_the_statement_count_of_every_install_file() -> None:
+    statements = facts.install_statements()
+    registry_ddl = next(
+        s for s in statements if "CREATE OR REPLACE TABLE introspection.signal_support" in s
+    )
+    sql_files = [
+        statements[0],
+        registry_ddl,
+        *(facts.view_file_statements(name)[0] for name in facts.VIEW_FILES),
+    ]
+    for text in sql_files:
+        heads = re.findall(r"^(?:CREATE|DROP|INSERT|ALTER)\b", text, flags=re.MULTILINE)
+        assert len(facts.split_statements(text)) == len(heads)
+    whole_files = set(sql_files)
+    for statement in statements:
+        if statement not in whole_files:
+            assert facts.split_statements(statement) == [statement.strip()]
+
+
+def _http_config(password_env: str | None = "CH_PASSWORD") -> AppConfig:
+    signoz: dict[str, str] = {"clickhouse_url": "http://localhost:8123", "clickhouse_user": "facts"}
+    if password_env is not None:
+        signoz["clickhouse_password_env"] = password_env
+    return parse_config({"signoz": signoz})
+
+
+def test_http_runner_sends_one_statement_per_request_with_basic_auth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[Any] = []
+
+    def fake_urlopen(request: Any, timeout: float) -> CannedResponse:
+        requests.append((request, timeout))
+        return CannedResponse(b"1\n")
+
+    monkeypatch.setenv("CH_PASSWORD", "s3cret")
+    access = facts.ClickHouseAccess(urlopen=fake_urlopen)
+
+    assert facts.http_runner(_http_config(), access)("SELECT 1;\nSELECT ';';") == "1\n1\n"
+    assert [request.data for request, _ in requests] == [b"SELECT 1", b"SELECT ';'"]
+    request, timeout = requests[0]
+    assert request.full_url == "http://localhost:8123/?wait_end_of_query=1"
+    expected = base64.b64encode(b"facts:s3cret").decode()
+    assert request.get_header("Authorization") == f"Basic {expected}"
+    assert timeout == pytest.approx(600.0)
+
+    assert facts.runner(_http_config(), access)("SELECT 2") == "1\n"
+    assert facts.runner(AppConfig(), access)("SELECT 3") == "1\n"
+    assert [request.data for request, _ in requests[2:]] == [b"SELECT 2", b"SELECT 3"]
+    assert requests[2][0].get_header("Authorization") == f"Basic {expected}"
+    assert requests[3][0].full_url == "http://127.0.0.1:8123/?wait_end_of_query=1"
+
+
+def test_http_runner_surfaces_the_exception_line_and_never_the_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = io.BytesIO(b"Code: 497. DB::Exception: facts: Not enough privileges\ntrace")
+
+    def failing(request: Any, timeout: float) -> CannedResponse:
+        raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", Message(), body)
+
+    access = facts.ClickHouseAccess(urlopen=failing)
+    monkeypatch.setenv("CH_PASSWORD", "s3cret")
+
+    with pytest.raises(FactsError, match="Code: 497") as raised:
+        facts.http_runner(_http_config(), access)("SELECT 1")
+    assert "s3cret" not in str(raised.value)
+    assert body.closed
+
+    monkeypatch.delenv("CH_PASSWORD")
+    with pytest.raises(ConfigurationError, match="CH_PASSWORD") as missing:
+        facts.http_runner(_http_config(), access)
+    assert "s3cret" not in str(missing.value)
+
+
+@pytest.mark.parametrize("template", ["select_logs.sql", "select_spans.sql"])
+def test_projection_redacts_credentials_before_normalizing_diagnostics(template: str) -> None:
+    select = facts.render_select(template, "1")
+
+    def sql_literal(text: str) -> str:
+        return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+
+    position = -1
+    for pattern, repl in hooks.REDACTIONS:
+        found = select.find(sql_literal(pattern), position + 1)
+        assert found > position, pattern
+        assert sql_literal(repl) in select[found:]
+        position = found
+    assert select.find("'/(?:Users|home)/[^/ ]+|/root($|[/ ])'", position) > position
+
+
+def test_task_labels_view_reads_live_task_outcomes_for_sessions_older_than_snapshot() -> None:
+    sql = facts.view_file_statements("004_labels.sql")[0]
+
+    assert re.search(r"\bFROM\s+introspection\.task_outcomes\b", sql)
+    assert "task_outcomes_snapshot" not in sql

@@ -24,7 +24,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: dashboard/package.json
-      - run: bash scripts/run-ci-quality-gates.sh lever
+      - run: bash checks/run.sh lever
   install:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -39,4 +39,4 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: dashboard/package.json
-      - run: bash scripts/run-ci-quality-gates.sh install
+      - run: bash checks/run.sh install

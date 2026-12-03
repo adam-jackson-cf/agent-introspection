@@ -7,7 +7,12 @@ from typing import Any
 from agent_introspection import evidence
 from agent_introspection.facts import SqlRunner
 from agent_introspection.findings import DETECTOR_ID
-from agent_introspection.review import PROPOSAL_LIMITS, PURPOSE, create_review_session
+from agent_introspection.review import (
+    PROPOSAL_LIMITS,
+    PROPOSAL_MODEL,
+    PURPOSE,
+    create_review_session,
+)
 
 _FINDING_FIELDS = (
     "id",
@@ -80,6 +85,7 @@ def export(
     *,
     reserved_model_budget: int,
     batch_id: str | None = None,
+    model: str = PROPOSAL_MODEL,
 ) -> dict[str, Any]:
     finding = next_finding(connection)
     if finding is None:
@@ -89,5 +95,6 @@ def export(
         candidates=[build_candidate(run, finding)],
         reserved_model_budget=reserved_model_budget,
         batch_id=batch_id,
+        model=model,
     )
     return {"status": "exported", "review": envelope.as_dict()}

@@ -15,7 +15,7 @@ labelled_sessions AS (SELECT DISTINCT session_id FROM labels),
 tasks AS (
     SELECT harness, session_id, task_id, start_ts, end_ts, effort, clean_completion,
         start_ts + INTERVAL 5 SECOND AS label_before
-    FROM introspection.task_outcomes_snapshot
+    FROM introspection.task_outcomes
     WHERE session_id IN (SELECT session_id FROM labelled_sessions)
 ),
 own AS (

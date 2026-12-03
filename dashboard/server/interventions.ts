@@ -17,10 +17,8 @@ type DailyFacts = { clusters: Row[]; tasks: Row[] };
 const strings = (value: unknown): string[] | null =>
   Array.isArray(value) ? value.map(String) : null;
 
-const londonDay = (instant: number) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(
-    instant,
-  );
+const utcDay = (instant: number) =>
+  new Date(instant).toISOString().slice(0, 10);
 
 const addDays = (day: string, offset: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + offset * DAY)
@@ -49,13 +47,13 @@ const total = (rows: Row[], key: string) =>
   rows.reduce((sum, row) => sum + Number(row[key]), 0);
 
 const firstFull = (instant: number) =>
-  londonDay(instant - 1) === londonDay(instant)
-    ? addDays(londonDay(instant), 1)
-    : londonDay(instant);
+  utcDay(instant - 1) === utcDay(instant)
+    ? addDays(utcDay(instant), 1)
+    : utcDay(instant);
 const lastFull = (instant: number) =>
-  londonDay(instant - 1) === londonDay(instant)
-    ? addDays(londonDay(instant), -1)
-    : londonDay(instant - 1);
+  utcDay(instant - 1) === utcDay(instant)
+    ? addDays(utcDay(instant), -1)
+    : utcDay(instant - 1);
 
 function windowCounts(
   proposal: Row,
@@ -99,7 +97,7 @@ export function prePost(
   start: string,
   end: string,
 ): Row {
-  const appliedDay = londonDay(Date.parse(String(proposal["applied_at"])));
+  const appliedDay = utcDay(Date.parse(String(proposal["applied_at"])));
   const days = Math.max(
     Math.min(
       between(firstFull(Date.parse(start)), appliedDay),

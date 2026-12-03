@@ -6,6 +6,7 @@ import {
   coverageGrid,
   pipelineData,
   recombine,
+  recombinationQueries,
   routeCountQueries,
   sanitizationRows,
   unroutedQuery,
@@ -297,36 +298,41 @@ describe("recombination", () => {
         .every((row) => row["ok"]),
     ).toBe(true);
   });
+
+  test("recombination queries scope to enabled harnesses and ignore the single-harness filter", () => {
+    const queries = recombinationQueries();
+    expect(Object.keys(queries).length).toBeGreaterThan(0);
+    for (const sql of Object.values(queries)) {
+      expect(sql).toContain(
+        "harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
+      );
+      expect(sql).not.toContain("{harness:String}");
+    }
+  });
 });
 
-const everySql = async (): Promise<string[]> => {
+const run = async (
+  params: Record<string, string> = {},
+  list: Row[] = [],
+  totals: Row[] = [],
+) => {
   const sent: string[] = [];
   const query: Query = async (sql) => {
     sent.push(sql);
     return [];
   };
-  await pipelineData(query, registry(), {}, true, {
-    counts: Promise.resolve(counting([], [])),
+  const counts = counting([{ harness: "claude-code", t0: 3, u0: 2 }], []);
+  const { data } = await pipelineData(query, registry(), params, true, {
+    counts: Promise.resolve(counts),
     sanitization: sanitizationRows(query),
-    unrouted: Promise.resolve({ list: [], totals: [] }),
+    unrouted: Promise.resolve({ list, totals }),
   });
-  return sent;
+  return { data, sent, sql: sent.join("\n;\n") };
 };
 
 describe("pipeline checks", () => {
   test("sanitization asserts hook events hold no raw-text keys, and daily rows count hooks", async () => {
-    const sent: string[] = [];
-    const query: Query = async (sql) => {
-      sent.push(sql);
-      return [];
-    };
-    const counts = counting([], []);
-    await pipelineData(query, registry(), {}, true, {
-      counts: Promise.resolve(counts),
-      sanitization: sanitizationRows(query),
-      unrouted: Promise.resolve({ list: [], totals: [] }),
-    });
-    const sql = sent.join("\n");
+    const { sql } = await run();
     expect(sql).toContain("FROM introspection.hook_events");
     for (const key of [
       "prompt",
@@ -345,7 +351,7 @@ describe("pipeline checks", () => {
   });
 
   test("every read of the agent-introspection service names its event and schema", async () => {
-    for (const sql of await everySql()) {
+    for (const sql of (await run()).sent) {
       const reads = sql.split(
         "resources_string['service.name'] = 'agent-introspection'",
       );
@@ -357,7 +363,7 @@ describe("pipeline checks", () => {
   });
 
   test("freshness compares hook logs with their fact table", async () => {
-    const sql = (await everySql()).join("\n");
+    const { sql } = await run();
     expect(sql).toContain(
       "SELECT 'hooks', 'agent-introspection', max(occurred_at)",
     );
@@ -366,7 +372,7 @@ describe("pipeline checks", () => {
   });
 
   test("home paths count only rows loaded after the cutoff, on both machines' paths", async () => {
-    const sql = (await everySql()).join("\n");
+    const { sql } = await run();
     expect(HOME_PATH_CUTOFF).toBe("2026-10-13 00:00:00");
     expect(sql).toContain(
       "loaded_at >= toDateTime64('2026-10-13 00:00:00', 3, 'UTC')",
@@ -412,7 +418,7 @@ describe("pipeline checks", () => {
       "bad",
     ]);
     expect(data["spool_summary"]).toEqual([{ reporting: 2, unknown: 1 }]);
-    const sql = (await everySql()).join("\n");
+    const { sql } = await run();
     expect(sql).toContain(
       "if(age_seconds > 300, 'unknown', 'reporting') AS state",
     );
@@ -515,26 +521,7 @@ describe("spool delivery: sent counters against records received", () => {
   });
 });
 
-const run = async (
-  params: Record<string, string>,
-  list: Row[] = [],
-  totals: Row[] = [],
-) => {
-  const sent: string[] = [];
-  const query: Query = async (sql) => {
-    sent.push(sql);
-    return [];
-  };
-  const counts = counting([{ harness: "claude-code", t0: 3, u0: 2 }], []);
-  const { data } = await pipelineData(query, registry(), params, true, {
-    counts: Promise.resolve(counts),
-    sanitization: Promise.resolve([]),
-    unrouted: Promise.resolve({ list, totals }),
-  });
-  return { data, sql: sent.join("\n;\n") };
-};
-
-describe("pipeline calculations come from the server (Phase 2)", () => {
+describe("pipeline calculations come from the server", () => {
   test("coverage summary counts cells and unexplained cells after the harness filter", async () => {
     const all = await run({});
     const grid = all.data["coverage"]!;
@@ -630,5 +617,64 @@ describe("pipeline calculations come from the server (Phase 2)", () => {
     );
     expect(sent[0]).toContain("GROUP BY ROLLUP(source)");
     expect(sent[0]?.trimEnd().endsWith("SETTINGS max_threads = 2")).toBe(true);
+  });
+
+  test("freshness includes receiving_stream and pipeline queries prompt_labels usage and failures at system scope", async () => {
+    const sent: string[] = [];
+    const query: Query = async (sql) => {
+      sent.push(sql);
+      if (sql.includes("AS p50_latency_ms"))
+        return [
+          {
+            calls: 12,
+            labelled: 9,
+            failed: 3,
+            cost_usd: 0.0123,
+            timed: 12,
+            p50_latency_ms: 420,
+            p95_latency_ms: 1450,
+          },
+        ];
+      if (sql.includes("GROUP BY reason"))
+        return [
+          {
+            reason: "request_failed",
+            failures: 3,
+            attempts: 6,
+            last_seen: "2026-09-27 12:00:00",
+          },
+        ];
+      return [];
+    };
+    const { data } = await pipelineData(
+      query,
+      registry(),
+      { harness: "claude-code" },
+      true,
+      {
+        counts: Promise.resolve(counting([], [])),
+        sanitization: Promise.resolve([]),
+        unrouted: Promise.resolve({ list: [], totals: [] }),
+      },
+    );
+    const freshnessSql = sent.find((sql) =>
+      sql.includes("FROM signoz_traces.distributed_signoz_index_v3"),
+    )!;
+    expect(freshnessSql).toContain("'receiving_stream'");
+    const usageSql = sent.find((sql) => sql.includes("AS p50_latency_ms"))!;
+    expect(usageSql).toContain("FROM introspection.prompt_labels FINAL");
+    expect(usageSql).not.toContain("{harness:String}");
+    const failuresSql = sent.find((sql) => sql.includes("GROUP BY reason"))!;
+    expect(failuresSql).toContain("FROM introspection.prompt_labels FINAL");
+    expect(failuresSql).not.toContain("{harness:String}");
+    expect(data["prompt_labels_usage"]).toHaveLength(1);
+    expect(data["prompt_labels_failures"]).toEqual([
+      {
+        reason: "request_failed",
+        failures: 3,
+        attempts: 6,
+        last_seen: "2026-09-27 12:00:00",
+      },
+    ]);
   });
 });

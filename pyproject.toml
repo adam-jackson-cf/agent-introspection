@@ -96,7 +96,7 @@ select = [
     "PLR0917",
 ]
 [tool.ruff.lint.isort]
-known-first-party = ["agent_introspection", "gates", "scripts", "tests"]
+known-first-party = ["agent_introspection", "checks", "tests"]
 force-single-line = false
 combine-as-imports = true
 split-on-trailing-comma = true
@@ -125,6 +125,6 @@ warn_unused_ignores = true
 follow_imports = "normal"
 mypy_path = ["src", "."]
 explicit_package_bases = true
-files = ["src", "gates", "scripts", "tests"]
+files = ["src", "checks", "tests"]
 show_error_codes = true
 exclude = ["^tests/fixtures/"]

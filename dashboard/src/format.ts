@@ -54,8 +54,12 @@ export const num = (value: unknown): number => {
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
 };
-export const maybe = (value: unknown): number | null =>
-  value === null || value === undefined || value === "" ? null : num(value);
+export const maybe = (value: unknown): number | null => {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
 
 export const fmtCount = (value: number | null) =>
   value === null
@@ -67,9 +71,9 @@ export const fmtPct = (value: number | null, digits = 1) =>
   value === null ? "—" : `${value.toFixed(digits)}%`;
 export const fmtSeconds = (value: number | null) => {
   if (value === null) return "—";
-  if (value >= 3600) return `${(value / 3600).toFixed(1)} h`;
-  if (value >= 60) return `${(value / 60).toFixed(1)} min`;
-  return `${value.toFixed(value >= 10 ? 0 : 1)} s`;
+  if (value >= 3597) return `${(value / 3600).toFixed(1)} h`;
+  if (value >= 59.5) return `${(value / 60).toFixed(1)} min`;
+  return `${value.toFixed(value >= 9.95 ? 0 : 1)} s`;
 };
 
 export const orDash = (value: unknown): string => String(value ?? "") || "—";

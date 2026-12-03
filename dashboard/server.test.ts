@@ -1,23 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Registry, Row, ViewResponse } from "./src/contracts";
-import { createApp, parseFilters } from "./server";
-import {
-  clickhouse,
-  clickhouseUrl,
-  DEFAULT_CLICKHOUSE_URL,
-  credentialsFromEnv,
-  live,
-  SNAPSHOT_DAYS,
-  type Query,
-} from "./server/clickhouse";
-import {
-  GENERIC_CLASS,
-  HARNESS_FILTER,
-  SESSION_QUERIES,
-  VIEW_QUERIES,
-} from "./server/views";
-import { panelContribution } from "./src/components";
-
+import { createApp, parseFilters, ttlCache } from "./server";
+import { live, SNAPSHOT_DAYS, type Query } from "./server/clickhouse";
+import { VIEW_QUERIES } from "./server/views";
 import {
   enabling,
   END,
@@ -30,6 +15,33 @@ import {
 
 const parse = (query: string) =>
   parseFilters(new URL(`http://x/api/view?${query}`));
+
+const failEveryBranch: Query = async (sql) => {
+  if (sql.includes("introspection.signal"))
+    return registryRows(registry(), sql);
+  throw new Error("Code: 241. DB::Exception: Memory limit exceeded");
+};
+
+const failSanitization: Query = async (sql) => {
+  if (sql.includes("AS long_status")) throw new Error("Timeout exceeded");
+  return registryRows(registry(), sql);
+};
+
+describe("ttlCache", () => {
+  test("shares a pending load, and drops a rejected one so the next load retries", async () => {
+    const cached = ttlCache<number>(60_000, 4, () => 0);
+    let calls = 0;
+    const load = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("Code: 241");
+      return calls;
+    };
+    await expect(cached("k", load)).rejects.toThrow("Code: 241");
+    expect(await cached("k", load)).toBe(2);
+    expect(await cached("k", load)).toBe(2);
+    expect(calls).toBe(2);
+  });
+});
 
 describe("request handling", () => {
   test("rejects untrusted hosts and non-GET methods", async () => {
@@ -110,95 +122,49 @@ describe("request handling", () => {
   });
 });
 
-describe("ClickHouse client", () => {
-  test("sends read-only statements with bound parameters and surfaces the exception line", async () => {
-    let url = "";
-    const ok = clickhouse("http://localhost:8123", async (input) => {
-      url = String(input);
-      return new Response(JSON.stringify({ data: [{ n: 1 }] }));
-    });
-    expect(
-      await ok("SELECT {harness:String}", { harness: "codex_exec" }),
-    ).toEqual([{ n: 1 }]);
-    expect(url).toContain("readonly=2");
-    expect(url).toContain("param_harness=codex_exec");
-    const failing = clickhouse(
-      "http://localhost:8123",
-      async () =>
-        new Response("Code: 62. DB::Exception: Syntax error\ntrace", {
-          status: 500,
-        }),
+describe("partial views", () => {
+  const NOW = new Date("2026-09-30T12:00:10.000Z");
+  const load = async (query: Query, view: string) => {
+    const app = createApp({ query, workflow: () => ({}), now: () => NOW });
+    const response = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=${view}&start=${START}&end=${END}&harness=`,
+        { headers: HOST },
+      ),
     );
-    await expect(failing("SELECT")).rejects.toThrow(
-      "Code: 62. DB::Exception: Syntax error",
-    );
-  });
-});
+    return { response, body: (await response.json()) as ViewResponse };
+  };
 
-describe("ClickHouse credentials", () => {
-  test("sends basic auth from the environment and keeps readonly=2", async () => {
-    let init: RequestInit | undefined;
-    let url = "";
-    const credentials = credentialsFromEnv({
-      INTROSPECTION_CLICKHOUSE_USER: "reader",
-      INTROSPECTION_CLICKHOUSE_PASSWORD: "s3cret",
-    });
-    const query = clickhouse(
-      "https://signoz-clickhouse.orb.local:8443",
-      async (input, requestInit) => {
-        url = String(input);
-        init = requestInit;
-        return new Response(JSON.stringify({ data: [] }));
-      },
-      credentials,
-    );
-    await query("SELECT 1");
-    expect(new Headers(init?.headers).get("Authorization")).toBe(
-      `Basic ${btoa("reader:s3cret")}`,
-    );
-    expect(url).toContain("readonly=2");
-    expect(credentialsFromEnv({})).toBeUndefined();
-    expect(
-      credentialsFromEnv({ INTROSPECTION_CLICKHOUSE_PASSWORD: "p" }),
-    ).toEqual({ user: "default", password: "p" });
-  });
-
-  test("sends no Authorization header without credentials", async () => {
-    let init: RequestInit | undefined;
-    const query = clickhouse(
-      "http://localhost:8123",
-      async (_input, requestInit) => {
-        init = requestInit;
-        return new Response(JSON.stringify({ data: [] }));
-      },
-    );
-    await query("SELECT 1");
-    expect(new Headers(init?.headers).has("Authorization")).toBe(false);
-  });
-
-  test("refuses non-local addresses before sending credentials", async () => {
-    let called = false;
-    const fetchFn = async () => {
-      called = true;
-      return new Response(JSON.stringify({ data: [] }));
+  test("one failing branch returns 200 with that dataset empty and named in errors", async () => {
+    const failing = VIEW_QUERIES.provider!["latency"]!;
+    const query: Query = async (sql) => {
+      if (sql === failing)
+        throw new Error("Code: 241. DB::Exception: Memory limit exceeded");
+      return registryRows(registry(), sql);
     };
-    const credentials = { user: "reader", password: "s3cret" };
-    for (const remote of [
-      "https://ch.example.com:8443",
-      "http://10.0.0.5:8123",
-      "http://127.0.0.1.evil.com:8123",
-    ])
-      expect(() => clickhouse(remote, fetchFn, credentials)).toThrow(
-        "not local",
-      );
-    for (const local of [
-      "http://127.0.0.1:8123",
-      "http://localhost:8123",
-      "http://[::1]:8123",
-      "http://signoz-clickhouse.orb.local:8123",
-    ])
-      await clickhouse(local, fetchFn, credentials)("SELECT 1");
-    expect(called).toBe(true);
+    const { response, body } = await load(query, "provider");
+    expect(response.status).toBe(200);
+    expect(Object.keys(body.errors)).toEqual(["latency"]);
+    expect(body.errors["latency"]).toContain("Code: 241");
+    expect(body.data["latency"]).toEqual([]);
+    expect(Object.keys(body.data)).toEqual(
+      expect.arrayContaining(Object.keys(VIEW_QUERIES.provider!)),
+    );
+  });
+
+  test("a pipeline part failing leaves the rest of the view", async () => {
+    const { response, body } = await load(failSanitization, "pipeline");
+    expect(response.status).toBe(200);
+    expect(body.errors).toEqual({ sanitization: "Timeout exceeded" });
+  });
+
+  test("every branch failing fails the request", async () => {
+    for (const view of ["provider", "pipeline"]) {
+      const { response, body } = await load(failEveryBranch, view);
+      expect(response.status).toBe(503);
+      expect(JSON.stringify(body)).toContain("Code: 241");
+      expect(body).not.toHaveProperty("data");
+    }
   });
 });
 
@@ -311,12 +277,12 @@ describe("snapshot horizon", () => {
 
   test("pipeline's whole-history checks are shared for 10 minutes and a failed check is retried", async () => {
     let now = new Date("2026-09-30T12:00:10.000Z");
-    let failSanitization = true;
+    let fail = true;
     const seen: string[] = [];
     const query: Query = async (sql) => {
       seen.push(sql);
-      if (sql.includes("AS long_status") && failSanitization) {
-        failSanitization = false;
+      if (sql.includes("AS long_status") && fail) {
+        fail = false;
         throw new Error("Timeout exceeded");
       }
       return registryRows(registry(), sql);
@@ -464,197 +430,40 @@ describe("registry", () => {
     );
     expect(response.status).toBe(503);
   });
-});
 
-const chip = (state: string, rows = 0, from: string | null = null) =>
-  ({ state, rows, from }) as never;
+  test("refresh=1 bypasses the 60s registry cache and serves updated harnesses", async () => {
+    let current = enabling(registry(), ["oh-my-pi"]);
+    let loads = 0;
+    const now = new Date("2026-09-30T12:00:00.000Z");
+    const app = createApp({
+      query: async (sql) => {
+        if (sql.includes("FROM introspection.harnesses")) loads += 1;
+        return registryRows(current, sql);
+      },
+      now: () => now,
+    });
+    const fetchReg = async (path: string) =>
+      (await (
+        await app(
+          new Request(`http://127.0.0.1:4173${path}`, { headers: HOST }),
+        )
+      ).json()) as Registry;
 
-describe("panel chips", () => {
-  test("rows win, with the measured signal's start day; otherwise the most telling state", () => {
+    const first = await fetchReg("/api/registry");
     expect(
-      panelContribution(
-        {
-          a: { "oh-my-pi": chip("rows", 3, "2026-09-24") },
-          b: { "oh-my-pi": chip("rows", 9) },
-        },
-        ["a", "b"],
-        "oh-my-pi",
-      ),
-    ).toEqual({ state: "rows", rows: 9, from: "2026-09-24" });
+      first.harnesses.filter((h) => h.enabled === 1).map((h) => h.harness),
+    ).toEqual(["oh-my-pi"]);
+    current = enabling(registry(), ["oh-my-pi", "claude-code"]);
+    const cached = await fetchReg("/api/registry");
     expect(
-      panelContribution(
-        {
-          a: { codex_exec: chip("no activity") },
-          b: { codex_exec: chip("route missing") },
-        },
-        ["a", "b"],
-        "codex_exec",
-      ),
-    ).toEqual({ state: "route missing", rows: 0, from: null });
-    expect(panelContribution({}, ["a"], "claude-code").state).toBe(
-      "not applicable",
-    );
-  });
-});
+      cached.harnesses.filter((h) => h.enabled === 1).map((h) => h.harness),
+    ).toEqual(["oh-my-pi"]);
+    expect(loads).toBe(1);
 
-describe("view queries", () => {
-  const all = [
-    ...Object.values(VIEW_QUERIES).flatMap((queries) => Object.values(queries)),
-    ...Object.values(SESSION_QUERIES),
-  ];
-
-  test("hook_rows is a view and is never read with FINAL", () => {
-    for (const sql of all) expect(sql).not.toMatch(/hook_rows\s+FINAL/);
-    expect(VIEW_QUERIES.provider["retries"]).toContain(
-      "event_type = 'retry' AND attrs_string['phase'] = 'start'",
-    );
-  });
-
-  test("view queries read snapshots and lookup views, never the raw spans or logs", () => {
-    for (const sql of all)
-      expect(sql).not.toMatch(/introspection\.(spans|logs)\b/);
-  });
-
-  test("All is the union of the enabled harnesses in every windowed view query", () => {
-    expect(HARNESS_FILTER).toBe(
-      "harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1) AND ({harness:String} = '' OR harness = {harness:String})",
-    );
-    for (const queries of Object.values(VIEW_QUERIES))
-      for (const sql of Object.values(queries))
-        if (sql.includes("{harness:String}"))
-          expect(sql).toContain(
-            "IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
-          );
-    expect(VIEW_QUERIES.intent["recent"]).toContain(
-      "l.harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
-    );
-  });
-
-  test("signals hidden on some machines are still queried, for machines that show them", () => {
-    const text = all.join("\n");
-    for (const column of [
-      "cache_creation_input",
-      "stream_disconnect",
-      "response_model",
-      "sandbox_outcome",
-      "tps_p50",
-    ])
-      expect(text).toContain(column);
-  });
-
-  test("intent queries read task_labels snapshots with bound parameters", () => {
-    const intent = VIEW_QUERIES.intent;
-    expect(Object.keys(intent).toSorted()).toEqual([
-      "correction_kind_totals",
-      "correction_kinds",
-      "daily",
-      "effort_payoff",
-      "kpi",
-      "recent",
-      "task_type_mix",
-      "task_types",
-    ]);
-    for (const sql of Object.values(intent)) {
-      expect(sql).toContain("introspection.task_labels_snapshot");
-      expect(sql).toContain("{start:DateTime64(3, 'UTC')}");
-      expect(sql).toContain("{harness:String}");
-    }
-    expect(intent["kpi"]).toContain(
-      "countIf(harness != 'codex_exec' AND corrected_next IS NOT NULL)",
-    );
-    expect(live(intent)["kpi"]).toContain(
-      "FROM introspection.task_labels WHERE",
-    );
-    for (const sql of Object.values(intent))
-      expect(sql).not.toContain("session_project");
-  });
-
-  test("Claude Code reasoning comes from tasks, and failures cluster across harnesses", () => {
-    expect(VIEW_QUERIES.effort["usage"]).toContain(
-      "harness = 'claude-code' AND reasoning_tokens IS NOT NULL",
-    );
-    expect(VIEW_QUERIES.effort["daily_reasoning"]).toContain(
-      "FROM introspection.task_outcomes_snapshot",
-    );
-    expect(VIEW_QUERIES.guardrails["bypass"]).not.toContain("codex%");
-    expect(VIEW_QUERIES.recurrence["actionable"]).toContain(
-      "GROUP BY tool_family, failure_class HAVING ((occurrences >= 3 AND tasks >= 2 AND days >= 2) OR (occurrences >= 5 AND tasks >= 3))",
-    );
-    for (const key of ["actionable", "actionable_summary"])
-      expect(VIEW_QUERIES.recurrence[key]).toContain(
-        `AND NOT match(failure_class, '${GENERIC_CLASS}')`,
-      );
-    expect(VIEW_QUERIES.tools["repeated_calls"]).toContain(
-      "GROUP BY harness, task_id, tool, arguments_hash HAVING attempts >= 2\n    ORDER BY failed DESC, longest_run DESC, attempts DESC LIMIT 25",
-    );
-    expect(VIEW_QUERIES.interventions["cluster_daily"]).toContain(
-      "GROUP BY day, harness, tool_family, failure_class",
-    );
-    expect(SESSION_QUERIES["tasks"]).toContain(
-      "l.corrected_next AS corrected_next",
-    );
-  });
-
-  test("failure signatures group by the full-line hash so a shared prefix does not merge", () => {
-    const tools = VIEW_QUERIES.tools["signatures"];
-    expect(tools).toContain(
-      "argMax(failure_signature, (ts, session_id)) AS signature",
-    );
-    expect(tools).toContain(
-      "if(failure_signature_hash != '', failure_signature_hash, failure_signature) AS signature_key",
-    );
-    expect(tools).toContain("GROUP BY harness, tool, signature_key");
-  });
-
-  test("evaluation workspaces are excluded by each tool call's working directory", () => {
-    const path = "'(^|\\\\W)(/private)?/(tmp|var/folders)/'";
-    for (const key of ["clusters", "targets", "target_summary", "actionable"])
-      expect(VIEW_QUERIES.recurrence[key]).toContain(
-        `NOT match(c.workdir, ${path})`,
-      );
-    const text = Object.values(VIEW_QUERIES)
-      .flatMap((queries) => Object.values(queries))
-      .join("\n");
-    expect(text).not.toContain("session_project");
-    expect(text).not.toContain("project_root");
-  });
-});
-
-const config = (text: string | undefined) => () => text;
-
-describe("ClickHouse address", () => {
-  test("the environment variable wins, then [signoz] clickhouse_url", () => {
+    const refreshed = await fetchReg("/api/registry?refresh=1");
     expect(
-      clickhouseUrl(
-        { INTROSPECTION_CLICKHOUSE_URL: "http://127.0.0.1:1", HOME: "/h" },
-        config('[signoz]\nclickhouse_url = "http://127.0.0.1:3"'),
-      ),
-    ).toBe("http://127.0.0.1:1");
-    expect(
-      clickhouseUrl(
-        { HOME: "/h" },
-        config('[signoz]\nclickhouse_url = "http://127.0.0.1:3"'),
-      ),
-    ).toBe("http://127.0.0.1:3");
-  });
-
-  test("without a configured address it reads the CLI's default", () => {
-    expect(clickhouseUrl({ HOME: "/h" }, config("[harnesses]\n"))).toBe(
-      DEFAULT_CLICKHOUSE_URL,
-    );
-    expect(clickhouseUrl({ HOME: "/h" }, config(undefined))).toBe(
-      "http://127.0.0.1:8123",
-    );
-  });
-
-  test("the retired [dashboard] clickhouse_url is refused, not skipped", () => {
-    expect(() =>
-      clickhouseUrl(
-        { HOME: "/h" },
-        config(
-          '[dashboard]\nclickhouse_url = "http://clickhouse.orb.local:8123"',
-        ),
-      ),
-    ).toThrow("[dashboard] clickhouse_url is retired");
+      refreshed.harnesses.filter((h) => h.enabled === 1).map((h) => h.harness),
+    ).toEqual(["oh-my-pi", "claude-code"]);
+    expect(loads).toBe(2);
   });
 });

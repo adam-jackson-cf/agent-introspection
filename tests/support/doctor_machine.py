@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import doctor, doctor_harness, facts, hook_install, hooks, schedule
-from agent_introspection.cli_common import MachineAccess
+from agent_introspection.cli.common import MachineAccess
 from agent_introspection.schedule import SchedulerHost
 from tests.support.host_probes import fake_machine_access, fake_systemd, verified_versions
 from tests.support.preflight_clickhouse import fake_clickhouse

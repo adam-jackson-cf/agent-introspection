@@ -18,6 +18,7 @@ import {
   fmtSeconds,
   HARNESS_COLOR,
   HARNESS_LABEL,
+  maybe,
   num,
 } from "../format";
 import { CoverageSummary, StateChip } from "./PipelineCoverage";
@@ -419,6 +420,30 @@ function checksPanels(data: Data) {
               render: (row) => fmtCount(num(row["fact_input"])),
             },
             {
+              key: "raw_cached",
+              label: "Raw cached",
+              numeric: true,
+              render: (row) => fmtCount(num(row["raw_cached"])),
+            },
+            {
+              key: "fact_cached",
+              label: "Fact cached",
+              numeric: true,
+              render: (row) => fmtCount(num(row["fact_cached"])),
+            },
+            {
+              key: "raw_output",
+              label: "Raw output",
+              numeric: true,
+              render: (row) => fmtCount(num(row["raw_output"])),
+            },
+            {
+              key: "fact_output",
+              label: "Fact output",
+              numeric: true,
+              render: (row) => fmtCount(num(row["fact_output"])),
+            },
+            {
               key: "ok",
               label: "Match",
               render: (row) => (
@@ -433,7 +458,7 @@ function checksPanels(data: Data) {
       </Panel>
       <Panel
         title="All = Σ harnesses"
-        subtitle="Direct All aggregate versus the sum of per-harness aggregates"
+        subtitle="Direct All aggregate versus the sum of per-harness aggregates (covers all enabled harnesses; ignores the harness filter)"
         signals={["pipeline.recombination"]}
         source="recombination"
       >
@@ -478,6 +503,63 @@ function sanitizationPanel(data: Data) {
         rows={(data["sanitization"] ?? []).filter(
           (row) => row["source"] !== "",
         )}
+      />
+    </Panel>
+  );
+}
+
+const fmtLatencyMs = (value: number | null): string => {
+  if (value === null) return "—";
+  if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
+  return `${Math.round(value)} ms`;
+};
+
+const PROMPT_LABEL_FAILURE_COLUMNS: Column[] = [
+  { key: "reason", label: "Reason" },
+  {
+    key: "failures",
+    label: "Failed calls",
+    numeric: true,
+    render: (row) => fmtCount(num(row["failures"])),
+  },
+  {
+    key: "attempts",
+    label: "Attempts",
+    numeric: true,
+    render: (row) => fmtCount(num(row["attempts"])),
+  },
+  {
+    key: "last_seen",
+    label: "Last seen (UTC)",
+    render: (row) => String(row["last_seen"] ?? "").slice(0, 16) || "—",
+  },
+];
+
+function promptLabelsSummary(usage: Row): string {
+  const calls = fmtCount(num(usage["calls"]));
+  const labelled = fmtCount(num(usage["labelled"]));
+  const failed = fmtCount(num(usage["failed"]));
+  const cost = `$${num(usage["cost_usd"]).toFixed(4)}`;
+  const p50 = fmtLatencyMs(maybe(usage["p50_latency_ms"]));
+  const p95 = fmtLatencyMs(maybe(usage["p95_latency_ms"]));
+  return `${calls} calls (${labelled} labelled, ${failed} failed) · ${cost} · P50 ${p50} · P95 ${p95}`;
+}
+
+function PromptLabelsPanel({ data }: { data: Data }) {
+  const usage = data["prompt_labels_usage"]?.[0] ?? {};
+  return (
+    <Panel
+      id="prompt-labels"
+      title="Prompt labelling (Jev usage)"
+      subtitle="Labelling volume, cost, latency, and failures by reason code (ignores the harness filter)"
+      signals={["labels.jev_usage"]}
+      source={["prompt_labels_usage", "prompt_labels_failures"]}
+    >
+      <p className="exception-summary">{promptLabelsSummary(usage)}</p>
+      <DataTable
+        columns={PROMPT_LABEL_FAILURE_COLUMNS}
+        rows={data["prompt_labels_failures"] ?? []}
+        empty="No prompt-labelling failures in the selected range."
       />
     </Panel>
   );
@@ -606,6 +688,7 @@ export default function Pipeline({ data }: { data: Data }) {
         />
         {checksPanels(data)}
         {sanitizationPanel(data)}
+        <PromptLabelsPanel data={data} />
       </Section>
       <RegistryLists data={data} />
     </>

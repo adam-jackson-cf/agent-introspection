@@ -24,9 +24,14 @@ export const lastDays = (days: number): Pick<Filters, "start" | "end"> => {
 export const presetFor = (filters: Filters) =>
   Object.entries(PRESETS).find(([, days]) => days === filters.range)?.[0] ??
   "Custom range";
-export const readFilters = (): Filters => {
-  const query = new URLSearchParams(window.location.search);
-  const harness = query.get("harness") ?? "";
+export const readFilters = (
+  search: string = window.location.search,
+  pathname: string = window.location.pathname,
+): Filters => {
+  const query = new URLSearchParams(search);
+  const harnessKey =
+    pathname.replace(/^\//, "") === "session" ? "filter_harness" : "harness";
+  const harness = query.get(harnessKey) ?? "";
   const scope = {
     harness: (HARNESSES as readonly string[]).includes(harness)
       ? (harness as Filters["harness"])
@@ -47,6 +52,19 @@ export const filterQuery = (filters: Filters) => {
       : { range: String(filters.range) },
   );
   if (filters.harness !== "") query.set("harness", filters.harness);
+  return query;
+};
+export const sessionQuery = (
+  filters: Filters,
+  harness: string,
+  session: string,
+) => {
+  const query = filterQuery(filters);
+  const filterHarness = query.get("harness");
+  query.delete("harness");
+  if (filterHarness) query.set("filter_harness", filterHarness);
+  query.set("harness", harness);
+  query.set("session", session);
   return query;
 };
 export const apiQuery = (filters: Filters) =>

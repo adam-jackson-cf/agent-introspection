@@ -90,7 +90,7 @@ export default function Friction({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily clean completion"
           source="daily"
-          subtitle="Per harness; each counts only the friction components it observes"
+          subtitle="Per harness (UTC days); each counts only the friction components it observes"
           signals={["friction.clean_completion"]}
           span={7}
         >
@@ -117,7 +117,7 @@ export default function Friction({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily interrupt and steer signals"
           source="daily_signals"
-          subtitle="Tasks started that day with an explicit user interrupt, and tasks with a steer; a task with both counts in each line"
+          subtitle="Tasks started that day (UTC days) with an explicit user interrupt, and tasks with a steer; a task with both counts in each line"
           signals={["friction.interrupt", "friction.steer"]}
           span={5}
         >

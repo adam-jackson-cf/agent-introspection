@@ -47,7 +47,7 @@ _PROFILE_KEYS = frozenset({
 })
 _CONFIG_FILE_KEYS = frozenset({"id", "paths", "format", "table", "roots", "home_globs"})
 _SETTING_KEYS = frozenset({"file", "key", "value", "group", "purpose"})
-_CLAIM_KEYS = frozenset({"status", "route", "evidence", "lacks"})
+_CLAIM_KEYS = frozenset({"status", "route", "evidence", "lacks", "not_applicable"})
 OTLP_PORTS = {"http": OTLP_HTTP_PORT, "grpc": OTLP_GRPC_PORT}
 OTLP_PROTOCOLS = {"http/protobuf": "http", "http/json": "http", "grpc": "grpc"}
 OTLP_HTTP_PROTOCOL = "http/protobuf"
@@ -402,6 +402,7 @@ def _claim(value: object, where: str) -> CapabilityClaim:
         evidence=_text(table, "evidence", where),
         route=_optional_text(table, "route", where),
         lacks=_texts(table, "lacks", where, empty=True),
+        not_applicable=_texts(table, "not_applicable", where, empty=True),
     )
 
 
@@ -468,10 +469,14 @@ def _check_claim(
         claim.status != "hook" or profile.hook_adapter != "",
         f"{where}: a hook status needs a hook_adapter",
     )
-    unrelated = [
-        signal for signal in claim.lacks if capability not in registry.requires.get(signal, ())
-    ]
-    _require(not unrelated, f"{where}: lacks {', '.join(unrelated)}, which does not require it")
+    for field_name, signals in (("lacks", claim.lacks), ("not_applicable", claim.not_applicable)):
+        unrelated = [
+            signal for signal in signals if capability not in registry.requires.get(signal, ())
+        ]
+        _require(
+            not unrelated,
+            f"{where}: {field_name} {', '.join(unrelated)}, which does not require it",
+        )
 
 
 def parse_profile(
@@ -517,7 +522,7 @@ def load_profile(path: Path, registry: facts.Registry | None = None) -> Profile:
     return _parse_text(path.read_text(), registry or facts.load_registry(), str(path))
 
 
-def _check_profile_set(profiles: Sequence[Profile], registry: facts.Registry) -> None:
+def validate_profiles(profiles: Sequence[Profile], registry: facts.Registry) -> None:
     names = [name for profile in profiles for name in profile.aliases]
     repeated = sorted({name for name in names if names.count(name) > 1})
     _require(not repeated, f"harness profiles: {', '.join(repeated)} name more than one")
@@ -542,7 +547,7 @@ def load_profiles(registry: facts.Registry | None = None) -> tuple[Profile, ...]
                 f"{resource.name}: the file name must be {profile.key}.toml",
             )
             profiles.append(profile)
-    _check_profile_set(profiles, registry)
+    validate_profiles(profiles, registry)
     return tuple(profiles)
 
 

@@ -64,6 +64,7 @@ def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
 
 type HttpOpener = Callable[[urllib.request.Request, float], Any]
 type IdentityProbe = Callable[[], str]
+type Clock = Callable[[], float]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +72,7 @@ class SpoolAccess:
     urlopen: HttpOpener = _urlopen
     host: IdentityProbe = host_name
     version: IdentityProbe = cli_version
+    clock: Clock = time.monotonic
 
 
 SYSTEM_SPOOL: Final = SpoolAccess()
@@ -362,7 +364,7 @@ def drain(
     inbox: Path | None = None,
     budget: float = DRAIN_BUDGET_SECONDS,
     max_batches: int | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    access: SpoolAccess = SYSTEM_SPOOL,
 ) -> DrainResult:
     directory = _directory(inbox)
     result = DrainResult()
@@ -372,9 +374,13 @@ def drain(
         if not held:
             result.busy = True
             return result
-        deadline = clock() + budget
+        deadline = access.clock() + budget
         _drain_held(
-            _Destination(endpoint), directory, result, lambda: clock() < deadline, max_batches
+            _Destination(endpoint, access),
+            directory,
+            result,
+            lambda: access.clock() < deadline,
+            max_batches,
         )
     return result
 
@@ -460,8 +466,8 @@ def sync(
             sent.busy = True
             return {"drain": sent.as_dict()}
         _prune_heartbeats(directory)
-        deadline = time.monotonic() + DRAIN_BUDGET_SECONDS
-        _drain_held(destination, directory, sent, lambda: time.monotonic() < deadline, None)
+        deadline = access.clock() + DRAIN_BUDGET_SECONDS
+        _drain_held(destination, directory, sent, lambda: access.clock() < deadline, None)
         status = status_record(directory, access=access)
         beat = hooks.write(status, directory)
         state = read_state(directory)

@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.support.repo_paths import REPO_ROOT
+
 pytestmark = [pytest.mark.boundary, pytest.mark.deferred]
 
-REPO = Path(__file__).parents[2]
+REPO = REPO_ROOT
 LEVER_TIMEOUT_SECONDS = 1500
 DOCTOR_MARKER = "LEVER DOCTOR FAILED"
 VIEWS = (
@@ -29,7 +31,7 @@ def _lever(work: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             "bash",
-            "scripts/sandbox/control.sh",
+            "tests/sandbox/control.sh",
             "lever",
             "--data-dir",
             str(work / "data"),

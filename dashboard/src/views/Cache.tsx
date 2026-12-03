@@ -105,7 +105,7 @@ export default function Cache({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily token consumption"
           source="daily"
-          subtitle="Mutually exclusive parts; stack height is total processed tokens"
+          subtitle="Mutually exclusive parts; stack height is total processed tokens (UTC days)"
           signals={[
             "usage.uncached_input",
             "usage.cached_input",
@@ -134,7 +134,7 @@ export default function Cache({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Daily input cache utilization"
           source="daily"
-          subtitle="Cached share of input per day, token-weighted within each harness"
+          subtitle="Cached share of input per day, token-weighted within each harness (UTC days)"
           signals={["usage.cache_utilization"]}
           span={5}
         >

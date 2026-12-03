@@ -13,7 +13,13 @@ import {
   Topbar,
   ViewNav,
 } from "./app-parts";
-import { filterQuery, lastDays, presetFor, readFilters } from "./app-state";
+import {
+  filterQuery,
+  lastDays,
+  presetFor,
+  readFilters,
+  sessionQuery,
+} from "./app-state";
 import { enabledHarnesses } from "./harness-scope";
 import { locationPath, type Location } from "./routes";
 
@@ -38,7 +44,7 @@ export default function App() {
   const viewHref = (id: ViewPath, next?: Filters) =>
     `/${id}?${filterQuery(next ?? filters)}`;
   const sessionHref = (harness: string, session: string) =>
-    `/session?${new URLSearchParams({ ...Object.fromEntries(filterQuery(filters)), harness, session })}`;
+    `/session?${sessionQuery(filters, harness, session)}`;
 
   const title = locationTitle(location);
   useEffect(() => {

@@ -92,8 +92,6 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
     read what the dashboard shows from the terminal and route its themes.
   - [`introspection-improvement`](.agents/skills/introspection-improvement/SKILL.md):
     the fix cycle: findings → proposal → decision → evaluation.
-  - [`python-conventions`](.agents/skills/python-conventions/SKILL.md): Python naming, package structure,
-    and code-object choices.
 
 ## Core Concepts
 
@@ -118,19 +116,16 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
 
 ## Go Deeper
 
-- [docs/features/](docs/features/pipeline.md): one page per dashboard view and CLI
-  feature: what it does, how to reach it, and its gotchas.
-- `agent-introspection --help`, and `--help` on each command: every command and
-  option.
-- [docs/README.md](docs/README.md) indexes every doc.
+- `agent-introspection --help`, and `--help` on each command: every command and option.
+- [docs/ux/AGENTS.md](docs/ux/AGENTS.md): design and UX standards for the dashboard.
+- [tests/sandbox/README.md](tests/sandbox/README.md): the disposable install sandbox.
 
 ## Contributing
 
-1. Activate [mise](https://mise.jdx.dev) in your shell, then run `mise trust` and
-   `mise install` in the checkout, so `bun` resolves to the pinned version.
-2. Run `bash scripts/install-quality-gates.sh` once in the checkout. It installs
-   the locked Python and Bun dependencies and the commit hook.
-3. Stage all intended changes before committing. The hook runs static, T1, and affected T2 checks with a 120-second T1 budget.
-4. Run `bash scripts/run-ci-quality-gates.sh --tier ci` for full static, T1, and T2 checks and an online dependency audit. For offline CI, prepare dependencies first with `--prepare-only`, then set `CI_GATE_OFFLINE=1` for the CI tier.
-5. Fix what a tool can fix with `bash scripts/fix-quality-gates.sh`. The gate itself
-   does not rewrite source files. Docker is needed for the deferred `lever` and `install` modes.
+1. Activate [mise](https://mise.jdx.dev) (`mise trust && mise install`) so `bun`
+   resolves to the pinned version, then run `bash checks/install.sh` once to
+   prepare locked dependencies and install the staged-only commit hook.
+2. Run `bash checks/run.sh --tier ci` for full static, T1, and T2 checks (see
+   [test guidance](.agents/skills/test-guidance/SKILL.md) for tiers and offline
+   flags), and `bash checks/fix.sh` for autofixes. Docker is needed for the
+   deferred `lever` and `install` modes.

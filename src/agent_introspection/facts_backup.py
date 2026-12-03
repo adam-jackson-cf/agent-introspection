@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final
+
+from agent_introspection import facts, hooks
+
+SCHEMA_VERSION: Final = "agent-introspection.facts-backup/1"
+BACKUP_FORMAT: Final = "JSONEachRow"
+MANIFEST_NAME: Final = "manifest.json"
+DEFAULT_RETENTION_DAYS: Final = 90
+DEFAULT_MAX_AGE_DAYS: Final = 30
+INSERT_BATCH_SIZE: Final = 1000
+_ISO_UTC: Final = "%Y-%m-%dT%H:%M:%SZ"
+_CH_DATETIME: Final = "%Y-%m-%d %H:%M:%S"
+
+
+class BackupError(ValueError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class BackupTable:
+    name: str
+    time_column: str
+    precision: int
+
+
+BACKUP_TABLES: Final[tuple[BackupTable, ...]] = (
+    BackupTable("spans", "ts", 9),
+    BackupTable("logs", "ts", 9),
+    BackupTable("hook_events", "occurred_at", 6),
+    BackupTable("prompt_labels", "ts", 9),
+)
+_KNOWN_TABLES: Final[frozenset[str]] = frozenset(table.name for table in BACKUP_TABLES)
+
+
+@dataclass(frozen=True, slots=True)
+class _ManifestTable:
+    name: str
+    file: str
+    rows: int
+
+
+@dataclass(frozen=True, slots=True)
+class _LoadedManifest:
+    schema_version: str
+    created_at: datetime
+    cutoff_utc: datetime
+    tables: tuple[_ManifestTable, ...]
+
+
+def default_backup_dir() -> Path:
+    return hooks.data_dir() / "backups"
+
+
+def export_query(table: BackupTable, cutoff: datetime) -> str:
+    cutoff_sql = cutoff.astimezone(UTC).strftime(_CH_DATETIME)
+    return (
+        f"SELECT * FROM {facts.DATABASE}.{table.name} FINAL "
+        f"WHERE {table.time_column} < toDateTime64('{cutoff_sql}', {table.precision}, 'UTC') "
+        f"FORMAT {BACKUP_FORMAT}"
+    )
+
+
+def history_bounds_query() -> str:
+    branches = [
+        f"SELECT '{table.name}' AS table, count() AS rows, "
+        f"toUnixTimestamp(toDateTime(min({table.time_column}))) AS oldest_ts "
+        f"FROM {facts.DATABASE}.{table.name} FINAL HAVING count() > 0"
+        for table in BACKUP_TABLES
+    ]
+    return f"SELECT table, rows, oldest_ts FROM ({' UNION ALL '.join(branches)}) FORMAT JSONEachRow"
+
+
+def _validate_non_negative_int(value: object, *, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise BackupError(f"{field} must be a non-negative integer")
+    return value
+
+
+def _parse_utc(value: object, *, field: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise BackupError(f"{field} must be an ISO-8601 UTC timestamp")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise BackupError(f"{field} is not a valid ISO-8601 timestamp: {value!r}") from exc
+    if parsed.tzinfo is None:
+        raise BackupError(f"{field} must include a timezone offset or Z")
+    return parsed.astimezone(UTC)
+
+
+def _format_utc(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime(_ISO_UTC)
+
+
+def backup(
+    run: facts.SqlRunner,
+    target_dir: Path,
+    *,
+    older_than_days: int = DEFAULT_RETENTION_DAYS,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    days = _validate_non_negative_int(older_than_days, field="older_than_days")
+    moment = (now or datetime.now(UTC)).astimezone(UTC)
+    cutoff = moment - timedelta(days=days)
+    target = target_dir.expanduser().resolve(strict=False)
+    target.mkdir(parents=True, exist_ok=True)
+
+    table_entries: list[dict[str, Any]] = []
+    for table in BACKUP_TABLES:
+        output = run(export_query(table, cutoff))
+        lines = [line for line in output.splitlines() if line.strip()]
+        filename = f"{table.name}.jsonl"
+        payload = "\n".join(lines) + ("\n" if lines else "")
+        hooks.atomic_write(target / filename, payload)
+        table_entries.append({
+            "file": filename,
+            "name": table.name,
+            "rows": len(lines),
+            "time_column": table.time_column,
+        })
+
+    created_iso = _format_utc(moment)
+    cutoff_iso = _format_utc(cutoff)
+    manifest: dict[str, Any] = {
+        "backup_format": BACKUP_FORMAT,
+        "created_at": created_iso,
+        "cutoff_utc": cutoff_iso,
+        "database": facts.DATABASE,
+        "older_than_days": days,
+        "schema_version": SCHEMA_VERSION,
+        "tables": table_entries,
+    }
+    manifest_path = target / MANIFEST_NAME
+    hooks.atomic_write(manifest_path, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    rows = {str(entry["name"]): int(entry["rows"]) for entry in table_entries}
+    return {
+        "backup_dir": str(target),
+        "manifest": str(manifest_path),
+        "schema_version": SCHEMA_VERSION,
+        "created_at": created_iso,
+        "cutoff_utc": cutoff_iso,
+        "older_than_days": days,
+        "rows": rows,
+        "total_rows": sum(rows.values()),
+    }
+
+
+def _parse_table_entry(entry: object, seen: set[str]) -> _ManifestTable:
+    if not isinstance(entry, dict):
+        raise BackupError("manifest table entry must be a JSON object")
+    name = entry.get("name")
+    if not isinstance(name, str) or name not in _KNOWN_TABLES:
+        raise BackupError(f"manifest lists unknown table: {name!r}")
+    if name in seen:
+        raise BackupError(f"manifest lists duplicate table: {name}")
+    seen.add(name)
+    filename = entry.get("file")
+    if (
+        not isinstance(filename, str)
+        or not filename.strip()
+        or Path(filename).name != filename
+        or filename in {".", ".."}
+    ):
+        raise BackupError(f"manifest has invalid filename for {name}: {filename!r}")
+    rows = _validate_non_negative_int(entry.get("rows"), field=f"tables[{name}].rows")
+    return _ManifestTable(name=name, file=filename, rows=rows)
+
+
+def _load_manifest(manifest_path: Path) -> _LoadedManifest:
+    if not manifest_path.is_file():
+        raise BackupError(f"backup manifest not found: {manifest_path}")
+    try:
+        document = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BackupError(f"backup manifest is unreadable: {manifest_path}: {exc}") from None
+    if not isinstance(document, dict):
+        raise BackupError("backup manifest must be a JSON object")
+    version = document.get("schema_version")
+    if version != SCHEMA_VERSION:
+        raise BackupError(
+            f"unsupported backup schema_version {version!r}; expected {SCHEMA_VERSION!r}"
+        )
+    created_at = _parse_utc(document.get("created_at"), field="created_at")
+    cutoff_utc = _parse_utc(document.get("cutoff_utc"), field="cutoff_utc")
+    raw_tables = document.get("tables")
+    if not isinstance(raw_tables, list) or not raw_tables:
+        raise BackupError("backup manifest must contain a non-empty tables list")
+    seen: set[str] = set()
+    tables = tuple(_parse_table_entry(item, seen) for item in raw_tables)
+    return _LoadedManifest(
+        schema_version=version,
+        created_at=created_at,
+        cutoff_utc=cutoff_utc,
+        tables=tables,
+    )
+
+
+def _read_table_rows(source_dir: Path, entry: _ManifestTable) -> list[str]:
+    data_path = source_dir / entry.file
+    if not data_path.is_file():
+        raise BackupError(f"backup data file missing for {entry.name}: {data_path}")
+    try:
+        text = data_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise BackupError(f"backup data file unreadable for {entry.name}: {exc}") from None
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for index, line in enumerate(lines, 1):
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise BackupError(f"{entry.file} line {index} is invalid JSON: {exc}") from None
+        if not isinstance(parsed, dict):
+            raise BackupError(f"{entry.file} line {index} must be a JSON object")
+    if len(lines) != entry.rows:
+        raise BackupError(
+            f"{entry.file} has {len(lines)} row(s), but manifest expects {entry.rows}"
+        )
+    return lines
+
+
+def _insert_batches(run: facts.SqlRunner, table: str, lines: Sequence[str]) -> None:
+    for start in range(0, len(lines), INSERT_BATCH_SIZE):
+        batch = "\n".join(lines[start : start + INSERT_BATCH_SIZE])
+        run(f"INSERT INTO {facts.DATABASE}.{table} FORMAT {BACKUP_FORMAT}\n{batch}")
+
+
+def restore(run: facts.SqlRunner, source_dir: Path) -> dict[str, Any]:
+    source = source_dir.expanduser().resolve(strict=False)
+    if not source.is_dir():
+        raise BackupError(f"backup directory does not exist: {source}")
+    manifest = _load_manifest(source / MANIFEST_NAME)
+    payloads = [(entry, _read_table_rows(source, entry)) for entry in manifest.tables]
+    restored: dict[str, int] = {}
+    for entry, lines in payloads:
+        if lines:
+            _insert_batches(run, entry.name, lines)
+        restored[entry.name] = len(lines)
+    return {
+        "source_dir": str(source),
+        "schema_version": manifest.schema_version,
+        "cutoff_utc": _format_utc(manifest.cutoff_utc),
+        "rows": restored,
+        "total_rows": sum(restored.values()),
+    }
+
+
+def _oldest_table_timestamps(run: facts.SqlRunner) -> dict[str, datetime]:
+    output = run(history_bounds_query())
+    oldest: dict[str, datetime] = {}
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        table = str(row["table"])
+        rows = int(row.get("rows", 0))
+        epoch = int(row.get("oldest_ts", 0))
+        if table in _KNOWN_TABLES and rows > 0 and epoch > 0:
+            oldest[table] = datetime.fromtimestamp(epoch, UTC)
+    return oldest
+
+
+def _manifest_candidates(backup_dir: Path) -> list[Path]:
+    if not backup_dir.is_dir():
+        return []
+    candidates: list[Path] = []
+    direct = backup_dir / MANIFEST_NAME
+    if direct.is_file():
+        candidates.append(direct)
+    for child in sorted(backup_dir.iterdir()):
+        nested = child / MANIFEST_NAME
+        if child.is_dir() and nested.is_file():
+            candidates.append(nested)
+    return candidates
+
+
+def _latest_valid_manifest(backup_dir: Path) -> tuple[Path, datetime] | None:
+    best: tuple[Path, datetime] | None = None
+    for candidate in _manifest_candidates(backup_dir):
+        try:
+            manifest = _load_manifest(candidate)
+        except (BackupError, OSError):
+            continue
+        if not all((candidate.parent / entry.file).is_file() for entry in manifest.tables):
+            continue
+        if best is None or manifest.created_at > best[1]:
+            best = (candidate, manifest.created_at)
+    return best
+
+
+def backup_status(
+    run: facts.SqlRunner,
+    backup_dir: Path,
+    *,
+    retention_days: int = DEFAULT_RETENTION_DAYS,
+    max_age_days: int = DEFAULT_MAX_AGE_DAYS,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    retention = _validate_non_negative_int(retention_days, field="retention_days")
+    max_age = _validate_non_negative_int(max_age_days, field="max_age_days")
+    moment = (now or datetime.now(UTC)).astimezone(UTC)
+    oldest_by_table = _oldest_table_timestamps(run)
+    retention_cutoff = moment - timedelta(days=retention)
+    past_retention = sorted(
+        table for table, oldest in oldest_by_table.items() if oldest < retention_cutoff
+    )
+    oldest_ts = min(oldest_by_table.values(), default=None)
+    latest = _latest_valid_manifest(backup_dir.expanduser().resolve(strict=False))
+    latest_path = latest[0] if latest is not None else None
+    latest_at = latest[1] if latest is not None else None
+    has_recent = latest_at is not None and latest_at >= moment - timedelta(days=max_age)
+    return {
+        "needs_backup": bool(past_retention),
+        "has_recent_backup": has_recent,
+        "retention_days": retention,
+        "max_age_days": max_age,
+        "oldest_ts": _format_utc(oldest_ts) if oldest_ts is not None else None,
+        "tables_past_retention": past_retention,
+        "backup_dir": str(backup_dir.expanduser().resolve(strict=False)),
+        "latest_backup_at": _format_utc(latest_at) if latest_at is not None else None,
+        "latest_manifest": str(latest_path) if latest_path is not None else None,
+    }

@@ -30,20 +30,18 @@ configure` writes them. The activity-hook records are defined in
 
 ## What each registered harness needs
 
-This summarizes the profiles; the profile is the source when they differ.
+Each registered harness's config files, export settings, prompt-export settings, and
+activity hooks are defined in `src/agent_introspection/harness_profiles/*.toml`
+(`claude-code.toml`, `codex.toml`, `omp.toml`).
 
-| Harness (profile key)                  | Config file                                                                 | Export settings                                                                                                                                                                                                                                                                                                              | Prompt export                                                     | Activity hooks               |
-| -------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------- |
-| Claude Code (`claude-code`)            | `env` in `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json` | `CLAUDE_CODE_ENABLE_TELEMETRY=1`; `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` (the beta traces the task and model-call routes read); `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER` = `otlp`; `OTEL_EXPORTER_OTLP_ENDPOINT`; `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`; `OTEL_SERVICE_NAME=claude-code` | `OTEL_LOG_USER_PROMPTS=1` with `OTEL_LOG_ASSISTANT_RESPONSES=0`   | six hooks in `settings.json` |
-| Codex (`codex`: app-server, CLI, exec) | `[otel]` in `config.toml` in every Codex home                               | `exporter`, `trace_exporter`, `metrics_exporter`: an `otlp-http` exporter posting to `<otlp_endpoint>/v1/logs`, `/v1/traces`, and `/v1/metrics` with protocol `binary`                                                                                                                                                       | `log_user_prompt = true`                                          | none: its signals are native |
-| omp (`omp`; service `oh-my-pi`)        | `~/.omp/.env`                                                               | `OTEL_EXPORTER_OTLP_ENDPOINT`; `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`; `OTEL_SERVICE_NAME=oh-my-pi`                                                                                                                                                                                                                     | `AGENT_INTROSPECTION_OMP_PROMPT_EXPORT=1` (sent by `activity.ts`) | `activity.ts` plugin, linked |
+Non-obvious profile details:
 
-`OTEL_SERVICE_NAME` is set explicitly for Claude Code so that a session started from
-another harness's shell does not inherit that harness's service name. A Codex home is
-`$CODEX_HOME` when set (configured even before Codex creates it), `~/.codex` when it
-exists, and every Orca per-account home the profile's `home_globs` matches
-(`~/Library/Application Support/orca/codex-accounts/*/home`). Any other home is added
-with `--root <home>` (the directory holding its `config.toml`).
+- `OTEL_SERVICE_NAME` is set explicitly for Claude Code so a session started from
+  another harness's shell does not inherit that harness's service name.
+- A Codex home is `$CODEX_HOME` when set (configured even before Codex creates it),
+  `~/.codex` when it exists, and every Orca per-account home matching `home_globs` in
+  `codex.toml`. Pass `--root <home>` for any other Codex home.
+- Codex needs no activity hooks (its signals are native).
 
 ## Steps
 
@@ -52,8 +50,7 @@ with `--root <home>` (the directory holding its `config.toml`).
    confirm the event names and payload fields in the installed types or docs, run
    `agent-introspection doctor --drift` against the saved fingerprints (see the
    producer onboarding workflow's [Watch](producer-onboarding-workflow.md#watch)
-   step), and look for renamed telemetry attributes (omp renamed `pi.gen_ai.*` to
-   `omp.gen_ai.*` on 2026-09-29).
+   step), and check for renamed telemetry attributes.
 2. **Export settings.** Run `agent-introspection harness configure <key> --dry-run`,
    show the user the result, then run it again without `--dry-run`:
    - It writes only the profile's `export` settings and prints only those keys, each
