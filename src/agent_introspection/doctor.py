@@ -762,14 +762,19 @@ class _Doctor:
             )
         tables = ", ".join(status["tables_past_retention"])
         latest = status["latest_backup_at"]
-        detail = (
+        prefix = (
             f"{tables} hold history older than {status['retention_days']} days "
-            f"(oldest {status['oldest_ts']}) and no backup exists"
-            if latest is None
-            else f"{tables} hold history older than {status['retention_days']} days "
-            f"(oldest {status['oldest_ts']}); latest backup {latest} is older than "
-            f"{status['max_age_days']} days"
+            f"(oldest {status['oldest_ts']})"
         )
+        if latest is None:
+            detail = f"{prefix} and no backup exists"
+        elif status.get("latest_backup_is_recent", False):
+            detail = (
+                f"{prefix}; latest backup {latest} does not cover the "
+                f"{status['retention_days']}-day retention window"
+            )
+        else:
+            detail = f"{prefix}; latest backup {latest} is older than {status['max_age_days']} days"
         return check(
             "facts_backup",
             "warn",
