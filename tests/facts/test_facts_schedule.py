@@ -142,10 +142,14 @@ def test_install_refreshes_loaders_then_histories_then_recents_one_at_a_time() -
     live_start = max(i for i, s in enumerate(ran) if s.startswith("DROP DATABASE IF EXISTS"))
     assert live_start < created
     tail = [s for s in ran[created + 1 :] if s.startswith("SYSTEM")]
+    primary = [s for s in facts.SNAPSHOTS if len(s.upstream_views()) <= 1]
+    composite = [s for s in facts.SNAPSHOTS if len(s.upstream_views()) > 1]
     names = [
         *(loader.name for loader in facts.LOADERS if loader.schedule == facts.MINUTE_SCHEDULE),
-        *(facts.snapshot_refreshers(s)[0] for s in facts.SNAPSHOTS),
-        *(facts.snapshot_refreshers(s)[1] for s in facts.SNAPSHOTS),
+        *(facts.snapshot_refreshers(s)[0] for s in primary),
+        *(facts.snapshot_refreshers(s)[1] for s in primary),
+        *(facts.snapshot_refreshers(s)[0] for s in composite),
+        *(facts.snapshot_refreshers(s)[1] for s in composite),
     ]
     assert tail == [
         f"SYSTEM {verb} VIEW introspection.{name}" for name in names for verb in ("REFRESH", "WAIT")

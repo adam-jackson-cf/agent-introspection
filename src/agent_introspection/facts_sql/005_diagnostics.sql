@@ -23,7 +23,7 @@ WITH
             clean_completion,
             toUInt32(row_number() OVER (PARTITION BY harness, session_id ORDER BY start_ts, task_id)) AS turn_index,
             start_ts + INTERVAL 5 SECOND AS label_before
-        FROM introspection.task_outcomes
+        FROM introspection.task_outcomes_snapshot
     ),
     task_windows AS (
         SELECT
@@ -32,7 +32,7 @@ WITH
             task_id,
             start_ts,
             end_ts
-        FROM introspection.task_outcomes
+        FROM introspection.task_outcomes_snapshot
     ),
     usage_with_rate AS (
         SELECT
@@ -46,7 +46,7 @@ WITH
                 toNullable(100.0 * cached_input / input_tokens),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS cache_rate
-        FROM introspection.usage_events
+        FROM introspection.usage_events_snapshot
         WHERE session_id != ''
     ),
     usage_ordered AS (
@@ -103,7 +103,7 @@ WITH
             CAST(NULL, 'Nullable(Float64)') AS cache_rate,
             toUInt8(0) AS is_cache_cliff,
             greatest(0.0, assumeNotNull(duration_seconds)) AS model_dur
-        FROM introspection.model_calls
+        FROM introspection.model_calls_snapshot
         WHERE session_id != '' AND duration_seconds IS NOT NULL
     ),
     task_session_calls AS (
@@ -249,7 +249,7 @@ WITH
                                 'get_usage_limits'
                             )
                     ) AS comparable_calls
-                FROM introspection.tool_calls
+                FROM introspection.tool_calls_snapshot
                 WHERE task_id != ''
                 GROUP BY harness, task_id
             )
@@ -296,7 +296,7 @@ WITH
                         action_kind,
                         target,
                         min(ts) AS min_ts
-                    FROM introspection.tool_calls
+                    FROM introspection.tool_calls_snapshot
                     ARRAY JOIN targets AS target
                     WHERE target != ''
                         AND action_kind IN ('explore_read', 'mutate_edit')
