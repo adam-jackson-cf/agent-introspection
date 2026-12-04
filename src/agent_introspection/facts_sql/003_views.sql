@@ -358,9 +358,31 @@ WITH
         WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
             AND name = 'receiving_stream'
     ),
+    codex_trace_sessions AS (
+        SELECT
+            harness,
+            trace_id,
+            anyIf(
+                coalesce(nullIf(attrs_string['conversation.id'], ''), attrs_string['thread.id']),
+                coalesce(nullIf(attrs_string['conversation.id'], ''), attrs_string['thread.id']) != ''
+            ) AS session_id
+        FROM introspection.spans FINAL
+        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND name IN (
+                'session_task.turn',
+                'session_task.run',
+                'run_sampling_request',
+                'try_run_sampling_request',
+                'handle_responses'
+            )
+            AND (attrs_string['conversation.id'] != '' OR attrs_string['thread.id'] != '')
+        GROUP BY harness, trace_id
+    ),
     codex_span_calls AS (
         SELECT
             u.harness AS harness,
+            u.trace_id AS trace_id,
+            coalesce(nullIf(u.session_id, ''), tsess.session_id) AS session_id,
             toInt64(u.output_tokens) AS output_tokens_key,
             u.usage_end_ns AS usage_end_ns,
             if(
@@ -375,6 +397,7 @@ WITH
                 span_id,
                 parent_span_id,
                 ts,
+                coalesce(nullIf(attrs_string['conversation.id'], ''), attrs_string['thread.id']) AS session_id,
                 toInt64(toUnixTimestamp64Nano(ts)) + toInt64(duration_ns) AS usage_end_ns,
                 attrs_number['gen_ai.usage.output_tokens'] AS output_tokens
             FROM introspection.spans FINAL
@@ -384,6 +407,8 @@ WITH
                 AND mapContains(attrs_number, 'gen_ai.usage.output_tokens')
                 AND attrs_number['gen_ai.usage.output_tokens'] >= 0
         ) AS u
+        LEFT JOIN codex_trace_sessions AS tsess
+            ON tsess.harness = u.harness AND tsess.trace_id = u.trace_id
         LEFT JOIN codex_streams AS rs
             ON rs.harness = u.harness AND rs.trace_id = u.trace_id AND rs.span_id = u.parent_span_id
         LEFT JOIN codex_attempts AS a_parent
@@ -392,10 +417,21 @@ WITH
             ON a_asof.harness = u.harness AND a_asof.trace_id = u.trace_id AND u.ts >= a_asof.attempt_ts
         WHERE coalesce(a_parent.attempt_start_ns, a_asof.attempt_start_ns) IS NOT NULL
     ),
+    codex_span_calls_by_trace AS (
+        SELECT harness, trace_id, output_tokens_key, usage_end_ns, duration_seconds
+        FROM codex_span_calls
+        WHERE trace_id != ''
+    ),
+    codex_span_calls_by_session AS (
+        SELECT harness, session_id, output_tokens_key, usage_end_ns, duration_seconds
+        FROM codex_span_calls
+        WHERE session_id != ''
+    ),
     codex_responses AS (
         SELECT
             ts,
             harness,
+            trace_id,
             attrs_string['conversation.id'] AS session_id,
             attrs_string['model'] AS model,
             if(attrs_string['error.message'] = '', 'succeeded', 'failed') AS outcome,
@@ -441,10 +477,15 @@ WITH
             r.outcome AS outcome,
             r.error_class AS error_class,
             multiIf(
-                sb.duration_seconds IS NOT NULL AND (r.log_ts_ns - sb.usage_end_ns) <= 3000000000
+                r.trace_id != '' AND tb.duration_seconds IS NOT NULL AND (r.log_ts_ns - tb.usage_end_ns) <= 3000000000
+                    AND (ta.duration_seconds IS NULL OR (r.log_ts_ns - tb.usage_end_ns) <= (ta.usage_end_ns - r.log_ts_ns)),
+                tb.duration_seconds,
+                r.trace_id != '' AND ta.duration_seconds IS NOT NULL AND (ta.usage_end_ns - r.log_ts_ns) <= 3000000000,
+                ta.duration_seconds,
+                r.session_id != '' AND sb.duration_seconds IS NOT NULL AND (r.log_ts_ns - sb.usage_end_ns) <= 3000000000
                     AND (sa.duration_seconds IS NULL OR (r.log_ts_ns - sb.usage_end_ns) <= (sa.usage_end_ns - r.log_ts_ns)),
                 sb.duration_seconds,
-                sa.duration_seconds IS NOT NULL AND (sa.usage_end_ns - r.log_ts_ns) <= 3000000000,
+                r.session_id != '' AND sa.duration_seconds IS NOT NULL AND (sa.usage_end_ns - r.log_ts_ns) <= 3000000000,
                 sa.duration_seconds,
                 CAST(NULL, 'Nullable(Float64)')
             ) AS duration_seconds,
@@ -454,10 +495,14 @@ WITH
             r.stream_disconnect AS stream_disconnect,
             r.source_id AS source_id
         FROM codex_responses AS r
-        ASOF LEFT JOIN codex_span_calls AS sb
-            ON sb.harness = r.harness AND sb.output_tokens_key = r.output_tokens_key AND r.log_ts_ns >= sb.usage_end_ns
-        ASOF LEFT JOIN codex_span_calls AS sa
-            ON sa.harness = r.harness AND sa.output_tokens_key = r.output_tokens_key AND r.log_ts_ns <= sa.usage_end_ns
+        ASOF LEFT JOIN codex_span_calls_by_trace AS tb
+            ON tb.harness = r.harness AND tb.trace_id = r.trace_id AND tb.output_tokens_key = r.output_tokens_key AND r.log_ts_ns >= tb.usage_end_ns
+        ASOF LEFT JOIN codex_span_calls_by_trace AS ta
+            ON ta.harness = r.harness AND ta.trace_id = r.trace_id AND ta.output_tokens_key = r.output_tokens_key AND r.log_ts_ns <= ta.usage_end_ns
+        ASOF LEFT JOIN codex_span_calls_by_session AS sb
+            ON sb.harness = r.harness AND sb.session_id = r.session_id AND sb.output_tokens_key = r.output_tokens_key AND r.log_ts_ns >= sb.usage_end_ns
+        ASOF LEFT JOIN codex_span_calls_by_session AS sa
+            ON sa.harness = r.harness AND sa.session_id = r.session_id AND sa.output_tokens_key = r.output_tokens_key AND r.log_ts_ns <= sa.usage_end_ns
     )
 SELECT
     ts,
