@@ -202,8 +202,9 @@ def _producer_data(run: SqlRunner) -> Check:
         "SELECT 'spans' AS source, serviceName AS service "
         f"FROM {'.'.join(SPAN_TABLE)} WHERE serviceName IN ({services}) "
         "AND timestamp > now() - INTERVAL 7 DAY "
-        "UNION ALL SELECT 'logs' AS source, resource.`service.name`::String AS service "
-        f"FROM {'.'.join(LOG_TABLE)} WHERE resource.`service.name`::String IN ({services}) "
+        "UNION ALL SELECT 'logs' AS source, if(resource.`service.name`::String = 'Codex Desktop', "
+        "'codex-app-server', resource.`service.name`::String) AS service "
+        f"FROM {'.'.join(LOG_TABLE)} WHERE service IN ({services}) "
         "AND timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 7 DAY)) * 1000000000"
         ") GROUP BY source, service ORDER BY source, service FORMAT JSONEachRow"
     )

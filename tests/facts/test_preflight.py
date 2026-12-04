@@ -144,9 +144,10 @@ def test_checked_columns_and_services_are_the_ones_the_projections_read() -> Non
     preflight.preflight(run, AppConfig())
     producer_query = next(sql for sql in executed if "GROUP BY source, service" in sql)
     assert _services_read(producer_query, "serviceName") == registry
-    assert _services_read(producer_query, "resource.`service.name`::String") == registry
+    assert _services_read(producer_query, "service") == registry
+    assert "'Codex Desktop', 'codex-app-server'" in producer_query
     assert _services_read(spans, "serviceName") == registry
-    assert _services_read(logs, "resource.`service.name`::String") == registry
+    assert _services_read(logs, "harness") == registry
     rendered = [facts.loader_ddl(loader) for loader in facts.LOADERS]
     rendered += [facts.backfill_statement(target, *_A_WINDOW) for target in ("spans", "logs")]
     assert not [sql for sql in rendered if "{services}" in sql]

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Row } from "../src/contracts";
+import { LOADERS } from "./pipeline";
 import {
   ORDERED_TOTALS,
   SENT_FROM_TOTALS,
@@ -18,26 +19,50 @@ const container = (): string => {
   return name;
 };
 
-const sentFor = async (totals: number[]): Promise<number> => {
-  const rows = totals
-    .map((total, index) => `(${index + 1}, ${total})`)
-    .toReversed()
-    .join(", ");
-  const sql = `SELECT ${SENT_FROM_TOTALS("totals")} AS sent FROM (SELECT ${ORDERED_TOTALS} AS totals FROM values('produced_ns UInt64, sent_total Int64', ${rows})) FORMAT TSV`;
+async function clickhouse(sql: string): Promise<string> {
   const proc = Bun.spawn(
     ["docker", "exec", "-i", container(), "clickhouse-client"],
     {
       stdin: new TextEncoder().encode(sql),
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 60000,
+      timeout: 60_000,
     },
   );
-  const [out, code] = await Promise.all([
+  const [out, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  if (code !== 0) throw new Error(await new Response(proc.stderr).text());
+  if (code !== 0) throw new Error(stderr);
+  return out;
+}
+
+test("loader errors expose bounded diagnostics without returning the exception", async () => {
+  const fixture =
+    "(SELECT 'introspection' AS database, 'sweep_logs' AS view, 'Scheduled' AS status, now() AS last_success_time, now() AS last_refresh_time, now() + INTERVAL 1 HOUR AS next_refresh_time, 0 AS written_rows, concat('Code: 241. maximum: 1.50 GiB, attempt to allocate chunk of 5.66 MiB. ', repeat('private fixture ', 30000)) AS exception)";
+  const result = await clickhouse(
+    LOADERS.replace("FROM system.view_refreshes", "FROM " + fixture) +
+      " FORMAT JSONEachRow",
+  );
+  expect(JSON.parse(result)).toMatchObject({
+    stale: 1,
+    refresh_error: 1,
+    error_code: "241",
+    memory_limit: "1.50 GiB",
+    memory_request: "5.66 MiB",
+  });
+  expect(result).not.toContain("private fixture");
+  expect(JSON.parse(result)).not.toHaveProperty("exception");
+});
+
+const sentFor = async (totals: number[]): Promise<number> => {
+  const rows = totals
+    .map((total, index) => `(${index + 1}, ${total})`)
+    .toReversed()
+    .join(", ");
+  const sql = `SELECT ${SENT_FROM_TOTALS("totals")} AS sent FROM (SELECT ${ORDERED_TOTALS} AS totals FROM values('produced_ns UInt64, sent_total Int64', ${rows})) FORMAT TSV`;
+  const out = await clickhouse(sql);
   return Number(out.trim());
 };
 
@@ -64,20 +89,7 @@ const logRow = (
 
 const deliveryFor = async (rows: string[]): Promise<Row[]> => {
   const sql = `${spoolDelivery(`(${rows.join(" UNION ALL ")})`)} FORMAT JSONEachRow`;
-  const proc = Bun.spawn(
-    ["docker", "exec", "-i", container(), "clickhouse-client"],
-    {
-      stdin: new TextEncoder().encode(sql),
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 60000,
-    },
-  );
-  const [out, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    proc.exited,
-  ]);
-  if (code !== 0) throw new Error(await new Response(proc.stderr).text());
+  const out = await clickhouse(sql);
   return out
     .trim()
     .split("\n")

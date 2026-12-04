@@ -178,9 +178,52 @@ function ExceptionTable(props: {
   );
 }
 
+function LoaderError({ row }: { row: Row }) {
+  if (num(row["refresh_error"]) !== 1)
+    return num(row["stale"]) === 1 ? "Overdue" : "—";
+
+  const code = num(row["error_code"]);
+  return (
+    <details className="loader-error">
+      <summary>
+        {code === 241 ? "Memory limit exceeded" : "Refresh failed"}
+      </summary>
+      <dl>
+        {code > 0 && (
+          <>
+            <dt>ClickHouse code</dt>
+            <dd>{code}</dd>
+          </>
+        )}
+        {row["memory_limit"] && (
+          <>
+            <dt>Memory limit</dt>
+            <dd>{row["memory_limit"]}</dd>
+          </>
+        )}
+        {row["memory_request"] && (
+          <>
+            <dt>Allocation requested</dt>
+            <dd>{row["memory_request"]}</dd>
+          </>
+        )}
+        <dt>Last attempt (UTC)</dt>
+        <dd>{row["last_attempt"]}</dd>
+        <dt>Next attempt (UTC)</dt>
+        <dd>{row["next_attempt"]}</dd>
+      </dl>
+    </details>
+  );
+}
+
 const LOADER_COLUMNS: Column[] = [
   { key: "view", label: "View" },
   { key: "status", label: "Status" },
+  {
+    key: "refresh_error",
+    label: "Error",
+    render: (row) => <LoaderError row={row} />,
+  },
   { key: "last_success", label: "Last success (UTC)" },
   {
     key: "age_seconds",
@@ -189,11 +232,6 @@ const LOADER_COLUMNS: Column[] = [
     render: (row) => fmtSeconds(num(row["age_seconds"])),
   },
   { key: "written_rows", label: "Rows written", numeric: true },
-  {
-    key: "exception",
-    label: "Error",
-    render: (row) => String(row["exception"]) || "—",
-  },
 ];
 
 const FRESHNESS_COLUMNS: Column[] = [
