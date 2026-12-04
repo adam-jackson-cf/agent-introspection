@@ -34,7 +34,6 @@ import {
 } from "./record-route";
 
 type Params = Record<string, string>;
-type Source = RouteSource;
 export type RouteCounts = {
   total: Map<string, Map<string, number>>;
   unexplained: Map<string, Map<string, number>>;
@@ -44,13 +43,13 @@ export type RouteCounts = {
 const START = "{start:DateTime64(3, 'UTC')}";
 const WINDOW = `ts >= ${START} AND ts < {end:DateTime64(3, 'UTC')}`;
 const ROUTE_LOOKBACK_DAYS = 90;
-const SOURCES: Source[] = ["spans", "logs", "hooks"];
-const SOURCE_RELATION: Record<Source, string> = {
+const SOURCES: RouteSource[] = ["spans", "logs", "hooks"];
+const SOURCE_RELATION: Record<RouteSource, string> = {
   spans: "introspection.spans FINAL",
   logs: "introspection.logs FINAL",
   hooks: "introspection.hook_rows",
 };
-const NAME_COLUMN: Record<Source, string> = {
+const NAME_COLUMN: Record<RouteSource, string> = {
   spans: "name",
   logs: "event_name",
   hooks: "event_type",
@@ -64,14 +63,14 @@ const FORBIDDEN_KEYS =
 const HOOK_FORBIDDEN_KEYS =
   "['prompt', 'user_prompt', 'tool_input', 'tool_response', 'arguments', 'output', 'content', 'message']";
 
-const routePredicates = (registry: Registry, source: Source) => {
+const routePredicates = (registry: Registry, source: RouteSource) => {
   const unique = new Map<string, string>();
   for (const route of registry.routes)
     if (route.source === source) unique.set(route.route, route.match);
   return [...unique];
 };
 
-const strayCondition = (registry: Registry, source: Source): string => {
+const strayCondition = (registry: Registry, source: RouteSource): string => {
   const strays = registry.strays.filter((stray) => stray.source === source);
   return strays.length === 0
     ? "0"
