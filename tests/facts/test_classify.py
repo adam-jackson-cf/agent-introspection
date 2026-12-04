@@ -1,5 +1,7 @@
+import hashlib
 import io
 import json
+import re
 import subprocess
 import urllib.error
 from collections.abc import Callable, Sequence
@@ -33,6 +35,27 @@ def jev_response(**overrides: Any) -> dict[str, Any]:
                 "type": "score",
                 "score": 0.6,
                 "probabilities": {"0": 0.55, "1": 0.3, "2": 0.15},
+                "confidence": 0.7,
+            },
+            "proactive_gap": {"type": "noul", "noul": 0.2},
+            "handoff_intent": {"type": "choice", "choice": "redirect_fix", "confidence": 0.85},
+            "handoff_any_fits": {"type": "noul", "noul": 0.92},
+            "prompt_specificity": {
+                "type": "score",
+                "score": 1.1,
+                "probabilities": {"0": 0.1, "1": 0.7, "2": 0.2},
+                "confidence": 0.75,
+            },
+            "complexity": {
+                "type": "score",
+                "score": 0.25,
+                "probabilities": {"0": 0.8, "1": 0.15, "2": 0.05},
+                "confidence": 0.82,
+            },
+            "rework_severity": {
+                "type": "score",
+                "score": 1.05,
+                "probabilities": {"0": 0.15, "1": 0.65, "2": 0.2},
                 "confidence": 0.7,
             },
         },
@@ -371,3 +394,133 @@ def test_labels_are_off_without_a_key_command(
 
     assert json.loads(capsys.readouterr().out)["status"] == "off"
     assert ch.statements == []
+
+
+def test_v2_fields_and_deterministic_question_version_are_stored() -> None:
+    ch = FakeClickHouse(pending("a"))
+    classify.run(ch, key=lambda: "k", post=lambda _b, _k: jev_response())
+    (row,) = inserted_rows(ch.statements[-1])
+
+    expected_hash = hashlib.sha256(
+        json.dumps(
+            {
+                "model": classify.JEV_PINNED_MODEL,
+                "state_keys": ["harness", "message"],
+                "questions": classify.QUESTIONS,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+
+    assert classify.CLASSIFIER_VERSION == 2
+    assert expected_hash == classify.QUESTION_VERSION
+    assert re.fullmatch(r"[0-9a-f]{16}", row["question_version"])
+    assert row["classifier_version"] == 2
+    assert row["question_version"] == expected_hash
+    assert row["proactive_gap"] == pytest.approx(0.2)
+    assert row["handoff_intent"] == "redirect_fix"
+    assert row["handoff_any_fits"] == pytest.approx(0.92)
+    assert row["prompt_specificity"] == 1
+    assert row["prompt_specificity_score"] == pytest.approx(1.1)
+    assert row["complexity"] == 0
+    assert row["complexity_score"] == pytest.approx(0.25)
+    assert row["rework_severity"] == 1
+    assert row["rework_severity_score"] == pytest.approx(1.05)
+
+
+def test_handoff_intent_is_gated_by_handoff_any_fits_never_confidence() -> None:
+    below = jev_response()["answers"]
+    below["handoff_any_fits"] = {"type": "noul", "noul": 0.49}
+    below["handoff_intent"] = {"type": "choice", "choice": "new_task", "confidence": 0.99}
+    labelled_below = classify.label(below, cost=0.0)
+    assert labelled_below["handoff_intent"] == ""
+    assert labelled_below["handoff_any_fits"] == pytest.approx(0.49)
+
+    at_threshold = jev_response()["answers"]
+    at_threshold["handoff_any_fits"] = {"type": "noul", "noul": 0.5}
+    at_threshold["handoff_intent"] = {
+        "type": "choice",
+        "choice": "nudge_finish",
+        "confidence": 0.15,
+    }
+    labelled_at = classify.label(at_threshold, cost=0.0)
+    assert labelled_at["handoff_intent"] == "nudge_finish"
+    assert labelled_at["handoff_any_fits"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("kind", ["missed_context", "passive_punt", "hallucinated_claim"])
+def test_v2_correction_kinds_are_accepted(kind: str) -> None:
+    answers = jev_response()["answers"]
+    answers["correction_kind"] = {"type": "choice", "choice": kind, "confidence": 0.8}
+    assert classify._answers_match(answers) is True
+    assert classify.label(answers, cost=0.0)["correction_kind"] == kind
+
+
+@pytest.mark.parametrize(
+    "bad_noul",
+    [-0.1, 1.1, True, "0.5", None],
+)
+def test_malformed_noul_answers_are_rejected(bad_noul: object) -> None:
+    answers = jev_response()["answers"]
+    answers["proactive_gap"] = {"type": "noul", "noul": bad_noul}
+    assert classify._answers_match(answers) is False
+
+
+def test_relabel_below_version_targets_older_versions_only_when_requested() -> None:
+    ch_default = FakeClickHouse()
+    classify.run(ch_default, key=lambda: "k")
+    assert "classifier_version >=" not in ch_default.statements[0]
+
+    ch_relabel = FakeClickHouse()
+    classify.run(ch_relabel, key=lambda: "k", relabel_below_version=2)
+    assert "classifier_version >= 2" in ch_relabel.statements[0]
+    assert "maxIf(attempts, classifier_version >= 2)" in ch_relabel.statements[0]
+
+
+def test_questions_satisfy_jev_q1_to_q20_invariants() -> None:
+    forbidden_q3 = re.compile(r"\b(?:unless|except|other than)\b", re.IGNORECASE)
+    compound_q2 = re.compile(r"\b(?:and|or)\b", re.IGNORECASE)
+
+    for qid, question in classify.QUESTIONS.items():
+        instructions = question["instructions"]
+        assert instructions.startswith(f"{classify.DATA_CLAUSE} "), qid
+        question_part = instructions.removeprefix(f"{classify.DATA_CLAUSE} ")
+        assert question_part.endswith("?"), qid
+        assert question_part.count("?") == 1, qid
+        assert "`message`" in question_part, qid
+        assert not compound_q2.search(question_part), qid
+        assert not forbidden_q3.search(instructions), qid
+
+        criteria = question["criteria"]
+        if question["type"] == "choice":
+            keys = list(criteria)
+            assert keys == sorted(keys), f"{qid} options must be sorted deterministically (Q20)"
+            assert "other" not in keys, f"{qid} must not define an 'other' option (Q11)"
+            for text in criteria.values():
+                assert not forbidden_q3.search(text), qid
+        elif question["type"] == "noul":
+            assert set(criteria) == {"true", "false"}, qid
+            for text in criteria.values():
+                assert not forbidden_q3.search(text), qid
+        elif question["type"] == "score":
+            assert isinstance(criteria, list), qid
+            assert len(criteria) == 3, qid
+            for text in criteria:
+                assert isinstance(text, str), qid
+                assert text.strip(), qid
+                assert not forbidden_q3.search(text), qid
+
+    any_fits_instr = classify.QUESTIONS["handoff_any_fits"]["instructions"]
+    for intent in classify.HANDOFF_INTENTS:
+        assert f"`{intent}`" in any_fits_instr
+
+
+def test_clip_preserves_head_and_tail_for_long_prompts() -> None:
+    long_prompt = "A" * 500 + "MIDDLE" + "Z" * 500
+    clipped = classify.clip(long_prompt, limit=100)
+    assert clipped.startswith("A" * 80)
+    assert clipped.endswith("Z" * 20)
+    assert "characters omitted" in clipped
+    assert "MIDDLE" not in clipped

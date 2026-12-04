@@ -69,7 +69,8 @@ WITH
     ) AS error_window,
     is_codex_tool_result AND (
         attributes_string['success'] = 'false' OR (exit_code IS NOT NULL AND exit_code != '0')
-    ) AS failed
+    ) AS failed,
+    substringUTF8(resources_string['service.version'], 1, 64) AS service_version
 SELECT
     if(resource.`service.name`::String = 'Codex Desktop', 'codex-app-server', resource.`service.name`::String) AS harness,
     fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC') AS ts,
@@ -80,32 +81,32 @@ SELECT
     severity_text AS severity,
     CAST(
         mapUpdate(
-            CAST(
-                mapFilter(
-                    (k, v) -> k NOT IN (
-                        'prompt', 'arguments', 'output', 'content', 'user.email',
-                        'user.account_id', 'user.account_uuid', 'user.id', 'organization.id'
+            mapUpdate(
+                CAST(
+                    mapFilter(
+                        (k, v) -> k NOT IN (
+                            'prompt', 'arguments', 'output', 'content', 'user.email',
+                            'user.account_id', 'user.account_uuid', 'user.id', 'organization.id'
+                        ),
+                        attributes_string
                     ),
-                    attributes_string
+                    'Map(String, String)'
                 ),
-                'Map(String, String)'
-            ),
-            -- A lazy if around the whole map holds the expanded command-shape
-            -- expression during parallel evaluation. Filter its finished entries instead.
-            mapFilter(
-                (k, v) -> is_codex_tool_result,
-                map(
-                    'x.command_head', command_head,
-                    'x.command_sub', command_sub,
-                    'x.verification_kinds', toJSONString(verification_kinds),
-                    'x.gate_bypass', toString(match(args, '(--no-verify|(^|[\\s"\\x27])HUSKY=0|(^|[\\s"\\x27])SKIP=|--no-gpg-sign)')),
-                    'x.workdir', replaceRegexpOne(JSONExtractString(args, 'workdir'), '^(?:/(?:Users|home)/[^/]+|/root($|/))', '~\\1'),
-                    'x.targets', toJSONString(targets),
-                    'x.arguments_hash', toString(cityHash64(args)),
-                    'x.failure_signature', if(
-                        failed,
-                        substringUTF8(
-                            replaceRegexpAll(
+                -- A lazy if around the whole map holds the expanded command-shape
+                -- expression during parallel evaluation. Filter its finished entries instead.
+                mapFilter(
+                    (k, v) -> is_codex_tool_result,
+                    map(
+                        'x.command_head', command_head,
+                        'x.command_sub', command_sub,
+                        'x.verification_kinds', toJSONString(verification_kinds),
+                        'x.gate_bypass', toString(match(args, '(--no-verify|(^|[\\s"\\x27])HUSKY=0|(^|[\\s"\\x27])SKIP=|--no-gpg-sign)')),
+                        'x.workdir', replaceRegexpOne(JSONExtractString(args, 'workdir'), '^(?:/(?:Users|home)/[^/]+|/root($|/))', '~\\1'),
+                        'x.targets', toJSONString(targets),
+                        'x.arguments_hash', toString(cityHash64(args)),
+                        'x.failure_signature', if(
+                            failed,
+                            substringUTF8(
                                 replaceRegexpAll(
                                     replaceRegexpAll(
                                         replaceRegexpAll(
@@ -115,48 +116,54 @@ SELECT
                                                         replaceRegexpAll(
                                                             replaceRegexpAll(
                                                                 replaceRegexpAll(
-                                                                    error_window,
-                                                                    '(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\\w*["'']?\\s*[=:]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:"[^"]*"|''[^'']*''|[^\\s,;"'']+)',
+                                                                    replaceRegexpAll(
+                                                                        error_window,
+                                                                        '(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\\w*["'']?\\s*[=:]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:"[^"]*"|''[^'']*''|[^\\s,;"'']+)',
+                                                                        '\\1[REDACTED]'
+                                                                    ),
+                                                                    '(?i)(\\bbearer\\s+)[A-Za-z0-9._~+/=-]{8,}',
                                                                     '\\1[REDACTED]'
                                                                 ),
-                                                                '(?i)(\\bbearer\\s+)[A-Za-z0-9._~+/=-]{8,}',
+                                                                '(?i)(\\b(?:api key|access token|private key|secret|password|credential)\\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)',
                                                                 '\\1[REDACTED]'
                                                             ),
-                                                            '(?i)(\\b(?:api key|access token|private key|secret|password|credential)\\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)',
-                                                            '\\1[REDACTED]'
+                                                            '\\b(?:sk-|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|AKIA)[A-Za-z0-9_-]{4,}',
+                                                            '[REDACTED]'
                                                         ),
-                                                        '\\b(?:sk-|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|AKIA)[A-Za-z0-9_-]{4,}',
-                                                        '[REDACTED]'
+                                                        '\\b([A-Za-z0-9_-]{20,})\\b',
+                                                        '⟦\\1⟧'
                                                     ),
-                                                    '\\b([A-Za-z0-9_-]{20,})\\b',
-                                                    '⟦\\1⟧'
+                                                    '⟦([A-Za-z_-]*)⟧',
+                                                    '\\1'
                                                 ),
-                                                '⟦([A-Za-z_-]*)⟧',
+                                                '⟦([0-9_-]*)⟧',
                                                 '\\1'
                                             ),
-                                            '⟦([0-9_-]*)⟧',
-                                            '\\1'
+                                            '⟦[^⟧]*⟧',
+                                            '[REDACTED]'
                                         ),
-                                        '⟦[^⟧]*⟧',
-                                        '[REDACTED]'
+                                        '/(?:Users|home)/[^/ ]+|/root($|[/ ])',
+                                        '~\\1'
                                     ),
-                                    '/(?:Users|home)/[^/ ]+|/root($|[/ ])',
-                                    '~\\1'
-                                ),
-                                '[0-9a-f]{8,}|\\d+',
-                                'N'
-                            ) AS error_normalised,
-                            1,
-                            80
+                                    '[0-9a-f]{8,}|\\d+',
+                                    'N'
+                                ) AS error_normalised,
+                                1,
+                                80
+                            ),
+                            ''
                         ),
-                        ''
-                    ),
-                    'x.failure_signature_hash', if(
-                        failed AND error_normalised != '',
-                        lower(substring(hex(SHA256(error_normalised)), 1, 16)),
-                        ''
+                        'x.failure_signature_hash', if(
+                            failed AND error_normalised != '',
+                            lower(substring(hex(SHA256(error_normalised)), 1, 16)),
+                            ''
+                        )
                     )
                 )
+            ),
+            mapFilter(
+                (k, v) -> service_version != '',
+                map('x.service_version', service_version)
             )
         ),
         'Map(LowCardinality(String), String)'

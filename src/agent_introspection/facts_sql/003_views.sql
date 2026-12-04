@@ -157,6 +157,7 @@ WITH
             t.attrs_string['turn.id'] AS task_id,
             'OpenAI' AS provider,
             t.attrs_string['model'] AS model,
+            '' AS response_model,
             if(t.attrs_string['codex.turn.reasoning_effort'] = '', 'unset', t.attrs_string['codex.turn.reasoning_effort']) AS effort,
             t.duration_ns / 1e9 AS duration_seconds,
             if(mapContains(t.attrs_number, 'codex.turn.token_usage.output_tokens'), toNullable(t.attrs_number['codex.turn.token_usage.output_tokens']), NULL) AS output_tokens,
@@ -180,6 +181,7 @@ WITH
         SELECT
             trace_id,
             parent_span_id,
+            attrs_string['gen_ai.response.model'] AS response_model,
             attrs_string['pi.gen_ai.request.reasoning.effort'] AS effort_raw,
             attrs_number['gen_ai.usage.output_tokens'] AS output_tokens,
             if(mapContains(attrs_number, 'gen_ai.usage.reasoning.output_tokens'), attrs_number['gen_ai.usage.reasoning.output_tokens'], 0) AS reasoning_tokens
@@ -187,7 +189,12 @@ WITH
         WHERE harness = 'oh-my-pi' AND attrs_string['gen_ai.operation.name'] = 'chat'
     ),
     omp_trace_usage AS (
-        SELECT trace_id, sum(output_tokens) AS output_tokens, sum(reasoning_tokens) AS reasoning_tokens, count() AS model_steps
+        SELECT
+            trace_id,
+            anyIf(response_model, response_model != '') AS response_model,
+            sum(output_tokens) AS output_tokens,
+            sum(reasoning_tokens) AS reasoning_tokens,
+            count() AS model_steps
         FROM omp_chats GROUP BY trace_id
     ),
     omp_run_effort AS (
@@ -228,6 +235,7 @@ WITH
                 r.attrs_string['gen_ai.provider.name']
             ) AS provider,
             r.attrs_string['gen_ai.request.model'] AS model,
+            if(r.attrs_string['gen_ai.response.model'] != '', r.attrs_string['gen_ai.response.model'], u.response_model) AS response_model,
             multiIf(length(e.efforts) = 0, 'unset', length(e.efforts) > 1, 'mixed', e.efforts[1]) AS effort,
             r.duration_ns / 1e9 AS duration_seconds,
             toNullable(u.output_tokens) AS output_tokens,
@@ -278,6 +286,7 @@ WITH
             max(event_type = 'turn_failure') AS failed,
             countIf(event_type = 'turn_stop') AS stops,
             sumIf(attrs_number['reasoning_tokens'], event_type = 'turn_stop') AS reasoning_tokens,
+            anyIf(attrs_string['response_model'], event_type = 'turn_stop' AND attrs_string['response_model'] != '') AS response_model,
             countIf(event_type = 'subagent_start') AS subagents
         FROM introspection.hook_events FINAL
         WHERE producer = 'claude-code' AND attrs_string['prompt_id'] != ''
@@ -304,6 +313,7 @@ WITH
             i.span_id AS task_id,
             'Anthropic' AS provider,
             c.model AS model,
+            h.response_model AS response_model,
             multiIf(length(c.efforts) = 0, 'unset', length(c.efforts) > 1, 'mixed', c.efforts[1]) AS effort,
             i.duration_ns / 1e9 AS duration_seconds,
             toNullable(c.output_tokens) AS output_tokens,
@@ -717,7 +727,17 @@ SELECT
     any(attrs_string['workdir']) AS hc_workdir,
     any(attrs_string['verification_kinds']) AS hc_verification_kinds,
     toUInt8(max(attrs_number['gate_run'])) AS hc_gate_run,
-    toUInt8(max(mapContains(attrs_string, 'verification_kinds'))) AS hc_shape_v2
+    toUInt8(max(mapContains(attrs_string, 'verification_kinds'))) AS hc_shape_v2,
+    if(
+        max(mapContains(attrs_number, 'arguments_length')) = 1,
+        toNullable(anyIf(attrs_number['arguments_length'], mapContains(attrs_number, 'arguments_length'))),
+        CAST(NULL, 'Nullable(Float64)')
+    ) AS hc_arguments_length,
+    if(
+        max(mapContains(attrs_number, 'segments')) = 1,
+        toNullable(anyIf(attrs_number['segments'], mapContains(attrs_number, 'segments'))),
+        CAST(NULL, 'Nullable(Float64)')
+    ) AS hc_segments
 FROM introspection.hook_events FINAL
 WHERE producer IN ('omp', 'claude-code') AND event_type = 'tool_call' AND attrs_string['tool_use_id'] != ''
 GROUP BY hc_tool_use_id;
@@ -755,7 +775,70 @@ SELECT
             ),
             '[^\\s:\'"(),]*/([^\\s:\'"(),/]+)', '<path>/\\1'
         )), '^\\(eval\\):(\\w+:)?N: ', ''), '^=+\\w* not found$', '')
-    ) AS failure_class
+    ) AS failure_class,
+    toLowCardinality(
+        multiIf(
+            mcp_server != '', mcp_server,
+            startsWith(tool, 'mcp__'), arrayElement(splitByString('__', tool), 2),
+            ''
+        )
+    ) AS mcp_server_name,
+    toLowCardinality(
+        if(
+            workdir = '' OR match(workdir, '^(/private)?/tmp($|/)|^/var/folders($|/)|^~?/*$'),
+            '',
+            replaceRegexpOne(
+                replaceRegexpOne(
+                    replaceRegexpOne(workdir, '/+$', ''),
+                    '/\\.?worktrees/[^/]+(?:/.*)?$',
+                    ''
+                ),
+                '^.*/|^~$',
+                ''
+            )
+        )
+    ) AS repo_key,
+    toLowCardinality(
+        multiIf(
+            shape_v2 = 1 AND tool_family = 'shell' AND (notEmpty(verification_kinds) OR gate_run = 1), 'verify',
+            lower(tool) IN ('askuserquestion', 'ask_user', 'request_user_input', 'ask'), 'ask_user',
+            tool_family = 'read'
+                OR (
+                    tool_family = 'shell'
+                    AND (
+                        command_head IN ('cat', 'head', 'tail', 'sed', 'rg', 'grep', 'fd', 'find', 'ls', 'tree', 'wc', 'file', 'stat', 'less', 'bat')
+                        OR (command_head = 'git' AND command_sub IN ('status', 'diff', 'log', 'show', 'branch', 'rev-parse', 'blame'))
+                    )
+                ), 'explore_read',
+            tool_family IN ('search', 'web'), 'explore_search',
+            tool_family = 'edit', 'mutate_edit',
+            tool_family = 'delegate', 'delegate',
+            tool_family = 'mcp', 'mcp',
+            tool_family = 'shell', 'shell_other',
+            tool_family
+        )
+    ) AS action_kind,
+    toLowCardinality(
+        multiIf(
+            outcome != 'failed' AND outcome != 'policy_blocked', '',
+            outcome = 'policy_blocked'
+                OR coalesce(exit_code, -1) = 126
+                OR match(failure_signature, '(?i)(permission denied|not permitted|sandbox|operation not permitted|refusing to run)'), 'permission_sandbox',
+            action_kind = 'verify', 'test_or_lint',
+            tool_family = 'edit', 'edit_mismatch',
+            tool_family IN ('mcp', 'web'), 'mcp_or_web',
+            tool_family IN ('read', 'search')
+                AND match(failure_signature, '(?i)(not found|no such file|enoent)'), 'path_not_found',
+            coalesce(exit_code, -1) = 127
+                OR match(failure_signature, '(?i)(command not found|no module named|cannot find module|enoent|no such file)'), 'env_missing',
+            coalesce(exit_code, -1) IN (124, 137)
+                OR match(failure_signature, '(?i)(timed out|timeout|killed|out of memory|oom)'), 'timeout_oom',
+            coalesce(exit_code, -1) = 2
+                OR match(failure_signature, '(?i)(unrecognized arguments|unknown flag|invalid option|unknown option|usage:)'), 'cli_usage',
+            match(failure_signature, '(?i)(syntaxerror|typeerror|keyerror|attributeerror|jsondecodeerror|assertionerror|referenceerror|valueerror)'), 'runtime_or_syntax',
+            'other_error'
+        )
+    ) AS error_category
 FROM (
 SELECT
     *,
@@ -792,7 +875,10 @@ FROM (
         attrs_string['x.workdir'] AS workdir,
         JSONExtract(if(attrs_string['x.verification_kinds'] = '', '[]', attrs_string['x.verification_kinds']), 'Array(String)') AS verification_kinds,
         toUInt8(attrs_number['x.gate_run']) AS gate_run,
-        toUInt8(mapContains(attrs_string, 'x.verification_kinds')) AS shape_v2
+        toUInt8(mapContains(attrs_string, 'x.verification_kinds')) AS shape_v2,
+        if(mapContains(attrs_number, 'x.arguments_length'), toNullable(attrs_number['x.arguments_length']), CAST(NULL, 'Nullable(Float64)')) AS arguments_length,
+        if(mapContains(attrs_number, 'x.segments'), toNullable(attrs_number['x.segments']), CAST(NULL, 'Nullable(Float64)')) AS segments,
+        if(mapContains(attrs_number, 'x.output_length'), toNullable(attrs_number['x.output_length']), CAST(NULL, 'Nullable(Float64)')) AS output_length
     FROM introspection.logs AS l FINAL
     ASOF LEFT JOIN (
         SELECT
@@ -848,7 +934,10 @@ FROM (
         hc.hc_workdir,
         JSONExtract(if(hc.hc_verification_kinds = '', '[]', hc.hc_verification_kinds), 'Array(String)'),
         hc.hc_gate_run,
-        hc.hc_shape_v2
+        hc.hc_shape_v2,
+        hc.hc_arguments_length,
+        hc.hc_segments,
+        CAST(NULL, 'Nullable(Float64)')
     FROM introspection.spans FINAL
     LEFT JOIN introspection.hook_tool_calls AS hc ON hc.hc_tool_use_id = attrs_string['gen_ai.tool.call.id']
     LEFT JOIN (
@@ -891,7 +980,10 @@ FROM (
         hc.hc_workdir,
         JSONExtract(if(hc.hc_verification_kinds = '', '[]', hc.hc_verification_kinds), 'Array(String)'),
         hc.hc_gate_run,
-        hc.hc_shape_v2
+        hc.hc_shape_v2,
+        hc.hc_arguments_length,
+        hc.hc_segments,
+        CAST(NULL, 'Nullable(Float64)')
     FROM introspection.logs AS l FINAL
     LEFT JOIN introspection.hook_tool_calls AS hc ON hc.hc_tool_use_id = l.attrs_string['tool_use_id']
     LEFT JOIN (

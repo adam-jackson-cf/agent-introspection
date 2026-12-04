@@ -18,6 +18,7 @@ type ActivityEvent =
   | "tool_approval_resolved"
   | "auto_retry_start"
   | "auto_retry_end"
+  | "session_compact"
   | "input";
 
 interface OmpContext {
@@ -57,6 +58,11 @@ interface AutoRetryEvent {
   success?: unknown;
 }
 
+interface SessionCompactEvent {
+  trigger?: unknown;
+  fromExtension?: unknown;
+}
+
 interface InputEvent {
   text?: unknown;
 }
@@ -78,6 +84,7 @@ interface OmpExtensionAPI {
     event: "auto_retry_start" | "auto_retry_end",
     handler: Handler<AutoRetryEvent>,
   ): void;
+  on(event: "session_compact", handler: Handler<SessionCompactEvent>): void;
   on(event: "input", handler: Handler<InputEvent>): void;
 }
 
@@ -279,6 +286,15 @@ export default function registerOmpActivityHooks(api: OmpExtensionAPI): void {
       attempt: event.attempt,
       success: event.success,
     });
+  });
+  api.on("session_compact", (event, context) => {
+    const trigger =
+      typeof event.trigger === "string"
+        ? event.trigger
+        : event.fromExtension === true
+          ? "extension"
+          : "auto";
+    emit("session_compact", context, { trigger });
   });
   api.on("input", (event, context) => {
     const idle = context?.isIdle?.() ?? true;

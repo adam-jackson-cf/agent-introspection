@@ -1,0 +1,1686 @@
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Any
+
+from agent_introspection import diagnose_stats as stats, facts, findings
+
+_DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_LOW_EFFORTS = frozenset({"minimal", "low", "medium"})
+_HIGH_EFFORTS = frozenset({"high", "xhigh", "max"})
+_NGRAM_ROW_LIMIT = 50_000
+_POLLING_TOOLS = (
+    "'wait', 'write_stdin', 'wait_agent', 'wait_threads', "
+    "'collaborationwait_agent', 'sleep', 'get_goal', 'get_usage_limits'"
+)
+
+_DRIFT_RATE_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
+    ("operational", "cache_cliff_rate", "cache_cliff_n", "tasks", "up"),
+    ("epistemic_thoroughness", "blind_edit_rate", "blind_edit_n", "edited_den", "up"),
+    ("proactiveness", "verified_after_edit_rate", "verified_after_edit_n", "edited_den", "down"),
+    ("proactiveness", "green_at_stop_rate", "green_at_stop_n", "green_at_stop_den", "down"),
+    ("proactiveness", "continue_tax_rate", "continue_tax_n", "continue_tax_den", "up"),
+    ("proactiveness", "ask_user_rate", "ask_user_n", "tasks", "up"),
+    (
+        "proactiveness",
+        "incomplete_correction_rate",
+        "incomplete_correction_n",
+        "corrected_den",
+        "up",
+    ),
+    ("proactiveness", "proactive_gap_rate", "proactive_gap_n", "proactive_gap_den", "up"),
+    ("outcome_fidelity", "corrected_rate", "corrected_n", "corrected_den", "up"),
+    ("outcome_fidelity", "frustrated_rate", "frustrated_n", "frustrated_den", "up"),
+    ("outcome_fidelity", "clean_rate", "clean_n", "clean_den", "down"),
+    ("outcome_fidelity", "loop_rate", "loop_n", "tasks", "up"),
+)
+
+_DRIFT_MEDIAN_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("operational", "min_cache_rate_p50", "min_cache_rate_p50", "tasks"),
+    ("thinking_depth", "reasoning_per_step_p50", "reasoning_per_step_p50", "tasks"),
+    ("thinking_depth", "reasoning_share_p50", "reasoning_share_p50", "tasks"),
+    ("thinking_depth", "model_steps_p50", "model_steps_p50", "tasks"),
+    ("epistemic_thoroughness", "read_edit_ratio_p50", "read_edit_ratio_p50", "edited_den"),
+    ("epistemic_thoroughness", "reads_before_edit_p50", "reads_before_edit_p50", "edited_den"),
+)
+
+_DAILY_CONTROL_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("corrected_rate", "tasks", "up"),
+    ("reasoning_per_step_p50", "tasks", "down"),
+    ("read_edit_ratio_p50", "tasks", "down"),
+    ("verified_after_edit_rate", "tasks", "down"),
+    ("ttft_p50", "calls", "up"),
+    ("output_rate", "calls", "down"),
+)
+
+_SIGNIFICANT_WATCH_METRICS = frozenset({
+    "corrected_rate",
+    "frustrated_rate",
+    "clean_rate",
+    "verified_after_edit_rate",
+    "blind_edit_rate",
+    "cache_cliff_rate",
+    "proactive_gap_rate",
+})
+
+
+@dataclass(frozen=True)
+class _FilterSpec:
+    days: int
+    harness: str = ""
+    repo: str = ""
+    model: str = ""
+    database: str = facts.DATABASE
+
+
+@dataclass(frozen=True)
+class _DriftSpec:
+    database: str
+    baseline_days: int
+    recent_days: int
+    model: str = ""
+    harness: str = ""
+    by_effort: bool = False
+
+    @property
+    def total_days(self) -> int:
+        return self.baseline_days + self.recent_days
+
+
+def _validate_db(database: str) -> str:
+    if not _DB_IDENTIFIER.fullmatch(database):
+        raise ValueError(f"invalid database identifier: {database!r}")
+    return database
+
+
+def _validate_positive(name: str, value: int) -> int:
+    if value < 1:
+        raise ValueError(f"{name} must be >= 1, got {value}")
+    return value
+
+
+def _query_rows(run: facts.SqlRunner, sql: str) -> list[dict[str, Any]]:
+    raw = run(sql)
+    return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(numeric):
+        return default
+    return round(numeric)
+
+
+def _as_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
+def _round_opt(value: float | None, digits: int = 2) -> float | None:
+    if value is None or not math.isfinite(value):
+        return None
+    return round(value, digits)
+
+
+def _pct(numerator: float, denominator: float) -> float | None:
+    if denominator <= 0:
+        return None
+    return round(100.0 * numerator / denominator, 2)
+
+
+def _harness_clause(harness: str, database: str, alias: str = "") -> str:
+    if harness:
+        return f"{alias}harness = {facts.sql_string(harness)}"
+    if database == facts.DATABASE:
+        return facts.enabled_filter(f"{alias}harness")
+    return f"{alias}harness IN (SELECT harness FROM {database}.harnesses WHERE enabled = 1)"
+
+
+def _task_where(spec: _FilterSpec, *, ts_col: str = "start_ts", alias: str = "") -> str:
+    clauses = [
+        f"{alias}{ts_col} >= now() - INTERVAL {spec.days} DAY",
+        _harness_clause(spec.harness, spec.database, alias),
+        f"NOT match({alias}session_id, '{findings.AUTOMATED_TEST_SESSION}')",
+        f"NOT match({alias}repo_key, '{findings.EVALUATION_PATH}')",
+    ]
+    if spec.repo:
+        clauses.append(f"{alias}repo_key = {facts.sql_string(spec.repo)}")
+    if spec.model:
+        clauses.append(f"{alias}model = {facts.sql_string(spec.model)}")
+    return " AND ".join(clauses)
+
+
+def _tool_where(spec: _FilterSpec, *, alias: str = "") -> str:
+    clauses = [
+        f"{alias}ts >= now() - INTERVAL {spec.days} DAY",
+        _harness_clause(spec.harness, spec.database, alias),
+        f"NOT match({alias}session_id, '{findings.AUTOMATED_TEST_SESSION}')",
+        f"NOT match({alias}workdir, '{findings.EVALUATION_PATH}')",
+    ]
+    if spec.repo:
+        clauses.append(f"{alias}repo_key = {facts.sql_string(spec.repo)}")
+    return " AND ".join(clauses)
+
+
+def _model_call_where(days: int, *, harness: str, model: str, database: str) -> str:
+    clauses = [
+        f"ts >= now() - INTERVAL {days} DAY",
+        _harness_clause(harness, database),
+        f"NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')",
+        "model != ''",
+    ]
+    if model:
+        clauses.append(f"model = {facts.sql_string(model)}")
+    return " AND ".join(clauses)
+
+
+def _summary_overview_sql(spec: _FilterSpec) -> str:
+    where = _task_where(spec)
+    return f"""
+SELECT
+    count() AS tasks,
+    countIf(labelled = 1) AS labelled_tasks,
+    countIf(clean_completion = 1) AS clean_n,
+    countIf(clean_completion IS NOT NULL) AS clean_den,
+    countIf(corrected_next = 1) AS corrected_n,
+    countIf(corrected_next IS NOT NULL) AS corrected_den,
+    countIf(sentiment_next = 'frustrated') AS frustrated_n,
+    countIf(sentiment_next != '') AS frustrated_den,
+    countIf(proactive_gap_next >= 0.5) AS proactive_gap_n,
+    countIf(proactive_gap_next IS NOT NULL) AS proactive_gap_den,
+    countIf(edited_code = 1) AS edited_den,
+    countIf(edited_code = 1 AND verified_after_last_edit = 0) AS unverified_edit_n,
+    countIf(edited_code = 1 AND blind_edited_files > 0) AS blind_edit_n,
+    countIf(cache_cliff = 1) AS cache_cliff_n,
+    sum(duration_seconds) AS total_duration_s,
+    sum(post_first_error_s) AS wasted_post_error_s,
+    countIf(edited_code = 1 AND verified_after_last_edit = 0 AND corrected_next = 1)
+        AS unverified_corr_n,
+    countIf(edited_code = 1 AND verified_after_last_edit = 0 AND corrected_next IS NOT NULL)
+        AS unverified_corr_den,
+    countIf(edited_code = 1 AND verified_after_last_edit = 1 AND corrected_next = 1)
+        AS verified_corr_n,
+    countIf(edited_code = 1 AND verified_after_last_edit = 1 AND corrected_next IS NOT NULL)
+        AS verified_corr_den,
+    countIf(edited_code = 1 AND blind_edited_files > 0 AND corrected_next = 1) AS blind_corr_n,
+    countIf(edited_code = 1 AND blind_edited_files > 0 AND corrected_next IS NOT NULL)
+        AS blind_corr_den,
+    countIf(edited_code = 1 AND blind_edited_files = 0 AND corrected_next = 1) AS nonblind_corr_n,
+    countIf(edited_code = 1 AND blind_edited_files = 0 AND corrected_next IS NOT NULL)
+        AS nonblind_corr_den,
+    countIf(coalesce(peak_input_tokens, 0.0) >= 100000
+        AND correction_kind_next = 'ignored_instruction') AS high_ctx_ignored_n,
+    countIf(coalesce(peak_input_tokens, 0.0) >= 100000 AND corrected_next IS NOT NULL)
+        AS high_ctx_den,
+    countIf(peak_input_tokens IS NOT NULL AND peak_input_tokens < 100000
+        AND correction_kind_next = 'ignored_instruction') AS low_ctx_ignored_n,
+    countIf(peak_input_tokens IS NOT NULL AND peak_input_tokens < 100000
+        AND corrected_next IS NOT NULL) AS low_ctx_den,
+    countIf(cache_cliff = 1 AND corrected_next = 1) AS cliff_corr_n,
+    countIf(cache_cliff = 1 AND corrected_next IS NOT NULL) AS cliff_corr_den,
+    countIf(cache_cliff = 0 AND corrected_next = 1) AS nocliff_corr_n,
+    countIf(cache_cliff = 0 AND corrected_next IS NOT NULL) AS nocliff_corr_den
+FROM {spec.database}.task_diagnostics_snapshot
+WHERE {where}
+FORMAT JSONEachRow
+"""
+
+
+def _summary_overview(row: dict[str, Any]) -> dict[str, Any]:
+    tasks = _as_int(row.get("tasks"))
+    labelled = _as_int(row.get("labelled_tasks"))
+    edited_den = _as_int(row.get("edited_den"))
+    total_dur = _as_float(row.get("total_duration_s")) or 0.0
+    wasted = _as_float(row.get("wasted_post_error_s")) or 0.0
+    proactive_den = _as_int(row.get("proactive_gap_den")) or tasks
+    return {
+        "tasks": tasks,
+        "labelled_tasks": labelled,
+        "labelled_share_pct": _pct(labelled, tasks),
+        "clean_completion_pct": _pct(_as_int(row.get("clean_n")), _as_int(row.get("clean_den"))),
+        "corrected_pct": _pct(_as_int(row.get("corrected_n")), _as_int(row.get("corrected_den"))),
+        "frustrated_pct": _pct(
+            _as_int(row.get("frustrated_n")), _as_int(row.get("frustrated_den"))
+        ),
+        "proactive_gap_pct": _pct(_as_int(row.get("proactive_gap_n")), proactive_den),
+        "edited_tasks": edited_den,
+        "unverified_edit_pct": _pct(_as_int(row.get("unverified_edit_n")), edited_den),
+        "blind_edit_pct": _pct(_as_int(row.get("blind_edit_n")), edited_den),
+        "cache_cliff_pct": _pct(_as_int(row.get("cache_cliff_n")), tasks),
+        "total_duration_s": round(total_dur, 2),
+        "wasted_post_error_s": round(wasted, 2),
+        "wasted_post_error_share_pct": _pct(wasted, total_dur),
+    }
+
+
+def _rate_highlight(
+    row: dict[str, Any],
+    keys: tuple[str, str, str, str],
+    template: str,
+) -> str | None:
+    comp = stats.rate_comparison(
+        _as_int(row.get(keys[0])),
+        _as_int(row.get(keys[1])),
+        _as_int(row.get(keys[2])),
+        _as_int(row.get(keys[3])),
+        min_n=stats.MIN_RATE_N,
+    )
+    delta = comp["delta_pp"]
+    if comp["significant"] and delta is not None and delta > 0:
+        return template.format(delta=delta, n=_as_int(row.get(keys[1])))
+    return None
+
+
+def _summary_highlights(
+    row: dict[str, Any], overview: dict[str, Any], drift_alerts: list[dict[str, Any]]
+) -> list[str]:
+    highlights: list[str] = []
+    rate_checks = (
+        (
+            ("unverified_corr_n", "unverified_corr_den", "verified_corr_n", "verified_corr_den"),
+            "Unverified edits correlate with +{delta}pp higher user corrections (n={n})",
+        ),
+        (
+            ("blind_corr_n", "blind_corr_den", "nonblind_corr_n", "nonblind_corr_den"),
+            "Blind edits correlate with +{delta}pp higher user corrections (n={n})",
+        ),
+        (
+            ("cliff_corr_n", "cliff_corr_den", "nocliff_corr_n", "nocliff_corr_den"),
+            "Cache cliffs correlate with +{delta}pp higher user corrections (n={n})",
+        ),
+    )
+    for keys, template in rate_checks:
+        note = _rate_highlight(row, keys, template)
+        if note is not None:
+            highlights.append(note)
+    ctx_comp = stats.rate_comparison(
+        _as_int(row.get("high_ctx_ignored_n")),
+        _as_int(row.get("high_ctx_den")),
+        _as_int(row.get("low_ctx_ignored_n")),
+        _as_int(row.get("low_ctx_den")),
+        min_n=stats.MIN_RATE_N,
+    )
+    if (
+        ctx_comp["significant"]
+        and ctx_comp["recent_rate"] is not None
+        and ctx_comp["baseline_rate"]
+        and ctx_comp["recent_rate"] / ctx_comp["baseline_rate"] >= 1.5
+    ):
+        ratio = round(ctx_comp["recent_rate"] / ctx_comp["baseline_rate"], 2)
+        highlights.append(
+            f"Context >= 100k tokens lifts ignored_instruction corrections by {ratio}x "
+            f"(n={_as_int(row.get('high_ctx_den'))})"
+        )
+    wasted_share = overview["wasted_post_error_share_pct"]
+    if overview["tasks"] >= stats.MIN_RATE_N and wasted_share is not None and wasted_share >= 15.0:
+        highlights.append(
+            f"Post-error recovery consumes {wasted_share}% of task wall time "
+            f"({overview['wasted_post_error_s']}s across n={overview['tasks']})"
+        )
+    for alert in drift_alerts[:5]:
+        signals = ", ".join(s["metric"] for s in alert["triggered_signals"][:3])
+        highlights.append(
+            f"Model {alert['model']} ({alert['harness']}): {alert['status']}"
+            + (f" on {signals}" if signals else "")
+        )
+    return highlights
+
+
+def summary(
+    run: facts.SqlRunner,
+    *,
+    days: int = 30,
+    harness: str = "",
+    repo: str = "",
+    database: str = facts.DATABASE,
+) -> dict[str, Any]:
+    """High-level diagnostic summary with archetypes, errors, repos, drift alerts, highlights."""
+    db = _validate_db(database)
+    spec = _FilterSpec(
+        days=_validate_positive("days", days), harness=harness, repo=repo, database=db
+    )
+    where = _task_where(spec)
+    overview_rows = _query_rows(run, _summary_overview_sql(spec))
+    overview_raw = overview_rows[0] if overview_rows else {}
+    overview = _summary_overview(overview_raw)
+    total_tasks = overview["tasks"]
+
+    archetype_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    if(archetype = '', 'unknown', archetype) AS archetype,
+    count() AS tasks,
+    sum(duration_seconds) AS duration_s,
+    sum(post_first_error_s) AS wasted_post_error_s
+FROM {db}.task_diagnostics_snapshot
+WHERE {where}
+GROUP BY archetype
+ORDER BY tasks DESC, archetype ASC
+FORMAT JSONEachRow
+""",
+    )
+    archetypes = [
+        {
+            "archetype": str(r["archetype"]),
+            "tasks": _as_int(r.get("tasks")),
+            "share_pct": _pct(_as_int(r.get("tasks")), total_tasks),
+            "duration_s": round(_as_float(r.get("duration_s")) or 0.0, 2),
+            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
+        }
+        for r in archetype_rows
+    ]
+
+    error_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    error_category,
+    count() AS calls,
+    uniqExactIf(task_id, task_id != '') AS tasks,
+    uniqExactIf(session_id, session_id != '') AS sessions
+FROM {db}.tool_calls_snapshot
+WHERE {_tool_where(spec)} AND outcome = 'failed' AND error_category != ''
+GROUP BY error_category
+ORDER BY calls DESC, error_category ASC
+LIMIT 15
+FORMAT JSONEachRow
+""",
+    )
+    top_error_categories = [
+        {
+            "error_category": str(r["error_category"]),
+            "calls": _as_int(r.get("calls")),
+            "tasks": _as_int(r.get("tasks")),
+            "sessions": _as_int(r.get("sessions")),
+        }
+        for r in error_rows
+    ]
+
+    repo_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    repo_key,
+    count() AS tasks,
+    countIf(corrected_next = 1) AS corrected_n,
+    countIf(corrected_next IS NOT NULL) AS corrected_den,
+    countIf(sentiment_next = 'frustrated') AS frustrated_n,
+    countIf(sentiment_next != '') AS frustrated_den,
+    sum(post_first_error_s) AS wasted_post_error_s,
+    sum(duration_seconds) AS total_duration_s
+FROM {db}.task_diagnostics_snapshot
+WHERE {where} AND repo_key != ''
+GROUP BY repo_key
+ORDER BY wasted_post_error_s DESC, tasks DESC, repo_key ASC
+LIMIT 15
+FORMAT JSONEachRow
+""",
+    )
+    top_repos = [
+        {
+            "repo_key": str(r["repo_key"]),
+            "tasks": _as_int(r.get("tasks")),
+            "corrected_pct": _pct(_as_int(r.get("corrected_n")), _as_int(r.get("corrected_den"))),
+            "frustrated_pct": _pct(
+                _as_int(r.get("frustrated_n")), _as_int(r.get("frustrated_den"))
+            ),
+            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
+            "total_duration_s": round(_as_float(r.get("total_duration_s")) or 0.0, 2),
+        }
+        for r in repo_rows
+    ]
+
+    drift_scan = drift(run, harness=harness, baseline_days=45, recent_days=14, database=db)
+    drift_alerts = [
+        {
+            "model": m["model"],
+            "harness": m["harness"],
+            "status": m["status"],
+            "triggered_signals": m["triggered_signals"],
+            "sample_counts": m["sample_counts"],
+        }
+        for m in drift_scan["models"]
+        if m["status"] not in ("stable", "insufficient_data")
+    ]
+
+    return {
+        "window_days": spec.days,
+        "filters": {"harness": harness, "repo": repo},
+        "overview": overview,
+        "archetypes": archetypes,
+        "top_error_categories": top_error_categories,
+        "top_repos": top_repos,
+        "drift_alerts": drift_alerts,
+        "highlights": _summary_highlights(overview_raw, overview, drift_alerts),
+    }
+
+
+def _drift_group_cols(by_effort: bool) -> tuple[str, str]:
+    if by_effort:
+        return ("model, harness, effort", "model, harness, effort")
+    return ("model, harness, '' AS effort", "model, harness")
+
+
+def _drift_task_strata_sql(cfg: _DriftSpec) -> str:
+    spec = _FilterSpec(
+        days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
+    )
+    select_cols, group_cols = _drift_group_cols(cfg.by_effort)
+    where = _task_where(spec) + " AND model != ''"
+    return f"""
+SELECT
+    {select_cols},
+    if(task_type = '', 'unlabelled', task_type) AS task_type,
+    if(start_ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    count() AS tasks,
+    countIf(clean_completion = 1) AS clean_n,
+    countIf(clean_completion IS NOT NULL) AS clean_den,
+    countIf(corrected_next = 1) AS corrected_n,
+    countIf(corrected_next IS NOT NULL) AS corrected_den,
+    countIf(sentiment_next = 'frustrated') AS frustrated_n,
+    countIf(sentiment_next != '') AS frustrated_den,
+    countIf(has_loop = 1) AS loop_n,
+    countIf(cache_cliff = 1) AS cache_cliff_n,
+    quantileExactIf(0.5)(min_cache_rate, min_cache_rate IS NOT NULL) AS min_cache_rate_p50,
+    quantileExactIf(0.5)(reasoning_per_step, reasoning_per_step IS NOT NULL)
+        AS reasoning_per_step_p50,
+    quantileExactIf(0.5)(reasoning_share, reasoning_share IS NOT NULL) AS reasoning_share_p50,
+    quantileExact(0.5)(model_steps) AS model_steps_p50,
+    quantileExactIf(0.5)(read_edit_ratio, edited_code = 1 AND read_edit_ratio IS NOT NULL)
+        AS read_edit_ratio_p50,
+    quantileExactIf(0.5)(reads_before_first_edit, edited_code = 1)
+        AS reads_before_edit_p50,
+    countIf(edited_code = 1 AND blind_edited_files > 0) AS blind_edit_n,
+    countIf(edited_code = 1) AS edited_den,
+    countIf(edited_code = 1 AND verified_after_last_edit = 1) AS verified_after_edit_n,
+    countIf(last_verify_passed = 1) AS green_at_stop_n,
+    countIf(last_verify_passed IS NOT NULL) AS green_at_stop_den,
+    countIf(followed_by_continue = 1) AS continue_tax_n,
+    countIf(followed_by_continue IS NOT NULL) AS continue_tax_den,
+    countIf(ask_user_calls > 0) AS ask_user_n,
+    countIf(correction_kind_next = 'incomplete') AS incomplete_correction_n,
+    countIf(proactive_gap_next >= 0.5) AS proactive_gap_n,
+    countIf(proactive_gap_next IS NOT NULL) AS proactive_gap_den
+FROM {cfg.database}.task_diagnostics_snapshot
+WHERE {where}
+GROUP BY {group_cols}, task_type, window
+FORMAT JSONEachRow
+"""
+
+
+def _drift_calls_sql(cfg: _DriftSpec) -> str:
+    where = _model_call_where(
+        cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
+    )
+    return f"""
+SELECT
+    model,
+    harness,
+    if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    count() AS calls,
+    countIf(outcome = 'failed') AS failed_calls,
+    quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL) AS ttft_p50,
+    quantileExactIf(0.5)(
+        output_tokens / duration_seconds,
+        duration_seconds > 0 AND output_tokens > 0
+    ) AS output_rate
+FROM {cfg.database}.model_calls_snapshot
+WHERE {where}
+GROUP BY model, harness, window
+FORMAT JSONEachRow
+"""
+
+
+def _drift_daily_tasks_sql(cfg: _DriftSpec) -> str:
+    spec = _FilterSpec(
+        days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
+    )
+    select_cols, group_cols = _drift_group_cols(cfg.by_effort)
+    where = _task_where(spec) + " AND model != ''"
+    return f"""
+SELECT
+    toString(toDate(start_ts)) AS day,
+    {select_cols},
+    if(start_ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    if(
+        countIf(corrected_next IS NOT NULL) > 0,
+        100.0 * countIf(corrected_next = 1) / countIf(corrected_next IS NOT NULL),
+        NULL
+    ) AS corrected_rate,
+    quantileExactIf(0.5)(reasoning_per_step, reasoning_per_step IS NOT NULL)
+        AS reasoning_per_step_p50,
+    quantileExactIf(0.5)(read_edit_ratio, edited_code = 1 AND read_edit_ratio IS NOT NULL)
+        AS read_edit_ratio_p50,
+    if(
+        countIf(edited_code = 1) > 0,
+        100.0 * countIf(edited_code = 1 AND verified_after_last_edit = 1)
+            / countIf(edited_code = 1),
+        NULL
+    ) AS verified_after_edit_rate
+FROM {cfg.database}.task_diagnostics_snapshot
+WHERE {where}
+GROUP BY day, {group_cols}, window
+ORDER BY day ASC
+FORMAT JSONEachRow
+"""
+
+
+def _drift_daily_calls_sql(cfg: _DriftSpec) -> str:
+    where = _model_call_where(
+        cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
+    )
+    return f"""
+SELECT
+    toString(toDate(ts)) AS day,
+    model,
+    harness,
+    if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL) AS ttft_p50,
+    quantileExactIf(0.5)(
+        output_tokens / duration_seconds,
+        duration_seconds > 0 AND output_tokens > 0
+    ) AS output_rate
+FROM {cfg.database}.model_calls_snapshot
+WHERE {where}
+GROUP BY day, model, harness, window
+ORDER BY day ASC
+FORMAT JSONEachRow
+"""
+
+
+def _build_rate_strata(
+    by_task_type: dict[str, dict[str, dict[str, Any]]], n_key: str, den_key: str
+) -> tuple[list[dict[str, Any]], tuple[int, int, int, int]]:
+    strata: list[dict[str, Any]] = []
+    tot_rn = tot_rd = tot_bn = tot_bd = 0
+    for task_type, windows in sorted(by_task_type.items()):
+        rec = windows.get("recent", {})
+        base = windows.get("baseline", {})
+        rn, rd = _as_int(rec.get(n_key)), _as_int(rec.get(den_key))
+        bn, bd = _as_int(base.get(n_key)), _as_int(base.get(den_key))
+        tot_rn += rn
+        tot_rd += rd
+        tot_bn += bn
+        tot_bd += bd
+        strata.append({
+            "task_type": task_type,
+            "recent_n": rn,
+            "recent_den": rd,
+            "base_n": bn,
+            "base_den": bd,
+        })
+    return strata, (tot_rn, tot_rd, tot_bn, tot_bd)
+
+
+def _build_median_strata(
+    by_task_type: dict[str, dict[str, dict[str, Any]]], med_key: str, den_key: str
+) -> list[dict[str, Any]]:
+    strata: list[dict[str, Any]] = []
+    for task_type, windows in sorted(by_task_type.items()):
+        rec = windows.get("recent", {})
+        base = windows.get("baseline", {})
+        strata.append({
+            "task_type": task_type,
+            "recent_median": _as_float(rec.get(med_key)),
+            "recent_den": _as_int(rec.get(den_key)),
+            "base_median": _as_float(base.get(med_key)),
+            "base_den": _as_int(base.get(den_key)),
+        })
+    return strata
+
+
+def _scalar_delta(recent: float | None, baseline: float | None) -> dict[str, Any]:
+    r_val = _round_opt(recent, 4)
+    b_val = _round_opt(baseline, 4)
+    delta = round(r_val - b_val, 4) if r_val is not None and b_val is not None else None
+    pct_change = (
+        round(100.0 * delta / b_val, 2) if delta is not None and b_val not in (None, 0.0) else None
+    )
+    return {"recent": r_val, "baseline": b_val, "delta": delta, "pct_change": pct_change}
+
+
+def _drift_metrics_bundle(
+    by_task_type: dict[str, dict[str, dict[str, Any]]],
+    call_windows: dict[str, dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    sections: dict[str, dict[str, Any]] = {
+        "operational": {},
+        "thinking_depth": {},
+        "epistemic_thoroughness": {},
+        "proactiveness": {},
+        "outcome_fidelity": {},
+    }
+    rec_calls = call_windows.get("recent", {})
+    base_calls = call_windows.get("baseline", {})
+    sections["operational"]["ttft_p50"] = _scalar_delta(
+        _as_float(rec_calls.get("ttft_p50")), _as_float(base_calls.get("ttft_p50"))
+    )
+    sections["operational"]["output_rate"] = _scalar_delta(
+        _as_float(rec_calls.get("output_rate")), _as_float(base_calls.get("output_rate"))
+    )
+    sections["operational"]["call_error_rate"] = stats.rate_comparison(
+        _as_int(rec_calls.get("failed_calls")),
+        _as_int(rec_calls.get("calls")),
+        _as_int(base_calls.get("failed_calls")),
+        _as_int(base_calls.get("calls")),
+    )
+    watch_signals: list[dict[str, Any]] = []
+    for section, metric, n_key, den_key, adverse in _DRIFT_RATE_SPECS:
+        strata, (rn, rd, bn, bd) = _build_rate_strata(by_task_type, n_key, den_key)
+        comp = stats.rate_comparison(rn, rd, bn, bd)
+        mix = stats.mix_adjusted_rate(strata)
+        sections[section][metric] = {**comp, "mix_adjusted": mix}
+        delta = comp["delta_pp"]
+        is_adverse = delta is not None and (
+            (adverse == "up" and delta > 0) or (adverse == "down" and delta < 0)
+        )
+        if metric in _SIGNIFICANT_WATCH_METRICS and comp["significant"] and is_adverse:
+            watch_signals.append({
+                "metric": metric,
+                "detector": "wilson_ci",
+                "direction": adverse,
+                "delta_pp": delta,
+            })
+    for section, metric, med_key, den_key in _DRIFT_MEDIAN_SPECS:
+        strata = _build_median_strata(by_task_type, med_key, den_key)
+        sections[section][metric] = stats.mix_adjusted_median(strata)
+    return sections, watch_signals
+
+
+def _drift_control_charts(
+    daily_tasks: list[dict[str, Any]],
+    daily_calls: list[dict[str, Any]],
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    charts: dict[str, Any] = {}
+    cusum_hits: list[dict[str, Any]] = []
+    ewma_hits: list[dict[str, Any]] = []
+    for metric, source, adverse in _DAILY_CONTROL_SPECS:
+        rows = daily_tasks if source == "tasks" else daily_calls
+        base_vals = [
+            val
+            for r in rows
+            if r.get("window") == "baseline" and (val := _as_float(r.get(metric))) is not None
+        ]
+        rec_series = [
+            (str(r["day"]), val)
+            for r in rows
+            if r.get("window") == "recent" and (val := _as_float(r.get(metric))) is not None
+        ]
+        mean, std = stats.baseline_stats(base_vals)
+        cusum = stats.cusum_detect(rec_series, baseline_mean=mean, baseline_std=std)
+        ewma = stats.ewma_detect(rec_series, baseline_mean=mean, baseline_std=std)
+        charts[metric] = {
+            "baseline_mean": round(mean, 4) if base_vals else None,
+            "baseline_std": round(std, 4) if base_vals else None,
+            "baseline_days": len(base_vals),
+            "recent_days": len(rec_series),
+            "cusum": cusum,
+            "ewma": ewma,
+        }
+        if cusum["triggered"] and cusum["direction"] == adverse:
+            cusum_hits.append({
+                "metric": metric,
+                "detector": "cusum",
+                "direction": adverse,
+                "first_trigger_day": cusum["first_trigger_day"],
+                "peak_stat": cusum["peak_stat"],
+            })
+        if ewma["triggered"] and ewma["direction"] == adverse:
+            ewma_hits.append({
+                "metric": metric,
+                "detector": "ewma",
+                "direction": adverse,
+                "first_trigger_day": ewma["first_trigger_day"],
+                "latest_z": ewma["latest_z"],
+            })
+    return charts, cusum_hits, ewma_hits
+
+
+def _drift_status(
+    baseline_tasks: int,
+    recent_tasks: int,
+    cusum_hits: list[dict[str, Any]],
+    ewma_hits: list[dict[str, Any]],
+    watch_hits: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]]]:
+    if baseline_tasks < stats.MIN_RATE_N or recent_tasks < stats.MIN_RATE_N:
+        return ("insufficient_data", [])
+    triggered = [*cusum_hits, *ewma_hits, *watch_hits]
+    if cusum_hits:
+        return ("step_regression", triggered)
+    if ewma_hits:
+        return ("gradual_erosion", triggered)
+    if watch_hits:
+        return ("watch", triggered)
+    return ("stable", [])
+
+
+@dataclass(frozen=True)
+class _DriftIndex:
+    cohorts: dict[tuple[str, str, str], dict[str, dict[str, dict[str, Any]]]]
+    calls_by_mh: dict[tuple[str, str], dict[str, dict[str, Any]]]
+    daily_tasks: dict[tuple[str, str, str], list[dict[str, Any]]]
+    daily_calls: dict[tuple[str, str], list[dict[str, Any]]]
+
+
+def _index_drift_rows(
+    task_rows: list[dict[str, Any]],
+    call_rows: list[dict[str, Any]],
+    daily_task_rows: list[dict[str, Any]],
+    daily_call_rows: list[dict[str, Any]],
+) -> _DriftIndex:
+    cohorts: dict[tuple[str, str, str], dict[str, dict[str, dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for row in task_rows:
+        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
+        cohorts[key][str(row["task_type"])][str(row["window"])] = row
+    calls_by_mh: dict[tuple[str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
+    for row in call_rows:
+        calls_by_mh[str(row["model"]), str(row["harness"])][str(row["window"])] = row
+    daily_tasks: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in daily_task_rows:
+        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
+        daily_tasks[key].append(row)
+    daily_calls: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in daily_call_rows:
+        daily_calls[str(row["model"]), str(row["harness"])].append(row)
+    return _DriftIndex(
+        cohorts=cohorts,
+        calls_by_mh=calls_by_mh,
+        daily_tasks=daily_tasks,
+        daily_calls=daily_calls,
+    )
+
+
+def _build_drift_entry(
+    key: tuple[str, str, str],
+    index: _DriftIndex,
+    *,
+    by_effort: bool,
+) -> dict[str, Any]:
+    m_name, h_name, effort_val = key
+    by_type = index.cohorts[key]
+    call_windows = index.calls_by_mh.get((m_name, h_name), {})
+    base_tasks = sum(_as_int(w.get("baseline", {}).get("tasks")) for w in by_type.values())
+    rec_tasks = sum(_as_int(w.get("recent", {}).get("tasks")) for w in by_type.values())
+    metrics, watch_hits = _drift_metrics_bundle(by_type, call_windows)
+    charts, cusum_hits, ewma_hits = _drift_control_charts(
+        index.daily_tasks.get(key, []), index.daily_calls.get((m_name, h_name), [])
+    )
+    status, triggered = _drift_status(base_tasks, rec_tasks, cusum_hits, ewma_hits, watch_hits)
+    entry: dict[str, Any] = {
+        "model": m_name,
+        "harness": h_name,
+        "status": status,
+        "triggered_signals": triggered,
+        "sample_counts": {
+            "baseline_tasks": base_tasks,
+            "recent_tasks": rec_tasks,
+            "baseline_calls": _as_int(call_windows.get("baseline", {}).get("calls")),
+            "recent_calls": _as_int(call_windows.get("recent", {}).get("calls")),
+        },
+        "metrics": metrics,
+        "control_charts": charts,
+    }
+    if by_effort:
+        entry["effort"] = effort_val
+    return entry
+
+
+def drift(  # noqa: PLR0913
+    run: facts.SqlRunner,
+    *,
+    model: str = "",
+    harness: str = "",
+    baseline_days: int = 60,
+    recent_days: int = 14,
+    by_effort: bool = False,
+    database: str = facts.DATABASE,
+) -> dict[str, Any]:
+    """Mix-adjusted baseline vs recent drift detector with CUSUM & EWMA control charts."""
+    cfg = _DriftSpec(
+        database=_validate_db(database),
+        baseline_days=_validate_positive("baseline_days", baseline_days),
+        recent_days=_validate_positive("recent_days", recent_days),
+        model=model,
+        harness=harness,
+        by_effort=by_effort,
+    )
+    index = _index_drift_rows(
+        _query_rows(run, _drift_task_strata_sql(cfg)),
+        _query_rows(run, _drift_calls_sql(cfg)),
+        _query_rows(run, _drift_daily_tasks_sql(cfg)),
+        _query_rows(run, _drift_daily_calls_sql(cfg)),
+    )
+    models_out = [
+        _build_drift_entry(key, index, by_effort=by_effort) for key in sorted(index.cohorts)
+    ]
+    return {
+        "windows": {"baseline_days": cfg.baseline_days, "recent_days": cfg.recent_days},
+        "filters": {"model": model, "harness": harness, "by_effort": by_effort},
+        "models": models_out,
+    }
+
+
+def _friction_lifts_sql(spec: _FilterSpec) -> str:
+    where = _task_where(spec)
+    return f"""
+WITH scoped AS (
+    SELECT * FROM {spec.database}.task_diagnostics_snapshot WHERE {where}
+)
+SELECT 'overall' AS dimension, 'all' AS bucket, count() AS tasks,
+    countIf(corrected_next = 1) AS corr_n, countIf(corrected_next IS NOT NULL) AS corr_den,
+    countIf(sentiment_next = 'frustrated') AS frust_n, countIf(sentiment_next != '') AS frust_den
+FROM scoped
+UNION ALL
+SELECT 'overall' AS dimension, 'edited' AS bucket, count() AS tasks,
+    countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE edited_code = 1
+UNION ALL
+SELECT 'context_bucket' AS dimension,
+    multiIf(
+        peak_input_tokens < 30000, '<30k',
+        peak_input_tokens < 80000, '30k-80k',
+        peak_input_tokens < 150000, '80k-150k',
+        '>=150k'
+    ) AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE peak_input_tokens IS NOT NULL GROUP BY bucket
+UNION ALL
+SELECT 'turn_bucket' AS dimension,
+    multiIf(turn_index <= 3, '1-3', turn_index <= 7, '4-7', '8+') AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped GROUP BY bucket
+UNION ALL
+SELECT 'prompt_length_bucket' AS dimension,
+    multiIf(prompt_length < 80, '<80', prompt_length < 300, '80-300', '300+') AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE labelled = 1 GROUP BY bucket
+UNION ALL
+SELECT 'discipline' AS dimension,
+    if(verified_after_last_edit = 1, 'verified_after_last_edit:yes', 'verified_after_last_edit:no')
+        AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE edited_code = 1 GROUP BY bucket
+UNION ALL
+SELECT 'discipline' AS dimension,
+    if(blind_edited_files > 0, 'blind_edit:yes', 'blind_edit:no') AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE edited_code = 1 GROUP BY bucket
+UNION ALL
+SELECT 'discipline' AS dimension,
+    if(cache_cliff = 1, 'cache_cliff:yes', 'cache_cliff:no') AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped GROUP BY bucket
+UNION ALL
+SELECT * FROM (
+    SELECT 'repo' AS dimension, toString(repo_key) AS bucket,
+        count() AS tasks, countIf(corrected_next = 1) AS corr_n,
+        countIf(corrected_next IS NOT NULL) AS corr_den,
+        countIf(sentiment_next = 'frustrated') AS frust_n,
+        countIf(sentiment_next != '') AS frust_den
+    FROM scoped WHERE repo_key != '' GROUP BY repo_key ORDER BY tasks DESC LIMIT 15
+)
+UNION ALL
+SELECT * FROM (
+    SELECT 'model_effort' AS dimension, concat(model, ' (', effort, ')') AS bucket,
+        count() AS tasks, countIf(corrected_next = 1) AS corr_n,
+        countIf(corrected_next IS NOT NULL) AS corr_den,
+        countIf(sentiment_next = 'frustrated') AS frust_n,
+        countIf(sentiment_next != '') AS frust_den
+    FROM scoped WHERE model != '' GROUP BY model, effort ORDER BY tasks DESC LIMIT 20
+)
+FORMAT JSONEachRow
+"""
+
+
+def _assemble_lift_tables(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    baselines: dict[str, dict[str, Any]] = {}
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        dim = str(row["dimension"])
+        if dim == "overall":
+            baselines[str(row["bucket"])] = row
+        else:
+            grouped[dim].append(row)
+    all_base = baselines.get("all", {})
+    edited_base = baselines.get("edited", all_base)
+    tables: dict[str, list[dict[str, Any]]] = {}
+    for dim, dim_rows in grouped.items():
+        items: list[dict[str, Any]] = []
+        for row in dim_rows:
+            bucket = str(row["bucket"])
+            use_edited = dim == "discipline" and (
+                bucket.startswith(("verified_after_last_edit:", "blind_edit:"))
+            )
+            base = edited_base if use_edited else all_base
+            items.append({
+                "bucket": bucket,
+                "tasks": _as_int(row.get("tasks")),
+                "corrected_next": stats.lift_row(
+                    bucket,
+                    _as_int(row.get("corr_n")),
+                    _as_int(row.get("corr_den")),
+                    _as_int(base.get("corr_n")),
+                    _as_int(base.get("corr_den")),
+                ),
+                "frustrated": stats.lift_row(
+                    bucket,
+                    _as_int(row.get("frust_n")),
+                    _as_int(row.get("frust_den")),
+                    _as_int(base.get("frust_n")),
+                    _as_int(base.get("frust_den")),
+                ),
+            })
+        tables[dim] = items
+    return tables
+
+
+def friction(  # noqa: PLR0913
+    run: facts.SqlRunner,
+    *,
+    days: int = 30,
+    harness: str = "",
+    repo: str = "",
+    model: str = "",
+    database: str = facts.DATABASE,
+) -> dict[str, Any]:
+    """Friction root-cause analysis: archetypes, lift tables, correction kinds, chains, burn."""
+    db = _validate_db(database)
+    spec = _FilterSpec(
+        days=_validate_positive("days", days), harness=harness, repo=repo, model=model, database=db
+    )
+    where = _task_where(spec)
+
+    arch_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    if(archetype = '', 'unknown', archetype) AS archetype,
+    count() AS tasks,
+    sum(duration_seconds) AS total_duration_s,
+    sum(post_first_error_s) AS wasted_post_error_s,
+    countIf(corrected_next = 1) AS corr_n,
+    countIf(corrected_next IS NOT NULL) AS corr_den
+FROM {db}.task_diagnostics_snapshot
+WHERE {where}
+GROUP BY archetype
+ORDER BY tasks DESC, archetype ASC
+FORMAT JSONEachRow
+""",
+    )
+    total_tasks = sum(_as_int(r.get("tasks")) for r in arch_rows)
+    archetypes = [
+        {
+            "archetype": str(r["archetype"]),
+            "tasks": _as_int(r.get("tasks")),
+            "share_pct": _pct(_as_int(r.get("tasks")), total_tasks),
+            "total_duration_s": round(_as_float(r.get("total_duration_s")) or 0.0, 2),
+            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
+            "corrected_pct": _pct(_as_int(r.get("corr_n")), _as_int(r.get("corr_den"))),
+        }
+        for r in arch_rows
+    ]
+
+    lift_rows = _query_rows(run, _friction_lifts_sql(spec))
+    root_cause_lifts = _assemble_lift_tables(lift_rows)
+
+    kind_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    correction_kind_next AS correction_kind,
+    count() AS tasks,
+    sum(post_first_error_s) AS wasted_post_error_s
+FROM {db}.task_diagnostics_snapshot
+WHERE {where} AND correction_kind_next != ''
+GROUP BY correction_kind
+ORDER BY tasks DESC, correction_kind ASC
+FORMAT JSONEachRow
+""",
+    )
+    total_corr = sum(_as_int(r.get("tasks")) for r in kind_rows)
+    correction_kinds = [
+        {
+            "correction_kind": str(r["correction_kind"]),
+            "tasks": _as_int(r.get("tasks")),
+            "share_pct": _pct(_as_int(r.get("tasks")), total_corr),
+            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
+        }
+        for r in kind_rows
+    ]
+
+    chain_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    harness,
+    session_id,
+    anyIf(repo_key, repo_key != '') AS repo_key,
+    anyIf(model, model != '') AS model,
+    max(correction_chain_len) AS max_chain_len,
+    countIf(corrected_next = 1) AS corrected_tasks,
+    count() AS tasks,
+    sum(post_first_error_s) AS wasted_post_error_s
+FROM (
+    SELECT
+        harness,
+        session_id,
+        repo_key,
+        model,
+        correction_chain_len,
+        corrected_next,
+        post_first_error_s
+    FROM {db}.task_diagnostics_snapshot
+    WHERE {where} AND session_id != ''
+)
+GROUP BY harness, session_id
+HAVING max_chain_len >= 2
+ORDER BY max_chain_len DESC, wasted_post_error_s DESC
+LIMIT 20
+FORMAT JSONEachRow
+""",
+    )
+    correction_chains = [
+        {
+            "harness": str(r["harness"]),
+            "session_id": str(r["session_id"]),
+            "repo_key": str(r.get("repo_key", "")),
+            "model": str(r.get("model", "")),
+            "max_chain_len": _as_int(r.get("max_chain_len")),
+            "corrected_tasks": _as_int(r.get("corrected_tasks")),
+            "tasks": _as_int(r.get("tasks")),
+            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
+        }
+        for r in chain_rows
+    ]
+
+    burn_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    harness,
+    session_id,
+    task_id,
+    start_ts,
+    model,
+    effort,
+    repo_key,
+    archetype,
+    duration_seconds,
+    post_first_error_s,
+    reasoning_per_step,
+    corrected_next,
+    correction_kind_next
+FROM {db}.task_diagnostics_snapshot
+WHERE {where} AND (post_first_error_s > 0 OR (corrected_next = 1 AND reasoning_per_step > 0))
+ORDER BY post_first_error_s DESC, duration_seconds DESC
+LIMIT 20
+FORMAT JSONEachRow
+""",
+    )
+    top_wasted_burn_tasks = [
+        {
+            "harness": str(r["harness"]),
+            "session_id": str(r["session_id"]),
+            "task_id": str(r["task_id"]),
+            "start_ts": str(r["start_ts"]),
+            "model": str(r.get("model", "")),
+            "effort": str(r.get("effort", "")),
+            "repo_key": str(r.get("repo_key", "")),
+            "archetype": str(r.get("archetype", "")),
+            "duration_seconds": _round_opt(_as_float(r.get("duration_seconds"))),
+            "post_first_error_s": _round_opt(_as_float(r.get("post_first_error_s"))),
+            "reasoning_per_step": _round_opt(_as_float(r.get("reasoning_per_step"))),
+            "corrected_next": _as_int(r.get("corrected_next"))
+            if r.get("corrected_next") is not None
+            else None,
+            "correction_kind_next": str(r.get("correction_kind_next", "")),
+        }
+        for r in burn_rows
+    ]
+
+    return {
+        "window_days": spec.days,
+        "filters": {"harness": harness, "repo": repo, "model": model},
+        "archetypes": archetypes,
+        "root_cause_lifts": root_cause_lifts,
+        "correction_kinds": correction_kinds,
+        "correction_chains": correction_chains,
+        "top_wasted_burn_tasks": top_wasted_burn_tasks,
+    }
+
+
+def _effort_tier_totals(rows: list[dict[str, Any]], tier: frozenset[str]) -> dict[str, Any]:
+    subset = [r for r in rows if str(r.get("effort", "")).lower() in tier]
+    tasks = sum(_as_int(r.get("tasks")) for r in subset)
+    corr_n = sum(_as_int(r.get("corr_n")) for r in subset)
+    corr_den = sum(_as_int(r.get("corr_den")) for r in subset)
+    dur_pairs = [
+        (dur, _as_int(r.get("tasks")))
+        for r in subset
+        if (dur := _as_float(r.get("duration_p50"))) is not None and _as_int(r.get("tasks")) > 0
+    ]
+    dur_w = sum(w for _, w in dur_pairs)
+    dur_p50 = round(sum(d * w for d, w in dur_pairs) / dur_w, 2) if dur_w > 0 else None
+    return {"tasks": tasks, "corr_n": corr_n, "corr_den": corr_den, "duration_p50": dur_p50}
+
+
+def _effort_recommendations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_pair: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_pair[str(row["model"]), str(row["task_type"])].append(row)
+    recs: list[dict[str, Any]] = []
+    for (m_name, t_type), pair_rows in sorted(by_pair.items()):
+        low = _effort_tier_totals(pair_rows, _LOW_EFFORTS)
+        high = _effort_tier_totals(pair_rows, _HIGH_EFFORTS)
+        if low["corr_den"] < stats.MIN_RATE_N or high["corr_den"] < stats.MIN_RATE_N:
+            continue
+        comp = stats.rate_comparison(
+            high["corr_n"], high["corr_den"], low["corr_n"], low["corr_den"]
+        )
+        delta = comp["delta_pp"]
+        dur_ratio = (
+            round(high["duration_p50"] / low["duration_p50"], 2)
+            if high["duration_p50"] is not None and low["duration_p50"] not in (None, 0.0)
+            else None
+        )
+        if comp["significant"] and delta is not None and delta < 0:
+            action = "prefer_high_effort"
+            reason = f"High effort lowers corrections by {abs(delta)}pp with statistical confidence"
+        elif (
+            dur_ratio is not None
+            and dur_ratio >= 1.5
+            and (not comp["significant"] or (delta or 0) >= 0)
+        ):
+            action = "prefer_lower_effort"
+            reason = f"High effort is {dur_ratio}x slower without significant correction reduction"
+        else:
+            action = "no_clear_difference"
+            reason = "No statistically significant correction payoff between effort tiers"
+        recs.append({
+            "model": m_name,
+            "task_type": t_type,
+            "recommendation": action,
+            "reason": reason,
+            "low_tier_tasks": low["tasks"],
+            "high_tier_tasks": high["tasks"],
+            "corrected_delta_pp": delta,
+            "duration_ratio": dur_ratio,
+        })
+    return recs
+
+
+def _format_step(row: dict[str, Any]) -> str:
+    kind = str(row.get("action_kind", "")).strip()
+    head = str(row.get("command_head", "")).strip()
+    sub = str(row.get("command_sub", "")).strip()
+    if head and sub:
+        return f"{kind}:{head} {sub}"
+    if head:
+        return f"{kind}:{head}"
+    return kind
+
+
+def _mine_ngrams(rows: list[dict[str, Any]], *, limit: int = 15) -> dict[str, list[dict[str, Any]]]:
+    by_task: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
+    for row in rows:
+        step = _format_step(row)
+        if not step:
+            continue
+        task_key = (str(row.get("harness", "")), str(row.get("task_id", "")))
+        by_task[task_key].append((step, str(row.get("session_id", "")), str(row.get("day", ""))))
+
+    def collect(width: int) -> list[dict[str, Any]]:
+        counts: dict[tuple[str, ...], int] = defaultdict(int)
+        tasks_seen: dict[tuple[str, ...], set[tuple[str, str]]] = defaultdict(set)
+        sessions_seen: dict[tuple[str, ...], set[str]] = defaultdict(set)
+        days_seen: dict[tuple[str, ...], set[str]] = defaultdict(set)
+        for task_key, steps in by_task.items():
+            if len(steps) < width:
+                continue
+            for idx in range(len(steps) - width + 1):
+                gram = tuple(steps[idx + offset][0] for offset in range(width))
+                counts[gram] += 1
+                tasks_seen[gram].add(task_key)
+                session_id = steps[idx][1]
+                day = steps[idx][2]
+                if session_id:
+                    sessions_seen[gram].add(session_id)
+                if day:
+                    days_seen[gram].add(day)
+        ranked = sorted(
+            counts,
+            key=lambda g: (len(sessions_seen[g]), len(days_seen[g]), counts[g], g),
+            reverse=True,
+        )
+        return [
+            {
+                "sequence": list(gram),
+                "occurrences": counts[gram],
+                "tasks": len(tasks_seen[gram]),
+                "sessions": len(sessions_seen[gram]),
+                "days": len(days_seen[gram]),
+            }
+            for gram in ranked
+            if counts[gram] >= 2
+        ][:limit]
+
+    return {"bigrams": collect(2), "trigrams": collect(3)}
+
+
+def _scorecard_entry(row: dict[str, Any], name_key: str) -> dict[str, Any]:
+    calls = _as_int(row.get("calls"))
+    failed = _as_int(row.get("failed_calls"))
+    return {
+        name_key: str(row[name_key]),
+        "calls": calls,
+        "failed_calls": failed,
+        "failure_rate_pct": _pct(failed, calls),
+        "duration_p50_ms": _round_opt(_as_float(row.get("duration_p50_ms"))),
+        "duration_p95_ms": _round_opt(_as_float(row.get("duration_p95_ms"))),
+        "dominant_error_category": str(row.get("dominant_error_category", "")),
+    }
+
+
+def _workflows_time_split(row: dict[str, Any]) -> dict[str, Any]:
+    model_s = _as_float(row.get("total_model_time_s")) or 0.0
+    tool_s = _as_float(row.get("total_tool_time_s")) or 0.0
+    wait_s = _as_float(row.get("total_wait_time_s")) or 0.0
+    total = model_s + tool_s + wait_s
+    return {
+        "tasks": _as_int(row.get("tasks")),
+        "total_model_time_s": round(model_s, 2),
+        "total_tool_time_s": round(tool_s, 2),
+        "total_wait_time_s": round(wait_s, 2),
+        "median_model_time_s": _round_opt(_as_float(row.get("median_model_time_s"))),
+        "median_tool_time_s": _round_opt(_as_float(row.get("median_tool_time_s"))),
+        "median_wait_time_s": _round_opt(_as_float(row.get("median_wait_time_s"))),
+        "model_share_pct": _pct(model_s, total),
+        "tool_share_pct": _pct(tool_s, total),
+        "wait_share_pct": _pct(wait_s, total),
+    }
+
+
+def workflows(
+    run: facts.SqlRunner,
+    *,
+    days: int = 30,
+    harness: str = "",
+    repo: str = "",
+    database: str = facts.DATABASE,
+) -> dict[str, Any]:
+    """Workflow & efficiency diagnostics: effort payoff, time split, tool/MCP, n-grams, repos."""
+    db = _validate_db(database)
+    spec = _FilterSpec(
+        days=_validate_positive("days", days), harness=harness, repo=repo, database=db
+    )
+    t_where = _task_where(spec)
+    c_where = _tool_where(spec)
+
+    effort_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    model,
+    task_type,
+    effort,
+    count() AS tasks,
+    quantileExactIf(0.5)(reasoning_per_step, reasoning_per_step IS NOT NULL)
+        AS reasoning_per_step_p50,
+    quantileExact(0.5)(duration_seconds) AS duration_p50,
+    countIf(corrected_next = 1) AS corr_n,
+    countIf(corrected_next IS NOT NULL) AS corr_den,
+    countIf(clean_completion = 1) AS clean_n,
+    countIf(clean_completion IS NOT NULL) AS clean_den
+FROM {db}.task_diagnostics_snapshot
+WHERE {t_where} AND model != '' AND task_type != ''
+GROUP BY model, task_type, effort
+ORDER BY model ASC, task_type ASC, tasks DESC
+FORMAT JSONEachRow
+""",
+    )
+    effort_matrix = [
+        {
+            "model": str(r["model"]),
+            "task_type": str(r["task_type"]),
+            "effort": str(r["effort"]),
+            "tasks": _as_int(r.get("tasks")),
+            "reasoning_per_step_p50": _round_opt(_as_float(r.get("reasoning_per_step_p50"))),
+            "duration_p50": _round_opt(_as_float(r.get("duration_p50"))),
+            "corrected_rate": _pct(_as_int(r.get("corr_n")), _as_int(r.get("corr_den"))),
+            "corrected_ci": stats.wilson_interval(
+                _as_int(r.get("corr_n")), _as_int(r.get("corr_den"))
+            ),
+            "clean_rate": _pct(_as_int(r.get("clean_n")), _as_int(r.get("clean_den"))),
+        }
+        for r in effort_rows
+    ]
+
+    split_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    count() AS tasks,
+    sum(model_time_s) AS total_model_time_s,
+    sum(tool_time_s) AS total_tool_time_s,
+    sum(wait_time_s) AS total_wait_time_s,
+    quantileExact(0.5)(model_time_s) AS median_model_time_s,
+    quantileExact(0.5)(tool_time_s) AS median_tool_time_s,
+    quantileExact(0.5)(wait_time_s) AS median_wait_time_s
+FROM {db}.task_diagnostics_snapshot
+WHERE {t_where}
+FORMAT JSONEachRow
+""",
+    )
+    time_split = _workflows_time_split(split_rows[0] if split_rows else {})
+
+    tool_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    tool,
+    count() AS calls,
+    countIf(outcome = 'failed') AS failed_calls,
+    quantileExactIf(0.5)(duration_ms, duration_ms IS NOT NULL) AS duration_p50_ms,
+    quantileExactIf(0.95)(duration_ms, duration_ms IS NOT NULL) AS duration_p95_ms,
+    arrayElement(
+        topKIf(1)(error_category, outcome = 'failed' AND error_category != ''), 1
+    ) AS dominant_error_category
+FROM {db}.tool_calls_snapshot
+WHERE {c_where} AND tool != ''
+GROUP BY tool
+ORDER BY calls DESC, tool ASC
+LIMIT 30
+FORMAT JSONEachRow
+""",
+    )
+    mcp_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    mcp_server_name,
+    count() AS calls,
+    countIf(outcome = 'failed') AS failed_calls,
+    quantileExactIf(0.5)(duration_ms, duration_ms IS NOT NULL) AS duration_p50_ms,
+    quantileExactIf(0.95)(duration_ms, duration_ms IS NOT NULL) AS duration_p95_ms,
+    arrayElement(
+        topKIf(1)(error_category, outcome = 'failed' AND error_category != ''), 1
+    ) AS dominant_error_category
+FROM {db}.tool_calls_snapshot
+WHERE {c_where} AND mcp_server_name != ''
+GROUP BY mcp_server_name
+ORDER BY calls DESC, mcp_server_name ASC
+LIMIT 20
+FORMAT JSONEachRow
+""",
+    )
+
+    ngram_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    harness,
+    session_id,
+    task_id,
+    toString(toDate(ts)) AS day,
+    action_kind,
+    command_head,
+    command_sub
+FROM {db}.tool_calls_snapshot
+WHERE {c_where} AND task_id != '' AND action_kind != '' AND tool NOT IN ({_POLLING_TOOLS})
+ORDER BY harness ASC, session_id ASC, task_id ASC, ts ASC
+LIMIT {_NGRAM_ROW_LIMIT}
+FORMAT JSONEachRow
+""",
+    )
+
+    repo_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    repo_key,
+    count() AS tasks,
+    sum(tool_calls) AS tool_calls,
+    sum(failed_tool_calls) AS tool_failures,
+    countIf(edited_code = 1 AND verified_after_last_edit = 1) AS verified_n,
+    countIf(edited_code = 1) AS edited_den,
+    countIf(edited_code = 1 AND blind_edited_files > 0) AS blind_edit_n,
+    countIf(corrected_next = 1) AS corr_n,
+    countIf(corrected_next IS NOT NULL) AS corr_den,
+    sum(post_first_error_s) AS wasted_post_error_s,
+    sum(duration_seconds) AS total_duration_s
+FROM {db}.task_diagnostics_snapshot
+WHERE {t_where} AND repo_key != ''
+GROUP BY repo_key
+ORDER BY tasks DESC, repo_key ASC
+LIMIT 25
+FORMAT JSONEachRow
+""",
+    )
+    repo_scorecard = [
+        {
+            "repo_key": str(r["repo_key"]),
+            "tasks": _as_int(r.get("tasks")),
+            "tool_calls": _as_int(r.get("tool_calls")),
+            "tool_failures": _as_int(r.get("tool_failures")),
+            "tool_failure_rate_pct": _pct(
+                _as_int(r.get("tool_failures")), _as_int(r.get("tool_calls"))
+            ),
+            "verified_after_edit_pct": _pct(
+                _as_int(r.get("verified_n")), _as_int(r.get("edited_den"))
+            ),
+            "blind_edit_pct": _pct(_as_int(r.get("blind_edit_n")), _as_int(r.get("edited_den"))),
+            "corrected_pct": _pct(_as_int(r.get("corr_n")), _as_int(r.get("corr_den"))),
+            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
+            "total_duration_s": round(_as_float(r.get("total_duration_s")) or 0.0, 2),
+        }
+        for r in repo_rows
+    ]
+
+    return {
+        "window_days": spec.days,
+        "filters": {"harness": harness, "repo": repo},
+        "effort_payoff": {
+            "matrix": effort_matrix,
+            "recommendations": _effort_recommendations(effort_rows),
+        },
+        "time_split": time_split,
+        "tool_scorecard": [_scorecard_entry(r, "tool") for r in tool_rows],
+        "mcp_scorecard": [_scorecard_entry(r, "mcp_server_name") for r in mcp_rows],
+        "ngrams": _mine_ngrams(ngram_rows),
+        "repo_scorecard": repo_scorecard,
+    }
+
+
+_PHASE_ALIAS = {
+    "explore_read": "explore",
+    "explore_search": "explore",
+    "mutate_edit": "edit",
+}
+
+
+def _phase_token(call: dict[str, Any]) -> str:
+    raw = str(call.get("action_kind") or call.get("tool_family") or call.get("tool") or "other")
+    kind = _PHASE_ALIAS.get(raw, raw)
+    outcome = str(call.get("outcome", ""))
+    if kind == "verify":
+        if outcome == "succeeded":
+            return "verify:ok"
+        if outcome == "failed":
+            return "verify:fail"
+        return "verify"
+    if outcome == "failed":
+        return f"{kind}:fail"
+    return kind
+
+
+def _compress_phases(calls: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    runs: list[dict[str, Any]] = []
+    for call in calls:
+        token = _phase_token(call)
+        if runs and runs[-1]["phase"] == token:
+            runs[-1]["count"] += 1
+        else:
+            runs.append({"phase": token, "count": 1})
+    summary_text = " -> ".join(f"{r['phase']}({r['count']})" for r in runs)
+    return summary_text, runs
+
+
+def _tool_error_entry(call: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "tool": str(call.get("tool", "")),
+        "action_kind": str(call.get("action_kind", "")),
+        "command_head": str(call.get("command_head", "")),
+        "command_sub": str(call.get("command_sub", "")),
+        "error_category": str(call.get("error_category", "")),
+        "failure_class": str(call.get("failure_class", "")),
+        "exit_code": _as_int(call.get("exit_code")) if call.get("exit_code") is not None else None,
+        "duration_ms": _round_opt(_as_float(call.get("duration_ms"))),
+    }
+
+
+def session(
+    run: facts.SqlRunner,
+    *,
+    harness: str,
+    session_id: str,
+    database: str = facts.DATABASE,
+) -> dict[str, Any]:
+    """Annotated per-task trajectory and compressed phase summary for one session."""
+    db = _validate_db(database)
+    if not harness.strip() or not session_id.strip():
+        raise ValueError("harness and session_id must be non-empty")
+    h_lit = facts.sql_string(harness)
+    s_lit = facts.sql_string(session_id)
+
+    task_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    task_id,
+    turn_index,
+    start_ts,
+    model,
+    effort,
+    repo_key,
+    task_type,
+    duration_seconds,
+    post_first_error_s,
+    read_edit_ratio,
+    blind_edited_files,
+    edited_code,
+    verified_after_last_edit,
+    cache_cliff,
+    archetype,
+    clean_completion,
+    corrected_next,
+    correction_kind_next,
+    sentiment_next
+FROM {db}.task_diagnostics_snapshot
+WHERE harness = {h_lit} AND session_id = {s_lit}
+ORDER BY start_ts ASC, task_id ASC
+FORMAT JSONEachRow
+""",
+    )
+    call_rows = _query_rows(
+        run,
+        f"""
+SELECT
+    task_id,
+    tool,
+    tool_family,
+    action_kind,
+    outcome,
+    command_head,
+    command_sub,
+    error_category,
+    failure_class,
+    exit_code,
+    duration_ms
+FROM {db}.tool_calls_snapshot
+WHERE harness = {h_lit} AND session_id = {s_lit}
+ORDER BY ts ASC
+FORMAT JSONEachRow
+""",
+    )
+
+    calls_by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for call in call_rows:
+        calls_by_task[str(call.get("task_id", ""))].append(call)
+
+    annotated: list[dict[str, Any]] = []
+    for task in task_rows:
+        tid = str(task["task_id"])
+        task_calls = calls_by_task.get(tid, [])
+        phases_text, phase_runs = _compress_phases(task_calls)
+        errors = [_tool_error_entry(c) for c in task_calls if str(c.get("outcome")) == "failed"]
+        annotated.append({
+            "task_id": tid,
+            "turn_index": _as_int(task.get("turn_index")),
+            "start_ts": str(task.get("start_ts", "")),
+            "model": str(task.get("model", "")),
+            "effort": str(task.get("effort", "")),
+            "repo_key": str(task.get("repo_key", "")),
+            "task_type": str(task.get("task_type", "")),
+            "duration_seconds": _round_opt(_as_float(task.get("duration_seconds"))),
+            "post_first_error_s": _round_opt(_as_float(task.get("post_first_error_s"))),
+            "phases": phases_text,
+            "phase_runs": phase_runs,
+            "read_edit_ratio": _round_opt(_as_float(task.get("read_edit_ratio"))),
+            "blind_edited_files": _as_int(task.get("blind_edited_files")),
+            "verified_after_last_edit": _as_int(task.get("verified_after_last_edit"))
+            if _as_int(task.get("edited_code")) == 1
+            else None,
+            "cache_cliff": bool(_as_int(task.get("cache_cliff"))),
+            "archetype": str(task.get("archetype", "")),
+            "clean_completion": _as_int(task.get("clean_completion"))
+            if task.get("clean_completion") is not None
+            else None,
+            "corrected_next": _as_int(task.get("corrected_next"))
+            if task.get("corrected_next") is not None
+            else None,
+            "correction_kind_next": str(task.get("correction_kind_next", "")),
+            "frustrated": str(task.get("sentiment_next", "")) == "frustrated",
+            "tool_errors": errors,
+        })
+
+    total_dur = sum((t["duration_seconds"] or 0.0) for t in annotated)
+    total_wasted = sum((t["post_first_error_s"] or 0.0) for t in annotated)
+    return {
+        "harness": harness,
+        "session_id": session_id,
+        "task_count": len(annotated),
+        "summary": {
+            "total_duration_s": round(total_dur, 2),
+            "total_wasted_post_error_s": round(total_wasted, 2),
+            "corrected_tasks": sum(1 for t in annotated if t["corrected_next"] == 1),
+            "frustrated_tasks": sum(1 for t in annotated if t["frustrated"]),
+            "cache_cliff_tasks": sum(1 for t in annotated if t["cache_cliff"]),
+            "blind_edit_tasks": sum(1 for t in annotated if t["blind_edited_files"] > 0),
+        },
+        "tasks": annotated,
+    }

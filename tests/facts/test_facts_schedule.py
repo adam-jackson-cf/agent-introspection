@@ -70,19 +70,35 @@ def test_sweeps_each_own_a_distinct_hour_offset_in_the_x9_class() -> None:
     assert {_minute_class(s) for s in sweeps.values()} == {9}
 
 
+def _firing_minutes(schedule: str) -> set[int]:
+    match = re.search(r"EVERY (\d+) MINUTE(?: OFFSET (\d+) MINUTE)?", schedule)
+    if match:
+        period = int(match.group(1))
+        offset = int(match.group(2) or 0)
+        return set(range(offset, 60, period))
+    offset_match = re.search(r"OFFSET (\d+) MINUTE", schedule)
+    return {int(offset_match.group(1)) % 60} if offset_match else {0}
+
+
 def test_recent_refreshers_take_distinct_minutes_off_loaders_history_and_sweeps() -> None:
-    recents = {s.view: _minute_class(facts.recent_schedule(s)) for s in facts.SNAPSHOTS}
-    taken = {
+    recents = {s.view: _firing_minutes(facts.recent_schedule(s)) for s in facts.SNAPSHOTS}
+    taken_classes = {
         *(_minute_class(x.schedule) for x in facts.LOADERS),
         *(_minute_class(facts.history_schedule(s)) for s in facts.SNAPSHOTS),
     }
-    assert taken == {0, 5, 9}
-    assert len(set(recents.values())) == len(recents)
-    assert not taken & set(recents.values())
+    assert taken_classes == {0, 5, 9}
+    all_recent_minutes = [minute for minutes in recents.values() for minute in minutes]
+    assert len(all_recent_minutes) == len(set(all_recent_minutes))
+    assert all((minute % 10) not in taken_classes for minute in all_recent_minutes)
     for snapshot in facts.SNAPSHOTS:
         recent = facts.snapshot_statements(snapshot)[-1]
         assert f"REFRESH {facts.recent_schedule(snapshot)} DEPENDS" in recent
-    assert recents["task_labels"] == recents["task_outcomes"] + 1
+    assert facts.RECENT_OFFSET_MINUTES["task_labels"] == (
+        facts.RECENT_OFFSET_MINUTES["task_outcomes"] + 1
+    )
+    assert facts.RECENT_OFFSET_MINUTES["task_diagnostics"] == (
+        facts.RECENT_OFFSET_MINUTES["task_labels"] + 1
+    )
 
 
 @pytest.mark.parametrize("hour", [0, 0.4, 0.6, 1.5, 1.7, 12, 23.9])
@@ -97,7 +113,7 @@ def test_history_and_recent_both_cover_the_boundary_between_rebuilds(hour: float
     history_built = today + timedelta(minutes=last_offset)
     if history_built > now:
         history_built -= day
-    recent_built = now - timedelta(minutes=10)
+    recent_built = now - timedelta(minutes=facts.RECENT_PERIOD_MINUTES)
 
     def start_of(moment: datetime) -> datetime:
         return moment.replace(hour=0, minute=0, second=0, microsecond=0)

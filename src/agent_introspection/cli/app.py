@@ -12,6 +12,7 @@ from typing import Any, NoReturn
 from agent_introspection import facts, hooks
 from agent_introspection.classify import SYSTEM_OPENROUTER, OpenRouterAccess
 from agent_introspection.cli.common import SYSTEM_MACHINE, Handler, MachineAccess, diagnostic
+from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
 from agent_introspection.cli.facts import (
     add_facts_parser,
     add_spool_parser,
@@ -19,6 +20,7 @@ from agent_introspection.cli.facts import (
     spool_command,
 )
 from agent_introspection.cli.onboarding import ONBOARDING_HANDLERS, add_onboarding_parsers
+from agent_introspection.cli.probe import add_probe_parser, probe_command
 from agent_introspection.cli.proposals import (
     PROPOSAL_HANDLERS,
     add_candidates_parser,
@@ -54,6 +56,8 @@ def _parser(
     commands = parser.add_subparsers(dest="command", required=True)
     add_facts_parser(commands)
     add_spool_parser(commands)
+    add_diagnose_parser(commands)
+    add_probe_parser(commands)
     add_candidates_parser(commands)
     add_proposal_parser(commands)
     add_onboarding_parsers(commands)
@@ -67,6 +71,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
     commands: dict[str, Handler] = {
         "facts": facts_command,
         "spool": spool_command,
+        "diagnose": diagnose_command,
+        "probe": probe_command,
         "candidates": candidates_export,
         **ONBOARDING_HANDLERS,
     }
