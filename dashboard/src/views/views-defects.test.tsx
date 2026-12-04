@@ -97,6 +97,43 @@ describe("Session view", () => {
 });
 
 describe("Pipeline view", () => {
+  test("loader errors show a compact disclosure and keep identifying cells", () => {
+    const row = {
+      view: "sweep_logs",
+      status: "Scheduled",
+      last_success: "2026-12-04 14:19:03",
+      stale: 1,
+      refresh_error: 1,
+      error_code: "241",
+      memory_limit: "1.50 GiB",
+      memory_request: "5.66 MiB",
+      last_attempt: "2026-12-04 17:19:00",
+      next_attempt: "2026-12-04 18:19:03",
+      exception: "private fixture ".repeat(30_000),
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Pipeline data={{ loaders: [row], loader_exceptions: [row] }} />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain(
+      '<details class="loader-error"><summary>Memory limit exceeded</summary>',
+    );
+    for (const value of [
+      row.view,
+      row.status,
+      row.last_success,
+      row.last_attempt,
+      row.next_attempt,
+      row.error_code,
+      row.memory_limit,
+      row.memory_request,
+    ]) {
+      expect(html).toContain(value);
+    }
+    expect(html).not.toContain("private fixture");
+  });
+
   test("source parity shows cached and output token columns and recombination explains its scope", () => {
     const html = renderToStaticMarkup(
       <ViewContext.Provider value={viewContext}>

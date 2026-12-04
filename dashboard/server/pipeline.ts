@@ -55,6 +55,7 @@ const NAME_COLUMN: Record<Source, string> = {
   logs: "event_name",
   hooks: "event_type",
 };
+const LOG_HARNESS = `if(resource.\`service.name\`::String = 'Codex Desktop', 'codex-app-server', resource.\`service.name\`::String)`;
 const CODEX_SPAN_NAMES =
   "'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request', 'receiving_stream', 'turn/start', 'turn/interrupt', 'turn/steer'";
 const CODEX_LOADED = `(name IN (${CODEX_SPAN_NAMES}) OR (name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')))`;
@@ -354,10 +355,16 @@ const LOADER_STALE =
   "exception != '' OR now() > next_refresh_time + INTERVAL 2 MINUTE";
 const SELECTED = "({harness:String} = '' OR harness = {harness:String})";
 
-const LOADERS = `SELECT view, toString(status) AS status, toString(last_success_time) AS last_success,
+export const LOADERS = `SELECT view, toString(status) AS status, toString(last_success_time) AS last_success,
     dateDiff('second', last_success_time, now()) AS age_seconds,
     toUInt8(${LOADER_STALE}) AS stale,
-    exception, written_rows
+    written_rows,
+    toUInt8(exception != '') AS refresh_error,
+    extract(exception, '^Code: ([0-9]{1,5})[.]') AS error_code,
+    extract(exception, 'maximum: ([0-9]{1,8}(?:[.][0-9]{1,3})? [KMG]iB)') AS memory_limit,
+    extract(exception, 'attempt to allocate chunk of ([0-9]{1,8}(?:[.][0-9]{1,3})? [KMG]iB)') AS memory_request,
+    toString(last_refresh_time) AS last_attempt,
+    toString(next_refresh_time) AS next_attempt
 FROM system.view_refreshes WHERE database = 'introspection' ORDER BY view`;
 
 const LOADER_SUMMARY = `SELECT count() AS total, countIf(stale = 1) AS failing, total - failing AS ok
@@ -382,11 +389,11 @@ const FRESHNESS_CTES = `WITH
             AND (serviceName NOT LIKE 'codex%' OR ${CODEX_LOADED})
         GROUP BY harness
         UNION ALL
-        SELECT 'logs', resource.\`service.name\`::String, fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC')
+        SELECT 'logs', ${LOG_HARNESS}, fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC')
         FROM signoz_logs.distributed_logs_v2
         WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 1 DAY)) * 1000000000
             AND observed_timestamp < toUInt64(toUnixTimestamp(now() - INTERVAL 1 MINUTE)) * 1000000000
-            AND resource.\`service.name\`::String IN (${HARNESS_SERVICES_SQL})
+            AND ${LOG_HARNESS} IN (${HARNESS_SERVICES_SQL})
         GROUP BY 2
         UNION ALL
         SELECT 'hooks', 'agent-introspection', fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC')
@@ -419,14 +426,14 @@ const PARITY_WINDOW_END =
 const PARITY_WINDOW_START = `greatest({start:DateTime64(3, 'UTC')}, ${PARITY_WINDOW_END} - INTERVAL 7 DAY)`;
 const PARITY_CTES = `WITH
     raw AS (
-        SELECT resource.\`service.name\`::String AS harness, count() AS operations,
+        SELECT ${LOG_HARNESS} AS harness, count() AS operations,
             sum(if(mapContains(attributes_number, 'input_token_count'), attributes_number['input_token_count'], toFloat64OrZero(attributes_string['input_token_count']))) AS input,
             sum(if(mapContains(attributes_number, 'cached_token_count'), attributes_number['cached_token_count'], toFloat64OrZero(attributes_string['cached_token_count']))) AS cached,
             sum(if(mapContains(attributes_number, 'output_token_count'), attributes_number['output_token_count'], toFloat64OrZero(attributes_string['output_token_count']))) AS output
         FROM signoz_logs.distributed_logs_v2
         WHERE timestamp >= toUInt64(toUnixTimestamp64Nano(${PARITY_WINDOW_START}))
             AND timestamp < toUInt64(toUnixTimestamp64Nano(${PARITY_WINDOW_END}))
-            AND resource.\`service.name\`::String IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
+            AND ${LOG_HARNESS} IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
             AND attributes_string['event.name'] = 'codex.sse_event'
             AND attributes_string['conversation.id'] != '' AND attributes_string['model'] != ''
             AND (mapContains(attributes_number, 'input_token_count') OR mapContains(attributes_string, 'input_token_count'))

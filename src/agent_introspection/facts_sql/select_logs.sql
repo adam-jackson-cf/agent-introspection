@@ -1,7 +1,8 @@
 WITH
     attributes_string['event.name'] AS event,
-    attributes_string['arguments'] AS args,
-    attributes_string['output'] AS out,
+    event = 'codex.tool_result' AS is_codex_tool_result,
+    if(is_codex_tool_result, attributes_string['arguments'], '') AS args,
+    if(is_codex_tool_result, attributes_string['output'], '') AS out,
     JSONExtractString(args, 'cmd') AS json_cmd,
     if(json_cmd != '', json_cmd, extract(args, '["'']?cmd["'']?\\s*:\\s*["''`]([^"''`]+)')) AS cmd,
     arrayFilter(
@@ -66,12 +67,11 @@ WITH
         error_line,
         extract(error_line, '(?i)((error|fail|denied|not permitted|no such|traceback|exception|cannot|can''t|invalid|not found).*)')
     ) AS error_window,
-    event = 'codex.tool_result' AS is_codex_tool_result,
     is_codex_tool_result AND (
         attributes_string['success'] = 'false' OR (exit_code IS NOT NULL AND exit_code != '0')
     ) AS failed
 SELECT
-    resource.`service.name`::String AS harness,
+    if(resource.`service.name`::String = 'Codex Desktop', 'codex-app-server', resource.`service.name`::String) AS harness,
     fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC') AS ts,
     id AS log_id,
     trace_id,
@@ -90,8 +90,10 @@ SELECT
                 ),
                 'Map(String, String)'
             ),
-            if(
-                is_codex_tool_result,
+            -- A lazy if around the whole map holds the expanded command-shape
+            -- expression during parallel evaluation. Filter its finished entries instead.
+            mapFilter(
+                (k, v) -> is_codex_tool_result,
                 map(
                     'x.command_head', command_head,
                     'x.command_sub', command_sub,
@@ -154,8 +156,7 @@ SELECT
                         lower(substring(hex(SHA256(error_normalised)), 1, 16)),
                         ''
                     )
-                ),
-                CAST(map(), 'Map(String, String)')
+                )
             )
         ),
         'Map(LowCardinality(String), String)'
@@ -177,5 +178,5 @@ SELECT
     attributes_bool AS attrs_bool,
     now64(3) AS loaded_at
 FROM signoz_logs.distributed_logs_v2
-WHERE resource.`service.name`::String IN ({services})
+WHERE harness IN ({services})
     AND ({window})
