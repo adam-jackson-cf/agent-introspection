@@ -155,6 +155,9 @@ def test_install_orders_tables_loaders_views_snapshots_then_registry_rows() -> N
     assert first("CREATE VIEW introspection.task_outcomes_snapshot") < first(
         "CREATE OR REPLACE VIEW introspection.task_labels"
     )
+    assert first("CREATE VIEW introspection.task_labels_snapshot") < first(
+        "CREATE OR REPLACE VIEW introspection.task_diagnostics"
+    )
     assert statements[-1].startswith("INSERT INTO introspection.signal_exclusions")
 
 
@@ -231,6 +234,10 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
     waits = [s for s in facts.snapshot_statements(labels) if "DEPENDS ON" in s]
     assert "introspection.refresh_task_outcomes_history" in waits[0]
     assert "introspection.refresh_task_outcomes_recent" in waits[1]
+    diagnostics = next(s for s in facts.SNAPSHOTS if s.view == "task_diagnostics")
+    diag_waits = [s for s in facts.snapshot_statements(diagnostics) if "DEPENDS ON" in s]
+    assert "introspection.refresh_task_labels_history" in diag_waits[0]
+    assert "introspection.refresh_task_labels_recent" in diag_waits[1]
     views = "".join(facts.view_file_statements(name)[0] for name in facts.VIEW_FILES)
     fact_views = set(re.findall(r"CREATE OR REPLACE VIEW introspection\.(\w+)\b", views))
     helpers = {"hook_rows", "hook_tool_calls"}
@@ -257,6 +264,9 @@ def test_compare_rebuilds_sources_first_and_fails_on_any_mismatch() -> None:
     refreshed = [s for s in ran if s.startswith("SYSTEM REFRESH VIEW")]
     assert refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_outcomes_recent") < (
         refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_labels_recent")
+    )
+    assert refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_labels_recent") < (
+        refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_recent")
     )
 
 

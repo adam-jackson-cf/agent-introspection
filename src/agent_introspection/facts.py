@@ -174,20 +174,21 @@ REFRESH_SETTINGS = (
 )
 BACKFILL_WINDOW = timedelta(hours=6)
 LOAD_SETTINGS = f"{REFRESH_SETTINGS}, max_block_size = 8192, max_insert_threads = 1"
-RECENT_PERIOD_MINUTES = 10
+RECENT_PERIOD_MINUTES = 20
 RECENT_OFFSET_MINUTES = {
     "usage_events": 1,
     "task_outcomes": 2,
     "task_labels": 3,
-    "tool_calls": 4,
-    "user_signals": 6,
-    "model_calls": 7,
-    "model_call_attempts": 8,
+    "task_diagnostics": 4,
+    "tool_calls": 6,
+    "user_signals": 7,
+    "model_calls": 8,
+    "model_call_attempts": 11,
 }
 HISTORY_FIRST_OFFSET_MINUTES = 35
 HISTORY_OFFSET_STEP_MINUTES = 10
 REFRESH_RETRY_BACKOFF_MS = RECENT_PERIOD_MINUTES * 60_000
-HISTORY_RETRY_BACKOFF_MS = 70 * 60_000
+HISTORY_RETRY_BACKOFF_MS = 80 * 60_000
 SWEEP_RETRY_BACKOFF_MS = 60 * 60_000
 LOADER_RETRY_INITIAL_BACKOFF_MS = 30_000
 LOADER_RETRY_MAX_BACKOFF_MS = 60_000
@@ -237,7 +238,7 @@ class Snapshot:
     reads: str = ""
 
 
-VIEW_FILES = ("003_views.sql", "004_labels.sql")
+VIEW_FILES = ("003_views.sql", "004_labels.sql", "005_diagnostics.sql")
 SNAPSHOTS = (
     Snapshot("usage_events", "(harness, ts)"),
     Snapshot("task_outcomes", "(harness, start_ts)", "start_ts"),
@@ -246,6 +247,9 @@ SNAPSHOTS = (
     Snapshot("model_calls", "(harness, ts)"),
     Snapshot("model_call_attempts", "(harness, ts)"),
     Snapshot("task_labels", "(harness, start_ts)", "start_ts", "004_labels.sql", "task_outcomes"),
+    Snapshot(
+        "task_diagnostics", "(harness, start_ts)", "start_ts", "005_diagnostics.sql", "task_labels"
+    ),
 )
 assert set(RECENT_OFFSET_MINUTES) == {s.view for s in SNAPSHOTS}, "one recent minute per snapshot"
 

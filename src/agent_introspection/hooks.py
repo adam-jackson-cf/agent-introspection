@@ -99,6 +99,8 @@ REDACTIONS: tuple[tuple[str, str], ...] = (
 _REDACTORS = tuple((re.compile(pattern), repl) for pattern, repl in REDACTIONS)
 _PATH_KEYS = ("path", "file_path", "notebook_path")
 _ERROR_CLASS = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_SHORT_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
+_TRAILING_WRAP = " \t\r\n`'\"*_)]>~"
 
 
 _HOME_PATHS = re.compile(r"/(?:Users|home)/[^/\s;:,'\"]+|/root(?=[/\s;:,'\"]|$)")
@@ -328,7 +330,64 @@ def _is_prompt_entry(entry: dict[str, Any], prompt_id: str) -> bool:
     )
 
 
-def _usage_fields(entry: dict[str, Any]) -> tuple[str, str, float] | None:
+@dataclass(frozen=True, slots=True)
+class TurnMetrics:
+    reasoning_tokens: float = 0.0
+    response_model: str = ""
+    stop_reason: str = ""
+    assistant_text_chars: int = 0
+    thinking_chars: int = 0
+    ends_with_question: int = 0
+    assistant_messages: int = 0
+
+
+@dataclass(slots=True)
+class _MessageSnapshot:
+    model: str = ""
+    reasoning_tokens: float = 0.0
+    stop_reason: str = ""
+    text_chars: int = 0
+    thinking_chars: int = 0
+    last_text_question: bool | None = None
+
+
+def _short_token(value: object, *, fallback: str = "") -> str:
+    if not isinstance(value, str):
+        return fallback
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    return cleaned if _SHORT_TOKEN.match(cleaned) else fallback
+
+
+def _content_metrics(content: object) -> tuple[int, int, bool | None]:
+    if isinstance(content, str):
+        cleaned = content.rstrip(_TRAILING_WRAP)
+        return len(content), 0, (cleaned.endswith("?") if cleaned else None)
+    if not isinstance(content, list):
+        return 0, 0, None
+    text_chars = 0
+    thinking_chars = 0
+    last_question: bool | None = None
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type == "text" and isinstance(text := block.get("text"), str):
+            text_chars += len(text)
+            cleaned = text.rstrip(_TRAILING_WRAP)
+            if cleaned:
+                last_question = cleaned.endswith("?")
+        elif block_type == "thinking":
+            thought = block.get("thinking")
+            if not isinstance(thought, str):
+                thought = block.get("text")
+            if isinstance(thought, str):
+                thinking_chars += len(thought)
+    return text_chars, thinking_chars, last_question
+
+
+def _assistant_entry(entry: dict[str, Any]) -> tuple[str, _MessageSnapshot] | None:
     message = entry.get("message")
     if (
         entry.get("type") != "assistant"
@@ -340,11 +399,42 @@ def _usage_fields(entry: dict[str, Any]) -> tuple[str, str, float] | None:
     details = usage.get("output_tokens_details") if isinstance(usage, dict) else None
     thinking = details.get("thinking_tokens", 0) if isinstance(details, dict) else 0
     model = message.get("model")
-    return (
-        str(message.get("id") or entry.get("uuid") or ""),
-        model if isinstance(model, str) else "",
-        float(thinking) if isinstance(thinking, int | float) else 0.0,
+    text_chars, thinking_chars, last_question = _content_metrics(message.get("content"))
+    key = str(message.get("id") or entry.get("uuid") or "")
+    snapshot = _MessageSnapshot(
+        model=model if isinstance(model, str) else "",
+        reasoning_tokens=float(thinking) if isinstance(thinking, int | float) else 0.0,
+        stop_reason=_short_token(message.get("stop_reason")),
+        text_chars=text_chars,
+        thinking_chars=thinking_chars,
+        last_text_question=last_question,
     )
+    return key, snapshot
+
+
+def _merge_snapshot(
+    turn: dict[str, _MessageSnapshot], key: str, incoming: _MessageSnapshot
+) -> None:
+    existing = turn.get(key)
+    if existing is None:
+        turn[key] = _MessageSnapshot(
+            model=incoming.model,
+            reasoning_tokens=incoming.reasoning_tokens,
+            stop_reason=incoming.stop_reason,
+            text_chars=incoming.text_chars,
+            thinking_chars=incoming.thinking_chars,
+            last_text_question=incoming.last_text_question,
+        )
+        return
+    if incoming.model:
+        existing.model = incoming.model
+    existing.reasoning_tokens = incoming.reasoning_tokens
+    if incoming.stop_reason:
+        existing.stop_reason = incoming.stop_reason
+    existing.text_chars += incoming.text_chars
+    existing.thinking_chars += incoming.thinking_chars
+    if incoming.last_text_question is not None:
+        existing.last_text_question = incoming.last_text_question
 
 
 def _entries(transcript: Path) -> Iterator[dict[str, Any]]:
@@ -358,42 +448,67 @@ def _entries(transcript: Path) -> Iterator[dict[str, Any]]:
                 yield entry
 
 
-def _summarize(turn: dict[str, tuple[str, float]]) -> tuple[float, str]:
-    models = [model for model, _ in turn.values() if model and model != "<synthetic>"]
-    return sum(tokens for _, tokens in turn.values()), (models[-1] if models else "")
+def _summarize_metrics(turn: dict[str, _MessageSnapshot]) -> TurnMetrics:
+    real = [snap for snap in turn.values() if snap.model != "<synthetic>"]
+    models = [snap.model for snap in real if snap.model]
+    stops = [snap.stop_reason for snap in real if snap.stop_reason]
+    questions = [snap.last_text_question for snap in real if snap.last_text_question is not None]
+    return TurnMetrics(
+        reasoning_tokens=sum(snap.reasoning_tokens for snap in turn.values()),
+        response_model=models[-1] if models else "",
+        stop_reason=stops[-1] if stops else "",
+        assistant_text_chars=sum(snap.text_chars for snap in real),
+        thinking_chars=sum(snap.thinking_chars for snap in real),
+        ends_with_question=int(questions[-1]) if questions else 0,
+        assistant_messages=len(real),
+    )
 
 
-def transcript_usage(transcript: Path, prompt_id: str) -> tuple[float, str]:
-    by_prompt: dict[str, tuple[str, float]] | None = None
+def transcript_metrics(transcript: Path, prompt_id: str) -> TurnMetrics:
+    by_prompt: dict[str, _MessageSnapshot] | None = None
     closed = False
-    since_last: dict[str, tuple[str, float]] = {}
+    since_last: dict[str, _MessageSnapshot] = {}
     for entry in _entries(transcript):
         started = False
         if by_prompt is None and prompt_id and _is_prompt_entry(entry, prompt_id):
             by_prompt = {}
             started = True
-        typed = _is_prompt_entry(entry, "")
-        if typed:
+        if _is_prompt_entry(entry, ""):
             since_last = {}
             if not started and by_prompt is not None:
                 closed = True
-        fields = _usage_fields(entry)
-        if fields is None:
+        parsed = _assistant_entry(entry)
+        if parsed is None:
             continue
-        since_last[fields[0]] = fields[1:]
+        key, snapshot = parsed
+        _merge_snapshot(since_last, key, snapshot)
         if by_prompt is not None and not closed:
-            by_prompt[fields[0]] = fields[1:]
-    return _summarize(by_prompt if by_prompt is not None else since_last)
+            _merge_snapshot(by_prompt, key, snapshot)
+    return _summarize_metrics(by_prompt if by_prompt is not None else since_last)
+
+
+def transcript_usage(transcript: Path, prompt_id: str) -> tuple[float, str]:
+    metrics = transcript_metrics(transcript, prompt_id)
+    return metrics.reasoning_tokens, metrics.response_model
 
 
 def _turn_stop_attrs(envelope: Envelope) -> Attrs:
     prompt_id = _text(envelope, "prompt_id")
     path = _text(envelope, "transcript_path")
     try:
-        reasoning, model = transcript_usage(Path(path), prompt_id) if path else (0.0, "")
+        metrics = transcript_metrics(Path(path), prompt_id) if path else TurnMetrics()
     except OSError:
-        reasoning, model = 0.0, ""
-    return {"prompt_id": prompt_id, "reasoning_tokens": reasoning, "response_model": model}
+        metrics = TurnMetrics()
+    return {
+        "prompt_id": prompt_id,
+        "reasoning_tokens": metrics.reasoning_tokens,
+        "response_model": metrics.response_model,
+        "stop_reason": metrics.stop_reason,
+        "assistant_text_chars": metrics.assistant_text_chars,
+        "thinking_chars": metrics.thinking_chars,
+        "ends_with_question": metrics.ends_with_question,
+        "assistant_messages": metrics.assistant_messages,
+    }
 
 
 def _error_class(envelope: Envelope) -> str:
@@ -430,6 +545,11 @@ def _claude(event: str, envelope: Envelope, context: Context, occurred_at: str) 
             },
             "agent_id",
         ),
+        "PreCompact": (
+            "compaction",
+            lambda env: {"trigger": _short_token(_text(env, "trigger"), fallback="unknown")},
+            "trigger",
+        ),
     }
     if event not in simple:
         raise ValueError(f"unsupported claude-code hook: {event}")
@@ -458,6 +578,9 @@ def _omp_simple(event: str, envelope: Envelope) -> tuple[str, str, Attrs] | None
         if phase == "end":
             retry["success"] = int(envelope.get("success") is True)
         return "retry", f"{phase}:{number}", retry
+    if event == "session_compact":
+        trigger = _short_token(_text(envelope, "trigger"), fallback="unknown")
+        return "compaction", trigger, {"trigger": trigger}
     return None
 
 

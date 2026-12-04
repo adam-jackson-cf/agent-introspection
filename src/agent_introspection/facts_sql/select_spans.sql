@@ -21,7 +21,8 @@ WITH
         match(substringUTF8(status_line, 1, 80), '(?i)(error|fail|denied|not permitted|no such|traceback|exception|cannot|can''t|invalid|not found)'),
         status_line,
         extract(status_line, '(?i)((error|fail|denied|not permitted|no such|traceback|exception|cannot|can''t|invalid|not found).*)')
-    ) AS status_window
+    ) AS status_window,
+    substringUTF8(coalesce(CAST(resource.`service.version`, 'Nullable(String)'), ''), 1, 64) AS service_version
 SELECT
     serviceName AS harness,
     timestamp AS ts,
@@ -78,17 +79,24 @@ SELECT
         80
     ) AS status_message,
     mapUpdate(
-        mapFilter(
-            (k, v) -> k NOT IN (
-                'gen_ai.tool.description', 'user_prompt', 'prompt', 'user.email',
-                'user.account_id', 'user.account_uuid', 'user.id', 'organization.id'
-            ) AND NOT endsWith(k, '.tool.call.intent'),
-            mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_string)
+        mapUpdate(
+            mapFilter(
+                (k, v) -> k NOT IN (
+                    'gen_ai.tool.description', 'user_prompt', 'prompt', 'user.email',
+                    'user.account_id', 'user.account_uuid', 'user.id', 'organization.id'
+                ) AND NOT endsWith(k, '.tool.call.intent'),
+                mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_string)
+            ),
+            if(
+                status_normalised = '',
+                CAST(map(), 'Map(LowCardinality(String), String)'),
+                CAST(map('x.status_hash', lower(substring(hex(SHA256(status_normalised)), 1, 16))), 'Map(LowCardinality(String), String)')
+            )
         ),
         if(
-            status_normalised = '',
+            service_version = '',
             CAST(map(), 'Map(LowCardinality(String), String)'),
-            CAST(map('x.status_hash', lower(substring(hex(SHA256(status_normalised)), 1, 16))), 'Map(LowCardinality(String), String)')
+            CAST(map('x.service_version', service_version), 'Map(LowCardinality(String), String)')
         )
     ) AS attrs_string,
     mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_number) AS attrs_number,

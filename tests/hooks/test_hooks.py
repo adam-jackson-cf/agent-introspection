@@ -274,6 +274,11 @@ def test_stop_sums_thinking_tokens_of_the_turn(tmp_path: Path) -> None:
         "prompt_id": "p-1",
         "reasoning_tokens": 150.0,
         "response_model": "claude-opus-5-5",
+        "stop_reason": "",
+        "assistant_text_chars": 0,
+        "thinking_chars": 0,
+        "ends_with_question": 0,
+        "assistant_messages": 2,
     }
 
 
@@ -309,7 +314,166 @@ def test_stop_with_a_missing_transcript_still_emits_turn_stop(tmp_path: Path) ->
     }
     (item,) = hooks.normalize("claude-code", "Stop", envelope, context(tmp_path))
     assert item["event_type"] == "turn_stop"
-    assert item["attrs"] == {"prompt_id": "p-1", "reasoning_tokens": 0.0, "response_model": ""}
+    assert item["attrs"] == {
+        "prompt_id": "p-1",
+        "reasoning_tokens": 0.0,
+        "response_model": "",
+        "stop_reason": "",
+        "assistant_text_chars": 0,
+        "thinking_chars": 0,
+        "ends_with_question": 0,
+        "assistant_messages": 0,
+    }
+
+
+def test_stop_extracts_structural_turn_metrics_with_zero_raw_text(tmp_path: Path) -> None:
+    thought_a = "secret internal thought about hunter2"
+    thought_b = "checking callers"
+    reply_a = "I updated auth.py."
+    reply_b = "**Should I run pytest now?**  \n"
+    lines = [
+        {"type": "user", "promptId": "p-1", "message": {"role": "user", "content": "fix auth"}},
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "model": "claude-opus-5-5",
+                "stop_reason": "tool_use",
+                "usage": {"output_tokens_details": {"thinking_tokens": 40}},
+                "content": [
+                    {"type": "thinking", "thinking": thought_a},
+                    {"type": "text", "text": reply_a},
+                ],
+            },
+        },
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "model": "claude-opus-5-5",
+                "stop_reason": None,
+                "usage": {"output_tokens_details": {"thinking_tokens": 60}},
+                "content": [{"type": "thinking", "text": thought_b}],
+            },
+        },
+        {
+            "type": "assistant",
+            "isSidechain": True,
+            "message": {
+                "id": "side",
+                "model": "claude-haiku",
+                "stop_reason": "max_tokens",
+                "content": [{"type": "text", "text": "ignored sidechain text."}],
+            },
+        },
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m-syn",
+                "model": "<synthetic>",
+                "stop_reason": "refusal",
+                "content": [{"type": "text", "text": "synthetic message."}],
+            },
+        },
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m2",
+                "model": "claude-opus-5-5",
+                "stop_reason": "end_turn",
+                "usage": {"output_tokens_details": {"thinking_tokens": 15}},
+                "content": [
+                    {"type": "text", "text": reply_b},
+                    {"type": "text", "text": "   "},
+                ],
+            },
+        },
+    ]
+    path = tmp_path / "structural.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+
+    (item,) = hooks.normalize(
+        "claude-code",
+        "Stop",
+        {"session_id": SESSION, "prompt_id": "p-1", "transcript_path": str(path)},
+        context(tmp_path),
+    )
+
+    assert item["attrs"] == {
+        "prompt_id": "p-1",
+        "reasoning_tokens": 75.0,
+        "response_model": "claude-opus-5-5",
+        "stop_reason": "end_turn",
+        "assistant_text_chars": len(reply_a) + len(reply_b) + 3,
+        "thinking_chars": len(thought_a) + len(thought_b),
+        "ends_with_question": 1,
+        "assistant_messages": 2,
+    }
+    serialized = json.dumps(item)
+    for raw in ("hunter2", "secret internal", "auth.py", "pytest", "synthetic"):
+        assert raw not in serialized
+
+
+def test_stop_sanitizes_bad_stop_reason_and_handles_plain_string_content(tmp_path: Path) -> None:
+    lines = [
+        {"type": "user", "promptId": "p-2", "message": {"role": "user", "content": "hi"}},
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "model": "claude-opus-5-5",
+                "stop_reason": "free text secret reason",
+                "content": "All done with secret-token.",
+            },
+        },
+    ]
+    path = tmp_path / "plain.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+
+    (item,) = hooks.normalize(
+        "claude-code",
+        "Stop",
+        {"session_id": SESSION, "prompt_id": "p-2", "transcript_path": str(path)},
+        context(tmp_path),
+    )
+    assert item["attrs"]["stop_reason"] == ""
+    assert item["attrs"]["assistant_text_chars"] == len("All done with secret-token.")
+    assert item["attrs"]["ends_with_question"] == 0
+    assert item["attrs"]["assistant_messages"] == 1
+    assert "secret" not in json.dumps(item)
+
+
+def test_precompact_and_omp_session_compact_emit_sanitized_compaction(tmp_path: Path) -> None:
+    ctx = context(tmp_path)
+    (auto,) = hooks.normalize(
+        "claude-code", "PreCompact", {"session_id": SESSION, "trigger": "auto"}, ctx
+    )
+    assert auto["event_type"] == "compaction"
+    assert auto["attrs"] == {"trigger": "auto"}
+
+    (manual,) = hooks.normalize(
+        "claude-code", "PreCompact", {"session_id": SESSION, "trigger": "manual"}, ctx
+    )
+    assert manual["attrs"] == {"trigger": "manual"}
+
+    (empty,) = hooks.normalize("claude-code", "PreCompact", {"session_id": SESSION}, ctx)
+    assert empty["attrs"] == {"trigger": ""}
+
+    (raw,) = hooks.normalize(
+        "claude-code",
+        "PreCompact",
+        {"session_id": SESSION, "trigger": "secret prompt text hunter2"},
+        ctx,
+    )
+    assert raw["attrs"] == {"trigger": "unknown"}
+    assert "hunter2" not in json.dumps(raw)
+    assert "secret" not in json.dumps(raw)
+
+    (omp_compact,) = hooks.normalize(
+        "omp", "session_compact", {"session_id": SESSION, "trigger": "extension"}, ctx
+    )
+    assert omp_compact["event_type"] == "compaction"
+    assert omp_compact["attrs"] == {"trigger": "extension"}
 
 
 @pytest.mark.parametrize(
