@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -99,6 +102,48 @@ def _format_utc(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime(_ISO_UTC)
 
 
+def _stage_tables(
+    run: facts.SqlRunner,
+    staging: Path,
+    cutoff: datetime,
+) -> list[dict[str, Any]]:
+    table_entries: list[dict[str, Any]] = []
+    for table in BACKUP_TABLES:
+        output = run(export_query(table, cutoff))
+        lines = [line for line in output.splitlines() if line.strip()]
+        filename = f"{table.name}.jsonl"
+        payload = "\n".join(lines) + ("\n" if lines else "")
+        hooks.atomic_write(staging / filename, payload)
+        table_entries.append({
+            "file": filename,
+            "name": table.name,
+            "rows": len(lines),
+            "time_column": table.time_column,
+        })
+    return table_entries
+
+
+def _publish_staged(staging: Path, target: Path, filenames: Sequence[str]) -> None:
+    previous = staging / ".previous"
+    previous.mkdir()
+    moved_prev: list[str] = []
+    published: list[str] = []
+    try:
+        for name in filenames:
+            dest = target / name
+            if dest.exists():
+                os.replace(dest, previous / name)
+                moved_prev.append(name)
+            os.replace(staging / name, dest)
+            published.append(name)
+    except Exception:
+        for name in published:
+            (target / name).unlink(missing_ok=True)
+        for name in moved_prev:
+            os.replace(previous / name, target / name)
+        raise
+
+
 def backup(
     run: facts.SqlRunner,
     target_dir: Path,
@@ -112,33 +157,29 @@ def backup(
     target = target_dir.expanduser().resolve(strict=False)
     target.mkdir(parents=True, exist_ok=True)
 
-    table_entries: list[dict[str, Any]] = []
-    for table in BACKUP_TABLES:
-        output = run(export_query(table, cutoff))
-        lines = [line for line in output.splitlines() if line.strip()]
-        filename = f"{table.name}.jsonl"
-        payload = "\n".join(lines) + ("\n" if lines else "")
-        hooks.atomic_write(target / filename, payload)
-        table_entries.append({
-            "file": filename,
-            "name": table.name,
-            "rows": len(lines),
-            "time_column": table.time_column,
-        })
+    staging = Path(tempfile.mkdtemp(dir=target, prefix=".backup-staging-"))
+    try:
+        table_entries = _stage_tables(run, staging, cutoff)
+        created_iso = _format_utc(moment)
+        cutoff_iso = _format_utc(cutoff)
+        manifest: dict[str, Any] = {
+            "backup_format": BACKUP_FORMAT,
+            "created_at": created_iso,
+            "cutoff_utc": cutoff_iso,
+            "database": facts.DATABASE,
+            "older_than_days": days,
+            "schema_version": SCHEMA_VERSION,
+            "tables": table_entries,
+        }
+        hooks.atomic_write(
+            staging / MANIFEST_NAME, json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        )
+        filenames = [*(str(entry["file"]) for entry in table_entries), MANIFEST_NAME]
+        _publish_staged(staging, target, filenames)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
-    created_iso = _format_utc(moment)
-    cutoff_iso = _format_utc(cutoff)
-    manifest: dict[str, Any] = {
-        "backup_format": BACKUP_FORMAT,
-        "created_at": created_iso,
-        "cutoff_utc": cutoff_iso,
-        "database": facts.DATABASE,
-        "older_than_days": days,
-        "schema_version": SCHEMA_VERSION,
-        "tables": table_entries,
-    }
     manifest_path = target / MANIFEST_NAME
-    hooks.atomic_write(manifest_path, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     rows = {str(entry["name"]): int(entry["rows"]) for entry in table_entries}
     return {
         "backup_dir": str(target),
@@ -274,6 +315,8 @@ def _manifest_candidates(backup_dir: Path) -> list[Path]:
     if direct.is_file():
         candidates.append(direct)
     for child in sorted(backup_dir.iterdir()):
+        if child.name.startswith("."):
+            continue
         nested = child / MANIFEST_NAME
         if child.is_dir() and nested.is_file():
             candidates.append(nested)

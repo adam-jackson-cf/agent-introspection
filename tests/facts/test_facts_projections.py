@@ -425,8 +425,13 @@ def test_model_calls_codex_duration_is_non_negative_and_preserves_response_cardi
     assert "name = 'try_run_sampling_request'" in view
     assert "name = 'handle_responses'" in view
     assert "greatest(0.0, (u.usage_end_ns -" in view
-    assert "ASOF LEFT JOIN codex_span_calls AS sb" in view
-    assert "ASOF LEFT JOIN codex_span_calls AS sa" in view
+    assert "codex_trace_sessions AS (" in view
+    assert "ASOF LEFT JOIN codex_span_calls_by_trace AS tb" in view
+    assert "tb.trace_id = r.trace_id" in view
+    assert "ASOF LEFT JOIN codex_span_calls_by_session AS sb" in view
+    assert "sb.session_id = r.session_id" in view
+    assert "ASOF LEFT JOIN codex_span_calls_by_session AS sa" in view
+    assert "r.session_id != ''" in view
     assert "<= 3000000000" in view
     assert "raw_ttft_seconds < duration_seconds" in view
     assert "FROM codex_responses AS r" in view

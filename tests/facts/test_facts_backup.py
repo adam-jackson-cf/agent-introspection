@@ -169,6 +169,34 @@ def test_backup_rejects_negative_older_than_days(tmp_path: Path) -> None:
         facts_backup.backup(run, tmp_path / "backup", older_than_days=-1, now=FIXED_NOW)
 
 
+def test_backup_preserves_previous_generation_when_rerun_fails_mid_export(tmp_path: Path) -> None:
+    target = tmp_path / "backup"
+    original = _sample_rows()
+    _, first_run = _fake_export_runner(original)
+    facts_backup.backup(first_run, target, older_than_days=90, now=FIXED_NOW)
+    original_spans = (target / "spans.jsonl").read_text()
+    original_manifest = (target / "manifest.json").read_text()
+
+    replacement_span = {**original["spans"][0], "span_id": "new-span-that-must-not-publish"}
+
+    def failing_run(sql: str) -> str:
+        if "FROM introspection.spans FINAL" in sql:
+            return json.dumps(replacement_span)
+        if "FROM introspection.logs FINAL" in sql:
+            raise RuntimeError("clickhouse disconnected mid-backup")
+        return ""
+
+    later = FIXED_NOW + timedelta(days=1)
+    with pytest.raises(RuntimeError, match="disconnected mid-backup"):
+        facts_backup.backup(failing_run, target, older_than_days=90, now=later)
+
+    assert (target / "spans.jsonl").read_text() == original_spans
+    assert (target / "manifest.json").read_text() == original_manifest
+    assert not any(child.name.startswith(".backup-staging-") for child in target.iterdir())
+    restored = facts_backup.restore(lambda _sql: "", target)
+    assert restored["rows"] == {"spans": 2, "logs": 1, "hook_events": 1, "prompt_labels": 0}
+
+
 def test_restore_validates_and_inserts_idempotently(tmp_path: Path) -> None:
     _, export_run = _fake_export_runner(_sample_rows())
     backup_dir = tmp_path / "backup"
