@@ -323,8 +323,25 @@ def _manifest_candidates(backup_dir: Path) -> list[Path]:
     return candidates
 
 
-def _latest_valid_manifest(backup_dir: Path) -> tuple[Path, datetime] | None:
-    best: tuple[Path, datetime] | None = None
+def _manifest_covers_retention(
+    manifest: _LoadedManifest,
+    *,
+    retention_days: int,
+    past_retention: Sequence[str],
+    oldest_ts: datetime | None,
+) -> bool:
+    if manifest.cutoff_utc < manifest.created_at - timedelta(days=retention_days):
+        return False
+    if not past_retention:
+        return True
+    manifest_tables = {entry.name for entry in manifest.tables}
+    if not set(past_retention).issubset(manifest_tables):
+        return False
+    return oldest_ts is None or manifest.cutoff_utc > oldest_ts
+
+
+def _valid_manifests(backup_dir: Path) -> list[tuple[Path, _LoadedManifest]]:
+    valid: list[tuple[Path, _LoadedManifest]] = []
     for candidate in _manifest_candidates(backup_dir):
         try:
             manifest = _load_manifest(candidate)
@@ -332,9 +349,40 @@ def _latest_valid_manifest(backup_dir: Path) -> tuple[Path, datetime] | None:
             continue
         if not all((candidate.parent / entry.file).is_file() for entry in manifest.tables):
             continue
-        if best is None or manifest.created_at > best[1]:
-            best = (candidate, manifest.created_at)
-    return best
+        valid.append((candidate, manifest))
+    return valid
+
+
+def _newest_manifest(
+    manifests: Sequence[tuple[Path, _LoadedManifest]],
+) -> tuple[Path, _LoadedManifest] | None:
+    return max(manifests, key=lambda item: item[1].created_at, default=None)
+
+
+def _select_backup_manifest(
+    backup_dir: Path,
+    *,
+    min_created_at: datetime,
+    retention_days: int,
+    past_retention: Sequence[str],
+    oldest_ts: datetime | None,
+) -> tuple[tuple[Path, _LoadedManifest] | None, bool, bool]:
+    valid = _valid_manifests(backup_dir)
+    qualifying = [
+        item
+        for item in valid
+        if item[1].created_at >= min_created_at
+        and _manifest_covers_retention(
+            item[1],
+            retention_days=retention_days,
+            past_retention=past_retention,
+            oldest_ts=oldest_ts,
+        )
+    ]
+    latest_qualifying = _newest_manifest(qualifying)
+    latest = latest_qualifying if latest_qualifying is not None else _newest_manifest(valid)
+    is_recent = latest is not None and latest[1].created_at >= min_created_at
+    return latest, latest_qualifying is not None, is_recent
 
 
 def backup_status(
@@ -354,18 +402,23 @@ def backup_status(
         table for table, oldest in oldest_by_table.items() if oldest < retention_cutoff
     )
     oldest_ts = min(oldest_by_table.values(), default=None)
-    latest = _latest_valid_manifest(backup_dir.expanduser().resolve(strict=False))
-    latest_path = latest[0] if latest is not None else None
-    latest_at = latest[1] if latest is not None else None
-    has_recent = latest_at is not None and latest_at >= moment - timedelta(days=max_age)
+    resolved_dir = backup_dir.expanduser().resolve(strict=False)
+    latest, has_qualifying, latest_is_recent = _select_backup_manifest(
+        resolved_dir,
+        min_created_at=moment - timedelta(days=max_age),
+        retention_days=retention,
+        past_retention=past_retention,
+        oldest_ts=oldest_ts,
+    )
     return {
         "needs_backup": bool(past_retention),
-        "has_recent_backup": has_recent,
+        "has_recent_backup": has_qualifying,
+        "latest_backup_is_recent": latest_is_recent,
         "retention_days": retention,
         "max_age_days": max_age,
         "oldest_ts": _format_utc(oldest_ts) if oldest_ts is not None else None,
         "tables_past_retention": past_retention,
-        "backup_dir": str(backup_dir.expanduser().resolve(strict=False)),
-        "latest_backup_at": _format_utc(latest_at) if latest_at is not None else None,
-        "latest_manifest": str(latest_path) if latest_path is not None else None,
+        "backup_dir": str(resolved_dir),
+        "latest_backup_at": _format_utc(latest[1].created_at) if latest is not None else None,
+        "latest_manifest": str(latest[0]) if latest is not None else None,
     }

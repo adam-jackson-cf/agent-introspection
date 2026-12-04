@@ -357,6 +357,48 @@ def test_backup_status_detects_old_history_and_recent_or_stale_backups(tmp_path:
     assert degraded_status["latest_backup_at"] == "2026-10-19T21:00:00Z"
 
 
+def test_backup_status_rejects_backups_whose_cutoff_misses_retention_window(
+    tmp_path: Path,
+) -> None:
+    backup_dir = tmp_path / "backups"
+    _, export_run = _fake_export_runner(_sample_rows())
+    old_run = _fake_bounds_runner({"hook_events": (3, FIXED_NOW - timedelta(days=120))})
+
+    # A fresh backup with older_than_days=365 leaves 90-365 day history unprotected
+    facts_backup.backup(
+        export_run, backup_dir / "too-old-cutoff", older_than_days=365, now=FIXED_NOW
+    )
+    uncovered = facts_backup.backup_status(old_run, backup_dir, retention_days=90, now=FIXED_NOW)
+    assert uncovered["needs_backup"] is True
+    assert uncovered["has_recent_backup"] is False
+    assert uncovered["latest_backup_at"] == "2026-12-03T21:00:00Z"
+
+    # A 20-day-old backup with older_than_days=90 has cutoff=110d ago; if oldest row is 95d old,
+    # the backup exported nothing for it and must not silence the warning
+    narrow_run = _fake_bounds_runner({"hook_events": (3, FIXED_NOW - timedelta(days=95))})
+    facts_backup.backup(
+        export_run,
+        backup_dir / "predates-oldest",
+        older_than_days=90,
+        now=FIXED_NOW - timedelta(days=20),
+    )
+    predated = facts_backup.backup_status(narrow_run, backup_dir, retention_days=90, now=FIXED_NOW)
+    assert predated["needs_backup"] is True
+    assert predated["has_recent_backup"] is False
+
+    # A qualifying backup (older_than_days=90, cutoff > oldest_ts) protects the store even when
+    # a newer non-qualifying backup (older_than_days=365) also exists
+    facts_backup.backup(
+        export_run,
+        backup_dir / "qualifying",
+        older_than_days=90,
+        now=FIXED_NOW - timedelta(days=2),
+    )
+    covered = facts_backup.backup_status(old_run, backup_dir, retention_days=90, now=FIXED_NOW)
+    assert covered["has_recent_backup"] is True
+    assert covered["latest_backup_at"] == "2026-12-01T21:00:00Z"
+
+
 def test_cli_facts_backup_and_restore_emit_json_and_handle_errors(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
