@@ -718,6 +718,7 @@ WHERE harness = 'claude-code' AND event_name IN ('api_error', 'api_retries_exhau
 
 CREATE OR REPLACE VIEW introspection.hook_tool_calls AS
 SELECT
+    producer AS hc_producer,
     attrs_string['tool_use_id'] AS hc_tool_use_id,
     any(attrs_string['command_head']) AS hc_command_head,
     any(attrs_string['command_sub']) AS hc_command_sub,
@@ -740,7 +741,7 @@ SELECT
     ) AS hc_segments
 FROM introspection.hook_events FINAL
 WHERE producer IN ('omp', 'claude-code') AND event_type = 'tool_call' AND attrs_string['tool_use_id'] != ''
-GROUP BY hc_tool_use_id;
+GROUP BY hc_producer, hc_tool_use_id;
 
 CREATE OR REPLACE VIEW introspection.tool_calls AS
 SELECT
@@ -939,7 +940,9 @@ FROM (
         hc.hc_segments,
         CAST(NULL, 'Nullable(Float64)')
     FROM introspection.spans FINAL
-    LEFT JOIN introspection.hook_tool_calls AS hc ON hc.hc_tool_use_id = attrs_string['gen_ai.tool.call.id']
+    LEFT JOIN (
+        SELECT * FROM introspection.hook_tool_calls WHERE hc_producer = 'omp'
+    ) AS hc ON hc.hc_tool_use_id = attrs_string['gen_ai.tool.call.id']
     LEFT JOIN (
         SELECT
             attrs_string['tool_use_id'] AS hf_tool_use_id,
@@ -948,7 +951,7 @@ FROM (
             toUInt8(max(mapContains(attrs_number, 'exit_code'))) AS hf_has_exit_code,
             any(attrs_number['exit_code']) AS hf_exit_code
         FROM introspection.hook_events FINAL
-        WHERE producer IN ('claude-code', 'omp') AND event_type = 'tool_failure'
+        WHERE producer = 'omp' AND event_type = 'tool_failure'
         GROUP BY hf_tool_use_id
     ) AS hf ON hf.hf_tool_use_id = attrs_string['gen_ai.tool.call.id']
     LEFT JOIN (
@@ -985,7 +988,9 @@ FROM (
         hc.hc_segments,
         CAST(NULL, 'Nullable(Float64)')
     FROM introspection.logs AS l FINAL
-    LEFT JOIN introspection.hook_tool_calls AS hc ON hc.hc_tool_use_id = l.attrs_string['tool_use_id']
+    LEFT JOIN (
+        SELECT * FROM introspection.hook_tool_calls WHERE hc_producer = 'claude-code'
+    ) AS hc ON hc.hc_tool_use_id = l.attrs_string['tool_use_id']
     LEFT JOIN (
         SELECT
             attrs_string['tool_use_id'] AS hf_tool_use_id,
@@ -994,7 +999,7 @@ FROM (
             toUInt8(max(mapContains(attrs_number, 'exit_code'))) AS hf_has_exit_code,
             any(attrs_number['exit_code']) AS hf_exit_code
         FROM introspection.hook_events FINAL
-        WHERE producer IN ('claude-code', 'omp') AND event_type = 'tool_failure'
+        WHERE producer = 'claude-code' AND event_type = 'tool_failure'
         GROUP BY hf_tool_use_id
     ) AS hf ON hf.hf_tool_use_id = l.attrs_string['tool_use_id']
     LEFT JOIN (

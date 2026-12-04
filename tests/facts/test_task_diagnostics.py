@@ -183,7 +183,13 @@ def test_task_diagnostics_snapshot_registration_and_schedule() -> None:
     assert snap.order_by == "(harness, start_ts)"
     assert snap.time_column == "start_ts"
     assert snap.views_file == "005_diagnostics.sql"
-    assert snap.reads == "task_labels"
+    assert snap.reads == (
+        "usage_events",
+        "task_outcomes",
+        "tool_calls",
+        "model_calls",
+        "task_labels",
+    )
     assert facts.RECENT_OFFSET_MINUTES["task_diagnostics"] == 4
     assert facts.recent_schedule(snap) == "EVERY 20 MINUTE OFFSET 4 MINUTE"
     assert facts.history_schedule(snap) == "EVERY 1 DAY OFFSET 105 MINUTE"
@@ -205,14 +211,18 @@ def test_task_diagnostics_snapshot_ddl_and_memory_settings() -> None:
     assert "introspection.refresh_task_diagnostics_history" in history
     assert (
         "DEPENDS ON introspection.load_spans, introspection.load_logs, "
-        "introspection.load_hook_events, introspection.refresh_task_labels_history"
+        "introspection.load_hook_events, introspection.refresh_usage_events_history, "
+        "introspection.refresh_task_outcomes_history, introspection.refresh_tool_calls_history, "
+        "introspection.refresh_model_calls_history, introspection.refresh_task_labels_history"
     ) in history
     assert f"SETTINGS {facts.REFRESH_SETTINGS}, {facts.SNAPSHOT_FILTERS}" in history
 
     assert "introspection.refresh_task_diagnostics_recent" in recent
     assert (
         "DEPENDS ON introspection.load_spans, introspection.load_logs, "
-        "introspection.load_hook_events, introspection.refresh_task_labels_recent"
+        "introspection.load_hook_events, introspection.refresh_usage_events_recent, "
+        "introspection.refresh_task_outcomes_recent, introspection.refresh_tool_calls_recent, "
+        "introspection.refresh_model_calls_recent, introspection.refresh_task_labels_recent"
     ) in recent
     assert f"SETTINGS {facts.REFRESH_SETTINGS}, {facts.RECENT_FILTERS}" in recent
 
@@ -227,12 +237,28 @@ def test_task_diagnostics_refresh_plan_and_upstream_skip_chain() -> None:
         assert names.index(f"refresh_task_labels_{suffix}") < names.index(
             f"refresh_task_diagnostics_{suffix}"
         )
+    # Composite task_diagnostics reads *_snapshot views so it waits for both parts of upstreams.
+    assert names.index("refresh_task_labels_recent") < names.index(
+        "refresh_task_diagnostics_history"
+    )
 
     plan_map = dict(plan)
-    assert plan_map["refresh_task_diagnostics_history"] == "refresh_task_labels_history"
-    assert plan_map["refresh_task_diagnostics_recent"] == "refresh_task_labels_recent"
+    expected_deps = (
+        "refresh_usage_events_history",
+        "refresh_usage_events_recent",
+        "refresh_task_outcomes_history",
+        "refresh_task_outcomes_recent",
+        "refresh_tool_calls_history",
+        "refresh_tool_calls_recent",
+        "refresh_model_calls_history",
+        "refresh_model_calls_recent",
+        "refresh_task_labels_history",
+        "refresh_task_labels_recent",
+    )
+    assert plan_map["refresh_task_diagnostics_history"] == expected_deps
+    assert plan_map["refresh_task_diagnostics_recent"] == expected_deps
 
-    # When task_outcomes fails, both task_labels and task_diagnostics must be skipped.
+    # When task_outcomes_recent fails, task_labels_recent and both task_diagnostics parts skip.
     ran: list[str] = []
 
     def failing_run(sql: str) -> str:
@@ -246,9 +272,10 @@ def test_task_diagnostics_refresh_plan_and_upstream_skip_chain() -> None:
 
     message = str(raised.value)
     assert "refresh of refresh_task_labels_recent skipped" in message
+    assert "refresh of refresh_task_diagnostics_history skipped" in message
     assert "refresh of refresh_task_diagnostics_recent skipped" in message
+    assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_history" not in ran
     assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_recent" not in ran
-    assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_history" in ran
 
 
 def test_task_diagnostics_verify_and_compare_statements() -> None:
@@ -274,16 +301,15 @@ def test_task_diagnostics_projects_all_contract_columns_from_base_views() -> Non
     columns = _extract_outer_select_columns(sql)
     assert tuple(columns) == EXPECTED_DIAGNOSTICS_COLUMNS
 
-    # Must read live base views (not _snapshot tables) so additional_table_filters and compare work.
-    for base_view in (
-        "introspection.task_outcomes",
-        "introspection.tool_calls",
-        "introspection.usage_events",
-        "introspection.model_calls",
+    # Reads pre-materialized upstream *_snapshot views to stay well below the 1.50 GiB limit.
+    for upstream_source in (
+        "introspection.task_outcomes_snapshot",
+        "introspection.tool_calls_snapshot",
+        "introspection.usage_events_snapshot",
+        "introspection.model_calls_snapshot",
         "introspection.prompt_labels",
     ):
-        assert re.search(rf"\bFROM\s+{re.escape(base_view)}\b", sql)
-    assert "_snapshot" not in sql
+        assert re.search(rf"\bFROM\s+{re.escape(upstream_source)}\b", sql)
 
     # Must never expose raw prompt/command/argument/output text columns.
     for forbidden in ("prompt", "arguments", "output", "content", "command"):

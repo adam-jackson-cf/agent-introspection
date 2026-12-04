@@ -235,7 +235,12 @@ class Snapshot:
     order_by: str
     time_column: str = "ts"
     views_file: str = "003_views.sql"
-    reads: str = ""
+    reads: str | tuple[str, ...] = ""
+
+    def upstream_views(self) -> tuple[str, ...]:
+        if not self.reads:
+            return ()
+        return (self.reads,) if isinstance(self.reads, str) else self.reads
 
 
 VIEW_FILES = ("003_views.sql", "004_labels.sql", "005_diagnostics.sql")
@@ -248,7 +253,11 @@ SNAPSHOTS = (
     Snapshot("model_call_attempts", "(harness, ts)"),
     Snapshot("task_labels", "(harness, start_ts)", "start_ts", "004_labels.sql", "task_outcomes"),
     Snapshot(
-        "task_diagnostics", "(harness, start_ts)", "start_ts", "005_diagnostics.sql", "task_labels"
+        "task_diagnostics",
+        "(harness, start_ts)",
+        "start_ts",
+        "005_diagnostics.sql",
+        ("usage_events", "task_outcomes", "tool_calls", "model_calls", "task_labels"),
     ),
 )
 assert set(RECENT_OFFSET_MINUTES) == {s.view for s in SNAPSHOTS}, "one recent minute per snapshot"
@@ -348,8 +357,8 @@ def snapshot_statements(snapshot: Snapshot) -> list[str]:
     def refresher(part: int, schedule: str, table: str, keep: str, filters: str) -> str:
         minute_loaders = (loader for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE)
         waits = [f"{DATABASE}.{loader.name}" for loader in minute_loaders]
-        if snapshot.reads:
-            upstream = next(s for s in SNAPSHOTS if s.view == snapshot.reads)
+        for upstream_view in snapshot.upstream_views():
+            upstream = next(s for s in SNAPSHOTS if s.view == upstream_view)
             waits.append(f"{DATABASE}.{snapshot_refreshers(upstream)[part]}")
         return (
             f"CREATE MATERIALIZED VIEW {DATABASE}.{snapshot_refreshers(snapshot)[part]}\n"
@@ -960,15 +969,23 @@ def refresh_view(
         raise FactsError(f"refresh of {name} failed: {exc}") from exc
 
 
-def refresh_plan() -> list[tuple[str, str]]:
-    plan = [(loader.name, "") for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE]
+def refresh_plan() -> list[tuple[str, tuple[str, ...]]]:
+    plan: list[tuple[str, tuple[str, ...]]] = [
+        (loader.name, ()) for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE
+    ]
     by_view = {snapshot.view: snapshot for snapshot in SNAPSHOTS}
-    for part, snapshot in itertools.product((0, 1), SNAPSHOTS):
-        upstream = by_view.get(snapshot.reads)
-        plan.append((
-            snapshot_refreshers(snapshot)[part],
-            snapshot_refreshers(upstream)[part] if upstream else "",
-        ))
+    # Snapshots reading a single upstream view (task_labels) run per-part; snapshots reading
+    # multiple *_snapshot views (task_diagnostics) wait for both parts of all upstreams.
+    primary = [s for s in SNAPSHOTS if len(s.upstream_views()) <= 1]
+    composite = [s for s in SNAPSHOTS if len(s.upstream_views()) > 1]
+    for part, snapshot in itertools.product((0, 1), primary):
+        deps = tuple(snapshot_refreshers(by_view[u])[part] for u in snapshot.upstream_views())
+        plan.append((snapshot_refreshers(snapshot)[part], deps))
+    for part, snapshot in itertools.product((0, 1), composite):
+        deps = tuple(
+            name for u in snapshot.upstream_views() for name in snapshot_refreshers(by_view[u])
+        )
+        plan.append((snapshot_refreshers(snapshot)[part], deps))
     return plan
 
 
@@ -993,13 +1010,19 @@ def refresh_with_retry(
 
 def refresh_all(
     run: SqlRunner,
-    plan: Sequence[tuple[str, str]],
+    plan: Sequence[tuple[str, str | tuple[str, ...]]],
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     failures: dict[str, str] = {}
-    for name, upstream in plan:
-        if upstream in failures:
-            failures[name] = f"refresh of {name} skipped: {upstream} failed"
+    for name, upstreams in plan:
+        deps = (
+            (upstreams,)
+            if isinstance(upstreams, str) and upstreams
+            else (upstreams if isinstance(upstreams, tuple) else ())
+        )
+        failed_dep = next((dep for dep in deps if dep in failures), "")
+        if failed_dep:
+            failures[name] = f"refresh of {name} skipped: {failed_dep} failed"
             continue
         try:
             refresh_with_retry(run, name, sleep)
