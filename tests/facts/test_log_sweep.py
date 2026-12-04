@@ -105,33 +105,39 @@ def _log_fingerprint(database: str) -> str:
     """)
 
 
-def test_full_log_sweep_fits_memory_and_replays_late_rows_idempotently() -> None:
-    database = f"sweep_test_{uuid.uuid4().hex}"
-    sweep = next(loader for loader in facts.LOADERS if loader.name == "sweep_logs")
-    ddl = facts.loader_ddl(sweep)
+def _load_sql(database: str, name: str) -> str:
+    loader = next(loader for loader in facts.LOADERS if loader.name == name)
+    ddl = facts.loader_ddl(loader)
     select = (
         ddl
         .split("\nAS\n", 1)[1]
-        .replace("now() - INTERVAL 3 DAY", f"{ANCHOR} - INTERVAL 3 DAY")
+        .replace("now()", ANCHOR)
         .replace("signoz_logs.distributed_logs_v2", f"{database}.distributed")
         .replace(f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}", "max_memory_usage = 805306368")
     )
-    run = f"INSERT INTO {database}.logs {select}"
+    return f"INSERT INTO {database}.logs {select}"
+
+
+def test_full_log_sweep_fits_memory_and_replays_late_rows_idempotently() -> None:
+    database = f"sweep_test_{uuid.uuid4().hex}"
+    sweep = _load_sql(database, "sweep_logs")
     _clickhouse(f"CREATE DATABASE {database}")
     try:
         _create_fixture(database)
-        _clickhouse(run)
+        _clickhouse(sweep)
         assert _coverage(database) == (104_999, 0)
         _clickhouse(f"""
             INSERT INTO {database}.raw (timestamp, observed_timestamp, id, resource)
-            SELECT {CUTOFF} - 1 + number, {CUTOFF} + 259200000000000,
+            SELECT {CUTOFF} - 1 + number,
+                   toUInt64(toUnixTimestamp({ANCHOR} - INTERVAL 1 HOUR)) * 1000000000,
                    ['before', 'exact', 'late'][number + 1], CAST(
                        '{{"service":{{"name":"Codex Desktop"}}}}', 'JSON')
             FROM numbers(3)
         """)
+        _clickhouse(_load_sql(database, "load_logs"))
         assert _coverage(database) == (105_000, 1)
 
-        _clickhouse(run)
+        _clickhouse(sweep)
         assert _coverage(database) == (105_000, 0)
         assert (
             _clickhouse(f"""
@@ -157,7 +163,7 @@ def test_full_log_sweep_fits_memory_and_replays_late_rows_idempotently() -> None
         )
         fingerprint = _log_fingerprint(database)
         assert fingerprint.startswith("105000\t")
-        _clickhouse(run)
+        _clickhouse(sweep)
         assert _log_fingerprint(database) == fingerprint
     finally:
         _clickhouse(f"DROP DATABASE {database} SYNC")
