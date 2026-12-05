@@ -381,3 +381,4 @@ def test_pending_query_includes_antigravity_cli_user_prompt_events() -> None:
     pending_sql = ch.statements[0]
     assert "resource.`service.name`::String = 'antigravity-cli'" in pending_sql
     assert "attributes_string['event.name'] = 'agy.user_prompt'" in pending_sql
+    assert "harness = 'antigravity-cli', attributes_string['gen_ai.conversation.id']" in pending_sql

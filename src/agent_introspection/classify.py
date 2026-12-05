@@ -274,8 +274,11 @@ FROM (
     SELECT
         resource.`service.name`::String AS harness,
         id AS prompt_key,
-        if(startsWith(harness, 'codex'), attributes_string['conversation.id'],
-            attributes_string['session.id']) AS session_id,
+        multiIf(
+            startsWith(harness, 'codex'), attributes_string['conversation.id'],
+            harness = 'antigravity-cli', attributes_string['gen_ai.conversation.id'],
+            attributes_string['session.id']
+        ) AS session_id,
         attributes_string['prompt.id'] AS prompt_id,
         toString(fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC')) AS ts,
         attributes_string['prompt'] AS prompt
