@@ -40,6 +40,10 @@ def _top_level_positions(sql: str, start: int = 0) -> Iterator[int]:
     index = start
     while index < len(sql):
         char = sql[index]
+        if char == "-" and sql[index + 1 : index + 2] == "-":
+            newline = sql.find("\n", index + 2)
+            index = len(sql) if newline == -1 else newline + 1
+            continue
         if char == "'":
             index = _skip_single_quoted(sql, index)
             continue
@@ -176,6 +180,7 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "complexity",
     "rework_severity_next",
     # Hygiene & zero-leak decomposition + legacy archetype
+    "is_structural_clean",
     "is_clean_interactive",
     "behavioral_regime",
     "outcome_state",
@@ -585,6 +590,7 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
     for depth in (
         "V_GREEN_FULL_GATE",
         "V_GREEN_UNIT",
+        "V_GREEN_TYPECHECK",
         "V_LINT_ONLY",
         "V_CI_REMOTE",
         "V_STALE",
@@ -592,9 +598,36 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
         "V_NONE",
     ):
         assert f"'{depth}'" in diag
+    assert "AS max_source_edit_ts" in diag
+    assert "if(source_edit_calls > 0, max_source_edit_ts, max_edit_ts) AS freshness_edit_ts" in diag
+    assert "AS is_structural_clean" in diag
     assert "AS is_clean_interactive" in diag
     assert "AS behavioral_regime" in diag
     assert "AS outcome_state" in diag
+    # is_structural_clean must never reference outcome columns or outcome-derived CTE aggregates.
+    structural_clean_block = diag.split("AS is_structural_clean")[0].rsplit("toUInt8(", 1)[1]
+    for outcome_token in (
+        "clean_completion",
+        "sess_clean_rate",
+        "day_st_clean_rate",
+        "dm_st_clean_rate",
+        "corrected_next",
+        "sess_corr_rate",
+        "day_st_corr_rate",
+        "interrupted",
+        "sess_intr_rate",
+        "day_unlbl_intr_sessions",
+        "errored",
+        "steered",
+        "quick_follow_up",
+        "sentiment_next",
+        "followed_by_continue",
+        "correction_kind_next",
+        "rework_severity_next",
+        "proactive_gap_next",
+        "handoff_intent_next",
+    ):
+        assert outcome_token not in structural_clean_block
     # behavioral_regime must never reference post-outcome columns (zero-leak guarantee).
     regime_block = diag.split("AS behavioral_regime")[0].rsplit("toLowCardinality(", 1)[1]
     for leaked in (
@@ -607,6 +640,312 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
         "clean_completion",
     ):
         assert leaked not in regime_block
+
+
+_UNIT_VERIFY_KINDS = frozenset({"unit_test", "integration_e2e", "smoke", "test"})
+_TYPECHECK_VERIFY_KINDS = frozenset({"typecheck", "build"})
+_LINT_VERIFY_KINDS = frozenset({"lint_format", "lint"})
+
+
+def _is_full_gate_call(call: dict[str, Any]) -> bool:
+    return call.get("gate_run", 0) == 1 or "full_gate_suite" in call.get("verification_kinds", ())
+
+
+def _has_verify_kind(call: dict[str, Any], kinds: frozenset[str]) -> bool:
+    return bool(kinds & set(call.get("verification_kinds", ())))
+
+
+def _has_fresh_call(subset: list[dict[str, Any]], edit_calls: int, freshness_edit_ts: int) -> bool:
+    return bool(subset) and (edit_calls == 0 or max(c["ts"] for c in subset) > freshness_edit_ts)
+
+
+def _latest_failed(subset: list[dict[str, Any]], edit_calls: int, freshness_edit_ts: int) -> bool:
+    if not _has_fresh_call(subset, edit_calls, freshness_edit_ts):
+        return False
+    return bool(max(subset, key=lambda c: (c["ts"], c["call_id"]))["outcome"] == "failed")
+
+
+def _eval_verify_depth_from_sql(
+    calls: list[dict[str, Any]], source_code_pattern: re.Pattern[str]
+) -> tuple[str, int]:
+    """Mirror 005_diagnostics.sql task_tool_stats verify_depth & verified_after_last_edit."""
+    edits = [c for c in calls if c["action_kind"] == "mutate_edit"]
+    source_edits = [
+        c for c in edits if any(source_code_pattern.search(t) for t in c.get("targets", ()))
+    ]
+    verifies = [c for c in calls if c["action_kind"] == "verify"]
+    if not verifies:
+        return "V_NONE", 0
+
+    freshness_edit_ts = (
+        max(c["ts"] for c in source_edits)
+        if source_edits
+        else max((c["ts"] for c in edits), default=0)
+    )
+    edit_calls = len(edits)
+    last_outcome = max(verifies, key=lambda c: (c["ts"], c["call_id"]))["outcome"]
+    unit_v = [
+        c for c in verifies if _is_full_gate_call(c) or _has_verify_kind(c, _UNIT_VERIFY_KINDS)
+    ]
+    subst_v = [c for c in verifies if c in unit_v or _has_verify_kind(c, _TYPECHECK_VERIFY_KINDS)]
+
+    depth = "V_NONE"
+    if edit_calls > 0 and max(c["ts"] for c in verifies) <= freshness_edit_ts:
+        depth = "V_STALE"
+    elif (
+        last_outcome == "failed"
+        or _latest_failed(unit_v, edit_calls, freshness_edit_ts)
+        or _latest_failed(subst_v, edit_calls, freshness_edit_ts)
+    ):
+        depth = "V_RED"
+    else:
+        tiers: tuple[tuple[str, list[dict[str, Any]], bool], ...] = (
+            (
+                "V_GREEN_FULL_GATE",
+                [c for c in verifies if _is_full_gate_call(c) and c["outcome"] == "succeeded"],
+                True,
+            ),
+            (
+                "V_GREEN_UNIT",
+                [
+                    c
+                    for c in verifies
+                    if _has_verify_kind(c, _UNIT_VERIFY_KINDS) and c["outcome"] == "succeeded"
+                ],
+                True,
+            ),
+            (
+                "V_GREEN_TYPECHECK",
+                [
+                    c
+                    for c in verifies
+                    if _has_verify_kind(c, _TYPECHECK_VERIFY_KINDS) and c["outcome"] == "succeeded"
+                ],
+                True,
+            ),
+            (
+                "V_LINT_ONLY",
+                [
+                    c
+                    for c in verifies
+                    if _has_verify_kind(c, _LINT_VERIFY_KINDS) and c["outcome"] == "succeeded"
+                ],
+                False,
+            ),
+            (
+                "V_CI_REMOTE",
+                [c for c in verifies if "ci_remote" in c.get("verification_kinds", ())],
+                False,
+            ),
+        )
+        for label, subset, require_last_green in tiers:
+            if _has_fresh_call(subset, edit_calls, freshness_edit_ts) and (
+                not require_last_green or last_outcome == "succeeded"
+            ):
+                depth = label
+                break
+
+    verified = int(
+        edit_calls > 0 and depth in {"V_GREEN_FULL_GATE", "V_GREEN_UNIT", "V_GREEN_TYPECHECK"}
+    )
+    return depth, verified
+
+
+def test_verify_depth_sql_uses_source_edit_freshness_and_splits_typecheck() -> None:
+    sql = _view_sql("005_diagnostics.sql", "task_diagnostics")
+
+    # Source-code regex in task_tool_stats must match task_edit_files.edited_source_code exactly.
+    tool_regex = re.search(
+        r"t -> match\(t, '([^']+)'\),\s*targets\s*\)\s*\)\) AS source_edit_calls",
+        sql,
+        flags=re.DOTALL,
+    )
+    max_source_regex = re.search(
+        r"t -> match\(t, '([^']+)'\),\s*targets\s*\)\s*\) AS max_source_edit_ts",
+        sql,
+        flags=re.DOTALL,
+    )
+    edit_files_regex = re.search(r"match\(target, '([^']+)'\)\)\) AS edited_source_code", sql)
+    assert tool_regex is not None
+    assert max_source_regex is not None
+    assert edit_files_regex is not None
+    assert tool_regex.group(1) == max_source_regex.group(1) == edit_files_regex.group(1)
+
+    # verify_depth multiIf must compare against freshness_edit_ts and rank green tiers distinctly.
+    verify_block = sql.split("AS verify_depth")[0].rsplit("multiIf(", 1)[1]
+    assert "max_verify_ts <= freshness_edit_ts, 'V_STALE'" in verify_block
+    assert "max_edit_ts" not in verify_block
+    ordered = (
+        "'V_NONE'",
+        "'V_STALE'",
+        "'V_RED'",
+        "'V_GREEN_FULL_GATE'",
+        "'V_GREEN_UNIT'",
+        "'V_GREEN_TYPECHECK'",
+        "'V_LINT_ONLY'",
+        "'V_CI_REMOTE'",
+    )
+    positions = [verify_block.index(label) for label in ordered]
+    assert positions == sorted(positions)
+    assert (
+        "verify_depth IN ('V_GREEN_FULL_GATE', 'V_GREEN_UNIT', 'V_GREEN_TYPECHECK')"
+        in sql.split("AS verified_after_last_edit")[0]
+    )
+
+
+@pytest.mark.parametrize(
+    ("calls", "expected_depth", "expected_verified"),
+    [
+        # Post-verify markdown doc edit keeps V_GREEN_UNIT (NOT V_STALE).
+        (
+            [
+                {"ts": 10, "call_id": "1", "action_kind": "mutate_edit", "targets": ["src/app.py"]},
+                {
+                    "ts": 20,
+                    "call_id": "2",
+                    "action_kind": "verify",
+                    "verification_kinds": ("unit_test",),
+                    "outcome": "succeeded",
+                },
+                {"ts": 30, "call_id": "3", "action_kind": "mutate_edit", "targets": ["README.md"]},
+            ],
+            "V_GREEN_UNIT",
+            1,
+        ),
+        # Post-verify .py source edit transitions to V_STALE.
+        (
+            [
+                {"ts": 10, "call_id": "1", "action_kind": "mutate_edit", "targets": ["src/app.py"]},
+                {
+                    "ts": 20,
+                    "call_id": "2",
+                    "action_kind": "verify",
+                    "verification_kinds": ("unit_test",),
+                    "outcome": "succeeded",
+                },
+                {
+                    "ts": 30,
+                    "call_id": "3",
+                    "action_kind": "mutate_edit",
+                    "targets": ["src/util.py"],
+                },
+            ],
+            "V_STALE",
+            0,
+        ),
+        # Post-verify .ts source edit transitions to V_STALE.
+        (
+            [
+                {"ts": 10, "call_id": "1", "action_kind": "mutate_edit", "targets": ["src/app.ts"]},
+                {
+                    "ts": 20,
+                    "call_id": "2",
+                    "action_kind": "verify",
+                    "verification_kinds": ("unit_test",),
+                    "outcome": "succeeded",
+                },
+                {
+                    "ts": 30,
+                    "call_id": "3",
+                    "action_kind": "mutate_edit",
+                    "targets": ["dashboard/src/view.ts"],
+                },
+            ],
+            "V_STALE",
+            0,
+        ),
+        # Typecheck-only green run yields V_GREEN_TYPECHECK (distinct from V_GREEN_UNIT).
+        (
+            [
+                {"ts": 10, "call_id": "1", "action_kind": "mutate_edit", "targets": ["src/app.ts"]},
+                {
+                    "ts": 20,
+                    "call_id": "2",
+                    "action_kind": "verify",
+                    "verification_kinds": ("typecheck",),
+                    "outcome": "succeeded",
+                },
+            ],
+            "V_GREEN_TYPECHECK",
+            1,
+        ),
+        # Typecheck-only green run followed by .md doc edit stays V_GREEN_TYPECHECK.
+        (
+            [
+                {"ts": 10, "call_id": "1", "action_kind": "mutate_edit", "targets": ["src/app.ts"]},
+                {
+                    "ts": 20,
+                    "call_id": "2",
+                    "action_kind": "verify",
+                    "verification_kinds": ("typecheck",),
+                    "outcome": "succeeded",
+                },
+                {
+                    "ts": 30,
+                    "call_id": "3",
+                    "action_kind": "mutate_edit",
+                    "targets": ["docs/design.md"],
+                },
+            ],
+            "V_GREEN_TYPECHECK",
+            1,
+        ),
+        # Full gate followed by .md edit stays V_GREEN_FULL_GATE.
+        (
+            [
+                {"ts": 10, "call_id": "1", "action_kind": "mutate_edit", "targets": ["src/app.py"]},
+                {
+                    "ts": 20,
+                    "call_id": "2",
+                    "action_kind": "verify",
+                    "verification_kinds": ("full_gate_suite",),
+                    "gate_run": 1,
+                    "outcome": "succeeded",
+                },
+                {
+                    "ts": 30,
+                    "call_id": "3",
+                    "action_kind": "mutate_edit",
+                    "targets": ["CHANGELOG.md"],
+                },
+            ],
+            "V_GREEN_FULL_GATE",
+            1,
+        ),
+        # Failed unit test followed by green typecheck remains V_RED.
+        (
+            [
+                {"ts": 10, "call_id": "1", "action_kind": "mutate_edit", "targets": ["src/app.py"]},
+                {
+                    "ts": 20,
+                    "call_id": "2",
+                    "action_kind": "verify",
+                    "verification_kinds": ("unit_test",),
+                    "outcome": "failed",
+                },
+                {
+                    "ts": 25,
+                    "call_id": "3",
+                    "action_kind": "verify",
+                    "verification_kinds": ("typecheck",),
+                    "outcome": "succeeded",
+                },
+            ],
+            "V_RED",
+            0,
+        ),
+    ],
+)
+def test_verify_depth_source_freshness_and_typecheck_scenarios(
+    calls: list[dict[str, Any]], expected_depth: str, expected_verified: int
+) -> None:
+    sql = _view_sql("005_diagnostics.sql", "task_diagnostics")
+    match = re.search(r"match\(target, '([^']+)'\)\)\) AS edited_source_code", sql)
+    assert match is not None
+    pattern = re.compile(match.group(1).replace("\\\\", "\\"))
+    depth, verified = _eval_verify_depth_from_sql(calls, pattern)
+    assert depth == expected_depth
+    assert verified == expected_verified
 
 
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
