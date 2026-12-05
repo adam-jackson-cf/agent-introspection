@@ -503,7 +503,7 @@ FROM raw AS r FULL OUTER JOIN facts AS f ON f.harness = r.harness
 WHERE raw_operations > 0 OR fact_operations > 0
     )`;
 
-const PARITY = `${PARITY_CTES}
+export const PARITY = `${PARITY_CTES}
 SELECT * FROM checked WHERE ${SELECTED} ORDER BY harness`;
 
 const PARITY_SUMMARY = `${PARITY_CTES}

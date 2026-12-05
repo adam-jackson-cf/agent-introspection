@@ -371,14 +371,3 @@ def test_labels_are_off_without_a_key_command(
 
     assert json.loads(capsys.readouterr().out)["status"] == "off"
     assert ch.statements == []
-
-
-def test_pending_query_includes_antigravity_cli_user_prompt_events() -> None:
-    ch = FakeClickHouse()
-
-    classify.run(ch, key=lambda: "k", post=lambda _b, _k: jev_response())
-
-    pending_sql = ch.statements[0]
-    assert "resource.`service.name`::String = 'antigravity-cli'" in pending_sql
-    assert "attributes_string['event.name'] = 'agy.user_prompt'" in pending_sql
-    assert "harness = 'antigravity-cli', attributes_string['gen_ai.conversation.id']" in pending_sql

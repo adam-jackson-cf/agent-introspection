@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Row } from "../src/contracts";
-import { LOADERS } from "./pipeline";
+import { LOADERS, PARITY } from "./pipeline";
 import {
   ORDERED_TOTALS,
   SENT_FROM_TOTALS,
@@ -19,16 +19,24 @@ const container = (): string => {
   return name;
 };
 
-async function clickhouse(sql: string): Promise<string> {
-  const proc = Bun.spawn(
-    ["docker", "exec", "-i", container(), "clickhouse-client"],
-    {
-      stdin: new TextEncoder().encode(sql),
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 60_000,
-    },
-  );
+async function clickhouse(
+  sql: string,
+  params: Record<string, string> = {},
+): Promise<string> {
+  const args = [
+    "docker",
+    "exec",
+    "-i",
+    container(),
+    "clickhouse-client",
+    ...Object.entries(params).map(([key, value]) => `--param_${key}=${value}`),
+  ];
+  const proc = Bun.spawn(args, {
+    stdin: new TextEncoder().encode(sql),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 60_000,
+  });
   const [out, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -121,5 +129,72 @@ describe("spool delivery against a ClickHouse server", () => {
     const hook = rows.find((row) => row["family"] === "hook-event");
     expect(Number(hook!["sent"])).toBe(60);
     expect(Number(hook!["received"])).toBe(2);
+  }, 120000);
+});
+
+describe("source parity against a ClickHouse server", () => {
+  test("antigravity-cli deduplicates chat spans, reconciles uncached and total input forms, and excludes zero-token spans", async () => {
+    const emptyLogs =
+      "(SELECT toUInt64(0) AS timestamp, CAST(map(), 'Map(LowCardinality(String), String)') AS attributes_string, CAST(map(), 'Map(LowCardinality(String), Float64)') AS attributes_number, CAST('{}', 'JSON') AS resource WHERE 0)";
+    const rawSpans = `(
+      SELECT toDateTime64('2026-12-01 10:00:01.000', 9, 'UTC') AS timestamp, 'antigravity-cli' AS serviceName, 'c1' AS spanID,
+        CAST(map('gen_ai.operation.name', 'chat', 'gen_ai.conversation.id', 'conv-a', 'gen_ai.request.model', 'gemini-3-pro', 'gen_ai.response.model', 'gemini-3-pro'), 'Map(LowCardinality(String), String)') AS attributes_string,
+        CAST(map('gen_ai.usage.input_tokens', toFloat64(1000), 'gen_ai.usage.cache_read.input_tokens', toFloat64(400), 'agy.usage.uncached_input_tokens', toFloat64(600), 'gen_ai.usage.output_tokens', toFloat64(200)), 'Map(LowCardinality(String), Float64)') AS attributes_number
+      UNION ALL
+      -- Duplicate copy of c1 should be deduplicated by spanID.
+      SELECT toDateTime64('2026-12-01 10:00:01.000', 9, 'UTC'), 'antigravity-cli', 'c1',
+        CAST(map('gen_ai.operation.name', 'chat', 'gen_ai.conversation.id', 'conv-a', 'gen_ai.request.model', 'gemini-3-pro', 'gen_ai.response.model', 'gemini-3-pro'), 'Map(LowCardinality(String), String)'),
+        CAST(map('gen_ai.usage.input_tokens', toFloat64(1000), 'gen_ai.usage.cache_read.input_tokens', toFloat64(400), 'agy.usage.uncached_input_tokens', toFloat64(600), 'gen_ai.usage.output_tokens', toFloat64(200)), 'Map(LowCardinality(String), Float64)')
+      UNION ALL
+      -- Legacy span without agy.usage.uncached_input_tokens adds cache_read into total input (300 + 100 = 400).
+      SELECT toDateTime64('2026-12-01 10:00:20.000', 9, 'UTC'), 'antigravity-cli', 'c2',
+        CAST(map('gen_ai.operation.name', 'chat', 'gen_ai.conversation.id', 'conv-a', 'gen_ai.response.model', 'gemini-3-pro'), 'Map(LowCardinality(String), String)'),
+        CAST(map('gen_ai.usage.input_tokens', toFloat64(300), 'gen_ai.usage.cache_read.input_tokens', toFloat64(100), 'gen_ai.usage.output_tokens', toFloat64(50)), 'Map(LowCardinality(String), Float64)')
+      UNION ALL
+      -- Zero-token cancelled chat span must be excluded.
+      SELECT toDateTime64('2026-12-01 10:02:01.000', 9, 'UTC'), 'antigravity-cli', 'c3',
+        CAST(map('gen_ai.operation.name', 'chat', 'gen_ai.conversation.id', 'conv-a', 'gen_ai.request.model', 'gemini-3-flash'), 'Map(LowCardinality(String), String)'),
+        CAST(map('gen_ai.usage.input_tokens', toFloat64(0), 'gen_ai.usage.output_tokens', toFloat64(0)), 'Map(LowCardinality(String), Float64)')
+    )`;
+    const factRows = `(
+      SELECT 'antigravity-cli' AS harness, toDateTime64('2026-12-01 10:00:01.000', 9, 'UTC') AS ts,
+        toFloat64(1000) AS input_tokens, toFloat64(400) AS cached_input, toFloat64(200) AS output_tokens
+      UNION ALL
+      SELECT 'antigravity-cli', toDateTime64('2026-12-01 10:00:20.000', 9, 'UTC'),
+        toFloat64(400), toFloat64(100), toFloat64(50)
+    )`;
+    const harnesses = `(SELECT 'antigravity-cli' AS harness, toUInt8(1) AS enabled)`;
+
+    const sql =
+      PARITY.replaceAll("signoz_logs.distributed_logs_v2", emptyLogs)
+        .replaceAll("signoz_traces.distributed_signoz_index_v3", rawSpans)
+        .replaceAll("introspection.usage_events_snapshot", factRows)
+        .replaceAll("introspection.harnesses", harnesses) +
+      " FORMAT JSONEachRow";
+
+    const out = await clickhouse(sql, {
+      start: "2026-12-01 09:00:00.000",
+      end: "2026-12-01 11:00:00.000",
+      harness: "antigravity-cli",
+    });
+    const rows = out
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Row);
+
+    expect(rows).toHaveLength(1);
+    expect(Number(rows[0]!["raw_operations"])).toBe(2);
+    expect(Number(rows[0]!["fact_operations"])).toBe(2);
+    expect(rows[0]).toMatchObject({
+      harness: "antigravity-cli",
+      raw_input: 1400,
+      fact_input: 1400,
+      raw_cached: 500,
+      fact_cached: 500,
+      raw_output: 250,
+      fact_output: 250,
+      ok: 1,
+    });
   }, 120000);
 });
