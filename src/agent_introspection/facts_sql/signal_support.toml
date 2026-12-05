@@ -4,6 +4,7 @@ codex-app-server = "Codex app-server"
 codex_cli_rs = "Codex CLI"
 codex_exec = "Codex exec"
 claude-code = "Claude Code"
+antigravity-cli = "Antigravity CLI"
 
 [views]
 pipeline = "Pipeline"
@@ -399,6 +400,42 @@ source = "hooks"
 match = "event_type = 'steer'"
 description = "Activity hook `steer` (omp `input` while the agent is running)."
 
+[[route]]
+id = "agy.chat"
+harnesses = ["antigravity-cli"]
+source = "spans"
+match = "attrs_string['gen_ai.operation.name'] = 'chat'"
+description = "`chat` span emitted by `agy-otel` from `transcript.jsonl` `PLANNER_RESPONSE`, one per model step."
+
+[[route]]
+id = "agy.turn"
+harnesses = ["antigravity-cli"]
+source = "spans"
+match = "name = 'invoke_agent' AND parent_span_id = ''"
+description = "Root `invoke_agent` span emitted by `agy-otel` (`PreInvocation` to `Stop`), one per turn."
+
+[[route]]
+id = "agy.execute_tool"
+harnesses = ["antigravity-cli"]
+source = "spans"
+match = "name LIKE 'execute_tool %'"
+description = "`execute_tool <tool>` span emitted by `agy-otel` (`PreToolUse` to `PostToolUse`) with sanitized `agy.tool.*` and `agy.command.*` fields."
+
+[[route]]
+id = "agy.subagent"
+expect = "events"
+harnesses = ["antigravity-cli"]
+source = "spans"
+match = "name = 'execute_tool invoke_subagent'"
+description = "`execute_tool invoke_subagent` span emitted by `agy-otel` for a delegated subagent call."
+
+[[route]]
+id = "agy.user_prompt"
+harnesses = ["antigravity-cli"]
+source = "logs"
+match = "event_name = 'agy.user_prompt'"
+description = "`agy.user_prompt` log emitted by `agy-otel` on `PreInvocation`; carries prompt text when `export_prompts = true`."
+
 [producers]
 opencode = "opencode"
 
@@ -444,6 +481,7 @@ requires = ["export"]
 codex = { route = "codex.turn", alignment = "aligned" }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "claude.llm_request", alignment = "aligned" }
+antigravity-cli = { route = "agy.chat", alignment = "aligned" }
 
 [[signal]]
 id = "pipeline.parity"
@@ -457,6 +495,7 @@ requires = ["export", "model_usage"]
 codex = { route = "codex.usage", alignment = "aligned" }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "claude.usage", alignment = "aligned" }
+antigravity-cli = { route = "agy.chat", alignment = "aligned" }
 
 [[signal]]
 id = "pipeline.recombination"
@@ -506,6 +545,7 @@ requires = ["model_usage"]
 codex = { route = "codex.usage", alignment = "aligned", note = "`input_token_count`, including cached input." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.usage.input_tokens`, including cache read and cache creation." }
 claude-code = { route = "claude.usage", alignment = "differs", note = "`input_tokens + cache_creation_tokens + cache_read_tokens`; the direct field excludes cache, so the three are summed." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Total input (`input_tokens + cache_read_tokens`) emitted by `agy-otel` from `transcript.jsonl` `PLANNER_RESPONSE`." }
 
 [[signal]]
 id = "usage.cached_input"
@@ -519,6 +559,7 @@ requires = ["model_usage"]
 codex = { route = "codex.usage", alignment = "aligned", note = "`cached_token_count`; a missing string value counts as 0." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.usage.cache_read.input_tokens`, 0 when absent." }
 claude-code = { route = "claude.usage", alignment = "aligned", note = "`cache_read_tokens`." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`gen_ai.usage.cache_read.input_tokens` from `transcript.jsonl` `PLANNER_RESPONSE`." }
 
 [[signal]]
 id = "usage.uncached_input"
@@ -532,6 +573,7 @@ requires = ["model_usage"]
 codex = { route = "codex.usage", alignment = "aligned" }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Includes cache-creation input." }
 claude-code = { route = "claude.usage", alignment = "aligned", note = "Includes cache-creation input." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned" }
 
 [[signal]]
 id = "usage.cache_creation"
@@ -545,6 +587,7 @@ requires = ["model_usage"]
 codex = { alignment = "not emitted", note = "Codex reports `cache_write_token_count`, but it has been 0 on every event since 2026-08-24, and no hook sees cache writes." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.usage.cache_creation.input_tokens`; non-zero only on Anthropic chats." }
 claude-code = { route = "claude.usage", alignment = "aligned", note = "`cache_creation_tokens`." }
+antigravity-cli = { alignment = "not emitted", note = "`transcript.jsonl` `PLANNER_RESPONSE` does not expose cache-creation tokens." }
 
 [[signal]]
 id = "usage.output_tokens"
@@ -558,6 +601,7 @@ requires = ["model_usage"]
 codex = { route = "codex.usage", alignment = "aligned", note = "`output_token_count`." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.usage.output_tokens`." }
 claude-code = { route = "claude.usage", alignment = "aligned", note = "`output_tokens`." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`gen_ai.usage.output_tokens` from `transcript.jsonl` `PLANNER_RESPONSE`." }
 
 [[signal]]
 id = "usage.cache_utilization"
@@ -571,6 +615,7 @@ requires = ["model_usage"]
 codex = { route = "codex.usage", alignment = "aligned" }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "claude.usage", alignment = "aligned", note = "The denominator includes cache-creation input." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned" }
 
 [[signal]]
 id = "usage.operations"
@@ -584,6 +629,7 @@ requires = ["model_usage"]
 codex = { route = "codex.usage", alignment = "differs", note = "One per token-bearing `response.completed` event." }
 oh-my-pi = { route = "omp.chat", alignment = "differs", note = "One per token-bearing chat span, including subagents and advisors." }
 claude-code = { route = "claude.usage", alignment = "differs", note = "One per `api_request` log." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "One per token-bearing `chat` span emitted by `agy-otel` from `transcript.jsonl`." }
 
 [[signal]]
 id = "usage.active_sessions"
@@ -597,6 +643,7 @@ requires = ["session_identity", "model_usage"]
 codex = { route = "codex.usage", alignment = "aligned", note = "`conversation.id`." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.conversation.id`." }
 claude-code = { route = "claude.usage", alignment = "aligned", note = "`session.id`." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`gen_ai.conversation.id`." }
 
 [[signal]]
 id = "effort.reasoning_tokens"
@@ -610,6 +657,7 @@ requires = ["reasoning_usage"]
 codex = { route = "codex.usage", alignment = "aligned", note = "`reasoning_token_count`." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.usage.reasoning.output_tokens`, 0 when absent." }
 claude-code = { route = "hook.turn_stop", alignment = "differs", note = "Per turn, not per call: the `Stop` hook sums `thinking_tokens` over the turn's assistant messages in the transcript. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { alignment = "not emitted", note = "Interactive `transcript.jsonl` and hooks do not expose `thinking_tokens` (tracked upstream in antigravity-cli#366)." }
 
 [[signal]]
 id = "effort.reasoning_share"
@@ -623,6 +671,7 @@ requires = ["model_usage", "reasoning_usage"]
 codex = { route = "codex.usage", alignment = "aligned" }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "hook.turn_stop", alignment = "differs", note = "Per turn: thinking tokens from the `Stop` hook over the turn's output tokens. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { alignment = "not emitted", note = "Interactive `transcript.jsonl` and hooks do not expose `thinking_tokens` (tracked upstream in antigravity-cli#366)." }
 
 [[signal]]
 id = "effort.level"
@@ -636,6 +685,7 @@ requires = ["model_identity"]
 codex = { route = "codex.turn", alignment = "aligned", note = "Task: `codex.turn.reasoning_effort`. Usage: `model_reasoning_effort`." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`pi.gen_ai.request.reasoning.effort` on the chats directly under the root run." }
 claude-code = { route = "claude.llm_request", alignment = "differs", note = "`effort` on LLM requests: set on nearly every request from 2026-09-28, occasionally before, so older tasks are mostly `unset`." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "`agy.request.reasoning.effort` captured by `agy-otel` from `statusLine` `model.effort` (interactive) or model-name suffix fallback." }
 
 [[signal]]
 id = "task.count"
@@ -649,6 +699,7 @@ requires = ["task_boundary"]
 codex = { route = "codex.turn", alignment = "differs", note = "A turn. `codex-auto-review` turns are excluded; subagent threads appear as separate tasks." }
 oh-my-pi = { route = "omp.run", alignment = "differs", note = "A root agent run, including its subagents and advisors." }
 claude-code = { route = "claude.interaction", alignment = "differs", note = "An interaction with model calls; interactions without model calls are slash commands and are excluded." }
+antigravity-cli = { route = "agy.turn", alignment = "differs", note = "One root `invoke_agent` span per turn emitted by `agy-otel` (`PreInvocation` to `Stop`)." }
 
 [[signal]]
 id = "effort.heavy_share"
@@ -662,6 +713,7 @@ requires = ["task_boundary", "model_identity"]
 codex = { route = "codex.turn", alignment = "aligned" }
 oh-my-pi = { route = "omp.run", alignment = "aligned" }
 claude-code = { route = "claude.interaction", alignment = "differs", note = "Effort is mostly unset before 2026-09-28; unset tasks count as not heavy." }
+antigravity-cli = { route = "agy.turn", alignment = "differs", note = "Uses `agy.request.reasoning.effort` from `agy-otel` `statusLine` or model-name suffix." }
 
 [[signal]]
 id = "task.duration"
@@ -675,6 +727,7 @@ requires = ["task_boundary"]
 codex = { route = "codex.turn", alignment = "aligned" }
 oh-my-pi = { route = "omp.run", alignment = "aligned" }
 claude-code = { route = "claude.interaction", alignment = "aligned" }
+antigravity-cli = { route = "agy.turn", alignment = "aligned" }
 
 [[signal]]
 id = "task.model_steps"
@@ -688,6 +741,7 @@ requires = ["task_boundary", "model_outcome"]
 codex = { route = "codex.sampling", alignment = "differs", note = "`run_sampling_request` spans whose `turn_id` is the task." }
 oh-my-pi = { route = "omp.chat", alignment = "differs", note = "Every chat span in the run's trace, including subagents and advisors." }
 claude-code = { route = "claude.llm_request", alignment = "differs", note = "`claude_code.llm_request` spans in the interaction's trace." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "`chat` spans in the turn's trace." }
 
 # Caveat: Codex CLI TUI turns omit `codex.turn.token_usage.*` (~55% below usage totals).
 [[signal]]
@@ -702,6 +756,7 @@ requires = ["task_boundary", "reasoning_usage"]
 codex = { route = "codex.turn", alignment = "differs", note = "`codex.turn.token_usage.reasoning_output_tokens`; Codex CLI TUI turns often omit token usage." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Summed over every chat in the run's trace." }
 claude-code = { route = "hook.turn_stop", alignment = "differs", note = "Thinking tokens summed over the turn's assistant messages by the `Stop` hook. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { alignment = "not emitted", note = "Interactive `transcript.jsonl` and hooks do not expose `thinking_tokens` (tracked upstream in antigravity-cli#366)." }
 
 [[signal]]
 id = "task.delegations"
@@ -715,6 +770,7 @@ requires = ["task_boundary", "delegation"]
 codex = { route = "codex.agent_spawn", alignment = "differs", note = "Subagent spawns (`codex.agent_communication`) sent from the turn's thread during the turn; the subagent threads still also appear as separate tasks." }
 oh-my-pi = { route = "omp.subagent", alignment = "aligned", note = "`invoke_agent <agent>` spans in the trace, advisors excluded." }
 claude-code = { route = "hook.subagent_start", alignment = "aligned", note = "`SubagentStart` hook events with the task's prompt ID. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { route = "agy.subagent", alignment = "aligned", note = "`execute_tool invoke_subagent` spans in the turn's trace." }
 
 [[signal]]
 id = "tools.calls"
@@ -728,6 +784,7 @@ requires = ["tool_calls"]
 codex = { route = "codex.tool_result", alignment = "aligned" }
 oh-my-pi = { route = "omp.execute_tool", alignment = "aligned" }
 claude-code = { route = "claude.tool_result", alignment = "aligned" }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 [[signal]]
 id = "tools.failure_rate"
@@ -741,6 +798,7 @@ requires = ["tool_calls"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "`success=false` or a non-zero `x.exit_code`; Codex reports success=true for non-zero exits, so the exit code wins." }
 oh-my-pi = { route = "omp.execute_tool", alignment = "aligned", note = "`pi.gen_ai.tool.status` error; aborted calls count in the denominator only. Status `blocked` (a jev-guard policy refusal) is the separate outcome `policy_blocked`: it is not a tool failure and stays out of the denominator." }
 claude-code = { route = "claude.tool_result", alignment = "aligned", note = "`success=false`." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`agy.tool.status = 'error'` or span `has_error`." }
 
 [[signal]]
 id = "tools.failure_signature"
@@ -754,6 +812,7 @@ requires = ["tool_calls", "tool_failure"]
 codex = { route = "codex.tool_result", alignment = "aligned", note = "`x.failure_signature`: most specific diagnostic line of the output." }
 oh-my-pi = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line of the `tool_result` error text from the `tool_failure` hook; from the deploy date. The first error-like line of the span status message before." }
 claude-code = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line of the `PostToolUseFailure` error; before the hooks, and when the hook has no error text, the `error_type` class." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`agy.error.signature` normalized by `agy-otel` from `PostToolUse` `error`." }
 
 # Caveat: Only ~54% of Codex CLI tool calls fall inside an exported turn span (vs 93% app-server, 99.7% exec).
 [[signal]]
@@ -768,6 +827,7 @@ requires = ["task_boundary", "tool_calls"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "Call → task by session and the turn span that contains the call time; calls outside a user turn are unattributed." }
 oh-my-pi = { route = "omp.execute_tool", alignment = "aligned", note = "Call → root run of the same trace." }
 claude-code = { route = "claude.tool_result", alignment = "aligned", note = "Call → interaction of the same trace." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "Call → root `invoke_agent` of the same trace." }
 
 [[signal]]
 id = "tools.repeats"
@@ -781,6 +841,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "aligned", note = "`x.arguments_hash` over the raw arguments." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Hash of the canonical tool arguments from the `tool_call` hook, joined by tool call ID. From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Hash of the canonical `tool_input` from the `PreToolUse` hook, joined by `tool_use_id`. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`agy.tool.args_hash` computed by `agy-otel` from `PostToolUse` arguments." }
 
 [[signal]]
 id = "tools.loops"
@@ -794,6 +855,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "aligned", note = "Ordered by call time within the task." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Argument hash from the `tool_call` hook. From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Argument hash from the `PreToolUse` hook. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`agy.tool.args_hash` ordered by call time within the turn." }
 
 # Caveat: Claude Code interrupts/steers are inferred from hook timing and not yet live-tested (queued prompts may start a new interaction).
 [[signal]]
@@ -809,6 +871,7 @@ codex = { route = "codex.interrupt", alignment = "aligned", note = "The turn's `
 codex_exec = { alignment = "not applicable", note = "Headless: no user can interrupt." }
 oh-my-pi = { route = "omp.run", alignment = "differs", note = "The run has an aborted chat stop reason (`stop_reason.aborted.count > 0`)." }
 claude-code = { route = "hook.prompt_submitted", alignment = "differs", note = "Inferred: the task's prompt reached the `UserPromptSubmit` hook but no `Stop` or `StopFailure` followed (Claude Code runs no Stop hook on a user interrupt). From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { route = "agy.turn", alignment = "aligned", note = "`agy.interrupted` from `Stop` (`terminationReason = USER_CANCELED`)." }
 
 [[signal]]
 id = "friction.steer"
@@ -823,6 +886,7 @@ codex = { route = "codex.steer", alignment = "aligned", note = "The turn's `turn
 codex_exec = { alignment = "not applicable", note = "Headless: no user can steer." }
 oh-my-pi = { route = "hook.steer", alignment = "differs", note = "The `input` hook fired while the run was active. From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.prompt_submitted", alignment = "differs", note = "Inferred: another prompt reached the `UserPromptSubmit` hook while the interaction was running. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI hooks do not emit a mid-turn steer event." }
 
 [[signal]]
 id = "friction.error"
@@ -836,6 +900,7 @@ requires = ["task_boundary", "model_outcome"]
 codex = { route = "codex.response_completed", alignment = "differs", note = "Inferred: the last response stream of the turn failed (`error.message` on `response.completed`); turn spans carry no terminal status." }
 oh-my-pi = { route = "omp.run", alignment = "aligned", note = "The run has an error chat stop reason." }
 claude-code = { route = "claude.llm_request", alignment = "differs", note = "Any LLM request in the interaction with an error or status ≥ 400." }
+antigravity-cli = { route = "agy.turn", alignment = "aligned", note = "`agy.errored` from `Stop` (`terminationReason = ERROR` or non-empty `error`)." }
 
 [[signal]]
 id = "friction.quick_follow_up"
@@ -850,6 +915,7 @@ codex = { route = "codex.turn", alignment = "aligned" }
 codex_exec = { alignment = "not applicable", note = "Headless one-shot runs: nobody can follow up." }
 oh-my-pi = { route = "omp.run", alignment = "aligned" }
 claude-code = { route = "claude.interaction", alignment = "aligned" }
+antigravity-cli = { route = "agy.turn", alignment = "aligned" }
 
 [[signal]]
 id = "friction.clean_completion"
@@ -864,6 +930,7 @@ codex = { route = "codex.turn", alignment = "differs", note = "Observes interrup
 codex_exec = { alignment = "not applicable", note = "Headless: follow-up is unobservable, so clean completion is NULL." }
 oh-my-pi = { route = "omp.run", alignment = "aligned", note = "Observes interrupt, error, and follow-up." }
 claude-code = { route = "claude.interaction", alignment = "differs", note = "Observes error and follow-up, and the inferred interrupt once the activity hooks cover the session." }
+antigravity-cli = { route = "agy.turn", alignment = "aligned", note = "Observes interrupt, error, and follow-up." }
 
 [[signal]]
 id = "friction.recovery"
@@ -877,6 +944,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "Operation = tool + command head + subcommand." }
 oh-my-pi = { route = "omp.execute_tool", alignment = "differs", note = "Operation = tool + command head + subcommand from the `tool_call` hook; tool name only before the hooks." }
 claude-code = { route = "claude.tool_result", alignment = "differs", note = "Operation = tool + command head + subcommand from the `PreToolUse` hook; tool + bash argv0 before the hooks." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Operation = tool + `agy.command.head` + `agy.command.sub`." }
 
 [[signal]]
 id = "guard.decisions"
@@ -890,6 +958,7 @@ requires = ["approvals"]
 codex = { route = "codex.tool_decision", alignment = "aligned", note = "`decision`, `source` (config or user)." }
 oh-my-pi = { route = "hook.approval", alignment = "differs", note = "`tool_approval_resolved` hook (approved or rejected, source user); omp's default mode approves without asking, so decisions are rare." }
 claude-code = { route = "claude.tool_decision", alignment = "aligned", note = "`decision`, `source`." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI has no post-approval user-decision hook." }
 
 [[signal]]
 id = "guard.rejections"
@@ -903,6 +972,7 @@ requires = ["approvals"]
 codex = { route = "codex.tool_decision", alignment = "aligned", note = "Sources are Config, User, and AutomatedReviewer (the approval reviewer model)." }
 oh-my-pi = { route = "hook.approval", alignment = "differs", note = "`tool_approval_resolved` with approved = false." }
 claude-code = { route = "claude.tool_decision", alignment = "aligned", note = "Sources are config and user_reject." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI has no post-approval user-decision hook." }
 
 [[signal]]
 id = "guard.sandbox"
@@ -916,6 +986,7 @@ requires = ["approvals"]
 codex = { route = "codex.sandbox_outcome", alignment = "aligned" }
 oh-my-pi = { alignment = "not emitted", note = "omp has no sandbox, so there is no outcome to observe." }
 claude-code = { alignment = "not emitted", note = "Claude Code emits no sandbox outcome, and no hook sees one." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI emits no sandbox outcome hook." }
 
 [[signal]]
 id = "guard.gate_bypass"
@@ -929,6 +1000,7 @@ requires = ["tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "aligned", note = "`x.gate_bypass`, matched over the whole argument text before it is discarded, so commands nested in JavaScript `exec` code are covered." }
 oh-my-pi = { route = "hook.tool_call", alignment = "aligned", note = "`gate_bypass` matched over the arguments by the `tool_call` hook. From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "aligned", note = "`gate_bypass` matched over `tool_input` by the `PreToolUse` hook. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`agy.command.gate_bypass` matched over `run_command` arguments by `agy-otel`." }
 
 [[signal]]
 id = "guard.command_churn"
@@ -942,6 +1014,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "Targets are `apply_patch` files, `path` arguments, and path-like command arguments (inferred from tokens with a slash or a known file extension)." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Targets from the `tool_call` hook (edit paths, `path` arguments, path-like command arguments). From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Targets from the `PreToolUse` hook (`file_path`, edit paths, path-like command arguments). From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Targets from `agy.tool.targets` (`Path`/`TargetFile` arguments, home as ~)." }
 
 # Caveat: Verification `command_shape` / `verification_kinds` / gate-run flag are populated from 2026-10-12 (`f563c3d`); earlier hook rows are omitted rather than read as zero.
 [[signal]]
@@ -956,6 +1029,7 @@ requires = ["tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "`x.verification_kinds` classified from the command in the projection. Outcome is the exit code when it parsed (about half of calls), else the success flag; recomputed for the rows SigNoz still retains." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "`verification_kinds` classified by the `tool_call` hook; the outcome is the `execute_tool` span status. From the deploy date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "`verification_kinds` classified by the `PreToolUse` hook; the outcome is the `tool_result` success flag. From the deploy date; earlier rows have no value." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`agy.command.verification_kinds` classified by `agy-otel` on `run_command`." }
 
 [[signal]]
 id = "guard.verification_caught"
@@ -969,6 +1043,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "Kinds and outcomes as for verification runs; calls outside a user turn are unattributed." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Kinds from the `tool_call` hook, outcome from the `execute_tool` span; call → root run of the same trace. From the deploy date." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Kinds from the `PreToolUse` hook, outcome from `tool_result`; call → interaction of the same trace. From the deploy date." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Kinds and outcome from `execute_tool` spans in the turn's trace." }
 
 [[signal]]
 id = "guard.policy_blocked"
@@ -982,6 +1057,7 @@ requires = ["tool_calls"]
 codex = { alignment = "not applicable", note = "Codex has no jev-guard policy refusal status; tool denials appear under approval decisions and sandbox outcomes." }
 oh-my-pi = { route = "omp.execute_tool", alignment = "aligned", note = "`execute_tool` spans with `pi.gen_ai.tool.status = 'blocked'` (jev-guard policy refusals)." }
 claude-code = { alignment = "not applicable", note = "Claude Code has no jev-guard policy refusal status; tool denials appear under approval decisions." }
+antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI has no jev-guard policy refusal status." }
 
 [[signal]]
 id = "provider.calls"
@@ -995,6 +1071,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.response_completed", alignment = "differs", note = "One per response stream (`response.completed`), including failed streams; not a logical request." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Chat spans." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "LLM request spans." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`chat` spans emitted by `agy-otel` from `transcript.jsonl`." }
 
 [[signal]]
 id = "provider.error_rate"
@@ -1008,6 +1085,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.response_completed", alignment = "differs", note = "Stream level: a non-empty `error.message` on `response.completed`." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Span error status; `error.type = aborted` is a user cancellation and is excluded." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "Span error or `success=false`." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "Span error status; `CANCELED` steps are excluded as user cancellations." }
 
 [[signal]]
 id = "provider.stream_disconnects"
@@ -1021,6 +1099,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.response_completed", alignment = "aligned", note = "`error.message` starting 'stream disconnected before completion'." }
 oh-my-pi = { alignment = "not emitted", note = "Chat spans record errors but not stream state; guessing from error text would not be the same signal." }
 claude-code = { alignment = "not emitted", note = "Requests record errors but not stream state; guessing from error text would not be the same signal." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI hooks do not expose stream-disconnect state." }
 
 [[signal]]
 id = "provider.latency"
@@ -1034,6 +1113,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.handle_responses", alignment = "aligned", note = "Attempt start (`try_run_sampling_request`) to usage-bearing `handle_responses` end (via `receiving_stream`); unmatched calls yield NULL." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Chat span duration." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "LLM request span duration." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Wall-clock duration from `PreInvocation` to `PLANNER_RESPONSE.created_at`." }
 
 [[signal]]
 id = "provider.ttft"
@@ -1047,6 +1127,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.response_completed", alignment = "aligned", note = "`ttft_ms` on `response.completed`." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.response.time_to_first_chunk` (seconds)." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "`ttft_ms`." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI hooks and `transcript.jsonl` do not expose time to first token." }
 
 [[signal]]
 id = "provider.throughput"
@@ -1060,6 +1141,7 @@ requires = ["model_usage", "model_outcome"]
 codex = { route = "codex.handle_responses", alignment = "aligned", note = "Attempt start (`try_run_sampling_request`) to usage-bearing `handle_responses` end." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "claude.llm_request", alignment = "aligned" }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Output tokens over `PreInvocation`-to-`PLANNER_RESPONSE` wall duration." }
 
 [[signal]]
 id = "provider.generation_rate"
@@ -1073,6 +1155,7 @@ requires = ["model_usage", "model_outcome"]
 codex = { route = "codex.handle_responses", alignment = "differs", note = "Diagnostic only: hidden reasoning tokens are included in `output_tokens` while TTFT measures time to first visible token, overstating post-TTFT generation rate." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "claude.llm_request", alignment = "aligned" }
+antigravity-cli = { alignment = "not emitted", note = "Requires TTFT, which Antigravity CLI hooks do not expose." }
 
 [[signal]]
 id = "provider.retries"
@@ -1086,6 +1169,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.try_sampling", alignment = "differs", note = "`try_run_sampling_request` spans beyond one per `run_sampling_request`." }
 oh-my-pi = { route = "hook.retry", alignment = "differs", note = "`auto_retry_start` hook events: one per retry of a failed chat. From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "`attempt` > 1 on LLM requests, plus `api_retries_exhausted`." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI hooks do not emit per-attempt retry events." }
 
 [[signal]]
 id = "provider.unknown_outcomes"
@@ -1099,6 +1183,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.response_completed", alignment = "differs", note = "Every response stream has an outcome (error message or completion), so Codex has no unknown calls." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "No `gen_ai.response.finish_reasons`." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "No `success` attribute." }
+antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "Empty `agy.step_status`." }
 
 [[signal]]
 id = "provider.model_conformance"
@@ -1112,6 +1197,7 @@ requires = ["model_identity"]
 codex = { alignment = "not emitted", note = "Codex reports only the requested model: neither its telemetry, its hooks, nor its transcript name the served model." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.request.model` vs `gen_ai.response.model`." }
 claude-code = { alignment = "not emitted", note = "LLM request spans carry only the requested model." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "`gen_ai.request.model` vs `gen_ai.response.model` (`auto` request model differs from served model)." }
 
 [[signal]]
 id = "recur.targets"
@@ -1125,6 +1211,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "`x.targets`: `apply_patch` files, `path` arguments, and path-like command arguments (inferred), home as ~." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Targets from the `tool_call` hook, home as ~. From the activity hooks' install date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Targets from the `PreToolUse` hook, home as ~. From the activity hooks' install date; earlier rows have no value." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`agy.tool.targets`, home as ~." }
 
 [[signal]]
 id = "recur.signatures"
@@ -1138,6 +1225,7 @@ requires = ["task_boundary", "tool_calls", "tool_failure"]
 codex = { route = "codex.tool_result", alignment = "aligned" }
 oh-my-pi = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line of the `tool_result` error from the `tool_failure` hook; from the deploy date, span status message before." }
 claude-code = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line from the `PostToolUseFailure` hook; the `error_type` class before the hooks." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 [[signal]]
 id = "recur.actionable"
@@ -1151,6 +1239,7 @@ requires = ["task_boundary", "tool_calls", "tool_failure"]
 codex = { route = "codex.tool_result", alignment = "aligned" }
 oh-my-pi = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line of the `tool_result` error from the `tool_failure` hook; from the deploy date, span status message before." }
 claude-code = { route = "hook.tool_failure", alignment = "differs", note = "Most specific diagnostic line from the `PostToolUseFailure` hook; the `error_type` class before the hooks." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 [[signal]]
 id = "intent.labelled"
@@ -1164,6 +1253,7 @@ requires = ["session_identity", "task_boundary", "prompt_text"]
 codex = { route = "codex.user_prompt", alignment = "aligned", note = "`codex.user_prompt` text (`log_user_prompt = true`). Labelled from the prompt export's start (2026-09-30); earlier prompts were exported redacted." }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "omp exports no prompt event; the activity extension sends `omp.user_prompt` on `before_agent_start`. Labelled from the prompt export's start (2026-09-30); earlier prompts were exported redacted." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned", note = "`user_prompt` text (`OTEL_LOG_USER_PROMPTS=1`). Labelled from the prompt export's start (2026-09-30); earlier prompts were exported redacted." }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "intent.task_type"
@@ -1177,6 +1267,7 @@ requires = ["session_identity", "task_boundary", "prompt_text"]
 codex = { route = "codex.user_prompt", alignment = "aligned" }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "intent.corrected"
@@ -1191,6 +1282,7 @@ codex = { route = "codex.user_prompt", alignment = "aligned" }
 codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt." }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "intent.correction_kind"
@@ -1205,6 +1297,7 @@ codex = { route = "codex.user_prompt", alignment = "aligned" }
 codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt." }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "intent.frustration"
@@ -1219,6 +1312,7 @@ codex = { route = "codex.user_prompt", alignment = "aligned" }
 codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt." }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "intent.effort_payoff"
@@ -1233,6 +1327,7 @@ codex = { route = "codex.user_prompt", alignment = "aligned" }
 codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt, so neither rate applies; their labelled tasks still count in Tasks." }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "intervene.findings"
@@ -1265,5 +1360,5 @@ scope = "system"
 id = "intervene.rule_adherence"
 view = "interventions"
 title = "Rule adherence"
-missing = ["oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code"]
+missing = ["oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code", "antigravity-cli"]
 reason = "No producer emits rule triggers. Each applied intervention is instead evaluated against its own structured success metric (Post-intervention recurrence)."

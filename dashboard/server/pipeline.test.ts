@@ -604,6 +604,8 @@ describe("pipeline calculations come from the server", () => {
     expect(
       sql.split("{harness:String} = '' OR harness = {harness:String}").length,
     ).toBeGreaterThan(4);
+    expect(sql).toContain("serviceName = 'antigravity-cli'");
+    expect(sql).toContain("agy.usage.uncached_input_tokens");
   });
 
   test("sanitization totals violations per table with an All row", async () => {

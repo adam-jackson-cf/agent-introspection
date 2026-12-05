@@ -64,6 +64,32 @@ WHERE harness = 'oh-my-pi'
     AND attrs_string['gen_ai.conversation.id'] != ''
     AND attrs_string['gen_ai.request.model'] != ''
     AND mapContains(attrs_number, 'gen_ai.usage.input_tokens')
+    AND (attrs_number['gen_ai.usage.input_tokens'] > 0 OR attrs_number['gen_ai.usage.output_tokens'] > 0)
+UNION ALL
+SELECT
+    ts,
+    harness,
+    attrs_string['gen_ai.conversation.id'],
+    'Google',
+    if(attrs_string['gen_ai.request.model'] != '', attrs_string['gen_ai.request.model'], attrs_string['gen_ai.response.model']),
+    attrs_string['gen_ai.response.model'],
+    if(attrs_string['agy.request.reasoning.effort'] = '', 'unset', attrs_string['agy.request.reasoning.effort']),
+    if(
+        mapContains(attrs_number, 'agy.usage.uncached_input_tokens'),
+        attrs_number['gen_ai.usage.input_tokens'],
+        attrs_number['gen_ai.usage.input_tokens'] + if(mapContains(attrs_number, 'gen_ai.usage.cache_read.input_tokens'), attrs_number['gen_ai.usage.cache_read.input_tokens'], 0)
+    ),
+    if(mapContains(attrs_number, 'gen_ai.usage.cache_read.input_tokens'), attrs_number['gen_ai.usage.cache_read.input_tokens'], 0),
+    CAST(NULL, 'Nullable(Float64)'),
+    attrs_number['gen_ai.usage.output_tokens'],
+    CAST(NULL, 'Nullable(Float64)'),
+    span_id
+FROM introspection.spans FINAL
+WHERE harness = 'antigravity-cli'
+    AND attrs_string['gen_ai.operation.name'] = 'chat'
+    AND attrs_string['gen_ai.conversation.id'] != ''
+    AND (attrs_string['gen_ai.request.model'] != '' OR attrs_string['gen_ai.response.model'] != '')
+    AND mapContains(attrs_number, 'gen_ai.usage.input_tokens')
     AND (attrs_number['gen_ai.usage.input_tokens'] > 0 OR attrs_number['gen_ai.usage.output_tokens'] > 0);
 
 CREATE OR REPLACE VIEW introspection.task_outcomes AS
@@ -296,10 +322,68 @@ WITH
             AND i.name = 'claude_code.interaction'
             AND i.attrs_string['session.id'] != ''
     ),
+    agy_chats AS (
+        SELECT
+            trace_id,
+            parent_span_id,
+            attrs_string['agy.request.reasoning.effort'] AS effort_raw,
+            attrs_string['gen_ai.response.model'] AS response_model,
+            attrs_number['gen_ai.usage.output_tokens'] AS output_tokens
+        FROM introspection.spans FINAL
+        WHERE harness = 'antigravity-cli' AND attrs_string['gen_ai.operation.name'] = 'chat'
+    ),
+    agy_trace_usage AS (
+        SELECT
+            trace_id,
+            sum(output_tokens) AS output_tokens,
+            count() AS model_steps,
+            topK(1)(response_model)[1] AS response_model,
+            groupUniqArrayIf(effort_raw, effort_raw != '') AS efforts
+        FROM agy_chats
+        GROUP BY trace_id
+    ),
+    agy_delegations AS (
+        SELECT trace_id, count() AS delegations
+        FROM introspection.spans FINAL
+        WHERE harness = 'antigravity-cli' AND name = 'execute_tool invoke_subagent'
+        GROUP BY trace_id
+    ),
+    agy_tasks AS (
+        SELECT
+            r.ts AS start_ts,
+            r.ts + toIntervalNanosecond(r.duration_ns) AS end_ts,
+            r.harness AS harness,
+            r.attrs_string['gen_ai.conversation.id'] AS session_id,
+            r.span_id AS task_id,
+            'Google' AS provider,
+            coalesce(nullIf(r.attrs_string['gen_ai.request.model'], ''), u.response_model) AS model,
+            multiIf(
+                r.attrs_string['agy.request.reasoning.effort'] != '', r.attrs_string['agy.request.reasoning.effort'],
+                length(u.efforts) = 0, 'unset',
+                length(u.efforts) > 1, 'mixed',
+                u.efforts[1]
+            ) AS effort,
+            r.duration_ns / 1e9 AS duration_seconds,
+            toNullable(u.output_tokens) AS output_tokens,
+            CAST(NULL, 'Nullable(Float64)') AS reasoning_tokens,
+            toUInt64(u.model_steps) AS model_steps,
+            toUInt64(d.delegations) AS delegations,
+            toNullable(toUInt8(r.attrs_bool['agy.interrupted'])) AS interrupted,
+            toNullable(toUInt8(r.has_error OR r.attrs_bool['agy.errored'])) AS errored,
+            CAST(NULL, 'Nullable(UInt8)') AS steered
+        FROM introspection.spans AS r FINAL
+        LEFT JOIN agy_trace_usage AS u ON u.trace_id = r.trace_id
+        LEFT JOIN agy_delegations AS d ON d.trace_id = r.trace_id
+        WHERE r.harness = 'antigravity-cli'
+            AND r.name = 'invoke_agent'
+            AND r.parent_span_id = ''
+            AND r.attrs_string['gen_ai.conversation.id'] != ''
+    ),
     tasks AS (
         SELECT * FROM codex_tasks
         UNION ALL SELECT * FROM omp_tasks
         UNION ALL SELECT * FROM claude_tasks
+        UNION ALL SELECT * FROM agy_tasks
     )
 SELECT
     *,
@@ -576,7 +660,30 @@ SELECT
     CAST(NULL, 'Nullable(UInt8)'),
     span_id
 FROM introspection.spans FINAL
-WHERE harness = 'claude-code' AND name = 'claude_code.llm_request';
+WHERE harness = 'claude-code' AND name = 'claude_code.llm_request'
+UNION ALL
+SELECT
+    ts,
+    harness,
+    attrs_string['gen_ai.conversation.id'],
+    'Google',
+    if(attrs_string['gen_ai.request.model'] != '', attrs_string['gen_ai.request.model'], attrs_string['gen_ai.response.model']),
+    attrs_string['gen_ai.response.model'],
+    multiIf(
+        upper(attrs_string['agy.step_status']) = 'CANCELED', 'cancelled',
+        has_error OR upper(attrs_string['agy.step_status']) IN ('ERROR', 'FAILED'), 'failed',
+        attrs_string['agy.step_status'] = '', 'unknown',
+        'succeeded'
+    ),
+    if(has_error OR upper(attrs_string['agy.step_status']) IN ('ERROR', 'FAILED'), if(status_message = '', 'error', status_message), ''),
+    toNullable(duration_ns / 1e9),
+    CAST(NULL, 'Nullable(Float64)'),
+    toNullable(attrs_number['gen_ai.usage.output_tokens']),
+    CAST(NULL, 'Nullable(UInt16)'),
+    CAST(NULL, 'Nullable(UInt8)'),
+    span_id
+FROM introspection.spans FINAL
+WHERE harness = 'antigravity-cli' AND attrs_string['gen_ai.operation.name'] = 'chat';
 
 CREATE OR REPLACE VIEW introspection.model_call_attempts AS
 SELECT
@@ -619,14 +726,14 @@ CREATE OR REPLACE VIEW introspection.tool_calls AS
 SELECT
     * EXCEPT (stored_signature, stored_hash, windowed_signature),
     multiIf(
-        lower(tool) IN ('bash', 'exec_command', 'exec', 'shell', 'local_shell', 'write_stdin', 'run', 'js'), 'shell',
-        lower(tool) IN ('read', 'view_image', 'lsp', 'lsp_evidence_bind'), 'read',
-        lower(tool) IN ('edit', 'write', 'multiedit', 'apply_patch', 'notebookedit'), 'edit',
+        lower(tool) IN ('bash', 'exec_command', 'exec', 'shell', 'local_shell', 'write_stdin', 'run', 'js', 'run_command'), 'shell',
+        lower(tool) IN ('read', 'read_file', 'view_file', 'view_image', 'lsp', 'lsp_evidence_bind'), 'read',
+        lower(tool) IN ('edit', 'edit_file', 'write', 'write_file', 'multiedit', 'apply_patch', 'notebookedit'), 'edit',
         lower(tool) IN ('grep', 'glob', 'find', 'ls'), 'search',
         lower(tool) IN ('eval'), 'eval',
-        lower(tool) IN ('web_search', 'webfetch', 'websearch', 'fetch'), 'web',
-        lower(tool) IN ('task', 'agent', 'spawn_agent', 'send_message', 'send_message_to_thread', 'followup_task', 'hub'), 'delegate',
-        startsWith(tool, 'mcp__') OR mcp_server != '', 'mcp',
+        lower(tool) IN ('web_search', 'search_web', 'webfetch', 'websearch', 'fetch'), 'web',
+        lower(tool) IN ('task', 'agent', 'spawn_agent', 'invoke_subagent', 'send_message', 'send_message_to_thread', 'followup_task', 'hub'), 'delegate',
+        startsWith(tool, 'mcp__') OR lower(tool) = 'call_mcp_tool' OR mcp_server != '', 'mcp',
         lower(tool)
     ) AS tool_family,
     substringUTF8(windowed_signature, 1, 80) AS failure_signature,
@@ -814,6 +921,41 @@ FROM (
         GROUP BY trace_id
     ) AS i ON i.interaction_trace = l.trace_id
     WHERE l.harness = 'claude-code' AND l.event_name = 'tool_result'
+    UNION ALL
+    SELECT
+        ts,
+        harness,
+        attrs_string['gen_ai.conversation.id'],
+        attrs_string['gen_ai.tool.call.id'],
+        attrs_string['gen_ai.tool.name'],
+        multiIf(
+            has_error OR attrs_string['agy.tool.status'] = 'error', 'failed',
+            attrs_string['agy.tool.status'] = 'ok', 'succeeded',
+            'unknown'
+        ),
+        CAST(NULL, 'Nullable(Float64)'),
+        toNullable(duration_ns / 1e6),
+        attrs_string['agy.command.head'],
+        attrs_string['agy.command.sub'],
+        toUInt8(attrs_bool['agy.command.gate_bypass']),
+        JSONExtract(if(attrs_string['agy.tool.targets'] = '', '[]', attrs_string['agy.tool.targets']), 'Array(String)'),
+        if(has_error OR attrs_string['agy.tool.status'] = 'error', coalesce(nullIf(attrs_string['agy.error.signature'], ''), status_message), ''),
+        if(has_error OR attrs_string['agy.tool.status'] = 'error', coalesce(nullIf(attrs_string['agy.error.signature_hash'], ''), attrs_string['x.status_hash']), ''),
+        attrs_string['agy.tool.args_hash'],
+        attrs_string['agy.tool.mcp_server'],
+        r.root_span,
+        attrs_string['agy.tool.workdir'],
+        JSONExtract(if(attrs_string['agy.command.verification_kinds'] = '', '[]', attrs_string['agy.command.verification_kinds']), 'Array(String)'),
+        toUInt8(attrs_bool['agy.command.gate_run']),
+        toUInt8(mapContains(attrs_string, 'agy.command.verification_kinds'))
+    FROM introspection.spans FINAL
+    LEFT JOIN (
+        SELECT trace_id AS root_trace, any(span_id) AS root_span
+        FROM introspection.spans FINAL
+        WHERE harness = 'antigravity-cli' AND name = 'invoke_agent' AND parent_span_id = ''
+        GROUP BY trace_id
+    ) AS r ON r.root_trace = trace_id
+    WHERE harness = 'antigravity-cli' AND name LIKE 'execute_tool %'
 )
 );
 
@@ -882,7 +1024,31 @@ SELECT
     'user',
     attrs_string['tool_name']
 FROM introspection.hook_events FINAL
-WHERE producer = 'omp' AND event_type = 'approval';
+WHERE producer = 'omp' AND event_type = 'approval'
+UNION ALL
+SELECT
+    ts,
+    harness,
+    attrs_string['gen_ai.conversation.id'],
+    span_id,
+    'interrupt',
+    attrs_string['agy.termination_reason'],
+    'user',
+    ''
+FROM introspection.spans FINAL
+WHERE harness = 'antigravity-cli' AND name = 'invoke_agent' AND attrs_bool['agy.interrupted']
+UNION ALL
+SELECT
+    ts,
+    harness,
+    attrs_string['gen_ai.conversation.id'],
+    '',
+    'prompt',
+    toString(attrs_number['agy.prompt_length']),
+    'user',
+    ''
+FROM introspection.logs FINAL
+WHERE harness = 'antigravity-cli' AND event_name = 'agy.user_prompt';
 
 CREATE OR REPLACE VIEW introspection.hook_rows AS
 SELECT

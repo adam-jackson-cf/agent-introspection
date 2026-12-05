@@ -289,6 +289,8 @@ FROM (
                 AND attributes_string['event.name'] = 'codex.user_prompt')
             OR (resource.`service.name`::String = 'oh-my-pi'
                 AND attributes_string['event.name'] = 'omp.user_prompt')
+            OR (resource.`service.name`::String = 'antigravity-cli'
+                AND attributes_string['event.name'] = 'agy.user_prompt')
         )
         AND attributes_string['prompt'] != ''
         AND NOT match(attributes_string['prompt'], '^[\\[<]?REDACTED[\\]>]?$')

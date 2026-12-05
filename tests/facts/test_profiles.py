@@ -30,7 +30,13 @@ def test_bundled_profiles_validate_and_cover_every_registry_harness() -> None:
 
     loaded = profiles.load_profiles(registry)
 
-    assert [profile.key for profile in loaded] == ["claude-code", "codex", "omp", "opencode"]
+    assert [profile.key for profile in loaded] == [
+        "agy",
+        "claude-code",
+        "codex",
+        "omp",
+        "opencode",
+    ]
     registered = [profile for profile in loaded if profile.status == "registered"]
     covered = sorted(key for profile in registered for key in profile.registry_keys)
     assert covered == sorted(registry.harnesses)
@@ -50,6 +56,8 @@ def test_bundled_profiles_validate_and_cover_every_registry_harness() -> None:
         ("codex-app-server", "codex"),
         ("codex_cli_rs", "codex"),
         ("claude-code", "claude-code"),
+        ("agy", "agy"),
+        ("antigravity-cli", "agy"),
         ("opencode", "opencode"),
     ],
 )
