@@ -176,7 +176,7 @@ description = "`api_request` log, one per completed API request."
 id = "omp.chat"
 harnesses = ["oh-my-pi"]
 source = "spans"
-match = "attrs_string['gen_ai.operation.name'] = 'chat'"
+match = "attrs_string['gen_ai.operation.name'] = 'chat' AND NOT mapContains(attrs_string, 'agy.step_status')"
 description = "`chat` span (`gen_ai.operation.name = 'chat'`), one per model call, including subagents and advisors."
 
 [[route]]
@@ -190,7 +190,7 @@ description = "`session_task.turn` span, one per turn; `codex-auto-review` turns
 id = "omp.run"
 harnesses = ["oh-my-pi"]
 source = "spans"
-match = "name = 'invoke_agent' AND parent_span_id = ''"
+match = "name = 'invoke_agent' AND parent_span_id = '' AND NOT mapContains(attrs_bool, 'agy.interrupted')"
 description = "Root `invoke_agent` span, one per user-initiated agent run."
 
 [[route]]
@@ -242,7 +242,7 @@ description = "`codex.tool_result` log with normalized `x.*` command fields; raw
 id = "omp.execute_tool"
 harnesses = ["oh-my-pi"]
 source = "spans"
-match = "name LIKE 'execute_tool %'"
+match = "name LIKE 'execute_tool %' AND NOT mapContains(attrs_string, 'agy.tool.status')"
 description = "`execute_tool <tool>` span with `pi.gen_ai.tool.status` ok/error/aborted/blocked."
 
 [[route]]
@@ -404,21 +404,21 @@ description = "Activity hook `steer` (omp `input` while the agent is running)."
 id = "agy.chat"
 harnesses = ["antigravity-cli"]
 source = "spans"
-match = "attrs_string['gen_ai.operation.name'] = 'chat'"
+match = "attrs_string['gen_ai.operation.name'] = 'chat' AND mapContains(attrs_string, 'agy.step_status')"
 description = "`chat` span emitted by `agy-otel` from `transcript.jsonl` `PLANNER_RESPONSE`, one per model step."
 
 [[route]]
 id = "agy.turn"
 harnesses = ["antigravity-cli"]
 source = "spans"
-match = "name = 'invoke_agent' AND parent_span_id = ''"
+match = "name = 'invoke_agent' AND parent_span_id = '' AND mapContains(attrs_bool, 'agy.interrupted')"
 description = "Root `invoke_agent` span emitted by `agy-otel` (`PreInvocation` to `Stop`), one per turn."
 
 [[route]]
 id = "agy.execute_tool"
 harnesses = ["antigravity-cli"]
 source = "spans"
-match = "name LIKE 'execute_tool %'"
+match = "name LIKE 'execute_tool %' AND mapContains(attrs_string, 'agy.tool.status')"
 description = "`execute_tool <tool>` span emitted by `agy-otel` (`PreToolUse` to `PostToolUse`) with sanitized `agy.tool.*` and `agy.command.*` fields."
 
 [[route]]
@@ -426,7 +426,7 @@ id = "agy.subagent"
 expect = "events"
 harnesses = ["antigravity-cli"]
 source = "spans"
-match = "name = 'execute_tool invoke_subagent'"
+match = "name = 'execute_tool invoke_subagent' AND mapContains(attrs_string, 'agy.tool.status')"
 description = "`execute_tool invoke_subagent` span emitted by `agy-otel` for a delegated subagent call."
 
 [[route]]
@@ -459,6 +459,13 @@ harness = "oh-my-pi"
 source = "spans"
 match = "name LIKE 'moby.%' OR name LIKE 'build%' OR name LIKE 'load %' OR name LIKE 'remotes.docker.%' OR name IN ('HEAD /_ping', 'GET /v1.54/version', 'HTTP POST')"
 reason = "Inferred: Docker buildx spans inherit OTEL_SERVICE_NAME=oh-my-pi when omp runs docker builds. They are not agent telemetry."
+
+[[stray]]
+id = "agy.auxiliary_logs"
+harness = "antigravity-cli"
+source = "logs"
+match = "event_name IN ('agy.session_start', 'agy.model_response', 'agy.tool_result', 'agy.turn_stop')"
+reason = "Auxiliary lifecycle logs emitted by `agy-otel` alongside its primary GenAI spans (`invoke_agent`, `chat`, `execute_tool`); only `agy.user_prompt` is routed for prompt signals and labels."
 
 [[signal]]
 id = "pipeline.loader_refresh"

@@ -1146,6 +1146,78 @@ def test_clickhouse_antigravity_cli_views_project_spans_and_logs() -> None:
                 "detail": "USER_CANCELED",
             },
         ]
+
+        # Verify agy and omp GenAI SemConv routes stay disjoint in both directions.
+        omp_trace = "c3" * 16
+        run(
+            f"INSERT INTO {db}.spans "
+            "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, "
+            "has_error, status_code, status_message, attrs_string, attrs_number, attrs_bool) "
+            "VALUES "
+            f"('oh-my-pi', toDateTime64('2026-12-01 10:05:00', 9, 'UTC'), '{omp_trace}', "
+            "'o-turn', '', 'invoke_agent', 1000, false, 'Ok', '', {}, {}, {}), "
+            f"('oh-my-pi', toDateTime64('2026-12-01 10:05:01', 9, 'UTC'), '{omp_trace}', "
+            "'o-chat', 'o-turn', 'chat claude', 1000, false, 'Ok', '', "
+            "{'gen_ai.operation.name': 'chat'}, {}, {}), "
+            f"('oh-my-pi', toDateTime64('2026-12-01 10:05:02', 9, 'UTC'), '{omp_trace}', "
+            "'o-tool', 'o-turn', 'execute_tool bash', 1000, false, 'Ok', '', "
+            "{'pi.gen_ai.tool.status': 'ok'}, {}, {})"
+        )
+        routes = {str(r["route"]): str(r["match"]) for r in facts.load_registry().routes}
+        agy_counts = {
+            name: int(
+                run(
+                    f"SELECT count() FROM {db}.spans FINAL "
+                    f"WHERE harness = 'antigravity-cli' AND ({routes[name]})"
+                ).strip()
+            )
+            for name in (
+                "agy.chat",
+                "agy.turn",
+                "agy.execute_tool",
+                "agy.subagent",
+                "omp.chat",
+                "omp.run",
+                "omp.execute_tool",
+                "omp.subagent",
+            )
+        }
+        assert agy_counts == {
+            "agy.chat": 3,
+            "agy.turn": 2,
+            "agy.execute_tool": 3,
+            "agy.subagent": 1,
+            "omp.chat": 0,
+            "omp.run": 0,
+            "omp.execute_tool": 0,
+            "omp.subagent": 0,
+        }
+        omp_counts = {
+            name: int(
+                run(
+                    f"SELECT count() FROM {db}.spans FINAL "
+                    f"WHERE harness = 'oh-my-pi' AND ({routes[name]})"
+                ).strip()
+            )
+            for name in (
+                "omp.chat",
+                "omp.run",
+                "omp.execute_tool",
+                "agy.chat",
+                "agy.turn",
+                "agy.execute_tool",
+                "agy.subagent",
+            )
+        }
+        assert omp_counts == {
+            "omp.chat": 1,
+            "omp.run": 1,
+            "omp.execute_tool": 1,
+            "agy.chat": 0,
+            "agy.turn": 0,
+            "agy.execute_tool": 0,
+            "agy.subagent": 0,
+        }
     finally:
         run(f"DROP DATABASE IF EXISTS {db} SYNC")
 
