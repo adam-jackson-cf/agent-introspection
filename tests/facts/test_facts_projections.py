@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import itertools
+import json
+import os
 import re
+import subprocess
 import urllib.error
+import uuid
 from datetime import UTC, datetime
 from email.message import Message
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_introspection import facts, hooks
+from agent_introspection import classify, facts, hooks
 from agent_introspection.config import AppConfig, ConfigurationError, parse_config
 from agent_introspection.facts import FactsError
 from tests.support.http_response import CannedResponse
@@ -696,26 +702,524 @@ def test_task_labels_view_reads_live_task_outcomes_for_sessions_older_than_snaps
     assert "task_outcomes_snapshot" not in sql
 
 
-def test_antigravity_cli_is_projected_across_loaders_and_core_views() -> None:
-    for template in ("select_spans.sql", "select_logs.sql"):
-        assert "'antigravity-cli'" in facts.render_select(template, "1")
+_CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
+_SANDBOX_STUB = Path(__file__).resolve().parents[1] / "sandbox" / "signoz-stub.sql"
 
-    usage = _view_sql("003_views.sql", "usage_events")
-    assert "WHERE harness = 'antigravity-cli'" in usage
-    assert "agy.usage.uncached_input_tokens" in usage
-    assert "agy.request.reasoning.effort" in usage
 
-    tasks = _view_sql("003_views.sql", "task_outcomes")
-    assert "WHERE harness = 'antigravity-cli'" in tasks
-    assert "agy_delegations" in tasks
+def _clickhouse_container() -> str:
+    container = os.environ.get(_CONTAINER_SETTING, "")
+    if not container:
+        raise RuntimeError(
+            f"{_CONTAINER_SETTING} names no ClickHouse container; run bash checks/run.sh install"
+        )
+    return container
 
-    model_calls = _view_sql("003_views.sql", "model_calls")
-    assert "WHERE harness = 'antigravity-cli'" in model_calls
 
-    tool_calls = _view_sql("003_views.sql", "tool_calls")
-    assert "WHERE harness = 'antigravity-cli'" in tool_calls
-    assert "agy.tool.args_hash" in tool_calls
+def _docker_clickhouse_runner(container: str) -> facts.SqlRunner:
+    def run(sql: str) -> str:
+        outputs: list[str] = []
+        for statement in facts.split_statements(sql):
+            result = subprocess.run(
+                ["docker", "exec", "-i", container, "clickhouse-client"],
+                input=statement,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise FactsError(result.stderr.strip() or f"exit {result.returncode}")
+            outputs.append(result.stdout)
+        return "".join(outputs)
 
-    user_signals = _view_sql("003_views.sql", "user_signals")
-    assert "WHERE harness = 'antigravity-cli'" in user_signals
-    assert "event_name = 'agy.user_prompt'" in user_signals
+    return run
+
+
+def _json_rows(run: facts.SqlRunner, sql: str) -> list[dict[str, Any]]:
+    out = run(f"{sql} FORMAT JSONEachRow").strip()
+    return [json.loads(line) for line in out.splitlines() if line]
+
+
+def _sql_map(values: dict[str, Any] | None, kind: str) -> str:
+    entries: list[str] = []
+    for key, value in (values or {}).items():
+        escaped_key = key.replace("'", "''")
+        if kind == "String":
+            escaped_val = str(value).replace("\\", "\\\\").replace("'", "''")
+            entries.append(f"'{escaped_key}', '{escaped_val}'")
+        elif kind == "Float64":
+            entries.append(f"'{escaped_key}', {float(value)}")
+        else:
+            entries.append(f"'{escaped_key}', {str(bool(value)).lower()}")
+    return f"CAST(map({', '.join(entries)}), 'Map(LowCardinality(String), {kind})')"
+
+
+@dataclasses.dataclass(frozen=True)
+class _AgySpan:
+    trace: str
+    span_id: str
+    parent: str
+    name: str
+    offset_s: int
+    dur_s: float
+    strings: dict[str, str] = dataclasses.field(default_factory=dict)
+    numbers: dict[str, float] = dataclasses.field(default_factory=dict)
+    bools: dict[str, bool] = dataclasses.field(default_factory=dict)
+    err: bool = False
+    msg: str = ""
+
+
+def _setup_antigravity_scratch_db(
+    run: facts.SqlRunner,
+    *,
+    base_ts: str,
+) -> str:
+    db = f"agy_proj_{uuid.uuid4().hex[:8]}"
+    stub_sql = _SANDBOX_STUB.read_text()
+    for statement in facts.split_statements(stub_sql):
+        run(statement)
+    for statement in facts.verify_statements(None, db):
+        run(statement)
+    for statement in facts.split_statements(stub_sql):
+        if statement.lstrip().upper().startswith("CREATE TABLE"):
+            run(statement.replace("signoz_traces.", f"{db}.").replace("signoz_logs.", f"{db}."))
+
+    t1, t2 = "a1" * 16, "b2" * 16
+
+    def span_tuple(spec: _AgySpan) -> str:
+        status = "Error" if spec.err else "Ok"
+        escaped_msg = spec.msg.replace("'", "''")
+        return (
+            f"({base_ts} + INTERVAL {spec.offset_s} SECOND, {int(spec.dur_s * 1_000_000_000)}, "
+            f"'{spec.trace}', '{spec.span_id}', '{spec.parent}', '{spec.name}', "
+            f"{str(spec.err).lower()}, '{status}', '{escaped_msg}', "
+            f"{_sql_map(spec.strings, 'String')}, {_sql_map(spec.numbers, 'Float64')}, "
+            f"{_sql_map(spec.bools, 'Bool')}, '{{}}', 'antigravity-cli')"
+        )
+
+    conv = {"gen_ai.conversation.id": "conv-a"}
+    c1 = span_tuple(
+        _AgySpan(
+            t1,
+            "c1",
+            "r1",
+            "chat gemini-3-pro",
+            1,
+            5,
+            strings={
+                **conv,
+                "gen_ai.operation.name": "chat",
+                "gen_ai.request.model": "gemini-3-pro",
+                "gen_ai.response.model": "gemini-3-pro",
+                "agy.request.reasoning.effort": "high",
+                "agy.step_status": "DONE",
+            },
+            numbers={
+                "gen_ai.usage.input_tokens": 1000,
+                "gen_ai.usage.cache_read.input_tokens": 400,
+                "agy.usage.uncached_input_tokens": 600,
+                "gen_ai.usage.output_tokens": 200,
+            },
+        )
+    )
+    rows = [
+        span_tuple(
+            _AgySpan(
+                t1,
+                "r1",
+                "",
+                "invoke_agent",
+                0,
+                60,
+                strings={**conv, "gen_ai.request.model": ""},
+                bools={"agy.interrupted": False},
+            )
+        ),
+        c1,
+        # Duplicate span row verifies ReplacingMergeTree deduplication.
+        c1,
+        span_tuple(
+            _AgySpan(
+                t1,
+                "c2",
+                "r1",
+                "chat gemini-3-pro",
+                20,
+                3,
+                strings={
+                    **conv,
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.response.model": "gemini-3-pro",
+                    "agy.step_status": "ERROR",
+                },
+                numbers={
+                    "gen_ai.usage.input_tokens": 300,
+                    "gen_ai.usage.cache_read.input_tokens": 100,
+                    "gen_ai.usage.output_tokens": 50,
+                },
+                err=True,
+                msg="RateLimitError: quota exhausted",
+            )
+        ),
+        span_tuple(
+            _AgySpan(
+                t1,
+                "t1",
+                "r1",
+                "execute_tool run_command",
+                8,
+                2,
+                strings={
+                    **conv,
+                    "gen_ai.tool.name": "run_command",
+                    "gen_ai.tool.call.id": "call-1",
+                    "agy.tool.status": "ok",
+                    "agy.command.head": "pytest",
+                    "agy.tool.args_hash": "h1",
+                    "agy.tool.targets": '["tests/a.py"]',
+                },
+            )
+        ),
+        span_tuple(
+            _AgySpan(
+                t1,
+                "t2",
+                "r1",
+                "execute_tool view_file",
+                12,
+                0.5,
+                strings={
+                    **conv,
+                    "gen_ai.tool.name": "view_file",
+                    "gen_ai.tool.call.id": "call-2",
+                    "agy.tool.status": "error",
+                    "agy.error.signature": "FileNotFoundError: missing.py",
+                    "agy.error.signature_hash": "e1",
+                    "agy.tool.args_hash": "h2",
+                },
+            )
+        ),
+        span_tuple(
+            _AgySpan(
+                t1,
+                "t3",
+                "r1",
+                "execute_tool invoke_subagent",
+                14,
+                4,
+                strings={
+                    **conv,
+                    "gen_ai.tool.name": "invoke_subagent",
+                    "gen_ai.tool.call.id": "call-3",
+                    "agy.tool.status": "ok",
+                    "agy.tool.args_hash": "h3",
+                },
+            )
+        ),
+        span_tuple(
+            _AgySpan(
+                t2,
+                "r2",
+                "",
+                "invoke_agent",
+                120,
+                10,
+                strings={
+                    **conv,
+                    "gen_ai.request.model": "gemini-3-flash",
+                    "agy.request.reasoning.effort": "low",
+                    "agy.termination_reason": "USER_CANCELED",
+                },
+                bools={"agy.interrupted": True},
+            )
+        ),
+        span_tuple(
+            _AgySpan(
+                t2,
+                "c3",
+                "r2",
+                "chat gemini-3-flash",
+                121,
+                2,
+                strings={
+                    **conv,
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.request.model": "gemini-3-flash",
+                    "agy.step_status": "CANCELED",
+                },
+                numbers={
+                    "gen_ai.usage.input_tokens": 0,
+                    "gen_ai.usage.output_tokens": 0,
+                },
+            )
+        ),
+    ]
+    run(
+        f"INSERT INTO {db}.distributed_signoz_index_v3 "
+        "(timestamp, duration_nano, trace_id, span_id, parent_span_id, name, has_error, "
+        "status_code_string, status_message, attributes_string, attributes_number, "
+        "attributes_bool, resource, serviceName) VALUES " + ",\n".join(rows)
+    )
+
+    def log_select(log_id: str, offset_s: int, prompt: str, length: int) -> str:
+        ts_ns = f"toUInt64(toUnixTimestamp64Nano({base_ts} + INTERVAL {offset_s} SECOND))"
+        escaped_prompt = prompt.replace("'", "''")
+        return (
+            f"SELECT {ts_ns}, {ts_ns}, '{log_id}', '', '', 'INFO', '', "
+            f"map('event.name', 'agy.user_prompt', 'gen_ai.conversation.id', 'conv-a', "
+            f"'prompt', '{escaped_prompt}'), "
+            f"map('agy.prompt_length', {float(length)}), "
+            "CAST(map(), 'Map(LowCardinality(String), Bool)'), "
+            "map('service.name', 'antigravity-cli'), "
+            """CAST('{"service":{"name":"antigravity-cli"}}', 'JSON')"""
+        )
+
+    run(
+        f"INSERT INTO {db}.distributed_logs_v2 "
+        "(timestamp, observed_timestamp, id, trace_id, span_id, severity_text, body, "
+        "attributes_string, attributes_number, attributes_bool, resources_string, resource) "
+        + " UNION ALL ".join([
+            log_select("p1", -2, "fix the failing test", 20),
+            log_select("p2", 118, "no stop that", 12),
+        ])
+    )
+
+    span_select = facts.render_select("select_spans.sql", "1").replace(
+        "signoz_traces.distributed_signoz_index_v3", f"{db}.distributed_signoz_index_v3"
+    )
+    log_select_sql = facts.render_select("select_logs.sql", "1").replace(
+        "signoz_logs.distributed_logs_v2", f"{db}.distributed_logs_v2"
+    )
+    run(f"INSERT INTO {db}.spans {span_select}")
+    run(f"INSERT INTO {db}.logs {log_select_sql}")
+    return db
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_antigravity_cli_views_project_spans_and_logs() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    db = _setup_antigravity_scratch_db(run, base_ts="toDateTime64('2026-12-01 10:00:00', 9, 'UTC')")
+    try:
+        usage = _json_rows(
+            run,
+            f"SELECT source_id, harness, session_id, model, effort, input_tokens, "
+            f"cached_input, output_tokens FROM {db}.usage_events ORDER BY ts",
+        )
+        assert usage == [
+            {
+                "source_id": "c1",
+                "harness": "antigravity-cli",
+                "session_id": "conv-a",
+                "model": "gemini-3-pro",
+                "effort": "high",
+                "input_tokens": 1000,
+                "cached_input": 400,
+                "output_tokens": 200,
+            },
+            {
+                "source_id": "c2",
+                "harness": "antigravity-cli",
+                "session_id": "conv-a",
+                "model": "gemini-3-pro",
+                "effort": "unset",
+                "input_tokens": 400,
+                "cached_input": 100,
+                "output_tokens": 50,
+            },
+        ]
+
+        tasks = _json_rows(
+            run,
+            f"SELECT task_id, session_id, model, effort, duration_seconds, output_tokens, "
+            f"toUInt32(model_steps) AS model_steps, toUInt32(delegations) AS delegations, "
+            f"interrupted, errored FROM {db}.task_outcomes ORDER BY start_ts",
+        )
+        assert tasks == [
+            {
+                "task_id": "r1",
+                "session_id": "conv-a",
+                "model": "gemini-3-pro",
+                "effort": "high",
+                "duration_seconds": 60,
+                "output_tokens": 250,
+                "model_steps": 2,
+                "delegations": 1,
+                "interrupted": 0,
+                "errored": 0,
+            },
+            {
+                "task_id": "r2",
+                "session_id": "conv-a",
+                "model": "gemini-3-flash",
+                "effort": "low",
+                "duration_seconds": 10,
+                "output_tokens": 0,
+                "model_steps": 1,
+                "delegations": 0,
+                "interrupted": 1,
+                "errored": 0,
+            },
+        ]
+
+        calls = _json_rows(
+            run,
+            f"SELECT source_id, model, outcome, error_class, output_tokens "
+            f"FROM {db}.model_calls ORDER BY ts",
+        )
+        assert calls == [
+            {
+                "source_id": "c1",
+                "model": "gemini-3-pro",
+                "outcome": "succeeded",
+                "error_class": "",
+                "output_tokens": 200,
+            },
+            {
+                "source_id": "c2",
+                "model": "gemini-3-pro",
+                "outcome": "failed",
+                "error_class": "RateLimitError: quota exhausted",
+                "output_tokens": 50,
+            },
+            {
+                "source_id": "c3",
+                "model": "gemini-3-flash",
+                "outcome": "cancelled",
+                "error_class": "",
+                "output_tokens": 0,
+            },
+        ]
+
+        tools = _json_rows(
+            run,
+            f"SELECT call_id, tool, tool_family, outcome, task_id, command_head, targets, "
+            f"arguments_hash, failure_signature FROM {db}.tool_calls ORDER BY ts",
+        )
+        assert tools == [
+            {
+                "call_id": "call-1",
+                "tool": "run_command",
+                "tool_family": "shell",
+                "outcome": "succeeded",
+                "task_id": "r1",
+                "command_head": "pytest",
+                "targets": ["tests/a.py"],
+                "arguments_hash": "h1",
+                "failure_signature": "",
+            },
+            {
+                "call_id": "call-2",
+                "tool": "view_file",
+                "tool_family": "read",
+                "outcome": "failed",
+                "task_id": "r1",
+                "command_head": "",
+                "targets": [],
+                "arguments_hash": "h2",
+                "failure_signature": "FileNotFoundError: missing.py",
+            },
+            {
+                "call_id": "call-3",
+                "tool": "invoke_subagent",
+                "tool_family": "delegate",
+                "outcome": "succeeded",
+                "task_id": "r1",
+                "command_head": "",
+                "targets": [],
+                "arguments_hash": "h3",
+                "failure_signature": "",
+            },
+        ]
+
+        signals = _json_rows(
+            run,
+            f"SELECT session_id, turn_id, signal, detail FROM {db}.user_signals ORDER BY ts",
+        )
+        assert signals == [
+            {"session_id": "conv-a", "turn_id": "", "signal": "prompt", "detail": "20"},
+            {"session_id": "conv-a", "turn_id": "", "signal": "prompt", "detail": "12"},
+            {
+                "session_id": "conv-a",
+                "turn_id": "r2",
+                "signal": "interrupt",
+                "detail": "USER_CANCELED",
+            },
+        ]
+    finally:
+        run(f"DROP DATABASE IF EXISTS {db} SYNC")
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    db = _setup_antigravity_scratch_db(
+        run, base_ts="toDateTime64(now('UTC') - INTERVAL 10 MINUTE, 9, 'UTC')"
+    )
+    try:
+
+        def scoped_run(sql: str) -> str:
+            return run(
+                sql.replace("signoz_logs.distributed_logs_v2", f"{db}.distributed_logs_v2").replace(
+                    "introspection.prompt_labels", f"{db}.prompt_labels"
+                )
+            )
+
+        def fake_post(body: bytes, _key: str) -> dict[str, Any]:
+            message = json.loads(body)["state"]["message"]
+            is_stop = "stop" in message
+            return {
+                "model": classify.JEV_PINNED_MODEL,
+                "answers": {
+                    "task_type": {
+                        "type": "choice",
+                        "choice": "continue" if is_stop else "bugfix",
+                        "confidence": 0.9,
+                    },
+                    "correction": {"type": "noul", "noul": 0.95 if is_stop else 0.05},
+                    "correction_kind": {
+                        "type": "choice",
+                        "choice": "wrong_approach" if is_stop else "none",
+                        "confidence": 0.85,
+                    },
+                    "sentiment": {
+                        "type": "score",
+                        "score": 0.5 if is_stop else 0.0,
+                        "probabilities": {"0": 0.6, "1": 0.3, "2": 0.1},
+                        "confidence": 0.8,
+                    },
+                },
+                "usage": {"cost": 0.00001},
+            }
+
+        result = classify.run(scoped_run, key=lambda: "k", post=fake_post)
+        assert (result["pending"], result["labelled"], result["failed"]) == (2, 2, 0)
+
+        labels = _json_rows(
+            run,
+            f"SELECT harness, session_id, task_id, task_type, labelled, corrected_next, "
+            f"correction_kind_next FROM {db}.task_labels ORDER BY start_ts",
+        )
+        assert labels == [
+            {
+                "harness": "antigravity-cli",
+                "session_id": "conv-a",
+                "task_id": "r1",
+                "task_type": "bugfix",
+                "labelled": 1,
+                "corrected_next": 1,
+                "correction_kind_next": "wrong_approach",
+            },
+            {
+                "harness": "antigravity-cli",
+                "session_id": "conv-a",
+                "task_id": "r2",
+                "task_type": "continue",
+                "labelled": 1,
+                "corrected_next": 0,
+                "correction_kind_next": "",
+            },
+        ]
+    finally:
+        run(f"DROP DATABASE IF EXISTS {db} SYNC")
