@@ -361,7 +361,7 @@ SELECT t.harness AS harness, t.session_id AS session_id, t.task_id AS task_id, t
 FROM ${T} AS t
 LEFT JOIN ${L} AS l ON l.harness = t.harness AND l.task_id = t.task_id
 LEFT JOIN failed_calls AS f ON f.harness = t.harness AND f.task_id = t.task_id
-WHERE ${inWindowOf("t", "start_ts")} AND (t.interrupted = 1 OR t.steered = 1 OR t.errored = 1)
+WHERE ${inWindowOf("t", "start_ts")} AND (t.interrupted = 1 OR t.errored = 1)
 ORDER BY t.start_ts DESC LIMIT 25`,
     where_to_look: `SELECT failure_class,
     uniqExact(harness, task_id) AS tasks, count() AS failures,
@@ -370,7 +370,7 @@ ORDER BY t.start_ts DESC LIMIT 25`,
 FROM ${C}
 WHERE (harness, task_id) IN (
         SELECT harness, task_id FROM ${T}
-        WHERE ${inWindow("start_ts")} AND (interrupted = 1 OR steered = 1 OR errored = 1)
+        WHERE ${inWindow("start_ts")} AND (interrupted = 1 OR errored = 1)
     )
     AND task_id != '' AND outcome = 'failed' AND failure_class != ''
     AND NOT match(failure_class, '${GENERIC_CLASS}')

@@ -476,7 +476,52 @@ def test_relabel_below_version_targets_older_versions_only_when_requested() -> N
     ch_relabel = FakeClickHouse()
     classify.run(ch_relabel, key=lambda: "k", relabel_below_version=2)
     assert "classifier_version >= 2" in ch_relabel.statements[0]
-    assert "maxIf(attempts, classifier_version >= 2)" in ch_relabel.statements[0]
+    assert f"question_version = '{classify.QUESTION_VERSION}'" in ch_relabel.statements[0]
+
+    ch_flag = FakeClickHouse()
+    classify.run(ch_flag, key=lambda: "k", relabel=True)
+    assert f"classifier_version >= {classify.CLASSIFIER_VERSION}" in ch_flag.statements[0]
+    assert f"question_version = '{classify.QUESTION_VERSION}'" in ch_flag.statements[0]
+
+
+def test_correction_kind_excludes_none_and_is_gated_by_correction_threshold() -> None:
+    assert "none" not in classify.CORRECTION_KINDS
+
+    below = jev_response()["answers"]
+    below["correction"] = {"type": "noul", "noul": 0.49}
+    below["correction_kind"] = {
+        "type": "choice",
+        "choice": "wrong_approach",
+        "confidence": 0.95,
+    }
+    labelled_below = classify.label(below, cost=0.0)
+    assert labelled_below["correction"] == pytest.approx(0.49)
+    assert labelled_below["correction_kind"] == ""
+
+    at = jev_response()["answers"]
+    at["correction"] = {"type": "noul", "noul": 0.5}
+    at["correction_kind"] = {"type": "choice", "choice": "missed_context", "confidence": 0.3}
+    labelled_at = classify.label(at, cost=0.0)
+    assert labelled_at["correction"] == pytest.approx(0.5)
+    assert labelled_at["correction_kind"] == "missed_context"
+
+
+def test_cli_classify_relabel_flag_and_inbox_schema_parity(tmp_path: Path) -> None:
+    from agent_introspection import inbox
+
+    assert inbox._STRUCTURES["prompt_labels"] == classify._PROMPT_LABELS_STRUCTURE
+
+    commands = KeyCommands(security=printed("k\n"))
+    ch = FakeClickHouse()
+    config = config_file(tmp_path)
+    config.write_text(
+        config.read_text() + '[labels]\nopenrouter_key_command = ["security", "-w"]\n'
+    )
+    argv = ["--config", str(config), "facts", "classify", "--days", "7", "--relabel"]
+    access = OpenRouterAccess(run_key_command=commands)
+    assert main(argv, openrouter=access, machine=clickhouse_machine(ch)) == 0
+    assert f"question_version = '{classify.QUESTION_VERSION}'" in ch.statements[0]
+    assert f"classifier_version >= {classify.CLASSIFIER_VERSION}" in ch.statements[0]
 
 
 def test_questions_satisfy_jev_q1_to_q20_invariants() -> None:

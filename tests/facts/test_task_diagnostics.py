@@ -112,6 +112,7 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "min_cache_rate",
     "cache_cliff",
     "usage_calls",
+    "cost_usd",
     # Time & Thinking
     "duration_seconds",
     "model_time_s",
@@ -136,6 +137,10 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "blind_edited_files",
     "test_file_edited",
     "edited_code",
+    "edited_source_code",
+    "edited_docs_config",
+    "edited_untargeted",
+    "verify_depth",
     "verified_after_last_edit",
     "last_verify_passed",
     "abandoned_red_verify",
@@ -170,7 +175,10 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "prompt_specificity",
     "complexity",
     "rework_severity_next",
-    # Deterministic archetype
+    # Hygiene & zero-leak decomposition + legacy archetype
+    "is_clean_interactive",
+    "behavioral_regime",
+    "outcome_state",
     "archetype",
 )
 
@@ -420,7 +428,15 @@ def test_tool_calls_view_adds_seven_diagnostic_columns() -> None:
     assert "coalesce(exit_code, -1) = 126" in view
     assert "coalesce(exit_code, -1) = 127" in view
     assert "coalesce(exit_code, -1) IN (124, 137)" in view
-    assert "coalesce(exit_code, -1) = 2" in view
+    # Bare exit_code = 2 must not trigger cli_usage without text match.
+    assert "coalesce(exit_code, -1) = 2" not in view
+    # no such file / enoent belongs in path_not_found for all tool families, not env_missing.
+    assert "match(failure_signature, '(?i)(no such file|enoent)')" in view
+    assert "cannot find module|enoent" not in view
+    # CC exit_code is wired from hf.hf_exit_code, and OMP read targets strip :line_range.
+    assert view.count("if(hf.hf_has_exit_code = 1, toNullable(hf.hf_exit_code)") == 2
+    assert "replaceRegexpOne(t, ':[0-9]+(?:-[0-9]+)?$', '')" in view
+    assert "AS root_session_id" in view
 
 
 @pytest.mark.parametrize(
@@ -538,6 +554,59 @@ def test_task_labels_view_preserves_legacy_columns_and_adds_v2_fields() -> None:
     assert "t.harness = 'codex_exec'" in sql
     assert "n.classifier_version >= 2" in sql
     assert "dateDiff('second', t.end_ts, n.next_ts)" in sql
+    assert "least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before" in sql
+    assert "INTERVAL 60 MINUTE" in sql
+    assert "INTERVAL 10 MINUTE" not in sql
+
+
+def test_p1_views_and_diagnostics_sql_invariants() -> None:
+    usage = _view_sql("003_views.sql", "usage_events")
+    for col in ("trace_id", "agent_id", "is_subagent"):
+        assert f"AS {col}" in usage
+
+    outcomes = _view_sql("003_views.sql", "task_outcomes")
+    assert "topK(1)(attrs_string['model'])" not in outcomes
+    assert "r.parent_span_id = ci.interaction_span" in outcomes
+    assert "r.attrs_string['agent_id'] = ''" in outcomes
+    assert "argMin(r.attrs_string['model'], r.ts)" in outcomes
+    assert "p.occurred_at > i.ts + INTERVAL 2 SECOND" in outcomes
+    assert "p.prompt_id != cp.prompt_id" in outcomes
+
+    diag = _view_sql("005_diagnostics.sql", "task_diagnostics")
+    assert "least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before" in diag
+    assert "INTERVAL 60 MINUTE" in diag
+    assert "INTERVAL 10 MINUTE" not in diag
+    assert "PARTITION BY harness, session_id, is_subagent, agent_id" in diag
+    assert "is_subagent = 0" in diag
+    assert "PARTITION BY harness, root_session_id, target" in diag
+    assert "least(t.duration_seconds, toFloat64(sc.model_time_s)) AS model_time_s" in diag
+    assert "least(100.0, 100.0 * coalesce(t.reasoning_tokens, 0.0)" in diag
+    assert "coalesce(steered, 0) = 0" not in diag
+    for depth in (
+        "V_GREEN_FULL_GATE",
+        "V_GREEN_UNIT",
+        "V_LINT_ONLY",
+        "V_CI_REMOTE",
+        "V_STALE",
+        "V_RED",
+        "V_NONE",
+    ):
+        assert f"'{depth}'" in diag
+    assert "AS is_clean_interactive" in diag
+    assert "AS behavioral_regime" in diag
+    assert "AS outcome_state" in diag
+    # behavioral_regime must never reference post-outcome columns (zero-leak guarantee).
+    regime_block = diag.split("AS behavioral_regime")[0].rsplit("toLowCardinality(", 1)[1]
+    for leaked in (
+        "corrected_next",
+        "correction_kind_next",
+        "sentiment_next",
+        "followed_by_continue",
+        "interrupted",
+        "errored",
+        "clean_completion",
+    ):
+        assert leaked not in regime_block
 
 
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"

@@ -59,9 +59,11 @@ const CODEX_SPAN_NAMES =
   "'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request', 'receiving_stream', 'turn/start', 'turn/interrupt', 'turn/steer'";
 const CODEX_LOADED = `(name IN (${CODEX_SPAN_NAMES}) OR (name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')))`;
 const FORBIDDEN_KEYS =
-  "['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent']";
+  "['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd']";
+const SPAN_FORBIDDEN_KEYS =
+  "['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'server.address', 'dockerfile', 'context', 'exception.stacktrace']";
 const HOOK_FORBIDDEN_KEYS =
-  "['prompt', 'user_prompt', 'tool_input', 'tool_response', 'arguments', 'output', 'content', 'message']";
+  "['prompt', 'user_prompt', 'tool_input', 'tool_response', 'arguments', 'output', 'content', 'message', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd']";
 
 const routePredicates = (registry: Registry, source: RouteSource) => {
   const unique = new Map<string, string>();
@@ -602,21 +604,21 @@ export function recombine(
 }
 
 const SANITIZATION_TABLES = `SELECT 'spans' AS source, count() AS rows,
-    countIf(hasAny(mapKeys(attrs_string), ${FORBIDDEN_KEYS})) AS forbidden_keys,
-    countIf(lengthUTF8(status_message) > 160) AS long_status,
-    countIf(${AFTER_CUTOFF} AND (match(name, ${HOME_PATH}) OR match(status_message, ${HOME_PATH}))) AS home_paths
+    countIf(hasAny(mapKeys(attrs_string), ${SPAN_FORBIDDEN_KEYS})) AS forbidden_keys,
+    countIf(lengthUTF8(status_message) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))) AS long_status,
+    countIf(${AFTER_CUTOFF} AND (match(name, ${HOME_PATH}) OR match(status_message, ${HOME_PATH}) OR arrayExists(v -> match(v, ${HOME_PATH}), mapValues(attrs_string)))) AS home_paths
 FROM introspection.spans
 UNION ALL
 SELECT 'logs', count(), countIf(hasAny(mapKeys(attrs_string), ${FORBIDDEN_KEYS})),
-    countIf(lengthUTF8(attrs_string['x.failure_signature']) > 160),
+    countIf(lengthUTF8(attrs_string['x.failure_signature']) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))),
     countIf(${AFTER_CUTOFF} AND (match(attrs_string['x.workdir'], ${HOME_PATH}) OR match(attrs_string['x.targets'], ${HOME_PATH})
-        OR match(attrs_string['x.failure_signature'], ${HOME_PATH})))
+        OR match(attrs_string['x.failure_signature'], ${HOME_PATH}) OR arrayExists(v -> match(v, ${HOME_PATH}), mapValues(attrs_string))))
 FROM introspection.logs
 UNION ALL
 SELECT 'hook_events', count(), countIf(hasAny(mapKeys(attrs_string), ${HOOK_FORBIDDEN_KEYS})),
-    countIf(lengthUTF8(attrs_string['failure_signature']) > 160),
+    countIf(lengthUTF8(attrs_string['failure_signature']) > 160 OR arrayExists((k, v) -> k != 'targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))),
     countIf(${AFTER_CUTOFF} AND (match(attrs_string['workdir'], ${HOME_PATH}) OR match(attrs_string['targets'], ${HOME_PATH})
-        OR match(attrs_string['failure_signature'], ${HOME_PATH})))
+        OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists(v -> match(v, ${HOME_PATH}), mapValues(attrs_string))))
 FROM introspection.hook_events
 UNION ALL
 -- The raw bodies SigNoz holds for the three record families, before any loader.

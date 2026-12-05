@@ -695,6 +695,49 @@ def test_session_annotates_trajectory_and_compresses_phases() -> None:
     assert out["summary"]["blind_edit_tasks"] == 1
 
 
+def test_session_query_includes_omp_subagent_calls_via_root_session_and_task_id() -> None:
+    seen_sql: list[str] = []
+
+    def run(sql: str) -> str:
+        seen_sql.append(sql)
+        if "task_diagnostics_snapshot" in sql:
+            return _jsonl([
+                {
+                    "task_id": "omp-root-task-1",
+                    "turn_index": 1,
+                    "start_ts": "2026-12-01 10:00:00",
+                    "model": "claude-opus-4-6",
+                    "effort": "high",
+                    "repo_key": "acme/core",
+                    "task_type": "feature",
+                    "duration_seconds": 40.0,
+                    "post_first_error_s": 0.0,
+                    "read_edit_ratio": 1.0,
+                    "blind_edited_files": 0,
+                    "edited_code": 1,
+                    "verified_after_last_edit": 1,
+                    "cache_cliff": 0,
+                    "archetype": "clean_autonomous",
+                    "clean_completion": 1,
+                    "corrected_next": 0,
+                    "correction_kind_next": "",
+                    "sentiment_next": "neutral",
+                }
+            ])
+        if "tool_calls_snapshot" in sql:
+            return _jsonl([
+                {"task_id": "omp-root-task-1", "action_kind": "mutate_edit", "outcome": "succeeded"}
+            ])
+        return ""
+
+    out = diagnose.session(run, harness="oh-my-pi", session_id="omp-root-sess")
+    tool_sql = next(q for q in seen_sql if "tool_calls_snapshot" in q)
+    assert "root_session_id = 'omp-root-sess'" in tool_sql
+    assert "session_id = 'omp-root-sess'" in tool_sql
+    assert "task_id IN ('omp-root-task-1')" in tool_sql
+    assert out["tasks"][0]["phases"] == "edit(1)"
+
+
 def test_diagnose_validation_and_sql_escaping() -> None:
     captured: list[str] = []
 

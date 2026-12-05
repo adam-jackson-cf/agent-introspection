@@ -86,7 +86,9 @@ SELECT
                     mapFilter(
                         (k, v) -> k NOT IN (
                             'prompt', 'arguments', 'output', 'content', 'user.email',
-                            'user.account_id', 'user.account_uuid', 'user.id', 'organization.id'
+                            'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
+                            'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath',
+                            'path', 'cwd', 'error', 'errorMessage', 'text'
                         ),
                         attributes_string
                     ),
@@ -101,7 +103,7 @@ SELECT
                         'x.command_sub', command_sub,
                         'x.verification_kinds', toJSONString(verification_kinds),
                         'x.gate_bypass', toString(match(args, '(--no-verify|(^|[\\s"\\x27])HUSKY=0|(^|[\\s"\\x27])SKIP=|--no-gpg-sign)')),
-                        'x.workdir', replaceRegexpOne(JSONExtractString(args, 'workdir'), '^(?:/(?:Users|home)/[^/]+|/root($|/))', '~\\1'),
+                        'x.workdir', replaceRegexpAll(JSONExtractString(args, 'workdir'), '(?:/private)?/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])', '~\\1'),
                         'x.targets', toJSONString(targets),
                         'x.arguments_hash', toString(cityHash64(args)),
                         'x.failure_signature', if(
@@ -174,7 +176,7 @@ SELECT
             if(
                 is_codex_tool_result,
                 mapUpdate(
-                    map('x.arguments_length', toFloat64(length(args)), 'x.output_length', toFloat64(length(out)), 'x.gate_run', toFloat64(gate_run), 'x.segments', toFloat64(segments)),
+                    map('x.arguments_length', toFloat64(length(args)), 'x.output_length', toFloat64(length(out)), 'x.output_truncated', toFloat64(length(out) >= 2086), 'x.gate_run', toFloat64(gate_run), 'x.segments', toFloat64(segments)),
                     if(exit_code IS NULL, CAST(map(), 'Map(String, Float64)'), map('x.exit_code', toFloat64(toInt64(assumeNotNull(exit_code)))))
                 ),
                 CAST(map(), 'Map(String, Float64)')
@@ -186,4 +188,11 @@ SELECT
     now64(3) AS loaded_at
 FROM signoz_logs.distributed_logs_v2
 WHERE harness IN ({services})
+    AND event IN (
+        'codex.sse_event', 'codex.tool_result', 'codex.tool_decision',
+        'codex.sandbox_outcome', 'codex.agent_communication', 'codex.user_prompt',
+        'api_request', 'tool_result', 'tool_decision',
+        'api_error', 'api_retries_exhausted', 'user_prompt',
+        'omp.user_prompt', 'agy.user_prompt'
+    )
     AND ({window})

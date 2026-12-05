@@ -1,7 +1,19 @@
-    if(
-        match(cmd, {shell_c}),
-        replaceRegexpAll(extract(cmd, {shell_c}), {quotes}, ''),
-        cmd
+    replaceRegexpAll(
+        replaceRegexpAll(
+            replaceRegexpAll(
+                if(
+                    match(cmd, {shell_c}),
+                    replaceRegexpAll(extract(cmd, {shell_c}), {quotes}, ''),
+                    cmd
+                ),
+                {heredoc_named},
+                '\n'
+            ),
+            {heredoc_tail},
+            ' '
+        ),
+        {quoted_text},
+        ' '
     ) AS cs_text,
     arrayMap(
         s -> arrayFilter(t -> t != '', splitByRegexp({whitespace}, s)),
@@ -26,9 +38,19 @@
         cs_segs
     ) AS cs_shaped,
     if(
-        empty(arrayFirst(s -> arrayElement(splitByChar('/', s[1]), -1) NOT IN ({skipped_heads}), cs_shaped)),
+        empty(
+            arrayFirst(
+                s -> arrayElement(splitByChar('/', s[1]), -1) NOT IN ({skipped_heads})
+                    AND NOT (arrayElement(splitByChar('/', s[1]), -1) = 'git' AND s[2] IN ({skipped_git_subs})),
+                cs_shaped
+            )
+        ),
         cs_shaped[1],
-        arrayFirst(s -> arrayElement(splitByChar('/', s[1]), -1) NOT IN ({skipped_heads}), cs_shaped)
+        arrayFirst(
+            s -> arrayElement(splitByChar('/', s[1]), -1) NOT IN ({skipped_heads})
+                AND NOT (arrayElement(splitByChar('/', s[1]), -1) = 'git' AND s[2] IN ({skipped_git_subs})),
+            cs_shaped
+        )
     ) AS cs_main,
     arrayMap(
         s -> concat(

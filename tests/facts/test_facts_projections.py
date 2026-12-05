@@ -127,7 +127,7 @@ def test_home_redaction_covers_users_home_and_root_everywhere() -> None:
         select = facts.render_select(name, "1")
         assert "/Users/[" not in select
     assert facts.render_select("select_logs.sql", "1").count("/root(") == 3
-    assert facts.render_select("select_spans.sql", "1").count("/root(") == 2
+    assert facts.render_select("select_spans.sql", "1").count("/root(") == 3
 
 
 def test_install_orders_tables_loaders_views_snapshots_then_registry_rows() -> None:
@@ -379,7 +379,24 @@ _HARMLESS = {"gen_ai.tool.name": "bash", "session.id": "s1", "model": "m", "even
     [
         (
             "select_logs.sql",
-            ["prompt", "arguments", "output", "content", "user.email", "user.account_id"],
+            [
+                "prompt",
+                "arguments",
+                "output",
+                "content",
+                "user.email",
+                "user.account_id",
+                "body",
+                "prompt_text",
+                "response",
+                "sessionFile",
+                "rolloutPath",
+                "path",
+                "cwd",
+                "error",
+                "errorMessage",
+                "text",
+            ],
         ),
         (
             "select_spans.sql",
@@ -392,6 +409,10 @@ _HARMLESS = {"gen_ai.tool.name": "bash", "session.id": "s1", "model": "m", "even
                 "user.email",
                 "user.id",
                 "organization.id",
+                "server.address",
+                "dockerfile",
+                "context",
+                "exception.stacktrace",
             ],
         ),
     ],
@@ -710,6 +731,74 @@ def test_task_labels_view_reads_live_task_outcomes_for_sessions_older_than_snaps
 
     assert re.search(r"\bFROM\s+introspection\.task_outcomes\b", sql)
     assert "task_outcomes_snapshot" not in sql
+
+
+def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncation() -> None:
+    select = facts.render_select("select_logs.sql", "1")
+    allowlist_match = re.search(r"AND event IN \((.*?)\)", select, flags=re.DOTALL)
+    assert allowlist_match is not None
+    allowed = set(re.findall(r"'([^']*)'", allowlist_match.group(1)))
+    assert {
+        "codex.sse_event",
+        "codex.tool_result",
+        "codex.tool_decision",
+        "codex.sandbox_outcome",
+        "codex.agent_communication",
+        "codex.user_prompt",
+        "api_request",
+        "tool_result",
+        "tool_decision",
+        "api_error",
+        "api_retries_exhausted",
+        "user_prompt",
+        "omp.user_prompt",
+        "agy.user_prompt",
+    } <= allowed
+    for excluded in (
+        "",
+        "api_request_body",
+        "api_response_body",
+        "assistant_response",
+        "codex.agent_response",
+        "codex.guardian_probe_comparison",
+    ):
+        assert excluded not in allowed
+
+    workdir_match = re.search(
+        r"'x\.workdir',\s*replaceRegexpAll\(JSONExtractString\(args,\s*'workdir'\),\s*'([^']+)'",
+        select,
+    )
+    assert workdir_match is not None
+    pattern = workdir_match.group(1).replace("\\\\", "\\")
+    assert not pattern.startswith("^")
+    for raw, expected in (
+        ("/Users/alice/repo", "~/repo"),
+        ("/private/Users/alice/repo", "~/repo"),
+        ("/home/bob/work", "~/work"),
+        ("prefix /Users/alice/repo", "prefix ~/repo"),
+        ("/root/app", "~/app"),
+    ):
+        assert re.sub(pattern, lambda m: "~" + (m.group(1) or ""), raw) == expected
+
+    assert "'x.output_truncated', toFloat64(length(out) >= 2086)" in select
+
+
+def test_select_spans_redacts_cwd_and_excludes_buildkit_strays() -> None:
+    select = facts.render_select("select_spans.sql", "1")
+    cwd_match = re.search(
+        r"k = 'cwd',\s*replaceRegexpAll\(v,\s*'([^']+)',\s*'~\\\\1'\)",
+        select,
+        flags=re.DOTALL,
+    )
+    assert cwd_match is not None
+    pattern = cwd_match.group(1).replace("\\\\", "\\")
+    assert re.sub(pattern, lambda m: "~" + (m.group(1) or ""), "/Users/alice/proj") == "~/proj"
+    assert re.sub(pattern, lambda m: "~" + (m.group(1) or ""), "/private/Users/alice/proj") == (
+        "~/proj"
+    )
+    assert "NOT mapContains(attributes_string, 'dockerfile')" in select
+    assert "NOT mapContains(attributes_string, 'buildkit.vertex')" in select
+    assert "NOT startsWith(lowerUTF8(distributed_signoz_index_v3.name), 'buildkit')" in select
 
 
 _CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"

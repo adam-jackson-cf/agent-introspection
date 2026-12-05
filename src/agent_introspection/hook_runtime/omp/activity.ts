@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -159,11 +159,56 @@ function emit(
 
 type OtlpValue = { stringValue: string } | { intValue: string };
 
-function otlpLogsUrl(): string | undefined {
-  const logs = process.env["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"];
+function configFilePath(
+  env: Record<string, string | undefined>,
+  home: string,
+): string {
+  const xdg = env["XDG_CONFIG_HOME"]?.trim();
+  const base = xdg ? xdg : join(home, ".config");
+  return join(base, "agent-introspection", "config.toml");
+}
+
+const ENDPOINT_LINE =
+  /^otlp_logs_endpoint\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/;
+
+function parseHooksEndpoint(text: string): string | undefined {
+  let inHooks = false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const header = /^\[([^\]]+)\]\s*(?:#.*)?$/.exec(line);
+    if (header) {
+      inHooks = header[1]!.trim() === "hooks";
+      continue;
+    }
+    if (!inHooks) continue;
+    const match = ENDPOINT_LINE.exec(line);
+    const value = match ? (match[1] ?? match[2] ?? "").trim() : "";
+    if (value) return value;
+  }
+  return undefined;
+}
+
+function readHooksOtlpEndpoint(path: string): string | undefined {
+  try {
+    return existsSync(path)
+      ? parseHooksEndpoint(readFileSync(path, "utf8"))
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function otlpLogsUrl(
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+): string | undefined {
+  const override = env["AGENT_INTROSPECTION_OTLP_LOGS_ENDPOINT"]?.trim();
+  if (override) return override;
+  const logs = env["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]?.trim();
   if (logs) return logs;
-  const base = process.env["OTEL_EXPORTER_OTLP_ENDPOINT"];
-  return base ? `${base.replace(/\/+$/, "")}/v1/logs` : undefined;
+  const base = env["OTEL_EXPORTER_OTLP_ENDPOINT"]?.trim();
+  if (base) return `${base.replace(/\/+$/, "")}/v1/logs`;
+  return readHooksOtlpEndpoint(configFilePath(env, home));
 }
 
 function otlpHeaders(): Record<string, string> {

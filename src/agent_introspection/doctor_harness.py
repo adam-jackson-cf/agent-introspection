@@ -33,6 +33,7 @@ CLAUDE_HOOK_EVENTS: Final[Mapping[str, str | None]] = {
     "Stop": None,
     "StopFailure": None,
     "SubagentStart": None,
+    "PreCompact": None,
 }
 AGY_OTEL_PLUGIN_DIR: Final = Path(".gemini/config/plugins/agy-otel")
 AGY_OTEL_SETTINGS: Final = Path(".gemini/antigravity-cli/settings.json")
@@ -77,6 +78,44 @@ _TELEMETRY_SQL = (
     "AND timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL {days} DAY)) * 1000000000"
     ") GROUP BY source, service FORMAT JSONEachRow"
 )
+_DIVERGENCE_SQL = (
+    "SELECT 'omp_spans' AS metric, count() AS n "
+    "FROM {spans} WHERE serviceName = 'oh-my-pi' AND timestamp > now() - INTERVAL 1 DAY "
+    "UNION ALL "
+    "SELECT 'omp_hooks' AS metric, count() AS n "
+    "FROM {database}.hook_events FINAL "
+    "WHERE producer = 'omp' AND occurred_at > now() - INTERVAL 1 DAY "
+    "UNION ALL "
+    "SELECT 'omp_prompts' AS metric, count() AS n "
+    "FROM {logs} WHERE resource.`service.name`::String = 'oh-my-pi' "
+    "AND attributes_string['event.name'] = 'omp.user_prompt' "
+    "AND timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 1 DAY)) * 1000000000 "
+    "UNION ALL "
+    "SELECT 'cc_spans' AS metric, count() AS n "
+    "FROM {spans} WHERE serviceName = 'claude-code' AND timestamp > now() - INTERVAL 1 DAY "
+    "UNION ALL "
+    "SELECT 'cc_hooks' AS metric, count() AS n "
+    "FROM {database}.hook_events FINAL "
+    "WHERE producer = 'claude-code' AND occurred_at > now() - INTERVAL 1 DAY "
+    "UNION ALL "
+    "SELECT 'cc_hook_only_sessions' AS metric, uniqExact(h.session_id) AS n "
+    "FROM {database}.hook_events AS h FINAL "
+    "WHERE h.producer = 'claude-code' AND h.occurred_at > now() - INTERVAL 1 DAY "
+    "AND h.session_id != '' "
+    "AND h.session_id NOT IN ("
+    "SELECT DISTINCT attrs_string['session.id'] FROM {database}.spans "
+    "WHERE harness = 'claude-code' AND ts > now() - INTERVAL 1 DAY "
+    "AND attrs_string['session.id'] != ''"
+    ") "
+    "FORMAT JSONEachRow"
+)
+_HOST_RESOURCE_SQL = (
+    "SELECT serviceName AS service, count() AS total_spans, "
+    "countIf(resources_string['host.name'] != '') AS with_host "
+    "FROM {spans} WHERE serviceName IN ({services}) "
+    "AND timestamp > now() - INTERVAL 1 DAY "
+    "GROUP BY service FORMAT JSONEachRow"
+)
 
 type Check = dict[str, Any]
 type Which = Callable[[str], str | None]
@@ -111,6 +150,8 @@ class HarnessProbes:
 @dataclass(frozen=True)
 class Telemetry:
     counts: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    divergence: Mapping[str, int] = field(default_factory=dict)
+    host_resources: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     skipped: str = ""
     error: str = ""
 
@@ -814,6 +855,149 @@ def telemetry_check(profile: profiles.Profile, context: HarnessContext) -> Check
     )
 
 
+def hook_divergence_counts(run: facts.SqlRunner) -> dict[str, int]:
+    metrics = {
+        "omp_spans": 0,
+        "omp_hooks": 0,
+        "omp_prompts": 0,
+        "cc_spans": 0,
+        "cc_hooks": 0,
+        "cc_hook_only_sessions": 0,
+    }
+    try:
+        output = run(
+            _DIVERGENCE_SQL.format(
+                spans=".".join(preflight.SPAN_TABLE),
+                logs=".".join(preflight.LOG_TABLE),
+                database=facts.DATABASE,
+            )
+        )
+    except (facts.FactsError, ValueError, KeyError):
+        return metrics
+    for row in map(json.loads, filter(None, output.splitlines())):
+        key = str(row.get("metric", ""))
+        if key in metrics:
+            metrics[key] = int(row.get("n", 0))
+    return metrics
+
+
+def host_resource_counts(
+    run: facts.SqlRunner, services: Sequence[str]
+) -> dict[str, dict[str, int]]:
+    counts = {service: {"total_spans": 0, "with_host": 0} for service in services}
+    if not services:
+        return counts
+    try:
+        output = run(
+            _HOST_RESOURCE_SQL.format(
+                spans=".".join(preflight.SPAN_TABLE),
+                services=", ".join(map(facts.sql_string, services)),
+            )
+        )
+    except (facts.FactsError, ValueError, KeyError):
+        return counts
+    for row in map(json.loads, filter(None, output.splitlines())):
+        entry = counts.get(str(row.get("service", "")))
+        if entry is not None:
+            entry["total_spans"] = int(row.get("total_spans", 0))
+            entry["with_host"] = int(row.get("with_host", 0))
+    return counts
+
+
+def _omp_divergence_check(div: Mapping[str, int]) -> Check:
+    spans = div.get("omp_spans", 0)
+    hooks_n = div.get("omp_hooks", 0)
+    prompts = div.get("omp_prompts", 0)
+    if spans > 0 and hooks_n == 0:
+        return check(
+            "hook_otel_parity",
+            "warn",
+            f"oh-my-pi emitted {spans} spans in 24 h but 0 hook events",
+            "check the omp activity plugin link and rerun "
+            "`agent-introspection harness configure omp`",
+            spans_24h=spans,
+            hooks_24h=hooks_n,
+        )
+    if spans > 0 and prompts == 0:
+        return check(
+            "hook_otel_parity",
+            "warn",
+            f"oh-my-pi emitted {spans} spans in 24 h but 0 omp.user_prompt logs",
+            "set AGENT_INTROSPECTION_OTLP_LOGS_ENDPOINT or [hooks] otlp_logs_endpoint "
+            "and update the omp activity plugin",
+            spans_24h=spans,
+            hooks_24h=hooks_n,
+            prompts_24h=prompts,
+        )
+    return check(
+        "hook_otel_parity",
+        "pass",
+        f"24 h: {spans} spans, {hooks_n} hooks, {prompts} prompts",
+    )
+
+
+def _claude_divergence_check(div: Mapping[str, int]) -> Check:
+    spans = div.get("cc_spans", 0)
+    hooks_n = div.get("cc_hooks", 0)
+    hook_only = div.get("cc_hook_only_sessions", 0)
+    if hook_only > 0:
+        return check(
+            "hook_otel_parity",
+            "warn",
+            f"{hook_only} Claude Code session(s) emitted hooks in 24 h with 0 OTel spans",
+            "check CLAUDE_CODE_ENABLE_TELEMETRY and OTEL_*_EXPORTER in alternate/repl envs",
+            hook_only_sessions_24h=hook_only,
+        )
+    if spans > 0 and hooks_n == 0:
+        return check(
+            "hook_otel_parity",
+            "warn",
+            f"claude-code emitted {spans} spans in 24 h but 0 hook events",
+            "run `agent-introspection harness configure claude-code`",
+            spans_24h=spans,
+            hooks_24h=hooks_n,
+        )
+    return check("hook_otel_parity", "pass", f"24 h: {spans} spans, {hooks_n} hooks")
+
+
+def hook_divergence_check(profile: profiles.Profile, context: HarnessContext) -> list[Check]:
+    if profile.hook_adapter not in ("omp", "claude-code"):
+        return []
+    telemetry = context.telemetry
+    if telemetry.skipped:
+        return [check("hook_otel_parity", "info", f"not checked: {telemetry.skipped}")]
+    if telemetry.error:
+        return [check("hook_otel_parity", "info", "not checked: see the telemetry check")]
+    if profile.hook_adapter == "omp":
+        return [_omp_divergence_check(telemetry.divergence)]
+    return [_claude_divergence_check(telemetry.divergence)]
+
+
+def otel_host_resource_check(profile: profiles.Profile, context: HarnessContext) -> Check:
+    telemetry = context.telemetry
+    if telemetry.skipped:
+        return check("otel_host_resource", "info", f"not checked: {telemetry.skipped}")
+    if telemetry.error:
+        return check("otel_host_resource", "info", "not checked: see the telemetry check")
+    missing = [
+        service
+        for service in profile.registry_keys
+        if service in context.enabled
+        and (entry := telemetry.host_resources.get(service)) is not None
+        and entry["total_spans"] > 0
+        and entry["with_host"] == 0
+    ]
+    if missing:
+        return check(
+            "otel_host_resource",
+            "warn",
+            f"missing host.name OTel resource attribute on: {', '.join(missing)}",
+            "set OTEL_RESOURCE_ATTRIBUTES=host.name=<hostname> in the harness environment",
+            missing_services=missing,
+        )
+    return check("otel_host_resource", "pass", "host.name resource attribute present or idle")
+
+
 def harness_checks(profile: profiles.Profile, context: HarnessContext) -> list[Check]:
     files: list[LoadedFile] = []
 
@@ -843,4 +1027,14 @@ def harness_checks(profile: profiles.Profile, context: HarnessContext) -> list[C
             else ()
         ),
         *guarded("telemetry", lambda: telemetry_check(profile, context), harness=profile.key),
+        *guarded(
+            "hook_otel_parity",
+            lambda: hook_divergence_check(profile, context),
+            harness=profile.key,
+        ),
+        *guarded(
+            "otel_host_resource",
+            lambda: otel_host_resource_check(profile, context),
+            harness=profile.key,
+        ),
     ]

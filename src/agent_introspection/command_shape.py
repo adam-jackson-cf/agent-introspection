@@ -9,11 +9,22 @@ _SEPARATOR = r"\s*(?:&&|\|\||;|\||\n)\s*"
 _WHITESPACE = r"\s+"
 _SHELL_C = r"(?s)^\s*(?:\S*/)?(?:bash|sh|zsh)\s+-[a-z]*c\s+(.*?)\s*$"
 _QUOTES = r"^[\"']|[\"']$"
+_HEREDOC_TAGS = (
+    r"EOF|END|EOT|PY|PYTHON|SH|SQL|JSON|MD|TXT|YAML|TOML|HEREDOC|SCRIPT|CODE|MARKER|BODY|MSG"
+    r"|COMMIT|PATCH|DIFF"
+)
+_HEREDOC_NAMED = (
+    rf"<<-?\s*['\"]?(?:{_HEREDOC_TAGS})['\"]?[^\n]*\n[\s\S]*?"
+    rf"(?:\n[ \t]*(?:{_HEREDOC_TAGS})(?:\r?\n|$)|$)"
+)
+_HEREDOC_TAIL = r"<<-?\s*['\"]?[A-Za-z_][A-Za-z0-9_-]*['\"]?[^\n]*\n[\s\S]*$"
+_QUOTED_TEXT = r"'(?:[^']*)'|\"(?:[^\"\\]|\\.)*\""
 _PYTHON = r"^python[0-9.]*$"
 _DURATION = r"^[0-9.]+[smhd]?$"
 
 MAX_UNWRAPS = 3
 SKIPPED_HEADS = ("cd", "pushd", "popd", "export", "set", "source")
+SKIPPED_GIT_SUBS = ("add", "stage")
 SHELLS = ("bash", "sh", "zsh")
 SCRIPT_RUNNERS = ("npm", "pnpm", "yarn", "bun")
 SIMPLE_WRAPPERS = ("uvx", "npx", "bunx", "time", "nohup", "sudo", "caffeinate")
@@ -78,6 +89,16 @@ _PYTEST_INTEGRATION = r"^(?:pytest|py\.test)(?: |.* )(?:-m integration|\S*tests?
 _TEST_PROGRAMS = r"pytest|py\.test|unittest|vitest|jest|mocha|ava|tap|rspec|phpunit"
 _SMOKE_FLAG = rf"^(?:{_TEST_PROGRAMS})(?: |.* )--smoke(?: |$)"
 
+_GATE_NAMES = r"(?:run-)?(?:ci|gates?|quality-gates?|check-all)(?:\.\w+)?"
+GATE_PATTERNS = (
+    rf"^{_GATE_NAMES}(?: |$)",
+    r"^(?:pre-commit|lefthook|husky)(?: |$)",
+    rf"^python[0-9.]* (?:\S*/)?{_GATE_NAMES}(?: |$)",
+    r"^(?:(?:npm|bun|pnpm) run|yarn(?: run)?) "
+    r"(?:check|ci|verify|validate|qa|all|gate|gates|precommit|pre-commit)(?: |$)",
+    r"^(?:make|just) (?:check|ci|all|verify)(?: |$)",
+)
+
 type Rule = tuple[str, tuple[str, ...], str]
 KIND_RULES: tuple[Rule, ...] = (
     (
@@ -99,6 +120,19 @@ KIND_RULES: tuple[Rule, ...] = (
         "",
     ),
     ("smoke", (_SMOKE_FLAG, _alias(r"smoke|test:smoke")), ""),
+    ("full_gate_suite", GATE_PATTERNS, ""),
+    (
+        "build",
+        (
+            r"^(?:cargo|go|dotnet|swift|bazel|blaze|docker) build(?: |$)",
+            r"^(?:vite|webpack|esbuild|rollup|tsup|parcel) build(?: |$)",
+            r"^tsc(?: |.* )(?:-b|--build)(?: |$)",
+            r"^(?:mvn|mvnw) (?:compile|test-compile|package)(?: |$)",
+            r"^(?:gradle|gradlew) (?:build|assemble|compile\S*)(?: |$)",
+            _alias(r"build|build:\S+|compile"),
+        ),
+        "",
+    ),
     (
         "lint_format",
         (
@@ -130,15 +164,16 @@ KIND_RULES: tuple[Rule, ...] = (
         "",
     ),
 )
-_GATE_NAMES = r"(?:run-)?(?:ci|gates?|quality-gates?|check-all)(?:\.\w+)?"
-GATE_PATTERNS = (
-    rf"^{_GATE_NAMES}(?: |$)",
-    r"^(?:pre-commit|lefthook|husky)(?: |$)",
-    rf"^python[0-9.]* (?:\S*/)?{_GATE_NAMES}(?: |$)",
-    r"^(?:(?:npm|bun|pnpm) run|yarn(?: run)?) "
-    r"(?:check|ci|verify|validate|qa|all|gate|gates|precommit|pre-commit)(?: |$)",
-    r"^(?:make|just) (?:check|ci|all|verify)(?: |$)",
-)
+
+SUBSTANTIVE_VERIFICATION_KINDS = frozenset((
+    "unit_test",
+    "integration_e2e",
+    "smoke",
+    "full_gate_suite",
+    "typecheck",
+    "build",
+))
+NON_SUBSTANTIVE_VERIFICATION_KINDS = frozenset(("lint_format", "ci_remote"))
 
 _COMPILED_RULES = tuple(
     (
@@ -214,9 +249,16 @@ def _unwrap(tokens: list[str]) -> list[str]:
     return tokens
 
 
+def _strip_heredocs_and_quotes(text: str) -> str:
+    text = _re(_HEREDOC_NAMED).sub("\n", text)
+    text = _re(_HEREDOC_TAIL).sub(" ", text)
+    return _re(_QUOTED_TEXT).sub(" ", text)
+
+
 def _segments(command: str) -> list[list[str]]:
     shell = _re(_SHELL_C).match(command)
     text = _re(_QUOTES).sub("", shell[1]) if shell else command
+    text = _strip_heredocs_and_quotes(text)
     env, whitespace = _re(_ENV_ASSIGNMENT), _re(_WHITESPACE)
     found: list[list[str]] = []
     for piece in _re(_SEPARATOR).split(text):
@@ -254,10 +296,21 @@ def _matches(
     )
 
 
+def _is_skipped_segment(tokens: list[str]) -> bool:
+    head = _basename(tokens[0])
+    return head in SKIPPED_HEADS or (head == "git" and _at(tokens, 1) in SKIPPED_GIT_SUBS)
+
+
+def is_substantive_verification(shape: CommandShape) -> bool:
+    return bool(shape.gate_run) or any(
+        kind in SUBSTANTIVE_VERIFICATION_KINDS for kind in shape.verification_kinds
+    )
+
+
 def command_shape(command: str) -> CommandShape:
     segments = _segments(command)
     shapes = [_shape_text(tokens) for tokens in segments]
-    main = next((t for t in segments if _basename(t[0]) not in SKIPPED_HEADS), None)
+    main = next((t for t in segments if not _is_skipped_segment(t)), None)
     main = main if main is not None else (segments[0] if segments else [])
     head = _basename(main[0]) if main else ""
     kinds = sorted(
@@ -317,6 +370,9 @@ def sql_parts() -> dict[str, str]:
     return {
         "shell_c": _literal(_SHELL_C),
         "quotes": _literal(_QUOTES),
+        "heredoc_named": _literal(_HEREDOC_NAMED),
+        "heredoc_tail": _literal(_HEREDOC_TAIL),
+        "quoted_text": _literal(_QUOTED_TEXT),
         "separator": _literal(_SEPARATOR),
         "whitespace": _literal(_WHITESPACE),
         "env_assignment": _literal(_ENV_ASSIGNMENT),
@@ -325,6 +381,7 @@ def sql_parts() -> dict[str, str]:
         "max_unwraps": str(MAX_UNWRAPS),
         "wrapper_step": _wrapper_step(),
         "skipped_heads": _list(SKIPPED_HEADS),
+        "skipped_git_subs": _list(SKIPPED_GIT_SUBS),
         "script_runners": _list(SCRIPT_RUNNERS),
         "subcommand_heads": _list(tuple(sorted(SUBCOMMAND_HEADS))),
         "kinds": _kind_array(),

@@ -548,3 +548,87 @@ def test_installed_version_defaults_to_version_timeout_seconds(
             "check": False,
         },
     }
+
+
+def test_precompact_is_registered_in_claude_hook_events(machine: Machine) -> None:
+    assert "PreCompact" in doctor_harness.CLAUDE_HOOK_EVENTS
+    path = machine.home / ".claude/settings.json"
+    settings = json.loads(path.read_text())
+    del settings["hooks"]["PreCompact"]
+    path.write_text(json.dumps(settings))
+
+    claude = one(machine.report(), "activity_hooks", "claude-code")
+    assert claude["status"] == "fail"
+    assert "PreCompact" in claude["detail"]
+
+
+def test_hook_otel_parity_and_host_resource_checks_flag_divergence_and_missing_host(
+    machine: Machine,
+) -> None:
+    base_run = machine.run_sql()
+
+    def divergent_run(sql: str) -> str:
+        if "'omp_spans' AS metric" in sql:
+            return "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        {"metric": "omp_spans", "n": "42"},
+                        {"metric": "omp_hooks", "n": "0"},
+                        {"metric": "omp_prompts", "n": "0"},
+                        {"metric": "cc_spans", "n": "10"},
+                        {"metric": "cc_hooks", "n": "10"},
+                        {"metric": "cc_hook_only_sessions", "n": "3"},
+                    ],
+                )
+            )
+        if "AS with_host" in sql:
+            return "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        {"service": "oh-my-pi", "total_spans": "42", "with_host": "0"},
+                        {"service": "claude-code", "total_spans": "10", "with_host": "10"},
+                    ],
+                )
+            )
+        return base_run(sql)
+
+    result = machine.report(replace(machine.probes, connect=lambda _config: divergent_run))
+
+    omp_parity = one(result, "hook_otel_parity", "omp")
+    assert omp_parity["status"] == "warn"
+    assert "42 spans in 24 h but 0 hook events" in omp_parity["detail"]
+
+    cc_parity = one(result, "hook_otel_parity", "claude-code")
+    assert cc_parity["status"] == "warn"
+    assert "3 Claude Code session(s) emitted hooks in 24 h with 0 OTel spans" in cc_parity["detail"]
+
+    omp_host = one(result, "otel_host_resource", "omp")
+    assert omp_host["status"] == "warn"
+    assert "oh-my-pi" in omp_host["detail"]
+
+    cc_host = one(result, "otel_host_resource", "claude-code")
+    assert cc_host["status"] == "pass"
+
+    # Also test OMP spans>0, hooks>0, prompts=0 (Dec 3 OMP 19.4 prompt dropout).
+    def prompt_dropout_run(sql: str) -> str:
+        if "'omp_spans' AS metric" in sql:
+            return "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        {"metric": "omp_spans", "n": "15"},
+                        {"metric": "omp_hooks", "n": "20"},
+                        {"metric": "omp_prompts", "n": "0"},
+                    ],
+                )
+            )
+        return base_run(sql)
+
+    dropout_result = machine.report(
+        replace(machine.probes, connect=lambda _config: prompt_dropout_run)
+    )
+    omp_dropout = one(dropout_result, "hook_otel_parity", "omp")
+    assert omp_dropout["status"] == "warn"
+    assert "0 omp.user_prompt logs" in omp_dropout["detail"]

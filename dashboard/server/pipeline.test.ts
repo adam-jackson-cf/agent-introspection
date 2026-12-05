@@ -617,6 +617,22 @@ describe("pipeline calculations come from the server", () => {
     );
     expect(sent[0]).toContain("GROUP BY ROLLUP(source)");
     expect(sent[0]?.trimEnd().endsWith("SETTINGS max_threads = 2")).toBe(true);
+    for (const key of [
+      "body",
+      "prompt_text",
+      "response",
+      "sessionFile",
+      "rolloutPath",
+      "cwd",
+      "server.address",
+      "dockerfile",
+      "context",
+      "exception.stacktrace",
+    ]) {
+      expect(sent[0]).toContain(`'${key}'`);
+    }
+    expect(sent[0]).toContain("mapValues(attrs_string)");
+    expect(sent[0]).toContain("k != 'x.targets' AND lengthUTF8(v) > 512");
   });
 
   test("freshness includes receiving_stream and pipeline queries prompt_labels usage and failures at system scope", async () => {

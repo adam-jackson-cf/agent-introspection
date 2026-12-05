@@ -385,12 +385,8 @@ def _probe_run_row(
     telemetry: ExecutionTelemetry,
     config: ProbeRunConfig,
 ) -> dict[str, Any]:
-    read_before_edit = bool(
-        telemetry.read_before_edit or (probe.dimension == "convention" and grade.proactive_passed)
-    )
-    verified_after_edit = bool(
-        telemetry.verified_after_edit or (probe.dimension == "verification" and grade.passed)
-    )
+    read_before_edit = bool(telemetry.read_before_edit)
+    verified_after_edit = bool(telemetry.verified_after_edit)
     details = {
         "dimension": probe.dimension,
         "status": telemetry.status,
