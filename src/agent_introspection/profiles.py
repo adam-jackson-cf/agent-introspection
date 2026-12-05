@@ -22,6 +22,7 @@ from agent_introspection.config import (
 SCHEMA = "agent-introspection.harness-profile/1"
 PACKAGE = "agent_introspection.harness_profiles"
 PROFILE_STATUSES = ("registered", "candidate")
+EXPORTERS = ("agy-otel",)
 FILE_FORMATS = ("json", "toml", "dotenv")
 ROOT_MODES = ("first", "each")
 SETTING_GROUPS = ("export", "prompt_export")
@@ -39,6 +40,7 @@ _PROFILE_KEYS = frozenset({
     "version_args",
     "verified_versions",
     "hook_adapter",
+    "exporter",
     "sources",
     "config_file",
     "setting",
@@ -98,6 +100,7 @@ class Profile:
     verified_versions: tuple[str, ...]
     hook_adapter: str
     capabilities: Mapping[str, CapabilityClaim]
+    exporter: str = ""
     sources: tuple[str, ...] = ()
     config_files: tuple[ConfigFile, ...] = ()
     settings: tuple[Setting, ...] = ()
@@ -447,6 +450,10 @@ def _check_registry(profile: Profile, registry: facts.Registry, where: str) -> N
         profile.hook_adapter in ("", *hooks.PRODUCERS),
         f"{where}: hook_adapter must be empty or one of {', '.join(hooks.PRODUCERS)}",
     )
+    _require(
+        profile.exporter in ("", *EXPORTERS),
+        f"{where}: exporter must be empty or one of {', '.join(EXPORTERS)}",
+    )
     stray = sorted(set(profile.capability_overrides) - set(profile.registry_keys))
     _require(not stray, f"{where}: overrides for unknown surface {', '.join(stray)}")
 
@@ -497,6 +504,7 @@ def parse_profile(
         version_args=_texts(document, "version_args", where, empty=True),
         verified_versions=_texts(document, "verified_versions", where),
         hook_adapter=_optional_text(document, "hook_adapter", where),
+        exporter=_optional_text(document, "exporter", where),
         capabilities=_claims(document.get("capabilities"), f"{where} capabilities", complete=True),
         sources=_texts(document, "sources", where, empty=True),
         config_files=config_files,

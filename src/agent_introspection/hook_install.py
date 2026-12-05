@@ -11,11 +11,13 @@ from typing import Any, Final
 
 from agent_introspection import config_writers
 from agent_introspection.doctor_harness import (
+    AGY_OTEL_FIX,
     CLAUDE_HOOK_EVENTS,
     CONFIG_POINTER,
     MANAGED_RUNTIME,
     OMP_PLUGIN_LINK,
     SHIM,
+    agy_otel_problems,
     claude_hook_command,
     pointed_config,
 )
@@ -207,6 +209,16 @@ def require(adapter: str, omp: OmpProgram) -> str:
     if binary is None:
         raise HookInstallError("omp is not on PATH: install omp before its activity hooks")
     return binary
+
+
+def require_exporter(exporter: str, home: Path, locate: BinaryLocator = shutil.which) -> None:
+    if exporter != "agy-otel":
+        return
+    problems = agy_otel_problems(home, locate)
+    if problems:
+        raise HookInstallError(
+            f"agy-otel exporter is not ready ({'; '.join(problems)}): {AGY_OTEL_FIX}"
+        )
 
 
 def _omp(arguments: Sequence[str], options: HookOptions) -> None:

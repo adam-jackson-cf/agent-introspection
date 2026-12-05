@@ -748,3 +748,80 @@ def test_impact_reads_a_draft_profile_file(
 
     assert result["candidate"] == "opencode"
     assert "no profile file at" in missing
+
+
+def _install_fake_agy_otel(
+    home: Path,
+    *,
+    events: Sequence[str] = doctor_harness.AGY_OTEL_HOOK_EVENTS,
+    statusline_command: str = "/usr/local/bin/agy-otel statusline",
+) -> None:
+    plugin_dir = home / doctor_harness.AGY_OTEL_PLUGIN_DIR
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "plugin.json").write_text('{"name": "agy-otel"}\n', encoding="utf-8")
+    hook_map: dict[str, object] = {}
+    for event in events:
+        entry = {
+            "type": "command",
+            "command": f"/usr/local/bin/agy-otel hook --event {event}",
+            "timeout": 10,
+        }
+        hook_map[event] = (
+            [{"matcher": "*", "hooks": [entry]}]
+            if event in ("PreToolUse", "PostToolUse")
+            else [entry]
+        )
+    (plugin_dir / "hooks.json").write_text(json.dumps({"agy-otel": hook_map}), encoding="utf-8")
+    settings_path = home / doctor_harness.AGY_OTEL_SETTINGS
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(
+        json.dumps({"statusLine": {"command": statusline_command, "stack_with_default": True}}),
+        encoding="utf-8",
+    )
+
+
+def test_configure_agy_requires_agy_otel_plugin_and_statusline(home: Path) -> None:
+    missing_locator = hook_install.OmpProgram(locate=lambda _name: None)
+    found_locator = hook_install.OmpProgram(
+        locate=lambda name: f"/usr/local/bin/{name}" if name == "agy-otel" else None
+    )
+    config_path = home / ".config/agy-otel/config.toml"
+
+    with pytest.raises(hook_install.HookInstallError, match="agy-otel install --with-statusline"):
+        harness_config.configure("agy", None, harness_config.ConfigureOptions(omp=missing_locator))
+    assert not config_path.exists()
+
+    _install_fake_agy_otel(home, events=doctor_harness.AGY_OTEL_HOOK_EVENTS[:-1])
+    with pytest.raises(hook_install.HookInstallError, match="missing hooks for Stop"):
+        harness_config.configure("agy", None, harness_config.ConfigureOptions(omp=found_locator))
+    assert not config_path.exists()
+
+    _install_fake_agy_otel(home, statusline_command="echo custom")
+    with pytest.raises(hook_install.HookInstallError, match="statusLine does not run"):
+        harness_config.configure("agy", None, harness_config.ConfigureOptions(omp=found_locator))
+    assert not config_path.exists()
+
+    _install_fake_agy_otel(home)
+    result = harness_config.configure(
+        "agy", "http://127.0.0.1:4318", harness_config.ConfigureOptions(omp=found_locator)
+    )
+    assert config_path.is_file()
+    assert result["harness"] == "agy"
+    written = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    assert written["otlp"]["endpoint"] == "http://127.0.0.1:4318"
+    assert written["otlp"]["service_name"] == "antigravity-cli"
+
+    probes = doctor_harness.HarnessProbes(
+        which=found_locator.locate,
+        version=lambda _argv: "1.5.25",
+        environ={},
+        home=home,
+    )
+    ok_checks = doctor_harness.exporter_checks(profiles.resolve("agy"), probes)
+    assert [(item["name"], item["status"]) for item in ok_checks] == [("exporter", "pass")]
+
+    _install_fake_agy_otel(home, statusline_command="echo other")
+    bad_checks = doctor_harness.exporter_checks(profiles.resolve("agy"), probes)
+    assert [(item["name"], item["status"]) for item in bad_checks] == [("exporter", "fail")]
+    assert "statusLine does not run" in bad_checks[0]["detail"]
+    assert "agy-otel install --with-statusline" in bad_checks[0]["fix"]

@@ -8,6 +8,7 @@ binary = "agy"
 version_args = ["--version"]
 verified_versions = ["1.5.24", "1.5.25"]
 hook_adapter = ""
+exporter = "agy-otel"
 sources = [
   "https://antigravity.google/docs/cli/reference.md",
   "https://antigravity.google/docs/hooks.md",
