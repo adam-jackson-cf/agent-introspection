@@ -428,3 +428,11 @@ def test_home_globs_need_a_file_kept_in_each_root() -> None:
 
     with pytest.raises(profiles.ProfileError, match="home_globs needs roots = each"):
         profiles.parse_profile(document, facts.load_registry())
+
+
+def test_unknown_exporter_is_rejected() -> None:
+    document = copy.deepcopy(_document("agy"))
+    document["exporter"] = "custom-exporter"
+
+    with pytest.raises(profiles.ProfileError, match="exporter must be empty or one of agy-otel"):
+        profiles.parse_profile(document, facts.load_registry())

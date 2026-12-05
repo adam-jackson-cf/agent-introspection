@@ -122,6 +122,7 @@ def _listing(
         **listed_version(profile, binary_path, versions, version),
         "verified_versions": list(profile.verified_versions),
         "hook_adapter": profile.hook_adapter,
+        "exporter": profile.exporter,
     }
 
 
@@ -315,6 +316,7 @@ def configure(name: str, otlp_endpoint: str | None, options: ConfigureOptions) -
     profile = _registered(name)
     context = profiles.export_context(profile, otlp_endpoint)
     hook_install.require(profile.hook_adapter, options.omp)
+    hook_install.require_exporter(profile.exporter, Path.home(), options.omp.locate)
     files = [
         _configure_file(profile, config_file, path, options, context)
         for config_file in profile.config_files

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -33,6 +34,20 @@ CLAUDE_HOOK_EVENTS: Final[Mapping[str, str | None]] = {
     "StopFailure": None,
     "SubagentStart": None,
 }
+AGY_OTEL_PLUGIN_DIR: Final = Path(".gemini/config/plugins/agy-otel")
+AGY_OTEL_SETTINGS: Final = Path(".gemini/antigravity-cli/settings.json")
+AGY_OTEL_HOOK_EVENTS: Final = (
+    "SessionStart",
+    "PreInvocation",
+    "PostInvocation",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop",
+)
+AGY_OTEL_FIX: Final = (
+    "install `agy-otel`, run `agy-otel install --with-statusline`, "
+    "then restart Antigravity CLI sessions"
+)
 LAST_SEEN_DAYS: Final = 7
 RAISED_FIX: Final = (
     "the check could not run: fix the cause its error class names, then rerun doctor"
@@ -636,6 +651,93 @@ def shim_check(home: Path, profile_key: str) -> Check:
     return check("activity_shim", "pass", f"{shown_path(shim, home)} is executable and current")
 
 
+def _agy_hook_commands(entries: object) -> list[str]:
+    if not isinstance(entries, list):
+        return []
+    commands: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        command = entry.get("command")
+        if isinstance(command, str):
+            commands.append(command)
+        nested = entry.get("hooks")
+        if isinstance(nested, list):
+            commands.extend(
+                item["command"]
+                for item in nested
+                if isinstance(item, Mapping) and isinstance(item.get("command"), str)
+            )
+    return commands
+
+
+def _agy_hooks_problems(hooks_path: Path, home: Path) -> list[str]:
+    if not hooks_path.is_file():
+        return [f"{shown_path(hooks_path, home)} does not exist"]
+    try:
+        parsed = json.loads(hooks_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return [f"{shown_path(hooks_path, home)} is not valid JSON"]
+    plugin_hooks = parsed.get("agy-otel") if isinstance(parsed, Mapping) else None
+    if not isinstance(plugin_hooks, Mapping):
+        return [f"{shown_path(hooks_path, home)} has no `agy-otel` hooks table"]
+    missing = [
+        event
+        for event in AGY_OTEL_HOOK_EVENTS
+        if not any(
+            "agy-otel" in command and f"hook --event {event}" in command
+            for command in _agy_hook_commands(plugin_hooks.get(event))
+        )
+    ]
+    if missing:
+        return [f"{shown_path(hooks_path, home)} is missing hooks for {', '.join(missing)}"]
+    return []
+
+
+def _agy_statusline_problems(settings_path: Path, home: Path) -> list[str]:
+    if not settings_path.is_file():
+        return [f"{shown_path(settings_path, home)} does not exist"]
+    try:
+        parsed = json.loads(settings_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return [f"{shown_path(settings_path, home)} is not valid JSON"]
+    statusline = parsed.get("statusLine") if isinstance(parsed, Mapping) else None
+    command = (
+        statusline.get("command")
+        if isinstance(statusline, Mapping)
+        else statusline
+        if isinstance(statusline, str)
+        else None
+    )
+    if not isinstance(command, str) or "agy-otel" not in command or "statusline" not in command:
+        return [f"{shown_path(settings_path, home)} statusLine does not run `agy-otel statusline`"]
+    return []
+
+
+def agy_otel_problems(home: Path, locate: Which = shutil.which) -> list[str]:
+    problems: list[str] = []
+    if locate("agy-otel") is None:
+        problems.append("`agy-otel` is not on PATH")
+    plugin_dir = home / AGY_OTEL_PLUGIN_DIR
+    plugin_json = plugin_dir / "plugin.json"
+    if not plugin_json.is_file():
+        problems.append(f"{shown_path(plugin_json, home)} does not exist")
+    problems.extend(_agy_hooks_problems(plugin_dir / "hooks.json", home))
+    problems.extend(_agy_statusline_problems(home / AGY_OTEL_SETTINGS, home))
+    return problems
+
+
+def exporter_checks(profile: profiles.Profile, probes: HarnessProbes) -> list[Check]:
+    if profile.exporter != "agy-otel":
+        return []
+    problems = agy_otel_problems(probes.home, probes.which)
+    if problems:
+        return [check("exporter", "fail", "; ".join(problems), AGY_OTEL_FIX)]
+    return [
+        check("exporter", "pass", "agy-otel binary, plugin hooks, and statusLine are installed")
+    ]
+
+
 def hook_checks(
     profile: profiles.Profile,
     files: Sequence[LoadedFile],
@@ -732,6 +834,13 @@ def harness_checks(profile: profiles.Profile, context: HarnessContext) -> list[C
         *(
             {**item, "harness": profile.key}
             for item in hook_checks(profile, files, home, context.config_path)
+        ),
+        *(
+            guarded(
+                "exporter", lambda: exporter_checks(profile, context.probes), harness=profile.key
+            )
+            if profile.exporter
+            else ()
         ),
         *guarded("telemetry", lambda: telemetry_check(profile, context), harness=profile.key),
     ]
