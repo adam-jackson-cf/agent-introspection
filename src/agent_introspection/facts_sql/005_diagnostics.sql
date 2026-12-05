@@ -263,7 +263,10 @@ WITH
                 toUInt64(0)
             ) AS reads_before_first_edit,
             verify_depth,
-            toUInt8(edit_calls > 0 AND verify_depth IN ('V_GREEN_FULL_GATE', 'V_GREEN_UNIT')) AS verified_after_last_edit,
+            toUInt8(
+                edit_calls > 0
+                AND verify_depth IN ('V_GREEN_FULL_GATE', 'V_GREEN_UNIT', 'V_GREEN_TYPECHECK')
+            ) AS verified_after_last_edit,
             last_verify_passed,
             gate_bypasses,
             failed_tool_calls,
@@ -306,26 +309,35 @@ WITH
         FROM (
             SELECT
                 *,
+                if(source_edit_calls > 0, max_source_edit_ts, max_edit_ts) AS freshness_edit_ts,
                 toLowCardinality(
                     multiIf(
                         verify_calls = 0, 'V_NONE',
-                        edit_calls > 0 AND max_verify_ts <= max_edit_ts, 'V_STALE',
+                        edit_calls > 0 AND max_verify_ts <= freshness_edit_ts, 'V_STALE',
                         last_verify_outcome = 'failed'
                             OR (
+                                unit_verify_calls > 0
+                                AND (edit_calls = 0 OR max_unit_verify_ts > freshness_edit_ts)
+                                AND last_unit_outcome = 'failed'
+                            )
+                            OR (
                                 substantive_verify_calls > 0
-                                AND (edit_calls = 0 OR max_substantive_verify_ts > max_edit_ts)
+                                AND (edit_calls = 0 OR max_substantive_verify_ts > freshness_edit_ts)
                                 AND last_substantive_outcome = 'failed'
                             ), 'V_RED',
                         green_full_gate_calls > 0
-                            AND (edit_calls = 0 OR max_green_full_gate_ts > max_edit_ts)
+                            AND (edit_calls = 0 OR max_green_full_gate_ts > freshness_edit_ts)
                             AND last_verify_outcome = 'succeeded', 'V_GREEN_FULL_GATE',
-                        green_substantive_calls > 0
-                            AND (edit_calls = 0 OR max_green_substantive_ts > max_edit_ts)
+                        green_unit_calls > 0
+                            AND (edit_calls = 0 OR max_green_unit_ts > freshness_edit_ts)
                             AND last_verify_outcome = 'succeeded', 'V_GREEN_UNIT',
+                        green_typecheck_calls > 0
+                            AND (edit_calls = 0 OR max_green_typecheck_ts > freshness_edit_ts)
+                            AND last_verify_outcome = 'succeeded', 'V_GREEN_TYPECHECK',
                         green_lint_calls > 0
-                            AND (edit_calls = 0 OR max_green_lint_ts > max_edit_ts), 'V_LINT_ONLY',
+                            AND (edit_calls = 0 OR max_green_lint_ts > freshness_edit_ts), 'V_LINT_ONLY',
                         ci_remote_calls > 0
-                            AND (edit_calls = 0 OR max_ci_remote_ts > max_edit_ts), 'V_CI_REMOTE',
+                            AND (edit_calls = 0 OR max_ci_remote_ts > freshness_edit_ts), 'V_CI_REMOTE',
                         'V_NONE'
                     )
                 ) AS verify_depth,
@@ -359,7 +371,37 @@ WITH
                     ) / 1000.0 AS tool_time_s,
                     minIf(ts, action_kind = 'mutate_edit') AS first_edit_ts,
                     maxIf(ts, action_kind = 'mutate_edit') AS max_edit_ts,
+                    toUInt64(countIf(
+                        action_kind = 'mutate_edit'
+                        AND arrayExists(
+                            t -> match(t, '(?i)\\.(py|pyi|ts|tsx|js|jsx|mjs|cjs|rs|go|java|kt|kts|scala|c|cc|cpp|cxx|h|hh|hpp|cs|rb|php|swift|m|mm|ex|exs|erl|clj|cljs|hs|ml|mli|lua|r|jl|dart|zig|nim|v|sol|sql|sh|bash|zsh|ps1|vue|svelte|astro|css|scss|sass|less|html|htm|proto|graphql|gql|tf|hcl|nix|cmake|mk)$|(^|/)(Makefile|Dockerfile|Justfile|BUILD|BUILD\\.bazel|WORKSPACE)$'),
+                            targets
+                        )
+                    )) AS source_edit_calls,
+                    maxIf(
+                        ts,
+                        action_kind = 'mutate_edit'
+                        AND arrayExists(
+                            t -> match(t, '(?i)\\.(py|pyi|ts|tsx|js|jsx|mjs|cjs|rs|go|java|kt|kts|scala|c|cc|cpp|cxx|h|hh|hpp|cs|rb|php|swift|m|mm|ex|exs|erl|clj|cljs|hs|ml|mli|lua|r|jl|dart|zig|nim|v|sol|sql|sh|bash|zsh|ps1|vue|svelte|astro|css|scss|sass|less|html|htm|proto|graphql|gql|tf|hcl|nix|cmake|mk)$|(^|/)(Makefile|Dockerfile|Justfile|BUILD|BUILD\\.bazel|WORKSPACE)$'),
+                            targets
+                        )
+                    ) AS max_source_edit_ts,
                     maxIf(ts, action_kind = 'verify') AS max_verify_ts,
+                    toUInt64(countIf(
+                        action_kind = 'verify'
+                        AND (
+                            gate_run = 1
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
+                        )
+                    )) AS unit_verify_calls,
+                    maxIf(
+                        ts,
+                        action_kind = 'verify'
+                        AND (
+                            gate_run = 1
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
+                        )
+                    ) AS max_unit_verify_ts,
                     toUInt64(countIf(
                         action_kind = 'verify'
                         AND (
@@ -388,21 +430,26 @@ WITH
                     ) AS max_green_full_gate_ts,
                     toUInt64(countIf(
                         action_kind = 'verify'
-                        AND (
-                            gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
-                        )
+                        AND hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'test'])
                         AND outcome = 'succeeded'
-                    )) AS green_substantive_calls,
+                    )) AS green_unit_calls,
                     maxIf(
                         ts,
                         action_kind = 'verify'
-                        AND (
-                            gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
-                        )
+                        AND hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'test'])
                         AND outcome = 'succeeded'
-                    ) AS max_green_substantive_ts,
+                    ) AS max_green_unit_ts,
+                    toUInt64(countIf(
+                        action_kind = 'verify'
+                        AND hasAny(verification_kinds, ['typecheck', 'build'])
+                        AND outcome = 'succeeded'
+                    )) AS green_typecheck_calls,
+                    maxIf(
+                        ts,
+                        action_kind = 'verify'
+                        AND hasAny(verification_kinds, ['typecheck', 'build'])
+                        AND outcome = 'succeeded'
+                    ) AS max_green_typecheck_ts,
                     toUInt64(countIf(
                         action_kind = 'verify'
                         AND hasAny(verification_kinds, ['lint_format', 'lint'])
@@ -422,6 +469,15 @@ WITH
                         action_kind = 'verify' AND has(verification_kinds, 'ci_remote')
                     ) AS max_ci_remote_ts,
                     argMaxIf(outcome, tuple(ts, call_id), action_kind = 'verify') AS last_verify_outcome,
+                    argMaxIf(
+                        outcome,
+                        tuple(ts, call_id),
+                        action_kind = 'verify'
+                        AND (
+                            gate_run = 1
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
+                        )
+                    ) AS last_unit_outcome,
                     argMaxIf(
                         outcome,
                         tuple(ts, call_id),
@@ -883,6 +939,40 @@ SELECT
     b.prompt_specificity AS prompt_specificity,
     b.complexity AS complexity,
     b.rework_severity_next AS rework_severity_next,
+    -- Outcome-free structural hygiene filter using only provenance/volume/timing/input structure
+    toUInt8(
+        b.harness != 'codex_exec'
+        AND lower(b.model) != 'fixture'
+        AND positionCaseInsensitive(b.provider, 'smoke') = 0
+        AND positionCaseInsensitive(b.provider, 'watchdog') = 0
+        AND coalesce(ck.clone_sessions, 0) = 0
+        AND NOT (
+            (s.sess_tasks >= 15 AND s.sess_med_dur < 15.0 AND s.sess_edit_rate < 0.10
+                AND s.sess_uniq_plen_nz <= 35 AND (s.sess_top_tt_share >= 0.85 OR s.sess_lbl_rate < 0.05))
+            OR (s.sess_tasks >= 50 AND s.sess_med_dur < 20.0 AND s.sess_edit_rate = 0.0)
+        )
+        AND NOT (
+            (s.sess_active_days >= 12 AND (s.sess_tasks / s.sess_active_days) <= 4.0 AND s.sess_uniq_plen_nz <= 10)
+            OR (s.sess_tasks = 1 AND s.sess_mn = 0 AND dm.day_mn_st_sessions >= 5)
+        )
+        AND NOT (
+            (s.sess_tasks = 1 AND (b5.bin5m_st_sessions >= 9 OR hs.hr_st_sessions >= 12))
+            OR (b5.bin5m_all_sessions >= 18 AND s.sess_tasks <= 5 AND s.sess_lbl_rate < 0.30)
+            OR (s.sess_tasks = 1 AND coalesce(dp.day_plen_st_sessions, 0) >= 5
+                AND (s.sess_first_plen >= 200 OR coalesce(dp.day_plen_avg_tc, 99) < 1.0))
+            OR (s.sess_tasks = 1 AND dms.dm_st_sessions >= 10 AND dms.dm_st_lbl_rate = 0
+                AND dms.dm_st_repo_empty_rate >= 0.95 AND gdl.global_lbl_rate >= 0.50)
+        )
+        AND NOT (
+            (s.sess_lbl_rate = 0 AND s.sess_repo_empty_rate = 1 AND gdl.global_lbl_rate >= 0.15 AND (
+                (s.sess_tasks >= 8 AND s.sess_med_dur BETWEEN 22.0 AND 28.0)
+                OR (s.sess_tasks <= 3 AND abs(s.sess_tot_dur - 1500.0) <= 30.0)
+            ))
+            OR (b.model_steps = 0 AND b.duration_seconds < 5.0)
+            OR (b.out_tok = 0 AND b.duration_seconds < 1.0 AND b.tool_calls = 0 AND s.sess_tasks = 1)
+        )
+    ) AS is_structural_clean,
+    -- Retrospective research filter adding outcome-conditioned cohort heuristics
     toUInt8(
         b.harness != 'codex_exec'
         AND lower(b.model) != 'fixture'
