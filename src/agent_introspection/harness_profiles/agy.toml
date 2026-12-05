@@ -1,0 +1,66 @@
+schema = "agent-introspection.harness-profile/1"
+key = "agy"
+title = "Antigravity CLI"
+status = "registered"
+registry_keys = ["antigravity-cli"]
+service_names = ["antigravity-cli"]
+binary = "agy"
+version_args = ["--version"]
+verified_versions = ["1.5.24", "1.5.25"]
+hook_adapter = ""
+sources = [
+  "https://antigravity.google/docs/cli/reference.md",
+  "https://antigravity.google/docs/hooks.md",
+  "https://antigravity.google/docs/cli/statusline.md",
+]
+
+[[config_file]]
+id = "config"
+paths = ["~/.config/agy-otel/config.toml"]
+format = "toml"
+table = "otlp"
+roots = "first"
+
+[[config_file]]
+id = "privacy"
+paths = ["~/.config/agy-otel/config.toml"]
+format = "toml"
+table = "privacy"
+roots = "first"
+
+[[setting]]
+file = "config"
+key = "endpoint"
+value = "{otlp_endpoint}"
+group = "export"
+purpose = "The collector's OTLP/HTTP base URL for agy-otel."
+
+[[setting]]
+file = "config"
+key = "service_name"
+value = "{service_name}"
+group = "export"
+purpose = "Names the service `antigravity-cli`, the registry harness key."
+
+[[setting]]
+file = "privacy"
+key = "export_prompts"
+value = true
+group = "prompt_export"
+purpose = "Lets agy-otel include prompt text on `agy.user_prompt` logs, for prompt labels."
+
+[capabilities]
+export = { status = "native", evidence = "Spans and logs under `service.name` antigravity-cli emitted by the standalone `agy-otel` plugin over OTLP/HTTP once `~/.config/agy-otel/config.toml` points at the collector." }
+session_identity = { status = "native", route = "agy.chat", evidence = "`gen_ai.conversation.id` on `invoke_agent`, `chat`, `execute_tool`, and `agy.user_prompt` rows; equals `conversationId` in `~/.gemini/antigravity-cli/brain/<id>/`." }
+task_boundary = { status = "native", route = "agy.turn", evidence = "One root `invoke_agent` span per turn emitted by `agy-otel` from `PreInvocation` to `Stop`." }
+model_usage = { status = "native", route = "agy.chat", lacks = ["usage.cache_creation"], evidence = "`gen_ai.usage.input_tokens` (total input), `gen_ai.usage.cache_read.input_tokens`, and `gen_ai.usage.output_tokens` on `chat` spans read from `transcript.jsonl` `PLANNER_RESPONSE`; `transcript.jsonl` does not expose cache creation tokens." }
+reasoning_usage = { status = "missing", evidence = "Interactive `transcript.jsonl` `PLANNER_RESPONSE` rows record `thinking` text and `output_tokens` only, with no reasoning token count (tracked upstream in antigravity-cli#366)." }
+model_identity = { status = "native", route = "agy.chat", evidence = "`gen_ai.request.model`, `gen_ai.response.model`, and `agy.request.reasoning.effort` captured from `statusLine` `model.effort` (interactive) or model-name suffix fallback." }
+model_outcome = { status = "native", route = "agy.chat", lacks = ["provider.ttft", "provider.generation_rate", "provider.retries", "provider.stream_disconnects"], evidence = "Wall-clock duration, span error status, and `agy.step_status` on `chat` spans, plus `agy.errored` on `invoke_agent`; `agy` hooks do not expose TTFT, per-attempt retries, or stream disconnects." }
+tool_calls = { status = "native", route = "agy.execute_tool", not_applicable = ["guard.policy_blocked"], evidence = "One `execute_tool <tool>` span per call from `PreToolUse` to `PostToolUse` with `gen_ai.tool.call.id`, `gen_ai.tool.name`, and `agy.tool.status`." }
+tool_arguments = { status = "native", route = "agy.execute_tool", evidence = "`agy.tool.args_hash`, `agy.tool.targets`, and `agy.command.*` shape fields derived by `agy-otel` without storing raw arguments." }
+tool_failure = { status = "native", route = "agy.execute_tool", evidence = "`agy.error.signature` and `agy.error.signature_hash` normalized by `agy-otel` from `PostToolUse` `error`." }
+user_friction = { status = "native", route = "agy.turn", lacks = ["friction.steer"], evidence = "`agy.interrupted` from `Stop` (`USER_CANCELED`) and follow-ups from turn timestamps; `agy` has no mid-turn steer hook event." }
+approvals = { status = "missing", evidence = "`agy` has no post-approval user-decision hook or sandbox outcome hook." }
+delegation = { status = "native", route = "agy.subagent", evidence = "`execute_tool invoke_subagent` spans in the turn's trace." }
+prompt_text = { status = "native", route = "agy.user_prompt", evidence = "`agy.user_prompt` logs emitted by `agy-otel` carry prompt text when `export_prompts = true`." }

@@ -115,7 +115,7 @@ def test_harness_list_reports_status_enablement_the_binary_and_its_version(
 
     listed = {item["key"]: item for item in result["harnesses"]}
     assert result["enabled"] == ["codex_exec", "claude-code"]
-    assert list(listed) == ["claude-code", "codex", "omp", "opencode"]
+    assert list(listed) == ["agy", "claude-code", "codex", "omp", "opencode"]
     assert (listed["claude-code"]["binary_found"], listed["claude-code"]["binary_path"]) == (
         True,
         str(claude),
@@ -129,6 +129,7 @@ def test_harness_list_reports_status_enablement_the_binary_and_its_version(
         for key, item in listed.items()
     }
     assert versions == {
+        "agy": (None, None, None),
         "claude-code": ("2.1.285", True, None),
         "codex": (None, None, None),
         "omp": ("0.0.1", False, None),

@@ -694,3 +694,28 @@ def test_task_labels_view_reads_live_task_outcomes_for_sessions_older_than_snaps
 
     assert re.search(r"\bFROM\s+introspection\.task_outcomes\b", sql)
     assert "task_outcomes_snapshot" not in sql
+
+
+def test_antigravity_cli_is_projected_across_loaders_and_core_views() -> None:
+    for template in ("select_spans.sql", "select_logs.sql"):
+        assert "'antigravity-cli'" in facts.render_select(template, "1")
+
+    usage = _view_sql("003_views.sql", "usage_events")
+    assert "WHERE harness = 'antigravity-cli'" in usage
+    assert "agy.usage.uncached_input_tokens" in usage
+    assert "agy.request.reasoning.effort" in usage
+
+    tasks = _view_sql("003_views.sql", "task_outcomes")
+    assert "WHERE harness = 'antigravity-cli'" in tasks
+    assert "agy_delegations" in tasks
+
+    model_calls = _view_sql("003_views.sql", "model_calls")
+    assert "WHERE harness = 'antigravity-cli'" in model_calls
+
+    tool_calls = _view_sql("003_views.sql", "tool_calls")
+    assert "WHERE harness = 'antigravity-cli'" in tool_calls
+    assert "agy.tool.args_hash" in tool_calls
+
+    user_signals = _view_sql("003_views.sql", "user_signals")
+    assert "WHERE harness = 'antigravity-cli'" in user_signals
+    assert "event_name = 'agy.user_prompt'" in user_signals

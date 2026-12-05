@@ -199,16 +199,31 @@ def test_excluded_is_only_for_signals_no_harness_produces() -> None:
 
 def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> None:
     registry = facts.load_registry()
-    restored = {
+    baseline_hidden = {
         "usage.cache_creation",
         "guard.sandbox",
         "provider.stream_disconnects",
         "provider.model_conformance",
     }
+    agy_gaps = {
+        "effort.reasoning_tokens",
+        "effort.reasoning_share",
+        "task.reasoning_tokens",
+        "friction.steer",
+        "guard.decisions",
+        "guard.rejections",
+        "provider.ttft",
+        "provider.generation_rate",
+        "provider.retries",
+    }
 
     assert [row["signal"] for row in registry.excluded] == ["intervene.rule_adherence"]
     every = facts.enabled_harnesses(registry, None)
-    assert {row["signal"] for row in facts.hidden_signals(registry, every)} == restored
+    assert {row["signal"] for row in facts.hidden_signals(registry, every)} == (
+        baseline_hidden | agy_gaps
+    )
+    without_agy = facts.enabled_harnesses(registry, ["claude-code", "codex", "oh-my-pi"])
+    assert {row["signal"] for row in facts.hidden_signals(registry, without_agy)} == baseline_hidden
     codex_only = facts.enabled_harnesses(registry, ["codex"])
     assert "provider.throughput" not in {
         row["signal"] for row in facts.hidden_signals(registry, codex_only)
@@ -247,7 +262,8 @@ def test_repo_registry_gives_every_harness_signal_a_record_for_every_harness() -
     registry = facts.load_registry()
 
     harness_signals = [s["signal"] for s in registry.signals if s["scope"] == "harness"]
-    assert len(registry.support) == 5 * len(harness_signals)
+    assert len(registry.support) == len(registry.harnesses) * len(harness_signals)
+    assert len(registry.harnesses) == 6
     views = {s["view"] for s in registry.signals}
     assert views == set(registry.views)
 

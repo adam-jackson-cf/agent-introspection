@@ -464,6 +464,23 @@ const PARITY_CTES = `WITH
                 AND (attributes_number['gen_ai.usage.input_tokens'] > 0 OR attributes_number['gen_ai.usage.output_tokens'] > 0)
             GROUP BY spanID
         )
+        UNION ALL
+        SELECT 'antigravity-cli', count(),
+            sum(if(mapContains(numbers, 'agy.usage.uncached_input_tokens'), numbers['gen_ai.usage.input_tokens'], numbers['gen_ai.usage.input_tokens'] + if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0))),
+            sum(if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0)),
+            sum(numbers['gen_ai.usage.output_tokens'])
+        FROM (
+            SELECT spanID, any(attributes_number) AS numbers
+            FROM signoz_traces.distributed_signoz_index_v3
+            WHERE timestamp >= ${PARITY_WINDOW_START} AND timestamp < ${PARITY_WINDOW_END}
+                AND serviceName = 'antigravity-cli'
+                AND attributes_string['gen_ai.operation.name'] = 'chat'
+                AND attributes_string['gen_ai.conversation.id'] != ''
+                AND (attributes_string['gen_ai.request.model'] != '' OR attributes_string['gen_ai.response.model'] != '')
+                AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')
+                AND (attributes_number['gen_ai.usage.input_tokens'] > 0 OR attributes_number['gen_ai.usage.output_tokens'] > 0)
+            GROUP BY spanID
+        )
     ),
     facts AS (
         SELECT harness, count() AS operations, sum(input_tokens) AS input, sum(cached_input) AS cached,
