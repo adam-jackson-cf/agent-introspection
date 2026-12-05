@@ -41,7 +41,7 @@ tasks AS (
         errored,
         quick_follow_up,
         clean_completion,
-        start_ts + INTERVAL 5 SECOND AS label_before
+        least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before
     FROM introspection.task_outcomes
     WHERE session_id IN (SELECT session_id FROM labelled_sessions)
 ),
@@ -87,9 +87,17 @@ SELECT
     o.task_type_confidence AS task_type_confidence,
     coalesce(o.sentiment, '') AS sentiment,
     toUInt8(o.task_id != '') AS labelled,
-    toNullable(toUInt8(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 10 MINUTE AND n.correction >= 0.5 AND n.correction_kind NOT IN ('', 'none'))) AS corrected_next,
-    if(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 10 MINUTE AND n.correction >= 0.5 AND n.correction_kind NOT IN ('', 'none'), n.correction_kind, '') AS correction_kind_next,
-    if(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 10 MINUTE, n.sentiment, '') AS sentiment_next,
+    if(
+        n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE,
+        toNullable(toUInt8(n.correction >= 0.5)),
+        CAST(NULL, 'Nullable(UInt8)')
+    ) AS corrected_next,
+    if(
+        n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE AND n.correction >= 0.5,
+        if(n.correction_kind IN ('', 'none'), 'unclassified_correction', n.correction_kind),
+        ''
+    ) AS correction_kind_next,
+    if(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE, n.sentiment, '') AS sentiment_next,
     t.provider AS provider,
     t.model AS model,
     t.response_model AS response_model,
@@ -103,23 +111,23 @@ SELECT
     t.errored AS errored,
     t.quick_follow_up AS quick_follow_up,
     toUInt32(coalesce(o.prompt_length, 0)) AS prompt_length,
-    if(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 10 MINUTE, n.task_type, '') AS next_task_type,
+    if(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE, n.task_type, '') AS next_task_type,
     if(n.task_id != '', toNullable(dateDiff('second', t.end_ts, n.next_ts)), CAST(NULL, 'Nullable(Int64)')) AS next_seconds,
     if(
-        t.harness = 'codex_exec',
+        t.harness = 'codex_exec' OR NOT (n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE),
         CAST(NULL, 'Nullable(UInt8)'),
-        toNullable(toUInt8(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 5 MINUTE AND (n.task_type = 'continue' OR n.handoff_intent IN ('approve_continue', 'nudge_finish'))))
+        toNullable(toUInt8(n.task_type = 'continue' OR n.handoff_intent IN ('approve_continue', 'nudge_finish')))
     ) AS followed_by_continue,
     if(
-        n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 10 MINUTE AND n.classifier_version >= 2,
+        n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE AND n.classifier_version >= 2,
         toNullable(toFloat32(n.proactive_gap)),
         CAST(NULL, 'Nullable(Float32)')
     ) AS proactive_gap_next,
-    if(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 10 MINUTE, n.handoff_intent, '') AS handoff_intent_next,
+    if(n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE, n.handoff_intent, '') AS handoff_intent_next,
     toUInt8(coalesce(o.prompt_specificity, 0)) AS prompt_specificity,
     toUInt8(coalesce(o.complexity, 0)) AS complexity,
     if(
-        n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 10 MINUTE AND coalesce(corrected_next, 0) = 1,
+        n.task_id != '' AND n.next_ts <= t.end_ts + INTERVAL 60 MINUTE AND coalesce(corrected_next, 0) = 1,
         toUInt8(n.rework_severity),
         toUInt8(0)
     ) AS rework_severity_next

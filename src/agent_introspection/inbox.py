@@ -30,8 +30,12 @@ _STRUCTURES = {
         "classified_at DateTime64(3, 'UTC'), status String, reason String, "
         "task_type String, task_type_confidence Float32, correction Float32, "
         "correction_kind String, sentiment String, sentiment_confidence Float32, "
-        "classifier_model String, classifier_version UInt16, cost_usd Float64, "
-        "latency_ms UInt32"
+        "proactive_gap Float32, handoff_intent String, handoff_any_fits Float32, "
+        "prompt_specificity UInt8, prompt_specificity_score Float32, "
+        "complexity UInt8, complexity_score Float32, "
+        "rework_severity UInt8, rework_severity_score Float32, "
+        "classifier_model String, classifier_version UInt16, question_version String, "
+        "cost_usd Float64, latency_ms UInt32"
     ),
 }
 

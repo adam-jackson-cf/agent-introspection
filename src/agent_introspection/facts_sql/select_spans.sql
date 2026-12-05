@@ -80,12 +80,23 @@ SELECT
     ) AS status_message,
     mapUpdate(
         mapUpdate(
-            mapFilter(
-                (k, v) -> k NOT IN (
-                    'gen_ai.tool.description', 'user_prompt', 'prompt', 'user.email',
-                    'user.account_id', 'user.account_uuid', 'user.id', 'organization.id'
-                ) AND NOT endsWith(k, '.tool.call.intent'),
-                mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_string)
+            mapApply(
+                (k, v) -> (
+                    k,
+                    if(
+                        k = 'cwd',
+                        replaceRegexpAll(v, '(?:/private)?/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])', '~\\1'),
+                        v
+                    )
+                ),
+                mapFilter(
+                    (k, v) -> k NOT IN (
+                        'gen_ai.tool.description', 'user_prompt', 'prompt', 'user.email',
+                        'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
+                        'server.address', 'dockerfile', 'context', 'exception.stacktrace'
+                    ) AND NOT endsWith(k, '.tool.call.intent'),
+                    mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_string)
+                )
             ),
             if(
                 status_normalised = '',
@@ -112,5 +123,12 @@ WHERE serviceName IN ({services})
             'turn/start', 'turn/interrupt', 'turn/steer'
         )
         OR (distributed_signoz_index_v3.name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens'))
+    )
+    AND NOT mapContains(attributes_string, 'dockerfile')
+    AND NOT mapContains(attributes_string, 'buildkit.vertex')
+    AND NOT startsWith(lowerUTF8(distributed_signoz_index_v3.name), 'buildkit')
+    AND NOT (
+        mapContains(attributes_string, 'server.address')
+        AND mapContains(attributes_string, 'context')
     )
     AND ({window})

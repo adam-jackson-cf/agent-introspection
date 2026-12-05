@@ -63,7 +63,7 @@ def _create_fixture(database: str) -> None:
                    if(failed, 'FixtureError: failure\nProcess exited with code 1',
                       'Process exited with code 0')) AS output
         SELECT ts, ts + 1000000, toString(number), if(failed, 'ERROR', 'INFO'),
-               map('event.name', if(number % 5 = 0, 'codex.tool_result', 'codex.api_request'),
+               map('event.name', if(number % 5 = 0, 'codex.tool_result', 'codex.sse_event'),
                    'arguments', if(number % 5 = 0, arguments, 'fixture non-tool argument'),
                    'output', if(number % 5 = 0, output, repeat('x', 350)),
                    'success', if(failed, 'false', 'true'), 'prompt', 'fixture private prompt'),
@@ -127,10 +127,13 @@ def test_full_log_sweep_fits_memory_and_replays_late_rows_idempotently() -> None
         _clickhouse(sweep)
         assert _coverage(database) == (104_999, 0)
         _clickhouse(f"""
-            INSERT INTO {database}.raw (timestamp, observed_timestamp, id, resource)
+            INSERT INTO {database}.raw
+                (timestamp, observed_timestamp, id, attributes_string, resource)
             SELECT {CUTOFF} - 1 + number,
                    toUInt64(toUnixTimestamp({ANCHOR} - INTERVAL 1 HOUR)) * 1000000000,
-                   ['before', 'exact', 'late'][number + 1], CAST(
+                   ['before', 'exact', 'late'][number + 1],
+                   map('event.name', 'codex.sse_event'),
+                   CAST(
                        '{{"service":{{"name":"Codex Desktop"}}}}', 'JSON')
             FROM numbers(3)
         """)

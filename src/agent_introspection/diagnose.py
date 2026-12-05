@@ -1563,6 +1563,43 @@ def _tool_error_entry(call: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _session_tool_calls(
+    run: facts.SqlRunner,
+    db: str,
+    h_lit: str,
+    s_lit: str,
+    task_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    task_ids = [str(row["task_id"]) for row in task_rows if row.get("task_id")]
+    task_id_clause = (
+        f" OR task_id IN ({', '.join(facts.sql_string(tid) for tid in task_ids)})"
+        if task_ids
+        else ""
+    )
+    return _query_rows(
+        run,
+        f"""
+SELECT
+    task_id,
+    tool,
+    tool_family,
+    action_kind,
+    outcome,
+    command_head,
+    command_sub,
+    error_category,
+    failure_class,
+    exit_code,
+    duration_ms
+FROM {db}.tool_calls_snapshot
+WHERE harness = {h_lit}
+    AND (root_session_id = {s_lit} OR session_id = {s_lit}{task_id_clause})
+ORDER BY ts ASC
+FORMAT JSONEachRow
+""",
+    )
+
+
 def session(
     run: facts.SqlRunner,
     *,
@@ -1606,27 +1643,7 @@ ORDER BY start_ts ASC, task_id ASC
 FORMAT JSONEachRow
 """,
     )
-    call_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    task_id,
-    tool,
-    tool_family,
-    action_kind,
-    outcome,
-    command_head,
-    command_sub,
-    error_category,
-    failure_class,
-    exit_code,
-    duration_ms
-FROM {db}.tool_calls_snapshot
-WHERE harness = {h_lit} AND session_id = {s_lit}
-ORDER BY ts ASC
-FORMAT JSONEachRow
-""",
-    )
+    call_rows = _session_tool_calls(run, db, h_lit, s_lit, task_rows)
 
     calls_by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for call in call_rows:

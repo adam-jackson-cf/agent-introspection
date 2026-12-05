@@ -479,12 +479,16 @@ class _Doctor:
     def _telemetry(self, registry: facts.Registry) -> doctor_harness.Telemetry:
         if self.run is None:
             return doctor_harness.Telemetry(skipped=self.no_run)
+        services = tuple(registry.harnesses)
         try:
-            return doctor_harness.Telemetry(
-                counts=doctor_harness.telemetry_counts(self.run, tuple(registry.harnesses))
-            )
+            counts = doctor_harness.telemetry_counts(self.run, services)
         except (facts.FactsError, ValueError, KeyError) as exc:
             return doctor_harness.Telemetry(error=type(exc).__name__)
+        return doctor_harness.Telemetry(
+            counts=counts,
+            divergence=doctor_harness.hook_divergence_counts(self.run),
+            host_resources=doctor_harness.host_resource_counts(self.run, services),
+        )
 
     def _disabled_check(
         self, registry: facts.Registry, telemetry: doctor_harness.Telemetry

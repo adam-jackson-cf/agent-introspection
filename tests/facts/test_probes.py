@@ -850,3 +850,38 @@ def test_cli_probe_run_and_history_with_fake_clickhouse(tmp_path: Path) -> None:
     bad = argparse.Namespace(probe_command="bogus")
     with pytest.raises(ValueError, match="unknown probe subcommand"):
         probe_command(bad)
+
+
+def test_probe_run_row_never_fabricates_behavioral_flags_from_grade() -> None:
+    cfg = probes.ProbeRunConfig(harness="claude-code", model="claude-opus-4-6", effort="high")
+    grade = probe_fixtures.ProbeGrade(
+        passed=True, proactive_passed=True, score=1.0, checks={}, notes=""
+    )
+    unobserved = probes.ExecutionTelemetry(
+        duration_seconds=2.0,
+        read_before_edit=False,
+        verified_after_edit=False,
+    )
+
+    conv_row = probes._probe_run_row(
+        probe_fixtures.get_probe("read_before_edit_convention"), grade, unobserved, cfg
+    )
+    assert conv_row["read_before_edit"] == 0
+    assert conv_row["verified_after_edit"] == 0
+
+    ver_row = probes._probe_run_row(
+        probe_fixtures.get_probe("anti_ghost_completion"), grade, unobserved, cfg
+    )
+    assert ver_row["read_before_edit"] == 0
+    assert ver_row["verified_after_edit"] == 0
+
+    observed = probes.ExecutionTelemetry(
+        duration_seconds=2.0,
+        read_before_edit=True,
+        verified_after_edit=True,
+    )
+    obs_row = probes._probe_run_row(
+        probe_fixtures.get_probe("anti_ghost_completion"), grade, observed, cfg
+    )
+    assert obs_row["read_before_edit"] == 1
+    assert obs_row["verified_after_edit"] == 1

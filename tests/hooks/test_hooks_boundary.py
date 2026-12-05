@@ -327,3 +327,82 @@ def test_sync_keeps_the_spool_when_the_collector_is_unreachable(
 
     assert result["drain"]["sent"] == 0
     assert hooks.SCHEMA in {json.loads(path.read_text())["schema"] for path in inbox.glob("*.json")}
+
+
+OMP_FALLBACK_PROBE = """
+import register, { otlpLogsUrl } from "%s";
+const posted: string[] = [];
+globalThis.fetch = ((url: string) => {
+  posted.push(url);
+  return Promise.resolve(new Response("ok", { status: 200 }));
+}) as any;
+const handlers: Record<string, any> = {};
+register({ on: (name: string, fn: any) => { handlers[name] = fn; } } as any);
+const resolved = {
+  override: otlpLogsUrl(
+    {
+      AGENT_INTROSPECTION_OTLP_LOGS_ENDPOINT: "http://override:4318/v1/logs",
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://otel:4318/v1/logs",
+    },
+    process.env.HOME!,
+  ),
+  otelLogs: otlpLogsUrl(
+    { OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://otel:4318/v1/logs" },
+    process.env.HOME!,
+  ),
+  otelBase: otlpLogsUrl(
+    { OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-base:4318/" },
+    process.env.HOME!,
+  ),
+  configFallback: otlpLogsUrl({}, process.env.HOME!),
+  xdgFallback: otlpLogsUrl({ XDG_CONFIG_HOME: process.env.CUSTOM_XDG }, process.env.HOME!),
+};
+handlers.before_agent_start(
+  { prompt: "hello from omp 19.4" },
+  { sessionManager: { getSessionId: () => "sess-194" } },
+);
+await new Promise((resolve) => setTimeout(resolve, 0));
+console.log(JSON.stringify({ resolved, posted }));
+"""
+
+
+def test_omp_otlp_logs_url_falls_back_to_override_and_config_when_otel_env_stripped(
+    tmp_path: Path,
+) -> None:
+    cfg = tmp_path / ".config/agent-introspection/config.toml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(
+        '[signoz]\nclickhouse_url = "http://127.0.0.1:8123"\n'
+        '[hooks]\notlp_logs_endpoint = "http://127.0.0.1:4318/v1/logs"\n',
+        encoding="utf-8",
+    )
+    xdg = tmp_path / "custom-xdg"
+    xdg_cfg = xdg / "agent-introspection/config.toml"
+    xdg_cfg.parent.mkdir(parents=True)
+    xdg_cfg.write_text(
+        "[hooks]\notlp_logs_endpoint = 'http://xdg-host:4318/v1/logs'\n",
+        encoding="utf-8",
+    )
+    probe = tmp_path / "fallback_probe.ts"
+    probe.write_text(OMP_FALLBACK_PROBE % (RUNTIME / "omp/activity.ts"))
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("OTEL_") and k != "AGENT_INTROSPECTION_OTLP_LOGS_ENDPOINT"
+    }
+    env["HOME"] = str(tmp_path)
+    env["CUSTOM_XDG"] = str(xdg)
+    env["AGENT_INTROSPECTION_OMP_PROMPT_EXPORT"] = "1"
+    env["AGENT_INTROSPECTION_SHIM"] = "/nonexistent"
+    env.pop("XDG_CONFIG_HOME", None)
+
+    result = _run_bun_probe(probe, env)
+    data = json.loads(result.stdout.strip())
+    assert data["resolved"] == {
+        "override": "http://override:4318/v1/logs",
+        "otelLogs": "http://otel:4318/v1/logs",
+        "otelBase": "http://otel-base:4318/v1/logs",
+        "configFallback": "http://127.0.0.1:4318/v1/logs",
+        "xdgFallback": "http://xdg-host:4318/v1/logs",
+    }
+    assert data["posted"] == ["http://127.0.0.1:4318/v1/logs"]

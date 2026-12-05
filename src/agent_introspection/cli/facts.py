@@ -45,7 +45,9 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
         "backfill": lambda: facts.backfill(run, days=args.days, progress=diagnostic),
         "findings": lambda: _findings(args, run),
         "sync": lambda: _sync(args, run),
-        "classify": lambda: _labels(run, config, args.openrouter, days=args.days, limit=args.limit),
+        "classify": lambda: _labels(
+            run, config, args.openrouter, options=(args.days, args.limit, args.relabel)
+        ),
         "status": lambda: facts.status(run),
         "backup": lambda: facts_backup.backup(
             run,
@@ -83,9 +85,9 @@ def _labels(
     config: AppConfig,
     access: classify.OpenRouterAccess,
     *,
-    days: int = 2,
-    limit: int = 60,
+    options: tuple[int, int, bool] = (2, 60, False),
 ) -> dict[str, Any]:
+    days, limit, relabel = options
     command = config.labels_openrouter_key_command
     if command is None:
         return {"status": "off", "reason": "no [labels] openrouter_key_command (optional)"}
@@ -96,6 +98,7 @@ def _labels(
             limit=limit,
             key=lambda: classify.api_key(command, access),
             post=lambda body, key: classify.http_poster(body, key, access),
+            relabel=relabel,
         )
     except classify.JevUnavailableError as exc:
         diagnostic(f"prompt labels skipped: {exc}")
@@ -159,6 +162,11 @@ def add_facts_parser(commands: Any) -> None:
     classify_parser = facts_parser.add_parser("classify", help="label exported prompts now")
     classify_parser.add_argument("--days", type=int, default=2)
     classify_parser.add_argument("--limit", type=int, default=60)
+    classify_parser.add_argument(
+        "--relabel",
+        action="store_true",
+        help="relabel prompts classified under older classifier or question versions",
+    )
     schedule = facts_parser.add_parser("schedule").add_subparsers(
         dest="schedule_command", required=True
     )

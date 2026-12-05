@@ -78,7 +78,9 @@
     "head": "make",
     "sub": "check",
     "segments": 3,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -272,7 +274,9 @@
     "head": "python",
     "sub": "gate.py",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -288,7 +292,9 @@
     "head": "ci.sh",
     "sub": "",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -377,7 +383,9 @@
     "head": "npm",
     "sub": "ci",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -393,7 +401,9 @@
     "head": "pnpm",
     "sub": "check",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -401,7 +411,9 @@
     "head": "just",
     "sub": "verify",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -409,7 +421,9 @@
     "head": "make",
     "sub": "all",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -417,7 +431,9 @@
     "head": "pre-commit",
     "sub": "",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -425,7 +441,9 @@
     "head": "lefthook",
     "sub": "",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -433,7 +451,9 @@
     "head": "run-gates.sh",
     "sub": "",
     "segments": 1,
-    "verification_kinds": [],
+    "verification_kinds": [
+      "full_gate_suite"
+    ],
     "gate_run": 1
   },
   {
@@ -518,7 +538,7 @@
     "command": "echo 'a && b'",
     "head": "echo",
     "sub": "",
-    "segments": 2,
+    "segments": 1,
     "verification_kinds": [],
     "gate_run": 0
   },
@@ -550,6 +570,74 @@
     "sub": "",
     "segments": 1,
     "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git add . && git commit -m \"fix: run pytest && ruff\"",
+    "head": "git",
+    "sub": "commit",
+    "segments": 2,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git add src/app.py",
+    "head": "git",
+    "sub": "add",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "cat <<'EOF' > notes.txt\npytest tests/\nruff check .\nEOF",
+    "head": "cat",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "cat <<EOF > a.py\npytest tests/\nEOF\ngit status",
+    "head": "cat",
+    "sub": "",
+    "segments": 2,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "cat <<'CUSTOM_BODY'\npytest tests/\nCUSTOM_BODY",
+    "head": "cat",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "rg \"pytest|eslint\" src/",
+    "head": "rg",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "cargo build --release",
+    "head": "cargo",
+    "sub": "build",
+    "segments": 1,
+    "verification_kinds": [
+      "build"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "bun run build",
+    "head": "bun",
+    "sub": "build",
+    "segments": 1,
+    "verification_kinds": [
+      "build"
+    ],
     "gate_run": 0
   }
 ]

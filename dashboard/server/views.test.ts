@@ -229,6 +229,8 @@ describe("view queries", () => {
     expect(sql).toContain("if(interrupted_den > 0, 'interrupt', '')");
     expect(sql).toContain("if(errored_den > 0, 'error', '')");
     expect(sql).toContain("if(follow_up_den > 0, 'follow_up', '')");
+    expect(VIEW_QUERIES.friction["tasks"]).not.toContain("t.steered = 1");
+    expect(VIEW_QUERIES.friction["where_to_look"]).not.toContain("steered = 1");
   });
 
   test("guardrails tool_decision queries exclude blank detail values", () => {
