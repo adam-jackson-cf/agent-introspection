@@ -484,10 +484,24 @@ class _Doctor:
             counts = doctor_harness.telemetry_counts(self.run, services)
         except (facts.FactsError, ValueError, KeyError) as exc:
             return doctor_harness.Telemetry(error=type(exc).__name__)
+        divergence: dict[str, int] = {}
+        divergence_error = ""
+        try:
+            divergence = doctor_harness.hook_divergence_counts(self.run)
+        except (facts.FactsError, ValueError, KeyError) as exc:
+            divergence_error = type(exc).__name__
+        host_resources: dict[str, dict[str, int]] = {}
+        host_resources_error = ""
+        try:
+            host_resources = doctor_harness.host_resource_counts(self.run, services)
+        except (facts.FactsError, ValueError, KeyError) as exc:
+            host_resources_error = type(exc).__name__
         return doctor_harness.Telemetry(
             counts=counts,
-            divergence=doctor_harness.hook_divergence_counts(self.run),
-            host_resources=doctor_harness.host_resource_counts(self.run, services),
+            divergence=divergence,
+            host_resources=host_resources,
+            divergence_error=divergence_error,
+            host_resources_error=host_resources_error,
         )
 
     def _disabled_check(

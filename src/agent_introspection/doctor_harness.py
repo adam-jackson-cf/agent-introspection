@@ -152,6 +152,8 @@ class Telemetry:
     counts: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     divergence: Mapping[str, int] = field(default_factory=dict)
     host_resources: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    divergence_error: str = ""
+    host_resources_error: str = ""
     skipped: str = ""
     error: str = ""
 
@@ -864,16 +866,13 @@ def hook_divergence_counts(run: facts.SqlRunner) -> dict[str, int]:
         "cc_hooks": 0,
         "cc_hook_only_sessions": 0,
     }
-    try:
-        output = run(
-            _DIVERGENCE_SQL.format(
-                spans=".".join(preflight.SPAN_TABLE),
-                logs=".".join(preflight.LOG_TABLE),
-                database=facts.DATABASE,
-            )
+    output = run(
+        _DIVERGENCE_SQL.format(
+            spans=".".join(preflight.SPAN_TABLE),
+            logs=".".join(preflight.LOG_TABLE),
+            database=facts.DATABASE,
         )
-    except (facts.FactsError, ValueError, KeyError):
-        return metrics
+    )
     for row in map(json.loads, filter(None, output.splitlines())):
         key = str(row.get("metric", ""))
         if key in metrics:
@@ -887,15 +886,12 @@ def host_resource_counts(
     counts = {service: {"total_spans": 0, "with_host": 0} for service in services}
     if not services:
         return counts
-    try:
-        output = run(
-            _HOST_RESOURCE_SQL.format(
-                spans=".".join(preflight.SPAN_TABLE),
-                services=", ".join(map(facts.sql_string, services)),
-            )
+    output = run(
+        _HOST_RESOURCE_SQL.format(
+            spans=".".join(preflight.SPAN_TABLE),
+            services=", ".join(map(facts.sql_string, services)),
         )
-    except (facts.FactsError, ValueError, KeyError):
-        return counts
+    )
     for row in map(json.loads, filter(None, output.splitlines())):
         entry = counts.get(str(row.get("service", "")))
         if entry is not None:
@@ -968,6 +964,16 @@ def hook_divergence_check(profile: profiles.Profile, context: HarnessContext) ->
         return [check("hook_otel_parity", "info", f"not checked: {telemetry.skipped}")]
     if telemetry.error:
         return [check("hook_otel_parity", "info", "not checked: see the telemetry check")]
+    if telemetry.divergence_error:
+        return [
+            check(
+                "hook_otel_parity",
+                "warn",
+                f"not checked: telemetry query failed ({telemetry.divergence_error})",
+                "run `agent-introspection facts install` or check ClickHouse health, "
+                "then rerun doctor",
+            )
+        ]
     if profile.hook_adapter == "omp":
         return [_omp_divergence_check(telemetry.divergence)]
     return [_claude_divergence_check(telemetry.divergence)]
@@ -979,6 +985,13 @@ def otel_host_resource_check(profile: profiles.Profile, context: HarnessContext)
         return check("otel_host_resource", "info", f"not checked: {telemetry.skipped}")
     if telemetry.error:
         return check("otel_host_resource", "info", "not checked: see the telemetry check")
+    if telemetry.host_resources_error:
+        return check(
+            "otel_host_resource",
+            "warn",
+            f"not checked: telemetry query failed ({telemetry.host_resources_error})",
+            "check ClickHouse and SigNoz tables, then rerun doctor",
+        )
     missing = [
         service
         for service in profile.registry_keys

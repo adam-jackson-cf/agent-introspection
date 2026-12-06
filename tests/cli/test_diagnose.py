@@ -812,3 +812,19 @@ def test_cli_diagnose_parser_and_command_dispatch_all_subcommands(tmp_path: Path
     assert any("sess-99" in q for q in seen)
     assert any("INTERVAL 21 DAY" in q for q in seen)
     assert any("INTERVAL 52 DAY" in q for q in seen)
+
+
+def test_task_queries_exclude_evaluation_sessions_via_tool_call_workdirs() -> None:
+    seen: list[str] = []
+
+    def run(sql: str) -> str:
+        seen.append(sql)
+        return ""
+
+    diagnose.summary(run, days=14)
+    task_queries = [q for q in seen if "task_diagnostics_snapshot" in q]
+    assert task_queries
+    for query in task_queries:
+        assert "FROM introspection.tool_calls_snapshot" in query
+        assert "HAVING min(match(workdir," in query
+        assert "NOT match(repo_key," not in query

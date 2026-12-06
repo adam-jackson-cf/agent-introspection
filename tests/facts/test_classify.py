@@ -569,3 +569,34 @@ def test_clip_preserves_head_and_tail_for_long_prompts() -> None:
     assert clipped.endswith("Z" * 20)
     assert "characters omitted" in clipped
     assert "MIDDLE" not in clipped
+
+
+def test_failed_relabel_does_not_overwrite_existing_label() -> None:
+    statements: list[str] = []
+    pending_row = json.dumps({
+        "harness": "claude-code",
+        "session_id": "sess-1",
+        "prompt_key": "pk-1",
+        "prompt_id": "p-1",
+        "ts": "2026-12-01 10:00:00.000000000",
+        "prompt": "fix the bug in auth.py",
+        "attempts": 1,
+    })
+
+    def run_sql(sql: str) -> str:
+        statements.append(sql)
+        return pending_row if len(statements) == 1 else ""
+
+    def failing_post(_body: bytes, _key: str) -> dict[str, Any]:
+        raise RuntimeError("503 unavailable")
+
+    result = classify.run(
+        run_sql,
+        days=7,
+        limit=10,
+        key=lambda: "sk-test",
+        post=failing_post,
+        relabel=True,
+    )
+    assert result == {"pending": 1, "labelled": 0, "failed": 1, "cost_usd": 0.0}
+    assert len(statements) == 1, "failed relabel must not INSERT a failed row over existing labels"

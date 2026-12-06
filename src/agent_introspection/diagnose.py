@@ -150,12 +150,22 @@ def _harness_clause(harness: str, database: str, alias: str = "") -> str:
     return f"{alias}harness IN (SELECT harness FROM {database}.harnesses WHERE enabled = 1)"
 
 
+def _eval_sessions_exclusion(database: str, alias: str = "") -> str:
+    return (
+        f"({alias}harness, {alias}session_id) NOT IN ("
+        f"SELECT harness, session_id FROM {database}.tool_calls_snapshot "
+        "WHERE session_id != '' AND workdir != '' "
+        "GROUP BY harness, session_id "
+        f"HAVING min(match(workdir, '{findings.EVALUATION_PATH}')) = 1)"
+    )
+
+
 def _task_where(spec: _FilterSpec, *, ts_col: str = "start_ts", alias: str = "") -> str:
     clauses = [
         f"{alias}{ts_col} >= now() - INTERVAL {spec.days} DAY",
         _harness_clause(spec.harness, spec.database, alias),
         f"NOT match({alias}session_id, '{findings.AUTOMATED_TEST_SESSION}')",
-        f"NOT match({alias}repo_key, '{findings.EVALUATION_PATH}')",
+        _eval_sessions_exclusion(spec.database, alias),
     ]
     if spec.repo:
         clauses.append(f"{alias}repo_key = {facts.sql_string(spec.repo)}")
