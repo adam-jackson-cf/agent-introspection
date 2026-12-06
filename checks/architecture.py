@@ -7,7 +7,24 @@ from pathlib import Path
 
 PACKAGE = "agent_introspection"
 PACKAGE_ROOT = Path("src") / PACKAGE
-FOUNDATION = frozenset({"command_shape", "config", "interventions", "json_types", "workflow"})
+FOUNDATION = frozenset({
+    "command_shape",
+    "config",
+    "diagnose_stats",
+    "interventions",
+    "json_types",
+    "workflow",
+})
+FACTS_LAYER = frozenset({
+    "facts",
+    "facts_backup",
+    "classify",
+    "inbox",
+    "probes",
+    "probe_fixtures",
+    "project_buckets",
+})
+DIAGNOSIS_LAYER = frozenset({"analysis", "diagnose", "diagnose_stats"})
 CLI_IMPORTS: frozenset[tuple[str, str]] = frozenset()
 
 
@@ -28,8 +45,8 @@ def _imported_modules(tree: ast.AST, package: str) -> Iterator[tuple[str, int]]:
                 yield f"{module}.{alias.name}", node.lineno
 
 
-def _violations(path: Path) -> Iterator[str]:
-    parts = path.relative_to(PACKAGE_ROOT).with_suffix("").parts
+def _violations(path: Path, package_root: Path = PACKAGE_ROOT) -> Iterator[str]:
+    parts = path.relative_to(package_root).with_suffix("").parts
     package = ".".join((PACKAGE, *parts[:-1]))
     for name, line in _imported_modules(ast.parse(path.read_bytes(), filename=str(path)), package):
         root, _, remainder = name.partition(".")
@@ -38,6 +55,8 @@ def _violations(path: Path) -> Iterator[str]:
             continue
         if parts[0] in FOUNDATION and target != parts[0]:
             yield f"{path}:{line}: foundation module must be independent of {name}"
+        elif parts[0] in FACTS_LAYER and target in DIAGNOSIS_LAYER:
+            yield f"{path}:{line}: facts-layer module must not import diagnosis-layer module {name}"
         elif not _is_cli(parts[0]) and _is_cli(target) and (parts[0], target) not in CLI_IMPORTS:
             yield f"{path}:{line}: application module must be independent of {name}"
 

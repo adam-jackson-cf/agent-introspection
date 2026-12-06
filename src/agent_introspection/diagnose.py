@@ -4,10 +4,22 @@ import json
 import math
 import re
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from agent_introspection import diagnose_stats as stats, facts, findings
+from agent_introspection.analysis import (
+    ast_metrics,
+    bridges,
+    fault_linkage,
+    git_extract,
+    jev_actions,
+    scope as analysis_scope,
+    themes,
+    trends,
+)
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LOW_EFFORTS = frozenset({"minimal", "low", "medium"})
@@ -243,7 +255,11 @@ SELECT
     countIf(cache_cliff = 1 AND corrected_next = 1) AS cliff_corr_n,
     countIf(cache_cliff = 1 AND corrected_next IS NOT NULL) AS cliff_corr_den,
     countIf(cache_cliff = 0 AND corrected_next = 1) AS nocliff_corr_n,
-    countIf(cache_cliff = 0 AND corrected_next IS NOT NULL) AS nocliff_corr_den
+    countIf(cache_cliff = 0 AND corrected_next IS NOT NULL) AS nocliff_corr_den,
+    countIf(is_structural_clean = 1) AS structural_clean_n,
+    countIf(is_clean_interactive = 1) AS clean_interactive_n,
+    countIf(friction_target_next = 'assistant') AS assistant_friction_n,
+    countIf(friction_target_next = 'environment_or_tooling') AS env_friction_n
 FROM {spec.database}.task_diagnostics_snapshot
 WHERE {where}
 FORMAT JSONEachRow
@@ -274,6 +290,10 @@ def _summary_overview(row: dict[str, Any]) -> dict[str, Any]:
         "total_duration_s": round(total_dur, 2),
         "wasted_post_error_s": round(wasted, 2),
         "wasted_post_error_share_pct": _pct(wasted, total_dur),
+        "structural_clean_tasks": _as_int(row.get("structural_clean_n")),
+        "clean_interactive_tasks": _as_int(row.get("clean_interactive_n")),
+        "assistant_friction_tasks": _as_int(row.get("assistant_friction_n")),
+        "environment_friction_tasks": _as_int(row.get("env_friction_n")),
     }
 
 
@@ -426,6 +446,8 @@ FORMAT JSONEachRow
         f"""
 SELECT
     repo_key,
+    anyIf(project_bucket, project_bucket != '') AS project_bucket,
+    anyIf(bucket_class, bucket_class != '') AS bucket_class,
     count() AS tasks,
     countIf(corrected_next = 1) AS corrected_n,
     countIf(corrected_next IS NOT NULL) AS corrected_den,
@@ -444,6 +466,8 @@ FORMAT JSONEachRow
     top_repos = [
         {
             "repo_key": str(r["repo_key"]),
+            "project_bucket": str(r.get("project_bucket", "")),
+            "bucket_class": str(r.get("bucket_class", "")),
             "tasks": _as_int(r.get("tasks")),
             "corrected_pct": _pct(_as_int(r.get("corrected_n")), _as_int(r.get("corrected_den"))),
             "frustrated_pct": _pct(
@@ -853,6 +877,137 @@ def _build_drift_entry(
     return entry
 
 
+_PCA_FEATURE_NAMES: tuple[str, ...] = (
+    "duration_seconds",
+    "model_steps",
+    "tool_calls",
+    "failed_tool_calls",
+    "reasoning_per_step",
+    "min_cache_rate",
+    "peak_input_tokens",
+    "cost_usd",
+)
+_MULTIVARIATE_ROW_LIMIT = 20_000
+
+
+def _drift_multivariate_tasks_sql(cfg: _DriftSpec) -> str:
+    spec = _FilterSpec(
+        days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
+    )
+    where = _task_where(spec) + " AND model != '' AND is_structural_clean = 1"
+    return f"""
+SELECT
+    harness,
+    model,
+    effort,
+    service_tier,
+    if(start_ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    duration_seconds,
+    model_steps,
+    tool_calls,
+    failed_tool_calls,
+    coalesce(reasoning_per_step, 0.0) AS reasoning_per_step,
+    coalesce(min_cache_rate, 0.0) AS min_cache_rate,
+    coalesce(peak_input_tokens, 0.0) AS peak_input_tokens,
+    cost_usd
+FROM {cfg.database}.task_diagnostics_snapshot
+WHERE {where}
+ORDER BY start_ts ASC, task_id ASC
+LIMIT {_MULTIVARIATE_ROW_LIMIT}
+FORMAT JSONEachRow
+"""
+
+
+def _drift_stop_hook_sql(cfg: _DriftSpec) -> str:
+    return f"""
+SELECT
+    if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    if(
+        mapContains(attrs_number, 'latency_ms'),
+        attrs_number['latency_ms'],
+        attrs_number['duration_ms']
+    ) AS latency_ms
+FROM {cfg.database}.hook_rows
+WHERE ts >= now() - INTERVAL {cfg.total_days} DAY
+    AND {_harness_clause(cfg.harness, cfg.database)}
+    AND event_type = 'turn_stop'
+    AND (mapContains(attrs_number, 'latency_ms') OR mapContains(attrs_number, 'duration_ms'))
+ORDER BY ts ASC
+LIMIT {_MULTIVARIATE_ROW_LIMIT}
+FORMAT JSONEachRow
+"""
+
+
+def _feature_vector(row: Mapping[str, Any]) -> list[float] | None:
+    vec: list[float] = []
+    for name in _PCA_FEATURE_NAMES:
+        val = _as_float(row.get(name))
+        if val is None:
+            return None
+        vec.append(val)
+    return vec
+
+
+def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[tuple[str, str, str, str], dict[str, list[list[float]]]] = defaultdict(
+        lambda: {"baseline": [], "recent": []}
+    )
+    for row in rows:
+        if row.get("is_subagent"):
+            continue
+        window = str(row.get("window", ""))
+        if window not in ("baseline", "recent"):
+            continue
+        vec = _feature_vector(row)
+        if vec is None:
+            continue
+        key = (
+            str(row.get("harness", "")),
+            str(row.get("model", "")),
+            str(row.get("effort", "")),
+            str(row.get("service_tier", "")),
+        )
+        grouped[key][window].append(vec)
+    results: list[dict[str, Any]] = []
+    for key in sorted(grouped):
+        h_name, m_name, effort_val, tier_val = key
+        base_vecs = grouped[key]["baseline"]
+        obs_vecs = grouped[key]["recent"]
+        detection = stats.pca_q_mewma_detect(base_vecs, obs_vecs, lam=0.25)
+        dom_names = [
+            _PCA_FEATURE_NAMES[idx]
+            for idx in detection["dominant_feature_indices"]
+            if 0 <= idx < len(_PCA_FEATURE_NAMES)
+        ]
+        results.append({
+            "harness": h_name,
+            "model": m_name,
+            "effort": effort_val,
+            "service_tier": tier_val,
+            "baseline_n": len(base_vecs),
+            "observed_n": len(obs_vecs),
+            "feature_names": list(_PCA_FEATURE_NAMES),
+            "dominant_features": dom_names,
+            **detection,
+        })
+    return results
+
+
+def _build_stop_hook_side_channel(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    baseline_ms: list[float] = []
+    observed_ms: list[float] = []
+    for row in rows:
+        latency = _as_float(row.get("latency_ms"))
+        if latency is None:
+            continue
+        window = str(row.get("window", ""))
+        if window == "baseline":
+            baseline_ms.append(latency)
+        elif window == "recent":
+            observed_ms.append(latency)
+    return stats.stop_hook_side_channel(baseline_ms, observed_ms)
+
+
 def drift(  # noqa: PLR0913
     run: facts.SqlRunner,
     *,
@@ -863,7 +1018,7 @@ def drift(  # noqa: PLR0913
     by_effort: bool = False,
     database: str = facts.DATABASE,
 ) -> dict[str, Any]:
-    """Mix-adjusted baseline vs recent drift detector with CUSUM & EWMA control charts."""
+    """Mix-adjusted drift detector with CUSUM, EWMA, PCA Q + MEWMA, and Stop-hook side-channel."""
     cfg = _DriftSpec(
         database=_validate_db(database),
         baseline_days=_validate_positive("baseline_days", baseline_days),
@@ -881,10 +1036,14 @@ def drift(  # noqa: PLR0913
     models_out = [
         _build_drift_entry(key, index, by_effort=by_effort) for key in sorted(index.cohorts)
     ]
+    mv_rows = _query_rows(run, _drift_multivariate_tasks_sql(cfg))
+    stop_hook_rows = _query_rows(run, _drift_stop_hook_sql(cfg))
     return {
         "windows": {"baseline_days": cfg.baseline_days, "recent_days": cfg.recent_days},
         "filters": {"model": model, "harness": harness, "by_effort": by_effort},
         "models": models_out,
+        "multivariate_drift": _build_multivariate_drift(mv_rows),
+        "stop_hook_side_channel": _build_stop_hook_side_channel(stop_hook_rows),
     }
 
 
@@ -963,6 +1122,35 @@ SELECT * FROM (
         countIf(sentiment_next != '') AS frust_den
     FROM scoped WHERE model != '' GROUP BY model, effort ORDER BY tasks DESC LIMIT 20
 )
+UNION ALL
+SELECT * FROM (
+    SELECT 'project_bucket' AS dimension, toString(project_bucket) AS bucket,
+        count() AS tasks, countIf(corrected_next = 1) AS corr_n,
+        countIf(corrected_next IS NOT NULL) AS corr_den,
+        countIf(sentiment_next = 'frustrated') AS frust_n,
+        countIf(sentiment_next != '') AS frust_den
+    FROM scoped WHERE project_bucket != '' GROUP BY project_bucket ORDER BY tasks DESC LIMIT 15
+)
+UNION ALL
+SELECT 'behavioral_regime' AS dimension, toString(behavioral_regime) AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE behavioral_regime != '' GROUP BY behavioral_regime
+UNION ALL
+SELECT 'outcome_state' AS dimension, toString(outcome_state) AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE outcome_state != '' GROUP BY outcome_state
+UNION ALL
+SELECT 'friction_target_next' AS dimension, toString(friction_target_next) AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE friction_target_next != '' GROUP BY friction_target_next
+UNION ALL
+SELECT 'service_tier' AS dimension, toString(service_tier) AS bucket,
+    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
+    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
+FROM scoped WHERE service_tier != '' GROUP BY service_tier
 FORMAT JSONEachRow
 """
 
@@ -1138,13 +1326,19 @@ SELECT
     start_ts,
     model,
     effort,
+    service_tier,
     repo_key,
+    project_bucket,
+    bucket_class,
     archetype,
+    behavioral_regime,
+    outcome_state,
     duration_seconds,
     post_first_error_s,
     reasoning_per_step,
     corrected_next,
-    correction_kind_next
+    correction_kind_next,
+    friction_target_next
 FROM {db}.task_diagnostics_snapshot
 WHERE {where} AND (post_first_error_s > 0 OR (corrected_next = 1 AND reasoning_per_step > 0))
 ORDER BY post_first_error_s DESC, duration_seconds DESC
@@ -1160,8 +1354,13 @@ FORMAT JSONEachRow
             "start_ts": str(r["start_ts"]),
             "model": str(r.get("model", "")),
             "effort": str(r.get("effort", "")),
+            "service_tier": str(r.get("service_tier", "")),
             "repo_key": str(r.get("repo_key", "")),
+            "project_bucket": str(r.get("project_bucket", "")),
+            "bucket_class": str(r.get("bucket_class", "")),
             "archetype": str(r.get("archetype", "")),
+            "behavioral_regime": str(r.get("behavioral_regime", "")),
+            "outcome_state": str(r.get("outcome_state", "")),
             "duration_seconds": _round_opt(_as_float(r.get("duration_seconds"))),
             "post_first_error_s": _round_opt(_as_float(r.get("post_first_error_s"))),
             "reasoning_per_step": _round_opt(_as_float(r.get("reasoning_per_step"))),
@@ -1169,6 +1368,7 @@ FORMAT JSONEachRow
             if r.get("corrected_next") is not None
             else None,
             "correction_kind_next": str(r.get("correction_kind_next", "")),
+            "friction_target_next": str(r.get("friction_target_next", "")),
         }
         for r in burn_rows
     ]
@@ -1358,6 +1558,7 @@ SELECT
     model,
     task_type,
     effort,
+    anyIf(service_tier, service_tier != '') AS service_tier,
     count() AS tasks,
     quantileExactIf(0.5)(reasoning_per_step, reasoning_per_step IS NOT NULL)
         AS reasoning_per_step_p50,
@@ -1378,6 +1579,7 @@ FORMAT JSONEachRow
             "model": str(r["model"]),
             "task_type": str(r["task_type"]),
             "effort": str(r["effort"]),
+            "service_tier": str(r.get("service_tier", "")),
             "tasks": _as_int(r.get("tasks")),
             "reasoning_per_step_p50": _round_opt(_as_float(r.get("reasoning_per_step_p50"))),
             "duration_p50": _round_opt(_as_float(r.get("duration_p50"))),
@@ -1473,6 +1675,8 @@ FORMAT JSONEachRow
         f"""
 SELECT
     repo_key,
+    anyIf(project_bucket, project_bucket != '') AS project_bucket,
+    anyIf(bucket_class, bucket_class != '') AS bucket_class,
     count() AS tasks,
     sum(tool_calls) AS tool_calls,
     sum(failed_tool_calls) AS tool_failures,
@@ -1494,6 +1698,8 @@ FORMAT JSONEachRow
     repo_scorecard = [
         {
             "repo_key": str(r["repo_key"]),
+            "project_bucket": str(r.get("project_bucket", "")),
+            "bucket_class": str(r.get("bucket_class", "")),
             "tasks": _as_int(r.get("tasks")),
             "tool_calls": _as_int(r.get("tool_calls")),
             "tool_failures": _as_int(r.get("tool_failures")),
@@ -1710,4 +1916,791 @@ FORMAT JSONEachRow
             "blind_edit_tasks": sum(1 for t in annotated if t["blind_edited_files"] > 0),
         },
         "tasks": annotated,
+    }
+
+
+_EXTRACT_ROW_LIMIT = 20_000
+_THEME_ROW_LIMIT = 50_000
+_BLOCKED_DECISIONS = frozenset({"block", "blocked", "deny", "denied", "reject", "rejected"})
+_NOOP_DECISIONS = frozenset({"allow", "allowed", "pass", "passed", "ok", "noop", "unknown", ""})
+_CANCELLED_DECISIONS = frozenset({"cancel", "cancelled", "canceled"})
+
+
+def _sanitize_scope_manifest(manifest_dict: dict[str, Any]) -> dict[str, Any]:
+    buckets_out: list[dict[str, Any]] = []
+    for raw_bucket in manifest_dict.get("buckets", []):
+        bucket = dict(raw_bucket)
+        local_path = bucket.get("local_path")
+        if isinstance(local_path, str):
+            bucket["local_path"] = jev_actions.sanitize_text(local_path)
+        bucket["changepoints"] = [
+            {**cp, "subject": jev_actions.sanitize_text(str(cp.get("subject", "")))}
+            for cp in bucket.get("changepoints", [])
+        ]
+        buckets_out.append(bucket)
+    return {**manifest_dict, "buckets": buckets_out}
+
+
+def scope_study(
+    run: facts.SqlRunner,
+    *,
+    search_roots: Sequence[Path] = (),
+    overrides_path: Path | None = None,
+    days: int | None = None,
+    include_history: bool = True,
+) -> dict[str, Any]:
+    """Stage 0 scoping: inventory project buckets, assign tiers, and extract AE-18 baselines."""
+    manifest = analysis_scope.build_study_manifest(
+        run,
+        search_roots=search_roots,
+        overrides_path=overrides_path,
+        days=days,
+        include_history=include_history,
+    )
+    return _sanitize_scope_manifest(manifest.to_dict())
+
+
+@dataclass(frozen=True)
+class _ExtractBridgeConfig:
+    since: str | None
+    agent_rails_logs: tuple[Path, ...]
+    jev_audit_dir: Path | None
+    session_jsonls: tuple[Path, ...]
+    session_harness: str
+    include_gh: bool
+    gh_repo: str | None
+    gh_runner: bridges.CommandRunner | None
+
+
+def _date_bounds_clause(ts_col: str, since: str | None, until: str | None) -> str:
+    clauses: list[str] = []
+    if since:
+        lit = facts.sql_string(since)
+        clauses.append(f"{ts_col} >= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+    if until:
+        lit = facts.sql_string(until)
+        clauses.append(f"{ts_col} <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+    return (" AND " + " AND ".join(clauses)) if clauses else ""
+
+
+def _map_tool_failure_kind(action_kind: str, error_category: str) -> str:
+    if action_kind == "verify":
+        return "verify_failure"
+    if error_category in {"build_compile", "runtime_or_syntax"}:
+        return "build_error"
+    return "tool_failure"
+
+
+def _fetch_extract_clickhouse(
+    run: facts.SqlRunner | None,
+    project_bucket: str,
+    since: str | None,
+    until: str | None,
+    database: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, list[dict[str, str]]]:
+    if run is None:
+        return [], [], False, []
+    db = _validate_db(database)
+    bucket_lit = facts.sql_string(project_bucket)
+    bounds = _date_bounds_clause("ts", since, until)
+    window_sql = f"""
+SELECT
+    session_id,
+    formatDateTime(min(ts), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS start_ts,
+    formatDateTime(max(ts), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS end_ts,
+    groupUniqArrayIf(target, action_kind = 'mutate_edit' AND target != '') AS edited_files
+FROM {db}.tool_calls_snapshot
+WHERE project_bucket = {bucket_lit} AND session_id != ''{bounds}
+GROUP BY session_id
+ORDER BY start_ts ASC
+LIMIT {_EXTRACT_ROW_LIMIT}
+FORMAT JSONEachRow
+"""
+    failure_sql = f"""
+SELECT
+    session_id,
+    formatDateTime(ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS ts,
+    target AS file_path,
+    action_kind,
+    error_category
+FROM {db}.tool_calls_snapshot
+WHERE project_bucket = {bucket_lit}
+    AND outcome != 'succeeded'
+    AND target != ''{bounds}
+ORDER BY ts ASC
+LIMIT {_EXTRACT_ROW_LIMIT}
+FORMAT JSONEachRow
+"""
+    try:
+        win_rows = _query_rows(run, window_sql)
+        fail_rows = _query_rows(run, failure_sql)
+    except (facts.FactsError, OSError, RuntimeError) as exc:
+        caveat = {
+            "code": "clickhouse_unavailable",
+            "message": jev_actions.sanitize_text(f"ClickHouse enrichment skipped: {exc}"),
+        }
+        return [], [], False, [caveat]
+    telemetry_events = [
+        {
+            "project_bucket": project_bucket,
+            "file_path": str(row.get("file_path", "")),
+            "ts": str(row.get("ts", "")),
+            "event_kind": _map_tool_failure_kind(
+                str(row.get("action_kind", "")), str(row.get("error_category", ""))
+            ),
+            "session_id": str(row.get("session_id", "")),
+        }
+        for row in fail_rows
+        if row.get("ts") and row.get("file_path")
+    ]
+    return win_rows, telemetry_events, True, []
+
+
+def _to_entity_changes(symbol_deltas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    entities: list[dict[str, Any]] = []
+    for delta in symbol_deltas:
+        sloc_delta = _as_int(delta.get("delta_sloc", delta.get("sloc_delta")))
+        cog_delta = _as_int(delta.get("delta_cognitive", delta.get("cognitive_delta")))
+        entities.append({
+            "project_bucket": str(delta.get("project_bucket", "")),
+            "commit_sha": str(delta.get("commit_sha", "")),
+            "commit_ts": str(delta.get("commit_ts", "")),
+            "file_path": str(delta.get("file_path", "")),
+            "qualified_name": str(delta.get("qualified_name", "")),
+            "is_test_file": bool(delta.get("is_test_file", False)),
+            "change_type": str(delta.get("change_type", "modified")),
+            "cognitive_delta": cog_delta,
+            "sloc_delta": sloc_delta,
+            "session_id": str(delta.get("session_id") or ""),
+            "commit_author_mode": str(delta.get("commit_author_mode") or "unmatched_commit"),
+        })
+    return entities
+
+
+def _to_followup_commits(commits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    followups: list[dict[str, Any]] = []
+    for commit in commits:
+        touched = [str(p) for p in commit.get("touched_files", ()) if p]
+        test_files = [p for p in touched if ast_metrics.is_test_file(p)]
+        churn = _as_int(commit.get("lines_added")) + _as_int(commit.get("lines_removed"))
+        for file_path in touched:
+            followups.append({
+                "project_bucket": str(commit.get("project_bucket", "")),
+                "commit_sha": str(commit.get("commit_sha", "")),
+                "commit_ts": str(commit.get("commit_ts", "")),
+                "file_path": file_path,
+                "commit_kind": str(commit.get("commit_kind", "regular")),
+                "is_revert": bool(commit.get("is_revert", False)),
+                "is_fixup": bool(commit.get("is_fixup", False)),
+                "churn_lines": churn,
+                "session_id": str(commit.get("session_id") or ""),
+                "touched_test_files": test_files,
+            })
+    return followups
+
+
+def _run_extract_bridges(cfg: _ExtractBridgeConfig) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if cfg.agent_rails_logs:
+        out["agent_rails"] = bridges.read_agent_rails_events(cfg.agent_rails_logs, since=cfg.since)
+    if cfg.jev_audit_dir is not None:
+        out["jev_guard"] = bridges.read_jev_guard_audit(cfg.jev_audit_dir, since=cfg.since)
+    if cfg.session_jsonls:
+        out["session_jsonl"] = bridges.read_session_jsonl_metadata(
+            cfg.session_jsonls, harness=cfg.session_harness
+        )
+    if cfg.include_gh:
+        if cfg.gh_repo:
+            out["gh_pr"] = bridges.fetch_gh_pr_metadata(
+                cfg.gh_repo, since=cfg.since, runner=cfg.gh_runner
+            )
+        else:
+            out["gh_pr"] = {
+                "bridge": "gh_pr",
+                "anchor": "AE-11",
+                "status": "missing_gh_repo",
+                "pr_count": 0,
+                "prs": [],
+            }
+    return out
+
+
+def extract(  # noqa: PLR0913
+    repo: Path,
+    *,
+    bucket: str = "",
+    since: str | None = None,
+    until: str | None = None,
+    max_commits: int = 200,
+    run: facts.SqlRunner | None = None,
+    database: str = facts.DATABASE,
+    agent_rails_logs: Sequence[Path] = (),
+    jev_audit_dir: Path | None = None,
+    session_jsonls: Sequence[Path] = (),
+    session_harness: str = "claude-code",
+    include_gh: bool = False,
+    gh_repo: str | None = None,
+    gh_runner: bridges.CommandRunner | None = None,
+) -> dict[str, Any]:
+    """Stage 1 external anchor extraction: git/AST/AE-18/AE-16 plus P5-safe external bridges."""
+    _validate_positive("max_commits", max_commits)
+    resolved_repo = Path(repo).expanduser().resolve()
+    if not resolved_repo.is_dir():
+        safe_path = jev_actions.sanitize_text(str(resolved_repo))
+        raise ValueError(f"repository directory does not exist: {safe_path}")
+    project_bucket = bucket.strip() or resolved_repo.name
+
+    session_windows, telemetry_events, ch_enriched, caveats = _fetch_extract_clickhouse(
+        run, project_bucket, since, until, database
+    )
+    git_data = git_extract.extract_repo_commits(
+        resolved_repo,
+        project_bucket,
+        since=since,
+        until=until,
+        session_windows=session_windows,
+        max_commits=max_commits,
+    )
+    baseline_history, changepoints = analysis_scope.extract_ae18_timeline(
+        resolved_repo,
+        since=since,
+        until=until,
+        project_bucket=project_bucket,
+    )
+    linkage_records = fault_linkage.link_faults(
+        _to_entity_changes(git_data["symbol_deltas"]),
+        telemetry_events=telemetry_events,
+        followup_commits=_to_followup_commits(git_data["commits"]),
+    )
+    linkage_summary = fault_linkage.summarize_fault_linkage(linkage_records)
+    bridge_cfg = _ExtractBridgeConfig(
+        since=since,
+        agent_rails_logs=tuple(agent_rails_logs),
+        jev_audit_dir=jev_audit_dir,
+        session_jsonls=tuple(session_jsonls),
+        session_harness=session_harness,
+        include_gh=include_gh,
+        gh_repo=gh_repo,
+        gh_runner=gh_runner,
+    )
+    sanitized_changepoints = [
+        {**cp.to_dict(), "subject": jev_actions.sanitize_text(cp.subject)} for cp in changepoints
+    ]
+    return {
+        "schema_version": "1.0",
+        "project_bucket": project_bucket,
+        "repo_path": jev_actions.sanitize_text(str(resolved_repo)),
+        "window": {"since": since, "until": until, "max_commits": max_commits},
+        "clickhouse_enriched": ch_enriched,
+        "session_windows_matched": len(session_windows),
+        "ae18": {
+            "latest_baseline": baseline_history[-1].to_dict() if baseline_history else None,
+            "baseline_history": [snap.to_dict() for snap in baseline_history],
+            "changepoints": sanitized_changepoints,
+        },
+        "git": {
+            "commit_count": git_data["commit_count"],
+            "cochange_edges": git_data["cochange_edges"],
+            "commits": git_data["commits"],
+            "symbol_deltas": git_data["symbol_deltas"],
+            "test_deltas": git_data["test_deltas"],
+        },
+        "fault_linkage": {
+            "summary": linkage_summary,
+            "records": [rec.to_dict() for rec in linkage_records],
+        },
+        "bridges": _run_extract_bridges(bridge_cfg),
+        "caveats": caveats,
+    }
+
+
+def _make_trend_gate(window_mode: str) -> themes.TrendGateFn:
+    def _gate(
+        daily_points: Sequence[Mapping[str, Any]],
+        *,
+        lower_is_better: bool = True,
+        regime_markers: Sequence[Mapping[str, Any]] = (),
+        recent_days: int = themes.DEFAULT_RECENT_DAYS,
+        baseline_days: int = themes.DEFAULT_BASELINE_DAYS,
+    ) -> dict[str, Any]:
+        return trends.classify_trend(
+            daily_points,
+            metric_kind="rate",
+            lower_is_better=lower_is_better,
+            window_mode=window_mode,
+            recent_days=recent_days,
+            prior_days=baseline_days,
+            regime_markers=regime_markers,
+        )
+
+    return _gate
+
+
+def _theme_tasks_sql(spec: _FilterSpec, bucket: str) -> str:
+    where = _task_where(spec)
+    if bucket:
+        where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    return f"""
+SELECT
+    harness,
+    session_id,
+    task_id,
+    toString(start_ts) AS start_ts,
+    model,
+    effort,
+    service_tier,
+    project_bucket,
+    bucket_class,
+    task_type,
+    duration_seconds,
+    cost_usd,
+    subagent_cost_usd,
+    peak_input_tokens,
+    min_cache_rate,
+    cache_cliff,
+    cache_creation_5m_tokens,
+    cache_creation_1h_tokens,
+    delegations,
+    tool_calls,
+    failed_tool_calls,
+    edit_mismatch_errors,
+    env_errors,
+    mcp_errors,
+    verify_calls,
+    verify_depth,
+    edited_code,
+    edited_source_code,
+    verified_after_last_edit,
+    abandoned_red_verify,
+    gate_bypasses,
+    has_repeat,
+    has_loop,
+    has_error_burst,
+    error_burst_count,
+    duplicate_exact_rereads,
+    edit_ping_pong_count,
+    has_edit_ping_pong,
+    zero_edit_verify_flakes,
+    post_edit_vcs_diff,
+    ended_on_failed_tool,
+    failure_recovery_seconds,
+    failure_recovery_tokens,
+    dominant_error_category,
+    interrupted,
+    steered,
+    errored,
+    labelled,
+    corrected_next,
+    correction_kind_next,
+    proactive_gap_next,
+    handoff_intent_next,
+    prompt_specificity,
+    rework_severity_next,
+    friction_target,
+    friction_target_next,
+    compaction_count,
+    inferred_compaction_count,
+    sidecar_judge_calls,
+    sidecar_judge_seconds,
+    sidecar_judge_cost_usd,
+    is_structural_clean,
+    is_clean_interactive,
+    behavioral_regime,
+    outcome_state
+FROM {spec.database}.task_diagnostics_snapshot
+WHERE {where}
+ORDER BY start_ts ASC, task_id ASC
+LIMIT {_THEME_ROW_LIMIT}
+FORMAT JSONEachRow
+"""
+
+
+def _theme_tools_sql(spec: _FilterSpec, bucket: str) -> str:
+    where = _tool_where(spec)
+    if bucket:
+        where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    return f"""
+SELECT
+    project_bucket,
+    outcome,
+    error_category
+FROM {spec.database}.tool_calls_snapshot
+WHERE {where}
+LIMIT {_THEME_ROW_LIMIT}
+FORMAT JSONEachRow
+"""
+
+
+def _theme_sidecar_judges(
+    run: facts.SqlRunner,
+    database: str,
+    days: int,
+    bucket: str,
+) -> dict[str, list[dict[str, Any]]]:
+    bucket_clause = f" AND sb.project_bucket = {facts.sql_string(bucket)}" if bucket else ""
+    sql = f"""
+SELECT
+    if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed') AS project_bucket,
+    sj.judge_kind AS judge_name,
+    count() AS calls,
+    sum(sj.duration_seconds) AS seconds,
+    sum(sj.cost_usd) AS cost_usd,
+    sum(sj.non_noop_fired) AS fire_count
+FROM {database}.sidecar_judges AS sj
+LEFT JOIN {database}.session_buckets AS sb
+    ON sj.harness = sb.harness AND sj.session_id = sb.session_id
+WHERE sj.ts >= now() - INTERVAL {days} DAY{bucket_clause}
+GROUP BY project_bucket, judge_name
+FORMAT JSONEachRow
+"""
+    try:
+        rows = _query_rows(run, sql)
+    except facts.FactsError:
+        return {}
+    by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        name = str(row.get("project_bucket") or "unattributed")
+        by_bucket[name].append(row)
+    return by_bucket
+
+
+def _ae18_baseline_for_themes(extract_data: Mapping[str, Any]) -> dict[str, Any]:
+    ae18 = extract_data.get("ae18")
+    if not isinstance(ae18, Mapping):
+        return {}
+    latest = ae18.get("latest_baseline")
+    if not isinstance(latest, Mapping):
+        return {}
+    raw_gates = latest.get("gates")
+    gates: Mapping[str, Any] = raw_gates if isinstance(raw_gates, Mapping) else {}
+    raw_gov = latest.get("governance_files")
+    gov: Mapping[str, Any] = raw_gov if isinstance(raw_gov, Mapping) else {}
+    gov_paths = [str(path) for path in gov]
+    has_agents_md = any(PurePosixPath(p).name == "AGENTS.md" for p in gov_paths)
+    has_claude_md = any(PurePosixPath(p).name == "CLAUDE.md" for p in gov_paths)
+    skills_count = sum(
+        1
+        for p in gov_paths
+        if PurePosixPath(p).name == "SKILL.md"
+        or p.startswith((".agents/skills/", ".claude/skills/"))
+    )
+    return {
+        "has_agents_md": has_agents_md or bool(gates.get("agents_md")),
+        "has_claude_md": has_claude_md,
+        "skills_count": skills_count,
+        "total_instruction_bytes": _as_int(latest.get("total_governance_bytes")),
+        "pre_commit_present": bool(gates.get("pre_commit")),
+        "ci_present": bool(gates.get("ci")),
+    }
+
+
+def _regime_markers_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    ae18 = extract_data.get("ae18")
+    if not isinstance(ae18, Mapping):
+        return []
+    raw_cps = ae18.get("changepoints", ())
+    if not isinstance(raw_cps, Sequence):
+        return []
+    markers: list[dict[str, Any]] = []
+    for cp in raw_cps:
+        if not isinstance(cp, Mapping):
+            continue
+        date = str(cp.get("commit_ts", ""))[:10]
+        if len(date) != 10:
+            continue
+        cats = cp.get("categories", ())
+        kind = ",".join(str(c) for c in cats) if isinstance(cats, Sequence) else "governance"
+        markers.append({
+            "date": date,
+            "kind": kind or "governance",
+            "label": jev_actions.sanitize_text(str(cp.get("subject", "")))[:80],
+            "commit_sha": str(cp.get("commit_sha", ""))[:12],
+        })
+    return markers
+
+
+def _ast_snapshots_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    git_block = extract_data.get("git")
+    if not isinstance(git_block, Mapping):
+        return []
+    snapshots: list[dict[str, Any]] = []
+    for td in git_block.get("test_deltas", ()):
+        if not isinstance(td, Mapping):
+            continue
+        after = td.get("after")
+        if not isinstance(after, Mapping):
+            continue
+        snapshots.append({
+            "is_test_file": True,
+            "file_path": str(td.get("file_path", "")),
+            "language": str(td.get("language", "unknown")),
+            "assertion_count": _as_int(after.get("assertion_count")),
+            "mock_to_assertion_ratio": _as_float(after.get("mock_to_assertion_ratio")),
+            "control_flow_count": _as_int(after.get("in_test_control_flow")),
+            "sleep_wait_markers": _as_int(after.get("sleep_wait_markers")),
+        })
+    comments_by_sha = {
+        str(c.get("commit_sha", "")): c.get("comments_added")
+        for c in git_block.get("commits", ())
+        if isinstance(c, Mapping) and isinstance(c.get("comments_added"), Mapping)
+    }
+    attached_comments: set[str] = set()
+    for sd in git_block.get("symbol_deltas", ()):
+        if not isinstance(sd, Mapping) or bool(sd.get("is_test_file")):
+            continue
+        sha = str(sd.get("commit_sha", ""))
+        entry: dict[str, Any] = {
+            "is_test_file": False,
+            "file_path": str(sd.get("file_path", "")),
+            "language": str(sd.get("language", "unknown")),
+            "change_type": str(sd.get("change_type", "modified")),
+            "sloc_after": sd.get("after_sloc", sd.get("sloc_after")),
+            "cognitive_after": sd.get("after_cognitive", sd.get("cognitive_after")),
+            "sloc_delta": _as_int(sd.get("delta_sloc", sd.get("sloc_delta"))),
+            "cognitive_delta": _as_int(sd.get("delta_cognitive", sd.get("cognitive_delta"))),
+        }
+        if sha and sha in comments_by_sha and sha not in attached_comments:
+            entry["comment_subtypes"] = comments_by_sha[sha]
+            attached_comments.add(sha)
+        snapshots.append(entry)
+    return snapshots
+
+
+def _window_has_fault(window: Any) -> bool:
+    if not isinstance(window, Mapping):
+        return False
+    return (
+        _as_int(window.get("tool_failures"))
+        + _as_int(window.get("user_corrections"))
+        + _as_int(window.get("verify_failures"))
+        + _as_int(window.get("build_errors"))
+        + _as_int(window.get("reverts_or_fixups"))
+    ) > 0
+
+
+def _fault_linkages_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    block = extract_data.get("fault_linkage")
+    if not isinstance(block, Mapping):
+        return []
+    out: list[dict[str, Any]] = []
+    for rec in block.get("records", ()):
+        if not isinstance(rec, Mapping):
+            continue
+        raw_windows = rec.get("windows")
+        windows: Mapping[str, Any] = raw_windows if isinstance(raw_windows, Mapping) else {}
+        out.append({
+            "commit_ts": str(rec.get("commit_ts", "")),
+            "file_path": str(rec.get("file_path", "")),
+            "qualified_name": str(rec.get("qualified_name", "")),
+            "fault_7d": _window_has_fault(windows.get("7d")),
+            "fault_30d": _window_has_fault(windows.get("30d")),
+            "monotonic_complexity_ratchet": _as_int(rec.get("complexity_ratchet_streak")) > 0,
+        })
+    return out
+
+
+def _hook_events_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    block = extract_data.get("bridges")
+    if not isinstance(block, Mapping):
+        return []
+    events: list[dict[str, Any]] = []
+    rails = block.get("agent_rails")
+    if isinstance(rails, Mapping):
+        for ev in rails.get("events", ()):
+            if not isinstance(ev, Mapping):
+                continue
+            dec = str(ev.get("decision", "")).lower()
+            src = str(ev.get("rule_id") or ev.get("hook_event") or "unknown")
+            events.append({
+                "source": f"agent_rails:{src}",
+                "blocked": dec in _BLOCKED_DECISIONS,
+                "triggered": dec not in _NOOP_DECISIONS,
+                "cancelled": dec in _CANCELLED_DECISIONS,
+                "latency_ms": _as_float(ev.get("latency_ms")) or 0.0,
+            })
+    jev = block.get("jev_guard")
+    if isinstance(jev, Mapping):
+        for ev in jev.get("events", ()):
+            if not isinstance(ev, Mapping):
+                continue
+            dec = str(ev.get("decision", "")).lower()
+            events.append({
+                "source": f"jev_guard:{ev.get('policy') or 'unknown'}",
+                "blocked": dec in _BLOCKED_DECISIONS,
+                "triggered": dec not in _NOOP_DECISIONS,
+                "cancelled": False,
+                "latency_ms": _as_float(ev.get("latency_ms")) or 0.0,
+            })
+    return events
+
+
+def _jev_candidates_from_extract(
+    extract_data: Mapping[str, Any],
+) -> dict[str, list[dict[str, Any]]]:
+    explicit = extract_data.get("jev_candidates")
+    if isinstance(explicit, Mapping):
+        return {
+            str(k): [dict(item) for item in v if isinstance(item, Mapping)]
+            for k, v in explicit.items()
+            if isinstance(v, Sequence)
+        }
+    git_block = extract_data.get("git")
+    if not isinstance(git_block, Mapping):
+        return {}
+    weakened: list[dict[str, Any]] = []
+    for td in git_block.get("test_deltas", ()):
+        if not isinstance(td, Mapping):
+            continue
+        if (
+            _as_int(td.get("delta_assertion_count")) < 0
+            or _as_int(td.get("delta_skip_xfail_count")) > 0
+        ):
+            weakened.append({
+                "item_id": f"{td.get('commit_sha', '')}:{td.get('file_path', '')}",
+                "diff_summary": (
+                    f"test_file={td.get('file_path', '')} "
+                    f"delta_assertions={_as_int(td.get('delta_assertion_count'))} "
+                    f"delta_skips={_as_int(td.get('delta_skip_xfail_count'))} "
+                    f"delta_mocks={_as_int(td.get('delta_mock_count'))}"
+                ),
+            })
+    return {"test_assertion_weakened": weakened} if weakened else {}
+
+
+@dataclass(frozen=True)
+class _ThemeBuildContext:
+    windows_meta: Mapping[str, Any]
+    extract_bucket: str
+    extract_data: Mapping[str, Any] | None
+    extra_caveats: Sequence[dict[str, str]]
+
+
+def _build_bucket_data(
+    name: str,
+    task_rows: Sequence[Mapping[str, Any]],
+    tool_rows: Sequence[Mapping[str, Any]],
+    judge_rows: Sequence[Mapping[str, Any]],
+    ctx: _ThemeBuildContext,
+) -> themes.BucketData:
+    bucket_class = next(
+        (str(t["bucket_class"]) for t in task_rows if t.get("bucket_class")),
+        "",
+    )
+    extract_for_bucket = ctx.extract_data if name == ctx.extract_bucket else None
+    if extract_for_bucket is not None:
+        ae18_base = _ae18_baseline_for_themes(extract_for_bucket)
+        markers = _regime_markers_from_extract(extract_for_bucket)
+        ast_snaps = _ast_snapshots_from_extract(extract_for_bucket)
+        faults = _fault_linkages_from_extract(extract_for_bucket)
+        hook_evs = _hook_events_from_extract(extract_for_bucket)
+        jev_cands = _jev_candidates_from_extract(extract_for_bucket)
+    else:
+        ae18_base, markers, ast_snaps, faults, hook_evs, jev_cands = {}, [], [], [], [], {}
+    return themes.BucketData(
+        project_bucket=name,
+        bucket_class=bucket_class,
+        windows=dict(ctx.windows_meta),
+        ae18_baseline=ae18_base,
+        regime_markers=markers,
+        tasks=task_rows,
+        tool_calls=tool_rows,
+        ast_snapshots=ast_snaps,
+        fault_linkages=faults,
+        hook_events=hook_evs,
+        sidecar_judges=judge_rows,
+        jev_candidates=jev_cands,
+        extra_caveats=ctx.extra_caveats,
+    )
+
+
+def theme_packets(  # noqa: PLR0913
+    run: facts.SqlRunner,
+    *,
+    bucket: str = "",
+    theme_ids: Sequence[str] = (),
+    days: int = 90,
+    recent_days: int = 14,
+    prior_days: int = 42,
+    window_mode: str = "calendar",
+    extract_data: Mapping[str, Any] | None = None,
+    jev_runner: themes.JevSliceRunner | None = None,
+    extra_caveats: Sequence[dict[str, str]] = (),
+    database: str = facts.DATABASE,
+) -> dict[str, Any]:
+    """Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating."""
+    db = _validate_db(database)
+    _validate_positive("days", days)
+    _validate_positive("recent_days", recent_days)
+    _validate_positive("prior_days", prior_days)
+    if window_mode not in {"calendar", "active_days"}:
+        raise ValueError("window_mode must be 'calendar' or 'active_days'")
+    selected_themes = list(theme_ids) if theme_ids else list(themes.THEME_REGISTRY)
+    unknown = [tid for tid in selected_themes if tid not in themes.THEME_REGISTRY]
+    if unknown:
+        raise ValueError(f"unknown theme_id(s): {', '.join(unknown)}")
+
+    spec = _FilterSpec(days=days, database=db)
+    task_rows = _query_rows(run, _theme_tasks_sql(spec, bucket))
+    tool_rows = _query_rows(run, _theme_tools_sql(spec, bucket))
+    judges_by_bucket = _theme_sidecar_judges(run, db, days, bucket)
+
+    tasks_by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in task_rows:
+        tasks_by_bucket[str(row.get("project_bucket") or "unattributed")].append(row)
+    tools_by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in tool_rows:
+        tools_by_bucket[str(row.get("project_bucket") or "unattributed")].append(row)
+
+    extract_bucket = (
+        str(extract_data.get("project_bucket", "")).strip()
+        if isinstance(extract_data, Mapping)
+        else ""
+    )
+    bucket_names = set(tasks_by_bucket) | set(tools_by_bucket) | set(judges_by_bucket)
+    if extract_bucket and (not bucket or bucket == extract_bucket):
+        bucket_names.add(extract_bucket)
+    if bucket and not bucket_names:
+        bucket_names.add(bucket)
+
+    windows_meta = {
+        "days": days,
+        "recent_days": recent_days,
+        "baseline_days": prior_days,
+        "prior_days": prior_days,
+        "window_mode": window_mode,
+    }
+    ctx = _ThemeBuildContext(
+        windows_meta=windows_meta,
+        extract_bucket=extract_bucket,
+        extract_data=extract_data,
+        extra_caveats=extra_caveats,
+    )
+    bucket_models = [
+        _build_bucket_data(
+            name,
+            tasks_by_bucket.get(name, []),
+            tools_by_bucket.get(name, []),
+            judges_by_bucket.get(name, []),
+            ctx,
+        )
+        for name in sorted(bucket_names)
+    ]
+    packets = themes.build_all_theme_packets(
+        bucket_models,
+        theme_ids=selected_themes,
+        trend_gate=_make_trend_gate(window_mode),
+        jev_runner=jev_runner,
+    )
+    return {
+        "schema_version": themes.THEME_PACKET_SCHEMA_VERSION,
+        "window_days": days,
+        "windows": {
+            "recent_days": recent_days,
+            "prior_days": prior_days,
+            "window_mode": window_mode,
+        },
+        "filters": {"bucket": bucket, "themes": selected_themes},
+        "jev_enabled": jev_runner is not None,
+        "bucket_count": len(packets),
+        "packets": packets,
     }
