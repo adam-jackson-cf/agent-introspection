@@ -23,8 +23,28 @@ _PYTHON = r"^python[0-9.]*$"
 _DURATION = r"^[0-9.]+[smhd]?$"
 
 MAX_UNWRAPS = 3
+MAX_GIT_FLAG_SKIPS = 8
 SKIPPED_HEADS = ("cd", "pushd", "popd", "export", "set", "source")
 SKIPPED_GIT_SUBS = ("add", "stage")
+GIT_VALUE_FLAGS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
+GIT_PRECEDING_SUBS = ("add", "stage", "status", "diff", "fetch")
+GIT_MUTATING_SUBS = (
+    "commit",
+    "push",
+    "merge",
+    "rebase",
+    "cherry-pick",
+    "revert",
+    "reset",
+    "pull",
+    "tag",
+    "stash",
+    "checkout",
+    "switch",
+    "am",
+    "apply",
+)
+GIT_CHAIN_SUBS = GIT_PRECEDING_SUBS + GIT_MUTATING_SUBS
 SHELLS = ("bash", "sh", "zsh")
 SCRIPT_RUNNERS = ("npm", "pnpm", "yarn", "bun")
 SIMPLE_WRAPPERS = ("uvx", "npx", "bunx", "time", "nohup", "sudo", "caffeinate")
@@ -85,7 +105,11 @@ def _alias(names: str) -> str:
     return rf"{_RUNNERS}(?:{names})(?: |$)"
 
 
-_PYTEST_INTEGRATION = r"^(?:pytest|py\.test)(?: |.* )(?:-m integration|\S*tests?/integration)"
+_PYTEST_INTEGRATION = (
+    r"^(?:pytest|py\.test)(?: |.* )"
+    r"(?:-m (?:integration|t2)(?: |$)|\S*tests?/(?:integration|component)(?:$|/| ))"
+)
+_PYTEST_E2E = r"^(?:pytest|py\.test)(?: |.* )(?:-m (?:e2e|t3)(?: |$)|\S*tests?/e2e(?:$|/| ))"
 _TEST_PROGRAMS = r"pytest|py\.test|unittest|vitest|jest|mocha|ava|tap|rspec|phpunit"
 _SMOKE_FLAG = rf"^(?:{_TEST_PROGRAMS})(?: |.* )--smoke(?: |$)"
 
@@ -108,14 +132,24 @@ KIND_RULES: tuple[Rule, ...] = (
             r"^(?:bun|cargo|go|dotnet|swift|mix) test(?: |$)",
             _alias(r"test|tests|unit|test:unit|test:\S*unit\S*"),
         ),
-        rf"{_PYTEST_INTEGRATION}|{_SMOKE_FLAG}",
+        rf"{_PYTEST_INTEGRATION}|{_PYTEST_E2E}|{_SMOKE_FLAG}",
     ),
     (
-        "integration_e2e",
+        "integration_test",
+        (
+            _PYTEST_INTEGRATION,
+            _alias(r"integration|component|test:integration|test:component|itest|t2"),
+            r"^run\.sh t2(?: |$)",
+        ),
+        "",
+    ),
+    (
+        "e2e_test",
         (
             r"^(?:playwright|cypress|detox|k6|newman)(?: |$)",
-            _PYTEST_INTEGRATION,
-            _alias(r"e2e|integration|test:e2e|test:integration|itest"),
+            _PYTEST_E2E,
+            _alias(r"e2e|test:e2e|t3"),
+            r"^run\.sh t3(?: |$)",
         ),
         "",
     ),
@@ -167,6 +201,8 @@ KIND_RULES: tuple[Rule, ...] = (
 
 SUBSTANTIVE_VERIFICATION_KINDS = frozenset((
     "unit_test",
+    "integration_test",
+    "e2e_test",
     "integration_e2e",
     "smoke",
     "full_gate_suite",
@@ -249,10 +285,21 @@ def _unwrap(tokens: list[str]) -> list[str]:
     return tokens
 
 
+def _strip_git_flags(tokens: list[str]) -> list[str]:
+    if not tokens or _basename(tokens[0]) != "git":
+        return tokens
+    head, rest = tokens[0], tokens[1:]
+    for _ in range(MAX_GIT_FLAG_SKIPS):
+        if not rest or not rest[0].startswith("-") or rest[0] == "--":
+            break
+        rest = rest[2:] if rest[0] in GIT_VALUE_FLAGS else rest[1:]
+    return [head, *rest]
+
+
 def _strip_heredocs_and_quotes(text: str) -> str:
     text = _re(_HEREDOC_NAMED).sub("\n", text)
     text = _re(_HEREDOC_TAIL).sub(" ", text)
-    return _re(_QUOTED_TEXT).sub(" ", text)
+    return _re(_QUOTED_TEXT).sub("_", text)
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -268,7 +315,7 @@ def _segments(command: str) -> list[list[str]]:
             len(tokens),
         )
         if tokens[lead:]:
-            found.append(_unwrap(tokens[lead:]))
+            found.append(_strip_git_flags(_unwrap(tokens[lead:])))
     return found
 
 
@@ -310,8 +357,26 @@ def is_substantive_verification(shape: CommandShape) -> bool:
 def command_shape(command: str) -> CommandShape:
     segments = _segments(command)
     shapes = [_shape_text(tokens) for tokens in segments]
-    main = next((t for t in segments if not _is_skipped_segment(t)), None)
-    main = main if main is not None else (segments[0] if segments else [])
+    first = next((t for t in segments if not _is_skipped_segment(t)), None)
+    first = first if first is not None else (segments[0] if segments else [])
+    mutating_git = next(
+        (
+            t
+            for t in reversed(segments)
+            if _basename(t[0]) == "git" and _at(t, 1) in GIT_MUTATING_SUBS
+        ),
+        None,
+    )
+    if (
+        len(segments) > 1
+        and mutating_git is not None
+        and first
+        and _basename(first[0]) == "git"
+        and _at(first, 1) in GIT_CHAIN_SUBS
+    ):
+        main = mutating_git
+    else:
+        main = first
     head = _basename(main[0]) if main else ""
     kinds = sorted(
         kind for kind, include, exclude in _COMPILED_RULES if _matches(include, exclude, shapes)
@@ -360,6 +425,18 @@ def _wrapper_step() -> str:
     )
 
 
+def _git_flag_step() -> str:
+    return (
+        "if("
+        "arrayElement(splitByChar('/', acc[1]), -1) = 'git' "
+        "AND length(acc) > 1 "
+        "AND startsWith(acc[2], '-') "
+        "AND acc[2] != '--', "
+        f"arrayConcat([acc[1]], arraySlice(acc, if(acc[2] IN ({_list(GIT_VALUE_FLAGS)}), 4, 3))), "
+        "acc)"
+    )
+
+
 def fill(template: str, values: dict[str, str]) -> str:
     for name, value in values.items():
         template = template.replace("{" + name + "}", value)
@@ -379,9 +456,13 @@ def sql_parts() -> dict[str, str]:
         "subcommand": _literal(_SUBCOMMAND),
         "python": _literal(_PYTHON),
         "max_unwraps": str(MAX_UNWRAPS),
+        "max_git_flag_skips": str(MAX_GIT_FLAG_SKIPS),
         "wrapper_step": _wrapper_step(),
+        "git_flag_step": _git_flag_step(),
         "skipped_heads": _list(SKIPPED_HEADS),
         "skipped_git_subs": _list(SKIPPED_GIT_SUBS),
+        "git_mutating_subs": _list(GIT_MUTATING_SUBS),
+        "git_chain_subs": _list(GIT_CHAIN_SUBS),
         "script_runners": _list(SCRIPT_RUNNERS),
         "subcommand_heads": _list(tuple(sorted(SUBCOMMAND_HEADS))),
         "kinds": _kind_array(),

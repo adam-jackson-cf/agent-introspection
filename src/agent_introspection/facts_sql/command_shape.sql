@@ -13,7 +13,7 @@
             ' '
         ),
         {quoted_text},
-        ' '
+        '_'
     ) AS cs_text,
     arrayMap(
         s -> arrayFilter(t -> t != '', splitByRegexp({whitespace}, s)),
@@ -34,7 +34,11 @@
         )
     ) AS cs_segs,
     arrayMap(
-        s -> arrayFold((acc, step) -> {wrapper_step}, range({max_unwraps}), s),
+        s -> arrayFold(
+            (acc, step) -> {git_flag_step},
+            range({max_git_flag_skips}),
+            arrayFold((acc, step) -> {wrapper_step}, range({max_unwraps}), s)
+        ),
         cs_segs
     ) AS cs_shaped,
     if(
@@ -51,6 +55,18 @@
                 AND NOT (arrayElement(splitByChar('/', s[1]), -1) = 'git' AND s[2] IN ({skipped_git_subs})),
             cs_shaped
         )
+    ) AS cs_first,
+    arrayLast(
+        s -> arrayElement(splitByChar('/', s[1]), -1) = 'git' AND s[2] IN ({git_mutating_subs}),
+        cs_shaped
+    ) AS cs_git_mutating,
+    if(
+        length(cs_segs) > 1
+            AND notEmpty(cs_git_mutating)
+            AND arrayElement(splitByChar('/', cs_first[1]), -1) = 'git'
+            AND cs_first[2] IN ({git_chain_subs}),
+        cs_git_mutating,
+        cs_first
     ) AS cs_main,
     arrayMap(
         s -> concat(

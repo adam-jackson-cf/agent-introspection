@@ -99,7 +99,7 @@
     "sub": "",
     "segments": 1,
     "verification_kinds": [
-      "integration_e2e"
+      "integration_test"
     ],
     "gate_run": 0
   },
@@ -109,7 +109,7 @@
     "sub": "",
     "segments": 1,
     "verification_kinds": [
-      "integration_e2e"
+      "integration_test"
     ],
     "gate_run": 0
   },
@@ -149,7 +149,7 @@
     "sub": "",
     "segments": 1,
     "verification_kinds": [
-      "integration_e2e"
+      "e2e_test"
     ],
     "gate_run": 0
   },
@@ -343,7 +343,7 @@
     "sub": "test:e2e",
     "segments": 1,
     "verification_kinds": [
-      "integration_e2e"
+      "e2e_test"
     ],
     "gate_run": 0
   },
@@ -558,7 +558,7 @@
     "sub": "test:unit",
     "segments": 3,
     "verification_kinds": [
-      "integration_e2e",
+      "e2e_test",
       "smoke",
       "unit_test"
     ],
@@ -637,6 +637,226 @@
     "segments": 1,
     "verification_kinds": [
       "build"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "git status && git add -A && git commit -m \"msg\"",
+    "head": "git",
+    "sub": "commit",
+    "segments": 3,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git -C repo add . && git -C repo commit -m \"msg\"",
+    "head": "git",
+    "sub": "commit",
+    "segments": 2,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git -C \"/tmp/my repo\" add . && git -C \"/tmp/my repo\" commit -m \"msg\"",
+    "head": "git",
+    "sub": "commit",
+    "segments": 2,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git -C /tmp/repo status",
+    "head": "git",
+    "sub": "status",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git --no-pager -c user.name=bot --git-dir=/tmp/.git --work-tree /tmp diff",
+    "head": "git",
+    "sub": "diff",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git -p --paginate status",
+    "head": "git",
+    "sub": "status",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git add . && git commit -m \"wip\" && git push",
+    "head": "git",
+    "sub": "push",
+    "segments": 3,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git fetch origin && git rebase origin/main",
+    "head": "git",
+    "sub": "rebase",
+    "segments": 2,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git diff --stat && git add -A && git cherry-pick abc123",
+    "head": "git",
+    "sub": "cherry-pick",
+    "segments": 3,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git status",
+    "head": "git",
+    "sub": "status",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "git -C /tmp/repo",
+    "head": "git",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [],
+    "gate_run": 0
+  },
+  {
+    "command": "pytest -m t2",
+    "head": "pytest",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "integration_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "pytest tests/component/test_api.py",
+    "head": "pytest",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "integration_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "npm run test:integration",
+    "head": "npm",
+    "sub": "test:integration",
+    "segments": 1,
+    "verification_kinds": [
+      "integration_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "npm run test:component",
+    "head": "npm",
+    "sub": "test:component",
+    "segments": 1,
+    "verification_kinds": [
+      "integration_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "bash checks/run.sh t2",
+    "head": "run.sh",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "integration_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "cypress run",
+    "head": "cypress",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "e2e_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "npm run e2e",
+    "head": "npm",
+    "sub": "e2e",
+    "segments": 1,
+    "verification_kinds": [
+      "e2e_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "pytest -m e2e",
+    "head": "pytest",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "e2e_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "pytest -m t3",
+    "head": "pytest",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "e2e_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "pytest tests/e2e/test_login.py",
+    "head": "pytest",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "e2e_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "bash checks/run.sh t3",
+    "head": "run.sh",
+    "sub": "",
+    "segments": 1,
+    "verification_kinds": [
+      "e2e_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "pytest -m integration && playwright test",
+    "head": "pytest",
+    "sub": "",
+    "segments": 2,
+    "verification_kinds": [
+      "e2e_test",
+      "integration_test"
+    ],
+    "gate_run": 0
+  },
+  {
+    "command": "npm run test:integration && npm run e2e",
+    "head": "npm",
+    "sub": "test:integration",
+    "segments": 2,
+    "verification_kinds": [
+      "e2e_test",
+      "integration_test"
     ],
     "gate_run": 0
   }
