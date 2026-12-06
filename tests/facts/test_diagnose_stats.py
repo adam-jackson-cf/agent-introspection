@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import random
+import statistics
 from typing import Any
 
 import pytest
@@ -226,3 +228,200 @@ def test_lift_row_and_baseline_stats() -> None:
     mean, std = stats.baseline_stats([10.0, 12.0, 14.0, float("nan")])
     assert mean == pytest.approx(12.0)
     assert std == pytest.approx(2.0)
+
+
+def _sample_correlated_row(
+    rng: random.Random,
+    *,
+    shift: tuple[float, ...] | None = None,
+    off_manifold: float = 0.0,
+) -> list[float]:
+    f1 = rng.gauss(0.0, 1.0)
+    f2 = rng.gauss(0.0, 1.0)
+    row = [
+        f1 + 0.30 * rng.gauss(0.0, 1.0),
+        0.90 * f1 + 0.30 * rng.gauss(0.0, 1.0),
+        f2 + 0.30 * rng.gauss(0.0, 1.0),
+        0.85 * f2 + 0.30 * rng.gauss(0.0, 1.0),
+        0.50 * f1 - 0.50 * f2 + 0.40 * rng.gauss(0.0, 1.0),
+    ]
+    if shift is not None:
+        for idx, delta in enumerate(shift):
+            row[idx] += delta
+    if off_manifold:
+        row[1] -= off_manifold
+    return row
+
+
+def test_pca_q_mewma_monte_carlo_stationary_far_and_drift_detection() -> None:
+    rng = random.Random(42)
+    n_trials = 120
+    baseline_len = 30
+    horizon_len = 14
+
+    stationary_alerts = 0
+    for _ in range(n_trials):
+        base = [_sample_correlated_row(rng) for _ in range(baseline_len)]
+        obs = [_sample_correlated_row(rng) for _ in range(horizon_len)]
+        res = stats.pca_q_mewma_detect(base, obs)
+        assert res["status"] == "ok"
+        assert len(res["q_values"]) == horizon_len
+        assert len(res["t2_values"]) == horizon_len
+        if res["triggered"]:
+            stationary_alerts += 1
+    assert stationary_alerts / n_trials <= 0.10
+
+    step_detections = 0
+    step_leads: list[int] = []
+    for _ in range(n_trials):
+        base = [_sample_correlated_row(rng) for _ in range(baseline_len)]
+        obs = [
+            _sample_correlated_row(rng, shift=(1.8, 0.0, 0.0, 0.0, 0.0)) for _ in range(horizon_len)
+        ]
+        res = stats.pca_q_mewma_detect(base, obs)
+        if res["triggered"]:
+            step_detections += 1
+            assert res["first_alert_index"] is not None
+            step_leads.append(res["first_alert_index"])
+    assert step_detections / n_trials >= 0.80
+    assert statistics.median(step_leads) <= 5
+
+    gradual_detections = 0
+    for _ in range(n_trials):
+        base = [_sample_correlated_row(rng) for _ in range(baseline_len)]
+        obs = [
+            _sample_correlated_row(rng, shift=(0.30 * step, 0.0, 0.30 * step, 0.0, 0.0))
+            for step in range(1, horizon_len + 1)
+        ]
+        res = stats.pca_q_mewma_detect(base, obs)
+        if res["triggered"]:
+            gradual_detections += 1
+    assert gradual_detections / n_trials >= 0.80
+
+    off_manifold_detections = 0
+    off_leads: list[int] = []
+    for _ in range(n_trials):
+        base = [_sample_correlated_row(rng) for _ in range(baseline_len)]
+        obs = [_sample_correlated_row(rng, off_manifold=2.2) for _ in range(horizon_len)]
+        res = stats.pca_q_mewma_detect(base, obs)
+        if res["triggered"] and any(res["q_alerts"]):
+            off_manifold_detections += 1
+            assert res["first_alert_index"] is not None
+            off_leads.append(res["first_alert_index"])
+    assert off_manifold_detections / n_trials >= 0.80
+    assert statistics.median(off_leads) <= 3
+
+
+def test_pca_q_mewma_30d_far_and_dominant_feature_attribution() -> None:
+    rng = random.Random(101)
+    n_trials = 100
+    stationary_alerts_30d = 0
+    for _ in range(n_trials):
+        base = [_sample_correlated_row(rng) for _ in range(30)]
+        obs = [_sample_correlated_row(rng) for _ in range(30)]
+        if stats.pca_q_mewma_detect(base, obs)["triggered"]:
+            stationary_alerts_30d += 1
+    assert stationary_alerts_30d / n_trials <= 0.10
+
+    feat0_identified = 0
+    triggered_count = 0
+    for _ in range(n_trials):
+        base = [_sample_correlated_row(rng) for _ in range(30)]
+        obs = [_sample_correlated_row(rng, shift=(2.0, 0.0, 0.0, 0.0, 0.0)) for _ in range(14)]
+        res = stats.pca_q_mewma_detect(base, obs)
+        if res["triggered"]:
+            triggered_count += 1
+            if 0 in res["dominant_feature_indices"]:
+                feat0_identified += 1
+    assert triggered_count / n_trials >= 0.90
+    assert feat0_identified / triggered_count >= 0.80
+
+
+def test_pca_q_mewma_handles_constant_singular_insufficient_and_no_leakage() -> None:
+    rng = random.Random(7)
+    # Col 0 constant, Col 2 == 2 * Col 1 (perfect collinearity), Col 3 independent.
+    base = []
+    for _ in range(25):
+        x1 = rng.gauss(0.0, 1.0)
+        x3 = rng.gauss(0.0, 1.0)
+        base.append([5.0, x1, 2.0 * x1, x3])
+
+    obs_shift = [[5.0, rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0), 4.0] for _ in range(8)]
+    res = stats.pca_q_mewma_detect(base, obs_shift)
+    assert res["status"] == "ok"
+    assert res["triggered"] is True
+    # Constant col 0 dropped cleanly; original indices >= 1 preserved.
+    assert 0 not in res["dominant_feature_indices"]
+    assert res["dominant_feature_indices"]
+
+    # Zero future leakage: UCLs depend only on baseline, never on observed_rows.
+    res_empty_obs = stats.pca_q_mewma_detect(base, [])
+    assert res_empty_obs["status"] == "ok"
+    assert res_empty_obs["triggered"] is False
+    assert res_empty_obs["q_ucl"] == res["q_ucl"]
+    assert res_empty_obs["t2_ucl"] == res["t2_ucl"]
+    assert res_empty_obs["n_components"] == res["n_components"]
+
+    # Single active feature (d == 1) works cleanly via MEWMA without crashing Q.
+    base_1d = [[float(i % 5)] for i in range(15)]
+    obs_1d = [[20.0] for _ in range(5)]
+    res_1d = stats.pca_q_mewma_detect(base_1d, obs_1d)
+    assert res_1d["status"] == "ok"
+    assert res_1d["n_components"] == 1
+    assert res_1d["q_alerts"] == [False] * 5
+    assert res_1d["triggered"] is True
+    assert res_1d["dominant_feature_indices"] == [0]
+
+    # Insufficient baseline cases
+    short = stats.pca_q_mewma_detect(base[:5], obs_shift, min_baseline=10)
+    assert short["status"] == "insufficient_baseline"
+    assert short["triggered"] is False
+    assert short["q_ucl"] is None
+
+    all_const = stats.pca_q_mewma_detect([[1.0, 2.0]] * 15, [[1.0, 2.0]] * 5)
+    assert all_const["status"] == "insufficient_baseline"
+
+    empty = stats.pca_q_mewma_detect([], obs_shift)
+    assert empty["status"] == "insufficient_baseline"
+
+    with pytest.raises(ValueError, match="lam"):
+        stats.pca_q_mewma_detect(base, obs_shift, lam=0.0)
+    with pytest.raises(ValueError, match="variance_explained"):
+        stats.pca_q_mewma_detect(base, obs_shift, variance_explained=1.5)
+    with pytest.raises(ValueError, match="alpha"):
+        stats.pca_q_mewma_detect(base, obs_shift, alpha=1.0)
+    with pytest.raises(ValueError, match="min_baseline"):
+        stats.pca_q_mewma_detect(base, obs_shift, min_baseline=1)
+
+
+def test_stop_hook_side_channel_flags_latency_shifts_and_low_n() -> None:
+    base = [110.0, 120.0, 115.0, 125.0, 118.0, 122.0]
+    slow = [280.0, 310.0, 295.0, 305.0, 320.0]
+    up = stats.stop_hook_side_channel(base, slow)
+    assert up["status"] == "ok"
+    assert up["shifted"] is True
+    assert up["direction"] == "up"
+    assert up["may_confound_model_latency"] is True
+    assert up["delta_ms"] is not None
+    assert up["delta_ms"] > 150.0
+
+    stable = stats.stop_hook_side_channel(base, [118.0, 122.0, 116.0, 124.0])
+    assert stable["status"] == "ok"
+    assert stable["shifted"] is False
+    assert stable["direction"] == "none"
+    assert stable["may_confound_model_latency"] is False
+
+    faster = stats.stop_hook_side_channel([300.0, 310.0, 295.0, 305.0], [100.0, 105.0, 95.0, 102.0])
+    assert faster["status"] == "ok"
+    assert faster["shifted"] is True
+    assert faster["direction"] == "down"
+    assert faster["may_confound_model_latency"] is False
+
+    const_shift = stats.stop_hook_side_channel([100.0, 100.0, 100.0], [220.0, 220.0, 220.0])
+    assert const_shift["shifted"] is True
+    assert const_shift["may_confound_model_latency"] is True
+
+    low = stats.stop_hook_side_channel([100.0, 110.0], [300.0, 310.0])
+    assert low["status"] == "insufficient_data"
+    assert low["shifted"] is False
+    assert low["may_confound_model_latency"] is False
