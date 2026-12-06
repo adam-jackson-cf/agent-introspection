@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { VERIFY_DEPTHS } from "../src/contracts";
 import { live } from "./clickhouse";
 import {
+  BUCKET_CLASS_FILTER,
+  BUCKET_FILTER,
+  buildOverviewVerdict,
+  escapeClickHouseString,
   EVALUATION_PATH,
+  FACET_QUERIES,
   GENERIC_CLASS,
   HARNESS_FILTER,
+  overviewQueries,
+  overviewTrendsQuery,
   SESSION_QUERIES,
   VIEW_QUERIES,
 } from "./views";
@@ -142,11 +150,12 @@ describe("view queries", () => {
       );
   });
 
-  test("policy_blocked appears only in the guardrails policy-refusal queries", () => {
+  test("policy_blocked appears only in the guardrails and verification policy-denial queries", () => {
     const allowed = [
       "guardrails.policy_refusals_by_tool",
       "guardrails.policy_refusals_daily",
       "guardrails.policy_refusals_kpi",
+      "verification.policy_denials",
     ];
     const found: string[] = [];
     for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
@@ -206,6 +215,9 @@ describe("view queries", () => {
       VIEW_QUERIES.provider["throughput_daily"],
       VIEW_QUERIES.recurrence["daily"],
       VIEW_QUERIES.intent["daily"],
+      VIEW_QUERIES.overview["daily"],
+      VIEW_QUERIES.verification["daily"],
+      VIEW_QUERIES.cost["daily"],
       VIEW_QUERIES.interventions["cluster_daily"],
       VIEW_QUERIES.interventions["task_daily"],
       VIEW_QUERIES.interventions["baseline_daily"],
@@ -272,5 +284,218 @@ describe("view queries", () => {
     const daily = VIEW_QUERIES.provider["throughput_daily"]!;
     expect(daily).toContain("toString(toDate(ts)) AS day, model");
     expect(daily).toContain("GROUP BY day, model ORDER BY day, model");
+  });
+
+  test("bucket filter helpers bind safely as no-ops when empty and escape ClickHouse strings", () => {
+    expect(BUCKET_FILTER).toBe(
+      "({project_bucket:String} = '' OR project_bucket = {project_bucket:String})",
+    );
+    expect(BUCKET_CLASS_FILTER).toBe(
+      "({bucket_class:String} = '' OR bucket_class = {bucket_class:String})",
+    );
+    expect(escapeClickHouseString("a'b\\c")).toBe("a\\'b\\\\c");
+    for (const view of [
+      "overview",
+      "verification",
+      "cost",
+      "tools",
+      "friction",
+      "recurrence",
+    ] as const) {
+      for (const sql of Object.values(VIEW_QUERIES[view])) {
+        expect(sql).toContain("{project_bucket:String}");
+        expect(sql).toContain("{bucket_class:String}");
+      }
+    }
+  });
+
+  test("overview queries select calendar vs active trend views and read daily_anchor_rollups", () => {
+    expect(overviewTrendsQuery("calendar")).toContain(
+      "FROM introspection.daily_anchor_trends_calendar",
+    );
+    expect(overviewTrendsQuery("active")).toContain(
+      "FROM introspection.daily_anchor_trends_active",
+    );
+    const active = overviewQueries("active");
+    expect(Object.keys(active).toSorted()).toEqual([
+      "daily",
+      "tier_summary",
+      "trends",
+    ]);
+    expect(active["daily"]).toContain(
+      "FROM introspection.daily_anchor_rollups FINAL",
+    );
+    expect(active["tier_summary"]).toContain("GROUP BY bucket_class");
+  });
+
+  test("verification queries cover all verify_depth values, post_edit_vcs_diff, abandoned_red_verify, and policy_denials", () => {
+    const v = VIEW_QUERIES.verification;
+    expect(Object.keys(v).toSorted()).toEqual([
+      "abandoned_tasks",
+      "daily",
+      "kpi",
+      "policy_denials",
+      "vcs_diff",
+      "verify_depth",
+    ]);
+    for (const depth of VERIFY_DEPTHS)
+      expect(v["verify_depth"]).toContain(`'${depth}'`);
+    expect(v["vcs_diff"]).toContain("post_edit_vcs_diff");
+    expect(v["abandoned_tasks"]).toContain("abandoned_red_verify = 1");
+    expect(v["policy_denials"]).toContain("outcome = 'policy_blocked'");
+    expect(v["daily"]).toContain(
+      "FROM introspection.task_diagnostics_snapshot",
+    );
+  });
+
+  test("cost queries use daily_anchor_rollups for spend and clamp session tail queries to 90 days", () => {
+    const c = VIEW_QUERIES.cost;
+    expect(Object.keys(c).toSorted()).toEqual([
+      "by_bucket",
+      "by_class",
+      "daily",
+      "kpi",
+      "tail_sessions",
+      "tail_summary",
+    ]);
+    for (const key of ["kpi", "daily", "by_bucket", "by_class"])
+      expect(c[key]).toContain("FROM introspection.daily_anchor_rollups FINAL");
+    expect(c["kpi"]).toContain("subagent_cost_usd");
+    expect(c["tail_summary"]).toContain("cost_usd >= 50.0");
+    expect(c["tail_summary"]).toContain("duration_seconds >= 3600.0");
+    expect(c["tail_sessions"]).toContain(
+      "greatest({start:DateTime64(3, 'UTC')}, {end:DateTime64(3, 'UTC')} - INTERVAL 90 DAY)",
+    );
+    expect(FACET_QUERIES["buckets"]).toContain(
+      "FROM introspection.daily_anchor_rollups FINAL",
+    );
+    expect(FACET_QUERIES["bucket_classes"]).toContain("GROUP BY bucket_class");
+  });
+});
+
+describe("overview verdict builder", () => {
+  test("returns insufficient when rollups are empty or all buckets lack history", () => {
+    const empty = buildOverviewVerdict([], [], "calendar");
+    expect(empty.tone).toBe("insufficient");
+    expect(empty.buckets_total).toBe(0);
+    expect(empty.headline).toContain("Insufficient history");
+
+    const sparse = buildOverviewVerdict(
+      [
+        {
+          trend_state: "insufficient_history",
+          tasks: 8,
+          recent_tasks: 3,
+          active_days: 4,
+        },
+        {
+          trend_state: "unknown_state",
+          tasks: 5,
+          recent_tasks: 2,
+          active_days: 2,
+        },
+      ],
+      [{ day: "2026-09-21" }],
+      "active",
+    );
+    expect(sparse.tone).toBe("insufficient");
+    expect(sparse.insufficient_history).toBe(2);
+    expect(sparse.window_mode).toBe("active");
+    expect(sparse.headline).toContain("14 active days vs. prior 42");
+  });
+
+  test("prioritizes worsening, then episodic, then improving, then flat", () => {
+    const worsening = buildOverviewVerdict(
+      [
+        {
+          trend_state: "worsening_emerging",
+          tasks: 40,
+          recent_tasks: 12,
+          active_days: 20,
+        },
+        {
+          trend_state: "episodic_spike",
+          tasks: 30,
+          recent_tasks: 10,
+          active_days: 18,
+        },
+        {
+          trend_state: "improving_resolved",
+          tasks: 50,
+          recent_tasks: 15,
+          active_days: 25,
+        },
+      ],
+      [],
+      "calendar",
+    );
+    expect(worsening).toMatchObject({
+      tone: "worsening",
+      buckets_total: 3,
+      worsening_emerging: 1,
+      episodic_spike: 1,
+      improving_resolved: 1,
+      tasks: 120,
+      recent_tasks: 37,
+      active_days: 25,
+    });
+    expect(worsening.headline).toContain("1 bucket worsening");
+
+    const episodic = buildOverviewVerdict(
+      [
+        {
+          trend_state: "episodic_spike",
+          tasks: 30,
+          recent_tasks: 10,
+          active_days: 18,
+        },
+        {
+          trend_state: "persistent_flat",
+          tasks: 25,
+          recent_tasks: 8,
+          active_days: 16,
+        },
+      ],
+      [],
+      "calendar",
+    );
+    expect(episodic.tone).toBe("episodic");
+    expect(episodic.headline).toContain("1 bucket showing an episodic spike");
+
+    const improving = buildOverviewVerdict(
+      [
+        {
+          trend_state: "improving_partial",
+          tasks: 35,
+          recent_tasks: 12,
+          active_days: 20,
+        },
+        {
+          trend_state: "persistent_flat",
+          tasks: 25,
+          recent_tasks: 8,
+          active_days: 15,
+        },
+      ],
+      [],
+      "active",
+    );
+    expect(improving.tone).toBe("improving");
+    expect(improving.headline).toContain("1 bucket improving and 1 flat");
+
+    const flat = buildOverviewVerdict(
+      [
+        {
+          trend_state: "persistent_flat",
+          tasks: 40,
+          recent_tasks: 14,
+          active_days: 22,
+        },
+      ],
+      [],
+      "calendar",
+    );
+    expect(flat.tone).toBe("flat");
+    expect(flat.headline).toContain("All 1 classified bucket steady");
   });
 });

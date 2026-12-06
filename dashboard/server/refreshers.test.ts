@@ -116,4 +116,29 @@ describe("refreshers feeding a view", () => {
     });
     expect(asOfFor(withSweeps, ["sweep_spans"])).toBeNull();
   });
+
+  test("rollup and diagnostics v2 views track their rollup and task_diagnostics refreshers", () => {
+    expect(viewScope("overview")).toEqual(
+      expect.arrayContaining([
+        "refresh_daily_anchor_rollups_today",
+        "refresh_daily_anchor_rollups_history",
+      ]),
+    );
+    expect(viewScope("cost")).toEqual(
+      expect.arrayContaining([
+        "refresh_daily_anchor_rollups_today",
+        "refresh_daily_anchor_rollups_history",
+        "refresh_task_diagnostics_recent",
+        "refresh_task_diagnostics_history",
+      ]),
+    );
+    expect(viewScope("verification")).toEqual(
+      expect.arrayContaining([
+        "refresh_task_diagnostics_recent",
+        "refresh_task_diagnostics_history",
+        "refresh_tool_calls_recent",
+        "refresh_tool_calls_history",
+      ]),
+    );
+  });
 });
