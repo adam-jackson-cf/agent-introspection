@@ -1,16 +1,24 @@
 import {
-  HARNESSES,
+  BUCKET_CLASSES,
   DETAIL_PATHS,
+  HARNESSES,
   PAGE_PATHS,
   VIEW_IDS,
+  WINDOW_MODES,
+  type BucketClass,
+  type BucketClassFacet,
+  type BucketFacet,
+  type FacetsResponse,
   type Features,
   type Filters,
   type Harness,
+  type OverviewVerdict,
   type Registry,
   type Row,
   type SessionResponse,
   type ViewId,
   type ViewResponse,
+  type WindowMode,
 } from "./src/contracts";
 import {
   batch,
@@ -37,12 +45,24 @@ import {
   type Unrouted,
 } from "./server/pipeline";
 import { interventionsData } from "./server/interventions";
-import { MIN_RATE_N, SESSION_QUERIES, VIEW_QUERIES } from "./server/views";
+import {
+  buildOverviewVerdict,
+  FACET_QUERIES,
+  MIN_RATE_N,
+  overviewQueries,
+  SESSION_QUERIES,
+  VIEW_QUERIES,
+  type ViewQueries,
+} from "./server/views";
 import { sqliteWorkflow, type WorkflowReader } from "./server/workflow";
 import { loadAssets } from "./server/assets";
 
 const ADDRESS = "127.0.0.1";
-const MAX_RANGE_MS = 92 * 86_400_000;
+const DAY_MS = 86_400_000;
+const RAW_MAX_RANGE_DAYS = 92;
+const ROLLUP_MAX_RANGE_DAYS = 730;
+const ROLLUP_VIEWS: ReadonlySet<ViewId> = new Set(["overview", "cost"]);
+const PROJECT_BUCKET_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
 const REGISTRY_TTL_MS = 60_000;
 const SHARED_TTL_MS = 600_000;
 const CACHE_ENTRIES = 32;
@@ -89,26 +109,131 @@ function isTrustedRequest(request: Request, port: number): boolean {
 const isHarness = (value: string): value is Harness =>
   (HARNESSES as readonly string[]).includes(value);
 
-export function parseFilters(url: URL): Filters | Response {
+const isBucketClass = (value: string): value is BucketClass =>
+  (BUCKET_CLASSES as readonly string[]).includes(value);
+
+const isWindowMode = (value: string): value is WindowMode =>
+  (WINDOW_MODES as readonly string[]).includes(value);
+
+function maxRangeDaysFor(
+  url: URL,
+  options?: { maxRangeDays?: number },
+): number {
+  if (options?.maxRangeDays !== undefined) return options.maxRangeDays;
+  const view = url.searchParams.get("view") ?? "";
+  return ROLLUP_VIEWS.has(view as ViewId)
+    ? ROLLUP_MAX_RANGE_DAYS
+    : RAW_MAX_RANGE_DAYS;
+}
+
+function parseWindowRange(
+  url: URL,
+  options?: { maxRangeDays?: number },
+): { start: string; end: string } | Response {
   const start = url.searchParams.get("start") ?? "";
   const end = url.searchParams.get("end") ?? "";
-  const harness = url.searchParams.get("harness") ?? "";
   if (!UTC.test(start) || !UTC.test(end))
     return badRequest("start and end must be RFC 3339 UTC timestamps");
   const span = Date.parse(end) - Date.parse(start);
   if (!(span > 0)) return badRequest("start must be before end");
-  if (span > MAX_RANGE_MS)
-    return badRequest("the selected range exceeds 92 days");
-  if (harness !== "" && !isHarness(harness))
-    return badRequest("harness must be empty (All) or a known harness");
-  return { start, end, harness };
+  const maxDays = maxRangeDaysFor(url, options);
+  if (span > maxDays * DAY_MS)
+    return badRequest(`the selected range exceeds ${maxDays} days`);
+  return { start, end };
 }
 
-const params = (filters: Filters): Record<string, string> => ({
-  start: filters.start.replace("T", " ").replace("Z", ""),
-  end: filters.end.replace("T", " ").replace("Z", ""),
-  harness: filters.harness,
-});
+function validateOptionalParam(
+  raw: string,
+  valid: (value: string) => boolean,
+  message: string,
+): string | Response {
+  if (raw === "") return "";
+  return valid(raw) ? raw : badRequest(message);
+}
+
+function parseOptionalFilters(
+  url: URL,
+): Pick<Filters, "project_bucket" | "bucket_class" | "window_mode"> | Response {
+  const projectBucket = validateOptionalParam(
+    url.searchParams.get("project_bucket") ?? "",
+    (value) => PROJECT_BUCKET_PATTERN.test(value),
+    "project_bucket must match ^[a-zA-Z0-9_.:/-]{1,80}$ when provided",
+  );
+  if (projectBucket instanceof Response) return projectBucket;
+  const bucketClass = validateOptionalParam(
+    url.searchParams.get("bucket_class") ?? "",
+    isBucketClass,
+    "bucket_class must be empty or a known bucket class",
+  );
+  if (bucketClass instanceof Response) return bucketClass;
+  const windowMode = validateOptionalParam(
+    url.searchParams.get("window_mode") ?? "",
+    isWindowMode,
+    "window_mode must be 'calendar' or 'active'",
+  );
+  if (windowMode instanceof Response) return windowMode;
+  const optional: Pick<
+    Filters,
+    "project_bucket" | "bucket_class" | "window_mode"
+  > = {};
+  if (projectBucket) optional.project_bucket = projectBucket;
+  if (bucketClass) optional.bucket_class = bucketClass as BucketClass;
+  if (windowMode) optional.window_mode = windowMode as WindowMode;
+  return optional;
+}
+
+export function parseFilters(
+  url: URL,
+  options?: { maxRangeDays?: number },
+): Filters | Response {
+  const range = parseWindowRange(url, options);
+  if (range instanceof Response) return range;
+  const harness = url.searchParams.get("harness") ?? "";
+  if (harness !== "" && !isHarness(harness))
+    return badRequest("harness must be empty (All) or a known harness");
+  const extra = parseOptionalFilters(url);
+  if (extra instanceof Response) return extra;
+  return { ...range, harness, ...extra };
+}
+
+const toClickHouseTs = (iso: string): string =>
+  iso.replace("T", " ").replace("Z", "");
+
+const params = (
+  filters: Filters,
+  queries?: ViewQueries,
+): Record<string, string> => {
+  const bound: Record<string, string> = {
+    start: toClickHouseTs(filters.start),
+    end: toClickHouseTs(filters.end),
+    harness: filters.harness,
+  };
+  const sql = queries ? Object.values(queries).join("\n") : "";
+  if (
+    filters.project_bucket !== undefined ||
+    sql.includes("{project_bucket:String}")
+  )
+    bound["project_bucket"] = filters.project_bucket ?? "";
+  if (
+    filters.bucket_class !== undefined ||
+    sql.includes("{bucket_class:String}")
+  )
+    bound["bucket_class"] = filters.bucket_class ?? "";
+  return bound;
+};
+
+function routeCountBound(filters: Filters): Record<string, string> {
+  const endMs = Date.parse(filters.end);
+  const startMs = Math.max(
+    Date.parse(filters.start),
+    endMs - SNAPSHOT_DAYS * DAY_MS,
+  );
+  return {
+    start: toClickHouseTs(new Date(startMs).toISOString()),
+    end: toClickHouseTs(filters.end),
+    harness: filters.harness,
+  };
+}
 
 export function ttlCache<T>(
   ttlMs: number,
@@ -167,6 +292,50 @@ async function loadRegistry(
   return { ...registry, hidden: hiddenSignals(registry), features };
 }
 
+const toBucketFacet = (row: Row): BucketFacet => ({
+  project_bucket: String(row["project_bucket"] ?? ""),
+  bucket_class: isBucketClass(String(row["bucket_class"] ?? ""))
+    ? (String(row["bucket_class"]) as BucketClass)
+    : "unattributed",
+  tasks: Number(row["tasks"] ?? 0),
+  active_days: Number(row["active_days"] ?? 0),
+  cost_usd: Number(row["cost_usd"] ?? 0),
+});
+
+const toBucketClassFacet = (row: Row): BucketClassFacet => ({
+  bucket_class: isBucketClass(String(row["bucket_class"] ?? ""))
+    ? (String(row["bucket_class"]) as BucketClass)
+    : "unattributed",
+  buckets: Number(row["buckets"] ?? 0),
+  tasks: Number(row["tasks"] ?? 0),
+  cost_usd: Number(row["cost_usd"] ?? 0),
+});
+
+async function loadFacets(
+  query: Query,
+  queriedAt: string,
+): Promise<FacetsResponse> {
+  const { data } = await batchSettled(query, FACET_QUERIES);
+  return {
+    queriedAt,
+    buckets: (data["buckets"] ?? [])
+      .map(toBucketFacet)
+      .filter((row) => row.project_bucket !== ""),
+    bucket_classes: (data["bucket_classes"] ?? []).map(toBucketClassFacet),
+  };
+}
+
+function queriesFor(
+  id: Exclude<ViewId, "pipeline">,
+  filters: Filters,
+  features: Features,
+): ViewQueries {
+  if (id === "overview")
+    return overviewQueries(filters.window_mode ?? "calendar");
+  if (id === "interventions" && !features.intervention_outcomes) return {};
+  return VIEW_QUERIES[id];
+}
+
 const tenMinutes = (bound: Record<string, string>) =>
   `${bound["start"]!.slice(0, 15)}|${bound["end"]!.slice(0, 15)}`;
 
@@ -198,6 +367,20 @@ export function createApp(
     return cached.registry;
   };
 
+  let cachedFacets: { at: number; value: Promise<FacetsResponse> } | null =
+    null;
+  const facets = (force = false): Promise<FacetsResponse> => {
+    const now = dependencies.now().getTime();
+    if (force || !cachedFacets || now - cachedFacets.at > REGISTRY_TTL_MS) {
+      const pending = loadFacets(query, dependencies.now().toISOString());
+      cachedFacets = { at: now, value: pending };
+      pending.catch(() => {
+        if (cachedFacets?.value === pending) cachedFacets = null;
+      });
+    }
+    return cachedFacets.value;
+  };
+
   const clock = () => dependencies.now().getTime();
   const routeCountCache = ttlCache<RouteCounts>(
     SHARED_TTL_MS,
@@ -213,14 +396,58 @@ export function createApp(
       .then((rows) => asOfFor(rows, scope))
       .catch(() => null);
 
+  async function loadStandardView(
+    id: Exclude<ViewId, "pipeline">,
+    filters: Filters,
+    withinSnapshots: boolean,
+  ): Promise<{
+    data: Record<string, Row[]>;
+    errors: Record<string, string>;
+    asOf: Promise<ViewResponse["asOf"]>;
+    verdict?: OverviewVerdict;
+  }> {
+    const queries = queriesFor(id, filters, features);
+    const useSnapshots = withinSnapshots || ROLLUP_VIEWS.has(id);
+    const bound = params(filters, queries);
+    const asOf = factsAsOf(refreshersFor(queries, useSnapshots));
+    const settled = await batchSettled(
+      query,
+      useSnapshots ? queries : live(queries),
+      bound,
+    );
+    const names = Object.keys(queries);
+    if (names.length > 0 && Object.keys(settled.errors).length === names.length)
+      throw new Error(Object.values(settled.errors)[0]);
+    let data = settled.data;
+    if (id === "interventions")
+      data = interventionsData(
+        data,
+        dependencies.workflow(),
+        filters,
+        features.intervention_outcomes,
+      );
+    if (id !== "overview") return { data, errors: settled.errors, asOf };
+    const verdict = buildOverviewVerdict(
+      data["trends"] ?? [],
+      data["daily"] ?? [],
+      filters.window_mode ?? "calendar",
+    );
+    return {
+      data: { ...data, verdict: [verdict] },
+      errors: settled.errors,
+      asOf,
+      verdict,
+    };
+  }
+
   async function view(id: ViewId, filters: Filters): Promise<ViewResponse> {
     const started = performance.now();
-    const bound = params(filters);
     const reg = await registry();
     const registryDone = performance.now();
     const countsMs = { value: 0 };
-    const counts = routeCountCache(tenMinutes(bound), () =>
-      routeCounts(query, reg, bound),
+    const countParams = routeCountBound(filters);
+    const counts = routeCountCache(tenMinutes(countParams), () =>
+      routeCounts(query, reg, countParams),
     );
     counts.then(
       () => {
@@ -230,52 +457,27 @@ export function createApp(
     );
     const withinSnapshots =
       Date.parse(filters.start) >=
-      dependencies.now().getTime() - (SNAPSHOT_DAYS + 1) * 86_400_000;
-    let data: Record<string, Row[]>;
-    let errors: Record<string, string>;
-    let asOf: Promise<ViewResponse["asOf"]>;
-    if (id === "pipeline") {
-      asOf = factsAsOf(null);
-      ({ data, errors } = await pipelineData(
-        query,
-        reg,
-        bound,
-        withinSnapshots,
-        {
-          counts,
-          sanitization: checkCache("sanitization", () =>
-            sanitizationRows(query),
-          ),
-          unrouted: unroutedCache(`unrouted|${tenMinutes(bound)}`, () =>
-            unroutedRows(query, reg, bound),
-          ),
-        },
-      ));
-    } else {
-      const queries =
-        id === "interventions" && !features.intervention_outcomes
-          ? {}
-          : VIEW_QUERIES[id];
-      asOf = factsAsOf(refreshersFor(queries, withinSnapshots));
-      ({ data, errors } = await batchSettled(
-        query,
-        withinSnapshots ? queries : live(queries),
-        bound,
-      ));
-      const names = Object.keys(queries);
-      if (names.length > 0 && Object.keys(errors).length === names.length)
-        throw new Error(Object.values(errors)[0]);
-      if (id === "interventions")
-        data = interventionsData(
-          data,
-          dependencies.workflow(),
-          filters,
-          features.intervention_outcomes,
-        );
-    }
+      dependencies.now().getTime() - (SNAPSHOT_DAYS + 1) * DAY_MS;
+    const loaded =
+      id === "pipeline"
+        ? await (async () => {
+            const bound = params(filters);
+            const asOf = factsAsOf(null);
+            const res = await pipelineData(query, reg, bound, withinSnapshots, {
+              counts,
+              sanitization: checkCache("sanitization", () =>
+                sanitizationRows(query),
+              ),
+              unrouted: unroutedCache(`unrouted|${tenMinutes(bound)}`, () =>
+                unroutedRows(query, reg, bound),
+              ),
+            });
+            return { ...res, asOf, verdict: undefined };
+          })()
+        : await loadStandardView(id, filters, withinSnapshots);
     const sqlDone = performance.now();
     const totals = await counts.catch((error: unknown) => {
-      errors["route_counts"] = shortMessage(error);
+      loaded.errors["route_counts"] = shortMessage(error);
       return null;
     });
     const contributed = totals ? contributions(reg, totals, id) : {};
@@ -289,11 +491,12 @@ export function createApp(
         routeCountsMs: Math.round(countsMs.value),
         sqlMs: Math.round(sqlDone - registryDone),
       },
-      asOf: await asOf,
-      data,
-      errors,
+      asOf: await loaded.asOf,
+      data: loaded.data,
+      errors: loaded.errors,
       thresholds: { minRateN: MIN_RATE_N },
       contributions: contributed,
+      ...(loaded.verdict ? { verdict: loaded.verdict } : {}),
     };
   }
 
@@ -331,6 +534,8 @@ export function createApp(
     try {
       if (url.pathname === "/api/registry")
         return json(await registry(url.searchParams.get("refresh") === "1"));
+      if (url.pathname === "/api/facets")
+        return json(await facets(url.searchParams.get("refresh") === "1"));
       if (url.pathname === "/api/view") return await viewResponse(url);
       if (url.pathname === "/api/session") return await sessionResponse(url);
     } catch (error) {
