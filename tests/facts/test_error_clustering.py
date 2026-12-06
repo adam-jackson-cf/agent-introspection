@@ -273,6 +273,62 @@ def test_p5_redacts_compound_credential_fields_and_uri_passwords() -> None:
     assert sanitize_exemplar("author: alice_dev failed") == "author: alice_dev failed"
 
 
+def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_homes() -> None:
+    cases = [
+        (
+            "Auth rejected: password='hunter2_unterminated",
+            ("hunter2", "unterminated"),
+            "password=[REDACTED]",
+        ),
+        (
+            'Config error: client_secret="unclosed_dbl_secret_99',
+            ("unclosed_dbl_secret_99",),
+            "client_secret=[REDACTED]",
+        ),
+        (
+            'Auth failed: password="foo\\"bar_secret" while retrying',
+            ("foo", "bar_secret"),
+            "password=[REDACTED] while retrying",
+        ),
+        (
+            "Token rejected: refresh_token='baz\\'qux_tok' on login",
+            ("baz", "qux_tok"),
+            "refresh_token=[REDACTED] on login",
+        ),
+        (
+            r"FileNotFoundError: C:\Users\John Smith\app\file.py missing",
+            ("John", "Smith"),
+            r"~\app\file.py missing",
+        ),
+        (
+            "FileNotFoundError: C:/Users/Jane Doe/app/file.py missing",
+            ("Jane", "Doe"),
+            "~/app/file.py missing",
+        ),
+    ]
+
+    records: list[ErrorRecord] = []
+    all_secrets: list[str] = []
+    for raw, secrets, expected_fragment in cases:
+        exemplar = sanitize_exemplar(raw)
+        assert expected_fragment in exemplar
+        assert sanitize_exemplar(exemplar) == exemplar
+        records.append(ErrorRecord(signature=raw, count=2, harness="codex", project_bucket="app"))
+        all_secrets.extend(secrets)
+
+    summary_json = json.dumps(summarize_error_clusters(records, min_cluster_count=2))
+    summary_lower = summary_json.lower()
+    for secret in all_secrets:
+        assert secret not in summary_json
+        assert secret.lower() not in summary_lower
+
+    # Without a trailing path separator, Windows home redaction stops at whitespace
+    assert (
+        sanitize_exemplar(r"Home C:\Users\alice failed reading src/foo.py")
+        == "Home ~ failed reading src/foo.py"
+    )
+
+
 def test_sanitize_exemplar_length_caps_and_validation() -> None:
     long_sig = "RuntimeError: " + ("very_long_error_segment_" * 10)
     capped_default = sanitize_exemplar(long_sig)
