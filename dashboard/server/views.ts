@@ -1,4 +1,15 @@
-import { HARNESSES, type ViewId } from "../src/contracts";
+import {
+  BUCKET_CLASSES,
+  HARNESSES,
+  TREND_STATES,
+  VERIFY_DEPTHS,
+  type OverviewVerdict,
+  type OverviewVerdictTone,
+  type Row,
+  type TrendState,
+  type ViewId,
+  type WindowMode,
+} from "../src/contracts";
 import { EFFORT_ORDER, VERIFICATION_KINDS } from "../src/format";
 
 export type ViewQueries = Record<string, string>;
@@ -11,6 +22,10 @@ const M = "introspection.model_calls_snapshot";
 const A = "introspection.model_call_attempts_snapshot";
 const L = "introspection.task_labels_snapshot";
 const H = "introspection.hook_rows";
+const D = "introspection.task_diagnostics_snapshot";
+const R = "introspection.daily_anchor_rollups FINAL";
+const TC = "introspection.daily_anchor_trends_calendar";
+const TA = "introspection.daily_anchor_trends_active";
 
 export const MIN_RATE_N = 20;
 
@@ -22,10 +37,31 @@ const harnessFilter = (column: string): string =>
   `${column} IN ${ENABLED_HARNESSES} AND ({harness:String} = '' OR ${column} = {harness:String})`;
 export const HARNESS_FILTER = harnessFilter("harness");
 
+export const escapeClickHouseString = (value: string): string =>
+  value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+
+export const bucketFilter = (column = "project_bucket"): string =>
+  `({project_bucket:String} = '' OR ${column} = {project_bucket:String})`;
+export const bucketClassFilter = (column = "bucket_class"): string =>
+  `({bucket_class:String} = '' OR ${column} = {bucket_class:String})`;
+export const BUCKET_FILTER = bucketFilter("project_bucket");
+export const BUCKET_CLASS_FILTER = bucketClassFilter("bucket_class");
+
+export const bucketScope = (alias = ""): string => {
+  const prefix = alias ? `${alias}.` : "";
+  return `${bucketFilter(`${prefix}project_bucket`)} AND ${bucketClassFilter(`${prefix}bucket_class`)}`;
+};
+
 export const inWindow = (ts: string): string =>
   `${ts} >= ${START} AND ${ts} < ${END} AND ${HARNESS_FILTER}`;
 const inWindowOf = (alias: string, ts: string): string =>
   `${alias}.${ts} >= ${START} AND ${alias}.${ts} < ${END} AND ${harnessFilter(`${alias}.harness`)}`;
+const inBucketWindow = (ts: string): string =>
+  `${inWindow(ts)} AND ${bucketScope()}`;
+const inBucketWindowOf = (alias: string, ts: string): string =>
+  `${inWindowOf(alias, ts)} AND ${bucketScope(alias)}`;
+const inRollupWindow = (): string =>
+  `date >= toDate(${START}) AND date <= toDate(${END} - INTERVAL 1 SECOND) AND ${HARNESS_FILTER} AND ${bucketScope()}`;
 
 const EXPLICIT = "outcome IN ('succeeded', 'failed', 'aborted')";
 const NOT_POLLING =
@@ -148,9 +184,362 @@ const caught = (prefix = ""): string =>
   `${prefix}failed > 0 AND arrayExists(t -> t > ${prefix}first_failure, ${prefix}successes)`;
 
 const LONDON_WEEK_OF = (alias: string) =>
-  `toDate(${alias}.ts, 'Europe/London') > toDate(${END}, 'Europe/London') - 7 AND ${alias}.ts < ${END} AND ${harnessFilter(`${alias}.harness`)}`;
+  `toDate(${alias}.ts, 'Europe/London') > toDate(${END}, 'Europe/London') - 7 AND ${alias}.ts < ${END} AND ${harnessFilter(`${alias}.harness`)} AND ${bucketScope(alias)}`;
+
+const TREND_ORDER: readonly TrendState[] = [
+  "worsening_emerging",
+  "episodic_spike",
+  "persistent_flat",
+  "improving_partial",
+  "improving_resolved",
+  "insufficient_history",
+];
+
+export const FACET_QUERIES: ViewQueries = {
+  buckets: `SELECT project_bucket, bucket_class,
+    toUInt64(sum(tasks)) AS tasks,
+    uniqExactIf(date, tasks > 0) AS active_days,
+    round(sum(cost_usd), 4) AS cost_usd
+FROM ${R}
+WHERE project_bucket != '' AND harness IN ${ENABLED_HARNESSES}
+GROUP BY project_bucket, bucket_class
+HAVING tasks > 0
+ORDER BY tasks DESC, project_bucket ASC`,
+  bucket_classes: `SELECT bucket_class,
+    uniqExact(project_bucket) AS buckets,
+    toUInt64(sum(tasks)) AS tasks,
+    round(sum(cost_usd), 4) AS cost_usd
+FROM ${R}
+WHERE bucket_class != '' AND harness IN ${ENABLED_HARNESSES}
+GROUP BY bucket_class
+HAVING tasks > 0
+ORDER BY tasks DESC, bucket_class ASC`,
+};
+
+export const overviewTrendsQuery = (windowMode: WindowMode): string => `SELECT
+    project_bucket, bucket_class, window_mode,
+    active_days, recent_active_days, prior_active_days,
+    tasks, recent_tasks, prior_tasks,
+    recent_failure_rate, prior_failure_rate,
+    recent_verify_rate, prior_verify_rate,
+    recent_correction_rate, prior_correction_rate,
+    recent_cost_per_task, prior_cost_per_task,
+    rate_ratio, trend_state
+FROM ${windowMode === "active" ? TA : TC}
+WHERE ${bucketScope()}
+ORDER BY ${orderRank(TREND_ORDER, "trend_state")}, tasks DESC, project_bucket ASC`;
+
+const OVERVIEW_DAILY = `SELECT toString(date) AS day,
+    toUInt64(sum(tasks)) AS tasks,
+    toUInt64(sum(sessions)) AS sessions,
+    toUInt64(sum(tool_calls)) AS tool_calls,
+    toUInt64(sum(failed_tool_calls)) AS failed_tool_calls,
+    toUInt64(sum(edited_source_tasks)) AS edited_source_tasks,
+    toUInt64(sum(verified_tasks)) AS verified_tasks,
+    toUInt64(sum(abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
+    toUInt64(sum(corrected_next_tasks)) AS corrected_next_tasks,
+    toUInt64(sum(corrected_next_den)) AS corrected_next_den,
+    round(sum(cost_usd), 4) AS cost_usd,
+    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(tool_calls) > 0, 100 * sum(failed_tool_calls) / sum(tool_calls), NULL) AS failure_rate,
+    if(sum(edited_source_tasks) > 0, 100 * sum(verified_tasks) / sum(edited_source_tasks), NULL) AS verify_rate,
+    if(sum(corrected_next_den) > 0, 100 * sum(corrected_next_tasks) / sum(corrected_next_den), NULL) AS correction_rate
+FROM ${R}
+WHERE ${inRollupWindow()}
+GROUP BY date
+HAVING tasks > 0
+ORDER BY date ASC`;
+
+const OVERVIEW_TIER_SUMMARY = `SELECT bucket_class,
+    uniqExact(project_bucket) AS buckets,
+    uniqExactIf(date, tasks > 0) AS active_days,
+    toUInt64(sum(tasks)) AS tasks,
+    toUInt64(sum(edited_source_tasks)) AS edited_source_tasks,
+    toUInt64(sum(verified_tasks)) AS verified_tasks,
+    toUInt64(sum(abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
+    toUInt64(sum(tool_calls)) AS tool_calls,
+    toUInt64(sum(failed_tool_calls)) AS failed_tool_calls,
+    toUInt64(sum(corrected_next_tasks)) AS corrected_next_tasks,
+    toUInt64(sum(corrected_next_den)) AS corrected_next_den,
+    round(sum(cost_usd), 4) AS cost_usd,
+    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(tool_calls) > 0, 100 * sum(failed_tool_calls) / sum(tool_calls), NULL) AS failure_rate,
+    if(sum(edited_source_tasks) > 0, 100 * sum(verified_tasks) / sum(edited_source_tasks), NULL) AS verify_rate,
+    if(sum(corrected_next_den) > 0, 100 * sum(corrected_next_tasks) / sum(corrected_next_den), NULL) AS correction_rate
+FROM ${R}
+WHERE ${inRollupWindow()}
+GROUP BY bucket_class
+ORDER BY ${orderRank(BUCKET_CLASSES, "bucket_class")}, tasks DESC`;
+
+export const overviewQueries = (windowMode: WindowMode): ViewQueries => ({
+  trends: overviewTrendsQuery(windowMode),
+  daily: OVERVIEW_DAILY,
+  tier_summary: OVERVIEW_TIER_SUMMARY,
+});
+
+const plural = (n: number, word: string): string =>
+  n === 1 ? word : `${word}s`;
+
+type TrendCounts = Record<TrendState, number>;
+
+function countTrends(trends: Row[]): {
+  counts: TrendCounts;
+  tasks: number;
+  recentTasks: number;
+  maxActiveDays: number;
+} {
+  const counts: TrendCounts = {
+    improving_resolved: 0,
+    improving_partial: 0,
+    persistent_flat: 0,
+    worsening_emerging: 0,
+    episodic_spike: 0,
+    insufficient_history: 0,
+  };
+  let tasks = 0;
+  let recentTasks = 0;
+  let maxActiveDays = 0;
+  for (const row of trends) {
+    const raw = String(row["trend_state"] ?? "insufficient_history");
+    const state: TrendState = (TREND_STATES as readonly string[]).includes(raw)
+      ? (raw as TrendState)
+      : "insufficient_history";
+    counts[state] += 1;
+    tasks += Number(row["tasks"] ?? 0);
+    recentTasks += Number(row["recent_tasks"] ?? 0);
+    const active = Number(row["active_days"] ?? 0);
+    if (active > maxActiveDays) maxActiveDays = active;
+  }
+  return { counts, tasks, recentTasks, maxActiveDays };
+}
+
+function verdictSummary(
+  counts: TrendCounts,
+  total: number,
+  windowLabel: string,
+): { tone: OverviewVerdictTone; headline: string } {
+  const improving = counts.improving_resolved + counts.improving_partial;
+  const classified = total - counts.insufficient_history;
+  if (total === 0)
+    return {
+      tone: "insufficient",
+      headline:
+        "Insufficient history in the selected scope (0 buckets in daily rollups).",
+    };
+  if (classified === 0)
+    return {
+      tone: "insufficient",
+      headline: `Insufficient history across ${total} ${plural(total, "bucket")} (<20 tasks or <14 active days in ${windowLabel}).`,
+    };
+  if (counts.worsening_emerging > 0)
+    return {
+      tone: "worsening",
+      headline: `${counts.worsening_emerging} ${plural(counts.worsening_emerging, "bucket")} worsening (${windowLabel}); ${counts.episodic_spike} episodic, ${counts.persistent_flat} flat, ${improving} improving.`,
+    };
+  if (counts.episodic_spike > 0)
+    return {
+      tone: "episodic",
+      headline: `${counts.episodic_spike} ${plural(counts.episodic_spike, "bucket")} showing an episodic spike (${windowLabel}); 0 worsening, ${counts.persistent_flat} flat, ${improving} improving.`,
+    };
+  if (improving > 0)
+    return {
+      tone: "improving",
+      headline: `${improving} ${plural(improving, "bucket")} improving and ${counts.persistent_flat} flat (${windowLabel}); 0 worsening.`,
+    };
+  return {
+    tone: "flat",
+    headline: `All ${counts.persistent_flat} classified ${plural(counts.persistent_flat, "bucket")} steady (${windowLabel}); 0 worsening.`,
+  };
+}
+
+export function buildOverviewVerdict(
+  trends: Row[],
+  daily: Row[],
+  windowMode: WindowMode,
+): OverviewVerdict {
+  const { counts, tasks, recentTasks, maxActiveDays } = countTrends(trends);
+  const windowLabel =
+    windowMode === "active"
+      ? "14 active days vs. prior 42"
+      : "14d vs. prior 42d";
+  const { tone, headline } = verdictSummary(counts, trends.length, windowLabel);
+  return {
+    tone,
+    window_mode: windowMode,
+    headline,
+    buckets_total: trends.length,
+    ...counts,
+    tasks,
+    recent_tasks: recentTasks,
+    active_days: Math.max(daily.length, maxActiveDays),
+  };
+}
+
+const COST_SESSION_ROLLUP = `SELECT harness, session_id,
+    argMax(project_bucket, start_ts) AS project_bucket,
+    argMax(bucket_class, start_ts) AS bucket_class,
+    argMax(model, start_ts) AS model,
+    count() AS tasks,
+    sum(coalesce(duration_seconds, 0.0)) AS duration_seconds,
+    sum(coalesce(cost_usd, 0.0)) AS cost_usd,
+    sum(coalesce(subagent_cost_usd, 0.0)) AS subagent_cost_usd,
+    toString(min(start_ts)) AS started
+FROM ${D}
+WHERE start_ts >= greatest(${START}, ${END} - INTERVAL 90 DAY)
+    AND start_ts < ${END}
+    AND ${HARNESS_FILTER}
+    AND ${bucketScope()}
+    AND session_id != ''
+GROUP BY harness, session_id`;
 
 export const VIEW_QUERIES: Record<Exclude<ViewId, "pipeline">, ViewQueries> = {
+  overview: overviewQueries("calendar"),
+  verification: {
+    kpi: `SELECT harness,
+    count() AS tasks,
+    countIf(edited_source_code = 1) AS edited_source_tasks,
+    countIf(edited_source_code = 1 AND verified_after_last_edit = 1) AS verified_tasks,
+    if(edited_source_tasks > 0, 100 * verified_tasks / edited_source_tasks, NULL) AS verified_rate,
+    countIf(abandoned_red_verify = 1) AS abandoned_red_verify,
+    if(edited_source_tasks > 0, 100 * abandoned_red_verify / edited_source_tasks, NULL) AS abandoned_red_rate,
+    countIf(edited_source_code = 1 AND post_edit_vcs_diff = 1) AS post_edit_vcs_diff,
+    if(edited_source_tasks > 0, 100 * post_edit_vcs_diff / edited_source_tasks, NULL) AS vcs_diff_rate,
+    sum(gate_bypasses) AS gate_bypasses,
+    sum(zero_edit_verify_flakes) AS zero_edit_verify_flakes
+FROM ${D}
+WHERE ${inBucketWindow("start_ts")}
+GROUP BY ROLLUP(harness)
+ORDER BY harness`,
+    verify_depth: `SELECT verify_depth,
+    count() AS tasks,
+    countIf(edited_source_code = 1) AS edited_source_tasks,
+    if(sum(countIf(edited_source_code = 1)) OVER () > 0, 100 * countIf(edited_source_code = 1) / sum(countIf(edited_source_code = 1)) OVER (), NULL) AS share_rate,
+    countIf(${NEXT_PROMPT} AND edited_source_code = 1 AND corrected_next = 1) AS corrected_n,
+    countIf(${NEXT_PROMPT} AND edited_source_code = 1 AND corrected_next IS NOT NULL) AS corrected_den,
+    ${rateOf(`countIf(${NEXT_PROMPT} AND edited_source_code = 1 AND corrected_next = 1)`, `countIf(${NEXT_PROMPT} AND edited_source_code = 1 AND corrected_next IS NOT NULL)`)} AS corrected_rate,
+    countIf(abandoned_red_verify = 1) AS abandoned_red_verify
+FROM ${D}
+WHERE ${inBucketWindow("start_ts")} AND edited_source_code = 1
+GROUP BY verify_depth
+ORDER BY ${orderRank(VERIFY_DEPTHS, "verify_depth")}, verify_depth`,
+    vcs_diff: `SELECT post_edit_vcs_diff,
+    count() AS tasks,
+    if(sum(count()) OVER () > 0, 100 * count() / sum(count()) OVER (), NULL) AS share_rate,
+    countIf(${NEXT_PROMPT} AND corrected_next = 1) AS corrected_n,
+    countIf(${NEXT_PROMPT} AND corrected_next IS NOT NULL) AS corrected_den,
+    ${rateOf(`countIf(${NEXT_PROMPT} AND corrected_next = 1)`, `countIf(${NEXT_PROMPT} AND corrected_next IS NOT NULL)`)} AS corrected_rate,
+    countIf(abandoned_red_verify = 1) AS abandoned_red_verify
+FROM ${D}
+WHERE ${inBucketWindow("start_ts")} AND edited_source_code = 1
+GROUP BY post_edit_vcs_diff
+ORDER BY post_edit_vcs_diff DESC`,
+    abandoned_tasks: `SELECT harness, session_id, task_id, project_bucket, bucket_class,
+    toString(start_ts) AS started, verify_depth, edit_calls, verify_calls,
+    failed_tool_calls, count() OVER () AS total_rows
+FROM ${D}
+WHERE ${inBucketWindow("start_ts")} AND abandoned_red_verify = 1
+ORDER BY start_ts DESC
+LIMIT 30`,
+    policy_denials: `SELECT harness, tool, project_bucket, bucket_class,
+    count() AS denied,
+    uniqExactIf(task_id, task_id != '') AS tasks,
+    toString(max(ts)) AS last_seen,
+    count() OVER () AS total_rows
+FROM ${C}
+WHERE ${inBucketWindow("ts")} AND outcome = 'policy_blocked'
+GROUP BY harness, tool, project_bucket, bucket_class
+ORDER BY denied DESC, tool ASC
+LIMIT 30`,
+    daily: `SELECT toString(toDate(start_ts)) AS day,
+    count() AS tasks,
+    countIf(edited_source_code = 1) AS edited_source_tasks,
+    countIf(edited_source_code = 1 AND verified_after_last_edit = 1) AS verified_tasks,
+    countIf(abandoned_red_verify = 1) AS abandoned_red_verify,
+    countIf(edited_source_code = 1 AND post_edit_vcs_diff = 1) AS post_edit_vcs_diff,
+    if(edited_source_tasks > 0, 100 * verified_tasks / edited_source_tasks, NULL) AS verify_rate,
+    if(edited_source_tasks > 0, 100 * post_edit_vcs_diff / edited_source_tasks, NULL) AS vcs_diff_rate,
+    if(edited_source_tasks > 0, 100 * abandoned_red_verify / edited_source_tasks, NULL) AS abandoned_red_rate
+FROM ${D}
+WHERE ${inBucketWindow("start_ts")}
+GROUP BY day
+ORDER BY day ASC`,
+  },
+  cost: {
+    kpi: `SELECT toUInt64(sum(tasks)) AS tasks,
+    toUInt64(sum(sessions)) AS sessions,
+    uniqExactIf(date, tasks > 0) AS active_days,
+    round(sum(cost_usd), 4) AS cost_usd,
+    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
+    round(greatest(0.0, sum(cost_usd) - sum(subagent_cost_usd)), 4) AS root_cost_usd,
+    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
+    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task
+FROM ${R}
+WHERE ${inRollupWindow()}`,
+    daily: `SELECT toString(date) AS day,
+    toUInt64(sum(tasks)) AS tasks,
+    toUInt64(sum(sessions)) AS sessions,
+    round(sum(cost_usd), 4) AS cost_usd,
+    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
+    round(greatest(0.0, sum(cost_usd) - sum(subagent_cost_usd)), 4) AS root_cost_usd,
+    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
+    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task
+FROM ${R}
+WHERE ${inRollupWindow()}
+GROUP BY date
+HAVING tasks > 0 OR cost_usd > 0
+ORDER BY date ASC`,
+    by_bucket: `SELECT project_bucket, bucket_class,
+    toUInt64(sum(tasks)) AS tasks,
+    toUInt64(sum(sessions)) AS sessions,
+    uniqExactIf(date, tasks > 0) AS active_days,
+    round(sum(cost_usd), 4) AS cost_usd,
+    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
+    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task,
+    if(sum(sum(cost_usd)) OVER () > 0, 100 * sum(cost_usd) / sum(sum(cost_usd)) OVER (), NULL) AS share_of_total_rate,
+    count() OVER () AS total_rows
+FROM ${R}
+WHERE ${inRollupWindow()}
+GROUP BY project_bucket, bucket_class
+HAVING cost_usd > 0 OR tasks > 0
+ORDER BY cost_usd DESC, tasks DESC
+LIMIT 30`,
+    by_class: `SELECT bucket_class,
+    uniqExact(project_bucket) AS buckets,
+    toUInt64(sum(tasks)) AS tasks,
+    toUInt64(sum(sessions)) AS sessions,
+    round(sum(cost_usd), 4) AS cost_usd,
+    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
+    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task,
+    if(sum(sum(cost_usd)) OVER () > 0, 100 * sum(cost_usd) / sum(sum(cost_usd)) OVER (), NULL) AS share_of_total_rate
+FROM ${R}
+WHERE ${inRollupWindow()}
+GROUP BY bucket_class
+HAVING cost_usd > 0 OR tasks > 0
+ORDER BY cost_usd DESC, ${orderRank(BUCKET_CLASSES, "bucket_class")}`,
+    tail_summary: `SELECT count() AS sessions,
+    round(sum(cost_usd), 4) AS total_cost_usd,
+    countIf(cost_usd >= 50.0 OR duration_seconds >= 3600.0) AS tail_sessions,
+    round(sumIf(cost_usd, cost_usd >= 50.0 OR duration_seconds >= 3600.0), 4) AS tail_cost_usd,
+    if(sum(cost_usd) > 0, 100 * sumIf(cost_usd, cost_usd >= 50.0 OR duration_seconds >= 3600.0) / sum(cost_usd), NULL) AS tail_cost_share_rate,
+    countIf(cost_usd >= 50.0) AS cost_ge_50_sessions,
+    countIf(duration_seconds >= 3600.0) AS duration_ge_60m_sessions
+FROM (${COST_SESSION_ROLLUP})`,
+    tail_sessions: `SELECT harness, session_id, project_bucket, bucket_class, model, tasks,
+    round(duration_seconds, 1) AS duration_seconds,
+    round(cost_usd, 4) AS cost_usd,
+    round(subagent_cost_usd, 4) AS subagent_cost_usd,
+    if(cost_usd > 0, 100 * subagent_cost_usd / cost_usd, NULL) AS subagent_share_rate,
+    toUInt8(cost_usd >= 50.0) AS is_cost_tail,
+    toUInt8(duration_seconds >= 3600.0) AS is_duration_tail,
+    started,
+    count() OVER () AS total_rows
+FROM (${COST_SESSION_ROLLUP})
+WHERE cost_usd >= 50.0 OR duration_seconds >= 3600.0
+ORDER BY cost_usd DESC, duration_seconds DESC
+LIMIT 30`,
+  },
   cache: {
     kpi: `SELECT harness, sum(input_tokens) AS input, sum(cached_input) AS cached,
     sum(coalesce(cache_creation_input, 0)) AS creation, sum(output_tokens) AS output,
@@ -202,7 +591,7 @@ FROM (
     if(delegations_den > 0, delegations / delegations_den, NULL) AS delegations_per_task,
     if(reasoning_den > 0, reasoning / reasoning_den, NULL) AS reasoning_per_task,
     if(reasoning_den > 0 AND reasoning_output > 0, 100 * reasoning / reasoning_output, NULL) AS reasoning_share_rate
-FROM ${T} AS t WHERE ${inWindow("start_ts")} GROUP BY harness, effort ORDER BY harness, ${EFFORT_RANK}, effort`,
+FROM ${T} AS t WHERE ${inBucketWindowOf("t", "start_ts")} GROUP BY harness, effort ORDER BY harness, ${EFFORT_RANK}, effort`,
     intervals: `SELECT harness, effort, count() AS tasks,
     sum(clean_completion) AS clean_n, count(clean_completion) AS clean_den,
     if(clean_den > 0, 100 * clean_n / clean_den, NULL) AS clean_rate,
@@ -210,18 +599,18 @@ FROM ${T} AS t WHERE ${inWindow("start_ts")} GROUP BY harness, effort ORDER BY h
     quantilesExact(0.25, 0.5, 0.75)(duration_seconds) AS duration_q,
     count(duration_seconds) AS duration_n,
     duration_q[1] AS p25_duration, duration_q[2] AS p50_duration, duration_q[3] AS p75_duration
-FROM ${T} WHERE ${inWindow("start_ts")}
+FROM ${T} WHERE ${inBucketWindow("start_ts")}
 GROUP BY harness, effort ORDER BY ${harnessRank("harness")}, ${EFFORT_RANK}, effort`,
     summary: `SELECT count() AS tasks, countIf(effort IN ('high', 'xhigh')) AS heavy,
     sum(clean_completion) AS clean_n, count(clean_completion) AS clean_den,
     if(clean_den > 0, 100 * clean_n / clean_den, NULL) AS clean_rate,
     if(tasks > 0, 100 * heavy / tasks, NULL) AS heavy_rate
-FROM ${T} WHERE ${inWindow("start_ts")}`,
+FROM ${T} WHERE ${inBucketWindow("start_ts")}`,
     daily_tasks: `SELECT toString(toDate(start_ts)) AS day, effort, count() AS tasks,
     sum(clean_completion) AS clean_n, count(clean_completion) AS clean_den,
     if(clean_den > 0, 100 * clean_n / clean_den, NULL) AS clean_rate,
     quantileExact(0.5)(duration_seconds) AS p50_duration, avg(model_steps) AS avg_steps
-FROM ${T} WHERE ${inWindow("start_ts")} GROUP BY day, effort ORDER BY day, effort`,
+FROM ${T} WHERE ${inBucketWindow("start_ts")} GROUP BY day, effort ORDER BY day, effort`,
     daily_reasoning: `SELECT day, effort, sum(reasoning) AS reasoning FROM (
     ${REASONING_USAGE}
 ) GROUP BY day, effort ORDER BY day, effort`,
@@ -232,11 +621,11 @@ FROM ${T} WHERE ${inWindow("start_ts")} GROUP BY day, effort ORDER BY day, effor
     sum(coalesce(reasoning_tokens, 0)) AS reasoning, count(reasoning_tokens) AS reasoning_den,
     sumIf(model_steps, reasoning_tokens IS NOT NULL) AS reasoning_steps,
     if(reasoning_den > 0, reasoning / greatest(1, reasoning_steps), NULL) AS reasoning_per_step
-FROM ${T} WHERE ${inWindow("start_ts")} GROUP BY harness, model, effort HAVING tasks >= 3
+FROM ${T} WHERE ${inBucketWindow("start_ts")} GROUP BY harness, model, effort HAVING tasks >= 3
 ORDER BY harness, model, ${EFFORT_RANK}, effort`,
     heaviest: `SELECT harness, session_id, task_id, model, effort, toString(start_ts) AS started,
     duration_seconds, model_steps, reasoning_tokens, output_tokens, clean_completion
-FROM ${T} WHERE ${inWindow("start_ts")} AND reasoning_tokens IS NOT NULL
+FROM ${T} WHERE ${inBucketWindow("start_ts")} AND reasoning_tokens IS NOT NULL
 ORDER BY reasoning_tokens DESC LIMIT 25`,
   },
   tools: {
@@ -247,29 +636,29 @@ ORDER BY reasoning_tokens DESC LIMIT 25`,
     uniqExactIf(task_id, task_id != '' AND outcome = 'failed') AS failed_tasks,
     if(explicit > 0, 100 * failed / explicit, NULL) AS failure_rate,
     if(tasks > 0, 100 * failed_tasks / tasks, NULL) AS tasks_affected_rate
-FROM ${C} WHERE ${inWindow("ts")} GROUP BY ROLLUP(harness) ORDER BY harness`,
+FROM ${C} WHERE ${inBucketWindow("ts")} GROUP BY ROLLUP(harness) ORDER BY harness`,
     daily: `SELECT toString(toDate(ts)) AS day, harness, count() AS calls,
     countIf(${EXPLICIT}) AS explicit, countIf(outcome = 'failed') AS failed,
     if(explicit > 0, 100 * failed / explicit, NULL) AS failure_rate
-FROM ${C} WHERE ${inWindow("ts")} GROUP BY day, harness ORDER BY day, harness`,
+FROM ${C} WHERE ${inBucketWindow("ts")} GROUP BY day, harness ORDER BY day, harness`,
     by_tool: `SELECT harness, tool, count() AS calls, countIf(${EXPLICIT}) AS explicit,
     countIf(outcome = 'failed') AS failed,
     if(explicit > 0, 100 * failed / explicit, NULL) AS failure_rate,
     uniqExactIf(task_id, task_id != '' AND outcome = 'failed') AS failed_tasks, count() OVER () AS total_rows
-FROM ${C} WHERE ${inWindow("ts")} GROUP BY harness, tool ORDER BY failed DESC, calls DESC LIMIT 30`,
+FROM ${C} WHERE ${inBucketWindow("ts")} GROUP BY harness, tool ORDER BY failed DESC, calls DESC LIMIT 30`,
     signatures: `SELECT harness, tool, argMax(failure_signature, (ts, session_id)) AS signature, count() AS occurrences,
     uniqExactIf(task_id, task_id != '') AS tasks, uniqExact(session_id) AS sessions,
     toString(max(ts)) AS last_seen, argMax(session_id, (ts, session_id)) AS example_session,
     if(failure_signature_hash != '', failure_signature_hash, failure_signature) AS signature_key,
     count() OVER () AS total_rows
-FROM ${C} WHERE ${inWindow("ts")} AND outcome = 'failed' AND failure_signature != ''
+FROM ${C} WHERE ${inBucketWindow("ts")} AND outcome = 'failed' AND failure_signature != ''
 GROUP BY harness, tool, signature_key ORDER BY occurrences DESC LIMIT 30`,
     repeat_summary: `SELECT harness, uniqExactIf(task_id, attempts >= 2) AS repeat_tasks, uniqExact(task_id) AS tasks,
     sumIf(attempts, attempts >= 2) AS repeated_attempts,
     if(tasks > 0, 100 * repeat_tasks / tasks, NULL) AS repeat_rate
 FROM (
     SELECT harness, task_id, tool, arguments_hash, count() AS attempts
-    FROM ${C} WHERE ${inWindow("ts")} AND task_id != '' AND arguments_hash != '' AND ${NOT_POLLING}
+    FROM ${C} WHERE ${inBucketWindow("ts")} AND task_id != '' AND arguments_hash != '' AND ${NOT_POLLING}
     GROUP BY harness, task_id, tool, arguments_hash
 ) GROUP BY ROLLUP(harness) ORDER BY harness`,
     repeated_calls: `WITH
@@ -279,7 +668,7 @@ FROM (
             lagInFrame(call_key, 1, '') OVER (
                 PARTITION BY harness, task_id ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
             ) AS previous
-        FROM ${C} WHERE ${inWindow("ts")} AND task_id != '' AND arguments_hash != '' AND ${NOT_POLLING}
+        FROM ${C} WHERE ${inBucketWindow("ts")} AND task_id != '' AND arguments_hash != '' AND ${NOT_POLLING}
     ),
     runs AS (
         SELECT *, sum(toUInt32(call_key != previous)) OVER (
@@ -312,17 +701,17 @@ ORDER BY failed DESC, longest_run DESC, attempts DESC`,
         if(errored_den > 0, 'error', ''),
         if(follow_up_den > 0, 'follow_up', '')
     ]), ', ')) AS observed
-FROM ${T} WHERE ${inWindow("start_ts")} GROUP BY ROLLUP(harness) ORDER BY harness`,
+FROM ${T} WHERE ${inBucketWindow("start_ts")} GROUP BY ROLLUP(harness) ORDER BY harness`,
     daily: `SELECT toString(toDate(start_ts)) AS day, harness, ${TASK_OUTCOME_COLUMNS},
     ${FRICTION_RATES}
-FROM ${T} WHERE ${inWindow("start_ts")} GROUP BY day, harness ORDER BY day, harness`,
+FROM ${T} WHERE ${inBucketWindow("start_ts")} GROUP BY day, harness ORDER BY day, harness`,
     daily_signals: `SELECT toString(toDate(start_ts)) AS day, sum(interrupted) AS interrupt, sum(steered) AS steer
-FROM ${T} WHERE ${inWindow("start_ts")} GROUP BY day ORDER BY day`,
+FROM ${T} WHERE ${inBucketWindow("start_ts")} GROUP BY day ORDER BY day`,
     recovery_summary: `WITH ops AS (
     SELECT harness, task_id, ${OPERATION} AS operation,
         minIf(ts, outcome = 'failed') AS first_failure,
         groupArrayIf(ts, outcome = 'succeeded') AS successes
-    FROM ${C} WHERE (harness, task_id) IN (SELECT harness, task_id FROM ${T} WHERE ${inWindow("start_ts")})
+    FROM ${C} WHERE (harness, task_id) IN (SELECT harness, task_id FROM ${T} WHERE ${inBucketWindow("start_ts")})
         AND task_id != '' AND outcome IN ('failed', 'succeeded')
     GROUP BY harness, task_id, operation HAVING countIf(outcome = 'failed') > 0
 )
@@ -338,7 +727,7 @@ FROM ops GROUP BY ROLLUP(harness) ORDER BY harness`,
     SELECT harness, task_id, ${OPERATION} AS operation,
         minIf(ts, outcome = 'failed') AS first_failure,
         groupArrayIf(ts, outcome = 'succeeded') AS successes
-    FROM ${C} WHERE (harness, task_id) IN (SELECT harness, task_id FROM ${T} WHERE ${inWindow("start_ts")})
+    FROM ${C} WHERE (harness, task_id) IN (SELECT harness, task_id FROM ${T} WHERE ${inBucketWindow("start_ts")})
         AND task_id != '' AND outcome IN ('failed', 'succeeded')
     GROUP BY harness, task_id, operation HAVING countIf(outcome = 'failed') > 0
 )
@@ -348,7 +737,7 @@ FROM ops GROUP BY harness, operation ORDER BY failed_ops DESC LIMIT 25`,
     tasks: `WITH failed_calls AS (
     SELECT harness, task_id, argMin(tool, ts) AS failing_tool, argMin(failure_class, ts) AS failure_class,
         count() AS failed_calls
-    FROM ${C} WHERE (harness, task_id) IN (SELECT harness, task_id FROM ${T} WHERE ${inWindow("start_ts")})
+    FROM ${C} WHERE (harness, task_id) IN (SELECT harness, task_id FROM ${T} WHERE ${inBucketWindow("start_ts")})
         AND task_id != '' AND outcome = 'failed'
     GROUP BY harness, task_id
 )
@@ -361,7 +750,7 @@ SELECT t.harness AS harness, t.session_id AS session_id, t.task_id AS task_id, t
 FROM ${T} AS t
 LEFT JOIN ${L} AS l ON l.harness = t.harness AND l.task_id = t.task_id
 LEFT JOIN failed_calls AS f ON f.harness = t.harness AND f.task_id = t.task_id
-WHERE ${inWindowOf("t", "start_ts")} AND (t.interrupted = 1 OR t.errored = 1)
+WHERE ${inBucketWindowOf("t", "start_ts")} AND (t.interrupted = 1 OR t.errored = 1)
 ORDER BY t.start_ts DESC LIMIT 25`,
     where_to_look: `SELECT failure_class,
     uniqExact(harness, task_id) AS tasks, count() AS failures,
@@ -370,7 +759,7 @@ ORDER BY t.start_ts DESC LIMIT 25`,
 FROM ${C}
 WHERE (harness, task_id) IN (
         SELECT harness, task_id FROM ${T}
-        WHERE ${inWindow("start_ts")} AND (interrupted = 1 OR errored = 1)
+        WHERE ${inBucketWindow("start_ts")} AND (interrupted = 1 OR errored = 1)
     )
     AND task_id != '' AND outcome = 'failed' AND failure_class != ''
     AND NOT match(failure_class, '${GENERIC_CLASS}')
@@ -408,17 +797,17 @@ FROM ${S} WHERE ${inWindow("ts")} AND signal = 'sandbox_outcome' GROUP BY day, h
     bypass: `SELECT '' AS harness, sum(commands) AS commands, sum(bypass) AS bypass, sum(tasks) AS tasks FROM (
     SELECT harness, countIf(command_head != '') AS commands, countIf(gate_bypass = 1) AS bypass,
         uniqExactIf(task_id, gate_bypass = 1 AND task_id != '') AS tasks
-    FROM ${C} WHERE ${inWindow("ts")} GROUP BY harness
+    FROM ${C} WHERE ${inBucketWindow("ts")} GROUP BY harness
 )`,
     bypass_calls: `SELECT substring(toString(ts), 1, 16) AS at, harness, session_id, task_id, command_head, command_sub,
     trimBoth(concat(command_head, ' ', command_sub)) AS command, outcome
-FROM ${C} WHERE ${inWindow("ts")} AND gate_bypass = 1 ORDER BY ts DESC LIMIT 25`,
+FROM ${C} WHERE ${inBucketWindow("ts")} AND gate_bypass = 1 ORDER BY ts DESC LIMIT 25`,
     churn_summary: `SELECT '' AS harness, sum(tasks) AS tasks, sum(pairs) AS pairs FROM (
     SELECT harness, uniqExact(task_id) AS tasks, count() AS pairs FROM (
         SELECT harness, task_id, target,
             uniqExact(concat(tool, ' ', command_head, ' ', command_sub)) AS commands
         FROM ${C} ARRAY JOIN targets AS target
-        WHERE ${inWindow("ts")} AND task_id != ''
+        WHERE ${inBucketWindow("ts")} AND task_id != ''
         GROUP BY harness, task_id, target HAVING commands >= 3
     ) GROUP BY harness
 )`,
@@ -426,7 +815,7 @@ FROM ${C} WHERE ${inWindow("ts")} AND gate_bypass = 1 ORDER BY ts DESC LIMIT 25`
     uniqExact(concat(tool, ' ', command_head, ' ', command_sub)) AS commands, count() AS calls,
     countIf(outcome = 'failed') AS failed
 FROM ${C} ARRAY JOIN targets AS target
-WHERE ${inWindow("ts")} AND task_id != ''
+WHERE ${inBucketWindow("ts")} AND task_id != ''
 GROUP BY harness, session_id, task_id, target HAVING commands >= 3
 ORDER BY commands DESC, calls DESC LIMIT 25`,
     verification_kpi: `SELECT harness, count() AS shell_calls, countIf(notEmpty(verification_kinds)) AS runs,
@@ -434,13 +823,13 @@ ORDER BY commands DESC, calls DESC LIMIT 25`,
     countIf(notEmpty(verification_kinds) AND outcome = 'failed') AS failed,
     uniqExactIf(task_id, notEmpty(verification_kinds) AND task_id != '') AS tasks,
     countIf(gate_run = 1) AS gate_runs
-FROM ${C} WHERE ${inWindow("ts")} AND ${VERIFIABLE} GROUP BY ROLLUP(harness) ORDER BY harness`,
+FROM ${C} WHERE ${inBucketWindow("ts")} AND ${VERIFIABLE} GROUP BY ROLLUP(harness) ORDER BY harness`,
     verification_kinds: `WITH ops AS (
     SELECT harness, task_id, kind, countIf(outcome = 'failed') AS failed,
         minIf(ts, outcome = 'failed') AS first_failure,
         groupArrayIf(ts, outcome = 'succeeded') AS successes
     FROM ${C} ARRAY JOIN verification_kinds AS kind
-    WHERE ${inWindow("ts")} AND ${VERIFIED} AND task_id != '' AND outcome IN ('failed', 'succeeded')
+    WHERE ${inBucketWindow("ts")} AND ${VERIFIED} AND task_id != '' AND outcome IN ('failed', 'succeeded')
     GROUP BY harness, task_id, kind HAVING failed > 0
 ),
 caught AS (SELECT harness, kind, countIf(${caught()}) AS caught FROM ops GROUP BY harness, kind)
@@ -453,7 +842,7 @@ FROM (
         if(explicit > 0, 100 * failed / explicit, NULL) AS failed_rate,
         uniqExactIf(task_id, task_id != '') AS tasks, toString(max(ts)) AS last_seen
     FROM ${C} ARRAY JOIN verification_kinds AS kind
-    WHERE ${inWindow("ts")} AND ${VERIFIED}
+    WHERE ${inBucketWindow("ts")} AND ${VERIFIED}
     GROUP BY harness, kind
 ) AS r
 LEFT JOIN caught AS k ON k.harness = r.harness AND k.kind = r.kind
@@ -463,7 +852,7 @@ ORDER BY ${orderRank(VERIFICATION_KINDS, "r.kind")}, ${harnessRank("r.harness")}
         minIf(ts, outcome = 'failed') AS first_failure,
         groupArrayIf(ts, outcome = 'succeeded') AS successes
     FROM ${C} ARRAY JOIN verification_kinds AS kind
-    WHERE ${inWindow("ts")} AND ${VERIFIED} AND task_id != '' AND outcome IN ('failed', 'succeeded')
+    WHERE ${inBucketWindow("ts")} AND ${VERIFIED} AND task_id != '' AND outcome IN ('failed', 'succeeded')
     GROUP BY harness, task_id, kind HAVING failed > 0
 )
 SELECT harness, count() AS failed_kinds, countIf(${caught()}) AS caught,
@@ -474,25 +863,25 @@ SELECT harness, count() AS failed_kinds, countIf(${caught()}) AS caught,
     ) AS p50_caught_seconds
 FROM ops GROUP BY ROLLUP(harness) ORDER BY harness`,
     gate_runs: `SELECT harness, count() AS runs, countIf(outcome = 'failed') AS failed
-FROM ${C} WHERE ${inWindow("ts")} AND ${VERIFIABLE} AND gate_run = 1
+FROM ${C} WHERE ${inBucketWindow("ts")} AND ${VERIFIABLE} AND gate_run = 1
 GROUP BY harness ORDER BY ${harnessRank("harness")}`,
     policy_refusals_kpi: `SELECT '' AS harness, refused, calls,
     if(calls > 0, 100 * refused / calls, NULL) AS refused_rate
 FROM (
     SELECT countIf(outcome = 'policy_blocked') AS refused,
         count() AS calls
-    FROM ${C} WHERE ${inWindow("ts")} AND harness = 'oh-my-pi'
+    FROM ${C} WHERE ${inBucketWindow("ts")} AND harness = 'oh-my-pi'
 )`,
     policy_refusals_daily: `SELECT toString(toDate(ts)) AS day, harness,
     countIf(outcome = 'policy_blocked') AS refused,
     count() AS calls
-FROM ${C} WHERE ${inWindow("ts")} AND harness = 'oh-my-pi'
+FROM ${C} WHERE ${inBucketWindow("ts")} AND harness = 'oh-my-pi'
 GROUP BY day, harness ORDER BY day`,
     policy_refusals_by_tool: `SELECT harness, tool, count() AS refused,
     uniqExactIf(task_id, task_id != '') AS tasks,
     toString(max(ts)) AS last_seen,
     count() OVER () AS total_rows
-FROM ${C} WHERE ${inWindow("ts")} AND harness = 'oh-my-pi' AND outcome = 'policy_blocked'
+FROM ${C} WHERE ${inBucketWindow("ts")} AND harness = 'oh-my-pi' AND outcome = 'policy_blocked'
 GROUP BY harness, tool ORDER BY refused DESC, tool LIMIT 30`,
   },
   provider: {
@@ -599,7 +988,7 @@ FROM (
     SELECT c.harness AS harness, c.task_id AS task_id, c.ts AS ts, c.outcome AS outcome, target
     FROM ${C} AS c
     ARRAY JOIN c.targets AS target
-    WHERE ${inWindowOf("c", "ts")} AND c.task_id != ''
+    WHERE ${inBucketWindowOf("c", "ts")} AND c.task_id != ''
         AND ${outsideEvaluation("c")}
 )
 GROUP BY target HAVING tasks >= 2 ORDER BY tasks DESC, calls DESC LIMIT 30`,
@@ -610,14 +999,14 @@ FROM (
         SELECT c.harness AS harness, c.task_id AS task_id, target
         FROM ${C} AS c
         ARRAY JOIN c.targets AS target
-        WHERE ${inWindowOf("c", "ts")} AND c.task_id != ''
+        WHERE ${inBucketWindowOf("c", "ts")} AND c.task_id != ''
             AND ${outsideEvaluation("c")}
     ) GROUP BY target
 )`,
-    clusters: clusters(inWindowOf("c", "ts"), "tasks >= 2"),
+    clusters: clusters(inBucketWindowOf("c", "ts"), "tasks >= 2"),
     cluster_summary: `SELECT count() AS clusters, countIf(tasks >= 2) AS recurring FROM (
     SELECT tool_family, failure_class, uniqExact(harness, task_id) AS tasks
-    FROM (${failures(inWindowOf("c", "ts"))})
+    FROM (${failures(inBucketWindowOf("c", "ts"))})
     GROUP BY tool_family, failure_class
 )`,
     actionable: clusters(LONDON_WEEK_OF("c"), ACTIONABLE),
@@ -629,7 +1018,7 @@ FROM (
 )`,
     daily: `SELECT toString(toDate(ts)) AS day, harness, count() AS failures,
     uniqExact(tool_family, failure_class) AS clusters
-FROM (${failures(inWindowOf("c", "ts"))})
+FROM (${failures(inBucketWindowOf("c", "ts"))})
 GROUP BY day, harness ORDER BY day`,
   },
   intent: {

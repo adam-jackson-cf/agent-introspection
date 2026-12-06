@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { Registry, Row, ViewResponse } from "./src/contracts";
+import type {
+  FacetsResponse,
+  Registry,
+  Row,
+  ViewResponse,
+} from "./src/contracts";
 import { createApp, parseFilters, ttlCache } from "./server";
 import { live, SNAPSHOT_DAYS, type Query } from "./server/clickhouse";
 import { VIEW_QUERIES } from "./server/views";
@@ -465,5 +470,283 @@ describe("registry", () => {
       refreshed.harnesses.filter((h) => h.enabled === 1).map((h) => h.harness),
     ).toEqual(["oh-my-pi", "claude-code"]);
     expect(loads).toBe(2);
+  });
+});
+
+describe("dashboard v2 filters, facets, and views", () => {
+  test("validates project_bucket, bucket_class, and window_mode strictly", () => {
+    expect(
+      parse(
+        `view=overview&start=${START}&end=${END}&harness=&project_bucket=eval:scout-benchmarks&bucket_class=code_repo&window_mode=active`,
+      ),
+    ).toEqual({
+      start: START,
+      end: END,
+      harness: "",
+      project_bucket: "eval:scout-benchmarks",
+      bucket_class: "code_repo",
+      window_mode: "active",
+    });
+    expect(
+      parse(
+        `view=tools&start=${START}&end=${END}&project_bucket=agent-introspection/sub_1.0`,
+      ),
+    ).toMatchObject({ project_bucket: "agent-introspection/sub_1.0" });
+
+    // Unsafe bucket values must be rejected with 400 before any query runs
+    expect(
+      parse(
+        `view=tools&start=${START}&end=${END}&project_bucket=foo' OR 1=1--`,
+      ),
+    ).toBeInstanceOf(Response);
+    expect(
+      parse(`view=tools&start=${START}&end=${END}&project_bucket=has space`),
+    ).toBeInstanceOf(Response);
+    expect(
+      parse(`view=tools&start=${START}&end=${END}&project_bucket=bad;drop`),
+    ).toBeInstanceOf(Response);
+    expect(
+      parse(
+        `view=tools&start=${START}&end=${END}&project_bucket=${"a".repeat(81)}`,
+      ),
+    ).toBeInstanceOf(Response);
+    expect(
+      parse(`view=tools&start=${START}&end=${END}&bucket_class=unknown_tier`),
+    ).toBeInstanceOf(Response);
+    expect(
+      parse(`view=overview&start=${START}&end=${END}&window_mode=weekly`),
+    ).toBeInstanceOf(Response);
+  });
+
+  test("allows 180d and 365d ranges on rollup views while keeping 92d cap on raw views", async () => {
+    const end = "2026-12-01T00:00:00.000Z";
+    const start180 = "2026-06-04T00:00:00.000Z";
+    const start365 = "2025-12-01T00:00:00.000Z";
+    const start900 = "2024-05-01T00:00:00.000Z";
+
+    expect(parse(`view=overview&start=${start180}&end=${end}`)).toMatchObject({
+      start: start180,
+      end,
+    });
+    expect(parse(`view=cost&start=${start365}&end=${end}`)).toMatchObject({
+      start: start365,
+      end,
+    });
+    expect(parse(`view=overview&start=${start900}&end=${end}`)).toBeInstanceOf(
+      Response,
+    );
+    expect(parse(`view=cache&start=${start180}&end=${end}`)).toBeInstanceOf(
+      Response,
+    );
+    expect(
+      parse(`view=verification&start=${start180}&end=${end}`),
+    ).toBeInstanceOf(Response);
+
+    // 365d on cost must stay on daily_anchor_rollups and task_diagnostics_snapshot (never live task_diagnostics)
+    const seen: string[] = [];
+    const app = createApp({
+      query: async (sql) => {
+        seen.push(sql);
+        return registryRows(registry(), sql);
+      },
+      now: () => new Date(end),
+    });
+    const res = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=cost&start=${start365}&end=${end}&harness=`,
+        { headers: HOST },
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(
+      seen.some((sql) => sql.includes("introspection.daily_anchor_rollups")),
+    ).toBe(true);
+    expect(
+      seen.some((sql) =>
+        sql.includes("introspection.task_diagnostics_snapshot"),
+      ),
+    ).toBe(true);
+    expect(
+      seen.some((sql) => /introspection\.task_diagnostics\b/.test(sql)),
+    ).toBe(false);
+  });
+
+  test("overview selects calendar vs active trend view, binds bucket params, and builds server verdict", async () => {
+    const seen: { sql: string; params?: Record<string, string> | undefined }[] =
+      [];
+    const trendRows: Row[] = [
+      {
+        project_bucket: "agent-introspection",
+        bucket_class: "code_repo",
+        window_mode: "active_days",
+        active_days: 22,
+        recent_active_days: 14,
+        prior_active_days: 8,
+        tasks: 64,
+        recent_tasks: 28,
+        prior_tasks: 36,
+        recent_failure_rate: 0.14,
+        prior_failure_rate: 0.06,
+        rate_ratio: 2.33,
+        trend_state: "worsening_emerging",
+      },
+    ];
+    const query: Query = async (sql, bound) => {
+      seen.push({ sql, params: bound });
+      if (sql.includes("daily_anchor_trends_active")) return trendRows;
+      return registryRows(registry(), sql);
+    };
+    const app = createApp({ query });
+    const response = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=overview&start=${START}&end=${END}&harness=&project_bucket=agent-introspection&bucket_class=code_repo&window_mode=active`,
+        { headers: HOST },
+      ),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as ViewResponse;
+    expect(body.verdict).toMatchObject({
+      tone: "worsening",
+      window_mode: "active",
+      buckets_total: 1,
+      worsening_emerging: 1,
+      tasks: 64,
+      recent_tasks: 28,
+    });
+    expect(body.data["verdict"]).toEqual([body.verdict as unknown as Row]);
+    const trendCall = seen.find((entry) =>
+      entry.sql.includes("daily_anchor_trends_active"),
+    );
+    expect(trendCall).toBeDefined();
+    expect(trendCall?.sql).not.toContain("agent-introspection");
+    expect(trendCall?.params).toMatchObject({
+      project_bucket: "agent-introspection",
+      bucket_class: "code_repo",
+    });
+  });
+
+  test("overview falls back gracefully to insufficient verdict when rollups are empty", async () => {
+    const app = createApp({
+      query: async (sql) => registryRows(registry(), sql),
+    });
+    const response = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=overview&start=${START}&end=${END}&harness=`,
+        { headers: HOST },
+      ),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as ViewResponse;
+    expect(body.verdict).toMatchObject({
+      tone: "insufficient",
+      window_mode: "calendar",
+      buckets_total: 0,
+    });
+    expect(body.data["trends"]).toEqual([]);
+  });
+
+  test("serves verification, cost, and SPA routes for overview/verification/cost", async () => {
+    const assets = new Map([["/index.html", new Response("<html></html>")]]);
+    const app = createApp({
+      query: async (sql) => registryRows(registry(), sql),
+      assets,
+    });
+    for (const view of ["verification", "cost"] as const) {
+      const res = await app(
+        new Request(
+          `http://127.0.0.1:4173/api/view?view=${view}&start=${START}&end=${END}&harness=`,
+          { headers: HOST },
+        ),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as ViewResponse;
+      expect(Object.keys(body.data).toSorted()).toEqual(
+        Object.keys(VIEW_QUERIES[view]).toSorted(),
+      );
+    }
+    for (const path of ["/overview", "/verification", "/cost"]) {
+      const page = await app(
+        new Request(`http://127.0.0.1:4173${path}`, { headers: HOST }),
+      );
+      expect(page.status).toBe(200);
+      expect(await page.text()).toBe("<html></html>");
+    }
+  });
+
+  test("GET /api/facets serves cached bucket metadata and falls back cleanly on empty or failed rollups", async () => {
+    let facetLoads = 0;
+    const now = new Date("2026-09-30T12:00:00.000Z");
+    const app = createApp({
+      now: () => now,
+      query: async (sql) => {
+        if (sql.includes("GROUP BY project_bucket, bucket_class")) {
+          facetLoads += 1;
+          return [
+            {
+              project_bucket: "agent-introspection",
+              bucket_class: "code_repo",
+              tasks: 42,
+              active_days: 15,
+              cost_usd: 12.5,
+            },
+          ];
+        }
+        if (sql.includes("GROUP BY bucket_class")) {
+          return [
+            {
+              bucket_class: "code_repo",
+              buckets: 1,
+              tasks: 42,
+              cost_usd: 12.5,
+            },
+          ];
+        }
+        return registryRows(registry(), sql);
+      },
+    });
+
+    const first = (await (
+      await app(
+        new Request("http://127.0.0.1:4173/api/facets", { headers: HOST }),
+      )
+    ).json()) as FacetsResponse;
+    await app(
+      new Request("http://127.0.0.1:4173/api/facets", { headers: HOST }),
+    );
+    expect(facetLoads).toBe(1);
+    expect(first.buckets).toEqual([
+      {
+        project_bucket: "agent-introspection",
+        bucket_class: "code_repo",
+        tasks: 42,
+        active_days: 15,
+        cost_usd: 12.5,
+      },
+    ]);
+    expect(first.bucket_classes).toEqual([
+      { bucket_class: "code_repo", buckets: 1, tasks: 42, cost_usd: 12.5 },
+    ]);
+
+    await app(
+      new Request("http://127.0.0.1:4173/api/facets?refresh=1", {
+        headers: HOST,
+      }),
+    );
+    expect(facetLoads).toBe(2);
+
+    // Graceful fallback when daily_anchor_rollups errors
+    const degraded = createApp({
+      query: async () => {
+        throw new Error("Code: 60. DB::Exception: Table does not exist");
+      },
+    });
+    const fallbackRes = await degraded(
+      new Request("http://127.0.0.1:4173/api/facets", { headers: HOST }),
+    );
+    expect(fallbackRes.status).toBe(200);
+    expect((await fallbackRes.json()) as FacetsResponse).toMatchObject({
+      buckets: [],
+      bucket_classes: [],
+    });
   });
 });

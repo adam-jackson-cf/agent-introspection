@@ -1,12 +1,15 @@
 import type { Harness } from "./harnesses.generated";
 
 export const VIEW_IDS = [
+  "overview",
   "pipeline",
   "cache",
   "effort",
   "tools",
   "friction",
   "guardrails",
+  "verification",
+  "cost",
   "provider",
   "recurrence",
   "intent",
@@ -23,11 +26,61 @@ export type ViewPath =
 
 export { HARNESSES, type Harness } from "./harnesses.generated";
 
+export const BUCKET_CLASSES = [
+  "code_repo",
+  "config_tooling",
+  "docs_planning",
+  "eval_sandbox",
+  "scratch_tmp",
+  "automated_bot",
+  "personal_chat",
+  "system_memory",
+  "unattributed",
+] as const;
+export type BucketClass = (typeof BUCKET_CLASSES)[number];
+
+export const WINDOW_MODES = ["calendar", "active"] as const;
+export type WindowMode = (typeof WINDOW_MODES)[number];
+
+export const TREND_STATES = [
+  "improving_resolved",
+  "improving_partial",
+  "persistent_flat",
+  "worsening_emerging",
+  "episodic_spike",
+  "insufficient_history",
+] as const;
+export type TrendState = (typeof TREND_STATES)[number];
+
+export const TREND_STATE_LABELS: Record<TrendState, string> = {
+  improving_resolved: "Improving (resolved)",
+  improving_partial: "Improving (partial)",
+  persistent_flat: "Persistent (flat)",
+  worsening_emerging: "Worsening (emerging)",
+  episodic_spike: "Episodic spike",
+  insufficient_history: "Insufficient history",
+};
+
+export const VERIFY_DEPTHS = [
+  "V_GREEN_FULL_GATE",
+  "V_GREEN_UNIT",
+  "V_GREEN_TYPECHECK",
+  "V_LINT_ONLY",
+  "V_CI_REMOTE",
+  "V_RED",
+  "V_STALE",
+  "V_NONE",
+] as const;
+export type VerifyDepth = (typeof VERIFY_DEPTHS)[number];
+
 export type Filters = {
   start: string;
   end: string;
   harness: Harness | "";
   range?: number | undefined;
+  project_bucket?: string | undefined;
+  bucket_class?: BucketClass | "" | undefined;
+  window_mode?: WindowMode | undefined;
 };
 
 export type Scalar = string | number | boolean | null;
@@ -101,6 +154,281 @@ export type Registry = {
   features: Features;
 };
 
+export type BucketFacet = {
+  project_bucket: string;
+  bucket_class: BucketClass;
+  tasks: number;
+  active_days: number;
+  cost_usd: number;
+};
+
+export type BucketClassFacet = {
+  bucket_class: BucketClass;
+  buckets: number;
+  tasks: number;
+  cost_usd: number;
+};
+
+export type FacetsResponse = {
+  queriedAt: string;
+  buckets: BucketFacet[];
+  bucket_classes: BucketClassFacet[];
+};
+
+export type OverviewVerdictTone =
+  | "worsening"
+  | "episodic"
+  | "improving"
+  | "flat"
+  | "insufficient";
+
+export type OverviewVerdict = {
+  tone: OverviewVerdictTone;
+  window_mode: WindowMode;
+  headline: string;
+  buckets_total: number;
+  worsening_emerging: number;
+  episodic_spike: number;
+  persistent_flat: number;
+  improving_partial: number;
+  improving_resolved: number;
+  insufficient_history: number;
+  tasks: number;
+  recent_tasks: number;
+  active_days: number;
+};
+
+export type OverviewTrendRow = {
+  project_bucket: string;
+  bucket_class: BucketClass;
+  window_mode: string;
+  active_days: number;
+  recent_active_days: number;
+  prior_active_days: number;
+  tasks: number;
+  recent_tasks: number;
+  prior_tasks: number;
+  recent_failure_rate: number | null;
+  prior_failure_rate: number | null;
+  recent_verify_rate: number | null;
+  prior_verify_rate: number | null;
+  recent_correction_rate: number | null;
+  prior_correction_rate: number | null;
+  recent_cost_per_task: number | null;
+  prior_cost_per_task: number | null;
+  rate_ratio: number | null;
+  trend_state: TrendState;
+};
+
+export type OverviewDailyRow = {
+  day: string;
+  tasks: number;
+  sessions: number;
+  tool_calls: number;
+  failed_tool_calls: number;
+  edited_source_tasks: number;
+  verified_tasks: number;
+  abandoned_red_verify_tasks: number;
+  corrected_next_tasks: number;
+  corrected_next_den: number;
+  cost_usd: number;
+  subagent_cost_usd: number;
+  failure_rate: number | null;
+  verify_rate: number | null;
+  correction_rate: number | null;
+};
+
+export type OverviewTierSummaryRow = {
+  bucket_class: BucketClass;
+  buckets: number;
+  active_days: number;
+  tasks: number;
+  edited_source_tasks: number;
+  verified_tasks: number;
+  abandoned_red_verify_tasks: number;
+  tool_calls: number;
+  failed_tool_calls: number;
+  corrected_next_tasks: number;
+  corrected_next_den: number;
+  cost_usd: number;
+  subagent_cost_usd: number;
+  failure_rate: number | null;
+  verify_rate: number | null;
+  correction_rate: number | null;
+};
+
+export type OverviewViewData = {
+  trends: OverviewTrendRow[];
+  daily: OverviewDailyRow[];
+  tier_summary: OverviewTierSummaryRow[];
+  verdict: OverviewVerdict[];
+};
+
+export type VerificationKpiRow = {
+  harness: Harness | "";
+  tasks: number;
+  edited_source_tasks: number;
+  verified_tasks: number;
+  verified_rate: number | null;
+  abandoned_red_verify: number;
+  abandoned_red_rate: number | null;
+  post_edit_vcs_diff: number;
+  vcs_diff_rate: number | null;
+  gate_bypasses: number;
+  zero_edit_verify_flakes: number;
+};
+
+export type VerificationDepthRow = {
+  verify_depth: VerifyDepth;
+  tasks: number;
+  edited_source_tasks: number;
+  share_rate: number | null;
+  corrected_n: number;
+  corrected_den: number;
+  corrected_rate: number | null;
+  abandoned_red_verify: number;
+};
+
+export type VerificationVcsDiffRow = {
+  post_edit_vcs_diff: number;
+  tasks: number;
+  share_rate: number | null;
+  corrected_n: number;
+  corrected_den: number;
+  corrected_rate: number | null;
+  abandoned_red_verify: number;
+};
+
+export type VerificationAbandonedTaskRow = {
+  harness: Harness;
+  session_id: string;
+  task_id: string;
+  project_bucket: string;
+  bucket_class: BucketClass;
+  started: string;
+  verify_depth: VerifyDepth;
+  edit_calls: number;
+  verify_calls: number;
+  failed_tool_calls: number;
+  total_rows: number;
+};
+
+export type VerificationPolicyDenialRow = {
+  harness: Harness;
+  tool: string;
+  project_bucket: string;
+  bucket_class: BucketClass;
+  denied: number;
+  tasks: number;
+  last_seen: string;
+  total_rows: number;
+};
+
+export type VerificationDailyRow = {
+  day: string;
+  tasks: number;
+  edited_source_tasks: number;
+  verified_tasks: number;
+  abandoned_red_verify: number;
+  post_edit_vcs_diff: number;
+  verify_rate: number | null;
+  vcs_diff_rate: number | null;
+  abandoned_red_rate: number | null;
+};
+
+export type VerificationViewData = {
+  kpi: VerificationKpiRow[];
+  verify_depth: VerificationDepthRow[];
+  vcs_diff: VerificationVcsDiffRow[];
+  abandoned_tasks: VerificationAbandonedTaskRow[];
+  policy_denials: VerificationPolicyDenialRow[];
+  daily: VerificationDailyRow[];
+};
+
+export type CostKpiRow = {
+  tasks: number;
+  sessions: number;
+  active_days: number;
+  cost_usd: number;
+  subagent_cost_usd: number;
+  root_cost_usd: number;
+  subagent_share_rate: number | null;
+  cost_per_task: number | null;
+};
+
+export type CostDailyRow = {
+  day: string;
+  tasks: number;
+  sessions: number;
+  cost_usd: number;
+  subagent_cost_usd: number;
+  root_cost_usd: number;
+  subagent_share_rate: number | null;
+  cost_per_task: number | null;
+};
+
+export type CostByBucketRow = {
+  project_bucket: string;
+  bucket_class: BucketClass;
+  tasks: number;
+  sessions: number;
+  active_days: number;
+  cost_usd: number;
+  subagent_cost_usd: number;
+  subagent_share_rate: number | null;
+  cost_per_task: number | null;
+  share_of_total_rate: number | null;
+  total_rows: number;
+};
+
+export type CostByClassRow = {
+  bucket_class: BucketClass;
+  buckets: number;
+  tasks: number;
+  sessions: number;
+  cost_usd: number;
+  subagent_cost_usd: number;
+  subagent_share_rate: number | null;
+  cost_per_task: number | null;
+  share_of_total_rate: number | null;
+};
+
+export type CostTailSummaryRow = {
+  sessions: number;
+  total_cost_usd: number;
+  tail_sessions: number;
+  tail_cost_usd: number;
+  tail_cost_share_rate: number | null;
+  cost_ge_50_sessions: number;
+  duration_ge_60m_sessions: number;
+};
+
+export type CostTailSessionRow = {
+  harness: Harness;
+  session_id: string;
+  project_bucket: string;
+  bucket_class: BucketClass;
+  model: string;
+  tasks: number;
+  duration_seconds: number;
+  cost_usd: number;
+  subagent_cost_usd: number;
+  subagent_share_rate: number | null;
+  is_cost_tail: number;
+  is_duration_tail: number;
+  started: string;
+  total_rows: number;
+};
+
+export type CostViewData = {
+  kpi: CostKpiRow[];
+  daily: CostDailyRow[];
+  by_bucket: CostByBucketRow[];
+  by_class: CostByClassRow[];
+  tail_summary: CostTailSummaryRow[];
+  tail_sessions: CostTailSessionRow[];
+};
+
 export type ContributionState =
   | "rows"
   | "route missing"
@@ -133,6 +461,7 @@ export type ViewResponse = {
   errors: Record<string, string>;
   thresholds: { minRateN: number };
   contributions: Contributions;
+  verdict?: OverviewVerdict | undefined;
 };
 
 export type SessionResponse = {
