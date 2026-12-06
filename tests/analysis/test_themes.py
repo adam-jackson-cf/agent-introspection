@@ -1,0 +1,539 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
+from typing import Any
+
+import pytest
+
+from agent_introspection.analysis import themes
+
+CANONICAL_PACKET_KEYS = {
+    "schema_version",
+    "theme_id",
+    "title",
+    "project_bucket",
+    "bucket_class",
+    "tier",
+    "windows",
+    "ae18_baseline",
+    "ae19_gate",
+    "deterministic_tables",
+    "jev_slices",
+    "flagged_examples",
+    "data_caveats",
+}
+
+CANONICAL_AE19_KEYS = {
+    "trend_state",
+    "priority_route",
+    "slope",
+    "rate_ratio",
+    "wilson_overlap",
+    "regime_markers",
+    "active_days",
+    "total_tasks",
+}
+
+
+def _daily_points(
+    start: date,
+    baseline_rates: Sequence[tuple[int, int]],
+    recent_rates: Sequence[tuple[int, int]],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "date": (start + timedelta(days=idx)).isoformat(),
+            "numerator": num,
+            "denominator": den,
+            "tasks": den,
+        }
+        for idx, (num, den) in enumerate((*baseline_rates, *recent_rates))
+    ]
+
+
+def _rich_code_bucket() -> themes.BucketData:
+    start = date(2026, 10, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(24):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        tasks.append({
+            "task_id": f"t-{day_idx}-a",
+            "start_day": day,
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "task_type": "bugfix",
+            "service_tier": "priority" if day_idx % 3 == 0 else "standard",
+            "project_bucket": "agent-introspection",
+            "is_subagent": 0,
+            "verify_depth": "V_UNIT" if day_idx % 2 == 0 else "V_NONE",
+            "verified_after_last_edit": 1 if day_idx % 2 == 0 else 0,
+            "abandoned_red_verify": 1 if day_idx % 6 == 0 else 0,
+            "zero_edit_verify_flakes": 1 if day_idx % 8 == 0 else 0,
+            "gate_bypasses": 1 if day_idx == 2 else 0,
+            "post_edit_vcs_diff": 1 if day_idx % 2 == 0 else 0,
+            "edited_code": 1,
+            "edited_source_code": 1,
+            "tool_calls": 10,
+            "failed_tool_calls": 2 if day_idx % 4 == 0 else 0,
+            "mcp_errors": 1 if day_idx % 6 == 0 else 0,
+            "edit_mismatch_errors": 1 if day_idx % 5 == 0 else 0,
+            "env_errors": 1 if day_idx % 7 == 0 else 0,
+            "dominant_error_category": "permission_sandbox"
+            if day_idx % 7 == 0
+            else "edit_mismatch",
+            "has_repeat": 1 if day_idx % 5 == 0 else 0,
+            "has_loop": 1 if day_idx == 4 else 0,
+            "error_burst_count": 1 if day_idx == 4 else 0,
+            "has_error_burst": 1 if day_idx == 4 else 0,
+            "duplicate_exact_rereads": 2 if day_idx % 3 == 0 else 0,
+            "failure_recovery_seconds": 18.5 if day_idx % 4 == 0 else 0.0,
+            "failure_recovery_tokens": 2400.0 if day_idx % 4 == 0 else 0.0,
+            "compaction_count": 1 if day_idx % 6 == 0 else 0,
+            "inferred_compaction_count": 0,
+            "cache_creation_5m_tokens": 5000.0,
+            "cache_creation_1h_tokens": 15000.0,
+            "cache_cliff": 1 if day_idx % 6 == 0 else 0,
+            "min_cache_rate": 0.65 if day_idx % 6 == 0 else 0.92,
+            "peak_input_tokens": 90000.0,
+            "delegations": 2 if day_idx % 4 == 0 else 0,
+            "file_collisions": 1 if day_idx == 8 else 0,
+            "edit_ping_pong_count": 1 if day_idx == 8 else 0,
+            "has_edit_ping_pong": 1 if day_idx == 8 else 0,
+            "cost_usd": 10.0 if day_idx == 0 else 1.0,
+            "subagent_cost_usd": 0.4 if day_idx % 4 == 0 else 0.0,
+            "duration_seconds": 45.0,
+            "errored": 1 if day_idx % 6 == 0 else 0,
+            "interrupted": 1 if day_idx == 5 else 0,
+            "steered": 1 if day_idx == 6 else 0,
+            "ended_on_failed_tool": 1 if day_idx == 7 else 0,
+            "labelled": 1,
+            "classifier_version": 2,
+            "corrected_next": 1 if day_idx % 5 == 0 else 0,
+            "correction_kind_next": "ignored_instruction"
+            if day_idx == 5
+            else ("missed_context" if day_idx == 10 else ""),
+            "proactive_gap_next": 0.8 if day_idx % 6 == 0 else 0.1,
+            "handoff_intent_next": "redirect_fix" if day_idx % 5 == 0 else "approve_continue",
+            "prompt_specificity": 1,
+            "rework_severity_next": 2 if day_idx == 5 else 0,
+            "friction_target_next": (
+                "environment_or_tooling"
+                if day_idx == 10
+                else ("assistant" if day_idx % 5 == 0 else "none")
+            ),
+            "sidecar_judge_calls": 2,
+            "sidecar_judge_seconds": 1.5,
+            "sidecar_judge_cost_usd": 0.01,
+            "prompt": "RAW SECRET PROMPT token=abc12345 /Users/adam/secret.txt",
+        })
+    # Add a subagent row that TH-04 MUST exclude from root breakdown
+    tasks.append({
+        "task_id": "sub-1",
+        "start_day": "2026-10-10",
+        "harness": "claude-code",
+        "model": "claude-haiku-subagent",
+        "effort": "low",
+        "task_type": "investigate",
+        "is_subagent": 1,
+        "errored": 1,
+        "cost_usd": 0.2,
+    })
+    return themes.BucketData(
+        project_bucket="agent-introspection",
+        bucket_class="code_repo",
+        tier="A",
+        windows={
+            "recent_days": 14,
+            "baseline_days": 42,
+            "start_date": "2026-10-01",
+            "end_date": "2026-10-24",
+        },
+        ae18_baseline={
+            "has_agents_md": True,
+            "has_claude_md": False,
+            "skills_count": 3,
+            "total_instruction_bytes": 12400,
+            "pre_commit_present": True,
+            "ci_present": True,
+            "repo_path": "/Users/adam/Projects/work/agent-introspection",
+        },
+        regime_markers=[
+            {
+                "date": "2026-10-12",
+                "kind": "verifier_added",
+                "detail": "Added /Users/adam/repo/checks/run.sh",
+            },
+            {"date": "2026-10-15", "kind": "model_shift", "detail": "Migrated to claude-opus-4-6"},
+        ],
+        tasks=tasks,
+        tool_calls=[
+            {"outcome": "failed", "error_category": "permission_sandbox"},
+            {"outcome": "failed", "error_category": "env_missing"},
+            {"outcome": "failed", "error_category": "path_not_found"},
+            {"outcome": "failed", "error_category": "runtime_or_syntax"},
+            {"outcome": "succeeded", "error_category": ""},
+        ],
+        ast_snapshots=[
+            {
+                "language": "python",
+                "is_test_file": True,
+                "assertion_count": 0,
+                "mock_to_assertion_ratio": 3.0,
+                "control_flow_count": 4,
+                "sleep_wait_markers": 1,
+            },
+            {
+                "language": "python",
+                "is_test_file": False,
+                "change_type": "created",
+                "sloc_after": 80,
+                "cognitive_after": 12,
+                "comment_subtypes": {
+                    "doc_or_explanatory": 3,
+                    "todo_fixme_hack": 1,
+                    "suppression_bypass": 2,
+                    "narration_boilerplate": 4,
+                },
+            },
+            {
+                "language": "typescript",
+                "is_test_file": False,
+                "change_type": "modified",
+                "sloc_delta": 25,
+                "cognitive_delta": 5,
+                "comment_subtypes": {"doc_or_explanatory": 1},
+            },
+        ],
+        fault_linkages=[
+            {
+                "commit_ts": "2026-10-05",
+                "file_path": "/Users/adam/Projects/src/parser.py",
+                "qualified_name": "parse_packet",
+                "fault_7d": True,
+                "fault_30d": True,
+                "monotonic_complexity_ratchet": True,
+            },
+            {
+                "commit_ts": "2026-10-06",
+                "file_path": "src/helper.py",
+                "qualified_name": "clean_helper",
+                "fault_7d": False,
+                "fault_30d": False,
+                "monotonic_complexity_ratchet": False,
+            },
+        ],
+        hook_events=[
+            {"source": "agent-rails", "blocked": True, "cancelled": False, "latency_ms": 42.0},
+            {"source": "agent-rails", "blocked": False, "cancelled": False, "latency_ms": 18.0},
+            {"source": "jev-guard", "triggered": True, "cancelled": True, "latency_ms": 210.0},
+        ],
+        error_clusters=[
+            {
+                "cluster_id": "c-1",
+                "count": 7,
+                "representative": "EPERM opening /Users/adam/file token=xyz12345",
+            },
+        ],
+        drift_status={"status": "stable", "strata": [{"model": "claude-opus-4-6", "alert": False}]},
+        sidecar_judges=[
+            {
+                "judge_name": "Advisor: jev-scope",
+                "calls": 100,
+                "seconds": 45.0,
+                "cost_usd": 1.25,
+                "fire_count": 0,
+            },
+            {
+                "judge_name": "Advisor: complexity-judge",
+                "calls": 50,
+                "seconds": 20.0,
+                "cost_usd": 0.5,
+                "fire_count": 5,
+            },
+        ],
+        telemetry_audit={
+            "total_tasks": 24,
+            "labelled_tasks": 24,
+            "v2_labelled_tasks": 24,
+            "unattributed_tasks": 1,
+            "host_name_fill_rate": 0.42,
+        },
+        jev_candidates={
+            "test_assertion_weakened": [{"item_id": "diff-1", "diff_summary": "Removed assert"}],
+        },
+    )
+
+
+def test_all_12_themes_build_valid_schema_complete_packets_and_preserve_p5() -> None:
+    assert len(themes.THEME_REGISTRY) == 12
+    expected_ids = [f"TH-{i:02d}" for i in range(1, 13)]
+    assert list(themes.THEME_REGISTRY) == expected_ids
+
+    packets = themes.build_bucket_theme_packets(_rich_code_bucket())
+    assert [p["theme_id"] for p in packets] == expected_ids
+
+    for packet in packets:
+        assert set(packet) == CANONICAL_PACKET_KEYS
+        assert packet["schema_version"] == themes.THEME_PACKET_SCHEMA_VERSION
+        assert packet["project_bucket"] == "agent-introspection"
+        assert packet["bucket_class"] == "code_repo"
+        assert packet["tier"] == "A"
+        assert set(packet["ae19_gate"]) == CANONICAL_AE19_KEYS
+        assert len(packet["ae19_gate"]["regime_markers"]) == 2
+        assert packet["deterministic_tables"]["applicable"] is True
+        assert packet["jev_slices"] == []  # opt-in only!
+
+        serialized = json.dumps(packet)
+        assert "RAW SECRET PROMPT" not in serialized
+        assert "abc12345" not in serialized
+        assert "xyz12345" not in serialized
+        assert "/Users/adam" not in serialized
+
+
+def test_themes_th01_through_th06_deterministic_tables() -> None:
+    by_id = {p["theme_id"]: p for p in themes.build_bucket_theme_packets(_rich_code_bucket())}
+
+    th01 = by_id["TH-01"]["deterministic_tables"]
+    assert th01["flakes_and_abandoned"]["zero_edit_verify_flakes"] == 3
+    assert th01["flakes_and_abandoned"]["abandoned_red_verify_count"] == 4
+    assert th01["test_ast_quality"]["zero_assertion_tests"] == 1
+    assert th01["test_ast_quality"]["avg_mock_to_assertion_ratio"] == pytest.approx(3.0)
+
+    th02 = by_id["TH-02"]["deterministic_tables"]
+    assert th02["governance_footprint"]["has_agents_md"] is True
+    assert th02["instruction_compliance"]["ignored_instruction_count"] == 1
+    assert th02["post_compaction_drift"]["compacted_tasks"] == 4
+
+    th03 = by_id["TH-03"]["deterministic_tables"]
+    assert th03["retry_and_burst_metrics"]["error_burst_count"] == 1
+    assert th03["retry_and_burst_metrics"]["duplicate_exact_rereads"] == 16
+    assert th03["failure_recovery_cost"]["tasks_with_recovery_cost"] == 6
+    assert th03["error_clustering"]["cluster_count"] == 1
+
+    th04 = by_id["TH-04"]["deterministic_tables"]
+    assert th04["root_only_filter"] == {"root_tasks": 24, "excluded_subagent_rows": 1}
+    models = {row["model"] for row in th04["stratum_breakdown"]}
+    assert models == {"claude-opus-4-6"}
+    assert "claude-haiku-subagent" not in models
+    assert th04["drift_status"]["status"] == "stable"
+
+    th05 = by_id["TH-05"]["deterministic_tables"]
+    assert th05["cache_ttl_volume"]["ttl_1h_share"] == pytest.approx(0.75)
+    assert th05["cache_cliffs"]["cache_cliff_count"] == 4
+
+    th06 = by_id["TH-06"]["deterministic_tables"]
+    assert th06["delegation_rates"]["delegated_tasks"] == 6
+    assert th06["file_collisions_and_ping_pong"]["file_collisions"] == 1
+    assert th06["file_collisions_and_ping_pong"]["edit_ping_pong_count"] == 1
+    assert th06["subagent_usd_share"]["subagent_cost_usd"] == pytest.approx(2.4)
+
+
+def test_themes_th07_through_th12_deterministic_tables() -> None:
+    by_id = {p["theme_id"]: p for p in themes.build_bucket_theme_packets(_rich_code_bucket())}
+
+    th07 = by_id["TH-07"]["deterministic_tables"]
+    assert th07["friction_target_split"]["assistant"] == 4
+    assert th07["friction_target_split"]["environment_or_tooling"] == 1
+    assert th07["v2_label_rates"]["handoff_intent_distribution"]["redirect_fix"] == 5
+
+    th08 = by_id["TH-08"]["deterministic_tables"]
+    langs = {row["language"]: row for row in th08["ast_by_language"]}
+    assert langs["python"]["created_count"] == 1
+    assert langs["typescript"]["modified_avg_cognitive_delta"] == pytest.approx(5.0)
+    assert th08["comment_subtypes"]["suppression_bypass"] == 2
+    assert th08["fault_linkage_and_ratcheting"]["fault_7d_rate"] == pytest.approx(0.5)
+    assert th08["fault_linkage_and_ratcheting"]["monotonic_complexity_ratchet_count"] == 1
+
+    th09 = by_id["TH-09"]["deterministic_tables"]
+    assert 0.0 < th09["spend_concentration"]["gini_coefficient"] < 1.0
+    tiers = {row["service_tier"] for row in th09["service_tier_breakdown"]}
+    assert {"priority", "standard"} <= tiers
+
+    th10 = by_id["TH-10"]["deterministic_tables"]
+    assert th10["gate_and_diff_hygiene"]["gate_bypasses"] == 1
+    hooks = {row["hook_source"]: row for row in th10["hook_trigger_and_latency"]}
+    assert hooks["agent-rails"]["invocations"] == 2
+    assert hooks["jev-guard"]["cancelled_count"] == 1
+
+    th11 = by_id["TH-11"]["deterministic_tables"]
+    env_cats = {row["category"]: row["count"] for row in th11["env_error_breakdown"]}
+    assert env_cats == {
+        "permission_sandbox": 1,
+        "env_missing": 1,
+        "path_not_found": 1,
+        "build_compile": 1,
+    }
+
+    th12 = by_id["TH-12"]["deterministic_tables"]
+    assert th12["labeler_v2_coverage"]["v2_coverage_rate"] == pytest.approx(1.0)
+    assert th12["attribution_integrity"]["unattributed_rate"] == pytest.approx(1 / 24, abs=1e-4)
+    assert th12["sidecar_judges"]["calls"] == 150
+    assert th12["sidecar_judges"]["fire_rate"] == pytest.approx(5 / 150, abs=1e-4)
+    assert by_id["TH-12"]["flagged_examples"][0]["judge_name"] == "Advisor: jev-scope"
+
+
+def test_tier_c_non_code_bucket_receives_not_applicable_caveats() -> None:
+    docs_bucket = {
+        "project_bucket": "project-planning",
+        "bucket_class": "docs_planning",
+        "tier": "C",
+        "tasks": [{"task_id": "d1", "start_day": "2026-11-01", "cost_usd": 1.2, "tool_calls": 4}],
+        "extra_caveats": ["Prose-only planning docs bucket."],
+    }
+    for code_theme in ("TH-01", "TH-08", "TH-10"):
+        packet = themes.build_theme_packet(code_theme, docs_bucket)
+        assert packet["tier"] == "C"
+        assert packet["deterministic_tables"]["applicable"] is False
+        assert packet["ae19_gate"]["priority_route"] == "not_applicable"
+        assert any(c["code"] == "not_applicable" for c in packet["data_caveats"])
+
+    # Non-code themes stay applicable on Tier C
+    cost_packet = themes.build_theme_packet("TH-09", docs_bucket)
+    assert cost_packet["deterministic_tables"]["applicable"] is True
+    assert not any(c["code"] == "not_applicable" for c in cost_packet["data_caveats"])
+
+
+def test_gini_coefficient_exact_math() -> None:
+    assert themes.gini_coefficient([]) == pytest.approx(0.0)
+    assert themes.gini_coefficient([42.0]) == pytest.approx(0.0)
+    assert themes.gini_coefficient([0.0, 0.0, 0.0]) == pytest.approx(0.0)
+    assert themes.gini_coefficient([10.0, 10.0, 10.0, 10.0]) == pytest.approx(0.0)
+    assert themes.gini_coefficient([0.0, 0.0, 0.0, 100.0]) == pytest.approx(0.75)
+    assert themes.gini_coefficient([1.0, 2.0, 3.0, 4.0]) == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "recent", "lower_is_better", "expected_state", "expected_route"),
+    [
+        ([(1, 2)] * 5, [(1, 2)] * 3, True, "insufficient_history", "monitor_collect_history"),
+        ([(8, 10)] * 20, [(0, 10)] * 14, True, "improving_resolved", "replicate_lever_no_fix"),
+        ([(8, 10)] * 20, [(4, 10)] * 14, True, "improving_partial", "verify_rollout_or_plateau"),
+        ([(3, 10)] * 20, [(3, 10)] * 14, True, "persistent_flat", "active_intervention_target"),
+        ([(1, 10)] * 20, [(7, 10)] * 14, True, "worsening_emerging", "urgent_active_regression"),
+        (
+            [(0, 10)] * 20,
+            [(0, 10)] * 5 + [(15, 15)] + [(0, 10)] * 8,
+            True,
+            "episodic_spike",
+            "incident_regression_guard",
+        ),
+        ([(2, 10)] * 20, [(10, 10)] * 14, False, "improving_resolved", "replicate_lever_no_fix"),
+    ],
+)
+def test_default_trend_gate_classifies_all_ae19_states(
+    baseline: list[tuple[int, int]],
+    recent: list[tuple[int, int]],
+    lower_is_better: bool,
+    expected_state: str,
+    expected_route: str,
+) -> None:
+    points = _daily_points(date(2026, 9, 1), baseline, recent)
+    result = themes.default_trend_gate(points, lower_is_better=lower_is_better)
+    assert result["trend_state"] == expected_state
+    assert result["priority_route"] == expected_route
+
+
+def test_custom_trend_gate_opt_in_jev_runner_and_build_all_buckets() -> None:
+    gate_calls: list[tuple[int, bool]] = []
+
+    def fake_trends_classify(
+        daily_points: Sequence[Mapping[str, Any]],
+        *,
+        lower_is_better: bool = True,
+        regime_markers: Sequence[Mapping[str, Any]] = (),
+        recent_days: int = 14,
+        baseline_days: int = 42,
+    ) -> dict[str, Any]:
+        gate_calls.append((len(daily_points), lower_is_better))
+        return {
+            "trend_state": "worsening_emerging",
+            "slope": 0.042,
+            "rate_ratio": 2.1,
+            "wilson_overlap": False,
+            "regime_markers": list(regime_markers),
+            "active_days": recent_days + baseline_days,
+            "total_tasks": 100,
+        }
+
+    jev_calls: list[str] = []
+
+    def fake_jev_runner(action_id: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        jev_calls.append(action_id)
+        return {
+            "action_id": action_id,
+            "evaluated": len(items),
+            "diff_summary": "must be stripped by P5",
+            "flagged": 1,
+        }
+
+    bucket = _rich_code_bucket()
+    all_packets = themes.build_all_theme_packets(
+        [bucket, {"project_bucket": "resume", "tasks": []}],
+        theme_ids=("TH-01", "TH-09"),
+        trend_gate=fake_trends_classify,
+        jev_runner=fake_jev_runner,
+    )
+    assert set(all_packets) == {"agent-introspection", "resume"}
+    assert len(gate_calls) == 4
+    assert jev_calls == ["test_assertion_weakened"]
+
+    th01 = all_packets["agent-introspection"][0]
+    assert th01["ae19_gate"]["trend_state"] == "worsening_emerging"
+    assert th01["ae19_gate"]["priority_route"] == "urgent_active_regression"
+    assert th01["ae19_gate"]["slope"] == pytest.approx(0.042)
+    assert len(th01["jev_slices"]) == 1
+    assert "diff_summary" not in th01["jev_slices"][0]
+
+    resume_th01 = all_packets["resume"][0]
+    assert resume_th01["bucket_class"] == "docs_planning"
+    assert resume_th01["tier"] == "C"
+    assert resume_th01["ae19_gate"]["priority_route"] == "not_applicable"
+
+    with pytest.raises(ValueError, match="unknown theme_id"):
+        themes.build_theme_packet("TH-99", bucket)
+
+
+def test_sparse_code_bucket_emits_caveats_and_uses_task_fallbacks() -> None:
+    sparse = {
+        "project_bucket": "scout",
+        "tasks": [
+            {
+                "task_id": "s1",
+                "start_ts": "2026-11-01T10:00:00Z",
+                "tool_calls": 5,
+                "failed_tool_calls": 2,
+                "dominant_error_category": "env_missing",
+                "env_errors": 2,
+                "sidecar_judge_calls": 3,
+                "sidecar_judge_seconds": 1.2,
+                "sidecar_judge_cost_usd": 0.02,
+            }
+        ],
+        "daily_series": {
+            "TH-03": [
+                {"date": f"2026-10-{d:02d}", "numerator": 1, "denominator": 5, "tasks": 5}
+                for d in range(1, 21)
+            ]
+        },
+        "jev_slices": {"TH-01": [{"action_id": "test_assertion_weakened", "evaluated": 2}]},
+        "extra_caveats": [{"code": "partial_window", "severity": "info", "message": "Subset"}],
+    }
+    by_id = {p["theme_id"]: p for p in themes.build_bucket_theme_packets(sparse)}
+
+    assert any(c["code"] == "missing_ae15_test_ast" for c in by_id["TH-01"]["data_caveats"])
+    assert len(by_id["TH-01"]["jev_slices"]) == 1
+    assert any(c["code"] == "missing_ae18_baseline" for c in by_id["TH-02"]["data_caveats"])
+    assert any(c["code"] == "missing_drift_status" for c in by_id["TH-04"]["data_caveats"])
+    assert any(c["code"] == "missing_ae15_ast" for c in by_id["TH-08"]["data_caveats"])
+    assert any(c["code"] == "missing_ae16_faults" for c in by_id["TH-08"]["data_caveats"])
+    assert by_id["TH-03"]["ae19_gate"]["active_days"] == 20
+    assert by_id["TH-03"]["deterministic_tables"]["error_category_pareto"][0]["count"] == 2
+    th11_cats = {
+        row["category"]: row["count"]
+        for row in by_id["TH-11"]["deterministic_tables"]["env_error_breakdown"]
+    }
+    assert th11_cats["env_missing"] == 2
+    assert by_id["TH-12"]["deterministic_tables"]["sidecar_judges"]["calls"] == 3
