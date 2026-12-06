@@ -1,5 +1,12 @@
 # UI and design work
 
+> **Status note (W5 transition):** `DESIGN.md` (dark Instrument Panel token mirror) and
+> `dashboard/src/feature-audit.titles.json` (T1 guarded-title test) remain active. `principles.md`
+> (specifically `P6`'s `2560×1440` ultrawide rule) and `rubrics/ux-page.yaml` are scheduled to be
+> reconciled with `design-web-ui` in **W5** (4-stage top nav + theme left sidebar, standard `1440`
+> desktop, compact density, idle-day continuity; see
+> [`docs/analysis/architecture-and-implementation-plan.md`](../analysis/architecture-and-implementation-plan.md)).
+
 Read these standards in order, going only as deep as the task needs:
 
 1. [`principles.md`](principles.md): what a page must do (core, pattern modules, and principles). Always read this.

@@ -51,8 +51,9 @@ clickhouse_url`, default `http://127.0.0.1:8123`). When `signoz detect` finds it
   machine's harness telemetry and hook records to this host's
   collector.
 
-Closing a signal gap with a new hook event, or adding a harness, is a code change: see
-the `introspection-signals` change workflow.
+Closing a signal gap with a new hook event, or adding a harness, is a code change:
+update `src/agent_introspection/facts_sql/signal_support.toml`, `harness_profiles/`,
+and `003_views.sql`, then run `uv run python checks/render_harnesses.py`.
 
 ## Output
 
