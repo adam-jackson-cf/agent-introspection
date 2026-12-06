@@ -18,9 +18,14 @@ meaningless.
    `info` has a known reason (see the onboarding validation workflow for status
    meanings). Add `--drift` to compare enabled harnesses against saved fingerprints;
    route any `drifted` or `unregistered` service to `introspection-onboarding` (Watch).
-2. **`agent-introspection facts status`**: every loader and snapshot refresher is
-   `Scheduled` with no exception, and freshness is current. Judge an idle harness by its
-   prompts and tasks, not log volume (Codex polls `/models` constantly).
+2. **`agent-introspection facts status`**: every loader, snapshot refresher, and rollup
+   refresher (`refresh_daily_anchor_rollups_today` hourly,
+   `refresh_daily_anchor_rollups_history` daily) is `Scheduled` with no exception, and
+   freshness is current. Judge an idle harness by its prompts and tasks, not log volume
+   (Codex polls `/models` constantly). Verify `rollups` reports a non-zero row count and
+   growing date span (`daily_anchor_rollups` retains `365d+` beyond `SNAPSHOT_DAYS = 90`
+   and must never be dropped on re-install alongside `spans`, `logs`, `hook_events`, and
+   `prompt_labels`).
 3. **Schedule and spool**: `agent-introspection facts schedule status` shows `installed`
    and `loaded`. On macOS, a reported `legacy` job is retired by reinstalling the CLI
    and running `facts schedule install`. On Linux, the timer must be `enabled` with

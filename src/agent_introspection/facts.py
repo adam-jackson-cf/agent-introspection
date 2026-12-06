@@ -265,6 +265,97 @@ SNAPSHOTS = (
 assert set(RECENT_OFFSET_MINUTES) == {s.view for s in SNAPSHOTS}, "one recent minute per snapshot"
 
 
+@dataclass(frozen=True)
+class RollupRefresher:
+    name: str
+    schedule: str
+    retry_settings: str
+    depends_on: tuple[str, ...]
+    where_clause: str = ""
+
+
+ROLLUP_TABLE = "daily_anchor_rollups"
+ROLLUP_FILE = "006_rollups.sql"
+ROLLUP_TODAY_REFRESHER = "refresh_daily_anchor_rollups_today"
+ROLLUP_HISTORY_REFRESHER = "refresh_daily_anchor_rollups_history"
+ROLLUP_TODAY_DAYS = 2
+ROLLUP_TODAY_OFFSET_MINUTES = 39
+ROLLUP_HISTORY_OFFSET_MINUTES = HISTORY_FIRST_OFFSET_MINUTES + HISTORY_OFFSET_STEP_MINUTES * len(
+    SNAPSHOTS
+)
+ROLLUP_REFRESHERS = (
+    RollupRefresher(
+        name=ROLLUP_HISTORY_REFRESHER,
+        schedule=f"EVERY 1 DAY OFFSET {ROLLUP_HISTORY_OFFSET_MINUTES} MINUTE",
+        retry_settings=HISTORY_RETRY_SETTINGS,
+        depends_on=("refresh_task_diagnostics_history", "refresh_task_diagnostics_recent"),
+    ),
+    RollupRefresher(
+        name=ROLLUP_TODAY_REFRESHER,
+        schedule=f"EVERY 1 HOUR OFFSET {ROLLUP_TODAY_OFFSET_MINUTES} MINUTE",
+        retry_settings=SWEEP_RETRY_SETTINGS,
+        depends_on=("refresh_task_diagnostics_recent",),
+        where_clause=f"WHERE start_ts >= {_days_before_today(ROLLUP_TODAY_DAYS)}",
+    ),
+)
+
+_ROLLUP_SELECT = """
+SELECT
+    toDate(start_ts, 'UTC') AS date,
+    project_bucket,
+    bucket_class,
+    harness,
+    model,
+    effort,
+    service_tier,
+    is_clean_interactive,
+    toUInt64(count()) AS tasks,
+    toUInt64(uniqExact(session_id)) AS sessions,
+    toUInt64(countIf(is_structural_clean = 1)) AS structural_clean_tasks,
+    toUInt64(countIf(edited_source_code = 1)) AS edited_source_tasks,
+    toUInt64(countIf(verified_after_last_edit = 1)) AS verified_tasks,
+    toUInt64(countIf(abandoned_red_verify = 1)) AS abandoned_red_verify_tasks,
+    toUInt64(countIf(ended_on_failed_tool = 1)) AS ended_on_failed_tool_tasks,
+    toUInt64(countIf(post_edit_vcs_diff = 1)) AS post_edit_vcs_diff_tasks,
+    toUInt64(countIf(has_error_burst = 1)) AS error_burst_tasks,
+    toUInt64(countIf(has_edit_ping_pong = 1)) AS edit_ping_pong_tasks,
+    toUInt64(sum(tool_calls)) AS tool_calls,
+    toUInt64(sum(failed_tool_calls)) AS failed_tool_calls,
+    toUInt64(sum(verify_calls)) AS verify_calls,
+    toUInt64(sum(zero_edit_verify_flakes)) AS zero_edit_verify_flakes,
+    toUInt64(sum(duplicate_exact_rereads)) AS duplicate_exact_rereads,
+    toUInt64(sum(compaction_count)) AS compaction_count,
+    toUInt64(sum(inferred_compaction_count)) AS inferred_compaction_count,
+    toUInt64(sum(sidecar_judge_calls)) AS sidecar_judge_calls,
+    toFloat64(sum(sidecar_judge_seconds)) AS sidecar_judge_seconds,
+    toFloat64(sum(sidecar_judge_cost_usd)) AS sidecar_judge_cost_usd,
+    toFloat64(sum(cost_usd)) AS cost_usd,
+    toFloat64(sum(subagent_cost_usd)) AS subagent_cost_usd,
+    toFloat64(sum(failure_recovery_seconds)) AS failure_recovery_seconds,
+    toFloat64(sum(failure_recovery_tokens)) AS failure_recovery_tokens,
+    toFloat64(sum(cache_creation_5m_tokens)) AS cache_creation_5m_tokens,
+    toFloat64(sum(cache_creation_1h_tokens)) AS cache_creation_1h_tokens,
+    toUInt64(countIf(labelled = 1)) AS labelled_tasks,
+    toUInt64(countIf(coalesce(corrected_next, 0) = 1)) AS corrected_next_tasks,
+    toUInt64(countIf(corrected_next IS NOT NULL)) AS corrected_next_den,
+    toUInt64(countIf(friction_target_next = 'assistant')) AS assistant_friction_next_tasks,
+    toUInt64(countIf(friction_target_next = 'environment_or_tooling')) AS env_friction_next_tasks,
+    toUInt64(countIf(coalesce(proactive_gap_next, 0.0) >= 0.5)) AS proactive_gap_next_tasks,
+    toUInt64(countIf(proactive_gap_next IS NOT NULL)) AS proactive_gap_next_den,
+    now64(3) AS refreshed_at
+FROM introspection.task_diagnostics_snapshot
+{where_clause}GROUP BY
+    date,
+    project_bucket,
+    bucket_class,
+    harness,
+    model,
+    effort,
+    service_tier,
+    is_clean_interactive
+""".strip()
+
+
 def history_schedule(snapshot: Snapshot) -> str:
     offset = HISTORY_FIRST_OFFSET_MINUTES + HISTORY_OFFSET_STEP_MINUTES * SNAPSHOTS.index(snapshot)
     return f"EVERY 1 DAY OFFSET {offset} MINUTE"
@@ -703,11 +794,37 @@ def view_file_statements(views_file: str) -> list[str]:
     return [render_view_sql(views_file), *steps]
 
 
+def rollup_refresher_ddl(refresher: RollupRefresher) -> str:
+    waits = ", ".join(f"{DATABASE}.{dep}" for dep in refresher.depends_on)
+    where = f"{refresher.where_clause}\n" if refresher.where_clause else ""
+    select = _ROLLUP_SELECT.format(where_clause=where)
+    return (
+        f"CREATE MATERIALIZED VIEW {DATABASE}.{refresher.name}\n"
+        f"REFRESH {refresher.schedule} DEPENDS ON {waits}\n"
+        f"SETTINGS {refresher.retry_settings}\n"
+        f"APPEND TO {DATABASE}.{ROLLUP_TABLE} EMPTY\n"
+        f"AS\n{select}\n"
+        f"SETTINGS {REFRESH_SETTINGS}"
+    )
+
+
+def rollup_statements() -> list[str]:
+    return [
+        *(f"DROP VIEW IF EXISTS {DATABASE}.{refresher.name}" for refresher in ROLLUP_REFRESHERS),
+        *split_statements(_sql(ROLLUP_FILE)),
+        *(rollup_refresher_ddl(refresher) for refresher in ROLLUP_REFRESHERS),
+    ]
+
+
 def install_statements(enabled: Sequence[str] | None = None) -> list[str]:
     registry = load_registry()
     harnesses = enabled_harnesses(registry, enabled)
     return [
         _sql("001_tables.sql"),
+        *(
+            f"DROP VIEW IF EXISTS {DATABASE}.{refresher.name}"
+            for refresher in reversed(ROLLUP_REFRESHERS)
+        ),
         *(
             f"DROP VIEW IF EXISTS {DATABASE}.{name}"
             for snapshot in reversed(SNAPSHOTS)
@@ -717,6 +834,7 @@ def install_statements(enabled: Sequence[str] | None = None) -> list[str]:
         *RETIRED_OBJECTS,
         *(loader_ddl(loader) for loader in LOADERS),
         *(statement for views_file in VIEW_FILES for statement in view_file_statements(views_file)),
+        *rollup_statements(),
         *route_check_statements(registry),
         _sql("002_registry.sql"),
         *registry_statements(registry, harnesses),
@@ -1008,6 +1126,8 @@ def refresh_plan() -> list[tuple[str, tuple[str, ...]]]:
             name for u in snapshot.upstream_views() for name in snapshot_refreshers(by_view[u])
         )
         plan.append((snapshot_refreshers(snapshot)[part], deps))
+    for refresher in ROLLUP_REFRESHERS:
+        plan.append((refresher.name, refresher.depends_on))
     return plan
 
 
@@ -1015,6 +1135,7 @@ def refresh_known_names() -> list[str]:
     return [
         *(loader.name for loader in LOADERS),
         *(name for snapshot in SNAPSHOTS for name in snapshot_refreshers(snapshot)),
+        *(refresher.name for refresher in ROLLUP_REFRESHERS),
     ]
 
 
@@ -1103,6 +1224,7 @@ def install(
         "database": DATABASE,
         "loaders": [loader.name for loader in LOADERS],
         "snapshots": [f"{snapshot.view}_snapshot" for snapshot in SNAPSHOTS],
+        "rollups": [ROLLUP_TABLE],
         "registry": {"signals": len(registry.signals), "support": len(registry.support)},
         "harnesses": {
             "enabled": list(harnesses),
@@ -1141,6 +1263,7 @@ def backfill(
                     f"{done * 100 // len(windows)}%"
                 )
         counts[target] = int(run(f"SELECT count() FROM {DATABASE}.{target} FINAL").strip())
+    refresh_view(run, ROLLUP_HISTORY_REFRESHER)
     return {"start": start.isoformat(), "end": end.isoformat(), "rows": counts}
 
 
@@ -1156,7 +1279,15 @@ def status(run: SqlRunner) -> dict[str, Any]:
         f"UNION ALL SELECT 'logs' AS source, harness, ts FROM {DATABASE}.logs FINAL"
         ") GROUP BY source, harness ORDER BY source, harness FORMAT JSONEachRow"
     )
+    rollups_raw = run(
+        "SELECT count() AS rows, uniqExact(date) AS active_days, "
+        "if(count() > 0, toString(min(date)), '') AS min_date, "
+        "if(count() > 0, toString(max(date)), '') AS max_date "
+        f"FROM {DATABASE}.{ROLLUP_TABLE} FINAL FORMAT JSONEachRow"
+    )
+    rollup_rows = [json.loads(line) for line in rollups_raw.splitlines() if line]
     return {
         "loaders": [json.loads(line) for line in refreshes.splitlines() if line],
         "freshness": [json.loads(line) for line in freshness.splitlines() if line],
+        "rollups": rollup_rows[0] if rollup_rows else {},
     }

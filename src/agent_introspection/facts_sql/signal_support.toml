@@ -436,6 +436,30 @@ source = "logs"
 match = "event_name = 'agy.user_prompt'"
 description = "`agy.user_prompt` log emitted by `agy-otel` on `PreInvocation`; carries prompt text when `export_prompts = true`."
 
+[[route]]
+id = "omp.sidecar_judge"
+expect = "events"
+harnesses = ["oh-my-pi"]
+source = "spans"
+match = "name LIKE 'Advisor:%' OR name LIKE 'invoke_agent Advisor:%' OR name LIKE 'judgment %' OR name = 'execute_tool advise'"
+description = "Sidecar LLM judge spans (`Advisor:*`, `invoke_agent Advisor:*`, `judgment *`, `execute_tool advise`) emitted by omp."
+
+[[route]]
+id = "claude.sidecar_judge"
+expect = "events"
+harnesses = ["claude-code"]
+source = "spans"
+match = "name LIKE 'Advisor:%' OR name LIKE 'judgment %' OR name = 'execute_tool advise'"
+description = "Sidecar LLM judge spans (`execute_tool advise`, `Advisor:*`, `judgment *`) emitted by Claude Code."
+
+[[route]]
+id = "codex.sidecar_judge"
+expect = "events"
+harnesses = ["codex-app-server", "codex_cli_rs", "codex_exec"]
+source = "logs"
+match = "event_name = 'codex.guardian_probe_comparison'"
+description = "Historical `codex.guardian_probe_comparison` sidecar judge logs with duration, cost, and divergence flags."
+
 [producers]
 opencode = "opencode"
 
@@ -595,6 +619,20 @@ codex = { alignment = "not emitted", note = "Codex reports `cache_write_token_co
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`gen_ai.usage.cache_creation.input_tokens`; non-zero only on Anthropic chats." }
 claude-code = { route = "claude.usage", alignment = "aligned", note = "`cache_creation_tokens`." }
 antigravity-cli = { alignment = "not emitted", note = "`transcript.jsonl` `PLANNER_RESPONSE` does not expose cache-creation tokens." }
+
+[[signal]]
+id = "cache.creation_ttl"
+view = "cache"
+title = "Cache creation TTL split"
+question = "How many cache-creation tokens use the 5-minute versus 1-hour TTL tier?"
+unit = "tokens"
+formula = "Σ `cache_creation_5m_tokens` and Σ `cache_creation_1h_tokens` over usage records and daily rollups."
+requires = ["model_usage"]
+[signal.support]
+codex = { alignment = "not applicable", note = "OpenAI prompt caching is automatic and has no selectable 5m or 1h cache-creation TTL tiers." }
+oh-my-pi = { alignment = "not emitted", note = "omp reports aggregate `gen_ai.usage.cache_creation.input_tokens` without separate 5m/1h TTL buckets." }
+claude-code = { route = "claude.usage", alignment = "aligned", note = "`cache_creation_5m_tokens` and `cache_creation_1h_tokens` on `api_request` logs." }
+antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI / Gemini does not expose selectable 5m vs 1h cache-creation TTL buckets." }
 
 [[signal]]
 id = "usage.output_tokens"
@@ -864,6 +902,48 @@ oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Argument h
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Argument hash from the `PreToolUse` hook. From the activity hooks' install date; earlier rows have no value." }
 antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`agy.tool.args_hash` ordered by call time within the turn." }
 
+[[signal]]
+id = "tools.error_category"
+view = "tools"
+title = "Tool error category"
+question = "Which deterministic failure category caused each failed tool call?"
+unit = "calls"
+formula = "Failed and policy-blocked tool calls classified deterministically by `error_category` (`permission_sandbox`, `test_or_lint`, `edit_mismatch`, `mcp_or_web`, `timeout_oom`, `path_not_found`, `env_missing`, `build_compile`, `runtime_or_syntax`, `cli_usage`, `other_error`)."
+requires = ["tool_calls", "tool_failure"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned" }
+oh-my-pi = { route = "hook.tool_failure", alignment = "differs", note = "Classified over the diagnostic line from the `tool_failure` hook (or span status message before deploy)." }
+claude-code = { route = "hook.tool_failure", alignment = "differs", note = "Classified over the `PostToolUseFailure` diagnostic line (or `error_type` before hooks)." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
+
+[[signal]]
+id = "tools.project_bucket"
+view = "tools"
+title = "Project bucket attribution"
+question = "Which canonical project bucket and bucket class did each tool call and task belong to?"
+unit = "tasks"
+formula = "Read-time deterministic path normalization (`workdir`, `targets`, `cwd`, `repo_key`) into canonical `project_bucket` and `bucket_class` (`code_repo`, `config_tooling`, `docs_planning`, `eval_sandbox`, `automated_bot`, `system_memory`, `personal_chat`, `scratch_tmp`, `unattributed`)."
+requires = ["task_boundary", "tool_calls", "tool_arguments"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "differs", note = "Normalized from `x.workdir`, `x.targets`, and the `spans.trace_id` `thread.id` -> `cwd` bridge." }
+oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Normalized from `workdir` and `targets` emitted by the `tool_call` hook." }
+claude-code = { route = "hook.tool_call", alignment = "differs", note = "Normalized from `workdir` and `targets` emitted by the `PreToolUse` hook." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Normalized from `agy.tool.workdir` and `agy.tool.targets`." }
+
+[[signal]]
+id = "tools.sidecar_judges"
+view = "tools"
+title = "Sidecar LLM judges"
+question = "How many sidecar judge calls ran, how much time and spend did they add, and how often did they fire?"
+unit = "calls"
+formula = "Count, duration (`sidecar_judge_seconds`), spend (`sidecar_judge_cost_usd`), and non-noop fire rate over `introspection.sidecar_judges` joined to tasks."
+requires = ["task_boundary"]
+[signal.support]
+codex = { route = "codex.sidecar_judge", alignment = "differs", note = "`codex.guardian_probe_comparison` logs with `duration_ms`, `cost_usd`, and `diverged`/`decision`." }
+oh-my-pi = { route = "omp.sidecar_judge", alignment = "aligned", note = "`Advisor:*`, `invoke_agent Advisor:*`, and `judgment *` spans." }
+claude-code = { route = "claude.sidecar_judge", alignment = "differs", note = "`execute_tool advise` spans." }
+antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI has no sidecar LLM judge spans or guardian probe events." }
+
 # Caveat: Claude Code interrupts/steers are inferred from hook timing and not yet live-tested (queued prompts may start a new interaction).
 [[signal]]
 id = "friction.interrupt"
@@ -952,6 +1032,20 @@ codex = { route = "codex.tool_result", alignment = "differs", note = "Operation 
 oh-my-pi = { route = "omp.execute_tool", alignment = "differs", note = "Operation = tool + command head + subcommand from the `tool_call` hook; tool name only before the hooks." }
 claude-code = { route = "claude.tool_result", alignment = "differs", note = "Operation = tool + command head + subcommand from the `PreToolUse` hook; tool + bash argv0 before the hooks." }
 antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Operation = tool + `agy.command.head` + `agy.command.sub`." }
+
+[[signal]]
+id = "friction.ended_on_failed_tool"
+view = "friction"
+title = "Ended on failed tool"
+question = "How often did a task finish with a failed tool call as its final tool invocation?"
+unit = "%"
+formula = "100 × tasks whose final attributed tool call ended in `failed`, `aborted`, or `policy_blocked` / tasks."
+requires = ["task_boundary", "tool_calls"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned" }
+oh-my-pi = { route = "omp.execute_tool", alignment = "aligned" }
+claude-code = { route = "claude.tool_result", alignment = "aligned" }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 [[signal]]
 id = "guard.decisions"
@@ -1207,6 +1301,20 @@ claude-code = { alignment = "not emitted", note = "LLM request spans carry only 
 antigravity-cli = { route = "agy.chat", alignment = "differs", note = "`gen_ai.request.model` vs `gen_ai.response.model` (`auto` request model differs from served model)." }
 
 [[signal]]
+id = "provider.service_tier"
+view = "provider"
+title = "Service tier"
+question = "Which billing or speed tier served each model call?"
+unit = "calls"
+formula = "Root model calls and tasks grouped by provider-reported `service_tier` (e.g. `standard`, `priority`, `flex`, `fast`)."
+requires = ["model_identity"]
+[signal.support]
+codex = { route = "codex.usage", alignment = "aligned", note = "`service_tier` on `codex.sse_event` logs." }
+oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "`openai.request.service_tier` on `chat` spans." }
+claude-code = { route = "claude.usage", alignment = "differs", note = "`speed` on `api_request` logs (falling back to `claude_code.llm_request` spans)." }
+antigravity-cli = { alignment = "not emitted", note = "`agy-otel` does not emit a service tier attribute on `chat` spans." }
+
+[[signal]]
 id = "recur.targets"
 view = "recurrence"
 title = "Recurring targets"
@@ -1337,6 +1445,20 @@ claude-code = { route = "claude.user_prompt", alignment = "aligned" }
 antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
+id = "intent.friction_target"
+view = "intent"
+title = "Friction target attribution"
+question = "Is user friction targeting the assistant, the environment/tooling, or external factors?"
+unit = "tasks"
+formula = "Labelled tasks (and next-prompt follow-ups within 60 minutes) grouped by Jev v2 `friction_target`: `assistant`, `environment_or_tooling`, `external_or_user`, or `none`."
+requires = ["session_identity", "task_boundary", "prompt_text"]
+[signal.support]
+codex = { route = "codex.user_prompt", alignment = "aligned" }
+oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
+claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
+
+[[signal]]
 id = "intervene.findings"
 view = "interventions"
 title = "Findings and proposals"
@@ -1369,3 +1491,17 @@ view = "interventions"
 title = "Rule adherence"
 missing = ["oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code", "antigravity-cli"]
 reason = "No producer emits rule triggers. Each applied intervention is instead evaluated against its own structured success metric (Post-intervention recurrence)."
+
+[[excluded]]
+id = "pipeline.guardian_probe"
+view = "pipeline"
+title = "Guardian probe noise"
+missing = ["oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code", "antigravity-cli"]
+reason = "Raw guardian probe noise events (distinct from sidecar judge comparisons tracked in `tools.sidecar_judges`) are excluded from primary engineering signals so synthetic policy-probe traffic never distorts interactive failure or latency baselines."
+
+[[excluded]]
+id = "friction.feedback_survey"
+view = "friction"
+title = "Feedback survey noise"
+missing = ["oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code", "antigravity-cli"]
+reason = "In-product feedback survey prompts/events are excluded from user-friction signals across all harnesses because sparse, self-selected survey popups confound longitudinal friction trends."
