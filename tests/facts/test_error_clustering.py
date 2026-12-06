@@ -304,6 +304,21 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("Jane", "Doe"),
             "~/app/file.py missing",
         ),
+        (
+            r"OSError: C:\\Users\\alice_dev\\app\\file.py missing",
+            ("alice_dev",),
+            r"~\\app\\file.py missing",
+        ),
+        (
+            "Auth failed: --password alpha,beta_secret while connecting",
+            ("alpha", "beta_secret"),
+            "--password [REDACTED] while connecting",
+        ),
+        (
+            "Config error: password=gamma,delta_tok, retrying",
+            ("gamma", "delta_tok"),
+            "password=[REDACTED], retrying",
+        ),
     ]
 
     records: list[ErrorRecord] = []

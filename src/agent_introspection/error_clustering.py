@@ -77,7 +77,7 @@ _KV_SECRET_RE = re.compile(
     r"(?:(?:Bearer|Basic)\s+)?"
     r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
     r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
-    r"[^\s,\"')]+(?<![.;]))"
+    r"[^\s]+(?<![.,;)\"']))"
 )
 _FLAG_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*"
@@ -87,7 +87,7 @@ _FLAG_SECRET_RE = re.compile(
     r"(?!--?\w)"
     r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
     r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
-    r"[^\s,\"')]+(?<![.;]))"
+    r"[^\s]+(?<![.,;)\"']))"
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
@@ -107,7 +107,7 @@ _LONG_MIXED_TOKEN_RE = re.compile(
 _HOME_POSIX_RE = re.compile(r"(?:/private)?/(?:Users|home)/[^/\s;:'\",)]+")
 _HOME_ROOT_RE = re.compile(r"/root(?=$|[/\s;:'\",)])")
 _HOME_WINDOWS_RE = re.compile(
-    r"(?i)[A-Za-z]:(?:\\Users\\(?:[^\\/\r\n;:'\",)]+(?=\\)|[^\\/\s;:'\",)]+)|"
+    r"(?i)[A-Za-z]:(?:\\{1,2}Users\\{1,2}(?:[^\\/\r\n;:'\",)]+(?=\\)|[^\\/\s;:'\",)]+)|"
     r"/Users/(?:[^\\/\r\n;:'\",)]+(?=/)|[^\\/\s;:'\",)]+))"
 )
 
