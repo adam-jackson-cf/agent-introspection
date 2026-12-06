@@ -1,0 +1,435 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from agent_introspection.analysis.ast_metrics import (
+    analyze_source,
+    detect_language,
+    diff_file_snapshots,
+    is_test_file,
+)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/app.py", "python"),
+        ("stubs/mod.pyi", "python"),
+        ("web/index.ts", "typescript"),
+        ("web/App.tsx", "typescript"),
+        ("web/util.mts", "typescript"),
+        ("web/legacy.js", "javascript"),
+        ("web/view.jsx", "javascript"),
+        ("cmd/server.go", "go"),
+        ("scripts/build.sh", "shell"),
+        ("migrations/001.sql", "sql"),
+        ("docs/README.md", "markdown"),
+        ("assets/logo.png", "unknown"),
+    ],
+)
+def test_detect_language(path: str, expected: str) -> None:
+    assert detect_language(path) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("tests/unit/helper.py", True),
+        ("pkg/test_parser.py", True),
+        ("pkg/parser_test.py", True),
+        ("src/parser.py", False),
+        ("web/widget.test.ts", True),
+        ("web/widget.test.tsx", True),
+        ("web/widget.spec.js", True),
+        ("web/__tests__/helper.ts", True),
+        ("web/widget.ts", False),
+        ("pkg/worker_test.go", True),
+        ("pkg/worker.go", False),
+        ("docs/test_plan.md", False),
+    ],
+)
+def test_is_test_file(path: str, expected: bool) -> None:
+    assert is_test_file(path) is expected
+
+
+def test_python_prod_golden_metrics() -> None:
+    source = """\
+import os
+from typing import Any, cast
+
+__all__ = ["compute", "Processor"]
+
+
+def compute(items: list[Any], limit: int, flag: bool = False) -> int:
+    # Check nested control flow for cognitive weighting
+    total = 0
+    if limit > 0 and flag:
+        for item in items:
+            if item > 10:
+                total += cast(int, item)  # type: ignore[arg-type]
+            elif item < 0:
+                total -= 1
+            else:
+                total += 1
+    try:
+        return total if total > 0 else 0
+    except ValueError:
+        pass
+    return 0
+
+
+class Processor:
+    def run(self, value: int) -> int:
+        try:
+            match value:
+                case 0:
+                    return 0
+                case _:
+                    return value  # noqa: RET504
+        except RuntimeError:
+            ...
+        return -1
+
+    def _private(self) -> None:
+        return None
+"""
+    snap = analyze_source("src/compute.py", source)
+    assert snap.language == "python"
+    assert snap.is_test_file is False
+    assert snap.parse_error is False
+    assert snap.import_fanout == 2
+    assert snap.export_count == 2
+    assert snap.type_escapes == 4  # Any + cast + type: ignore + noqa
+    assert snap.swallowed_catches == 2  # pass + Ellipsis
+
+    by_name = {sym.qualified_name: sym for sym in snap.symbols}
+    assert set(by_name) == {"compute", "Processor", "Processor.run", "Processor._private"}
+
+    compute = by_name["compute"]
+    assert compute.kind == "function"
+    assert compute.param_count == 3
+    assert compute.max_nesting_depth == 3
+    assert compute.return_count == 2
+    assert compute.type_escapes == 3  # Any + cast + type: ignore
+    assert compute.swallowed_catches == 1
+    # Cognitive is nesting-weighted: if(1)+and(1)+for(2)+if(3)+elif(1)+else(1)+ternary(2)+except(1)
+    assert compute.cyclomatic_complexity == 8
+    assert compute.cognitive_complexity == 12
+    assert compute.cognitive_complexity > compute.cyclomatic_complexity
+
+    proc = by_name["Processor"]
+    assert proc.kind == "class"
+    assert proc.method_count == 2
+    assert by_name["Processor.run"].param_count == 1  # excludes self
+    assert by_name["Processor.run"].swallowed_catches == 1
+    assert by_name["Processor._private"].is_exported is False
+    assert json.loads(json.dumps(snap.to_dict()))["language"] == "python"
+
+
+def test_python_parse_error_fallback() -> None:
+    snap = analyze_source("src/broken.py", "def bad(:\n    pass  # type: ignore\n")
+    assert snap.parse_error is True
+    assert snap.sloc == 2
+    assert snap.type_escapes == 1
+    assert snap.symbols == ()
+
+
+def test_python_test_quality_golden() -> None:
+    source = """\
+import asyncio
+import time
+from unittest.mock import MagicMock, patch
+import pytest
+from pkg.core import _internal_helper, public_api
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODE", "test")
+    return tmp_path
+
+
+@pytest.mark.usefixtures("client")
+def test_with_mocks_and_sleep(monkeypatch, tmp_path):
+    monkeypatch.setattr("pkg.core.FLAG", True)
+    mock_obj = MagicMock()
+    time.sleep(0.01)
+    if mock_obj:
+        for i in range(2):
+            assert _internal_helper(i) == i
+    with pytest.raises(ValueError):
+        public_api(-1)
+
+
+@pytest.mark.skip(reason="flaky")
+def test_zero_assertions():
+    asyncio.sleep(0)
+
+
+@pytest.mark.xfail
+def test_with_patch():
+    with patch("pkg.core.public_api"):
+        assert True
+"""
+    snap = analyze_source("tests/test_core.py", source)
+    assert snap.is_test_file is True
+    tq = snap.test_quality
+    assert tq is not None
+    assert tq.test_count == 3
+    assert tq.assertion_count == 3  # 2 assert + 1 pytest.raises
+    assert tq.zero_assertion_tests == 1
+    assert tq.in_test_control_flow == 2  # if + for
+    assert tq.fixture_depth == 3  # 2 params + 1 usefixtures
+    assert tq.mock_count == 4  # monkeypatch.setenv + setattr + MagicMock + patch
+    assert tq.mock_to_assertion_ratio == round(4 / 3, 4)
+    assert tq.private_symbol_imports == 1  # _internal_helper
+    assert tq.skip_xfail_count == 2  # skip + xfail
+    assert tq.sleep_wait_markers == 2  # time.sleep + asyncio.sleep
+
+
+def test_typescript_prod_and_test_golden() -> None:
+    prod_source = """\
+import { readFile } from "node:fs";
+import path from "node:path";
+
+export class Router {
+  handle(req: any, retries: number): string {
+    // String with fake braces: "if (x) { return }}} "
+    if (req && retries > 0) {
+      for (let i = 0; i < retries; i++) {
+        if (i === 1) {
+          return path.basename(req as any);
+        }
+      }
+    }
+    try {
+      return readFile ? "ok" : "no";
+    } catch (err) {
+    }
+    return "fallback";
+  }
+}
+
+export const transform = (input: string, factor: number): number => {
+  // @ts-ignore
+  return input.length * factor;
+};
+
+export const identity = (x: number): number => x;
+"""
+    snap = analyze_source("web/router.ts", prod_source)
+    assert snap.language == "typescript"
+    assert snap.is_test_file is False
+    assert snap.import_fanout == 2
+    assert snap.export_count == 3
+    assert snap.type_escapes == 3  # : any, as any, @ts-ignore
+    assert snap.swallowed_catches == 1
+
+    by_name = {sym.qualified_name: sym for sym in snap.symbols}
+    assert set(by_name) == {"Router", "Router.handle", "transform", "identity"}
+    assert by_name["Router"].method_count == 1
+    handle = by_name["Router.handle"]
+    assert handle.param_count == 2
+    assert handle.max_nesting_depth == 3
+    assert handle.cognitive_complexity > handle.cyclomatic_complexity
+    assert handle.return_count == 3
+    assert handle.swallowed_catches == 1
+    assert by_name["transform"].param_count == 2
+    assert by_name["transform"].type_escapes == 1
+    assert by_name["identity"].param_count == 1
+
+    test_source = """\
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { _internalReset, transform } from "./router";
+
+describe("router", () => {
+  beforeEach(() => {
+    _internalReset();
+  });
+
+  it("transforms input", () => {
+    const fn = vi.fn();
+    vi.spyOn(console, "log");
+    if (fn) {
+      expect(transform("ab", 2)).toBe(4);
+    }
+  });
+
+  it.skip("empty smoke test", () => {
+    setTimeout(() => {}, 10);
+  });
+});
+"""
+    ts_test = analyze_source("web/__tests__/router.test.ts", test_source)
+    assert ts_test.is_test_file is True
+    tq = ts_test.test_quality
+    assert tq is not None
+    assert tq.test_count == 2
+    assert tq.assertion_count == 1
+    assert tq.zero_assertion_tests == 1
+    assert tq.in_test_control_flow == 1
+    assert tq.fixture_depth == 2  # 1 describe + 1 beforeEach
+    assert tq.mock_count == 2  # vi.fn + vi.spyOn
+    assert tq.mock_to_assertion_ratio == pytest.approx(2.0)
+    assert tq.private_symbol_imports == 1
+    assert tq.skip_xfail_count == 1
+    assert tq.sleep_wait_markers == 1
+
+
+def test_go_prod_and_test_golden() -> None:
+    prod_source = """\
+package worker
+
+import (
+    "context"
+    "errors"
+)
+
+type Engine struct {
+    name string
+}
+
+//nolint:cyclop
+func (e *Engine) Run(ctx context.Context, a, b int) error {
+    items := []int{a, b}
+    for _, v := range items {
+        if v > 0 && a != b {
+            if v > 10 {
+                return errors.New("too big")
+            }
+        }
+    }
+    _ = helper(ctx)
+    return nil
+}
+
+func helper(ctx context.Context) error {
+    val, _ := parse(ctx)
+    if val == 0 {
+        return nil
+    }
+    return nil
+}
+"""
+    snap = analyze_source("pkg/worker.go", prod_source)
+    assert snap.language == "go"
+    assert snap.is_test_file is False
+    assert snap.import_fanout == 2
+    assert snap.export_count == 2  # Engine + Engine.Run
+    assert snap.type_escapes == 1  # nolint
+    assert snap.swallowed_catches == 2  # `_ = helper(ctx)` and `val, _ := parse(ctx)`; not range!
+
+    by_name = {sym.qualified_name: sym for sym in snap.symbols}
+    assert set(by_name) == {"Engine", "Engine.Run", "helper"}
+    assert by_name["Engine"].method_count == 1
+    run_sym = by_name["Engine.Run"]
+    assert run_sym.kind == "method"
+    assert run_sym.param_count == 3
+    assert run_sym.max_nesting_depth == 3
+    assert run_sym.cognitive_complexity > run_sym.cyclomatic_complexity
+    assert run_sym.swallowed_catches == 1
+    assert by_name["helper"].is_exported is False
+
+    test_source = """\
+package worker
+
+import (
+    "testing"
+    "time"
+)
+
+func TestEngineRun(t *testing.T) {
+    t.Helper()
+    mockClient := NewMockClient()
+    if mockClient != nil {
+        t.Errorf("unexpected")
+    }
+}
+
+func TestEngineSkip(t *testing.T) {
+    t.Skip("pending")
+    time.Sleep(10 * time.Millisecond)
+}
+"""
+    go_test = analyze_source("pkg/worker_test.go", test_source)
+    assert go_test.is_test_file is True
+    tq = go_test.test_quality
+    assert tq is not None
+    assert tq.test_count == 2
+    assert tq.assertion_count == 1
+    assert tq.zero_assertion_tests == 1
+    assert tq.in_test_control_flow == 1
+    assert tq.fixture_depth == 1
+    assert tq.mock_count == 1
+    assert tq.mock_to_assertion_ratio == pytest.approx(1.0)
+    assert tq.skip_xfail_count == 1
+    assert tq.sleep_wait_markers == 1
+
+
+def test_lightweight_shell_sql_markdown() -> None:
+    sh = analyze_source("scripts/run.sh", "# comment\nsetup() {\n  echo hi\n}\n")
+    assert sh.language == "shell"
+    assert sh.sloc == 3
+    assert [s.qualified_name for s in sh.symbols] == ["setup"]
+
+    sql = analyze_source(
+        "sql/views.sql",
+        "-- header\nCREATE OR REPLACE VIEW daily_metrics AS\nSELECT 1;\n",
+    )
+    assert sql.language == "sql"
+    assert sql.sloc == 2
+    assert [s.qualified_name for s in sql.symbols] == ["daily_metrics"]
+
+    md = analyze_source("docs/guide.md", "# Title\n\nBody text.\n## Details\n")
+    assert md.language == "markdown"
+    assert md.sloc == 3
+    assert [s.qualified_name for s in md.symbols] == ["Title", "Details"]
+
+
+def test_diff_file_snapshots_created_modified_deleted() -> None:
+    v1 = analyze_source(
+        "src/mod.py",
+        "def keep(x: int) -> int:\n    return x\n\n"
+        "def grow(x: int) -> int:\n    return x + 1\n\n"
+        "def remove_me() -> int:\n    return 0\n",
+    )
+    v2 = analyze_source(
+        "src/mod.py",
+        "def keep(x: int) -> int:\n    return x\n\n"
+        "def grow(x: int) -> int:\n"
+        "    if x > 0:\n"
+        "        for i in range(x):\n"
+        "            if i > 2:\n"
+        "                return i  # type: ignore\n"
+        "    return 0\n\n"
+        "def brand_new() -> int:\n    return 42\n",
+    )
+
+    created = diff_file_snapshots(None, v1)
+    assert len(created) == 3
+    assert all(d.change_type == "created" and d.before_sloc is None for d in created)
+
+    modified_deltas = {d.qualified_name: d for d in diff_file_snapshots(v1, v2)}
+    assert "keep" not in modified_deltas  # unchanged symbol omitted
+    assert set(modified_deltas) == {"grow", "brand_new", "remove_me"}
+
+    grow = modified_deltas["grow"]
+    assert grow.change_type == "modified"
+    assert grow.before_sloc == 2
+    assert grow.after_sloc == 6
+    assert grow.delta_sloc == 4
+    assert grow.before_cognitive == 0
+    assert grow.after_cognitive == 6
+    assert grow.delta_cognitive == 6
+    assert grow.delta_type_escapes == 1
+
+    assert modified_deltas["brand_new"].change_type == "created"
+    assert modified_deltas["remove_me"].change_type == "deleted"
+    assert modified_deltas["remove_me"].after_sloc is None
+    assert modified_deltas["remove_me"].delta_sloc == -2
+
+    deleted_all = diff_file_snapshots(v1, None)
+    assert all(d.change_type == "deleted" for d in deleted_all)
+    assert diff_file_snapshots(None, None) == []

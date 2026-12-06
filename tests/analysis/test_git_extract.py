@@ -1,0 +1,456 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from agent_introspection.analysis.git_extract import (
+    build_cochange_graph,
+    classify_comments,
+    classify_commit_kind,
+    detect_forgotten_siblings,
+    extract_repo_commits,
+    match_commit_to_session,
+)
+
+# ---------------------------------------------------------------------------
+# T1 unit tests (in-process, zero subprocesses)
+# ---------------------------------------------------------------------------
+
+
+def test_classify_comments_python_and_ts_and_go() -> None:
+    py_lines = [
+        "x = 'not # a comment'",
+        "# Invariant: caller holds the bucket lock before mutating state",
+        "# TODO: replace linear scan with index lookup",
+        "value = compute(x)  # type: ignore[arg-type]",
+        "# Step 1: validate input",
+        "# ----------------",
+        "y = x + 1  # noqa: E501",
+    ]
+    assert classify_comments(py_lines, "python") == {
+        "doc_or_explanatory": 1,
+        "todo_fixme_hack": 1,
+        "suppression_bypass": 2,
+        "narration_boilerplate": 2,
+    }
+
+    ts_lines = [
+        "const url = 'https://example.com//not-a-comment';",
+        "// @ts-expect-error legacy payload",
+        "// FIXME: narrow union before release",
+        "// Helper function for formatting",
+        "/* Preserves UTC ordering across DST boundaries */",
+    ]
+    assert classify_comments(ts_lines, "typescript") == {
+        "doc_or_explanatory": 1,
+        "todo_fixme_hack": 1,
+        "suppression_bypass": 1,
+        "narration_boilerplate": 1,
+    }
+
+    go_lines = [
+        "//nolint:errcheck",
+        "// HACK: temporary bridge for v1 clients",
+        "// Returns the normalized bucket path.",
+    ]
+    assert classify_comments(go_lines, "go") == {
+        "doc_or_explanatory": 1,
+        "todo_fixme_hack": 1,
+        "suppression_bypass": 1,
+        "narration_boilerplate": 0,
+    }
+
+    sql_lines = ["-- Retention window matches ClickHouse TTL", "-- TODO: partition by month"]
+    assert classify_comments(sql_lines, "sql")["doc_or_explanatory"] == 1
+    assert classify_comments(sql_lines, "sql")["todo_fixme_hack"] == 1
+
+    md_lines = ["<!-- TODO: expand examples -->", "# Heading"]
+    assert classify_comments(md_lines, "markdown")["todo_fixme_hack"] == 1
+
+
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        ('Revert "feat: add cache"', "revert"),
+        ("revert: undo bad migration", "revert"),
+        ("fixup! feat: add cache", "fixup"),
+        ("squash! refactor parser", "fixup"),
+        ("amend! tweak query", "fixup"),
+        ("fix: handle empty diff", "fix"),
+        ("fix(ast)!: guard zero division", "fix"),
+        ("feat: add AST metrics", "regular"),
+        ("chore: bump lockfile", "regular"),
+    ],
+)
+def test_classify_commit_kind(subject: str, expected: str) -> None:
+    assert classify_commit_kind(subject) == expected
+
+
+def test_match_commit_to_session() -> None:
+    windows = [
+        {
+            "session_id": "sess-a",
+            "start_ts": "2026-10-01T10:00:00Z",
+            "end_ts": "2026-10-01T10:30:00Z",
+            "edited_files": ["/workspace/repo/src/calc.py"],
+        },
+        {
+            "session_id": "sess-b",
+            "start_ts": "2026-10-01T10:05:00Z",
+            "end_ts": "2026-10-01T10:35:00Z",
+            "targets": ["src/calc.py", "tests/test_calc.py"],
+        },
+    ]
+
+    # Higher file overlap wins cleanly
+    sid, mode = match_commit_to_session(
+        "2026-10-01T10:20:00Z",
+        ["src/calc.py", "tests/test_calc.py"],
+        windows,
+    )
+    assert (sid, mode) == ("sess-b", "agent_matched")
+
+    # Single file inside grace window after session end still matches
+    sid2, mode2 = match_commit_to_session(
+        "2026-10-01T10:32:00Z",
+        ["./src/calc.py"],
+        [windows[0]],
+    )
+    assert (sid2, mode2) == ("sess-a", "agent_matched")
+
+    # Outside time window -> unmatched
+    assert match_commit_to_session("2026-10-01T12:00:00Z", ["src/calc.py"], windows) == (
+        None,
+        "unmatched_commit",
+    )
+
+    # No file overlap -> unmatched
+    assert match_commit_to_session("2026-10-01T10:15:00Z", ["README.md"], windows) == (
+        None,
+        "unmatched_commit",
+    )
+
+    # Bad timestamp -> unmatched
+    assert match_commit_to_session("not-a-timestamp", ["src/calc.py"], windows) == (
+        None,
+        "unmatched_commit",
+    )
+
+
+def test_detect_forgotten_siblings() -> None:
+    graph = {
+        "src/app.py": (
+            ("tests/test_app.py", 0.85, 6),
+            ("docs/app.md", 0.6, 4),
+        ),
+        "src/util.py": (("tests/test_app.py", 0.7, 4),),
+    }
+
+    # Touching both src/app.py and src/util.py omits tests/test_app.py (deduped to 0.85) & docs
+    omissions = detect_forgotten_siblings(["src/app.py", "src/util.py"], graph)
+    assert omissions == [
+        {
+            "file_path": "src/app.py",
+            "omitted_sibling": "tests/test_app.py",
+            "confidence": 0.85,
+            "support": 6,
+        },
+        {
+            "file_path": "src/app.py",
+            "omitted_sibling": "docs/app.md",
+            "confidence": 0.6,
+            "support": 4,
+        },
+    ]
+
+    # When both siblings are touched, nothing is flagged for them
+    assert detect_forgotten_siblings(
+        ["src/app.py", "tests/test_app.py", "docs/app.md"], graph
+    ) == ([])
+
+
+# ---------------------------------------------------------------------------
+# T2 boundary test (synthetic local git repository)
+# ---------------------------------------------------------------------------
+
+
+def _git_env(commit_iso: str | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    if commit_iso is not None:
+        env["GIT_AUTHOR_DATE"] = commit_iso
+        env["GIT_COMMITTER_DATE"] = commit_iso
+    return env
+
+
+def _git(repo: Path, *args: str, commit_iso: str | None = None) -> str:
+    res = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        env=_git_env(commit_iso),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return res.stdout.strip()
+
+
+def _write(repo: Path, rel: str, content: str) -> None:
+    target = repo / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+def _commit(repo: Path, message: str, iso_ts: str) -> str:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message, commit_iso=iso_ts)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+_SECRET_MARKER = "RAW_CODE_SENTINEL_DO_NOT_LEAK_98765"
+
+
+def _seed_initial_files(repo: Path) -> str:
+    _write(
+        repo,
+        "src/calc.py",
+        f'def score(n: int) -> int:\n    """{_SECRET_MARKER}"""\n    return n\n',
+    )
+    _write(
+        repo,
+        "tests/test_calc.py",
+        "from src.calc import score\n\ndef test_score():\n    assert score(2) == 2\n",
+    )
+    _write(
+        repo,
+        "web/app.ts",
+        "export function doubleVal(x: number): number {\n  return x * 2;\n}\n",
+    )
+    _write(
+        repo,
+        "web/app.test.ts",
+        'import { it, expect } from "vitest";\n'
+        'import { doubleVal } from "./app";\n'
+        'it("doubles", () => {\n  expect(doubleVal(2)).toBe(4);\n});\n',
+    )
+    _write(repo, "pkg/worker.go", "package worker\n\nfunc Run(n int) int {\n\treturn n\n}\n")
+    _write(
+        repo,
+        "pkg/worker_test.go",
+        'package worker\n\nimport "testing"\n\n'
+        'func TestRun(t *testing.T) {\n\tif Run(1) != 1 {\n\t\tt.Errorf("bad")\n\t}\n}\n',
+    )
+    return _commit(repo, "feat: initial scaffold", "2026-10-01T10:00:00Z")
+
+
+def _build_synthetic_repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    repo = tmp_path / "sample-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Test Author")
+    _git(repo, "config", "user.email", "test@example.com")
+
+    shas: dict[str, str] = {"c1": _seed_initial_files(repo)}
+
+    # Commit 2: co-edit calc.py + test_calc.py (support=2)
+    _write(
+        repo,
+        "src/calc.py",
+        "def score(n: int) -> int:\n"
+        "    # TODO: tune weighting\n"
+        "    if n > 0:\n"
+        "        for i in range(n):\n"
+        "            if i > 1:\n"
+        "                return i  # type: ignore\n"
+        "    return 0\n",
+    )
+    _write(
+        repo,
+        "tests/test_calc.py",
+        "import time\n"
+        "from unittest.mock import MagicMock\n"
+        "from src.calc import score\n\n"
+        "def test_score():\n"
+        "    _ = MagicMock()\n"
+        "    time.sleep(0)\n"
+        "    assert score(3) == 2\n",
+    )
+    shas["c2"] = _commit(repo, "feat: nested scoring logic", "2026-10-02T11:00:00Z")
+
+    # Commit 3: co-edit calc.py + test_calc.py (support=3)
+    _write(
+        repo,
+        "src/calc.py",
+        "def score(n: int) -> int:\n"
+        "    # TODO: tune weighting\n"
+        "    # Step 1: handle non-positive inputs\n"
+        "    if n <= 0:\n"
+        "        return 0\n"
+        "    for i in range(n):\n"
+        "        if i > 1:\n"
+        "            return i  # type: ignore\n"
+        "    return n\n",
+    )
+    _write(
+        repo,
+        "tests/test_calc.py",
+        "import time\n"
+        "from unittest.mock import MagicMock\n"
+        "from src.calc import score\n\n"
+        "def test_score():\n"
+        "    _ = MagicMock()\n"
+        "    time.sleep(0)\n"
+        "    assert score(0) == 0\n"
+        "    assert score(3) == 2\n",
+    )
+    shas["c3"] = _commit(repo, "fix(calc): guard zero input", "2026-10-03T12:00:00Z")
+
+    # Commit 4: edits calc.py WITHOUT tests/test_calc.py (forgotten sibling!) + TS + Go
+    _write(
+        repo,
+        "src/calc.py",
+        "def score(n: int) -> int:\n"
+        "    # Guard against negative values\n"
+        "    if n <= 0:\n"
+        "        return 0\n"
+        "    return n + 1\n",
+    )
+    _write(
+        repo,
+        "web/app.ts",
+        "export function doubleVal(x: any): number {\n"
+        "  // @ts-ignore\n"
+        "  if (x > 0) {\n"
+        "    return x * 2;\n"
+        "  }\n"
+        "  return 0;\n"
+        "}\n",
+    )
+    _write(
+        repo,
+        "pkg/worker.go",
+        "package worker\n\n//nolint:revive\nfunc Run(n int) int {\n"
+        "\tif n > 0 {\n\t\treturn n + 1\n\t}\n\treturn 0\n}\n",
+    )
+    shas["c4"] = _commit(repo, "feat: simplify calc and update web/go", "2026-10-04T13:00:00Z")
+
+    # Commit 5: fixup commit
+    _write(
+        repo,
+        "web/app.ts",
+        "export function doubleVal(x: number): number {\n  return x > 0 ? x * 2 : 0;\n}\n",
+    )
+    shas["c5"] = _commit(
+        repo, "fixup! feat: simplify calc and update web/go", "2026-10-05T14:00:00Z"
+    )
+
+    # Commit 6: revert commit
+    _write(repo, "src/calc.py", "def score(n: int) -> int:\n    return n\n")
+    shas["c6"] = _commit(
+        repo,
+        'Revert "feat: simplify calc and update web/go"',
+        "2026-10-06T15:00:00Z",
+    )
+    return repo, shas
+
+
+@pytest.mark.boundary
+def test_extract_repo_commits_end_to_end(tmp_path: Path) -> None:
+    repo, shas = _build_synthetic_repo(tmp_path)
+
+    graph = build_cochange_graph(repo, days=90, min_support=3, min_confidence=0.5)
+    assert "src/calc.py" in graph
+    assert any(sib == "tests/test_calc.py" and sup == 3 for sib, _, sup in graph["src/calc.py"])
+
+    session_windows = [
+        {
+            "session_id": "sess-calc-2",
+            "start_ts": "2026-10-02T10:50:00Z",
+            "end_ts": "2026-10-02T11:05:00Z",
+            "edited_files": [str(repo / "src/calc.py"), str(repo / "tests/test_calc.py")],
+        },
+        {
+            "session_id": "sess-calc-4",
+            "start_ts": "2026-10-04T12:55:00Z",
+            "end_ts": "2026-10-04T13:02:00Z",
+            "edited_files": ["src/calc.py", "web/app.ts"],
+        },
+    ]
+
+    result = extract_repo_commits(
+        repo,
+        "sample-bucket",
+        session_windows=session_windows,
+        max_commits=50,
+    )
+    assert _SECRET_MARKER not in json.dumps(result)  # P5 privacy invariant: zero raw code bodies!
+    assert result["project_bucket"] == "sample-bucket"
+    assert result["commit_count"] == 6
+    assert result["cochange_edges"] >= 2
+
+    by_sha = {c["commit_sha"]: c for c in result["commits"]}
+    assert set(by_sha) == set(shas.values())
+
+    # Session matching
+    assert (by_sha[shas["c2"]]["session_id"], by_sha[shas["c2"]]["commit_author_mode"]) == (
+        "sess-calc-2",
+        "agent_matched",
+    )
+    assert (by_sha[shas["c4"]]["session_id"], by_sha[shas["c4"]]["commit_author_mode"]) == (
+        "sess-calc-4",
+        "agent_matched",
+    )
+    assert (by_sha[shas["c1"]]["session_id"], by_sha[shas["c1"]]["commit_author_mode"]) == (
+        None,
+        "unmatched_commit",
+    )
+
+    # AE-10 comments, diff lines, and forgotten siblings
+    assert by_sha[shas["c2"]]["comments_added"]["todo_fixme_hack"] == 1
+    assert by_sha[shas["c2"]]["comments_added"]["suppression_bypass"] == 1
+    assert by_sha[shas["c3"]]["comments_added"]["narration_boilerplate"] == 1
+    assert by_sha[shas["c4"]]["comments_added"]["doc_or_explanatory"] == 1
+    assert by_sha[shas["c2"]]["lines_added"] > 0
+    assert by_sha[shas["c2"]]["forgotten_siblings"] == []
+    assert "tests/test_calc.py" in {
+        row["omitted_sibling"] for row in by_sha[shas["c4"]]["forgotten_siblings"]
+    }
+
+    # AE-11 commit kinds (fix, fixup, revert)
+    assert by_sha[shas["c3"]]["commit_kind"] == "fix"
+    assert by_sha[shas["c5"]]["commit_kind"] == "fixup"
+    assert by_sha[shas["c5"]]["is_fixup"] is True
+    assert by_sha[shas["c6"]]["commit_kind"] == "revert"
+    assert by_sha[shas["c6"]]["is_revert"] is True
+
+    # AE-15 symbol deltas & test quality deltas across Python, TS, and Go
+    assert {"python", "typescript", "go"}.issubset({d["language"] for d in result["symbol_deltas"]})
+    c2_score = next(
+        d
+        for d in result["symbol_deltas"]
+        if d["commit_sha"] == shas["c2"] and d["qualified_name"] == "score"
+    )
+    assert c2_score["change_type"] == "modified"
+    assert c2_score["delta_cognitive"] > 0
+    assert c2_score["delta_type_escapes"] == 1
+
+    assert {t["language"] for t in result["test_deltas"]} == {"python", "typescript", "go"}
+    c2_test = next(
+        t
+        for t in result["test_deltas"]
+        if t["commit_sha"] == shas["c2"] and t["file_path"] == "tests/test_calc.py"
+    )
+    assert c2_test["change_type"] == "modified"
+    assert c2_test["delta_mock_count"] == 1
+    assert c2_test["delta_sleep_wait_markers"] == 1
+
+    windowed = extract_repo_commits(
+        repo,
+        "sample-bucket",
+        since="2026-10-04T00:00:00Z",
+        until="2026-10-05T23:59:59Z",
+    )
+    assert {c["commit_sha"] for c in windowed["commits"]} == {shas["c4"], shas["c5"]}
