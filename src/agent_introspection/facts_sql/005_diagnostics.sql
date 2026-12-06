@@ -237,7 +237,8 @@ WITH
                 task_id,
                 ts AS episode_start_ts,
                 is_failed,
-                prev_failed,
+                last_fail_seq,
+                last_success_seq,
                 next_success_ts
             FROM (
                 SELECT
@@ -245,19 +246,20 @@ WITH
                     task_id,
                     ts,
                     call_id,
-                    toUInt8(outcome IN ('failed', 'aborted', 'policy_blocked')) AS is_failed,
-                    lagInFrame(
-                        toUInt8(outcome IN ('failed', 'aborted', 'policy_blocked')),
-                        1,
-                        toUInt8(0)
-                    ) OVER (
+                    is_failed,
+                    max(if(is_failed = 1, row_seq, toUInt64(0))) OVER (
                         PARTITION BY harness, task_id
                         ORDER BY ts, call_id
-                        ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
-                    ) AS prev_failed,
+                        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                    ) AS last_fail_seq,
+                    max(if(is_succeeded = 1, row_seq, toUInt64(0))) OVER (
+                        PARTITION BY harness, task_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                    ) AS last_success_seq,
                     min(
                         if(
-                            outcome = 'succeeded',
+                            is_succeeded = 1,
                             toNullable(ts),
                             CAST(NULL, 'Nullable(DateTime64(9, ''UTC''))')
                         )
@@ -266,10 +268,23 @@ WITH
                         ORDER BY ts, call_id
                         ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING
                     ) AS next_success_ts
-                FROM introspection.tool_calls_snapshot
-                WHERE task_id != ''
+                FROM (
+                    SELECT
+                        harness,
+                        task_id,
+                        ts,
+                        call_id,
+                        toUInt8(outcome IN ('failed', 'aborted', 'policy_blocked')) AS is_failed,
+                        toUInt8(outcome = 'succeeded') AS is_succeeded,
+                        row_number() OVER (
+                            PARTITION BY harness, task_id
+                            ORDER BY ts, call_id
+                        ) AS row_seq
+                    FROM introspection.tool_calls_snapshot
+                    WHERE task_id != ''
+                )
             )
-            WHERE is_failed = 1 AND prev_failed = 0
+            WHERE is_failed = 1 AND last_fail_seq <= last_success_seq
         ) AS ep
         INNER JOIN task_windows AS w
             ON w.harness = ep.harness AND w.task_id = ep.task_id

@@ -633,16 +633,32 @@ WITH
         WHERE r.harness = 'claude-code' AND r.name = 'claude_code.llm_request'
         GROUP BY r.trace_id
     ),
+    claude_subagent_spans AS (
+        SELECT
+            span_id,
+            anyIf(attrs_string['agent_id'], attrs_string['agent_id'] != '') AS span_agent_id
+        FROM introspection.spans FINAL
+        WHERE harness = 'claude-code'
+            AND name = 'claude_code.llm_request'
+            AND attrs_string['agent_id'] != ''
+        GROUP BY span_id
+    ),
     claude_prompts AS (
         SELECT
-            trace_id,
-            anyIf(attrs_string['prompt.id'], attrs_string['prompt.id'] != '') AS prompt_id,
-            anyIf(attrs_string['speed'], attrs_string['agent_id'] = '' AND attrs_string['speed'] != '') AS log_speed
-        FROM introspection.logs FINAL
-        WHERE harness = 'claude-code'
-            AND event_name = 'api_request'
-            AND (attrs_string['prompt.id'] != '' OR attrs_string['speed'] != '')
-        GROUP BY trace_id
+            l.trace_id AS trace_id,
+            anyIf(l.attrs_string['prompt.id'], l.attrs_string['prompt.id'] != '') AS prompt_id,
+            anyIf(
+                l.attrs_string['speed'],
+                l.attrs_string['agent_id'] = ''
+                    AND coalesce(cs.span_agent_id, '') = ''
+                    AND l.attrs_string['speed'] != ''
+            ) AS log_speed
+        FROM introspection.logs AS l FINAL
+        LEFT JOIN claude_subagent_spans AS cs ON cs.span_id = l.span_id
+        WHERE l.harness = 'claude-code'
+            AND l.event_name = 'api_request'
+            AND (l.attrs_string['prompt.id'] != '' OR l.attrs_string['speed'] != '')
+        GROUP BY l.trace_id
     ),
     claude_hooks AS (
         SELECT

@@ -989,6 +989,23 @@ def test_verify_depth_source_freshness_and_typecheck_scenarios(
     assert verified == expected_verified
 
 
+def test_claude_prompts_resolves_span_subagent_before_selecting_log_speed() -> None:
+    sql = _view_sql("003_views.sql", "task_outcomes")
+    assert "claude_subagent_spans AS (" in sql
+    prompts_block = sql.split("claude_prompts AS (")[1].split("claude_hooks AS (")[0]
+    assert "LEFT JOIN claude_subagent_spans AS cs ON cs.span_id = l.span_id" in prompts_block
+    assert "coalesce(cs.span_agent_id, '') = ''" in prompts_block
+
+
+def test_task_failure_episodes_stays_open_across_unknown_tool_outcomes() -> None:
+    sql = _view_sql("005_diagnostics.sql", "task_diagnostics")
+    ep_block = sql.split("task_failure_episodes AS (")[1].split("task_usage_stats AS (")[0]
+    assert "last_fail_seq" in ep_block
+    assert "last_success_seq" in ep_block
+    assert "WHERE is_failed = 1 AND last_fail_seq <= last_success_seq" in ep_block
+    assert "lagInFrame" not in ep_block
+
+
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
 
 
