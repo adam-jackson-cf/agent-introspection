@@ -1,0 +1,451 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import random
+import time
+
+import pytest
+
+from agent_introspection.error_clustering import (
+    ErrorRecord,
+    cluster_error_signatures,
+    normalize_signature,
+    sanitize_exemplar,
+    summarize_error_clusters,
+)
+
+
+def _sample_groundhog_records() -> list[ErrorRecord]:
+    return [
+        # Family 1: EADDRINUSE across different ports, hosts, and PIDs
+        ErrorRecord(
+            signature="Error: listen EADDRINUSE: address already in use 127.0.0.1:8080 (pid 41234)",
+            count=4,
+            command_head="bun",
+            harness="codex",
+            project_bucket="agent-introspection",
+        ),
+        ErrorRecord(
+            signature="Error: listen EADDRINUSE: address already in use 0.0.0.0:3000 (pid 99102)",
+            count=3,
+            command_head="bun",
+            harness="claude-code",
+            project_bucket="raidar",
+        ),
+        ErrorRecord(
+            signature="Error: listen EADDRINUSE: address already in use :::5173 (pid 10203)",
+            count=2,
+            command_head="vite",
+            harness="omp",
+            project_bucket="agent-introspection",
+        ),
+        # Family 2: ModuleNotFoundError across different files and line numbers
+        ErrorRecord(
+            signature=(
+                "ModuleNotFoundError: No module named 'pydantic_settings' "
+                "at /Users/alice/Projects/app/src/config.py:42:8"
+            ),
+            count=3,
+            command_head="pytest",
+            harness="claude-code",
+            project_bucket="scout",
+        ),
+        ErrorRecord(
+            signature=(
+                "ModuleNotFoundError: No module named 'pydantic_settings' "
+                "at /Users/bob/Projects/app/src/loader.py:199:12"
+            ),
+            count=2,
+            command_head="pytest",
+            harness="codex",
+            project_bucket="scout",
+        ),
+        ErrorRecord(
+            signature=(
+                "ModuleNotFoundError: No module named 'pydantic_settings' "
+                "at /home/charlie/Projects/app/src/runner.py:7:1"
+            ),
+            count=2,
+            command_head="uv",
+            harness="omp",
+            project_bucket="factory-x-loops",
+        ),
+        # Family 3: sqlite3 database locked across different temp paths and UUIDs
+        ErrorRecord(
+            signature=(
+                "sqlite3.OperationalError: database is locked "
+                "(/tmp/pytest-of-alice/test_8812/550e8400-e29b-41d4-a716-446655440000.db)"
+            ),
+            count=5,
+            command_head="pytest",
+            harness="codex",
+            project_bucket="agent-introspection",
+        ),
+        ErrorRecord(
+            signature=(
+                "sqlite3.OperationalError: database is locked "
+                "(/var/folders/x9/abcdef123456/T/123e4567-e89b-12d3-a456-426614174000.db)"
+            ),
+            count=3,
+            command_head="pytest",
+            harness="claude-code",
+            project_bucket="agent-introspection",
+        ),
+        # Singleton noise
+        ErrorRecord(
+            signature="SyntaxError: unexpected EOF while parsing json manifest",
+            count=1,
+            command_head="python",
+            harness="codex",
+            project_bucket="scout",
+        ),
+    ]
+
+
+def test_normalize_signature_replaces_volatile_fields_and_is_idempotent() -> None:
+    raw = (
+        "2026-12-06T20:36:46.123Z Failed job 550e8400-e29b-41d4-a716-446655440000 "
+        "commit 3f9a1b2c4d5e6f708192a3b4c5d6e7f890123456 at /Users/alice/app/main.py:123:45 "
+        "line 42, col 10 on 127.0.0.1:8080 from /var/folders/ab/cdef1234/T/work.sock "
+        "pid 48291 after 500ms (0x7fff5fbff8c0)"
+    )
+    normalized = normalize_signature(raw)
+
+    assert "<TS>" in normalized
+    assert "<UUID>" in normalized
+    assert "<HEX>" in normalized
+    assert "<LINE>" in normalized
+    assert "<PORT>" in normalized
+    assert "<TMP>" in normalized
+    assert "<NUM>" in normalized
+    assert "~/" in normalized
+    assert "alice" not in normalized
+    assert "550e8400" not in normalized
+    assert "3f9a1b2c" not in normalized
+    assert "127.0.0.1" not in normalized
+    assert "48291" not in normalized
+    assert normalize_signature(normalized) == normalized
+
+
+def test_normalize_signature_preserves_domain_identifiers() -> None:
+    normalized = normalize_signature(
+        "sqlite3.OperationalError: error TS2304 in utf8 codec at app.ts(12, 34) port=5432"
+    )
+    assert "sqlite3.operationalerror" in normalized
+    assert "ts2304" in normalized
+    assert "utf8" in normalized
+    assert "(<LINE>)" in normalized
+    assert "port=<PORT>" in normalized
+
+
+def test_p5_sanitization_redacts_secrets_emails_and_home_paths() -> None:
+    cases = [
+        (
+            "Auth failed for /Users/alice/repo/app.py with Bearer sk-proj-9999abcdef1234567890",
+            ("alice", "sk-proj-9999"),
+            ("~/", "[REDACTED]"),
+        ),
+        (
+            "Git push rejected for bob.dev@example.com using ghp_1234567890abcdef1234567890abcd",
+            ("bob.dev", "example.com", "ghp_123456"),
+            ("[REDACTED]",),
+        ),
+        (
+            "AWS error AKIAIOSFODNN7EXAMPLE in /home/charlie/work/deploy.sh",
+            ("AKIAIOSFODNN7EXAMPLE", "charlie"),
+            ("~/", "[REDACTED]"),
+        ),
+        (
+            "JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789 failed",
+            ("eyJhbGci", "abc123def456"),
+            ("[REDACTED]",),
+        ),
+        (
+            "Token QWxhZGRpbjpvcGVuIHNlc2FtZTEyMzQ1Njc4OTA= rejected",
+            ("QWxhZGRpbjp",),
+            ("[REDACTED]",),
+        ),
+        (
+            "Digest 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 mismatch",
+            ("9f86d081884c7d65",),
+            ("[REDACTED]",),
+        ),
+        (
+            "api_key=supersecret987654321 password='my_secret_value' /private/Users/dana/x.py",
+            ("supersecret987654321", "my_secret_value", "dana"),
+            ("~/", "[REDACTED]"),
+        ),
+        (
+            r"Access denied C:\Users\erin\proj\cfg.toml",
+            ("erin",),
+            ("~\\",),
+        ),
+    ]
+    for raw, forbidden, required in cases:
+        exemplar = sanitize_exemplar(raw)
+        normalized = normalize_signature(raw)
+        assert len(exemplar) <= 80
+        for secret in forbidden:
+            assert secret not in exemplar
+            assert secret.lower() not in normalized
+        for expected in required:
+            assert expected in exemplar
+        assert sanitize_exemplar(exemplar) == exemplar
+
+
+def test_sanitize_exemplar_length_caps_and_validation() -> None:
+    long_sig = "RuntimeError: " + ("very_long_error_segment_" * 10)
+    capped_default = sanitize_exemplar(long_sig)
+    assert len(capped_default) == 80
+    assert capped_default.endswith("...")
+
+    capped_short = sanitize_exemplar(long_sig, max_length=20)
+    assert len(capped_short) <= 20
+    assert capped_short.endswith("...")
+
+    assert sanitize_exemplar("abcdef", max_length=3) == "abc"
+    assert sanitize_exemplar("   \t\n  ") == ""
+
+    with pytest.raises(ValueError, match="max_length"):
+        sanitize_exemplar("error", max_length=0)
+
+
+def test_groundhog_day_families_cluster_cleanly_and_stay_separated() -> None:
+    records = _sample_groundhog_records()
+    clusters = cluster_error_signatures(records, similarity_threshold=0.55, min_cluster_count=2)
+
+    assert len(clusters) == 3
+    counts = [cluster.total_count for cluster in clusters]
+    assert counts == [9, 8, 7]
+
+    by_keyword = {
+        "eaddrinuse": next(c for c in clusters if "eaddrinuse" in c.normalized_pattern),
+        "sqlite": next(c for c in clusters if "sqlite3" in c.normalized_pattern),
+        "module": next(c for c in clusters if "modulenotfounderror" in c.normalized_pattern),
+    }
+
+    eaddr = by_keyword["eaddrinuse"]
+    assert eaddr.total_count == 9
+    assert eaddr.unique_signatures == 3
+    assert eaddr.harnesses == ("claude-code", "codex", "omp")
+    assert eaddr.project_buckets == ("agent-introspection", "raidar")
+    assert "eaddrinuse" in eaddr.top_terms
+    expected_id = f"err_{hashlib.sha256(eaddr.normalized_pattern.encode('utf-8')).hexdigest()[:12]}"
+    assert eaddr.cluster_id == expected_id
+    assert len(eaddr.exemplar) <= 80
+    assert all(len(sig) <= 80 for sig in eaddr.sample_signatures)
+
+    sqlite_cluster = by_keyword["sqlite"]
+    assert sqlite_cluster.total_count == 8
+    assert sqlite_cluster.unique_signatures == 2
+    assert "sqlite3" in sqlite_cluster.top_terms or "locked" in sqlite_cluster.top_terms
+
+    module_cluster = by_keyword["module"]
+    module_norms = {
+        normalize_signature(r.signature) for r in records if "ModuleNotFoundError" in r.signature
+    }
+    assert len(module_norms) == 3  # distinct normalized patterns merged via TF-IDF + MinHash LSH
+    assert module_cluster.total_count == 7
+    assert module_cluster.unique_signatures == 3
+    assert "modulenotfounderror" in module_cluster.top_terms
+    assert all("alice" not in sig and "bob" not in sig for sig in module_cluster.sample_signatures)
+    assert "alice" not in module_cluster.exemplar
+
+
+def test_permutation_invariance_across_shuffles() -> None:
+    base = _sample_groundhog_records()
+    expected_clusters = cluster_error_signatures(base)
+    expected_summary = summarize_error_clusters(base)
+
+    permutations: list[list[ErrorRecord]] = [list(reversed(base))]
+    for seed in (7, 42, 1337, 9001):
+        shuffled = list(base)
+        random.Random(seed).shuffle(shuffled)
+        permutations.append(shuffled)
+
+    for permuted in permutations:
+        assert cluster_error_signatures(permuted) == expected_clusters
+        assert summarize_error_clusters(permuted) == expected_summary
+
+
+def test_summarize_error_clusters_json_serializable_and_coverage_math() -> None:
+    records = _sample_groundhog_records()
+    summary = summarize_error_clusters(records, min_cluster_count=2, max_clusters=2)
+
+    encoded = json.dumps(summary)
+    decoded = json.loads(encoded)
+    assert decoded == summary
+
+    assert summary["total_events"] == 25
+    assert summary["clustered_events"] == 24
+    assert summary["singleton_events"] == 1
+    assert summary["coverage_ratio"] == pytest.approx(24 / 25, abs=1e-4)
+    assert len(summary["clusters"]) == 2
+    assert summary["clusters"][0]["total_count"] == 9
+    assert summary["clusters"][1]["total_count"] == 8
+
+
+def test_scale_and_speed_over_350_synthetic_records() -> None:
+    records: list[ErrorRecord] = []
+    # 5 recurring Groundhog Day families x 60 variants = 300 records
+    for idx in range(60):
+        records.append(
+            ErrorRecord(
+                signature=(
+                    f"EADDRINUSE: address already in use 127.0.0.1:{3000 + idx} (pid {20000 + idx})"
+                ),
+                count=2,
+                harness="codex" if idx % 2 == 0 else "claude-code",
+                project_bucket="agent-introspection",
+            )
+        )
+        records.append(
+            ErrorRecord(
+                signature=(
+                    "ModuleNotFoundError: No module named 'telemetry_bridge' "
+                    f"at /Users/alice/repo/src/mod_{idx % 10}.py:{10 + idx}:4"
+                ),
+                count=1,
+                harness="claude-code",
+                project_bucket="raidar",
+            )
+        )
+        records.append(
+            ErrorRecord(
+                signature=(
+                    "sqlite3.OperationalError: database is locked "
+                    f"at /tmp/pytest-run-{idx}/cache_{idx:04x}abcd.sqlite"
+                ),
+                count=1,
+                harness="omp",
+                project_bucket="scout",
+            )
+        )
+        records.append(
+            ErrorRecord(
+                signature=(
+                    "PermissionError: operation not permitted writing "
+                    f"/var/folders/aa/{idx:08x}/T/lockfile.pid at 2026-12-06T12:{idx % 60:02d}:00Z"
+                ),
+                count=1,
+                harness="codex",
+                project_bucket="factory-x-loops",
+            )
+        )
+        records.append(
+            ErrorRecord(
+                signature=(
+                    "ConnectionRefusedError: failed dialing clickhouse on "
+                    f"localhost:{8120 + (idx % 20)} attempt {idx}"
+                ),
+                count=1,
+                harness="codex",
+                project_bucket="agent-introspection",
+            )
+        )
+    # 60 genuinely distinct singleton noise records -> 360 total records
+    vocab_a = (
+        "zlib",
+        "parquet",
+        "protobuf",
+        "kerberos",
+        "bzip",
+        "avro",
+        "msgpack",
+        "grpc",
+        "cbor",
+        "toml",
+    )
+    vocab_b = ("checksum", "handshake", "framing", "codec", "header", "trailer")
+    for idx in range(60):
+        word_a = vocab_a[idx % len(vocab_a)]
+        word_b = vocab_b[idx // len(vocab_a)]
+        # Distinct synthetic tokens so unrelated singletons do not cluster together
+        tag = hashlib.sha256(f"singleton-{idx}".encode()).hexdigest()[:12]
+        # Replace digits with letters so normalize_signature preserves distinct token identity
+        alpha_tag = "".join(chr(ord("g") + (int(ch, 16) % 16)) for ch in tag)
+        records.append(
+            ErrorRecord(
+                signature=f"{word_a}_{alpha_tag}: {word_b}_{alpha_tag[::-1]} fault",
+                count=1,
+                harness="omp",
+                project_bucket="misc",
+            )
+        )
+
+    assert len(records) == 360
+
+    start = time.perf_counter()
+    clusters = cluster_error_signatures(records, similarity_threshold=0.55, min_cluster_count=2)
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 0.5
+    assert len(clusters) == 5
+    # 60*2 + 60*1 + 60*1 + 60*1 + 60*1 = 360 clustered events across the 5 recurring families
+    assert sum(cluster.total_count for cluster in clusters) == 360
+    assert all(len(cluster.exemplar) <= 80 for cluster in clusters)
+
+
+def test_edge_cases_empty_whitespace_singletons_and_duplicates() -> None:
+    assert cluster_error_signatures([]) == []
+    empty_summary = summarize_error_clusters([])
+    assert empty_summary == {
+        "total_events": 0,
+        "clustered_events": 0,
+        "singleton_events": 0,
+        "coverage_ratio": 0.0,
+        "clusters": [],
+    }
+
+    blank_records = [
+        ErrorRecord(signature="   \n\t "),
+        ErrorRecord(signature="valid error", count=0),
+    ]
+    assert cluster_error_signatures(blank_records, min_cluster_count=1) == []
+
+    # Duplicate records aggregate counts cleanly
+    duplicates = [
+        ErrorRecord(signature="TimeoutError: request timed out", count=2, harness="codex"),
+        ErrorRecord(signature="TimeoutError: request timed out", count=3, harness="omp"),
+        ErrorRecord(signature="KeyError: missing field foo", count=1, harness="codex"),
+    ]
+    filtered = cluster_error_signatures(duplicates, min_cluster_count=2)
+    assert len(filtered) == 1
+    assert filtered[0].total_count == 5
+    assert filtered[0].unique_signatures == 1
+    assert filtered[0].harnesses == ("codex", "omp")
+
+    with_singletons = cluster_error_signatures(duplicates, min_cluster_count=1)
+    assert len(with_singletons) == 2
+
+    # Placeholder-only signatures still cluster without error
+    numeric_only = [
+        ErrorRecord(signature="12345", count=1),
+        ErrorRecord(signature="98765", count=2),
+    ]
+    numeric_clusters = cluster_error_signatures(numeric_only, min_cluster_count=2)
+    assert len(numeric_clusters) == 1
+    assert numeric_clusters[0].total_count == 3
+    assert numeric_clusters[0].normalized_pattern == "<NUM>"
+
+
+def test_validation_rejects_invalid_parameters() -> None:
+    sample = [ErrorRecord(signature="ValueError: bad input", count=2)]
+
+    for bad_threshold in (0.0, -0.5, 1.01, math.nan, math.inf, -math.inf):
+        with pytest.raises(ValueError, match="similarity_threshold"):
+            cluster_error_signatures(sample, similarity_threshold=bad_threshold)
+
+    with pytest.raises(ValueError, match="min_cluster_count"):
+        cluster_error_signatures(sample, min_cluster_count=0)
+
+    with pytest.raises(ValueError, match="max_exemplar_len"):
+        cluster_error_signatures(sample, max_exemplar_len=0)
+
+    with pytest.raises(ValueError, match="max_clusters"):
+        summarize_error_clusters(sample, max_clusters=0)
+
+    with pytest.raises(ValueError, match="count"):
+        cluster_error_signatures([ErrorRecord(signature="boom", count=-1)])
