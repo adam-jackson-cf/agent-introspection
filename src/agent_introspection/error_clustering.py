@@ -74,7 +74,10 @@ _KV_SECRET_RE = re.compile(
     r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
     r"[A-Za-z0-9_.-]*[\"']?\s*[=:]\s*)"
-    r"(?:(?:Bearer|Basic)\s+)?(?:\"[^\"]*\"|'[^']*'|[^\s,\"')]+(?<![.;]))"
+    r"(?:(?:Bearer|Basic)\s+)?"
+    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
+    r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
+    r"[^\s,\"')]+(?<![.;]))"
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
@@ -93,7 +96,10 @@ _LONG_MIXED_TOKEN_RE = re.compile(
 )
 _HOME_POSIX_RE = re.compile(r"(?:/private)?/(?:Users|home)/[^/\s;:'\",)]+")
 _HOME_ROOT_RE = re.compile(r"/root(?=$|[/\s;:'\",)])")
-_HOME_WINDOWS_RE = re.compile(r"[A-Za-z]:\\Users\\[^\\\s;:'\",)]+")
+_HOME_WINDOWS_RE = re.compile(
+    r"(?i)[A-Za-z]:(?:\\Users\\(?:[^\\/\r\n;:'\",)]+(?=\\)|[^\\/\s;:'\",)]+)|"
+    r"/Users/(?:[^\\/\r\n;:'\",)]+(?=/)|[^\\/\s;:'\",)]+))"
+)
 
 # Volatile error-field normalization regexes
 _TEMP_PATH_RE = re.compile(r"(?:/private)?/(?:tmp|var/tmp|var/folders)/[^\s'\":;,)]+")
@@ -211,9 +217,9 @@ def _redact_long_tokens(text: str) -> str:
 
 
 def _redact_home_paths(text: str) -> str:
-    redacted = _HOME_POSIX_RE.sub("~", text)
-    redacted = _HOME_ROOT_RE.sub("~", redacted)
-    return _HOME_WINDOWS_RE.sub("~", redacted)
+    redacted = _HOME_WINDOWS_RE.sub("~", text)
+    redacted = _HOME_POSIX_RE.sub("~", redacted)
+    return _HOME_ROOT_RE.sub("~", redacted)
 
 
 def _sanitize_untruncated(signature: str) -> str:
