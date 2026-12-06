@@ -185,6 +185,30 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "behavioral_regime",
     "outcome_state",
     "archetype",
+    # Facts v2 project buckets, trace USD rollup, TTL, and deterministic anchors
+    "project_bucket",
+    "bucket_class",
+    "service_tier",
+    "subagent_cost_usd",
+    "cache_creation_5m_tokens",
+    "cache_creation_1h_tokens",
+    "ended_on_failed_tool",
+    "failure_recovery_seconds",
+    "failure_recovery_tokens",
+    "zero_edit_verify_flakes",
+    "post_edit_vcs_diff",
+    "duplicate_exact_rereads",
+    "error_burst_count",
+    "has_error_burst",
+    "edit_ping_pong_count",
+    "has_edit_ping_pong",
+    "compaction_count",
+    "inferred_compaction_count",
+    "sidecar_judge_calls",
+    "sidecar_judge_seconds",
+    "sidecar_judge_cost_usd",
+    "friction_target",
+    "friction_target_next",
 )
 
 
@@ -422,8 +446,11 @@ def test_tool_calls_view_adds_seven_diagnostic_columns() -> None:
         "'test_or_lint'",
         "'edit_mismatch'",
         "'mcp_or_web'",
-        "'env_missing'",
         "'timeout_oom'",
+        "'path_not_found'",
+        "'env_missing'",
+        "'build_compile'",
+        "'runtime_or_syntax'",
         "'cli_usage'",
         "'other_error'",
     ):
@@ -435,9 +462,14 @@ def test_tool_calls_view_adds_seven_diagnostic_columns() -> None:
     assert "coalesce(exit_code, -1) IN (124, 137)" in view
     # Bare exit_code = 2 must not trigger cli_usage without text match.
     assert "coalesce(exit_code, -1) = 2" not in view
-    # no such file / enoent belongs in path_not_found for all tool families, not env_missing.
-    assert "match(failure_signature, '(?i)(no such file|enoent)')" in view
+    # path_not_found is evaluated BEFORE env_missing for all tool families.
+    err_block = view.split("AS error_category")[0].rsplit("multiIf(", 1)[1]
+    assert err_block.index("'path_not_found'") < err_block.index("'env_missing'")
+    assert err_block.index("'build_compile'") < err_block.index("'runtime_or_syntax'")
     assert "cannot find module|enoent" not in view
+    # project_bucket and bucket_class are surfaced on tool_calls.
+    assert "AS project_bucket" in view
+    assert "AS bucket_class" in view
     # CC exit_code is wired from hf.hf_exit_code, and OMP read targets strip :line_range.
     assert view.count("if(hf.hf_has_exit_code = 1, toNullable(hf.hf_exit_code)") == 2
     assert "replaceRegexpOne(t, ':[0-9]+(?:-[0-9]+)?$', '')" in view
@@ -573,7 +605,7 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
     assert "topK(1)(attrs_string['model'])" not in outcomes
     assert "r.parent_span_id = ci.interaction_span" in outcomes
     assert "r.attrs_string['agent_id'] = ''" in outcomes
-    assert "argMin(r.attrs_string['model'], r.ts)" in outcomes
+    assert "argMin(r.attrs_string['model'], r.ts)" not in outcomes
     assert "p.occurred_at > i.ts + INTERVAL 2 SECOND" in outcomes
     assert "p.prompt_id != cp.prompt_id" in outcomes
 
@@ -1065,6 +1097,8 @@ class _LabelRow:
     rework_severity: int = 0
     classifier_version: int = 2
     question_version: str = "v2"
+    friction_target: str = ""
+    friction_target_confidence: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1150,7 +1184,8 @@ class _SyntheticDataset:
             f"{row.prompt_specificity}, {float(row.prompt_specificity)}, "
             f"{row.complexity}, {float(row.complexity)}, "
             f"{row.rework_severity}, {float(row.rework_severity)}, "
-            f"{facts.sql_string(row.question_version)}"
+            f"{facts.sql_string(row.question_version)}, "
+            f"{facts.sql_string(row.friction_target)}, {float(row.friction_target_confidence)}"
             ")"
         )
 
@@ -1480,7 +1515,8 @@ class _SyntheticDataset:
                 "sentiment, sentiment_confidence, classifier_model, classifier_version, "
                 "cost_usd, latency_ms, classified_at, proactive_gap, handoff_intent, "
                 "handoff_any_fits, prompt_specificity, prompt_specificity_score, complexity, "
-                "complexity_score, rework_severity, rework_severity_score, question_version) "
+                "complexity_score, rework_severity, rework_severity_score, question_version, "
+                "friction_target, friction_target_confidence) "
                 f"VALUES {', '.join(self.labels)}"
             )
 
@@ -2130,5 +2166,743 @@ def test_clickhouse_end_to_end_diagnostics_and_probes() -> None:
         _assert_summary_and_drift(run)
         _assert_friction_workflows_session(run)
         _assert_probe_round_trip(run, anchor)
+    finally:
+        run("DROP DATABASE IF EXISTS introspection SYNC")
+
+
+def test_facts_v2_anchor_sql_invariants() -> None:
+    diag = _view_sql("005_diagnostics.sql", "task_diagnostics")
+
+    # Never use usage step-down on Claude Code; only explicit compaction.
+    assert "harness != 'claude-code'" in diag
+    assert "coalesce(prev_input_tokens, 0.0) >= 40000.0" in diag
+    assert "input_tokens < coalesce(prev_input_tokens, 0.0) * 0.65" in diag
+    assert "(coalesce(prev_input_tokens, 0.0) - input_tokens) >= 25000.0" in diag
+    assert "event_name = 'compaction'" in diag
+    # Full trace_id USD rollup avoids multi-turn double-counting via HAVING count() = 1.
+    assert "HAVING count() = 1" in diag
+    assert "logged_cost_usd > 0.0" in diag
+    assert "codex.agent_communication" in diag
+    # Sidecar judge view & friction_target passthrough.
+    assert "FROM introspection.sidecar_judges" in diag
+    assert "AS friction_target" in diag
+    assert "AS friction_target_next" in diag
+    assert "(err_build_compile, 'build_compile')" in diag
+
+
+@dataclass(frozen=True)
+class _ErrCase:
+    sig: str
+    exit_code: int | None = 1
+    outcome: str = "failed"
+    tool_family: str = "shell"
+    action_kind: str = "shell_other"
+
+
+def _eval_error_category(err_block: str, case: _ErrCase) -> str:
+    def _pat(cat: str, prev_cat: str) -> re.Pattern[str]:
+        after = err_block.split(f"'{prev_cat}'", 1)[1] if prev_cat else err_block
+        before = after.split(f"'{cat}'", 1)[0]
+        raw = before.split("match(failure_signature, '", 1)[1].split("'", 1)[0]
+        return re.compile(raw.replace("\\\\", "\\"))
+
+    if case.outcome not in ("failed", "policy_blocked"):
+        return ""
+    ec = -1 if case.exit_code is None else case.exit_code
+    checks: tuple[tuple[str, bool], ...] = (
+        (
+            "permission_sandbox",
+            case.outcome == "policy_blocked"
+            or ec == 126
+            or bool(_pat("permission_sandbox", "").search(case.sig)),
+        ),
+        ("test_or_lint", case.action_kind == "verify"),
+        ("edit_mismatch", case.tool_family == "edit"),
+        ("mcp_or_web", case.tool_family in ("mcp", "web")),
+        (
+            "timeout_oom",
+            ec in (124, 137) or bool(_pat("timeout_oom", "mcp_or_web").search(case.sig)),
+        ),
+        (
+            "path_not_found",
+            bool(_pat("path_not_found", "timeout_oom").search(case.sig))
+            or (
+                case.tool_family in ("read", "search")
+                and bool(re.search(r"(?i)(not found)", case.sig))
+            ),
+        ),
+        ("env_missing", ec == 127 or bool(_pat("env_missing", "path_not_found").search(case.sig))),
+        ("build_compile", bool(_pat("build_compile", "env_missing").search(case.sig))),
+        ("runtime_or_syntax", bool(_pat("runtime_or_syntax", "build_compile").search(case.sig))),
+        ("cli_usage", bool(_pat("cli_usage", "runtime_or_syntax").search(case.sig))),
+    )
+    return next((name for name, matched in checks if matched), "other_error")
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        (_ErrCase("EPERM: operation not permitted"), "permission_sandbox"),
+        (_ErrCase("Read-only file system"), "permission_sandbox"),
+        (_ErrCase("blocked", exit_code=None, outcome="policy_blocked"), "permission_sandbox"),
+        (_ErrCase("No such file or directory: foo.py", exit_code=127), "path_not_found"),
+        (_ErrCase("FileNotFoundError: missing.txt"), "path_not_found"),
+        (_ErrCase("ModuleNotFoundError: No module named 'foo'"), "env_missing"),
+        (_ErrCase("Connection refused (ECONNREFUSED)"), "env_missing"),
+        (_ErrCase("zsh: command not found: foo", exit_code=127), "env_missing"),
+        (_ErrCase("src/a.ts(4,1): error TS2345: Argument of type", exit_code=2), "build_compile"),
+        (_ErrCase("error[E0308]: mismatched types"), "build_compile"),
+        (_ErrCase("Error: listen EADDRINUSE: address already in use"), "build_compile"),
+        (_ErrCase("SyntaxError: invalid syntax"), "build_compile"),
+        (_ErrCase("Traceback (most recent call last): TypeError: bad"), "runtime_or_syntax"),
+        (_ErrCase("invalid tool arguments: malformed json"), "runtime_or_syntax"),
+        (_ErrCase("panic: runtime error: index out of range", exit_code=2), "runtime_or_syntax"),
+        (_ErrCase("usage: git status [--short]", exit_code=2), "cli_usage"),
+        (_ErrCase("command timed out after 30s", exit_code=124), "timeout_oom"),
+        (_ErrCase("mysterious failure xyz"), "other_error"),
+    ],
+)
+def test_upgraded_error_category_regexes_match_subtypes(case: _ErrCase, expected: str) -> None:
+    view = _view_sql("003_views.sql", "tool_calls")
+    err_block = view.split("AS error_category")[0].rsplit("multiIf(", 1)[1]
+    assert _eval_error_category(err_block, case) == expected
+
+
+def _seed_v2_claude_scenario(ds: _SyntheticDataset, t_cc: datetime) -> None:
+    tr_cc = "trace-v2-cc-1"
+    ds.add_span(
+        _SpanRow(
+            harness="claude-code",
+            ts=t_cc,
+            trace_id=tr_cc,
+            span_id="v2-cc-task-1",
+            name="claude_code.interaction",
+            duration_s=120.0,
+            attrs_string={"session.id": "sess-v2-cc"},
+        )
+    )
+    ds.add_hook(
+        _HookRow(
+            producer="claude-code",
+            session_id="sess-v2-cc",
+            event_type="prompt_submitted",
+            occurred_at=t_cc,
+            attrs_string={"prompt_id": "p-v2-cc-1"},
+        )
+    )
+    ds.add_hook(
+        _HookRow(
+            producer="claude-code",
+            session_id="sess-v2-cc",
+            event_type="turn_stop",
+            occurred_at=t_cc + timedelta(seconds=120),
+            attrs_string={"prompt_id": "p-v2-cc-1", "response_model": "claude-opus-4-6-root"},
+            attrs_number={"reasoning_tokens": 300.0},
+        )
+    )
+    llm_rows = (
+        (
+            "v2-cc-llm-root-1",
+            "v2-cc-task-1",
+            2,
+            "",
+            "claude-opus-4-6",
+            "high",
+            "fast",
+            5000.0,
+            5000.0,
+            90000.0,
+            1000.0,
+            4000.0,
+            500.0,
+            0.80,
+        ),
+        (
+            "v2-cc-llm-root-2",
+            "v2-cc-task-1",
+            15,
+            "",
+            "claude-opus-4-6",
+            "high",
+            "",
+            2000.0,
+            500.0,
+            17500.0,
+            500.0,
+            0.0,
+            300.0,
+            0.20,
+        ),
+        (
+            "v2-cc-llm-sub-1",
+            "v2-cc-subagent",
+            130,
+            "sub-agent-1",
+            "claude-haiku-4-5",
+            "low",
+            "standard",
+            1000.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            100.0,
+            0.40,
+        ),
+    )
+    for (
+        sid,
+        parent,
+        off,
+        aid,
+        model,
+        effort,
+        speed,
+        inp,
+        ccreate,
+        cread,
+        c5m,
+        c1h,
+        out_t,
+        usd,
+    ) in llm_rows:
+        ts = t_cc + timedelta(seconds=off)
+        s_attrs = {"session.id": "sess-v2-cc", "model": model, "effort": effort}
+        if aid:
+            s_attrs["agent_id"] = aid
+        if speed:
+            s_attrs["speed"] = speed
+        ds.add_span(
+            _SpanRow(
+                harness="claude-code",
+                ts=ts,
+                trace_id=tr_cc,
+                span_id=sid,
+                parent_span_id=parent,
+                name="claude_code.llm_request",
+                duration_s=2.0,
+                attrs_string=s_attrs,
+                attrs_number={"output_tokens": out_t, "status_code": 200.0},
+                attrs_bool={"success": True},
+            )
+        )
+        l_attrs = {**s_attrs}
+        if not aid:
+            l_attrs["prompt.id"] = "p-v2-cc-1"
+        l_nums = {
+            "input_tokens": inp,
+            "cache_creation_tokens": ccreate,
+            "cache_read_tokens": cread,
+            "output_tokens": out_t,
+            "cost_usd": usd,
+        }
+        if not aid:
+            l_nums["cache_creation_5m_tokens"] = c5m
+            l_nums["cache_creation_1h_tokens"] = c1h
+        ds.add_log(
+            _LogRow(
+                harness="claude-code",
+                ts=ts,
+                trace_id=tr_cc,
+                event_name="api_request",
+                attrs_string=l_attrs,
+                attrs_number=l_nums,
+            )
+        )
+    ds.add_log(
+        _LogRow(
+            harness="claude-code",
+            ts=t_cc + timedelta(seconds=12),
+            trace_id=tr_cc,
+            event_name="compaction",
+            attrs_string={"session.id": "sess-v2-cc", "trigger": "auto"},
+            attrs_number={"pre_tokens": 100000.0, "post_tokens": 20000.0},
+        )
+    )
+    ds.add_span(
+        _SpanRow(
+            harness="claude-code",
+            ts=t_cc + timedelta(seconds=8),
+            trace_id=tr_cc,
+            span_id="v2-cc-judge-1",
+            parent_span_id="v2-cc-task-1",
+            name="execute_tool advise",
+            duration_s=2.5,
+            attrs_string={"session.id": "sess-v2-cc", "verdict": "warn"},
+            attrs_number={"cost_usd": 0.05},
+        )
+    )
+    _seed_v2_claude_tools_and_labels(ds, t_cc, tr_cc)
+
+
+def _seed_v2_claude_tools_and_labels(ds: _SyntheticDataset, t_cc: datetime, tr_cc: str) -> None:
+    cc_tools: tuple[
+        tuple[str, int, str, bool, str, str, list[str], str, list[str], str, int],
+        ...,
+    ] = (
+        ("t-r1", 3, "Read", True, "", "", ["src/a.py"], "hash-read-a", [], "", 0),
+        ("t-r2", 4, "Read", True, "", "", ["src/a.py"], "hash-read-a", [], "", 0),
+        ("t-r3", 5, "Read", True, "", "", ["src/a.py"], "hash-read-a", [], "", 0),
+        ("t-f1", 10, "Bash", False, "tsc", "", [], "hash-tsc", [], "error TS2345: bad type", 2),
+        (
+            "t-f2",
+            12,
+            "Bash",
+            False,
+            "pytest",
+            "",
+            [],
+            "hash-pytest",
+            ["unit_test"],
+            "AssertionError",
+            1,
+        ),
+        ("t-f3", 14, "Bash", False, "python", "", [], "hash-py", [], "Traceback: KeyError", 1),
+        ("t-v2", 20, "Bash", True, "pytest", "", [], "hash-pytest", ["unit_test"], "", 0),
+        ("t-e1", 30, "Edit", True, "", "", ["src/a.py"], "h-e1", [], "", 0),
+        ("t-e2", 32, "Edit", True, "", "", ["src/b.py"], "h-e2", [], "", 0),
+        ("t-e3", 34, "Edit", True, "", "", ["src/a.py"], "h-e3", [], "", 0),
+        ("t-e4", 36, "Edit", True, "", "", ["src/b.py"], "h-e4", [], "", 0),
+        ("t-gd", 40, "Bash", True, "git", "diff", [], "h-gd", [], "", 0),
+    )
+    for cid, off, tool, ok, head, sub, tgts, ahash, vkinds, fsig, ecode in cc_tools:
+        tts = t_cc + timedelta(seconds=off)
+        ds.add_log(
+            _LogRow(
+                harness="claude-code",
+                ts=tts,
+                trace_id=tr_cc,
+                event_name="tool_result",
+                attrs_string={
+                    "session.id": "sess-v2-cc",
+                    "tool_use_id": cid,
+                    "tool_name": tool,
+                    "success": "true" if ok else "false",
+                },
+                attrs_number={"duration_ms": 200.0},
+            )
+        )
+        ds.add_hook(
+            _HookRow(
+                producer="claude-code",
+                session_id="sess-v2-cc",
+                event_type="tool_call",
+                occurred_at=tts,
+                attrs_string={
+                    "tool_use_id": cid,
+                    "command_head": head,
+                    "command_sub": sub,
+                    "targets": json.dumps(tgts),
+                    "arguments_hash": ahash,
+                    "workdir": "~/Projects/work/raidar-worktrees/w1",
+                    "verification_kinds": json.dumps(vkinds),
+                },
+                attrs_number={
+                    "gate_bypass": 0.0,
+                    "gate_run": 0.0,
+                    "arguments_length": 20.0,
+                    "segments": 1.0,
+                },
+            )
+        )
+        if not ok:
+            ds.add_hook(
+                _HookRow(
+                    producer="claude-code",
+                    session_id="sess-v2-cc",
+                    event_type="tool_failure",
+                    occurred_at=tts,
+                    attrs_string={
+                        "tool_use_id": cid,
+                        "failure_signature": fsig,
+                        "failure_signature_hash": f"fh-{cid}",
+                    },
+                    attrs_number={"exit_code": float(ecode)},
+                )
+            )
+    ds.add_label(
+        _LabelRow(
+            harness="claude-code",
+            session_id="sess-v2-cc",
+            ts=t_cc,
+            task_type="implement",
+            friction_target="none",
+            friction_target_confidence=0.95,
+        )
+    )
+    ds.add_label(
+        _LabelRow(
+            harness="claude-code",
+            session_id="sess-v2-cc",
+            ts=t_cc + timedelta(seconds=125),
+            task_type="bugfix",
+            sentiment="frustrated",
+            correction=0.9,
+            correction_kind="wrong_approach",
+            friction_target="assistant",
+            friction_target_confidence=0.92,
+        )
+    )
+
+
+def _seed_v2_omp_scenario(ds: _SyntheticDataset, t_omp: datetime) -> None:
+    tr_omp = "trace-v2-omp-1"
+    ds.add_span(
+        _SpanRow(
+            harness="oh-my-pi",
+            ts=t_omp,
+            trace_id=tr_omp,
+            span_id="v2-omp-root",
+            name="invoke_agent",
+            duration_s=60.0,
+            attrs_string={
+                "gen_ai.conversation.id": "sess-v2-omp",
+                "gen_ai.provider.name": "openai",
+                "gen_ai.request.model": "gpt-5.4",
+                "cwd": "~/.omp/agent",
+            },
+        )
+    )
+    omp_chats = (
+        (
+            "v2-omp-chat-1",
+            "v2-omp-root",
+            5,
+            "sess-v2-omp",
+            "openai",
+            "gpt-5.4",
+            "gpt-5.4-root-v1",
+            "high",
+            "priority",
+            80000.0,
+            60000.0,
+            400.0,
+            0.50,
+        ),
+        (
+            "v2-omp-chat-2",
+            "v2-omp-root",
+            20,
+            "sess-v2-omp",
+            "openai",
+            "gpt-5.4",
+            "gpt-5.4-root-v1",
+            "high",
+            "priority",
+            30000.0,
+            20000.0,
+            300.0,
+            0.75,
+        ),
+        (
+            "v2-omp-chat-sub",
+            "v2-omp-sub-agent",
+            80,
+            "sess-v2-omp-child",
+            "anthropic",
+            "claude-haiku-4-5",
+            "claude-haiku-sub-bleed",
+            "low",
+            "flex",
+            10000.0,
+            0.0,
+            200.0,
+            2.50,
+        ),
+    )
+    for sid, parent, off, conv, prov, req_m, resp_m, eff, tier, inp, cread, out_t, usd in omp_chats:
+        ds.add_span(
+            _SpanRow(
+                harness="oh-my-pi",
+                ts=t_omp + timedelta(seconds=off),
+                trace_id=tr_omp,
+                span_id=sid,
+                parent_span_id=parent,
+                name=f"chat {req_m}",
+                duration_s=3.0,
+                attrs_string={
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.conversation.id": conv,
+                    "gen_ai.provider.name": prov,
+                    "gen_ai.request.model": req_m,
+                    "gen_ai.response.model": resp_m,
+                    "pi.gen_ai.request.reasoning.effort": eff,
+                    "openai.request.service_tier": tier,
+                },
+                attrs_number={
+                    "gen_ai.usage.input_tokens": inp,
+                    "gen_ai.usage.cache_read.input_tokens": cread,
+                    "gen_ai.usage.output_tokens": out_t,
+                    "pi.gen_ai.cost.estimated_usd": usd,
+                },
+            )
+        )
+    ds.add_span(
+        _SpanRow(
+            harness="oh-my-pi",
+            ts=t_omp + timedelta(seconds=10),
+            trace_id=tr_omp,
+            span_id="v2-omp-adv",
+            parent_span_id="v2-omp-root",
+            name="Advisor: jev-scope",
+            duration_s=1.5,
+            attrs_string={"gen_ai.conversation.id": "sess-v2-omp", "decision": "block"},
+            attrs_number={"pi.gen_ai.cost.estimated_usd": 0.02},
+        )
+    )
+    ds.add_span(
+        _SpanRow(
+            harness="oh-my-pi",
+            ts=t_omp + timedelta(seconds=12),
+            trace_id=tr_omp,
+            span_id="v2-omp-jdg",
+            parent_span_id="v2-omp-root",
+            name="judgment complexity",
+            duration_s=0.5,
+            attrs_string={"gen_ai.conversation.id": "sess-v2-omp", "decision": "allow"},
+            attrs_number={"pi.gen_ai.cost.estimated_usd": 0.01},
+        )
+    )
+    ds.add_span(
+        _SpanRow(
+            harness="oh-my-pi",
+            ts=t_omp + timedelta(seconds=45),
+            trace_id=tr_omp,
+            span_id="v2-omp-tool-fail",
+            parent_span_id="v2-omp-root",
+            name="execute_tool bash",
+            duration_s=1.0,
+            attrs_string={
+                "gen_ai.conversation.id": "sess-v2-omp",
+                "gen_ai.tool.call.id": "omp-call-1",
+                "gen_ai.tool.name": "bash",
+                "pi.gen_ai.tool.status": "error",
+            },
+        )
+    )
+
+
+def _seed_v2_codex_scenario(ds: _SyntheticDataset, t_cx: datetime) -> None:
+    tr_cx_shared = "trace-v2-codex-shared"
+    for tid, off, inp in (("cx-t1", 0, 50000.0), ("cx-t2", 40, 15000.0)):
+        ds.add_span(
+            _SpanRow(
+                harness="codex-app-server",
+                ts=t_cx + timedelta(seconds=off),
+                trace_id=tr_cx_shared,
+                span_id=f"sp-{tid}",
+                name="session_task.turn",
+                duration_s=30.0,
+                attrs_string={
+                    "thread.id": "sess-v2-cx",
+                    "turn.id": tid,
+                    "model": "gpt-5.4",
+                    "codex.turn.reasoning_effort": "medium",
+                },
+                attrs_number={"codex.turn.token_usage.output_tokens": 500.0},
+            )
+        )
+        ds.add_log(
+            _LogRow(
+                harness="codex-app-server",
+                ts=t_cx + timedelta(seconds=off + 5),
+                trace_id=tr_cx_shared,
+                event_name="codex.sse_event",
+                attrs_string={
+                    "conversation.id": "sess-v2-cx",
+                    "model": "gpt-5.4",
+                    "model_reasoning_effort": "medium",
+                    "service_tier": "flex",
+                    "event.kind": "response.completed",
+                },
+                attrs_number={
+                    "input_token_count": inp,
+                    "cached_token_count": 0.0,
+                    "output_token_count": 500.0,
+                },
+            )
+        )
+    ds.add_span(
+        _SpanRow(
+            harness="codex-app-server",
+            ts=t_cx + timedelta(seconds=1),
+            trace_id=tr_cx_shared,
+            span_id="sp-cx-cwd",
+            name="session_task.run",
+            duration_s=1.0,
+            attrs_string={"cwd": "~/Projects/work/agent-introspection"},
+        )
+    )
+    ds.add_log(
+        _LogRow(
+            harness="codex-app-server",
+            ts=t_cx + timedelta(seconds=10),
+            trace_id="trace-v2-cx-child",
+            event_name="codex.agent_communication",
+            attrs_string={
+                "kind": "spawn",
+                "sender_thread_id": "sess-v2-cx",
+                "receiver_thread_id": "sess-v2-cx-orphan-child",
+            },
+        )
+    )
+    ds.add_log(
+        _LogRow(
+            harness="codex-app-server",
+            ts=t_cx + timedelta(seconds=12),
+            trace_id="trace-v2-cx-child",
+            event_name="codex.sse_event",
+            attrs_string={
+                "conversation.id": "sess-v2-cx-orphan-child",
+                "model": "gpt-5.4",
+                "event.kind": "response.completed",
+            },
+            attrs_number={
+                "input_token_count": 100000.0,
+                "cached_token_count": 0.0,
+                "output_token_count": 1000.0,
+            },
+        )
+    )
+    ds.add_log(
+        _LogRow(
+            harness="codex-app-server",
+            ts=t_cx + timedelta(seconds=15),
+            trace_id=tr_cx_shared,
+            event_name="codex.guardian_probe_comparison",
+            attrs_string={"conversation.id": "sess-v2-cx", "decision": "diverged"},
+            attrs_number={"duration_ms": 1200.0, "cost_usd": 0.03},
+        )
+    )
+
+
+def _assert_v2_claude_and_omp(diag: dict[str, dict[str, Any]]) -> None:
+    cc = diag["v2-cc-task-1"]
+    assert (cc["project_bucket"], cc["bucket_class"]) == ("raidar", "code_repo")
+    assert (cc["model"], cc["response_model"], cc["effort"], cc["service_tier"]) == (
+        "claude-opus-4-6",
+        "claude-opus-4-6-root",
+        "high",
+        "fast",
+    )
+    assert float(cc["cost_usd"]) == pytest.approx(1.40, abs=1e-6)
+    assert float(cc["subagent_cost_usd"]) == pytest.approx(0.40, abs=1e-6)
+    assert float(cc["cache_creation_5m_tokens"]) == pytest.approx(1500.0)
+    assert float(cc["cache_creation_1h_tokens"]) == pytest.approx(4000.0)
+    assert int(cc["ended_on_failed_tool"]) == 0
+    assert float(cc["failure_recovery_seconds"]) == pytest.approx(10.0)
+    assert float(cc["failure_recovery_tokens"]) == pytest.approx(20300.0)
+    assert int(cc["zero_edit_verify_flakes"]) == 1
+    assert int(cc["post_edit_vcs_diff"]) == 1
+    assert int(cc["duplicate_exact_rereads"]) == 2
+    assert (int(cc["error_burst_count"]), int(cc["has_error_burst"])) == (1, 1)
+    assert (int(cc["edit_ping_pong_count"]), int(cc["has_edit_ping_pong"])) == (1, 1)
+    assert (int(cc["compaction_count"]), int(cc["inferred_compaction_count"])) == (1, 0)
+    assert int(cc["sidecar_judge_calls"]) == 1
+    assert float(cc["sidecar_judge_seconds"]) == pytest.approx(2.5)
+    assert float(cc["sidecar_judge_cost_usd"]) == pytest.approx(0.05)
+    assert (cc["friction_target"], cc["friction_target_next"]) == ("none", "assistant")
+
+    omp = diag["v2-omp-root"]
+    assert (omp["project_bucket"], omp["bucket_class"]) == ("oh-my-pi-config", "config_tooling")
+    assert (omp["model"], omp["response_model"], omp["effort"], omp["service_tier"]) == (
+        "gpt-5.4",
+        "gpt-5.4-root-v1",
+        "high",
+        "priority",
+    )
+    assert float(omp["cost_usd"]) == pytest.approx(3.75, abs=1e-6)
+    assert float(omp["subagent_cost_usd"]) == pytest.approx(2.50, abs=1e-6)
+    assert (int(omp["compaction_count"]), int(omp["inferred_compaction_count"])) == (1, 1)
+    assert int(omp["ended_on_failed_tool"]) == 1
+    assert float(omp["failure_recovery_seconds"]) == pytest.approx(15.0)
+    assert int(omp["sidecar_judge_calls"]) == 2
+    assert float(omp["sidecar_judge_seconds"]) == pytest.approx(2.0)
+    assert float(omp["sidecar_judge_cost_usd"]) == pytest.approx(0.03)
+
+
+def _assert_v2_codex_judges_and_tools(
+    run: facts.SqlRunner, diag: dict[str, dict[str, Any]]
+) -> None:
+    cx1, cx2 = diag["cx-t1"], diag["cx-t2"]
+    assert (cx1["project_bucket"], cx1["bucket_class"]) == ("agent-introspection", "code_repo")
+    assert cx1["service_tier"] == "flex"
+    assert float(cx1["subagent_cost_usd"]) == pytest.approx(0.26, abs=1e-4)
+    assert float(cx1["cost_usd"]) == pytest.approx(0.39, abs=1e-4)
+    assert float(cx2["cost_usd"]) == pytest.approx(0.0425, abs=1e-4)
+    assert float(cx2["subagent_cost_usd"]) == pytest.approx(0.0)
+    assert (int(cx2["compaction_count"]), int(cx2["inferred_compaction_count"])) == (1, 1)
+    assert int(cx1["sidecar_judge_calls"]) == 1
+    assert float(cx1["sidecar_judge_seconds"]) == pytest.approx(1.2)
+    assert float(cx1["sidecar_judge_cost_usd"]) == pytest.approx(0.03)
+
+    judges = [
+        json.loads(line)
+        for line in run(
+            "SELECT harness, judge_kind, non_noop_fired "
+            "FROM introspection.sidecar_judges ORDER BY ts FORMAT JSONEachRow"
+        ).splitlines()
+        if line.strip()
+    ]
+    assert judges == [
+        {"harness": "claude-code", "judge_kind": "advise", "non_noop_fired": 1},
+        {"harness": "oh-my-pi", "judge_kind": "jev-scope", "non_noop_fired": 1},
+        {"harness": "oh-my-pi", "judge_kind": "complexity", "non_noop_fired": 0},
+        {
+            "harness": "codex-app-server",
+            "judge_kind": "codex.guardian_probe_comparison",
+            "non_noop_fired": 1,
+        },
+    ]
+
+    tool_cats = {
+        r["call_id"]: (r["error_category"], r["project_bucket"], r["bucket_class"])
+        for r in (
+            json.loads(line)
+            for line in run(
+                "SELECT call_id, error_category, project_bucket, bucket_class "
+                "FROM introspection.tool_calls_snapshot FORMAT JSONEachRow"
+            ).splitlines()
+            if line.strip()
+        )
+    }
+    assert tool_cats["t-f1"] == ("build_compile", "raidar", "code_repo")
+    assert tool_cats["t-f2"] == ("test_or_lint", "raidar", "code_repo")
+    assert tool_cats["t-f3"] == ("runtime_or_syntax", "raidar", "code_repo")
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_facts_v2_anchors_rollup_and_attribution() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    anchor = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
+    signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
+
+    run("DROP DATABASE IF EXISTS introspection SYNC")
+    try:
+        run(signoz_stub)
+        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        ds = _SyntheticDataset()
+        _seed_v2_claude_scenario(ds, anchor - timedelta(minutes=30))
+        _seed_v2_omp_scenario(ds, anchor - timedelta(minutes=20))
+        _seed_v2_codex_scenario(ds, anchor - timedelta(minutes=10))
+        ds.insert_all(run)
+
+        facts.refresh_snapshots(run)
+        parity = facts.compare(run)
+        assert parity["passed"] is True, parity
+
+        diag = {
+            r["task_id"]: r
+            for r in (
+                json.loads(line)
+                for line in run(
+                    "SELECT * FROM introspection.task_diagnostics_snapshot FORMAT JSONEachRow"
+                ).splitlines()
+                if line.strip()
+            )
+        }
+        _assert_v2_claude_and_omp(diag)
+        _assert_v2_codex_judges_and_tools(run, diag)
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")

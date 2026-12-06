@@ -3,11 +3,12 @@ WITH
     claude_subagent_spans AS (
         SELECT
             span_id,
-            any(attrs_string['agent_id']) AS span_agent_id
+            anyIf(attrs_string['agent_id'], attrs_string['agent_id'] != '') AS span_agent_id,
+            anyIf(attrs_string['speed'], attrs_string['speed'] != '') AS span_speed
         FROM introspection.spans FINAL
         WHERE harness = 'claude-code'
             AND name = 'claude_code.llm_request'
-            AND attrs_string['agent_id'] != ''
+            AND (attrs_string['agent_id'] != '' OR attrs_string['speed'] != '')
         GROUP BY span_id
     ),
     omp_roots AS (
@@ -16,6 +17,14 @@ WITH
             any(span_id) AS root_span
         FROM introspection.spans FINAL
         WHERE harness = 'oh-my-pi' AND name = 'invoke_agent' AND parent_span_id = ''
+        GROUP BY trace_id
+    ),
+    agy_roots AS (
+        SELECT
+            trace_id,
+            any(span_id) AS root_span
+        FROM introspection.spans FINAL
+        WHERE harness = 'antigravity-cli' AND name = 'invoke_agent' AND parent_span_id = ''
         GROUP BY trace_id
     )
 SELECT
@@ -34,7 +43,11 @@ SELECT
     log_id AS source_id,
     trace_id AS trace_id,
     '' AS agent_id,
-    toUInt8(0) AS is_subagent
+    toUInt8(0) AS is_subagent,
+    CAST(NULL, 'Nullable(Float64)') AS cache_creation_5m_tokens,
+    CAST(NULL, 'Nullable(Float64)') AS cache_creation_1h_tokens,
+    toLowCardinality(attrs_string['service_tier']) AS service_tier,
+    toFloat64(0.0) AS logged_cost_usd
 FROM introspection.logs FINAL
 WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
     AND event_name = 'codex.sse_event'
@@ -58,7 +71,15 @@ SELECT
     l.log_id,
     l.trace_id,
     if(l.attrs_string['agent_id'] != '', l.attrs_string['agent_id'], sa.span_agent_id),
-    toUInt8(l.attrs_string['agent_id'] != '' OR sa.span_agent_id != '')
+    toUInt8(l.attrs_string['agent_id'] != '' OR sa.span_agent_id != ''),
+    if(mapContains(l.attrs_number, 'cache_creation_5m_tokens'), toNullable(l.attrs_number['cache_creation_5m_tokens']), CAST(NULL, 'Nullable(Float64)')),
+    if(mapContains(l.attrs_number, 'cache_creation_1h_tokens'), toNullable(l.attrs_number['cache_creation_1h_tokens']), CAST(NULL, 'Nullable(Float64)')),
+    toLowCardinality(if(l.attrs_string['speed'] != '', l.attrs_string['speed'], sa.span_speed)),
+    if(
+        mapContains(l.attrs_number, 'cost_usd'),
+        greatest(0.0, l.attrs_number['cost_usd']),
+        greatest(0.0, toFloat64OrZero(l.attrs_string['cost_usd']))
+    )
 FROM introspection.logs AS l FINAL
 LEFT JOIN claude_subagent_spans AS sa ON sa.span_id = l.span_id
 WHERE l.harness = 'claude-code'
@@ -86,7 +107,15 @@ SELECT
     s.span_id,
     s.trace_id,
     if(r.root_span != '' AND s.parent_span_id != r.root_span, s.parent_span_id, ''),
-    toUInt8(r.root_span != '' AND s.parent_span_id != r.root_span)
+    toUInt8(r.root_span != '' AND s.parent_span_id != r.root_span),
+    CAST(NULL, 'Nullable(Float64)'),
+    CAST(NULL, 'Nullable(Float64)'),
+    toLowCardinality(s.attrs_string['openai.request.service_tier']),
+    if(
+        mapContains(s.attrs_number, 'pi.gen_ai.cost.estimated_usd'),
+        greatest(0.0, s.attrs_number['pi.gen_ai.cost.estimated_usd']),
+        toFloat64(0.0)
+    )
 FROM introspection.spans AS s FINAL
 LEFT JOIN omp_roots AS r ON r.trace_id = s.trace_id
 WHERE s.harness = 'oh-my-pi'
@@ -97,33 +126,269 @@ WHERE s.harness = 'oh-my-pi'
     AND (s.attrs_number['gen_ai.usage.input_tokens'] > 0 OR s.attrs_number['gen_ai.usage.output_tokens'] > 0)
 UNION ALL
 SELECT
-    ts,
-    harness,
-    attrs_string['gen_ai.conversation.id'],
+    s.ts,
+    s.harness,
+    s.attrs_string['gen_ai.conversation.id'],
     'Google',
-    if(attrs_string['gen_ai.request.model'] != '', attrs_string['gen_ai.request.model'], attrs_string['gen_ai.response.model']),
-    attrs_string['gen_ai.response.model'],
-    if(attrs_string['agy.request.reasoning.effort'] = '', 'unset', attrs_string['agy.request.reasoning.effort']),
+    if(s.attrs_string['gen_ai.request.model'] != '', s.attrs_string['gen_ai.request.model'], s.attrs_string['gen_ai.response.model']),
+    s.attrs_string['gen_ai.response.model'],
+    if(s.attrs_string['agy.request.reasoning.effort'] = '', 'unset', s.attrs_string['agy.request.reasoning.effort']),
     if(
-        mapContains(attrs_number, 'agy.usage.uncached_input_tokens'),
-        attrs_number['gen_ai.usage.input_tokens'],
-        attrs_number['gen_ai.usage.input_tokens'] + if(mapContains(attrs_number, 'gen_ai.usage.cache_read.input_tokens'), attrs_number['gen_ai.usage.cache_read.input_tokens'], 0)
+        mapContains(s.attrs_number, 'agy.usage.uncached_input_tokens'),
+        s.attrs_number['gen_ai.usage.input_tokens'],
+        s.attrs_number['gen_ai.usage.input_tokens'] + if(mapContains(s.attrs_number, 'gen_ai.usage.cache_read.input_tokens'), s.attrs_number['gen_ai.usage.cache_read.input_tokens'], 0)
     ),
-    if(mapContains(attrs_number, 'gen_ai.usage.cache_read.input_tokens'), attrs_number['gen_ai.usage.cache_read.input_tokens'], 0),
+    if(mapContains(s.attrs_number, 'gen_ai.usage.cache_read.input_tokens'), s.attrs_number['gen_ai.usage.cache_read.input_tokens'], 0),
     CAST(NULL, 'Nullable(Float64)'),
-    attrs_number['gen_ai.usage.output_tokens'],
+    s.attrs_number['gen_ai.usage.output_tokens'],
     CAST(NULL, 'Nullable(Float64)'),
-    span_id,
-    trace_id,
-    '',
-    toUInt8(0)
-FROM introspection.spans FINAL
-WHERE harness = 'antigravity-cli'
-    AND attrs_string['gen_ai.operation.name'] = 'chat'
-    AND attrs_string['gen_ai.conversation.id'] != ''
-    AND (attrs_string['gen_ai.request.model'] != '' OR attrs_string['gen_ai.response.model'] != '')
-    AND mapContains(attrs_number, 'gen_ai.usage.input_tokens')
-    AND (attrs_number['gen_ai.usage.input_tokens'] > 0 OR attrs_number['gen_ai.usage.output_tokens'] > 0);
+    s.span_id,
+    s.trace_id,
+    if(ar.root_span != '' AND s.parent_span_id != ar.root_span, s.parent_span_id, ''),
+    toUInt8(ar.root_span != '' AND s.parent_span_id != ar.root_span),
+    CAST(NULL, 'Nullable(Float64)'),
+    CAST(NULL, 'Nullable(Float64)'),
+    toLowCardinality(''),
+    toFloat64(0.0)
+FROM introspection.spans AS s FINAL
+LEFT JOIN agy_roots AS ar ON ar.trace_id = s.trace_id
+WHERE s.harness = 'antigravity-cli'
+    AND s.attrs_string['gen_ai.operation.name'] = 'chat'
+    AND s.attrs_string['gen_ai.conversation.id'] != ''
+    AND (s.attrs_string['gen_ai.request.model'] != '' OR s.attrs_string['gen_ai.response.model'] != '')
+    AND mapContains(s.attrs_number, 'gen_ai.usage.input_tokens')
+    AND (s.attrs_number['gen_ai.usage.input_tokens'] > 0 OR s.attrs_number['gen_ai.usage.output_tokens'] > 0);
+
+CREATE OR REPLACE VIEW introspection.session_buckets AS
+WITH
+    raw_direct_paths AS (
+        SELECT
+            sid AS session_id,
+            span_path AS raw_path,
+            toUInt64(5) AS w
+        FROM (
+            SELECT
+                arrayDistinct(arrayFilter(x -> x != '', [
+                    attrs_string['thread.id'],
+                    attrs_string['conversation.id'],
+                    attrs_string['session.id'],
+                    attrs_string['gen_ai.conversation.id']
+                ])) AS sids,
+                if(attrs_string['cwd'] != '', attrs_string['cwd'], attrs_string['agy.tool.workdir']) AS span_path
+            FROM introspection.spans FINAL
+            WHERE attrs_string['cwd'] != '' OR attrs_string['agy.tool.workdir'] != ''
+        )
+        ARRAY JOIN sids AS sid
+        WHERE sid != '' AND span_path != ''
+        UNION ALL
+        SELECT
+            sid AS session_id,
+            target_path AS raw_path,
+            toUInt64(1) AS w
+        FROM (
+            SELECT
+                attrs_string['gen_ai.conversation.id'] AS sid,
+                JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)') AS tlist
+            FROM introspection.spans FINAL
+            WHERE attrs_string['gen_ai.conversation.id'] != ''
+                AND attrs_string['agy.tool.targets'] != ''
+                AND attrs_string['agy.tool.targets'] != '[]'
+        )
+        ARRAY JOIN tlist AS target_path
+        WHERE sid != '' AND target_path != ''
+        UNION ALL
+        SELECT
+            sid AS session_id,
+            log_path AS raw_path,
+            toUInt64(5) AS w
+        FROM (
+            SELECT
+                arrayDistinct(arrayFilter(x -> x != '', [
+                    attrs_string['conversation.id'],
+                    attrs_string['session.id']
+                ])) AS sids,
+                if(attrs_string['x.workdir'] != '', attrs_string['x.workdir'], attrs_string['cwd']) AS log_path
+            FROM introspection.logs FINAL
+            WHERE attrs_string['x.workdir'] != '' OR attrs_string['cwd'] != ''
+        )
+        ARRAY JOIN sids AS sid
+        WHERE sid != '' AND log_path != ''
+        UNION ALL
+        SELECT
+            sid AS session_id,
+            target_path AS raw_path,
+            toUInt64(1) AS w
+        FROM (
+            SELECT
+                arrayDistinct(arrayFilter(x -> x != '', [
+                    attrs_string['conversation.id'],
+                    attrs_string['session.id']
+                ])) AS sids,
+                JSONExtract(attrs_string['x.targets'], 'Array(String)') AS tlist
+            FROM introspection.logs FINAL
+            WHERE attrs_string['x.targets'] != ''
+                AND attrs_string['x.targets'] != '[]'
+                AND (attrs_string['conversation.id'] != '' OR attrs_string['session.id'] != '')
+        )
+        ARRAY JOIN sids AS sid
+        ARRAY JOIN tlist AS target_path
+        WHERE sid != '' AND target_path != ''
+        UNION ALL
+        SELECT
+            session_id,
+            attrs_string['workdir'] AS raw_path,
+            toUInt64(4) AS w
+        FROM introspection.hook_events FINAL
+        WHERE session_id != '' AND attrs_string['workdir'] != ''
+        UNION ALL
+        SELECT
+            session_id,
+            target_path AS raw_path,
+            toUInt64(1) AS w
+        FROM (
+            SELECT
+                session_id,
+                JSONExtract(attrs_string['targets'], 'Array(String)') AS tlist
+            FROM introspection.hook_events FINAL
+            WHERE session_id != ''
+                AND attrs_string['targets'] != ''
+                AND attrs_string['targets'] != '[]'
+        )
+        ARRAY JOIN tlist AS target_path
+        WHERE session_id != '' AND target_path != ''
+    ),
+    span_trace_sids AS (
+        SELECT DISTINCT
+            trace_id,
+            sid AS session_id
+        FROM (
+            SELECT
+                trace_id,
+                arrayDistinct(arrayFilter(x -> x != '', [
+                    attrs_string['thread.id'],
+                    attrs_string['conversation.id'],
+                    attrs_string['session.id'],
+                    attrs_string['gen_ai.conversation.id']
+                ])) AS sids
+            FROM introspection.spans FINAL
+            WHERE trace_id != ''
+                AND (
+                    attrs_string['thread.id'] != ''
+                    OR attrs_string['conversation.id'] != ''
+                    OR attrs_string['session.id'] != ''
+                    OR attrs_string['gen_ai.conversation.id'] != ''
+                )
+        )
+        ARRAY JOIN sids AS sid
+    ),
+    log_trace_sids AS (
+        SELECT DISTINCT
+            trace_id,
+            sid AS session_id
+        FROM (
+            SELECT
+                trace_id,
+                arrayDistinct(arrayFilter(x -> x != '', [
+                    attrs_string['conversation.id'],
+                    attrs_string['session.id']
+                ])) AS sids
+            FROM introspection.logs FINAL
+            WHERE trace_id != ''
+                AND (attrs_string['conversation.id'] != '' OR attrs_string['session.id'] != '')
+        )
+        ARRAY JOIN sids AS sid
+    ),
+    all_trace_sids AS (
+        SELECT DISTINCT trace_id, session_id
+        FROM (
+            SELECT trace_id, session_id FROM span_trace_sids
+            UNION ALL
+            SELECT trace_id, session_id FROM log_trace_sids
+        )
+    ),
+    tid_cwd AS (
+        SELECT
+            trace_id,
+            attrs_string['cwd'] AS raw_path,
+            toUInt64(count()) AS n
+        FROM introspection.spans FINAL
+        WHERE trace_id != '' AND attrs_string['cwd'] != ''
+        GROUP BY trace_id, raw_path
+    ),
+    all_raw_paths AS (
+        SELECT session_id, raw_path, w FROM raw_direct_paths
+        UNION ALL
+        SELECT
+            s.session_id AS session_id,
+            c.raw_path AS raw_path,
+            toUInt64(c.n * 6) AS w
+        FROM all_trace_sids AS s
+        INNER JOIN tid_cwd AS c ON c.trace_id = s.trace_id
+    ),
+    direct_votes AS (
+        SELECT
+            session_id,
+            {pb_raw_path} AS bucket,
+            toUInt64(sum(w)) AS weight
+        FROM (
+            SELECT session_id, raw_path, toUInt64(sum(w)) AS w
+            FROM all_raw_paths
+            GROUP BY session_id, raw_path
+        )
+        GROUP BY session_id, bucket
+        HAVING bucket != ''
+    ),
+    trace_votes AS (
+        SELECT
+            ts.trace_id AS trace_id,
+            dv.bucket AS bucket,
+            toUInt64(sum(dv.weight)) AS weight
+        FROM span_trace_sids AS ts
+        INNER JOIN direct_votes AS dv ON dv.session_id = ts.session_id
+        GROUP BY ts.trace_id, dv.bucket
+    ),
+    propagated_votes AS (
+        SELECT
+            ts.session_id AS session_id,
+            tv.bucket AS bucket,
+            toUInt64(sum(tv.weight)) AS weight
+        FROM span_trace_sids AS ts
+        INNER JOIN trace_votes AS tv ON tv.trace_id = ts.trace_id
+        GROUP BY ts.session_id, tv.bucket
+    ),
+    combined_votes AS (
+        SELECT
+            session_id,
+            bucket,
+            toUInt8(NOT startsWith(bucket, 'scratch:')) AS is_non_scratch,
+            toUInt64(sumIf(weight, is_direct = 1)) AS direct_w,
+            toUInt64(sumIf(weight, is_direct = 0)) AS prop_w
+        FROM (
+            SELECT session_id, bucket, weight, toUInt8(1) AS is_direct FROM direct_votes
+            UNION ALL
+            SELECT session_id, bucket, weight, toUInt8(0) AS is_direct FROM propagated_votes
+        )
+        GROUP BY session_id, bucket
+    )
+SELECT
+    session_id,
+    toLowCardinality(project_bucket) AS project_bucket,
+    {pb_bucket_class_sb} AS bucket_class
+FROM (
+    SELECT
+        session_id,
+        argMax(
+            bucket,
+            tuple(
+                is_non_scratch,
+                toUInt8(direct_w > 0),
+                if(direct_w > 0, direct_w, prop_w),
+                bucket
+            )
+        ) AS project_bucket
+    FROM combined_votes
+    GROUP BY session_id
+);
 
 CREATE OR REPLACE VIEW introspection.task_outcomes AS
 WITH
@@ -151,9 +416,16 @@ WITH
         GROUP BY task_id
     ),
     codex_last_response AS (
-        SELECT w.turn_id AS task_id, argMax(r.failed, r.ts) AS errored
+        SELECT
+            w.turn_id AS task_id,
+            argMax(r.failed, r.ts) AS errored,
+            anyIf(r.service_tier, r.service_tier != '') AS service_tier
         FROM (
-            SELECT attrs_string['conversation.id'] AS thread_id, ts, toUInt8(attrs_string['error.message'] != '') AS failed
+            SELECT
+                attrs_string['conversation.id'] AS thread_id,
+                ts,
+                toUInt8(attrs_string['error.message'] != '') AS failed,
+                attrs_string['service_tier'] AS service_tier
             FROM introspection.logs FINAL
             WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
                 AND event_name = 'codex.sse_event' AND attrs_string['event.kind'] = 'response.completed'
@@ -200,7 +472,8 @@ WITH
             if(t.harness = 'codex_exec', NULL, toNullable(toUInt8(t.attrs_string['turn.id'] IN (SELECT task_id FROM codex_interrupts)))) AS interrupted,
             toNullable(toUInt8(lr.errored)) AS errored,
             if(t.harness = 'codex_exec', NULL, toNullable(toUInt8(t.attrs_string['turn.id'] IN (SELECT task_id FROM codex_steers)))) AS steered,
-            t.trace_id AS trace_id
+            t.trace_id AS trace_id,
+            toLowCardinality(lr.service_tier) AS raw_service_tier
         FROM introspection.spans AS t FINAL
         LEFT JOIN codex_steps AS s ON s.task_id = t.attrs_string['turn.id']
         LEFT JOIN codex_spawns AS sp ON sp.task_id = t.attrs_string['turn.id']
@@ -217,6 +490,7 @@ WITH
             parent_span_id,
             attrs_string['gen_ai.response.model'] AS response_model,
             attrs_string['pi.gen_ai.request.reasoning.effort'] AS effort_raw,
+            attrs_string['openai.request.service_tier'] AS service_tier,
             attrs_number['gen_ai.usage.output_tokens'] AS output_tokens,
             if(mapContains(attrs_number, 'gen_ai.usage.reasoning.output_tokens'), attrs_number['gen_ai.usage.reasoning.output_tokens'], 0) AS reasoning_tokens
         FROM introspection.spans FINAL
@@ -225,14 +499,18 @@ WITH
     omp_trace_usage AS (
         SELECT
             trace_id,
-            anyIf(response_model, response_model != '') AS response_model,
             sum(output_tokens) AS output_tokens,
             sum(reasoning_tokens) AS reasoning_tokens,
             count() AS model_steps
         FROM omp_chats GROUP BY trace_id
     ),
     omp_run_effort AS (
-        SELECT trace_id, parent_span_id, groupUniqArrayIf(effort_raw, effort_raw != '') AS efforts
+        SELECT
+            trace_id,
+            parent_span_id,
+            anyIf(response_model, response_model != '') AS response_model,
+            anyIf(service_tier, service_tier != '') AS service_tier,
+            groupUniqArrayIf(effort_raw, effort_raw != '') AS efforts
         FROM omp_chats GROUP BY trace_id, parent_span_id
     ),
     omp_delegations AS (
@@ -269,7 +547,7 @@ WITH
                 r.attrs_string['gen_ai.provider.name']
             ) AS provider,
             r.attrs_string['gen_ai.request.model'] AS model,
-            if(r.attrs_string['gen_ai.response.model'] != '', r.attrs_string['gen_ai.response.model'], u.response_model) AS response_model,
+            if(r.attrs_string['gen_ai.response.model'] != '', r.attrs_string['gen_ai.response.model'], e.response_model) AS response_model,
             multiIf(length(e.efforts) = 0, 'unset', length(e.efforts) > 1, 'mixed', e.efforts[1]) AS effort,
             r.duration_ns / 1e9 AS duration_seconds,
             toNullable(u.output_tokens) AS output_tokens,
@@ -283,7 +561,8 @@ WITH
                 toNullable(toUInt8(st.steers > 0)),
                 NULL
             ) AS steered,
-            r.trace_id AS trace_id
+            r.trace_id AS trace_id,
+            toLowCardinality(e.service_tier) AS raw_service_tier
         FROM introspection.spans AS r FINAL
         LEFT JOIN omp_trace_usage AS u ON u.trace_id = r.trace_id
         LEFT JOIN omp_run_effort AS e ON e.trace_id = r.trace_id AND e.parent_span_id = r.span_id
@@ -316,15 +595,11 @@ WITH
                     ),
                     ''
                 ),
-                nullIf(
-                    argMinIf(
-                        r.attrs_string['model'],
-                        r.ts,
-                        r.attrs_string['agent_id'] = '' AND r.attrs_string['model'] != ''
-                    ),
-                    ''
-                ),
-                argMin(r.attrs_string['model'], r.ts)
+                argMinIf(
+                    r.attrs_string['model'],
+                    r.ts,
+                    r.attrs_string['agent_id'] = '' AND r.attrs_string['model'] != ''
+                )
             ) AS model,
             multiIf(
                 notEmpty(groupUniqArrayIf(
@@ -341,16 +616,15 @@ WITH
                         AND r.attrs_string['agent_id'] = ''
                         AND r.attrs_string['effort'] != ''
                 ),
-                notEmpty(groupUniqArrayIf(
-                    r.attrs_string['effort'],
-                    r.attrs_string['agent_id'] = '' AND r.attrs_string['effort'] != ''
-                )),
                 groupUniqArrayIf(
                     r.attrs_string['effort'],
                     r.attrs_string['agent_id'] = '' AND r.attrs_string['effort'] != ''
-                ),
-                groupUniqArrayIf(r.attrs_string['effort'], r.attrs_string['effort'] != '')
+                )
             ) AS efforts,
+            anyIf(
+                r.attrs_string['speed'],
+                r.attrs_string['agent_id'] = '' AND r.attrs_string['speed'] != ''
+            ) AS span_speed,
             sum(r.attrs_number['output_tokens']) AS output_tokens,
             count() AS model_steps,
             max(toUInt8(r.has_error OR r.attrs_number['status_code'] >= 400)) AS errored
@@ -360,9 +634,14 @@ WITH
         GROUP BY r.trace_id
     ),
     claude_prompts AS (
-        SELECT trace_id, any(attrs_string['prompt.id']) AS prompt_id
+        SELECT
+            trace_id,
+            anyIf(attrs_string['prompt.id'], attrs_string['prompt.id'] != '') AS prompt_id,
+            anyIf(attrs_string['speed'], attrs_string['agent_id'] = '' AND attrs_string['speed'] != '') AS log_speed
         FROM introspection.logs FINAL
-        WHERE harness = 'claude-code' AND event_name = 'api_request' AND attrs_string['prompt.id'] != ''
+        WHERE harness = 'claude-code'
+            AND event_name = 'api_request'
+            AND (attrs_string['prompt.id'] != '' OR attrs_string['speed'] != '')
         GROUP BY trace_id
     ),
     claude_hooks AS (
@@ -418,7 +697,8 @@ WITH
             if(h.submitted = 1, toNullable(toUInt8(h.stopped = 0)), NULL) AS interrupted,
             toNullable(toUInt8(c.errored = 1 OR h.failed = 1)) AS errored,
             if(h.submitted = 1, toNullable(toUInt8(cs.steers > 0)), NULL) AS steered,
-            i.trace_id AS trace_id
+            i.trace_id AS trace_id,
+            toLowCardinality(if(cp.log_speed != '', cp.log_speed, c.span_speed)) AS raw_service_tier
         FROM introspection.spans AS i FINAL
         INNER JOIN claude_requests AS c ON c.trace_id = i.trace_id
         LEFT JOIN claude_prompts AS cp ON cp.trace_id = i.trace_id
@@ -442,11 +722,18 @@ WITH
         SELECT
             trace_id,
             sum(output_tokens) AS output_tokens,
-            count() AS model_steps,
-            topK(1)(response_model)[1] AS response_model,
-            groupUniqArrayIf(effort_raw, effort_raw != '') AS efforts
+            count() AS model_steps
         FROM agy_chats
         GROUP BY trace_id
+    ),
+    agy_root_attrs AS (
+        SELECT
+            trace_id,
+            parent_span_id,
+            anyIf(response_model, response_model != '') AS response_model,
+            groupUniqArrayIf(effort_raw, effort_raw != '') AS efforts
+        FROM agy_chats
+        GROUP BY trace_id, parent_span_id
     ),
     agy_delegations AS (
         SELECT trace_id, count() AS delegations
@@ -462,13 +749,13 @@ WITH
             r.attrs_string['gen_ai.conversation.id'] AS session_id,
             r.span_id AS task_id,
             'Google' AS provider,
-            coalesce(nullIf(r.attrs_string['gen_ai.request.model'], ''), u.response_model) AS model,
-            u.response_model AS response_model,
+            coalesce(nullIf(r.attrs_string['gen_ai.request.model'], ''), ra.response_model) AS model,
+            ra.response_model AS response_model,
             multiIf(
                 r.attrs_string['agy.request.reasoning.effort'] != '', r.attrs_string['agy.request.reasoning.effort'],
-                length(u.efforts) = 0, 'unset',
-                length(u.efforts) > 1, 'mixed',
-                u.efforts[1]
+                length(ra.efforts) = 0, 'unset',
+                length(ra.efforts) > 1, 'mixed',
+                ra.efforts[1]
             ) AS effort,
             r.duration_ns / 1e9 AS duration_seconds,
             toNullable(u.output_tokens) AS output_tokens,
@@ -478,9 +765,11 @@ WITH
             toNullable(toUInt8(r.attrs_bool['agy.interrupted'])) AS interrupted,
             toNullable(toUInt8(r.has_error OR r.attrs_bool['agy.errored'])) AS errored,
             CAST(NULL, 'Nullable(UInt8)') AS steered,
-            r.trace_id AS trace_id
+            r.trace_id AS trace_id,
+            toLowCardinality('') AS raw_service_tier
         FROM introspection.spans AS r FINAL
         LEFT JOIN agy_trace_usage AS u ON u.trace_id = r.trace_id
+        LEFT JOIN agy_root_attrs AS ra ON ra.trace_id = r.trace_id AND ra.parent_span_id = r.span_id
         LEFT JOIN agy_delegations AS d ON d.trace_id = r.trace_id
         WHERE r.harness = 'antigravity-cli'
             AND r.name = 'invoke_agent'
@@ -494,25 +783,28 @@ WITH
         UNION ALL SELECT * FROM agy_tasks
     )
 SELECT
-    *,
+    w.* EXCEPT (raw_service_tier),
     if(
-        harness = 'codex_exec',
+        w.harness = 'codex_exec',
         NULL,
-        toUInt8(next_start_ts IS NOT NULL AND next_start_ts <= end_ts + INTERVAL 10 MINUTE)
+        toUInt8(w.next_start_ts IS NOT NULL AND w.next_start_ts <= w.end_ts + INTERVAL 10 MINUTE)
     ) AS quick_follow_up,
     if(
-        harness = 'codex_exec',
+        w.harness = 'codex_exec',
         NULL,
-        toUInt8(coalesce(interrupted, 0) = 0 AND coalesce(errored, 0) = 0 AND quick_follow_up = 0)
+        toUInt8(coalesce(w.interrupted, 0) = 0 AND coalesce(w.errored, 0) = 0 AND quick_follow_up = 0)
     ) AS clean_completion,
     arrayFilter(
         c -> c != '',
         [
-            if(interrupted IS NULL, '', 'interrupt'),
-            if(errored IS NULL, '', 'error'),
+            if(w.interrupted IS NULL, '', 'interrupt'),
+            if(w.errored IS NULL, '', 'error'),
             if(quick_follow_up IS NULL, '', 'follow_up')
         ]
-    ) AS friction_observed
+    ) AS friction_observed,
+    w.raw_service_tier AS service_tier,
+    toLowCardinality(if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')) AS project_bucket,
+    toLowCardinality(if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')) AS bucket_class
 FROM (
     SELECT
         *,
@@ -521,7 +813,8 @@ FROM (
             ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
         ) AS next_start_ts
     FROM tasks
-);
+) AS w
+LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = w.session_id;
 
 CREATE OR REPLACE VIEW introspection.model_calls AS
 WITH
@@ -922,21 +1215,42 @@ SELECT
             outcome != 'failed' AND outcome != 'policy_blocked', '',
             outcome = 'policy_blocked'
                 OR coalesce(exit_code, -1) = 126
-                OR match(failure_signature, '(?i)(permission denied|not permitted|sandbox|operation not permitted|refusing to run)'), 'permission_sandbox',
+                OR match(failure_signature, '(?i)(permission denied|not permitted|eperm|eacces|sandbox|operation not permitted|refusing to run|read-only file system|access denied)'), 'permission_sandbox',
             action_kind = 'verify', 'test_or_lint',
             tool_family = 'edit', 'edit_mismatch',
             tool_family IN ('mcp', 'web'), 'mcp_or_web',
-            match(failure_signature, '(?i)(no such file|enoent)')
+            coalesce(exit_code, -1) IN (124, 137)
+                OR match(failure_signature, '(?i)(timed out|timeout|deadline exceeded|killed|out of memory|oom|sigkill|sigterm)'), 'timeout_oom',
+            match(failure_signature, '(?i)(no such file|enoent|file not found|filenotfounderror|does not exist|not a directory|cannot find path|path not found)')
                 OR (tool_family IN ('read', 'search') AND match(failure_signature, '(?i)(not found)')), 'path_not_found',
             coalesce(exit_code, -1) = 127
-                OR match(failure_signature, '(?i)(command not found|no module named|cannot find module)'), 'env_missing',
-            coalesce(exit_code, -1) IN (124, 137)
-                OR match(failure_signature, '(?i)(timed out|timeout|killed|out of memory|oom)'), 'timeout_oom',
-            match(failure_signature, '(?i)(unrecognized arguments|unknown flag|invalid option|unknown option|usage:)'), 'cli_usage',
-            match(failure_signature, '(?i)(syntaxerror|typeerror|keyerror|attributeerror|jsondecodeerror|assertionerror|referenceerror|valueerror)'), 'runtime_or_syntax',
+                OR match(failure_signature, '(?i)(command not found|modulenotfounderror|no module named|cannot find module|cannot find package|connection refused|econnrefused|worktree|lockfile|not installed|executable file not found|missing api key|environment variable)'), 'env_missing',
+            match(failure_signature, '(?i)(error ts[0-9]{4}|ts[0-9]{4}:|error\\[e[0-9]{4}\\]|cannot compile|failed to compile|compilation failed|build failed|eaddrinuse|address already in use|syntaxerror|alembic|migration failed|unresolved import|cannot resolve)')
+                OR (
+                    command_head IN ('tsc', 'vite', 'bun', 'cargo', 'go', 'alembic', 'webpack', 'esbuild', 'rollup', 'docker')
+                    AND match(failure_signature, '(?i)(build|compile|type error|typecheck|bundle|syntax|cannot find name|property .* does not exist)')
+                ), 'build_compile',
+            match(failure_signature, '(?i)(traceback|typeerror|keyerror|attributeerror|jsondecodeerror|assertionerror|referenceerror|valueerror|nameerror|importerror|runtimeerror|indexerror|zerodivisionerror|panic:|invalid tool arguments|malformed json|schema validation|unexpected token|unhandled rejection)'), 'runtime_or_syntax',
+            match(failure_signature, '(?i)(unrecognized arguments|unknown flag|invalid option|unknown option|usage:|unknown command|unknown subcommand|missing required argument|too few arguments)'), 'cli_usage',
             'other_error'
         )
-    ) AS error_category
+    ) AS error_category,
+    toLowCardinality(
+        arrayMap(
+            (pb_wd, pb_tb, pb_rk) -> multiIf(
+                pb_wd != '' AND NOT startsWith(pb_wd, 'scratch:'), pb_wd,
+                arrayFirst(b -> NOT startsWith(b, 'scratch:'), pb_tb) != '', arrayFirst(b -> NOT startsWith(b, 'scratch:'), pb_tb),
+                pb_wd != '', pb_wd,
+                arrayElement(pb_tb, 1) != '', arrayElement(pb_tb, 1),
+                pb_rk != '', pb_rk,
+                'unattributed'
+            ),
+            [{pb_tool_workdir}],
+            [arrayFilter(b -> b != '', arrayMap(pb_t_elem -> {pb_tool_target_elem}, targets))],
+            [{pb_tool_repo_key}]
+        )[1]
+    ) AS project_bucket,
+    {pb_bucket_class_tool} AS bucket_class
 FROM (
 SELECT
     *,
@@ -1277,3 +1591,74 @@ LEFT JOIN (
     WHERE harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec') AND attrs_string['conversation.id'] != ''
     GROUP BY session_id
 ) AS c ON h.producer = 'codex' AND c.session_id = h.session_id;
+
+CREATE OR REPLACE VIEW introspection.sidecar_judges AS
+SELECT
+    harness,
+    coalesce(
+        nullIf(attrs_string['gen_ai.conversation.id'], ''),
+        nullIf(attrs_string['session.id'], ''),
+        attrs_string['conversation.id']
+    ) AS session_id,
+    trace_id,
+    ts,
+    toLowCardinality(
+        multiIf(
+            name LIKE 'Advisor:%', trimBoth(substring(name, 9)),
+            name LIKE 'invoke_agent Advisor:%', trimBoth(substring(name, 22)),
+            name LIKE 'judgment %', trimBoth(substring(name, 10)),
+            name = 'execute_tool advise', 'advise',
+            name
+        )
+    ) AS judge_kind,
+    greatest(0.0, duration_ns / 1e9) AS duration_seconds,
+    if(
+        mapContains(attrs_number, 'pi.gen_ai.cost.estimated_usd'),
+        greatest(0.0, attrs_number['pi.gen_ai.cost.estimated_usd']),
+        if(
+            mapContains(attrs_number, 'cost_usd'),
+            greatest(0.0, attrs_number['cost_usd']),
+            toFloat64(0.0)
+        )
+    ) AS cost_usd,
+    toUInt8(
+        attrs_bool['fired']
+        OR attrs_bool['intervened']
+        OR attrs_bool['blocked']
+        OR attrs_number['fired'] > 0
+        OR attrs_number['intervened'] > 0
+        OR lower(attrs_string['decision']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
+        OR lower(attrs_string['outcome']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
+        OR lower(attrs_string['verdict']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
+    ) AS non_noop_fired
+FROM introspection.spans FINAL
+WHERE name LIKE 'Advisor:%'
+    OR name LIKE 'invoke_agent Advisor:%'
+    OR name LIKE 'judgment %'
+    OR name = 'execute_tool advise'
+UNION ALL
+SELECT
+    harness,
+    coalesce(nullIf(attrs_string['conversation.id'], ''), attrs_string['thread.id']) AS session_id,
+    trace_id,
+    ts,
+    toLowCardinality('codex.guardian_probe_comparison') AS judge_kind,
+    if(
+        mapContains(attrs_number, 'duration_ms'),
+        greatest(0.0, attrs_number['duration_ms'] / 1000.0),
+        greatest(0.0, toFloat64OrZero(attrs_string['duration_ms']) / 1000.0)
+    ) AS duration_seconds,
+    if(
+        mapContains(attrs_number, 'cost_usd'),
+        greatest(0.0, attrs_number['cost_usd']),
+        toFloat64(0.0)
+    ) AS cost_usd,
+    toUInt8(
+        attrs_bool['diverged']
+        OR attrs_bool['blocked']
+        OR attrs_bool['fired']
+        OR lower(attrs_string['decision']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'agree', 'match')
+        OR lower(attrs_string['outcome']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'agree', 'match')
+    ) AS non_noop_fired
+FROM introspection.logs FINAL
+WHERE event_name = 'codex.guardian_probe_comparison';
