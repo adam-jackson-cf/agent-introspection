@@ -210,7 +210,7 @@ prepare() {
 
 verify_prepared() {
   local bun_lock_digest
-  if ! uv sync --locked --dev --check --offline; then
+  if ! uv sync --locked --dev --no-install-project --inexact --check --offline; then
     echo 'Python dependencies are out of sync with uv.lock. Run: bash checks/install.sh' >&2
     return 1
   fi
