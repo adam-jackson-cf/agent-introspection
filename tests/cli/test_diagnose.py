@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_introspection import diagnose
+from agent_introspection import classify, diagnose, facts
+from agent_introspection.analysis import scope as analysis_scope, themes
 from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
 from tests.support.cli_config import clickhouse_machine, config_file
 
@@ -828,3 +832,800 @@ def test_task_queries_exclude_evaluation_sessions_via_tool_call_workdirs() -> No
         assert "FROM introspection.tool_calls_snapshot" in query
         assert "HAVING min(match(workdir," in query
         assert "NOT match(repo_key," not in query
+
+
+def _cli_parser(
+    tmp_path: Path,
+    fake_run: Callable[[str], str],
+    *,
+    config_text: str = "",
+) -> argparse.ArgumentParser:
+    cfg = config_file(tmp_path)
+    if config_text:
+        cfg.write_text(cfg.read_text(encoding="utf-8") + "\n" + config_text, encoding="utf-8")
+    parser = argparse.ArgumentParser(prog="agent-introspection")
+    parser.add_argument("--config", default=str(cfg))
+    parser.set_defaults(machine=clickhouse_machine(fake_run))
+    sub = parser.add_subparsers(dest="command", required=True)
+    add_diagnose_parser(sub)
+    return parser
+
+
+def test_drift_includes_multivariate_pca_q_mewma_and_stop_hook_side_channel() -> None:
+    mv_rows: list[dict[str, Any]] = []
+    for idx in range(15):
+        mv_rows.append({
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "service_tier": "standard",
+            "window": "baseline",
+            "duration_seconds": 40.0 + (idx % 3) * 2.0,
+            "model_steps": 5 + (idx % 2),
+            "tool_calls": 10 + (idx % 4),
+            "failed_tool_calls": idx % 2,
+            "reasoning_per_step": 400.0 + (idx % 3) * 15.0,
+            "min_cache_rate": 0.88 - (idx % 2) * 0.02,
+            "peak_input_tokens": 35_000.0 + idx * 400.0,
+            "cost_usd": 0.25 + (idx % 3) * 0.02,
+        })
+    mv_rows.append({
+        "harness": "claude-code",
+        "model": "claude-opus-4-6",
+        "effort": "high",
+        "service_tier": "standard",
+        "window": "baseline",
+        "is_subagent": 1,
+        "duration_seconds": 999.0,
+        "model_steps": 99,
+        "tool_calls": 99,
+        "failed_tool_calls": 50,
+        "reasoning_per_step": 9999.0,
+        "min_cache_rate": 0.01,
+        "peak_input_tokens": 500_000.0,
+        "cost_usd": 99.0,
+    })
+    for idx in range(8):
+        mv_rows.append({
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "service_tier": "standard",
+            "window": "recent",
+            "duration_seconds": 190.0 + idx * 5.0,
+            "model_steps": 24 + idx,
+            "tool_calls": 55 + idx,
+            "failed_tool_calls": 14 + idx,
+            "reasoning_per_step": 120.0,
+            "min_cache_rate": 0.20,
+            "peak_input_tokens": 160_000.0,
+            "cost_usd": 2.40,
+        })
+    hook_rows = [
+        *[{"window": "baseline", "latency_ms": 38.0 + (i % 4) * 2.0} for i in range(10)],
+        *[{"window": "recent", "latency_ms": 310.0 + (i % 3) * 10.0} for i in range(8)],
+    ]
+
+    def run(sql: str) -> str:
+        if "is_structural_clean = 1" in sql:
+            return _jsonl(mv_rows)
+        if "hook_rows" in sql:
+            return _jsonl(hook_rows)
+        return ""
+
+    res = diagnose.drift(run, baseline_days=60, recent_days=14)
+    assert len(res["multivariate_drift"]) == 1
+    stratum = res["multivariate_drift"][0]
+    assert stratum["harness"] == "claude-code"
+    assert stratum["model"] == "claude-opus-4-6"
+    assert stratum["effort"] == "high"
+    assert stratum["service_tier"] == "standard"
+    assert stratum["baseline_n"] == 15
+    assert stratum["observed_n"] == 8
+    assert stratum["status"] == "ok"
+    assert stratum["triggered"] is True
+    assert stratum["dominant_features"]
+
+    side = res["stop_hook_side_channel"]
+    assert side["status"] == "ok"
+    assert side["shifted"] is True
+    assert side["direction"] == "up"
+    assert side["may_confound_model_latency"] is True
+
+
+def test_diagnose_scope_cli_and_p5_sanitization(tmp_path: Path) -> None:
+    search_root = tmp_path / "workspace"
+    (search_root / "acme-api").mkdir(parents=True)
+    overrides = tmp_path / "projects.toml"
+    overrides.write_text(
+        '[projects."acme-api"]\nbucket_class = "code_repo"\ntier = "A_telemetry_only"\n',
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "out" / "manifest.json"
+
+    def fake_run(sql: str) -> str:
+        if "GROUP BY project_bucket" in sql:
+            return _jsonl([
+                {
+                    "project_bucket": "acme-api",
+                    "bucket_class": "code_repo",
+                    "tasks": 42,
+                    "source_edit_tasks": 18,
+                    "verify_calls": 30,
+                    "cost_usd": 12.5,
+                    "harnesses": ["claude-code"],
+                    "min_date": "2026-10-01",
+                    "max_date": "2026-11-15",
+                }
+            ])
+        return ""
+
+    parser = _cli_parser(tmp_path, fake_run)
+    args = parser.parse_args([
+        "diagnose",
+        "scope",
+        "--search-root",
+        str(search_root),
+        "--overrides",
+        str(overrides),
+        "--days",
+        "60",
+        "--no-history",
+        "--output",
+        str(output_path),
+    ])
+    result = diagnose_command(args)
+    assert result["manifest_version"] == 1
+    assert len(result["buckets"]) == 1
+    bucket = result["buckets"][0]
+    assert bucket["project_bucket"] == "acme-api"
+    assert bucket["tier"] == "A_telemetry_only"
+    assert "/Users/" not in str(bucket["local_path"])
+    assert output_path.exists()
+    written = json.loads(output_path.read_text(encoding="utf-8"))
+    assert written["buckets"][0]["project_bucket"] == "acme-api"
+
+
+def test_diagnose_extract_with_bridges_and_clickhouse_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_dir = tmp_path / "demo-repo"
+    repo_dir.mkdir()
+    rails_log = tmp_path / "rails.jsonl"
+    rails_log.write_text(
+        json.dumps({
+            "ts": "2026-11-02T10:00:00Z",
+            "project_bucket": "demo-repo",
+            "session_id": "s1",
+            "rule_id": "no-force-push",
+            "decision": "block",
+            "hook_event": "PreToolUse",
+            "latency_ms": 14.5,
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+    jev_dir = tmp_path / "jev_audit"
+    (jev_dir / "bash_guard").mkdir(parents=True)
+    (jev_dir / "bash_guard" / "2026-11-02.jsonl").write_text(
+        json.dumps({
+            "ts": "2026-11-02T11:00:00Z",
+            "decision": "allow",
+            "score": 0.12,
+            "shadow_mode": True,
+            "latency_ms": 22.0,
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+    sess_jsonl = tmp_path / "session.jsonl"
+    sess_jsonl.write_text(
+        json.dumps({
+            "sessionId": "s1",
+            "type": "tool_use",
+            "name": "Edit",
+            "input": {"file_path": "/Users/alice/demo-repo/app.py"},
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "agent_introspection.analysis.git_extract.extract_repo_commits",
+        lambda *_a, **_kw: {
+            "project_bucket": "demo-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": 2,
+            "cochange_edges": 1,
+            "commits": [
+                {
+                    "project_bucket": "demo-repo",
+                    "commit_sha": "aaa111",
+                    "parent_sha": None,
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "commit_kind": "regular",
+                    "is_revert": False,
+                    "is_fixup": False,
+                    "session_id": "s1",
+                    "commit_author_mode": "agent_matched",
+                    "files_changed": 1,
+                    "touched_files": ["app.py"],
+                    "lines_added": 20,
+                    "lines_removed": 2,
+                    "comments_added": {
+                        "doc_or_explanatory": 1,
+                        "todo_fixme_hack": 0,
+                        "suppression_bypass": 0,
+                        "narration_boilerplate": 0,
+                    },
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                },
+                {
+                    "project_bucket": "demo-repo",
+                    "commit_sha": "bbb222",
+                    "parent_sha": "aaa111",
+                    "commit_ts": "2026-11-02T12:00:00Z",
+                    "commit_kind": "fixup",
+                    "is_revert": False,
+                    "is_fixup": True,
+                    "session_id": "s2",
+                    "commit_author_mode": "unmatched_commit",
+                    "files_changed": 1,
+                    "touched_files": ["app.py"],
+                    "lines_added": 5,
+                    "lines_removed": 3,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                },
+            ],
+            "symbol_deltas": [
+                {
+                    "project_bucket": "demo-repo",
+                    "commit_sha": "aaa111",
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "file_path": "app.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "run",
+                    "change_type": "created",
+                    "after_sloc": 18,
+                    "after_cognitive": 4,
+                    "delta_sloc": 18,
+                    "delta_cognitive": 4,
+                    "session_id": "s1",
+                    "commit_author_mode": "agent_matched",
+                },
+                {
+                    "project_bucket": "demo-repo",
+                    "commit_sha": "bbb222",
+                    "commit_ts": "2026-11-02T12:00:00Z",
+                    "file_path": "app.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "run",
+                    "change_type": "modified",
+                    "after_sloc": 20,
+                    "after_cognitive": 7,
+                    "delta_sloc": 2,
+                    "delta_cognitive": 3,
+                    "session_id": "s2",
+                    "commit_author_mode": "unmatched_commit",
+                },
+            ],
+            "test_deltas": [],
+        },
+    )
+    snap = analysis_scope.RepoBaselineSnapshot(
+        project_bucket="demo-repo",
+        commit_sha="bbb222",
+        commit_ts="2026-11-02T12:00:00Z",
+        languages={"python": 2},
+        gates={"agents_md": True, "ci": True, "pre_commit": True},
+        governance_files={"AGENTS.md": 512},
+        total_governance_bytes=512,
+    )
+    cp = analysis_scope.GateChangepoint(
+        commit_sha="aaa111",
+        commit_ts="2026-11-01T10:00:00Z",
+        subject="Add AGENTS.md from /Users/alice/demo",
+        paths=("AGENTS.md",),
+        categories=("agents_md",),
+    )
+    monkeypatch.setattr(
+        "agent_introspection.analysis.scope.extract_ae18_timeline",
+        lambda *_a, **_kw: ((snap,), (cp,)),
+    )
+
+    def fake_gh(cmd: Any) -> str:
+        endpoint = cmd[-1]
+        if "pulls?state=all" in endpoint:
+            return json.dumps([
+                {
+                    "number": 7,
+                    "state": "closed",
+                    "created_at": "2026-11-01T10:00:00Z",
+                    "updated_at": "2026-11-02T10:00:00Z",
+                    "merged_at": "2026-11-02T10:00:00Z",
+                    "review_comments": 2,
+                    "head": {"sha": "bbb2222"},
+                }
+            ])
+        if "/reviews" in endpoint:
+            return json.dumps([{"submitted_at": "2026-11-01T11:00:00Z"}])
+        return json.dumps({"check_runs": [{"conclusion": "success"}]})
+
+    def failing_ch(_sql: str) -> str:
+        raise facts.FactsError("connection refused")
+
+    out = diagnose.extract(
+        repo_dir,
+        bucket="demo-repo",
+        since="2026-11-01",
+        run=failing_ch,
+        agent_rails_logs=(rails_log,),
+        jev_audit_dir=jev_dir,
+        session_jsonls=(sess_jsonl,),
+        include_gh=True,
+        gh_repo="acme/demo-repo",
+        gh_runner=fake_gh,
+    )
+    assert out["project_bucket"] == "demo-repo"
+    assert "/Users/" not in out["repo_path"]
+    assert "/Users/" not in out["ae18"]["changepoints"][0]["subject"]
+    assert out["clickhouse_enriched"] is False
+    assert out["caveats"][0]["code"] == "clickhouse_unavailable"
+    assert out["fault_linkage"]["summary"]["total_entities"] == 2
+    first_rec = out["fault_linkage"]["records"][0]
+    assert first_rec["windows"]["7d"]["reverts_or_fixups"] == 1
+    assert first_rec["complexity_ratchet_streak"] == 1
+    assert set(out["bridges"]) == {"agent_rails", "jev_guard", "session_jsonl", "gh_pr"}
+    assert out["bridges"]["gh_pr"]["pr_count"] == 1
+
+
+def _sample_theme_tasks(bucket: str, count: int = 24) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for idx in range(count):
+        day_num = 1 + (idx % 24)
+        rows.append({
+            "harness": "claude-code",
+            "session_id": f"s-{idx}",
+            "task_id": f"t-{idx}",
+            "start_ts": f"2026-11-{day_num:02d} 10:00:00",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "service_tier": "standard",
+            "project_bucket": bucket,
+            "bucket_class": "code_repo",
+            "task_type": "bugfix",
+            "duration_seconds": 60.0,
+            "cost_usd": 0.40,
+            "subagent_cost_usd": 0.05 if idx % 3 == 0 else 0.0,
+            "peak_input_tokens": 50_000.0,
+            "min_cache_rate": 0.85,
+            "cache_cliff": 1 if idx % 5 == 0 else 0,
+            "cache_creation_5m_tokens": 1000.0,
+            "cache_creation_1h_tokens": 2000.0,
+            "delegations": 1 if idx % 3 == 0 else 0,
+            "tool_calls": 10,
+            "failed_tool_calls": 2 if idx < 12 else 0,
+            "edit_mismatch_errors": 1 if idx % 6 == 0 else 0,
+            "env_errors": 1 if idx % 8 == 0 else 0,
+            "mcp_errors": 0,
+            "verify_calls": 1,
+            "verify_depth": "V_UNIT",
+            "edited_code": 1,
+            "edited_source_code": 1,
+            "verified_after_last_edit": 1,
+            "abandoned_red_verify": 1 if idx < 6 else 0,
+            "gate_bypasses": 1 if idx % 10 == 0 else 0,
+            "has_repeat": 0,
+            "has_loop": 1 if idx == 0 else 0,
+            "has_error_burst": 0,
+            "error_burst_count": 0,
+            "duplicate_exact_rereads": 1,
+            "edit_ping_pong_count": 0,
+            "has_edit_ping_pong": 0,
+            "zero_edit_verify_flakes": 0,
+            "post_edit_vcs_diff": 1,
+            "ended_on_failed_tool": 0,
+            "failure_recovery_seconds": 12.0 if idx < 6 else 0.0,
+            "failure_recovery_tokens": 500.0 if idx < 6 else 0.0,
+            "dominant_error_category": "test_or_lint" if idx < 6 else "",
+            "interrupted": 0,
+            "steered": 0,
+            "errored": 1 if idx < 8 else 0,
+            "labelled": 1,
+            "corrected_next": 1 if idx < 6 else 0,
+            "correction_kind_next": "ignored_instruction" if idx < 4 else "",
+            "proactive_gap_next": 0.2,
+            "handoff_intent_next": "continue_work",
+            "prompt_specificity": 3,
+            "rework_severity_next": 1 if idx < 6 else 0,
+            "friction_target": "assistant" if idx < 6 else "none",
+            "friction_target_next": "assistant" if idx < 6 else "none",
+            "compaction_count": 1 if idx % 4 == 0 else 0,
+            "inferred_compaction_count": 0,
+            "sidecar_judge_calls": 0,
+            "sidecar_judge_seconds": 0.0,
+            "sidecar_judge_cost_usd": 0.0,
+            "is_structural_clean": 1,
+            "is_clean_interactive": 1,
+            "behavioral_regime": "verified_clean_edit",
+            "outcome_state": "clean_accepted",
+        })
+    return rows
+
+
+def _sample_extract_payload() -> dict[str, Any]:
+    return {
+        "project_bucket": "acme-app",
+        "ae18": {
+            "latest_baseline": {
+                "gates": {"agents_md": True, "pre_commit": True, "ci": True},
+                "governance_files": {"AGENTS.md": 800, ".agents/skills/test/SKILL.md": 400},
+                "total_governance_bytes": 1200,
+            },
+            "changepoints": [
+                {
+                    "commit_sha": "abc123def456",
+                    "commit_ts": "2026-11-12T08:00:00Z",
+                    "subject": "Enable pre-commit gate",
+                    "categories": ["pre_commit"],
+                }
+            ],
+        },
+        "git": {
+            "commits": [
+                {
+                    "commit_sha": "c1",
+                    "comments_added": {
+                        "doc_or_explanatory": 3,
+                        "todo_fixme_hack": 1,
+                        "suppression_bypass": 1,
+                        "narration_boilerplate": 0,
+                    },
+                }
+            ],
+            "symbol_deltas": [
+                {
+                    "commit_sha": "c1",
+                    "file_path": "src/app.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "change_type": "modified",
+                    "after_sloc": 45,
+                    "after_cognitive": 9,
+                    "delta_sloc": 10,
+                    "delta_cognitive": 3,
+                }
+            ],
+            "test_deltas": [
+                {
+                    "commit_sha": "c1",
+                    "file_path": "tests/test_app.py",
+                    "language": "python",
+                    "delta_assertion_count": -2,
+                    "delta_skip_xfail_count": 1,
+                    "delta_mock_count": 1,
+                    "after": {
+                        "assertion_count": 2,
+                        "mock_to_assertion_ratio": 0.5,
+                        "in_test_control_flow": 3,
+                        "sleep_wait_markers": 1,
+                    },
+                }
+            ],
+        },
+        "fault_linkage": {
+            "records": [
+                {
+                    "commit_ts": "2026-11-05T10:00:00Z",
+                    "file_path": "src/app.py",
+                    "qualified_name": "handle",
+                    "complexity_ratchet_streak": 2,
+                    "windows": {
+                        "7d": {"reverts_or_fixups": 1},
+                        "30d": {"reverts_or_fixups": 1},
+                    },
+                }
+            ]
+        },
+        "bridges": {
+            "agent_rails": {
+                "events": [
+                    {
+                        "rule_id": "lint-gate",
+                        "decision": "block",
+                        "hook_event": "PreToolUse",
+                        "latency_ms": 18.0,
+                    }
+                ]
+            },
+            "jev_guard": {
+                "events": [{"policy": "bash_guard", "decision": "allow", "latency_ms": 12.0}]
+            },
+        },
+    }
+
+
+def _theme_fake_run(bucket: str = "acme-app") -> Callable[[str], str]:
+    task_rows = _sample_theme_tasks(bucket, count=24)
+    tool_rows = [
+        {"project_bucket": bucket, "outcome": "succeeded", "error_category": ""},
+        {"project_bucket": bucket, "outcome": "failed", "error_category": "env_missing"},
+        {"project_bucket": bucket, "outcome": "failed", "error_category": "test_or_lint"},
+    ]
+    judge_rows = [
+        {
+            "project_bucket": bucket,
+            "judge_name": "guard",
+            "calls": 5,
+            "seconds": 3.5,
+            "cost_usd": 0.02,
+            "fire_count": 1,
+        }
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return _jsonl(task_rows)
+        if "FROM introspection.tool_calls_snapshot" in sql:
+            return _jsonl(tool_rows)
+        if "FROM introspection.sidecar_judges" in sql:
+            return _jsonl(judge_rows)
+        return ""
+
+    return fake_run
+
+
+def test_diagnose_themes_wires_all_12_themes_with_trends_gate_and_extract_enrichment(
+    tmp_path: Path,
+) -> None:
+    extract_path = tmp_path / "extract.json"
+    extract_path.write_text(json.dumps(_sample_extract_payload()), encoding="utf-8")
+    out_path = tmp_path / "themes.json"
+
+    parser = _cli_parser(tmp_path, _theme_fake_run("acme-app"))
+    args = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--bucket",
+        "acme-app",
+        "--days",
+        "90",
+        "--recent-days",
+        "10",
+        "--prior-days",
+        "14",
+        "--window-mode",
+        "active_days",
+        "--extract-json",
+        str(extract_path),
+        "--run-jev",
+        "--output",
+        str(out_path),
+    ])
+    result = diagnose_command(args)
+    assert result["bucket_count"] == 1
+    assert result["jev_enabled"] is False
+    packets = {p["theme_id"]: p for p in result["packets"]["acme-app"]}
+    assert set(packets) == set(themes.THEME_REGISTRY)
+    assert out_path.exists()
+
+    for pkt in packets.values():
+        assert "ae19_gate" in pkt
+        assert "regime_markers" in pkt["ae19_gate"]
+        assert any(c["code"] == "jev_unavailable" for c in pkt["data_caveats"])
+
+    assert packets["TH-01"]["ae19_gate"]["active_days"] >= 14
+    assert packets["TH-01"]["ae19_gate"]["total_tasks"] >= 20
+    assert packets["TH-01"]["ae19_gate"]["regime_markers"][0]["date"] == "2026-11-12"
+    assert (
+        packets["TH-01"]["deterministic_tables"]["test_ast_quality"]["in_test_control_flow_count"]
+        == 3
+    )
+    assert packets["TH-01"]["deterministic_tables"]["test_ast_quality"]["sleep_wait_markers"] == 1
+    assert packets["TH-02"]["deterministic_tables"]["governance_footprint"]["has_agents_md"] is True
+    assert packets["TH-02"]["deterministic_tables"]["governance_footprint"]["skills_count"] == 1
+    assert (
+        packets["TH-02"]["deterministic_tables"]["governance_footprint"]["pre_commit_present"]
+        is True
+    )
+    assert packets["TH-08"]["deterministic_tables"]["ast_by_language"][0]["language"] == "python"
+    assert packets["TH-08"]["deterministic_tables"]["comment_subtypes"]["suppression_bypass"] == 1
+    assert (
+        packets["TH-08"]["deterministic_tables"]["fault_linkage_and_ratcheting"]["fault_7d_count"]
+        == 1
+    )
+    assert (
+        packets["TH-08"]["deterministic_tables"]["fault_linkage_and_ratcheting"][
+            "monotonic_complexity_ratchet_count"
+        ]
+        == 1
+    )
+    hook_sources = {
+        row["hook_source"]
+        for row in packets["TH-10"]["deterministic_tables"]["hook_trigger_and_latency"]
+    }
+    assert hook_sources == {"agent_rails:lint-gate", "jev_guard:bash_guard"}
+    assert packets["TH-12"]["deterministic_tables"]["sidecar_judges"]["calls"] == 5
+
+
+def test_diagnose_themes_subset_jev_runner_and_validation() -> None:
+    fake_run = _theme_fake_run("acme-app")
+    jev_calls: list[str] = []
+
+    def fake_jev_runner(action_id: str, items: Any) -> dict[str, Any]:
+        jev_calls.append(action_id)
+        return {"action_id": action_id, "evaluated": len(items), "results": []}
+
+    subset = diagnose.theme_packets(
+        fake_run,
+        bucket="acme-app",
+        theme_ids=("TH-01", "TH-08"),
+        extract_data=_sample_extract_payload(),
+        jev_runner=fake_jev_runner,
+    )
+    assert subset["jev_enabled"] is True
+    assert [p["theme_id"] for p in subset["packets"]["acme-app"]] == ["TH-01", "TH-08"]
+    assert jev_calls == ["test_assertion_weakened"]
+    assert subset["packets"]["acme-app"][0]["jev_slices"][0]["evaluated"] == 1
+
+    with pytest.raises(ValueError, match="unknown theme_id"):
+        diagnose.theme_packets(fake_run, theme_ids=("TH-99",))
+    with pytest.raises(ValueError, match="window_mode"):
+        diagnose.theme_packets(fake_run, window_mode="invalid")
+
+
+def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extract_path = tmp_path / "extract.json"
+    extract_path.write_text(
+        json.dumps({
+            "project_bucket": "acme-app",
+            "jev_candidates": {
+                "rule_mechanizable": [{"item_id": "rule-1", "rule_text": "Never run pip; use uv."}]
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    def fake_run(_sql: str) -> str:
+        return ""
+
+    called: list[tuple[str, str]] = []
+
+    def fake_eval(action_id: str, items: Any, *, key: str) -> dict[str, Any]:
+        called.append((action_id, key))
+        return {"action_id": action_id, "evaluated": len(items), "results": []}
+
+    monkeypatch.setattr(
+        "agent_introspection.analysis.jev_actions.evaluate_flagged_slice", fake_eval
+    )
+    fake_access = classify.OpenRouterAccess(
+        run_key_command=lambda _cmd: subprocess.CompletedProcess(
+            args=["echo"], returncode=0, stdout="sk-or-test-key\n", stderr=""
+        )
+    )
+    parser = _cli_parser(
+        tmp_path,
+        fake_run,
+        config_text='[labels]\nopenrouter_key_command = ["echo", "key"]\n',
+    )
+    parser.set_defaults(openrouter=fake_access)
+    args = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--bucket",
+        "acme-app",
+        "--theme",
+        "TH-02",
+        "--extract-json",
+        str(extract_path),
+        "--run-jev",
+    ])
+    res = diagnose_command(args)
+    assert res["jev_enabled"] is True
+    assert called == [("rule_mechanizable", "sk-or-test-key")]
+
+
+def _sanitized_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def _run_git(repo: Path, *args: str, date_iso: str | None = None) -> None:
+    env = _sanitized_git_env()
+    if date_iso is not None:
+        env["GIT_AUTHOR_DATE"] = date_iso
+        env["GIT_COMMITTER_DATE"] = date_iso
+    subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.boundary
+def test_diagnose_extract_and_themes_end_to_end_real_git_repo(tmp_path: Path) -> None:
+    repo = tmp_path / "sample-service"
+    repo.mkdir()
+    _run_git(repo, "init", "-q")
+    _run_git(repo, "config", "user.email", "dev@example.com")
+    _run_git(repo, "config", "user.name", "Dev")
+
+    (repo / "AGENTS.md").write_text(
+        "# Guidelines\nRun pytest before committing.\n", encoding="utf-8"
+    )
+    (repo / ".pre-commit-config.yaml").write_text("repos: []\n", encoding="utf-8")
+    (repo / "app.py").write_text(
+        "def compute(x: int) -> int:\n    return x + 1\n", encoding="utf-8"
+    )
+    (repo / "test_app.py").write_text(
+        "from app import compute\n\n"
+        "def test_compute() -> None:\n"
+        "    assert compute(1) == 2\n"
+        "    assert compute(2) == 3\n",
+        encoding="utf-8",
+    )
+    _run_git(repo, "add", "-A")
+    _run_git(repo, "commit", "-qm", "feat: initial service", date_iso="2026-11-01T10:00:00Z")
+
+    (repo / "app.py").write_text(
+        "def compute(x: int) -> int:\n"
+        "    # type: ignore\n"
+        "    if x > 0:\n"
+        "        if x > 10:\n"
+        "            return x * 2\n"
+        "    return x + 1\n",
+        encoding="utf-8",
+    )
+    (repo / "test_app.py").write_text(
+        "from app import compute\n\ndef test_compute() -> None:\n    assert compute(1) == 2\n",
+        encoding="utf-8",
+    )
+    _run_git(repo, "add", "-A")
+    _run_git(repo, "commit", "-qm", "fixup! adjust compute", date_iso="2026-11-03T10:00:00Z")
+
+    extract_json = tmp_path / "extract.json"
+    parser = _cli_parser(tmp_path, lambda _sql: "")
+    extract_args = parser.parse_args([
+        "diagnose",
+        "extract",
+        "--repo",
+        str(repo),
+        "--offline",
+        "--output",
+        str(extract_json),
+    ])
+    extracted = diagnose_command(extract_args)
+    assert extracted["project_bucket"] == "sample-service"
+    assert extracted["clickhouse_enriched"] is False
+    assert extracted["git"]["commit_count"] == 2
+    assert extracted["ae18"]["latest_baseline"]["gates"]["agents_md"] is True
+    assert extracted["ae18"]["latest_baseline"]["gates"]["pre_commit"] is True
+    assert extract_json.exists()
+
+    themes_args = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--bucket",
+        "sample-service",
+        "--extract-json",
+        str(extract_json),
+    ])
+    themed = diagnose_command(themes_args)
+    by_id = {p["theme_id"]: p for p in themed["packets"]["sample-service"]}
+    assert set(by_id) == set(themes.THEME_REGISTRY)
+    assert by_id["TH-02"]["deterministic_tables"]["governance_footprint"]["has_agents_md"] is True
+    assert (
+        by_id["TH-08"]["deterministic_tables"]["fault_linkage_and_ratcheting"]["fault_7d_count"]
+        >= 1
+    )
+    assert by_id["TH-08"]["deterministic_tables"]["comment_subtypes"]["suppression_bypass"] >= 1
