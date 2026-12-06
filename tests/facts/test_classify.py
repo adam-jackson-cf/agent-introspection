@@ -58,6 +58,11 @@ def jev_response(**overrides: Any) -> dict[str, Any]:
                 "probabilities": {"0": 0.15, "1": 0.65, "2": 0.2},
                 "confidence": 0.7,
             },
+            "friction_target": {
+                "type": "choice",
+                "choice": "assistant",
+                "confidence": 0.88,
+            },
         },
         "usage": {"cost": 0.000035},
     }
@@ -428,6 +433,8 @@ def test_v2_fields_and_deterministic_question_version_are_stored() -> None:
     assert row["complexity_score"] == pytest.approx(0.25)
     assert row["rework_severity"] == 1
     assert row["rework_severity_score"] == pytest.approx(1.05)
+    assert row["friction_target"] == "assistant"
+    assert row["friction_target_confidence"] == pytest.approx(0.88)
 
 
 def test_handoff_intent_is_gated_by_handoff_any_fits_never_confidence() -> None:
@@ -528,6 +535,9 @@ def test_questions_satisfy_jev_q1_to_q20_invariants() -> None:
     forbidden_q3 = re.compile(r"\b(?:unless|except|other than)\b", re.IGNORECASE)
     compound_q2 = re.compile(r"\b(?:and|or)\b", re.IGNORECASE)
 
+    assert len(classify.QUESTIONS) == 11
+    assert "friction_target" in classify.QUESTIONS
+
     for qid, question in classify.QUESTIONS.items():
         instructions = question["instructions"]
         assert instructions.startswith(f"{classify.DATA_CLAUSE} "), qid
@@ -600,3 +610,128 @@ def test_failed_relabel_does_not_overwrite_existing_label() -> None:
     )
     assert result == {"pending": 1, "labelled": 0, "failed": 1, "cost_usd": 0.0}
     assert len(statements) == 1, "failed relabel must not INSERT a failed row over existing labels"
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["assistant", "environment_or_tooling", "external_or_user", "none"],
+)
+def test_friction_target_options_are_sorted_and_accepted(target: str) -> None:
+    assert list(classify.FRICTION_TARGETS) == [
+        "assistant",
+        "environment_or_tooling",
+        "external_or_user",
+        "none",
+    ]
+    answers = jev_response()["answers"]
+    answers["friction_target"] = {"type": "choice", "choice": target, "confidence": 0.77}
+    assert classify._answers_match(answers) is True
+    labelled = classify.label(answers, cost=0.0)
+    assert labelled["friction_target"] == target
+    assert labelled["friction_target_confidence"] == pytest.approx(0.77)
+
+
+@pytest.mark.parametrize("bad_choice", ["other", "unknown", "", None])
+def test_friction_target_rejects_invalid_choice(bad_choice: object) -> None:
+    answers = jev_response()["answers"]
+    answers["friction_target"] = {"type": "choice", "choice": bad_choice, "confidence": 0.7}
+    assert classify._answers_match(answers) is False
+
+
+def test_friction_target_missing_confidence_fails_closed() -> None:
+    response = jev_response()
+    del response["answers"]["friction_target"]["confidence"]
+    with pytest.raises(classify.DecisionError) as raised:
+        classify.decide(
+            "claude-code",
+            PROMPT,
+            "k",
+            lambda _body, _key: response,
+            clock=fake_clock(1.0, 1.05),
+        )
+    assert raised.value.reason == "unexpected_answers"
+
+
+def test_friction_target_failed_row_defaults_and_omits_prompt_text() -> None:
+    failed = classify._row(
+        pending("f1"),
+        "k",
+        lambda _body, _key: jev_response(answers={}),
+        clock=fake_clock(1.0, 1.1),
+    )
+    assert failed["friction_target"] == ""
+    assert failed["friction_target_confidence"] == pytest.approx(0.0)
+    serialized = json.dumps(failed)
+    assert "uv, not pip" not in serialized
+    assert "supersecret123" not in serialized
+
+
+def test_question_version_is_deterministic_and_sensitive_to_friction_target() -> None:
+    assert classify._question_version(classify.QUESTIONS) == classify.QUESTION_VERSION
+    modified = {qid: dict(question) for qid, question in classify.QUESTIONS.items()}
+    modified["friction_target"] = {
+        **classify.QUESTIONS["friction_target"],
+        "criteria": {
+            **classify.FRICTION_TARGETS,
+            "none": f"{classify.FRICTION_TARGETS['none']} Revised.",
+        },
+    }
+    mutated_version = classify._question_version(modified)
+    assert re.fullmatch(r"[0-9a-f]{16}", mutated_version)
+    assert mutated_version != classify.QUESTION_VERSION
+
+
+def test_prompt_labels_schema_parity_across_sql_inbox_and_classify() -> None:
+    from agent_introspection import facts, inbox
+
+    tables_sql = facts.install_statements()[0]
+    assert not re.search(
+        r"DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?introspection\.prompt_labels\b",
+        tables_sql,
+        re.IGNORECASE,
+    )
+
+    create_match = re.search(
+        r"CREATE TABLE IF NOT EXISTS introspection\.prompt_labels\s*\((.*?)\)\s*ENGINE",
+        tables_sql,
+        re.DOTALL,
+    )
+    assert create_match is not None
+    sql_columns = {
+        line.strip().split()[0] for line in create_match.group(1).splitlines() if line.strip()
+    }
+    alter_columns = set(
+        re.findall(
+            r"ALTER TABLE introspection\.prompt_labels ADD COLUMN IF NOT EXISTS (\w+)\b",
+            tables_sql,
+        )
+    )
+    sql_columns |= alter_columns
+
+    def _structure_columns(structure: str) -> list[str]:
+        parts = re.split(r",\s*(?=[a-z_]+\s+[A-Z])", structure.strip())
+        return [part.split()[0] for part in parts]
+
+    assert inbox._STRUCTURES["prompt_labels"] == classify._PROMPT_LABELS_STRUCTURE
+    structure_cols = _structure_columns(classify._PROMPT_LABELS_STRUCTURE)
+    assert len(structure_cols) == len(set(structure_cols))
+
+    labelled_row = classify._row(
+        pending("ok"),
+        "k",
+        lambda _body, _key: jev_response(),
+        clock=fake_clock(1.0, 1.1),
+    )
+    failed_row = classify._row(
+        pending("bad"),
+        "k",
+        lambda _body, _key: jev_response(answers={}),
+        clock=fake_clock(1.0, 1.1),
+    )
+
+    expected = sql_columns - {"loaded_at"}
+    assert set(structure_cols) == expected
+    assert set(labelled_row) == expected
+    assert set(failed_row) == expected
+    assert "friction_target" in expected
+    assert "friction_target_confidence" in expected

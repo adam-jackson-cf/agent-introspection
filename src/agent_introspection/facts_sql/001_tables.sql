@@ -92,6 +92,8 @@ ALTER TABLE introspection.prompt_labels ADD COLUMN IF NOT EXISTS complexity_scor
 ALTER TABLE introspection.prompt_labels ADD COLUMN IF NOT EXISTS rework_severity UInt8 DEFAULT 0;
 ALTER TABLE introspection.prompt_labels ADD COLUMN IF NOT EXISTS rework_severity_score Float32 DEFAULT 0;
 ALTER TABLE introspection.prompt_labels ADD COLUMN IF NOT EXISTS question_version String DEFAULT '';
+ALTER TABLE introspection.prompt_labels ADD COLUMN IF NOT EXISTS friction_target LowCardinality(String) DEFAULT '';
+ALTER TABLE introspection.prompt_labels ADD COLUMN IF NOT EXISTS friction_target_confidence Float32 DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS introspection.probe_runs
 (
