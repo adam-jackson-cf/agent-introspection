@@ -69,7 +69,7 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _KV_SECRET_RE = re.compile(
     r"(?i)(\b(?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|"
     r"access[_-]?token|authorization)\w*[\"']?\s*[=:]\s*)"
-    r"(?:(?:Bearer|Basic)\s+)?(?:\"[^\"]*\"|'[^']*'|[^\s,.;\"')]+)"
+    r"(?:(?:Bearer|Basic)\s+)?(?:\"[^\"]*\"|'[^']*'|[^\s,\"')]+(?<![.;]))"
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
