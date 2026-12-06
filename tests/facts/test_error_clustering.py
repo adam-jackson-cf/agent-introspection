@@ -319,6 +319,16 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("gamma", "delta_tok"),
             "password=[REDACTED], retrying",
         ),
+        (
+            r"Payload rejected: {\"password\":\"hunter2_esc_json\"}",
+            ("hunter2_esc_json",),
+            r"\"password\":[REDACTED]}",
+        ),
+        (
+            "Token rejected: abcd1234-AbCdEfGhIjKlMnOpQrStUvWx while authenticating",
+            ("abcd1234", "AbCdEfGhIjKlMnOpQrStUvWx"),
+            "[REDACTED] while authenticating",
+        ),
     ]
 
     records: list[ErrorRecord] = []
