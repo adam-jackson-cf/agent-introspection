@@ -12,6 +12,9 @@ WITH
             model,
             response_model,
             effort,
+            service_tier,
+            project_bucket,
+            bucket_class,
             duration_seconds,
             model_steps,
             delegations,
@@ -40,10 +43,42 @@ WITH
         SELECT
             harness,
             trace_id,
-            any(task_id) AS task_id
+            any(task_id) AS task_id,
+            any(session_id) AS root_session_id
         FROM task_windows
-        WHERE harness IN ('claude-code', 'oh-my-pi') AND trace_id != ''
+        WHERE trace_id != ''
         GROUP BY harness, trace_id
+        HAVING count() = 1
+    ),
+    codex_child_to_parent_task AS (
+        SELECT
+            a.harness AS harness,
+            a.child_thread_id AS child_session_id,
+            argMin(w.task_id, a.ts) AS parent_task_id
+        FROM (
+            SELECT
+                harness,
+                attrs_string['sender_thread_id'] AS parent_thread_id,
+                coalesce(
+                    nullIf(attrs_string['receiver_thread_id'], ''),
+                    attrs_string['target_thread_id']
+                ) AS child_thread_id,
+                ts
+            FROM introspection.logs FINAL
+            WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                AND event_name = 'codex.agent_communication'
+                AND attrs_string['kind'] = 'spawn'
+                AND attrs_string['sender_thread_id'] != ''
+                AND (attrs_string['receiver_thread_id'] != '' OR attrs_string['target_thread_id'] != '')
+        ) AS a
+        ASOF INNER JOIN task_windows AS w
+            ON w.harness = a.harness AND w.session_id = a.parent_thread_id AND a.ts >= w.start_ts
+        LEFT ANTI JOIN (
+            SELECT DISTINCT harness, session_id FROM task_windows
+        ) AS existing_child
+            ON existing_child.harness = a.harness AND existing_child.session_id = a.child_thread_id
+        WHERE a.ts <= w.end_ts
+        GROUP BY a.harness, a.child_thread_id
     ),
     usage_with_rate AS (
         SELECT
@@ -55,69 +90,77 @@ WITH
             ts,
             source_id,
             input_tokens,
+            greatest(0.0, input_tokens) + greatest(0.0, output_tokens) AS total_tokens,
+            coalesce(cache_creation_5m_tokens, 0.0) AS cache_5m_tokens,
+            coalesce(cache_creation_1h_tokens, 0.0) AS cache_1h_tokens,
+            toString(service_tier) AS service_tier,
             if(
                 input_tokens > 0,
                 toNullable(100.0 * cached_input / input_tokens),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS cache_rate,
-            multiIf(
-                lower(model) = 'fixture'
-                    OR positionCaseInsensitive(provider, 'smoke') > 0
-                    OR positionCaseInsensitive(provider, 'watchdog') > 0
-                    OR positionCaseInsensitive(model, 'jev') > 0,
-                0.0,
-                positionCaseInsensitive(model, 'opus') > 0,
-                (
-                    greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 15.0
-                    + greatest(0.0, cached_input) * 1.50
-                    + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 18.75
-                    + greatest(0.0, output_tokens) * 75.0
-                ) / 1000000.0,
-                positionCaseInsensitive(model, 'haiku') > 0,
-                (
-                    greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 0.80
-                    + greatest(0.0, cached_input) * 0.08
-                    + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 1.00
-                    + greatest(0.0, output_tokens) * 4.0
-                ) / 1000000.0,
-                positionCaseInsensitive(model, 'sonnet') > 0 OR positionCaseInsensitive(model, 'fable') > 0,
-                (
-                    greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 3.0
-                    + greatest(0.0, cached_input) * 0.30
-                    + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 3.75
-                    + greatest(0.0, output_tokens) * 15.0
-                ) / 1000000.0,
-                positionCaseInsensitive(model, 'gemini') > 0,
-                (
-                    greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 1.25
-                    + greatest(0.0, cached_input) * 0.125
-                    + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 1.25
-                    + greatest(0.0, output_tokens) * 10.0
-                ) / 1000000.0,
-                positionCaseInsensitive(model, 'mini') > 0
-                    OR positionCaseInsensitive(model, 'luna') > 0
-                    OR positionCaseInsensitive(model, 'terra') > 0,
-                (
-                    greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 0.40
-                    + greatest(0.0, cached_input) * 0.04
-                    + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 0.40
-                    + greatest(0.0, output_tokens) * 1.60
-                ) / 1000000.0,
-                provider = 'OpenAI'
-                    OR positionCaseInsensitive(model, 'gpt') > 0
-                    OR positionCaseInsensitive(model, 'codex') > 0,
-                (
-                    greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 2.50
-                    + greatest(0.0, cached_input) * 0.25
-                    + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 2.50
-                    + greatest(0.0, output_tokens) * 10.0
-                ) / 1000000.0,
-                (
-                    greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 3.0
-                    + greatest(0.0, cached_input) * 0.30
-                    + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 3.75
-                    + greatest(0.0, output_tokens) * 15.0
-                ) / 1000000.0
+            if(
+                logged_cost_usd > 0.0,
+                logged_cost_usd,
+                multiIf(
+                    lower(model) = 'fixture'
+                        OR positionCaseInsensitive(provider, 'smoke') > 0
+                        OR positionCaseInsensitive(provider, 'watchdog') > 0
+                        OR positionCaseInsensitive(model, 'jev') > 0,
+                    0.0,
+                    positionCaseInsensitive(model, 'opus') > 0,
+                    (
+                        greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 15.0
+                        + greatest(0.0, cached_input) * 1.50
+                        + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 18.75
+                        + greatest(0.0, output_tokens) * 75.0
+                    ) / 1000000.0,
+                    positionCaseInsensitive(model, 'haiku') > 0,
+                    (
+                        greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 0.80
+                        + greatest(0.0, cached_input) * 0.08
+                        + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 1.00
+                        + greatest(0.0, output_tokens) * 4.0
+                    ) / 1000000.0,
+                    positionCaseInsensitive(model, 'sonnet') > 0 OR positionCaseInsensitive(model, 'fable') > 0,
+                    (
+                        greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 3.0
+                        + greatest(0.0, cached_input) * 0.30
+                        + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 3.75
+                        + greatest(0.0, output_tokens) * 15.0
+                    ) / 1000000.0,
+                    positionCaseInsensitive(model, 'gemini') > 0,
+                    (
+                        greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 1.25
+                        + greatest(0.0, cached_input) * 0.125
+                        + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 1.25
+                        + greatest(0.0, output_tokens) * 10.0
+                    ) / 1000000.0,
+                    positionCaseInsensitive(model, 'mini') > 0
+                        OR positionCaseInsensitive(model, 'luna') > 0
+                        OR positionCaseInsensitive(model, 'terra') > 0,
+                    (
+                        greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 0.40
+                        + greatest(0.0, cached_input) * 0.04
+                        + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 0.40
+                        + greatest(0.0, output_tokens) * 1.60
+                    ) / 1000000.0,
+                    provider = 'OpenAI'
+                        OR positionCaseInsensitive(model, 'gpt') > 0
+                        OR positionCaseInsensitive(model, 'codex') > 0,
+                    (
+                        greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 2.50
+                        + greatest(0.0, cached_input) * 0.25
+                        + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 2.50
+                        + greatest(0.0, output_tokens) * 10.0
+                    ) / 1000000.0,
+                    (
+                        greatest(0.0, input_tokens - cached_input - coalesce(cache_creation_input, 0.0)) * 3.0
+                        + greatest(0.0, cached_input) * 0.30
+                        + greatest(0.0, coalesce(cache_creation_input, 0.0)) * 3.75
+                        + greatest(0.0, output_tokens) * 15.0
+                    ) / 1000000.0
+                )
             ) AS cost_usd
         FROM introspection.usage_events_snapshot
         WHERE session_id != '' OR trace_id != ''
@@ -127,8 +170,13 @@ WITH
             harness,
             session_id,
             trace_id,
+            is_subagent,
             ts,
             input_tokens,
+            total_tokens,
+            cache_5m_tokens,
+            cache_1h_tokens,
+            service_tier,
             cache_rate,
             cost_usd,
             toUInt8(
@@ -137,7 +185,14 @@ WITH
                 AND coalesce(prev_cache_rate, -1.0) >= 80.0
                 AND cache_rate IS NOT NULL
                 AND coalesce(cache_rate, 1000.0) <= coalesce(prev_cache_rate, -1.0) - 40.0
-            ) AS is_cache_cliff
+            ) AS is_cache_cliff,
+            toUInt8(
+                harness != 'claude-code'
+                AND is_subagent = 0
+                AND coalesce(prev_input_tokens, 0.0) >= 40000.0
+                AND input_tokens < coalesce(prev_input_tokens, 0.0) * 0.65
+                AND (coalesce(prev_input_tokens, 0.0) - input_tokens) >= 25000.0
+            ) AS is_inferred_compaction
         FROM (
             SELECT
                 harness,
@@ -146,6 +201,10 @@ WITH
                 is_subagent,
                 ts,
                 input_tokens,
+                total_tokens,
+                cache_5m_tokens,
+                cache_1h_tokens,
+                service_tier,
                 cache_rate,
                 cost_usd,
                 lagInFrame(toNullable(input_tokens), 1, CAST(NULL, 'Nullable(Float64)')) OVER (
@@ -161,89 +220,480 @@ WITH
             FROM usage_with_rate
         )
     ),
-    trace_usage_events AS (
+    task_failure_episodes AS (
         SELECT
-            tm.harness AS harness,
-            tm.task_id AS task_id,
-            toUInt8(1) AS is_usage,
-            toNullable(u.input_tokens) AS input_tokens,
-            u.cache_rate AS cache_rate,
-            u.is_cache_cliff AS is_cache_cliff,
-            u.cost_usd AS cost_usd,
-            toFloat64(0.0) AS model_dur
-        FROM usage_ordered AS u
-        INNER JOIN task_trace_map AS tm
-            ON tm.harness = u.harness AND tm.trace_id = u.trace_id
-        WHERE u.harness IN ('claude-code', 'oh-my-pi') AND u.trace_id != ''
-    ),
-    session_call_events AS (
-        SELECT
-            harness,
-            session_id,
-            ts,
-            toUInt8(1) AS is_usage,
-            toNullable(input_tokens) AS input_tokens,
-            cache_rate,
-            is_cache_cliff,
-            cost_usd,
-            toFloat64(0.0) AS model_dur
-        FROM usage_ordered
-        WHERE session_id != ''
-            AND NOT (
-                harness IN ('claude-code', 'oh-my-pi')
-                AND trace_id != ''
-                AND (harness, trace_id) IN (SELECT harness, trace_id FROM task_trace_map)
+            ep.harness AS harness,
+            ep.task_id AS task_id,
+            sum(
+                greatest(
+                    0.0,
+                    (toInt64(toUnixTimestamp64Nano(coalesce(ep.next_success_ts, w.end_ts))) - toInt64(toUnixTimestamp64Nano(ep.episode_start_ts))) / 1e9
+                )
+            ) AS failure_recovery_seconds,
+            groupArray(tuple(ep.episode_start_ts, coalesce(ep.next_success_ts, w.end_ts))) AS episodes
+        FROM (
+            SELECT
+                harness,
+                task_id,
+                ts AS episode_start_ts,
+                is_failed,
+                prev_failed,
+                next_success_ts
+            FROM (
+                SELECT
+                    harness,
+                    task_id,
+                    ts,
+                    call_id,
+                    toUInt8(outcome IN ('failed', 'aborted', 'policy_blocked')) AS is_failed,
+                    lagInFrame(
+                        toUInt8(outcome IN ('failed', 'aborted', 'policy_blocked')),
+                        1,
+                        toUInt8(0)
+                    ) OVER (
+                        PARTITION BY harness, task_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                    ) AS prev_failed,
+                    min(
+                        if(
+                            outcome = 'succeeded',
+                            toNullable(ts),
+                            CAST(NULL, 'Nullable(DateTime64(9, ''UTC''))')
+                        )
+                    ) OVER (
+                        PARTITION BY harness, task_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING
+                    ) AS next_success_ts
+                FROM introspection.tool_calls_snapshot
+                WHERE task_id != ''
             )
-        UNION ALL
+            WHERE is_failed = 1 AND prev_failed = 0
+        ) AS ep
+        INNER JOIN task_windows AS w
+            ON w.harness = ep.harness AND w.task_id = ep.task_id
+        GROUP BY ep.harness, ep.task_id
+    ),
+    task_usage_stats AS (
         SELECT
-            harness,
-            session_id,
-            ts,
-            toUInt8(0) AS is_usage,
-            CAST(NULL, 'Nullable(Float64)') AS input_tokens,
-            CAST(NULL, 'Nullable(Float64)') AS cache_rate,
-            toUInt8(0) AS is_cache_cliff,
-            toFloat64(0.0) AS cost_usd,
-            greatest(0.0, assumeNotNull(duration_seconds)) AS model_dur
-        FROM introspection.model_calls_snapshot
-        WHERE session_id != '' AND duration_seconds IS NOT NULL
+            a.harness AS harness,
+            a.task_id AS task_id,
+            toUInt64(count()) AS usage_calls,
+            max(toNullable(a.input_tokens)) AS peak_input_tokens,
+            min(a.cache_rate) AS min_cache_rate,
+            toUInt8(max(a.is_cache_cliff)) AS cache_cliff,
+            sum(a.cost_usd) AS cost_usd,
+            sumIf(a.cost_usd, a.is_subagent_call = 1) AS subagent_cost_usd,
+            sum(a.cache_5m_tokens) AS cache_creation_5m_tokens,
+            sum(a.cache_1h_tokens) AS cache_creation_1h_tokens,
+            toUInt32(sum(a.is_inferred_compaction)) AS inferred_compaction_count,
+            anyIf(a.service_tier, a.is_subagent_call = 0 AND a.service_tier != '') AS root_service_tier,
+            sumIf(
+                a.total_tokens,
+                arrayExists(ep -> a.ts >= ep.1 AND a.ts <= ep.2, fe.episodes)
+            ) AS failure_recovery_tokens
+        FROM (
+            SELECT
+                u.harness AS harness,
+                multiIf(
+                    tm.task_id != '', tm.task_id,
+                    cp.parent_task_id != '', cp.parent_task_id,
+                    w.task_id != '' AND u.ts <= w.end_ts, w.task_id,
+                    ''
+                ) AS task_id,
+                u.ts AS ts,
+                toUInt8(
+                    u.is_subagent = 1
+                    OR (tm.task_id != '' AND u.session_id != '' AND u.session_id != tm.root_session_id)
+                    OR (tm.task_id = '' AND cp.parent_task_id != '')
+                ) AS is_subagent_call,
+                u.input_tokens AS input_tokens,
+                u.total_tokens AS total_tokens,
+                u.cache_5m_tokens AS cache_5m_tokens,
+                u.cache_1h_tokens AS cache_1h_tokens,
+                u.service_tier AS service_tier,
+                u.cache_rate AS cache_rate,
+                if(tm.task_id = '' AND cp.parent_task_id != '', toUInt8(0), u.is_cache_cliff) AS is_cache_cliff,
+                if(tm.task_id = '' AND cp.parent_task_id != '', toUInt8(0), u.is_inferred_compaction) AS is_inferred_compaction,
+                u.cost_usd AS cost_usd
+            FROM usage_ordered AS u
+            LEFT JOIN task_trace_map AS tm
+                ON tm.harness = u.harness AND tm.trace_id = u.trace_id
+            LEFT JOIN codex_child_to_parent_task AS cp
+                ON cp.harness = u.harness AND cp.child_session_id = u.session_id
+            ASOF LEFT JOIN task_windows AS w
+                ON w.harness = u.harness AND w.session_id = u.session_id AND u.ts >= w.start_ts
+        ) AS a
+        LEFT JOIN task_failure_episodes AS fe
+            ON fe.harness = a.harness AND fe.task_id = a.task_id
+        WHERE a.task_id != ''
+        GROUP BY a.harness, a.task_id
+    ),
+    task_model_time AS (
+        SELECT
+            w.harness AS harness,
+            w.task_id AS task_id,
+            sum(greatest(0.0, assumeNotNull(mc.duration_seconds))) AS model_time_s
+        FROM introspection.model_calls_snapshot AS mc
+        ASOF INNER JOIN task_windows AS w
+            ON w.harness = mc.harness AND w.session_id = mc.session_id AND mc.ts >= w.start_ts
+        WHERE mc.session_id != '' AND mc.duration_seconds IS NOT NULL AND mc.ts <= w.end_ts
+        GROUP BY w.harness, w.task_id
     ),
     task_session_calls AS (
         SELECT
             harness,
             task_id,
-            toUInt64(countIf(is_usage = 1)) AS usage_calls,
-            maxIf(input_tokens, is_usage = 1) AS peak_input_tokens,
-            minIf(cache_rate, is_usage = 1) AS min_cache_rate,
-            toUInt8(maxIf(is_cache_cliff, is_usage = 1)) AS cache_cliff,
-            sumIf(cost_usd, is_usage = 1) AS cost_usd,
-            sumIf(model_dur, is_usage = 0) AS model_time_s
+            toUInt64(sum(usage_calls)) AS usage_calls,
+            max(peak_input_tokens) AS peak_input_tokens,
+            min(min_cache_rate) AS min_cache_rate,
+            toUInt8(max(cache_cliff)) AS cache_cliff,
+            sum(cost_usd) AS cost_usd,
+            sum(subagent_cost_usd) AS subagent_cost_usd,
+            sum(cache_creation_5m_tokens) AS cache_creation_5m_tokens,
+            sum(cache_creation_1h_tokens) AS cache_creation_1h_tokens,
+            toUInt32(sum(inferred_compaction_count)) AS inferred_compaction_count,
+            anyIf(root_service_tier, root_service_tier != '') AS root_service_tier,
+            sum(failure_recovery_tokens) AS failure_recovery_tokens,
+            sum(model_time_s) AS model_time_s
         FROM (
             SELECT
                 harness,
                 task_id,
-                is_usage,
-                input_tokens,
-                cache_rate,
-                is_cache_cliff,
+                usage_calls,
+                peak_input_tokens,
+                min_cache_rate,
+                cache_cliff,
                 cost_usd,
-                model_dur
-            FROM trace_usage_events
+                subagent_cost_usd,
+                cache_creation_5m_tokens,
+                cache_creation_1h_tokens,
+                inferred_compaction_count,
+                root_service_tier,
+                failure_recovery_tokens,
+                toFloat64(0.0) AS model_time_s
+            FROM task_usage_stats
+            UNION ALL
+            SELECT
+                harness,
+                task_id,
+                toUInt64(0) AS usage_calls,
+                CAST(NULL, 'Nullable(Float64)') AS peak_input_tokens,
+                CAST(NULL, 'Nullable(Float64)') AS min_cache_rate,
+                toUInt8(0) AS cache_cliff,
+                toFloat64(0.0) AS cost_usd,
+                toFloat64(0.0) AS subagent_cost_usd,
+                toFloat64(0.0) AS cache_creation_5m_tokens,
+                toFloat64(0.0) AS cache_creation_1h_tokens,
+                toUInt32(0) AS inferred_compaction_count,
+                '' AS root_service_tier,
+                toFloat64(0.0) AS failure_recovery_tokens,
+                model_time_s
+            FROM task_model_time
+        )
+        GROUP BY harness, task_id
+    ),
+    task_tool_anchors AS (
+        SELECT
+            harness,
+            task_id,
+            sum(failure_recovery_seconds) AS failure_recovery_seconds,
+            toUInt32(sum(zero_edit_verify_flakes)) AS zero_edit_verify_flakes,
+            toUInt32(sum(duplicate_exact_rereads)) AS duplicate_exact_rereads,
+            toUInt32(sum(error_burst_count)) AS error_burst_count,
+            toUInt8(max(has_error_burst)) AS has_error_burst,
+            toUInt32(sum(edit_ping_pong_count)) AS edit_ping_pong_count,
+            toUInt8(max(has_edit_ping_pong)) AS has_edit_ping_pong
+        FROM (
+            SELECT
+                harness,
+                task_id,
+                failure_recovery_seconds,
+                toUInt32(0) AS zero_edit_verify_flakes,
+                toUInt32(0) AS duplicate_exact_rereads,
+                toUInt32(0) AS error_burst_count,
+                toUInt8(0) AS has_error_burst,
+                toUInt32(0) AS edit_ping_pong_count,
+                toUInt8(0) AS has_edit_ping_pong
+            FROM task_failure_episodes
+            UNION ALL
+            SELECT
+                harness,
+                task_id,
+                toFloat64(0.0) AS failure_recovery_seconds,
+                toUInt32(sum(
+                    toUInt8(
+                        outcome = 'succeeded'
+                        AND prev_outcome = 'failed'
+                        AND verify_key != ''
+                        AND verify_key = prev_key
+                        AND cum_edits = prev_cum_edits
+                    )
+                )) AS zero_edit_verify_flakes,
+                toUInt32(0) AS duplicate_exact_rereads,
+                toUInt32(0) AS error_burst_count,
+                toUInt8(0) AS has_error_burst,
+                toUInt32(0) AS edit_ping_pong_count,
+                toUInt8(0) AS has_edit_ping_pong
+            FROM (
+                SELECT
+                    harness,
+                    task_id,
+                    outcome,
+                    verify_key,
+                    cum_edits,
+                    lagInFrame(outcome, 1, '') OVER (
+                        PARTITION BY harness, session_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                    ) AS prev_outcome,
+                    lagInFrame(verify_key, 1, '') OVER (
+                        PARTITION BY harness, session_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                    ) AS prev_key,
+                    lagInFrame(cum_edits, 1, toUInt64(0)) OVER (
+                        PARTITION BY harness, session_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                    ) AS prev_cum_edits
+                FROM (
+                    SELECT
+                        harness,
+                        session_id,
+                        task_id,
+                        ts,
+                        call_id,
+                        action_kind,
+                        outcome,
+                        if(
+                            arguments_hash != '',
+                            arguments_hash,
+                            if(command_head != '', concat(command_head, ':', command_sub), '')
+                        ) AS verify_key,
+                        sum(toUInt64(action_kind = 'mutate_edit')) OVER (
+                            PARTITION BY harness, session_id
+                            ORDER BY ts, call_id
+                            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                        ) AS cum_edits
+                    FROM introspection.tool_calls_snapshot
+                    WHERE session_id != '' AND action_kind IN ('mutate_edit', 'verify')
+                )
+                WHERE action_kind = 'verify'
+            )
+            WHERE task_id != ''
+            GROUP BY harness, task_id
+            UNION ALL
+            SELECT
+                harness,
+                task_id,
+                toFloat64(0.0) AS failure_recovery_seconds,
+                toUInt32(0) AS zero_edit_verify_flakes,
+                toUInt32(countIf(read_occ > 1)) AS duplicate_exact_rereads,
+                toUInt32(0) AS error_burst_count,
+                toUInt8(0) AS has_error_burst,
+                toUInt32(0) AS edit_ping_pong_count,
+                toUInt8(0) AS has_edit_ping_pong
+            FROM (
+                SELECT
+                    harness,
+                    task_id,
+                    row_number() OVER (
+                        PARTITION BY harness, session_id, tool, arguments_hash
+                        ORDER BY ts, call_id
+                    ) AS read_occ
+                FROM introspection.tool_calls_snapshot
+                WHERE session_id != '' AND action_kind = 'explore_read' AND arguments_hash != ''
+            )
+            WHERE task_id != ''
+            GROUP BY harness, task_id
+            UNION ALL
+            SELECT
+                harness,
+                task_id,
+                toFloat64(0.0) AS failure_recovery_seconds,
+                toUInt32(0) AS zero_edit_verify_flakes,
+                toUInt32(0) AS duplicate_exact_rereads,
+                toUInt32(countIf(in_burst = 1 AND (prev_in_burst = 0 OR prev_task_id != task_id))) AS error_burst_count,
+                toUInt8(max(in_burst)) AS has_error_burst,
+                toUInt32(0) AS edit_ping_pong_count,
+                toUInt8(0) AS has_edit_ping_pong
+            FROM (
+                SELECT
+                    harness,
+                    task_id,
+                    in_burst,
+                    lagInFrame(in_burst, 1, toUInt8(0)) OVER (
+                        PARTITION BY harness, session_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                    ) AS prev_in_burst,
+                    lagInFrame(task_id, 1, '') OVER (
+                        PARTITION BY harness, session_id
+                        ORDER BY ts, call_id
+                        ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                    ) AS prev_task_id
+                FROM (
+                    SELECT
+                        harness,
+                        session_id,
+                        task_id,
+                        ts,
+                        call_id,
+                        toUInt8(
+                            prev2_ts IS NOT NULL
+                            AND (toInt64(toUnixTimestamp64Nano(ts)) - toInt64(toUnixTimestamp64Nano(assumeNotNull(prev2_ts)))) <= 60000000000
+                        ) AS in_burst
+                    FROM (
+                        SELECT
+                            harness,
+                            session_id,
+                            task_id,
+                            ts,
+                            call_id,
+                            lagInFrame(
+                                toNullable(ts),
+                                2,
+                                CAST(NULL, 'Nullable(DateTime64(9, ''UTC''))')
+                            ) OVER (
+                                PARTITION BY harness, session_id
+                                ORDER BY ts, call_id
+                                ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+                            ) AS prev2_ts
+                        FROM introspection.tool_calls_snapshot
+                        WHERE session_id != '' AND outcome = 'failed'
+                    )
+                )
+            )
+            WHERE task_id != ''
+            GROUP BY harness, task_id
+            UNION ALL
+            SELECT
+                harness,
+                task_id,
+                toFloat64(0.0) AS failure_recovery_seconds,
+                toUInt32(0) AS zero_edit_verify_flakes,
+                toUInt32(0) AS duplicate_exact_rereads,
+                toUInt32(0) AS error_burst_count,
+                toUInt8(0) AS has_error_burst,
+                toUInt32(sum(is_ping_pong)) AS edit_ping_pong_count,
+                toUInt8(sum(is_ping_pong) > 0) AS has_edit_ping_pong
+            FROM (
+                SELECT
+                    harness,
+                    task_id,
+                    toUInt8(
+                        t0 != '' AND t1 != '' AND t0 != t1 AND t0 = t2 AND t1 = t3
+                    ) AS is_ping_pong
+                FROM (
+                    SELECT
+                        harness,
+                        task_id,
+                        targets[1] AS t0,
+                        lagInFrame(targets[1], 1, '') OVER (
+                            PARTITION BY harness, session_id
+                            ORDER BY ts, call_id
+                            ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                        ) AS t1,
+                        lagInFrame(targets[1], 2, '') OVER (
+                            PARTITION BY harness, session_id
+                            ORDER BY ts, call_id
+                            ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+                        ) AS t2,
+                        lagInFrame(targets[1], 3, '') OVER (
+                            PARTITION BY harness, session_id
+                            ORDER BY ts, call_id
+                            ROWS BETWEEN 3 PRECEDING AND CURRENT ROW
+                        ) AS t3
+                    FROM introspection.tool_calls_snapshot
+                    WHERE session_id != ''
+                        AND action_kind = 'mutate_edit'
+                        AND length(targets) > 0
+                        AND targets[1] != ''
+                )
+            )
+            WHERE task_id != ''
+            GROUP BY harness, task_id
+        )
+        GROUP BY harness, task_id
+    ),
+    task_aux_events AS (
+        SELECT
+            harness,
+            task_id,
+            toUInt32(if(sum(cc_log_cnt) > 0, sum(cc_log_cnt), sum(cc_hook_cnt))) AS cc_compaction_count,
+            toUInt32(sum(sj_calls)) AS sidecar_judge_calls,
+            toFloat64(sum(sj_seconds)) AS sidecar_judge_seconds,
+            toFloat64(sum(sj_cost)) AS sidecar_judge_cost_usd
+        FROM (
+            SELECT
+                l.harness AS harness,
+                multiIf(
+                    tm.task_id != '', tm.task_id,
+                    w.task_id != '' AND l.ts <= w.end_ts, w.task_id,
+                    ''
+                ) AS task_id,
+                toUInt64(1) AS cc_log_cnt,
+                toUInt64(0) AS cc_hook_cnt,
+                toUInt64(0) AS sj_calls,
+                toFloat64(0.0) AS sj_seconds,
+                toFloat64(0.0) AS sj_cost
+            FROM (
+                SELECT
+                    harness,
+                    trace_id,
+                    attrs_string['session.id'] AS session_id,
+                    ts
+                FROM introspection.logs FINAL
+                WHERE harness = 'claude-code' AND event_name = 'compaction'
+            ) AS l
+            LEFT JOIN task_trace_map AS tm
+                ON tm.harness = l.harness AND tm.trace_id = l.trace_id
+            ASOF LEFT JOIN task_windows AS w
+                ON w.harness = l.harness AND w.session_id = l.session_id AND l.ts >= w.start_ts
             UNION ALL
             SELECT
                 w.harness AS harness,
                 w.task_id AS task_id,
-                e.is_usage AS is_usage,
-                e.input_tokens AS input_tokens,
-                e.cache_rate AS cache_rate,
-                e.is_cache_cliff AS is_cache_cliff,
-                e.cost_usd AS cost_usd,
-                e.model_dur AS model_dur
-            FROM session_call_events AS e
+                toUInt64(0) AS cc_log_cnt,
+                toUInt64(1) AS cc_hook_cnt,
+                toUInt64(0) AS sj_calls,
+                toFloat64(0.0) AS sj_seconds,
+                toFloat64(0.0) AS sj_cost
+            FROM (
+                SELECT
+                    'claude-code' AS harness,
+                    session_id,
+                    toDateTime64(occurred_at, 9, 'UTC') AS ts
+                FROM introspection.hook_events FINAL
+                WHERE producer = 'claude-code'
+                    AND event_type = 'compaction'
+                    AND session_id != ''
+            ) AS h
             ASOF INNER JOIN task_windows AS w
-                ON w.harness = e.harness AND w.session_id = e.session_id AND e.ts >= w.start_ts
-            WHERE e.ts <= w.end_ts
+                ON w.harness = h.harness AND w.session_id = h.session_id AND h.ts >= w.start_ts
+            WHERE h.ts <= w.end_ts
+            UNION ALL
+            SELECT
+                j.harness AS harness,
+                multiIf(
+                    tm.task_id != '', tm.task_id,
+                    w.task_id != '' AND j.ts <= w.end_ts, w.task_id,
+                    ''
+                ) AS task_id,
+                toUInt64(0) AS cc_log_cnt,
+                toUInt64(0) AS cc_hook_cnt,
+                toUInt64(1) AS sj_calls,
+                j.duration_seconds AS sj_seconds,
+                j.cost_usd AS sj_cost
+            FROM introspection.sidecar_judges AS j
+            LEFT JOIN task_trace_map AS tm
+                ON tm.harness = j.harness AND tm.trace_id = j.trace_id
+            ASOF LEFT JOIN task_windows AS w
+                ON w.harness = j.harness AND w.session_id = j.session_id AND j.ts >= w.start_ts
         )
+        WHERE task_id != ''
         GROUP BY harness, task_id
     ),
     task_tool_stats AS (
@@ -275,12 +725,16 @@ WITH
             mcp_errors,
             first_failed_ts,
             repo_key,
+            tc_project_bucket,
+            ended_on_failed_tool,
+            toUInt8(edit_calls > 0 AND vcs_diff_calls > 0 AND max_vcs_diff_ts > max_edit_ts) AS post_edit_vcs_diff,
             if(
                 err_cat_total > 0,
                 toLowCardinality(
                     arraySort(
                         x -> tuple(-toInt64(x.1), x.2),
                         [
+                            (err_build_compile, 'build_compile'),
                             (err_cli_usage, 'cli_usage'),
                             (err_edit_mismatch, 'edit_mismatch'),
                             (err_env_missing, 'env_missing'),
@@ -371,6 +825,17 @@ WITH
                     ) / 1000.0 AS tool_time_s,
                     minIf(ts, action_kind = 'mutate_edit') AS first_edit_ts,
                     maxIf(ts, action_kind = 'mutate_edit') AS max_edit_ts,
+                    toUInt64(countIf(
+                        command_head = 'git' AND command_sub IN ('diff', 'status')
+                    )) AS vcs_diff_calls,
+                    maxIf(
+                        ts,
+                        command_head = 'git' AND command_sub IN ('diff', 'status')
+                    ) AS max_vcs_diff_ts,
+                    toUInt8(
+                        count() > 0
+                        AND argMax(outcome, tuple(ts, call_id)) IN ('failed', 'aborted', 'policy_blocked')
+                    ) AS ended_on_failed_tool,
                     toUInt64(countIf(
                         action_kind = 'mutate_edit'
                         AND arrayExists(
@@ -500,7 +965,13 @@ WITH
                     toUInt64(countIf(error_category = 'mcp_or_web')) AS mcp_errors,
                     minIf(ts, outcome = 'failed') AS first_failed_ts,
                     argMinIf(toString(repo_key), tuple(ts, call_id), repo_key != '') AS repo_key,
+                    argMaxIf(
+                        toString(project_bucket),
+                        tuple(toUInt8(NOT startsWith(toString(project_bucket), 'scratch:')), ts, call_id),
+                        project_bucket != '' AND project_bucket != 'unattributed'
+                    ) AS tc_project_bucket,
                     countIf(error_category != '') AS err_cat_total,
+                    countIf(error_category = 'build_compile') AS err_build_compile,
                     countIf(error_category = 'cli_usage') AS err_cli_usage,
                     countIf(error_category = 'edit_mismatch') AS err_edit_mismatch,
                     countIf(error_category = 'env_missing') AS err_env_missing,
@@ -599,7 +1070,8 @@ WITH
             handoff_intent,
             prompt_specificity,
             complexity,
-            rework_severity
+            rework_severity,
+            friction_target
         FROM introspection.prompt_labels FINAL
         WHERE status = 'labelled' AND session_id != ''
     ),
@@ -618,12 +1090,18 @@ WITH
             t.response_model AS response_model,
             t.effort AS effort,
             tc.repo_key AS tc_repo_key,
+            toString(t.project_bucket) AS to_project_bucket,
+            tc.tc_project_bucket AS tc_project_bucket,
+            toLowCardinality(if(toString(t.service_tier) != '', toString(t.service_tier), sc.root_service_tier)) AS service_tier,
             t.turn_index AS turn_index,
             if(sc.usage_calls > 0, sc.peak_input_tokens, CAST(NULL, 'Nullable(Float64)')) AS peak_input_tokens,
             if(sc.usage_calls > 0, sc.min_cache_rate, CAST(NULL, 'Nullable(Float64)')) AS min_cache_rate,
             toUInt8(sc.cache_cliff) AS cache_cliff,
             toUInt64(sc.usage_calls) AS usage_calls,
             toFloat64(sc.cost_usd) AS cost_usd,
+            toFloat64(sc.subagent_cost_usd) AS subagent_cost_usd,
+            toFloat64(sc.cache_creation_5m_tokens) AS cache_creation_5m_tokens,
+            toFloat64(sc.cache_creation_1h_tokens) AS cache_creation_1h_tokens,
             t.duration_seconds AS duration_seconds,
             least(t.duration_seconds, toFloat64(sc.model_time_s)) AS model_time_s,
             least(t.duration_seconds, toFloat64(tc.tool_time_s)) AS tool_time_s,
@@ -678,6 +1156,29 @@ WITH
                 0.0
             ) AS post_first_error_s,
             toLowCardinality(tc.dominant_error_category) AS dominant_error_category,
+            toUInt8(tc.ended_on_failed_tool) AS ended_on_failed_tool,
+            toFloat64(ta.failure_recovery_seconds) AS failure_recovery_seconds,
+            toFloat64(sc.failure_recovery_tokens) AS failure_recovery_tokens,
+            toUInt32(ta.zero_edit_verify_flakes) AS zero_edit_verify_flakes,
+            toUInt8(tc.post_edit_vcs_diff) AS post_edit_vcs_diff,
+            toUInt32(ta.duplicate_exact_rereads) AS duplicate_exact_rereads,
+            toUInt32(ta.error_burst_count) AS error_burst_count,
+            toUInt8(ta.has_error_burst) AS has_error_burst,
+            toUInt32(ta.edit_ping_pong_count) AS edit_ping_pong_count,
+            toUInt8(ta.has_edit_ping_pong) AS has_edit_ping_pong,
+            if(
+                t.harness = 'claude-code',
+                toUInt32(aux.cc_compaction_count),
+                toUInt32(sc.inferred_compaction_count)
+            ) AS compaction_count,
+            if(
+                t.harness = 'claude-code',
+                toUInt32(0),
+                toUInt32(sc.inferred_compaction_count)
+            ) AS inferred_compaction_count,
+            toUInt32(aux.sidecar_judge_calls) AS sidecar_judge_calls,
+            toFloat64(aux.sidecar_judge_seconds) AS sidecar_judge_seconds,
+            toFloat64(aux.sidecar_judge_cost_usd) AS sidecar_judge_cost_usd,
             t.interrupted AS interrupted,
             t.steered AS steered,
             t.errored AS errored,
@@ -718,7 +1219,17 @@ WITH
                 n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE AND n.correction >= 0.5,
                 toUInt8(n.rework_severity),
                 toUInt8(0)
-            ) AS rework_severity_next
+            ) AS rework_severity_next,
+            toLowCardinality(
+                if(o.session_id != '' AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND, toString(o.friction_target), '')
+            ) AS friction_target,
+            toLowCardinality(
+                if(
+                    n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE AND n.classifier_version >= 2,
+                    toString(n.friction_target),
+                    ''
+                )
+            ) AS friction_target_next
         FROM tasks AS t
         LEFT JOIN labelled_sessions AS ls ON ls.session_id = t.session_id
         ASOF LEFT JOIN labels AS o
@@ -728,6 +1239,8 @@ WITH
         LEFT JOIN task_session_calls AS sc ON sc.harness = t.harness AND sc.task_id = t.task_id
         LEFT JOIN task_tool_stats AS tc ON tc.harness = t.harness AND tc.task_id = t.task_id
         LEFT JOIN task_edit_files AS ef ON ef.harness = t.harness AND ef.task_id = t.task_id
+        LEFT JOIN task_tool_anchors AS ta ON ta.harness = t.harness AND ta.task_id = t.task_id
+        LEFT JOIN task_aux_events AS aux ON aux.harness = t.harness AND aux.task_id = t.task_id
     ),
     with_session_ctx AS (
         SELECT
@@ -739,6 +1252,17 @@ WITH
                     coalesce(min(nullIf(tc_repo_key, '')) OVER (PARTITION BY harness, session_id), '')
                 )
             ) AS repo_key,
+            toLowCardinality(
+                multiIf(
+                    to_project_bucket != '' AND to_project_bucket != 'unattributed' AND NOT startsWith(to_project_bucket, 'scratch:'), to_project_bucket,
+                    tc_project_bucket != '' AND tc_project_bucket != 'unattributed' AND NOT startsWith(tc_project_bucket, 'scratch:'), tc_project_bucket,
+                    to_project_bucket != '' AND to_project_bucket != 'unattributed', to_project_bucket,
+                    tc_project_bucket != '' AND tc_project_bucket != 'unattributed', tc_project_bucket,
+                    {pb_diag_repo_key} != '', {pb_diag_repo_key},
+                    'unattributed'
+                )
+            ) AS project_bucket,
+            {pb_bucket_class_diag} AS bucket_class,
             sum(toUInt32(coalesce(corrected_next, 0) = 0)) OVER (
                 PARTITION BY harness, session_id
                 ORDER BY start_ts, task_id
@@ -751,11 +1275,57 @@ WITH
             coalesce(output_tokens, 0.0) AS out_tok
         FROM joined
     ),
+    hygiene_tools AS (
+        SELECT
+            harness,
+            task_id,
+            toUInt64(count()) AS tool_calls,
+            toUInt8(countIf(action_kind = 'mutate_edit') > 0) AS edited_code,
+            argMinIf(toString(repo_key), tuple(ts, call_id), repo_key != '') AS tc_repo_key
+        FROM introspection.tool_calls_snapshot
+        WHERE task_id != ''
+        GROUP BY harness, task_id
+    ),
+    hygiene_base AS (
+        SELECT
+            t.harness AS harness,
+            t.session_id AS session_id,
+            t.start_ts AS start_ts,
+            toDate(t.start_ts) AS start_day,
+            t.model AS model,
+            t.duration_seconds AS duration_seconds,
+            t.model_steps AS model_steps,
+            coalesce(t.output_tokens, 0.0) AS out_tok,
+            toUInt64(ht.tool_calls) AS tool_calls,
+            toUInt8(ht.edited_code) AS edited_code,
+            if(
+                ht.tc_repo_key != '',
+                ht.tc_repo_key,
+                coalesce(min(nullIf(ht.tc_repo_key, '')) OVER (PARTITION BY t.harness, t.session_id), '')
+            ) AS repo_key,
+            t.interrupted AS interrupted,
+            t.clean_completion AS clean_completion,
+            toUInt8(o.session_id != '' AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND) AS labelled,
+            if(o.session_id != '' AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND, toUInt32(o.prompt_length), toUInt32(0)) AS prompt_length,
+            if(o.session_id != '' AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND, o.task_type, '') AS task_type,
+            if(
+                ls.session_id != '' AND n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE,
+                toNullable(toUInt8(n.correction >= 0.5)),
+                CAST(NULL, 'Nullable(UInt8)')
+            ) AS corrected_next
+        FROM tasks AS t
+        LEFT JOIN labelled_sessions AS ls ON ls.session_id = t.session_id
+        ASOF LEFT JOIN labels AS o
+            ON o.session_id = t.session_id AND t.label_before >= o.label_ts
+        ASOF LEFT JOIN labels AS n
+            ON n.session_id = t.session_id AND t.end_ts < n.label_ts
+        LEFT JOIN hygiene_tools AS ht ON ht.harness = t.harness AND ht.task_id = t.task_id
+    ),
     hygiene_sess_tt AS (
         SELECT harness, session_id, max(tt_cnt) AS max_tt_cnt
         FROM (
             SELECT harness, session_id, task_type, count() AS tt_cnt
-            FROM with_session_ctx
+            FROM hygiene_base
             GROUP BY harness, session_id, task_type
         )
         GROUP BY harness, session_id
@@ -783,7 +1353,7 @@ WITH
             avg(coalesce(b.corrected_next, 0)) AS sess_corr_rate,
             avg(coalesce(b.interrupted, 0)) AS sess_intr_rate,
             any(st.max_tt_cnt) / count() AS sess_top_tt_share
-        FROM with_session_ctx AS b
+        FROM hygiene_base AS b
         INNER JOIN hygiene_sess_tt AS st ON b.harness = st.harness AND b.session_id = st.session_id
         GROUP BY b.harness, b.session_id
     ),
@@ -814,7 +1384,7 @@ WITH
     ),
     hygiene_global_day_lbl AS (
         SELECT start_day AS day, avg(labelled) AS global_lbl_rate
-        FROM with_session_ctx
+        FROM hygiene_base
         GROUP BY start_day
     ),
     hygiene_day_mn AS (
@@ -847,7 +1417,7 @@ WITH
     ),
     hygiene_clones AS (
         SELECT harness, out_tok, model_steps, uniqExact(session_id) AS clone_sessions
-        FROM with_session_ctx
+        FROM hygiene_base
         WHERE out_tok >= 5000 AND model_steps >= 3
         GROUP BY harness, out_tok, model_steps
         HAVING (clone_sessions >= 3 AND model_steps >= 5)
@@ -1064,7 +1634,30 @@ SELECT
                 AND b.failed_tool_calls = 0, 'clean_autonomous',
             'other_friction'
         )
-    ) AS archetype
+    ) AS archetype,
+    b.project_bucket AS project_bucket,
+    b.bucket_class AS bucket_class,
+    b.service_tier AS service_tier,
+    b.subagent_cost_usd AS subagent_cost_usd,
+    b.cache_creation_5m_tokens AS cache_creation_5m_tokens,
+    b.cache_creation_1h_tokens AS cache_creation_1h_tokens,
+    b.ended_on_failed_tool AS ended_on_failed_tool,
+    b.failure_recovery_seconds AS failure_recovery_seconds,
+    b.failure_recovery_tokens AS failure_recovery_tokens,
+    b.zero_edit_verify_flakes AS zero_edit_verify_flakes,
+    b.post_edit_vcs_diff AS post_edit_vcs_diff,
+    b.duplicate_exact_rereads AS duplicate_exact_rereads,
+    b.error_burst_count AS error_burst_count,
+    b.has_error_burst AS has_error_burst,
+    b.edit_ping_pong_count AS edit_ping_pong_count,
+    b.has_edit_ping_pong AS has_edit_ping_pong,
+    b.compaction_count AS compaction_count,
+    b.inferred_compaction_count AS inferred_compaction_count,
+    b.sidecar_judge_calls AS sidecar_judge_calls,
+    b.sidecar_judge_seconds AS sidecar_judge_seconds,
+    b.sidecar_judge_cost_usd AS sidecar_judge_cost_usd,
+    b.friction_target AS friction_target,
+    b.friction_target_next AS friction_target_next
 FROM with_session_ctx AS b
 INNER JOIN hygiene_sess_stats AS s ON b.harness = s.harness AND b.session_id = s.session_id
 INNER JOIN hygiene_bin5m AS b5 ON b.harness = b5.harness AND s.sess_bin5m = b5.sess_bin5m

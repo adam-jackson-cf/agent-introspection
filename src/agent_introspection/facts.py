@@ -17,7 +17,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Any, Final, cast
 
-from agent_introspection import command_shape
+from agent_introspection import command_shape, project_buckets
 from agent_introspection.config import (
     AppConfig,
     ConfigurationError,
@@ -689,6 +689,10 @@ def route_check_statements(registry: Registry) -> list[str]:
     ]
 
 
+def render_view_sql(views_file: str) -> str:
+    return command_shape.fill(_sql(views_file), project_buckets.sql_parts())
+
+
 def view_file_statements(views_file: str) -> list[str]:
     steps = [
         step
@@ -696,7 +700,7 @@ def view_file_statements(views_file: str) -> list[str]:
         if snapshot.views_file == views_file
         for step in snapshot_statements(snapshot)
     ]
-    return [_sql(views_file), *steps]
+    return [render_view_sql(views_file), *steps]
 
 
 def install_statements(enabled: Sequence[str] | None = None) -> list[str]:

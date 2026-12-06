@@ -240,7 +240,7 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
     assert "introspection.refresh_task_labels_recent" in diag_waits[1]
     views = "".join(facts.view_file_statements(name)[0] for name in facts.VIEW_FILES)
     fact_views = set(re.findall(r"CREATE OR REPLACE VIEW introspection\.(\w+)\b", views))
-    helpers = {"hook_rows", "hook_tool_calls"}
+    helpers = {"hook_rows", "hook_tool_calls", "session_buckets", "sidecar_judges"}
     assert {s.view for s in facts.SNAPSHOTS} == fact_views - helpers
 
 
@@ -801,6 +801,86 @@ def test_select_spans_redacts_cwd_and_excludes_buildkit_strays() -> None:
     assert "NOT startsWith(lowerUTF8(distributed_signoz_index_v3.name), 'buildkit')" in select
 
 
+def test_usage_events_projects_ttl_service_tier_and_logged_cost_columns() -> None:
+    view = _view_sql("003_views.sql", "usage_events")
+
+    for col in (
+        "cache_creation_5m_tokens",
+        "cache_creation_1h_tokens",
+        "service_tier",
+        "logged_cost_usd",
+    ):
+        assert f"AS {col}" in view
+
+    assert "attrs_number['cache_creation_5m_tokens']" in view
+    assert "attrs_number['cache_creation_1h_tokens']" in view
+    assert "attrs_string['openai.request.service_tier']" in view
+    assert "attrs_string['service_tier']" in view
+    assert "attrs_string['speed']" in view
+    assert "attrs_number['pi.gen_ai.cost.estimated_usd']" in view
+    assert "attrs_number['cost_usd']" in view
+
+
+def test_sidecar_judges_and_session_buckets_views_cover_required_sources() -> None:
+    judges = _view_sql("003_views.sql", "sidecar_judges")
+    for col in (
+        "harness",
+        "session_id",
+        "trace_id",
+        "ts",
+        "judge_kind",
+        "duration_seconds",
+        "cost_usd",
+        "non_noop_fired",
+    ):
+        assert col in judges
+    for needle in (
+        "name LIKE 'Advisor:%'",
+        "name LIKE 'judgment %'",
+        "name = 'execute_tool advise'",
+        "event_name = 'codex.guardian_probe_comparison'",
+    ):
+        assert needle in judges
+
+    buckets = _view_sql("003_views.sql", "session_buckets")
+    for needle in (
+        "attrs_string['thread.id']",
+        "attrs_string['cwd']",
+        "attrs_string['x.workdir']",
+        "attrs_string['workdir']",
+        "NOT startsWith(bucket, 'scratch:')",
+        "AS project_bucket",
+        "AS bucket_class",
+    ):
+        assert needle in buckets
+
+
+def test_task_outcomes_restricts_root_model_effort_and_service_tier_to_non_subagents() -> None:
+    outcomes = _view_sql("003_views.sql", "task_outcomes")
+
+    # OMP response_model & service_tier come from root-parent-scoped omp_run_effort.
+    assert (
+        "if(r.attrs_string['gen_ai.response.model'] != '', "
+        "r.attrs_string['gen_ai.response.model'], e.response_model)" in outcomes
+    )
+    assert "toLowCardinality(e.service_tier) AS raw_service_tier" in outcomes
+    # Claude Code model and efforts must strictly require agent_id = '' (no subagent fallback).
+    assert "argMin(r.attrs_string['model'], r.ts)" not in outcomes
+    assert (
+        "groupUniqArrayIf(r.attrs_string['effort'], r.attrs_string['effort'] != '')" not in outcomes
+    )
+    # Antigravity response_model and effort come from root-parent-scoped agy_root_attrs.
+    assert (
+        "LEFT JOIN agy_root_attrs AS ra "
+        "ON ra.trace_id = r.trace_id AND ra.parent_span_id = r.span_id" in outcomes
+    )
+    assert (
+        "LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = w.session_id" in outcomes
+    )
+    for col in ("service_tier", "project_bucket", "bucket_class"):
+        assert f"AS {col}" in outcomes
+
+
 _CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
 _SANDBOX_STUB = Path(__file__).resolve().parents[1] / "sandbox" / "signoz-stub.sql"
 
@@ -1351,7 +1431,7 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
                     "correction": {"type": "noul", "noul": 0.95 if is_stop else 0.05},
                     "correction_kind": {
                         "type": "choice",
-                        "choice": "wrong_approach" if is_stop else "none",
+                        "choice": "wrong_approach",
                         "confidence": 0.85,
                     },
                     "sentiment": {
@@ -1359,6 +1439,38 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
                         "score": 0.5 if is_stop else 0.0,
                         "probabilities": {"0": 0.6, "1": 0.3, "2": 0.1},
                         "confidence": 0.8,
+                    },
+                    "proactive_gap": {"type": "noul", "noul": 0.1},
+                    "handoff_any_fits": {"type": "noul", "noul": 0.9},
+                    "handoff_intent": {
+                        "type": "choice",
+                        "choice": "redirect_fix" if is_stop else "approve_continue",
+                        "confidence": 0.9,
+                    },
+                    "prompt_specificity": {
+                        "type": "score",
+                        "score": 0.6,
+                        "probabilities": {"0": 0.1, "1": 0.7, "2": 0.2},
+                        "confidence": 0.8,
+                    },
+                    "complexity": {
+                        "type": "score",
+                        "score": 0.5,
+                        "probabilities": {"0": 0.2, "1": 0.6, "2": 0.2},
+                        "confidence": 0.8,
+                    },
+                    "rework_severity": {
+                        "type": "score",
+                        "score": 0.6 if is_stop else 0.0,
+                        "probabilities": {"0": 0.1, "1": 0.7, "2": 0.2}
+                        if is_stop
+                        else {"0": 0.9, "1": 0.1, "2": 0.0},
+                        "confidence": 0.8,
+                    },
+                    "friction_target": {
+                        "type": "choice",
+                        "choice": "assistant" if is_stop else "none",
+                        "confidence": 0.9,
                     },
                 },
                 "usage": {"cost": 0.00001},
@@ -1370,7 +1482,8 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
         labels = _json_rows(
             run,
             f"SELECT harness, session_id, task_id, task_type, labelled, corrected_next, "
-            f"correction_kind_next FROM {db}.task_labels ORDER BY start_ts",
+            f"correction_kind_next, friction_target, friction_target_next "
+            f"FROM {db}.task_labels ORDER BY start_ts",
         )
         assert labels == [
             {
@@ -1381,6 +1494,8 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
                 "labelled": 1,
                 "corrected_next": 1,
                 "correction_kind_next": "wrong_approach",
+                "friction_target": "none",
+                "friction_target_next": "assistant",
             },
             {
                 "harness": "antigravity-cli",
@@ -1388,8 +1503,10 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
                 "task_id": "r2",
                 "task_type": "continue",
                 "labelled": 1,
-                "corrected_next": 0,
+                "corrected_next": None,
                 "correction_kind_next": "",
+                "friction_target": "assistant",
+                "friction_target_next": "",
             },
         ]
     finally:
