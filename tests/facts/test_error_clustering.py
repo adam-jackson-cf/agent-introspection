@@ -579,3 +579,25 @@ def test_validation_rejects_invalid_parameters() -> None:
 
     with pytest.raises(ValueError, match="count"):
         cluster_error_signatures([ErrorRecord(signature="boom", count=-1)])
+
+
+def test_p5_redacts_space_separated_credential_flag_values() -> None:
+    cases = [
+        ("docker login --password hunter2 --username alice failed", "hunter2"),
+        ("cli auth --token 'tok_secret_val' failed", "tok_secret_val"),
+        ('curl --api-key "my\\"escapedkey" https://api.example.test', "escapedkey"),
+        ("psql --db-password pgpass999 --host localhost failed", "pgpass999"),
+    ]
+    for raw, secret in cases:
+        summary = summarize_error_clusters(
+            [ErrorRecord(signature=raw, count=2, harness="codex", project_bucket="repo")],
+            min_cluster_count=1,
+        )
+        serialized = json.dumps(summary)
+        assert secret not in serialized
+        assert "[REDACTED]" in sanitize_exemplar(raw)
+
+    # A boolean flag followed by another flag must not swallow the next flag name
+    next_flag = sanitize_exemplar("cmd --password-stdin --username alice failed")
+    assert "--username" in next_flag
+    assert "alice" in next_flag

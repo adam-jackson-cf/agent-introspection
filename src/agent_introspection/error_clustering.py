@@ -79,6 +79,16 @@ _KV_SECRET_RE = re.compile(
     r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
     r"[^\s,\"')]+(?<![.;]))"
 )
+_FLAG_SECRET_RE = re.compile(
+    r"(?i)((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*"
+    r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
+    r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
+    r"[A-Za-z0-9_.-]*\s+)"
+    r"(?!--?\w)"
+    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
+    r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
+    r"[^\s,\"')]+(?<![.;]))"
+)
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
     r"\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
@@ -204,6 +214,7 @@ def _collapse_whitespace(text: str) -> str:
 def _redact_core_secrets(text: str) -> str:
     redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", text)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _PREFIXED_SECRET_RE.sub("[REDACTED]", redacted)
     redacted = _JWT_RE.sub("[REDACTED]", redacted)
