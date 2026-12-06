@@ -69,15 +69,17 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)[^\s/?#]+@")
 _KV_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])"
-    r"(?![A-Za-z0-9_.-]*(?:error|exception)[\"']?\s*[=:])"
+    r"(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\?[\"'])?\s*[=:])"
     r"[A-Za-z0-9_.-]*"
     r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
-    r"[A-Za-z0-9_.-]*[\"']?\s*[=:]\s*)"
+    r"[A-Za-z0-9_.-]*(?:\\?[\"'])?\s*[=:]\s*)"
     r"(?:(?:Bearer|Basic)\s+)?"
-    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
+    r"(?:\\\"(?:[^\"\\]|\\(?!\"))*(?:\\\"|\\?$)|"
+    r"\\'(?:[^'\\]|\\(?!'))*(?:\\'|\\?$)|"
+    r"\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
     r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
-    r"[^\s]+(?<![.,;)\"']))"
+    r"[^\s]+(?<![.,;)\"'}]))"
 )
 _FLAG_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*"
@@ -103,6 +105,10 @@ _PLUS_BASE64_RE = re.compile(
 )
 _LONG_MIXED_TOKEN_RE = re.compile(
     r"\b(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}\b"
+)
+_LONG_OPAQUE_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])(?![0-9a-fA-F]+(?![A-Za-z0-9_-]))"
+    r"(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])"
 )
 _HOME_POSIX_RE = re.compile(r"(?:/private)?/(?:Users|home)/[^/\s;:'\",)]+")
 _HOME_ROOT_RE = re.compile(r"/root(?=$|[/\s;:'\",)])")
@@ -221,6 +227,12 @@ def _redact_core_secrets(text: str) -> str:
     return _EMAIL_RE.sub("[REDACTED]", redacted)
 
 
+def _redact_opaque_tokens(text: str) -> str:
+    redacted = _PADDED_BASE64_RE.sub("[REDACTED]", text)
+    redacted = _PLUS_BASE64_RE.sub("[REDACTED]", redacted)
+    return _LONG_OPAQUE_TOKEN_RE.sub("[REDACTED]", redacted)
+
+
 def _redact_long_tokens(text: str) -> str:
     redacted = _PADDED_BASE64_RE.sub("[REDACTED]", text)
     redacted = _PLUS_BASE64_RE.sub("[REDACTED]", redacted)
@@ -278,6 +290,7 @@ def normalize_signature(signature: str) -> str:
     cleaned = _redact_home_paths(cleaned)
     cleaned = _TEMP_PATH_RE.sub("<TMP>", cleaned)
     cleaned = _UUID_RE.sub("<UUID>", cleaned)
+    cleaned = _redact_opaque_tokens(cleaned)
     cleaned = _ISO_TS_RE.sub("<TS>", cleaned)
     cleaned = _DATE_RE.sub("<TS>", cleaned)
     cleaned = _TIME_RE.sub("<TS>", cleaned)
