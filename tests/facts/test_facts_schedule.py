@@ -150,6 +150,7 @@ def test_install_refreshes_loaders_then_histories_then_recents_one_at_a_time() -
         *(facts.snapshot_refreshers(s)[1] for s in primary),
         *(facts.snapshot_refreshers(s)[0] for s in composite),
         *(facts.snapshot_refreshers(s)[1] for s in composite),
+        *(refresher.name for refresher in facts.ROLLUP_REFRESHERS),
     ]
     assert tail == [
         f"SYSTEM {verb} VIEW introspection.{name}" for name in names for verb in ("REFRESH", "WAIT")

@@ -201,6 +201,7 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
     registry = facts.load_registry()
     baseline_hidden = {
         "usage.cache_creation",
+        "cache.creation_ttl",
         "guard.sandbox",
         "provider.stream_disconnects",
         "provider.model_conformance",
@@ -215,9 +216,14 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
         "provider.ttft",
         "provider.generation_rate",
         "provider.retries",
+        "provider.service_tier",
     }
 
-    assert [row["signal"] for row in registry.excluded] == ["intervene.rule_adherence"]
+    assert [row["signal"] for row in registry.excluded] == [
+        "intervene.rule_adherence",
+        "pipeline.guardian_probe",
+        "friction.feedback_survey",
+    ]
     every = facts.enabled_harnesses(registry, None)
     assert {row["signal"] for row in facts.hidden_signals(registry, every)} == (
         baseline_hidden | agy_gaps
@@ -236,6 +242,22 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
         assert support["provider.throughput", harness]["alignment"] == "aligned"
         assert support["provider.throughput", harness]["route"] == "codex.handle_responses"
         assert support["provider.generation_rate", harness]["alignment"] == "differs"
+        assert support["cache.creation_ttl", harness]["alignment"] == "not applicable"
+        assert support["provider.service_tier", harness]["alignment"] == "aligned"
+        assert support["tools.sidecar_judges", harness]["route"] == "codex.sidecar_judge"
+    assert support["cache.creation_ttl", "claude-code"]["alignment"] == "aligned"
+    assert support["cache.creation_ttl", "oh-my-pi"]["alignment"] == "not emitted"
+    assert support["tools.sidecar_judges", "antigravity-cli"]["alignment"] == "not applicable"
+    v2_signals = {
+        "intent.friction_target",
+        "cache.creation_ttl",
+        "provider.service_tier",
+        "tools.error_category",
+        "tools.project_bucket",
+        "tools.sidecar_judges",
+        "friction.ended_on_failed_tool",
+    }
+    assert v2_signals <= {str(row["signal"]) for row in registry.signals}
     jev = next(row for row in registry.signals if row["signal"] == "labels.jev_usage")
     assert (jev["scope"], jev["view"]) == ("system", "pipeline")
 

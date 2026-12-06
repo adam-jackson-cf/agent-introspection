@@ -146,7 +146,7 @@ def test_install_orders_tables_loaders_views_snapshots_then_registry_rows() -> N
     assert max(checks) < first("CREATE OR REPLACE TABLE introspection.signal_support")
     assert max(checks) < first("INSERT INTO introspection.harnesses")
     loaders = [s for s in statements if "APPEND TO" in s]
-    assert len(loaders) == len(facts.LOADERS)
+    assert len(loaders) == len(facts.LOADERS) + len(facts.ROLLUP_REFRESHERS)
     views = first("CREATE OR REPLACE VIEW introspection.usage_events")
     assert first("APPEND TO") < views < first("CREATE MATERIALIZED VIEW introspection.refresh_")
     assert first("DROP VIEW IF EXISTS introspection.refresh_") < first(
@@ -171,13 +171,15 @@ def test_verify_builds_only_a_scratch_store_that_never_refreshes() -> None:
     assert scratch
     database = scratch.group(1)
     assert not [s for s in statements if re.search(r"\bintrospection[.;]", s)]
-    assert len(refreshers) == len(facts.LOADERS) + 2 * len(facts.SNAPSHOTS)
+    assert len(refreshers) == (
+        len(facts.LOADERS) + 2 * len(facts.SNAPSHOTS) + len(facts.ROLLUP_REFRESHERS)
+    )
     for refresher in refreshers:
         assert "REFRESH EVERY 1 YEAR" in refresher
         assert " EMPTY\nAS" in refresher
         assert "refresh_retries" in refresher
     history = [s for s in refreshers if "_history\nREFRESH" in s]
-    assert len(history) == len(facts.SNAPSHOTS)
+    assert len(history) == len(facts.SNAPSHOTS) + 1
     assert all(re.search(r"EVERY 1 YEAR OFFSET \d+ MINUTE DEPENDS", s) for s in history)
     recent = [s for s in refreshers if "_recent\nREFRESH" in s]
     assert len(recent) == len(facts.SNAPSHOTS)
