@@ -178,6 +178,11 @@ def test_p5_sanitization_redacts_secrets_emails_and_home_paths() -> None:
             ("~/", "[REDACTED]"),
         ),
         (
+            "Login failed: password=hunter2.secret123 token=abc;def456.",
+            ("hunter2", "secret123", "abc", "def456"),
+            ("password=[REDACTED]", "token=[REDACTED]."),
+        ),
+        (
             r"Access denied C:\Users\erin\proj\cfg.toml",
             ("erin",),
             ("~\\",),
@@ -193,6 +198,27 @@ def test_p5_sanitization_redacts_secrets_emails_and_home_paths() -> None:
         for expected in required:
             assert expected in exemplar
         assert sanitize_exemplar(exemplar) == exemplar
+
+    clusters = cluster_error_signatures(
+        [
+            ErrorRecord(
+                signature="Login failed: password=hunter2.secret123 token=abc;def456",
+                count=2,
+            ),
+            ErrorRecord(
+                signature="Login failed: password=hunter2.secret123 token=abc;def456",
+                count=1,
+            ),
+        ],
+        min_cluster_count=2,
+    )
+    assert len(clusters) == 1
+    leaked = ("hunter2", "secret123", "abc", "def456")
+    for token in leaked:
+        assert token not in clusters[0].exemplar
+        assert token not in clusters[0].normalized_pattern
+        assert token not in clusters[0].top_terms
+        assert all(token not in sample for sample in clusters[0].sample_signatures)
 
 
 def test_sanitize_exemplar_length_caps_and_validation() -> None:
