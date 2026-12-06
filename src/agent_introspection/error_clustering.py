@@ -66,9 +66,14 @@ _STOP_WORDS: frozenset[str] = frozenset({
 
 # Privacy redaction regexes (P5)
 _WHITESPACE_RE = re.compile(r"\s+")
+_URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)[^\s/?#]+@")
 _KV_SECRET_RE = re.compile(
-    r"(?i)(\b(?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|"
-    r"access[_-]?token|authorization)\w*[\"']?\s*[=:]\s*)"
+    r"(?i)((?<![A-Za-z0-9_.-])"
+    r"(?![A-Za-z0-9_.-]*(?:error|exception)[\"']?\s*[=:])"
+    r"[A-Za-z0-9_.-]*"
+    r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
+    r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
+    r"[A-Za-z0-9_.-]*[\"']?\s*[=:]\s*)"
     r"(?:(?:Bearer|Basic)\s+)?(?:\"[^\"]*\"|'[^']*'|[^\s,\"')]+(?<![.;]))"
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
@@ -191,7 +196,8 @@ def _collapse_whitespace(text: str) -> str:
 
 
 def _redact_core_secrets(text: str) -> str:
-    redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", text)
+    redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", text)
+    redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _PREFIXED_SECRET_RE.sub("[REDACTED]", redacted)
     redacted = _JWT_RE.sub("[REDACTED]", redacted)

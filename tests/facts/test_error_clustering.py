@@ -221,6 +221,58 @@ def test_p5_sanitization_redacts_secrets_emails_and_home_paths() -> None:
         assert all(token not in sample for sample in clusters[0].sample_signatures)
 
 
+def test_p5_redacts_compound_credential_fields_and_uri_passwords() -> None:
+    cases = [
+        (
+            "OAuth exchange failed client_secret=super_client_val_991",
+            ("super_client_val_991",),
+            "client_secret=[REDACTED]",
+        ),
+        (
+            "Session renewal failed refresh_token=opaque_refresh_val_772",
+            ("opaque_refresh_val_772",),
+            "refresh_token=[REDACTED]",
+        ),
+        (
+            "Connect failed postgresql://svcuser:pg_s3cr3t_pass@db.internal:5432/appdb",
+            ("pg_s3cr3t_pass",),
+            "postgresql://svcuser:[REDACTED]@db.internal:5432/appdb",
+        ),
+        (
+            "Webhook error https://botuser:p%40ss_w0rd%21@hooks.example.com/v1/ingest",
+            ("p%40ss_w0rd%21", "p%40ss"),
+            "https://botuser:[REDACTED]@hooks.example.com/v1/ingest",
+        ),
+        (
+            "Cache timeout redis://:redis_pw_8841@cache.internal:6379/0",
+            ("redis_pw_8841",),
+            "redis://:[REDACTED]@cache.internal:6379/0",
+        ),
+    ]
+
+    records: list[ErrorRecord] = []
+    all_secrets: list[str] = []
+    for raw, secrets, expected_fragment in cases:
+        exemplar = sanitize_exemplar(raw)
+        assert expected_fragment in exemplar
+        assert sanitize_exemplar(exemplar) == exemplar
+        records.append(ErrorRecord(signature=raw, count=2, harness="codex", project_bucket="app"))
+        all_secrets.extend(secrets)
+
+    summary_json = json.dumps(summarize_error_clusters(records, min_cluster_count=2))
+    summary_lower = summary_json.lower()
+    for secret in all_secrets:
+        assert secret not in summary_json
+        assert secret.lower() not in summary_lower
+
+    # Ensure exception names and normal words are not over-redacted
+    assert sanitize_exemplar("AuthenticationError: invalid signature") == (
+        "AuthenticationError: invalid signature"
+    )
+    assert sanitize_exemplar("TokenError: expired session") == "TokenError: expired session"
+    assert sanitize_exemplar("author: alice_dev failed") == "author: alice_dev failed"
+
+
 def test_sanitize_exemplar_length_caps_and_validation() -> None:
     long_sig = "RuntimeError: " + ("very_long_error_segment_" * 10)
     capped_default = sanitize_exemplar(long_sig)
