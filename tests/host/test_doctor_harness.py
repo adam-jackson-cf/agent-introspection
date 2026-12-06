@@ -632,3 +632,25 @@ def test_hook_otel_parity_and_host_resource_checks_flag_divergence_and_missing_h
     omp_dropout = one(dropout_result, "hook_otel_parity", "omp")
     assert omp_dropout["status"] == "warn"
     assert "0 omp.user_prompt logs" in omp_dropout["detail"]
+
+
+def test_doctor_warns_when_divergence_or_host_resource_queries_fail(machine: Machine) -> None:
+    base_run = machine.run_sql()
+
+    def failing_extra_queries(sql: str) -> str:
+        if "'omp_spans' AS metric" in sql or "AS with_host" in sql:
+            raise facts.FactsError("table introspection.hook_events does not exist")
+        return base_run(sql)
+
+    result = machine.report(replace(machine.probes, connect=lambda _config: failing_extra_queries))
+    omp_parity = one(result, "hook_otel_parity", "omp")
+    assert omp_parity["status"] == "warn"
+    assert "telemetry query failed" in omp_parity["detail"]
+
+    cc_parity = one(result, "hook_otel_parity", "claude-code")
+    assert cc_parity["status"] == "warn"
+    assert "telemetry query failed" in cc_parity["detail"]
+
+    omp_host = one(result, "otel_host_resource", "omp")
+    assert omp_host["status"] == "warn"
+    assert "telemetry query failed" in omp_host["detail"]

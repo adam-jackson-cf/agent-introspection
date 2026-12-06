@@ -751,8 +751,11 @@ def run(  # noqa: PLR0913
     secret = key()
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         rows = list(pool.map(lambda prompt: _row(prompt, secret, post), prompts))
-    run_sql(";\n".join(_insert_prompt_labels(rows)))
     labelled = [row for row in rows if row["status"] == "labelled"]
+    is_relabel = relabel or relabel_below_version is not None
+    to_insert = labelled if is_relabel else rows
+    if to_insert:
+        run_sql(";\n".join(_insert_prompt_labels(to_insert)))
     return {
         "pending": len(prompts),
         "labelled": len(labelled),
