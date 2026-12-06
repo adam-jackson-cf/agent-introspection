@@ -34,6 +34,7 @@ _STRUCTURES = {
         "prompt_specificity UInt8, prompt_specificity_score Float32, "
         "complexity UInt8, complexity_score Float32, "
         "rework_severity UInt8, rework_severity_score Float32, "
+        "friction_target String, friction_target_confidence Float32, "
         "classifier_model String, classifier_version UInt16, question_version String, "
         "cost_usd Float64, latency_ms UInt32"
     ),

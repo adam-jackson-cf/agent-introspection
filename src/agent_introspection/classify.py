@@ -130,6 +130,32 @@ HANDOFF_INTENTS: dict[str, str] = {
         "directs the agent to fix it. Not for abandoning the goal altogether."
     ),
 }
+FRICTION_TARGETS: dict[str, str] = {
+    "assistant": (
+        "The user attributes a problem, frustration, or correction to the coding agent's own "
+        "output, mistakes, ignored rules, skipped checks, or behavior, such as 'you broke the "
+        "build', 'stop using pip', or 'you forgot the tests'. Not for blaming local tooling or "
+        "an upstream service."
+    ),
+    "environment_or_tooling": (
+        "The user attributes a problem or frustration to the local environment, sandbox, CI, "
+        "hooks, tests, build tools, dependencies, harness bugs, or infrastructure, such as "
+        "'Docker is hung again', 'the sandbox blocked curl', or 'CI flakes on ClickHouse'. Not "
+        "for mistakes caused by the agent's own code or choices."
+    ),
+    "external_or_user": (
+        "The user attributes a problem or friction to an external upstream service, third-party "
+        "API, teammate or stakeholder requirement change, or their own earlier mistake or typo, "
+        "such as 'my bad, I gave the wrong path', 'GitHub API is returning 502', or 'PM changed "
+        "the spec again'. Not for agent mistakes or local build tooling."
+    ),
+    "none": (
+        "The message expresses no friction, frustration, failure complaint, or blame target, "
+        "such as a calm feature request, neutral question, approval like 'looks good, ship it', "
+        "or plain bug report with no attributed friction target. Not for messages attributing "
+        "friction to the agent, tooling, or an external or user cause."
+    ),
+}
 SENTIMENTS = ("frustrated", "neutral", "satisfied")
 
 QUESTIONS: dict[str, dict[str, Any]] = {
@@ -281,6 +307,11 @@ QUESTIONS: dict[str, dict[str, Any]] = {
                 "scratch because the overall direction or output is unusable."
             ),
         ],
+    },
+    "friction_target": {
+        "type": "choice",
+        "instructions": f"{DATA_CLAUSE} Which friction target fits `message`?",
+        "criteria": FRICTION_TARGETS,
     },
 }
 
@@ -443,6 +474,7 @@ def label(answers: dict[str, Any], cost: float, latency_ms: int = 0) -> dict[str
     specificity = answers["prompt_specificity"]
     complexity = answers["complexity"]
     rework = answers["rework_severity"]
+    friction_target = answers["friction_target"]
     return {
         "task_type": task_type["choice"],
         "task_type_confidence": float(task_type["confidence"]),
@@ -459,6 +491,8 @@ def label(answers: dict[str, Any], cost: float, latency_ms: int = 0) -> dict[str
         "complexity_score": float(complexity["score"]),
         "rework_severity": _score_level(rework, 3),
         "rework_severity_score": float(rework["score"]),
+        "friction_target": friction_target["choice"],
+        "friction_target_confidence": float(friction_target["confidence"]),
         "classifier_model": JEV_PINNED_MODEL,
         "classifier_version": CLASSIFIER_VERSION,
         "question_version": QUESTION_VERSION,
@@ -628,6 +662,7 @@ _PROMPT_LABELS_STRUCTURE: Final = (
     "prompt_specificity UInt8, prompt_specificity_score Float32, "
     "complexity UInt8, complexity_score Float32, "
     "rework_severity UInt8, rework_severity_score Float32, "
+    "friction_target String, friction_target_confidence Float32, "
     "classifier_model String, classifier_version UInt16, question_version String, "
     "cost_usd Float64, latency_ms UInt32"
 )
@@ -649,6 +684,8 @@ UNLABELLED: dict[str, Any] = {
     "complexity_score": 0.0,
     "rework_severity": 0,
     "rework_severity_score": 0.0,
+    "friction_target": "",
+    "friction_target_confidence": 0.0,
     "classifier_model": JEV_PINNED_MODEL,
     "classifier_version": CLASSIFIER_VERSION,
     "question_version": QUESTION_VERSION,
