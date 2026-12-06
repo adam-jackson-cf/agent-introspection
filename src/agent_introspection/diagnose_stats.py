@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 MIN_RATE_N = 20
@@ -347,4 +348,478 @@ def lift_row(  # noqa: PLR0913
         "relative_lift": relative_lift,
         "wilson_ci": wilson_interval(group_n, group_den),
         "low_n": group_den < min_n,
+    }
+
+
+_EIG_TOL = 1e-12
+_RIDGE_FLOOR = 1e-2
+_ZERO_STD_TOL = 1e-12
+_NORMAL = statistics.NormalDist()
+
+
+def _chi2_ppf(df: float, prob: float) -> float:
+    """Chi-square quantile via exact df=1/2 formulas and Wilson-Hilferty for df>=3."""
+    if df <= 0.0 or not (0.0 < prob < 1.0):
+        raise ValueError("df must be > 0 and prob in (0, 1)")
+    if math.isclose(df, 1.0):
+        z = _NORMAL.inv_cdf(0.5 + 0.5 * prob)
+        return z * z
+    if math.isclose(df, 2.0):
+        return -2.0 * math.log(1.0 - prob)
+    z = _NORMAL.inv_cdf(prob)
+    h = 2.0 / (9.0 * df)
+    term = 1.0 - h + z * math.sqrt(h)
+    return df * (term**3) if term > 0.0 else 0.0
+
+
+def _f_ppf(df1: float, df2: float, prob: float) -> float:
+    """Upper quantile of F(df1, df2) using Paulson's cube-root normal approximation."""
+    if df2 <= 6.0:
+        df2 = 6.0
+    z = _NORMAL.inv_cdf(prob)
+    a1 = 2.0 / (9.0 * df1)
+    a2 = 2.0 / (9.0 * df2)
+    w1 = 1.0 - a1
+    w2 = 1.0 - a2
+    denom = w2 * w2 - a2 * z * z
+    disc = w1 * w1 * a2 + w2 * w2 * a1 - a1 * a2 * z * z
+    if denom <= 1e-6 or disc < 0.0:
+        return _chi2_ppf(df1, prob) / df1
+    root = (w1 * w2 + z * math.sqrt(disc)) / denom
+    return root**3 if root > 0.0 else 0.0
+
+
+def _clean_rows(rows: Sequence[Sequence[float]], width: int) -> list[list[float]]:
+    cleaned: list[list[float]] = []
+    for row in rows:
+        if len(row) != width:
+            continue
+        vals = [float(v) for v in row]
+        if all(math.isfinite(v) for v in vals):
+            cleaned.append(vals)
+    return cleaned
+
+
+def _standardize_folds(
+    baseline: list[list[float]],
+    observed: list[list[float]],
+) -> tuple[list[int], list[list[float]], list[list[float]]]:
+    """Standardize baseline and observed rows using baseline-fold mean/std only."""
+    width = len(baseline[0])
+    active_cols: list[int] = []
+    means: list[float] = []
+    stds: list[float] = []
+    for col in range(width):
+        col_vals = [row[col] for row in baseline]
+        mu = statistics.fmean(col_vals)
+        sd = statistics.stdev(col_vals) if len(col_vals) >= 2 else 0.0
+        if sd > _ZERO_STD_TOL:
+            active_cols.append(col)
+            means.append(mu)
+            stds.append(sd)
+    z_base = [
+        [(row[col] - mu) / sd for col, mu, sd in zip(active_cols, means, stds, strict=True)]
+        for row in baseline
+    ]
+    z_obs = [
+        [(row[col] - mu) / sd for col, mu, sd in zip(active_cols, means, stds, strict=True)]
+        for row in observed
+    ]
+    return active_cols, z_base, z_obs
+
+
+def _sample_covariance(matrix: list[list[float]]) -> list[list[float]]:
+    n_rows = len(matrix)
+    dim = len(matrix[0])
+    denom = float(n_rows - 1)
+    cov = [[0.0] * dim for _ in range(dim)]
+    for i in range(dim):
+        for j in range(i, dim):
+            val = sum(row[i] * row[j] for row in matrix) / denom
+            cov[i][j] = val
+            cov[j][i] = val
+    return cov
+
+
+def _max_off_diagonal(mat: list[list[float]]) -> tuple[float, int, int]:
+    dim = len(mat)
+    best = 0.0
+    p_idx = 0
+    q_idx = 1
+    for i in range(dim):
+        for j in range(i + 1, dim):
+            mag = abs(mat[i][j])
+            if mag > best:
+                best = mag
+                p_idx = i
+                q_idx = j
+    return best, p_idx, q_idx
+
+
+def _jacobi_rotate(mat: list[list[float]], vecs: list[list[float]], p: int, q: int) -> None:
+    apq = mat[p][q]
+    tau = (mat[q][q] - mat[p][p]) / (2.0 * apq)
+    t = 1.0 / (tau + math.hypot(1.0, tau)) if tau >= 0.0 else -1.0 / (-tau + math.hypot(1.0, tau))
+    cos_t = 1.0 / math.hypot(1.0, t)
+    sin_t = t * cos_t
+    mat[p][p] -= t * apq
+    mat[q][q] += t * apq
+    mat[p][q] = 0.0
+    mat[q][p] = 0.0
+    dim = len(mat)
+    for i in range(dim):
+        if i != p and i != q:
+            aip, aiq = mat[i][p], mat[i][q]
+            mat[i][p] = mat[p][i] = cos_t * aip - sin_t * aiq
+            mat[i][q] = mat[q][i] = sin_t * aip + cos_t * aiq
+        vip, viq = vecs[i][p], vecs[i][q]
+        vecs[i][p] = cos_t * vip - sin_t * viq
+        vecs[i][q] = sin_t * vip + cos_t * viq
+
+
+def _jacobi_eigen(matrix: list[list[float]]) -> tuple[list[float], list[list[float]]]:
+    """Symmetric Jacobi eigendecomposition returning eigenvalues desc and column eigenvectors."""
+    dim = len(matrix)
+    if dim == 1:
+        return [max(0.0, matrix[0][0])], [[1.0]]
+    mat = [row[:] for row in matrix]
+    vecs = [[1.0 if i == j else 0.0 for j in range(dim)] for i in range(dim)]
+    max_iter = 100 * dim * dim
+    for _ in range(max_iter):
+        best, p, q = _max_off_diagonal(mat)
+        if best < _EIG_TOL:
+            break
+        _jacobi_rotate(mat, vecs, p, q)
+    order = sorted(range(dim), key=lambda idx: mat[idx][idx], reverse=True)
+    eigenvalues = [max(0.0, mat[idx][idx]) for idx in order]
+    eigenvectors = [[vecs[row][idx] for idx in order] for row in range(dim)]
+    return eigenvalues, eigenvectors
+
+
+def _select_pc_count(eigenvalues: list[float], variance_explained: float) -> int:
+    dim = len(eigenvalues)
+    total = sum(eigenvalues)
+    if dim <= 1 or total <= _EIG_TOL:
+        return 1
+    cumulative = 0.0
+    chosen = 0
+    for val in eigenvalues:
+        cumulative += val
+        chosen += 1
+        if cumulative / total >= variance_explained:
+            break
+    return min(chosen, dim - 1)
+
+
+def _jackson_mudholkar_ucl(
+    residual_eigenvalues: list[float],
+    baseline_n: int,
+    n_components: int,
+    alpha_q: float,
+) -> float:
+    """Jackson-Mudholkar SPE upper control limit with finite-sample predictive scaling."""
+    if not residual_eigenvalues:
+        return 0.0
+    theta1 = sum(residual_eigenvalues)
+    if theta1 <= _EIG_TOL:
+        return 1e-4
+    theta2 = sum(ev * ev for ev in residual_eigenvalues)
+    theta3 = sum(ev * ev * ev for ev in residual_eigenvalues)
+    h0 = max(1e-6, 1.0 - (2.0 * theta1 * theta3) / (3.0 * theta2 * theta2))
+    c_alpha = _NORMAL.inv_cdf(1.0 - alpha_q)
+    inner = (
+        c_alpha * math.sqrt(2.0 * theta2 * h0 * h0) / theta1
+        + 1.0
+        + theta2 * h0 * (h0 - 1.0) / (theta1 * theta1)
+    )
+    if inner > 0.0:
+        base_ucl = theta1 * float(inner ** (1.0 / h0))
+    else:
+        eff_df = max(1.0, (theta1 * theta1) / theta2)
+        base_ucl = (theta2 / theta1) * _chi2_ppf(eff_df, 1.0 - alpha_q)
+    eff_res_df = max(1.0, (theta1 * theta1) / theta2)
+    df2 = max(6.0, float(baseline_n - n_components - 1))
+    chi2_per_df = _chi2_ppf(eff_res_df, 1.0 - alpha_q) / eff_res_df
+    f_ratio = _f_ppf(eff_res_df, df2, 1.0 - alpha_q) / chi2_per_df
+    pred_scale = ((baseline_n + 1.0) / baseline_n) * max(1.0, f_ratio)
+    return base_ucl * pred_scale
+
+
+def _mewma_ucl(dim: int, baseline_n: int, alpha_t2: float) -> float:
+    """MEWMA T^2 upper control limit calibrated with finite-sample Hotelling F scaling."""
+    df1 = float(dim)
+    df2 = max(6.0, float(baseline_n - dim))
+    f_crit = _f_ppf(df1, df2, 1.0 - alpha_t2)
+    hotelling_scale = ((baseline_n + 1.0) * (baseline_n - 1.0) * df1) / (
+        baseline_n * max(6.0, float(baseline_n - dim))
+    )
+    return max(_chi2_ppf(df1, 1.0 - alpha_t2), hotelling_scale * f_crit)
+
+
+def _insufficient_pca_result() -> dict[str, Any]:
+    return {
+        "status": "insufficient_baseline",
+        "q_values": [],
+        "t2_values": [],
+        "q_alerts": [],
+        "t2_alerts": [],
+        "q_ucl": None,
+        "t2_ucl": None,
+        "n_components": 0,
+        "triggered": False,
+        "first_alert_index": None,
+        "dominant_feature_indices": [],
+    }
+
+
+@dataclass(frozen=True)
+class _PcaMewmaModel:
+    eigenvectors: list[list[float]]
+    inv_eigenvalues: list[float]
+    n_components: int
+    lam: float
+    q_ucl: float
+    t2_ucl: float
+    active_cols: list[int]
+
+
+def _step_residual(
+    x: list[float],
+    eigenvectors: list[list[float]],
+    n_components: int,
+) -> tuple[float, list[float]]:
+    dim = len(x)
+    scores = [
+        sum(eigenvectors[row][col] * x[row] for row in range(dim)) for col in range(n_components)
+    ]
+    x_hat = [
+        sum(eigenvectors[row][col] * scores[col] for col in range(n_components))
+        for row in range(dim)
+    ]
+    residual = [x[row] - x_hat[row] for row in range(dim)]
+    q_val = sum(val * val for val in residual)
+    return q_val, residual
+
+
+def _step_mewma_t2(
+    z_vec: list[float],
+    model: _PcaMewmaModel,
+    step: int,
+) -> float:
+    dim = len(z_vec)
+    vecs = model.eigenvectors
+    z_proj = [sum(vecs[row][col] * z_vec[row] for row in range(dim)) for col in range(dim)]
+    cov_scale = (model.lam / (2.0 - model.lam)) * (1.0 - (1.0 - model.lam) ** (2 * step))
+    return sum(z_proj[c] * z_proj[c] * model.inv_eigenvalues[c] for c in range(dim)) / cov_scale
+
+
+def _accumulate_contributions(
+    contrib: list[float],
+    residual: list[float],
+    z_vec: list[float],
+    q_alert: bool,
+    t2_alert: bool,
+) -> None:
+    if q_alert:
+        q_sum = sum(val * val for val in residual)
+        if q_sum > _EIG_TOL:
+            for idx, val in enumerate(residual):
+                contrib[idx] += (val * val) / q_sum
+    if t2_alert:
+        z_sum = sum(val * val for val in z_vec)
+        if z_sum > _EIG_TOL:
+            for idx, val in enumerate(z_vec):
+                contrib[idx] += (val * val) / z_sum
+
+
+def _rank_dominant_features(
+    contrib: list[float],
+    active_cols: list[int],
+    triggered: bool,
+) -> list[int]:
+    if not triggered:
+        return []
+    total = sum(contrib)
+    if total <= _EIG_TOL:
+        return []
+    ranked = sorted(
+        ((score / total, active_cols[idx]) for idx, score in enumerate(contrib)),
+        key=lambda item: (-item[0], item[1]),
+    )
+    selected = [col for share, col in ranked if share >= 0.15][:3]
+    return selected if selected else [ranked[0][1]]
+
+
+def _score_observed(
+    z_obs: list[list[float]],
+    model: _PcaMewmaModel,
+) -> dict[str, Any]:
+    dim = len(model.active_cols)
+    q_values: list[float] = []
+    t2_values: list[float] = []
+    q_alerts: list[bool] = []
+    t2_alerts: list[bool] = []
+    z_vec = [0.0] * dim
+    contrib = [0.0] * dim
+    first_alert_index: int | None = None
+    has_residual = dim > model.n_components
+
+    for step, x in enumerate(z_obs, start=1):
+        q_val, residual = (
+            _step_residual(x, model.eigenvectors, model.n_components)
+            if has_residual
+            else (0.0, [0.0] * dim)
+        )
+        z_vec = [model.lam * x[j] + (1.0 - model.lam) * z_vec[j] for j in range(dim)]
+        t2_val = _step_mewma_t2(z_vec, model, step)
+        qa = has_residual and q_val > model.q_ucl
+        ta = t2_val > model.t2_ucl
+        q_values.append(round(q_val, 6))
+        t2_values.append(round(t2_val, 6))
+        q_alerts.append(qa)
+        t2_alerts.append(ta)
+        if qa or ta:
+            if first_alert_index is None:
+                first_alert_index = step - 1
+            _accumulate_contributions(contrib, residual, z_vec, qa, ta)
+
+    triggered = first_alert_index is not None
+    return {
+        "status": "ok",
+        "q_values": q_values,
+        "t2_values": t2_values,
+        "q_alerts": q_alerts,
+        "t2_alerts": t2_alerts,
+        "q_ucl": round(model.q_ucl, 6),
+        "t2_ucl": round(model.t2_ucl, 6),
+        "n_components": model.n_components,
+        "triggered": triggered,
+        "first_alert_index": first_alert_index,
+        "dominant_feature_indices": _rank_dominant_features(contrib, model.active_cols, triggered),
+    }
+
+
+def _fit_pca_mewma_model(
+    z_base: list[list[float]],
+    active_cols: list[int],
+    lam: float,
+    variance_explained: float,
+    alpha: float,
+) -> _PcaMewmaModel:
+    cov = _sample_covariance(z_base)
+    eigenvalues, eigenvectors = _jacobi_eigen(cov)
+    n_components = _select_pc_count(eigenvalues, variance_explained)
+    alpha_step = max(1e-7, alpha / 10.0)
+    q_ucl = _jackson_mudholkar_ucl(
+        eigenvalues[n_components:], len(z_base), n_components, alpha_step
+    )
+    t2_ucl = _mewma_ucl(len(active_cols), len(z_base), alpha_step)
+    ridge = max(_RIDGE_FLOOR, len(active_cols) / float(len(z_base) * len(z_base)))
+    inv_eigenvalues = [1.0 / max(ev, ridge) for ev in eigenvalues]
+    return _PcaMewmaModel(
+        eigenvectors=eigenvectors,
+        inv_eigenvalues=inv_eigenvalues,
+        n_components=n_components,
+        lam=lam,
+        q_ucl=q_ucl,
+        t2_ucl=t2_ucl,
+        active_cols=active_cols,
+    )
+
+
+def pca_q_mewma_detect(  # noqa: PLR0913
+    baseline_rows: Sequence[Sequence[float]],
+    observed_rows: Sequence[Sequence[float]],
+    *,
+    lam: float = 0.25,
+    variance_explained: float = 0.85,
+    alpha: float = 0.01,
+    min_baseline: int = 10,
+) -> dict[str, Any]:
+    """Multivariate drift detector combining PCA Q-statistic (SPE) and MEWMA T^2 charts."""
+    if not (0.0 < lam <= 1.0):
+        raise ValueError("lam must be in (0, 1]")
+    if not (0.0 < variance_explained <= 1.0):
+        raise ValueError("variance_explained must be in (0, 1]")
+    if not (0.0 < alpha < 1.0):
+        raise ValueError("alpha must be in (0, 1)")
+    if min_baseline < 2:
+        raise ValueError("min_baseline must be >= 2")
+    if not baseline_rows or not baseline_rows[0]:
+        return _insufficient_pca_result()
+
+    width = len(baseline_rows[0])
+    clean_base = _clean_rows(baseline_rows, width)
+    if len(clean_base) < min_baseline:
+        return _insufficient_pca_result()
+    clean_obs = _clean_rows(observed_rows, width)
+    active_cols, z_base, z_obs = _standardize_folds(clean_base, clean_obs)
+    if not active_cols:
+        return _insufficient_pca_result()
+
+    model = _fit_pca_mewma_model(z_base, active_cols, lam, variance_explained, alpha)
+    return _score_observed(z_obs, model)
+
+
+def _hook_shift_direction(
+    base_med: float,
+    obs_med: float,
+    base_std: float,
+    z_score: float | None,
+) -> str:
+    delta_ms = obs_med - base_med
+    ratio = (obs_med / base_med) if base_med > 0.0 else None
+    rel_up = (ratio is not None and ratio >= 1.25) or (base_med <= 0.0 and obs_med >= 50.0)
+    rel_down = ratio is not None and ratio <= 0.8
+    stat_sig = (z_score is not None and abs(z_score) >= 2.0) or (
+        base_std <= 0.0 and abs(delta_ms) >= 50.0
+    )
+    if delta_ms >= 50.0 and rel_up and stat_sig:
+        return "up"
+    if delta_ms <= -50.0 and rel_down and stat_sig:
+        return "down"
+    return "none"
+
+
+def stop_hook_side_channel(
+    baseline_ms: Sequence[float],
+    observed_ms: Sequence[float],
+) -> dict[str, Any]:
+    """Flag concurrent Stop-hook latency shifts to avoid misattribution to model latency."""
+    base = [float(v) for v in baseline_ms if math.isfinite(v) and v >= 0.0]
+    obs = [float(v) for v in observed_ms if math.isfinite(v) and v >= 0.0]
+    if len(base) < 3 or len(obs) < 3:
+        return {
+            "status": "insufficient_data",
+            "shifted": False,
+            "direction": "none",
+            "may_confound_model_latency": False,
+            "baseline_n": len(base),
+            "observed_n": len(obs),
+            "baseline_median_ms": round(statistics.median(base), 2) if base else None,
+            "observed_median_ms": round(statistics.median(obs), 2) if obs else None,
+            "delta_ms": None,
+            "ratio": None,
+            "z_score": None,
+        }
+    base_med = statistics.median(base)
+    obs_med = statistics.median(obs)
+    delta_ms = obs_med - base_med
+    ratio = (obs_med / base_med) if base_med > 0.0 else None
+    base_mean, base_std = baseline_stats(base)
+    se = (base_std / math.sqrt(len(obs))) if base_std > 0.0 else 0.0
+    z_score = ((statistics.fmean(obs) - base_mean) / se) if se > 0.0 else None
+    direction = _hook_shift_direction(base_med, obs_med, base_std, z_score)
+    return {
+        "status": "ok",
+        "shifted": direction != "none",
+        "direction": direction,
+        "may_confound_model_latency": direction == "up",
+        "baseline_n": len(base),
+        "observed_n": len(obs),
+        "baseline_median_ms": round(base_med, 2),
+        "observed_median_ms": round(obs_med, 2),
+        "delta_ms": round(delta_ms, 2),
+        "ratio": round(ratio, 4) if ratio is not None else None,
+        "z_score": round(z_score, 4) if z_score is not None else None,
     }
