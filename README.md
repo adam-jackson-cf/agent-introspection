@@ -86,12 +86,6 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
     install, connect harnesses, assess new producers, add machines.
   - [`introspection-health`](.agents/skills/introspection-health/SKILL.md): check
     health before changes and before trusting findings or figures.
-  - [`introspection-signals`](.agents/skills/introspection-signals/SKILL.md): change
-    signals, projections, or harnesses.
-  - [`introspection-analysis`](.agents/skills/introspection-analysis/SKILL.md):
-    read what the dashboard shows from the terminal and route its themes.
-  - [`introspection-improvement`](.agents/skills/introspection-improvement/SKILL.md):
-    the fix cycle: findings → proposal → decision → evaluation.
 
 ## Core Concepts
 

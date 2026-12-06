@@ -5,10 +5,9 @@ description: "Use when checking health (doctor, preflight, loaders, freshness, p
 
 # Health
 
-Installing, harness setup, and producer onboarding are `introspection-onboarding`;
-changing a projection, fact view, or signal is `introspection-signals`; reading the
-dashboard is `introspection-analysis`; findings, proposals, and evaluations are
-`introspection-improvement`.
+Installing, harness setup, and producer onboarding are `introspection-onboarding`.
+For signal registry and projection changes, follow the facts-store safety rules in
+`AGENTS.md` and `src/agent_introspection/facts_sql/signal_support.toml`.
 
 Never weaken or bypass a failed check. Stop at the first failure that makes later checks
 meaningless.
@@ -50,7 +49,8 @@ meaningless.
      timer or machine before trusting its data. Compare per-host cumulative sent counts
      against loaded `hook_events` rows (a gap means records lost after collector ack).
 6. **Producer renames**: a boundary route going quiet while a similarly named attribute
-   appears is a producer rename, not idleness—fix it with `introspection-signals`.
+   appears is a producer rename, not idleness—update the route in
+   `src/agent_introspection/facts_sql/signal_support.toml` and `003_views.sql`.
 
 ## Output
 

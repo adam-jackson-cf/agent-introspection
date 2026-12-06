@@ -120,9 +120,10 @@ Show the user the hidden list. The user decides:
 - **Hooks:** a hook or plugin adapter in the CLI package's `hook_runtime/`, installed
   by `hook_install.py`, with its events in `hooks.py`, turns `hook_available` into
   `hook`.
-- **Registration:** follow the `introspection-signals` change workflow, "Add a
-  harness". The profile becomes `registered`, and the registry and dashboard changes
-  ship in one change.
+- **Registration:** move the producer into `[harnesses]` in
+  `src/agent_introspection/facts_sql/signal_support.toml`, update its profile to
+  `registered`, add view/hook branches, and run `uv run python checks/render_harnesses.py`
+  so the registry and dashboard changes ship in one change.
 
 ## Configure and validate
 
@@ -151,9 +152,9 @@ Producers change with upgrades: names are renamed, added, or dropped.
   with its own `service.name`, shows as `unregistered` in `producers discover` and as
   a warning in `doctor --drift`. Explore it as above, then decide whether it joins an existing
   profile and the registry as another surface (a change) or is a separate producer.
-- **Renames.** A route going quiet while a similar name appears is a rename: fix the
-  route with the `introspection-signals` change workflow, bump `verified_versions`
-  in the profile, and save the fingerprint again.
+- **Renames.** A route going quiet while a similar name appears is a rename: update the
+  route in `signal_support.toml` and `003_views.sql`, bump `verified_versions` in the
+  profile, and save the fingerprint again.
 
 ## Done when
 

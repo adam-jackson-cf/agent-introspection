@@ -1,5 +1,11 @@
 # UX principles: Agent Introspection dashboard
 
+> **Status note (W5 transition):** Retained as reference for existing views only. Under the W5
+> Dashboard v2 redesign ([`docs/analysis/architecture-and-implementation-plan.md`](../analysis/architecture-and-implementation-plan.md)),
+> `P6`'s `2560×1440` ultrawide assumption and legacy card-heavy layouts are being retired in favor of
+> standard `1440` desktop density, 4-stage top nav + theme left sidebar, idle-day continuity, and
+> reconciliation with `design-web-ui` (`D01`–`D15`).
+
 The rules for every page in `dashboard/src/views/`. The visual system lives in [`DESIGN.md`](DESIGN.md).
 Pages are graded with the `ux-page` rubric ([`rubrics/ux-page.yaml`](rubrics/ux-page.yaml)).
 

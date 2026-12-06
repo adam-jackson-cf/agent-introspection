@@ -72,5 +72,5 @@ Beyond `doctor`, check by hand:
 
 ## Done when
 
-- `doctor` passes and each harness passes the live check, or each gap is explained (a
-  signal no route can reach goes to the `introspection-signals` change workflow).
+- `doctor` passes and each harness passes the live check, or each gap is explained (mark
+  any unreachable signal `not emitted` in `signal_support.toml` with the upstream gap).
