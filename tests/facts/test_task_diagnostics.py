@@ -642,7 +642,14 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
         assert leaked not in regime_block
 
 
-_UNIT_VERIFY_KINDS = frozenset({"unit_test", "integration_e2e", "smoke", "test"})
+_UNIT_VERIFY_KINDS = frozenset({
+    "unit_test",
+    "integration_test",
+    "e2e_test",
+    "integration_e2e",
+    "smoke",
+    "test",
+})
 _TYPECHECK_VERIFY_KINDS = frozenset({"typecheck", "build"})
 _LINT_VERIFY_KINDS = frozenset({"lint_format", "lint"})
 
@@ -791,6 +798,8 @@ def test_verify_depth_sql_uses_source_edit_freshness_and_splits_typecheck() -> N
         "verify_depth IN ('V_GREEN_FULL_GATE', 'V_GREEN_UNIT', 'V_GREEN_TYPECHECK')"
         in sql.split("AS verified_after_last_edit")[0]
     )
+    for kind in ("'integration_test'", "'e2e_test'", "'integration_e2e'"):
+        assert kind in sql
 
 
 @pytest.mark.parametrize(

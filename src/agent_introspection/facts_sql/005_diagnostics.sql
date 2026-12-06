@@ -391,7 +391,7 @@ WITH
                         action_kind = 'verify'
                         AND (
                             gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
                         )
                     )) AS unit_verify_calls,
                     maxIf(
@@ -399,14 +399,14 @@ WITH
                         action_kind = 'verify'
                         AND (
                             gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
                         )
                     ) AS max_unit_verify_ts,
                     toUInt64(countIf(
                         action_kind = 'verify'
                         AND (
                             gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
                         )
                     )) AS substantive_verify_calls,
                     maxIf(
@@ -414,7 +414,7 @@ WITH
                         action_kind = 'verify'
                         AND (
                             gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
                         )
                     ) AS max_substantive_verify_ts,
                     toUInt64(countIf(
@@ -430,13 +430,13 @@ WITH
                     ) AS max_green_full_gate_ts,
                     toUInt64(countIf(
                         action_kind = 'verify'
-                        AND hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'test'])
+                        AND hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'test'])
                         AND outcome = 'succeeded'
                     )) AS green_unit_calls,
                     maxIf(
                         ts,
                         action_kind = 'verify'
-                        AND hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'test'])
+                        AND hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'test'])
                         AND outcome = 'succeeded'
                     ) AS max_green_unit_ts,
                     toUInt64(countIf(
@@ -475,7 +475,7 @@ WITH
                         action_kind = 'verify'
                         AND (
                             gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'test'])
                         )
                     ) AS last_unit_outcome,
                     argMaxIf(
@@ -484,7 +484,7 @@ WITH
                         action_kind = 'verify'
                         AND (
                             gate_run = 1
-                            OR hasAny(verification_kinds, ['unit_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
+                            OR hasAny(verification_kinds, ['unit_test', 'integration_test', 'e2e_test', 'integration_e2e', 'smoke', 'full_gate_suite', 'typecheck', 'build', 'test'])
                         )
                     ) AS last_substantive_outcome,
                     groupArrayIf(ts, action_kind = 'explore_read') AS read_ts_list,

@@ -24,6 +24,8 @@ export const effortRank = (effort: string) => {
 
 export const VERIFICATION_KINDS = [
   "unit_test",
+  "integration_test",
+  "e2e_test",
   "integration_e2e",
   "smoke",
   "full_gate_suite",
@@ -34,6 +36,8 @@ export const VERIFICATION_KINDS = [
 ] as const;
 export const VERIFICATION_LABEL: Record<string, string> = {
   unit_test: "Unit tests",
+  integration_test: "Integration tests",
+  e2e_test: "End-to-end tests",
   integration_e2e: "Integration and end-to-end",
   smoke: "Smoke tests",
   full_gate_suite: "Full gate suite",
