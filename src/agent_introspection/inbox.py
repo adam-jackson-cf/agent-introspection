@@ -3,25 +3,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from agent_introspection.facts import DATABASE, sql_string
-
-_CHUNK = 300
-_CHUNK_BYTES = 192 * 1024
+from agent_introspection import facts
 
 type Row = dict[str, Any]
-
-
-def _chunks(lines: list[str]) -> list[list[str]]:
-    chunks: list[list[str]] = []
-    size = 0
-    for line in lines:
-        if not chunks or len(chunks[-1]) >= _CHUNK or size + len(line) > _CHUNK_BYTES:
-            chunks.append([])
-            size = 0
-        chunks[-1].append(line)
-        size += len(line) + 1
-    return chunks
-
 
 _STRUCTURES = {
     "prompt_labels": (
@@ -42,12 +26,12 @@ _STRUCTURES = {
 
 
 def insert_statements(table: str, rows: list[Row]) -> list[str]:
-    structure = f"{sql_string(_STRUCTURES[table])}, " if table in _STRUCTURES else ""
+    structure = f"{facts.sql_string(_STRUCTURES[table])}, " if table in _STRUCTURES else ""
     columns = ", ".join(rows[0])
     return [
-        f"INSERT INTO {DATABASE}.{table} ({columns}) "
+        f"INSERT INTO {facts.DATABASE}.{table} ({columns}) "
         f"SELECT {columns} FROM format(JSONEachRow, {structure}"
-        + sql_string("\n".join(chunk))
+        + facts.sql_string("\n".join(chunk))
         + ") SETTINGS date_time_input_format = 'best_effort'"
-        for chunk in _chunks([json.dumps(row) for row in rows])
+        for chunk in facts.insert_chunks([json.dumps(row) for row in rows])
     ]

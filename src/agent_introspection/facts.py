@@ -26,6 +26,8 @@ from agent_introspection.config import (
 )
 
 DATABASE = "introspection"
+INSERT_CHUNK_ROWS: Final = 300
+INSERT_CHUNK_BYTES: Final = 192 * 1024
 VERIFY_PREFIX = f"{DATABASE}_verify"
 _VERIFY_STALE_SECONDS = 3600
 _VERIFY_NAME = re.compile(rf"^{VERIFY_PREFIX}_(\d+)_\d+$")
@@ -643,6 +645,22 @@ def hidden_signals(registry: Registry, enabled: Sequence[str]) -> list[Row]:
 
 def sql_string(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def insert_chunks(lines: Sequence[str]) -> list[list[str]]:
+    chunks: list[list[str]] = []
+    size = 0
+    for line in lines:
+        if (
+            not chunks
+            or len(chunks[-1]) >= INSERT_CHUNK_ROWS
+            or size + len(line) > INSERT_CHUNK_BYTES
+        ):
+            chunks.append([])
+            size = 0
+        chunks[-1].append(line)
+        size += len(line) + 1
+    return chunks
 
 
 def registry_statements(registry: Registry, enabled: Sequence[str]) -> list[str]:

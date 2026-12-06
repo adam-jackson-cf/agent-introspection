@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, TypeGuard
 
-from agent_introspection.facts import DATABASE, SqlRunner, sql_string
+from agent_introspection import facts
 
 JEV_PINNED_MODEL = "typesafe/jev-1.13-20260917"
 JEV_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
@@ -26,8 +26,6 @@ PROMPT_CHAR_LIMIT = 12_000
 MAX_ATTEMPTS = 3
 WORKERS = 4
 TIMEOUT_SECONDS = 15.0
-_INSERT_CHUNK_ROWS = 300
-_INSERT_CHUNK_BYTES = 192 * 1024
 
 TASK_TYPES: dict[str, str] = {
     "bugfix": (
@@ -694,31 +692,15 @@ UNLABELLED: dict[str, Any] = {
 }
 
 
-def _chunks(lines: list[str]) -> list[list[str]]:
-    chunks: list[list[str]] = []
-    size = 0
-    for line in lines:
-        if (
-            not chunks
-            or len(chunks[-1]) >= _INSERT_CHUNK_ROWS
-            or size + len(line) > _INSERT_CHUNK_BYTES
-        ):
-            chunks.append([])
-            size = 0
-        chunks[-1].append(line)
-        size += len(line) + 1
-    return chunks
-
-
 def _insert_prompt_labels(rows: list[dict[str, Any]]) -> list[str]:
-    structure = f"{sql_string(_PROMPT_LABELS_STRUCTURE)}, "
+    structure = f"{facts.sql_string(_PROMPT_LABELS_STRUCTURE)}, "
     columns = ", ".join(rows[0])
     return [
-        f"INSERT INTO {DATABASE}.prompt_labels ({columns}) "
+        f"INSERT INTO {facts.DATABASE}.prompt_labels ({columns}) "
         f"SELECT {columns} FROM format(JSONEachRow, {structure}"
-        + sql_string("\n".join(chunk))
+        + facts.sql_string("\n".join(chunk))
         + ") SETTINGS date_time_input_format = 'best_effort'"
-        for chunk in _chunks([json.dumps(row) for row in rows])
+        for chunk in facts.insert_chunks([json.dumps(row) for row in rows])
     ]
 
 
@@ -727,7 +709,7 @@ def _pending_query(
 ) -> str:
     if not relabel and relabel_below_version is None:
         return PENDING_QUERY.format(
-            days=int(days), limit=int(limit), database=DATABASE, max_attempts=MAX_ATTEMPTS
+            days=int(days), limit=int(limit), database=facts.DATABASE, max_attempts=MAX_ATTEMPTS
         )
     min_version = (
         CLASSIFIER_VERSION if relabel_below_version is None else int(relabel_below_version)
@@ -735,10 +717,10 @@ def _pending_query(
     return RELABEL_QUERY.format(
         days=int(days),
         limit=int(limit),
-        database=DATABASE,
+        database=facts.DATABASE,
         max_attempts=MAX_ATTEMPTS,
         min_version=min_version,
-        current_qv=sql_string(QUESTION_VERSION),
+        current_qv=facts.sql_string(QUESTION_VERSION),
     )
 
 
@@ -772,7 +754,7 @@ def _row(
 
 
 def run(  # noqa: PLR0913
-    run_sql: SqlRunner,
+    run_sql: facts.SqlRunner,
     *,
     days: int = 2,
     limit: int = 60,
