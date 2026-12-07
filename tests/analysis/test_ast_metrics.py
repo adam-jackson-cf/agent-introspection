@@ -584,6 +584,69 @@ def test_multiline_signatures_are_extracted_and_diffed(
     assert name in {d.qualified_name for d in diff_file_snapshots(v1, v2)}
 
 
+@pytest.mark.parametrize(
+    ("path", "source", "name"),
+    [
+        (
+            "web/calc.ts",
+            "export function calc(\n  a: number,\n  b: number,\n): number {\n"
+            "  if (a > b) {\n    return a;\n  }\n  return b;\n}\n",
+            "calc",
+        ),
+        (
+            "web/calc.ts",
+            "class Calc {\n  run(\n    a: number,\n    b: number,\n  ): number {\n"
+            "    if (a > b) {\n      return a;\n    }\n    return b;\n  }\n}\n",
+            "Calc.run",
+        ),
+        (
+            "web/calc.ts",
+            "export const calc = async (\n  a: number,\n  b: number,\n) => {\n"
+            "  if (a > b) {\n    return a;\n  }\n  return b;\n};\n",
+            "calc",
+        ),
+        (
+            "pkg/calc.go",
+            "package p\n\nfunc Calc(\n\ta int,\n\tb int,\n) int {\n"
+            "\tif a > b {\n\t\treturn a\n\t}\n\treturn b\n}\n",
+            "Calc",
+        ),
+    ],
+)
+def test_multiline_signature_bodies_are_scored(path: str, source: str, name: str) -> None:
+    sym = next(s for s in analyze_source(path, source).symbols if s.qualified_name == name)
+    assert (
+        sym.cyclomatic_complexity,
+        sym.cognitive_complexity,
+        sym.branch_count,
+        sym.return_count,
+        sym.max_nesting_depth,
+    ) == (2, 1, 1, 2, 1)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "import unittest\n\n\nclass WidgetTests(unittest.TestCase):\n",
+        "import unittest as ut\n\n\nclass WidgetTests(ut.IsolatedAsyncioTestCase):\n",
+        "from unittest import TestCase as Case\n\n\nclass WidgetTests(Case):\n",
+    ],
+)
+def test_unittest_testcase_classes_are_collected_regardless_of_name(header: str) -> None:
+    asserted = header + "    def test_one(self):\n        self.assertEqual(1, 1)\n"
+    weakened = header + "    def test_one(self):\n        pass\n"
+    before = analyze_source("tests/test_widget.py", asserted)
+    after = analyze_source("tests/test_widget.py", weakened)
+    assert before.test_quality is not None
+    assert after.test_quality is not None
+    assert (before.test_quality.test_count, before.test_quality.assertion_count) == (1, 1)
+    assert (
+        after.test_quality.test_count,
+        after.test_quality.assertion_count,
+        after.test_quality.zero_assertion_tests,
+    ) == (1, 0, 1)
+
+
 def test_callback_free_pending_test_does_not_swallow_next_test() -> None:
     snap = analyze_source(
         "web/app.test.ts",
