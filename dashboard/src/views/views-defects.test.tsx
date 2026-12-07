@@ -335,6 +335,61 @@ describe("Provider view", () => {
     expect(html).toContain("small-bucket");
     expect(html).not.toContain(">99<");
   });
+
+  test("bucket-filtered retries show unattributable measurements as unavailable, not zero", () => {
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...viewContext,
+          filters: {
+            ...viewContext.filters,
+            harness: "",
+            project_bucket: "agent-introspection",
+          },
+        }}
+      >
+        <Provider
+          data={{
+            retries: [
+              {
+                harness: "codex",
+                extra: null,
+                steps: null,
+                attempts: null,
+                failed_attempts: 0,
+                exhausted: 0,
+              },
+              {
+                harness: "claude-code",
+                extra: 7,
+                steps: 0,
+                attempts: 0,
+                failed_attempts: null,
+                exhausted: null,
+              },
+              {
+                harness: "",
+                extra: null,
+                steps: null,
+                attempts: null,
+                failed_attempts: null,
+                exhausted: null,
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain(
+      "sampling attempts not attributable to project buckets",
+    );
+    expect(html).toContain(
+      "failed and exhausted attempts not attributable to project buckets",
+    );
+    expect(html).not.toContain("0 failed attempts");
+    expect(html).not.toContain("0 sampling attempts");
+    expect(html).toContain(">7<");
+  });
 });
 
 describe("Guardrails view", () => {

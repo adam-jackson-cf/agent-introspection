@@ -72,6 +72,9 @@ const inTaskWindow = (ts: string): string =>
   `${inWindow(ts)} AND ${bucketMember("task_id")}`;
 const inUnbucketedWindow = (ts: string): string =>
   `${inWindow(ts)} AND ${BUCKET_UNSET}`;
+const UNATTRIBUTED = "CAST(NULL, 'Nullable(UInt64)')";
+const sumUnlessUnattributed = (column: string): string =>
+  `if(countIf(${column} IS NULL) > 0, NULL, sum(${column}))`;
 
 const EXPLICIT = "outcome IN ('succeeded', 'failed', 'aborted')";
 const NOT_POLLING =
@@ -1201,8 +1204,9 @@ SELECT toString(toDate(ts)) AS day, model,
     if(rate_calls >= 5, quantileExactIf(0.1)(output_tokens / duration_seconds, qualified), NULL) AS output_rate_p10
 FROM ${M} WHERE ${inSessionWindow("ts")} AND model != ''
 GROUP BY day, model ORDER BY day, model`,
-    retries: `SELECT harness, sum(extra) AS extra, sum(steps) AS steps, sum(attempts) AS attempts,
-    sum(failed_attempts) AS failed_attempts, sum(exhausted) AS exhausted
+    retries: `SELECT harness, ${sumUnlessUnattributed("extra")} AS extra, ${sumUnlessUnattributed("steps")} AS steps,
+    ${sumUnlessUnattributed("attempts")} AS attempts, ${sumUnlessUnattributed("failed_attempts")} AS failed_attempts,
+    ${sumUnlessUnattributed("exhausted")} AS exhausted
 FROM (
     SELECT harness, toUInt64(if(attempts > steps, attempts - steps, 0)) AS extra, steps, attempts,
         0 AS failed_attempts, 0 AS exhausted
@@ -1214,6 +1218,11 @@ FROM (
         GROUP BY harness
     )
     UNION ALL
+    SELECT harness, ${UNATTRIBUTED}, ${UNATTRIBUTED}, ${UNATTRIBUTED}, 0, 0
+    FROM ${M}
+    WHERE ${inSessionWindow("ts")} AND harness LIKE 'codex%' AND NOT ${BUCKET_UNSET}
+    GROUP BY harness
+    UNION ALL
     SELECT 'oh-my-pi', (
         SELECT count() FROM ${H}
         WHERE ${inSessionWindow("ts")} AND harness = 'oh-my-pi' AND event_type = 'retry' AND attrs_string['phase'] = 'start'
@@ -1222,11 +1231,11 @@ FROM (
     UNION ALL
     SELECT 'claude-code', (
         SELECT countIf(attempt > 1) FROM ${M} WHERE ${inSessionWindow("ts")} AND harness = 'claude-code'
-    ), 0, 0, (
-        SELECT countIf(kind = 'api_error') FROM ${A} WHERE ${inUnbucketedWindow("ts")} AND harness = 'claude-code'
-    ), (
-        SELECT countIf(kind = 'api_retries_exhausted') FROM ${A} WHERE ${inUnbucketedWindow("ts")} AND harness = 'claude-code'
-    )
+    ), 0, 0, if(${BUCKET_UNSET}, (
+        SELECT countIf(kind = 'api_error') FROM ${A} WHERE ${inWindow("ts")} AND harness = 'claude-code'
+    ), ${UNATTRIBUTED}), if(${BUCKET_UNSET}, (
+        SELECT countIf(kind = 'api_retries_exhausted') FROM ${A} WHERE ${inWindow("ts")} AND harness = 'claude-code'
+    ), ${UNATTRIBUTED})
     WHERE (SELECT count() FROM ${M} WHERE ${inSessionWindow("ts")} AND harness = 'claude-code') > 0
 ) GROUP BY ROLLUP(harness)
 ORDER BY multiIf(harness LIKE 'codex%', 0, harness = 'oh-my-pi', 1, harness = 'claude-code', 2, 3), harness`,
