@@ -294,18 +294,11 @@ describe("view queries", () => {
       "({bucket_class:String} = '' OR bucket_class = {bucket_class:String})",
     );
     expect(escapeClickHouseString("a'b\\c")).toBe("a\\'b\\\\c");
-    for (const view of [
-      "overview",
-      "verification",
-      "cost",
-      "tools",
-      "friction",
-      "recurrence",
-    ] as const) {
-      for (const sql of Object.values(VIEW_QUERIES[view])) {
-        expect(sql).toContain("{project_bucket:String}");
-        expect(sql).toContain("{bucket_class:String}");
-      }
+    for (const sql of Object.values(VIEW_QUERIES).flatMap((queries) =>
+      Object.values(queries),
+    )) {
+      expect(sql).toContain("{project_bucket:String}");
+      expect(sql).toContain("{bucket_class:String}");
     }
   });
 
@@ -324,6 +317,7 @@ describe("view queries", () => {
       expect(sql).toContain(
         "GROUP BY r.project_bucket, r.bucket_class, r.date",
       );
+      expect(sql).toContain("r.tasks > 0 AND r.is_clean_interactive = 1");
       expect(sql).not.toContain("daily_anchor_trends_calendar");
       expect(sql).not.toContain("daily_anchor_trends_active");
       expect(sql).toContain(
@@ -402,6 +396,7 @@ describe("view queries", () => {
       for (const col of sourceColumns) {
         expect(sql).not.toMatch(new RegExp(`\\bsum\\(${col}\\)`));
       }
+      expect(sql).not.toContain("sum(r.sessions)");
       expect(sql).not.toMatch(/\buniqExactIf\(date,/);
       expect(sql).not.toMatch(/\buniqExactIf\([^)]*,\s*tasks\s*>/);
       expect(sql).not.toMatch(/\buniqExact\(project_bucket\)/);

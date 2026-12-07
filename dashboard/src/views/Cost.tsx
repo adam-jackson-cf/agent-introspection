@@ -201,7 +201,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
           title="Cost per task"
           source="kpi"
           value={fmtUsd(maybe(kpi["cost_per_task"]))}
-          detail={`${fmtCount(num(kpi["sessions"]))} sessions in selected range`}
+          detail={`${fmtCount(num(tail["sessions"]))} distinct sessions (up to 90 days)`}
           signals={["usage.active_sessions"]}
         />
         <Kpi

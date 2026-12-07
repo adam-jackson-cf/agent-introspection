@@ -191,7 +191,6 @@ describe("Overview view", () => {
             {
               day: "2026-09-20",
               tasks: 12,
-              sessions: 4,
               failure_rate: 10.0,
               verify_rate: 80.0,
               cost_usd: 5.5,
@@ -380,7 +379,6 @@ describe("Cost view", () => {
           kpi: [
             {
               tasks: 100,
-              sessions: 25,
               active_days: 12,
               cost_usd: 142.5,
               subagent_cost_usd: 42.75,
@@ -404,7 +402,6 @@ describe("Cost view", () => {
             {
               day: "2026-09-27",
               tasks: 10,
-              sessions: 2,
               cost_usd: 25.0,
               subagent_cost_usd: 5.0,
               root_cost_usd: 20.0,
@@ -417,7 +414,6 @@ describe("Cost view", () => {
               project_bucket: "agent-introspection",
               bucket_class: "code_repo",
               tasks: 80,
-              sessions: 20,
               active_days: 10,
               cost_usd: 120.0,
               subagent_cost_usd: 40.0,
@@ -432,7 +428,6 @@ describe("Cost view", () => {
               bucket_class: "code_repo",
               buckets: 2,
               tasks: 100,
-              sessions: 25,
               cost_usd: 142.5,
               subagent_cost_usd: 42.75,
               subagent_share_rate: 30.0,

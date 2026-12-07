@@ -227,7 +227,6 @@ export type OverviewTrendRow = {
 export type OverviewDailyRow = {
   day: string;
   tasks: number;
-  sessions: number;
   tool_calls: number;
   failed_tool_calls: number;
   edited_source_tasks: number;
@@ -351,7 +350,6 @@ export type VerificationViewData = {
 
 export type CostKpiRow = {
   tasks: number;
-  sessions: number;
   active_days: number;
   cost_usd: number;
   subagent_cost_usd: number;
@@ -363,7 +361,6 @@ export type CostKpiRow = {
 export type CostDailyRow = {
   day: string;
   tasks: number;
-  sessions: number;
   cost_usd: number;
   subagent_cost_usd: number;
   root_cost_usd: number;
@@ -375,7 +372,6 @@ export type CostByBucketRow = {
   project_bucket: string;
   bucket_class: BucketClass;
   tasks: number;
-  sessions: number;
   active_days: number;
   cost_usd: number;
   subagent_cost_usd: number;
@@ -389,7 +385,6 @@ export type CostByClassRow = {
   bucket_class: BucketClass;
   buckets: number;
   tasks: number;
-  sessions: number;
   cost_usd: number;
   subagent_cost_usd: number;
   subagent_share_rate: number | null;
