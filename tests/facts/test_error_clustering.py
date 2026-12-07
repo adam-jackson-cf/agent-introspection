@@ -451,6 +451,81 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("curl_quoted_pw77",),
             '--user "carol:[REDACTED]"',
         ),
+        (
+            "curl -ualice:curl_attached_pw66 https://api.example.com/v1 failed",
+            ("curl_attached_pw66",),
+            "-ualice:[REDACTED] https://api.example.com/v1",
+        ),
+        (
+            'curl -u"alice:curl_att_dbl_pw55" https://api.example.com/v1 failed',
+            ("curl_att_dbl_pw55",),
+            '-u"alice:[REDACTED]"',
+        ),
+        (
+            "curl -u'alice:curl_att_sgl_pw44' https://api.example.com/v1 failed",
+            ("curl_att_sgl_pw44",),
+            "-u'alice:[REDACTED]'",
+        ),
+        (
+            "Command ['curl', '-ualice:curl_argv_pw33', 'https://api.example.com'] failed",
+            ("curl_argv_pw33",),
+            "'-ualice:[REDACTED]'",
+        ),
+        (
+            "Command ['curl', '-u', b'alice:curl_bytes_pw22'] failed",
+            ("curl_bytes_pw22",),
+            "'-u', b'alice:[REDACTED]'",
+        ),
+        (
+            "Command ['curl', '--user=alice:curl_eq_argv_pw11'] failed",
+            ("curl_eq_argv_pw11",),
+            "'--user=alice:[REDACTED]'",
+        ),
+        (
+            "curl -Uproxyuser:proxy_att_pw99 https://api.example.com failed",
+            ("proxy_att_pw99",),
+            "-Uproxyuser:[REDACTED]",
+        ),
+        (
+            "curl --proxy-user 'proxyuser:proxy_q_pw88' https://api.example.com failed",
+            ("proxy_q_pw88",),
+            "--proxy-user 'proxyuser:[REDACTED]'",
+        ),
+        (
+            "curl -u 'alice:foo'\"'\"'bar_shlex_pw' https://api.example.com failed",
+            ("foo", "bar_shlex_pw"),
+            "-u 'alice:[REDACTED]'",
+        ),
+        (
+            r"JSON cmd: [\"curl\", \"-ualice:json_att_pw77\"] failed",
+            ("json_att_pw77",),
+            r"\"-ualice:[REDACTED]\"",
+        ),
+        (
+            "docker login -u alice -pdock_att_pw66 registry.example.com failed",
+            ("dock_att_pw66",),
+            "-p[REDACTED] registry.example.com",
+        ),
+        (
+            "curl '-ualice:foo'\"'\"'bar_wrap_shlex' https://api.example.com failed",
+            ("foo", "bar_wrap_shlex"),
+            "'-ualice:[REDACTED]'",
+        ),
+        (
+            "curl -u:empty_user_pw55 https://api.example.com failed",
+            ("empty_user_pw55",),
+            "-u:[REDACTED] https://api.example.com",
+        ),
+        (
+            'curl -ualice:"spaced pass pw44" https://api.example.com failed',
+            ("spaced", "pw44"),
+            "-ualice:[REDACTED] https://api.example.com",
+        ),
+        (
+            "Command ['docker', 'login', '-pdock_argv_att_pw33'] failed",
+            ("dock_argv_att_pw33",),
+            "'-p[REDACTED]'",
+        ),
     ]
 
     records: list[ErrorRecord] = []

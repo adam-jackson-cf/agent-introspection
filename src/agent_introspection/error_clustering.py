@@ -111,7 +111,8 @@ _SHORT_PASS_FLAG_RE = re.compile(
     r"\b[^\n;|&]*?\s+(?-i:-p|-a)(?:\s+|=))" + _CRED_VALUE_RE
 )
 _MYSQL_ATTACHED_PASS_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])(?:mysql|mariadb)\b[^\n;|&]*?\s(?-i:-p))(?=[^\s=])" + _CRED_VALUE_RE
+    r"(?i)((?<![A-Za-z0-9_.-])(?:docker\s+login|podman\s+login|mysql|mariadb)\b[^\n;|&]*?\s(?-i:-p))(?=[^\s=])"
+    + _CRED_VALUE_RE
 )
 _ARGV_ELEMENT_RE = r"(?:b?(?:\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*')|\[REDACTED\])"
 _ARGV_PATH_PREFIX_RE = r"b?[\"'](?:[^\"'\s,\]]*/)?"
@@ -127,20 +128,50 @@ _ARGV_SHORT_PASS_RE = re.compile(
 _ARGV_MYSQL_ATTACHED_PASS_RE = re.compile(
     r"(?i)("
     + _ARGV_PATH_PREFIX_RE
-    + r"(?:mysql|mariadb)"
+    + r"(?:(?:docker|podman)[\"']\s*,\s*b?[\"']login|mysql|mariadb)"
     + _ARGV_ARGS_BEFORE_FLAG_RE
     + r"b?([\"'])(?-i:-p))(?!\2)(?:\\.|(?!\2)[^\\])+"
 )
+_BASIC_FLAG_SEP_RE = (
+    r"(?<![A-Za-z0-9_.-])(?:-[uU](?:\s+|=|(?:\\?\"|')\s*,\s*b?)?|"
+    r"(?i:--(?:proxy-)?user)(?:\s+|=|(?:\\?\"|')\s*,\s*b?))"
+)
+_SHLEX_SEG_RE = r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|$))"
+_BASIC_USER_WRAPPED_RE = re.compile(
+    r"((?<![A-Za-z0-9_.-])b?\"(?:-[uU]|(?i:--(?:proxy-)?user)=)[^\s:\"\\]*:)"
+    r"[^\"\\]*(?:\\.[^\"\\]*)*(?:\""
+    + _SHLEX_SEG_RE
+    + r"*\"[^\"\\]*(?:\\.[^\"\\]*)*(?=\"|$)|\""
+    + _SHLEX_SEG_RE
+    + r"+|(?=\"|$))|"
+    r"((?<![A-Za-z0-9_.-])b?'(?:-[uU]|(?i:--(?:proxy-)?user)=)[^\s:'\\]*:)"
+    r"[^'\\]*(?:\\.[^'\\]*)*(?:'"
+    + _SHLEX_SEG_RE
+    + r"*'[^'\\]*(?:\\.[^'\\]*)*(?='|$)|'"
+    + _SHLEX_SEG_RE
+    + r"+|(?='|$))|"
+    r"((?<![A-Za-z0-9_.-])\\\"(?:-[uU]|(?i:--(?:proxy-)?user)=)[^\s:\"\\]*:)"
+    r"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))*(?=\\\"|$)"
+)
 _BASIC_USER_QUOTED_RE = re.compile(
-    r"((?<![A-Za-z0-9_.-])(?:-u|--user)(?:\s+|=|[\"']\s*,\s*)(?:\"[^\s:\"]+:))"
-    r"[^\"\\]*(?:\\.[^\"\\]*)*(?=\"|$)|"
-    r"((?<![A-Za-z0-9_.-])(?:-u|--user)(?:\s+|=|[\"']\s*,\s*)(?:'[^\s:']+:))"
-    r"[^'\\]*(?:\\.[^'\\]*)*(?='|$)",
-    re.IGNORECASE,
+    r"(" + _BASIC_FLAG_SEP_RE + r"\"[^\s:\"\\]*:)"
+    r"[^\"\\]*(?:\\.[^\"\\]*)*(?:\""
+    + _SHLEX_SEG_RE
+    + r"*\"[^\"\\]*(?:\\.[^\"\\]*)*(?=\"|$)|\""
+    + _SHLEX_SEG_RE
+    + r"+|(?=\"|$))|"
+    r"(" + _BASIC_FLAG_SEP_RE + r"'[^\s:'\\]*:)"
+    r"[^'\\]*(?:\\.[^'\\]*)*(?:'"
+    + _SHLEX_SEG_RE
+    + r"*'[^'\\]*(?:\\.[^'\\]*)*(?='|$)|'"
+    + _SHLEX_SEG_RE
+    + r"+|(?='|$))|"
+    r"(" + _BASIC_FLAG_SEP_RE + r"\\\"[^\s:\"\\]*:)"
+    r"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))*(?=\\\"|$)"
 )
 _BASIC_USER_UNQUOTED_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])(?:-u|--user)(?:\s+|=)[^\s:\"'`]+:)"
-    r"[^\s]+(?<![.,;)\"'}])"
+    r"((?<![A-Za-z0-9_.'\"\\-])(?:-[uU](?:\s+|=)?|(?i:--(?:proxy-)?user)(?:\s+|=))[^\s:\"'`]*:)"
+    r"(?!\[REDACTED\])" + _CRED_VALUE_RE
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
@@ -271,7 +302,7 @@ def _collapse_whitespace(text: str) -> str:
 
 
 def _redact_basic_user_quoted(match: re.Match[str]) -> str:
-    prefix = match.group(1) or match.group(2) or ""
+    prefix = match.group(1) or match.group(2) or match.group(3) or ""
     return f"{prefix}[REDACTED]"
 
 
@@ -284,6 +315,7 @@ def _redact_core_secrets(text: str) -> str:
     redacted = _ARGV_MYSQL_ATTACHED_PASS_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _MYSQL_ATTACHED_PASS_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _SHORT_PASS_FLAG_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _BASIC_USER_WRAPPED_RE.sub(_redact_basic_user_quoted, redacted)
     redacted = _BASIC_USER_QUOTED_RE.sub(_redact_basic_user_quoted, redacted)
     redacted = _BASIC_USER_UNQUOTED_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
