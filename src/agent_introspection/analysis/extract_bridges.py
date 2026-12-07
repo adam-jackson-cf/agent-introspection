@@ -354,7 +354,7 @@ def run_extract_bridges(cfg: ExtractBridgeConfig) -> dict[str, Any]:
         out["jev_guard"] = _scope_jev_guard_bridge(raw_jev)
     if cfg.session_jsonls:
         out["session_jsonl"] = bridges.read_session_jsonl_metadata(
-            cfg.session_jsonls, harness=cfg.session_harness
+            cfg.session_jsonls, harness=cfg.session_harness, since=cfg.since, until=cfg.until
         )
     if cfg.include_gh:
         if cfg.gh_repo:

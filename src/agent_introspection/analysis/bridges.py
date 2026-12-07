@@ -620,7 +620,20 @@ class _SessionMetaAccumulator:
     session_id: str
     output_bytes: list[int] = field(default_factory=list)
     interrupt_count: int = 0
+    ingested_rows: int = 0
     path_edits: dict[tuple[str, str], int] = field(default_factory=lambda: defaultdict(int))
+
+
+_SESSION_TS_KEYS: Final[tuple[str, ...]] = ("timestamp", "ts", "time")
+
+
+def _session_row_window(row: Mapping[str, Any], bounds: _EpochBounds) -> str:
+    if bounds == (None, None):
+        return "in"
+    ts = _extract_ts_epoch(row, _SESSION_TS_KEYS)
+    if ts is None:
+        return "untimestamped"
+    return "in" if _within_bounds(ts[0], bounds) else "outside"
 
 
 def _record_tool_call_edit(
@@ -693,10 +706,14 @@ def _ingest_session_message(
         _inspect_content_blocks(content, acc)
 
 
-def _ingest_session_row(row: Mapping[str, Any], acc: _SessionMetaAccumulator) -> None:
+def _capture_session_id(row: Mapping[str, Any], acc: _SessionMetaAccumulator) -> None:
     sid = _first_present(row, ("sessionId", "session_id"))
     if sid is not None and acc.session_id == "":
         acc.session_id = _sanitize_meta_str(sid)
+
+
+def _ingest_session_row(row: Mapping[str, Any], acc: _SessionMetaAccumulator) -> None:
+    acc.ingested_rows += 1
 
     row_type = str(row.get("type", "")).strip().lower()
     if _row_has_interrupt_signal(row, row_type):
@@ -753,16 +770,21 @@ def read_session_jsonl_metadata(
     paths: Sequence[Path],
     *,
     harness: str,
+    since: str | None = None,
+    until: str | None = None,
 ) -> dict[str, Any]:
     """Stream local CC/OMP session JSONLs for numeric/categorical metadata only (AE-01/03/10)."""
     normalized_harness = _HARNESS_ALIASES.get(
         harness.strip().lower(), _sanitize_meta_str(harness, default="unknown", lower=True)
     )
     resolved_files, missing = _expand_source_paths(paths, frozenset({".jsonl", ".ndjson"}))
+    bounds = _parse_epoch_bounds(since, until)
+    bounded = bounds != (None, None)
 
     sessions: list[dict[str, Any]] = []
     all_bytes: list[int] = []
     malformed = 0
+    skipped: Counter[str] = Counter()
 
     for file_path in resolved_files:
         acc = _SessionMetaAccumulator(session_id="")
@@ -779,7 +801,14 @@ def read_session_jsonl_metadata(
                 if not isinstance(payload, Mapping):
                     malformed += 1
                     continue
+                _capture_session_id(payload, acc)
+                placement = _session_row_window(payload, bounds)
+                if placement != "in":
+                    skipped[placement] += 1
+                    continue
                 _ingest_session_row(payload, acc)
+        if bounded and acc.ingested_rows == 0:
+            continue
         all_bytes.extend(acc.output_bytes)
         sessions.append(_finalize_session_acc(acc, file_path.stem))
 
@@ -793,6 +822,8 @@ def read_session_jsonl_metadata(
         "sources_found": len(resolved_files),
         "sources_missing": missing,
         "malformed_rows": malformed,
+        "rows_outside_window": skipped["outside"],
+        "untimestamped_rows": skipped["untimestamped"],
         "session_count": len(sessions),
         "sessions": sessions,
         "aggregate": {
