@@ -329,5 +329,79 @@ def test_classify_trend_continuous_metric_and_validation() -> None:
 
     with pytest.raises(ValueError, match="window_mode"):
         trends.classify_trend(worse_latency, window_mode="rolling")
+    with pytest.raises(ValueError, match="weight_kind"):
+        trends.classify_trend(worse_latency, weight_kind="bogus")
     with pytest.raises(ValueError, match="recent_days"):
         trends.classify_trend(worse_latency, recent_days=0)
+
+
+def test_classify_trend_preserves_fractional_usd_spend_shares() -> None:
+    origin = dt.date(2026, 9, 1)
+    # 40 active days, 80 tasks (2/day), $0.40 daily spend; errored spend rises $0.10 -> $0.40.
+    step_points = [
+        {
+            "date": (origin + dt.timedelta(days=idx)).isoformat(),
+            "tasks": 2,
+            "numerator": 0.10 if idx < 26 else 0.40,
+            "denominator": 0.40,
+        }
+        for idx in range(40)
+    ]
+    step_res = trends.classify_trend(step_points, window_mode="active_days")
+    assert step_res["trend_state"] == "worsening_emerging"
+    assert step_res["priority_route"] == "active_gap"
+    assert step_res["prior_rate"] == pytest.approx(0.25)
+    assert step_res["recent_rate"] == pytest.approx(1.0)
+    assert step_res["rate_ratio"] == pytest.approx(4.0)
+    assert step_res["wilson_overlap"] is False
+    assert step_res["mk_p_value"] < 0.05
+    assert step_res["active_days"] == 40
+    assert step_res["total_tasks"] == 80
+
+    # Smooth monotonic ramp from $0.10 -> $0.40 over 40 days ($0.40/day).
+    ramp_points = [
+        {
+            "date": (origin + dt.timedelta(days=idx)).isoformat(),
+            "tasks": 2,
+            "numerator": 0.10 + (0.30 * idx / 39.0),
+            "denominator": 0.40,
+        }
+        for idx in range(40)
+    ]
+    ramp_res = trends.classify_trend(
+        ramp_points, weight_kind="continuous", window_mode="active_days"
+    )
+    assert ramp_res["trend_state"] == "worsening_emerging"
+    assert ramp_res["recent_rate"] is not None
+    assert ramp_res["prior_rate"] is not None
+    assert ramp_res["recent_rate"] > ramp_res["prior_rate"]
+    assert ramp_res["slope"] > 0.0
+    assert ramp_res["mk_p_value"] < 0.05
+    assert ramp_res["wilson_overlap"] is False
+
+    # Noisy flat fractional spend stays persistent_flat with overlapping continuous CIs.
+    flat_points = [
+        {
+            "date": (origin + dt.timedelta(days=idx)).isoformat(),
+            "tasks": 2,
+            "numerator": 0.08 if idx % 2 == 0 else 0.12,
+            "denominator": 0.40,
+        }
+        for idx in range(40)
+    ]
+    flat_res = trends.classify_trend(
+        flat_points, weight_kind="continuous", window_mode="active_days"
+    )
+    assert flat_res["trend_state"] == "persistent_flat"
+    assert flat_res["prior_rate"] == pytest.approx(0.25)
+    assert flat_res["recent_rate"] == pytest.approx(0.25)
+    assert flat_res["wilson_overlap"] is True
+
+    # Ratio CI is scale-invariant in currency units (dollars vs cents).
+    ci_usd = trends.weighted_ratio_interval([(0.10, 0.40), (0.20, 0.40), (0.15, 0.80)])
+    ci_cents = trends.weighted_ratio_interval([(10.0, 40.0), (20.0, 40.0), (15.0, 80.0)])
+    assert ci_usd[0] is not None
+    assert ci_usd[1] is not None
+    assert ci_usd[0] == pytest.approx(ci_cents[0])
+    assert ci_usd[1] == pytest.approx(ci_cents[1])
+    assert trends.weighted_ratio_interval([(0.10, 0.40)]) == (None, None)

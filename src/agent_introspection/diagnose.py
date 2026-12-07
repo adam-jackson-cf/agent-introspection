@@ -5,7 +5,7 @@ import math
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -2010,6 +2010,7 @@ SELECT
     formatDateTime(max(ts), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS end_ts,
     groupUniqArrayIf(target, action_kind = 'mutate_edit' AND target != '') AS edited_files
 FROM {db}.tool_calls_snapshot
+LEFT ARRAY JOIN targets AS target
 WHERE project_bucket = {bucket_lit} AND session_id != ''{bounds}
 GROUP BY session_id
 ORDER BY start_ts ASC
@@ -2024,6 +2025,7 @@ SELECT
     action_kind,
     error_category
 FROM {db}.tool_calls_snapshot
+ARRAY JOIN targets AS target
 WHERE project_bucket = {bucket_lit}
     AND outcome != 'succeeded'
     AND target != ''{bounds}
@@ -2082,8 +2084,19 @@ def _to_followup_commits(commits: Sequence[Mapping[str, Any]]) -> list[dict[str,
     for commit in commits:
         touched = [str(p) for p in commit.get("touched_files", ()) if p]
         test_files = [p for p in touched if ast_metrics.is_test_file(p)]
-        churn = _as_int(commit.get("lines_added")) + _as_int(commit.get("lines_removed"))
+        raw_file_churn = commit.get("file_churn")
+        file_churn: Mapping[str, Any] | None = (
+            raw_file_churn if isinstance(raw_file_churn, Mapping) else None
+        )
+        fallback_churn = (
+            _as_int(commit.get("lines_added")) + _as_int(commit.get("lines_removed"))
+            if len(touched) == 1
+            else 0
+        )
         for file_path in touched:
+            churn = (
+                _as_int(file_churn.get(file_path, 0)) if file_churn is not None else fallback_churn
+            )
             followups.append({
                 "project_bucket": str(commit.get("project_bucket", "")),
                 "commit_sha": str(commit.get("commit_sha", "")),
@@ -2364,6 +2377,75 @@ FORMAT JSONEachRow
     return by_bucket
 
 
+def _theme_telemetry_audit(
+    run: facts.SqlRunner,
+    spec: _FilterSpec,
+    bucket: str,
+) -> dict[str, dict[str, Any]]:
+    where = _task_where(spec)
+    if bucket:
+        where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    sql = f"""
+WITH
+    labels AS (
+        SELECT
+            session_id,
+            ts AS label_ts,
+            classifier_version,
+            question_version,
+            friction_target
+        FROM {spec.database}.prompt_labels FINAL
+        WHERE status = 'labelled' AND session_id != ''
+    ),
+    scoped_tasks AS (
+        SELECT
+            session_id,
+            start_ts,
+            least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before,
+            project_bucket,
+            labelled
+        FROM {spec.database}.task_diagnostics_snapshot
+        WHERE {where}
+    )
+SELECT
+    if(t.project_bucket != '', toString(t.project_bucket), 'unattributed') AS project_bucket,
+    count() AS total_tasks,
+    countIf(t.labelled = 1) AS labelled_tasks,
+    countIf(
+        o.session_id != ''
+        AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND
+        AND o.classifier_version >= 2
+    ) AS v2_labelled_tasks,
+    countIf(
+        o.session_id != ''
+        AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND
+        AND o.question_version != ''
+    ) AS question_version_tasks,
+    countIf(
+        o.session_id != ''
+        AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND
+        AND o.friction_target != ''
+    ) AS friction_target_tasks,
+    countIf(toString(t.project_bucket) IN ('', 'unattributed')) AS unattributed_tasks
+FROM scoped_tasks AS t
+ASOF LEFT JOIN labels AS o
+    ON o.session_id = t.session_id AND t.label_before >= o.label_ts
+GROUP BY project_bucket
+FORMAT JSONEachRow
+"""
+    try:
+        rows = _query_rows(run, sql)
+    except facts.FactsError:
+        return {}
+    by_bucket: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if "v2_labelled_tasks" not in row:
+            continue
+        name = str(row.get("project_bucket") or "unattributed")
+        by_bucket[name] = row
+    return by_bucket
+
+
 def _ae18_baseline_for_themes(extract_data: Mapping[str, Any]) -> dict[str, Any]:
     ae18 = extract_data.get("ae18")
     if not isinstance(ae18, Mapping):
@@ -2573,6 +2655,7 @@ class _ThemeBuildContext:
     extract_bucket: str
     extract_data: Mapping[str, Any] | None
     extra_caveats: Sequence[dict[str, str]]
+    telemetry_audits: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 def _build_bucket_data(
@@ -2608,9 +2691,17 @@ def _build_bucket_data(
         fault_linkages=faults,
         hook_events=hook_evs,
         sidecar_judges=judge_rows,
+        telemetry_audit=dict(ctx.telemetry_audits.get(name, {})),
         jev_candidates=jev_cands,
         extra_caveats=ctx.extra_caveats,
     )
+
+
+def _group_rows_by_bucket(rows: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        grouped[str(row.get("project_bucket") or "unattributed")].append(row)
+    return grouped
 
 
 def theme_packets(  # noqa: PLR0913
@@ -2640,40 +2731,36 @@ def theme_packets(  # noqa: PLR0913
         raise ValueError(f"unknown theme_id(s): {', '.join(unknown)}")
 
     spec = _FilterSpec(days=days, database=db)
-    task_rows = _query_rows(run, _theme_tasks_sql(spec, bucket))
-    tool_rows = _query_rows(run, _theme_tools_sql(spec, bucket))
+    tasks_by_bucket = _group_rows_by_bucket(_query_rows(run, _theme_tasks_sql(spec, bucket)))
+    tools_by_bucket = _group_rows_by_bucket(_query_rows(run, _theme_tools_sql(spec, bucket)))
     judges_by_bucket = _theme_sidecar_judges(run, db, days, bucket)
-
-    tasks_by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in task_rows:
-        tasks_by_bucket[str(row.get("project_bucket") or "unattributed")].append(row)
-    tools_by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in tool_rows:
-        tools_by_bucket[str(row.get("project_bucket") or "unattributed")].append(row)
+    audits_by_bucket = _theme_telemetry_audit(run, spec, bucket)
 
     extract_bucket = (
         str(extract_data.get("project_bucket", "")).strip()
         if isinstance(extract_data, Mapping)
         else ""
     )
-    bucket_names = set(tasks_by_bucket) | set(tools_by_bucket) | set(judges_by_bucket)
+    bucket_names = (
+        set(tasks_by_bucket) | set(tools_by_bucket) | set(judges_by_bucket) | set(audits_by_bucket)
+    )
     if extract_bucket and (not bucket or bucket == extract_bucket):
         bucket_names.add(extract_bucket)
     if bucket and not bucket_names:
         bucket_names.add(bucket)
 
-    windows_meta = {
-        "days": days,
-        "recent_days": recent_days,
-        "baseline_days": prior_days,
-        "prior_days": prior_days,
-        "window_mode": window_mode,
-    }
     ctx = _ThemeBuildContext(
-        windows_meta=windows_meta,
+        windows_meta={
+            "days": days,
+            "recent_days": recent_days,
+            "baseline_days": prior_days,
+            "prior_days": prior_days,
+            "window_mode": window_mode,
+        },
         extract_bucket=extract_bucket,
         extract_data=extract_data,
         extra_caveats=extra_caveats,
+        telemetry_audits=audits_by_bucket,
     )
     bucket_models = [
         _build_bucket_data(

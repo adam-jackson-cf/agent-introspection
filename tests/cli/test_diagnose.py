@@ -1368,7 +1368,21 @@ def _theme_fake_run(bucket: str = "acme-app") -> Callable[[str], str]:
         }
     ]
 
+    audit_rows = [
+        {
+            "project_bucket": bucket,
+            "total_tasks": 24,
+            "labelled_tasks": 24,
+            "v2_labelled_tasks": 18,
+            "question_version_tasks": 18,
+            "friction_target_tasks": 12,
+            "unattributed_tasks": 0,
+        }
+    ]
+
     def fake_run(sql: str) -> str:
+        if "FROM introspection.prompt_labels" in sql:
+            return _jsonl(audit_rows)
         if "FROM introspection.task_diagnostics_snapshot" in sql:
             return _jsonl(task_rows)
         if "FROM introspection.tool_calls_snapshot" in sql:
@@ -1451,6 +1465,11 @@ def test_diagnose_themes_wires_all_12_themes_with_trends_gate_and_extract_enrich
     }
     assert hook_sources == {"agent_rails:lint-gate", "jev_guard:bash_guard"}
     assert packets["TH-12"]["deterministic_tables"]["sidecar_judges"]["calls"] == 5
+    th12_cov = packets["TH-12"]["deterministic_tables"]["labeler_v2_coverage"]
+    assert th12_cov["v2_labelled_tasks"] == 18
+    assert th12_cov["v2_coverage_rate"] == pytest.approx(0.75)
+    assert th12_cov["question_version_coverage_rate"] == pytest.approx(0.75)
+    assert th12_cov["friction_target_coverage_rate"] == pytest.approx(0.5)
 
 
 def test_diagnose_themes_subset_jev_runner_and_validation() -> None:
@@ -1629,3 +1648,191 @@ def test_diagnose_extract_and_themes_end_to_end_real_git_repo(tmp_path: Path) ->
         >= 1
     )
     assert by_id["TH-08"]["deterministic_tables"]["comment_subtypes"]["suppression_bypass"] >= 1
+
+
+def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_dir = tmp_path / "multi-file-repo"
+    repo_dir.mkdir()
+    captured_sql: list[str] = []
+
+    def fake_ch(sql: str) -> str:
+        captured_sql.append(sql)
+        if "GROUP BY session_id" in sql:
+            return _jsonl([
+                {
+                    "session_id": "sess-1",
+                    "start_ts": "2026-11-01T09:55:00Z",
+                    "end_ts": "2026-11-01T10:05:00Z",
+                    "edited_files": ["small.py", "big.py"],
+                }
+            ])
+        return _jsonl([
+            {
+                "session_id": "sess-1",
+                "ts": "2026-11-01T12:00:00Z",
+                "file_path": "small.py",
+                "action_kind": "verify",
+                "error_category": "test_or_lint",
+            }
+        ])
+
+    monkeypatch.setattr(
+        "agent_introspection.analysis.git_extract.extract_repo_commits",
+        lambda *_a, **_kw: {
+            "project_bucket": "multi-file-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": 2,
+            "cochange_edges": 0,
+            "commits": [
+                {
+                    "project_bucket": "multi-file-repo",
+                    "commit_sha": "c1",
+                    "parent_sha": None,
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "commit_kind": "regular",
+                    "is_revert": False,
+                    "is_fixup": False,
+                    "session_id": "sess-1",
+                    "commit_author_mode": "agent_matched",
+                    "files_changed": 2,
+                    "touched_files": ["small.py", "big.py"],
+                    "file_churn": {"small.py": 4, "big.py": 10},
+                    "lines_added": 14,
+                    "lines_removed": 0,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                },
+                {
+                    "project_bucket": "multi-file-repo",
+                    "commit_sha": "c2",
+                    "parent_sha": "c1",
+                    "commit_ts": "2026-11-02T10:00:00Z",
+                    "commit_kind": "fix",
+                    "is_revert": False,
+                    "is_fixup": False,
+                    "session_id": "sess-2",
+                    "commit_author_mode": "unmatched_commit",
+                    "files_changed": 2,
+                    "touched_files": ["small.py", "big.py"],
+                    "file_churn": {"small.py": 2, "big.py": 120},
+                    "lines_added": 102,
+                    "lines_removed": 20,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                },
+            ],
+            "symbol_deltas": [
+                {
+                    "project_bucket": "multi-file-repo",
+                    "commit_sha": "c1",
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "file_path": "small.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "tiny_fn",
+                    "change_type": "created",
+                    "after_sloc": 4,
+                    "after_cognitive": 1,
+                    "delta_sloc": 4,
+                    "delta_cognitive": 1,
+                    "session_id": "sess-1",
+                    "commit_author_mode": "agent_matched",
+                },
+                {
+                    "project_bucket": "multi-file-repo",
+                    "commit_sha": "c1",
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "file_path": "big.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "large_fn",
+                    "change_type": "created",
+                    "after_sloc": 10,
+                    "after_cognitive": 2,
+                    "delta_sloc": 10,
+                    "delta_cognitive": 2,
+                    "session_id": "sess-1",
+                    "commit_author_mode": "agent_matched",
+                },
+            ],
+            "test_deltas": [],
+        },
+    )
+    monkeypatch.setattr(
+        "agent_introspection.analysis.scope.extract_ae18_timeline",
+        lambda *_a, **_kw: ((), ()),
+    )
+
+    out = diagnose.extract(repo_dir, bucket="multi-file-repo", run=fake_ch)
+    assert len(captured_sql) == 2
+    assert "LEFT ARRAY JOIN targets AS target" in captured_sql[0]
+    assert "ARRAY JOIN targets AS target" in captured_sql[1]
+    assert out["clickhouse_enriched"] is True
+    assert out["session_windows_matched"] == 1
+
+    records_by_file = {rec["file_path"]: rec for rec in out["fault_linkage"]["records"]}
+    assert records_by_file["small.py"]["windows"]["24h"]["verify_failures"] == 1
+    assert records_by_file["small.py"]["windows"]["7d"]["rework_churn_lines"] == 2
+    assert records_by_file["big.py"]["windows"]["7d"]["rework_churn_lines"] == 120
+
+
+def test_themes_handles_missing_provenance_and_fractional_th09_end_to_end() -> None:
+    import datetime as dt
+
+    origin = dt.date(2026, 9, 1)
+    rows: list[dict[str, Any]] = []
+    for day_idx in range(40):
+        day = (origin + dt.timedelta(days=day_idx)).isoformat()
+        for slot in range(2):
+            errored = 1 if (day_idx >= 26 or slot == 0) else 0
+            cost = (0.10 if slot == 0 else 0.30) if day_idx < 26 else 0.20
+            rows.append({
+                "harness": "claude-code",
+                "session_id": f"s-{day_idx}",
+                "task_id": f"t-{day_idx}-{slot}",
+                "start_ts": f"{day} 10:0{slot}:00",
+                "model": "claude-opus-4-6",
+                "effort": "high",
+                "service_tier": "standard",
+                "project_bucket": "spend-app",
+                "bucket_class": "code_repo",
+                "task_type": "bugfix",
+                "duration_seconds": 30.0,
+                "cost_usd": cost,
+                "errored": errored,
+                "labelled": 1,
+                "tool_calls": 4,
+            })
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.prompt_labels" in sql:
+            raise facts.FactsError("prompt_labels unavailable")
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return _jsonl(rows)
+        return ""
+
+    res = diagnose.theme_packets(
+        fake_run,
+        bucket="spend-app",
+        theme_ids=("TH-09", "TH-12"),
+        window_mode="active_days",
+        recent_days=14,
+        prior_days=42,
+    )
+    by_id = {p["theme_id"]: p for p in res["packets"]["spend-app"]}
+    th09_gate = by_id["TH-09"]["ae19_gate"]
+    assert th09_gate["trend_state"] == "worsening_emerging"
+    assert th09_gate["rate_ratio"] == pytest.approx(4.0)
+    assert th09_gate["wilson_overlap"] is False
+    assert th09_gate["active_days"] == 40
+    assert th09_gate["total_tasks"] == 80
+
+    th12_cov = by_id["TH-12"]["deterministic_tables"]["labeler_v2_coverage"]
+    assert th12_cov["labelled_tasks"] == 80
+    assert th12_cov["v2_labelled_tasks"] is None
+    assert th12_cov["v2_coverage_rate"] is None
+    assert any(c["code"] == "missing_classifier_provenance" for c in by_id["TH-12"]["data_caveats"])
