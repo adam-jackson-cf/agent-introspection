@@ -871,3 +871,25 @@ def test_class_and_module_skip_markers_select_weakened_test_audit(marker_source:
     assert delta["delta_assertion_count"] == 0
     candidates = theme_runner._jev_candidates_from_extract({"git": {"test_deltas": [delta]}})
     assert [c["item_id"] for c in candidates["test_assertion_weakened"]] == [f"abc:{path}"]
+
+
+def test_multiline_test_each_scans_callback_assertions() -> None:
+    path = "web/sum.test.ts"
+    with_assert = """\
+test.each([
+  [1, 2],
+  [2, 3],
+])("adds %i", (a, b) => {
+  expect(a + 1).toBe(b);
+});
+"""
+    without_assert = with_assert.replace("  expect(a + 1).toBe(b);\n", "  sum(a);\n")
+    before = analyze_source(path, with_assert)
+    after = analyze_source(path, without_assert)
+    assert before.test_quality is not None
+    assert before.test_quality.assertion_count == 1
+    assert before.test_quality.zero_assertion_tests == 0
+    delta = _build_test_delta({"commit_sha": "abc"}, path, before, after)
+    assert delta["delta_assertion_count"] == -1
+    candidates = theme_runner._jev_candidates_from_extract({"git": {"test_deltas": [delta]}})
+    assert [c["item_id"] for c in candidates["test_assertion_weakened"]] == [f"abc:{path}"]

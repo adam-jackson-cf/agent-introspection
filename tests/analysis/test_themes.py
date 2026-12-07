@@ -1043,6 +1043,27 @@ def test_th03_conversational_task_volume_does_not_change_tool_failure_trend() ->
     assert not gate["trend_state"].startswith("improving")
 
 
+def test_th03_unknown_recent_outcomes_cannot_imply_resolution() -> None:
+    start = date(2026, 9, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(56):
+        recent = day_idx >= 42
+        day = (start + timedelta(days=day_idx)).isoformat()
+        tasks.extend(
+            {
+                "task_id": f"tool-{day_idx}-{n}",
+                "start_day": day,
+                "tool_calls": 10,
+                "failed_tool_calls": 0 if recent else 1,
+                "unknown_outcome_calls": 10 if recent else 0,
+            }
+            for n in range(4)
+        )
+    gate = _th_gate("TH-03", tasks)
+    assert not gate["trend_state"].startswith("improving")
+    assert gate["rate_ratio"] != 0
+
+
 def test_th07_external_or_user_corrections_are_not_assistant_attributed() -> None:
     start = date(2026, 9, 1)
     tasks: list[dict[str, Any]] = []

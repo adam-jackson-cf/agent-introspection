@@ -540,10 +540,10 @@ def _th02_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
 
 
 def _th03_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
-    tool_calls = _int(task.get("tool_calls"))
-    if tool_calls <= 0:
+    measured_calls = _int(task.get("tool_calls")) - _int(task.get("unknown_outcome_calls"))
+    if measured_calls <= 0:
         return (0.0, 0.0)
-    return (float(_int(task.get("failed_tool_calls"))), float(tool_calls))
+    return (float(_int(task.get("failed_tool_calls"))), float(measured_calls))
 
 
 def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
