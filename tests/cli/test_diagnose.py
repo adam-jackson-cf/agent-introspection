@@ -1180,6 +1180,18 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(tmp_path: Path) -
     assert set(out["bridges"]) == {"agent_rails", "jev_guard", "session_jsonl", "gh_pr"}
     assert out["bridges"]["gh_pr"]["pr_count"] == 1
 
+    themed = study.theme_packets(
+        lambda _sql: "", bucket="demo-repo", theme_ids=("TH-08",), extract_data=out
+    )
+    th08 = themed["packets"]["demo-repo"][0]
+    fault_table = th08["deterministic_tables"]["fault_linkage_and_ratcheting"]
+    assert fault_table["fault_evidence"] == "git_only"
+    assert fault_table["fault_7d_rate"] is None
+    assert fault_table["fault_30d_rate"] is None
+    assert {"clickhouse_unavailable", "ae16_telemetry_unavailable"} <= {
+        c["code"] for c in th08["data_caveats"]
+    }
+
 
 def test_diagnose_extract_stratifies_fault_linkage_by_matched_task_provenance(
     tmp_path: Path,
@@ -2445,7 +2457,8 @@ def test_extract_validates_until_iso_and_th08_excludes_incomplete_windows(tmp_pa
     assert flt["eligible_7d_entities"] == 1
     assert flt["excluded_7d_commits"] == 1
     assert flt["fault_7d_count"] == 1
-    assert flt["fault_7d_rate"] == pytest.approx(1.0)
+    assert flt["fault_evidence"] == "git_only"
+    assert flt["fault_7d_rate"] is None
     assert flt["eligible_30d_entities"] == 1
     assert flt["excluded_30d_commits"] == 1
     assert any(c["code"] == "ae16_incomplete_windows" for c in th08["data_caveats"])

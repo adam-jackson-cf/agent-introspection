@@ -812,9 +812,32 @@ def _default_gh_runner(command: Sequence[str]) -> str:
     return completed.stdout
 
 
+_GH_PER_PAGE: Final[int] = 100
+
+
 def _run_gh_json(runner: CommandRunner, endpoint: str) -> object:
     raw = runner(["gh", "api", endpoint])
     return json.loads(raw)
+
+
+def _run_gh_paged_items(
+    runner: CommandRunner, endpoint: str, items_key: str | None = None
+) -> list[object]:
+    items: list[object] = []
+    page = 1
+    while True:
+        payload = _run_gh_json(runner, f"{endpoint}?per_page={_GH_PER_PAGE}&page={page}")
+        page_items = (
+            payload.get(items_key)
+            if items_key is not None and isinstance(payload, Mapping)
+            else payload
+        )
+        if not isinstance(page_items, list):
+            raise ValueError(f"unexpected gh api payload for {endpoint}")
+        items.extend(page_items)
+        if len(page_items) < _GH_PER_PAGE:
+            return items
+        page += 1
 
 
 def _check_run_conclusion(run: Mapping[str, Any], until_epoch: float | None) -> str | None:
@@ -830,15 +853,9 @@ def _check_run_conclusion(run: Mapping[str, Any], until_epoch: float | None) -> 
     return conc if conc in _GH_CHECK_CONCLUSIONS else "other"
 
 
-def _extract_check_conclusions(payload: object, until_epoch: float | None = None) -> dict[str, int]:
-    runs: Sequence[object]
-    if isinstance(payload, Mapping):
-        raw_runs = payload.get("check_runs", ())
-        runs = raw_runs if isinstance(raw_runs, list) else ()
-    elif isinstance(payload, list):
-        runs = payload
-    else:
-        return {}
+def _extract_check_conclusions(
+    runs: Sequence[object], until_epoch: float | None = None
+) -> dict[str, int]:
     counts: Counter[str] = Counter()
     for run in runs:
         if not isinstance(run, Mapping):
@@ -850,10 +867,8 @@ def _extract_check_conclusions(payload: object, until_epoch: float | None = None
 
 
 def _events_at_or_before(
-    payload: object, keys: tuple[str, ...], until_epoch: float | None
+    payload: Sequence[object], keys: tuple[str, ...], until_epoch: float | None
 ) -> list[Mapping[str, Any]]:
-    if not isinstance(payload, list):
-        return []
     items = [item for item in payload if isinstance(item, Mapping)]
     if until_epoch is None:
         return items
@@ -867,7 +882,7 @@ def _events_at_or_before(
 
 def _compute_review_turnaround(
     created_epoch: float,
-    reviews: object,
+    reviews: Sequence[object],
     until_epoch: float | None = None,
 ) -> tuple[int, float | None]:
     visible = _events_at_or_before(reviews, ("submitted_at",), until_epoch)
@@ -891,8 +906,8 @@ def _fetch_pr_comment_count(
     raw_count = pr.get("review_comments")
     if until_epoch is None and isinstance(raw_count, int) and not isinstance(raw_count, bool):
         return max(0, raw_count)
-    comments_payload = _run_gh_json(runner, f"repos/{repo_slug}/pulls/{number}/comments")
-    return len(_events_at_or_before(comments_payload, ("created_at",), until_epoch))
+    comments = _run_gh_paged_items(runner, f"repos/{repo_slug}/pulls/{number}/comments")
+    return len(_events_at_or_before(comments, ("created_at",), until_epoch))
 
 
 def _fetch_pr_check_conclusions(
@@ -904,8 +919,10 @@ def _fetch_pr_check_conclusions(
     head = pr.get("head")
     head_sha = head.get("sha") if isinstance(head, Mapping) else None
     if isinstance(head_sha, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", head_sha):
-        checks_payload = _run_gh_json(runner, f"repos/{repo_slug}/commits/{head_sha}/check-runs")
-        return _extract_check_conclusions(checks_payload, until_epoch)
+        check_runs = _run_gh_paged_items(
+            runner, f"repos/{repo_slug}/commits/{head_sha}/check-runs", "check_runs"
+        )
+        return _extract_check_conclusions(check_runs, until_epoch)
     return {}
 
 
@@ -941,8 +958,8 @@ def _fetch_single_pr_metadata(
         return None
 
     state, closed, merged = _pr_lifecycle_as_of(pr, until_epoch)
-    reviews_payload = _run_gh_json(runner, f"repos/{repo_slug}/pulls/{number}/reviews")
-    review_count, turnaround = _compute_review_turnaround(created[0], reviews_payload, until_epoch)
+    reviews = _run_gh_paged_items(runner, f"repos/{repo_slug}/pulls/{number}/reviews")
+    review_count, turnaround = _compute_review_turnaround(created[0], reviews, until_epoch)
     checks_unreconstructable = until_epoch is not None and (
         updated is None or updated[0] > until_epoch
     )
@@ -1026,9 +1043,6 @@ def _gh_cutoff_caveats(unreconstructable: Sequence[int]) -> list[dict[str, Any]]
     ]
 
 
-_GH_PULLS_PER_PAGE: Final[int] = 100
-
-
 def _collect_gh_prs(
     slug: str,
     exec_runner: CommandRunner,
@@ -1043,7 +1057,7 @@ def _collect_gh_prs(
     while len(prs) < effective_limit:
         endpoint = (
             f"repos/{slug}/pulls?state=all&sort=updated&direction=desc"
-            f"&per_page={_GH_PULLS_PER_PAGE}&page={page}"
+            f"&per_page={_GH_PER_PAGE}&page={page}"
         )
         payload = _run_gh_json(exec_runner, endpoint)
         if not isinstance(payload, list):
@@ -1061,7 +1075,7 @@ def _collect_gh_prs(
             prs.append(pr_meta)
             if checks_unreconstructable:
                 unreconstructable.append(pr_meta["number"])
-        if len(payload) < _GH_PULLS_PER_PAGE:
+        if len(payload) < _GH_PER_PAGE:
             break
         last = payload[-1]
         last_updated = (

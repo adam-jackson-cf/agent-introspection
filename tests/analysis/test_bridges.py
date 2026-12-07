@@ -421,7 +421,7 @@ def test_fetch_gh_pr_metadata_injected_runner_and_p5_clean() -> None:
 
     def fake_runner(cmd: Sequence[str]) -> str:
         calls.append(list(cmd))
-        endpoint = cmd[2]
+        endpoint = cmd[2].removesuffix("?per_page=100&page=1")
         if endpoint.startswith("repos/acme/demo/pulls?"):
             return json.dumps([
                 {
@@ -544,7 +544,7 @@ def test_fetch_gh_pr_metadata_injected_runner_and_p5_clean() -> None:
 
 def test_fetch_gh_pr_metadata_reports_pr_outcomes_as_of_until_cutoff() -> None:
     def fake_runner(cmd: Sequence[str]) -> str:
-        endpoint = cmd[2]
+        endpoint = cmd[2].removesuffix("?per_page=100&page=1")
         if endpoint.startswith("repos/acme/demo/pulls?"):
             return json.dumps([
                 {
@@ -658,6 +658,60 @@ def test_fetch_gh_pr_metadata_error_and_validation_paths() -> None:
     assert non_list_res["status"] == "error"
 
 
+def test_fetch_gh_pr_metadata_pages_nested_reviews_comments_and_check_runs() -> None:
+    per_page = 100
+    reviews = [{"submitted_at": "2026-11-02T10:00:00Z"}] * per_page + [
+        {"submitted_at": "2026-11-01T10:30:00Z"}
+    ]
+    comments = [{"created_at": "2026-11-06T10:00:00Z"}] * per_page + [
+        {"created_at": "2026-11-02T10:00:00Z"}
+    ]
+    passed = {
+        "conclusion": "success",
+        "started_at": "2026-11-02T10:00:00Z",
+        "completed_at": "2026-11-02T10:05:00Z",
+    }
+    checks = [passed] * per_page + [{**passed, "conclusion": "failure"}]
+
+    def page_of(items: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+        page = int(query.rsplit("page=", 1)[1])
+        return items[(page - 1) * per_page : page * per_page]
+
+    def fake_runner(cmd: Sequence[str]) -> str:
+        path, _, query = cmd[2].partition("?")
+        if path == "repos/acme/demo/pulls":
+            return json.dumps([
+                {
+                    "number": 30,
+                    "state": "open",
+                    "created_at": "2026-11-01T10:00:00Z",
+                    "updated_at": "2026-11-03T10:00:00Z",
+                    "review_comments": 0,
+                    "head": {"sha": "eeee3333ffff"},
+                }
+            ])
+        if path == "repos/acme/demo/pulls/30/reviews":
+            return json.dumps(page_of(reviews, query))
+        if path == "repos/acme/demo/pulls/30/comments":
+            return json.dumps(page_of(comments, query))
+        if path == "repos/acme/demo/commits/eeee3333ffff/check-runs":
+            return json.dumps({"total_count": len(checks), "check_runs": page_of(checks, query)})
+        raise AssertionError(f"Unexpected endpoint: {cmd[2]}")
+
+    result = fetch_gh_pr_metadata(
+        "acme/demo",
+        since="2026-10-01T00:00:00Z",
+        until="2026-11-05T00:00:00Z",
+        runner=fake_runner,
+    )
+    assert result["status"] == "ok"
+    (pr,) = result["prs"]
+    assert pr["review_count"] == per_page + 1
+    assert pr["review_turnaround_seconds"] == pytest.approx(1800.0)
+    assert pr["review_comment_count"] == 1
+    assert pr["check_run_conclusions"] == {"failure": 1, "success": per_page}
+
+
 def test_fetch_gh_pr_metadata_pages_past_prs_created_after_until() -> None:
     def pr(number: int, created: str) -> dict[str, Any]:
         return {
@@ -675,7 +729,7 @@ def test_fetch_gh_pr_metadata_pages_past_prs_created_after_until() -> None:
     requested_pages: list[str] = []
 
     def fake_runner(cmd: Sequence[str]) -> str:
-        endpoint = cmd[2]
+        endpoint = cmd[2].removesuffix("?per_page=100&page=1")
         if endpoint.startswith("repos/acme/demo/pulls?"):
             requested_pages.append(endpoint.rsplit("page=", 1)[1])
             if endpoint.endswith("&page=1"):
@@ -763,7 +817,7 @@ def test_bridges_edge_cases_and_directory_expansion(tmp_path: Path) -> None:
 
     # GitHub PR edge cases: limit=1, odd turnaround median, unknown check conclusion, no reviews
     def edge_runner(cmd: Sequence[str]) -> str:
-        endpoint = cmd[2]
+        endpoint = cmd[2].removesuffix("?per_page=100&page=1")
         if endpoint.startswith("repos/acme/edge/pulls?"):
             return json.dumps([
                 {
@@ -853,7 +907,7 @@ def test_bridges_respect_until_upper_bound(tmp_path: Path) -> None:
     assert jev_res["events"][0]["ts"] == "2026-11-02T12:00:00Z"
 
     def pr_runner(cmd: Sequence[str]) -> str:
-        endpoint = cmd[2]
+        endpoint = cmd[2].removesuffix("?per_page=100&page=1")
         if endpoint.startswith("repos/acme/demo/pulls?"):
             return json.dumps([
                 {
@@ -873,7 +927,7 @@ def test_bridges_respect_until_upper_bound(tmp_path: Path) -> None:
                     "head": {"sha": "bbbb222"},
                 },
             ])
-        if endpoint.endswith("/reviews"):
+        if endpoint.endswith(("/reviews", "/comments")):
             return json.dumps([])
         return json.dumps({"check_runs": []})
 

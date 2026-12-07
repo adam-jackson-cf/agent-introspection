@@ -690,8 +690,16 @@ def _build_bucket_data(
         ast_snaps = _ast_snapshots_from_extract(extract_for_bucket)
         faults, fault_cutoff = _fault_linkages_from_extract(extract_for_bucket)
         jev_cands = _jev_candidates_from_extract(extract_for_bucket)
+        telemetry_available = extract_for_bucket.get("clickhouse_enriched") is not False
+        raw_extract_caveats = extract_for_bucket.get("caveats")
+        extract_caveats = [
+            dict(item)
+            for item in (raw_extract_caveats if isinstance(raw_extract_caveats, list) else ())
+            if isinstance(item, Mapping)
+        ]
     else:
         ae18_base, markers, ast_snaps, faults, fault_cutoff, jev_cands = {}, [], [], [], None, {}
+        telemetry_available, extract_caveats = True, []
     hook_evs = (
         _hook_events_from_extract(ctx.extract_data, name, ctx.extract_bucket)
         if ctx.extract_data is not None
@@ -708,11 +716,12 @@ def _build_bucket_data(
         ast_snapshots=ast_snaps,
         fault_linkages=faults,
         fault_observation_cutoff=fault_cutoff,
+        fault_telemetry_available=telemetry_available,
         hook_events=hook_evs,
         sidecar_judges=judge_rows,
         telemetry_audit=dict(ctx.telemetry_audits.get(name, {})),
         jev_candidates=jev_cands,
-        extra_caveats=ctx.extra_caveats,
+        extra_caveats=[*ctx.extra_caveats, *extract_caveats],
     )
 
 

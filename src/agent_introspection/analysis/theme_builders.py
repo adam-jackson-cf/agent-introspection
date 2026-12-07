@@ -53,6 +53,7 @@ class BucketData:
     ast_snapshots: Sequence[Mapping[str, Any]] = ()
     fault_linkages: Sequence[Mapping[str, Any]] = ()
     fault_observation_cutoff: str | None = None
+    fault_telemetry_available: bool = True
     hook_events: Sequence[Mapping[str, Any]] = ()
     error_clusters: Sequence[Mapping[str, Any]] = ()
     drift_status: Mapping[str, Any] = field(default_factory=dict)
@@ -768,6 +769,19 @@ def _summarize_lang_ast(language: str, rows: Sequence[Mapping[str, Any]]) -> dic
     }
 
 
+def _th08_telemetry_caveats(bucket: BucketData) -> list[dict[str, str]]:
+    if not bucket.fault_linkages or bucket.fault_telemetry_available:
+        return []
+    return [
+        caveat(
+            "ae16_telemetry_unavailable",
+            "Failure telemetry was unavailable when fault linkage was extracted; fault "
+            "counts include only Git-derived reverts and fixups, so fault rates are withheld.",
+            severity="warning",
+        )
+    ]
+
+
 def _summarize_th08_faults(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -793,32 +807,35 @@ def _summarize_th08_faults(
             caveat("missing_ae16_faults", "No AE-16 longitudinal fault linkages supplied.")
         )
     if excluded_7d_rows or excluded_30d_rows:
-        cutoff_label = cutoff_iso or "row-level cutoff"
         caveats.append(
             caveat(
                 "ae16_incomplete_windows",
                 (
                     f"Excluded commits with incomplete follow-up windows at observation_cutoff="
-                    f"{cutoff_label}: {excl_7d_commits} commit(s) ({len(excluded_7d_rows)} "
+                    f"{cutoff_iso or 'row-level cutoff'}: {excl_7d_commits} commit(s) "
+                    f"({len(excluded_7d_rows)} "
                     f"entities) excluded from 7d window, {excl_30d_commits} commit(s) "
                     f"({len(excluded_30d_rows)} entities) excluded from 30d window."
                 ),
                 severity="warning",
             )
         )
+    caveats.extend(_th08_telemetry_caveats(bucket))
+    telemetry_available = bucket.fault_telemetry_available
     summary = {
         "linked_entities": len(faults),
         "observation_cutoff": cutoff_iso,
         "eligible_7d_entities": len(eligible_7d),
         "excluded_7d_entities": len(excluded_7d_rows),
         "excluded_7d_commits": excl_7d_commits,
+        "fault_evidence": "telemetry_and_git" if telemetry_available else "git_only",
         "fault_7d_count": f7,
-        "fault_7d_rate": _rate(f7, len(eligible_7d)),
+        "fault_7d_rate": _rate(f7, len(eligible_7d)) if telemetry_available else None,
         "eligible_30d_entities": len(eligible_30d),
         "excluded_30d_entities": len(excluded_30d_rows),
         "excluded_30d_commits": excl_30d_commits,
         "fault_30d_count": f30,
-        "fault_30d_rate": _rate(f30, len(eligible_30d)),
+        "fault_30d_rate": _rate(f30, len(eligible_30d)) if telemetry_available else None,
         "monotonic_complexity_ratchet_count": ratchets,
         "monotonic_complexity_ratchet_rate": _rate(ratchets, len(faults)),
     }
