@@ -452,14 +452,6 @@ source = "spans"
 match = "name LIKE 'Advisor:%' OR name LIKE 'judgment %' OR name = 'execute_tool advise'"
 description = "Sidecar LLM judge spans (`execute_tool advise`, `Advisor:*`, `judgment *`) emitted by Claude Code."
 
-[[route]]
-id = "codex.sidecar_judge"
-expect = "events"
-harnesses = ["codex-app-server", "codex_cli_rs", "codex_exec"]
-source = "logs"
-match = "event_name = 'codex.guardian_probe_comparison'"
-description = "Historical `codex.guardian_probe_comparison` sidecar judge logs with duration, cost, and divergence flags."
-
 [producers]
 opencode = "opencode"
 
@@ -939,7 +931,7 @@ unit = "calls"
 formula = "Count, duration (`sidecar_judge_seconds`), spend (`sidecar_judge_cost_usd`), and non-noop fire rate over `introspection.sidecar_judges` joined to tasks."
 requires = ["task_boundary"]
 [signal.support]
-codex = { route = "codex.sidecar_judge", alignment = "differs", note = "`codex.guardian_probe_comparison` logs with `duration_ms`, `cost_usd`, and `diverged`/`decision`." }
+codex = { alignment = "not applicable", note = "codex.guardian_probe_comparison is excluded at load time by select_logs.sql sanitization policy." }
 oh-my-pi = { route = "omp.sidecar_judge", alignment = "aligned", note = "`Advisor:*`, `invoke_agent Advisor:*`, and `judgment *` spans." }
 claude-code = { route = "claude.sidecar_judge", alignment = "differs", note = "`execute_tool advise` spans." }
 antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI has no sidecar LLM judge spans or guardian probe events." }
@@ -1497,7 +1489,7 @@ id = "pipeline.guardian_probe"
 view = "pipeline"
 title = "Guardian probe noise"
 missing = ["oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code", "antigravity-cli"]
-reason = "Raw guardian probe noise events (distinct from sidecar judge comparisons tracked in `tools.sidecar_judges`) are excluded from primary engineering signals so synthetic policy-probe traffic never distorts interactive failure or latency baselines."
+reason = "Guardian probe events (including `codex.guardian_probe_comparison`, which is excluded at load time by `select_logs.sql` sanitization policy) are excluded from primary engineering signals so synthetic policy-probe traffic never distorts interactive failure or latency baselines."
 
 [[excluded]]
 id = "friction.feedback_survey"
