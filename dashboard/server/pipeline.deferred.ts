@@ -257,13 +257,24 @@ beforeAll(async () => {
     )
     .join(", ");
   const usage = [
-    [at(605), 100],
-    [at(615), 10],
-    [at(625), 1000],
+    ["s1", at(605), 100],
+    ["s1", at(615), 10],
+    ["s1", at(625), 1000],
+    ["c1", at(608), 5],
+    ["c2", at(627), 7],
   ]
     .map(
-      ([when, input]) =>
-        `('codex_exec', 's1', toDateTime64('${when}', 9, 'UTC'), ${input}, 0, 0, 1)`,
+      ([session, when, input]) =>
+        `('codex_exec', '${session}', toDateTime64('${when}', 9, 'UTC'), ${input}, 0, 0, 1)`,
+    )
+    .join(", ");
+  const spawnedFromAlphaTask = [
+    ["c1", "s1", at(602)],
+    ["c2", "c1", at(625)],
+  ]
+    .map(
+      ([child, parent, when]) =>
+        `('codex_exec', '${child}', '${parent}', toDateTime64('${when}', 9, 'UTC'))`,
     )
     .join(", ");
   for (const sql of [
@@ -271,6 +282,7 @@ beforeAll(async () => {
     `CREATE TABLE ${DB}.harnesses ENGINE = Memory AS SELECT 'codex_exec' AS harness, toUInt8(1) AS enabled`,
     `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64)', ${diagnostics})`,
     `CREATE TABLE ${DB}.usage_events_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, ts DateTime64(9, \\'UTC\\'), input_tokens UInt64, cached_input UInt64, cache_creation_input Nullable(UInt64), output_tokens UInt64', ${usage})`,
+    `CREATE TABLE ${DB}.codex_spawn_sessions ENGINE = Memory AS SELECT * FROM values('harness String, child_session_id String, parent_session_id String, spawn_ts DateTime64(9, \\'UTC\\')', ${spawnedFromAlphaTask})`,
   ])
     await clickhouse(sql);
 });
@@ -280,7 +292,7 @@ afterAll(async () => {
 });
 
 describe("bucket attribution against a ClickHouse server", () => {
-  test("session rows count only toward the bucket of the task interval that contains them", async () => {
+  test("session rows count only toward the bucket of the task interval that contains them, including spawned Codex children", async () => {
     const window = [day, day + DAY_MS] as const;
     const inputFor = async (bucket: string): Promise<number> => {
       const kpi = await viewRows(
@@ -291,9 +303,9 @@ describe("bucket attribution against a ClickHouse server", () => {
         kpi.find((row) => row["harness"] === "codex_exec")?.["input"] ?? 0,
       );
     };
-    expect(await inputFor("alpha")).toBe(100);
+    expect(await inputFor("alpha")).toBe(112);
     expect(await inputFor("beta")).toBe(1000);
-    expect(await inputFor("")).toBe(1110);
+    expect(await inputFor("")).toBe(1122);
   }, 120000);
 });
 
