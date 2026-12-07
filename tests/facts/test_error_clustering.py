@@ -375,6 +375,16 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("baz", "qux_slash_secret"),
             r"\"password\":[REDACTED]} failed",
         ),
+        (
+            "docker login --password -hunter2_dash failed",
+            ("hunter2_dash",),
+            "--password [REDACTED] failed",
+        ),
+        (
+            "cli --token --hunter3secret_dash failed",
+            ("hunter3secret_dash",),
+            "--token [REDACTED] failed",
+        ),
     ]
 
     records: list[ErrorRecord] = []
