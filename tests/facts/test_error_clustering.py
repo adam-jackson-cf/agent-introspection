@@ -4,16 +4,26 @@ import hashlib
 import json
 import math
 import random
+from typing import Any
 
 import pytest
 
 from agent_introspection.error_clustering import (
     ErrorRecord,
-    cluster_error_signatures,
     normalize_signature,
-    sanitize_exemplar,
     summarize_error_clusters,
 )
+
+
+def _clusters(records: list[ErrorRecord], **kwargs: Any) -> list[dict[str, Any]]:
+    summary = summarize_error_clusters(records, max_clusters=max(len(records), 1), **kwargs)
+    clusters: list[dict[str, Any]] = summary["clusters"]
+    return clusters
+
+
+def _exemplar(raw: str) -> str:
+    clusters = _clusters([ErrorRecord(signature=raw)], min_cluster_count=1)
+    return clusters[0]["exemplar"] if clusters else ""
 
 
 def _sample_groundhog_records() -> list[ErrorRecord]:
@@ -188,7 +198,7 @@ def test_p5_sanitization_redacts_secrets_emails_and_home_paths() -> None:
         ),
     ]
     for raw, forbidden, required in cases:
-        exemplar = sanitize_exemplar(raw)
+        exemplar = _exemplar(raw)
         normalized = normalize_signature(raw)
         assert len(exemplar) <= 80
         for secret in forbidden:
@@ -196,9 +206,9 @@ def test_p5_sanitization_redacts_secrets_emails_and_home_paths() -> None:
             assert secret.lower() not in normalized
         for expected in required:
             assert expected in exemplar
-        assert sanitize_exemplar(exemplar) == exemplar
+        assert _exemplar(exemplar) == exemplar
 
-    clusters = cluster_error_signatures(
+    clusters = _clusters(
         [
             ErrorRecord(
                 signature="Login failed: password=hunter2.secret123 token=abc;def456",
@@ -214,10 +224,10 @@ def test_p5_sanitization_redacts_secrets_emails_and_home_paths() -> None:
     assert len(clusters) == 1
     leaked = ("hunter2", "secret123", "abc", "def456")
     for token in leaked:
-        assert token not in clusters[0].exemplar
-        assert token not in clusters[0].normalized_pattern
-        assert token not in clusters[0].top_terms
-        assert all(token not in sample for sample in clusters[0].sample_signatures)
+        assert token not in clusters[0]["exemplar"]
+        assert token not in clusters[0]["normalized_pattern"]
+        assert token not in clusters[0]["top_terms"]
+        assert all(token not in sample for sample in clusters[0]["sample_signatures"])
 
 
 def test_p5_redacts_compound_credential_fields_and_uri_passwords() -> None:
@@ -252,24 +262,24 @@ def test_p5_redacts_compound_credential_fields_and_uri_passwords() -> None:
     records: list[ErrorRecord] = []
     all_secrets: list[str] = []
     for raw, secrets, expected_fragment in cases:
-        exemplar = sanitize_exemplar(raw)
+        exemplar = _exemplar(raw)
         assert expected_fragment in exemplar
-        assert sanitize_exemplar(exemplar) == exemplar
+        assert _exemplar(exemplar) == exemplar
         records.append(ErrorRecord(signature=raw, count=2, harness="codex", project_bucket="app"))
         all_secrets.extend(secrets)
 
-    summary_json = json.dumps(summarize_error_clusters(records, min_cluster_count=2))
+    summary_json = json.dumps(_clusters(records, min_cluster_count=2))
     summary_lower = summary_json.lower()
     for secret in all_secrets:
         assert secret not in summary_json
         assert secret.lower() not in summary_lower
 
     # Ensure exception names and normal words are not over-redacted
-    assert sanitize_exemplar("AuthenticationError: invalid signature") == (
+    assert _exemplar("AuthenticationError: invalid signature") == (
         "AuthenticationError: invalid signature"
     )
-    assert sanitize_exemplar("TokenError: expired session") == "TokenError: expired session"
-    assert sanitize_exemplar("author: alice_dev failed") == "author: alice_dev failed"
+    assert _exemplar("TokenError: expired session") == "TokenError: expired session"
+    assert _exemplar("author: alice_dev failed") == "author: alice_dev failed"
 
 
 def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_homes() -> None:
@@ -406,6 +416,26 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             "-u bob:[REDACTED] https://api.example.com/v1",
         ),
         (
+            "mysql -u root -phunter2_attached failed",
+            ("hunter2_attached",),
+            "-p[REDACTED] failed",
+        ),
+        (
+            "CalledProcessError: Command ['docker', 'login', '-p', 'hunter2_docker_argv'] failed",
+            ("hunter2_docker_argv",),
+            "'-p', [REDACTED]]",
+        ),
+        (
+            "Command ['/usr/bin/mysql', '-u', 'root', '-phunter2_mysql_argv'] failed",
+            ("hunter2_mysql_argv",),
+            "'-p[REDACTED]']",
+        ),
+        (
+            "CalledProcessError: Command [b'redis-cli', b'-a', b'hunter2_redis_argv'] failed",
+            ("hunter2_redis_argv",),
+            "b'-a', b[REDACTED]]",
+        ),
+        (
             'curl --user "carol:curl_quoted_pw77" https://api.example.com/v1 failed',
             ("curl_quoted_pw77",),
             '--user "carol:[REDACTED]"',
@@ -415,13 +445,13 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
     records: list[ErrorRecord] = []
     all_secrets: list[str] = []
     for raw, secrets, expected_fragment in cases:
-        exemplar = sanitize_exemplar(raw)
+        exemplar = _exemplar(raw)
         assert expected_fragment in exemplar
-        assert sanitize_exemplar(exemplar) == exemplar
+        assert _exemplar(exemplar) == exemplar
         records.append(ErrorRecord(signature=raw, count=2, harness="codex", project_bucket="app"))
         all_secrets.extend(secrets)
 
-    summary_json = json.dumps(summarize_error_clusters(records, min_cluster_count=2))
+    summary_json = json.dumps(_clusters(records, min_cluster_count=2))
     summary_lower = summary_json.lower()
     for secret in all_secrets:
         assert secret not in summary_json
@@ -429,73 +459,62 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
 
     # Without a trailing path separator, Windows home redaction stops at whitespace
     assert (
-        sanitize_exemplar(r"Home C:\Users\alice failed reading src/foo.py")
+        _exemplar(r"Home C:\Users\alice failed reading src/foo.py")
         == "Home ~ failed reading src/foo.py"
     )
 
 
-def test_sanitize_exemplar_length_caps_and_validation() -> None:
+def test_exemplar_length_cap_and_blank_signatures() -> None:
     long_sig = "RuntimeError: " + ("very_long_error_segment_" * 10)
-    capped_default = sanitize_exemplar(long_sig)
-    assert len(capped_default) == 80
-    assert capped_default.endswith("...")
-
-    capped_short = sanitize_exemplar(long_sig, max_length=20)
-    assert len(capped_short) <= 20
-    assert capped_short.endswith("...")
-
-    assert sanitize_exemplar("abcdef", max_length=3) == "abc"
-    assert sanitize_exemplar("   \t\n  ") == ""
-
-    with pytest.raises(ValueError, match="max_length"):
-        sanitize_exemplar("error", max_length=0)
+    capped = _exemplar(long_sig)
+    assert len(capped) == 80
+    assert capped.endswith("...")
+    assert _exemplar("   \t\n  ") == ""
 
 
 def test_groundhog_day_families_cluster_cleanly_and_stay_separated() -> None:
     records = _sample_groundhog_records()
-    clusters = cluster_error_signatures(records, similarity_threshold=0.55, min_cluster_count=2)
+    clusters = _clusters(records, similarity_threshold=0.55, min_cluster_count=2)
 
     assert len(clusters) == 3
-    counts = [cluster.total_count for cluster in clusters]
+    counts = [cluster["total_count"] for cluster in clusters]
     assert counts == [9, 8, 7]
 
-    by_keyword = {
-        "eaddrinuse": next(c for c in clusters if "eaddrinuse" in c.normalized_pattern),
-        "sqlite": next(c for c in clusters if "sqlite3" in c.normalized_pattern),
-        "module": next(c for c in clusters if "modulenotfounderror" in c.normalized_pattern),
-    }
+    def find(keyword: str) -> dict[str, Any]:
+        return next(c for c in clusters if keyword in c["normalized_pattern"])
 
-    eaddr = by_keyword["eaddrinuse"]
-    assert eaddr.total_count == 9
-    assert eaddr.unique_signatures == 3
-    assert eaddr.harnesses == ("claude-code", "codex", "omp")
-    assert eaddr.project_buckets == ("agent-introspection", "raidar")
-    assert "eaddrinuse" in eaddr.top_terms
-    expected_id = f"err_{hashlib.sha256(eaddr.normalized_pattern.encode('utf-8')).hexdigest()[:12]}"
-    assert eaddr.cluster_id == expected_id
-    assert len(eaddr.exemplar) <= 80
-    assert all(len(sig) <= 80 for sig in eaddr.sample_signatures)
+    eaddr = find("eaddrinuse")
+    assert eaddr["total_count"] == 9
+    assert eaddr["unique_signatures"] == 3
+    assert eaddr["harnesses"] == ["claude-code", "codex", "omp"]
+    assert eaddr["project_buckets"] == ["agent-introspection", "raidar"]
+    assert "eaddrinuse" in eaddr["top_terms"]
+    pattern_digest = hashlib.sha256(eaddr["normalized_pattern"].encode("utf-8")).hexdigest()
+    assert eaddr["cluster_id"] == f"err_{pattern_digest[:12]}"
+    assert len(eaddr["exemplar"]) <= 80
+    assert all(len(sig) <= 80 for sig in eaddr["sample_signatures"])
 
-    sqlite_cluster = by_keyword["sqlite"]
-    assert sqlite_cluster.total_count == 8
-    assert sqlite_cluster.unique_signatures == 2
-    assert "sqlite3" in sqlite_cluster.top_terms or "locked" in sqlite_cluster.top_terms
+    sqlite_cluster = find("sqlite3")
+    assert sqlite_cluster["total_count"] == 8
+    assert sqlite_cluster["unique_signatures"] == 2
+    assert "sqlite3" in sqlite_cluster["top_terms"] or "locked" in sqlite_cluster["top_terms"]
 
-    module_cluster = by_keyword["module"]
+    module_cluster = find("modulenotfounderror")
     module_norms = {
         normalize_signature(r.signature) for r in records if "ModuleNotFoundError" in r.signature
     }
     assert len(module_norms) == 3  # distinct normalized patterns merged via TF-IDF + MinHash LSH
-    assert module_cluster.total_count == 7
-    assert module_cluster.unique_signatures == 3
-    assert "modulenotfounderror" in module_cluster.top_terms
-    assert all("alice" not in sig and "bob" not in sig for sig in module_cluster.sample_signatures)
-    assert "alice" not in module_cluster.exemplar
+    assert module_cluster["total_count"] == 7
+    assert module_cluster["unique_signatures"] == 3
+    assert "modulenotfounderror" in module_cluster["top_terms"]
+    assert all(
+        "alice" not in sig and "bob" not in sig for sig in module_cluster["sample_signatures"]
+    )
+    assert "alice" not in module_cluster["exemplar"]
 
 
 def test_permutation_invariance_across_shuffles() -> None:
     base = _sample_groundhog_records()
-    expected_clusters = cluster_error_signatures(base)
     expected_summary = summarize_error_clusters(base)
 
     permutations: list[list[ErrorRecord]] = [list(reversed(base))]
@@ -505,7 +524,6 @@ def test_permutation_invariance_across_shuffles() -> None:
         permutations.append(shuffled)
 
     for permuted in permutations:
-        assert cluster_error_signatures(permuted) == expected_clusters
         assert summarize_error_clusters(permuted) == expected_summary
 
 
@@ -616,16 +634,15 @@ def test_scale_and_speed_over_350_synthetic_records() -> None:
 
     assert len(records) == 360
 
-    clusters = cluster_error_signatures(records, similarity_threshold=0.55, min_cluster_count=2)
+    clusters = _clusters(records, similarity_threshold=0.55, min_cluster_count=2)
 
     assert len(clusters) == 5
     # 60*2 + 60*1 + 60*1 + 60*1 + 60*1 = 360 clustered events across the 5 recurring families
-    assert sum(cluster.total_count for cluster in clusters) == 360
-    assert all(len(cluster.exemplar) <= 80 for cluster in clusters)
+    assert sum(cluster["total_count"] for cluster in clusters) == 360
+    assert all(len(cluster["exemplar"]) <= 80 for cluster in clusters)
 
 
 def test_edge_cases_empty_whitespace_singletons_and_duplicates() -> None:
-    assert cluster_error_signatures([]) == []
     empty_summary = summarize_error_clusters([])
     assert empty_summary == {
         "total_events": 0,
@@ -639,7 +656,7 @@ def test_edge_cases_empty_whitespace_singletons_and_duplicates() -> None:
         ErrorRecord(signature="   \n\t "),
         ErrorRecord(signature="valid error", count=0),
     ]
-    assert cluster_error_signatures(blank_records, min_cluster_count=1) == []
+    assert _clusters(blank_records, min_cluster_count=1) == []
 
     # Duplicate records aggregate counts cleanly
     duplicates = [
@@ -647,13 +664,13 @@ def test_edge_cases_empty_whitespace_singletons_and_duplicates() -> None:
         ErrorRecord(signature="TimeoutError: request timed out", count=3, harness="omp"),
         ErrorRecord(signature="KeyError: missing field foo", count=1, harness="codex"),
     ]
-    filtered = cluster_error_signatures(duplicates, min_cluster_count=2)
+    filtered = _clusters(duplicates, min_cluster_count=2)
     assert len(filtered) == 1
-    assert filtered[0].total_count == 5
-    assert filtered[0].unique_signatures == 1
-    assert filtered[0].harnesses == ("codex", "omp")
+    assert filtered[0]["total_count"] == 5
+    assert filtered[0]["unique_signatures"] == 1
+    assert filtered[0]["harnesses"] == ["codex", "omp"]
 
-    with_singletons = cluster_error_signatures(duplicates, min_cluster_count=1)
+    with_singletons = _clusters(duplicates, min_cluster_count=1)
     assert len(with_singletons) == 2
 
     # Placeholder-only signatures still cluster without error
@@ -661,10 +678,10 @@ def test_edge_cases_empty_whitespace_singletons_and_duplicates() -> None:
         ErrorRecord(signature="12345", count=1),
         ErrorRecord(signature="98765", count=2),
     ]
-    numeric_clusters = cluster_error_signatures(numeric_only, min_cluster_count=2)
+    numeric_clusters = _clusters(numeric_only, min_cluster_count=2)
     assert len(numeric_clusters) == 1
-    assert numeric_clusters[0].total_count == 3
-    assert numeric_clusters[0].normalized_pattern == "<NUM>"
+    assert numeric_clusters[0]["total_count"] == 3
+    assert numeric_clusters[0]["normalized_pattern"] == "<NUM>"
 
 
 def test_validation_rejects_invalid_parameters() -> None:
@@ -672,19 +689,16 @@ def test_validation_rejects_invalid_parameters() -> None:
 
     for bad_threshold in (0.0, -0.5, 1.01, math.nan, math.inf, -math.inf):
         with pytest.raises(ValueError, match="similarity_threshold"):
-            cluster_error_signatures(sample, similarity_threshold=bad_threshold)
+            summarize_error_clusters(sample, similarity_threshold=bad_threshold)
 
     with pytest.raises(ValueError, match="min_cluster_count"):
-        cluster_error_signatures(sample, min_cluster_count=0)
-
-    with pytest.raises(ValueError, match="max_exemplar_len"):
-        cluster_error_signatures(sample, max_exemplar_len=0)
+        summarize_error_clusters(sample, min_cluster_count=0)
 
     with pytest.raises(ValueError, match="max_clusters"):
         summarize_error_clusters(sample, max_clusters=0)
 
     with pytest.raises(ValueError, match="count"):
-        cluster_error_signatures([ErrorRecord(signature="boom", count=-1)])
+        summarize_error_clusters([ErrorRecord(signature="boom", count=-1)])
 
 
 def test_p5_redacts_space_separated_credential_flag_values() -> None:
@@ -701,10 +715,10 @@ def test_p5_redacts_space_separated_credential_flag_values() -> None:
         )
         serialized = json.dumps(summary)
         assert secret not in serialized
-        assert "[REDACTED]" in sanitize_exemplar(raw)
+        assert "[REDACTED]" in _exemplar(raw)
 
     # A boolean flag followed by another flag must not swallow the next flag name
-    next_flag = sanitize_exemplar("cmd --password-stdin --username alice failed")
+    next_flag = _exemplar("cmd --password-stdin --username alice failed")
     assert "--username" in next_flag
     assert "alice" in next_flag
 

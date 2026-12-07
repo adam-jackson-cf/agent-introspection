@@ -106,7 +106,28 @@ _ARGV_FLAG_SECRET_RE = re.compile(
 )
 _SHORT_PASS_FLAG_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])(?:docker\s+login|podman\s+login|mysql|mariadb|redis-cli)"
-    r"\b[^\n;|&]*?\s+(?:-p|-a)(?:\s+|=))" + _CRED_VALUE_RE
+    r"\b[^\n;|&]*?\s+(?-i:-p|-a)(?:\s+|=))" + _CRED_VALUE_RE
+)
+_MYSQL_ATTACHED_PASS_RE = re.compile(
+    r"(?i)((?<![A-Za-z0-9_.-])(?:mysql|mariadb)\b[^\n;|&]*?\s(?-i:-p))(?=[^\s=])" + _CRED_VALUE_RE
+)
+_ARGV_ELEMENT_RE = r"(?:b?(?:\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*')|\[REDACTED\])"
+_ARGV_PATH_PREFIX_RE = r"b?[\"'](?:[^\"'\s,\]]*/)?"
+_ARGV_ARGS_BEFORE_FLAG_RE = r"[\"'](?:\s*,\s*" + _ARGV_ELEMENT_RE + r")*?\s*,\s*"
+_ARGV_SHORT_PASS_RE = re.compile(
+    r"(?i)("
+    + _ARGV_PATH_PREFIX_RE
+    + r"(?:(?:docker|podman)[\"']\s*,\s*b?[\"']login|mysql|mariadb|redis-cli)"
+    + _ARGV_ARGS_BEFORE_FLAG_RE
+    + r"b?[\"'](?-i:-p|-a)[\"']\s*,\s*b?)"
+    + r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$))"
+)
+_ARGV_MYSQL_ATTACHED_PASS_RE = re.compile(
+    r"(?i)("
+    + _ARGV_PATH_PREFIX_RE
+    + r"(?:mysql|mariadb)"
+    + _ARGV_ARGS_BEFORE_FLAG_RE
+    + r"b?([\"'])(?-i:-p))(?!\2)(?:\\.|(?!\2)[^\\])+"
 )
 _BASIC_USER_QUOTED_RE = re.compile(
     r"((?<![A-Za-z0-9_.-])(?:-u|--user)(?:\s+|=|[\"']\s*,\s*)(?:\"[^\s:\"]+:))"
@@ -257,6 +278,9 @@ def _redact_core_secrets(text: str) -> str:
     redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", redacted)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _ARGV_FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _ARGV_SHORT_PASS_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _ARGV_MYSQL_ATTACHED_PASS_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _MYSQL_ATTACHED_PASS_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _SHORT_PASS_FLAG_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _BASIC_USER_QUOTED_RE.sub(_redact_basic_user_quoted, redacted)
     redacted = _BASIC_USER_UNQUOTED_RE.sub(r"\1[REDACTED]", redacted)
@@ -303,16 +327,6 @@ def _truncate_text(text: str, max_length: int) -> str:
     return f"{text[: max_length - 3].rstrip()}..."
 
 
-def sanitize_exemplar(signature: str, *, max_length: int = DEFAULT_MAX_EXEMPLAR_LEN) -> str:
-    """Redact credentials, emails, and personal home directories and cap length."""
-    if max_length < 1:
-        raise ValueError("max_length must be >= 1")
-    cleaned = _sanitize_untruncated(signature)
-    if not cleaned:
-        return ""
-    return _truncate_text(cleaned, max_length)
-
-
 def _lowercase_preserving_placeholders(text: str) -> str:
     lowered = text.lower()
     for lower_token, canonical_token in _PLACEHOLDER_LOWER_MAP.items():
@@ -350,18 +364,21 @@ def normalize_signature(signature: str) -> str:
     return _lowercase_preserving_placeholders(cleaned)
 
 
+def _char_ngrams(word: str) -> list[str]:
+    word_len = len(word)
+    return [
+        word[pos : pos + n]
+        for n in range(_CHAR_NGRAM_MIN, min(_CHAR_NGRAM_MAX, word_len) + 1)
+        for pos in range(word_len - n + 1)
+    ]
+
+
 def _extract_features(normalized: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     stripped = _PLACEHOLDER_STRIP_RE.sub(" ", normalized).lower()
     words = [tok for tok in _WORD_TOKEN_RE.findall(stripped) if not tok.isdigit()]
     if not words:
         words = [tok.lower() for tok in _PLACEHOLDER_STRIP_RE.findall(normalized)]
-    char_ngrams: list[str] = []
-    for word in words:
-        word_len = len(word)
-        for n in range(_CHAR_NGRAM_MIN, _CHAR_NGRAM_MAX + 1):
-            if word_len < n:
-                continue
-            char_ngrams.extend(word[pos : pos + n] for pos in range(word_len - n + 1))
+    char_ngrams = [gram for word in words for gram in _char_ngrams(word)]
     return (tuple(words), tuple(char_ngrams))
 
 
@@ -421,11 +438,7 @@ def _minhash_signature(features: Iterable[str], hash_cache: dict[str, int]) -> t
     return tuple(min((a * x + b) % prime for x in hashed) for a, b in _MINHASH_PARAMS)
 
 
-def _validate_clustering_params(
-    similarity_threshold: float,
-    min_cluster_count: int,
-    max_exemplar_len: int,
-) -> None:
+def _validate_clustering_params(similarity_threshold: float, min_cluster_count: int) -> None:
     if (
         not math.isfinite(similarity_threshold)
         or similarity_threshold <= 0.0
@@ -434,13 +447,10 @@ def _validate_clustering_params(
         raise ValueError("similarity_threshold must be a finite float in (0.0, 1.0]")
     if min_cluster_count < 1:
         raise ValueError("min_cluster_count must be >= 1")
-    if max_exemplar_len < 1:
-        raise ValueError("max_exemplar_len must be >= 1")
 
 
 def _aggregate_unique_signatures(
     records: Sequence[ErrorRecord],
-    max_exemplar_len: int,
 ) -> tuple[list[_UniqueSignature], int]:
     counts: Counter[str] = Counter()
     harnesses: dict[str, set[str]] = defaultdict(set)
@@ -468,7 +478,9 @@ def _aggregate_unique_signatures(
             sig_hashes[normalized].add(
                 hashlib.sha256(sanitized_full.encode("utf-8")).hexdigest()[:16]
             )
-            exemplars[normalized][_truncate_text(sanitized_full, max_exemplar_len)] += record.count
+            exemplars[normalized][_truncate_text(sanitized_full, DEFAULT_MAX_EXEMPLAR_LEN)] += (
+                record.count
+            )
 
     ordered_patterns = sorted(counts.keys(), key=lambda pat: (-counts[pat], pat))
     entries: list[_UniqueSignature] = []
@@ -606,10 +618,9 @@ def _cluster_with_totals(
     *,
     similarity_threshold: float,
     min_cluster_count: int,
-    max_exemplar_len: int,
 ) -> tuple[list[ErrorCluster], int]:
-    _validate_clustering_params(similarity_threshold, min_cluster_count, max_exemplar_len)
-    signatures, total_events = _aggregate_unique_signatures(records, max_exemplar_len)
+    _validate_clustering_params(similarity_threshold, min_cluster_count)
+    signatures, total_events = _aggregate_unique_signatures(records)
     if not signatures:
         return ([], 0)
 
@@ -633,23 +644,6 @@ def _cluster_with_totals(
     return (filtered, total_events)
 
 
-def cluster_error_signatures(
-    records: Sequence[ErrorRecord],
-    *,
-    similarity_threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
-    min_cluster_count: int = DEFAULT_MIN_CLUSTER_COUNT,
-    max_exemplar_len: int = DEFAULT_MAX_EXEMPLAR_LEN,
-) -> list[ErrorCluster]:
-    """Cluster normalized error signatures deterministically via TF-IDF + MinHash LSH."""
-    clusters, _ = _cluster_with_totals(
-        records,
-        similarity_threshold=similarity_threshold,
-        min_cluster_count=min_cluster_count,
-        max_exemplar_len=max_exemplar_len,
-    )
-    return clusters
-
-
 def summarize_error_clusters(
     records: Sequence[ErrorRecord],
     *,
@@ -664,7 +658,6 @@ def summarize_error_clusters(
         records,
         similarity_threshold=similarity_threshold,
         min_cluster_count=min_cluster_count,
-        max_exemplar_len=DEFAULT_MAX_EXEMPLAR_LEN,
     )
     clustered_events = sum(cluster.total_count for cluster in clusters)
     singleton_events = total_events - clustered_events
