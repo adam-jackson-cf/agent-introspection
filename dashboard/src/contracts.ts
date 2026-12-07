@@ -21,6 +21,20 @@ export const LONG_RANGE_VIEWS: ReadonlySet<ViewId> = new Set([
   "cost",
 ]);
 
+export const snapToUtcDays = <W extends { start: string; end: string }>(
+  window: W,
+): W => {
+  const day = 86_400_000;
+  const startMs = Date.parse(window.start);
+  const endMs = Date.parse(window.end);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return window;
+  return {
+    ...window,
+    start: new Date(Math.floor(startMs / day) * day).toISOString(),
+    end: new Date(Math.ceil(endMs / day) * day).toISOString(),
+  };
+};
+
 export const DETAIL_PATHS = ["pipeline/coverage"] as const;
 export const PAGE_PATHS = ["glossary"] as const;
 export type ViewPath =

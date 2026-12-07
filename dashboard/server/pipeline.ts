@@ -266,13 +266,12 @@ function chip(
 export function contributions(
   registry: Registry,
   counts: RouteCounts,
-  view: string,
 ): Contributions {
   const active = harnessesWithRows(registry, counts);
   const enabled = enabledHarnesses(registry);
   const result: Contributions = {};
   for (const signal of registry.signals) {
-    if (signal.view !== view || signal.scope !== "harness") continue;
+    if (signal.scope !== "harness") continue;
     if (isHidden(registry, signal.signal)) continue;
     const perHarness: Partial<Record<Harness, Contribution>> = {};
     for (const harness of enabled) {

@@ -3,6 +3,7 @@ import {
   HARNESSES,
   LONG_RANGE_VIEWS,
   WINDOW_MODES,
+  snapToUtcDays,
   type BucketClass,
   type FacetsResponse,
   type Filters,
@@ -66,7 +67,7 @@ export const clampFiltersForView = (
   filters: Filters,
   pathOrView: string,
 ): Filters => {
-  if (supportsLongRange(pathOrView)) return filters;
+  if (supportsLongRange(pathOrView)) return snapToUtcDays(filters);
   if (filters.range !== undefined) {
     return filters.range > MAX_STANDARD_RANGE_DAYS
       ? {

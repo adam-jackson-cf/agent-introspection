@@ -699,6 +699,52 @@ describe("dashboard v2 filters, facets, and views", () => {
     }
   });
 
+  test("overview, verification, and cost report contributions for signals other views own", async () => {
+    const app = createApp({
+      query: async (sql) =>
+        sql.includes("FROM introspection.spans FINAL") &&
+        sql.includes("GROUP BY harness")
+          ? [{ harness: "oh-my-pi", t0: 10, u0: 10, f0: "" }]
+          : registryRows(registry(), sql),
+    });
+    for (const view of ["overview", "verification", "cost"] as const) {
+      const res = await app(
+        new Request(
+          `http://127.0.0.1:4173/api/view?view=${view}&start=${START}&end=${END}&harness=`,
+          { headers: HOST },
+        ),
+      );
+      const body = (await res.json()) as ViewResponse;
+      expect(body.contributions["usage.input_tokens"]?.["oh-my-pi"]).toEqual({
+        state: "rows",
+        rows: 10,
+        from: null,
+      });
+    }
+  });
+
+  test("rollup views widen a partial-day window to whole UTC days; raw views keep exact bounds", () => {
+    const start = "2026-09-21T12:00:00.000Z";
+    const end = "2026-09-22T12:00:00.000Z";
+    for (const view of ["overview", "cost"])
+      expect(parse(`view=${view}&start=${start}&end=${end}`)).toMatchObject({
+        start: "2026-09-21T00:00:00.000Z",
+        end: "2026-09-23T00:00:00.000Z",
+      });
+    expect(parse(`view=cache&start=${start}&end=${end}`)).toMatchObject({
+      start,
+      end,
+    });
+    expect(
+      parse(
+        "view=overview&start=2024-12-01T12:00:00.000Z&end=2026-12-01T12:00:00.000Z",
+      ),
+    ).toMatchObject({
+      start: "2024-12-01T00:00:00.000Z",
+      end: "2026-12-02T00:00:00.000Z",
+    });
+  });
+
   test("GET /api/facets serves cached bucket metadata and falls back cleanly on empty or failed rollups", async () => {
     let facetLoads = 0;
     const now = new Date("2026-09-30T12:00:00.000Z");

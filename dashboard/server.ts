@@ -6,6 +6,7 @@ import {
   PAGE_PATHS,
   VIEW_IDS,
   WINDOW_MODES,
+  snapToUtcDays,
   type BucketClass,
   type BucketClassFacet,
   type BucketFacet,
@@ -61,7 +62,8 @@ import { loadAssets } from "./server/assets";
 const ADDRESS = "127.0.0.1";
 const DAY_MS = 86_400_000;
 const RAW_MAX_RANGE_DAYS = 92;
-const ROLLUP_MAX_RANGE_DAYS = 730;
+const WHOLE_UTC_DAY_SNAP_DAYS = 1;
+const ROLLUP_MAX_RANGE_DAYS = 730 + WHOLE_UTC_DAY_SNAP_DAYS;
 const ROLLUP_VIEWS = LONG_RANGE_VIEWS;
 const PROJECT_BUCKET_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
 const REGISTRY_TTL_MS = 60_000;
@@ -135,12 +137,17 @@ function parseWindowRange(
   const end = url.searchParams.get("end") ?? "";
   if (!UTC.test(start) || !UTC.test(end))
     return badRequest("start and end must be RFC 3339 UTC timestamps");
-  const span = Date.parse(end) - Date.parse(start);
+  const window = ROLLUP_VIEWS.has(
+    (url.searchParams.get("view") ?? "") as ViewId,
+  )
+    ? snapToUtcDays({ start, end })
+    : { start, end };
+  const span = Date.parse(window.end) - Date.parse(window.start);
   if (!(span > 0)) return badRequest("start must be before end");
   const maxDays = maxRangeDaysFor(url, options);
   if (span > maxDays * DAY_MS)
     return badRequest(`the selected range exceeds ${maxDays} days`);
-  return { start, end };
+  return window;
 }
 
 function validateOptionalParam(
@@ -481,7 +488,7 @@ export function createApp(
       loaded.errors["route_counts"] = shortMessage(error);
       return null;
     });
-    const contributed = totals ? contributions(reg, totals, id) : {};
+    const contributed = totals ? contributions(reg, totals) : {};
     return {
       view: id,
       filters,

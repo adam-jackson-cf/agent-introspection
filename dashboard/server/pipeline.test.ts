@@ -120,12 +120,12 @@ describe("coverage grid", () => {
         row["harness"] === "claude-code",
     );
     expect(cell).toMatchObject({ state: "healthy", own: 7 });
-    expect(
-      contributions(reg, counts, "effort")["effort.reasoning_tokens"],
-    ).toMatchObject({
-      "claude-code": { state: "rows", rows: 7 },
-      "oh-my-pi": { state: "rows", rows: 10 },
-    });
+    expect(contributions(reg, counts)["effort.reasoning_tokens"]).toMatchObject(
+      {
+        "claude-code": { state: "rows", rows: 7 },
+        "oh-my-pi": { state: "rows", rows: 10 },
+      },
+    );
   });
 
   test("unrouted rows include hook events no hook route claims", () => {
@@ -144,7 +144,7 @@ describe("coverage grid", () => {
       [{ harness: "oh-my-pi", t0: 10, u0: 10, f0: "" }],
       [{ harness: "codex_exec", t0: 2, u0: 2, f0: "2026-09-24" }],
     );
-    expect(contributions(registry(), counts, "cache")).toEqual({
+    expect(contributions(registry(), counts)).toEqual({
       "usage.input_tokens": {
         "oh-my-pi": { state: "rows", rows: 10, from: null },
         "codex-app-server": { state: "no activity", rows: 0, from: null },
@@ -162,9 +162,11 @@ describe("coverage grid", () => {
       [{ harness: "codex_exec", t0: 4, u0: 4 }],
       reg,
     );
-    expect(
-      contributions(reg, counts, "cache")["task.count"]?.codex_exec,
-    ).toEqual({ state: "route missing", rows: 0, from: null });
+    expect(contributions(reg, counts)["task.count"]?.codex_exec).toEqual({
+      state: "route missing",
+      rows: 0,
+      from: null,
+    });
   });
 
   test("chips and coverage cover only the harnesses this machine enables", async () => {
@@ -175,7 +177,7 @@ describe("coverage grid", () => {
       reg,
     );
     expect(
-      Object.keys(contributions(reg, counts, "cache")["usage.input_tokens"]!),
+      Object.keys(contributions(reg, counts)["usage.input_tokens"]!),
     ).toEqual(["oh-my-pi", "claude-code"]);
     const cells = Object.fromEntries(
       coverageGrid(reg, counts).map((row) => [row["harness"], row["state"]]),
@@ -199,7 +201,9 @@ describe("coverage grid", () => {
       },
     ]);
     const counts = counting([{ harness: "oh-my-pi", t0: 10, u0: 10 }], []);
-    expect(contributions(everywhere, counts, "provider")).toEqual({});
+    expect(Object.keys(contributions(everywhere, counts))).not.toContain(
+      "provider.throughput",
+    );
     expect(
       coverageGrid(everywhere, counts).some(
         (row) => row["signal"] === "provider.throughput",
@@ -208,9 +212,9 @@ describe("coverage grid", () => {
 
     const noCodex = enabling(withThroughput(), ["oh-my-pi", "claude-code"]);
     expect(noCodex.hidden).toEqual([]);
-    expect(
-      contributions(noCodex, counts, "provider")["provider.throughput"],
-    ).toMatchObject({ "oh-my-pi": { state: "rows", rows: 10 } });
+    expect(contributions(noCodex, counts)["provider.throughput"]).toMatchObject(
+      { "oh-my-pi": { state: "rows", rows: 10 } },
+    );
   });
 
   test("route counts scan the 90 days before the window to date each route's first row", () => {
