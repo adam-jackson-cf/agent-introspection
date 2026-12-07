@@ -396,7 +396,7 @@ def _source_fingerprint(lines: Sequence[str]) -> str:
 
 
 def _count_params(param_text: str) -> int:
-    cleaned = param_text.strip()
+    cleaned = param_text.strip().removesuffix(",").strip()
     if not cleaned:
         return 0
     depth = 0
@@ -1049,6 +1049,22 @@ def _find_signature_block_end(
     return _find_block_end(code_lines, opener[0], opener[1])
 
 
+_MAX_SIGNATURE_LINES: Final = 32
+
+
+def _joined_signature(code_lines: Sequence[str], start_idx: int) -> tuple[str, int]:
+    depth = 0
+    parts: list[str] = []
+    last = min(len(code_lines), start_idx + _MAX_SIGNATURE_LINES) - 1
+    for idx in range(start_idx, last + 1):
+        line = code_lines[idx]
+        parts.append(line)
+        depth += line.count("(") - line.count(")")
+        if depth <= 0:
+            return " ".join(parts), idx
+    return code_lines[start_idx], start_idx
+
+
 @dataclass(slots=True)
 class _BraceMetrics:
     cyclomatic: int = 1
@@ -1208,7 +1224,7 @@ def _ts_extract_class(
     while idx < end_idx:
         line = code_lines[idx]
         if depth == 1:
-            method_match = _TS_METHOD_RE.match(line)
+            method_match = _TS_METHOD_RE.match(_joined_signature(code_lines, idx)[0])
             if method_match and method_match.group(1) not in _TS_CONTROL_KEYWORDS:
                 m_end = _find_signature_block_end(code_lines, idx, angle_generics=True)
                 m_name = f"{class_name}.{method_match.group(1)}"
@@ -1249,23 +1265,28 @@ def _ts_extract_class(
     return cls_sym, methods, end_idx
 
 
-def _ts_match_top_func(line: str) -> tuple[str, int, bool, bool] | None:
-    """Return (name, param_count, is_exported, has_block) if line starts a TS/JS function."""
-    fn_match = _TS_FUNC_RE.match(line)
+def _ts_match_top_func(
+    code_lines: Sequence[str], idx: int
+) -> tuple[str, int, bool, int | None] | None:
+    sig, sig_end = _joined_signature(code_lines, idx)
+    if sig.rstrip().endswith("=>") and sig_end + 1 < len(code_lines):
+        sig_end += 1
+        sig = f"{sig} {code_lines[sig_end]}"
+    fn_match = _TS_FUNC_RE.match(sig)
     if fn_match:
-        return fn_match.group(2), _count_params(fn_match.group(3)), bool(fn_match.group(1)), True
-    arr_match = _TS_ARROW_BLOCK_RE.match(line)
+        return fn_match.group(2), _count_params(fn_match.group(3)), bool(fn_match.group(1)), None
+    arr_match = _TS_ARROW_BLOCK_RE.match(sig)
     if arr_match:
         params = (
             arr_match.group(3) if arr_match.group(3) is not None else (arr_match.group(4) or "")
         )
-        return arr_match.group(2), _count_params(params), bool(arr_match.group(1)), True
-    expr_match = _TS_ARROW_EXPR_RE.match(line)
+        return arr_match.group(2), _count_params(params), bool(arr_match.group(1)), None
+    expr_match = _TS_ARROW_EXPR_RE.match(sig)
     if expr_match:
         params = (
             expr_match.group(3) if expr_match.group(3) is not None else (expr_match.group(4) or "")
         )
-        return expr_match.group(2), _count_params(params), bool(expr_match.group(1)), False
+        return expr_match.group(2), _count_params(params), bool(expr_match.group(1)), sig_end
     return None
 
 
@@ -1289,13 +1310,13 @@ def _ts_extract_symbols(
                 symbols.extend(methods)
                 idx = end_idx + 1
                 continue
-            fn_info = _ts_match_top_func(line)
+            fn_info = _ts_match_top_func(code_lines, idx)
             if fn_info is not None:
-                name, params, is_exported, has_block = fn_info
+                name, params, is_exported, expr_end = fn_info
                 end_idx = (
                     _find_signature_block_end(code_lines, idx, angle_generics=True)
-                    if has_block
-                    else idx
+                    if expr_end is None
+                    else expr_end
                 )
                 symbols.append(
                     _ts_build_symbol(
@@ -1449,7 +1470,7 @@ def _go_match_top_symbol(
     raw_lines: Sequence[str],
     idx: int,
 ) -> tuple[SymbolMetrics | None, int, str]:
-    line = code_lines[idx]
+    line, _ = _joined_signature(code_lines, idx)
     m_match = _GO_METHOD_RE.match(line)
     if m_match:
         receiver, name, params = m_match.group(1), m_match.group(2), m_match.group(3)

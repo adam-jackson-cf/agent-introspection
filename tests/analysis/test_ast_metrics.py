@@ -525,3 +525,59 @@ def test_signature_type_braces_do_not_end_function_body(
     sym = next(s for s in v1.symbols if s.qualified_name == name)
     assert sym.end_line == end_line
     assert name in {d.qualified_name for d in diff_file_snapshots(v1, v2)}
+
+
+@pytest.mark.parametrize(
+    ("path", "template", "name", "span"),
+    [
+        (
+            "web/calc.ts",
+            "export function calc(\n  a: number,\n  b: number,\n): number {{\n"
+            "  return a + b + {body};\n}}\n",
+            "calc",
+            (2, 1, 6),
+        ),
+        (
+            "web/calc.ts",
+            "export const calc = async (\n  a: number,\n  b: number,\n) => {{\n"
+            "  return a + b + {body};\n}};\n",
+            "calc",
+            (2, 1, 6),
+        ),
+        (
+            "web/calc.js",
+            "const calc = (\n  a,\n  b,\n) =>\n  a + b + {body};\nconst after = 1;\n",
+            "calc",
+            (2, 1, 5),
+        ),
+        (
+            "web/calc.ts",
+            "class Calc {{\n  run(\n    a: number,\n    b: number,\n  ): number {{\n"
+            "    return a + b + {body};\n  }}\n}}\n",
+            "Calc.run",
+            (2, 2, 7),
+        ),
+        (
+            "pkg/calc.go",
+            "package p\n\nfunc Calc(\n\ta int,\n\tb int,\n) (int, error) {{\n"
+            "\treturn a + b + {body}, nil\n}}\n",
+            "Calc",
+            (2, 3, 8),
+        ),
+        (
+            "pkg/calc.go",
+            "package p\n\nfunc (c *Calc) Run(\n\ta int,\n\tb int,\n) int {{\n"
+            "\treturn a + b + {body}\n}}\n",
+            "Calc.Run",
+            (2, 3, 8),
+        ),
+    ],
+)
+def test_multiline_signatures_are_extracted_and_diffed(
+    path: str, template: str, name: str, span: tuple[int, int, int]
+) -> None:
+    v1 = analyze_source(path, template.format(body="1"))
+    v2 = analyze_source(path, template.format(body="2"))
+    sym = next(s for s in v1.symbols if s.qualified_name == name)
+    assert (sym.param_count, sym.start_line, sym.end_line) == span
+    assert name in {d.qualified_name for d in diff_file_snapshots(v1, v2)}
