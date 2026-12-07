@@ -1,7 +1,14 @@
+import {
+  TREND_STATE_LABELS,
+  type BucketClass,
+  type TrendState,
+  type VerifyDepth,
+  type WindowMode,
+} from "./contracts";
 import { HARNESSES, HARNESS_LABEL, type Harness } from "./harnesses.generated";
 import { EFFORT_TOKENS, HARNESS_TOKENS, PART_TOKENS } from "./tokens";
 
-export { HARNESS_LABEL };
+export { HARNESS_LABEL, TREND_STATE_LABELS };
 
 export const HARNESS_COLOR = Object.fromEntries(
   HARNESSES.map((harness, index) => [harness, HARNESS_TOKENS[index]]),
@@ -83,6 +90,94 @@ export const fmtSeconds = (value: number | null) => {
   if (value >= 59.5) return `${(value / 60).toFixed(1)} min`;
   return `${value.toFixed(value >= 9.95 ? 0 : 1)} s`;
 };
+
+const sentenceFromToken = (raw: string): string => {
+  const spaced = raw.replaceAll("_", " ").trim();
+  if (spaced === "") return "—";
+  return spaced[0]!.toUpperCase() + spaced.slice(1).toLowerCase();
+};
+
+export const TREND_STATE_MARKS: Record<TrendState, string> = {
+  improving_resolved: "✓",
+  improving_partial: "↓",
+  persistent_flat: "→",
+  worsening_emerging: "↑",
+  episodic_spike: "▲",
+  insufficient_history: "○",
+};
+
+export const trendStateLabel = (value: unknown): string => {
+  const key = String(value ?? "");
+  return key in TREND_STATE_LABELS
+    ? TREND_STATE_LABELS[key as TrendState]
+    : sentenceFromToken(key);
+};
+
+export const BUCKET_CLASS_LABELS: Record<BucketClass, string> = {
+  code_repo: "Code repository",
+  config_tooling: "Config and tooling",
+  docs_planning: "Docs and planning",
+  eval_sandbox: "Evaluation sandbox",
+  scratch_tmp: "Scratch and temp",
+  automated_bot: "Automated bot",
+  personal_chat: "Personal chat",
+  system_memory: "System memory",
+  unattributed: "Unattributed",
+};
+
+export const bucketClassLabel = (value: unknown): string => {
+  const key = String(value ?? "");
+  return key in BUCKET_CLASS_LABELS
+    ? BUCKET_CLASS_LABELS[key as BucketClass]
+    : sentenceFromToken(key);
+};
+
+export const VERIFY_DEPTH_LABELS: Record<VerifyDepth, string> = {
+  V_GREEN_FULL_GATE: "Full gate green",
+  V_GREEN_UNIT: "Unit tests green",
+  V_GREEN_TYPECHECK: "Type check green",
+  V_LINT_ONLY: "Lint only",
+  V_CI_REMOTE: "Remote CI",
+  V_RED: "Failed verification",
+  V_STALE: "Stale verification",
+  V_NONE: "No verification",
+};
+
+export const verifyDepthLabel = (value: unknown): string => {
+  const key = String(value ?? "");
+  return key in VERIFY_DEPTH_LABELS
+    ? VERIFY_DEPTH_LABELS[key as VerifyDepth]
+    : sentenceFromToken(key);
+};
+
+export const WINDOW_MODE_LABELS: Record<WindowMode, string> = {
+  calendar: "Calendar days",
+  active: "Active days",
+};
+
+export const windowModeLabel = (value: unknown): string => {
+  const key = String(value ?? "");
+  return key in WINDOW_MODE_LABELS
+    ? WINDOW_MODE_LABELS[key as WindowMode]
+    : sentenceFromToken(key);
+};
+
+const usdWhole = new Intl.NumberFormat("en", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export const fmtUsd = (value: number | null): string => {
+  if (value === null) return "—";
+  const abs = Math.abs(value);
+  if (abs > 0 && abs < 0.01) return `$${value.toFixed(4)}`;
+  return usdWhole.format(value);
+};
+
+export const fmtRatio = (value: number | null): string =>
+  value === null ? "—" : `${value.toFixed(2)}×`;
 
 export const orDash = (value: unknown): string => String(value ?? "") || "—";
 

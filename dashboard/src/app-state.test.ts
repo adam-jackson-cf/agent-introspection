@@ -1,12 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionResponse } from "./contracts";
+import type {
+  FacetsResponse,
+  SessionResponse,
+  ViewResponse,
+} from "./contracts";
 import {
+  EMPTY_FACETS,
+  fetchFacets,
   fetchRegistry,
   matchingSession,
+  matchingView,
   registryUrl,
   visibleFailure,
 } from "./app-data";
 import {
+  ALL_TIME_DAYS,
+  DEFAULT_DAYS,
   apiQuery,
   filterQuery,
   lastDays,
@@ -14,7 +23,17 @@ import {
   readFilters,
   sessionQuery,
 } from "./app-state";
-import { fmtSeconds, maybe } from "./format";
+import {
+  bucketClassLabel,
+  fmtRatio,
+  fmtSeconds,
+  fmtUsd,
+  maybe,
+  trendStateLabel,
+  verifyDepthLabel,
+  windowModeLabel,
+} from "./format";
+import { NAV_STAGES, readLocation, stageOfLocation } from "./routes";
 
 const WEEK = {
   start: "2026-09-24T12:00:00.000Z",
@@ -164,5 +183,157 @@ describe("formatters", () => {
     expect(maybe("0")).toBe(0);
     expect(maybe("42.5")).toBe(42.5);
     expect(maybe(-3)).toBe(-3);
+  });
+
+  test("Dashboard v2 human label and currency/ratio formatters never leak raw snake_case", () => {
+    expect(trendStateLabel("worsening_emerging")).toBe("Worsening (emerging)");
+    expect(trendStateLabel("insufficient_history")).toBe(
+      "Insufficient history",
+    );
+    expect(bucketClassLabel("code_repo")).toBe("Code repository");
+    expect(bucketClassLabel("eval_sandbox")).toBe("Evaluation sandbox");
+    expect(verifyDepthLabel("V_GREEN_FULL_GATE")).toBe("Full gate green");
+    expect(verifyDepthLabel("V_NONE")).toBe("No verification");
+    expect(windowModeLabel("calendar")).toBe("Calendar days");
+    expect(windowModeLabel("active")).toBe("Active days");
+    expect(fmtUsd(null)).toBe("—");
+    expect(fmtUsd(0.0042)).toBe("$0.0042");
+    expect(fmtUsd(123.4)).toBe("$123.40");
+    expect(fmtRatio(null)).toBe("—");
+    expect(fmtRatio(1.5)).toBe("1.50×");
+  });
+});
+
+describe("Dashboard v2 URL filters, facets, and routing", () => {
+  test("round-trips 14d default, 180d, all-time, bucket_class, project_bucket, and window_mode", () => {
+    const def = readFilters("", "/overview");
+    expect(def.range).toBe(DEFAULT_DAYS);
+    expect(def.window_mode).toBe("calendar");
+
+    const parsed = readFilters(
+      "?range=180&harness=claude-code&bucket_class=code_repo&project_bucket=agent-introspection&window_mode=active",
+      "/overview",
+    );
+    expect(parsed.range).toBe(180);
+    expect(presetFor(parsed)).toBe("Last 180 days");
+    expect(parsed.bucket_class).toBe("code_repo");
+    expect(parsed.project_bucket).toBe("agent-introspection");
+    expect(parsed.window_mode).toBe("active");
+
+    const qs = filterQuery(parsed);
+    expect(qs.get("range")).toBe("180");
+    expect(qs.get("bucket_class")).toBe("code_repo");
+    expect(qs.get("project_bucket")).toBe("agent-introspection");
+    expect(qs.get("window_mode")).toBe("active");
+
+    const api = apiQuery(parsed);
+    expect(api.get("project_bucket")).toBe("agent-introspection");
+    expect(api.get("bucket_class")).toBe("code_repo");
+    expect(api.get("window_mode")).toBe("active");
+
+    const allTime = readFilters("?range=all", "/cost");
+    expect(allTime.range).toBe(ALL_TIME_DAYS);
+    expect(presetFor(allTime)).toBe("All time");
+    expect(filterQuery(allTime).get("range")).toBe("all");
+  });
+
+  test("matchingView rejects responses with different bucket, class, or window_mode", () => {
+    const overviewLoc = readLocation("/overview", "");
+    const baseFilters = {
+      ...WEEK,
+      bucket_class: "code_repo" as const,
+      project_bucket: "repo-a",
+      window_mode: "active" as const,
+    };
+    const response = {
+      view: "overview",
+      filters: baseFilters,
+      queriedAt: "2026-10-01T00:00:00Z",
+      elapsedMs: 10,
+      timings: { registryMs: 1, routeCountsMs: 1, sqlMs: 8 },
+      asOf: null,
+      data: {},
+      errors: {},
+      thresholds: { minRateN: 20 },
+      contributions: {},
+    } as ViewResponse;
+    expect(matchingView(overviewLoc, response, baseFilters)).toBe(response);
+    expect(
+      matchingView(overviewLoc, response, {
+        ...baseFilters,
+        project_bucket: "repo-b",
+      }),
+    ).toBeNull();
+    expect(
+      matchingView(overviewLoc, response, {
+        ...baseFilters,
+        window_mode: "calendar",
+      }),
+    ).toBeNull();
+  });
+
+  test("fetchFacets parses valid payloads and degrades gracefully on failure", async () => {
+    const valid: FacetsResponse = {
+      queriedAt: "2026-10-01T00:00:00Z",
+      buckets: [
+        {
+          project_bucket: "agent-introspection",
+          bucket_class: "code_repo",
+          tasks: 42,
+          active_days: 10,
+          cost_usd: 12.5,
+        },
+      ],
+      bucket_classes: [
+        { bucket_class: "code_repo", buckets: 1, tasks: 42, cost_usd: 12.5 },
+      ],
+    };
+    const loaded = await fetchFacets(
+      0,
+      new AbortController().signal,
+      async () => valid,
+    );
+    expect(loaded).toEqual(valid);
+
+    const fallback = await fetchFacets(
+      0,
+      new AbortController().signal,
+      async () => {
+        throw new Error("network down");
+      },
+    );
+    expect(fallback).toEqual(EMPTY_FACETS);
+  });
+
+  test("readLocation defaults '/' to overview and maps all 4 stages and legacy routes", () => {
+    expect(NAV_STAGES.map((stage) => stage.title)).toEqual([
+      "Overview",
+      "Themes",
+      "Actions",
+      "Reference",
+    ]);
+    const landing = readLocation("/", "");
+    expect(landing.kind).toBe("view");
+    if (landing.kind === "view") expect(landing.view.id).toBe("overview");
+    expect(stageOfLocation(landing).id).toBe("overview");
+
+    const verification = readLocation("/verification", "");
+    expect(stageOfLocation(verification).id).toBe("themes");
+
+    const cost = readLocation("/cost", "");
+    expect(stageOfLocation(cost).id).toBe("themes");
+
+    const actions = readLocation("/interventions", "");
+    expect(stageOfLocation(actions).id).toBe("actions");
+
+    const pipeline = readLocation("/pipeline", "");
+    expect(stageOfLocation(pipeline).id).toBe("reference");
+
+    const coverage = readLocation("/pipeline/coverage", "");
+    expect(coverage.kind).toBe("view");
+    expect(stageOfLocation(coverage).id).toBe("reference");
+
+    const glossary = readLocation("/glossary", "");
+    expect(stageOfLocation(glossary).id).toBe("reference");
   });
 });

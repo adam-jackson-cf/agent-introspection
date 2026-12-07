@@ -1,11 +1,16 @@
-import type {
-  Features,
-  Filters,
-  Harness,
-  Registry,
-  SessionResponse,
-  ViewPath,
-  ViewResponse,
+import {
+  BUCKET_CLASSES,
+  WINDOW_MODES,
+  type BucketClass,
+  type FacetsResponse,
+  type Features,
+  type Filters,
+  type Harness,
+  type Registry,
+  type SessionResponse,
+  type ViewPath,
+  type ViewResponse,
+  type WindowMode,
 } from "./contracts";
 import {
   HarnessSelector,
@@ -14,7 +19,14 @@ import {
   isPlainClick,
 } from "./components";
 import { PRESETS, fromInput, presetFor, toInput } from "./app-state";
-import { groupOf, NAV_GROUPS, VIEWS, type Location } from "./routes";
+import { bucketClassLabel, windowModeLabel } from "./format";
+import {
+  groupOf,
+  NAV_STAGES,
+  stageOfLocation,
+  VIEWS,
+  type Location,
+} from "./routes";
 import Glossary from "./views/Glossary";
 import Session from "./views/Session";
 
@@ -43,23 +55,55 @@ function NavLink(props: {
   );
 }
 
-export function ViewNav(props: {
+export function StageNav(props: {
   location: Location;
   filters: Filters;
-  viewHref: (id: ViewPath) => string;
+  viewHref: (id: ViewPath, next?: Filters) => string;
   navigate: Navigate;
 }) {
   const { location, filters, viewHref, navigate } = props;
+  const activeStage = stageOfLocation(location);
+  return (
+    <nav className="stage-nav" aria-label="Diagnostic stages">
+      {NAV_STAGES.map((stage) => {
+        const current = stage.id === activeStage.id;
+        const href = viewHref(stage.defaultPath);
+        return (
+          <a
+            key={stage.id}
+            className={`stage-tab${current ? " active" : ""}`}
+            href={href}
+            aria-current={current ? "page" : undefined}
+            onClick={(event) => {
+              if (!isPlainClick(event)) return;
+              event.preventDefault();
+              navigate(href, filters);
+            }}
+          >
+            {stage.title}
+          </a>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function ViewNav(props: {
+  location: Location;
+  filters: Filters;
+  viewHref: (id: ViewPath, next?: Filters) => string;
+  navigate: Navigate;
+}) {
+  const { location, filters, viewHref, navigate } = props;
+  const activeStage = stageOfLocation(location);
   const current = location.kind === "view" ? location.view.id : null;
-  const groups = NAV_GROUPS.map((group) => (
-    <div
-      className="nav-group"
-      key={group.title}
-      role="group"
-      aria-label={group.title}
-    >
-      <div className="nav-group-title">{group.title}</div>
-      {VIEWS.filter((view) => group.views.includes(view.id)).map((view) => (
+  const stageViews = activeStage.views
+    .map((id) => VIEWS.find((view) => view.id === id))
+    .filter((view): view is (typeof VIEWS)[number] => view !== undefined);
+  return (
+    <div className="nav-group" role="group" aria-label={activeStage.title}>
+      <div className="nav-group-title">{activeStage.title}</div>
+      {stageViews.map((view) => (
         <NavLink
           key={view.id}
           title={view.title}
@@ -68,27 +112,21 @@ export function ViewNav(props: {
           onOpen={() => navigate(viewHref(view.id), filters)}
         />
       ))}
-    </div>
-  ));
-  return (
-    <>
-      {groups}
-      <div className="nav-group" role="group" aria-label="Reference">
-        <div className="nav-group-title">Reference</div>
+      {activeStage.includesGlossary && (
         <NavLink
           title="Glossary"
           current={location.kind === "glossary"}
           href={viewHref("glossary")}
           onOpen={() => navigate(viewHref("glossary"), filters)}
         />
-      </div>
-    </>
+      )}
+    </div>
   );
 }
 
 export function Sidebar({ nav }: { nav: React.ReactNode }) {
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" data-zone="nav">
       <div className="brand">
         <span className="mark" />
         Agent <span>introspection</span>
@@ -96,46 +134,51 @@ export function Sidebar({ nav }: { nav: React.ReactNode }) {
       <nav aria-label="Views">{nav}</nav>
       <p className="note">
         One definition per signal for every harness. Harnesses are never ranked;
-        each panel's notes say how each producer reaches the signal.
+        each panel&apos;s notes say how each producer reaches the signal.
       </p>
     </aside>
   );
 }
 
 export function Topbar(props: {
+  stageTitle: string;
   title: string;
   parent?: { title: string; href: string; onOpen: () => void } | undefined;
+  stages: React.ReactNode;
   nav: React.ReactNode;
   onRefresh: () => void;
 }) {
   const { parent } = props;
   return (
     <>
-      <header className="topbar">
-        <div className="crumb">
-          Views /{" "}
-          {parent && (
-            <>
-              <a
-                href={parent.href}
-                onClick={(event) => {
-                  if (!isPlainClick(event)) return;
-                  event.preventDefault();
-                  parent.onOpen();
-                }}
-              >
-                {parent.title}
-              </a>{" "}
-              /{" "}
-            </>
-          )}
-          <b>{props.title}</b>
+      <header className="topbar" data-zone="nav">
+        {props.stages}
+        <div className="topbar-right">
+          <div className="crumb">
+            {props.stageTitle} /{" "}
+            {parent && (
+              <>
+                <a
+                  href={parent.href}
+                  onClick={(event) => {
+                    if (!isPlainClick(event)) return;
+                    event.preventDefault();
+                    parent.onOpen();
+                  }}
+                >
+                  {parent.title}
+                </a>{" "}
+                /{" "}
+              </>
+            )}
+            <b>{props.title}</b>
+          </div>
+          <button className="refresh" onClick={props.onRefresh}>
+            ↻ Refresh
+          </button>
         </div>
-        <button className="refresh" onClick={props.onRefresh}>
-          ↻ Refresh
-        </button>
       </header>
-      <nav className="mobile-nav" aria-label="Views">
+      <nav className="mobile-nav" aria-label="Views" data-zone="nav">
         {props.nav}
       </nav>
     </>
@@ -205,7 +248,7 @@ export function PageHead(props: {
 }) {
   const { location, title, heading, loading, failure, viewResponse } = props;
   return (
-    <div className="head">
+    <div className="head" data-zone="header">
       <div>
         <div className="eyebrow">
           {location.kind === "view" && !location.detail
@@ -269,17 +312,121 @@ function CustomRange(props: {
   );
 }
 
+function BucketClassSelect(props: {
+  value: BucketClass | "";
+  facets: FacetsResponse;
+  onChange: (value: BucketClass | "") => void;
+}) {
+  const { value, facets, onChange } = props;
+  const counts = new Map(
+    facets.bucket_classes.map((entry) => [entry.bucket_class, entry.tasks]),
+  );
+  return (
+    <div className="filter">
+      <label htmlFor="bucket-class">Bucket class</label>
+      <select
+        id="bucket-class"
+        value={value}
+        onChange={(event) => onChange(event.target.value as BucketClass | "")}
+      >
+        <option value="">All classes</option>
+        {BUCKET_CLASSES.map((cls) => {
+          const count = counts.get(cls);
+          return (
+            <option key={cls} value={cls}>
+              {bucketClassLabel(cls)}
+              {count !== undefined ? ` (${count})` : ""}
+            </option>
+          );
+        })}
+      </select>
+    </div>
+  );
+}
+
+function ProjectBucketSelect(props: {
+  value: string;
+  bucketClass: BucketClass | "";
+  facets: FacetsResponse;
+  onChange: (value: string) => void;
+}) {
+  const { value, bucketClass, facets, onChange } = props;
+  const visible = facets.buckets.filter(
+    (entry) => bucketClass === "" || entry.bucket_class === bucketClass,
+  );
+  const hasCurrent =
+    value !== "" && visible.some((entry) => entry.project_bucket === value);
+  return (
+    <div className="filter">
+      <label htmlFor="project-bucket">Project bucket</label>
+      <select
+        id="project-bucket"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">All buckets</option>
+        {value !== "" && !hasCurrent && <option value={value}>{value}</option>}
+        {visible.map((entry) => (
+          <option key={entry.project_bucket} value={entry.project_bucket}>
+            {entry.project_bucket}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function WindowModeSelect(props: {
+  value: WindowMode;
+  onChange: (value: WindowMode) => void;
+}) {
+  return (
+    <div className="filter">
+      <label htmlFor="window-mode">Window mode</label>
+      <select
+        id="window-mode"
+        value={props.value}
+        onChange={(event) => props.onChange(event.target.value as WindowMode)}
+      >
+        {WINDOW_MODES.map((mode) => (
+          <option key={mode} value={mode}>
+            {windowModeLabel(mode)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function FilterBar(props: {
   filters: Filters;
   harnesses: readonly Harness[];
+  facets: FacetsResponse;
   custom: boolean;
   setCustom: (custom: boolean) => void;
   setRange: (days: number) => void;
   change: (next: Filters) => void;
 }) {
-  const { filters, harnesses, custom, setCustom, setRange, change } = props;
+  const { filters, harnesses, facets, custom, setCustom, setRange, change } =
+    props;
+  const bucketClass = filters.bucket_class ?? "";
+  const projectBucket = filters.project_bucket ?? "";
+  const handleClassChange = (nextClass: BucketClass | "") => {
+    const keepBucket =
+      nextClass === "" ||
+      facets.buckets.some(
+        (entry) =>
+          entry.project_bucket === projectBucket &&
+          entry.bucket_class === nextClass,
+      );
+    change({
+      ...filters,
+      bucket_class: nextClass || undefined,
+      project_bucket: keepBucket ? filters.project_bucket : undefined,
+    });
+  };
   return (
-    <div className="filters" aria-label="Filters">
+    <div className="filters" aria-label="Filters" data-zone="filters">
       <div className="filter">
         <label htmlFor="range">Time range · UTC</label>
         <select
@@ -299,6 +446,10 @@ export function FilterBar(props: {
           <CustomRange filters={filters} change={change} />
         )}
       </div>
+      <WindowModeSelect
+        value={filters.window_mode ?? "calendar"}
+        onChange={(window_mode) => change({ ...filters, window_mode })}
+      />
       <div className="filter-group">
         <HarnessSelector
           value={filters.harness}
@@ -313,6 +464,19 @@ export function FilterBar(props: {
           </p>
         </InfoPopover>
       </div>
+      <BucketClassSelect
+        value={bucketClass}
+        facets={facets}
+        onChange={handleClassChange}
+      />
+      <ProjectBucketSelect
+        value={projectBucket}
+        bucketClass={bucketClass}
+        facets={facets}
+        onChange={(value) =>
+          change({ ...filters, project_bucket: value || undefined })
+        }
+      />
     </div>
   );
 }
@@ -393,7 +557,7 @@ export function PageBody(props: {
   registry: Registry | null;
   filters: Filters;
   sessionHref: (harness: string, session: string) => string;
-  viewHref: (id: ViewPath) => string;
+  viewHref: (id: ViewPath, next?: Filters) => string;
   navigate: Navigate;
   viewResponse: ViewResponse | null;
   sessionResponse: SessionResponse | null;

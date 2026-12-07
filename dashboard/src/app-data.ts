@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  FacetsResponse,
   Filters,
   Registry,
   SessionResponse,
@@ -8,6 +9,7 @@ import type {
 import {
   apiQuery,
   getJson,
+  isFacetsResponse,
   isRegistry,
   isViewResponse,
   readFilters,
@@ -48,6 +50,18 @@ const requestUrl = (location: Location, filters: Filters) => {
 
 const isAbort = (error: Error) => error.name === "AbortError";
 
+const filterKey = (filters: Filters): string =>
+  [
+    filters.start,
+    filters.end,
+    filters.harness,
+    filters.project_bucket ?? "",
+    filters.bucket_class ?? "",
+    filters.window_mode ?? "calendar",
+  ].join("\0");
+
+const sameFilters = (a: Filters, b: Filters) => filterKey(a) === filterKey(b);
+
 export const matchingView = (
   location: Location,
   response: AppResponse | null,
@@ -57,9 +71,7 @@ export const matchingView = (
   response &&
   "view" in response &&
   response.view === location.view.id &&
-  response.filters.start === filters.start &&
-  response.filters.end === filters.end &&
-  response.filters.harness === filters.harness
+  sameFilters(response.filters, filters)
     ? response
     : null;
 
@@ -113,6 +125,44 @@ function useRegistry() {
   return { registry, registryFailure: failure, reload };
 }
 
+export const facetsUrl = (attempt: number) =>
+  attempt > 0 ? "/api/facets?refresh=1" : "/api/facets";
+
+export const EMPTY_FACETS: FacetsResponse = {
+  queriedAt: "",
+  buckets: [],
+  bucket_classes: [],
+};
+
+export async function fetchFacets(
+  attempt: number,
+  signal: AbortSignal,
+  load: typeof getJson = getJson,
+): Promise<FacetsResponse> {
+  try {
+    const body = await load(facetsUrl(attempt), signal);
+    return isFacetsResponse(body) ? body : EMPTY_FACETS;
+  } catch {
+    return EMPTY_FACETS;
+  }
+}
+
+function useFacets() {
+  const [facets, setFacets] = useState<FacetsResponse>(EMPTY_FACETS);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    void fetchFacets(attempt, abort.signal).then((body) => {
+      if (!abort.signal.aborted) setFacets(body);
+    });
+    return () => abort.abort();
+  }, [attempt]);
+  const reload = useCallback(() => {
+    setAttempt((count) => count + 1);
+  }, []);
+  return { facets, reloadFacets: reload };
+}
+
 export const REQUEST_TIMEOUT_MS = 120_000;
 const TIMEOUT_MESSAGE = `Query timed out after ${REQUEST_TIMEOUT_MS / 1000} s`;
 
@@ -143,6 +193,7 @@ export function useAppData(location: Location, filters: Filters) {
   const [viewFailure, setFailure] = useState("");
   const sequence = useRef(0);
   const { registry, registryFailure, reload: reloadRegistry } = useRegistry();
+  const { facets, reloadFacets } = useFacets();
   const failure = visibleFailure(registryFailure, viewFailure);
   const elapsedSeconds = useElapsed(loading);
 
@@ -198,15 +249,18 @@ export function useAppData(location: Location, filters: Filters) {
   const awaiting = loading && !viewResponse && !sessionResponse && !failure;
   const refresh = useCallback(() => {
     reloadRegistry();
+    reloadFacets();
     return load();
-  }, [reloadRegistry, load]);
+  }, [reloadRegistry, reloadFacets, load]);
   return {
     registry,
+    facets,
     loading,
     elapsedSeconds,
     failure,
     refresh,
     reloadRegistry,
+    reloadFacets,
     viewResponse,
     lastGoodView,
     awaiting,
