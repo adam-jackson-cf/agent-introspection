@@ -39,12 +39,18 @@ const fmtRate = (value: number | null, calls?: number): string =>
 const fmtRateCell = (value: number | null, calls: number): string =>
   value === null || calls < MIN_RATE_CALLS ? "—" : value.toFixed(0);
 
+const UNATTRIBUTED_RETRIES = "not attributable to project buckets";
+
 function retryRoute(row: Row): string {
   const harness = String(row["harness"]);
   if (harness.startsWith("codex"))
-    return `${fmtCount(num(row["attempts"]))} sampling attempts over ${fmtCount(num(row["steps"]))} steps`;
+    return maybe(row["attempts"]) === null
+      ? `sampling attempts ${UNATTRIBUTED_RETRIES}`
+      : `${fmtCount(num(row["attempts"]))} sampling attempts over ${fmtCount(num(row["steps"]))} steps`;
   if (harness === "oh-my-pi") return "auto-retry starts (activity hook)";
-  return `requests with attempt > 1 · ${fmtCount(num(row["failed_attempts"]))} failed attempts · ${fmtCount(num(row["exhausted"]))} exhausted`;
+  return maybe(row["failed_attempts"]) === null
+    ? `requests with attempt > 1 · failed and exhausted attempts ${UNATTRIBUTED_RETRIES}`
+    : `requests with attempt > 1 · ${fmtCount(num(row["failed_attempts"]))} failed attempts · ${fmtCount(num(row["exhausted"]))} exhausted`;
 }
 
 function dailyByDay(daily: Row[]): { errors: Row[]; ttft: Row[] } {
@@ -189,7 +195,9 @@ function providerModel(data: Record<string, Row[]>) {
         extra: row["extra"],
         route: retryRoute(row),
       })),
-    extraAttempts: num(retryAll.find(isAll)?.["extra"]),
+    extraAttempts: retryAll.some(isAll)
+      ? maybe(retryAll.find(isAll)!["extra"])
+      : 0,
     errorDaily: daily.errors,
     ttftDaily: daily.ttft,
     throughputDaily,
@@ -215,7 +223,7 @@ function windowRateDetail(tp: Row): string {
 function GlanceSection(props: {
   all: Row;
   throughput: Row;
-  extraAttempts: number;
+  extraAttempts: number | null;
   disconnectsShown: boolean;
 }) {
   const { all, throughput, extraAttempts, disconnectsShown } = props;
@@ -248,7 +256,11 @@ function GlanceSection(props: {
         <Kpi
           title="Retries"
           value={fmtCount(extraAttempts)}
-          detail="attempts beyond the first per logical call"
+          detail={
+            extraAttempts === null
+              ? `unavailable: some harness retries are ${UNATTRIBUTED_RETRIES}`
+              : "attempts beyond the first per logical call"
+          }
           signals={["provider.retries"]}
           source="retries"
         />
@@ -420,7 +432,7 @@ function ErrorsSection(props: {
               key: "extra",
               label: "Extra attempts",
               numeric: true,
-              render: (row) => fmtCount(num(row["extra"])),
+              render: (row) => fmtCount(maybe(row["extra"])),
             },
             { key: "route", label: "Measured as" },
           ]}
