@@ -492,3 +492,21 @@ def test_extract_repo_commits_end_to_end(tmp_path: Path) -> None:
         until="2026-10-05T23:59:59Z",
     )
     assert {c["commit_sha"] for c in windowed["commits"]} == {shas["c4"], shas["c5"]}
+
+
+@pytest.mark.boundary
+def test_extract_reports_assertion_removal_in_unittest_testcase(tmp_path: Path) -> None:
+    repo = tmp_path / "unittest-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Test Author")
+    _git(repo, "config", "user.email", "test@example.com")
+    header = "import unittest\n\n\nclass WidgetTests(unittest.TestCase):\n    def test_one(self):\n"
+    _write(repo, "tests/test_widget.py", header + "        self.assertEqual(1, 1)\n")
+    _commit(repo, "test: add widget test", "2026-10-01T10:00:00Z")
+    _write(repo, "tests/test_widget.py", header + "        pass\n")
+    weakened = _commit(repo, "test: weaken widget test", "2026-10-02T10:00:00Z")
+
+    result = extract_repo_commits(repo, "sample-bucket")
+    delta = next(t for t in result["test_deltas"] if t["commit_sha"] == weakened)
+    assert (delta["delta_assertion_count"], delta["delta_zero_assertion_tests"]) == (-1, 1)

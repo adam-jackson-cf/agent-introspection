@@ -760,19 +760,45 @@ def _py_test_func_stats(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int
     return assertions, control_flow, fixture_params
 
 
+def _py_testcase_aliases(tree: ast.Module) -> frozenset[str]:
+    return frozenset(
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name.endswith("TestCase")
+    )
+
+
+def _py_is_testcase_class(cls: ast.ClassDef, aliases: frozenset[str]) -> bool:
+    for base in cls.bases:
+        _, name = _py_call_name(base)
+        if name.endswith("TestCase") or name in aliases:
+            return True
+    return False
+
+
 def _py_collect_test_funcs(tree: ast.Module) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
     tests: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    aliases = _py_testcase_aliases(tree)
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith(
             "test_"
         ):
             tests.append(stmt)
-        elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
-            for child in stmt.body:
-                if isinstance(
-                    child, (ast.FunctionDef, ast.AsyncFunctionDef)
-                ) and child.name.startswith("test_"):
-                    tests.append(child)
+        elif isinstance(stmt, ast.ClassDef):
+            if _py_is_testcase_class(stmt, aliases):
+                prefix = "test"
+            elif stmt.name.startswith("Test"):
+                prefix = "test_"
+            else:
+                continue
+            tests.extend(
+                child
+                for child in stmt.body
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and child.name.startswith(prefix)
+            )
     return tests
 
 
@@ -1133,22 +1159,26 @@ def _score_brace_line(
     return False
 
 
+def _brace_body_start(
+    code_lines: Sequence[str], start_idx: int, *, angle_generics: bool
+) -> tuple[int, int] | None:
+    opener = _find_body_open(code_lines, start_idx, angle_generics=angle_generics)
+    return None if opener is None else (opener[0], opener[1] + 1)
+
+
 def _analyze_brace_body(
     code_lines: Sequence[str],
-    start_idx: int,
+    body_start: tuple[int, int] | None,
     end_idx: int,
     *,
     count_ternary: bool,
-    body_col: int | None = None,
 ) -> _BraceMetrics:
     metrics = _BraceMetrics()
+    if body_start is None or body_start[0] > end_idx:
+        return metrics
+    start_idx, body_col = body_start
     stack: list[bool] = []
     control_depth = 0
-    if body_col is None:
-        open_pos = code_lines[start_idx].find("{") if start_idx <= end_idx else -1
-        if open_pos < 0:
-            return metrics
-        body_col = open_pos + 1
     for idx in range(start_idx, end_idx + 1):
         line = code_lines[idx][body_col:] if idx == start_idx else code_lines[idx]
         is_control = _score_brace_line(line, control_depth, metrics, count_ternary=count_ternary)
@@ -1200,11 +1230,8 @@ def _ts_build_symbol(
 ) -> SymbolMetrics:
     qname, kind, start_idx, end_idx, param_count, is_exported = header
     if expr_body is None:
-        body = _analyze_brace_body(code_lines, start_idx, end_idx, count_ternary=True)
-    else:
-        body = _analyze_brace_body(
-            code_lines, expr_body[0], end_idx, count_ternary=True, body_col=expr_body[1]
-        )
+        expr_body = _brace_body_start(code_lines, start_idx, angle_generics=True)
+    body = _analyze_brace_body(code_lines, expr_body, end_idx, count_ternary=True)
     code_slice = code_lines[start_idx : end_idx + 1]
     comment_slice = comment_lines[start_idx : end_idx + 1]
     return SymbolMetrics(
@@ -1593,7 +1620,12 @@ def _go_build_symbol(
     header: tuple[str, str, int, int, int, bool],
 ) -> SymbolMetrics:
     qname, kind, start_idx, end_idx, param_count, is_exported = header
-    body = _analyze_brace_body(code_lines, start_idx, end_idx, count_ternary=False)
+    body = _analyze_brace_body(
+        code_lines,
+        _brace_body_start(code_lines, start_idx, angle_generics=False),
+        end_idx,
+        count_ternary=False,
+    )
     code_slice = code_lines[start_idx : end_idx + 1]
     comment_slice = comment_lines[start_idx : end_idx + 1]
     return SymbolMetrics(
