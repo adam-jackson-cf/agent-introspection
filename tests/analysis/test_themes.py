@@ -808,3 +808,27 @@ def test_unknown_tool_outcomes_are_not_counted_as_failures() -> None:
         for row in packets["TH-11"]["deterministic_tables"]["env_error_breakdown"]
     }
     assert env_counts["env_missing"] == 1
+
+
+def test_th07_unlabelled_recent_tasks_do_not_read_as_resolved() -> None:
+    start = date(2026, 9, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(56):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        for n in range(4):
+            tasks.append({
+                "task_id": f"t{day_idx}-{n}",
+                "start_day": day,
+                "friction_target_next": "assistant",
+                "corrected_next": (1 if n < 2 else 0) if day_idx < 42 else None,
+            })
+    pkt = themes.build_theme_packet("TH-07", themes.BucketData(project_bucket="demo", tasks=tasks))
+    gate = pkt["ae19_gate"]
+    assert gate["trend_state"] != "improving_resolved"
+    assert gate["priority_route"] != "replicate_lever_no_fix"
+    assert gate["active_days"] == 42
+    assert gate["total_tasks"] == 168
+    rates = pkt["deterministic_tables"]["v2_label_rates"]
+    assert rates["total_tasks"] == 224
+    assert rates["correction_labelled_tasks"] == 168
+    assert rates["correction_rate"] == pytest.approx(0.5)

@@ -100,6 +100,11 @@ def _rate(numerator: float, denominator: float) -> float | None:
     return round(numerator / denominator, 4)
 
 
+def _correction_rate(rows: Sequence[Mapping[str, Any]]) -> float | None:
+    known = [r for r in rows if r.get("corrected_next") is not None]
+    return _rate(sum(1 for r in known if _bool(r.get("corrected_next"))), len(known))
+
+
 def _median(values: Sequence[float]) -> float | None:
     clean = [v for v in values if math.isfinite(v)]
     if not clean:
@@ -232,9 +237,7 @@ def _build_th01(
             ),
             "errored_rate": _rate(sum(1 for r in rows if _bool(r.get("errored"))), len(rows)),
             "abandoned_red_verify_count": sum(_int(r.get("abandoned_red_verify")) for r in rows),
-            "correction_rate": _rate(
-                sum(1 for r in rows if _bool(r.get("corrected_next"))), len(rows)
-            ),
+            "correction_rate": _correction_rate(rows),
         }
         for depth, rows in sorted(by_depth.items())
     ]
@@ -475,9 +478,7 @@ def _build_th04(
                 sum(_int(r.get("failed_tool_calls")) for r in rows),
                 sum(_int(r.get("tool_calls")) for r in rows),
             ),
-            "correction_rate": _rate(
-                sum(1 for r in rows if _bool(r.get("corrected_next"))), len(rows)
-            ),
+            "correction_rate": _correction_rate(rows),
             "median_duration_s": _median([_num(r.get("duration_seconds")) for r in rows]),
             "total_cost_usd": round(sum(_num(r.get("cost_usd")) for r in rows), 4),
         }
@@ -677,12 +678,14 @@ def _build_th07(
     assistant_cnt = target_counts["assistant"]
     env_cnt = target_counts["environment_or_tooling"]
     attributed_friction = assistant_cnt + env_cnt + target_counts["external_or_user"]
-    corrected = sum(1 for t in bucket.tasks if _bool(t.get("corrected_next")))
+    correction_known = [t for t in bucket.tasks if t.get("corrected_next") is not None]
+    corrected = sum(1 for t in correction_known if _bool(t.get("corrected_next")))
     tables = {
         "v2_label_rates": {
             "total_tasks": len(bucket.tasks),
+            "correction_labelled_tasks": len(correction_known),
             "correction_count": corrected,
-            "correction_rate": _rate(corrected, len(bucket.tasks)),
+            "correction_rate": _rate(corrected, len(correction_known)),
             "proactive_gap_flagged_rate": _rate(
                 sum(1 for s in proactive_scores if s >= 0.5), len(proactive_scores)
             ),
@@ -954,12 +957,8 @@ def _build_th10(
                 sum(1 for t in scope_tasks if _int(t.get("gate_bypasses")) > 0), len(scope_tasks)
             ),
             "post_edit_vcs_diff_rate": _rate(len(with_diff), len(scope_tasks)),
-            "with_diff_correction_rate": _rate(
-                sum(1 for t in with_diff if _bool(t.get("corrected_next"))), len(with_diff)
-            ),
-            "without_diff_correction_rate": _rate(
-                sum(1 for t in no_diff if _bool(t.get("corrected_next"))), len(no_diff)
-            ),
+            "with_diff_correction_rate": _correction_rate(with_diff),
+            "without_diff_correction_rate": _correction_rate(no_diff),
         },
         "hook_trigger_and_latency": hook_rows,
     }
