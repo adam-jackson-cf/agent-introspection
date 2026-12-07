@@ -503,6 +503,39 @@ describe("Cost view", () => {
     expect(partial).toContain("covers 2026-09-08 onward only");
     expect(partial).toContain("No tail sessions");
   });
+
+  test("surfaces tail_summary failure on the tail table and avoids fabricating zero sessions", () => {
+    const ctx: ViewContextValue = {
+      registry,
+      minRateN: 20,
+      contributions: {},
+      filters: baseFilters,
+      sessionHref: (harness, session) =>
+        `/session?harness=${harness}&session=${session}`,
+      viewHref: (id) => `/${id}`,
+      navigate: () => {},
+      errors: { tail_summary: "Code: 241. DB::Exception: Memory limit" },
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <Cost
+          data={{
+            kpi: [
+              { tasks: 10, active_days: 2, cost_usd: 15, cost_per_task: 1.5 },
+            ],
+            tail_summary: [],
+            tail_sessions: [],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("session count unavailable");
+    expect(html).not.toContain("0 distinct sessions");
+    expect(html).not.toContain("No tail sessions");
+    expect(
+      html.match(/Query failed\. Try a shorter range or retry\./g)?.length,
+    ).toBeGreaterThanOrEqual(2);
+  });
 });
 
 describe("Two-level navigation and filter bar", () => {

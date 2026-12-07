@@ -1665,3 +1665,28 @@ WHERE name LIKE 'Advisor:%'
     OR name LIKE 'invoke_agent Advisor:%'
     OR name LIKE 'judgment %'
     OR name = 'execute_tool advise';
+
+CREATE OR REPLACE VIEW introspection.codex_spawn_sessions AS
+SELECT
+    a.harness AS harness,
+    a.child_thread_id AS child_session_id,
+    argMin(a.parent_thread_id, a.ts) AS parent_session_id,
+    min(a.ts) AS spawn_ts
+FROM (
+    SELECT
+        harness,
+        attrs_string['sender_thread_id'] AS parent_thread_id,
+        coalesce(
+            nullIf(attrs_string['receiver_thread_id'], ''),
+            attrs_string['target_thread_id']
+        ) AS child_thread_id,
+        ts
+    FROM introspection.logs FINAL
+    WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+        AND event_name = 'codex.agent_communication'
+        AND attrs_string['kind'] = 'spawn'
+        AND attrs_string['sender_thread_id'] != ''
+        AND (attrs_string['receiver_thread_id'] != '' OR attrs_string['target_thread_id'] != '')
+) AS a
+WHERE a.child_thread_id != a.parent_thread_id
+GROUP BY a.harness, a.child_thread_id;
