@@ -279,6 +279,7 @@ def build_fault_linkage(
     telemetry_events: Sequence[Mapping[str, Any]],
     *,
     observation_cutoff: str,
+    telemetry_coverage_start: str | None,
 ) -> dict[str, Any]:
     """Run AE-16 forward fault linkage and cutoff-aware summary."""
     linkage_records = fault_linkage.link_faults(
@@ -290,10 +291,23 @@ def build_fault_linkage(
         linkage_records,
         observation_cutoff=observation_cutoff,
     )
+    coverage_epoch = (
+        fault_linkage.parse_timestamp_utc(telemetry_coverage_start)
+        if telemetry_coverage_start is not None
+        else None
+    )
     return {
         "observation_cutoff": observation_cutoff,
+        "telemetry_coverage_start": telemetry_coverage_start,
         "summary": linkage_summary,
-        "records": [rec.to_dict() for rec in linkage_records],
+        "records": [
+            {
+                **rec.to_dict(),
+                "telemetry_covered": coverage_epoch is not None
+                and fault_linkage.parse_timestamp_utc(rec.commit_ts) >= coverage_epoch,
+            }
+            for rec in linkage_records
+        ],
     }
 
 
