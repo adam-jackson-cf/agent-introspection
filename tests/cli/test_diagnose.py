@@ -2859,3 +2859,82 @@ def test_theme_sidecar_judges_sql_applies_harness_dates_bucket_and_hygiene_filte
 
     with pytest.raises(ValueError, match="unknown hygiene mode"):
         study.theme_packets(capture_run, theme_ids=("TH-12",), hygiene="bogus")
+
+
+def test_extract_default_bucket_matches_telemetry_bucket_for_worktree(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "Projects" / "tools" / "agent-introspection-worktrees" / "feat-x"
+    repo_dir.mkdir(parents=True)
+    captured_sql: list[str] = []
+    git_buckets: list[str] = []
+
+    def fake_ch(sql: str) -> str:
+        captured_sql.append(sql)
+        return ""
+
+    def fake_git_extract(repo_path: Path, project_bucket: str, **_kw: Any) -> dict[str, Any]:
+        assert repo_path == repo_dir.resolve()
+        git_buckets.append(project_bucket)
+        return {
+            "project_bucket": project_bucket,
+            "commit_count": 0,
+            "cochange_edges": 0,
+            "commits": [],
+            "symbol_deltas": [],
+            "test_deltas": [],
+        }
+
+    out = study.extract(
+        repo_dir,
+        until="2026-11-10T00:00:00Z",
+        run=fake_ch,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+            home_dir=tmp_path,
+        ),
+    )
+    assert out["project_bucket"] == "agent-introspection"
+    assert git_buckets == ["agent-introspection"]
+    assert any("'agent-introspection'" in sql for sql in captured_sql)
+    assert not any("'feat-x'" in sql for sql in captured_sql)
+
+
+def test_theme_packets_exclude_spawned_codex_child_tasks_from_root_only_themes() -> None:
+    task_rows = [
+        {
+            "harness": "codex-app-server",
+            "session_id": session_id,
+            "task_id": f"t-{session_id}",
+            "start_ts": "2026-11-10 10:00:00",
+            "project_bucket": "acme-app",
+            "model": "gpt-5",
+            "errored": errored,
+        }
+        for session_id, errored in (("thread-root", 0), ("thread-child", 1))
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl([dict(row) for row in task_rows])
+        if "FROM introspection.logs" in sql and "'spawn'" in sql:
+            return _jsonl([
+                {"harness": "codex-app-server", "child_session_id": "thread-child"},
+                {"harness": "codex_exec", "child_session_id": "thread-root"},
+            ])
+        return ""
+
+    out = study.theme_packets(fake_run, theme_ids=("TH-04",))
+    th04 = out["packets"]["acme-app"][0]["deterministic_tables"]
+    assert th04["root_only_filter"] == {"root_tasks": 1, "excluded_subagent_rows": 1}
+    assert th04["stratum_breakdown"][0]["tasks"] == 1
+    assert th04["stratum_breakdown"][0]["errored_rate"] == pytest.approx(0.0)
+
+
+def test_theme_packets_anchor_trend_windows_to_until_when_as_of_omitted() -> None:
+    out = study.theme_packets(
+        _theme_fake_run("acme-app"),
+        theme_ids=("TH-01",),
+        since="2026-10-01T00:00:00Z",
+        until="2026-11-24T23:30:00-02:00",
+    )
+    assert out["windows"]["as_of"] == "2026-11-25"

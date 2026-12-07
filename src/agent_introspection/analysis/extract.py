@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import facts
+from agent_introspection import facts, project_buckets
 from agent_introspection.analysis import extract_bridges, extract_sources
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -358,6 +358,15 @@ def _measured_git_data(
     }
 
 
+def _default_project_bucket(repo: Path, home_dir: Path | None) -> str:
+    home = (home_dir if home_dir is not None else Path.home()).expanduser().resolve()
+    raw = f"~/{repo.relative_to(home).as_posix()}" if repo.is_relative_to(home) else str(repo)
+    normalized = project_buckets.normalize_path(raw)
+    if normalized and normalized[1] != "scratch_tmp":
+        return normalized[0]
+    return project_buckets.canon_repo_token(repo.name)
+
+
 def extract(  # noqa: PLR0913
     repo: Path,
     *,
@@ -388,7 +397,9 @@ def extract(  # noqa: PLR0913
     if not resolved_repo.is_dir():
         safe_path = extract_sources.sanitize_text(str(resolved_repo))
         raise ValueError(f"repository directory does not exist: {safe_path}")
-    project_bucket = bucket.strip() or resolved_repo.name
+    project_bucket = bucket.strip() or _default_project_bucket(
+        resolved_repo, resolved_deps.home_dir
+    )
 
     session_windows, telemetry_events, task_rows, ch_enriched, caveats = _fetch_extract_clickhouse(
         run, project_bucket, since, until, database
