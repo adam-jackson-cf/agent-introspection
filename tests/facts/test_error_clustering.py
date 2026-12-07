@@ -365,6 +365,16 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("MIIEvgIBADANBgkq", "BAQEFAASCBKgw"),
             "Truncated key: [REDACTED]",
         ),
+        (
+            r"Nested JSON: {\"password\":\"foo\\\"bar_twice_secret\"} failed",
+            ("foo", "bar_twice_secret"),
+            r"\"password\":[REDACTED]} failed",
+        ),
+        (
+            r"Nested slash: {\"password\":\"baz\\\\qux_slash_secret\"} failed",
+            ("baz", "qux_slash_secret"),
+            r"\"password\":[REDACTED]} failed",
+        ),
     ]
 
     records: list[ErrorRecord] = []
