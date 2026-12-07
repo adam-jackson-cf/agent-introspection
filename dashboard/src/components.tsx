@@ -12,12 +12,18 @@ import {
   type ReactNode,
 } from "react";
 import {
+  TREND_STATES,
+  TREND_STATE_LABELS,
   type Contribution,
   type Contributions,
   type Filters,
   type Harness,
+  type OverviewVerdict,
+  type OverviewVerdictTone,
   type Registry,
+  type Row,
   type SignalSupport,
+  type TrendState,
   type ViewPath,
 } from "./contracts";
 import {
@@ -27,6 +33,8 @@ import {
   HARNESS_LABEL,
   num,
   plain,
+  TREND_STATE_MARKS,
+  windowModeLabel,
 } from "./format";
 import { PanelContext, type Column, type Series } from "./charts";
 import { enabledHarnesses, isHidden } from "./harness-scope";
@@ -37,7 +45,7 @@ export type ViewContextValue = {
   contributions: Contributions;
   filters: Filters;
   sessionHref: (harness: string, session: string) => string;
-  viewHref: (id: ViewPath) => string;
+  viewHref: (id: ViewPath, next?: Filters) => string;
   navigate: (path: string, next: Filters) => void;
   errors: Record<string, string>;
 };
@@ -497,10 +505,14 @@ const bandSignals = (
 export function Section({
   title,
   columns,
+  zone,
+  strip = false,
   children,
 }: {
   title: string;
   columns?: 5;
+  zone?: "primary" | "detail";
+  strip?: boolean;
   children: ReactNode;
 }) {
   const context = useView();
@@ -524,13 +536,16 @@ export function Section({
   }, []);
   const neutral = partPanels.size > 0;
   return (
-    <section className="view-section">
+    <section className="view-section" data-zone={zone} data-q={title}>
       <h2>{title}</h2>
       {shared && <Contributors signals={union} neutral={neutral} />}
       <BandContext.Provider
         value={shared ? { chips, neutral, reportParts } : null}
       >
-        <div className="grid" data-columns={columns}>
+        <div
+          className={strip ? "grid grid-strip" : "grid"}
+          data-columns={columns}
+        >
           {children}
         </div>
       </BandContext.Provider>
@@ -604,13 +619,16 @@ export const isPlainClick = (event: MouseEvent) =>
 
 export function ViewLink({
   view,
+  filterPatch,
   children,
 }: {
   view: ViewPath;
+  filterPatch?: Partial<Filters>;
   children: ReactNode;
 }) {
   const { viewHref, navigate, filters } = useView();
-  const href = viewHref(view);
+  const next = filterPatch ? { ...filters, ...filterPatch } : filters;
+  const href = filterPatch ? viewHref(view, next) : viewHref(view);
   return (
     <a
       className="view-link"
@@ -618,11 +636,79 @@ export function ViewLink({
       onClick={(event) => {
         if (!isPlainClick(event)) return;
         event.preventDefault();
-        navigate(href, filters);
+        navigate(href, next);
       }}
     >
       {children}
     </a>
+  );
+}
+
+const VERDICT_TONE_BADGE: Record<
+  OverviewVerdictTone,
+  { mark: string; label: string }
+> = {
+  worsening: { mark: "↑", label: "Worsening" },
+  episodic: { mark: "▲", label: "Episodic spike" },
+  improving: { mark: "✓", label: "Improving" },
+  flat: { mark: "→", label: "Steady" },
+  insufficient: { mark: "○", label: "Insufficient history" },
+};
+
+const toTrendState = (value: unknown): TrendState => {
+  const raw = String(value ?? "");
+  return (TREND_STATES as readonly string[]).includes(raw)
+    ? (raw as TrendState)
+    : "insufficient_history";
+};
+
+export function TrendBadge({ state }: { state: unknown }) {
+  const resolved = toTrendState(state);
+  return (
+    <span className={`trend-chip trend-${resolved}`}>
+      <b aria-hidden="true">{TREND_STATE_MARKS[resolved]}</b>
+      {TREND_STATE_LABELS[resolved]}
+    </span>
+  );
+}
+
+const toVerdictTone = (value: unknown): OverviewVerdictTone => {
+  const raw = String(value ?? "");
+  return raw in VERDICT_TONE_BADGE
+    ? (raw as OverviewVerdictTone)
+    : "insufficient";
+};
+
+export function VerdictBanner({
+  verdict,
+}: {
+  verdict: OverviewVerdict | Row | null | undefined;
+}) {
+  const headline = String(verdict?.["headline"] ?? "").trim();
+  if (!verdict || headline === "") return null;
+  const tone = toVerdictTone(verdict["tone"]);
+  const badge = VERDICT_TONE_BADGE[tone];
+  const buckets = fmtCount(num(verdict["buckets_total"]));
+  const tasks = fmtCount(num(verdict["tasks"]));
+  const activeDays = fmtCount(num(verdict["active_days"]));
+  const mode = windowModeLabel(verdict["window_mode"] ?? "calendar");
+  return (
+    <div
+      className={`verdict-banner verdict-${tone}`}
+      data-zone="primary"
+      role="status"
+    >
+      <div className="verdict-main">
+        <span className="verdict-badge">
+          <b aria-hidden="true">{badge.mark}</b>
+          {badge.label}
+        </span>
+        <p className="verdict-headline">{headline}</p>
+      </div>
+      <span className="verdict-meta">
+        {buckets} buckets · {tasks} tasks · {activeDays} active days · {mode}
+      </span>
+    </div>
   );
 }
 

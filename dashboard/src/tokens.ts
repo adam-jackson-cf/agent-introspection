@@ -1,3 +1,5 @@
+import type { TrendState } from "./contracts";
+
 const color = (token: string) => `var(--color-${token})`;
 
 export const HARNESS_TOKENS = [
@@ -25,5 +27,16 @@ export const EFFORT_TOKENS = {
   mixed: color("effort-mixed"),
   unset: color("other"),
 } as const;
+
+export const TREND_TOKENS: Record<TrendState, string> = {
+  improving_resolved: color("trend-improving-resolved"),
+  improving_partial: color("trend-improving-partial"),
+  persistent_flat: color("trend-persistent-flat"),
+  worsening_emerging: color("trend-worsening-emerging"),
+  episodic_spike: color("trend-episodic-spike"),
+  insufficient_history: color("trend-insufficient-history"),
+};
+
+export const CHART_IDLE_BRIDGE_TOKEN = color("chart-idle-bridge");
 
 export const OTHER_TOKEN = color("other");

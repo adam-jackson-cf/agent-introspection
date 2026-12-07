@@ -24,26 +24,67 @@ export type ViewSpec = {
   details?: DetailSpec[];
 };
 
-export const NAV_GROUPS: { title: string; views: ViewId[] }[] = [
+export type StageId = "overview" | "themes" | "actions" | "reference";
+
+export type StageSpec = {
+  id: StageId;
+  title: string;
+  defaultPath: ViewPath;
+  views: readonly ViewId[];
+  includesGlossary?: boolean;
+};
+
+export const NAV_STAGES: readonly StageSpec[] = [
   {
-    title: "Health",
-    views: ["pipeline", "provider", "cache", "effort"],
+    id: "overview",
+    title: "Overview",
+    defaultPath: "overview",
+    views: ["overview"],
   },
-  { title: "Behaviour", views: ["tools", "friction", "guardrails"] },
   {
-    title: "Learning",
-    views: ["recurrence", "intent", "interventions"],
+    id: "themes",
+    title: "Themes",
+    defaultPath: "verification",
+    views: [
+      "verification",
+      "tools",
+      "guardrails",
+      "friction",
+      "intent",
+      "cache",
+      "cost",
+      "provider",
+      "effort",
+      "recurrence",
+    ],
+  },
+  {
+    id: "actions",
+    title: "Actions",
+    defaultPath: "interventions",
+    views: ["interventions"],
+  },
+  {
+    id: "reference",
+    title: "Reference",
+    defaultPath: "pipeline",
+    views: ["pipeline"],
+    includesGlossary: true,
   },
 ];
+
+export const NAV_GROUPS: { title: string; views: readonly ViewId[] }[] =
+  NAV_STAGES.map((stage) => ({ title: stage.title, views: stage.views }));
 
 const BY_ID = new Map(
   [...HEALTH_VIEWS, ...OUTCOME_VIEWS].map((view) => [view.id, view]),
 );
-export const VIEWS: ViewSpec[] = NAV_GROUPS.flatMap((group) =>
-  group.views.map((id) => BY_ID.get(id)!),
+export const VIEWS: ViewSpec[] = NAV_STAGES.flatMap((stage) =>
+  stage.views.map((id) => BY_ID.get(id)!),
 );
-export const groupOf = (id: ViewId): string =>
-  NAV_GROUPS.find((group) => group.views.includes(id))!.title;
+export const stageOfView = (id: ViewId): StageSpec =>
+  NAV_STAGES.find((stage) => stage.views.includes(id))!;
+export const groupOf = (id: ViewId): string => stageOfView(id).title;
 
 export type Location =
   | { kind: "view"; view: ViewSpec; detail?: DetailSpec }
@@ -51,10 +92,29 @@ export type Location =
   | { kind: "session"; harness: string; session: string }
   | { kind: "unknown" };
 
-export const readLocation = (): Location => {
-  const path = window.location.pathname.replace(/^\//, "") || "pipeline";
+export const stageOfLocation = (location: Location): StageSpec => {
+  if (location.kind === "view") return stageOfView(location.view.id);
+  if (location.kind === "glossary" || location.kind === "session")
+    return NAV_STAGES[3]!;
+  return NAV_STAGES[0]!;
+};
+
+const readViewLocation = (path: string): Location => {
+  const [id, detailId] = path.split("/");
+  const view = VIEWS.find((entry) => entry.id === id);
+  if (!view) return { kind: "unknown" };
+  if (detailId === undefined) return { kind: "view", view };
+  const detail = view.details?.find((entry) => entry.id === detailId);
+  return detail ? { kind: "view", view, detail } : { kind: "unknown" };
+};
+
+export const readLocation = (
+  pathname: string = window.location.pathname,
+  search: string = window.location.search,
+): Location => {
+  const path = pathname.replace(/^\//, "") || "overview";
   if (path === "session") {
-    const query = new URLSearchParams(window.location.search);
+    const query = new URLSearchParams(search);
     return {
       kind: "session",
       harness: query.get("harness") ?? "",
@@ -62,12 +122,7 @@ export const readLocation = (): Location => {
     };
   }
   if (path === "glossary") return { kind: "glossary" };
-  const [id, detailId] = path.split("/");
-  const view = VIEWS.find((entry) => entry.id === id);
-  if (!view) return { kind: "unknown" };
-  if (detailId === undefined) return { kind: "view", view };
-  const detail = view.details?.find((entry) => entry.id === detailId);
-  return detail ? { kind: "view", view, detail } : { kind: "unknown" };
+  return readViewLocation(path);
 };
 
 export const locationPath = (location: {

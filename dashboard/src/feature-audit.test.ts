@@ -10,12 +10,15 @@ type Entry = {
 };
 
 const PAGE_FILES: Record<string, readonly string[]> = {
+  overview: ["Overview.tsx"],
   pipeline: ["Pipeline.tsx", "PipelineCoverage.tsx"],
   cache: ["Cache.tsx"],
+  cost: ["Cost.tsx"],
   effort: ["Effort.tsx"],
   tools: ["Tools.tsx"],
   friction: ["Friction.tsx"],
   guardrails: ["Guardrails.tsx"],
+  verification: ["Verification.tsx"],
   provider: ["Provider.tsx"],
   recurrence: ["Recurrence.tsx"],
   intent: ["Intent.tsx"],

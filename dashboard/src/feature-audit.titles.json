@@ -11,7 +11,9 @@
     "DC9": "Tools: Repeated attempts and Tool loops become one Repeated calls table (grouped by identical call; attempts, longest consecutive run, failures)",
     "DC10": "Effort: the daily clean-completion and daily median-duration charts become whole-window interval charts by harness and effort",
     "DC11": "Project attribution is removed: a figure or panel whose only data is the project goes; a panel with a project column loses the column",
-    "DC12": "Intervention outcomes (`intervene.post_recurrence`) become the experimental `[experimental] intervention_outcomes`, off by default"
+    "DC12": "Intervention outcomes (`intervene.post_recurrence`) become the experimental `[experimental] intervention_outcomes`, off by default",
+    "DC13": "Dashboard v2 adopts a compact 1440px shell with 4-stage top nav (Overview, Themes, Actions, Reference), active-stage left sidebar, and URL-persisted bucket/class/window_mode filters",
+    "DC14": "Dashboard v2 adds Overview (AE-19 server verdict + project bucket trends + daily activity), Verification (depth, post-edit diff, abandoned red, policy denials), and Cost (spend, subagent share, tail sessions)"
   },
   "titles": [
     {
@@ -1020,6 +1022,180 @@
       "page": "session",
       "title": "User and policy signals",
       "feature": "SESS-F07",
+      "removed": null
+    },
+    {
+      "page": "overview",
+      "title": "Theme health by project bucket",
+      "feature": "OVRV-F01",
+      "removed": null
+    },
+    {
+      "page": "overview",
+      "title": "Project bucket trends",
+      "feature": "OVRV-F02",
+      "removed": null
+    },
+    {
+      "page": "overview",
+      "title": "Daily activity and bucket classes",
+      "feature": "OVRV-F03",
+      "removed": null
+    },
+    {
+      "page": "overview",
+      "title": "Daily tasks",
+      "feature": "OVRV-F04",
+      "removed": null
+    },
+    {
+      "page": "overview",
+      "title": "Summary by bucket class",
+      "feature": "OVRV-F05",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "At a glance",
+      "feature": "VRFY-F01",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Verified after edit",
+      "feature": "VRFY-F02",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Post-edit diff check",
+      "feature": "VRFY-F03",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Abandoned red checks",
+      "feature": "VRFY-F04",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Gate bypasses",
+      "feature": "VRFY-F05",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Verification depth and daily trend",
+      "feature": "VRFY-F06",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Verification depth",
+      "feature": "VRFY-F07",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Daily verification rates",
+      "feature": "VRFY-F08",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Diff inspection, policy denials, and abandoned checks",
+      "feature": "VRFY-F09",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Post-edit diff adoption",
+      "feature": "VRFY-F10",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Policy denials",
+      "feature": "VRFY-F11",
+      "removed": null
+    },
+    {
+      "page": "verification",
+      "title": "Abandoned red verification tasks",
+      "feature": "VRFY-F12",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "At a glance",
+      "feature": "COST-F01",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Total spend",
+      "feature": "COST-F02",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Subagent spend share",
+      "feature": "COST-F03",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Cost per task",
+      "feature": "COST-F04",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Tail sessions",
+      "feature": "COST-F05",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Daily spend",
+      "feature": "COST-F06",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Daily spend breakdown",
+      "feature": "COST-F07",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Spend by project bucket and class",
+      "feature": "COST-F08",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Spend by project bucket",
+      "feature": "COST-F09",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Spend by bucket class",
+      "feature": "COST-F10",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Long-tail sessions",
+      "feature": "COST-F11",
+      "removed": null
+    },
+    {
+      "page": "cost",
+      "title": "Sessions over $50 or 60 minutes",
+      "feature": "COST-F12",
       "removed": null
     }
   ]

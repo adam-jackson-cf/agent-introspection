@@ -10,6 +10,7 @@ import {
   PartialNotice,
   RangeNotice,
   Sidebar,
+  StageNav,
   Topbar,
   ViewNav,
 } from "./app-parts";
@@ -21,7 +22,7 @@ import {
   sessionQuery,
 } from "./app-state";
 import { enabledHarnesses } from "./harness-scope";
-import { locationPath, type Location } from "./routes";
+import { locationPath, stageOfLocation, type Location } from "./routes";
 
 const locationTitle = (location: Location) => {
   if (location.kind === "view")
@@ -65,6 +66,7 @@ export default function App() {
     }
     const next = { ...filters, ...lastDays(filters.range) };
     data.reloadRegistry();
+    data.reloadFacets();
     navigate(viewHref(locationPath(location), next), next, true);
   };
   const harnesses = data.registry ? enabledHarnesses(data.registry) : [];
@@ -81,6 +83,14 @@ export default function App() {
       );
   });
 
+  const stages = (
+    <StageNav
+      location={location}
+      filters={filters}
+      viewHref={viewHref}
+      navigate={navigate}
+    />
+  );
   const nav = (
     <ViewNav
       location={location}
@@ -89,6 +99,7 @@ export default function App() {
       navigate={navigate}
     />
   );
+  const stage = stageOfLocation(location);
   const { viewResponse, sessionResponse } = data;
 
   return (
@@ -99,6 +110,7 @@ export default function App() {
       <Sidebar nav={nav} />
       <main className="main">
         <Topbar
+          stageTitle={stage.title}
           title={title}
           parent={
             location.kind === "view" && location.detail
@@ -109,6 +121,7 @@ export default function App() {
                 }
               : undefined
           }
+          stages={stages}
           nav={nav}
           onRefresh={refresh}
         />
@@ -128,6 +141,7 @@ export default function App() {
             <FilterBar
               filters={filters}
               harnesses={harnesses}
+              facets={data.facets}
               custom={custom}
               setCustom={setCustom}
               setRange={setRange}

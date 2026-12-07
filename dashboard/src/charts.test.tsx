@@ -4,6 +4,8 @@ import {
   DAY_KEYS,
   DailyChart,
   DataTable,
+  idleBridges,
+  idleDayIndices,
   makePlot,
   sortRows,
   valueText,
@@ -128,5 +130,75 @@ describe("DailyChart markers", () => {
     ).toBe("No outcomes (n 0)");
     expect(valueText({ day: "d" }, entry, format, markers)).toBe("No data");
     expect(valueText({ day: "d" }, entry, format)).toBe("—");
+  });
+});
+
+describe("DailyChart v2 idle-day bridges and volume bars", () => {
+  const series = [{ key: "val", label: "Metric", color: "var(--color-cat-6)" }];
+  const sparseRows = [
+    { day: "2026-09-01", val: 40 },
+    { day: "2026-09-02", val: 50 },
+    { day: "2026-09-05", val: 30 },
+  ];
+
+  test("idleBridges connects non-adjacent active runs without fabricating zero", () => {
+    const points: (readonly [number, number | null])[] = [
+      [0, 40],
+      [1, 50],
+      [2, null],
+      [3, null],
+      [4, 30],
+    ];
+    expect(idleBridges(points)).toEqual([
+      [
+        [1, 50],
+        [4, 30],
+      ],
+    ]);
+    expect(
+      idleDayIndices(
+        [
+          { day: "2026-09-01", val: 40 },
+          { day: "2026-09-02" },
+          { day: "2026-09-03", val: 30 },
+        ],
+        series,
+      ),
+    ).toEqual([1]);
+  });
+
+  test("seriesKind='rate' renders dashed idle-day bridges, idle ticks, solid adjacent runs, and default 220px height", () => {
+    const html = renderToStaticMarkup(
+      <DailyChart
+        rows={sparseRows}
+        series={series}
+        seriesKind="rate"
+        width={600}
+        format={(value) => (value === null ? "—" : `${value}%`)}
+      />,
+    );
+    expect(html).toContain('height="220"');
+    expect(html).toContain('class="chart-idle-bridge"');
+    expect(html).toContain('stroke-dasharray="3 3"');
+    expect(html).toContain('class="series-line"');
+    expect(html.match(/class="chart-idle-tick"/g)).toHaveLength(2);
+    expect(html.match(/class="point"/g)).toHaveLength(3);
+  });
+
+  test("seriesKind='volume' renders vertical calendar bars and leaves idle calendar days empty", () => {
+    const html = renderToStaticMarkup(
+      <DailyChart
+        rows={sparseRows}
+        series={series}
+        seriesKind="volume"
+        height={240}
+        width={600}
+        format={(value) => String(value ?? "—")}
+      />,
+    );
+    expect(html).toContain('height="240"');
+    expect(html.match(/class="chart-bar"/g)).toHaveLength(3);
+    expect(html).not.toContain('class="chart-idle-bridge"');
+    expect(html).not.toContain('class="series-line"');
   });
 });
