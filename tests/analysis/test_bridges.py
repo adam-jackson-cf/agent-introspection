@@ -662,3 +662,94 @@ def test_bridges_edge_cases_and_directory_expansion(tmp_path: Path) -> None:
     assert gh_res["pr_count"] == 1
     assert gh_res["prs"][0]["check_run_conclusions"] == {"other": 1}
     assert gh_res["summary"]["median_review_turnaround_seconds"] == pytest.approx(300.0)
+
+
+def test_bridges_respect_until_upper_bound(tmp_path: Path) -> None:
+    rails_jsonl = tmp_path / "rails.jsonl"
+    rails_jsonl.write_text(
+        "\n".join([
+            json.dumps({
+                "ts": "2026-11-01T10:00:00Z",
+                "project_bucket": "demo",
+                "rule_id": "r.in",
+                "decision": "block",
+            }),
+            json.dumps({
+                "ts": "2026-11-10T10:00:00Z",
+                "project_bucket": "demo",
+                "rule_id": "r.after",
+                "decision": "deny",
+            }),
+        ])
+        + "\n",
+        encoding="utf-8",
+    )
+    rails_db = tmp_path / "rails.sqlite3"
+    with closing(sqlite3.connect(rails_db)) as conn:
+        conn.execute("CREATE TABLE decisions (ts TEXT, repo TEXT, rule_id TEXT, decision TEXT)")
+        conn.executemany(
+            "INSERT INTO decisions VALUES (?, ?, ?, ?)",
+            [
+                ("2026-11-03T10:00:00Z", "demo", "r.sqlite_in", "allow"),
+                ("2026-11-12T10:00:00Z", "demo", "r.sqlite_after", "block"),
+            ],
+        )
+        conn.commit()
+
+    rails_res = read_agent_rails_events(
+        [rails_jsonl, rails_db],
+        since="2026-11-01T00:00:00Z",
+        until="2026-11-05T23:59:59Z",
+    )
+    assert [ev["rule_id"] for ev in rails_res["events"]] == ["r.in", "r.sqlite_in"]
+
+    jev_root = tmp_path / "jev"
+    (jev_root / "guard").mkdir(parents=True)
+    (jev_root / "guard" / "2026-11-02.jsonl").write_text(
+        json.dumps({"id": "e1", "ts": "2026-11-02T12:00:00Z", "decision": "block"}) + "\n",
+        encoding="utf-8",
+    )
+    (jev_root / "guard" / "2026-11-12.jsonl").write_text(
+        json.dumps({"id": "e2", "ts": "2026-11-12T12:00:00Z", "decision": "allow"}) + "\n",
+        encoding="utf-8",
+    )
+    jev_res = read_jev_guard_audit(
+        jev_root,
+        since="2026-11-01T00:00:00Z",
+        until="2026-11-05T23:59:59Z",
+    )
+    assert jev_res["event_count"] == 1
+    assert jev_res["events"][0]["ts"] == "2026-11-02T12:00:00Z"
+
+    def pr_runner(cmd: Sequence[str]) -> str:
+        endpoint = cmd[2]
+        if endpoint.startswith("repos/acme/demo/pulls?"):
+            return json.dumps([
+                {
+                    "number": 1,
+                    "state": "closed",
+                    "created_at": "2026-11-02T10:00:00Z",
+                    "updated_at": "2026-11-02T11:00:00Z",
+                    "review_comments": 0,
+                    "head": {"sha": "aaaa111"},
+                },
+                {
+                    "number": 2,
+                    "state": "open",
+                    "created_at": "2026-11-10T10:00:00Z",
+                    "updated_at": "2026-11-10T11:00:00Z",
+                    "review_comments": 0,
+                    "head": {"sha": "bbbb222"},
+                },
+            ])
+        if endpoint.endswith("/reviews"):
+            return json.dumps([])
+        return json.dumps({"check_runs": []})
+
+    gh_res = fetch_gh_pr_metadata(
+        "acme/demo",
+        since="2026-11-01T00:00:00Z",
+        until="2026-11-05T23:59:59Z",
+        runner=pr_runner,
+    )
+    assert [p["number"] for p in gh_res["prs"]] == [1]

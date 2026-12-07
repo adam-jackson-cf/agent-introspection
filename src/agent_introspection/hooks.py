@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -98,6 +99,15 @@ REDACTIONS: tuple[tuple[str, str], ...] = (
 )
 _REDACTORS = tuple((re.compile(pattern), repl) for pattern, repl in REDACTIONS)
 _PATH_KEYS = ("path", "file_path", "notebook_path")
+_LATENCY_MS_KEYS = (
+    "latency_ms",
+    "duration_ms",
+    "elapsed_ms",
+    "hook_latency_ms",
+    "hook_duration_ms",
+    "latencyMs",
+    "durationMs",
+)
 _ERROR_CLASS = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 _SHORT_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 _TRAILING_WRAP = " \t\r\n`'\"*_)]>~"
@@ -492,6 +502,39 @@ def transcript_usage(transcript: Path, prompt_id: str) -> tuple[float, str]:
     return metrics.reasoning_tokens, metrics.response_model
 
 
+def _nonneg_ms(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    numeric = float(value)
+    return round(numeric, 3) if math.isfinite(numeric) and numeric >= 0.0 else None
+
+
+def _latency_from_mapping(source: object) -> float | None:
+    if not isinstance(source, dict):
+        return None
+    for key in _LATENCY_MS_KEYS:
+        parsed = _nonneg_ms(source.get(key))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _extract_latency_ms(envelope: Envelope) -> float | None:
+    direct = _latency_from_mapping(envelope)
+    if direct is not None:
+        return direct
+    timing = envelope.get("timing")
+    nested = _latency_from_mapping(timing)
+    if nested is not None:
+        return nested
+    if isinstance(timing, dict):
+        start_ms = _nonneg_ms(timing.get("start_ms"))
+        end_ms = _nonneg_ms(timing.get("end_ms"))
+        if start_ms is not None and end_ms is not None and end_ms >= start_ms:
+            return round(end_ms - start_ms, 3)
+    return None
+
+
 def _turn_stop_attrs(envelope: Envelope) -> Attrs:
     prompt_id = _text(envelope, "prompt_id")
     path = _text(envelope, "transcript_path")
@@ -499,7 +542,7 @@ def _turn_stop_attrs(envelope: Envelope) -> Attrs:
         metrics = transcript_metrics(Path(path), prompt_id) if path else TurnMetrics()
     except OSError:
         metrics = TurnMetrics()
-    return {
+    attrs: Attrs = {
         "prompt_id": prompt_id,
         "reasoning_tokens": metrics.reasoning_tokens,
         "response_model": metrics.response_model,
@@ -509,6 +552,10 @@ def _turn_stop_attrs(envelope: Envelope) -> Attrs:
         "ends_with_question": metrics.ends_with_question,
         "assistant_messages": metrics.assistant_messages,
     }
+    latency_ms = _extract_latency_ms(envelope)
+    if latency_ms is not None:
+        attrs["latency_ms"] = latency_ms
+    return attrs
 
 
 def _error_class(envelope: Envelope) -> str:

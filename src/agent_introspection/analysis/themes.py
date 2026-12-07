@@ -614,6 +614,16 @@ def _normalize_ae19_gate(
     }
 
 
+def _is_delegating_task(task: Mapping[str, Any]) -> bool:
+    return _int(task.get("delegations")) > 0 or _bool(task.get("has_delegation"))
+
+
+def _th06_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
+    if not _is_delegating_task(task):
+        return (0.0, 0.0)
+    return (1.0 if _bool(task.get("errored")) else 0.0, 1.0)
+
+
 def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
     target = str(task.get("friction_target_next") or task.get("friction_target") or "")
     hit = 1.0 if (_bool(task.get("corrected_next")) and target != "environment_or_tooling") else 0.0
@@ -641,10 +651,7 @@ _TASK_METRIC_EXTRACTORS: Final[dict[str, _MetricPairFn]] = {
         (0.0, 0.0) if _bool(t.get("is_subagent")) else (float(_int(t.get("errored"))), 1.0)
     ),
     "TH-05": lambda t: (float(_int(t.get("cache_cliff"))), 1.0),
-    "TH-06": lambda t: (
-        float(_int(t.get("errored"))) if _int(t.get("delegations")) > 0 else 0.0,
-        1.0,
-    ),
+    "TH-06": _th06_metric_pair,
     "TH-07": _th07_metric_pair,
     "TH-08": lambda t: (float(_int(t.get("errored"))), 1.0),
     "TH-09": _th09_metric_pair,
@@ -685,6 +692,8 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
         if day == "unknown":
             continue
         num, den = _task_metric_pair(spec.theme_id, task)
+        if den <= 0.0:
+            continue
         by_day[day][0] += num
         by_day[day][1] += den
         by_day[day][2] += 1.0
@@ -1082,8 +1091,8 @@ def _build_th05(
 def _build_th06(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    delegated = [t for t in bucket.tasks if _int(t.get("delegations")) > 0]
-    single = [t for t in bucket.tasks if _int(t.get("delegations")) == 0]
+    delegated = [t for t in bucket.tasks if _is_delegating_task(t)]
+    single = [t for t in bucket.tasks if not _is_delegating_task(t)]
     total_usd = sum(_num(t.get("cost_usd")) for t in bucket.tasks)
     sub_usd = sum(_num(t.get("subagent_cost_usd")) for t in bucket.tasks)
     ping_pong = sum(_int(t.get("edit_ping_pong_count")) for t in bucket.tasks)
@@ -1127,7 +1136,7 @@ def _build_th06(
             "file_collisions": _int(t.get("file_collisions")),
         }
         for t in bucket.tasks
-        if (_int(t.get("delegations")) > 0 and _bool(t.get("errored")))
+        if (_is_delegating_task(t) and _bool(t.get("errored")))
         or _bool(t.get("has_edit_ping_pong"))
         or _int(t.get("file_collisions")) > 0
     ][:MAX_FLAGGED_EXAMPLES]

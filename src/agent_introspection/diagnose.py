@@ -922,16 +922,21 @@ def _drift_stop_hook_sql(cfg: _DriftSpec) -> str:
     return f"""
 SELECT
     if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
-    if(
-        mapContains(attrs_number, 'latency_ms'),
-        attrs_number['latency_ms'],
-        attrs_number['duration_ms']
+    multiIf(
+        mapContains(attrs_number, 'latency_ms'), attrs_number['latency_ms'],
+        mapContains(attrs_number, 'duration_ms'), attrs_number['duration_ms'],
+        toFloat64OrNull(attrs_string['latency_ms'])
     ) AS latency_ms
 FROM {cfg.database}.hook_rows
 WHERE ts >= now() - INTERVAL {cfg.total_days} DAY
     AND {_harness_clause(cfg.harness, cfg.database)}
+    AND NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')
     AND event_type = 'turn_stop'
-    AND (mapContains(attrs_number, 'latency_ms') OR mapContains(attrs_number, 'duration_ms'))
+    AND (
+        mapContains(attrs_number, 'latency_ms')
+        OR mapContains(attrs_number, 'duration_ms')
+        OR mapContains(attrs_string, 'latency_ms')
+    )
 ORDER BY ts ASC
 LIMIT {_MULTIVARIATE_ROW_LIMIT}
 FORMAT JSONEachRow
@@ -1960,9 +1965,15 @@ def scope_study(
     return _sanitize_scope_manifest(manifest.to_dict())
 
 
+_HOME_PREFIX_RE = re.compile(r"^(?:/private)?/(?:Users|home)/[^/]+(?=/|$)|^/root(?=/|$)")
+_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:/")
+
+
 @dataclass(frozen=True)
 class _ExtractBridgeConfig:
+    project_bucket: str
     since: str | None
+    until: str | None
     agent_rails_logs: tuple[Path, ...]
     jev_audit_dir: Path | None
     session_jsonls: tuple[Path, ...]
@@ -1970,6 +1981,88 @@ class _ExtractBridgeConfig:
     include_gh: bool
     gh_repo: str | None
     gh_runner: bridges.CommandRunner | None
+
+
+def _collapse_posix_segments(path: str, *, allow_root_clamp: bool) -> str | None:
+    stack: list[str] = []
+    for part in path.split("/"):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            if stack:
+                stack.pop()
+            elif not allow_root_clamp:
+                return None
+            continue
+        stack.append(part)
+    return "/".join(stack)
+
+
+def _repo_path_prefixes(resolved_repo: Path, raw_repo: Path) -> tuple[str, ...]:
+    candidates: list[str] = []
+    for base in (resolved_repo, raw_repo):
+        posix = base.as_posix().rstrip("/")
+        if not posix:
+            continue
+        candidates.append(posix)
+        if posix.startswith(("/private/var/", "/private/tmp/")):
+            candidates.append(posix.removeprefix("/private"))
+    home_posix = Path.home().resolve().as_posix().rstrip("/")
+    for posix in list(candidates):
+        if home_posix and posix.startswith(f"{home_posix}/"):
+            candidates.append("~/" + posix[len(home_posix) + 1 :])
+        shortened = _HOME_PREFIX_RE.sub("~", posix, count=1)
+        if shortened.startswith("~/"):
+            candidates.append(shortened)
+    return tuple(sorted(dict.fromkeys(candidates), key=len, reverse=True))
+
+
+def _match_prefixed_path(norm: str, prefixes: tuple[str, ...]) -> str | None:
+    for prefix in prefixes:
+        if norm.startswith(f"{prefix}/"):
+            return norm[len(prefix) + 1 :]
+    return None
+
+
+def _to_repo_relative_path(raw: str, prefixes: tuple[str, ...]) -> str | None:
+    cleaned = raw.strip().replace("\\", "/")
+    if not cleaned or cleaned == "~" or _DRIVE_PATH_RE.match(cleaned):
+        return None
+    if cleaned.startswith("~"):
+        if not cleaned.startswith("~/"):
+            return None
+        collapsed = _collapse_posix_segments(cleaned[2:], allow_root_clamp=False)
+        return _match_prefixed_path(f"~/{collapsed}", prefixes) if collapsed else None
+    if cleaned.startswith("/"):
+        collapsed = _collapse_posix_segments(cleaned, allow_root_clamp=True)
+        return _match_prefixed_path(f"/{collapsed}", prefixes) if collapsed else None
+    return _collapse_posix_segments(cleaned, allow_root_clamp=False) or None
+
+
+def _normalize_extract_telemetry(
+    session_windows: Sequence[Mapping[str, Any]],
+    telemetry_events: Sequence[Mapping[str, Any]],
+    prefixes: tuple[str, ...],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    norm_windows: list[dict[str, Any]] = []
+    for row in session_windows:
+        raw_files = row.get("edited_files", ())
+        seq = (
+            raw_files if isinstance(raw_files, Sequence) and not isinstance(raw_files, str) else ()
+        )
+        files = [
+            rel
+            for item in seq
+            if item and (rel := _to_repo_relative_path(str(item), prefixes)) is not None
+        ]
+        if files:
+            norm_windows.append({**dict(row), "edited_files": list(dict.fromkeys(files))})
+    norm_events: list[dict[str, Any]] = []
+    for event in telemetry_events:
+        rel = _to_repo_relative_path(str(event.get("file_path", "")), prefixes)
+        if rel is not None:
+            norm_events.append({**dict(event), "file_path": rel})
+    return norm_windows, norm_events
 
 
 def _date_bounds_clause(ts_col: str, since: str | None, until: str | None) -> str:
@@ -2112,12 +2205,61 @@ def _to_followup_commits(commits: Sequence[Mapping[str, Any]]) -> list[dict[str,
     return followups
 
 
+def _scope_agent_rails_bridge(
+    rails: Mapping[str, Any],
+    project_bucket: str,
+) -> dict[str, Any]:
+    events = [
+        dict(ev)
+        for ev in rails.get("events", ())
+        if isinstance(ev, Mapping) and str(ev.get("project_bucket") or "") == project_bucket
+    ]
+    by_decision: dict[str, int] = defaultdict(int)
+    by_rule_id: dict[str, int] = defaultdict(int)
+    by_hook_event: dict[str, int] = defaultdict(int)
+    for ev in events:
+        by_decision[str(ev.get("decision") or "unknown")] += 1
+        if ev.get("rule_id"):
+            by_rule_id[str(ev["rule_id"])] += 1
+        if ev.get("hook_event"):
+            by_hook_event[str(ev["hook_event"])] += 1
+    return {
+        **dict(rails),
+        "project_bucket": project_bucket,
+        "event_count": len(events),
+        "events": events,
+        "summary": {
+            "by_decision": dict(sorted(by_decision.items())),
+            "by_rule_id": dict(sorted(by_rule_id.items())),
+            "by_hook_event": dict(sorted(by_hook_event.items())),
+        },
+    }
+
+
+def _scope_jev_guard_bridge(jev: Mapping[str, Any]) -> dict[str, Any]:
+    events = [
+        {**dict(ev), "project_bucket": str(ev.get("project_bucket") or "unattributed")}
+        for ev in jev.get("events", ())
+        if isinstance(ev, Mapping)
+    ]
+    return {
+        **dict(jev),
+        "project_bucket": "unattributed",
+        "event_count": len(events),
+        "events": events,
+    }
+
+
 def _run_extract_bridges(cfg: _ExtractBridgeConfig) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if cfg.agent_rails_logs:
-        out["agent_rails"] = bridges.read_agent_rails_events(cfg.agent_rails_logs, since=cfg.since)
+        raw_rails = bridges.read_agent_rails_events(
+            cfg.agent_rails_logs, since=cfg.since, until=cfg.until
+        )
+        out["agent_rails"] = _scope_agent_rails_bridge(raw_rails, cfg.project_bucket)
     if cfg.jev_audit_dir is not None:
-        out["jev_guard"] = bridges.read_jev_guard_audit(cfg.jev_audit_dir, since=cfg.since)
+        raw_jev = bridges.read_jev_guard_audit(cfg.jev_audit_dir, since=cfg.since, until=cfg.until)
+        out["jev_guard"] = _scope_jev_guard_bridge(raw_jev)
     if cfg.session_jsonls:
         out["session_jsonl"] = bridges.read_session_jsonl_metadata(
             cfg.session_jsonls, harness=cfg.session_harness
@@ -2125,7 +2267,7 @@ def _run_extract_bridges(cfg: _ExtractBridgeConfig) -> dict[str, Any]:
     if cfg.include_gh:
         if cfg.gh_repo:
             out["gh_pr"] = bridges.fetch_gh_pr_metadata(
-                cfg.gh_repo, since=cfg.since, runner=cfg.gh_runner
+                cfg.gh_repo, since=cfg.since, until=cfg.until, runner=cfg.gh_runner
             )
         else:
             out["gh_pr"] = {
@@ -2166,6 +2308,11 @@ def extract(  # noqa: PLR0913
     session_windows, telemetry_events, ch_enriched, caveats = _fetch_extract_clickhouse(
         run, project_bucket, since, until, database
     )
+    session_windows, telemetry_events = _normalize_extract_telemetry(
+        session_windows,
+        telemetry_events,
+        _repo_path_prefixes(resolved_repo, Path(repo).expanduser()),
+    )
     git_data = git_extract.extract_repo_commits(
         resolved_repo,
         project_bucket,
@@ -2187,7 +2334,9 @@ def extract(  # noqa: PLR0913
     )
     linkage_summary = fault_linkage.summarize_fault_linkage(linkage_records)
     bridge_cfg = _ExtractBridgeConfig(
+        project_bucket=project_bucket,
         since=since,
+        until=until,
         agent_rails_logs=tuple(agent_rails_logs),
         jev_audit_dir=jev_audit_dir,
         session_jsonls=tuple(session_jsonls),
@@ -2581,7 +2730,37 @@ def _fault_linkages_from_extract(extract_data: Mapping[str, Any]) -> list[dict[s
     return out
 
 
-def _hook_events_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _event_matches_bucket(ev: Mapping[str, Any], target_bucket: str, extract_bucket: str) -> bool:
+    ev_bucket = str(ev.get("project_bucket") or "").strip()
+    if ev_bucket:
+        return ev_bucket == target_bucket
+    return target_bucket == extract_bucket
+
+
+def _extract_bridge_buckets(extract_data: Mapping[str, Any] | None) -> set[str]:
+    if not isinstance(extract_data, Mapping):
+        return set()
+    block = extract_data.get("bridges")
+    if not isinstance(block, Mapping):
+        return set()
+    buckets: set[str] = set()
+    for key in ("agent_rails", "jev_guard"):
+        bridge = block.get(key)
+        if not isinstance(bridge, Mapping):
+            continue
+        for ev in bridge.get("events", ()):
+            if isinstance(ev, Mapping):
+                ev_bucket = str(ev.get("project_bucket") or "").strip()
+                if ev_bucket:
+                    buckets.add(ev_bucket)
+    return buckets
+
+
+def _hook_events_from_extract(
+    extract_data: Mapping[str, Any],
+    target_bucket: str,
+    extract_bucket: str,
+) -> list[dict[str, Any]]:
     block = extract_data.get("bridges")
     if not isinstance(block, Mapping):
         return []
@@ -2589,7 +2768,9 @@ def _hook_events_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str,
     rails = block.get("agent_rails")
     if isinstance(rails, Mapping):
         for ev in rails.get("events", ()):
-            if not isinstance(ev, Mapping):
+            if not isinstance(ev, Mapping) or not _event_matches_bucket(
+                ev, target_bucket, extract_bucket
+            ):
                 continue
             dec = str(ev.get("decision", "")).lower()
             src = str(ev.get("rule_id") or ev.get("hook_event") or "unknown")
@@ -2603,7 +2784,9 @@ def _hook_events_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str,
     jev = block.get("jev_guard")
     if isinstance(jev, Mapping):
         for ev in jev.get("events", ()):
-            if not isinstance(ev, Mapping):
+            if not isinstance(ev, Mapping) or not _event_matches_bucket(
+                ev, target_bucket, extract_bucket
+            ):
                 continue
             dec = str(ev.get("decision", "")).lower()
             events.append({
@@ -2675,10 +2858,14 @@ def _build_bucket_data(
         markers = _regime_markers_from_extract(extract_for_bucket)
         ast_snaps = _ast_snapshots_from_extract(extract_for_bucket)
         faults = _fault_linkages_from_extract(extract_for_bucket)
-        hook_evs = _hook_events_from_extract(extract_for_bucket)
         jev_cands = _jev_candidates_from_extract(extract_for_bucket)
     else:
-        ae18_base, markers, ast_snaps, faults, hook_evs, jev_cands = {}, [], [], [], [], {}
+        ae18_base, markers, ast_snaps, faults, jev_cands = {}, [], [], [], {}
+    hook_evs = (
+        _hook_events_from_extract(ctx.extract_data, name, ctx.extract_bucket)
+        if ctx.extract_data is not None
+        else []
+    )
     return themes.BucketData(
         project_bucket=name,
         bucket_class=bucket_class,
@@ -2746,6 +2933,9 @@ def theme_packets(  # noqa: PLR0913
     )
     if extract_bucket and (not bucket or bucket == extract_bucket):
         bucket_names.add(extract_bucket)
+    for bridge_bucket in _extract_bridge_buckets(extract_data):
+        if not bucket or bucket == bridge_bucket:
+            bucket_names.add(bridge_bucket)
     if bucket and not bucket_names:
         bucket_names.add(bucket)
 

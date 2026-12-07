@@ -25,6 +25,7 @@ from agent_introspection.analysis.fault_linkage import format_timestamp_utc, par
 from agent_introspection.project_buckets import normalize_path, normalize_repo_key_fallback
 
 type CommandRunner = Callable[[Sequence[str]], str]
+type _EpochBounds = tuple[float | None, float | None]
 
 _MAX_META_LEN: Final[int] = 128
 _SAFE_IDENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -130,10 +131,21 @@ def _coerce_bool(value: object) -> bool:
     return False
 
 
-def _parse_optional_since(since: str | None) -> float | None:
-    if since is None or not since.strip():
+def _parse_optional_ts(value: str | None) -> float | None:
+    if value is None or not value.strip():
         return None
-    return parse_timestamp_utc(since)
+    return parse_timestamp_utc(value)
+
+
+def _parse_epoch_bounds(since: str | None, until: str | None) -> _EpochBounds:
+    return (_parse_optional_ts(since), _parse_optional_ts(until))
+
+
+def _within_bounds(epoch: float, bounds: _EpochBounds) -> bool:
+    since_epoch, until_epoch = bounds
+    return (since_epoch is None or epoch >= since_epoch) and (
+        until_epoch is None or epoch <= until_epoch
+    )
 
 
 def _extract_ts_epoch(
@@ -222,13 +234,13 @@ def _source_status(found: int, missing: int) -> str:
 
 def _extract_rails_event(
     row: Mapping[str, Any],
-    since_epoch: float | None,
+    bounds: _EpochBounds,
 ) -> dict[str, Any] | None:
     parsed_ts = _extract_ts_epoch(row, ("ts", "timestamp", "created_at", "event_ts", "time"))
     if parsed_ts is None:
         return None
     epoch, ts_iso = parsed_ts
-    if since_epoch is not None and epoch < since_epoch:
+    if not _within_bounds(epoch, bounds):
         return None
     bucket_raw = _first_present(
         row, ("project_bucket", "repo_dir", "repoDir", "repo_path", "workdir", "cwd", "repo")
@@ -256,7 +268,7 @@ def _extract_rails_event(
     }
 
 
-def _read_rails_jsonl(path: Path, since_epoch: float | None) -> tuple[list[dict[str, Any]], int]:
+def _read_rails_jsonl(path: Path, bounds: _EpochBounds) -> tuple[list[dict[str, Any]], int]:
     events: list[dict[str, Any]] = []
     malformed = 0
     with path.open("r", encoding="utf-8", errors="replace") as handle:
@@ -272,7 +284,7 @@ def _read_rails_jsonl(path: Path, since_epoch: float | None) -> tuple[list[dict[
             if not isinstance(payload, Mapping):
                 malformed += 1
                 continue
-            event = _extract_rails_event(payload, since_epoch)
+            event = _extract_rails_event(payload, bounds)
             if event is not None:
                 events.append(event)
     return events, malformed
@@ -291,7 +303,7 @@ def _resolve_sqlite_columns(columns: Sequence[str]) -> dict[str, str]:
 
 def _query_rails_sqlite(
     conn: sqlite3.Connection,
-    since_epoch: float | None,
+    bounds: _EpochBounds,
 ) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     table_rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
@@ -308,13 +320,13 @@ def _query_rails_sqlite(
         select_cols = ", ".join(f'"{mapping[key]}"' for key in targets)
         for row in conn.execute(f'SELECT {select_cols} FROM "{table}"'):
             as_dict = dict(zip(targets, row, strict=True))
-            event = _extract_rails_event(as_dict, since_epoch)
+            event = _extract_rails_event(as_dict, bounds)
             if event is not None:
                 events.append(event)
     return events
 
 
-def _read_rails_sqlite(path: Path, since_epoch: float | None) -> tuple[list[dict[str, Any]], int]:
+def _read_rails_sqlite(path: Path, bounds: _EpochBounds) -> tuple[list[dict[str, Any]], int]:
     uri = f"file:{path.as_posix()}?mode=ro"
     try:
         conn = sqlite3.connect(uri, uri=True)
@@ -323,7 +335,7 @@ def _read_rails_sqlite(path: Path, since_epoch: float | None) -> tuple[list[dict
 
     with closing(conn):
         try:
-            return _query_rails_sqlite(conn, since_epoch), 0
+            return _query_rails_sqlite(conn, bounds), 0
         except sqlite3.Error:
             return [], 1
 
@@ -332,9 +344,10 @@ def read_agent_rails_events(
     paths: Sequence[Path],
     *,
     since: str | None = None,
+    until: str | None = None,
 ) -> dict[str, Any]:
     """Read local agent-rails JSONL or SQLite audit logs (AE-12, strictly metadata-only)."""
-    since_epoch = _parse_optional_since(since)
+    bounds = _parse_epoch_bounds(since, until)
     sqlite_suffixes = frozenset({".db", ".sqlite", ".sqlite3"})
     all_suffixes = sqlite_suffixes | frozenset({".jsonl", ".ndjson", ".log"})
     resolved_files, missing = _expand_source_paths(paths, all_suffixes)
@@ -343,9 +356,9 @@ def read_agent_rails_events(
     malformed = 0
     for file_path in resolved_files:
         if file_path.suffix.lower() in sqlite_suffixes:
-            file_events, bad = _read_rails_sqlite(file_path, since_epoch)
+            file_events, bad = _read_rails_sqlite(file_path, bounds)
         else:
-            file_events, bad = _read_rails_jsonl(file_path, since_epoch)
+            file_events, bad = _read_rails_jsonl(file_path, bounds)
         events.extend(file_events)
         malformed += bad
 
@@ -379,7 +392,7 @@ def _extract_jev_row(
     *,
     default_policy: str,
     fallback_iso: str | None,
-    since_epoch: float | None,
+    bounds: _EpochBounds,
 ) -> tuple[dict[str, Any], str] | None:
     parsed_ts = _extract_ts_epoch(
         row, ("ts", "timestamp", "created_at", "time"), fallback_iso=fallback_iso
@@ -387,7 +400,7 @@ def _extract_jev_row(
     if parsed_ts is None:
         return None
     epoch, ts_iso = parsed_ts
-    if since_epoch is not None and epoch < since_epoch:
+    if not _within_bounds(epoch, bounds):
         return None
     raw_label = _first_present(row, ("label", "human_label", "ground_truth", "predicted_label"))
     label_val = _sanitize_meta_str(raw_label) if raw_label is not None else None
@@ -420,7 +433,7 @@ def _extract_jev_row(
 def _read_jev_jsonl_file(
     file_path: Path,
     default_policy: str,
-    since_epoch: float | None,
+    bounds: _EpochBounds,
 ) -> tuple[list[tuple[dict[str, Any], str]], int]:
     fallback_iso = f"{file_path.stem}T00:00:00Z" if _DATE_STEM_RE.match(file_path.stem) else None
     rows: list[tuple[dict[str, Any], str]] = []
@@ -442,7 +455,7 @@ def _read_jev_jsonl_file(
                 payload,
                 default_policy=default_policy,
                 fallback_iso=fallback_iso,
-                since_epoch=since_epoch,
+                bounds=bounds,
             )
             if extracted is not None:
                 rows.append(extracted)
@@ -453,9 +466,10 @@ def read_jev_guard_audit(
     root_dir: Path,
     *,
     since: str | None = None,
+    until: str | None = None,
 ) -> dict[str, Any]:
     """Read jev-guard daily policy audit logs and labels.jsonl (AE-12/AE-17, metadata-only)."""
-    since_epoch = _parse_optional_since(since)
+    bounds = _parse_epoch_bounds(since, until)
     if not root_dir.exists() or not root_dir.is_dir():
         return {
             "bridge": "jev_guard",
@@ -485,7 +499,7 @@ def read_jev_guard_audit(
     for file_path in jsonl_files:
         rel_parts = file_path.relative_to(root_dir).parts
         default_policy = _sanitize_meta_str(rel_parts[0]) if len(rel_parts) >= 2 else ""
-        rows, bad = _read_jev_jsonl_file(file_path, default_policy, since_epoch)
+        rows, bad = _read_jev_jsonl_file(file_path, default_policy, bounds)
         malformed += bad
         if file_path.name == "labels.jsonl":
             for rec, event_id in rows:
@@ -883,14 +897,17 @@ def _fetch_single_pr_metadata(
     pr: Mapping[str, Any],
     repo_slug: str,
     runner: CommandRunner,
-    since_epoch: float | None,
+    bounds: _EpochBounds,
 ) -> dict[str, Any] | None:
     number = pr.get("number")
     created = _extract_ts_epoch(pr, ("created_at",))
     if not isinstance(number, int) or isinstance(number, bool) or created is None:
         return None
+    since_epoch, until_epoch = bounds
     updated = _extract_ts_epoch(pr, ("updated_at", "created_at"))
     if since_epoch is not None and updated is not None and updated[0] < since_epoch:
+        return None
+    if until_epoch is not None and created[0] > until_epoch:
         return None
 
     closed = _extract_ts_epoch(pr, ("closed_at",))
@@ -960,7 +977,7 @@ def _collect_gh_prs(
     prs_payload: Sequence[object],
     slug: str,
     exec_runner: CommandRunner,
-    since_epoch: float | None,
+    bounds: _EpochBounds,
     effective_limit: int,
 ) -> list[dict[str, Any]]:
     prs: list[dict[str, Any]] = []
@@ -969,7 +986,7 @@ def _collect_gh_prs(
             break
         if not isinstance(item, Mapping):
             continue
-        pr_meta = _fetch_single_pr_metadata(item, slug, exec_runner, since_epoch)
+        pr_meta = _fetch_single_pr_metadata(item, slug, exec_runner, bounds)
         if pr_meta is not None:
             prs.append(pr_meta)
     prs.sort(key=lambda entry: entry["number"])
@@ -980,6 +997,7 @@ def fetch_gh_pr_metadata(
     repo_slug: str,
     *,
     since: str | None = None,
+    until: str | None = None,
     runner: CommandRunner | None = None,
     limit: int = 50,
 ) -> dict[str, Any]:
@@ -988,7 +1006,7 @@ def fetch_gh_pr_metadata(
     if not _REPO_SLUG_RE.fullmatch(slug):
         return _empty_gh_result(slug, "invalid_repo")
 
-    since_epoch = _parse_optional_since(since)
+    bounds = _parse_epoch_bounds(since, until)
     effective_limit = max(1, limit)
     exec_runner = runner if runner is not None else _default_gh_runner
     per_page = min(effective_limit, 100)
@@ -998,7 +1016,7 @@ def fetch_gh_pr_metadata(
         prs_payload = _run_gh_json(exec_runner, endpoint)
         if not isinstance(prs_payload, list):
             return _empty_gh_result(slug, "error")
-        prs = _collect_gh_prs(prs_payload, slug, exec_runner, since_epoch, effective_limit)
+        prs = _collect_gh_prs(prs_payload, slug, exec_runner, bounds, effective_limit)
     except FileNotFoundError:
         return _empty_gh_result(slug, "unavailable")
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError):
