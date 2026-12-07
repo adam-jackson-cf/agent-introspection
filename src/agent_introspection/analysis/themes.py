@@ -528,7 +528,7 @@ def _normalize_ae19_gate(
 
 
 def _th06_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
-    if not _is_delegating_task(task):
+    if _bool(task.get("is_subagent")) or not _is_delegating_task(task):
         return (0.0, 0.0)
     return (1.0 if _bool(task.get("errored")) else 0.0, 1.0)
 
