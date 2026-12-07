@@ -422,6 +422,9 @@ export type CostTailSummaryRow = {
   tail_cost_share_rate: number | null;
   cost_ge_50_sessions: number;
   duration_ge_60m_sessions: number;
+  covered_start: string;
+  tail_unavailable: 0 | 1;
+  tail_partial: 0 | 1;
 };
 
 export type CostTailSessionRow = {

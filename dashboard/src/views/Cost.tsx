@@ -175,9 +175,43 @@ const TAIL_SESSION_COLUMNS: Column[] = [
   },
 ];
 
+const HORIZON = "90-day session snapshot";
+
+type TailCoverage = {
+  scope: string;
+  sessions: string;
+  tailSessions: string;
+  tailDetail: string;
+  empty: string;
+};
+
+function tailCoverage(tail: Row): TailCoverage {
+  if (num(tail["tail_unavailable"]) === 1) {
+    const scope = `unavailable: selected range ends before the ${HORIZON} horizon`;
+    return {
+      scope,
+      sessions: "—",
+      tailSessions: "—",
+      tailDetail: `Tail sessions ${scope}`,
+      empty: `Tail sessions ${scope}.`,
+    };
+  }
+  const scope =
+    num(tail["tail_partial"]) === 1
+      ? `covers ${String(tail["covered_start"]).slice(0, 10)} onward only (${HORIZON} horizon)`
+      : "up to 90 days";
+  return {
+    scope,
+    sessions: fmtCount(num(tail["sessions"])),
+    tailSessions: fmtCount(num(tail["tail_sessions"])),
+    tailDetail: `${fmtPct(maybe(tail["tail_cost_share_rate"]))} of spend · ${fmtCount(num(tail["cost_ge_50_sessions"]))} ≥ $50 · ${fmtCount(num(tail["duration_ge_60m_sessions"]))} ≥ 60m (${scope})`,
+    empty: "No tail sessions (≥ $50 or ≥ 60m) in the selected range.",
+  };
+}
+
 export default function Cost({ data }: { data: Record<string, Row[]> }) {
   const kpi = data["kpi"]?.[0] ?? {};
-  const tail = data["tail_summary"]?.[0] ?? {};
+  const coverage = tailCoverage(data["tail_summary"]?.[0] ?? {});
   const daily = data["daily"] ?? [];
 
   return (
@@ -201,14 +235,14 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
           title="Cost per task"
           source="kpi"
           value={fmtUsd(maybe(kpi["cost_per_task"]))}
-          detail={`${fmtCount(num(tail["sessions"]))} distinct sessions (up to 90 days)`}
+          detail={`${coverage.sessions} distinct sessions (${coverage.scope})`}
           signals={["usage.active_sessions"]}
         />
         <Kpi
           title="Tail sessions"
           source="tail_summary"
-          value={fmtCount(num(tail["tail_sessions"]))}
-          detail={`${fmtPct(maybe(tail["tail_cost_share_rate"]))} of spend · ${fmtCount(num(tail["cost_ge_50_sessions"]))} ≥ $50 · ${fmtCount(num(tail["duration_ge_60m_sessions"]))} ≥ 60m (up to 90 days)`}
+          value={coverage.tailSessions}
+          detail={coverage.tailDetail}
           signals={["usage.active_sessions"]}
         />
       </Section>
@@ -263,14 +297,14 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Sessions over $50 or 60 minutes"
           source="tail_sessions"
-          subtitle="Sessions hitting at least $50 spend or 60 minutes duration (up to 90 days); open a session to inspect turns"
+          subtitle={`Sessions hitting at least $50 spend or 60 minutes duration (${coverage.scope}); open a session to inspect turns`}
           signals={["usage.active_sessions"]}
           span={12}
         >
           <DataTable
             columns={TAIL_SESSION_COLUMNS}
             rows={data["tail_sessions"] ?? []}
-            empty="No tail sessions (≥ $50 or ≥ 60m) in the selected range."
+            empty={coverage.empty}
           />
           <ViewLink view="effort">Open Reasoning effort</ViewLink>
         </Panel>
