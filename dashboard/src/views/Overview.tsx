@@ -142,7 +142,6 @@ const TIER_COLUMNS: Column[] = [
 const DAILY_TABLE_COLUMNS: Column[] = [
   { key: "day", label: "Day", render: (row) => orDash(row["day"]) },
   { key: "tasks", label: "Tasks", numeric: true },
-  { key: "sessions", label: "Sessions", numeric: true },
   {
     key: "failure_rate",
     label: "Failure %",

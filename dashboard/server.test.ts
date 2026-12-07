@@ -114,6 +114,8 @@ describe("request handling", () => {
         start: "2026-09-21 00:00:00.000",
         end: "2026-09-28 00:00:00.000",
         harness: "oh-my-pi",
+        project_bucket: "",
+        bucket_class: "",
       });
     }
   });
