@@ -1,5 +1,6 @@
 import {
   BUCKET_CLASSES,
+  UNBUCKETED_VIEWS,
   WINDOW_MODES,
   type BucketClass,
   type FacetsResponse,
@@ -26,6 +27,7 @@ import {
   presetsForView,
   toInput,
 } from "./app-state";
+import { DayRangeContext } from "./charts";
 import { bucketClassLabel, windowModeLabel } from "./format";
 import {
   groupOf,
@@ -489,19 +491,23 @@ export function FilterBar(props: {
           </p>
         </InfoPopover>
       </div>
-      <BucketClassSelect
-        value={bucketClass}
-        facets={facets}
-        onChange={handleClassChange}
-      />
-      <ProjectBucketSelect
-        value={projectBucket}
-        bucketClass={bucketClass}
-        facets={facets}
-        onChange={(value) =>
-          change({ ...filters, project_bucket: value || undefined })
-        }
-      />
+      {!UNBUCKETED_VIEWS.has(viewId) && (
+        <>
+          <BucketClassSelect
+            value={bucketClass}
+            facets={facets}
+            onChange={handleClassChange}
+          />
+          <ProjectBucketSelect
+            value={projectBucket}
+            bucketClass={bucketClass}
+            facets={facets}
+            onChange={(value) =>
+              change({ ...filters, project_bucket: value || undefined })
+            }
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -605,11 +611,13 @@ export function PageBody(props: {
           navigate,
         }}
       >
-        {location.detail ? (
-          <location.detail.component data={viewResponse.data} />
-        ) : (
-          <location.view.component data={viewResponse.data} />
-        )}
+        <DayRangeContext.Provider value={filters}>
+          {location.detail ? (
+            <location.detail.component data={viewResponse.data} />
+          ) : (
+            <location.view.component data={viewResponse.data} />
+          )}
+        </DayRangeContext.Provider>
       </ViewContext.Provider>
     );
   if (location.kind === "glossary") return <Glossary registry={registry} />;

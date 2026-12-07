@@ -18,6 +18,10 @@ export const PanelContext = createContext<{
   harnessChips: boolean;
   reportSeries: (parts: boolean) => void;
 }>({ label: "", harnessChips: false, reportSeries: () => undefined });
+export const DayRangeContext = createContext<{
+  start: string;
+  end: string;
+} | null>(null);
 type Format = (value: number | null) => string;
 
 const DEFAULT_HEIGHT = 220;
@@ -59,16 +63,27 @@ export function Legend({ series }: { series: Series[] }) {
   );
 }
 
-function continuousDays(rows: Row[]): Row[] {
+const DAY_MS = 86_400_000;
+
+function continuousDays(
+  rows: Row[],
+  bounds: { start: string; end: string } | null,
+): Row[] {
   if (rows.length === 0) return rows;
   const byDay = new Map(rows.map((row) => [String(row["day"]), row]));
   const days = [...byDay.keys()].toSorted();
+  let first = Date.parse(`${days[0]}T00:00:00Z`);
+  let last = Date.parse(`${days[days.length - 1]}T00:00:00Z`);
+  if (bounds) {
+    const start = Date.parse(bounds.start);
+    const end = Date.parse(bounds.end);
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      first = Math.min(first, Math.floor(start / DAY_MS) * DAY_MS);
+      last = Math.max(last, Math.floor((end - 1) / DAY_MS) * DAY_MS);
+    }
+  }
   const out: Row[] = [];
-  for (
-    let day = Date.parse(`${days[0]}T00:00:00Z`);
-    day <= Date.parse(`${days[days.length - 1]}T00:00:00Z`);
-    day += 86_400_000
-  ) {
+  for (let day = first; day <= last; day += DAY_MS) {
     const key = new Date(day).toISOString().slice(0, 10);
     out.push(byDay.get(key) ?? { day: key });
   }
@@ -600,7 +615,7 @@ export function DailyChart({
   const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
   const [hover, setHover] = useState<number | null>(null);
-  const rows = continuousDays(sparse);
+  const rows = continuousDays(sparse, useContext(DayRangeContext));
   const resolvedKind = resolveChartKind(seriesKind, kind);
   const { active, handlers } = useDayFocus(rows.length, () => setHover(null));
   const plot = makePlot(

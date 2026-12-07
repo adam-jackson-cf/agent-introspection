@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   DAY_KEYS,
+  DayRangeContext,
   DailyChart,
   DataTable,
   idleBridges,
@@ -200,5 +201,43 @@ describe("DailyChart v2 idle-day bridges and volume bars", () => {
     expect(html.match(/class="chart-bar"/g)).toHaveLength(3);
     expect(html).not.toContain('class="chart-idle-bridge"');
     expect(html).not.toContain('class="series-line"');
+  });
+});
+
+describe("DailyChart selected-range calendar", () => {
+  const series = [{ key: "val", label: "Metric", color: "var(--color-cat-6)" }];
+  const render = (
+    rows: { day: string; val: number }[],
+    range: { start: string; end: string },
+  ) =>
+    renderToStaticMarkup(
+      <DayRangeContext.Provider value={range}>
+        <DailyChart
+          rows={rows}
+          series={series}
+          seriesKind="rate"
+          width={600}
+          format={(value) => String(value ?? "—")}
+        />
+      </DayRangeContext.Provider>,
+    );
+
+  test("activity confined to mid-range keeps leading and trailing idle days of the selected window", () => {
+    const html = render([{ day: "2026-09-03", val: 10 }], {
+      start: "2026-09-01T00:00:00.000Z",
+      end: "2026-09-08T00:00:00.000Z",
+    });
+    expect(html.match(/class="chart-idle-tick"/g)).toHaveLength(6);
+  });
+
+  test("trailing inactivity runs through the window's last partial day", () => {
+    const html = render(
+      [
+        { day: "2026-09-01", val: 10 },
+        { day: "2026-09-02", val: 20 },
+      ],
+      { start: "2026-09-01T00:00:00.000Z", end: "2026-09-05T12:00:00.000Z" },
+    );
+    expect(html.match(/class="chart-idle-tick"/g)).toHaveLength(3);
   });
 });

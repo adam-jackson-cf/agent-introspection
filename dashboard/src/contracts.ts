@@ -20,6 +20,7 @@ export const LONG_RANGE_VIEWS: ReadonlySet<ViewId> = new Set([
   "overview",
   "cost",
 ]);
+export const UNBUCKETED_VIEWS: ReadonlySet<ViewId> = new Set(["interventions"]);
 
 export const snapToUtcDays = <W extends { start: string; end: string }>(
   window: W,
