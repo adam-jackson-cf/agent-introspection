@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from agent_introspection.diagnose_stats import wilson_interval
+from agent_introspection.diagnose_stats import wilson_interval as wilson_interval
 
 MIN_TREND_TASKS = 20
 MIN_TREND_ACTIVE_DAYS = 14

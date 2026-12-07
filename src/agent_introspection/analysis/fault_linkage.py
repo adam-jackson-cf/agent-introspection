@@ -804,11 +804,26 @@ def _rate(numerator: int, denominator: int) -> float:
     return round(numerator / denominator, 6) if denominator > 0 else 0.0
 
 
+def _is_window_complete(
+    rec: FaultLinkageRecord,
+    window_name: str,
+    cutoff_epoch: float | None,
+) -> bool:
+    if cutoff_epoch is None:
+        return True
+    return parse_timestamp_utc(rec.commit_ts) + WINDOW_SECONDS[window_name] <= cutoff_epoch
+
+
 def _summarize_window_slice(
-    records: Sequence[FaultLinkageRecord], window_name: str
+    records: Sequence[FaultLinkageRecord],
+    window_name: str,
+    *,
+    cutoff_epoch: float | None = None,
 ) -> dict[str, Any]:
-    count = len(records)
-    windows = [rec.window_for(window_name) for rec in records]
+    eligible = [rec for rec in records if _is_window_complete(rec, window_name, cutoff_epoch)]
+    count = len(eligible)
+    excluded = len(records) - count
+    windows = [rec.window_for(window_name) for rec in eligible]
     any_fault = sum(1 for win in windows if win.has_fault)
     tool_fail_entities = sum(1 for win in windows if win.tool_failures > 0)
     correction_entities = sum(1 for win in windows if win.user_corrections > 0)
@@ -819,6 +834,8 @@ def _summarize_window_slice(
     total_churn = sum(win.rework_churn_lines for win in windows)
     total_sessions = sum(win.distinct_sessions_to_stabilize for win in windows)
     return {
+        "eligible_entities": count,
+        "excluded_incomplete_window": excluded,
         "entities_with_any_fault": any_fault,
         "any_fault_rate": _rate(any_fault, count),
         "tool_failures": sum(win.tool_failures for win in windows),
@@ -839,28 +856,44 @@ def _summarize_window_slice(
     }
 
 
-def _summarize_group(records: Sequence[FaultLinkageRecord]) -> dict[str, Any]:
+def _summarize_group(
+    records: Sequence[FaultLinkageRecord],
+    *,
+    cutoff_epoch: float | None = None,
+) -> dict[str, Any]:
     count = len(records)
     ratcheted = sum(1 for rec in records if rec.complexity_ratchet_streak > 0)
+    eligible_7d = [rec for rec in records if _is_window_complete(rec, "7d", cutoff_epoch)]
+    eligible_30d = [rec for rec in records if _is_window_complete(rec, "30d", cutoff_epoch)]
     return {
         "entity_count": count,
-        "windows": {name: _summarize_window_slice(records, name) for name in WINDOW_NAMES},
+        "windows": {
+            name: _summarize_window_slice(records, name, cutoff_epoch=cutoff_epoch)
+            for name in WINDOW_NAMES
+        },
         "ratchet_rate": _rate(ratcheted, count),
         "mean_ratchet_streak": _rate(sum(rec.complexity_ratchet_streak for rec in records), count),
         "mean_net_complexity_delta_30d": _rate(
-            sum(rec.net_complexity_delta_30d for rec in records), count
+            sum(rec.net_complexity_delta_30d for rec in eligible_30d), len(eligible_30d)
         ),
         "mean_test_maintenance_drag_7d": _rate(
-            sum(rec.test_maintenance_drag_7d for rec in records), count
+            sum(rec.test_maintenance_drag_7d for rec in eligible_7d), len(eligible_7d)
         ),
         "mean_test_maintenance_drag_30d": _rate(
-            sum(rec.test_maintenance_drag_30d for rec in records), count
+            sum(rec.test_maintenance_drag_30d for rec in eligible_30d), len(eligible_30d)
         ),
     }
 
 
-def summarize_fault_linkage(records: Sequence[FaultLinkageRecord]) -> dict[str, Any]:
+def summarize_fault_linkage(
+    records: Sequence[FaultLinkageRecord],
+    *,
+    observation_cutoff: str | int | float | datetime | None = None,
+) -> dict[str, Any]:
     """Stratify AE-16 fault rates by ``(change_type, model, effort, harness, post_compaction)``."""
+    cutoff_epoch = (
+        parse_timestamp_utc(observation_cutoff) if observation_cutoff is not None else None
+    )
     groups: dict[tuple[str, str, str, str, bool], list[FaultLinkageRecord]] = defaultdict(list)
     for rec in records:
         key = (rec.change_type, rec.model, rec.effort, rec.harness, rec.post_compaction)
@@ -875,11 +908,14 @@ def summarize_fault_linkage(records: Sequence[FaultLinkageRecord]) -> dict[str, 
             "effort": effort,
             "harness": harness,
             "post_compaction": post_compaction,
-            **_summarize_group(groups[key]),
+            **_summarize_group(groups[key], cutoff_epoch=cutoff_epoch),
         })
 
-    return {
+    result: dict[str, Any] = {
         "total_entities": len(records),
-        "overall": _summarize_group(records),
+        "overall": _summarize_group(records, cutoff_epoch=cutoff_epoch),
         "by_stratum": strata,
     }
+    if cutoff_epoch is not None:
+        result["observation_cutoff"] = format_timestamp_utc(cutoff_epoch)
+    return result

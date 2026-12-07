@@ -689,3 +689,71 @@ def test_th06_daily_rate_uses_delegating_tasks_only() -> None:
     rates = pkt["deterministic_tables"]["delegation_rates"]
     assert rates["delegated_tasks"] == 68
     assert rates["delegated_error_rate"] == pytest.approx(0.5)
+
+
+def test_th08_excludes_incomplete_followup_windows_for_always_faulty_entity() -> None:
+    start = date(2026, 10, 1)
+    cutoff = "2026-11-10T00:00:00Z"
+    faults: list[dict[str, Any]] = []
+    # 40 consecutive daily commits where every commit causes a fault 3 days later.
+    # For commits on days 37..39 (Nov 7..9), 3 days have not elapsed before cutoff,
+    # so their fault_7d is still False; commits on days 34..39 (Nov 4..9) have incomplete
+    # 7d follow-up windows and must be excluded from both 7d rate and AE-19 trend!
+    for day_idx in range(40):
+        commit_day = start + timedelta(days=day_idx)
+        commit_ts = f"{commit_day.isoformat()}T12:00:00Z"
+        fault_observed_before_cutoff = day_idx <= 36
+        faults.append({
+            "commit_sha": f"sha-{day_idx:02d}",
+            "commit_ts": commit_ts,
+            "file_path": "src/flaky.py",
+            "qualified_name": "run",
+            "fault_7d": fault_observed_before_cutoff,
+            "fault_30d": fault_observed_before_cutoff,
+            "monotonic_complexity_ratchet": False,
+        })
+
+    # Without observation_cutoff, right-censored commits would create a fake downward drop.
+    uncensored_pkt = themes.build_theme_packet(
+        "TH-08",
+        themes.BucketData(project_bucket="demo", fault_linkages=faults),
+    )
+    assert (
+        uncensored_pkt["deterministic_tables"]["fault_linkage_and_ratcheting"]["fault_7d_rate"]
+        < 1.0
+    )
+
+    # With observation_cutoff, incomplete windows are excluded so rate stays 1.0 and flat.
+    pkt = themes.build_theme_packet(
+        "TH-08",
+        themes.BucketData(
+            project_bucket="demo",
+            fault_linkages=faults,
+            fault_observation_cutoff=cutoff,
+        ),
+    )
+    table = pkt["deterministic_tables"]["fault_linkage_and_ratcheting"]
+    assert table["observation_cutoff"] == cutoff
+    assert table["linked_entities"] == 40
+    # Oct 1..Nov 2 at 12:00Z + 7d <= Nov 10 00:00Z => 33 eligible, 7 excluded
+    assert table["eligible_7d_entities"] == 33
+    assert table["excluded_7d_entities"] == 7
+    assert table["excluded_7d_commits"] == 7
+    assert table["fault_7d_count"] == 33
+    assert table["fault_7d_rate"] == pytest.approx(1.0)
+    # Oct 1..Oct 10 at 12:00Z + 30d <= Nov 10 00:00Z => 10 eligible, 30 excluded
+    assert table["eligible_30d_entities"] == 10
+    assert table["excluded_30d_entities"] == 30
+    assert table["excluded_30d_commits"] == 30
+    assert table["fault_30d_count"] == 10
+    assert table["fault_30d_rate"] == pytest.approx(1.0)
+
+    gate = pkt["ae19_gate"]
+    assert gate["active_days"] == 33
+    assert gate["total_tasks"] == 33
+    assert gate["trend_state"] == "persistent_flat"
+    assert gate["rate_ratio"] == pytest.approx(1.0)
+
+    caveat = next(c for c in pkt["data_caveats"] if c["code"] == "ae16_incomplete_windows")
+    assert "7 commit(s)" in caveat["message"]
+    assert "30 commit(s)" in caveat["message"]

@@ -84,6 +84,7 @@ def test_repo_architecture_boundaries_and_analysis_exports(
         "git_extract",
         "jev_actions",
         "scope",
+        "study",
         "themes",
         "trends",
     }

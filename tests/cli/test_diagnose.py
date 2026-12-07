@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import classify, diagnose, facts
-from agent_introspection.analysis import scope as analysis_scope, themes
+from agent_introspection.analysis import scope as analysis_scope, study, themes
 from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
 from tests.support.cli_config import clickhouse_machine, config_file
 
@@ -986,9 +986,7 @@ def test_diagnose_scope_cli_and_p5_sanitization(tmp_path: Path) -> None:
     assert written["buckets"][0]["project_bucket"] == "acme-api"
 
 
-def test_diagnose_extract_with_bridges_and_clickhouse_fallback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_diagnose_extract_with_bridges_and_clickhouse_fallback(tmp_path: Path) -> None:
     repo_dir = tmp_path / "demo-repo"
     repo_dir.mkdir()
     rails_log = tmp_path / "rails.jsonl"
@@ -1030,9 +1028,8 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(
         encoding="utf-8",
     )
 
-    monkeypatch.setattr(
-        "agent_introspection.analysis.git_extract.extract_repo_commits",
-        lambda *_a, **_kw: {
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
             "project_bucket": "demo-repo",
             "repo_path": str(repo_dir),
             "commit_count": 2,
@@ -1115,8 +1112,8 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(
                 },
             ],
             "test_deltas": [],
-        },
-    )
+        }
+
     snap = analysis_scope.RepoBaselineSnapshot(
         project_bucket="demo-repo",
         commit_sha="bbb222",
@@ -1132,10 +1129,6 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(
         subject="Add AGENTS.md from /Users/alice/demo",
         paths=("AGENTS.md",),
         categories=("agents_md",),
-    )
-    monkeypatch.setattr(
-        "agent_introspection.analysis.scope.extract_ae18_timeline",
-        lambda *_a, **_kw: ((snap,), (cp,)),
     )
 
     def fake_gh(cmd: Any) -> str:
@@ -1159,7 +1152,7 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(
     def failing_ch(_sql: str) -> str:
         raise facts.FactsError("connection refused")
 
-    out = diagnose.extract(
+    out = study.extract(
         repo_dir,
         bucket="demo-repo",
         since="2026-11-01",
@@ -1170,6 +1163,10 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(
         include_gh=True,
         gh_repo="acme/demo-repo",
         gh_runner=fake_gh,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((snap,), (cp,)),
+        ),
     )
     assert out["project_bucket"] == "demo-repo"
     assert "/Users/" not in out["repo_path"]
@@ -1480,7 +1477,7 @@ def test_diagnose_themes_subset_jev_runner_and_validation() -> None:
         jev_calls.append(action_id)
         return {"action_id": action_id, "evaluated": len(items), "results": []}
 
-    subset = diagnose.theme_packets(
+    subset = study.theme_packets(
         fake_run,
         bucket="acme-app",
         theme_ids=("TH-01", "TH-08"),
@@ -1493,14 +1490,12 @@ def test_diagnose_themes_subset_jev_runner_and_validation() -> None:
     assert subset["packets"]["acme-app"][0]["jev_slices"][0]["evaluated"] == 1
 
     with pytest.raises(ValueError, match="unknown theme_id"):
-        diagnose.theme_packets(fake_run, theme_ids=("TH-99",))
+        study.theme_packets(fake_run, theme_ids=("TH-99",))
     with pytest.raises(ValueError, match="window_mode"):
-        diagnose.theme_packets(fake_run, window_mode="invalid")
+        study.theme_packets(fake_run, window_mode="invalid")
 
 
-def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(tmp_path: Path) -> None:
     extract_path = tmp_path / "extract.json"
     extract_path.write_text(
         json.dumps({
@@ -1521,9 +1516,6 @@ def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(
         called.append((action_id, key))
         return {"action_id": action_id, "evaluated": len(items), "results": []}
 
-    monkeypatch.setattr(
-        "agent_introspection.analysis.jev_actions.evaluate_flagged_slice", fake_eval
-    )
     fake_access = classify.OpenRouterAccess(
         run_key_command=lambda _cmd: subprocess.CompletedProcess(
             args=["echo"], returncode=0, stdout="sk-or-test-key\n", stderr=""
@@ -1534,7 +1526,7 @@ def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(
         fake_run,
         config_text='[labels]\nopenrouter_key_command = ["echo", "key"]\n',
     )
-    parser.set_defaults(openrouter=fake_access)
+    parser.set_defaults(openrouter=fake_access, jev_evaluator=fake_eval)
     args = parser.parse_args([
         "diagnose",
         "themes",
@@ -1651,7 +1643,7 @@ def test_diagnose_extract_and_themes_end_to_end_real_git_repo(tmp_path: Path) ->
 
 
 def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     repo_dir = tmp_path / "multi-file-repo"
     repo_dir.mkdir()
@@ -1678,9 +1670,8 @@ def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
             }
         ])
 
-    monkeypatch.setattr(
-        "agent_introspection.analysis.git_extract.extract_repo_commits",
-        lambda *_a, **_kw: {
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
             "project_bucket": "multi-file-repo",
             "repo_path": str(repo_dir),
             "commit_count": 2,
@@ -1760,14 +1751,17 @@ def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
                 },
             ],
             "test_deltas": [],
-        },
-    )
-    monkeypatch.setattr(
-        "agent_introspection.analysis.scope.extract_ae18_timeline",
-        lambda *_a, **_kw: ((), ()),
-    )
+        }
 
-    out = diagnose.extract(repo_dir, bucket="multi-file-repo", run=fake_ch)
+    out = study.extract(
+        repo_dir,
+        bucket="multi-file-repo",
+        run=fake_ch,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+        ),
+    )
     assert len(captured_sql) == 2
     assert "LEFT ARRAY JOIN targets AS target" in captured_sql[0]
     assert "ARRAY JOIN targets AS target" in captured_sql[1]
@@ -1815,7 +1809,7 @@ def test_themes_handles_missing_provenance_and_fractional_th09_end_to_end() -> N
             return _jsonl(rows)
         return ""
 
-    res = diagnose.theme_packets(
+    res = study.theme_packets(
         fake_run,
         bucket="spend-app",
         theme_ids=("TH-09", "TH-12"),
@@ -1838,13 +1832,10 @@ def test_themes_handles_missing_provenance_and_fractional_th09_end_to_end() -> N
     assert any(c["code"] == "missing_classifier_provenance" for c in by_id["TH-12"]["data_caveats"])
 
 
-def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(tmp_path: Path) -> None:
     fake_home = tmp_path / "home"
     repo_dir = fake_home / "Projects" / "work" / "demo-repo"
     repo_dir.mkdir(parents=True)
-    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
 
     rails_log = tmp_path / "rails.jsonl"
     rails_log.write_text(
@@ -2011,14 +2002,7 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(
             "test_deltas": [],
         }
 
-    monkeypatch.setattr(
-        "agent_introspection.analysis.git_extract.extract_repo_commits", fake_git_extract
-    )
-    monkeypatch.setattr(
-        "agent_introspection.analysis.scope.extract_ae18_timeline", lambda *_a, **_kw: ((), ())
-    )
-
-    out = diagnose.extract(
+    out = study.extract(
         repo_dir,
         bucket="demo-repo",
         since="2026-11-01T00:00:00Z",
@@ -2026,6 +2010,11 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(
         run=fake_ch,
         agent_rails_logs=(rails_log,),
         jev_audit_dir=jev_dir,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+            home_dir=fake_home,
+        ),
     )
     assert out["session_windows_matched"] == 1
     assert seen_windows[0]["edited_files"] == ["src/app.py", "lib/util.py"]
@@ -2045,7 +2034,7 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(
     assert jev_bridge["events"][0]["project_bucket"] == "unattributed"
 
     # In theme_packets, scoped rails events attach to demo-repo and jev_guard goes to unattributed
-    themed = diagnose.theme_packets(
+    themed = study.theme_packets(
         lambda _sql: "",
         theme_ids=("TH-10",),
         extract_data=out,
@@ -2087,3 +2076,248 @@ def test_drift_stop_hook_sql_reads_latency_ms_and_excludes_automated_test_sessio
     assert res["stop_hook_side_channel"]["status"] == "ok"
     assert res["stop_hook_side_channel"]["shifted"] is True
     assert res["stop_hook_side_channel"]["may_confound_model_latency"] is True
+
+
+def test_theme_sidecar_judges_sql_joins_on_session_id_only_and_surfaces_failure_caveat() -> None:
+    captured_sql: list[str] = []
+
+    def failing_judges_run(sql: str) -> str:
+        captured_sql.append(sql)
+        if "FROM introspection.sidecar_judges" in sql:
+            raise facts.FactsError("Unknown identifier 'sb.harness'")
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return _jsonl(_sample_theme_tasks("acme-app", count=4))
+        return ""
+
+    res = study.theme_packets(
+        failing_judges_run,
+        bucket="acme-app",
+        theme_ids=("TH-01", "TH-12"),
+    )
+    judge_sql = next(q for q in captured_sql if "FROM introspection.sidecar_judges" in q)
+    assert "ON sb.session_id = sj.session_id" in judge_sql
+    assert "sb.harness" not in judge_sql
+
+    by_id = {p["theme_id"]: p for p in res["packets"]["acme-app"]}
+    th12_caveats = by_id["TH-12"]["data_caveats"]
+    assert any(c["code"] == "sidecar_judges_unavailable" for c in th12_caveats)
+    assert any(c["code"] == "sidecar_judges_unavailable" for c in by_id["TH-01"]["data_caveats"])
+
+
+def test_extract_validates_until_iso_and_th08_excludes_incomplete_windows(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "cutoff-repo"
+    repo_dir.mkdir()
+
+    with pytest.raises(ValueError, match="ISO-8601"):
+        study.extract(repo_dir, until="2 weeks ago")
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "cutoff-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": 3,
+            "cochange_edges": 0,
+            "commits": [
+                {
+                    "project_bucket": "cutoff-repo",
+                    "commit_sha": "c_old",
+                    "parent_sha": None,
+                    "commit_ts": "2026-10-01T10:00:00Z",
+                    "commit_kind": "regular",
+                    "is_revert": False,
+                    "is_fixup": False,
+                    "session_id": "s1",
+                    "commit_author_mode": "agent_matched",
+                    "files_changed": 1,
+                    "touched_files": ["app.py"],
+                    "file_churn": {"app.py": 10},
+                    "lines_added": 10,
+                    "lines_removed": 0,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                },
+                {
+                    "project_bucket": "cutoff-repo",
+                    "commit_sha": "c_fix",
+                    "parent_sha": "c_old",
+                    "commit_ts": "2026-10-03T10:00:00Z",
+                    "commit_kind": "fixup",
+                    "is_revert": False,
+                    "is_fixup": True,
+                    "session_id": "s2",
+                    "commit_author_mode": "agent_matched",
+                    "files_changed": 1,
+                    "touched_files": ["app.py"],
+                    "file_churn": {"app.py": 4},
+                    "lines_added": 2,
+                    "lines_removed": 2,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                },
+                {
+                    "project_bucket": "cutoff-repo",
+                    "commit_sha": "c_recent",
+                    "parent_sha": "c_fix",
+                    "commit_ts": "2026-11-04T10:00:00Z",
+                    "commit_kind": "regular",
+                    "is_revert": False,
+                    "is_fixup": False,
+                    "session_id": "s3",
+                    "commit_author_mode": "agent_matched",
+                    "files_changed": 1,
+                    "touched_files": ["app.py"],
+                    "file_churn": {"app.py": 5},
+                    "lines_added": 5,
+                    "lines_removed": 0,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                },
+            ],
+            "symbol_deltas": [
+                {
+                    "project_bucket": "cutoff-repo",
+                    "commit_sha": "c_old",
+                    "commit_ts": "2026-10-01T10:00:00Z",
+                    "file_path": "app.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "run",
+                    "change_type": "created",
+                    "after_sloc": 10,
+                    "after_cognitive": 2,
+                    "delta_sloc": 10,
+                    "delta_cognitive": 2,
+                    "session_id": "s1",
+                    "commit_author_mode": "agent_matched",
+                },
+                {
+                    "project_bucket": "cutoff-repo",
+                    "commit_sha": "c_recent",
+                    "commit_ts": "2026-11-04T10:00:00Z",
+                    "file_path": "app.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "run",
+                    "change_type": "modified",
+                    "after_sloc": 15,
+                    "after_cognitive": 3,
+                    "delta_sloc": 5,
+                    "delta_cognitive": 1,
+                    "session_id": "s3",
+                    "commit_author_mode": "agent_matched",
+                },
+            ],
+            "test_deltas": [],
+        }
+
+    deps = study.ExtractDeps(
+        git_extractor=fake_git_extract,
+        ae18_extractor=lambda *_a, **_kw: ((), ()),
+        now_fn=lambda: 1793923200.0,  # 2026-11-06T00:00:00Z
+    )
+    out_with_until = study.extract(
+        repo_dir,
+        bucket="cutoff-repo",
+        until="2026-11-05T12:00:00Z",
+        deps=deps,
+    )
+    assert out_with_until["fault_linkage"]["observation_cutoff"] == "2026-11-05T12:00:00Z"
+    assert out_with_until["fault_linkage"]["summary"]["observation_cutoff"] == (
+        "2026-11-05T12:00:00Z"
+    )
+    summary_7d = out_with_until["fault_linkage"]["summary"]["overall"]["windows"]["7d"]
+    assert summary_7d["eligible_entities"] == 1
+    assert summary_7d["excluded_incomplete_window"] == 1
+    assert summary_7d["any_fault_rate"] == pytest.approx(1.0)
+
+    out_default_cutoff = study.extract(repo_dir, bucket="cutoff-repo", deps=deps)
+    assert out_default_cutoff["fault_linkage"]["observation_cutoff"] == "2026-11-06T00:00:00Z"
+
+    themed = study.theme_packets(
+        lambda _sql: "",
+        bucket="cutoff-repo",
+        theme_ids=("TH-08",),
+        extract_data=out_with_until,
+    )
+    th08 = themed["packets"]["cutoff-repo"][0]
+    flt = th08["deterministic_tables"]["fault_linkage_and_ratcheting"]
+    assert flt["observation_cutoff"] == "2026-11-05T12:00:00Z"
+    assert flt["eligible_7d_entities"] == 1
+    assert flt["excluded_7d_commits"] == 1
+    assert flt["fault_7d_count"] == 1
+    assert flt["fault_7d_rate"] == pytest.approx(1.0)
+    assert flt["eligible_30d_entities"] == 1
+    assert flt["excluded_30d_commits"] == 1
+    assert any(c["code"] == "ae16_incomplete_windows" for c in th08["data_caveats"])
+
+
+def test_extract_to_themes_preserves_per_test_zero_assertion_count_in_th01(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "tests-repo"
+    repo_dir.mkdir()
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "tests-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": 1,
+            "cochange_edges": 0,
+            "commits": [],
+            "symbol_deltas": [],
+            "test_deltas": [
+                {
+                    "commit_sha": "t1",
+                    "file_path": "tests/test_alpha.py",
+                    "language": "python",
+                    "delta_assertion_count": 4,
+                    "delta_skip_xfail_count": 0,
+                    "delta_mock_count": 0,
+                    "after": {
+                        "test_count": 4,
+                        "assertion_count": 4,
+                        "zero_assertion_tests": 2,
+                        "mock_to_assertion_ratio": 0.25,
+                        "in_test_control_flow": 1,
+                        "sleep_wait_markers": 0,
+                    },
+                },
+                {
+                    "commit_sha": "t1",
+                    "file_path": "tests/test_beta.py",
+                    "language": "python",
+                    "delta_assertion_count": 1,
+                    "delta_skip_xfail_count": 0,
+                    "delta_mock_count": 0,
+                    "after": {
+                        "test_count": 2,
+                        "assertion_count": 1,
+                        "zero_assertion_tests": 1,
+                        "mock_to_assertion_ratio": 0.0,
+                        "in_test_control_flow": 0,
+                        "sleep_wait_markers": 0,
+                    },
+                },
+            ],
+        }
+
+    extracted = study.extract(
+        repo_dir,
+        bucket="tests-repo",
+        until="2026-11-10T00:00:00Z",
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+        ),
+    )
+    themed = study.theme_packets(
+        lambda _sql: "",
+        bucket="tests-repo",
+        theme_ids=("TH-01",),
+        extract_data=extracted,
+    )
+    th01 = themed["packets"]["tests-repo"][0]
+    ast_quality = th01["deterministic_tables"]["test_ast_quality"]
+    assert ast_quality["test_files_analyzed"] == 2
+    assert ast_quality["zero_assertion_tests"] == 3

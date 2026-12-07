@@ -1,0 +1,306 @@
+"""Stage 1 extract path normalization, AE-16 fault linkage, and external bridge scoping."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from agent_introspection.analysis import ast_metrics, bridges, fault_linkage
+
+_HOME_PREFIX_RE = re.compile(r"^(?:/private)?/(?:Users|home)/[^/]+(?=/|$)|^/root(?=/|$)")
+_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:/")
+
+
+@dataclass(frozen=True)
+class ExtractBridgeConfig:
+    project_bucket: str
+    since: str | None
+    until: str | None
+    agent_rails_logs: tuple[Path, ...]
+    jev_audit_dir: Path | None
+    session_jsonls: tuple[Path, ...]
+    session_harness: str
+    include_gh: bool
+    gh_repo: str | None
+    gh_runner: bridges.CommandRunner | None
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(numeric):
+        return default
+    return round(numeric)
+
+
+def validate_iso_timestamp(value: str, *, field_name: str = "until") -> float:
+    """Strictly parse an ISO-8601 timestamp string into UTC epoch seconds."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty ISO-8601 timestamp")
+    try:
+        return fault_linkage.parse_timestamp_utc(value)
+    except ValueError as exc:
+        raise ValueError(f"{field_name} must be a valid ISO-8601 timestamp: {value!r}") from exc
+
+
+def resolve_observation_cutoff(
+    until: str | None,
+    *,
+    now_epoch: float | None = None,
+) -> str:
+    """Resolve canonical UTC ISO observation cutoff from explicit ``until`` or current time."""
+    if until is not None:
+        epoch = validate_iso_timestamp(until, field_name="until")
+        return fault_linkage.format_timestamp_utc(epoch)
+    epoch = now_epoch if now_epoch is not None else datetime.now(UTC).timestamp()
+    return fault_linkage.format_timestamp_utc(epoch)
+
+
+def _collapse_posix_segments(path: str, *, allow_root_clamp: bool) -> str | None:
+    stack: list[str] = []
+    for part in path.split("/"):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            if stack:
+                stack.pop()
+            elif not allow_root_clamp:
+                return None
+            continue
+        stack.append(part)
+    return "/".join(stack)
+
+
+def repo_path_prefixes(
+    resolved_repo: Path,
+    raw_repo: Path,
+    *,
+    home_dir: Path | None = None,
+) -> tuple[str, ...]:
+    candidates: list[str] = []
+    for base in (resolved_repo, raw_repo):
+        posix = base.as_posix().rstrip("/")
+        if not posix:
+            continue
+        candidates.append(posix)
+        if posix.startswith(("/private/var/", "/private/tmp/")):
+            candidates.append(posix.removeprefix("/private"))
+    resolved_home = (home_dir if home_dir is not None else Path.home()).resolve()
+    home_posix = resolved_home.as_posix().rstrip("/")
+    for posix in list(candidates):
+        if home_posix and posix.startswith(f"{home_posix}/"):
+            candidates.append("~/" + posix[len(home_posix) + 1 :])
+        shortened = _HOME_PREFIX_RE.sub("~", posix, count=1)
+        if shortened.startswith("~/"):
+            candidates.append(shortened)
+    return tuple(sorted(dict.fromkeys(candidates), key=len, reverse=True))
+
+
+def _match_prefixed_path(norm: str, prefixes: tuple[str, ...]) -> str | None:
+    for prefix in prefixes:
+        if norm.startswith(f"{prefix}/"):
+            return norm[len(prefix) + 1 :]
+    return None
+
+
+def _to_repo_relative_path(raw: str, prefixes: tuple[str, ...]) -> str | None:
+    cleaned = raw.strip().replace("\\", "/")
+    if not cleaned or cleaned == "~" or _DRIVE_PATH_RE.match(cleaned):
+        return None
+    if cleaned.startswith("~"):
+        if not cleaned.startswith("~/"):
+            return None
+        collapsed = _collapse_posix_segments(cleaned[2:], allow_root_clamp=False)
+        return _match_prefixed_path(f"~/{collapsed}", prefixes) if collapsed else None
+    if cleaned.startswith("/"):
+        collapsed = _collapse_posix_segments(cleaned, allow_root_clamp=True)
+        return _match_prefixed_path(f"/{collapsed}", prefixes) if collapsed else None
+    return _collapse_posix_segments(cleaned, allow_root_clamp=False) or None
+
+
+def normalize_extract_telemetry(
+    session_windows: Sequence[Mapping[str, Any]],
+    telemetry_events: Sequence[Mapping[str, Any]],
+    prefixes: tuple[str, ...],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    norm_windows: list[dict[str, Any]] = []
+    for row in session_windows:
+        raw_files = row.get("edited_files", ())
+        seq = (
+            raw_files if isinstance(raw_files, Sequence) and not isinstance(raw_files, str) else ()
+        )
+        files = [
+            rel
+            for item in seq
+            if item and (rel := _to_repo_relative_path(str(item), prefixes)) is not None
+        ]
+        if files:
+            norm_windows.append({**dict(row), "edited_files": list(dict.fromkeys(files))})
+    norm_events: list[dict[str, Any]] = []
+    for event in telemetry_events:
+        rel = _to_repo_relative_path(str(event.get("file_path", "")), prefixes)
+        if rel is not None:
+            norm_events.append({**dict(event), "file_path": rel})
+    return norm_windows, norm_events
+
+
+def _to_entity_changes(symbol_deltas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    entities: list[dict[str, Any]] = []
+    for delta in symbol_deltas:
+        sloc_delta = _as_int(delta.get("delta_sloc", delta.get("sloc_delta")))
+        cog_delta = _as_int(delta.get("delta_cognitive", delta.get("cognitive_delta")))
+        entities.append({
+            "project_bucket": str(delta.get("project_bucket", "")),
+            "commit_sha": str(delta.get("commit_sha", "")),
+            "commit_ts": str(delta.get("commit_ts", "")),
+            "file_path": str(delta.get("file_path", "")),
+            "qualified_name": str(delta.get("qualified_name", "")),
+            "is_test_file": bool(delta.get("is_test_file", False)),
+            "change_type": str(delta.get("change_type", "modified")),
+            "cognitive_delta": cog_delta,
+            "sloc_delta": sloc_delta,
+            "session_id": str(delta.get("session_id") or ""),
+            "commit_author_mode": str(delta.get("commit_author_mode") or "unmatched_commit"),
+        })
+    return entities
+
+
+def _to_followup_commits(commits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    followups: list[dict[str, Any]] = []
+    for commit in commits:
+        touched = [str(p) for p in commit.get("touched_files", ()) if p]
+        test_files = [p for p in touched if ast_metrics.is_test_file(p)]
+        raw_file_churn = commit.get("file_churn")
+        file_churn: Mapping[str, Any] | None = (
+            raw_file_churn if isinstance(raw_file_churn, Mapping) else None
+        )
+        fallback_churn = (
+            _as_int(commit.get("lines_added")) + _as_int(commit.get("lines_removed"))
+            if len(touched) == 1
+            else 0
+        )
+        for file_path in touched:
+            churn = (
+                _as_int(file_churn.get(file_path, 0)) if file_churn is not None else fallback_churn
+            )
+            followups.append({
+                "project_bucket": str(commit.get("project_bucket", "")),
+                "commit_sha": str(commit.get("commit_sha", "")),
+                "commit_ts": str(commit.get("commit_ts", "")),
+                "file_path": file_path,
+                "commit_kind": str(commit.get("commit_kind", "regular")),
+                "is_revert": bool(commit.get("is_revert", False)),
+                "is_fixup": bool(commit.get("is_fixup", False)),
+                "churn_lines": churn,
+                "session_id": str(commit.get("session_id") or ""),
+                "touched_test_files": test_files,
+            })
+    return followups
+
+
+def build_fault_linkage(
+    git_data: Mapping[str, Any],
+    telemetry_events: Sequence[Mapping[str, Any]],
+    *,
+    observation_cutoff: str,
+) -> dict[str, Any]:
+    """Run AE-16 forward fault linkage and cutoff-aware summary."""
+    linkage_records = fault_linkage.link_faults(
+        _to_entity_changes(git_data["symbol_deltas"]),
+        telemetry_events=telemetry_events,
+        followup_commits=_to_followup_commits(git_data["commits"]),
+    )
+    linkage_summary = fault_linkage.summarize_fault_linkage(
+        linkage_records,
+        observation_cutoff=observation_cutoff,
+    )
+    return {
+        "observation_cutoff": observation_cutoff,
+        "summary": linkage_summary,
+        "records": [rec.to_dict() for rec in linkage_records],
+    }
+
+
+def _scope_agent_rails_bridge(
+    rails: Mapping[str, Any],
+    project_bucket: str,
+) -> dict[str, Any]:
+    events = [
+        dict(ev)
+        for ev in rails.get("events", ())
+        if isinstance(ev, Mapping) and str(ev.get("project_bucket") or "") == project_bucket
+    ]
+    by_decision: dict[str, int] = defaultdict(int)
+    by_rule_id: dict[str, int] = defaultdict(int)
+    by_hook_event: dict[str, int] = defaultdict(int)
+    for ev in events:
+        by_decision[str(ev.get("decision") or "unknown")] += 1
+        if ev.get("rule_id"):
+            by_rule_id[str(ev["rule_id"])] += 1
+        if ev.get("hook_event"):
+            by_hook_event[str(ev["hook_event"])] += 1
+    return {
+        **dict(rails),
+        "project_bucket": project_bucket,
+        "event_count": len(events),
+        "events": events,
+        "summary": {
+            "by_decision": dict(sorted(by_decision.items())),
+            "by_rule_id": dict(sorted(by_rule_id.items())),
+            "by_hook_event": dict(sorted(by_hook_event.items())),
+        },
+    }
+
+
+def _scope_jev_guard_bridge(jev: Mapping[str, Any]) -> dict[str, Any]:
+    events = [
+        {**dict(ev), "project_bucket": str(ev.get("project_bucket") or "unattributed")}
+        for ev in jev.get("events", ())
+        if isinstance(ev, Mapping)
+    ]
+    return {
+        **dict(jev),
+        "project_bucket": "unattributed",
+        "event_count": len(events),
+        "events": events,
+    }
+
+
+def run_extract_bridges(cfg: ExtractBridgeConfig) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if cfg.agent_rails_logs:
+        raw_rails = bridges.read_agent_rails_events(
+            cfg.agent_rails_logs, since=cfg.since, until=cfg.until
+        )
+        out["agent_rails"] = _scope_agent_rails_bridge(raw_rails, cfg.project_bucket)
+    if cfg.jev_audit_dir is not None:
+        raw_jev = bridges.read_jev_guard_audit(cfg.jev_audit_dir, since=cfg.since, until=cfg.until)
+        out["jev_guard"] = _scope_jev_guard_bridge(raw_jev)
+    if cfg.session_jsonls:
+        out["session_jsonl"] = bridges.read_session_jsonl_metadata(
+            cfg.session_jsonls, harness=cfg.session_harness
+        )
+    if cfg.include_gh:
+        if cfg.gh_repo:
+            out["gh_pr"] = bridges.fetch_gh_pr_metadata(
+                cfg.gh_repo, since=cfg.since, until=cfg.until, runner=cfg.gh_runner
+            )
+        else:
+            out["gh_pr"] = {
+                "bridge": "gh_pr",
+                "anchor": "AE-11",
+                "status": "missing_gh_repo",
+                "pr_count": 0,
+                "prs": [],
+            }
+    return out
