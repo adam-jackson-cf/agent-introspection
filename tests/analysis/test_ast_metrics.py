@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from agent_introspection.analysis import theme_runner
 from agent_introspection.analysis.ast_metrics import (
     SymbolMetrics,
     analyze_source,
@@ -11,6 +12,7 @@ from agent_introspection.analysis.ast_metrics import (
     diff_file_snapshots,
     is_test_file,
 )
+from agent_introspection.analysis.git_extract import _build_test_delta
 
 
 @pytest.mark.parametrize(
@@ -823,3 +825,49 @@ def run(flag: bool) -> None:
         )
         == []
     )
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after"),
+    [
+        (
+            "scripts/run.sh",
+            "setup() {\n  echo a\n}\n\nteardown() {\n  echo done\n}\n",
+            "setup() {\n  echo b\n}\n\nteardown() {\n  echo done\n}\n",
+        ),
+        (
+            "sql/views.sql",
+            "CREATE VIEW daily AS\nSELECT 1;\n\nCREATE VIEW weekly AS\nSELECT 7;\n",
+            "CREATE VIEW daily AS\nSELECT 2;\n\nCREATE VIEW weekly AS\nSELECT 7;\n",
+        ),
+    ],
+)
+def test_lightweight_body_only_change_is_a_modified_symbol(
+    path: str, before: str, after: str
+) -> None:
+    deltas = diff_file_snapshots(analyze_source(path, before), analyze_source(path, after))
+    assert [(d.qualified_name, d.change_type) for d in deltas] == [
+        (analyze_source(path, before).symbols[0].qualified_name, "modified")
+    ]
+
+
+@pytest.mark.parametrize(
+    "marker_source",
+    [
+        "@pytest.mark.skip\nclass TestThing:\n",
+        "pytestmark = pytest.mark.skip\n\n\nclass TestThing:\n",
+        "pytestmark = [pytest.mark.xfail, pytest.mark.skipif(True, reason='x')]\n\n\n"
+        "class TestThing:\n",
+    ],
+)
+def test_class_and_module_skip_markers_select_weakened_test_audit(marker_source: str) -> None:
+    body = "    def test_ok(self):\n        assert True\n"
+    path = "tests/test_thing.py"
+    before = analyze_source(path, "import pytest\n\n\nclass TestThing:\n" + body)
+    after = analyze_source(path, "import pytest\n\n\n" + marker_source + body)
+    delta = _build_test_delta({"commit_sha": "abc"}, path, before, after)
+    expected = 2 if "skipif" in marker_source else 1
+    assert delta["delta_skip_xfail_count"] == expected
+    assert delta["delta_assertion_count"] == 0
+    candidates = theme_runner._jev_candidates_from_extract({"git": {"test_deltas": [delta]}})
+    assert [c["item_id"] for c in candidates["test_assertion_weakened"]] == [f"abc:{path}"]
