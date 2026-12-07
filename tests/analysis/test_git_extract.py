@@ -13,7 +13,11 @@ import pytest
 
 from agent_introspection.analysis import extract
 from agent_introspection.analysis.git_extract import (
-    build_cochange_graph,
+    _COCHANGE_WINDOW_SECONDS,
+    _MAX_COCHANGE_FILES_PER_COMMIT,
+    _CochangeCommit,
+    _CochangeWindow,
+    _parse_cochange_log,
     classify_comments,
     classify_commit_kind,
     detect_forgotten_siblings,
@@ -210,6 +214,48 @@ def test_parse_unified_diff_and_aggregate_per_file_churn() -> None:
     assert file_churn == {"src/small.py": 2, "src/big.py": 4, "src/gone.py": 2}
 
 
+def test_cochange_window_parses_evicts_and_skips_oversized_commits() -> None:
+    raw = (
+        "__COMMIT__sha3\x1f300\n\na.py\nb.py\n"
+        "__COMMIT__sha2\x1f200\n\n./a.py\nb.py\n"
+        "__COMMIT__sha1\x1f100\n\na.py\nb.py\n"
+    )
+    parsed = list(reversed(_parse_cochange_log(raw)))
+    assert [(c.sha, c.commit_ts, c.files) for c in parsed] == [
+        ("sha1", 100, ("a.py", "b.py")),
+        ("sha2", 200, ("a.py", "b.py")),
+        ("sha3", 300, ("a.py", "b.py")),
+    ]
+
+    oversized = _CochangeCommit(
+        sha="sha_big",
+        commit_ts=350,
+        files=tuple(f"f{i}.py" for i in range(_MAX_COCHANGE_FILES_PER_COMMIT + 1)),
+    )
+    late_in_window = _CochangeCommit(sha="sha4", commit_ts=400, files=("a.py",))
+    after_expiry = _CochangeCommit(
+        sha="sha5",
+        commit_ts=300 + _COCHANGE_WINDOW_SECONDS + 1,
+        files=("a.py",),
+    )
+    window = _CochangeWindow([*parsed, oversized, late_in_window, after_expiry])
+
+    window.advance_before("sha1", 100)
+    assert window.build_graph() == {}
+
+    window.advance_before("sha4", 400)
+    graph = window.build_graph()
+    assert graph["a.py"] == (("b.py", 1.0, 3),)
+    assert graph["b.py"] == (("a.py", 1.0, 3),)
+    assert "f0.py" not in graph
+
+    window.advance_before("sha5", after_expiry.commit_ts)
+    assert window.build_graph() == {}
+
+    window.advance_through("sha5", after_expiry.commit_ts)
+    assert window.build_graph() == {}
+
+
 # ---------------------------------------------------------------------------
 # T2 boundary test (synthetic local git repository)
 # ---------------------------------------------------------------------------
@@ -398,10 +444,6 @@ def _build_synthetic_repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 def test_extract_repo_commits_end_to_end(tmp_path: Path) -> None:
     repo, shas = _build_synthetic_repo(tmp_path)
 
-    graph = build_cochange_graph(repo, days=90, min_support=3, min_confidence=0.5)
-    assert "src/calc.py" in graph
-    assert any(sib == "tests/test_calc.py" and sup == 3 for sib, _, sup in graph["src/calc.py"])
-
     session_windows = [
         {
             "session_id": "sess-calc-2",
@@ -497,6 +539,47 @@ def test_extract_repo_commits_end_to_end(tmp_path: Path) -> None:
         until="2026-10-05T23:59:59Z",
     )
     assert {c["commit_sha"] for c in windowed["commits"]} == {shas["c4"], shas["c5"]}
+
+
+@pytest.mark.boundary
+def test_forgotten_siblings_ignore_cochanges_after_the_commit(tmp_path: Path) -> None:
+    repo = tmp_path / "causal-cochange-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Test Author")
+    _git(repo, "config", "user.email", "test@example.com")
+
+    _write(repo, "a.py", "def f() -> int:\n    return 0\n")
+    c_early = _commit(repo, "feat: add a", "2026-10-01T10:00:00Z")
+
+    cochange_shas: list[str] = []
+    for idx in (1, 2, 3):
+        _write(repo, "a.py", f"def f() -> int:\n    return {idx}\n")
+        _write(repo, "b.py", f"def g() -> int:\n    return {idx}\n")
+        cochange_shas.append(_commit(repo, f"feat: pair {idx}", f"2026-10-0{idx + 1}T10:00:00Z"))
+
+    _write(repo, "a.py", "def f() -> int:\n    return 99\n")
+    c_late = _commit(repo, "feat: edit a alone", "2026-10-05T10:00:00Z")
+
+    result = extract_repo_commits(repo, "sample-bucket")
+    assert [c["commit_sha"] for c in result["commits"]] == [
+        c_late,
+        cochange_shas[2],
+        cochange_shas[1],
+        cochange_shas[0],
+        c_early,
+    ]
+    by_sha = {c["commit_sha"]: c for c in result["commits"]}
+    assert by_sha[c_early]["forgotten_siblings"] == []
+    assert by_sha[c_late]["forgotten_siblings"] == [
+        {
+            "file_path": "a.py",
+            "omitted_sibling": "b.py",
+            "confidence": 0.75,
+            "support": 3,
+        }
+    ]
+    assert result["cochange_edges"] == 2
 
 
 @pytest.mark.boundary
