@@ -279,14 +279,52 @@ def test_rollup_archive_sql_replaces_snapshots_and_bounds_memory() -> None:
     archive_view = facts.rollup_archive_diagnostics_view_sql()
     assert "CREATE OR REPLACE VIEW introspection.task_diagnostics_archive AS" in archive_view
     assert "_snapshot" not in archive_view
+    assert not re.search(r"\bintrospection\.session_buckets\b", archive_view)
     for view in facts.ROLLUP_ARCHIVE_VIEWS:
         assert f"introspection.{view}_archive" in archive_view
 
+    # Every archive view that references session_buckets must have an _archive_src view
+    views_sql = facts.split_statements(facts.render_view_sql("003_views.sql"))
+    sb_views = {
+        view
+        for view in facts.ROLLUP_ARCHIVE_VIEWS
+        for stmt in views_sql
+        if f"CREATE OR REPLACE VIEW introspection.{view} AS" in stmt
+        and re.search(r"\bintrospection\.session_buckets\b", stmt)
+    }
+    assert sb_views == set(facts.ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS)
+    for view in facts.ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS:
+        src_sql = facts.rollup_archive_source_view_sql(view)
+        assert f"CREATE OR REPLACE VIEW introspection.{view}_archive_src AS" in src_sql
+        assert f"introspection.{facts.ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}" in src_sql
+        assert not re.search(r"\bintrospection\.session_buckets\b", src_sql)
+    with pytest.raises(ValueError, match="unsupported archive source view"):
+        facts.rollup_archive_source_view_sql("usage_events")
+
+    setup = facts.rollup_archive_setup_statements()
+    teardown = facts.rollup_archive_teardown_statements()
+    sb_create = (
+        f"CREATE TABLE introspection.{facts.ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE} "
+        "ENGINE = MergeTree ORDER BY session_id "
+        "EMPTY AS SELECT * FROM introspection.session_buckets"
+    )
+    assert sb_create in setup
+    sb_create_idx = setup.index(sb_create)
+    for view in facts.ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS:
+        src_idx = next(
+            i
+            for i, stmt in enumerate(setup)
+            if f"CREATE OR REPLACE VIEW introspection.{view}_archive_src AS" in stmt
+        )
+        assert sb_create_idx < src_idx
+        assert f"DROP VIEW IF EXISTS introspection.{view}_archive_src" in teardown
+    assert (
+        f"DROP TABLE IF EXISTS introspection.{facts.ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE} SYNC"
+        in teardown
+    )
+
     protected = ("spans", "logs", "hook_events", "prompt_labels", "daily_anchor_rollups")
-    lifecycle = [
-        *facts.rollup_archive_setup_statements(),
-        *facts.rollup_archive_teardown_statements(),
-    ]
+    lifecycle = [*setup, *teardown]
     for statement in lifecycle:
         for table in protected:
             assert not re.search(
@@ -307,6 +345,22 @@ def test_rollup_archive_sql_replaces_snapshots_and_bounds_memory() -> None:
     ]
 
 
+def _expected_archive_selects(views: tuple[str, ...] | list[str]) -> list[str]:
+    return [
+        f"SELECT * FROM introspection.{view}_archive_src"
+        if view in facts.ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS
+        else f"SELECT * FROM introspection.{view}"
+        for view in views
+    ]
+
+
+def _assert_ctx_memory_settings(statement: str, ctx_start: date, ctx_end: date) -> None:
+    settings = statement.rsplit("SETTINGS ", 1)[1]
+    assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in settings
+    assert f"{(ctx_start - timedelta(days=1)).isoformat()} 00:00:00" in settings
+    assert f"{(ctx_end + timedelta(days=2)).isoformat()} 00:00:00" in settings
+
+
 def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> None:
     chunk_start = date(2026, 7, 1)
     chunk_end = date(2026, 7, 10)
@@ -316,31 +370,49 @@ def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> 
 
     ctx_days = [date(2026, 6, 15), chunk_end]
     chunk_sql = facts.rollup_archive_chunk_statements(chunk_start, chunk_end, ctx_days)
-    assert [s for s in chunk_sql if s.startswith("TRUNCATE TABLE ")] == [
-        f"TRUNCATE TABLE introspection.{view}_archive" for view in facts.ROLLUP_ARCHIVE_VIEWS
+    expected_truncates = [
+        f"TRUNCATE TABLE introspection.{facts.ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}",
+        *(f"TRUNCATE TABLE introspection.{view}_archive" for view in facts.ROLLUP_ARCHIVE_VIEWS),
     ]
+    assert [s for s in chunk_sql if s.startswith("TRUNCATE TABLE ")] == expected_truncates
 
     inserts = [s for s in chunk_sql if s.startswith("INSERT INTO ")]
     next_day_event_views = [v for v in facts.ROLLUP_ARCHIVE_VIEWS if v != "task_outcomes"]
     assert len(inserts) == (
-        len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) + len(next_day_event_views) + 1
+        1 + len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) + len(next_day_event_views) + 1
     )
-    for statement in inserts[:-1]:
+
+    # First insert populates session_buckets_archive ONCE for the full 90-day chunk context
+    assert inserts[0].startswith(
+        f"INSERT INTO introspection.{facts.ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}\n"
+        "SELECT * FROM introspection.session_buckets\n"
+    )
+    _assert_ctx_memory_settings(inserts[0], ctx_start, ctx_end)
+
+    day_and_spill_inserts = inserts[1:-1]
+    for statement in day_and_spill_inserts:
         settings_clause = statement.rsplit("SETTINGS ", 1)[1]
         assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in settings_clause
         assert "max_threads = 2" in settings_clause
         assert "additional_table_filters = {'introspection.spans':" in settings_clause
         assert "'introspection.logs':" in settings_clause
-    assert "2026-06-15 00:00:00" in inserts[0]
-    assert "2026-06-16 00:00:00" in inserts[0]
-    assert "2026-06-14 00:00:00" in inserts[0]
-    assert "2026-06-17 00:00:00" in inserts[0]
+    assert "2026-06-15 00:00:00" in day_and_spill_inserts[0]
+    assert "2026-06-16 00:00:00" in day_and_spill_inserts[0]
+    assert "2026-06-14 00:00:00" in day_and_spill_inserts[0]
+    assert "2026-06-17 00:00:00" in day_and_spill_inserts[0]
+
+    assert [
+        s.splitlines()[1] for s in day_and_spill_inserts[: len(facts.ROLLUP_ARCHIVE_VIEWS)]
+    ] == _expected_archive_selects(facts.ROLLUP_ARCHIVE_VIEWS)
 
     # Next-day event spillovers load usage/tools/models for chunk_end + 1d before rollup insert
-    next_day_inserts = inserts[len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) : -1]
+    next_day_inserts = day_and_spill_inserts[len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) :]
     assert [s.splitlines()[0] for s in next_day_inserts] == [
         f"INSERT INTO introspection.{view}_archive" for view in next_day_event_views
     ]
+    assert [s.splitlines()[1] for s in next_day_inserts] == _expected_archive_selects(
+        next_day_event_views
+    )
     for statement in next_day_inserts:
         assert "2026-07-11 00:00:00" in statement
         assert "2026-07-12 00:00:00" in statement
@@ -355,16 +427,11 @@ def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> 
     assert "WHERE date >= toDate('2026-07-01') AND date <= toDate('2026-07-10') AND tasks > 0" in (
         rollup_insert
     )
-    ctx_settings = rollup_insert.rsplit("SETTINGS ", 1)[1]
-    assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in ctx_settings
-    assert f"{(ctx_start - timedelta(days=1)).isoformat()} 00:00:00" in ctx_settings
-    assert f"{(ctx_end + timedelta(days=2)).isoformat()} 00:00:00" in ctx_settings
+    _assert_ctx_memory_settings(rollup_insert, ctx_start, ctx_end)
 
     # Stale-only chunk with no raw context dates still truncates and tombstones
     tombstone_only = facts.rollup_archive_chunk_statements(chunk_start, chunk_end, [])
-    assert len([s for s in tombstone_only if s.startswith("TRUNCATE TABLE ")]) == len(
-        facts.ROLLUP_ARCHIVE_VIEWS
-    )
+    assert [s for s in tombstone_only if s.startswith("TRUNCATE TABLE ")] == expected_truncates
     assert len([s for s in tombstone_only if s.startswith("INSERT INTO ")]) == 1
 
 
@@ -410,8 +477,8 @@ def test_backfill_daily_rollups_lifecycle_cleanup_and_validation() -> None:
         "facts rollup backfill: 2026-07-10 (chunk 1/2)",
         "facts rollup backfill: 2026-09-01 (chunk 2/2)",
     ]
-    assert "DROP VIEW IF EXISTS introspection.task_diagnostics_archive" in ran[-5]
-    assert "DROP TABLE IF EXISTS introspection.model_calls_archive SYNC" in ran[-1]
+    teardown = facts.rollup_archive_teardown_statements()
+    assert ran[-len(teardown) :] == teardown
 
     # Cleanup runs even when a chunk statement raises FactsError
     failed_ran: list[str] = []
@@ -426,9 +493,7 @@ def test_backfill_daily_rollups_lifecycle_cleanup_and_validation() -> None:
 
     with pytest.raises(facts.FactsError, match="rollup backfill failed for 2026-07-10"):
         facts.backfill_daily_rollups(run_failing, start_date=old_day, end_date=old_day)
-    assert any(
-        s == "DROP TABLE IF EXISTS introspection.task_outcomes_archive SYNC" for s in failed_ran
-    )
+    assert failed_ran[-len(teardown) :] == teardown
 
     with pytest.raises(ValueError, match="non-negative"):
         facts.backfill_daily_rollups(run_empty, days=-1)
@@ -1073,11 +1138,12 @@ def test_clickhouse_backfill_daily_rollups_past_90d_snapshot_horizon() -> None:
         assert float(row["cache_creation_5m_tokens"]) == pytest.approx(150.0)
         assert float(row["cache_creation_1h_tokens"]) == pytest.approx(250.0)
 
-        # Verify scratch archive tables and view are cleaned up
+        # Verify scratch archive tables and views are cleaned up
         leftover = _query_json_rows(
             run,
             "SELECT name FROM system.tables "
-            "WHERE database = 'introspection' AND name LIKE '%\\_archive'",
+            "WHERE database = 'introspection' "
+            "AND (name LIKE '%\\_archive' OR name LIKE '%\\_archive\\_src')",
         )
         assert leftover == []
 
@@ -1323,12 +1389,83 @@ def _seed_hygiene_parity_midnight_task(run: facts.SqlRunner, target_day: date) -
     )
 
 
+def _seed_hygiene_parity_multiday_cwd_session(run: facts.SqlRunner, target_day: date) -> None:
+    earlier_day = target_day - timedelta(days=10)
+    day1_str = f"{earlier_day.isoformat()} 12:30:00"
+    day2_ts = datetime(target_day.year, target_day.month, target_day.day, 12, 30, tzinfo=UTC)
+    day2_str = day2_ts.strftime("%Y-%m-%d %H:%M:%S")
+    edit_str = (day2_ts + timedelta(seconds=2)).strftime("%Y-%m-%d %H:%M:%S")
+    verify_str = (day2_ts + timedelta(seconds=4)).strftime("%Y-%m-%d %H:%M:%S")
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{day1_str}', 9, 'UTC'), 'tr-par-md-1', 'sp-par-md-int-1', "
+        "'', 'claude_code.interaction', 8000000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-multiday', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/multiday-cwd-repo'), map(), map()), "
+        f"('claude-code', toDateTime64('{day1_str}', 9, 'UTC'), 'tr-par-md-1', 'sp-par-md-llm-1', "
+        "'sp-par-md-int-1', 'claude_code.llm_request', 900000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-multiday', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 110.0, 'output_tokens', 200.0), "
+        "map('success', true)), "
+        f"('claude-code', toDateTime64('{day2_str}', 9, 'UTC'), 'tr-par-md-2', 'sp-par-md-int-2', "
+        "'', 'claude_code.interaction', 9000000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-multiday', 'model', 'claude-opus-4-6', 'effort', 'high'), "
+        "map(), map()), "
+        f"('claude-code', toDateTime64('{day2_str}', 9, 'UTC'), 'tr-par-md-2', 'sp-par-md-llm-2', "
+        "'sp-par-md-int-2', 'claude_code.llm_request', 900000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-multiday', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 115.0, 'output_tokens', 220.0), map('success', true))"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{day1_str}', 9, 'UTC'), 'lg-par-md-api-1', 'tr-par-md-1', "
+        "'sp-par-md-llm-1', 'api_request', 'INFO', "
+        "map('session.id', 'sess-par-multiday', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1000.0, 'output_tokens', 200.0, 'cost_usd', 0.60), map()), "
+        f"('claude-code', toDateTime64('{day2_str}', 9, 'UTC'), 'lg-par-md-api-2', 'tr-par-md-2', "
+        "'sp-par-md-llm-2', 'api_request', 'INFO', "
+        "map('session.id', 'sess-par-multiday', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1100.0, 'output_tokens', 220.0, 'cost_usd', 0.90), map()), "
+        f"('claude-code', toDateTime64('{edit_str}', 9, 'UTC'), 'lg-par-md-edit', 'tr-par-md-2', "
+        "'sp-par-md-int-2', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-par-multiday', 'tool_use_id', 'tu-par-md-edit', "
+        "'tool_name', 'Edit', 'success', 'true'), map('duration_ms', 70.0), map()), "
+        f"('claude-code', toDateTime64('{verify_str}', 9, 'UTC'), 'lg-par-md-ver', 'tr-par-md-2', "
+        "'sp-par-md-int-2', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-par-multiday', 'tool_use_id', 'tu-par-md-ver', "
+        "'tool_name', 'Bash', 'success', 'true'), map('duration_ms', 250.0), map())"
+    )
+    run(
+        "INSERT INTO introspection.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES "
+        f"('hk-par-md-edit', 'claude-code', 'sess-par-multiday', 'tool_call', "
+        f"toDateTime64('{edit_str}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-par-md-edit', 'command_head', '', 'command_sub', '', "
+        "'targets', '[\"src/multiday.py\"]', 'arguments_hash', 'h-par-md-edit', "
+        "'workdir', '', 'verification_kinds', '[]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 40.0, 'segments', 1.0)), "
+        f"('hk-par-md-ver', 'claude-code', 'sess-par-multiday', 'tool_call', "
+        f"toDateTime64('{verify_str}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-par-md-ver', 'command_head', 'pytest', 'command_sub', '', "
+        "'targets', '[]', 'arguments_hash', 'h-par-md-ver', "
+        "'workdir', '', 'verification_kinds', '[\"test\"]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 12.0, 'segments', 1.0))"
+    )
+
+
 @pytest.mark.boundary
 @pytest.mark.deferred
 def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None:
     run = _docker_clickhouse_runner(_clickhouse_container())
     signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
-    target_day = (datetime.now(UTC) - timedelta(days=1)).date()
+    target_day = (datetime.now(UTC) - timedelta(days=10)).date()
     window_start = target_day - timedelta(days=40)
 
     run("DROP DATABASE IF EXISTS introspection SYNC")
@@ -1337,6 +1474,7 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
         facts.install(run, ("claude-code", "codex", "oh-my-pi"))
         _seed_hygiene_parity_clean_task(run, target_day)
         _seed_hygiene_parity_midnight_task(run, target_day)
+        _seed_hygiene_parity_multiday_cwd_session(run, target_day)
         _seed_hygiene_parity_bot_and_clones(run, target_day)
         facts.refresh_snapshots(run)
 
@@ -1344,7 +1482,13 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
         live_target = {
             row["project_bucket"]: row for row in live_rows if row["date"] == target_day.isoformat()
         }
-        assert set(live_target) == {"clean-repo", "midnight-repo", "bot-repo", "clone-repo"}
+        assert set(live_target) == {
+            "clean-repo",
+            "midnight-repo",
+            "multiday-cwd-repo",
+            "bot-repo",
+            "clone-repo",
+        }
         assert int(live_target["clean-repo"]["is_clean_interactive"]) == 1
         assert int(live_target["clean-repo"]["structural_clean_tasks"]) == 1
         assert (
@@ -1357,6 +1501,14 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
             int(live_target["midnight-repo"]["verify_calls"]),
             int(live_target["midnight-repo"]["edited_source_tasks"]),
             int(live_target["midnight-repo"]["verified_tasks"]),
+        ) == (2, 1, 1, 1)
+        assert live_target["multiday-cwd-repo"]["bucket_class"] == "code_repo"
+        assert float(live_target["multiday-cwd-repo"]["cost_usd"]) == pytest.approx(0.90)
+        assert (
+            int(live_target["multiday-cwd-repo"]["tool_calls"]),
+            int(live_target["multiday-cwd-repo"]["verify_calls"]),
+            int(live_target["multiday-cwd-repo"]["edited_source_tasks"]),
+            int(live_target["multiday-cwd-repo"]["verified_tasks"]),
         ) == (2, 1, 1, 1)
         # Both cross-day hygiene rules must exclude their tasks in live rollups
         assert int(live_target["bot-repo"]["is_clean_interactive"]) == 0
@@ -1399,7 +1551,8 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
         leftover = _query_json_rows(
             run,
             "SELECT name FROM system.tables "
-            "WHERE database = 'introspection' AND name LIKE '%\\_archive'",
+            "WHERE database = 'introspection' "
+            "AND (name LIKE '%\\_archive' OR name LIKE '%\\_archive\\_src')",
         )
         assert leftover == []
     finally:

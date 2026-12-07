@@ -282,8 +282,11 @@ def _rollup_cutoff_date(days: int) -> str:
 ROLLUP_TABLE = "daily_anchor_rollups"
 ROLLUP_FILE = "006_rollups.sql"
 ROLLUP_ARCHIVE_VIEWS: Final = ("usage_events", "task_outcomes", "tool_calls", "model_calls")
+ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE: Final = "session_buckets_archive"
+ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS: Final = ("task_outcomes", "tool_calls")
 ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW: Final = "task_diagnostics_archive"
 ROLLUP_ARCHIVE_CHUNK_DAYS: Final = 45
+_SESSION_BUCKETS_REF = re.compile(rf"\b{DATABASE}\.session_buckets\b")
 ROLLUP_TODAY_REFRESHER = "refresh_daily_anchor_rollups_today"
 ROLLUP_HISTORY_REFRESHER = "refresh_daily_anchor_rollups_history"
 ROLLUP_HISTORY_DAYS = 89
@@ -943,6 +946,29 @@ def rollup_archive_context_window(chunk_end: date) -> tuple[date, date]:
     return chunk_end - timedelta(days=SNAPSHOT_DAYS - 1), chunk_end
 
 
+def rollup_archive_source_view_sql(view: str) -> str:
+    if view not in ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS:
+        raise ValueError(f"unsupported archive source view: {view}")
+    header = f"CREATE OR REPLACE VIEW {DATABASE}.{view} AS"
+    archive_header = f"CREATE OR REPLACE VIEW {DATABASE}.{view}_archive_src AS"
+    for statement in split_statements(render_view_sql("003_views.sql")):
+        if header in statement:
+            if not _SESSION_BUCKETS_REF.search(statement):
+                raise FactsError(f"003_views.sql view {view} missing {DATABASE}.session_buckets")
+            replaced = statement.replace(header, archive_header, 1)
+            return _SESSION_BUCKETS_REF.sub(
+                f"{DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}",
+                replaced,
+            )
+    raise FactsError(f"003_views.sql missing expected {view} view header")
+
+
+def _rollup_archive_source_view(view: str) -> str:
+    if view in ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS:
+        return f"{view}_archive_src"
+    return view
+
+
 def rollup_archive_diagnostics_view_sql() -> str:
     sql = render_view_sql("005_diagnostics.sql")
     header = f"CREATE OR REPLACE VIEW {DATABASE}.task_diagnostics AS"
@@ -952,19 +978,30 @@ def rollup_archive_diagnostics_view_sql() -> str:
     sql = sql.replace(header, archive_header, 1)
     for view in ROLLUP_ARCHIVE_VIEWS:
         sql = sql.replace(f"{DATABASE}.{view}_snapshot", f"{DATABASE}.{view}_archive")
-    return sql
+    return _SESSION_BUCKETS_REF.sub(f"{DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}", sql)
 
 
 def rollup_archive_setup_statements() -> list[str]:
     snapshots = _rollup_archive_snapshots()
     return [
         f"DROP VIEW IF EXISTS {DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
+        *(
+            f"DROP VIEW IF EXISTS {DATABASE}.{view}_archive_src"
+            for view in ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS
+        ),
+        f"DROP TABLE IF EXISTS {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE} SYNC",
         *(f"DROP TABLE IF EXISTS {DATABASE}.{s.view}_archive SYNC" for s in snapshots),
+        (
+            f"CREATE TABLE {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}"
+            " ENGINE = MergeTree ORDER BY session_id"
+            f" EMPTY AS SELECT * FROM {DATABASE}.session_buckets"
+        ),
         *(
             f"CREATE TABLE {DATABASE}.{s.view}_archive ENGINE = MergeTree ORDER BY {s.order_by}"
             f" EMPTY AS SELECT * FROM {DATABASE}.{s.view}"
             for s in snapshots
         ),
+        *(rollup_archive_source_view_sql(view) for view in ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS),
         rollup_archive_diagnostics_view_sql(),
     ]
 
@@ -973,6 +1010,11 @@ def rollup_archive_teardown_statements() -> list[str]:
     snapshots = _rollup_archive_snapshots()
     return [
         f"DROP VIEW IF EXISTS {DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
+        *(
+            f"DROP VIEW IF EXISTS {DATABASE}.{view}_archive_src"
+            for view in ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS
+        ),
+        f"DROP TABLE IF EXISTS {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE} SYNC",
         *(f"DROP TABLE IF EXISTS {DATABASE}.{s.view}_archive SYNC" for s in snapshots),
     ]
 
@@ -988,7 +1030,7 @@ def _rollup_archive_load_day_statements(
     return [
         (
             f"INSERT INTO {DATABASE}.{snapshot.view}_archive\n"
-            f"SELECT * FROM {DATABASE}.{snapshot.view}\n"
+            f"SELECT * FROM {DATABASE}.{_rollup_archive_source_view(snapshot.view)}\n"
             f"WHERE {snapshot.time_column} >= toDateTime64('{day_start}', 9, 'UTC')"
             f" AND {snapshot.time_column} < toDateTime64('{day_end}', 9, 'UTC')\n"
             f"SETTINGS {REFRESH_SETTINGS}, {day_filters}"
@@ -1006,15 +1048,26 @@ def rollup_archive_chunk_statements(
     next_day = ctx_end + timedelta(days=1)
     start_str = chunk_start.isoformat()
     end_str = chunk_end.isoformat()
+    ctx_filters = _rollup_raw_filters(ctx_start, ctx_end)
     statements = [
-        f"TRUNCATE TABLE {DATABASE}.{snapshot.view}_archive"
-        for snapshot in _rollup_archive_snapshots()
+        f"TRUNCATE TABLE {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}",
+        *(
+            f"TRUNCATE TABLE {DATABASE}.{snapshot.view}_archive"
+            for snapshot in _rollup_archive_snapshots()
+        ),
     ]
     ordered_dates = sorted(set(context_dates))
     full_days = [day for day in ordered_dates if ctx_start <= day <= ctx_end]
+    has_next_day = chunk_end in full_days or next_day in ordered_dates
+    if full_days or has_next_day:
+        statements.append(
+            f"INSERT INTO {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}\n"
+            f"SELECT * FROM {DATABASE}.session_buckets\n"
+            f"SETTINGS {REFRESH_SETTINGS}, {ctx_filters}"
+        )
     for day in full_days:
         statements.extend(_rollup_archive_load_day_statements(day))
-    if chunk_end in full_days or next_day in ordered_dates:
+    if has_next_day:
         statements.extend(
             _rollup_archive_load_day_statements(next_day, _rollup_archive_event_snapshots())
         )
@@ -1026,7 +1079,6 @@ def rollup_archive_chunk_statements(
         ),
         rollup_date_filter=f"date >= toDate('{start_str}') AND date <= toDate('{end_str}')",
     )
-    ctx_filters = _rollup_raw_filters(ctx_start, ctx_end)
     statements.append(
         f"INSERT INTO {DATABASE}.{ROLLUP_TABLE}\n{select}\n"
         f"SETTINGS {REFRESH_SETTINGS}, {ctx_filters}"
