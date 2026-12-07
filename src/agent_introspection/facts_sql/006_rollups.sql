@@ -59,7 +59,7 @@ ORDER BY (
 );
 
 -- AE-19 calendar trend view: recent 14 calendar days vs prior 42 calendar days
--- per (project_bucket, bucket_class).
+-- per (project_bucket, bucket_class) over clean interactive tasks only.
 CREATE OR REPLACE VIEW introspection.daily_anchor_trends_calendar AS
 WITH
     as_of AS (
@@ -84,7 +84,7 @@ WITH
                 0.0
             ) AS day_failure_rate
         FROM introspection.daily_anchor_rollups FINAL
-        WHERE tasks > 0
+        WHERE tasks > 0 AND is_clean_interactive = 1
         GROUP BY project_bucket, bucket_class, date
         HAVING sum(tasks) > 0
     ),
@@ -268,8 +268,8 @@ SELECT
     ) AS trend_state
 FROM scored;
 
--- AE-19 active-day trend view: last 14 active days (tasks > 0) vs prior 42 active days
--- per (project_bucket, bucket_class), so idle days and weekends never hollow out baselines.
+-- AE-19 active-day trend view: last 14 active days (clean interactive tasks > 0) vs prior 42
+-- active days per (project_bucket, bucket_class), so idle days and weekends never hollow out baselines.
 CREATE OR REPLACE VIEW introspection.daily_anchor_trends_active AS
 WITH
     daily AS (
@@ -291,7 +291,7 @@ WITH
                 0.0
             ) AS day_failure_rate
         FROM introspection.daily_anchor_rollups FINAL
-        WHERE tasks > 0
+        WHERE tasks > 0 AND is_clean_interactive = 1
         GROUP BY project_bucket, bucket_class, date
         HAVING sum(tasks) > 0
     ),
