@@ -179,6 +179,12 @@ def is_delegating_task(task: Mapping[str, Any]) -> bool:
     return _int(task.get("delegations")) > 0 or _bool(task.get("has_delegation"))
 
 
+def subagent_spend_usd(task: Mapping[str, Any]) -> float:
+    if _bool(task.get("is_subagent")):
+        return max(0.0, _num(task.get("cost_usd")))
+    return max(0.0, _num(task.get("subagent_cost_usd")))
+
+
 _NON_ASSISTANT_FRICTION_TARGETS: Final[frozenset[str]] = frozenset({
     "environment_or_tooling",
     "external_or_user",
@@ -623,7 +629,7 @@ def _build_th06(
     delegated = [t for t in bucket.tasks if is_delegating_task(t)]
     single = [t for t in bucket.tasks if not is_delegating_task(t)]
     total_usd = sum(_num(t.get("cost_usd")) for t in bucket.tasks)
-    sub_usd = sum(_num(t.get("subagent_cost_usd")) for t in bucket.tasks)
+    sub_usd = sum(subagent_spend_usd(t) for t in bucket.tasks)
     ping_pong = sum(_int(t.get("edit_ping_pong_count")) for t in bucket.tasks)
     tables = {
         "delegation_rates": {
@@ -659,7 +665,7 @@ def _build_th06(
         {
             "task_id": str(t.get("task_id", "")),
             "delegations": _int(t.get("delegations")),
-            "subagent_cost_usd": round(_num(t.get("subagent_cost_usd")), 4),
+            "subagent_cost_usd": round(subagent_spend_usd(t), 4),
             "edit_ping_pong_count": _int(t.get("edit_ping_pong_count")),
         }
         for t in bucket.tasks
@@ -926,7 +932,7 @@ def _build_th09(
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     costs = [max(0.0, _num(t.get("cost_usd"))) for t in bucket.tasks]
     total_usd = sum(costs)
-    sub_usd = sum(max(0.0, _num(t.get("subagent_cost_usd"))) for t in bucket.tasks)
+    sub_usd = sum(subagent_spend_usd(t) for t in bucket.tasks)
     errored_usd = sum(
         max(0.0, _num(t.get("cost_usd"))) for t in bucket.tasks if _bool(t.get("errored"))
     )

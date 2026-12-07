@@ -3055,6 +3055,14 @@ def test_theme_sidecar_judges_sql_applies_harness_dates_bucket_and_hygiene_filte
     assert "sj.harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')" in judge_sql
     assert "is_clean_interactive = 1" in judge_sql
 
+    captured.clear()
+    study.theme_packets(capture_run, bucket="acme-app", theme_ids=("TH-03",), hygiene="clean_only")
+    tool_sqls = [q for q in captured if "FROM introspection.tool_calls_snapshot\nWHERE" in q]
+    assert len(tool_sqls) == 2
+    for tool_sql in tool_sqls:
+        assert "(harness, task_id) IN (SELECT DISTINCT harness, task_id" in tool_sql
+        assert "is_clean_interactive = 1" in tool_sql
+
     with pytest.raises(ValueError, match="unknown hygiene mode"):
         study.theme_packets(capture_run, theme_ids=("TH-12",), hygiene="bogus")
 
