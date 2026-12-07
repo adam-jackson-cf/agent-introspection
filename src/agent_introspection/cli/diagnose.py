@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_introspection import classify, diagnose, facts
-from agent_introspection.analysis import jev_actions, themes
+from agent_introspection.analysis import jev_actions, study, themes
 from agent_introspection.cli.common import app_config
 
 
@@ -43,8 +43,10 @@ def _build_jev_runner(
     except classify.JevUnavailableError as exc:
         return None, [{"code": "jev_unavailable", "severity": "warning", "message": str(exc)}]
 
+    evaluator = getattr(args, "jev_evaluator", jev_actions.evaluate_flagged_slice)
+
     def _runner(action_id: str, items: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
-        return jev_actions.evaluate_flagged_slice(action_id, items, key=key)
+        return evaluator(action_id, items, key=key)
 
     return _runner, []
 
@@ -52,7 +54,7 @@ def _build_jev_runner(
 def _run_scope(args: argparse.Namespace) -> dict[str, Any]:
     config = app_config(args)
     run = facts.runner(config, args.machine.clickhouse)
-    result = diagnose.scope_study(
+    result = study.scope_study(
         run,
         search_roots=tuple(args.search_root or ()),
         overrides_path=args.overrides,
@@ -68,7 +70,7 @@ def _run_extract(args: argparse.Namespace) -> dict[str, Any]:
     if not args.offline:
         config = app_config(args)
         run = facts.runner(config, args.machine.clickhouse)
-    result = diagnose.extract(
+    result = study.extract(
         args.repo,
         bucket=args.bucket,
         since=args.since,
@@ -91,7 +93,7 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
     run = facts.runner(config, args.machine.clickhouse)
     extract_data = _load_extract_json(args.extract_json)
     jev_runner, caveats = _build_jev_runner(args)
-    result = diagnose.theme_packets(
+    result = study.theme_packets(
         run,
         bucket=args.bucket,
         theme_ids=tuple(args.theme or ()),

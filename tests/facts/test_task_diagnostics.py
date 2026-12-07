@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import diagnose, facts, probe_fixtures, probes
+from agent_introspection.analysis import theme_runner
 from tests.support.repo_paths import REPO_ROOT
 
 
@@ -2920,6 +2921,20 @@ def _assert_v2_codex_judges_and_tools(
         {"harness": "oh-my-pi", "judge_kind": "jev-scope", "non_noop_fired": 1},
         {"harness": "oh-my-pi", "judge_kind": "complexity", "non_noop_fired": 0},
     ]
+
+    by_bucket, judge_caveats = theme_runner._theme_sidecar_judges(run, facts.DATABASE, 30, "")
+    assert judge_caveats == []
+    assert set(by_bucket) == {"raidar", "oh-my-pi-config"}
+    omp_judges = {row["judge_name"]: row for row in by_bucket["oh-my-pi-config"]}
+    assert int(omp_judges["jev-scope"]["calls"]) == 1
+    assert int(omp_judges["jev-scope"]["fire_count"]) == 1
+    assert int(omp_judges["complexity"]["calls"]) == 1
+    assert int(omp_judges["complexity"]["fire_count"]) == 0
+    scoped_judges, scoped_caveats = theme_runner._theme_sidecar_judges(
+        run, facts.DATABASE, 30, "oh-my-pi-config"
+    )
+    assert scoped_caveats == []
+    assert set(scoped_judges) == {"oh-my-pi-config"}
 
     tool_cats = {
         r["call_id"]: (r["error_category"], r["project_bucket"], r["bucket_class"])

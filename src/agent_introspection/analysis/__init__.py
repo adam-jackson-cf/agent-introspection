@@ -9,6 +9,7 @@ from agent_introspection.analysis import (
     git_extract,
     jev_actions,
     scope,
+    study,
     themes,
     trends,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "git_extract",
     "jev_actions",
     "scope",
+    "study",
     "themes",
     "trends",
 ]

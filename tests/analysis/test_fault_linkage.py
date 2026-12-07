@@ -570,3 +570,31 @@ def test_timestamp_and_error_validation() -> None:
     assert rec.window_for("30d") == rec.window_30d
     with pytest.raises(ValueError, match="Unknown window"):
         rec.window_for("90d")
+
+
+def test_summarize_fault_linkage_excludes_incomplete_windows_at_observation_cutoff() -> None:
+    records = link_faults(
+        [
+            EntityChange("repo", "c_old", _ts(timedelta(days=0)), "a.py", "a.f"),
+            EntityChange("repo", "c_mid", _ts(timedelta(days=25)), "a.py", "a.f"),
+            EntityChange("repo", "c_new", _ts(timedelta(days=34)), "a.py", "a.f"),
+        ],
+        telemetry_events=[
+            TelemetryFailureEvent("repo", "a.py", _ts(timedelta(days=2)), "verify_failure"),
+            TelemetryFailureEvent("repo", "a.py", _ts(timedelta(days=27)), "verify_failure"),
+        ],
+    )
+    cutoff = _ts(timedelta(days=35))
+    summary = summarize_fault_linkage(records, observation_cutoff=cutoff)
+    assert summary["observation_cutoff"] == cutoff
+    overall_w = summary["overall"]["windows"]
+    # c_old (day 0) and c_mid (day 25) have complete 7d windows by day 35; c_new (day 34) does not
+    assert overall_w["7d"]["eligible_entities"] == 2
+    assert overall_w["7d"]["excluded_incomplete_window"] == 1
+    assert overall_w["7d"]["entities_with_any_fault"] == 2
+    assert overall_w["7d"]["any_fault_rate"] == pytest.approx(1.0)
+    # Only c_old (day 0) has a complete 30d window by day 35
+    assert overall_w["30d"]["eligible_entities"] == 1
+    assert overall_w["30d"]["excluded_incomplete_window"] == 2
+    assert overall_w["30d"]["entities_with_any_fault"] == 1
+    assert overall_w["30d"]["any_fault_rate"] == pytest.approx(1.0)
