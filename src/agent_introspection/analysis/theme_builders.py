@@ -801,7 +801,7 @@ def _th08_telemetry_caveats(
     return caveats
 
 
-def _split_telemetry_coverage(
+def split_telemetry_coverage(
     bucket: BucketData,
 ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     measured: list[Mapping[str, Any]] = []
@@ -816,7 +816,7 @@ def _summarize_th08_faults(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     faults = bucket.fault_linkages
-    measured, uncovered = _split_telemetry_coverage(bucket)
+    measured, uncovered = split_telemetry_coverage(bucket)
     cutoff_iso = resolve_fault_cutoff(bucket)
     cutoff_epoch = parse_iso_utc(cutoff_iso) if cutoff_iso else None
     eligible_7d = [r for r in measured if fault_window_complete(r, cutoff_epoch, window_days=7)]

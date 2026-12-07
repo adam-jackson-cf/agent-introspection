@@ -586,7 +586,8 @@ def _th08_daily_points(bucket: BucketData) -> list[dict[str, Any]]:
     cutoff_iso = theme_builders.resolve_fault_cutoff(bucket)
     cutoff_epoch = theme_builders.parse_iso_utc(cutoff_iso) if cutoff_iso else None
     by_day_faults: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
-    for row in bucket.fault_linkages:
+    measured, _ = theme_builders.split_telemetry_coverage(bucket)
+    for row in measured:
         if not theme_builders.fault_window_complete(row, cutoff_epoch, window_days=7):
             continue
         day = _task_day(row)
