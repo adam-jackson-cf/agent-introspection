@@ -610,6 +610,11 @@ def _fault_linkages_from_extract(
         if isinstance(raw_window, Mapping):
             raw_cutoff = raw_window.get("until")
     cutoff = raw_cutoff.strip() if isinstance(raw_cutoff, str) and raw_cutoff.strip() else None
+    coverage_end = block.get("telemetry_coverage_end")
+    end_epoch = themes.parse_iso_utc(coverage_end)
+    cutoff_epoch = themes.parse_iso_utc(cutoff)
+    if end_epoch is not None and (cutoff_epoch is None or end_epoch < cutoff_epoch):
+        cutoff = str(coverage_end).strip()
     out: list[dict[str, Any]] = []
     for rec in block.get("records", ()):
         if not isinstance(rec, Mapping):

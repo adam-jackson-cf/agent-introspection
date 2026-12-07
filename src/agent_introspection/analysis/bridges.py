@@ -702,13 +702,22 @@ def _ingest_session_message(
     content = message.get("content")
     if (row_type == "user" or message.get("role") == "user") and _is_cc_interrupt_text(content):
         acc.interrupt_count += 1
-    if isinstance(content, list):
+    if message.get("role") == "toolResult":
+        explicit = _extract_explicit_output_bytes(message)
+        measured = explicit if explicit is not None else _byte_length_of_content(content)
+        if measured is not None:
+            acc.output_bytes.append(measured)
+    elif isinstance(content, list):
         _inspect_content_blocks(content, acc)
 
 
 def _capture_session_id(row: Mapping[str, Any], acc: _SessionMetaAccumulator) -> None:
+    if acc.session_id:
+        return
     sid = _first_present(row, ("sessionId", "session_id"))
-    if sid is not None and acc.session_id == "":
+    if sid is None and str(row.get("type", "")).strip().lower() == "session":
+        sid = row.get("id")
+    if sid is not None:
         acc.session_id = _sanitize_meta_str(sid)
 
 

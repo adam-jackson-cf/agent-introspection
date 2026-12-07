@@ -374,32 +374,60 @@ def test_read_session_jsonl_metadata_cc_and_omp_p5_clean(tmp_path: Path) -> None
     assert churn["files"][0]["edit_count"] == 2
     assert churn["files"][0]["repeat_edits"] == 1
 
-    # OMP session JSONL
     omp_file = tmp_path / "omp_session.jsonl"
     omp_rows = [
         json.dumps({
-            "type": "tool_execution_start",
-            "session_id": "omp-sess-1",
-            "name": "edit",
-            "arguments": {
-                "path": "/home/secretuser/Projects/work/scout/main.go",
-                "patch": "CANARY_CODE_DIFF_LINE_42",
-            },
-        }),
-        json.dumps({
-            "type": "tool_execution_start",
-            "session_id": "omp-sess-1",
-            "name": "edit",
-            "arguments": {"path": "/home/secretuser/Projects/work/scout/main.go"},
-        }),
-        json.dumps({
-            "type": "tool_execution_end",
-            "session_id": "omp-sess-1",
-            "result": "CANARY_SHELL_COMMAND_PAYLOAD",  # 28 bytes
+            "type": "session",
+            "version": 3,
+            "id": "omp-sess-1",
+            "timestamp": "2026-11-01T10:00:00.000Z",
+            "cwd": "/home/secretuser/Projects/work/scout",
         }),
         json.dumps({
             "type": "message",
-            "session_id": "omp-sess-1",
+            "id": "a1",
+            "parentId": None,
+            "timestamp": "2026-11-01T10:00:01.000Z",
+            "message": {
+                "role": "assistant",
+                "stopReason": "toolUse",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "id": "tc1",
+                        "name": "edit",
+                        "arguments": {
+                            "path": "/home/secretuser/Projects/work/scout/main.go",
+                            "patch": "CANARY_CODE_DIFF_LINE_42",
+                        },
+                    },
+                    {
+                        "type": "toolCall",
+                        "id": "tc2",
+                        "name": "edit",
+                        "arguments": {"path": "/home/secretuser/Projects/work/scout/main.go"},
+                    },
+                ],
+            },
+        }),
+        json.dumps({
+            "type": "message",
+            "id": "r1",
+            "parentId": "a1",
+            "timestamp": "2026-11-01T10:00:02.000Z",
+            "message": {
+                "role": "toolResult",
+                "toolCallId": "tc1",
+                "toolName": "edit",
+                "content": [{"type": "text", "text": "CANARY_SHELL_COMMAND_PAYLOAD"}],
+                "isError": False,
+            },
+        }),
+        json.dumps({
+            "type": "message",
+            "id": "a2",
+            "parentId": "r1",
+            "timestamp": "2026-11-01T10:00:03.000Z",
             "message": {"role": "assistant", "stopReason": "aborted", "content": []},
         }),
     ]
@@ -409,6 +437,7 @@ def test_read_session_jsonl_metadata_cc_and_omp_p5_clean(tmp_path: Path) -> None
     _assert_p5_clean(omp_res)
     assert omp_res["harness"] == "oh-my-pi"
     assert omp_res["status"] == "partial"
+    assert [s["session_id"] for s in omp_res["sessions"]] == ["omp-sess-1"]
     assert omp_res["aggregate"]["terminal_interrupt_count"] == 1
     assert omp_res["aggregate"]["repeated_edit_count"] == 1
     assert omp_res["aggregate"]["tool_output_bytes"]["total_bytes"] == len(
