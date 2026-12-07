@@ -222,6 +222,9 @@ def test_symbol_named_followup_commits_only_count_against_their_symbol() -> None
     entities = [
         EntityChange("repo", "c0", _ts(), "src/billing.py", "billing.charge"),
         EntityChange("repo", "c0", _ts(), "src/billing.py", "billing.refund"),
+        EntityChange(
+            "repo", "c_refund", _ts(timedelta(hours=2)), "src/billing.py", "billing.refund"
+        ),
     ]
     commits = [
         GitFollowupCommit(
@@ -244,7 +247,11 @@ def test_symbol_named_followup_commits_only_count_against_their_symbol() -> None
         ),
     ]
 
-    by_symbol = {rec.qualified_name: rec for rec in link_faults(entities, (), commits)}
+    by_symbol = {
+        rec.qualified_name: rec
+        for rec in link_faults(entities, (), commits)
+        if rec.commit_sha == "c0"
+    }
 
     charge = by_symbol["billing.charge"].window_24h
     assert charge.followup_commits == 1

@@ -1238,6 +1238,18 @@ def _find_signature_block_end(
 
 
 _MAX_SIGNATURE_LINES: Final = 32
+_SIGNATURE_TERMINATORS: Final = ("{", ";", "=>")
+_SIGNATURE_CONTINUE_START: Final = ("{", ":", "=>", "|", "&")
+_SIGNATURE_CONTINUE_END: Final = (":", "|", "&")
+
+
+def _signature_continues(line: str, next_line: str) -> bool:
+    tail = line[line.rfind(")") + 1 :]
+    if any(token in tail for token in _SIGNATURE_TERMINATORS):
+        return False
+    return next_line.lstrip().startswith(_SIGNATURE_CONTINUE_START) or tail.rstrip().endswith(
+        _SIGNATURE_CONTINUE_END
+    )
 
 
 def _joined_signature(code_lines: Sequence[str], start_idx: int) -> tuple[str, int]:
@@ -1248,7 +1260,7 @@ def _joined_signature(code_lines: Sequence[str], start_idx: int) -> tuple[str, i
         line = code_lines[idx]
         parts.append(line)
         depth += line.count("(") - line.count(")")
-        if depth <= 0:
+        if depth <= 0 and (idx == last or not _signature_continues(line, code_lines[idx + 1])):
             return " ".join(parts), idx
     return code_lines[start_idx], start_idx
 
