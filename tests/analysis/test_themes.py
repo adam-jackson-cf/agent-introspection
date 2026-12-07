@@ -80,7 +80,7 @@ def _rich_code_bucket() -> themes.BucketData:
             "failed_tool_calls": 2 if day_idx % 4 == 0 else 0,
             "mcp_errors": 1 if day_idx % 6 == 0 else 0,
             "edit_mismatch_errors": 1 if day_idx % 5 == 0 else 0,
-            "env_errors": 1 if day_idx % 7 == 0 else 0,
+            "env_failure_calls": 1 if day_idx % 7 == 0 else 0,
             "dominant_error_category": "permission_sandbox"
             if day_idx % 7 == 0
             else "edit_mismatch",
@@ -99,7 +99,6 @@ def _rich_code_bucket() -> themes.BucketData:
             "min_cache_rate": 0.65 if day_idx % 6 == 0 else 0.92,
             "peak_input_tokens": 90000.0,
             "delegations": 2 if day_idx % 4 == 0 else 0,
-            "file_collisions": 1 if day_idx == 8 else 0,
             "edit_ping_pong_count": 1 if day_idx == 8 else 0,
             "has_edit_ping_pong": 1 if day_idx == 8 else 0,
             "cost_usd": 10.0 if day_idx == 0 else 1.0,
@@ -326,7 +325,8 @@ def test_themes_th01_through_th06_deterministic_tables() -> None:
 
     th06 = by_id["TH-06"]["deterministic_tables"]
     assert th06["delegation_rates"]["delegated_tasks"] == 6
-    assert th06["file_collisions_and_ping_pong"]["file_collisions"] == 1
+    assert th06["file_collisions_and_ping_pong"]["file_collisions"] is None
+    assert any(c["code"] == "file_collisions_unavailable" for c in by_id["TH-06"]["data_caveats"])
     assert th06["file_collisions_and_ping_pong"]["edit_ping_pong_count"] == 1
     assert th06["subagent_usd_share"]["subagent_cost_usd"] == pytest.approx(2.4)
 
@@ -506,7 +506,7 @@ def test_sparse_code_bucket_emits_caveats_and_uses_task_fallbacks() -> None:
                 "tool_calls": 5,
                 "failed_tool_calls": 2,
                 "dominant_error_category": "env_missing",
-                "env_errors": 2,
+                "env_failure_calls": 2,
                 "sidecar_judge_calls": 3,
                 "sidecar_judge_seconds": 1.2,
                 "sidecar_judge_cost_usd": 0.02,
