@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import re
@@ -631,6 +632,7 @@ def theme_packets(  # noqa: PLR0913
     jev_runner: themes.JevSliceRunner | None = None,
     extra_caveats: Sequence[dict[str, str]] = (),
     database: str = facts.DATABASE,
+    as_of: dt.date | None = None,
 ) -> dict[str, Any]:
     """Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating."""
     db = _validate_db(database)
@@ -666,7 +668,7 @@ def theme_packets(  # noqa: PLR0913
     if bucket and not bucket_names:
         bucket_names.add(bucket)
 
-    all_caveats = [*extra_caveats, *judge_caveats]
+    observation_date = as_of or dt.datetime.now(dt.UTC).date()
     ctx = _ThemeBuildContext(
         windows_meta={
             "days": days,
@@ -674,10 +676,11 @@ def theme_packets(  # noqa: PLR0913
             "baseline_days": prior_days,
             "prior_days": prior_days,
             "window_mode": window_mode,
+            "as_of": observation_date.isoformat(),
         },
         extract_bucket=extract_bucket,
         extract_data=extract_data,
-        extra_caveats=all_caveats,
+        extra_caveats=[*extra_caveats, *judge_caveats],
         telemetry_audits=audits_by_bucket,
     )
     bucket_models = [
@@ -693,7 +696,7 @@ def theme_packets(  # noqa: PLR0913
     packets = themes.build_all_theme_packets(
         bucket_models,
         theme_ids=selected_themes,
-        trend_gate=themes.make_trend_gate(window_mode),
+        trend_gate=themes.make_trend_gate(window_mode, as_of=observation_date),
         jev_runner=jev_runner,
     )
     return {
@@ -703,6 +706,7 @@ def theme_packets(  # noqa: PLR0913
             "recent_days": recent_days,
             "prior_days": prior_days,
             "window_mode": window_mode,
+            "as_of": observation_date.isoformat(),
         },
         "filters": {"bucket": bucket, "themes": selected_themes},
         "jev_enabled": jev_runner is not None,

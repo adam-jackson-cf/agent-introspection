@@ -83,7 +83,8 @@ SELECT
     formatDateTime(ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS ts,
     target AS file_path,
     action_kind,
-    error_category
+    error_category,
+    outcome
 FROM {db}.tool_calls_snapshot
 ARRAY JOIN targets AS target
 WHERE project_bucket = {bucket_lit}
@@ -113,9 +114,23 @@ FORMAT JSONEachRow
             "session_id": str(row.get("session_id", "")),
         }
         for row in fail_rows
-        if row.get("ts") and row.get("file_path")
+        if row.get("outcome") == "failed" and row.get("ts") and row.get("file_path")
     ]
-    return win_rows, telemetry_events, True, []
+    unknown_outcomes = sum(1 for row in fail_rows if row.get("outcome") == "unknown")
+    caveats = (
+        [
+            {
+                "code": "unknown_tool_outcomes",
+                "message": (
+                    f"{unknown_outcomes} tool call target(s) had no recorded outcome "
+                    "and were not counted as failures."
+                ),
+            }
+        ]
+        if unknown_outcomes
+        else []
+    )
+    return win_rows, telemetry_events, True, caveats
 
 
 def _format_ae18_block(

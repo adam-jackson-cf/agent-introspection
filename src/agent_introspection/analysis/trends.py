@@ -146,12 +146,13 @@ def _select_calendar_windows(
     *,
     recent_days: int,
     prior_days: int,
+    as_of: dt.date | None,
 ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     dated = [(_point_date(pt), pt) for pt in daily_points if _point_date(pt)]
     if not dated:
         return [], []
     dated.sort(key=lambda item: item[0])
-    end_day = dt.date.fromisoformat(dated[-1][0])
+    end_day = as_of or dt.date.fromisoformat(dated[-1][0])
     recent_start = end_day - dt.timedelta(days=recent_days - 1)
     prior_end = recent_start - dt.timedelta(days=1)
     prior_start = prior_end - dt.timedelta(days=prior_days - 1)
@@ -472,6 +473,7 @@ def classify_trend(  # noqa: PLR0913
     recent_days: int = 14,
     prior_days: int = 42,
     regime_markers: Sequence[Mapping[str, Any]] = (),
+    as_of: dt.date | None = None,
 ) -> dict[str, Any]:
     """Classify an AE-19 longitudinal trend and route priority deterministically."""
     if window_mode not in {"calendar", "active_days"}:
@@ -487,7 +489,7 @@ def classify_trend(  # noqa: PLR0913
         )
     else:
         recent_win, prior_win = _select_calendar_windows(
-            daily_points, recent_days=recent_days, prior_days=prior_days
+            daily_points, recent_days=recent_days, prior_days=prior_days, as_of=as_of
         )
 
     ordered = [*prior_win, *recent_win]
