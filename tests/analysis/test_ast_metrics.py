@@ -827,6 +827,17 @@ def run(flag: bool) -> None:
     )
 
 
+def test_deferred_ts_files_are_classified_as_tests() -> None:
+    snap = analyze_source(
+        "dashboard/server/pipeline.deferred.ts",
+        'test("runs", () => { expect(1).toBe(1); });\n',
+    )
+    assert snap.is_test_file is True
+    assert snap.test_quality is not None
+    assert snap.test_quality.test_count == 1
+    assert snap.test_quality.assertion_count == 1
+
+
 @pytest.mark.parametrize(
     ("path", "before", "after"),
     [

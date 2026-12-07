@@ -276,11 +276,11 @@ def _parse_answer(
     if spec.question_type == "choice":
         choice = given.get("choice")
         confidence = given.get("confidence")
-        if choice not in spec.question["criteria"]:
+        if not isinstance(choice, str) or choice not in spec.question["criteria"]:
             raise classify.DecisionError("unexpected_answers", latency_ms)
         if not _is_finite_number(confidence) or not (0.0 <= float(confidence) <= 1.0):
             raise classify.DecisionError("unexpected_answers", latency_ms)
-        return {"choice": str(choice), "confidence": float(confidence)}
+        return {"choice": choice, "confidence": float(confidence)}
     raise classify.DecisionError("unexpected_answers", latency_ms)
 
 

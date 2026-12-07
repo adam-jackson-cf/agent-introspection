@@ -225,6 +225,16 @@ def test_evaluate_jev_action_fail_closed_on_model_mismatch_and_bad_answers() -> 
             "answers": {"rule_mechanizable": {"type": "noul", "noul": True}},
         },
         choice_response("comment_value", "other"),
+        {
+            "model": classify.JEV_PINNED_MODEL,
+            "answers": {
+                "comment_value": {
+                    "type": "choice",
+                    "choice": ["explanatory_why"],
+                    "confidence": 0.9,
+                }
+            },
+        },
         choice_response("comment_value", "explanatory_why", confidence=1.5),
         noul_response("rule_mechanizable", 0.7, cost=-1.0),
     ]
