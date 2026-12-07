@@ -1252,15 +1252,38 @@ def _signature_continues(line: str, next_line: str) -> bool:
     )
 
 
-def _joined_signature(code_lines: Sequence[str], start_idx: int) -> tuple[str, int]:
-    depth = 0
+def _signature_open_delims(
+    line: str, parens: int, angles: int, *, angle_generics: bool
+) -> tuple[int, int]:
+    for col, ch in enumerate(line):
+        if ch == "(":
+            parens += 1
+        elif ch == ")":
+            parens -= 1
+        elif not angle_generics:
+            continue
+        elif ch == "<" and line[col + 1 : col + 2] not in {" ", "\t", "=", "<"}:
+            angles += 1
+        elif ch == ">" and angles > 0 and line[col - 1 : col] != "=":
+            angles -= 1
+    return parens, angles
+
+
+def _joined_signature(
+    code_lines: Sequence[str], start_idx: int, *, angle_generics: bool
+) -> tuple[str, int]:
+    parens = angles = 0
     parts: list[str] = []
     last = min(len(code_lines), start_idx + _MAX_SIGNATURE_LINES) - 1
     for idx in range(start_idx, last + 1):
         line = code_lines[idx]
         parts.append(line)
-        depth += line.count("(") - line.count(")")
-        if depth <= 0 and (idx == last or not _signature_continues(line, code_lines[idx + 1])):
+        parens, angles = _signature_open_delims(line, parens, angles, angle_generics=angle_generics)
+        if (
+            parens <= 0
+            and angles <= 0
+            and (idx == last or not _signature_continues(line, code_lines[idx + 1]))
+        ):
             return " ".join(parts), idx
     return code_lines[start_idx], start_idx
 
@@ -1433,7 +1456,9 @@ def _ts_extract_class(
     while idx < end_idx:
         line = code_lines[idx]
         if depth == 1:
-            method_match = _TS_METHOD_RE.match(_joined_signature(code_lines, idx)[0])
+            method_match = _TS_METHOD_RE.match(
+                _joined_signature(code_lines, idx, angle_generics=True)[0]
+            )
             if method_match and method_match.group(1) not in _TS_CONTROL_KEYWORDS:
                 m_end = _find_signature_block_end(code_lines, idx, angle_generics=True)
                 methods.append(
@@ -1522,7 +1547,7 @@ def _find_expression_end(code_lines: Sequence[str], start_idx: int, start_col: i
 def _ts_match_top_func(
     code_lines: Sequence[str], idx: int
 ) -> tuple[str, int, bool, tuple[int, int] | None] | None:
-    sig, sig_end = _joined_signature(code_lines, idx)
+    sig, sig_end = _joined_signature(code_lines, idx, angle_generics=True)
     if sig.rstrip().endswith("=>") and sig_end + 1 < len(code_lines):
         sig_end += 1
         sig = f"{sig} {code_lines[sig_end]}"
@@ -1556,7 +1581,9 @@ def _ts_extract_symbols(
     while idx < len(code_lines):
         line = code_lines[idx]
         if depth == 0:
-            cls_match = _TS_CLASS_RE.match(_joined_signature(code_lines, idx)[0])
+            cls_match = _TS_CLASS_RE.match(
+                _joined_signature(code_lines, idx, angle_generics=True)[0]
+            )
             if cls_match:
                 cls_sym, methods, end_idx = _ts_extract_class(
                     code_lines, comment_lines, raw_lines, idx, cls_match
@@ -1730,7 +1757,7 @@ def _go_match_top_symbol(
     raw_lines: Sequence[str],
     idx: int,
 ) -> tuple[SymbolMetrics | None, int, str]:
-    line, _ = _joined_signature(code_lines, idx)
+    line, _ = _joined_signature(code_lines, idx, angle_generics=False)
     m_match = _GO_METHOD_RE.match(line)
     if m_match:
         receiver, name, params = m_match.group(1), m_match.group(2), m_match.group(3)

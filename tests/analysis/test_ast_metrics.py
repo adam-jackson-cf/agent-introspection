@@ -578,6 +578,11 @@ def test_signature_type_braces_do_not_end_function_body(
             "calc",
         ),
         (
+            "function load(): Promise<string> {\n  return f();\n}\n",
+            "function load(): Promise<\n  string\n> {\n  return f();\n}\n",
+            "load",
+        ),
+        (
             "class Calc {\n  run(x: number): number {\n    return x;\n  }\n}\n",
             "class Calc {\n  run(x: number): number\n  {\n    return x;\n  }\n}\n",
             "Calc.run",

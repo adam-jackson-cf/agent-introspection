@@ -631,16 +631,17 @@ def _build_th05(
 def _build_th06(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    delegated = [t for t in bucket.tasks if is_delegating_task(t)]
-    single = [t for t in bucket.tasks if not is_delegating_task(t)]
+    roots = [t for t in bucket.tasks if not _bool(t.get("is_subagent"))]
+    delegated = [t for t in roots if is_delegating_task(t)]
+    single = [t for t in roots if not is_delegating_task(t)]
     total_usd = sum(_num(t.get("cost_usd")) for t in bucket.tasks)
     sub_usd = sum(subagent_spend_usd(t) for t in bucket.tasks)
     ping_pong = sum(_int(t.get("edit_ping_pong_count")) for t in bucket.tasks)
     tables = {
         "delegation_rates": {
-            "total_tasks": len(bucket.tasks),
+            "total_tasks": len(roots),
             "delegated_tasks": len(delegated),
-            "delegation_rate": _rate(len(delegated), len(bucket.tasks)),
+            "delegation_rate": _rate(len(delegated), len(roots)),
             "total_delegations": sum(_int(t.get("delegations")) for t in bucket.tasks),
             "delegated_error_rate": _rate(
                 sum(1 for t in delegated if _bool(t.get("errored"))), len(delegated)
