@@ -689,7 +689,7 @@ def _hook_events_from_extract(
                 "blocked": dec in _BLOCKED_DECISIONS,
                 "triggered": dec not in _NOOP_DECISIONS,
                 "cancelled": dec in _CANCELLED_DECISIONS,
-                "latency_ms": _as_float(ev.get("latency_ms")) or 0.0,
+                "latency_ms": _as_float(ev.get("latency_ms")),
             })
     jev = block.get("jev_guard")
     if isinstance(jev, Mapping):
@@ -704,7 +704,7 @@ def _hook_events_from_extract(
                 "blocked": dec in _BLOCKED_DECISIONS,
                 "triggered": dec not in _NOOP_DECISIONS,
                 "cancelled": False,
-                "latency_ms": _as_float(ev.get("latency_ms")) or 0.0,
+                "latency_ms": _as_float(ev.get("latency_ms")),
             })
     return events
 

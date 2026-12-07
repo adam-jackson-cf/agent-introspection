@@ -1092,3 +1092,62 @@ def test_th07_external_or_user_corrections_are_not_assistant_attributed() -> Non
         "TH-07", themes.BucketData(project_bucket="demo", tasks=flagged_tasks)
     )
     assert [ex["task_id"] for ex in pkt["flagged_examples"]] == ["asst", "unattributed"]
+
+
+def test_th10_omits_missing_hook_latencies_from_percentiles() -> None:
+    from agent_introspection.analysis import theme_runner
+
+    extracted = theme_runner._hook_events_from_extract(
+        {
+            "bridges": {
+                "agent_rails": {
+                    "events": [
+                        {"rule_id": "lint", "decision": "allow", "project_bucket": "demo"},
+                        {
+                            "rule_id": "lint",
+                            "decision": "block",
+                            "project_bucket": "demo",
+                            "latency_ms": 100.0,
+                        },
+                        {
+                            "rule_id": "lint",
+                            "decision": "allow",
+                            "project_bucket": "demo",
+                            "latency_ms": 200.0,
+                        },
+                        {"rule_id": "untimed", "decision": "allow", "project_bucket": "demo"},
+                        {
+                            "rule_id": "zero_ms",
+                            "decision": "allow",
+                            "project_bucket": "demo",
+                            "latency_ms": 0.0,
+                        },
+                    ]
+                },
+                "jev_guard": {
+                    "events": [
+                        {"policy": "p1", "decision": "allow", "project_bucket": "demo"},
+                    ]
+                },
+            }
+        },
+        "demo",
+        "demo",
+    )
+    assert extracted[0]["latency_ms"] is None
+    assert extracted[4]["latency_ms"] == pytest.approx(0.0)
+    assert extracted[5]["latency_ms"] is None
+
+    pkt = themes.build_theme_packet(
+        "TH-10", themes.BucketData(project_bucket="demo", hook_events=extracted)
+    )
+    rows = {r["hook_source"]: r for r in pkt["deterministic_tables"]["hook_trigger_and_latency"]}
+    assert rows["agent_rails:lint"]["invocations"] == 3
+    assert rows["agent_rails:lint"]["p50_latency_ms"] == pytest.approx(150.0)
+    assert rows["agent_rails:lint"]["p95_latency_ms"] == pytest.approx(195.0)
+    assert rows["agent_rails:untimed"]["p50_latency_ms"] is None
+    assert rows["agent_rails:untimed"]["p95_latency_ms"] is None
+    assert rows["agent_rails:zero_ms"]["p50_latency_ms"] == pytest.approx(0.0)
+    assert rows["agent_rails:zero_ms"]["p95_latency_ms"] == pytest.approx(0.0)
+    assert rows["jev_guard:p1"]["p50_latency_ms"] is None
+    assert rows["jev_guard:p1"]["p95_latency_ms"] is None
