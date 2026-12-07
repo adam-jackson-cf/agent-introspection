@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agent_introspection import facts, project_buckets
-from agent_introspection.analysis import extract_bridges, extract_sources
+from agent_introspection.analysis import extract_bridges, extract_sources, fault_linkage
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _EXTRACT_PAGE_ROWS = 20_000
@@ -367,6 +368,34 @@ def _default_project_bucket(repo: Path, home_dir: Path | None) -> str:
     return project_buckets.canon_repo_token(repo.name)
 
 
+def _fault_linkage_block(
+    git_data: Mapping[str, Any],
+    telemetry_events: Sequence[Mapping[str, Any]],
+    *,
+    observation_cutoff: str,
+    coverage_start: str | None,
+    caveats: list[dict[str, str]],
+) -> dict[str, Any]:
+    block = extract_bridges.build_fault_linkage(
+        git_data,
+        telemetry_events,
+        observation_cutoff=observation_cutoff,
+        telemetry_coverage_start=coverage_start,
+    )
+    uncovered = [rec for rec in block["records"] if not rec["telemetry_covered"]]
+    if coverage_start is not None and uncovered:
+        uncovered_commits = len({rec["commit_sha"] for rec in uncovered})
+        caveats.append({
+            "code": "telemetry_coverage_gap",
+            "message": (
+                f"{len(uncovered)} linked entit(ies) from {uncovered_commits} commit(s) predate "
+                f"retained telemetry (coverage starts {coverage_start}); their telemetry fault "
+                "counts are unmeasured."
+            ),
+        })
+    return block
+
+
 def extract(  # noqa: PLR0913
     repo: Path,
     *,
@@ -388,10 +417,8 @@ def extract(  # noqa: PLR0913
     """Stage 1 external anchor extraction: git/AST/AE-18/AE-16 plus P5-safe external bridges."""
     _validate_positive("max_commits", max_commits)
     resolved_deps = deps or extract_sources.ExtractDeps()
-    observation_cutoff = extract_bridges.resolve_observation_cutoff(
-        until,
-        now_epoch=resolved_deps.now_fn() if resolved_deps.now_fn is not None else None,
-    )
+    now_epoch = resolved_deps.now_fn() if resolved_deps.now_fn is not None else time.time()
+    observation_cutoff = extract_bridges.resolve_observation_cutoff(until, now_epoch=now_epoch)
 
     resolved_repo = Path(repo).expanduser().resolve()
     if not resolved_repo.is_dir():
@@ -456,8 +483,16 @@ def extract(  # noqa: PLR0913
             "symbol_deltas": git_data["symbol_deltas"],
             "test_deltas": git_data["test_deltas"],
         },
-        "fault_linkage": extract_bridges.build_fault_linkage(
-            git_data, telemetry_events, observation_cutoff=observation_cutoff
+        "fault_linkage": _fault_linkage_block(
+            git_data,
+            telemetry_events,
+            observation_cutoff=observation_cutoff,
+            coverage_start=(
+                fault_linkage.format_timestamp_utc(now_epoch - facts.SNAPSHOT_DAYS * 86_400)
+                if ch_enriched
+                else None
+            ),
+            caveats=caveats,
         ),
         "bridges": extract_bridges.run_extract_bridges(bridge_cfg),
         "caveats": caveats,

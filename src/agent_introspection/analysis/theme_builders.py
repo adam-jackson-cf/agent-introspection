@@ -772,32 +772,60 @@ def _summarize_lang_ast(language: str, rows: Sequence[Mapping[str, Any]]) -> dic
     }
 
 
-def _th08_telemetry_caveats(bucket: BucketData) -> list[dict[str, str]]:
-    if not bucket.fault_linkages or bucket.fault_telemetry_available:
-        return []
-    return [
-        caveat(
-            "ae16_telemetry_unavailable",
-            "Failure telemetry was unavailable when fault linkage was extracted; fault "
-            "counts include only Git-derived reverts and fixups, so fault rates are withheld.",
-            severity="warning",
+def _th08_telemetry_caveats(
+    bucket: BucketData,
+    uncovered: Sequence[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    caveats: list[dict[str, str]] = []
+    if uncovered:
+        caveats.append(
+            caveat(
+                "ae16_outside_telemetry_coverage",
+                (
+                    f"Excluded {_count_commits(uncovered)} commit(s) ({len(uncovered)} entities) "
+                    "whose follow-up windows predate retained failure telemetry; their fault "
+                    "counts are unmeasured."
+                ),
+                severity="warning",
+            )
         )
-    ]
+    if bucket.fault_linkages and not bucket.fault_telemetry_available:
+        caveats.append(
+            caveat(
+                "ae16_telemetry_unavailable",
+                "Failure telemetry was unavailable when fault linkage was extracted; fault "
+                "counts include only Git-derived reverts and fixups, so fault rates are withheld.",
+                severity="warning",
+            )
+        )
+    return caveats
+
+
+def _split_telemetry_coverage(
+    bucket: BucketData,
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    measured: list[Mapping[str, Any]] = []
+    uncovered: list[Mapping[str, Any]] = []
+    for row in bucket.fault_linkages:
+        unmeasured = bucket.fault_telemetry_available and row.get("telemetry_covered") is False
+        (uncovered if unmeasured else measured).append(row)
+    return measured, uncovered
 
 
 def _summarize_th08_faults(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     faults = bucket.fault_linkages
+    measured, uncovered = _split_telemetry_coverage(bucket)
     cutoff_iso = resolve_fault_cutoff(bucket)
     cutoff_epoch = parse_iso_utc(cutoff_iso) if cutoff_iso else None
-    eligible_7d = [r for r in faults if fault_window_complete(r, cutoff_epoch, window_days=7)]
+    eligible_7d = [r for r in measured if fault_window_complete(r, cutoff_epoch, window_days=7)]
     excluded_7d_rows = [
-        r for r in faults if not fault_window_complete(r, cutoff_epoch, window_days=7)
+        r for r in measured if not fault_window_complete(r, cutoff_epoch, window_days=7)
     ]
-    eligible_30d = [r for r in faults if fault_window_complete(r, cutoff_epoch, window_days=30)]
+    eligible_30d = [r for r in measured if fault_window_complete(r, cutoff_epoch, window_days=30)]
     excluded_30d_rows = [
-        r for r in faults if not fault_window_complete(r, cutoff_epoch, window_days=30)
+        r for r in measured if not fault_window_complete(r, cutoff_epoch, window_days=30)
     ]
     f7 = sum(1 for r in eligible_7d if _bool(r.get("fault_7d")))
     f30 = sum(1 for r in eligible_30d if _bool(r.get("fault_30d")))
@@ -823,26 +851,29 @@ def _summarize_th08_faults(
                 severity="warning",
             )
         )
-    caveats.extend(_th08_telemetry_caveats(bucket))
-    telemetry_available = bucket.fault_telemetry_available
-    summary = {
+    caveats.extend(_th08_telemetry_caveats(bucket, uncovered))
+    return {
         "linked_entities": len(faults),
         "observation_cutoff": cutoff_iso,
+        "telemetry_uncovered_entities": len(uncovered),
         "eligible_7d_entities": len(eligible_7d),
         "excluded_7d_entities": len(excluded_7d_rows),
         "excluded_7d_commits": excl_7d_commits,
-        "fault_evidence": "telemetry_and_git" if telemetry_available else "git_only",
+        "fault_evidence": "telemetry_and_git" if bucket.fault_telemetry_available else "git_only",
         "fault_7d_count": f7,
-        "fault_7d_rate": _rate(f7, len(eligible_7d)) if telemetry_available else None,
+        "fault_7d_rate": (
+            _rate(f7, len(eligible_7d)) if bucket.fault_telemetry_available else None
+        ),
         "eligible_30d_entities": len(eligible_30d),
         "excluded_30d_entities": len(excluded_30d_rows),
         "excluded_30d_commits": excl_30d_commits,
         "fault_30d_count": f30,
-        "fault_30d_rate": _rate(f30, len(eligible_30d)) if telemetry_available else None,
+        "fault_30d_rate": (
+            _rate(f30, len(eligible_30d)) if bucket.fault_telemetry_available else None
+        ),
         "monotonic_complexity_ratchet_count": ratchets,
         "monotonic_complexity_ratchet_rate": _rate(ratchets, len(faults)),
-    }
-    return summary, caveats
+    }, caveats
 
 
 def _build_th08(

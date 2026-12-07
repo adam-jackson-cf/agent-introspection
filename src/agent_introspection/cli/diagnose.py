@@ -31,24 +31,34 @@ def _load_extract_json(path: Path | None) -> dict[str, Any] | None:
     return raw
 
 
+def _jev_unavailable_caveat(message: str) -> dict[str, str]:
+    return {"code": "jev_unavailable", "severity": "warning", "message": message}
+
+
 def _build_jev_runner(
     args: argparse.Namespace,
-) -> tuple[themes.JevSliceRunner | None, list[dict[str, str]]]:
+) -> tuple[themes.JevSliceRunner | None, list[dict[str, str]], list[str]]:
     if not args.run_jev:
-        return None, []
+        return None, [], []
     config = app_config(args)
     access = getattr(args, "openrouter", classify.SYSTEM_OPENROUTER)
     try:
         key = classify.api_key(config.labels_openrouter_key_command, access=access)
     except classify.JevUnavailableError as exc:
-        return None, [{"code": "jev_unavailable", "severity": "warning", "message": str(exc)}]
+        return None, [_jev_unavailable_caveat(str(exc))], []
 
     evaluator = getattr(args, "jev_evaluator", jev_actions.evaluate_flagged_slice)
+    rejected_key_reasons: list[str] = []
 
     def _runner(action_id: str, items: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
-        return evaluator(action_id, items, key=key)
+        if not rejected_key_reasons:
+            try:
+                return evaluator(action_id, items, key=key)
+            except classify.JevUnavailableError as exc:
+                rejected_key_reasons.append(str(exc))
+        return {"action_id": action_id, "status": "unavailable", "reason": rejected_key_reasons[0]}
 
-    return _runner, []
+    return _runner, [], rejected_key_reasons
 
 
 def _run_scope(args: argparse.Namespace) -> dict[str, Any]:
@@ -92,7 +102,7 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
     config = app_config(args)
     run = facts.runner(config, args.machine.clickhouse)
     extract_data = _load_extract_json(args.extract_json)
-    jev_runner, caveats = _build_jev_runner(args)
+    jev_runner, caveats, jev_unavailable = _build_jev_runner(args)
     result = study.theme_packets(
         run,
         bucket=args.bucket,
@@ -105,6 +115,11 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
         jev_runner=jev_runner,
         extra_caveats=caveats,
     )
+    if jev_unavailable:
+        caveat = _jev_unavailable_caveat(f"Jev stopped mid-run: {jev_unavailable[0]}")
+        for bucket_packets in result["packets"].values():
+            for packet in bucket_packets:
+                packet["data_caveats"].append(dict(caveat))
     _write_output(args.output, result)
     return result
 

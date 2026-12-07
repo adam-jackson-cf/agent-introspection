@@ -1686,6 +1686,147 @@ def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(tmp_path: Path)
     assert called == [("rule_mechanizable", "sk-or-test-key")]
 
 
+def test_diagnose_themes_cli_keeps_packets_when_jev_rejects_key(tmp_path: Path) -> None:
+    extract_path = tmp_path / "extract.json"
+    extract_path.write_text(
+        json.dumps({
+            "project_bucket": "acme-app",
+            "jev_candidates": {
+                "rule_mechanizable": [{"item_id": "rule-1", "rule_text": "Never run pip."}],
+                "test_assertion_weakened": [{"item_id": "t-1", "diff_summary": "dropped assert"}],
+            },
+        }),
+        encoding="utf-8",
+    )
+    calls: list[str] = []
+
+    def rejecting_eval(action_id: str, _items: Any, *, key: str) -> dict[str, Any]:
+        calls.append(action_id)
+        raise classify.JevUnavailableError("OpenRouter refused the key or credit (HTTP 402)")
+
+    fake_access = classify.OpenRouterAccess(
+        run_key_command=lambda _cmd: subprocess.CompletedProcess(
+            args=["echo"], returncode=0, stdout="sk-or-test-key\n", stderr=""
+        )
+    )
+    parser = _cli_parser(
+        tmp_path,
+        lambda _sql: "",
+        config_text='[labels]\nopenrouter_key_command = ["echo", "key"]\n',
+    )
+    parser.set_defaults(openrouter=fake_access, jev_evaluator=rejecting_eval)
+    args = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--bucket",
+        "acme-app",
+        "--extract-json",
+        str(extract_path),
+        "--run-jev",
+    ])
+    res = diagnose_command(args)
+
+    assert len(calls) == 1
+    packets = res["packets"]["acme-app"]
+    assert {p["theme_id"] for p in packets} == set(themes.THEME_REGISTRY)
+    unavailable_slices = [s for p in packets for s in p["jev_slices"]]
+    assert unavailable_slices
+    assert all(s["status"] == "unavailable" for s in unavailable_slices)
+    for packet in packets:
+        jev_caveats = [c for c in packet["data_caveats"] if c["code"] == "jev_unavailable"]
+        assert len(jev_caveats) == 1
+        assert "HTTP 402" in jev_caveats[0]["message"]
+
+
+def _coverage_commit(sha: str, ts: str) -> dict[str, Any]:
+    return {
+        "project_bucket": "coverage-repo",
+        "commit_sha": sha,
+        "parent_sha": None,
+        "commit_ts": ts,
+        "commit_kind": "regular",
+        "is_revert": False,
+        "is_fixup": False,
+        "session_id": f"s-{sha}",
+        "commit_author_mode": "agent_matched",
+        "files_changed": 1,
+        "touched_files": [f"{sha}.py"],
+        "file_churn": {f"{sha}.py": 4},
+        "lines_added": 4,
+        "lines_removed": 0,
+        "comments_added": {},
+        "comments_removed": {},
+        "forgotten_siblings": [],
+    }
+
+
+def _coverage_symbol(sha: str, ts: str) -> dict[str, Any]:
+    return {
+        "project_bucket": "coverage-repo",
+        "commit_sha": sha,
+        "commit_ts": ts,
+        "file_path": f"{sha}.py",
+        "language": "python",
+        "is_test_file": False,
+        "qualified_name": "run",
+        "change_type": "created",
+        "after_sloc": 4,
+        "after_cognitive": 1,
+        "delta_sloc": 4,
+        "delta_cognitive": 1,
+        "session_id": f"s-{sha}",
+        "commit_author_mode": "agent_matched",
+    }
+
+
+def test_extract_withholds_fault_rates_for_commits_older_than_telemetry(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "coverage-repo"
+    repo_dir.mkdir()
+    commits = {"c_old": "2026-07-01T10:00:00Z", "c_new": "2026-10-01T10:00:00Z"}
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "coverage-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": len(commits),
+            "cochange_edges": 0,
+            "commits": [_coverage_commit(sha, ts) for sha, ts in commits.items()],
+            "symbol_deltas": [_coverage_symbol(sha, ts) for sha, ts in commits.items()],
+            "test_deltas": [],
+        }
+
+    out = study.extract(
+        repo_dir,
+        bucket="coverage-repo",
+        run=lambda _sql: "",
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+            now_fn=lambda: 1793923200.0,
+        ),
+    )
+    assert out["clickhouse_enriched"] is True
+    block = out["fault_linkage"]
+    assert block["telemetry_coverage_start"] == "2026-08-08T00:00:00Z"
+    covered = {rec["commit_sha"]: rec["telemetry_covered"] for rec in block["records"]}
+    assert covered == {"c_old": False, "c_new": True}
+    assert any(c["code"] == "telemetry_coverage_gap" for c in out["caveats"])
+
+    themed = study.theme_packets(
+        lambda _sql: "",
+        bucket="coverage-repo",
+        theme_ids=("TH-08",),
+        extract_data=out,
+    )
+    th08 = themed["packets"]["coverage-repo"][0]
+    flt = th08["deterministic_tables"]["fault_linkage_and_ratcheting"]
+    assert flt["fault_evidence"] == "telemetry_and_git"
+    assert flt["telemetry_uncovered_entities"] == 1
+    assert flt["eligible_7d_entities"] == 1
+    assert flt["eligible_30d_entities"] == 1
+    assert any(c["code"] == "ae16_outside_telemetry_coverage" for c in th08["data_caveats"])
+
+
 def _sanitized_git_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 

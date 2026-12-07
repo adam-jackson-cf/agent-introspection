@@ -617,6 +617,7 @@ def _fault_linkages_from_extract(
             "fault_7d": _window_has_fault(windows.get("7d")),
             "fault_30d": _window_has_fault(windows.get("30d")),
             "monotonic_complexity_ratchet": _as_int(rec.get("complexity_ratchet_streak")) > 0,
+            "telemetry_covered": rec.get("telemetry_covered") is not False,
         })
     return out, cutoff
 
