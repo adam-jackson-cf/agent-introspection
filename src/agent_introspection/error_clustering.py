@@ -66,6 +66,10 @@ _STOP_WORDS: frozenset[str] = frozenset({
 
 # Privacy redaction regexes (P5)
 _WHITESPACE_RE = re.compile(r"\s+")
+_PEM_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+    re.DOTALL | re.IGNORECASE,
+)
 _URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)[^\s/?#]+@")
 _CRED_VALUE_RE = (
     r"(?:\\\"(?:[^\"\\]|\\(?!\"))*(?:\\\"|\\?$)|"
@@ -111,12 +115,12 @@ _LONG_OPAQUE_TOKEN_RE = re.compile(
     r"(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])"
 )
 _HOME_POSIX_RE = re.compile(
-    r"(?:/private)?/(?:Users|home)/(?:[^/\r\n;:'\",)]+(?=/)|[^/\s;:'\",)]+)"
+    r"(?:/private)?/(?:Users|home)/(?:[^/\r\n;:\")]+(?=/)|[^/\s;:\")]+(?<![',]))"
 )
 _HOME_ROOT_RE = re.compile(r"/root(?=$|[/\s;:'\",)])")
 _HOME_WINDOWS_RE = re.compile(
-    r"(?i)[A-Za-z]:(?:\\{1,2}Users\\{1,2}(?:[^\\/\r\n;:'\",)]+(?=\\)|[^\\/\s;:'\",)]+)|"
-    r"/Users/(?:[^\\/\r\n;:'\",)]+(?=/)|[^\\/\s;:'\",)]+))"
+    r"(?i)[A-Za-z]:(?:\\{1,2}Users\\{1,2}(?:[^\\/\r\n;:\")]+(?=\\)|[^\\/\s;:\")]+(?<![',]))|"
+    r"/Users/(?:[^\\/\r\n;:\")]+(?=/)|[^\\/\s;:\")]+(?<![',])))"
 )
 
 # Volatile error-field normalization regexes
@@ -220,7 +224,8 @@ def _collapse_whitespace(text: str) -> str:
 
 
 def _redact_core_secrets(text: str) -> str:
-    redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", text)
+    redacted = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
+    redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", redacted)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_RE.sub(r"\1[REDACTED]", redacted)
