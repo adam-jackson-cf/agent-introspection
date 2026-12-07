@@ -876,7 +876,8 @@ _PCA_FEATURE_NAMES: tuple[str, ...] = (
     "peak_input_tokens",
     "cost_usd",
 )
-_MULTIVARIATE_ROW_LIMIT = 20_000
+_MULTIVARIATE_ROWS_PER_WINDOW = 5_000
+_STOP_HOOK_ROWS_PER_WINDOW = 10_000
 
 
 def _drift_multivariate_tasks_sql(cfg: _DriftSpec) -> str:
@@ -884,50 +885,81 @@ def _drift_multivariate_tasks_sql(cfg: _DriftSpec) -> str:
         days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
     )
     where = _task_where(spec) + " AND model != '' AND is_structural_clean = 1"
+    cohort = "harness, model, effort, service_tier, drift_window"
     return f"""
 SELECT
     harness,
     model,
     effort,
     service_tier,
-    if(start_ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    drift_window AS window,
+    window_total,
     duration_seconds,
     model_steps,
     tool_calls,
     failed_tool_calls,
-    coalesce(reasoning_per_step, 0.0) AS reasoning_per_step,
-    coalesce(min_cache_rate, 0.0) AS min_cache_rate,
-    coalesce(peak_input_tokens, 0.0) AS peak_input_tokens,
+    reasoning_per_step,
+    min_cache_rate,
+    peak_input_tokens,
     cost_usd
-FROM {cfg.database}.task_diagnostics_snapshot
-WHERE {where}
+FROM (
+    SELECT
+        *,
+        count() OVER (PARTITION BY {cohort}) AS window_total
+    FROM (
+        SELECT
+            harness,
+            model,
+            effort,
+            service_tier,
+            start_ts,
+            task_id,
+            if(start_ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline')
+                AS drift_window,
+            duration_seconds,
+            model_steps,
+            tool_calls,
+            failed_tool_calls,
+            coalesce(reasoning_per_step, 0.0) AS reasoning_per_step,
+            coalesce(min_cache_rate, 0.0) AS min_cache_rate,
+            coalesce(peak_input_tokens, 0.0) AS peak_input_tokens,
+            cost_usd
+        FROM {cfg.database}.task_diagnostics_snapshot
+        WHERE {where}
+    )
+    ORDER BY start_ts DESC, task_id DESC
+    LIMIT {_MULTIVARIATE_ROWS_PER_WINDOW} BY {cohort}
+)
 ORDER BY start_ts ASC, task_id ASC
-LIMIT {_MULTIVARIATE_ROW_LIMIT}
 FORMAT JSONEachRow
 """
 
 
 def _drift_stop_hook_sql(cfg: _DriftSpec) -> str:
     return f"""
-SELECT
-    if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
-    multiIf(
-        mapContains(attrs_number, 'latency_ms'), attrs_number['latency_ms'],
-        mapContains(attrs_number, 'duration_ms'), attrs_number['duration_ms'],
-        toFloat64OrNull(attrs_string['latency_ms'])
-    ) AS latency_ms
-FROM {cfg.database}.hook_rows
-WHERE ts >= now() - INTERVAL {cfg.total_days} DAY
-    AND {_harness_clause(cfg.harness, cfg.database)}
-    AND NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')
-    AND event_type = 'turn_stop'
-    AND (
-        mapContains(attrs_number, 'latency_ms')
-        OR mapContains(attrs_number, 'duration_ms')
-        OR mapContains(attrs_string, 'latency_ms')
-    )
-ORDER BY ts ASC
-LIMIT {_MULTIVARIATE_ROW_LIMIT}
+SELECT hook_window AS window, latency_ms
+FROM (
+    SELECT
+        ts,
+        if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS hook_window,
+        multiIf(
+            mapContains(attrs_number, 'latency_ms'), attrs_number['latency_ms'],
+            mapContains(attrs_number, 'duration_ms'), attrs_number['duration_ms'],
+            toFloat64OrNull(attrs_string['latency_ms'])
+        ) AS latency_ms
+    FROM {cfg.database}.hook_rows
+    WHERE ts >= now() - INTERVAL {cfg.total_days} DAY
+        AND {_harness_clause(cfg.harness, cfg.database)}
+        AND NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')
+        AND event_type = 'turn_stop'
+        AND (
+            mapContains(attrs_number, 'latency_ms')
+            OR mapContains(attrs_number, 'duration_ms')
+            OR mapContains(attrs_string, 'latency_ms')
+        )
+)
+ORDER BY ts DESC
+LIMIT {_STOP_HOOK_ROWS_PER_WINDOW} BY hook_window
 FORMAT JSONEachRow
 """
 
@@ -946,6 +978,7 @@ def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[st
     grouped: dict[tuple[str, str, str, str], dict[str, list[list[float]]]] = defaultdict(
         lambda: {"baseline": [], "recent": []}
     )
+    totals: dict[tuple[str, str, str, str, str], int] = {}
     for row in rows:
         if row.get("is_subagent"):
             continue
@@ -962,11 +995,14 @@ def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[st
             str(row.get("service_tier", "")),
         )
         grouped[key][window].append(vec)
+        totals[*key, window] = _as_int(row.get("window_total"))
     results: list[dict[str, Any]] = []
     for key in sorted(grouped):
         h_name, m_name, effort_val, tier_val = key
         base_vecs = grouped[key]["baseline"]
         obs_vecs = grouped[key]["recent"]
+        baseline_total = max(len(base_vecs), totals.get((*key, "baseline"), 0))
+        observed_total = max(len(obs_vecs), totals.get((*key, "recent"), 0))
         detection = stats.pca_q_mewma_detect(base_vecs, obs_vecs, lam=0.25)
         dom_names = [
             _PCA_FEATURE_NAMES[idx]
@@ -980,6 +1016,9 @@ def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[st
             "service_tier": tier_val,
             "baseline_n": len(base_vecs),
             "observed_n": len(obs_vecs),
+            "baseline_total": baseline_total,
+            "observed_total": observed_total,
+            "truncated": max(baseline_total, observed_total) > _MULTIVARIATE_ROWS_PER_WINDOW,
             "feature_names": list(_PCA_FEATURE_NAMES),
             "dominant_features": dom_names,
             **detection,

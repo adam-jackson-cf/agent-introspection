@@ -428,6 +428,10 @@ def _standardize_folds(
     return active_cols, z_base, z_obs
 
 
+def _column_cross_product(matrix: list[list[float]], i: int, j: int) -> float:
+    return sum(row[i] * row[j] for row in matrix)
+
+
 def _sample_covariance(matrix: list[list[float]]) -> list[list[float]]:
     n_rows = len(matrix)
     dim = len(matrix[0])
@@ -435,7 +439,7 @@ def _sample_covariance(matrix: list[list[float]]) -> list[list[float]]:
     cov = [[0.0] * dim for _ in range(dim)]
     for i in range(dim):
         for j in range(i, dim):
-            val = sum(row[i] * row[j] for row in matrix) / denom
+            val = _column_cross_product(matrix, i, j) / denom
             cov[i][j] = val
             cov[j][i] = val
     return cov
@@ -569,7 +573,55 @@ def _insufficient_pca_result() -> dict[str, Any]:
         "triggered": False,
         "first_alert_index": None,
         "dominant_feature_indices": [],
+        "constant_feature_shifts": [],
     }
+
+
+_RULE_OF_THREE = 3.0
+
+
+def _constant_feature_shifts(
+    baseline: list[list[float]],
+    observed: list[list[float]],
+    active_cols: list[int],
+) -> list[dict[str, Any]]:
+    if not observed:
+        return []
+    active = set(active_cols)
+    rate_bound = _RULE_OF_THREE / len(baseline)
+    shifts: list[dict[str, Any]] = []
+    for col in range(len(baseline[0])):
+        if col in active:
+            continue
+        constant = baseline[0][col]
+        tol = _ZERO_STD_TOL * max(1.0, abs(constant))
+        departures = [idx for idx, row in enumerate(observed) if abs(row[col] - constant) > tol]
+        if len(departures) >= 2 and len(departures) / len(observed) > rate_bound:
+            shifts.append({
+                "feature_index": col,
+                "baseline_value": round(constant, 6),
+                "departures": len(departures),
+                "first_departure_index": departures[0],
+            })
+    return shifts
+
+
+def _merge_constant_shifts(result: dict[str, Any], shifts: list[dict[str, Any]]) -> dict[str, Any]:
+    result["constant_feature_shifts"] = shifts
+    if not shifts:
+        return result
+    first_shift = min(shift["first_departure_index"] for shift in shifts)
+    prior = result["first_alert_index"]
+    result["first_alert_index"] = first_shift if prior is None else min(prior, first_shift)
+    shift_cols = [shift["feature_index"] for shift in shifts]
+    result["dominant_feature_indices"] = [
+        *shift_cols,
+        *(col for col in result["dominant_feature_indices"] if col not in shift_cols),
+    ][:3]
+    result["triggered"] = True
+    if result["status"] == "insufficient_baseline":
+        result["status"] = "ok"
+    return result
 
 
 @dataclass(frozen=True)
@@ -754,11 +806,15 @@ def pca_q_mewma_detect(  # noqa: PLR0913
         return _insufficient_pca_result()
     clean_obs = _clean_rows(observed_rows, width)
     active_cols, z_base, z_obs = _standardize_folds(clean_base, clean_obs)
+    shifts = _constant_feature_shifts(clean_base, clean_obs, active_cols)
     if not active_cols:
-        return _insufficient_pca_result()
+        return _merge_constant_shifts(_insufficient_pca_result(), shifts)
 
     model = _fit_pca_mewma_model(z_base, active_cols, lam, variance_explained, alpha)
-    return _score_observed(z_obs, model)
+    result = _score_observed(z_obs, model)
+    if not clean_obs:
+        result["status"] = "insufficient_observations"
+    return _merge_constant_shifts(result, shifts)
 
 
 def _hook_shift_direction(

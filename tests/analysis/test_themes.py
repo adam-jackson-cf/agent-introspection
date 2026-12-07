@@ -757,3 +757,28 @@ def test_th08_excludes_incomplete_followup_windows_for_always_faulty_entity() ->
     caveat = next(c for c in pkt["data_caveats"] if c["code"] == "ae16_incomplete_windows")
     assert "7 commit(s)" in caveat["message"]
     assert "30 commit(s)" in caveat["message"]
+
+
+def test_th08_without_fault_linkages_does_not_trend_on_task_errors() -> None:
+    start = date(2026, 9, 1)
+    tasks = [
+        {
+            "task_id": f"t{day_idx}-{n}",
+            "start_ts": f"{(start + timedelta(days=day_idx)).isoformat()}T10:00:00Z",
+            "errored": 1 if day_idx < 20 and n < 8 else 0,
+        }
+        for day_idx in range(34)
+        for n in range(10)
+    ]
+    packets = {
+        p["theme_id"]: p
+        for p in themes.build_bucket_theme_packets(
+            {"project_bucket": "demo", "tasks": tasks}, theme_ids=("TH-04", "TH-08")
+        )
+    }
+
+    assert packets["TH-04"]["ae19_gate"]["trend_state"] == "improving_resolved"
+    gate = packets["TH-08"]["ae19_gate"]
+    assert gate["trend_state"] == "insufficient_history"
+    assert gate["active_days"] == 0
+    assert gate["priority_route"] != "replicate_lever_no_fix"

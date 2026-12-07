@@ -356,7 +356,7 @@ def test_pca_q_mewma_handles_constant_singular_insufficient_and_no_leakage() -> 
 
     # Zero future leakage: UCLs depend only on baseline, never on observed_rows.
     res_empty_obs = stats.pca_q_mewma_detect(base, [])
-    assert res_empty_obs["status"] == "ok"
+    assert res_empty_obs["status"] == "insufficient_observations"
     assert res_empty_obs["triggered"] is False
     assert res_empty_obs["q_ucl"] == res["q_ucl"]
     assert res_empty_obs["t2_ucl"] == res["t2_ucl"]
@@ -425,3 +425,33 @@ def test_stop_hook_side_channel_flags_latency_shifts_and_low_n() -> None:
     assert low["status"] == "insufficient_data"
     assert low["shifted"] is False
     assert low["may_confound_model_latency"] is False
+
+
+def test_pca_q_mewma_flags_shift_in_constant_baseline_feature() -> None:
+    rng = random.Random(11)
+    base = [[0.0, rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0)] for _ in range(40)]
+    obs_shift = [[20.0, rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0)] for _ in range(10)]
+    res = stats.pca_q_mewma_detect(base, obs_shift)
+    assert res["status"] == "ok"
+    assert res["triggered"] is True
+    assert res["first_alert_index"] == 0
+    assert res["dominant_feature_indices"][0] == 0
+    assert res["constant_feature_shifts"] == [
+        {"feature_index": 0, "baseline_value": 0.0, "departures": 10, "first_departure_index": 0}
+    ]
+
+    obs_single = [[0.0, rng.gauss(0.0, 0.3), rng.gauss(0.0, 0.3)] for _ in range(9)]
+    obs_single.append([1.0, 0.0, 0.0])
+    assert stats.pca_q_mewma_detect(base, obs_single)["constant_feature_shifts"] == []
+
+    all_const = stats.pca_q_mewma_detect([[0.0, 2.0]] * 15, [[5.0, 2.0]] * 5)
+    assert all_const["triggered"] is True
+    assert all_const["dominant_feature_indices"] == [0]
+
+
+def test_pca_q_mewma_reports_missing_observations() -> None:
+    rng = random.Random(5)
+    base = [[rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0)] for _ in range(20)]
+    res = stats.pca_q_mewma_detect(base, [])
+    assert res["status"] == "insufficient_observations"
+    assert res["triggered"] is False

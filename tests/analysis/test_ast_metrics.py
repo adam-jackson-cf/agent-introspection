@@ -470,3 +470,58 @@ def test_body_hash_detects_metric_preserving_edits_and_ignores_line_shifts() -> 
     go_deltas = diff_file_snapshots(go_v1, go_v2)
     assert [d.qualified_name for d in go_deltas] == ["Value"]
     assert go_deltas[0].change_type == "modified"
+
+
+@pytest.mark.parametrize(
+    ("path", "template", "name", "end_line"),
+    [
+        (
+            "web/calc.ts",
+            "export function calc(options: {{ limit: number }}) {{\n"
+            "  const x = 1;\n  return {body};\n}}\n",
+            "calc",
+            4,
+        ),
+        (
+            "web/calc.ts",
+            "function calc({{ a, b }}: Props) {{\n  return {body};\n}}\n",
+            "calc",
+            3,
+        ),
+        (
+            "web/calc.ts",
+            "function calc(a: number): {{ total: number }} {{\n  return {{ total: {body} }};\n}}\n",
+            "calc",
+            3,
+        ),
+        (
+            "web/calc.ts",
+            "export const calc = async (opts: {{ a: number }}): Promise<{{ b: number }}> => {{\n"
+            "  return {{ b: {body} }};\n}};\n",
+            "calc",
+            3,
+        ),
+        (
+            "web/calc.ts",
+            "class Calc {{\n  run(opts: {{ limit: number }}): {{ ok: boolean }} {{\n"
+            "    return {{ ok: {body} > 0 }};\n  }}\n}}\n",
+            "Calc.run",
+            4,
+        ),
+        (
+            "pkg/calc.go",
+            "package p\n\nfunc Calc(v interface{{}}) map[string]interface{{}} {{\n"
+            '\treturn map[string]interface{{}}{{"v": {body}}}\n}}\n',
+            "Calc",
+            5,
+        ),
+    ],
+)
+def test_signature_type_braces_do_not_end_function_body(
+    path: str, template: str, name: str, end_line: int
+) -> None:
+    v1 = analyze_source(path, template.format(body="1"))
+    v2 = analyze_source(path, template.format(body="2"))
+    sym = next(s for s in v1.symbols if s.qualified_name == name)
+    assert sym.end_line == end_line
+    assert name in {d.qualified_name for d in diff_file_snapshots(v1, v2)}

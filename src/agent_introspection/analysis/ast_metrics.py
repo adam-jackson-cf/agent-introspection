@@ -982,12 +982,13 @@ def _strip_brace_source(
     return code_lines, comment_lines
 
 
-def _find_block_end(code_lines: Sequence[str], start_idx: int) -> int:
+def _find_block_end(code_lines: Sequence[str], start_idx: int, start_col: int = 0) -> int:
     """Return 0-based inclusive end line index for block opening on or after start_idx."""
     balance = 0
     seen_open = False
     for idx in range(start_idx, len(code_lines)):
-        for ch in code_lines[idx]:
+        line = code_lines[idx]
+        for ch in line[start_col:] if idx == start_idx else line:
             if ch == "{":
                 balance += 1
                 seen_open = True
@@ -996,6 +997,56 @@ def _find_block_end(code_lines: Sequence[str], start_idx: int) -> int:
                 if seen_open and balance <= 0:
                     return idx
     return len(code_lines) - 1 if code_lines else start_idx
+
+
+_TYPE_BRACE_PREV: Final = frozenset(":|&,")
+_TYPE_BRACE_KEYWORDS: Final = ("interface", "struct")
+
+
+def _signature_depth(line: str, col: int, depth: int, *, angle_generics: bool) -> int:
+    ch = line[col]
+    if ch in "([{" or (angle_generics and ch == "<"):
+        return depth + 1
+    closes_angle = angle_generics and ch == ">" and line[col - 1 : col] != "="
+    if ch in ")]}" or closes_angle:
+        return max(0, depth - 1)
+    return depth
+
+
+def _find_body_open(
+    code_lines: Sequence[str],
+    start_idx: int,
+    *,
+    angle_generics: bool,
+) -> tuple[int, int] | None:
+    depth = 0
+    prev = ""
+    for idx in range(start_idx, len(code_lines)):
+        line = code_lines[idx]
+        for col, ch in enumerate(line):
+            if ch.isspace():
+                continue
+            if depth == 0 and ch == "{" and not _is_type_brace(line, col, prev):
+                return idx, col
+            depth = _signature_depth(line, col, depth, angle_generics=angle_generics)
+            prev = ch
+    return None
+
+
+def _is_type_brace(line: str, col: int, prev: str) -> bool:
+    return prev in _TYPE_BRACE_PREV or line[:col].rstrip().endswith(_TYPE_BRACE_KEYWORDS)
+
+
+def _find_signature_block_end(
+    code_lines: Sequence[str],
+    start_idx: int,
+    *,
+    angle_generics: bool,
+) -> int:
+    opener = _find_body_open(code_lines, start_idx, angle_generics=angle_generics)
+    if opener is None:
+        return _find_block_end(code_lines, start_idx)
+    return _find_block_end(code_lines, opener[0], opener[1])
 
 
 @dataclass(slots=True)
@@ -1150,7 +1201,7 @@ def _ts_extract_class(
 ) -> tuple[SymbolMetrics, list[SymbolMetrics], int]:
     class_name = match.group(2)
     is_exported = bool(match.group(1))
-    end_idx = _find_block_end(code_lines, start_idx)
+    end_idx = _find_signature_block_end(code_lines, start_idx, angle_generics=True)
     methods: list[SymbolMetrics] = []
     depth = 1
     idx = start_idx + 1
@@ -1159,7 +1210,7 @@ def _ts_extract_class(
         if depth == 1:
             method_match = _TS_METHOD_RE.match(line)
             if method_match and method_match.group(1) not in _TS_CONTROL_KEYWORDS:
-                m_end = _find_block_end(code_lines, idx)
+                m_end = _find_signature_block_end(code_lines, idx, angle_generics=True)
                 m_name = f"{class_name}.{method_match.group(1)}"
                 m_params = _count_params(method_match.group(2))
                 is_pub = not method_match.group(1).startswith("_")
@@ -1241,7 +1292,11 @@ def _ts_extract_symbols(
             fn_info = _ts_match_top_func(line)
             if fn_info is not None:
                 name, params, is_exported, has_block = fn_info
-                end_idx = _find_block_end(code_lines, idx) if has_block else idx
+                end_idx = (
+                    _find_signature_block_end(code_lines, idx, angle_generics=True)
+                    if has_block
+                    else idx
+                )
                 symbols.append(
                     _ts_build_symbol(
                         code_lines,
@@ -1398,7 +1453,7 @@ def _go_match_top_symbol(
     m_match = _GO_METHOD_RE.match(line)
     if m_match:
         receiver, name, params = m_match.group(1), m_match.group(2), m_match.group(3)
-        end_idx = _find_block_end(code_lines, idx)
+        end_idx = _find_signature_block_end(code_lines, idx, angle_generics=False)
         header = (
             f"{receiver}.{name}",
             "method",
@@ -1412,7 +1467,7 @@ def _go_match_top_symbol(
     f_match = _GO_FUNC_RE.match(line)
     if f_match:
         name, params = f_match.group(1), f_match.group(2)
-        end_idx = _find_block_end(code_lines, idx)
+        end_idx = _find_signature_block_end(code_lines, idx, angle_generics=False)
         sym = _go_build_symbol(
             code_lines,
             comment_lines,
