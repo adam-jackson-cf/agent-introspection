@@ -100,12 +100,15 @@ _FLAG_SECRET_RE = re.compile(
     + r"[A-Za-z0-9_.-]*(?<![-_]stdin)\s+)"
     + _CRED_VALUE_RE
 )
+_SHELL_LOGIN_RE = r"(?:docker|podman)(?:\s+[^\s;|&]+)*?\s+login"
 _SHORT_PASS_FLAG_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])(?:docker\s+login|podman\s+login|mysql|mariadb|redis-cli)"
+    r"(?i)((?<![A-Za-z0-9_.-])(?:" + _SHELL_LOGIN_RE + r"|mysql|mariadb|redis-cli)"
     r"\b[^\n;|&]*?\s+(?-i:-p|-a)(?:\s+|=))" + _CRED_VALUE_RE
 )
 _MYSQL_ATTACHED_PASS_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])(?:docker\s+login|podman\s+login|mysql|mariadb)\b[^\n;|&]*?\s(?-i:-p))(?=[^\s=])"
+    r"(?i)((?<![A-Za-z0-9_.-])(?:"
+    + _SHELL_LOGIN_RE
+    + r"|mysql|mariadb)\b[^\n;|&]*?\s(?-i:-p))(?=[^\s=])"
     + _CRED_VALUE_RE
 )
 _ARGV_PLAIN_QUOTE_RE = r"[\"']"
@@ -125,7 +128,15 @@ def _argv_secret_res(
     element_or_redacted = r"(?:" + element + r"|\[REDACTED\])"
     path_prefix = r"b?" + quote + r"(?:[^\"'\s,\]]*/)?"
     args_before_flag = quote + r"(?:\s*,\s*" + element_or_redacted + r")*?\s*,\s*"
-    login = r"(?:docker|podman)" + quote + r"\s*,\s*b?" + quote + r"login"
+    login = (
+        r"(?:docker|podman)"
+        + quote
+        + r"(?:\s*,\s*"
+        + element_or_redacted
+        + r")*?\s*,\s*b?"
+        + quote
+        + r"login"
+    )
     flag = re.compile(
         r"(?i)(b?"
         + quote

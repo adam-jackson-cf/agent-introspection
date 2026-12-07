@@ -556,6 +556,31 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("hunter_esc_trunc6",),
             r"\"--password\", [REDACTED]",
         ),
+        (
+            "docker --context prod login -u alice -p hunter_ctx_pw7 registry.example.com",
+            ("hunter_ctx_pw7",),
+            "-p [REDACTED] registry.example.com",
+        ),
+        (
+            "podman --remote --url=ssh://h login -u alice -phunter_ctx_att8",
+            ("hunter_ctx_att8",),
+            "-p[REDACTED]",
+        ),
+        (
+            "docker -H tcp://build:2376 --tlsverify login --username alice -p hunter_ctx_tr9",
+            ("hunter_ctx_tr9",),
+            "-p [REDACTED]",
+        ),
+        (
+            "Command ['docker', '--context', 'prod', 'login', '-p', 'hunter_ctx_argv10'] failed",
+            ("hunter_ctx_argv10",),
+            "'-p', [REDACTED]]",
+        ),
+        (
+            r"Error: [\"podman\", \"--remote\", \"login\", \"-phunter_ctx_esc11\"]",
+            ("hunter_ctx_esc11",),
+            r"\"-p[REDACTED]\"",
+        ),
     ]
 
     records: list[ErrorRecord] = []
