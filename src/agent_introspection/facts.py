@@ -911,12 +911,18 @@ def _rollup_raw_filters(start_day: date, end_day: date) -> str:
     pad_end = (
         datetime(end_day.year, end_day.month, end_day.day, tzinfo=UTC) + timedelta(days=2)
     ).strftime("%Y-%m-%d %H:%M:%S")
-    bound = (
+    ts_bound = (
         f"ts >= toDateTime64('{pad_start}', 9, 'UTC') AND ts < toDateTime64('{pad_end}', 9, 'UTC')"
     ).replace("'", "\\'")
+    hook_bound = (
+        f"occurred_at >= toDateTime64('{pad_start}', 6, 'UTC') "
+        f"AND occurred_at < toDateTime64('{pad_end}', 6, 'UTC')"
+    ).replace("'", "\\'")
     return (
-        f"additional_table_filters = {{'{DATABASE}.spans': '{bound}', "
-        f"'{DATABASE}.logs': '{bound}'}}"
+        f"additional_table_filters = {{'{DATABASE}.spans': '{ts_bound}', "
+        f"'{DATABASE}.logs': '{ts_bound}', "
+        f"'{DATABASE}.hook_events': '{hook_bound}', "
+        f"'{DATABASE}.prompt_labels': '{ts_bound}'}}"
     )
 
 

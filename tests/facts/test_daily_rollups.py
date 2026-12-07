@@ -374,11 +374,27 @@ def _expected_archive_selects(views: tuple[str, ...] | list[str]) -> list[str]:
     ]
 
 
+def _assert_raw_table_filters(settings: str, start_day: date, end_day: date) -> None:
+    pad_start = f"{(start_day - timedelta(days=1)).isoformat()} 00:00:00"
+    pad_end = f"{(end_day + timedelta(days=2)).isoformat()} 00:00:00"
+    ts_bound = (
+        f"ts >= toDateTime64(\\'{pad_start}\\', 9, \\'UTC\\') "
+        f"AND ts < toDateTime64(\\'{pad_end}\\', 9, \\'UTC\\')"
+    )
+    hook_bound = (
+        f"occurred_at >= toDateTime64(\\'{pad_start}\\', 6, \\'UTC\\') "
+        f"AND occurred_at < toDateTime64(\\'{pad_end}\\', 6, \\'UTC\\')"
+    )
+    assert f"'introspection.spans': '{ts_bound}'" in settings
+    assert f"'introspection.logs': '{ts_bound}'" in settings
+    assert f"'introspection.hook_events': '{hook_bound}'" in settings
+    assert f"'introspection.prompt_labels': '{ts_bound}'" in settings
+
+
 def _assert_ctx_memory_settings(statement: str, ctx_start: date, ctx_end: date) -> None:
     settings = statement.rsplit("SETTINGS ", 1)[1]
     assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in settings
-    assert f"{(ctx_start - timedelta(days=1)).isoformat()} 00:00:00" in settings
-    assert f"{(ctx_end + timedelta(days=2)).isoformat()} 00:00:00" in settings
+    _assert_raw_table_filters(settings, ctx_start, ctx_end)
 
 
 def _assert_drop_partitions(statements: list[str], day: date) -> None:
@@ -415,6 +431,8 @@ def _assert_day1_archive_statements(
         assert "max_threads = 2" in settings_clause
         assert "additional_table_filters = {'introspection.spans':" in settings_clause
         assert "'introspection.logs':" in settings_clause
+        assert "'introspection.hook_events': 'occurred_at >=" in settings_clause
+        assert "'introspection.prompt_labels': 'ts >=" in settings_clause
     assert [
         s.splitlines()[1] for s in day_and_spill_inserts[:n_views]
     ] == _expected_archive_selects(facts.ROLLUP_ARCHIVE_VIEWS)
@@ -1934,5 +1952,80 @@ def test_clickhouse_backfill_daily_rollups_next_day_spillover_skips_hygiene() ->
         facts.backfill_daily_rollups(run, start_date=target_day, end_date=target_day)
         single_day_rows = _fetch_parity_rollups(run, target_day, target_day)
         _assert_rollup_rows_equal(single_day_rows, day_rows)
+    finally:
+        run("DROP DATABASE IF EXISTS introspection SYNC")
+
+
+def _seed_resumed_session_with_future_hooks(run: facts.SqlRunner, target_day: date) -> None:
+    ts_str = f"{target_day.isoformat()} 12:00:00"
+    future_day = target_day + timedelta(days=30)
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-fh-1', 'sp-fh-int', '', "
+        "'claude_code.interaction', 8000000000, false, 'OK', '', "
+        "map('session.id', 'sess-future-hooks', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/alpha'), map(), map()), "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-fh-1', 'sp-fh-llm', "
+        "'sp-fh-int', 'claude_code.llm_request', 900000000, false, 'OK', '', "
+        "map('session.id', 'sess-future-hooks', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 120.0, 'output_tokens', 250.0), map('success', true))"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-fh-api', 'tr-fh-1', "
+        "'sp-fh-llm', 'api_request', 'INFO', "
+        "map('session.id', 'sess-future-hooks', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1000.0, 'output_tokens', 250.0, 'cost_usd', 0.80), map())"
+    )
+    hook_rows = [
+        f"('hk-future-beta-{idx}', 'claude-code', 'sess-future-hooks', 'tool_call', "
+        f"toDateTime64('{future_day.isoformat()} 12:00:0{idx}', 6, 'UTC'), "
+        f"map('tool_use_id', 'tu-future-beta-{idx}', 'command_head', 'pytest', 'command_sub', '', "
+        f"'targets', '[]', 'arguments_hash', 'h-beta-{idx}', "
+        "'workdir', '/Users/test/Projects/work/beta', 'verification_kinds', '[\"test\"]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 12.0, 'segments', 1.0))"
+        for idx in range(8)
+    ]
+    run(
+        "INSERT INTO introspection.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES " + ", ".join(hook_rows)
+    )
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_backfill_daily_rollups_ignores_hooks_beyond_archive_context() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
+    target_day = date(2026, 7, 1)
+
+    run("DROP DATABASE IF EXISTS introspection SYNC")
+    try:
+        run(signoz_stub)
+        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        _seed_resumed_session_with_future_hooks(run, target_day)
+
+        unfiltered = _query_json_rows(
+            run,
+            "SELECT project_bucket FROM introspection.session_buckets "
+            "WHERE session_id = 'sess-future-hooks'",
+        )
+        assert unfiltered == [{"project_bucket": "beta"}]
+
+        result = facts.backfill_daily_rollups(run, start_date=target_day, end_date=target_day)
+        assert result["dates"] == [target_day.isoformat()]
+
+        day_rows = _fetch_parity_rollups(run, target_day, target_day)
+        assert len(day_rows) == 1
+        assert day_rows[0]["project_bucket"] == "alpha"
+        assert day_rows[0]["bucket_class"] == "code_repo"
+        assert int(day_rows[0]["tasks"]) == 1
+        assert float(day_rows[0]["cost_usd"]) == pytest.approx(0.80)
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")
