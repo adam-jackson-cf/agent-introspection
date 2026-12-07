@@ -321,7 +321,10 @@ def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> 
     ]
 
     inserts = [s for s in chunk_sql if s.startswith("INSERT INTO ")]
-    assert len(inserts) == len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) + 1
+    next_day_event_views = [v for v in facts.ROLLUP_ARCHIVE_VIEWS if v != "task_outcomes"]
+    assert len(inserts) == (
+        len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) + len(next_day_event_views) + 1
+    )
     for statement in inserts[:-1]:
         settings_clause = statement.rsplit("SETTINGS ", 1)[1]
         assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in settings_clause
@@ -332,6 +335,15 @@ def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> 
     assert "2026-06-16 00:00:00" in inserts[0]
     assert "2026-06-14 00:00:00" in inserts[0]
     assert "2026-06-17 00:00:00" in inserts[0]
+
+    # Next-day event spillovers load usage/tools/models for chunk_end + 1d before rollup insert
+    next_day_inserts = inserts[len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) : -1]
+    assert [s.splitlines()[0] for s in next_day_inserts] == [
+        f"INSERT INTO introspection.{view}_archive" for view in next_day_event_views
+    ]
+    for statement in next_day_inserts:
+        assert "2026-07-11 00:00:00" in statement
+        assert "2026-07-12 00:00:00" in statement
 
     rollup_insert = inserts[-1]
     assert rollup_insert.startswith("INSERT INTO introspection.daily_anchor_rollups\n")
@@ -1251,6 +1263,66 @@ def _assert_rollup_rows_equal(actual: list[dict[str, Any]], expected: list[dict[
                 assert got[col] == want[col], f"mismatch on {col}: {got[col]!r} != {want[col]!r}"
 
 
+def _seed_hygiene_parity_midnight_task(run: facts.SqlRunner, target_day: date) -> None:
+    start_ts = datetime(target_day.year, target_day.month, target_day.day, 23, 59, 50, tzinfo=UTC)
+    llm_ts = start_ts + timedelta(seconds=12)
+    edit_ts = start_ts + timedelta(seconds=14)
+    verify_ts = start_ts + timedelta(seconds=16)
+    start_str = start_ts.strftime("%Y-%m-%d %H:%M:%S")
+    llm_str = llm_ts.strftime("%Y-%m-%d %H:%M:%S")
+    edit_str = edit_ts.strftime("%Y-%m-%d %H:%M:%S")
+    verify_str = verify_ts.strftime("%Y-%m-%d %H:%M:%S")
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{start_str}', 9, 'UTC'), 'tr-par-mid', 'sp-par-mid-int', "
+        "'', 'claude_code.interaction', 25000000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-mid', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/midnight-repo'), map(), map()), "
+        f"('claude-code', toDateTime64('{llm_str}', 9, 'UTC'), 'tr-par-mid', 'sp-par-mid-llm', "
+        "'sp-par-mid-int', 'claude_code.llm_request', 1000000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-mid', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 120.0, 'output_tokens', 250.0), map('success', true))"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{llm_str}', 9, 'UTC'), 'lg-par-mid-api', 'tr-par-mid', "
+        "'sp-par-mid-llm', 'api_request', 'INFO', "
+        "map('session.id', 'sess-par-mid', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1200.0, 'output_tokens', 250.0, 'cost_usd', 1.25), map()), "
+        f"('claude-code', toDateTime64('{edit_str}', 9, 'UTC'), 'lg-par-mid-edit', "
+        "'tr-par-mid', 'sp-par-mid-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-par-mid', 'tool_use_id', 'tu-par-mid-edit', "
+        "'tool_name', 'Edit', 'success', 'true'), map('duration_ms', 80.0), map()), "
+        f"('claude-code', toDateTime64('{verify_str}', 9, 'UTC'), 'lg-par-mid-ver', "
+        "'tr-par-mid', 'sp-par-mid-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-par-mid', 'tool_use_id', 'tu-par-mid-ver', "
+        "'tool_name', 'Bash', 'success', 'true'), map('duration_ms', 300.0), map())"
+    )
+    run(
+        "INSERT INTO introspection.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES "
+        f"('hk-par-mid-edit', 'claude-code', 'sess-par-mid', 'tool_call', "
+        f"toDateTime64('{edit_str}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-par-mid-edit', 'command_head', '', 'command_sub', '', "
+        "'targets', '[\"src/midnight.py\"]', 'arguments_hash', 'h-par-mid-edit', "
+        "'workdir', '/Users/test/Projects/work/midnight-repo', 'verification_kinds', '[]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 42.0, 'segments', 1.0)), "
+        f"('hk-par-mid-ver', 'claude-code', 'sess-par-mid', 'tool_call', "
+        f"toDateTime64('{verify_str}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-par-mid-ver', 'command_head', 'pytest', 'command_sub', '', "
+        "'targets', '[]', 'arguments_hash', 'h-par-mid-ver', "
+        "'workdir', '/Users/test/Projects/work/midnight-repo', "
+        "'verification_kinds', '[\"test\"]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 12.0, 'segments', 1.0))"
+    )
+
+
 @pytest.mark.boundary
 @pytest.mark.deferred
 def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None:
@@ -1264,6 +1336,7 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
         run(signoz_stub)
         facts.install(run, ("claude-code", "codex", "oh-my-pi"))
         _seed_hygiene_parity_clean_task(run, target_day)
+        _seed_hygiene_parity_midnight_task(run, target_day)
         _seed_hygiene_parity_bot_and_clones(run, target_day)
         facts.refresh_snapshots(run)
 
@@ -1271,13 +1344,20 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
         live_target = {
             row["project_bucket"]: row for row in live_rows if row["date"] == target_day.isoformat()
         }
-        assert set(live_target) == {"clean-repo", "bot-repo", "clone-repo"}
+        assert set(live_target) == {"clean-repo", "midnight-repo", "bot-repo", "clone-repo"}
         assert int(live_target["clean-repo"]["is_clean_interactive"]) == 1
         assert int(live_target["clean-repo"]["structural_clean_tasks"]) == 1
         assert (
             int(live_target["clean-repo"]["edited_source_tasks"]),
             int(live_target["clean-repo"]["verified_tasks"]),
         ) == (1, 1)
+        assert float(live_target["midnight-repo"]["cost_usd"]) == pytest.approx(1.25)
+        assert (
+            int(live_target["midnight-repo"]["tool_calls"]),
+            int(live_target["midnight-repo"]["verify_calls"]),
+            int(live_target["midnight-repo"]["edited_source_tasks"]),
+            int(live_target["midnight-repo"]["verified_tasks"]),
+        ) == (2, 1, 1, 1)
         # Both cross-day hygiene rules must exclude their tasks in live rollups
         assert int(live_target["bot-repo"]["is_clean_interactive"]) == 0
         assert int(live_target["bot-repo"]["structural_clean_tasks"]) == 0
