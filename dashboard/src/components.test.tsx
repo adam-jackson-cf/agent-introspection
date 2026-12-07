@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { filterQuery, lastDays } from "./app-state";
+import { ALL_TIME_DAYS, filterQuery, lastDays } from "./app-state";
 import { DailyChart, PanelContext, seriesAreHarnesses } from "./charts";
 import {
   Contributors,
@@ -257,7 +257,10 @@ describe("Panel error state", () => {
 });
 
 describe("ViewLink", () => {
-  const link = (filters: Filters) =>
+  const link = (
+    filters: Filters,
+    destination: "tools" | "verification" | "cost" | "overview" = "tools",
+  ) =>
     renderToStaticMarkup(
       <ViewContext.Provider
         value={{
@@ -265,16 +268,39 @@ describe("ViewLink", () => {
           registry: { signals: [] } as unknown as Registry,
           contributions: {},
           filters,
-          viewHref: (id) => `/${id}?${filterQuery(filters)}`,
+          viewHref: (id, next) => `/${id}?${filterQuery(next ?? filters)}`,
         }}
       >
-        <ViewLink view="tools">Open Tool failures</ViewLink>
+        <ViewLink view={destination}>Open {destination}</ViewLink>
       </ViewContext.Provider>,
     );
 
   test("keeps the preset range and the harness, and names its destination", () => {
     const html = link({ ...lastDays(30), range: 30, harness: "claude-code" });
     expect(html).toContain('href="/tools?range=30&amp;harness=claude-code"');
-    expect(html).toContain("Open Tool failures");
+    expect(html).toContain("Open tools");
+  });
+
+  test("clamps long-range presets to 90d when linking to non-rollup views while keeping them on cost and overview", () => {
+    const long180 = {
+      ...lastDays(180),
+      range: 180,
+      harness: "oh-my-pi" as const,
+    };
+    const allTime = {
+      ...lastDays(ALL_TIME_DAYS),
+      range: ALL_TIME_DAYS,
+      harness: "" as const,
+    };
+    expect(link(long180, "tools")).toContain(
+      'href="/tools?range=90&amp;harness=oh-my-pi"',
+    );
+    expect(link(allTime, "verification")).toContain(
+      'href="/verification?range=90"',
+    );
+    expect(link(long180, "cost")).toContain(
+      'href="/cost?range=180&amp;harness=oh-my-pi"',
+    );
+    expect(link(allTime, "overview")).toContain('href="/overview?range=all"');
   });
 });

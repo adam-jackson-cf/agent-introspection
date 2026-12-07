@@ -37,6 +37,7 @@ import {
   windowModeLabel,
 } from "./format";
 import { PanelContext, type Column, type Series } from "./charts";
+import { clampFiltersForView } from "./app-state";
 import { enabledHarnesses, isHidden } from "./harness-scope";
 
 export type ViewContextValue = {
@@ -627,8 +628,9 @@ export function ViewLink({
   children: ReactNode;
 }) {
   const { viewHref, navigate, filters } = useView();
-  const next = filterPatch ? { ...filters, ...filterPatch } : filters;
-  const href = filterPatch ? viewHref(view, next) : viewHref(view);
+  const merged = filterPatch ? { ...filters, ...filterPatch } : filters;
+  const next = clampFiltersForView(merged, view);
+  const href = viewHref(view, next);
   return (
     <a
       className="view-link"

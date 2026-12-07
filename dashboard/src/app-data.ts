@@ -8,6 +8,7 @@ import type {
 } from "./contracts";
 import {
   apiQuery,
+  clampFiltersForView,
   getJson,
   isFacetsResponse,
   isRegistry,
@@ -23,8 +24,9 @@ export function useRouting() {
   const [filters, setFilters] = useState<Filters>(readFilters);
   const navigate = useCallback(
     (path: string, next: Filters, replace = false) => {
+      const normalized = clampFiltersForView(next, path);
       window.history[replace ? "replaceState" : "pushState"]({}, "", path);
-      setFilters(next);
+      setFilters(normalized);
       setLocation(readLocation());
     },
     [],

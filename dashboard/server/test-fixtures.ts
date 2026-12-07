@@ -30,7 +30,7 @@ const REGISTRY_TABLES = [
   "FROM introspection.signal_routes",
   "FROM introspection.signal_strays",
   "FROM introspection.signal_exclusions",
-  "FROM introspection.harnesses",
+  "FROM introspection.harnesses ORDER BY",
 ] as const;
 
 export const registryRows = (reg: Registry, sql: string): Row[] => {

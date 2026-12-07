@@ -1,28 +1,49 @@
 import {
   BUCKET_CLASSES,
   HARNESSES,
+  LONG_RANGE_VIEWS,
   WINDOW_MODES,
   type BucketClass,
   type FacetsResponse,
   type Filters,
   type Registry,
+  type ViewId,
   type ViewResponse,
   type WindowMode,
 } from "./contracts";
 import { isRecord } from "./type-guards";
 
+export { LONG_RANGE_VIEWS };
+
 export const ALL_TIME_DAYS = 730;
 export const DEFAULT_DAYS = 14;
+export const MAX_STANDARD_RANGE_DAYS = 90;
+const MAX_STANDARD_SPAN_MS = MAX_STANDARD_RANGE_DAYS * 86_400_000;
 
-export const PRESETS: Record<string, number> = {
+export const STANDARD_PRESETS: Record<string, number> = {
   "Last 24 hours": 1,
   "Last 7 days": 7,
   "Last 14 days": 14,
   "Last 30 days": 30,
   "Last 90 days": 90,
+};
+
+export const PRESETS: Record<string, number> = {
+  ...STANDARD_PRESETS,
   "Last 180 days": 180,
   "All time": ALL_TIME_DAYS,
 };
+
+const viewIdFromPath = (path: string): string => {
+  const clean = path.split("?")[0]!.replace(/^\//, "");
+  return (clean || "overview").split("/")[0]!;
+};
+
+export const supportsLongRange = (pathOrView: string): boolean =>
+  LONG_RANGE_VIEWS.has(viewIdFromPath(pathOrView) as ViewId);
+
+export const presetsForView = (pathOrView: string): Record<string, number> =>
+  supportsLongRange(pathOrView) ? PRESETS : STANDARD_PRESETS;
 
 const PROJECT_BUCKET_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
 
@@ -34,9 +55,37 @@ export const lastDays = (days: number): Pick<Filters, "start" | "end"> => {
     end: iso(end),
   };
 };
-export const presetFor = (filters: Filters) =>
-  Object.entries(PRESETS).find(([, days]) => days === filters.range)?.[0] ??
+export const presetFor = (
+  filters: Filters,
+  presets: Record<string, number> = PRESETS,
+) =>
+  Object.entries(presets).find(([, days]) => days === filters.range)?.[0] ??
   "Custom range";
+
+export const clampFiltersForView = (
+  filters: Filters,
+  pathOrView: string,
+): Filters => {
+  if (supportsLongRange(pathOrView)) return filters;
+  if (filters.range !== undefined) {
+    return filters.range > MAX_STANDARD_RANGE_DAYS
+      ? {
+          ...filters,
+          ...lastDays(MAX_STANDARD_RANGE_DAYS),
+          range: MAX_STANDARD_RANGE_DAYS,
+        }
+      : filters;
+  }
+  const startMs = Date.parse(filters.start);
+  const endMs = Date.parse(filters.end);
+  if (
+    Number.isFinite(startMs) &&
+    Number.isFinite(endMs) &&
+    endMs - startMs > MAX_STANDARD_SPAN_MS
+  )
+    return { ...filters, start: iso(new Date(endMs - MAX_STANDARD_SPAN_MS)) };
+  return filters;
+};
 
 const readHarness = (
   query: URLSearchParams,
@@ -102,9 +151,13 @@ export const readFilters = (
   const range = parseRangeParam(query.get("range"));
   const start = query.get("start");
   const end = query.get("end");
-  if (range !== null) return { ...lastDays(range), ...scope, range };
-  if (start && end) return { start, end, ...scope };
-  return { ...lastDays(DEFAULT_DAYS), ...scope, range: DEFAULT_DAYS };
+  const parsed: Filters =
+    range !== null
+      ? { ...lastDays(range), ...scope, range }
+      : start && end
+        ? { start, end, ...scope }
+        : { ...lastDays(DEFAULT_DAYS), ...scope, range: DEFAULT_DAYS };
+  return clampFiltersForView(parsed, pathname);
 };
 
 export const filterQuery = (filters: Filters) => {

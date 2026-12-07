@@ -571,7 +571,7 @@ describe("dashboard v2 filters, facets, and views", () => {
     ).toBe(false);
   });
 
-  test("overview selects calendar vs active trend view, binds bucket params, and builds server verdict", async () => {
+  test("overview computes harness-scoped trends over daily_anchor_rollups, binds bucket params, and builds server verdict", async () => {
     const seen: { sql: string; params?: Record<string, string> | undefined }[] =
       [];
     const trendRows: Row[] = [
@@ -585,21 +585,23 @@ describe("dashboard v2 filters, facets, and views", () => {
         tasks: 64,
         recent_tasks: 28,
         prior_tasks: 36,
-        recent_failure_rate: 0.14,
-        prior_failure_rate: 0.06,
+        recent_failure_rate: 14.0,
+        prior_failure_rate: 6.0,
+        recent_verify_rate: 85.0,
         rate_ratio: 2.33,
         trend_state: "worsening_emerging",
       },
     ];
     const query: Query = async (sql, bound) => {
       seen.push({ sql, params: bound });
-      if (sql.includes("daily_anchor_trends_active")) return trendRows;
+      if (sql.includes("AS trend_state"))
+        return bound?.["harness"] === "claude-code" ? [] : trendRows;
       return registryRows(registry(), sql);
     };
     const app = createApp({ query });
     const response = await app(
       new Request(
-        `http://127.0.0.1:4173/api/view?view=overview&start=${START}&end=${END}&harness=&project_bucket=agent-introspection&bucket_class=code_repo&window_mode=active`,
+        `http://127.0.0.1:4173/api/view?view=overview&start=${START}&end=${END}&harness=oh-my-pi&project_bucket=agent-introspection&bucket_class=code_repo&window_mode=active`,
         { headers: HOST },
       ),
     );
@@ -615,13 +617,35 @@ describe("dashboard v2 filters, facets, and views", () => {
     });
     expect(body.data["verdict"]).toEqual([body.verdict as unknown as Row]);
     const trendCall = seen.find((entry) =>
-      entry.sql.includes("daily_anchor_trends_active"),
+      entry.sql.includes("AS trend_state"),
     );
     expect(trendCall).toBeDefined();
+    expect(trendCall?.sql).toContain(
+      "FROM introspection.daily_anchor_rollups AS r FINAL",
+    );
+    expect(trendCall?.sql).toContain("active_day_rank");
+    expect(trendCall?.sql).toContain("r.harness = {harness:String}");
     expect(trendCall?.sql).not.toContain("agent-introspection");
     expect(trendCall?.params).toMatchObject({
+      harness: "oh-my-pi",
       project_bucket: "agent-introspection",
       bucket_class: "code_repo",
+    });
+
+    // A harness with zero rollup activity must return empty trends and insufficient verdict
+    const quiet = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=overview&start=${START}&end=${END}&harness=claude-code&window_mode=active`,
+        { headers: HOST },
+      ),
+    );
+    expect(quiet.status).toBe(200);
+    const quietBody = (await quiet.json()) as ViewResponse;
+    expect(quietBody.data["trends"]).toEqual([]);
+    expect(quietBody.verdict).toMatchObject({
+      tone: "insufficient",
+      buckets_total: 0,
+      tasks: 0,
     });
   });
 
@@ -679,7 +703,7 @@ describe("dashboard v2 filters, facets, and views", () => {
     const app = createApp({
       now: () => now,
       query: async (sql) => {
-        if (sql.includes("GROUP BY project_bucket, bucket_class")) {
+        if (sql.includes("GROUP BY r.project_bucket, r.bucket_class")) {
           facetLoads += 1;
           return [
             {
@@ -691,7 +715,7 @@ describe("dashboard v2 filters, facets, and views", () => {
             },
           ];
         }
-        if (sql.includes("GROUP BY bucket_class")) {
+        if (sql.includes("GROUP BY r.bucket_class")) {
           return [
             {
               bucket_class: "code_repo",

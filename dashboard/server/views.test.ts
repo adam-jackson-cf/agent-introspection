@@ -309,13 +309,54 @@ describe("view queries", () => {
     }
   });
 
-  test("overview queries select calendar vs active trend views and read daily_anchor_rollups", () => {
-    expect(overviewTrendsQuery("calendar")).toContain(
-      "FROM introspection.daily_anchor_trends_calendar",
-    );
-    expect(overviewTrendsQuery("active")).toContain(
-      "FROM introspection.daily_anchor_trends_active",
-    );
+  test("overview queries compute calendar vs active trends over daily_anchor_rollups with harness scope and percentage rates", () => {
+    const cal = overviewTrendsQuery("calendar");
+    const act = overviewTrendsQuery("active");
+    for (const sql of [cal, act]) {
+      expect(sql).toContain(
+        "FROM introspection.daily_anchor_rollups AS r FINAL",
+      );
+      expect(sql).toContain(
+        "r.harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1) AND ({harness:String} = '' OR r.harness = {harness:String})",
+      );
+      expect(sql).toContain("r.project_bucket = {project_bucket:String}");
+      expect(sql).toContain("r.bucket_class = {bucket_class:String}");
+      expect(sql).toContain(
+        "GROUP BY r.project_bucket, r.bucket_class, r.date",
+      );
+      expect(sql).not.toContain("daily_anchor_trends_calendar");
+      expect(sql).not.toContain("daily_anchor_trends_active");
+      expect(sql).toContain(
+        "s.recent_failure_rate * 100.0 AS recent_failure_rate",
+      );
+      expect(sql).toContain(
+        "s.prior_failure_rate * 100.0 AS prior_failure_rate",
+      );
+      expect(sql).toContain(
+        "s.recent_verify_rate * 100.0 AS recent_verify_rate",
+      );
+      expect(sql).toContain("s.prior_verify_rate * 100.0 AS prior_verify_rate");
+      expect(sql).toContain(
+        "s.recent_correction_rate * 100.0 AS recent_correction_rate",
+      );
+      expect(sql).toContain(
+        "s.prior_correction_rate * 100.0 AS prior_correction_rate",
+      );
+      for (const state of [
+        "insufficient_history",
+        "episodic_spike",
+        "worsening_emerging",
+        "improving_resolved",
+        "improving_partial",
+        "persistent_flat",
+      ])
+        expect(sql).toContain(`'${state}'`);
+    }
+    expect(cal).toContain("toLowCardinality('calendar') AS window_mode");
+    expect(cal).toContain("a.ref_date - INTERVAL 55 DAY");
+    expect(act).toContain("toLowCardinality('active_days') AS window_mode");
+    expect(act).toContain("active_day_rank <= 56");
+
     const active = overviewQueries("active");
     expect(Object.keys(active).toSorted()).toEqual([
       "daily",
@@ -323,9 +364,48 @@ describe("view queries", () => {
       "trends",
     ]);
     expect(active["daily"]).toContain(
-      "FROM introspection.daily_anchor_rollups FINAL",
+      "FROM introspection.daily_anchor_rollups AS r FINAL",
     );
-    expect(active["tier_summary"]).toContain("GROUP BY bucket_class");
+    expect(active["tier_summary"]).toContain("GROUP BY r.bucket_class");
+  });
+
+  test("all daily_anchor_rollups queries qualify source columns with r. so aggregate aliases never shadow them", () => {
+    const rollupQueries: [string, string][] = [
+      ["facets.buckets", FACET_QUERIES["buckets"]!],
+      ["facets.bucket_classes", FACET_QUERIES["bucket_classes"]!],
+      ["overview.trends.calendar", overviewTrendsQuery("calendar")],
+      ["overview.trends.active", overviewTrendsQuery("active")],
+      ["overview.daily", VIEW_QUERIES.overview["daily"]!],
+      ["overview.tier_summary", VIEW_QUERIES.overview["tier_summary"]!],
+      ["cost.kpi", VIEW_QUERIES.cost["kpi"]!],
+      ["cost.daily", VIEW_QUERIES.cost["daily"]!],
+      ["cost.by_bucket", VIEW_QUERIES.cost["by_bucket"]!],
+      ["cost.by_class", VIEW_QUERIES.cost["by_class"]!],
+    ];
+    const sourceColumns = [
+      "tasks",
+      "sessions",
+      "tool_calls",
+      "failed_tool_calls",
+      "edited_source_tasks",
+      "verified_tasks",
+      "abandoned_red_verify_tasks",
+      "corrected_next_tasks",
+      "corrected_next_den",
+      "cost_usd",
+      "subagent_cost_usd",
+    ];
+    for (const [, sql] of rollupQueries) {
+      expect(sql).toContain(
+        "FROM introspection.daily_anchor_rollups AS r FINAL",
+      );
+      for (const col of sourceColumns) {
+        expect(sql).not.toMatch(new RegExp(`\\bsum\\(${col}\\)`));
+      }
+      expect(sql).not.toMatch(/\buniqExactIf\(date,/);
+      expect(sql).not.toMatch(/\buniqExactIf\([^)]*,\s*tasks\s*>/);
+      expect(sql).not.toMatch(/\buniqExact\(project_bucket\)/);
+    }
   });
 
   test("verification queries cover all verify_depth values, post_edit_vcs_diff, abandoned_red_verify, and policy_denials", () => {
@@ -359,17 +439,21 @@ describe("view queries", () => {
       "tail_summary",
     ]);
     for (const key of ["kpi", "daily", "by_bucket", "by_class"])
-      expect(c[key]).toContain("FROM introspection.daily_anchor_rollups FINAL");
-    expect(c["kpi"]).toContain("subagent_cost_usd");
+      expect(c[key]).toContain(
+        "FROM introspection.daily_anchor_rollups AS r FINAL",
+      );
+    expect(c["kpi"]).toContain("r.subagent_cost_usd");
     expect(c["tail_summary"]).toContain("cost_usd >= 50.0");
     expect(c["tail_summary"]).toContain("duration_seconds >= 3600.0");
     expect(c["tail_sessions"]).toContain(
       "greatest({start:DateTime64(3, 'UTC')}, {end:DateTime64(3, 'UTC')} - INTERVAL 90 DAY)",
     );
     expect(FACET_QUERIES["buckets"]).toContain(
-      "FROM introspection.daily_anchor_rollups FINAL",
+      "FROM introspection.daily_anchor_rollups AS r FINAL",
     );
-    expect(FACET_QUERIES["bucket_classes"]).toContain("GROUP BY bucket_class");
+    expect(FACET_QUERIES["bucket_classes"]).toContain(
+      "GROUP BY r.bucket_class",
+    );
   });
 });
 
