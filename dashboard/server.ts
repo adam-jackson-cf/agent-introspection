@@ -2,6 +2,7 @@ import {
   BUCKET_CLASSES,
   DETAIL_PATHS,
   HARNESSES,
+  LONG_RANGE_VIEWS,
   PAGE_PATHS,
   VIEW_IDS,
   WINDOW_MODES,
@@ -61,7 +62,7 @@ const ADDRESS = "127.0.0.1";
 const DAY_MS = 86_400_000;
 const RAW_MAX_RANGE_DAYS = 92;
 const ROLLUP_MAX_RANGE_DAYS = 730;
-const ROLLUP_VIEWS: ReadonlySet<ViewId> = new Set(["overview", "cost"]);
+const ROLLUP_VIEWS = LONG_RANGE_VIEWS;
 const PROJECT_BUCKET_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
 const REGISTRY_TTL_MS = 60_000;
 const SHARED_TTL_MS = 600_000;

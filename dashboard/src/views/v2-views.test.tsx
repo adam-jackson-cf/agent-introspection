@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FilterBar, StageNav, ViewNav } from "../app-parts";
-import { EMPTY_FACETS } from "../app-data";
+import { filterQuery, lastDays } from "../app-state";
 import { ViewContext, type ViewContextValue } from "../components";
 import type { FacetsResponse, Filters, Registry } from "../contracts";
 import { readLocation } from "../routes";
@@ -221,6 +221,12 @@ describe("Overview view", () => {
     expect(html).toContain("Improving (resolved)");
     expect(html).toContain("Code repository");
     expect(html).toContain("Docs and planning");
+    expect(html).toContain("18.5%");
+    expect(html).toContain("10.0%");
+    expect(html).toContain("84.0%");
+    expect(html).toContain("2.0%");
+    expect(html).toContain("9.0%");
+    expect(html).toContain("95.0%");
     expect(html).toContain("1.85×");
     expect(html).toContain("$22.50");
     expect(html).not.toContain(">worsening_emerging<");
@@ -500,7 +506,7 @@ describe("Two-level navigation and filter bar", () => {
 
   test("FilterBar renders range, window_mode, harness, bucket_class, and project_bucket controls", () => {
     const facets: FacetsResponse = {
-      ...EMPTY_FACETS,
+      queriedAt: "",
       buckets: [
         {
           project_bucket: "agent-introspection",
@@ -516,6 +522,7 @@ describe("Two-level navigation and filter bar", () => {
     };
     const html = renderToStaticMarkup(
       <FilterBar
+        viewId="overview"
         filters={baseFilters}
         harnesses={["claude-code", "oh-my-pi"]}
         facets={facets}
@@ -534,5 +541,35 @@ describe("Two-level navigation and filter bar", () => {
     expect(html).toContain("All time");
     expect(html).toContain("Code repository (50)");
     expect(html).toContain("agent-introspection");
+
+    const rawViewHtml = renderToStaticMarkup(
+      <FilterBar
+        viewId="verification"
+        filters={baseFilters}
+        harnesses={["claude-code", "oh-my-pi"]}
+        facets={facets}
+        custom={false}
+        setCustom={() => {}}
+        setRange={() => {}}
+        change={() => {}}
+      />,
+    );
+    expect(rawViewHtml).toContain("Last 90 days");
+    expect(rawViewHtml).not.toContain("Last 180 days");
+    expect(rawViewHtml).not.toContain("All time");
+
+    const longFilters = { ...baseFilters, ...lastDays(180), range: 180 };
+    const stageLongHtml = renderToStaticMarkup(
+      <StageNav
+        location={readLocation("/overview", "?range=180")}
+        filters={longFilters}
+        viewHref={(id, next) => `/${id}?${filterQuery(next ?? longFilters)}`}
+        navigate={() => {}}
+      />,
+    );
+    expect(stageLongHtml).toContain('href="/overview?range=180"');
+    expect(stageLongHtml).toContain('href="/verification?range=90"');
+    expect(stageLongHtml).toContain('href="/interventions?range=90"');
+    expect(stageLongHtml).toContain('href="/pipeline?range=90"');
   });
 });

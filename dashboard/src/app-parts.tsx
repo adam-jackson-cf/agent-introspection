@@ -8,6 +8,7 @@ import {
   type Harness,
   type Registry,
   type SessionResponse,
+  type ViewId,
   type ViewPath,
   type ViewResponse,
   type WindowMode,
@@ -18,7 +19,13 @@ import {
   ViewContext,
   isPlainClick,
 } from "./components";
-import { PRESETS, fromInput, presetFor, toInput } from "./app-state";
+import {
+  clampFiltersForView,
+  fromInput,
+  presetFor,
+  presetsForView,
+  toInput,
+} from "./app-state";
 import { bucketClassLabel, windowModeLabel } from "./format";
 import {
   groupOf,
@@ -67,7 +74,8 @@ export function StageNav(props: {
     <nav className="stage-nav" aria-label="Diagnostic stages">
       {NAV_STAGES.map((stage) => {
         const current = stage.id === activeStage.id;
-        const href = viewHref(stage.defaultPath);
+        const next = clampFiltersForView(filters, stage.defaultPath);
+        const href = viewHref(stage.defaultPath, next);
         return (
           <a
             key={stage.id}
@@ -77,7 +85,7 @@ export function StageNav(props: {
             onClick={(event) => {
               if (!isPlainClick(event)) return;
               event.preventDefault();
-              navigate(href, filters);
+              navigate(href, next);
             }}
           >
             {stage.title}
@@ -103,21 +111,28 @@ export function ViewNav(props: {
   return (
     <div className="nav-group" role="group" aria-label={activeStage.title}>
       <div className="nav-group-title">{activeStage.title}</div>
-      {stageViews.map((view) => (
-        <NavLink
-          key={view.id}
-          title={view.title}
-          current={current === view.id}
-          href={viewHref(view.id)}
-          onOpen={() => navigate(viewHref(view.id), filters)}
-        />
-      ))}
+      {stageViews.map((view) => {
+        const next = clampFiltersForView(filters, view.id);
+        const href = viewHref(view.id, next);
+        return (
+          <NavLink
+            key={view.id}
+            title={view.title}
+            current={current === view.id}
+            href={href}
+            onOpen={() => navigate(href, next)}
+          />
+        );
+      })}
       {activeStage.includesGlossary && (
         <NavLink
           title="Glossary"
           current={location.kind === "glossary"}
-          href={viewHref("glossary")}
-          onOpen={() => navigate(viewHref("glossary"), filters)}
+          href={viewHref("glossary", clampFiltersForView(filters, "glossary"))}
+          onOpen={() => {
+            const next = clampFiltersForView(filters, "glossary");
+            navigate(viewHref("glossary", next), next);
+          }}
         />
       )}
     </div>
@@ -399,6 +414,7 @@ function WindowModeSelect(props: {
 }
 
 export function FilterBar(props: {
+  viewId?: ViewId;
   filters: Filters;
   harnesses: readonly Harness[];
   facets: FacetsResponse;
@@ -407,8 +423,17 @@ export function FilterBar(props: {
   setRange: (days: number) => void;
   change: (next: Filters) => void;
 }) {
-  const { filters, harnesses, facets, custom, setCustom, setRange, change } =
-    props;
+  const {
+    viewId = "overview",
+    filters,
+    harnesses,
+    facets,
+    custom,
+    setCustom,
+    setRange,
+    change,
+  } = props;
+  const presets = presetsForView(viewId);
   const bucketClass = filters.bucket_class ?? "";
   const projectBucket = filters.project_bucket ?? "";
   const handleClassChange = (nextClass: BucketClass | "") => {
@@ -431,18 +456,18 @@ export function FilterBar(props: {
         <label htmlFor="range">Time range · UTC</label>
         <select
           id="range"
-          value={custom ? "Custom range" : presetFor(filters)}
+          value={custom ? "Custom range" : presetFor(filters, presets)}
           onChange={(event) => {
-            const preset = PRESETS[event.target.value];
+            const preset = presets[event.target.value];
             setCustom(preset === undefined);
             if (preset !== undefined) setRange(preset);
           }}
         >
-          {[...Object.keys(PRESETS), "Custom range"].map((label) => (
+          {[...Object.keys(presets), "Custom range"].map((label) => (
             <option key={label}>{label}</option>
           ))}
         </select>
-        {(custom || presetFor(filters) === "Custom range") && (
+        {(custom || presetFor(filters, presets) === "Custom range") && (
           <CustomRange filters={filters} change={change} />
         )}
       </div>
