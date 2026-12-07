@@ -379,7 +379,17 @@ class _MergedCommitFile:
     churn_lines: int
     session_id: str
     touched_test_files: frozenset[str]
-    target_symbols: frozenset[str] = frozenset()
+    target_symbols: frozenset[str] | None = None
+
+
+def _merge_target_symbols(
+    existing: frozenset[str] | None, incoming: frozenset[str]
+) -> frozenset[str]:
+    if existing is None:
+        return incoming
+    if existing and incoming:
+        return existing | incoming
+    return frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -543,11 +553,7 @@ def _index_commits_by_file(
                 churn_lines=commit.churn_lines if commit.churn_lines > 0 else existing.churn_lines,
                 session_id=existing.session_id or commit.session_id,
                 touched_test_files=existing.touched_test_files | tests,
-                target_symbols=(
-                    existing.target_symbols | targets
-                    if existing.target_symbols and targets
-                    else frozenset()
-                ),
+                target_symbols=_merge_target_symbols(existing.target_symbols, targets),
             )
 
     by_file: dict[tuple[str, str], list[_MergedCommitFile]] = defaultdict(list)

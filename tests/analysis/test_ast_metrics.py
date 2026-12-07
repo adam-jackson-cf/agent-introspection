@@ -560,6 +560,40 @@ def test_signature_type_braces_do_not_end_function_body(
 
 
 @pytest.mark.parametrize(
+    ("same_line", "next_line", "name"),
+    [
+        (
+            "export function calc(x: number) {\n  return x + 1;\n}\n",
+            "export function calc(x: number)\n{\n  return x + 1;\n}\n",
+            "calc",
+        ),
+        (
+            "export function calc(x: number): Promise<number> {\n  return x;\n}\n",
+            "export function calc(x: number):\n  Promise<number>\n{\n  return x;\n}\n",
+            "calc",
+        ),
+        (
+            "function calc(\n  x: number,\n): number | string {\n  return x;\n}\n",
+            "function calc(\n  x: number,\n)\n  : number\n  | string\n{\n  return x;\n}\n",
+            "calc",
+        ),
+        (
+            "class Calc {\n  run(x: number): number {\n    return x;\n  }\n}\n",
+            "class Calc {\n  run(x: number): number\n  {\n    return x;\n  }\n}\n",
+            "Calc.run",
+        ),
+    ],
+)
+def test_next_line_body_brace_keeps_typescript_symbol(
+    same_line: str, next_line: str, name: str
+) -> None:
+    before = analyze_source("web/calc.ts", same_line)
+    after = analyze_source("web/calc.ts", next_line)
+    assert name in {s.qualified_name for s in after.symbols}
+    assert not [d for d in diff_file_snapshots(before, after) if d.change_type == "deleted"]
+
+
+@pytest.mark.parametrize(
     ("path", "template", "name", "span"),
     [
         (
