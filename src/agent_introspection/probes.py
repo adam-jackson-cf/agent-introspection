@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from agent_introspection.facts import DATABASE, SqlRunner, sql_string
+from agent_introspection.facts import DATABASE, SqlRunner, insert_chunks, sql_string
 from agent_introspection.probe_fixtures import (
     PROBES,
     SUITE_VERSION,
@@ -55,7 +55,6 @@ _PROBE_RUNS_STRUCTURE: Final = (
     "reasoning_tokens Nullable(Float64), output_tokens Nullable(Float64), "
     "model_steps UInt32, read_edit_ratio Nullable(Float64), details_json String"
 )
-_CHUNK_ROWS: Final = 300
 
 
 @dataclass(frozen=True, slots=True)
@@ -428,8 +427,8 @@ def probe_insert_statements(rows: list[dict[str, Any]]) -> list[str]:
     columns = ", ".join(rows[0])
     lines = [json.dumps(row) for row in rows]
     statements: list[str] = []
-    for start in range(0, len(lines), _CHUNK_ROWS):
-        chunk = "\n".join(lines[start : start + _CHUNK_ROWS])
+    for chunk_lines in insert_chunks(lines):
+        chunk = "\n".join(chunk_lines)
         statements.append(
             f"INSERT INTO {DATABASE}.probe_runs ({columns}) "
             f"SELECT {columns} FROM format(JSONEachRow, "
