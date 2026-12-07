@@ -227,7 +227,7 @@ ORDER BY tasks DESC, bucket_class ASC`,
 };
 
 const TREND_WINDOW_CALENDAR = `    as_of AS (
-        SELECT toDate(now(), 'UTC') AS ref_date
+        SELECT toDate(${END} - INTERVAL 1 SECOND) AS ref_date
     ),
     windowed AS (
         SELECT
@@ -317,6 +317,7 @@ export const overviewTrendsQuery = (windowMode: WindowMode): string => `WITH
             ) AS day_failure_rate
         FROM ${R} AS r FINAL
         WHERE r.tasks > 0 AND r.is_clean_interactive = 1
+            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
         GROUP BY r.project_bucket, r.bucket_class, r.date
         HAVING day_tasks > 0
@@ -636,22 +637,22 @@ export function buildOverviewVerdict(
   };
 }
 
-const COST_SESSION_ROLLUP = `SELECT harness, session_id,
-    argMax(project_bucket, start_ts) AS project_bucket,
-    argMax(bucket_class, start_ts) AS bucket_class,
-    argMax(model, start_ts) AS model,
+const COST_SESSION_ROLLUP = `SELECT d.harness AS harness, d.session_id AS session_id,
+    argMax(d.project_bucket, d.start_ts) AS project_bucket,
+    argMax(d.bucket_class, d.start_ts) AS bucket_class,
+    argMax(d.model, d.start_ts) AS model,
     count() AS tasks,
-    sum(coalesce(duration_seconds, 0.0)) AS duration_seconds,
-    sum(coalesce(cost_usd, 0.0)) AS cost_usd,
-    sum(coalesce(subagent_cost_usd, 0.0)) AS subagent_cost_usd,
-    toString(min(start_ts)) AS started
-FROM ${D}
-WHERE start_ts >= greatest(${START}, ${END} - INTERVAL 90 DAY)
-    AND start_ts < ${END}
-    AND ${HARNESS_FILTER}
-    AND ${bucketScope()}
-    AND session_id != ''
-GROUP BY harness, session_id`;
+    sum(coalesce(d.duration_seconds, 0.0)) AS duration_seconds,
+    sum(coalesce(d.cost_usd, 0.0)) AS cost_usd,
+    sum(coalesce(d.subagent_cost_usd, 0.0)) AS subagent_cost_usd,
+    toString(min(d.start_ts)) AS started
+FROM ${D} AS d
+WHERE d.start_ts >= greatest(${START}, ${END} - INTERVAL 90 DAY)
+    AND d.start_ts < ${END}
+    AND ${harnessFilter("d.harness")}
+    AND ${bucketScope("d")}
+    AND d.session_id != ''
+GROUP BY d.harness, d.session_id`;
 
 export const VIEW_QUERIES: Record<Exclude<ViewId, "pipeline">, ViewQueries> = {
   overview: overviewQueries("calendar"),
