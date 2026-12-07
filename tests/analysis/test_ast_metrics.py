@@ -793,3 +793,33 @@ def test_generic_arrows_are_tracked_across_creation_modification_and_conversion(
     )
     assert [(d.qualified_name, d.change_type) for d in modified] == [("identity", "modified")]
     assert modified[0].delta_cognitive > 0
+
+
+def test_source_fingerprint_detects_indentation_change_into_control_block() -> None:
+    before = """\
+def run(flag: bool) -> None:
+    if flag:
+        first()
+    second()
+"""
+    after = """\
+def run(flag: bool) -> None:
+    if flag:
+        first()
+        second()
+"""
+    deltas = diff_file_snapshots(
+        analyze_source("pkg/mod.py", before),
+        analyze_source("pkg/mod.py", after),
+    )
+    assert [(d.qualified_name, d.change_type) for d in deltas] == [("run", "modified")]
+
+    # Blank lines or trailing whitespace still produce no spurious symbol delta.
+    whitespace_only = before.replace("second()", "second()   \n")
+    assert (
+        diff_file_snapshots(
+            analyze_source("pkg/mod.py", before),
+            analyze_source("pkg/mod.py", whitespace_only),
+        )
+        == []
+    )

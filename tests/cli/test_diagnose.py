@@ -1905,6 +1905,21 @@ def test_extract_empty_telemetry_capture_reports_git_only_and_caveat(
     assert "telemetry_capture_empty" in caveat_codes
     assert "telemetry_coverage_gap" not in caveat_codes
 
+    # Even with clickhouse_enriched=True, empty capture keeps TH-08 in git_only mode
+    # instead of treating every record as outside telemetry coverage and dropping counts.
+    themed = study.theme_packets(
+        lambda _sql: "",
+        bucket="coverage-repo",
+        theme_ids=("TH-08",),
+        extract_data=out,
+    )
+    th08 = themed["packets"]["coverage-repo"][0]
+    flt = th08["deterministic_tables"]["fault_linkage_and_ratcheting"]
+    assert flt["fault_evidence"] == "git_only"
+    assert flt["eligible_7d_entities"] == 2
+    assert flt["fault_7d_rate"] is None
+    assert flt["telemetry_uncovered_entities"] == 0
+
 
 def test_extract_late_starting_and_stale_capture_clamps_window_and_cutoff(tmp_path: Path) -> None:
     repo_dir = tmp_path / "stale-capture-repo"

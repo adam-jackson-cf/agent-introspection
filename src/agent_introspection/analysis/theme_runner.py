@@ -745,6 +745,21 @@ class _ThemeBuildContext:
     telemetry_audits: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
+def _fault_telemetry_available(extract_data: Mapping[str, Any]) -> bool:
+    if extract_data.get("clickhouse_enriched") is False:
+        return False
+    block = extract_data.get("fault_linkage")
+    if isinstance(block, Mapping):
+        summary = block.get("summary")
+        if isinstance(summary, Mapping) and summary.get("fault_evidence") == "git_only":
+            return False
+        if "telemetry_coverage_start" in block or "telemetry_coverage_end" in block:
+            return bool(block.get("telemetry_coverage_start")) and bool(
+                block.get("telemetry_coverage_end")
+            )
+    return True
+
+
 def _build_bucket_data(
     name: str,
     task_rows: Sequence[Mapping[str, Any]],
@@ -763,7 +778,7 @@ def _build_bucket_data(
         ast_snaps = _ast_snapshots_from_extract(extract_for_bucket)
         faults, fault_cutoff = _fault_linkages_from_extract(extract_for_bucket)
         jev_cands = _jev_candidates_from_extract(extract_for_bucket)
-        telemetry_available = extract_for_bucket.get("clickhouse_enriched") is not False
+        telemetry_available = _fault_telemetry_available(extract_for_bucket)
         raw_extract_caveats = extract_for_bucket.get("caveats")
         extract_caveats = [
             dict(item)
