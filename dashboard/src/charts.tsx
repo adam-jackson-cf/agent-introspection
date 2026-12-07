@@ -20,7 +20,7 @@ export const PanelContext = createContext<{
 }>({ label: "", harnessChips: false, reportSeries: () => undefined });
 type Format = (value: number | null) => string;
 
-const HEIGHT = 280;
+const DEFAULT_HEIGHT = 220;
 const PAD = { top: 10, right: 8, bottom: 22, left: 64 };
 
 export function useWidth(ref: RefObject<HTMLElement | null>): number {
@@ -90,10 +90,28 @@ function runs(
   return result;
 }
 
-const columnPath = (x: number, y: number, width: number, height: number) => {
-  const r = Math.min(4, width / 2, height);
-  return `M${x},${y + height}V${y + r}Q${x},${y} ${x + r},${y}H${x + width - r}Q${x + width},${y} ${x + width},${y + r}V${y + height}Z`;
-};
+export function idleBridges(
+  points: (readonly [number, number | null])[],
+): [[number, number], [number, number]][] {
+  const segments = runs(points);
+  const bridges: [[number, number], [number, number]][] = [];
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const left = segments[i]!;
+    const right = segments[i + 1]!;
+    bridges.push([left[left.length - 1]!, right[0]!]);
+  }
+  return bridges;
+}
+
+export function idleDayIndices(rows: Row[], series: Series[]): number[] {
+  const idle: number[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (series.every((entry) => cellValue(row, entry.key) === null))
+      idle.push(i);
+  }
+  return idle;
+}
 
 const cellValue = (row: Row, key: string) => {
   const raw = row[key];
@@ -102,12 +120,19 @@ const cellValue = (row: Row, key: string) => {
     : Number(raw);
 };
 
-type Axis = { max?: number | undefined; fixed?: boolean | undefined };
+export type SeriesKind = "rate" | "volume";
+
+type Axis = {
+  max?: number | undefined;
+  fixed?: boolean | undefined;
+  height?: number | undefined;
+};
 
 export type Markers = { minN: number };
 
 type Plot = {
   width: number;
+  height: number;
   top: number;
   band: number;
   barWidth: number;
@@ -129,14 +154,15 @@ export function makePlot(
       : Math.max(0, ...series.map((entry) => cellValue(row, entry.key) ?? 0)),
   );
   const dataMax = niceMax(Math.max(0, ...totals));
-  const { max, fixed } = axis;
+  const { max, fixed, height = DEFAULT_HEIGHT } = axis;
   const top =
     max === undefined ? dataMax : fixed ? max : Math.min(max, dataMax);
   const innerWidth = Math.max(0, width - PAD.left - PAD.right);
-  const innerHeight = HEIGHT - PAD.top - PAD.bottom;
+  const innerHeight = Math.max(1, height - PAD.top - PAD.bottom);
   const band = rows.length > 0 ? innerWidth / rows.length : 0;
   return {
     width,
+    height,
     top,
     band,
     innerHeight,
@@ -197,7 +223,7 @@ function DayLabels({ rows, plot }: { rows: Row[]; plot: Plot }) {
       <text
         key={`label-${String(row["day"])}`}
         x={plot.x(index)}
-        y={HEIGHT - 6}
+        y={plot.height - 6}
         textAnchor="middle"
       >
         {String(row["day"]).slice(5)}
@@ -224,20 +250,44 @@ function DayColumn(props: {
     const gap = partIndex < parts.length - 1 ? 2 : 0;
     const height = Math.max(0, y0 - y1 - gap);
     const left = plot.x(index) - plot.barWidth / 2;
-    return partIndex === parts.length - 1 ? (
-      <path
-        key={`${index}-${part.entry.key}`}
-        d={columnPath(left, y1, plot.barWidth, height)}
-        fill={part.entry.color}
-      />
-    ) : (
+    return (
       <rect
         key={`${index}-${part.entry.key}`}
+        className="chart-bar"
         x={left}
-        y={y1 + gap}
+        y={partIndex === parts.length - 1 ? y1 : y1 + gap}
         width={plot.barWidth}
         height={height}
+        rx={partIndex === parts.length - 1 ? 2 : 0}
         fill={part.entry.color}
+      />
+    );
+  });
+}
+
+function ActivePoints(props: {
+  entry: Series;
+  rows: Row[];
+  points: (readonly [number, number | null])[];
+  plot: Plot;
+  markers?: Markers | undefined;
+  showAllDots: boolean;
+}) {
+  const { entry, rows, points, plot, markers, showAllDots } = props;
+  if (!markers && !showAllDots) return null;
+  return points.map(([index, amount]) => {
+    if (amount === null) return null;
+    const n = markers ? sampleOf(rows[index]!, entry.key) : null;
+    const thin = markers !== undefined && n !== null && n < markers.minN;
+    return (
+      <circle
+        key={`marker-${index}`}
+        className="point"
+        cx={plot.x(index)}
+        cy={plot.y(amount)}
+        r={markers ? 4 : 3}
+        fill={thin ? "var(--color-surface)" : entry.color}
+        stroke={entry.color}
       />
     );
   });
@@ -254,18 +304,33 @@ function LineSeries(props: {
   const points = rows.map(
     (row, index) => [index, cellValue(row, entry.key)] as const,
   );
+  const bridges = idleBridges(points);
+  const segments = runs(points);
   return (
     <g>
-      {runs(points).map((run) =>
-        run.length === 1 && !markers ? (
+      {bridges.map(([[x1, y1], [x2, y2]]) => (
+        <line
+          key={`bridge-${x1}-${x2}`}
+          className="chart-idle-bridge"
+          strokeDasharray="3 3"
+          x1={plot.x(x1)}
+          y1={plot.y(y1)}
+          x2={plot.x(x2)}
+          y2={plot.y(y2)}
+        />
+      ))}
+      {segments.map((run) =>
+        run.length === 1 && !markers && bridges.length === 0 ? (
           <circle
             key={run[0]![0]}
+            className="point"
             cx={plot.x(run[0]![0])}
             cy={plot.y(run[0]![1])}
             r={4}
             fill={entry.color}
+            stroke={entry.color}
           />
-        ) : (
+        ) : run.length > 1 ? (
           <polyline
             key={run[0]![0]}
             className="series-line"
@@ -274,25 +339,16 @@ function LineSeries(props: {
               .map(([index, amount]) => `${plot.x(index)},${plot.y(amount)}`)
               .join(" ")}
           />
-        ),
+        ) : null,
       )}
-      {markers &&
-        points.map(([index, amount]) => {
-          if (amount === null) return null;
-          const n = sampleOf(rows[index]!, entry.key);
-          const thin = n !== null && n < markers.minN;
-          return (
-            <circle
-              key={`marker-${index}`}
-              className="point"
-              cx={plot.x(index)}
-              cy={plot.y(amount)}
-              r={4}
-              fill={thin ? "var(--color-surface)" : entry.color}
-              stroke={entry.color}
-            />
-          );
-        })}
+      <ActivePoints
+        entry={entry}
+        rows={rows}
+        points={points}
+        plot={plot}
+        markers={markers}
+        showAllDots={bridges.length > 0}
+      />
       {hover !== null && points[hover]?.[1] != null && (
         <circle
           className={markers ? "marker-ring" : "marker"}
@@ -326,6 +382,21 @@ function HitTargets(props: {
   ));
 }
 
+function IdleTicks(props: { rows: Row[]; series: Series[]; plot: Plot }) {
+  const { rows, series, plot } = props;
+  const baselineY = plot.y(0);
+  return idleDayIndices(rows, series).map((index) => (
+    <line
+      key={`idle-${index}`}
+      className="chart-idle-tick"
+      x1={plot.x(index)}
+      x2={plot.x(index)}
+      y1={baselineY}
+      y2={baselineY + 4}
+    />
+  ));
+}
+
 function DailySvg(props: {
   rows: Row[];
   series: Series[];
@@ -342,12 +413,13 @@ function DailySvg(props: {
   return (
     <svg
       width={plot.width}
-      height={HEIGHT}
+      height={plot.height}
       aria-hidden="true"
       onMouseLeave={() => setHover(null)}
     >
       <Gridlines plot={plot} format={format} />
       <DayLabels rows={rows} plot={plot} />
+      {kind === "line" && <IdleTicks rows={rows} series={series} plot={plot} />}
       {kind === "stack"
         ? rows.map((row, index) => (
             <DayColumn
@@ -488,10 +560,25 @@ const chartNaming = (
   legend: !(panel.harnessChips && seriesAreHarnesses(series)),
 });
 
+const resolveChartKind = (
+  seriesKind: SeriesKind | undefined,
+  kind: "stack" | "line" | undefined,
+): "stack" | "line" => {
+  if (seriesKind === "volume") return "stack";
+  if (seriesKind === "rate") return "line";
+  return kind ?? "line";
+};
+
+const rowAt = (rows: Row[], index: number | null): Row | undefined =>
+  index === null ? undefined : rows[index];
+
 export function DailyChart({
   rows: sparse,
   series,
   kind,
+  seriesKind,
+  height = DEFAULT_HEIGHT,
+  width: fixedWidth,
   format,
   max,
   fixed,
@@ -499,22 +586,33 @@ export function DailyChart({
 }: {
   rows: Row[];
   series: Series[];
-  kind: "stack" | "line";
+  kind?: "stack" | "line";
+  seriesKind?: SeriesKind;
+  height?: number;
+  width?: number;
   format: Format;
   max?: number;
   fixed?: boolean;
   markers?: Markers;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const width = useWidth(ref);
+  const measuredWidth = useWidth(ref);
+  const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
   const [hover, setHover] = useState<number | null>(null);
   const rows = continuousDays(sparse);
+  const resolvedKind = resolveChartKind(seriesKind, kind);
   const { active, handlers } = useDayFocus(rows.length, () => setHover(null));
-  const plot = makePlot(rows, series, kind, { max, fixed }, width);
+  const plot = makePlot(
+    rows,
+    series,
+    resolvedKind,
+    { max, fixed, height },
+    width,
+  );
   const shown = hover ?? active;
-  const shownRow = rows[shown ?? -1];
-  const activeRow = rows[active ?? -1];
+  const shownRow = rowAt(rows, shown);
+  const activeRow = rowAt(rows, active);
   const { name, legend } = chartNaming(panel, series);
   useReportSeries(series);
   if (rows.length === 0)
@@ -536,7 +634,7 @@ export function DailyChart({
         <DailySvg
           rows={rows}
           series={series}
-          kind={kind}
+          kind={resolvedKind}
           format={format}
           plot={plot}
           shown={shown}

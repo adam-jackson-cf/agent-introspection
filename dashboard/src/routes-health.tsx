@@ -1,12 +1,21 @@
 import type { ViewSpec } from "./routes";
 import Cache from "./views/Cache";
+import Cost from "./views/Cost";
 import Effort from "./views/Effort";
 import Friction from "./views/Friction";
+import Overview from "./views/Overview";
 import Pipeline from "./views/Pipeline";
 import PipelineCoverage from "./views/PipelineCoverage";
 import Tools from "./views/Tools";
 
 export const HEALTH_VIEWS: ViewSpec[] = [
+  {
+    id: "overview",
+    title: "Overview",
+    question:
+      "Which project buckets and themes are improving, steady, or worsening?",
+    component: Overview,
+  },
   {
     id: "pipeline",
     title: "Pipeline",
@@ -28,6 +37,13 @@ export const HEALTH_VIEWS: ViewSpec[] = [
     question:
       "Where are tokens consumed, and how much input is served from cache?",
     component: Cache,
+  },
+  {
+    id: "cost",
+    title: "Cost",
+    question:
+      "Where is agent spend going across project buckets, subagents, and long-tail sessions?",
+    component: Cost,
   },
   {
     id: "effort",

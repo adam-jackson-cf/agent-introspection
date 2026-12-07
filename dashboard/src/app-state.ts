@@ -1,18 +1,31 @@
 import {
+  BUCKET_CLASSES,
   HARNESSES,
+  WINDOW_MODES,
+  type BucketClass,
+  type FacetsResponse,
   type Filters,
   type Registry,
   type ViewResponse,
+  type WindowMode,
 } from "./contracts";
 import { isRecord } from "./type-guards";
+
+export const ALL_TIME_DAYS = 730;
+export const DEFAULT_DAYS = 14;
 
 export const PRESETS: Record<string, number> = {
   "Last 24 hours": 1,
   "Last 7 days": 7,
+  "Last 14 days": 14,
   "Last 30 days": 30,
   "Last 90 days": 90,
+  "Last 180 days": 180,
+  "All time": ALL_TIME_DAYS,
 };
-const DEFAULT_DAYS = 7;
+
+const PROJECT_BUCKET_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
+
 const iso = (date: Date) => date.toISOString().replace(/\.\d{3}Z$/, ".000Z");
 export const lastDays = (days: number): Pick<Filters, "start" | "end"> => {
   const end = new Date();
@@ -24,36 +37,93 @@ export const lastDays = (days: number): Pick<Filters, "start" | "end"> => {
 export const presetFor = (filters: Filters) =>
   Object.entries(PRESETS).find(([, days]) => days === filters.range)?.[0] ??
   "Custom range";
+
+const readHarness = (
+  query: URLSearchParams,
+  pathname: string,
+): Filters["harness"] => {
+  const key =
+    pathname.replace(/^\//, "") === "session" ? "filter_harness" : "harness";
+  const value = query.get(key) ?? "";
+  return (HARNESSES as readonly string[]).includes(value)
+    ? (value as Filters["harness"])
+    : "";
+};
+
+const readWindowMode = (query: URLSearchParams): WindowMode => {
+  const value = query.get("window_mode") ?? "";
+  return (WINDOW_MODES as readonly string[]).includes(value)
+    ? (value as WindowMode)
+    : "calendar";
+};
+
+const readBucketClass = (query: URLSearchParams): BucketClass | undefined => {
+  const value = query.get("bucket_class") ?? "";
+  return (BUCKET_CLASSES as readonly string[]).includes(value)
+    ? (value as BucketClass)
+    : undefined;
+};
+
+const readProjectBucket = (query: URLSearchParams): string | undefined => {
+  const value = query.get("project_bucket") ?? "";
+  return PROJECT_BUCKET_PATTERN.test(value) ? value : undefined;
+};
+
+const readScope = (
+  query: URLSearchParams,
+  pathname: string,
+): Pick<
+  Filters,
+  "harness" | "project_bucket" | "bucket_class" | "window_mode"
+> => {
+  const projectBucket = readProjectBucket(query);
+  const bucketClass = readBucketClass(query);
+  return {
+    harness: readHarness(query, pathname),
+    window_mode: readWindowMode(query),
+    ...(projectBucket ? { project_bucket: projectBucket } : {}),
+    ...(bucketClass ? { bucket_class: bucketClass } : {}),
+  };
+};
+
+const parseRangeParam = (raw: string | null): number | null => {
+  if (raw === null || raw === "") return null;
+  if (raw === "all") return ALL_TIME_DAYS;
+  const parsed = Number(raw);
+  return Object.values(PRESETS).includes(parsed) ? parsed : null;
+};
+
 export const readFilters = (
   search: string = window.location.search,
   pathname: string = window.location.pathname,
 ): Filters => {
   const query = new URLSearchParams(search);
-  const harnessKey =
-    pathname.replace(/^\//, "") === "session" ? "filter_harness" : "harness";
-  const harness = query.get(harnessKey) ?? "";
-  const scope = {
-    harness: (HARNESSES as readonly string[]).includes(harness)
-      ? (harness as Filters["harness"])
-      : ("" as const),
-  };
-  const range = Number(query.get("range"));
+  const scope = readScope(query, pathname);
+  const range = parseRangeParam(query.get("range"));
   const start = query.get("start");
   const end = query.get("end");
-  if (Object.values(PRESETS).includes(range))
-    return { ...lastDays(range), ...scope, range };
+  if (range !== null) return { ...lastDays(range), ...scope, range };
   if (start && end) return { start, end, ...scope };
   return { ...lastDays(DEFAULT_DAYS), ...scope, range: DEFAULT_DAYS };
 };
+
 export const filterQuery = (filters: Filters) => {
   const query = new URLSearchParams(
     filters.range === undefined
       ? { start: filters.start, end: filters.end }
-      : { range: String(filters.range) },
+      : {
+          range:
+            filters.range === ALL_TIME_DAYS ? "all" : String(filters.range),
+        },
   );
   if (filters.harness !== "") query.set("harness", filters.harness);
+  if (filters.bucket_class) query.set("bucket_class", filters.bucket_class);
+  if (filters.project_bucket)
+    query.set("project_bucket", filters.project_bucket);
+  if (filters.window_mode === "active") query.set("window_mode", "active");
   return query;
 };
+
 export const sessionQuery = (
   filters: Filters,
   harness: string,
@@ -67,12 +137,19 @@ export const sessionQuery = (
   query.set("session", session);
   return query;
 };
-export const apiQuery = (filters: Filters) =>
-  new URLSearchParams({
+
+export const apiQuery = (filters: Filters) => {
+  const query = new URLSearchParams({
     start: filters.start,
     end: filters.end,
     harness: filters.harness,
   });
+  if (filters.project_bucket)
+    query.set("project_bucket", filters.project_bucket);
+  if (filters.bucket_class) query.set("bucket_class", filters.bucket_class);
+  if (filters.window_mode) query.set("window_mode", filters.window_mode);
+  return query;
+};
 
 export const isViewResponse = (value: unknown): value is ViewResponse =>
   isRecord(value) &&
@@ -81,6 +158,7 @@ export const isViewResponse = (value: unknown): value is ViewResponse =>
   isRecord(value["errors"]) &&
   isRecord(value["contributions"]) &&
   isRecord(value["filters"]);
+
 export const isRegistry = (value: unknown): value is Registry =>
   isRecord(value) &&
   Array.isArray(value["signals"]) &&
@@ -90,6 +168,11 @@ export const isRegistry = (value: unknown): value is Registry =>
   Array.isArray(value["exclusions"]) &&
   Array.isArray(value["harnesses"]) &&
   Array.isArray(value["hidden"]);
+
+export const isFacetsResponse = (value: unknown): value is FacetsResponse =>
+  isRecord(value) &&
+  Array.isArray(value["buckets"]) &&
+  Array.isArray(value["bucket_classes"]);
 
 export async function getJson(
   url: string,

@@ -4,8 +4,16 @@ import Intent from "./views/Intent";
 import Interventions from "./views/Interventions";
 import Provider from "./views/Provider";
 import Recurrence from "./views/Recurrence";
+import Verification from "./views/Verification";
 
 export const OUTCOME_VIEWS: ViewSpec[] = [
+  {
+    id: "verification",
+    title: "Verification",
+    question:
+      "How often do source-editing tasks verify before finishing, check diffs, or abandon red checks?",
+    component: Verification,
+  },
   {
     id: "guardrails",
     title: "Verification and guardrails",

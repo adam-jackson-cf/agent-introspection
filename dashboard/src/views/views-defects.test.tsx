@@ -465,6 +465,6 @@ describe("Daily chart subtitles", () => {
         expect(body).not.toContain("Europe/London");
       }
     }
-    expect(checked).toBe(18);
+    expect(checked).toBe(21);
   });
 });
