@@ -173,6 +173,38 @@ def test_detect_forgotten_siblings() -> None:
     ) == ([])
 
 
+def test_parse_unified_diff_and_aggregate_per_file_churn() -> None:
+    from agent_introspection.analysis.git_extract import _aggregate_diff_stats, _parse_unified_diff
+
+    diff_text = (
+        "diff --git a/src/small.py b/src/small.py\n"
+        "--- a/src/small.py\n"
+        "+++ b/src/small.py\n"
+        "@@ -1 +1 @@\n"
+        "-old_val = 1\n"
+        "+new_val = 2\n"
+        "diff --git a/src/big.py b/src/big.py\n"
+        "--- a/src/big.py\n"
+        "+++ b/src/big.py\n"
+        "@@ -1,0 +1,4 @@\n"
+        "+a = 1\n"
+        "+b = 2\n"
+        "+c = 3\n"
+        "+d = 4\n"
+        "diff --git a/src/gone.py b/src/gone.py\n"
+        "--- a/src/gone.py\n"
+        "+++ /dev/null\n"
+        "@@ -1,2 +0,0 @@\n"
+        "-x = 1\n"
+        "-y = 2\n"
+    )
+    diff_map = _parse_unified_diff(diff_text)
+    added, removed, file_churn, _, _ = _aggregate_diff_stats(diff_map)
+    assert added == 5
+    assert removed == 3
+    assert file_churn == {"src/small.py": 2, "src/big.py": 4, "src/gone.py": 2}
+
+
 # ---------------------------------------------------------------------------
 # T2 boundary test (synthetic local git repository)
 # ---------------------------------------------------------------------------
@@ -414,6 +446,12 @@ def test_extract_repo_commits_end_to_end(tmp_path: Path) -> None:
     assert by_sha[shas["c3"]]["comments_added"]["narration_boilerplate"] == 1
     assert by_sha[shas["c4"]]["comments_added"]["doc_or_explanatory"] == 1
     assert by_sha[shas["c2"]]["lines_added"] > 0
+    c4 = by_sha[shas["c4"]]
+    assert set(c4["file_churn"]) == set(c4["touched_files"])
+    assert sum(c4["file_churn"].values()) == c4["lines_added"] + c4["lines_removed"]
+    assert all(
+        0 < churn < (c4["lines_added"] + c4["lines_removed"]) for churn in c4["file_churn"].values()
+    )
     assert by_sha[shas["c2"]]["forgotten_siblings"] == []
     assert "tests/test_calc.py" in {
         row["omitted_sibling"] for row in by_sha[shas["c4"]]["forgotten_siblings"]

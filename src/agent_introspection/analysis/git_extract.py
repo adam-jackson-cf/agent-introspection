@@ -528,20 +528,24 @@ def _build_test_delta(
 
 def _aggregate_diff_stats(
     diff_map: Mapping[str, _FileDiffLines],
-) -> tuple[int, int, dict[str, int], dict[str, int]]:
+) -> tuple[int, int, dict[str, int], dict[str, int], dict[str, int]]:
     lines_added = 0
     lines_removed = 0
+    file_churn: dict[str, int] = {}
     comments_added = dict.fromkeys(COMMENT_SUBTYPES, 0)
     comments_removed = dict.fromkeys(COMMENT_SUBTYPES, 0)
     for file_path, diff_lines in diff_map.items():
-        lines_added += len(diff_lines.added)
-        lines_removed += len(diff_lines.removed)
+        added_count = len(diff_lines.added)
+        removed_count = len(diff_lines.removed)
+        lines_added += added_count
+        lines_removed += removed_count
+        file_churn[file_path] = added_count + removed_count
         lang = detect_language(file_path)
         for kind, count in classify_comments(diff_lines.added, lang).items():
             comments_added[kind] += count
         for kind, count in classify_comments(diff_lines.removed, lang).items():
             comments_removed[kind] += count
-    return lines_added, lines_removed, comments_added, comments_removed
+    return lines_added, lines_removed, file_churn, comments_added, comments_removed
 
 
 def _extract_file_ast_deltas(
@@ -583,9 +587,10 @@ def _extract_single_commit(
         header.commit_ts, touched_files, session_windows
     )
     commit_kind = classify_commit_kind(header.subject)
-    lines_added, lines_removed, comments_added, comments_removed = _aggregate_diff_stats(
-        _commit_diff_lines(repo_path, header)
+    lines_added, lines_removed, file_churn, comments_added, comments_removed = (
+        _aggregate_diff_stats(_commit_diff_lines(repo_path, header))
     )
+    per_file_churn = {path: file_churn.get(path, 0) for path in touched_files}
     commit_row: dict[str, Any] = {
         "project_bucket": project_bucket,
         "commit_sha": header.sha,
@@ -598,6 +603,7 @@ def _extract_single_commit(
         "commit_author_mode": author_mode,
         "files_changed": len(touched_files),
         "touched_files": touched_files,
+        "file_churn": per_file_churn,
         "lines_added": lines_added,
         "lines_removed": lines_removed,
         "comments_added": comments_added,

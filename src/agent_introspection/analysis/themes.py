@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
 from agent_introspection import diagnose_stats, project_buckets
-from agent_introspection.analysis import jev_actions
+from agent_introspection.analysis import jev_actions, trends
 
 THEME_PACKET_SCHEMA_VERSION: Final[str] = "1.0"
 MIN_ACTIVE_DAYS: Final[int] = 14
@@ -61,6 +61,7 @@ class ThemeSpec:
     lower_is_better: bool
     requires_code_repo: bool
     optional_jev_actions: tuple[str, ...] = ()
+    weight_kind: str = "counts"
 
 
 THEME_REGISTRY: Final[dict[str, ThemeSpec]] = {
@@ -147,6 +148,7 @@ THEME_REGISTRY: Final[dict[str, ThemeSpec]] = {
         primary_metric="errored_spend_share",
         lower_is_better=True,
         requires_code_repo=False,
+        weight_kind="continuous",
     ),
     "TH-10": ThemeSpec(
         theme_id="TH-10",
@@ -485,6 +487,45 @@ def _sanitize_markers(markers: Sequence[Mapping[str, Any]]) -> list[dict[str, An
     return cleaned
 
 
+def _is_continuous_points(points: Sequence[Mapping[str, Any]]) -> bool:
+    for point in points:
+        if str(point.get("weight_kind") or "") == "continuous":
+            return True
+        for key in ("numerator", "denominator"):
+            val = point.get(key)
+            if isinstance(val, bool) or val is None:
+                continue
+            num = _num(val)
+            if abs(num - round(num)) > 1e-9:
+                return True
+    return False
+
+
+def _window_overlap(
+    recent_pts: Sequence[Mapping[str, Any]],
+    base_pts: Sequence[Mapping[str, Any]],
+    *,
+    continuous: bool,
+) -> bool | None:
+    if continuous:
+        r_pairs = [
+            (_num(p.get("numerator", 0.0)), _num(p.get("denominator", p.get("tasks", 0))))
+            for p in recent_pts
+        ]
+        b_pairs = [
+            (_num(p.get("numerator", 0.0)), _num(p.get("denominator", p.get("tasks", 0))))
+            for p in base_pts
+        ]
+        r_lo, r_hi = trends.weighted_ratio_interval(r_pairs)
+        b_lo, b_hi = trends.weighted_ratio_interval(b_pairs)
+        if r_lo is None or r_hi is None or b_lo is None or b_hi is None:
+            return None
+        return not (r_lo > b_hi or b_lo > r_hi)
+    r_num, r_den, _ = _window_totals(recent_pts)
+    b_num, b_den, _ = _window_totals(base_pts)
+    return _wilson_overlap(r_num, r_den, b_num, b_den)
+
+
 def default_trend_gate(
     daily_points: Sequence[Mapping[str, Any]],
     *,
@@ -503,7 +544,10 @@ def default_trend_gate(
         key=lambda p: str(p.get("date", "")),
     )
     active_days = len(active)
-    total_tasks = sum(max(_int(p.get("tasks", 0)), _int(p.get("denominator", 0))) for p in active)
+    total_tasks = sum(
+        _int(p["tasks"]) if p.get("tasks") is not None else _int(p.get("denominator", 0))
+        for p in active
+    )
     markers = _sanitize_markers(regime_markers)
     if active_days < MIN_ACTIVE_DAYS or total_tasks < MIN_TOTAL_TASKS:
         return {
@@ -517,16 +561,16 @@ def default_trend_gate(
             "total_tasks": total_tasks,
         }
     split = min(recent_days, max(4, active_days // 3))
-    r_num, r_den, r_rate = _window_totals(active[-split:])
-    b_num, b_den, b_rate = _window_totals(
-        active[max(0, active_days - split - baseline_days) : active_days - split]
-    )
+    recent_pts = active[-split:]
+    base_pts = active[max(0, active_days - split - baseline_days) : active_days - split]
+    _, _, r_rate = _window_totals(recent_pts)
+    _, _, b_rate = _window_totals(base_pts)
     pairs = [
         (_num(p.get("numerator", 0.0)), _num(p.get("denominator", p.get("tasks", 0))))
         for p in active
     ]
     rate_ratio = round(r_rate / b_rate, 4) if b_rate > 0 else (1.0 if r_rate <= 0.0 else None)
-    overlap = _wilson_overlap(r_num, r_den, b_num, b_den)
+    overlap = _window_overlap(recent_pts, base_pts, continuous=_is_continuous_points(active))
     state = (
         "episodic_spike"
         if _is_episodic_spike(pairs)
@@ -619,6 +663,8 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
         spec.primary_metric
     )
     if provided:
+        if spec.weight_kind == "continuous":
+            return [{"weight_kind": "continuous", **dict(point)} for point in provided]
         return [dict(point) for point in provided]
     if spec.theme_id == "TH-08" and bucket.fault_linkages:
         by_day_faults: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
@@ -642,8 +688,15 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
         by_day[day][0] += num
         by_day[day][1] += den
         by_day[day][2] += 1.0
+    extra = {"weight_kind": "continuous"} if spec.weight_kind == "continuous" else {}
     return [
-        {"date": day, "numerator": vals[0], "denominator": vals[1], "tasks": round(vals[2])}
+        {
+            "date": day,
+            "numerator": vals[0],
+            "denominator": vals[1],
+            "tasks": round(vals[2]),
+            **extra,
+        }
         for day, vals in sorted(by_day.items())
     ]
 
@@ -1428,6 +1481,17 @@ def _build_th11(
     return tables, flagged, []
 
 
+def _resolve_v2_labelled(
+    audit: Mapping[str, Any],
+    tasks: Sequence[Mapping[str, Any]],
+) -> int | None:
+    if audit.get("v2_labelled_tasks") is not None:
+        return _int(audit["v2_labelled_tasks"])
+    if any(t.get("classifier_version") is not None for t in tasks):
+        return sum(1 for t in tasks if _int(t.get("classifier_version")) >= 2)
+    return None
+
+
 def _build_th12(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1436,18 +1500,15 @@ def _build_th12(
     labelled = _int(
         audit.get("labelled_tasks", sum(1 for t in bucket.tasks if _bool(t.get("labelled"))))
     )
-    v2_labelled = _int(
-        audit.get(
-            "v2_labelled_tasks",
-            sum(1 for t in bucket.tasks if _int(t.get("classifier_version")) >= 2),
-        )
-    )
+    v2_labelled = _resolve_v2_labelled(audit, bucket.tasks)
     unattr = _int(
         audit.get(
             "unattributed_tasks",
             sum(1 for t in bucket.tasks if str(t.get("project_bucket", "")) == "unattributed"),
         )
     )
+    qv_tasks = audit.get("question_version_tasks")
+    ft_tasks = audit.get("friction_target_tasks")
     judges = bucket.sidecar_judges
     if judges:
         sj_calls = sum(_int(j.get("calls", 1)) for j in judges)
@@ -1465,7 +1526,15 @@ def _build_th12(
             "labelled_tasks": labelled,
             "labelled_rate": _rate(labelled, total_tasks),
             "v2_labelled_tasks": v2_labelled,
-            "v2_coverage_rate": _rate(v2_labelled, total_tasks),
+            "v2_coverage_rate": (
+                _rate(v2_labelled, total_tasks) if v2_labelled is not None else None
+            ),
+            "question_version_coverage_rate": (
+                _rate(_int(qv_tasks), total_tasks) if qv_tasks is not None else None
+            ),
+            "friction_target_coverage_rate": (
+                _rate(_int(ft_tasks), total_tasks) if ft_tasks is not None else None
+            ),
         },
         "attribution_integrity": {
             "unattributed_tasks": unattr,
@@ -1480,6 +1549,14 @@ def _build_th12(
             "fire_rate": _rate(sj_fires, sj_calls),
         },
     }
+    caveats: list[dict[str, Any]] = []
+    if v2_labelled is None and total_tasks > 0:
+        caveats.append(
+            _caveat(
+                "missing_classifier_provenance",
+                "Classifier version provenance was unavailable; v2 labeler coverage is unknown.",
+            )
+        )
     flagged = [
         {
             "judge_name": jev_actions.sanitize_text(str(j.get("judge_name", "unknown"))),
@@ -1491,7 +1568,7 @@ def _build_th12(
         if _int(j.get("calls", 1)) > 0
         and _int(j.get("fire_count", 1 if _bool(j.get("fired")) else 0)) == 0
     ][:MAX_FLAGGED_EXAMPLES]
-    return tables, flagged, []
+    return tables, flagged, caveats
 
 
 type _ThemeBuilderFn = Callable[

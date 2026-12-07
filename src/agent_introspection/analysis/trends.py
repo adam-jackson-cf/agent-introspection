@@ -81,11 +81,40 @@ def theil_sen_slope(xs: Sequence[float], ys: Sequence[float]) -> float:
     return round(statistics.median(slopes), 8)
 
 
+def _finite_nonneg(value: Any) -> float:
+    if isinstance(value, bool) or value is None:
+        return 0.0
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return parsed if math.isfinite(parsed) and parsed > 0.0 else 0.0
+
+
+def _is_non_integer_number(value: Any) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(parsed) and abs(parsed - round(parsed)) > 1e-9
+
+
 def _point_tasks(point: Mapping[str, Any]) -> int:
-    raw = point.get("tasks", point.get("denominator", 0))
-    if raw is None:
+    raw = point.get("tasks")
+    if raw is not None:
+        return max(0, int(raw))
+    den = point.get("denominator", 0)
+    if den is None:
         return 0
-    return max(0, int(raw))
+    return max(0, int(den))
+
+
+def _point_is_active(point: Mapping[str, Any]) -> bool:
+    if "tasks" in point and point["tasks"] is not None:
+        return _point_tasks(point) > 0
+    return _finite_nonneg(point.get("denominator")) > 0.0
 
 
 def _point_date(point: Mapping[str, Any]) -> str:
@@ -104,7 +133,7 @@ def select_active_day_windows(
     """Select recent and prior windows from active days (`tasks > 0`) only."""
     if recent_days < 1 or prior_days < 1:
         raise ValueError("recent_days and prior_days must be >= 1")
-    active = [pt for pt in daily_points if _point_tasks(pt) > 0 and _point_date(pt)]
+    active = [pt for pt in daily_points if _point_is_active(pt) and _point_date(pt)]
     active.sort(key=_point_date)
     recent = active[-recent_days:]
     before_recent = active[:-recent_days] if len(active) > recent_days else []
@@ -130,7 +159,7 @@ def _select_calendar_windows(
     recent: list[Mapping[str, Any]] = []
     prior: list[Mapping[str, Any]] = []
     for iso_day, pt in dated:
-        if _point_tasks(pt) <= 0:
+        if not _point_is_active(pt):
             continue
         day = dt.date.fromisoformat(iso_day)
         if recent_start <= day <= end_day:
@@ -166,6 +195,24 @@ def align_regime_markers(
     return aligned
 
 
+def _resolve_weight_kind(points: Sequence[Mapping[str, Any]], weight_kind: str) -> str:
+    if weight_kind in {"counts", "continuous"}:
+        return weight_kind
+    if weight_kind != "auto":
+        raise ValueError("weight_kind must be 'auto', 'counts', or 'continuous'")
+    for pt in points:
+        if str(pt.get("weight_kind") or "") == "continuous":
+            return "continuous"
+        if _is_non_integer_number(pt.get("denominator")):
+            return "continuous"
+        if any(
+            _is_non_integer_number(pt.get(key))
+            for key in ("numerator", "count", "events", "successes")
+        ):
+            return "continuous"
+    return "counts"
+
+
 def _point_rate_counts(point: Mapping[str, Any]) -> tuple[int, int]:
     den = max(0, int(point.get("denominator", _point_tasks(point))))
     if den <= 0:
@@ -181,10 +228,61 @@ def _point_rate_counts(point: Mapping[str, Any]) -> tuple[int, int]:
     return (0, den)
 
 
-def _point_metric_value(point: Mapping[str, Any], metric_kind: str) -> float:
+def _point_rate_floats(point: Mapping[str, Any]) -> tuple[float, float]:
+    den = _finite_nonneg(point.get("denominator", point.get("tasks", 0.0)))
+    if den <= 0.0:
+        return (0.0, 0.0)
+    for key in ("numerator", "count", "events", "successes"):
+        if key in point and point[key] is not None:
+            num = _finite_nonneg(point[key])
+            return (min(num, den), den)
+    rate = point.get("rate")
+    if rate is not None and math.isfinite(float(rate)):
+        clamped = max(0.0, min(1.0, float(rate)))
+        return (clamped * den, den)
+    return (0.0, den)
+
+
+def weighted_ratio_interval(
+    pairs: Sequence[tuple[float, float]],
+    *,
+    z: float = 1.959963984540054,
+) -> tuple[float | None, float | None]:
+    """Scale-invariant 95% normal-approx CI for a weighted ratio `sum(num) / sum(den)`."""
+    positive = [(num, den) for num, den in pairs if den > 0.0]
+    n = len(positive)
+    total_den = sum(den for _, den in positive)
+    if n < 2 or total_den <= 0.0:
+        return (None, None)
+    p_hat = max(0.0, min(1.0, sum(num for num, _ in positive) / total_den))
+    ss_res = sum((num - p_hat * den) ** 2 for num, den in positive)
+    var = (n * ss_res) / ((n - 1) * (total_den * total_den))
+    se = math.sqrt(max(0.0, var))
+    return (max(0.0, p_hat - z * se), min(1.0, p_hat + z * se))
+
+
+def _intervals_overlap(
+    first: tuple[float | None, float | None],
+    second: tuple[float | None, float | None],
+) -> bool | None:
+    r_lo, r_hi = first
+    p_lo, p_hi = second
+    if r_lo is None or r_hi is None or p_lo is None or p_hi is None:
+        return None
+    return not (r_lo > p_hi or p_lo > r_hi)
+
+
+def _point_metric_value(
+    point: Mapping[str, Any],
+    metric_kind: str,
+    weight_kind: str = "counts",
+) -> float:
     if metric_kind == "rate":
         for key in ("numerator", "count", "events", "successes"):
             if key in point and point[key] is not None:
+                if weight_kind == "continuous":
+                    num_f, den_f = _point_rate_floats(point)
+                    return num_f / den_f if den_f > 0.0 else 0.0
                 num, den = _point_rate_counts(point)
                 return num / den if den > 0 else 0.0
         rate = point.get("rate")
@@ -202,30 +300,44 @@ def _window_summary(
     recent: Sequence[Mapping[str, Any]],
     prior: Sequence[Mapping[str, Any]],
     metric_kind: str,
+    weight_kind: str = "counts",
 ) -> tuple[float | None, float | None, bool | None]:
     if not recent or not prior:
         return (None, None, None)
     if metric_kind == "rate":
-        r_num = sum(_point_rate_counts(pt)[0] for pt in recent)
-        r_den = sum(_point_rate_counts(pt)[1] for pt in recent)
-        p_num = sum(_point_rate_counts(pt)[0] for pt in prior)
-        p_den = sum(_point_rate_counts(pt)[1] for pt in prior)
-        if r_den <= 0 or p_den <= 0:
+        if weight_kind == "continuous":
+            r_pairs = [_point_rate_floats(pt) for pt in recent]
+            p_pairs = [_point_rate_floats(pt) for pt in prior]
+            r_num = sum(num for num, _ in r_pairs)
+            r_den = sum(den for _, den in r_pairs)
+            p_num = sum(num for num, _ in p_pairs)
+            p_den = sum(den for _, den in p_pairs)
+            if r_den <= 0.0 or p_den <= 0.0:
+                return (None, None, None)
+            overlap = _intervals_overlap(
+                weighted_ratio_interval(r_pairs),
+                weighted_ratio_interval(p_pairs),
+            )
+            return (r_num / r_den, p_num / p_den, overlap)
+        r_num_i = sum(_point_rate_counts(pt)[0] for pt in recent)
+        r_den_i = sum(_point_rate_counts(pt)[1] for pt in recent)
+        p_num_i = sum(_point_rate_counts(pt)[0] for pt in prior)
+        p_den_i = sum(_point_rate_counts(pt)[1] for pt in prior)
+        if r_den_i <= 0 or p_den_i <= 0:
             return (None, None, None)
-        r_lo, r_hi = wilson_interval(r_num, r_den)
-        p_lo, p_hi = wilson_interval(p_num, p_den)
-        overlap = (
-            not (r_lo > p_hi or p_lo > r_hi)
-            if r_lo is not None and r_hi is not None and p_lo is not None and p_hi is not None
-            else None
+        overlap = _intervals_overlap(
+            wilson_interval(r_num_i, r_den_i),
+            wilson_interval(p_num_i, p_den_i),
         )
-        return (r_num / r_den, p_num / p_den, overlap)
+        return (r_num_i / r_den_i, p_num_i / p_den_i, overlap)
 
     def _weighted_mean(points: Sequence[Mapping[str, Any]]) -> float | None:
         total_w = sum(_point_tasks(pt) for pt in points)
         if total_w <= 0:
             return None
-        weighted_sum = sum(_point_metric_value(pt, metric_kind) * _point_tasks(pt) for pt in points)
+        weighted_sum = sum(
+            _point_metric_value(pt, metric_kind, weight_kind) * _point_tasks(pt) for pt in points
+        )
         return weighted_sum / total_w
 
     return (_weighted_mean(recent), _weighted_mean(prior), None)
@@ -309,12 +421,13 @@ def _classify_continuous_state(
 def _series_trend_stats(
     ordered_points: Sequence[Mapping[str, Any]],
     metric_kind: str,
+    weight_kind: str = "counts",
 ) -> tuple[float, dict[str, float]]:
     if not ordered_points:
         return 0.0, {"s_stat": 0.0, "z_score": 0.0, "p_value": 1.0, "tau": 0.0}
     origin = dt.date.fromisoformat(_point_date(ordered_points[0]))
     xs = [float((dt.date.fromisoformat(_point_date(pt)) - origin).days) for pt in ordered_points]
-    ys = [_point_metric_value(pt, metric_kind) for pt in ordered_points]
+    ys = [_point_metric_value(pt, metric_kind, weight_kind) for pt in ordered_points]
     return theil_sen_slope(xs, ys), mann_kendall_test(ys)
 
 
@@ -323,18 +436,18 @@ def _resolve_trend_state(
     prior_win: Sequence[Mapping[str, Any]],
     summary: tuple[float | None, float | None, bool | None],
     mk: Mapping[str, float],
-    options: tuple[str, bool],
+    options: tuple[str, bool, str],
 ) -> str:
-    metric_kind, lower_is_better = options
+    metric_kind, lower_is_better, weight_kind = options
     recent_rate, prior_rate, wilson_overlap = summary
     if recent_rate is None or prior_rate is None:
         return "insufficient_history"
     prior_bad_series = [
-        _to_badness(_point_metric_value(pt, metric_kind), metric_kind, lower_is_better)
+        _to_badness(_point_metric_value(pt, metric_kind, weight_kind), metric_kind, lower_is_better)
         for pt in prior_win
     ]
     recent_bad_series = [
-        _to_badness(_point_metric_value(pt, metric_kind), metric_kind, lower_is_better)
+        _to_badness(_point_metric_value(pt, metric_kind, weight_kind), metric_kind, lower_is_better)
         for pt in recent_win
     ]
     if _is_episodic_spike(prior_bad_series, recent_bad_series, metric_kind):
@@ -353,6 +466,7 @@ def classify_trend(  # noqa: PLR0913
     daily_points: Sequence[Mapping[str, Any]],
     *,
     metric_kind: str = "rate",
+    weight_kind: str = "auto",
     lower_is_better: bool = True,
     window_mode: str = "calendar",
     recent_days: int = 14,
@@ -362,6 +476,8 @@ def classify_trend(  # noqa: PLR0913
     """Classify an AE-19 longitudinal trend and route priority deterministically."""
     if window_mode not in {"calendar", "active_days"}:
         raise ValueError("window_mode must be 'calendar' or 'active_days'")
+    if weight_kind not in {"auto", "counts", "continuous"}:
+        raise ValueError("weight_kind must be 'auto', 'counts', or 'continuous'")
     if recent_days < 1 or prior_days < 1:
         raise ValueError("recent_days and prior_days must be >= 1")
 
@@ -377,9 +493,12 @@ def classify_trend(  # noqa: PLR0913
     ordered = [*prior_win, *recent_win]
     active_days = len(ordered)
     total_tasks = sum(_point_tasks(pt) for pt in ordered)
-    summary = _window_summary(recent_win, prior_win, metric_kind)
+    resolved_weight = (
+        _resolve_weight_kind(ordered, weight_kind) if metric_kind == "rate" else "counts"
+    )
+    summary = _window_summary(recent_win, prior_win, metric_kind, resolved_weight)
     recent_rate, prior_rate, wilson_overlap = summary
-    slope, mk = _series_trend_stats(ordered, metric_kind)
+    slope, mk = _series_trend_stats(ordered, metric_kind, resolved_weight)
     aligned_markers = (
         align_regime_markers(
             regime_markers,
@@ -399,7 +518,11 @@ def classify_trend(  # noqa: PLR0913
         state = "insufficient_history"
     else:
         state = _resolve_trend_state(
-            recent_win, prior_win, summary, mk, (metric_kind, lower_is_better)
+            recent_win,
+            prior_win,
+            summary,
+            mk,
+            (metric_kind, lower_is_better, resolved_weight),
         )
 
     return {

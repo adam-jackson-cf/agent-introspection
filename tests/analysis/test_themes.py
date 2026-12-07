@@ -537,3 +537,108 @@ def test_sparse_code_bucket_emits_caveats_and_uses_task_fallbacks() -> None:
     }
     assert th11_cats["env_missing"] == 2
     assert by_id["TH-12"]["deterministic_tables"]["sidecar_judges"]["calls"] == 3
+    th12_cov = by_id["TH-12"]["deterministic_tables"]["labeler_v2_coverage"]
+    assert th12_cov["v2_labelled_tasks"] is None
+    assert th12_cov["v2_coverage_rate"] is None
+    assert any(c["code"] == "missing_classifier_provenance" for c in by_id["TH-12"]["data_caveats"])
+
+
+def test_th09_fractional_spend_and_th12_provenance_variants() -> None:
+    from agent_introspection.analysis import trends
+
+    start = date(2026, 9, 1)
+    spend_tasks: list[dict[str, Any]] = []
+    for day_idx in range(40):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        if day_idx < 26:
+            spend_tasks.append({
+                "task_id": f"e-{day_idx}",
+                "start_day": day,
+                "cost_usd": 0.10,
+                "errored": 1,
+            })
+            spend_tasks.append({
+                "task_id": f"c-{day_idx}",
+                "start_day": day,
+                "cost_usd": 0.30,
+                "errored": 0,
+            })
+        else:
+            spend_tasks.append({
+                "task_id": f"e1-{day_idx}",
+                "start_day": day,
+                "cost_usd": 0.20,
+                "errored": 1,
+            })
+            spend_tasks.append({
+                "task_id": f"e2-{day_idx}",
+                "start_day": day,
+                "cost_usd": 0.20,
+                "errored": 1,
+            })
+
+    bucket = themes.BucketData(project_bucket="demo", tasks=spend_tasks)
+    pkt_default = themes.build_theme_packet("TH-09", bucket)
+    assert pkt_default["ae19_gate"]["trend_state"] == "worsening_emerging"
+    assert pkt_default["ae19_gate"]["rate_ratio"] == pytest.approx(3.6)
+    assert pkt_default["ae19_gate"]["active_days"] == 40
+    assert pkt_default["ae19_gate"]["total_tasks"] == 80
+
+    def _active_gate(
+        daily_points: Sequence[Mapping[str, Any]],
+        *,
+        lower_is_better: bool = True,
+        regime_markers: Sequence[Mapping[str, Any]] = (),
+        recent_days: int = themes.DEFAULT_RECENT_DAYS,
+        baseline_days: int = themes.DEFAULT_BASELINE_DAYS,
+    ) -> dict[str, Any]:
+        return trends.classify_trend(
+            daily_points,
+            lower_is_better=lower_is_better,
+            window_mode="active_days",
+            recent_days=recent_days,
+            prior_days=baseline_days,
+            regime_markers=regime_markers,
+        )
+
+    pkt_trends = themes.build_theme_packet("TH-09", bucket, trend_gate=_active_gate)
+    assert pkt_trends["ae19_gate"]["trend_state"] == "worsening_emerging"
+    assert pkt_trends["ae19_gate"]["rate_ratio"] == pytest.approx(4.0)
+    assert pkt_trends["ae19_gate"]["wilson_overlap"] is False
+
+    # TH-12: known v1 tasks report exact 0.0% without missing-provenance caveat.
+    v1_pkt = themes.build_theme_packet(
+        "TH-12",
+        {
+            "project_bucket": "demo",
+            "tasks": [
+                {"task_id": "t1", "start_day": "2026-10-01", "labelled": 1, "classifier_version": 1}
+            ],
+        },
+    )
+    v1_cov = v1_pkt["deterministic_tables"]["labeler_v2_coverage"]
+    assert v1_cov["v2_labelled_tasks"] == 0
+    assert v1_cov["v2_coverage_rate"] == pytest.approx(0.0)
+    assert not any(c["code"] == "missing_classifier_provenance" for c in v1_pkt["data_caveats"])
+
+    # TH-12: real telemetry_audit reports v2, question_version, and friction_target rates.
+    audit_pkt = themes.build_theme_packet(
+        "TH-12",
+        {
+            "project_bucket": "demo",
+            "telemetry_audit": {
+                "total_tasks": 20,
+                "labelled_tasks": 20,
+                "v2_labelled_tasks": 15,
+                "question_version_tasks": 15,
+                "friction_target_tasks": 10,
+                "unattributed_tasks": 0,
+            },
+        },
+    )
+    audit_cov = audit_pkt["deterministic_tables"]["labeler_v2_coverage"]
+    assert audit_cov["v2_labelled_tasks"] == 15
+    assert audit_cov["v2_coverage_rate"] == pytest.approx(0.75)
+    assert audit_cov["question_version_coverage_rate"] == pytest.approx(0.75)
+    assert audit_cov["friction_target_coverage_rate"] == pytest.approx(0.5)
+    assert not any(c["code"] == "missing_classifier_provenance" for c in audit_pkt["data_caveats"])
