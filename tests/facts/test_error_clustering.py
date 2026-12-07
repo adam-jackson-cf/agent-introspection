@@ -395,6 +395,21 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("foo", "bar_argv"),
             'b"--token", b[REDACTED]]',
         ),
+        (
+            "docker login -u alice -p docker_short_pw99 registry.example.com failed",
+            ("docker_short_pw99",),
+            "-p [REDACTED] registry.example.com",
+        ),
+        (
+            "curl -u bob:curl_basic_pw88 https://api.example.com/v1 failed",
+            ("curl_basic_pw88",),
+            "-u bob:[REDACTED] https://api.example.com/v1",
+        ),
+        (
+            'curl --user "carol:curl_quoted_pw77" https://api.example.com/v1 failed',
+            ("curl_quoted_pw77",),
+            '--user "carol:[REDACTED]"',
+        ),
     ]
 
     records: list[ErrorRecord] = []
@@ -692,3 +707,45 @@ def test_p5_redacts_space_separated_credential_flag_values() -> None:
     next_flag = sanitize_exemplar("cmd --password-stdin --username alice failed")
     assert "--username" in next_flag
     assert "alice" in next_flag
+
+
+def test_facts_cluster_errors_cli_command() -> None:
+    import argparse
+
+    from agent_introspection.cli.facts import _cluster_errors
+
+    seen_sql: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        seen_sql.append(sql)
+        rows = [
+            {
+                "failure_signature": "docker login -u alice -p secretpw123 failed",
+                "command_head": "docker",
+                "error_category": "other_error",
+                "harness": "codex",
+                "project_bucket": "app",
+                "n": 3,
+            },
+            {
+                "failure_signature": "docker login -u bob -p secretpw456 failed",
+                "command_head": "docker",
+                "error_category": "other_error",
+                "harness": "codex",
+                "project_bucket": "app",
+                "n": 2,
+            },
+        ]
+        return "\n".join(json.dumps(r) for r in rows)
+
+    args = argparse.Namespace(
+        days=14, min_count=2, max_clusters=10, threshold=0.55, all_categories=False
+    )
+    summary = _cluster_errors(args, fake_run)
+    assert summary["total_events"] == 5
+    assert len(summary["clusters"]) == 1
+    serialized = json.dumps(summary)
+    assert "secretpw123" not in serialized
+    assert "secretpw456" not in serialized
+    assert "INTERVAL 14 DAY" in seen_sql[0]
+    assert "error_category = 'other_error'" in seen_sql[0]

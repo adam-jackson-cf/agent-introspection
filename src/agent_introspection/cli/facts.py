@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any
 
 from agent_introspection import (
     classify,
+    error_clustering,
     evaluation,
     facts,
     facts_backup,
@@ -55,6 +57,7 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
             older_than_days=args.older_than_days,
         ),
         "restore": lambda: facts_backup.restore(run, Path(args.dir).expanduser()),
+        "cluster-errors": lambda: _cluster_errors(args, run),
     }
     return handlers[args.facts_command]()
 
@@ -78,6 +81,39 @@ def _findings(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
         return findings.refresh(run, connection)
     finally:
         connection.close()
+
+
+def _cluster_errors(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
+    days = max(1, int(args.days))
+    category_filter = "" if args.all_categories else "AND error_category = 'other_error'"
+    sql = (
+        "SELECT failure_signature, command_head, error_category, harness, project_bucket, "
+        "toUInt64(count()) AS n "
+        f"FROM {facts.DATABASE}.tool_calls_snapshot "
+        f"WHERE outcome IN ('failed', 'policy_blocked') AND failure_signature != '' "
+        f"AND ts >= now64(9) - INTERVAL {days} DAY {category_filter} "
+        "GROUP BY failure_signature, command_head, error_category, harness, project_bucket "
+        "FORMAT JSONEachRow"
+    )
+    records = [
+        error_clustering.ErrorRecord(
+            signature=str(row.get("failure_signature") or ""),
+            count=int(row.get("n") or 1),
+            command_head=str(row.get("command_head") or ""),
+            error_category=str(row.get("error_category") or "other_error"),
+            harness=str(row.get("harness") or ""),
+            project_bucket=str(row.get("project_bucket") or ""),
+        )
+        for line in run(sql).splitlines()
+        if line.strip()
+        for row in (json.loads(line),)
+    ]
+    return error_clustering.summarize_error_clusters(
+        records,
+        similarity_threshold=float(args.threshold),
+        min_cluster_count=int(args.min_count),
+        max_clusters=int(args.max_clusters),
+    )
 
 
 def _labels(
@@ -194,6 +230,20 @@ def add_facts_parser(commands: Any) -> None:
         required=True,
         help="source backup directory containing manifest.json",
     )
+    cluster_parser = facts_parser.add_parser(
+        "cluster-errors", help="cluster sanitized tool failure signatures locally"
+    )
+    cluster_parser.add_argument("--days", type=int, default=30)
+    cluster_parser.add_argument(
+        "--min-count", type=int, default=error_clustering.DEFAULT_MIN_CLUSTER_COUNT
+    )
+    cluster_parser.add_argument(
+        "--max-clusters", type=int, default=error_clustering.DEFAULT_MAX_CLUSTERS
+    )
+    cluster_parser.add_argument(
+        "--threshold", type=float, default=error_clustering.DEFAULT_SIMILARITY_THRESHOLD
+    )
+    cluster_parser.add_argument("--all-categories", action="store_true")
 
 
 def add_spool_parser(commands: Any) -> None:

@@ -104,6 +104,21 @@ _ARGV_FLAG_SECRET_RE = re.compile(
     + r"[A-Za-z0-9_.-]*(?<![-_]stdin)[\"']\s*,\s*b?)"
     + r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$))"
 )
+_SHORT_PASS_FLAG_RE = re.compile(
+    r"(?i)((?<![A-Za-z0-9_.-])(?:docker\s+login|podman\s+login|mysql|mariadb|redis-cli)"
+    r"\b[^\n;|&]*?\s+(?:-p|-a)(?:\s+|=))" + _CRED_VALUE_RE
+)
+_BASIC_USER_QUOTED_RE = re.compile(
+    r"((?<![A-Za-z0-9_.-])(?:-u|--user)(?:\s+|=|[\"']\s*,\s*)(?:\"[^\s:\"]+:))"
+    r"[^\"\\]*(?:\\.[^\"\\]*)*(?=\"|$)|"
+    r"((?<![A-Za-z0-9_.-])(?:-u|--user)(?:\s+|=|[\"']\s*,\s*)(?:'[^\s:']+:))"
+    r"[^'\\]*(?:\\.[^'\\]*)*(?='|$)",
+    re.IGNORECASE,
+)
+_BASIC_USER_UNQUOTED_RE = re.compile(
+    r"(?i)((?<![A-Za-z0-9_.-])(?:-u|--user)(?:\s+|=)[^\s:\"'`]+:)"
+    r"[^\s]+(?<![.,;)\"'}])"
+)
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
     r"\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
@@ -232,11 +247,19 @@ def _collapse_whitespace(text: str) -> str:
     return _WHITESPACE_RE.sub(" ", text).strip()
 
 
+def _redact_basic_user_quoted(match: re.Match[str]) -> str:
+    prefix = match.group(1) or match.group(2) or ""
+    return f"{prefix}[REDACTED]"
+
+
 def _redact_core_secrets(text: str) -> str:
     redacted = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
     redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", redacted)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _ARGV_FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _SHORT_PASS_FLAG_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _BASIC_USER_QUOTED_RE.sub(_redact_basic_user_quoted, redacted)
+    redacted = _BASIC_USER_UNQUOTED_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _PREFIXED_SECRET_RE.sub("[REDACTED]", redacted)
