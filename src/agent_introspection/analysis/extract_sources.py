@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_introspection.analysis import git_extract, jev_actions, scope as analysis_scope
+from agent_introspection.analysis import git_extract, jev_actions, scope
 
 
 class GitExtractorFn(Protocol):
@@ -32,8 +32,8 @@ class Ae18ExtractorFn(Protocol):
         until: str | None = None,
         project_bucket: str = "",
     ) -> tuple[
-        tuple[analysis_scope.RepoBaselineSnapshot, ...],
-        tuple[analysis_scope.GateChangepoint, ...],
+        tuple[scope.RepoBaselineSnapshot, ...],
+        tuple[scope.GateChangepoint, ...],
     ]: ...
 
 
@@ -42,7 +42,7 @@ class ExtractDeps:
     """Injectable external-source collaborators for Stage 1 extraction."""
 
     git_extractor: GitExtractorFn = git_extract.extract_repo_commits
-    ae18_extractor: Ae18ExtractorFn = analysis_scope.extract_ae18_timeline
+    ae18_extractor: Ae18ExtractorFn = scope.extract_ae18_timeline
     home_dir: Path | None = None
     now_fn: Callable[[], float] | None = None
 
@@ -75,7 +75,7 @@ def scope_study(
     include_history: bool = True,
 ) -> dict[str, Any]:
     """Stage 0 scoping: inventory project buckets, assign tiers, and extract AE-18 baselines."""
-    manifest = analysis_scope.build_study_manifest(
+    manifest = scope.build_study_manifest(
         run,
         search_roots=search_roots,
         overrides_path=overrides_path,

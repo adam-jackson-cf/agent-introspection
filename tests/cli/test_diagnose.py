@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import classify, diagnose, facts
-from agent_introspection.analysis import scope as analysis_scope, study, themes
+from agent_introspection.analysis import scope, study, themes
 from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
 from tests.support.cli_config import clickhouse_machine, config_file
 
@@ -1098,7 +1098,7 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(tmp_path: Path) -
             "test_deltas": [],
         }
 
-    snap = analysis_scope.RepoBaselineSnapshot(
+    snap = scope.RepoBaselineSnapshot(
         project_bucket="demo-repo",
         commit_sha="bbb222",
         commit_ts="2026-11-02T12:00:00Z",
@@ -1107,7 +1107,7 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(tmp_path: Path) -
         governance_files={"AGENTS.md": 512},
         total_governance_bytes=512,
     )
-    cp = analysis_scope.GateChangepoint(
+    cp = scope.GateChangepoint(
         commit_sha="aaa111",
         commit_ts="2026-11-01T10:00:00Z",
         subject="Add AGENTS.md from /Users/alice/demo",
