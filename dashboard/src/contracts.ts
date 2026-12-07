@@ -28,11 +28,11 @@ export const snapToUtcDays = <W extends { start: string; end: string }>(
   const startMs = Date.parse(window.start);
   const endMs = Date.parse(window.end);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return window;
-  return {
-    ...window,
-    start: new Date(Math.floor(startMs / day) * day).toISOString(),
-    end: new Date(Math.ceil(endMs / day) * day).toISOString(),
-  };
+  const start = new Date(Math.floor(startMs / day) * day).toISOString();
+  const end = new Date(Math.ceil(endMs / day) * day).toISOString();
+  return start === window.start && end === window.end
+    ? window
+    : { ...window, start, end };
 };
 
 export const DETAIL_PATHS = ["pipeline/coverage"] as const;

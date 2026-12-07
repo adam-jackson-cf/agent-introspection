@@ -298,6 +298,9 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       start: "2026-09-24T00:00:00.000Z",
       end: "2026-10-02T00:00:00.000Z",
     });
+    const snapped = clampFiltersForView(WEEK, "overview");
+    expect(clampFiltersForView(snapped, "overview")).toBe(snapped);
+    expect(clampFiltersForView(snapped, "cost")).toBe(snapped);
   });
 
   test("matchingView rejects responses with different bucket, class, or window_mode", () => {
