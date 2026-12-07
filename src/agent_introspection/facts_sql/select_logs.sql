@@ -192,7 +192,7 @@ WHERE harness IN ({services})
         'codex.sse_event', 'codex.tool_result', 'codex.tool_decision',
         'codex.sandbox_outcome', 'codex.agent_communication', 'codex.user_prompt',
         'api_request', 'tool_result', 'tool_decision',
-        'api_error', 'api_retries_exhausted', 'user_prompt',
+        'api_error', 'api_retries_exhausted', 'user_prompt', 'compaction',
         'omp.user_prompt', 'agy.user_prompt'
     )
     AND ({window})
