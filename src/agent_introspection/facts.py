@@ -956,6 +956,19 @@ def rollup_archive_diagnostics_view_sql() -> str:
     sql = sql.replace(header, archive_header, 1)
     for view in ROLLUP_ARCHIVE_VIEWS:
         sql = sql.replace(f"{DATABASE}.{view}_snapshot", f"{DATABASE}.{view}_archive")
+    # Exclude D+1 spillover tasks from `tasks` (and therefore session-hygiene and clone stats)
+    # while keeping them in `task_windows` for midnight-crossing Codex child anti-joins.
+    tasks_from = f"        FROM {DATABASE}.task_outcomes_archive\n    ),\n    task_windows AS ("
+    if tasks_from not in sql:
+        raise FactsError("005_diagnostics.sql missing expected tasks CTE before task_windows")
+    hygiene_cutoff = "toDateTime64(addDays(toDate({hygiene_end:String}), 1), 9, 'UTC')"
+    tasks_filtered = (
+        f"        FROM {DATABASE}.task_outcomes_archive\n"
+        f"        WHERE start_ts < {hygiene_cutoff}\n"
+        "    ),\n"
+        "    task_windows AS ("
+    )
+    sql = sql.replace(tasks_from, tasks_filtered, 1)
     return _SESSION_BUCKETS_REF.sub(f"{DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}", sql)
 
 
@@ -1025,7 +1038,7 @@ def _rollup_archive_drop_day_statements(day: date) -> list[str]:
 def _rollup_archive_insert_day_statement(day: date, ctx_filters: str) -> str:
     day_str = day.isoformat()
     select = _ROLLUP_SELECT.format(
-        source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
+        source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}(hygiene_end = '{day_str}')",
         where_clause=f"WHERE toDate(start_ts, 'UTC') = toDate('{day_str}')",
         rollup_date_filter=f"date = toDate('{day_str}')",
     )
@@ -1391,6 +1404,18 @@ def refresh_view(
         raise FactsError(f"refresh of {name} failed: {exc}") from exc
 
 
+def _snapshot_plan_deps(
+    snapshot: Snapshot, part: int, by_view: dict[str, Snapshot]
+) -> tuple[str, ...]:
+    upstreams = snapshot.upstream_views()
+    if len(upstreams) <= 1:
+        return tuple(snapshot_refreshers(by_view[u])[part] for u in upstreams)
+    deps: list[str] = []
+    for upstream in upstreams:
+        deps.extend(snapshot_refreshers(by_view[upstream]))
+    return tuple(deps)
+
+
 def refresh_plan() -> list[tuple[str, tuple[str, ...]]]:
     plan: list[tuple[str, tuple[str, ...]]] = [
         (loader.name, ()) for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE
@@ -1401,13 +1426,15 @@ def refresh_plan() -> list[tuple[str, tuple[str, ...]]]:
     primary = [s for s in SNAPSHOTS if len(s.upstream_views()) <= 1]
     composite = [s for s in SNAPSHOTS if len(s.upstream_views()) > 1]
     for part, snapshot in itertools.product((0, 1), primary):
-        deps = tuple(snapshot_refreshers(by_view[u])[part] for u in snapshot.upstream_views())
-        plan.append((snapshot_refreshers(snapshot)[part], deps))
+        plan.append((
+            snapshot_refreshers(snapshot)[part],
+            _snapshot_plan_deps(snapshot, part, by_view),
+        ))
     for part, snapshot in itertools.product((0, 1), composite):
-        deps = tuple(
-            name for u in snapshot.upstream_views() for name in snapshot_refreshers(by_view[u])
-        )
-        plan.append((snapshot_refreshers(snapshot)[part], deps))
+        plan.append((
+            snapshot_refreshers(snapshot)[part],
+            _snapshot_plan_deps(snapshot, part, by_view),
+        ))
     for refresher in ROLLUP_REFRESHERS:
         plan.append((refresher.name, refresher.depends_on))
     return plan
