@@ -1256,12 +1256,12 @@ SELECT
             (pb_wd, pb_tb, pb_rk, pb_sb) -> multiIf(
                 pb_wd != '' AND NOT startsWith(pb_wd, 'scratch:'), pb_wd,
                 arrayFirst(b -> NOT startsWith(b, 'scratch:'), pb_tb) != '', arrayFirst(b -> NOT startsWith(b, 'scratch:'), pb_tb),
-                pb_rk != '' AND NOT startsWith(pb_rk, 'scratch:'), pb_rk,
                 pb_sb != '' AND pb_sb != 'unattributed' AND NOT startsWith(pb_sb, 'scratch:'), pb_sb,
+                pb_rk != '' AND NOT startsWith(pb_rk, 'scratch:'), pb_rk,
                 pb_wd != '', pb_wd,
                 arrayElement(pb_tb, 1) != '', arrayElement(pb_tb, 1),
-                pb_rk != '', pb_rk,
                 pb_sb != '' AND pb_sb != 'unattributed', pb_sb,
+                pb_rk != '', pb_rk,
                 'unattributed'
             ),
             [{pb_tool_workdir}],
