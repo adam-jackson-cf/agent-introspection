@@ -3,6 +3,7 @@ import {
   HARNESSES,
   LONG_RANGE_VIEWS,
   WINDOW_MODES,
+  isProjectBucket,
   snapToUtcDays,
   type BucketClass,
   type FacetsResponse,
@@ -45,8 +46,6 @@ export const supportsLongRange = (pathOrView: string): boolean =>
 
 export const presetsForView = (pathOrView: string): Record<string, number> =>
   supportsLongRange(pathOrView) ? PRESETS : STANDARD_PRESETS;
-
-const PROJECT_BUCKET_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
 
 const iso = (date: Date) => date.toISOString().replace(/\.\d{3}Z$/, ".000Z");
 export const lastDays = (days: number): Pick<Filters, "start" | "end"> => {
@@ -116,7 +115,7 @@ const readBucketClass = (query: URLSearchParams): BucketClass | undefined => {
 
 const readProjectBucket = (query: URLSearchParams): string | undefined => {
   const value = query.get("project_bucket") ?? "";
-  return PROJECT_BUCKET_PATTERN.test(value) ? value : undefined;
+  return isProjectBucket(value) ? value : undefined;
 };
 
 const readScope = (

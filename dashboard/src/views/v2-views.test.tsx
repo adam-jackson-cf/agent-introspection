@@ -550,6 +550,22 @@ describe("Two-level navigation and filter bar", () => {
       />,
     );
     expect(rawViewHtml).toContain("Last 90 days");
+
+    const pipelineHtml = renderToStaticMarkup(
+      <FilterBar
+        viewId="pipeline"
+        filters={{ ...baseFilters, project_bucket: "agent-introspection" }}
+        harnesses={["claude-code", "oh-my-pi"]}
+        facets={facets}
+        custom={false}
+        setCustom={() => {}}
+        setRange={() => {}}
+        change={() => {}}
+      />,
+    );
+    expect(pipelineHtml).not.toContain('id="bucket-class"');
+    expect(pipelineHtml).not.toContain('id="project-bucket"');
+    expect(pipelineHtml).toContain('data-scope="unbucketed"');
     expect(rawViewHtml).not.toContain("Last 180 days");
     expect(rawViewHtml).not.toContain("All time");
 

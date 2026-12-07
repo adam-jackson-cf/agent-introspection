@@ -7,6 +7,7 @@ import {
   VIEW_IDS,
   UNBUCKETED_VIEWS,
   WINDOW_MODES,
+  isProjectBucket,
   snapToUtcDays,
   type BucketClass,
   type BucketClassFacet,
@@ -66,7 +67,6 @@ const RAW_MAX_RANGE_DAYS = 92;
 const WHOLE_UTC_DAY_SNAP_DAYS = 1;
 const ROLLUP_MAX_RANGE_DAYS = 730 + WHOLE_UTC_DAY_SNAP_DAYS;
 const ROLLUP_VIEWS = LONG_RANGE_VIEWS;
-const PROJECT_BUCKET_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
 const REGISTRY_TTL_MS = 60_000;
 const SHARED_TTL_MS = 600_000;
 const CACHE_ENTRIES = 32;
@@ -165,8 +165,8 @@ function parseOptionalFilters(
 ): Pick<Filters, "project_bucket" | "bucket_class" | "window_mode"> | Response {
   const projectBucket = validateOptionalParam(
     url.searchParams.get("project_bucket") ?? "",
-    (value) => PROJECT_BUCKET_PATTERN.test(value),
-    "project_bucket must match ^[a-zA-Z0-9_.:/-]{1,80}$ when provided",
+    isProjectBucket,
+    "project_bucket must be 1-512 characters without control characters when provided",
   );
   if (projectBucket instanceof Response) return projectBucket;
   const bucketClass = validateOptionalParam(
@@ -476,7 +476,7 @@ export function createApp(
     const loaded =
       id === "pipeline"
         ? await (async () => {
-            const bound = params(filters);
+            const bound = params(viewScope(id, filters));
             const asOf = factsAsOf(null);
             const res = await pipelineData(query, reg, bound, withinSnapshots, {
               counts,

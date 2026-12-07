@@ -495,21 +495,15 @@ describe("dashboard v2 filters, facets, and views", () => {
       ),
     ).toMatchObject({ project_bucket: "agent-introspection/sub_1.0" });
 
-    // Unsafe bucket values must be rejected with 400 before any query runs
     expect(
-      parse(
-        `view=tools&start=${START}&end=${END}&project_bucket=foo' OR 1=1--`,
-      ),
-    ).toBeInstanceOf(Response);
+      parse(`view=tools&start=${START}&end=${END}&project_bucket=My Project`),
+    ).toMatchObject({ project_bucket: "My Project" });
     expect(
-      parse(`view=tools&start=${START}&end=${END}&project_bucket=has space`),
-    ).toBeInstanceOf(Response);
-    expect(
-      parse(`view=tools&start=${START}&end=${END}&project_bucket=bad;drop`),
+      parse(`view=tools&start=${START}&end=${END}&project_bucket=bad%0Abucket`),
     ).toBeInstanceOf(Response);
     expect(
       parse(
-        `view=tools&start=${START}&end=${END}&project_bucket=${"a".repeat(81)}`,
+        `view=tools&start=${START}&end=${END}&project_bucket=${"a".repeat(513)}`,
       ),
     ).toBeInstanceOf(Response);
     expect(
