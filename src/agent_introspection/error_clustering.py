@@ -70,7 +70,9 @@ _PEM_PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
     re.DOTALL | re.IGNORECASE,
 )
-_URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)[^\s/?#]+@")
+_URI_USERINFO_RE = re.compile(
+    r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)(?:[^\s/?#]+(@)|(?!\d+$)[^\s/?#@]+$)"
+)
 _CRED_KEYWORD_RE = (
     r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
@@ -275,7 +277,7 @@ def _redact_basic_user_quoted(match: re.Match[str]) -> str:
 
 def _redact_core_secrets(text: str) -> str:
     redacted = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
-    redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", redacted)
+    redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]\2", redacted)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _ARGV_FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _ARGV_SHORT_PASS_RE.sub(r"\1[REDACTED]", redacted)
