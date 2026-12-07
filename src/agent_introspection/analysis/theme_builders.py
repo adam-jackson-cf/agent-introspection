@@ -177,6 +177,18 @@ def is_delegating_task(task: Mapping[str, Any]) -> bool:
     return _int(task.get("delegations")) > 0 or _bool(task.get("has_delegation"))
 
 
+_NON_ASSISTANT_FRICTION_TARGETS: Final[frozenset[str]] = frozenset({
+    "environment_or_tooling",
+    "external_or_user",
+})
+
+
+def is_assistant_correction(task: Mapping[str, Any]) -> bool:
+    return _bool(task.get("corrected_next")) and (
+        str(task.get("friction_target_next") or "") not in _NON_ASSISTANT_FRICTION_TARGETS
+    )
+
+
 def parse_iso_utc(value: Any) -> float | None:
     if not isinstance(value, str):
         return None
@@ -732,8 +744,7 @@ def _build_th07(
             "rework_severity_next": _int(t.get("rework_severity_next")),
         }
         for t in bucket.tasks
-        if _bool(t.get("corrected_next"))
-        and str(t.get("friction_target_next") or "") != "environment_or_tooling"
+        if is_assistant_correction(t)
     ][:MAX_FLAGGED_EXAMPLES]
     return tables, flagged, []
 

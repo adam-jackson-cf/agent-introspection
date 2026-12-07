@@ -19,6 +19,7 @@ from agent_introspection.analysis.theme_builders import (
     _num,
     caveat as _caveat,
     gini_coefficient,
+    is_assistant_correction as _is_assistant_correction,
     is_delegating_task as _is_delegating_task,
     is_non_code_bucket as _is_non_code_bucket,
     sanitize_text,
@@ -534,13 +535,17 @@ def _th02_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
     return (1.0 if str(task.get("correction_kind_next", "")) == "ignored_instruction" else 0.0, 1.0)
 
 
-def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
-    corrected = task.get("corrected_next")
-    if corrected is None:
+def _th03_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
+    tool_calls = _int(task.get("tool_calls"))
+    if tool_calls <= 0:
         return (0.0, 0.0)
-    target = str(task.get("friction_target_next") or "")
-    hit = 1.0 if (_bool(corrected) and target != "environment_or_tooling") else 0.0
-    return (hit, 1.0)
+    return (float(_int(task.get("failed_tool_calls"))), float(tool_calls))
+
+
+def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
+    if task.get("corrected_next") is None:
+        return (0.0, 0.0)
+    return (1.0 if _is_assistant_correction(task) else 0.0, 1.0)
 
 
 def _th09_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
@@ -553,10 +558,7 @@ type _MetricPairFn = Callable[[Mapping[str, Any]], tuple[float, float]]
 _TASK_METRIC_EXTRACTORS: Final[dict[str, _MetricPairFn]] = {
     "TH-01": lambda t: (float(_int(t.get("abandoned_red_verify"))), 1.0),
     "TH-02": _th02_metric_pair,
-    "TH-03": lambda t: (
-        float(_int(t.get("failed_tool_calls"))),
-        float(max(1, _int(t.get("tool_calls")))),
-    ),
+    "TH-03": _th03_metric_pair,
     "TH-04": lambda t: (
         (0.0, 0.0) if _bool(t.get("is_subagent")) else (float(_int(t.get("errored"))), 1.0)
     ),
