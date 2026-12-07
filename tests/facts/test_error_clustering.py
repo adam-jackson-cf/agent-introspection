@@ -385,6 +385,16 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("hunter3secret_dash",),
             "--token [REDACTED] failed",
         ),
+        (
+            "CalledProcessError: Command ['docker', 'login', '--password', 'hunter2_argv'] failed",
+            ("hunter2_argv",),
+            "'--password', [REDACTED]]",
+        ),
+        (
+            'CalledProcessError: Command [b"cli", b"--token", b"foo\'bar_argv"] failed',
+            ("foo", "bar_argv"),
+            'b"--token", b[REDACTED]]',
+        ),
     ]
 
     records: list[ErrorRecord] = []
