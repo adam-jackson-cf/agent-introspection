@@ -154,6 +154,68 @@ def normalize_extract_telemetry(
     return norm_windows, norm_events
 
 
+def _task_provenance(
+    tasks: Sequence[tuple[float, Mapping[str, Any]]], commit_epoch: float
+) -> dict[str, Any]:
+    started = [(start, task) for start, task in tasks if start <= commit_epoch]
+    _, task = max(started, key=lambda item: item[0]) if started else tasks[0]
+    return {
+        "harness": str(task.get("harness") or ""),
+        "model": str(task.get("model") or ""),
+        "effort": str(task.get("effort") or ""),
+        "post_compaction": any(_as_int(t.get("compactions")) > 0 for _, t in started),
+    }
+
+
+def attach_task_provenance(
+    symbol_deltas: Sequence[Mapping[str, Any]],
+    task_rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    by_session: dict[str, list[tuple[float, Mapping[str, Any]]]] = defaultdict(list)
+    for row in task_rows:
+        session_id = str(row.get("session_id") or "")
+        try:
+            start = fault_linkage.parse_timestamp_utc(str(row.get("start_ts") or ""))
+        except ValueError:
+            continue
+        if session_id:
+            by_session[session_id].append((start, row))
+    for session_tasks in by_session.values():
+        session_tasks.sort(key=lambda item: item[0])
+    out: list[dict[str, Any]] = []
+    for delta in symbol_deltas:
+        tasks = by_session.get(str(delta.get("session_id") or ""))
+        if not tasks:
+            out.append(dict(delta))
+            continue
+        try:
+            commit_epoch = fault_linkage.parse_timestamp_utc(str(delta.get("commit_ts") or ""))
+        except ValueError:
+            out.append(dict(delta))
+            continue
+        out.append({**delta, **_task_provenance(tasks, commit_epoch)})
+    return out
+
+
+def _is_measured_test_delta(delta: Mapping[str, Any]) -> bool:
+    change_type = delta.get("change_type")
+    if change_type is None:
+        return True
+    before_missing = change_type != "created" and delta.get("before") is None
+    after_missing = change_type != "deleted" and delta.get("after") is None
+    return not (before_missing or after_missing)
+
+
+def split_measured_test_deltas(
+    test_deltas: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    measured: list[dict[str, Any]] = []
+    unmeasured: list[dict[str, Any]] = []
+    for delta in test_deltas:
+        (measured if _is_measured_test_delta(delta) else unmeasured).append(dict(delta))
+    return measured, unmeasured
+
+
 def _to_entity_changes(symbol_deltas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     entities: list[dict[str, Any]] = []
     for delta in symbol_deltas:
@@ -170,6 +232,10 @@ def _to_entity_changes(symbol_deltas: Sequence[Mapping[str, Any]]) -> list[dict[
             "cognitive_delta": cog_delta,
             "sloc_delta": sloc_delta,
             "session_id": str(delta.get("session_id") or ""),
+            "harness": str(delta.get("harness") or ""),
+            "model": str(delta.get("model") or ""),
+            "effort": str(delta.get("effort") or ""),
+            "post_compaction": bool(delta.get("post_compaction", False)),
             "commit_author_mode": str(delta.get("commit_author_mode") or "unmatched_commit"),
         })
     return entities

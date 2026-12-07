@@ -1139,20 +1139,18 @@ def _analyze_brace_body(
     end_idx: int,
     *,
     count_ternary: bool,
+    body_col: int | None = None,
 ) -> _BraceMetrics:
     metrics = _BraceMetrics()
     stack: list[bool] = []
     control_depth = 0
-    body_started = False
+    if body_col is None:
+        open_pos = code_lines[start_idx].find("{") if start_idx <= end_idx else -1
+        if open_pos < 0:
+            return metrics
+        body_col = open_pos + 1
     for idx in range(start_idx, end_idx + 1):
-        line = code_lines[idx]
-        if idx == start_idx and not body_started:
-            open_pos = line.find("{")
-            if open_pos >= 0:
-                body_started = True
-                line = line[open_pos + 1 :]
-        if not body_started:
-            continue
+        line = code_lines[idx][body_col:] if idx == start_idx else code_lines[idx]
         is_control = _score_brace_line(line, control_depth, metrics, count_ternary=count_ternary)
         pending_control = is_control
         for ch in line:
@@ -1198,9 +1196,15 @@ def _ts_build_symbol(
     comment_lines: Sequence[str],
     raw_lines: Sequence[str],
     header: tuple[str, str, int, int, int, bool],
+    expr_body: tuple[int, int] | None = None,
 ) -> SymbolMetrics:
     qname, kind, start_idx, end_idx, param_count, is_exported = header
-    body = _analyze_brace_body(code_lines, start_idx, end_idx, count_ternary=True)
+    if expr_body is None:
+        body = _analyze_brace_body(code_lines, start_idx, end_idx, count_ternary=True)
+    else:
+        body = _analyze_brace_body(
+            code_lines, expr_body[0], end_idx, count_ternary=True, body_col=expr_body[1]
+        )
     code_slice = code_lines[start_idx : end_idx + 1]
     comment_slice = comment_lines[start_idx : end_idx + 1]
     return SymbolMetrics(
@@ -1279,9 +1283,50 @@ def _ts_extract_class(
     return cls_sym, methods, end_idx
 
 
+_TS_EXPR_CONTINUE_END: Final = ("=>", "?", ":", "&&", "||", "??", "+", "-", "*", "/", ",", "=", "(")
+_TS_EXPR_CONTINUE_START: Final = ("?", ":", ".", "&&", "||", "??", "+", "-", "*", "/")
+
+
+def _find_arrow_body_start(code_lines: Sequence[str], start_idx: int) -> tuple[int, int]:
+    depth = 0
+    for idx in range(start_idx, len(code_lines)):
+        line = code_lines[idx]
+        for col, ch in enumerate(line):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif depth == 0 and line.startswith("=>", col):
+                return idx, col + 2
+    return start_idx, len(code_lines[start_idx])
+
+
+def _find_expression_end(code_lines: Sequence[str], start_idx: int, start_col: int) -> int:
+    depth = 0
+    last = len(code_lines) - 1
+    for idx in range(start_idx, last + 1):
+        line = code_lines[idx]
+        for ch in line[start_col:] if idx == start_idx else line:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == ";" and depth <= 0:
+                return idx
+        if depth > 0:
+            continue
+        tail = (line[start_col:] if idx == start_idx else line).strip()
+        if not tail or tail.endswith(_TS_EXPR_CONTINUE_END):
+            continue
+        nxt = next((s for j in range(idx + 1, last + 1) if (s := code_lines[j].strip())), "")
+        if not nxt.startswith(_TS_EXPR_CONTINUE_START):
+            return idx
+    return last
+
+
 def _ts_match_top_func(
     code_lines: Sequence[str], idx: int
-) -> tuple[str, int, bool, int | None] | None:
+) -> tuple[str, int, bool, tuple[int, int] | None] | None:
     sig, sig_end = _joined_signature(code_lines, idx)
     if sig.rstrip().endswith("=>") and sig_end + 1 < len(code_lines):
         sig_end += 1
@@ -1300,7 +1345,8 @@ def _ts_match_top_func(
         params = (
             expr_match.group(3) if expr_match.group(3) is not None else (expr_match.group(4) or "")
         )
-        return expr_match.group(2), _count_params(params), bool(expr_match.group(1)), sig_end
+        body_start = _find_arrow_body_start(code_lines, idx)
+        return expr_match.group(2), _count_params(params), bool(expr_match.group(1)), body_start
     return None
 
 
@@ -1326,11 +1372,11 @@ def _ts_extract_symbols(
                 continue
             fn_info = _ts_match_top_func(code_lines, idx)
             if fn_info is not None:
-                name, params, is_exported, expr_end = fn_info
+                name, params, is_exported, expr_body = fn_info
                 end_idx = (
                     _find_signature_block_end(code_lines, idx, angle_generics=True)
-                    if expr_end is None
-                    else expr_end
+                    if expr_body is None
+                    else _find_expression_end(code_lines, *expr_body)
                 )
                 symbols.append(
                     _ts_build_symbol(
@@ -1338,6 +1384,7 @@ def _ts_extract_symbols(
                         comment_lines,
                         raw_lines,
                         (name, "function", idx, end_idx, params, is_exported),
+                        expr_body,
                     )
                 )
                 idx = end_idx + 1
@@ -1824,6 +1871,8 @@ def diff_file_snapshots(
     after: FileSnapshot | None,
 ) -> list[SymbolDelta]:
     if before is None and after is None:
+        return []
+    if (before is not None and before.parse_error) or (after is not None and after.parse_error):
         return []
     anchor = after if after is not None else before
     assert anchor is not None

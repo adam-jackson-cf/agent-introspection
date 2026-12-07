@@ -198,11 +198,19 @@ gate_shfmt() {
 gate_dashboard_format() { bun run --cwd dashboard format:check; }
 gate_dashboard_build() { bun run --cwd dashboard build; }
 
+bun_lock_digest() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum <dashboard/bun.lock
+  else
+    shasum -a 256 <dashboard/bun.lock
+  fi
+}
+
 prepare() {
   local bun_lock_digest
   uv sync --locked --dev
   uv lock --check
-  bun_lock_digest="$(shasum -a 256 <dashboard/bun.lock)"
+  bun_lock_digest="$(bun_lock_digest)"
   rm -f "$bun_lock_stamp"
   bun install --cwd dashboard --frozen-lockfile
   printf '%s\n' "$bun_lock_digest" >"$bun_lock_stamp"
@@ -214,8 +222,8 @@ verify_prepared() {
     echo 'Python dependencies are out of sync with uv.lock. Run: bash checks/install.sh' >&2
     return 1
   fi
-  if ! bun_lock_digest="$(shasum -a 256 <dashboard/bun.lock)" \
-    || [[ ! -r "$bun_lock_stamp" || $(<"$bun_lock_stamp") != "$bun_lock_digest" ]]; then
+  bun_lock_digest="$(bun_lock_digest)"
+  if [[ ! -r "$bun_lock_stamp" || $(<"$bun_lock_stamp") != "$bun_lock_digest" ]]; then
     echo 'Dashboard dependencies are missing or out of sync with dashboard/bun.lock. Run: bash checks/install.sh' >&2
     return 1
   fi

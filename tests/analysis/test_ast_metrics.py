@@ -5,6 +5,7 @@ import json
 import pytest
 
 from agent_introspection.analysis.ast_metrics import (
+    SymbolMetrics,
     analyze_source,
     detect_language,
     diff_file_snapshots,
@@ -592,3 +593,45 @@ def test_callback_free_pending_test_does_not_swallow_next_test() -> None:
     quality = snap.test_quality
     assert quality is not None
     assert (quality.test_count, quality.assertion_count, quality.zero_assertion_tests) == (3, 1, 1)
+
+
+def test_unparsable_revision_is_not_diffed_as_deletion_or_creation() -> None:
+    valid = analyze_source("src/calc.py", "def score(x):\n    return x\n")
+    broken = analyze_source("src/calc.py", "def score(x:\n    return x\n")
+    fixed = analyze_source("src/calc.py", "def score(x):\n    return x + 1\n")
+    assert broken.parse_error is True
+    assert diff_file_snapshots(valid, broken) == []
+    assert diff_file_snapshots(broken, fixed) == []
+    assert diff_file_snapshots(None, broken) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "plain_src", "expr_src", "block_src"),
+    [
+        (
+            "web/calc.ts",
+            "export const pick = (x: number) => x;\n",
+            "export const pick = (x: number) => x ? 1 : 0;\n",
+            "export const pick = (x: number) => {\n  return x ? 1 : 0;\n};\n",
+        ),
+        (
+            "web/calc.js",
+            "const pick = (a, b) =>\n  a\nconst after = 1;\n",
+            "const pick = (a, b) =>\n  a && b\n    ? 1 : 0\nconst after = 1;\n",
+            "const pick = (a, b) => {\n  return a && b ? 1 : 0;\n};\nconst after = 1;\n",
+        ),
+    ],
+)
+def test_expression_bodied_arrow_scores_like_block_body(
+    path: str, plain_src: str, expr_src: str, block_src: str
+) -> None:
+    def pick(src: str) -> SymbolMetrics:
+        return next(s for s in analyze_source(path, src).symbols if s.qualified_name == "pick")
+
+    expr_sym, block_sym = pick(expr_src), pick(block_src)
+    assert expr_sym.cyclomatic_complexity == block_sym.cyclomatic_complexity > 1
+    assert expr_sym.cognitive_complexity == block_sym.cognitive_complexity > 0
+    deltas = diff_file_snapshots(analyze_source(path, plain_src), analyze_source(path, expr_src))
+    assert [(d.qualified_name, d.delta_cognitive) for d in deltas] == [
+        ("pick", expr_sym.cognitive_complexity)
+    ]

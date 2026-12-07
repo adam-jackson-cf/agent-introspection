@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -51,15 +51,46 @@ def _map_tool_failure_kind(action_kind: str, error_category: str) -> str:
     return "tool_failure"
 
 
+def _task_provenance_sql(db: str, bucket_lit: str, since: str | None, until: str | None) -> str:
+    clauses: list[str] = []
+    if since:
+        lit = facts.sql_string(since)
+        clauses.append(f"end_ts >= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+    if until:
+        lit = facts.sql_string(until)
+        clauses.append(f"start_ts <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+    bounds = "".join(f" AND {clause}" for clause in clauses)
+    return f"""
+SELECT
+    session_id,
+    formatDateTime(start_ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS start_ts,
+    harness,
+    model,
+    effort,
+    compaction_count + inferred_compaction_count AS compactions
+FROM {db}.task_diagnostics_snapshot
+WHERE project_bucket = {bucket_lit} AND session_id != ''{bounds}
+ORDER BY start_ts ASC
+LIMIT {_EXTRACT_ROW_LIMIT}
+FORMAT JSONEachRow
+"""
+
+
 def _fetch_extract_clickhouse(
     run: facts.SqlRunner | None,
     project_bucket: str,
     since: str | None,
     until: str | None,
     database: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, list[dict[str, str]]]:
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    bool,
+    list[dict[str, str]],
+]:
     if run is None:
-        return [], [], False, []
+        return [], [], [], False, []
     db = _validate_db(database)
     bucket_lit = facts.sql_string(project_bucket)
     bounds = _date_bounds_clause("ts", since, until)
@@ -97,12 +128,13 @@ FORMAT JSONEachRow
     try:
         win_rows = _query_rows(run, window_sql)
         fail_rows = _query_rows(run, failure_sql)
+        task_rows = _query_rows(run, _task_provenance_sql(db, bucket_lit, since, until))
     except (facts.FactsError, OSError, RuntimeError) as exc:
         caveat = {
             "code": "clickhouse_unavailable",
             "message": extract_sources.sanitize_text(f"ClickHouse enrichment skipped: {exc}"),
         }
-        return [], [], False, [caveat]
+        return [], [], [], False, [caveat]
     telemetry_events = [
         {
             "project_bucket": project_bucket,
@@ -130,7 +162,7 @@ FORMAT JSONEachRow
         if unknown_outcomes
         else []
     )
-    return win_rows, telemetry_events, True, caveats
+    return win_rows, telemetry_events, task_rows, True, caveats
 
 
 def _format_ae18_block(
@@ -144,6 +176,31 @@ def _format_ae18_block(
             {**cp.to_dict(), "subject": extract_sources.sanitize_text(cp.subject)}
             for cp in changepoints
         ],
+    }
+
+
+def _measured_git_data(
+    git_data: Mapping[str, Any],
+    task_rows: Sequence[Mapping[str, Any]],
+    caveats: list[dict[str, str]],
+) -> dict[str, Any]:
+    test_deltas, unmeasured_tests = extract_bridges.split_measured_test_deltas(
+        git_data["test_deltas"]
+    )
+    if unmeasured_tests:
+        caveats.append({
+            "code": "unmeasured_test_revisions",
+            "message": (
+                f"{len(unmeasured_tests)} test-file revision(s) could not be parsed or measured; "
+                "their test-quality deltas were dropped."
+            ),
+        })
+    return {
+        **git_data,
+        "symbol_deltas": extract_bridges.attach_task_provenance(
+            git_data["symbol_deltas"], task_rows
+        ),
+        "test_deltas": test_deltas,
     }
 
 
@@ -179,7 +236,7 @@ def extract(  # noqa: PLR0913
         raise ValueError(f"repository directory does not exist: {safe_path}")
     project_bucket = bucket.strip() or resolved_repo.name
 
-    session_windows, telemetry_events, ch_enriched, caveats = _fetch_extract_clickhouse(
+    session_windows, telemetry_events, task_rows, ch_enriched, caveats = _fetch_extract_clickhouse(
         run, project_bucket, since, until, database
     )
     session_windows, telemetry_events = extract_bridges.normalize_extract_telemetry(
@@ -189,13 +246,17 @@ def extract(  # noqa: PLR0913
             resolved_repo, Path(repo).expanduser(), home_dir=resolved_deps.home_dir
         ),
     )
-    git_data = resolved_deps.git_extractor(
-        resolved_repo,
-        project_bucket,
-        since=since,
-        until=until,
-        session_windows=session_windows,
-        max_commits=max_commits,
+    git_data = _measured_git_data(
+        resolved_deps.git_extractor(
+            resolved_repo,
+            project_bucket,
+            since=since,
+            until=until,
+            session_windows=session_windows,
+            max_commits=max_commits,
+        ),
+        task_rows,
+        caveats,
     )
     baseline_history, changepoints = resolved_deps.ae18_extractor(
         resolved_repo,

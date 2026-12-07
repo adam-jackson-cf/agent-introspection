@@ -307,14 +307,14 @@ def _build_th02(
     base = bucket.ae18_baseline
     compact = [t for t in bucket.tasks if _int(t.get("compaction_count")) > 0]
     non_compact = [t for t in bucket.tasks if _int(t.get("compaction_count")) == 0]
+    evaluated = [t for t in bucket.tasks if t.get("corrected_next") is not None]
     ignored_all = sum(
-        1 for t in bucket.tasks if str(t.get("correction_kind_next", "")) == "ignored_instruction"
+        1 for t in evaluated if str(t.get("correction_kind_next", "")) == "ignored_instruction"
     )
     missed_all = sum(
-        1 for t in bucket.tasks if str(t.get("correction_kind_next", "")) == "missed_context"
+        1 for t in evaluated if str(t.get("correction_kind_next", "")) == "missed_context"
     )
-    labelled = [t for t in bucket.tasks if _bool(t.get("labelled"))]
-    denom = len(labelled) if labelled else len(bucket.tasks)
+    denom = len(evaluated)
     caveats: list[dict[str, Any]] = []
     if not base:
         caveats.append(
