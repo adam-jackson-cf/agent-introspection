@@ -73,6 +73,9 @@ WITH
         ) AS a
         ASOF INNER JOIN task_windows AS w
             ON w.harness = a.harness AND w.session_id = a.parent_thread_id AND a.ts >= w.start_ts
+        -- Keep child threads that own their own task_outcomes row exclusive to that
+        -- task so SUM(cost_usd) across task_diagnostics and daily_anchor_rollups
+        -- never double-counts spend; orphan child threads roll into the parent.
         LEFT ANTI JOIN (
             SELECT DISTINCT harness, session_id FROM task_windows
         ) AS existing_child
