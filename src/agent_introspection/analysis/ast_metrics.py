@@ -4,7 +4,7 @@ import ast
 import hashlib
 import re
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
@@ -834,12 +834,25 @@ def _py_collect_test_funcs(tree: ast.Module) -> list[ast.FunctionDef | ast.Async
     return tests
 
 
+def _py_bare_skip_markers(markers: Sequence[ast.expr]) -> int:
+    return sum(1 for m in markers if not isinstance(m, ast.Call) and _py_is_skip_node(m))
+
+
+def _py_pytestmark_markers(node: ast.Assign | ast.AnnAssign) -> list[ast.expr]:
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    if node.value is None or not any(
+        isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets
+    ):
+        return []
+    if isinstance(node.value, (ast.List, ast.Tuple)):
+        return list(node.value.elts)
+    return [node.value]
+
+
 def _py_func_decorator_markers(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int]:
-    skip_hits = 0
+    skip_hits = _py_bare_skip_markers(node.decorator_list)
     fixture_depth = 0
     for dec in node.decorator_list:
-        if not isinstance(dec, ast.Call) and _py_is_skip_node(dec):
-            skip_hits += 1
         _, dec_name = _py_call_name(dec.func if isinstance(dec, ast.Call) else dec)
         if dec_name == "fixture":
             fixture_depth = max(fixture_depth, _py_param_count(node.args, is_method=False))
@@ -867,6 +880,10 @@ def _py_file_test_markers(tree: ast.Module) -> tuple[int, int, int, int, int]:
             dec_skips, dec_fix = _py_func_decorator_markers(node)
             skip_xfail += dec_skips
             fixture_max = max(fixture_max, dec_fix)
+        elif isinstance(node, ast.ClassDef):
+            skip_xfail += _py_bare_skip_markers(node.decorator_list)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            skip_xfail += _py_bare_skip_markers(_py_pytestmark_markers(node))
     return mock_count, private_imports, skip_xfail, sleep_markers, fixture_max
 
 
@@ -1814,13 +1831,15 @@ def _analyze_go(file_path: str, source: str, *, is_test: bool) -> FileSnapshot:
 # ---------------------------------------------------------------------------
 
 
-def _lightweight_symbol(name: str, kind: str, line_no: int, line_text: str) -> SymbolMetrics:
+def _lightweight_symbol(
+    name: str, kind: str, body: Sequence[str], start: int, comment_prefix: str | None
+) -> SymbolMetrics:
     return SymbolMetrics(
         qualified_name=name,
         kind=kind,
-        start_line=line_no,
-        end_line=line_no,
-        sloc=1,
+        start_line=start + 1,
+        end_line=start + len(body),
+        sloc=_count_sloc_prefix(body, comment_prefix),
         cyclomatic_complexity=1,
         cognitive_complexity=0,
         max_nesting_depth=0,
@@ -1829,34 +1848,69 @@ def _lightweight_symbol(name: str, kind: str, line_no: int, line_text: str) -> S
         return_count=0,
         type_escapes=0,
         swallowed_catches=0,
-        body_hash=_source_fingerprint((line_text,)),
+        body_hash=_source_fingerprint(body),
     )
+
+
+def _shell_function_end(lines: Sequence[str], start: int, limit: int) -> int:
+    depth = 0
+    for idx in range(start, limit):
+        if lines[idx].lstrip().startswith("#"):
+            continue
+        depth += lines[idx].count("{") - lines[idx].count("}")
+        if depth <= 0:
+            return idx
+    return limit - 1
+
+
+def _sql_section_end(lines: Sequence[str], start: int, limit: int) -> int:
+    for idx in range(start, limit):
+        if lines[idx].split("--", 1)[0].rstrip().endswith(";"):
+            return idx
+    return limit - 1
+
+
+def _markdown_section_end(_lines: Sequence[str], _start: int, limit: int) -> int:
+    return limit - 1
+
+
+@dataclass(frozen=True)
+class _LightweightRule:
+    pattern: re.Pattern[str]
+    name_group: tuple[int, ...]
+    kind: str
+    comment_prefix: str | None
+    find_end: Callable[[Sequence[str], int, int], int]
+
+
+_LIGHTWEIGHT_RULES: Final[dict[str, _LightweightRule]] = {
+    "shell": _LightweightRule(_SHELL_FUNC_RE, (1, 2), "function", "#", _shell_function_end),
+    "sql": _LightweightRule(_SQL_SECTION_RE, (1,), "section", "--", _sql_section_end),
+    "markdown": _LightweightRule(_MD_HEADING_RE, (2,), "section", None, _markdown_section_end),
+}
+
+
+def _lightweight_symbols(lines: Sequence[str], rule: _LightweightRule) -> list[SymbolMetrics]:
+    starts: list[tuple[str, int]] = []
+    for idx, line in enumerate(lines):
+        match = rule.pattern.match(line)
+        if match:
+            name = next(g for g in (match.group(i) for i in rule.name_group) if g)
+            starts.append((name.strip(), idx))
+    symbols: list[SymbolMetrics] = []
+    for pos, (name, start) in enumerate(starts):
+        limit = starts[pos + 1][1] if pos + 1 < len(starts) else len(lines)
+        end = rule.find_end(lines, start, limit)
+        body = lines[start : end + 1]
+        symbols.append(_lightweight_symbol(name, rule.kind, body, start, rule.comment_prefix))
+    return symbols
 
 
 def _analyze_lightweight(file_path: str, source: str, language: str) -> FileSnapshot:
     lines = source.splitlines()
-    symbols: list[SymbolMetrics] = []
-    if language == "shell":
-        sloc = _count_sloc_prefix(lines, "#")
-        for idx, line in enumerate(lines, start=1):
-            match = _SHELL_FUNC_RE.match(line)
-            if match:
-                name = match.group(1) or match.group(2)
-                symbols.append(_lightweight_symbol(name, "function", idx, line))
-    elif language == "sql":
-        sloc = _count_sloc_prefix(lines, "--")
-        for idx, line in enumerate(lines, start=1):
-            match = _SQL_SECTION_RE.match(line)
-            if match:
-                symbols.append(_lightweight_symbol(match.group(1), "section", idx, line))
-    elif language == "markdown":
-        sloc = _count_sloc_prefix(lines, None)
-        for idx, line in enumerate(lines, start=1):
-            match = _MD_HEADING_RE.match(line)
-            if match:
-                symbols.append(_lightweight_symbol(match.group(2).strip(), "section", idx, line))
-    else:
-        sloc = _count_sloc_prefix(lines, None)
+    rule = _LIGHTWEIGHT_RULES.get(language)
+    sloc = _count_sloc_prefix(lines, rule.comment_prefix if rule else None)
+    symbols = _lightweight_symbols(lines, rule) if rule else []
     return FileSnapshot(
         file_path=file_path,
         language=language,
