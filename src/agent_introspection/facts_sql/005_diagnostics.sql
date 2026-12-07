@@ -50,11 +50,12 @@ WITH
         GROUP BY harness, trace_id
         HAVING count() = 1
     ),
-    codex_child_to_parent_task AS (
+    codex_spawn_edges AS (
         SELECT
             a.harness AS harness,
             a.child_thread_id AS child_session_id,
-            argMin(w.task_id, a.ts) AS parent_task_id
+            argMin(a.parent_thread_id, a.ts) AS parent_session_id,
+            min(a.ts) AS spawn_ts
         FROM (
             SELECT
                 harness,
@@ -71,17 +72,49 @@ WITH
                 AND attrs_string['sender_thread_id'] != ''
                 AND (attrs_string['receiver_thread_id'] != '' OR attrs_string['target_thread_id'] != '')
         ) AS a
-        ASOF INNER JOIN task_windows AS w
-            ON w.harness = a.harness AND w.session_id = a.parent_thread_id AND a.ts >= w.start_ts
         -- Keep child threads that own their own task_outcomes row exclusive to that
         -- task so SUM(cost_usd) across task_diagnostics and daily_anchor_rollups
-        -- never double-counts spend; orphan child threads roll into the parent.
+        -- never double-counts spend; untasked child chains roll into the ancestor.
         LEFT ANTI JOIN (
             SELECT DISTINCT harness, session_id FROM task_windows
         ) AS existing_child
             ON existing_child.harness = a.harness AND existing_child.session_id = a.child_thread_id
-        WHERE a.ts <= w.end_ts
+        WHERE a.child_thread_id != a.parent_thread_id
         GROUP BY a.harness, a.child_thread_id
+    ),
+    codex_child_to_parent_task AS (
+        SELECT
+            e.harness AS harness,
+            e.child_session_id AS child_session_id,
+            argMin(w.task_id, e.root_spawn_ts) AS parent_task_id
+        FROM (
+            SELECT
+                e1.harness AS harness,
+                e1.child_session_id AS child_session_id,
+                coalesce(
+                    nullIf(e4.parent_session_id, ''),
+                    nullIf(e3.parent_session_id, ''),
+                    nullIf(e2.parent_session_id, ''),
+                    e1.parent_session_id
+                ) AS ancestor_session_id,
+                multiIf(
+                    e4.parent_session_id != '', e4.spawn_ts,
+                    e3.parent_session_id != '', e3.spawn_ts,
+                    e2.parent_session_id != '', e2.spawn_ts,
+                    e1.spawn_ts
+                ) AS root_spawn_ts
+            FROM codex_spawn_edges AS e1
+            LEFT JOIN codex_spawn_edges AS e2
+                ON e2.harness = e1.harness AND e2.child_session_id = e1.parent_session_id
+            LEFT JOIN codex_spawn_edges AS e3
+                ON e3.harness = e1.harness AND e3.child_session_id = e2.parent_session_id
+            LEFT JOIN codex_spawn_edges AS e4
+                ON e4.harness = e1.harness AND e4.child_session_id = e3.parent_session_id
+        ) AS e
+        ASOF INNER JOIN task_windows AS w
+            ON w.harness = e.harness AND w.session_id = e.ancestor_session_id AND e.root_spawn_ts >= w.start_ts
+        WHERE e.root_spawn_ts <= w.end_ts
+        GROUP BY e.harness, e.child_session_id
     ),
     usage_with_rate AS (
         SELECT

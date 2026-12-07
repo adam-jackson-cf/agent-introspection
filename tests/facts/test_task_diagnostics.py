@@ -2799,6 +2799,37 @@ def _seed_v2_codex_scenario(ds: _SyntheticDataset, t_cx: datetime) -> None:
     ds.add_log(
         _LogRow(
             harness="codex-app-server",
+            ts=t_cx + timedelta(seconds=13),
+            trace_id="trace-v2-cx-grandchild",
+            event_name="codex.agent_communication",
+            attrs_string={
+                "kind": "spawn",
+                "sender_thread_id": "sess-v2-cx-orphan-child",
+                "receiver_thread_id": "sess-v2-cx-grandchild",
+            },
+        )
+    )
+    ds.add_log(
+        _LogRow(
+            harness="codex-app-server",
+            ts=t_cx + timedelta(seconds=14),
+            trace_id="trace-v2-cx-grandchild",
+            event_name="codex.sse_event",
+            attrs_string={
+                "conversation.id": "sess-v2-cx-grandchild",
+                "model": "gpt-5.4",
+                "event.kind": "response.completed",
+            },
+            attrs_number={
+                "input_token_count": 20000.0,
+                "cached_token_count": 0.0,
+                "output_token_count": 500.0,
+            },
+        )
+    )
+    ds.add_log(
+        _LogRow(
+            harness="codex-app-server",
             ts=t_cx + timedelta(seconds=15),
             trace_id=tr_cx_shared,
             event_name="codex.tool_result",
@@ -2808,7 +2839,7 @@ def _seed_v2_codex_scenario(ds: _SyntheticDataset, t_cx: datetime) -> None:
                 "tool_name": "exec_command",
                 "success": "false",
                 "x.command_head": "node",
-                "x.workdir": "/tmp/check",
+                "x.workdir": "src",
                 "x.failure_signature": "error TSN: Property foo does not exist",
             },
             attrs_number={"duration_ms": 200.0, "x.exit_code": 1.0},
@@ -2867,8 +2898,8 @@ def _assert_v2_codex_judges_and_tools(
     cx1, cx2 = diag["cx-t1"], diag["cx-t2"]
     assert (cx1["project_bucket"], cx1["bucket_class"]) == ("agent-introspection", "code_repo")
     assert cx1["service_tier"] == "flex"
-    assert float(cx1["subagent_cost_usd"]) == pytest.approx(0.26, abs=1e-4)
-    assert float(cx1["cost_usd"]) == pytest.approx(0.39, abs=1e-4)
+    assert float(cx1["subagent_cost_usd"]) == pytest.approx(0.315, abs=1e-4)
+    assert float(cx1["cost_usd"]) == pytest.approx(0.445, abs=1e-4)
     assert float(cx2["cost_usd"]) == pytest.approx(0.0425, abs=1e-4)
     assert float(cx2["subagent_cost_usd"]) == pytest.approx(0.0)
     assert (int(cx2["compaction_count"]), int(cx2["inferred_compaction_count"])) == (1, 1)
