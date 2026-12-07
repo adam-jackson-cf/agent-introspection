@@ -241,6 +241,14 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(api.get("bucket_class")).toBe("code_repo");
     expect(api.get("window_mode")).toBe("active");
 
+    const spaced = readFilters(
+      "?project_bucket=My+Projekt+%C3%BC",
+      "/overview",
+    );
+    expect(spaced.project_bucket).toBe("My Projekt ü");
+    expect(filterQuery(spaced).get("project_bucket")).toBe("My Projekt ü");
+    expect(apiQuery(spaced).get("project_bucket")).toBe("My Projekt ü");
+
     const allTime = readFilters("?range=all", "/cost");
     expect(allTime.range).toBe(ALL_TIME_DAYS);
     expect(presetFor(allTime)).toBe("All time");

@@ -86,6 +86,27 @@ describe("experimental features", () => {
     expect(on["baseline_daily"]).toBeDefined();
   });
 
+  test("project buckets with spaces or Unicode bind verbatim; control characters are rejected", async () => {
+    const bound: Record<string, string>[] = [];
+    const query: Query = async (sql, params) => {
+      if (params && sql.includes("{project_bucket:String}")) bound.push(params);
+      return registryRows(registry(), sql);
+    };
+    const app = createApp({ query, workflow: () => ({}) });
+    const get = (bucket: string) =>
+      app(
+        new Request(
+          `http://127.0.0.1:4173/api/view?view=verification&start=${START}&end=${END}&harness=&project_bucket=${encodeURIComponent(bucket)}`,
+          { headers: HOST },
+        ),
+      );
+    expect((await get("My Projekt ü")).status).toBe(200);
+    expect(bound).not.toHaveLength(0);
+    for (const params of bound)
+      expect(params["project_bucket"]).toBe("My Projekt ü");
+    expect((await get("bad\u0007bucket")).status).toBe(400);
+  });
+
   test("Actions ignores bucket filters so telemetry and unbucketed workflow records share one scope", async () => {
     const bound: Record<string, string>[] = [];
     const query: Query = async (sql, params) => {

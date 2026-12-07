@@ -20,7 +20,14 @@ export const LONG_RANGE_VIEWS: ReadonlySet<ViewId> = new Set([
   "overview",
   "cost",
 ]);
-export const UNBUCKETED_VIEWS: ReadonlySet<ViewId> = new Set(["interventions"]);
+export const UNBUCKETED_VIEWS: ReadonlySet<ViewId> = new Set([
+  "pipeline",
+  "interventions",
+]);
+
+const PROJECT_BUCKET_PATTERN = /^[^\p{Cc}]{1,512}$/u;
+export const isProjectBucket = (value: string): boolean =>
+  PROJECT_BUCKET_PATTERN.test(value);
 
 export const snapToUtcDays = <W extends { start: string; end: string }>(
   window: W,

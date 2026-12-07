@@ -491,7 +491,11 @@ export function FilterBar(props: {
           </p>
         </InfoPopover>
       </div>
-      {!UNBUCKETED_VIEWS.has(viewId) && (
+      {UNBUCKETED_VIEWS.has(viewId) ? (
+        <p className="scope" data-scope="unbucketed">
+          All projects: this view is not filtered by bucket
+        </p>
+      ) : (
         <>
           <BucketClassSelect
             value={bucketClass}
