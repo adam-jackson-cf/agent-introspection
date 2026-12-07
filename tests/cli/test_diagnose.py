@@ -2019,6 +2019,83 @@ def test_themes_excludes_fault_windows_beyond_stale_telemetry_capture(tmp_path: 
     assert fault_table["fault_7d_rate"] is None
 
 
+@pytest.mark.boundary
+def test_extract_from_main_checkout_links_failures_recorded_in_other_worktrees(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "app"
+    repo.mkdir()
+    _run_git(repo, "init", "-q")
+    _run_git(repo, "config", "user.email", "dev@example.com")
+    _run_git(repo, "config", "user.name", "Dev")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("def run() -> int:\n    return 1\n", encoding="utf-8")
+    _run_git(repo, "add", "-A")
+    _run_git(repo, "commit", "-qm", "feat: a", date_iso="2026-11-01T10:00:00Z")
+    external = tmp_path / "worktrees" / "app" / "fix"
+    _run_git(repo, "worktree", "add", "-q", "-b", "fix", str(external))
+    _run_git(repo, "worktree", "add", "-q", "-b", "inner", ".worktrees/inner")
+
+    def failure(ts: str, path: Path) -> dict[str, Any]:
+        return {
+            "session_id": "sess-wt",
+            "ts": ts,
+            "file_path": str(path),
+            "action_kind": "verify",
+            "error_category": "test_or_lint",
+            "outcome": "failed",
+        }
+
+    def fake_ch(sql: str) -> str:
+        if "AS first_ts" in sql:
+            return _jsonl([
+                {
+                    "row_count": 10,
+                    "first_ts": "2026-10-01T00:00:00Z",
+                    "last_ts": "2026-11-06T00:00:00Z",
+                }
+            ])
+        if "GROUP BY session_id" in sql:
+            return ""
+        return _jsonl([
+            failure("2026-11-01T11:00:00Z", external.resolve() / "src" / "a.py"),
+            failure(
+                "2026-11-01T12:00:00Z", repo.resolve() / ".worktrees" / "inner" / "src" / "a.py"
+            ),
+        ])
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "coverage-repo",
+            "repo_path": str(repo),
+            "commit_count": 1,
+            "cochange_edges": 0,
+            "commits": [
+                {**_coverage_commit("c1", "2026-11-01T10:00:00Z"), "touched_files": ["src/a.py"]}
+            ],
+            "symbol_deltas": [
+                {**_coverage_symbol("c1", "2026-11-01T10:00:00Z"), "file_path": "src/a.py"}
+            ],
+            "test_deltas": [],
+        }
+
+    out = study.extract(
+        repo,
+        bucket="coverage-repo",
+        until="2026-11-05T23:59:59Z",
+        run=fake_ch,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+            home_dir=tmp_path / "home",
+            now_fn=lambda: 1793923200.0,
+        ),
+    )
+    (record,) = out["fault_linkage"]["records"]
+    assert record["file_path"] == "src/a.py"
+    assert record["windows"]["24h"]["verify_failures"] == 2
+
+
 def _sanitized_git_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 

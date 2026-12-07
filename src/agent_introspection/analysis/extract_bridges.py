@@ -81,6 +81,40 @@ def _collapse_posix_segments(path: str, *, allow_root_clamp: bool) -> str | None
     return "/".join(stack)
 
 
+def _read_git_pointer(path: Path, base: Path, prefix: str = "") -> Path | None:
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace").strip()
+    if not text.startswith(prefix):
+        return None
+    target = text.removeprefix(prefix).strip()
+    return (base / target).resolve() if target else None
+
+
+def _git_common_dir(repo: Path) -> Path | None:
+    dot_git = repo / ".git"
+    if dot_git.is_dir():
+        return dot_git
+    gitdir = _read_git_pointer(dot_git, repo, "gitdir:")
+    if gitdir is None:
+        return None
+    return _read_git_pointer(gitdir / "commondir", gitdir) or gitdir
+
+
+def _git_worktree_roots(repo: Path) -> tuple[Path, ...]:
+    common = _git_common_dir(repo)
+    if common is None:
+        return ()
+    roots = [common.parent] if common.name == ".git" else []
+    worktrees_dir = common / "worktrees"
+    if worktrees_dir.is_dir():
+        for entry in sorted(worktrees_dir.iterdir()):
+            linked_git = _read_git_pointer(entry / "gitdir", entry)
+            if linked_git is not None:
+                roots.append(linked_git.parent)
+    return tuple(roots)
+
+
 def repo_path_prefixes(
     resolved_repo: Path,
     raw_repo: Path,
@@ -88,7 +122,7 @@ def repo_path_prefixes(
     home_dir: Path | None = None,
 ) -> tuple[str, ...]:
     candidates: list[str] = []
-    for base in (resolved_repo, raw_repo):
+    for base in (resolved_repo, raw_repo, *_git_worktree_roots(resolved_repo)):
         posix = base.as_posix().rstrip("/")
         if not posix:
             continue
