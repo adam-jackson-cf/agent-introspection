@@ -92,8 +92,7 @@ _FLAG_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*"
     r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
-    r"[A-Za-z0-9_.-]*\s+)"
-    r"(?!--?\w)" + _CRED_VALUE_RE
+    r"[A-Za-z0-9_.-]*(?<![-_]stdin)\s+)" + _CRED_VALUE_RE
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
