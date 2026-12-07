@@ -283,6 +283,7 @@ ROLLUP_TABLE = "daily_anchor_rollups"
 ROLLUP_FILE = "006_rollups.sql"
 ROLLUP_ARCHIVE_VIEWS: Final = ("usage_events", "task_outcomes", "tool_calls", "model_calls")
 ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW: Final = "task_diagnostics_archive"
+ROLLUP_ARCHIVE_CHUNK_DAYS: Final = 45
 ROLLUP_TODAY_REFRESHER = "refresh_daily_anchor_rollups_today"
 ROLLUP_HISTORY_REFRESHER = "refresh_daily_anchor_rollups_history"
 ROLLUP_HISTORY_DAYS = 89
@@ -901,18 +902,41 @@ def _rollup_archive_snapshots() -> tuple[Snapshot, ...]:
     return tuple(by_view[view] for view in ROLLUP_ARCHIVE_VIEWS)
 
 
-def _rollup_day_raw_filters(day: date) -> tuple[str, str, str]:
-    day_start = datetime(day.year, day.month, day.day, tzinfo=UTC)
-    pad_start = (day_start - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
-    pad_end = (day_start + timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+def _rollup_raw_filters(start_day: date, end_day: date) -> str:
+    pad_start = (
+        datetime(start_day.year, start_day.month, start_day.day, tzinfo=UTC) - timedelta(days=1)
+    ).strftime("%Y-%m-%d %H:%M:%S")
+    pad_end = (
+        datetime(end_day.year, end_day.month, end_day.day, tzinfo=UTC) + timedelta(days=2)
+    ).strftime("%Y-%m-%d %H:%M:%S")
     bound = (
         f"ts >= toDateTime64('{pad_start}', 9, 'UTC') AND ts < toDateTime64('{pad_end}', 9, 'UTC')"
     ).replace("'", "\\'")
-    filters = (
+    return (
         f"additional_table_filters = {{'{DATABASE}.spans': '{bound}', "
         f"'{DATABASE}.logs': '{bound}'}}"
     )
-    return pad_start, pad_end, filters
+
+
+def rollup_archive_chunks(active_dates: Sequence[date]) -> list[tuple[date, date]]:
+    ordered = sorted(set(active_dates))
+    if not ordered:
+        return []
+    chunks: list[tuple[date, date]] = []
+    chunk_start = chunk_end = ordered[0]
+    max_span = timedelta(days=ROLLUP_ARCHIVE_CHUNK_DAYS - 1)
+    for day in ordered[1:]:
+        if day - chunk_start <= max_span:
+            chunk_end = day
+        else:
+            chunks.append((chunk_start, chunk_end))
+            chunk_start = chunk_end = day
+    chunks.append((chunk_start, chunk_end))
+    return chunks
+
+
+def rollup_archive_context_window(chunk_end: date) -> tuple[date, date]:
+    return chunk_end - timedelta(days=SNAPSHOT_DAYS - 1), chunk_end
 
 
 def rollup_archive_diagnostics_view_sql() -> str:
@@ -949,28 +973,48 @@ def rollup_archive_teardown_statements() -> list[str]:
     ]
 
 
-def rollup_archive_day_statements(day: date) -> list[str]:
-    day_str = day.isoformat()
-    pad_start, pad_end, day_filters = _rollup_day_raw_filters(day)
-    statements: list[str] = []
-    for snapshot in _rollup_archive_snapshots():
-        archive_table = f"{DATABASE}.{snapshot.view}_archive"
-        statements.append(f"TRUNCATE TABLE {archive_table}")
-        statements.append(
-            f"INSERT INTO {archive_table}\n"
+def _rollup_archive_load_day_statements(day: date) -> list[str]:
+    day_start = f"{day.isoformat()} 00:00:00"
+    day_end = f"{(day + timedelta(days=1)).isoformat()} 00:00:00"
+    day_filters = _rollup_raw_filters(day, day)
+    return [
+        (
+            f"INSERT INTO {DATABASE}.{snapshot.view}_archive\n"
             f"SELECT * FROM {DATABASE}.{snapshot.view}\n"
-            f"WHERE {snapshot.time_column} >= toDateTime64('{pad_start}', 9, 'UTC')"
-            f" AND {snapshot.time_column} < toDateTime64('{pad_end}', 9, 'UTC')\n"
+            f"WHERE {snapshot.time_column} >= toDateTime64('{day_start}', 9, 'UTC')"
+            f" AND {snapshot.time_column} < toDateTime64('{day_end}', 9, 'UTC')\n"
             f"SETTINGS {REFRESH_SETTINGS}, {day_filters}"
         )
+        for snapshot in _rollup_archive_snapshots()
+    ]
+
+
+def rollup_archive_chunk_statements(
+    chunk_start: date,
+    chunk_end: date,
+    context_dates: Sequence[date],
+) -> list[str]:
+    ctx_start, ctx_end = rollup_archive_context_window(chunk_end)
+    start_str = chunk_start.isoformat()
+    end_str = chunk_end.isoformat()
+    statements = [
+        f"TRUNCATE TABLE {DATABASE}.{snapshot.view}_archive"
+        for snapshot in _rollup_archive_snapshots()
+    ]
+    for day in sorted(set(context_dates)):
+        statements.extend(_rollup_archive_load_day_statements(day))
     select = _ROLLUP_SELECT.format(
         source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
-        where_clause=f"WHERE toDate(start_ts, 'UTC') = toDate('{day_str}')",
-        rollup_date_filter=f"date = toDate('{day_str}')",
+        where_clause=(
+            f"WHERE toDate(start_ts, 'UTC') >= toDate('{start_str}')"
+            f" AND toDate(start_ts, 'UTC') <= toDate('{end_str}')"
+        ),
+        rollup_date_filter=f"date >= toDate('{start_str}') AND date <= toDate('{end_str}')",
     )
+    ctx_filters = _rollup_raw_filters(ctx_start, ctx_end)
     statements.append(
         f"INSERT INTO {DATABASE}.{ROLLUP_TABLE}\n{select}\n"
-        f"SETTINGS {REFRESH_SETTINGS}, {day_filters}"
+        f"SETTINGS {REFRESH_SETTINGS}, {ctx_filters}"
     )
     return statements
 
@@ -1440,13 +1484,31 @@ def _resolve_rollup_dates(
     return resolved_start, resolved_end
 
 
-def _run_rollup_archive_day(run: SqlRunner, day: date) -> None:
-    for statement in rollup_archive_day_statements(day):
+def _fetch_active_dates(run: SqlRunner, start_date: date, end_date: date) -> list[date]:
+    output = run(rollup_active_dates_statement(start_date, end_date))
+    return [
+        date.fromisoformat(json.loads(line)["day"]) for line in output.splitlines() if line.strip()
+    ]
+
+
+def _chunk_label(chunk_start: date, chunk_end: date) -> str:
+    if chunk_start == chunk_end:
+        return chunk_start.isoformat()
+    return f"{chunk_start.isoformat()}..{chunk_end.isoformat()}"
+
+
+def _run_rollup_archive_chunk(run: SqlRunner, chunk_start: date, chunk_end: date) -> None:
+    ctx_start, ctx_end = rollup_archive_context_window(chunk_end)
+    context_dates = [
+        day for day in _fetch_active_dates(run, ctx_start, ctx_end) if ctx_start <= day <= ctx_end
+    ]
+    label = _chunk_label(chunk_start, chunk_end)
+    for statement in rollup_archive_chunk_statements(chunk_start, chunk_end, context_dates):
         try:
             run(statement)
         except FactsError as exc:
             raise FactsError(
-                f"rollup backfill failed for {day.isoformat()} (rerun is idempotent): {exc}"
+                f"rollup backfill failed for {label} (rerun is idempotent): {exc}"
             ) from exc
 
 
@@ -1468,10 +1530,7 @@ def backfill_daily_rollups(
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     resolved_start, resolved_end = _resolve_rollup_dates(days, start_date, end_date)
-    output = run(rollup_active_dates_statement(resolved_start, resolved_end))
-    active_dates = [
-        date.fromisoformat(json.loads(line)["day"]) for line in output.splitlines() if line.strip()
-    ]
+    active_dates = _fetch_active_dates(run, resolved_start, resolved_end)
     if not active_dates:
         return {
             "start_date": resolved_start.isoformat(),
@@ -1479,14 +1538,16 @@ def backfill_daily_rollups(
             "days_processed": 0,
             "dates": [],
         }
+    chunks = rollup_archive_chunks(active_dates)
     failed = False
     try:
         for statement in rollup_archive_setup_statements():
             run(statement)
-        for index, day in enumerate(active_dates, 1):
-            _run_rollup_archive_day(run, day)
+        for index, (chunk_start, chunk_end) in enumerate(chunks, 1):
+            _run_rollup_archive_chunk(run, chunk_start, chunk_end)
             if progress is not None:
-                progress(f"facts rollup backfill: {day.isoformat()} ({index}/{len(active_dates)})")
+                label = _chunk_label(chunk_start, chunk_end)
+                progress(f"facts rollup backfill: {label} (chunk {index}/{len(chunks)})")
     except FactsError:
         failed = True
         raise
@@ -1536,7 +1597,7 @@ def backfill(
             end_date=archive_end,
             progress=progress,
         )
-    refresh_view(run, ROLLUP_HISTORY_REFRESHER)
+    refresh_snapshots(run)
     return {"start": start.isoformat(), "end": end.isoformat(), "rows": counts}
 
 

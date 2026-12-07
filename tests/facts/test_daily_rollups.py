@@ -258,8 +258,18 @@ def test_rollup_refreshers_are_wired_into_plan_named_status_and_backfill() -> No
 
     ran.clear()
     facts.backfill(run, days=0, now=datetime(2026, 10, 1, 6, tzinfo=UTC))
-    assert f"SYSTEM REFRESH VIEW introspection.{facts.ROLLUP_HISTORY_REFRESHER}" in ran
+    diag_hist = "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_history"
+    diag_recent = "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_recent"
+    hist_rollup = f"SYSTEM REFRESH VIEW introspection.{facts.ROLLUP_HISTORY_REFRESHER}"
+    today_rollup = f"SYSTEM REFRESH VIEW introspection.{facts.ROLLUP_TODAY_REFRESHER}"
+    assert diag_hist in ran
+    assert diag_recent in ran
+    assert hist_rollup in ran
+    assert today_rollup in ran
+    assert ran.index(diag_hist) < ran.index(hist_rollup)
+    assert ran.index(diag_recent) < ran.index(today_rollup)
     assert f"SYSTEM WAIT VIEW introspection.{facts.ROLLUP_HISTORY_REFRESHER}" in ran
+    assert f"SYSTEM WAIT VIEW introspection.{facts.ROLLUP_TODAY_REFRESHER}" in ran
 
     installed = facts.install(run, sleep=lambda _s: None)
     assert installed["rollups"] == [facts.ROLLUP_TABLE]
@@ -285,24 +295,65 @@ def test_rollup_archive_sql_replaces_snapshots_and_bounds_memory() -> None:
                 re.IGNORECASE,
             )
 
-    old_day = date(2026, 7, 10)
-    day_sql = facts.rollup_archive_day_statements(old_day)
-    inserts = [s for s in day_sql if s.startswith("INSERT INTO ")]
-    assert len(inserts) == len(facts.ROLLUP_ARCHIVE_VIEWS) + 1
-    for statement in inserts:
+    base = date(2026, 5, 1)
+    assert facts.rollup_archive_chunks([]) == []
+    assert facts.rollup_archive_chunks([base]) == [(base, base)]
+    consecutive_45 = [base + timedelta(days=i) for i in range(facts.ROLLUP_ARCHIVE_CHUNK_DAYS)]
+    assert facts.rollup_archive_chunks(consecutive_45) == [(base, consecutive_45[-1])]
+    consecutive_46 = [*consecutive_45, base + timedelta(days=facts.ROLLUP_ARCHIVE_CHUNK_DAYS)]
+    assert facts.rollup_archive_chunks(consecutive_46) == [
+        (base, consecutive_45[-1]),
+        (consecutive_46[-1], consecutive_46[-1]),
+    ]
+
+
+def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> None:
+    chunk_start = date(2026, 7, 1)
+    chunk_end = date(2026, 7, 10)
+    ctx_start, ctx_end = facts.rollup_archive_context_window(chunk_end)
+    assert ctx_end == chunk_end
+    assert (ctx_end - ctx_start).days + 1 == facts.SNAPSHOT_DAYS
+
+    ctx_days = [date(2026, 6, 15), chunk_end]
+    chunk_sql = facts.rollup_archive_chunk_statements(chunk_start, chunk_end, ctx_days)
+    assert [s for s in chunk_sql if s.startswith("TRUNCATE TABLE ")] == [
+        f"TRUNCATE TABLE introspection.{view}_archive" for view in facts.ROLLUP_ARCHIVE_VIEWS
+    ]
+
+    inserts = [s for s in chunk_sql if s.startswith("INSERT INTO ")]
+    assert len(inserts) == len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) + 1
+    for statement in inserts[:-1]:
         settings_clause = statement.rsplit("SETTINGS ", 1)[1]
         assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in settings_clause
         assert "max_threads = 2" in settings_clause
         assert "additional_table_filters = {'introspection.spans':" in settings_clause
         assert "'introspection.logs':" in settings_clause
-        assert "2026-07-09 00:00:00" in settings_clause
-        assert "2026-07-12 00:00:00" in settings_clause
+    assert "2026-06-15 00:00:00" in inserts[0]
+    assert "2026-06-16 00:00:00" in inserts[0]
+    assert "2026-06-14 00:00:00" in inserts[0]
+    assert "2026-06-17 00:00:00" in inserts[0]
 
     rollup_insert = inserts[-1]
     assert rollup_insert.startswith("INSERT INTO introspection.daily_anchor_rollups\n")
     assert "FROM introspection.task_diagnostics_archive" in rollup_insert
-    assert "WHERE toDate(start_ts, 'UTC') = toDate('2026-07-10')" in rollup_insert
-    assert "WHERE date = toDate('2026-07-10') AND tasks > 0" in rollup_insert
+    assert (
+        "WHERE toDate(start_ts, 'UTC') >= toDate('2026-07-01') "
+        "AND toDate(start_ts, 'UTC') <= toDate('2026-07-10')"
+    ) in rollup_insert
+    assert "WHERE date >= toDate('2026-07-01') AND date <= toDate('2026-07-10') AND tasks > 0" in (
+        rollup_insert
+    )
+    ctx_settings = rollup_insert.rsplit("SETTINGS ", 1)[1]
+    assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in ctx_settings
+    assert f"{(ctx_start - timedelta(days=1)).isoformat()} 00:00:00" in ctx_settings
+    assert f"{(ctx_end + timedelta(days=2)).isoformat()} 00:00:00" in ctx_settings
+
+    # Stale-only chunk with no raw context dates still truncates and tombstones
+    tombstone_only = facts.rollup_archive_chunk_statements(chunk_start, chunk_end, [])
+    assert len([s for s in tombstone_only if s.startswith("TRUNCATE TABLE ")]) == len(
+        facts.ROLLUP_ARCHIVE_VIEWS
+    )
+    assert len([s for s in tombstone_only if s.startswith("INSERT INTO ")]) == 1
 
 
 def test_backfill_daily_rollups_lifecycle_cleanup_and_validation() -> None:
@@ -328,7 +379,7 @@ def test_backfill_daily_rollups_lifecycle_cleanup_and_validation() -> None:
     def run_active(sql: str) -> str:
         ran.append(sql)
         if "SELECT DISTINCT toString(d) AS day" in sql:
-            return '{"day": "2026-07-10"}\n'
+            return '{"day": "2026-07-10"}\n{"day": "2026-09-01"}\n'
         return ""
 
     active_res = facts.backfill_daily_rollups(
@@ -340,14 +391,17 @@ def test_backfill_daily_rollups_lifecycle_cleanup_and_validation() -> None:
     assert active_res == {
         "start_date": "2026-07-10",
         "end_date": "2026-12-07",
-        "days_processed": 1,
-        "dates": ["2026-07-10"],
+        "days_processed": 2,
+        "dates": ["2026-07-10", "2026-09-01"],
     }
-    assert notes == ["facts rollup backfill: 2026-07-10 (1/1)"]
+    assert notes == [
+        "facts rollup backfill: 2026-07-10 (chunk 1/2)",
+        "facts rollup backfill: 2026-09-01 (chunk 2/2)",
+    ]
     assert "DROP VIEW IF EXISTS introspection.task_diagnostics_archive" in ran[-5]
     assert "DROP TABLE IF EXISTS introspection.model_calls_archive SYNC" in ran[-1]
 
-    # Cleanup runs even when a per-day statement raises FactsError
+    # Cleanup runs even when a chunk statement raises FactsError
     failed_ran: list[str] = []
 
     def run_failing(sql: str) -> str:
@@ -387,7 +441,10 @@ def test_backfill_past_history_window_runs_archive_rollup_backfill() -> None:
 
     assert any("SELECT DISTINCT toString(d) AS day" in s for s in ran)
     assert any("FROM introspection.task_diagnostics_archive" in s for s in ran)
+    assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_history" in ran
+    assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_recent" in ran
     assert f"SYSTEM REFRESH VIEW introspection.{facts.ROLLUP_HISTORY_REFRESHER}" in ran
+    assert f"SYSTEM REFRESH VIEW introspection.{facts.ROLLUP_TODAY_REFRESHER}" in ran
 
 
 def test_rollup_refreshers_skip_when_task_diagnostics_fails() -> None:
@@ -1023,5 +1080,247 @@ def test_clickhouse_backfill_daily_rollups_past_90d_snapshot_horizon() -> None:
         _assert_tasks_and_cost(
             (int(after_refresh[0]["tasks"]), float(after_refresh[0]["cost_usd"])), 1, 3.25
         )
+    finally:
+        run("DROP DATABASE IF EXISTS introspection SYNC")
+
+
+_ROLLUP_PARITY_COLUMNS = tuple(c for c in REQUIRED_ROLLUP_COLUMNS if c != "refreshed_at")
+_ROLLUP_FLOAT_COLUMNS = frozenset({
+    "sidecar_judge_seconds",
+    "sidecar_judge_cost_usd",
+    "cost_usd",
+    "subagent_cost_usd",
+    "failure_recovery_seconds",
+    "failure_recovery_tokens",
+    "cache_creation_5m_tokens",
+    "cache_creation_1h_tokens",
+})
+
+
+def _seed_hygiene_parity_clean_task(run: facts.SqlRunner, target_day: date) -> None:
+    ts = datetime(target_day.year, target_day.month, target_day.day, 12, 15, tzinfo=UTC)
+    ts_str = ts.strftime("%Y-%m-%d %H:%M:%S")
+    edit_str = (ts + timedelta(seconds=2)).strftime("%Y-%m-%d %H:%M:%S")
+    verify_str = (ts + timedelta(seconds=4)).strftime("%Y-%m-%d %H:%M:%S")
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-par-clean', 'sp-par-clean-int', "
+        "'', 'claude_code.interaction', 10000000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-clean', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/clean-repo'), map(), map()), "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-par-clean', 'sp-par-clean-llm', "
+        "'sp-par-clean-int', 'claude_code.llm_request', 1000000000, false, 'OK', '', "
+        "map('session.id', 'sess-par-clean', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 120.0, 'output_tokens', 300.0), map('success', true))"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-par-clean-api', 'tr-par-clean', "
+        "'sp-par-clean-llm', 'api_request', 'INFO', "
+        "map('session.id', 'sess-par-clean', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1500.0, 'cache_read_tokens', 600.0, 'cache_creation_tokens', 300.0, "
+        "'cache_creation_5m_tokens', 100.0, 'cache_creation_1h_tokens', 200.0, "
+        "'output_tokens', 300.0, 'cost_usd', 1.50), map()), "
+        f"('claude-code', toDateTime64('{edit_str}', 9, 'UTC'), 'lg-par-clean-edit', "
+        "'tr-par-clean', 'sp-par-clean-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-par-clean', 'tool_use_id', 'tu-par-clean-edit', "
+        "'tool_name', 'Edit', 'success', 'true'), map('duration_ms', 80.0), map()), "
+        f"('claude-code', toDateTime64('{verify_str}', 9, 'UTC'), 'lg-par-clean-ver', "
+        "'tr-par-clean', 'sp-par-clean-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-par-clean', 'tool_use_id', 'tu-par-clean-ver', "
+        "'tool_name', 'Bash', 'success', 'true'), map('duration_ms', 300.0), map())"
+    )
+    run(
+        "INSERT INTO introspection.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES "
+        f"('hk-par-clean-edit', 'claude-code', 'sess-par-clean', 'tool_call', "
+        f"toDateTime64('{edit_str}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-par-clean-edit', 'command_head', '', 'command_sub', '', "
+        "'targets', '[\"src/app.py\"]', 'arguments_hash', 'h-par-edit', "
+        "'workdir', '/Users/test/Projects/work/clean-repo', 'verification_kinds', '[]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 42.0, 'segments', 1.0)), "
+        f"('hk-par-clean-ver', 'claude-code', 'sess-par-clean', 'tool_call', "
+        f"toDateTime64('{verify_str}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-par-clean-ver', 'command_head', 'pytest', 'command_sub', '', "
+        "'targets', '[]', 'arguments_hash', 'h-par-ver', "
+        "'workdir', '/Users/test/Projects/work/clean-repo', 'verification_kinds', '[\"test\"]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 12.0, 'segments', 1.0))"
+    )
+
+
+def _seed_hygiene_parity_bot_and_clones(run: facts.SqlRunner, target_day: date) -> None:
+    span_rows: list[str] = []
+    log_rows: list[str] = []
+    # (b) 12 active-day low-density bot session (2 days apart across 23 days)
+    for idx in range(12):
+        day = target_day - timedelta(days=idx * 2)
+        ts_str = f"{day.isoformat()} 12:20:00"
+        span_rows.append(
+            f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-par-bot-{idx}', "
+            f"'sp-par-bot-int-{idx}', '', 'claude_code.interaction', 10000000000, false, 'OK', '', "
+            "map('session.id', 'sess-par-bot-12d', 'model', 'claude-opus-4-6', 'effort', 'low', "
+            "'cwd', '/Users/test/Projects/work/bot-repo'), map(), map())"
+        )
+        span_rows.append(
+            f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-par-bot-{idx}', "
+            f"'sp-par-bot-llm-{idx}', 'sp-par-bot-int-{idx}', 'claude_code.llm_request', "
+            "900000000, false, 'OK', '', "
+            "map('session.id', 'sess-par-bot-12d', 'model', 'claude-opus-4-6', 'effort', 'low', "
+            "'speed', 'standard'), map('ttft_ms', 110.0, 'output_tokens', 400.0), "
+            "map('success', true))"
+        )
+        log_rows.append(
+            f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-par-bot-{idx}', "
+            f"'tr-par-bot-{idx}', 'sp-par-bot-llm-{idx}', 'api_request', 'INFO', "
+            "map('session.id', 'sess-par-bot-12d', 'model', 'claude-opus-4-6', 'effort', 'low', "
+            "'speed', 'standard'), "
+            "map('input_tokens', 1000.0, 'output_tokens', 400.0, 'cost_usd', 0.50), map())"
+        )
+
+    # (c) Corpus-wide clone across 3 distinct sessions on different days (out_tok=50000, steps=5)
+    for idx, offset in enumerate((40, 20, 0), 1):
+        day = target_day - timedelta(days=offset)
+        ts_str = f"{day.isoformat()} 12:25:00"
+        sid = f"sess-par-clone-{idx}"
+        tid = f"tr-par-clone-{idx}"
+        span_rows.append(
+            f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), '{tid}', "
+            f"'sp-par-clone-int-{idx}', '', 'claude_code.interaction', 12000000000, false, 'OK', "
+            f"'', map('session.id', '{sid}', 'model', 'claude-opus-4-6', 'effort', 'medium', "
+            "'cwd', '/Users/test/Projects/work/clone-repo'), map(), map())"
+        )
+        for step in range(5):
+            step_ts = f"{day.isoformat()} 12:25:0{step}"
+            span_rows.append(
+                f"('claude-code', toDateTime64('{step_ts}', 9, 'UTC'), '{tid}', "
+                f"'sp-par-clone-llm-{idx}-{step}', 'sp-par-clone-int-{idx}', "
+                "'claude_code.llm_request', 800000000, false, 'OK', '', "
+                f"map('session.id', '{sid}', 'model', 'claude-opus-4-6', 'effort', 'medium', "
+                "'speed', 'standard'), map('ttft_ms', 100.0, 'output_tokens', 10000.0), "
+                "map('success', true))"
+            )
+        log_rows.append(
+            f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-par-clone-{idx}', "
+            f"'{tid}', 'sp-par-clone-llm-{idx}-0', 'api_request', 'INFO', "
+            f"map('session.id', '{sid}', 'model', 'claude-opus-4-6', 'effort', 'medium', "
+            "'speed', 'standard'), "
+            "map('input_tokens', 2000.0, 'output_tokens', 50000.0, 'cost_usd', 2.00), map())"
+        )
+
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        + ", ".join(span_rows)
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES " + ", ".join(log_rows)
+    )
+
+
+def _fetch_parity_rollups(
+    run: facts.SqlRunner, start_day: date, end_day: date
+) -> list[dict[str, Any]]:
+    cols = ", ".join(_ROLLUP_PARITY_COLUMNS)
+    return _query_json_rows(
+        run,
+        f"SELECT {cols} FROM introspection.daily_anchor_rollups FINAL "
+        f"WHERE date >= '{start_day.isoformat()}' AND date <= '{end_day.isoformat()}' "
+        "AND tasks > 0 "
+        "ORDER BY date, project_bucket, bucket_class, harness, model, effort, "
+        "service_tier, is_clean_interactive",
+    )
+
+
+def _assert_rollup_rows_equal(actual: list[dict[str, Any]], expected: list[dict[str, Any]]) -> None:
+    assert len(actual) == len(expected)
+    for got, want in zip(actual, expected, strict=True):
+        assert set(got) == set(_ROLLUP_PARITY_COLUMNS)
+        for col in _ROLLUP_PARITY_COLUMNS:
+            if col in _ROLLUP_FLOAT_COLUMNS:
+                assert float(got[col]) == pytest.approx(float(want[col])), f"mismatch on {col}"
+            else:
+                assert got[col] == want[col], f"mismatch on {col}: {got[col]!r} != {want[col]!r}"
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
+    target_day = (datetime.now(UTC) - timedelta(days=1)).date()
+    window_start = target_day - timedelta(days=40)
+
+    run("DROP DATABASE IF EXISTS introspection SYNC")
+    try:
+        run(signoz_stub)
+        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        _seed_hygiene_parity_clean_task(run, target_day)
+        _seed_hygiene_parity_bot_and_clones(run, target_day)
+        facts.refresh_snapshots(run)
+
+        live_rows = _fetch_parity_rollups(run, window_start, target_day)
+        live_target = {
+            row["project_bucket"]: row for row in live_rows if row["date"] == target_day.isoformat()
+        }
+        assert set(live_target) == {"clean-repo", "bot-repo", "clone-repo"}
+        assert int(live_target["clean-repo"]["is_clean_interactive"]) == 1
+        assert int(live_target["clean-repo"]["structural_clean_tasks"]) == 1
+        assert (
+            int(live_target["clean-repo"]["edited_source_tasks"]),
+            int(live_target["clean-repo"]["verified_tasks"]),
+        ) == (1, 1)
+        # Both cross-day hygiene rules must exclude their tasks in live rollups
+        assert int(live_target["bot-repo"]["is_clean_interactive"]) == 0
+        assert int(live_target["bot-repo"]["structural_clean_tasks"]) == 0
+        assert int(live_target["clone-repo"]["is_clean_interactive"]) == 0
+        assert int(live_target["clone-repo"]["structural_clean_tasks"]) == 0
+
+        # Clear rollups and plant stale rows to verify both exact parity and tombstoning
+        run("TRUNCATE TABLE introspection.daily_anchor_rollups")
+        empty_day = target_day - timedelta(days=25)
+        _insert_rollup_rows(
+            run,
+            [
+                _rollup_row(target_day, "stale-on-active-day", _DaySpec(tasks=2, cost_usd=1.0)),
+                _rollup_row(empty_day, "stale-on-empty-day", _DaySpec(tasks=3, cost_usd=2.0)),
+            ],
+        )
+
+        facts.backfill_daily_rollups(run, start_date=window_start, end_date=target_day)
+        archive_rows = _fetch_parity_rollups(run, window_start, target_day)
+        _assert_rollup_rows_equal(archive_rows, live_rows)
+
+        tombstones = {
+            row["project_bucket"]: int(row["tasks"])
+            for row in _query_json_rows(
+                run,
+                "SELECT project_bucket, tasks FROM introspection.daily_anchor_rollups FINAL "
+                "WHERE project_bucket IN ('stale-on-active-day', 'stale-on-empty-day')",
+            )
+        }
+        assert tombstones == {"stale-on-active-day": 0, "stale-on-empty-day": 0}
+
+        # Single-day archive backfill must ALSO load the full 90-day context window
+        run("TRUNCATE TABLE introspection.daily_anchor_rollups")
+        facts.backfill_daily_rollups(run, start_date=target_day, end_date=target_day)
+        single_day_archive = _fetch_parity_rollups(run, target_day, target_day)
+        single_day_live = [row for row in live_rows if row["date"] == target_day.isoformat()]
+        _assert_rollup_rows_equal(single_day_archive, single_day_live)
+
+        leftover = _query_json_rows(
+            run,
+            "SELECT name FROM system.tables "
+            "WHERE database = 'introspection' AND name LIKE '%\\_archive'",
+        )
+        assert leftover == []
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")
