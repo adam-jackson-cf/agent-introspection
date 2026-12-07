@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from agent_introspection import diagnose_stats as stats, facts, findings
+from agent_introspection import diagnose_stats, facts, findings
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LOW_EFFORTS = frozenset({"minimal", "low", "medium"})
@@ -304,12 +304,12 @@ def _rate_highlight(
     keys: tuple[str, str, str, str],
     template: str,
 ) -> str | None:
-    comp = stats.rate_comparison(
+    comp = diagnose_stats.rate_comparison(
         _as_int(row.get(keys[0])),
         _as_int(row.get(keys[1])),
         _as_int(row.get(keys[2])),
         _as_int(row.get(keys[3])),
-        min_n=stats.MIN_RATE_N,
+        min_n=diagnose_stats.MIN_RATE_N,
     )
     delta = comp["delta_pp"]
     if comp["significant"] and delta is not None and delta > 0:
@@ -339,12 +339,12 @@ def _summary_highlights(
         note = _rate_highlight(row, keys, template)
         if note is not None:
             highlights.append(note)
-    ctx_comp = stats.rate_comparison(
+    ctx_comp = diagnose_stats.rate_comparison(
         _as_int(row.get("high_ctx_ignored_n")),
         _as_int(row.get("high_ctx_den")),
         _as_int(row.get("low_ctx_ignored_n")),
         _as_int(row.get("low_ctx_den")),
-        min_n=stats.MIN_RATE_N,
+        min_n=diagnose_stats.MIN_RATE_N,
     )
     if (
         ctx_comp["significant"]
@@ -358,7 +358,11 @@ def _summary_highlights(
             f"(n={_as_int(row.get('high_ctx_den'))})"
         )
     wasted_share = overview["wasted_post_error_share_pct"]
-    if overview["tasks"] >= stats.MIN_RATE_N and wasted_share is not None and wasted_share >= 15.0:
+    if (
+        overview["tasks"] >= diagnose_stats.MIN_RATE_N
+        and wasted_share is not None
+        and wasted_share >= 15.0
+    ):
         highlights.append(
             f"Post-error recovery consumes {wasted_share}% of task wall time "
             f"({overview['wasted_post_error_s']}s across n={overview['tasks']})"
@@ -709,7 +713,7 @@ def _drift_metrics_bundle(
     sections["operational"]["output_rate"] = _scalar_delta(
         _as_float(rec_calls.get("output_rate")), _as_float(base_calls.get("output_rate"))
     )
-    sections["operational"]["call_error_rate"] = stats.rate_comparison(
+    sections["operational"]["call_error_rate"] = diagnose_stats.rate_comparison(
         _as_int(rec_calls.get("failed_calls")),
         _as_int(rec_calls.get("calls")),
         _as_int(base_calls.get("failed_calls")),
@@ -718,8 +722,8 @@ def _drift_metrics_bundle(
     watch_signals: list[dict[str, Any]] = []
     for section, metric, n_key, den_key, adverse in _DRIFT_RATE_SPECS:
         strata, (rn, rd, bn, bd) = _build_rate_strata(by_task_type, n_key, den_key)
-        comp = stats.rate_comparison(rn, rd, bn, bd)
-        mix = stats.mix_adjusted_rate(strata)
+        comp = diagnose_stats.rate_comparison(rn, rd, bn, bd)
+        mix = diagnose_stats.mix_adjusted_rate(strata)
         sections[section][metric] = {**comp, "mix_adjusted": mix}
         delta = comp["delta_pp"]
         is_adverse = delta is not None and (
@@ -734,7 +738,7 @@ def _drift_metrics_bundle(
             })
     for section, metric, med_key, den_key in _DRIFT_MEDIAN_SPECS:
         strata = _build_median_strata(by_task_type, med_key, den_key)
-        sections[section][metric] = stats.mix_adjusted_median(strata)
+        sections[section][metric] = diagnose_stats.mix_adjusted_median(strata)
     return sections, watch_signals
 
 
@@ -757,9 +761,9 @@ def _drift_control_charts(
             for r in rows
             if r.get("window") == "recent" and (val := _as_float(r.get(metric))) is not None
         ]
-        mean, std = stats.baseline_stats(base_vals)
-        cusum = stats.cusum_detect(rec_series, baseline_mean=mean, baseline_std=std)
-        ewma = stats.ewma_detect(rec_series, baseline_mean=mean, baseline_std=std)
+        mean, std = diagnose_stats.baseline_stats(base_vals)
+        cusum = diagnose_stats.cusum_detect(rec_series, baseline_mean=mean, baseline_std=std)
+        ewma = diagnose_stats.ewma_detect(rec_series, baseline_mean=mean, baseline_std=std)
         charts[metric] = {
             "baseline_mean": round(mean, 4) if base_vals else None,
             "baseline_std": round(std, 4) if base_vals else None,
@@ -794,7 +798,7 @@ def _drift_status(
     ewma_hits: list[dict[str, Any]],
     watch_hits: list[dict[str, Any]],
 ) -> tuple[str, list[dict[str, Any]]]:
-    if baseline_tasks < stats.MIN_RATE_N or recent_tasks < stats.MIN_RATE_N:
+    if baseline_tasks < diagnose_stats.MIN_RATE_N or recent_tasks < diagnose_stats.MIN_RATE_N:
         return ("insufficient_data", [])
     triggered = [*cusum_hits, *ewma_hits, *watch_hits]
     if cusum_hits:
@@ -1018,7 +1022,7 @@ def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[st
         obs_vecs = grouped[key]["recent"]
         baseline_total = max(len(base_vecs), totals.get((*key, "baseline"), 0))
         observed_total = max(len(obs_vecs), totals.get((*key, "recent"), 0))
-        detection = stats.pca_q_mewma_detect(base_vecs, obs_vecs, lam=0.25)
+        detection = diagnose_stats.pca_q_mewma_detect(base_vecs, obs_vecs, lam=0.25)
         dom_names = [
             _PCA_FEATURE_NAMES[idx]
             for idx in detection["dominant_feature_indices"]
@@ -1053,7 +1057,7 @@ def _build_stop_hook_side_channel(rows: Sequence[Mapping[str, Any]]) -> dict[str
             baseline_ms.append(latency)
         elif window == "recent":
             observed_ms.append(latency)
-    return stats.stop_hook_side_channel(baseline_ms, observed_ms)
+    return diagnose_stats.stop_hook_side_channel(baseline_ms, observed_ms)
 
 
 def drift(  # noqa: PLR0913
@@ -1226,14 +1230,14 @@ def _assemble_lift_tables(rows: list[dict[str, Any]]) -> dict[str, list[dict[str
             items.append({
                 "bucket": bucket,
                 "tasks": _as_int(row.get("tasks")),
-                "corrected_next": stats.lift_row(
+                "corrected_next": diagnose_stats.lift_row(
                     bucket,
                     _as_int(row.get("corr_n")),
                     _as_int(row.get("corr_den")),
                     _as_int(base.get("corr_n")),
                     _as_int(base.get("corr_den")),
                 ),
-                "frustrated": stats.lift_row(
+                "frustrated": diagnose_stats.lift_row(
                     bucket,
                     _as_int(row.get("frust_n")),
                     _as_int(row.get("frust_den")),
@@ -1455,9 +1459,12 @@ def _effort_recommendations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for (m_name, t_type), pair_rows in sorted(by_pair.items()):
         low = _effort_tier_totals(pair_rows, _LOW_EFFORTS)
         high = _effort_tier_totals(pair_rows, _HIGH_EFFORTS)
-        if low["corr_den"] < stats.MIN_RATE_N or high["corr_den"] < stats.MIN_RATE_N:
+        if (
+            low["corr_den"] < diagnose_stats.MIN_RATE_N
+            or high["corr_den"] < diagnose_stats.MIN_RATE_N
+        ):
             continue
-        comp = stats.rate_comparison(
+        comp = diagnose_stats.rate_comparison(
             high["corr_n"], high["corr_den"], low["corr_n"], low["corr_den"]
         )
         delta = comp["delta_pp"]
@@ -1640,7 +1647,7 @@ FORMAT JSONEachRow
             "reasoning_per_step_p50": _round_opt(_as_float(r.get("reasoning_per_step_p50"))),
             "duration_p50": _round_opt(_as_float(r.get("duration_p50"))),
             "corrected_rate": _pct(_as_int(r.get("corr_n")), _as_int(r.get("corr_den"))),
-            "corrected_ci": stats.wilson_interval(
+            "corrected_ci": diagnose_stats.wilson_interval(
                 _as_int(r.get("corr_n")), _as_int(r.get("corr_den"))
             ),
             "clean_rate": _pct(_as_int(r.get("clean_n")), _as_int(r.get("clean_den"))),
