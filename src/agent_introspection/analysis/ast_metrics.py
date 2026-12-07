@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
+import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -412,7 +413,8 @@ def _count_sloc_prefix(lines: Sequence[str], comment_prefix: str | None) -> int:
 
 
 def _source_fingerprint(lines: Sequence[str]) -> str:
-    normalized = "\n".join(stripped for line in lines if (stripped := line.strip()))
+    non_blank = [line.rstrip() for line in lines if line.strip()]
+    normalized = textwrap.dedent("\n".join(non_blank))
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
