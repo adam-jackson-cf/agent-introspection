@@ -287,26 +287,48 @@ def build_fault_linkage(
         telemetry_events=telemetry_events,
         followup_commits=_to_followup_commits(git_data["commits"]),
     )
-    linkage_summary = fault_linkage.summarize_fault_linkage(
-        linkage_records,
-        observation_cutoff=observation_cutoff,
-    )
     coverage_epoch = (
         fault_linkage.parse_timestamp_utc(telemetry_coverage_start)
         if telemetry_coverage_start is not None
         else None
     )
+    covered_flags = [
+        coverage_epoch is not None
+        and fault_linkage.parse_timestamp_utc(rec.commit_ts) >= coverage_epoch
+        for rec in linkage_records
+    ]
+    telemetry_available = coverage_epoch is not None
+    measured = [
+        rec
+        for rec, covered in zip(linkage_records, covered_flags, strict=True)
+        if covered or not telemetry_available
+    ]
+    uncovered = [
+        rec
+        for rec, covered in zip(linkage_records, covered_flags, strict=True)
+        if telemetry_available and not covered
+    ]
+    linkage_summary = {
+        **fault_linkage.summarize_fault_linkage(
+            measured,
+            observation_cutoff=observation_cutoff,
+            telemetry_measured=telemetry_available,
+        ),
+        "fault_evidence": "telemetry_and_git" if telemetry_available else "git_only",
+        "telemetry_uncovered_entities": len(uncovered),
+        "telemetry_uncovered": fault_linkage.summarize_fault_linkage(
+            uncovered,
+            observation_cutoff=observation_cutoff,
+            telemetry_measured=False,
+        ),
+    }
     return {
         "observation_cutoff": observation_cutoff,
         "telemetry_coverage_start": telemetry_coverage_start,
         "summary": linkage_summary,
         "records": [
-            {
-                **rec.to_dict(),
-                "telemetry_covered": coverage_epoch is not None
-                and fault_linkage.parse_timestamp_utc(rec.commit_ts) >= coverage_epoch,
-            }
-            for rec in linkage_records
+            {**rec.to_dict(), "telemetry_covered": covered}
+            for rec, covered in zip(linkage_records, covered_flags, strict=True)
         ],
     }
 
