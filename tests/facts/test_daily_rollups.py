@@ -377,10 +377,7 @@ def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> 
     assert [s for s in chunk_sql if s.startswith("TRUNCATE TABLE ")] == expected_truncates
 
     inserts = [s for s in chunk_sql if s.startswith("INSERT INTO ")]
-    next_day_event_views = [v for v in facts.ROLLUP_ARCHIVE_VIEWS if v != "task_outcomes"]
-    assert len(inserts) == (
-        1 + len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) + len(next_day_event_views) + 1
-    )
+    assert len(inserts) == (1 + (len(ctx_days) + 1) * len(facts.ROLLUP_ARCHIVE_VIEWS) + 1)
 
     # First insert populates session_buckets_archive ONCE for the full 90-day chunk context
     assert inserts[0].startswith(
@@ -405,13 +402,13 @@ def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> 
         s.splitlines()[1] for s in day_and_spill_inserts[: len(facts.ROLLUP_ARCHIVE_VIEWS)]
     ] == _expected_archive_selects(facts.ROLLUP_ARCHIVE_VIEWS)
 
-    # Next-day event spillovers load usage/tools/models for chunk_end + 1d before rollup insert
+    # Next-day spillover loads all archive snapshots (including task_outcomes) before rollup insert
     next_day_inserts = day_and_spill_inserts[len(ctx_days) * len(facts.ROLLUP_ARCHIVE_VIEWS) :]
     assert [s.splitlines()[0] for s in next_day_inserts] == [
-        f"INSERT INTO introspection.{view}_archive" for view in next_day_event_views
+        f"INSERT INTO introspection.{view}_archive" for view in facts.ROLLUP_ARCHIVE_VIEWS
     ]
     assert [s.splitlines()[1] for s in next_day_inserts] == _expected_archive_selects(
-        next_day_event_views
+        facts.ROLLUP_ARCHIVE_VIEWS
     )
     for statement in next_day_inserts:
         assert "2026-07-11 00:00:00" in statement
@@ -1460,6 +1457,58 @@ def _seed_hygiene_parity_multiday_cwd_session(run: facts.SqlRunner, target_day: 
     )
 
 
+def _seed_hygiene_parity_codex_midnight_child(run: facts.SqlRunner, target_day: date) -> None:
+    parent_start = datetime(
+        target_day.year, target_day.month, target_day.day, 23, 59, 0, tzinfo=UTC
+    )
+    parent_usage = parent_start + timedelta(seconds=5)
+    spawn_ts = parent_start + timedelta(seconds=65)
+    child_start = parent_start + timedelta(seconds=66)
+    child_usage = parent_start + timedelta(seconds=70)
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('codex-app-server', toDateTime64('{parent_start:%Y-%m-%d %H:%M:%S}', 9, 'UTC'), "
+        "'tr-par-cx-parent', 'sp-par-cx-parent', '', 'session_task.turn', 120000000000, "
+        "false, 'OK', '', map('thread.id', 'sess-par-cx-parent', 'turn.id', 'cx-turn-p', "
+        "'model', 'gpt-5.4', 'codex.turn.reasoning_effort', 'medium'), "
+        "map('codex.turn.token_usage.output_tokens', 1000.0), map()), "
+        f"('codex-app-server', toDateTime64('{parent_start:%Y-%m-%d %H:%M:%S}', 9, 'UTC'), "
+        "'tr-par-cx-parent', 'sp-par-cx-cwd', '', 'session_task.run', 1000000000, false, 'OK', "
+        "'', map('thread.id', 'sess-par-cx-parent', "
+        "'cwd', '/Users/test/Projects/work/codex-mid-repo'), map(), map()), "
+        f"('codex-app-server', toDateTime64('{child_start:%Y-%m-%d %H:%M:%S}', 9, 'UTC'), "
+        "'tr-par-cx-child', 'sp-par-cx-child', '', 'session_task.turn', 30000000000, "
+        "false, 'OK', '', map('thread.id', 'sess-par-cx-child', 'turn.id', 'cx-turn-c', "
+        "'model', 'gpt-5.4', 'codex.turn.reasoning_effort', 'medium'), "
+        "map('codex.turn.token_usage.output_tokens', 3000.0), map())"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('codex-app-server', toDateTime64('{parent_usage:%Y-%m-%d %H:%M:%S}', 9, 'UTC'), "
+        "'lg-par-cx-p-use', 'tr-par-cx-parent', 'sp-par-cx-parent', 'codex.sse_event', 'INFO', "
+        "map('conversation.id', 'sess-par-cx-parent', 'model', 'gpt-5.4', "
+        "'model_reasoning_effort', 'medium', 'service_tier', 'standard', "
+        "'event.kind', 'response.completed'), "
+        "map('input_token_count', 40000.0, 'cached_token_count', 0.0, "
+        "'output_token_count', 1000.0), map()), "
+        f"('codex-app-server', toDateTime64('{spawn_ts:%Y-%m-%d %H:%M:%S}', 9, 'UTC'), "
+        "'lg-par-cx-spawn', 'tr-par-cx-child', '', 'codex.agent_communication', 'INFO', "
+        "map('kind', 'spawn', 'sender_thread_id', 'sess-par-cx-parent', "
+        "'receiver_thread_id', 'sess-par-cx-child'), map(), map()), "
+        f"('codex-app-server', toDateTime64('{child_usage:%Y-%m-%d %H:%M:%S}', 9, 'UTC'), "
+        "'lg-par-cx-c-use', 'tr-par-cx-child', 'sp-par-cx-child', 'codex.sse_event', 'INFO', "
+        "map('conversation.id', 'sess-par-cx-child', 'model', 'gpt-5.4', "
+        "'model_reasoning_effort', 'medium', 'service_tier', 'standard', "
+        "'event.kind', 'response.completed'), "
+        "map('input_token_count', 300000.0, 'cached_token_count', 0.0, "
+        "'output_token_count', 3000.0), map())"
+    )
+
+
 @pytest.mark.boundary
 @pytest.mark.deferred
 def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None:
@@ -1475,6 +1524,7 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
         _seed_hygiene_parity_clean_task(run, target_day)
         _seed_hygiene_parity_midnight_task(run, target_day)
         _seed_hygiene_parity_multiday_cwd_session(run, target_day)
+        _seed_hygiene_parity_codex_midnight_child(run, target_day)
         _seed_hygiene_parity_bot_and_clones(run, target_day)
         facts.refresh_snapshots(run)
 
@@ -1486,9 +1536,12 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
             "clean-repo",
             "midnight-repo",
             "multiday-cwd-repo",
+            "codex-mid-repo",
             "bot-repo",
             "clone-repo",
         }
+        assert float(live_target["codex-mid-repo"]["cost_usd"]) == pytest.approx(0.11)
+        assert float(live_target["codex-mid-repo"]["subagent_cost_usd"]) == pytest.approx(0.0)
         assert int(live_target["clean-repo"]["is_clean_interactive"]) == 1
         assert int(live_target["clean-repo"]["structural_clean_tasks"]) == 1
         assert (
