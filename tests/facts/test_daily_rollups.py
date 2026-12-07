@@ -364,9 +364,9 @@ def _assert_ctx_memory_settings(statement: str, ctx_start: date, ctx_end: date) 
 def test_rollup_archive_chunk_statements_use_90d_context_and_memory_bounds() -> None:
     chunk_start = date(2026, 7, 1)
     chunk_end = date(2026, 7, 10)
-    ctx_start, ctx_end = facts.rollup_archive_context_window(chunk_end)
+    ctx_start, ctx_end = facts.rollup_archive_context_window(chunk_start, chunk_end)
+    assert ctx_start == chunk_start - timedelta(days=facts.SNAPSHOT_DAYS - 1)
     assert ctx_end == chunk_end
-    assert (ctx_end - ctx_start).days + 1 == facts.SNAPSHOT_DAYS
 
     ctx_days = [date(2026, 6, 15), chunk_end]
     chunk_sql = facts.rollup_archive_chunk_statements(chunk_start, chunk_end, ctx_days)
@@ -555,7 +555,7 @@ def test_trend_views_declare_calendar_and_active_windows_and_six_states() -> Non
 
     for view_sql in (calendar, active):
         assert "FROM introspection.daily_anchor_rollups FINAL" in view_sql
-        assert "WHERE tasks > 0" in view_sql
+        assert "WHERE tasks > 0 AND is_clean_interactive = 1" in view_sql
         assert "HAVING sum(tasks) > 0" in view_sql
         assert "tasks < 20" in view_sql
         assert "active_days < 14" in view_sql
@@ -616,7 +616,9 @@ class _DaySpec:
     cost_usd: float = 1.0
 
 
-def _rollup_row(day: date, bucket: str, spec: _DaySpec) -> dict[str, Any]:
+def _rollup_row(
+    day: date, bucket: str, spec: _DaySpec, *, is_clean_interactive: int = 1
+) -> dict[str, Any]:
     return {
         "date": day.isoformat(),
         "project_bucket": bucket,
@@ -625,7 +627,7 @@ def _rollup_row(day: date, bucket: str, spec: _DaySpec) -> dict[str, Any]:
         "model": "claude-opus-4-6",
         "effort": "high",
         "service_tier": "standard",
-        "is_clean_interactive": 1,
+        "is_clean_interactive": is_clean_interactive,
         "tasks": spec.tasks,
         "sessions": 1,
         "structural_clean_tasks": spec.tasks,
@@ -684,11 +686,22 @@ def _build_trend_fixture_rows(today: date) -> list[dict[str, Any]]:
         ("bucket-idle-gap", range(40, 60), _DaySpec(failed_tool_calls=15)),
         ("bucket-idle-gap", range(20, 34), _DaySpec(failed_tool_calls=1)),
     )
-    return [
+    rows = [
         _rollup_row(today - timedelta(days=offset), bucket, spec)
         for bucket, offsets, spec in schedules
         for offset in offsets
     ]
+    # Heavy-failure non-clean rows on recent days must be excluded from AE-19 trend views
+    rows.extend(
+        _rollup_row(
+            today - timedelta(days=offset),
+            "bucket-flat",
+            _DaySpec(tasks=5, tool_calls=100, failed_tool_calls=90, cost_usd=10.0),
+            is_clean_interactive=0,
+        )
+        for offset in range(14)
+    )
+    return rows
 
 
 def _query_json_rows(run: facts.SqlRunner, sql: str) -> list[dict[str, Any]]:
@@ -855,6 +868,11 @@ def _assert_trend_views(run: facts.SqlRunner) -> None:
     # Zeroed tombstone days (tasks = 0) must NOT inflate active_days
     assert int(cal["bucket-insufficient"]["active_days"]) == 8
     assert int(act["bucket-insufficient"]["active_days"]) == 8
+    # Non-clean (is_clean_interactive = 0) heavy-failure rows must NOT pollute bucket-flat
+    assert float(cal["bucket-flat"]["recent_failure_rate"]) == pytest.approx(0.10)
+    assert float(act["bucket-flat"]["recent_failure_rate"]) == pytest.approx(0.10)
+    assert int(cal["bucket-flat"]["recent_tasks"]) == 28
+    assert int(act["bucket-flat"]["recent_tasks"]) == 28
     assert float(cal["bucket-partial"]["rate_ratio"]) == pytest.approx(0.5)
     assert float(cal["bucket-partial"]["recent_verify_rate"]) == pytest.approx(1.0)
     assert float(cal["bucket-partial"]["recent_cost_per_task"]) == pytest.approx(0.5)
@@ -1608,5 +1626,131 @@ def test_clickhouse_backfill_daily_rollups_matches_live_hygiene_parity() -> None
             "AND (name LIKE '%\\_archive' OR name LIKE '%\\_archive\\_src')",
         )
         assert leftover == []
+    finally:
+        run("DROP DATABASE IF EXISTS introspection SYNC")
+
+
+def _seed_chunk_start_lookback_reread_and_filler(
+    run: facts.SqlRunner, target_day: date, chunk_end: date
+) -> None:
+    prior_day = target_day - timedelta(days=60)
+    prior_ts = f"{prior_day.isoformat()} 12:00:00"
+    prior_read_ts = f"{prior_day.isoformat()} 12:00:02"
+    target_ts = f"{target_day.isoformat()} 12:00:00"
+    target_read_ts = f"{target_day.isoformat()} 12:00:02"
+    filler_ts = f"{chunk_end.isoformat()} 12:00:00"
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{prior_ts}', 9, 'UTC'), 'tr-ctx-1', 'sp-ctx-int-1', '', "
+        "'claude_code.interaction', 8000000000, false, 'OK', '', "
+        "map('session.id', 'sess-ctx-reread', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/ctx-reread-repo'), map(), map()), "
+        f"('claude-code', toDateTime64('{prior_ts}', 9, 'UTC'), 'tr-ctx-1', 'sp-ctx-llm-1', "
+        "'sp-ctx-int-1', 'claude_code.llm_request', 900000000, false, 'OK', '', "
+        "map('session.id', 'sess-ctx-reread', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 100.0, 'output_tokens', 200.0), "
+        "map('success', true)), "
+        f"('claude-code', toDateTime64('{target_ts}', 9, 'UTC'), 'tr-ctx-2', 'sp-ctx-int-2', '', "
+        "'claude_code.interaction', 8000000000, false, 'OK', '', "
+        "map('session.id', 'sess-ctx-reread', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/ctx-reread-repo'), map(), map()), "
+        f"('claude-code', toDateTime64('{target_ts}', 9, 'UTC'), 'tr-ctx-2', 'sp-ctx-llm-2', "
+        "'sp-ctx-int-2', 'claude_code.llm_request', 900000000, false, 'OK', '', "
+        "map('session.id', 'sess-ctx-reread', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 100.0, 'output_tokens', 200.0), "
+        "map('success', true)), "
+        f"('claude-code', toDateTime64('{filler_ts}', 9, 'UTC'), 'tr-ctx-fill', "
+        "'sp-ctx-fill-int', '', 'claude_code.interaction', 5000000000, false, 'OK', '', "
+        "map('session.id', 'sess-ctx-filler', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/ctx-filler-repo'), map(), map()), "
+        f"('claude-code', toDateTime64('{filler_ts}', 9, 'UTC'), 'tr-ctx-fill', "
+        "'sp-ctx-fill-llm', 'sp-ctx-fill-int', 'claude_code.llm_request', 800000000, false, 'OK', "
+        "'', map('session.id', 'sess-ctx-filler', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 100.0, 'output_tokens', 200.0), map('success', true))"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{prior_ts}', 9, 'UTC'), 'lg-ctx-api-1', 'tr-ctx-1', "
+        "'sp-ctx-llm-1', 'api_request', 'INFO', "
+        "map('session.id', 'sess-ctx-reread', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1000.0, 'output_tokens', 200.0, 'cost_usd', 0.50), map()), "
+        f"('claude-code', toDateTime64('{prior_read_ts}', 9, 'UTC'), 'lg-ctx-read-1', 'tr-ctx-1', "
+        "'sp-ctx-int-1', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-ctx-reread', 'tool_use_id', 'tu-ctx-read-1', "
+        "'tool_name', 'Read', 'success', 'true'), map('duration_ms', 40.0), map()), "
+        f"('claude-code', toDateTime64('{target_ts}', 9, 'UTC'), 'lg-ctx-api-2', 'tr-ctx-2', "
+        "'sp-ctx-llm-2', 'api_request', 'INFO', "
+        "map('session.id', 'sess-ctx-reread', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1000.0, 'output_tokens', 200.0, 'cost_usd', 0.50), map()), "
+        f"('claude-code', toDateTime64('{target_read_ts}', 9, 'UTC'), 'lg-ctx-read-2', "
+        "'tr-ctx-2', 'sp-ctx-int-2', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-ctx-reread', 'tool_use_id', 'tu-ctx-read-2', "
+        "'tool_name', 'Read', 'success', 'true'), map('duration_ms', 40.0), map()), "
+        f"('claude-code', toDateTime64('{filler_ts}', 9, 'UTC'), 'lg-ctx-fill-api', 'tr-ctx-fill', "
+        "'sp-ctx-fill-llm', 'api_request', 'INFO', "
+        "map('session.id', 'sess-ctx-filler', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 500.0, 'output_tokens', 200.0, 'cost_usd', 0.25), map())"
+    )
+    run(
+        "INSERT INTO introspection.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES "
+        f"('hk-ctx-read-1', 'claude-code', 'sess-ctx-reread', 'tool_call', "
+        f"toDateTime64('{prior_read_ts}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-ctx-read-1', 'command_head', '', 'command_sub', '', "
+        "'targets', '[\"src/app.py\"]', 'arguments_hash', 'h-ctx-read', "
+        "'workdir', '/Users/test/Projects/work/ctx-reread-repo', 'verification_kinds', '[]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 24.0, 'segments', 1.0)), "
+        f"('hk-ctx-read-2', 'claude-code', 'sess-ctx-reread', 'tool_call', "
+        f"toDateTime64('{target_read_ts}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-ctx-read-2', 'command_head', '', 'command_sub', '', "
+        "'targets', '[\"src/app.py\"]', 'arguments_hash', 'h-ctx-read', "
+        "'workdir', '/Users/test/Projects/work/ctx-reread-repo', 'verification_kinds', '[]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 24.0, 'segments', 1.0))"
+    )
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_backfill_daily_rollups_chunk_start_has_full_90d_lookback() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
+    target_day = (datetime.now(UTC) - timedelta(days=60)).date()
+    chunk_end = target_day + timedelta(days=facts.ROLLUP_ARCHIVE_CHUNK_DAYS - 1)
+
+    run("DROP DATABASE IF EXISTS introspection SYNC")
+    try:
+        run(signoz_stub)
+        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        _seed_chunk_start_lookback_reread_and_filler(run, target_day, chunk_end)
+
+        notes: list[str] = []
+        facts.backfill_daily_rollups(
+            run,
+            start_date=target_day,
+            end_date=chunk_end,
+            progress=notes.append,
+        )
+        assert notes == [
+            f"facts rollup backfill: {target_day.isoformat()}..{chunk_end.isoformat()} (chunk 1/1)"
+        ]
+
+        rows = _query_json_rows(
+            run,
+            "SELECT project_bucket, tasks, duplicate_exact_rereads "
+            "FROM introspection.daily_anchor_rollups FINAL "
+            f"WHERE date = '{target_day.isoformat()}' AND tasks > 0",
+        )
+        assert len(rows) == 1
+        assert rows[0]["project_bucket"] == "ctx-reread-repo"
+        assert int(rows[0]["tasks"]) == 1
+        assert int(rows[0]["duplicate_exact_rereads"]) == 1
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")

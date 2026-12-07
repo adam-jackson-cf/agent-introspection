@@ -938,8 +938,8 @@ def rollup_archive_chunks(active_dates: Sequence[date]) -> list[tuple[date, date
     return chunks
 
 
-def rollup_archive_context_window(chunk_end: date) -> tuple[date, date]:
-    return chunk_end - timedelta(days=SNAPSHOT_DAYS - 1), chunk_end
+def rollup_archive_context_window(chunk_start: date, chunk_end: date) -> tuple[date, date]:
+    return chunk_start - timedelta(days=SNAPSHOT_DAYS - 1), chunk_end
 
 
 def rollup_archive_source_view_sql(view: str) -> str:
@@ -1036,7 +1036,7 @@ def rollup_archive_chunk_statements(
     chunk_end: date,
     context_dates: Sequence[date],
 ) -> list[str]:
-    ctx_start, ctx_end = rollup_archive_context_window(chunk_end)
+    ctx_start, ctx_end = rollup_archive_context_window(chunk_start, chunk_end)
     next_day = ctx_end + timedelta(days=1)
     start_str = chunk_start.isoformat()
     end_str = chunk_end.isoformat()
@@ -1555,7 +1555,7 @@ def _chunk_label(chunk_start: date, chunk_end: date) -> str:
 
 
 def _run_rollup_archive_chunk(run: SqlRunner, chunk_start: date, chunk_end: date) -> None:
-    ctx_start, ctx_end = rollup_archive_context_window(chunk_end)
+    ctx_start, ctx_end = rollup_archive_context_window(chunk_start, chunk_end)
     next_day = ctx_end + timedelta(days=1)
     context_dates = [
         day for day in _fetch_active_dates(run, ctx_start, next_day) if ctx_start <= day <= next_day
