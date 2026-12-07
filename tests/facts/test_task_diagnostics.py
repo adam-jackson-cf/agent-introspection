@@ -2808,6 +2808,7 @@ def _seed_v2_codex_scenario(ds: _SyntheticDataset, t_cx: datetime) -> None:
                 "tool_name": "exec_command",
                 "success": "false",
                 "x.command_head": "node",
+                "x.workdir": "/tmp/check",
                 "x.failure_signature": "error TSN: Property foo does not exist",
             },
             attrs_number={"duration_ms": 200.0, "x.exit_code": 1.0},

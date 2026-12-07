@@ -751,6 +751,7 @@ def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncati
         "api_error",
         "api_retries_exhausted",
         "user_prompt",
+        "compaction",
         "omp.user_prompt",
         "agy.user_prompt",
     } <= allowed
