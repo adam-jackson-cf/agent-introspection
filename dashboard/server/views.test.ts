@@ -420,7 +420,13 @@ describe("view queries", () => {
     for (const depth of VERIFY_DEPTHS)
       expect(v["verify_depth"]).toContain(`'${depth}'`);
     expect(v["vcs_diff"]).toContain("post_edit_vcs_diff");
-    expect(v["abandoned_tasks"]).toContain("abandoned_red_verify = 1");
+    for (const key of ["kpi", "daily", "abandoned_tasks"])
+      expect(v[key]).toContain(
+        "edited_source_code = 1 AND abandoned_red_verify = 1",
+      );
+    expect(VIEW_QUERIES.cache["kpi"]).toContain(
+      "IN (SELECT harness, session_id FROM introspection.task_diagnostics_snapshot WHERE",
+    );
     expect(v["policy_denials"]).toContain("outcome = 'policy_blocked'");
     expect(v["daily"]).toContain(
       "FROM introspection.task_diagnostics_snapshot",

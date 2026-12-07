@@ -28,11 +28,10 @@ describe("refreshers feeding a view", () => {
 
   test("a failed history refresher marks only the views that read its snapshot", () => {
     expect(viewScope("cache")).toContain("refresh_usage_events_recent");
-    expect(viewScope("cache")).toContain("refresh_task_outcomes_history");
-    expect(viewScope("overview")).not.toContain(
-      "refresh_task_outcomes_history",
-    );
-    expect(asOfFor(rows, viewScope("overview"))).toMatchObject({
+    expect(viewScope("cache")).toContain("refresh_task_diagnostics_history");
+    expect(viewScope("cache")).not.toContain("refresh_task_outcomes_history");
+    expect(asOfFor(rows, viewScope("cache"))).toMatchObject({
+      stale: false,
       historyStale: false,
       failing: [],
     });
