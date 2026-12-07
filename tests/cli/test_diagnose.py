@@ -2765,6 +2765,28 @@ def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_f
     assert "1 targetless failed tool call(s)" in caveat["message"]
 
 
+def test_theme_test_snapshots_use_latest_revision_and_drop_deleted_files() -> None:
+    from agent_introspection.analysis import theme_runner
+
+    def delta(path: str, ts: str, zero: int | None) -> dict[str, Any]:
+        after = None if zero is None else {"test_count": 2, "zero_assertion_tests": zero}
+        return {"file_path": path, "commit_ts": ts, "language": "python", "after": after}
+
+    snapshots = theme_runner._ast_snapshots_from_extract({
+        "git": {
+            "test_deltas": [
+                delta("tests/test_fixed.py", "2026-11-03T10:00:00Z", 0),
+                delta("tests/test_gone.py", "2026-11-02T10:00:00Z", None),
+                delta("tests/test_fixed.py", "2026-11-01T10:00:00Z", 2),
+                delta("tests/test_gone.py", "2026-11-01T09:00:00Z", 1),
+            ]
+        }
+    })
+    assert [(s["file_path"], s["zero_assertion_tests"]) for s in snapshots] == [
+        ("tests/test_fixed.py", 0)
+    ]
+
+
 def test_theme_sidecar_judges_sql_applies_harness_dates_bucket_and_hygiene_filters() -> None:
     from agent_introspection.analysis import theme_runner
 

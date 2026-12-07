@@ -1026,27 +1026,52 @@ def _gh_cutoff_caveats(unreconstructable: Sequence[int]) -> list[dict[str, Any]]
     ]
 
 
+_GH_PULLS_PER_PAGE: Final[int] = 100
+
+
 def _collect_gh_prs(
-    prs_payload: Sequence[object],
     slug: str,
     exec_runner: CommandRunner,
     bounds: _EpochBounds,
     effective_limit: int,
-) -> tuple[list[dict[str, Any]], list[int]]:
+) -> tuple[list[dict[str, Any]], list[int]] | None:
+    since_epoch = bounds[0]
     prs: list[dict[str, Any]] = []
     unreconstructable: list[int] = []
-    for item in prs_payload:
-        if len(prs) >= effective_limit:
+    seen: set[int] = set()
+    page = 1
+    while len(prs) < effective_limit:
+        endpoint = (
+            f"repos/{slug}/pulls?state=all&sort=updated&direction=desc"
+            f"&per_page={_GH_PULLS_PER_PAGE}&page={page}"
+        )
+        payload = _run_gh_json(exec_runner, endpoint)
+        if not isinstance(payload, list):
+            return None
+        for item in payload:
+            if len(prs) >= effective_limit:
+                break
+            if not isinstance(item, Mapping) or item.get("number") in seen:
+                continue
+            fetched = _fetch_single_pr_metadata(item, slug, exec_runner, bounds)
+            if fetched is None:
+                continue
+            pr_meta, checks_unreconstructable = fetched
+            seen.add(pr_meta["number"])
+            prs.append(pr_meta)
+            if checks_unreconstructable:
+                unreconstructable.append(pr_meta["number"])
+        if len(payload) < _GH_PULLS_PER_PAGE:
             break
-        if not isinstance(item, Mapping):
-            continue
-        fetched = _fetch_single_pr_metadata(item, slug, exec_runner, bounds)
-        if fetched is None:
-            continue
-        pr_meta, checks_unreconstructable = fetched
-        prs.append(pr_meta)
-        if checks_unreconstructable:
-            unreconstructable.append(pr_meta["number"])
+        last = payload[-1]
+        last_updated = (
+            _extract_ts_epoch(last, ("updated_at", "created_at"))
+            if isinstance(last, Mapping)
+            else None
+        )
+        if since_epoch is not None and last_updated is not None and last_updated[0] < since_epoch:
+            break
+        page += 1
     prs.sort(key=lambda entry: entry["number"])
     return prs, unreconstructable
 
@@ -1067,20 +1092,16 @@ def fetch_gh_pr_metadata(
     bounds = _parse_epoch_bounds(since, until)
     effective_limit = max(1, limit)
     exec_runner = runner if runner is not None else _default_gh_runner
-    per_page = min(effective_limit, 100)
-    endpoint = f"repos/{slug}/pulls?state=all&sort=updated&direction=desc&per_page={per_page}"
 
     try:
-        prs_payload = _run_gh_json(exec_runner, endpoint)
-        if not isinstance(prs_payload, list):
-            return _empty_gh_result(slug, "error")
-        prs, unreconstructable = _collect_gh_prs(
-            prs_payload, slug, exec_runner, bounds, effective_limit
-        )
+        collected = _collect_gh_prs(slug, exec_runner, bounds, effective_limit)
     except FileNotFoundError:
         return _empty_gh_result(slug, "unavailable")
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError):
         return _empty_gh_result(slug, "error")
+    if collected is None:
+        return _empty_gh_result(slug, "error")
+    prs, unreconstructable = collected
 
     return {
         "bridge": "gh_pr",
