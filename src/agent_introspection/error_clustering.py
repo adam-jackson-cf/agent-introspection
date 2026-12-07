@@ -70,9 +70,8 @@ _PEM_PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
     re.DOTALL | re.IGNORECASE,
 )
-_URI_USERINFO_RE = re.compile(
-    r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)(?:[^\s/?#]+(@)|(?!\d+$)[^\s/?#@]+$)"
-)
+_URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/@:]*)(:)([^\s/?#@]+)(@|$)")
+_URI_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
 _CRED_KEYWORD_RE = (
     r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
@@ -350,6 +349,23 @@ def _collapse_whitespace(text: str) -> str:
     return _WHITESPACE_RE.sub(" ", text).strip()
 
 
+def _redact_uri_userinfo(match: re.Match[str]) -> str:
+    scheme_prefix, left, colon, tail, suffix = match.groups()
+    if suffix == "@":
+        return f"{scheme_prefix}{left}{colon}[REDACTED]@"
+    if tail == "[REDACTED]":
+        return match.group(0)
+    if (
+        left
+        and tail.isdigit()
+        and 1 <= int(tail) <= 65535
+        and ("." in left or left.lower() == "localhost")
+        and _URI_HOST_RE.fullmatch(left) is not None
+    ):
+        return match.group(0)
+    return f"{scheme_prefix}{left}{colon}[REDACTED]"
+
+
 def _redact_basic_user_quoted(match: re.Match[str]) -> str:
     prefix = match.group(1) or match.group(2) or match.group(3) or ""
     return f"{prefix}[REDACTED]"
@@ -357,7 +373,7 @@ def _redact_basic_user_quoted(match: re.Match[str]) -> str:
 
 def _redact_core_secrets(text: str) -> str:
     redacted = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
-    redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]\2", redacted)
+    redacted = _URI_USERINFO_RE.sub(_redact_uri_userinfo, redacted)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     for pattern in _ARGV_SECRET_RES:
         redacted = pattern.sub(r"\1[REDACTED]", redacted)
