@@ -353,6 +353,21 @@ function queriesFor(
 const tenMinutes = (bound: Record<string, string>) =>
   `${bound["start"]!.slice(0, 15)}|${bound["end"]!.slice(0, 15)}`;
 
+function attachOverviewVerdict(
+  id: Exclude<ViewId, "pipeline">,
+  data: Record<string, Row[]>,
+  errors: Record<string, string>,
+  windowMode: Filters["window_mode"],
+): { data: Record<string, Row[]>; verdict?: OverviewVerdict } {
+  if (id !== "overview" || "trends" in errors) return { data };
+  const verdict = buildOverviewVerdict(
+    data["trends"] ?? [],
+    data["daily"] ?? [],
+    windowMode ?? "calendar",
+  );
+  return { data: { ...data, verdict: [verdict] }, verdict };
+}
+
 export function createApp(
   overrides: Partial<Dependencies> = {},
 ): (request: Request) => Promise<Response> {
@@ -441,18 +456,13 @@ export function createApp(
         filters,
         features.intervention_outcomes,
       );
-    if (id !== "overview") return { data, errors: settled.errors, asOf };
-    const verdict = buildOverviewVerdict(
-      data["trends"] ?? [],
-      data["daily"] ?? [],
-      filters.window_mode ?? "calendar",
+    const attached = attachOverviewVerdict(
+      id,
+      data,
+      settled.errors,
+      filters.window_mode,
     );
-    return {
-      data: { ...data, verdict: [verdict] },
-      errors: settled.errors,
-      asOf,
-      verdict,
-    };
+    return { ...attached, errors: settled.errors, asOf };
   }
 
   async function view(id: ViewId, filters: Filters): Promise<ViewResponse> {
