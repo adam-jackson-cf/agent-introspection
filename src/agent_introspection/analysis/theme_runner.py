@@ -280,35 +280,36 @@ FORMAT JSONEachRow
 """
 
 
-def _theme_env_failures_sql(spec: _ThemeFilterSpec) -> str:
+def _theme_task_tool_outcomes_sql(spec: _ThemeFilterSpec) -> str:
     categories = ", ".join(map(facts.sql_string, themes.ENV_FAILURE_CATEGORIES))
     return f"""
 SELECT
     harness,
     task_id,
-    count() AS env_failure_calls
+    countIf(outcome = 'failed' AND error_category IN ({categories})) AS env_failure_calls,
+    countIf(outcome = 'unknown') AS unknown_outcome_calls
 FROM {spec.database}.tool_calls_snapshot
 WHERE {_tool_where(spec)}
     AND task_id != ''
-    AND outcome = 'failed'
-    AND error_category IN ({categories})
+    AND outcome IN ('failed', 'unknown')
 GROUP BY harness, task_id
 FORMAT JSONEachRow
 """
 
 
-def _attach_env_failures(
+def _attach_task_tool_outcomes(
     run: facts.SqlRunner, spec: _ThemeFilterSpec, rows: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    failures = {
-        (str(row.get("harness") or ""), str(row.get("task_id") or "")): _as_int(
-            row.get("env_failure_calls")
+    outcomes = {
+        (str(row.get("harness") or ""), str(row.get("task_id") or "")): (
+            _as_int(row.get("env_failure_calls")),
+            _as_int(row.get("unknown_outcome_calls")),
         )
-        for row in _query_rows(run, _theme_env_failures_sql(spec))
+        for row in _query_rows(run, _theme_task_tool_outcomes_sql(spec))
     }
     for row in rows:
         key = (str(row.get("harness") or ""), str(row.get("task_id") or ""))
-        row["env_failure_calls"] = failures.get(key, 0)
+        row["env_failure_calls"], row["unknown_outcome_calls"] = outcomes.get(key, (0, 0))
     return rows
 
 
@@ -861,7 +862,7 @@ def theme_packets(  # noqa: PLR0913
     )
     _hygiene_clause(spec)
     tasks_by_bucket = _group_rows_by_bucket(
-        _attach_env_failures(
+        _attach_task_tool_outcomes(
             run, spec, _mark_spawned_child_tasks(run, db, _theme_task_rows(run, spec, bucket))
         )
     )

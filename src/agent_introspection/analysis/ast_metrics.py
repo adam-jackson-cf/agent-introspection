@@ -1146,18 +1146,40 @@ def _find_block_end(code_lines: Sequence[str], start_idx: int, start_col: int = 
     return len(code_lines) - 1 if code_lines else start_idx
 
 
-def _find_call_end(code_lines: Sequence[str], start_idx: int, open_col: int) -> int:
+def _find_call_end(code_lines: Sequence[str], start_idx: int, open_col: int) -> tuple[int, int]:
     depth = 0
     for idx in range(start_idx, len(code_lines)):
         line = code_lines[idx]
-        for ch in line[open_col:] if idx == start_idx else line:
-            if ch == "(":
+        first_col = open_col if idx == start_idx else 0
+        for col in range(first_col, len(line)):
+            if line[col] == "(":
                 depth += 1
-            elif ch == ")":
+            elif line[col] == ")":
                 depth -= 1
                 if depth <= 0:
-                    return idx
-    return len(code_lines) - 1
+                    return idx, col
+    last_idx = len(code_lines) - 1
+    return last_idx, len(code_lines[last_idx]) if code_lines else 0
+
+
+def _next_code_char(code_lines: Sequence[str], idx: int, col: int) -> tuple[int, int] | None:
+    while idx < len(code_lines):
+        line = code_lines[idx]
+        while col < len(line):
+            if not line[col].isspace():
+                return idx, col
+            col += 1
+        idx, col = idx + 1, 0
+    return None
+
+
+def _find_chained_call_end(code_lines: Sequence[str], start_idx: int, open_col: int) -> int:
+    end_idx, end_col = _find_call_end(code_lines, start_idx, open_col)
+    following = _next_code_char(code_lines, end_idx, end_col + 1)
+    while following is not None and code_lines[following[0]][following[1]] == "(":
+        end_idx, end_col = _find_call_end(code_lines, *following)
+        following = _next_code_char(code_lines, end_idx, end_col + 1)
+    return end_idx
 
 
 _TYPE_BRACE_PREV: Final = frozenset(":|&,")
@@ -1565,7 +1587,7 @@ def _ts_scan_test_blocks(code_lines: Sequence[str]) -> tuple[int, int, int, int,
             describe_depth += 1
         test_match = _TS_TEST_START_RE.search(line)
         if test_match:
-            end_idx = _find_call_end(code_lines, idx, test_match.end() - 1)
+            end_idx = _find_chained_call_end(code_lines, idx, test_match.end() - 1)
             block = "\n".join(code_lines[idx : end_idx + 1])
             test_count += 1
             asserts = len(_TS_ASSERT_RE.findall(block))
