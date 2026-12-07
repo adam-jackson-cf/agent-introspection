@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from agent_introspection.analysis.fault_linkage import format_timestamp_utc, parse_timestamp_utc
+from agent_introspection.facts import _run_local_command as run_local_command
 from agent_introspection.project_buckets import normalize_path, normalize_repo_key_fallback
 
 type CommandRunner = Callable[[Sequence[str]], str]
@@ -806,12 +807,8 @@ def read_session_jsonl_metadata(
 
 
 def _default_gh_runner(command: Sequence[str]) -> str:
-    completed = subprocess.run(
-        list(command),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    completed = run_local_command(command)
+    completed.check_returncode()
     return completed.stdout
 
 
@@ -820,7 +817,20 @@ def _run_gh_json(runner: CommandRunner, endpoint: str) -> object:
     return json.loads(raw)
 
 
-def _extract_check_conclusions(payload: object) -> dict[str, int]:
+def _check_run_conclusion(run: Mapping[str, Any], until_epoch: float | None) -> str | None:
+    if until_epoch is not None:
+        started = _extract_ts_epoch(run, ("started_at",))
+        if started is not None and started[0] > until_epoch:
+            return None
+        completed = _extract_ts_epoch(run, ("completed_at",))
+        if completed is None or completed[0] > until_epoch:
+            return "pending"
+    raw_conc = run.get("conclusion")
+    conc = str(raw_conc).strip().lower() if raw_conc else "pending"
+    return conc if conc in _GH_CHECK_CONCLUSIONS else "other"
+
+
+def _extract_check_conclusions(payload: object, until_epoch: float | None = None) -> dict[str, int]:
     runs: Sequence[object]
     if isinstance(payload, Mapping):
         raw_runs = payload.get("check_runs", ())
@@ -833,38 +843,42 @@ def _extract_check_conclusions(payload: object) -> dict[str, int]:
     for run in runs:
         if not isinstance(run, Mapping):
             continue
-        raw_conc = run.get("conclusion")
-        conc = str(raw_conc).strip().lower() if raw_conc else "pending"
-        if conc not in _GH_CHECK_CONCLUSIONS:
-            conc = "other"
-        counts[conc] += 1
+        conc = _check_run_conclusion(run, until_epoch)
+        if conc is not None:
+            counts[conc] += 1
     return dict(sorted(counts.items()))
+
+
+def _events_at_or_before(
+    payload: object, keys: tuple[str, ...], until_epoch: float | None
+) -> list[Mapping[str, Any]]:
+    if not isinstance(payload, list):
+        return []
+    items = [item for item in payload if isinstance(item, Mapping)]
+    if until_epoch is None:
+        return items
+    kept: list[Mapping[str, Any]] = []
+    for item in items:
+        ts = _extract_ts_epoch(item, keys)
+        if ts is not None and ts[0] <= until_epoch:
+            kept.append(item)
+    return kept
 
 
 def _compute_review_turnaround(
     created_epoch: float,
     reviews: object,
+    until_epoch: float | None = None,
 ) -> tuple[int, float | None]:
-    if not isinstance(reviews, list):
-        return 0, None
-    review_count = 0
+    visible = _events_at_or_before(reviews, ("submitted_at",), until_epoch)
     earliest_review: float | None = None
-    for item in reviews:
-        if not isinstance(item, Mapping):
-            continue
-        review_count += 1
-        submitted = item.get("submitted_at")
-        if not isinstance(submitted, str) or not submitted.strip():
-            continue
-        try:
-            sub_epoch = parse_timestamp_utc(submitted)
-        except (TypeError, ValueError):
-            continue
-        if earliest_review is None or sub_epoch < earliest_review:
-            earliest_review = sub_epoch
+    for item in visible:
+        submitted = _extract_ts_epoch(item, ("submitted_at",))
+        if submitted is not None and (earliest_review is None or submitted[0] < earliest_review):
+            earliest_review = submitted[0]
     if earliest_review is None:
-        return review_count, None
-    return review_count, round(max(0.0, earliest_review - created_epoch), 2)
+        return len(visible), None
+    return len(visible), round(max(0.0, earliest_review - created_epoch), 2)
 
 
 def _fetch_pr_comment_count(
@@ -872,25 +886,41 @@ def _fetch_pr_comment_count(
     repo_slug: str,
     number: int,
     runner: CommandRunner,
+    until_epoch: float | None,
 ) -> int:
     raw_count = pr.get("review_comments")
-    if isinstance(raw_count, int) and not isinstance(raw_count, bool):
+    if until_epoch is None and isinstance(raw_count, int) and not isinstance(raw_count, bool):
         return max(0, raw_count)
     comments_payload = _run_gh_json(runner, f"repos/{repo_slug}/pulls/{number}/comments")
-    return len(comments_payload) if isinstance(comments_payload, list) else 0
+    return len(_events_at_or_before(comments_payload, ("created_at",), until_epoch))
 
 
 def _fetch_pr_check_conclusions(
     pr: Mapping[str, Any],
     repo_slug: str,
     runner: CommandRunner,
+    until_epoch: float | None,
 ) -> dict[str, int]:
     head = pr.get("head")
     head_sha = head.get("sha") if isinstance(head, Mapping) else None
     if isinstance(head_sha, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", head_sha):
         checks_payload = _run_gh_json(runner, f"repos/{repo_slug}/commits/{head_sha}/check-runs")
-        return _extract_check_conclusions(checks_payload)
+        return _extract_check_conclusions(checks_payload, until_epoch)
     return {}
+
+
+def _pr_lifecycle_as_of(
+    pr: Mapping[str, Any], until_epoch: float | None
+) -> tuple[str, tuple[float, str] | None, tuple[float, str] | None]:
+    closed = _extract_ts_epoch(pr, ("closed_at",))
+    merged = _extract_ts_epoch(pr, ("merged_at",))
+    if until_epoch is None:
+        raw_state = _sanitize_meta_str(pr.get("state"), default="open", lower=True)
+        return ("merged" if merged is not None else raw_state), closed, merged
+    closed = closed if closed is not None and closed[0] <= until_epoch else None
+    merged = merged if merged is not None and merged[0] <= until_epoch else None
+    state = "merged" if merged is not None else "closed" if closed is not None else "open"
+    return state, closed, merged
 
 
 def _fetch_single_pr_metadata(
@@ -898,7 +928,7 @@ def _fetch_single_pr_metadata(
     repo_slug: str,
     runner: CommandRunner,
     bounds: _EpochBounds,
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any], bool] | None:
     number = pr.get("number")
     created = _extract_ts_epoch(pr, ("created_at",))
     if not isinstance(number, int) or isinstance(number, bool) or created is None:
@@ -910,23 +940,29 @@ def _fetch_single_pr_metadata(
     if until_epoch is not None and created[0] > until_epoch:
         return None
 
-    closed = _extract_ts_epoch(pr, ("closed_at",))
-    merged = _extract_ts_epoch(pr, ("merged_at",))
-    raw_state = _sanitize_meta_str(pr.get("state"), default="open", lower=True)
+    state, closed, merged = _pr_lifecycle_as_of(pr, until_epoch)
     reviews_payload = _run_gh_json(runner, f"repos/{repo_slug}/pulls/{number}/reviews")
-    review_count, turnaround = _compute_review_turnaround(created[0], reviews_payload)
-
-    return {
+    review_count, turnaround = _compute_review_turnaround(created[0], reviews_payload, until_epoch)
+    checks_unreconstructable = until_epoch is not None and (
+        updated is None or updated[0] > until_epoch
+    )
+    checks = (
+        {}
+        if checks_unreconstructable
+        else _fetch_pr_check_conclusions(pr, repo_slug, runner, until_epoch)
+    )
+    meta = {
         "number": number,
-        "state": "merged" if merged is not None else raw_state,
+        "state": state,
         "created_at": created[1],
         "closed_at": closed[1] if closed is not None else None,
         "merged_at": merged[1] if merged is not None else None,
         "review_count": review_count,
-        "review_comment_count": _fetch_pr_comment_count(pr, repo_slug, number, runner),
+        "review_comment_count": _fetch_pr_comment_count(pr, repo_slug, number, runner, until_epoch),
         "review_turnaround_seconds": turnaround,
-        "check_run_conclusions": _fetch_pr_check_conclusions(pr, repo_slug, runner),
+        "check_run_conclusions": checks,
     }
+    return meta, checks_unreconstructable
 
 
 def _summarize_gh_prs(prs: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -970,7 +1006,24 @@ def _empty_gh_result(repo_slug: str, status: str) -> dict[str, Any]:
             "median_review_turnaround_seconds": None,
             "check_run_conclusions": {},
         },
+        "caveats": [],
     }
+
+
+def _gh_cutoff_caveats(unreconstructable: Sequence[int]) -> list[dict[str, Any]]:
+    if not unreconstructable:
+        return []
+    return [
+        {
+            "code": "gh_checks_unreconstructable_at_cutoff",
+            "severity": "warning",
+            "message": (
+                "These PRs changed after the until cutoff; their check runs at the cutoff "
+                "cannot be reconstructed, so check_run_conclusions is omitted for them."
+            ),
+            "pr_numbers": sorted(unreconstructable),
+        }
+    ]
 
 
 def _collect_gh_prs(
@@ -979,18 +1032,23 @@ def _collect_gh_prs(
     exec_runner: CommandRunner,
     bounds: _EpochBounds,
     effective_limit: int,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[int]]:
     prs: list[dict[str, Any]] = []
+    unreconstructable: list[int] = []
     for item in prs_payload:
         if len(prs) >= effective_limit:
             break
         if not isinstance(item, Mapping):
             continue
-        pr_meta = _fetch_single_pr_metadata(item, slug, exec_runner, bounds)
-        if pr_meta is not None:
-            prs.append(pr_meta)
+        fetched = _fetch_single_pr_metadata(item, slug, exec_runner, bounds)
+        if fetched is None:
+            continue
+        pr_meta, checks_unreconstructable = fetched
+        prs.append(pr_meta)
+        if checks_unreconstructable:
+            unreconstructable.append(pr_meta["number"])
     prs.sort(key=lambda entry: entry["number"])
-    return prs
+    return prs, unreconstructable
 
 
 def fetch_gh_pr_metadata(
@@ -1016,7 +1074,9 @@ def fetch_gh_pr_metadata(
         prs_payload = _run_gh_json(exec_runner, endpoint)
         if not isinstance(prs_payload, list):
             return _empty_gh_result(slug, "error")
-        prs = _collect_gh_prs(prs_payload, slug, exec_runner, bounds, effective_limit)
+        prs, unreconstructable = _collect_gh_prs(
+            prs_payload, slug, exec_runner, bounds, effective_limit
+        )
     except FileNotFoundError:
         return _empty_gh_result(slug, "unavailable")
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError):
@@ -1030,4 +1090,5 @@ def fetch_gh_pr_metadata(
         "pr_count": len(prs),
         "prs": prs,
         "summary": _summarize_gh_prs(prs),
+        "caveats": _gh_cutoff_caveats(unreconstructable),
     }

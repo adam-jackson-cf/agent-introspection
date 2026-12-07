@@ -968,3 +968,66 @@ def test_th07_and_th11_use_only_next_outcome_labels_not_incoming_prompt_labels()
     # TH-11 must NOT count incoming friction_target="environment_or_tooling".
     th11_env = packets["TH-11"]["deterministic_tables"]["env_friction_impact"]
     assert th11_env["environment_friction_label_count"] == 0
+
+
+def _th_gate(theme_id: str, tasks: list[dict[str, Any]]) -> Any:
+    pkt = themes.build_theme_packet(theme_id, themes.BucketData(project_bucket="demo", tasks=tasks))
+    return pkt["ae19_gate"]
+
+
+def test_th03_conversational_task_volume_does_not_change_tool_failure_trend() -> None:
+    start = date(2026, 9, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(56):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        tasks.extend(
+            {
+                "task_id": f"tool-{day_idx}-{n}",
+                "start_day": day,
+                "tool_calls": 1,
+                "failed_tool_calls": 1,
+            }
+            for n in range(4)
+        )
+    baseline = _th_gate("TH-03", tasks)
+    chatty = list(tasks)
+    for day_idx in range(42, 56):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        chatty.extend(
+            {"task_id": f"chat-{day_idx}-{n}", "start_day": day, "tool_calls": 0} for n in range(9)
+        )
+    gate = _th_gate("TH-03", chatty)
+    assert gate["trend_state"] == baseline["trend_state"]
+    assert gate["priority_route"] == baseline["priority_route"]
+    assert gate["total_tasks"] == 224
+    assert not gate["trend_state"].startswith("improving")
+
+
+def test_th07_external_or_user_corrections_are_not_assistant_attributed() -> None:
+    start = date(2026, 9, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(56):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        target = "external_or_user" if day_idx < 42 else "assistant"
+        tasks.extend(
+            {
+                "task_id": f"t{day_idx}-{n}",
+                "start_day": day,
+                "corrected_next": 1 if n < 2 else 0,
+                "friction_target_next": target if n < 2 else "none",
+            }
+            for n in range(4)
+        )
+    gate = _th_gate("TH-07", tasks)
+    assert gate["trend_state"] in {"worsening_emerging", "episodic_spike"}
+
+    flagged_tasks = [
+        {"task_id": "ext", "corrected_next": 1, "friction_target_next": "external_or_user"},
+        {"task_id": "env", "corrected_next": 1, "friction_target_next": "environment_or_tooling"},
+        {"task_id": "asst", "corrected_next": 1, "friction_target_next": "assistant"},
+        {"task_id": "unattributed", "corrected_next": 1, "friction_target_next": ""},
+    ]
+    pkt = themes.build_theme_packet(
+        "TH-07", themes.BucketData(project_bucket="demo", tasks=flagged_tasks)
+    )
+    assert [ex["task_id"] for ex in pkt["flagged_examples"]] == ["asst", "unattributed"]

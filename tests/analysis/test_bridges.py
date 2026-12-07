@@ -542,6 +542,96 @@ def test_fetch_gh_pr_metadata_injected_runner_and_p5_clean() -> None:
     }
 
 
+def test_fetch_gh_pr_metadata_reports_pr_outcomes_as_of_until_cutoff() -> None:
+    def fake_runner(cmd: Sequence[str]) -> str:
+        endpoint = cmd[2]
+        if endpoint.startswith("repos/acme/demo/pulls?"):
+            return json.dumps([
+                {
+                    "number": 20,
+                    "state": "closed",
+                    "created_at": "2026-11-01T10:00:00Z",
+                    "updated_at": "2026-11-10T10:00:00Z",
+                    "closed_at": "2026-11-10T10:00:00Z",
+                    "merged_at": "2026-11-10T10:00:00Z",
+                    "review_comments": 2,
+                    "head": {"sha": "aaaa1111bbbb"},
+                },
+                {
+                    "number": 21,
+                    "state": "closed",
+                    "created_at": "2026-11-02T10:00:00Z",
+                    "updated_at": "2026-11-04T10:00:00Z",
+                    "closed_at": "2026-11-04T10:00:00Z",
+                    "merged_at": None,
+                    "review_comments": 7,
+                    "head": {"sha": "cccc2222dddd"},
+                },
+            ])
+        if endpoint == "repos/acme/demo/pulls/20/reviews":
+            return json.dumps([
+                {"submitted_at": "2026-11-02T10:00:00Z", "state": "COMMENTED"},
+                {"submitted_at": "2026-11-09T10:00:00Z", "state": "APPROVED"},
+            ])
+        if endpoint == "repos/acme/demo/pulls/20/comments":
+            return json.dumps([
+                {"id": 1, "created_at": "2026-11-02T11:00:00Z"},
+                {"id": 2, "created_at": "2026-11-09T11:00:00Z"},
+            ])
+        if endpoint == "repos/acme/demo/pulls/21/reviews":
+            return json.dumps([])
+        if endpoint == "repos/acme/demo/pulls/21/comments":
+            return json.dumps([{"id": 3, "created_at": "2026-11-03T11:00:00Z"}])
+        if endpoint == "repos/acme/demo/commits/cccc2222dddd/check-runs":
+            return json.dumps({
+                "check_runs": [
+                    {
+                        "conclusion": "success",
+                        "started_at": "2026-11-03T10:00:00Z",
+                        "completed_at": "2026-11-03T10:05:00Z",
+                    },
+                    {
+                        "conclusion": "failure",
+                        "started_at": "2026-11-04T10:00:00Z",
+                        "completed_at": "2026-11-06T10:00:00Z",
+                    },
+                    {
+                        "conclusion": "failure",
+                        "started_at": "2026-11-07T10:00:00Z",
+                        "completed_at": "2026-11-07T10:05:00Z",
+                    },
+                ]
+            })
+        raise AssertionError(f"Unexpected endpoint: {endpoint}")
+
+    result = fetch_gh_pr_metadata(
+        "acme/demo",
+        since="2026-10-01T00:00:00Z",
+        until="2026-11-05T00:00:00Z",
+        runner=fake_runner,
+    )
+    assert result["status"] == "ok"
+    pr20, pr21 = result["prs"]
+    assert pr20 == {
+        "number": 20,
+        "state": "open",
+        "created_at": "2026-11-01T10:00:00Z",
+        "closed_at": None,
+        "merged_at": None,
+        "review_count": 1,
+        "review_comment_count": 1,
+        "review_turnaround_seconds": 86400.0,
+        "check_run_conclusions": {},
+    }
+    assert pr21["state"] == "closed"
+    assert pr21["review_comment_count"] == 1
+    assert pr21["check_run_conclusions"] == {"pending": 1, "success": 1}
+    assert result["summary"]["by_state"] == {"closed": 1, "open": 1}
+    assert [(c["code"], c["pr_numbers"]) for c in result["caveats"]] == [
+        ("gh_checks_unreconstructable_at_cutoff", [20])
+    ]
+
+
 def test_fetch_gh_pr_metadata_error_and_validation_paths() -> None:
     invalid = fetch_gh_pr_metadata("not a valid slug; rm -rf /")
     assert invalid["status"] == "invalid_repo"
