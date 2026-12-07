@@ -1495,6 +1495,53 @@ def test_diagnose_themes_subset_jev_runner_and_validation() -> None:
         study.theme_packets(fake_run, window_mode="invalid")
 
 
+def test_theme_packets_page_tasks_past_page_size_and_weight_aggregated_tool_calls() -> None:
+    page_rows = 50_000
+    task_rows = [
+        {
+            "harness": "claude-code",
+            "session_id": f"s-{idx:05d}",
+            "task_id": f"t-{idx:05d}",
+            "start_ts": "2026-11-10 10:00:00",
+            "project_bucket": "acme-app",
+        }
+        for idx in range(page_rows + 3)
+    ]
+    task_queries: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.task_diagnostics_snapshot" in sql and f"LIMIT {page_rows}\n" in sql:
+            page = len(task_queries)
+            task_queries.append(sql)
+            return _jsonl(task_rows[page * page_rows : (page + 1) * page_rows])
+        if "FROM introspection.tool_calls_snapshot" in sql:
+            return _jsonl([
+                {
+                    "project_bucket": "acme-app",
+                    "outcome": "failed",
+                    "error_category": "x",
+                    "calls": 7,
+                },
+                {
+                    "project_bucket": "acme-app",
+                    "outcome": "unknown",
+                    "error_category": "",
+                    "calls": 3,
+                },
+            ])
+        return ""
+
+    out = study.theme_packets(fake_run, theme_ids=("TH-03", "TH-07"))
+    assert len(task_queries) == 2
+    assert "(toString(start_ts), task_id, harness, session_id) >" not in task_queries[0]
+    assert "('2026-11-10 10:00:00', 't-49999', 'claude-code', 's-49999')" in task_queries[1]
+    by_id = {p["theme_id"]: p for p in out["packets"]["acme-app"]}
+    assert by_id["TH-07"]["deterministic_tables"]["v2_label_rates"]["total_tasks"] == page_rows + 3
+    th03 = by_id["TH-03"]["deterministic_tables"]
+    assert th03["error_category_pareto"] == [{"error_category": "x", "count": 7, "share": 1.0}]
+    assert th03["unknown_outcome_calls"] == 3
+
+
 def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(tmp_path: Path) -> None:
     extract_path = tmp_path / "extract.json"
     extract_path.write_text(

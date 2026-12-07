@@ -528,6 +528,12 @@ def _th06_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
     return (1.0 if _bool(task.get("errored")) else 0.0, 1.0)
 
 
+def _th02_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
+    if task.get("corrected_next") is None:
+        return (0.0, 0.0)
+    return (1.0 if str(task.get("correction_kind_next", "")) == "ignored_instruction" else 0.0, 1.0)
+
+
 def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
     corrected = task.get("corrected_next")
     if corrected is None:
@@ -546,10 +552,7 @@ type _MetricPairFn = Callable[[Mapping[str, Any]], tuple[float, float]]
 
 _TASK_METRIC_EXTRACTORS: Final[dict[str, _MetricPairFn]] = {
     "TH-01": lambda t: (float(_int(t.get("abandoned_red_verify"))), 1.0),
-    "TH-02": lambda t: (
-        1.0 if str(t.get("correction_kind_next", "")) == "ignored_instruction" else 0.0,
-        1.0,
-    ),
+    "TH-02": _th02_metric_pair,
     "TH-03": lambda t: (
         float(_int(t.get("failed_tool_calls"))),
         float(max(1, _int(t.get("tool_calls")))),

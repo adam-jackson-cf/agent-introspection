@@ -105,6 +105,17 @@ def _correction_rate(rows: Sequence[Mapping[str, Any]]) -> float | None:
     return _rate(sum(1 for r in known if _bool(r.get("corrected_next"))), len(known))
 
 
+def _correction_kind_rate(rows: Sequence[Mapping[str, Any]], kind: str) -> float | None:
+    known = [r for r in rows if r.get("corrected_next") is not None]
+    return _rate(
+        sum(1 for r in known if str(r.get("correction_kind_next", "")) == kind), len(known)
+    )
+
+
+def _call_weight(call: Mapping[str, Any]) -> int:
+    return _int(call.get("calls"), 1)
+
+
 def _median(values: Sequence[float]) -> float | None:
     clean = [v for v in values if math.isfinite(v)]
     if not clean:
@@ -321,21 +332,11 @@ def _build_th02(
         "post_compaction_drift": {
             "compacted_tasks": len(compact),
             "non_compacted_tasks": len(non_compact),
-            "compacted_ignored_instruction_rate": _rate(
-                sum(
-                    1
-                    for t in compact
-                    if str(t.get("correction_kind_next", "")) == "ignored_instruction"
-                ),
-                len(compact),
+            "compacted_ignored_instruction_rate": _correction_kind_rate(
+                compact, "ignored_instruction"
             ),
-            "non_compacted_ignored_instruction_rate": _rate(
-                sum(
-                    1
-                    for t in non_compact
-                    if str(t.get("correction_kind_next", "")) == "ignored_instruction"
-                ),
-                len(non_compact),
+            "non_compacted_ignored_instruction_rate": _correction_kind_rate(
+                non_compact, "ignored_instruction"
             ),
             "compacted_avg_failed_tools": _rate(
                 sum(_int(t.get("failed_tool_calls")) for t in compact), len(compact)
@@ -371,7 +372,7 @@ def _build_th03(
     if bucket.tool_calls:
         for call in bucket.tool_calls:
             if str(call.get("outcome", "")) == "failed":
-                err_counts[str(call.get("error_category") or "other_error")] += 1
+                err_counts[str(call.get("error_category") or "other_error")] += _call_weight(call)
     else:
         for task in bucket.tasks:
             cat = str(task.get("dominant_error_category") or "")
@@ -403,7 +404,9 @@ def _build_th03(
     tables = {
         "error_category_pareto": pareto,
         "unknown_outcome_calls": sum(
-            1 for call in bucket.tool_calls if str(call.get("outcome", "")) == "unknown"
+            _call_weight(call)
+            for call in bucket.tool_calls
+            if str(call.get("outcome", "")) == "unknown"
         ),
         "retry_and_burst_metrics": {
             "total_tool_calls": sum(_int(t.get("tool_calls")) for t in bucket.tasks),
@@ -987,7 +990,7 @@ def _build_th11(
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     counts: Counter[str] = Counter()
     denom = (
-        len(bucket.tool_calls)
+        sum(_call_weight(call) for call in bucket.tool_calls)
         if bucket.tool_calls
         else max(1, sum(_int(t.get("tool_calls")) for t in bucket.tasks))
     )
@@ -996,7 +999,7 @@ def _build_th11(
             if str(call.get("outcome", "")) == "failed":
                 cat = _normalize_env_category(str(call.get("error_category") or ""))
                 if cat is not None:
-                    counts[cat] += 1
+                    counts[cat] += _call_weight(call)
     else:
         for task in bucket.tasks:
             cat = _normalize_env_category(str(task.get("dominant_error_category") or ""))
