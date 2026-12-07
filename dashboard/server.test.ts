@@ -665,6 +665,27 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(body.data["trends"]).toEqual([]);
   });
 
+  test("overview omits verdict when the trends query fails", async () => {
+    const app = createApp({
+      query: async (sql) => {
+        if (sql.includes("AS trend_state"))
+          throw new Error("trends rollup query failed");
+        return registryRows(registry(), sql);
+      },
+    });
+    const response = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=overview&start=${START}&end=${END}&harness=`,
+        { headers: HOST },
+      ),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as ViewResponse;
+    expect(body.errors?.["trends"]).toContain("trends rollup query failed");
+    expect(body.verdict).toBeUndefined();
+    expect(body.data["verdict"]).toBeUndefined();
+  });
+
   test("serves verification, cost, and SPA routes for overview/verification/cost", async () => {
     const assets = new Map([["/index.html", new Response("<html></html>")]]);
     const app = createApp({
