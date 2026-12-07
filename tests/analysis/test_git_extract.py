@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from agent_introspection.analysis import extract
 from agent_introspection.analysis.git_extract import (
     build_cochange_graph,
     classify_comments,
@@ -510,3 +515,77 @@ def test_extract_reports_assertion_removal_in_unittest_testcase(tmp_path: Path) 
     result = extract_repo_commits(repo, "sample-bucket")
     delta = next(t for t in result["test_deltas"] if t["commit_sha"] == weakened)
     assert (delta["delta_assertion_count"], delta["delta_zero_assertion_tests"]) == (-1, 1)
+
+
+_CURSOR = re.compile(r"\) > \(((?:'(?:[^'\\]|\\.)*'(?:, )?)+)\)")
+
+
+def _page(rows: Sequence[Mapping[str, Any]], keys: Sequence[str], sql: str) -> str:
+    match = _CURSOR.search(sql)
+    after = tuple(re.findall(r"'((?:[^'\\]|\\.)*)'", match.group(1))) if match else ()
+    ordered = sorted(rows, key=lambda row: tuple(str(row[key]) for key in keys))
+    remaining = [row for row in ordered if tuple(str(row[k]) for k in keys) > after]
+    return "\n".join(json.dumps(row) for row in remaining[: extract._EXTRACT_PAGE_ROWS])
+
+
+def test_fetch_extract_clickhouse_pages_past_row_cap() -> None:
+    count = extract._EXTRACT_PAGE_ROWS + 3
+    base = datetime(2026, 11, 1, tzinfo=UTC)
+
+    def at(idx: int, fmt: str) -> str:
+        return (base + timedelta(seconds=count - idx)).strftime(fmt)
+
+    sessions = [f"s-{idx:05d}" for idx in range(count)]
+    windows = [
+        {
+            "session_id": sessions[idx],
+            "start_ts": at(idx, "%Y-%m-%dT%H:%M:%SZ"),
+            "end_ts": at(idx, "%Y-%m-%dT%H:%M:%SZ"),
+            "edited_files": [f"src/f{idx}.py"],
+        }
+        for idx in range(count)
+    ]
+    failures = [
+        {
+            "session_id": sessions[idx],
+            "cursor_ts": at(idx, "%Y-%m-%d %H:%M:%S.000000000"),
+            "call_id": f"c-{idx:05d}",
+            "ts": at(idx, "%Y-%m-%dT%H:%M:%SZ"),
+            "file_path": f"src/f{idx}.py",
+            "action_kind": "verify",
+            "error_category": "test_or_lint",
+            "outcome": "failed",
+        }
+        for idx in range(count)
+    ]
+    tasks = [
+        {
+            "session_id": sessions[idx],
+            "task_id": f"t-{idx:05d}",
+            "harness": "claude-code",
+            "cursor_ts": at(idx, "%Y-%m-%d %H:%M:%S.000000"),
+            "start_ts": at(idx, "%Y-%m-%dT%H:%M:%SZ"),
+            "end_ts": at(idx, "%Y-%m-%dT%H:%M:%SZ"),
+            "corrected_next": 1,
+        }
+        for idx in range(count)
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "task_diagnostics_snapshot" in sql:
+            return _page(tasks, extract._TASK_CURSOR_KEYS, sql)
+        if "outcome != 'succeeded'" in sql:
+            return _page(failures, extract._FAILURE_CURSOR_KEYS, sql)
+        return _page(windows, extract._WINDOW_CURSOR_KEYS, sql)
+
+    win_rows, events, task_rows, enriched, caveats = extract._fetch_extract_clickhouse(
+        fake_run, "acme", None, None, "introspection"
+    )
+
+    assert enriched is True
+    assert caveats == []
+    assert [row["session_id"] for row in win_rows] == sessions[::-1]
+    assert len(task_rows) == count
+    failures_seen = {ev["session_id"] for ev in events if ev["event_kind"] == "verify_failure"}
+    corrections_seen = {ev["session_id"] for ev in events if ev["event_kind"] == "user_correction"}
+    assert failures_seen == corrections_seen == set(sessions)
