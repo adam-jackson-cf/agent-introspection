@@ -869,22 +869,6 @@ def test_drift_includes_multivariate_pca_q_mewma_and_stop_hook_side_channel() ->
             "peak_input_tokens": 35_000.0 + idx * 400.0,
             "cost_usd": 0.25 + (idx % 3) * 0.02,
         })
-    mv_rows.append({
-        "harness": "claude-code",
-        "model": "claude-opus-4-6",
-        "effort": "high",
-        "service_tier": "standard",
-        "window": "baseline",
-        "is_subagent": 1,
-        "duration_seconds": 999.0,
-        "model_steps": 99,
-        "tool_calls": 99,
-        "failed_tool_calls": 50,
-        "reasoning_per_step": 9999.0,
-        "min_cache_rate": 0.01,
-        "peak_input_tokens": 500_000.0,
-        "cost_usd": 99.0,
-    })
     for idx in range(8):
         mv_rows.append({
             "harness": "claude-code",

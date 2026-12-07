@@ -161,6 +161,19 @@ def _eval_sessions_exclusion(database: str, alias: str = "") -> str:
     )
 
 
+def _spawned_child_sessions_exclusion(database: str) -> str:
+    child = (
+        "coalesce(nullIf(attrs_string['receiver_thread_id'], ''), attrs_string['target_thread_id'])"
+    )
+    return (
+        "(harness, session_id) NOT IN ("
+        f"SELECT harness, {child} AS child_session_id FROM {database}.logs "
+        "WHERE event_name = 'codex.agent_communication' AND attrs_string['kind'] = 'spawn' "
+        "AND attrs_string['sender_thread_id'] NOT IN ('', child_session_id) "
+        "AND child_session_id != '')"
+    )
+
+
 def _task_where(spec: _FilterSpec, *, ts_col: str = "start_ts", alias: str = "") -> str:
     clauses = [
         f"{alias}{ts_col} >= now() - INTERVAL {spec.days} DAY",
@@ -884,7 +897,11 @@ def _drift_multivariate_tasks_sql(cfg: _DriftSpec) -> str:
     spec = _FilterSpec(
         days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
     )
-    where = _task_where(spec) + " AND model != '' AND is_structural_clean = 1"
+    where = (
+        _task_where(spec)
+        + " AND model != '' AND is_structural_clean = 1 AND "
+        + _spawned_child_sessions_exclusion(cfg.database)
+    )
     cohort = "harness, model, effort, service_tier, drift_window"
     return f"""
 SELECT
@@ -980,8 +997,6 @@ def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[st
     )
     totals: dict[tuple[str, str, str, str, str], int] = {}
     for row in rows:
-        if row.get("is_subagent"):
-            continue
         window = str(row.get("window", ""))
         if window not in ("baseline", "recent"):
             continue

@@ -416,6 +416,58 @@ def test_read_session_jsonl_metadata_cc_and_omp_p5_clean(tmp_path: Path) -> None
     )
 
 
+def test_read_session_jsonl_metadata_aggregates_only_rows_inside_the_extract_window(
+    tmp_path: Path,
+) -> None:
+    def edit(ts: str | None, path: str) -> str:
+        row: dict[str, Any] = {
+            "sessionId": "cc-span",
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": path}}],
+            },
+        }
+        if ts is not None:
+            row["timestamp"] = ts
+        return json.dumps(row)
+
+    spanning = tmp_path / "spanning.jsonl"
+    spanning.write_text(
+        "\n".join([
+            edit("2026-10-31T23:59:00Z", "/w/before.py"),
+            edit("2026-11-01T10:00:00Z", "/w/inside.py"),
+            json.dumps({
+                "sessionId": "cc-span",
+                "type": "user",
+                "timestamp": "2026-11-02T10:00:00Z",
+                "message": {"role": "user", "content": "[Request interrupted by user]"},
+            }),
+            edit(None, "/w/untimed.py"),
+            edit("2026-11-03T00:00:01Z", "/w/after.py"),
+        ])
+        + "\n",
+        encoding="utf-8",
+    )
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text(edit("2026-12-01T00:00:00Z", "/w/late.py") + "\n", encoding="utf-8")
+
+    res = read_session_jsonl_metadata(
+        [spanning, outside],
+        harness="claude-code",
+        since="2026-11-01T00:00:00Z",
+        until="2026-11-03T00:00:00Z",
+    )
+
+    assert res["rows_outside_window"] == 3
+    assert res["untimestamped_rows"] == 1
+    assert res["session_count"] == 1
+    sess = res["sessions"][0]
+    assert sess["session_id"] == "cc-span"
+    assert sess["terminal_interrupt_count"] == 1
+    assert [f["path_basename"] for f in sess["uncommitted_edit_churn"]["files"]] == ["inside.py"]
+
+
 def test_fetch_gh_pr_metadata_injected_runner_and_p5_clean() -> None:
     calls: list[list[str]] = []
 
