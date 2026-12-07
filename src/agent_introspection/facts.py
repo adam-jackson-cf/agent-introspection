@@ -271,13 +271,19 @@ class RollupRefresher:
     schedule: str
     retry_settings: str
     depends_on: tuple[str, ...]
-    where_clause: str = ""
+    where_clause: str
+    rollup_date_filter: str
+
+
+def _rollup_cutoff_date(days: int) -> str:
+    return f"toDate(now64(9) - INTERVAL {days} DAY, 'UTC')"
 
 
 ROLLUP_TABLE = "daily_anchor_rollups"
 ROLLUP_FILE = "006_rollups.sql"
 ROLLUP_TODAY_REFRESHER = "refresh_daily_anchor_rollups_today"
 ROLLUP_HISTORY_REFRESHER = "refresh_daily_anchor_rollups_history"
+ROLLUP_HISTORY_DAYS = 89
 ROLLUP_TODAY_DAYS = 2
 ROLLUP_TODAY_OFFSET_MINUTES = 39
 ROLLUP_HISTORY_OFFSET_MINUTES = HISTORY_FIRST_OFFSET_MINUTES + HISTORY_OFFSET_STEP_MINUTES * len(
@@ -289,70 +295,147 @@ ROLLUP_REFRESHERS = (
         schedule=f"EVERY 1 DAY OFFSET {ROLLUP_HISTORY_OFFSET_MINUTES} MINUTE",
         retry_settings=HISTORY_RETRY_SETTINGS,
         depends_on=("refresh_task_diagnostics_history", "refresh_task_diagnostics_recent"),
+        where_clause=(
+            f"WHERE toDate(start_ts, 'UTC') >= {_rollup_cutoff_date(ROLLUP_HISTORY_DAYS)}"
+        ),
+        rollup_date_filter=f"date >= {_rollup_cutoff_date(ROLLUP_HISTORY_DAYS)}",
     ),
     RollupRefresher(
         name=ROLLUP_TODAY_REFRESHER,
         schedule=f"EVERY 1 HOUR OFFSET {ROLLUP_TODAY_OFFSET_MINUTES} MINUTE",
         retry_settings=SWEEP_RETRY_SETTINGS,
         depends_on=("refresh_task_diagnostics_recent",),
-        where_clause=f"WHERE start_ts >= {_days_before_today(ROLLUP_TODAY_DAYS)}",
+        where_clause=f"WHERE toDate(start_ts, 'UTC') >= {_rollup_cutoff_date(ROLLUP_TODAY_DAYS)}",
+        rollup_date_filter=f"date >= {_rollup_cutoff_date(ROLLUP_TODAY_DAYS)}",
     ),
 )
 
 _ROLLUP_SELECT = """
+WITH new_groups AS (
+    SELECT
+        toDate(start_ts, 'UTC') AS date,
+        project_bucket,
+        bucket_class,
+        harness,
+        model,
+        effort,
+        service_tier,
+        is_clean_interactive,
+        toUInt64(count()) AS tasks,
+        toUInt64(uniqExact(session_id)) AS sessions,
+        toUInt64(countIf(is_structural_clean = 1)) AS structural_clean_tasks,
+        toUInt64(countIf(edited_source_code = 1)) AS edited_source_tasks,
+        toUInt64(countIf(edited_source_code = 1 AND verified_after_last_edit = 1))
+            AS verified_tasks,
+        toUInt64(countIf(abandoned_red_verify = 1)) AS abandoned_red_verify_tasks,
+        toUInt64(countIf(ended_on_failed_tool = 1)) AS ended_on_failed_tool_tasks,
+        toUInt64(countIf(post_edit_vcs_diff = 1)) AS post_edit_vcs_diff_tasks,
+        toUInt64(countIf(has_error_burst = 1)) AS error_burst_tasks,
+        toUInt64(countIf(has_edit_ping_pong = 1)) AS edit_ping_pong_tasks,
+        toUInt64(sum(tool_calls)) AS tool_calls,
+        toUInt64(sum(failed_tool_calls)) AS failed_tool_calls,
+        toUInt64(sum(verify_calls)) AS verify_calls,
+        toUInt64(sum(zero_edit_verify_flakes)) AS zero_edit_verify_flakes,
+        toUInt64(sum(duplicate_exact_rereads)) AS duplicate_exact_rereads,
+        toUInt64(sum(compaction_count)) AS compaction_count,
+        toUInt64(sum(inferred_compaction_count)) AS inferred_compaction_count,
+        toUInt64(sum(sidecar_judge_calls)) AS sidecar_judge_calls,
+        toFloat64(sum(sidecar_judge_seconds)) AS sidecar_judge_seconds,
+        toFloat64(sum(sidecar_judge_cost_usd)) AS sidecar_judge_cost_usd,
+        toFloat64(sum(cost_usd)) AS cost_usd,
+        toFloat64(sum(subagent_cost_usd)) AS subagent_cost_usd,
+        toFloat64(sum(failure_recovery_seconds)) AS failure_recovery_seconds,
+        toFloat64(sum(failure_recovery_tokens)) AS failure_recovery_tokens,
+        toFloat64(sum(cache_creation_5m_tokens)) AS cache_creation_5m_tokens,
+        toFloat64(sum(cache_creation_1h_tokens)) AS cache_creation_1h_tokens,
+        toUInt64(countIf(labelled = 1)) AS labelled_tasks,
+        toUInt64(countIf(coalesce(corrected_next, 0) = 1)) AS corrected_next_tasks,
+        toUInt64(countIf(corrected_next IS NOT NULL)) AS corrected_next_den,
+        toUInt64(countIf(friction_target_next = 'assistant')) AS assistant_friction_next_tasks,
+        toUInt64(countIf(friction_target_next = 'environment_or_tooling'))
+            AS env_friction_next_tasks,
+        toUInt64(countIf(coalesce(proactive_gap_next, 0.0) >= 0.5)) AS proactive_gap_next_tasks,
+        toUInt64(countIf(proactive_gap_next IS NOT NULL)) AS proactive_gap_next_den,
+        now64(3) AS refreshed_at
+    FROM introspection.task_diagnostics_snapshot
+    {where_clause}
+    GROUP BY
+        date,
+        project_bucket,
+        bucket_class,
+        harness,
+        model,
+        effort,
+        service_tier,
+        is_clean_interactive
+)
+SELECT * FROM new_groups
+UNION ALL
 SELECT
-    toDate(start_ts, 'UTC') AS date,
-    project_bucket,
-    bucket_class,
-    harness,
-    model,
-    effort,
-    service_tier,
-    is_clean_interactive,
-    toUInt64(count()) AS tasks,
-    toUInt64(uniqExact(session_id)) AS sessions,
-    toUInt64(countIf(is_structural_clean = 1)) AS structural_clean_tasks,
-    toUInt64(countIf(edited_source_code = 1)) AS edited_source_tasks,
-    toUInt64(countIf(verified_after_last_edit = 1)) AS verified_tasks,
-    toUInt64(countIf(abandoned_red_verify = 1)) AS abandoned_red_verify_tasks,
-    toUInt64(countIf(ended_on_failed_tool = 1)) AS ended_on_failed_tool_tasks,
-    toUInt64(countIf(post_edit_vcs_diff = 1)) AS post_edit_vcs_diff_tasks,
-    toUInt64(countIf(has_error_burst = 1)) AS error_burst_tasks,
-    toUInt64(countIf(has_edit_ping_pong = 1)) AS edit_ping_pong_tasks,
-    toUInt64(sum(tool_calls)) AS tool_calls,
-    toUInt64(sum(failed_tool_calls)) AS failed_tool_calls,
-    toUInt64(sum(verify_calls)) AS verify_calls,
-    toUInt64(sum(zero_edit_verify_flakes)) AS zero_edit_verify_flakes,
-    toUInt64(sum(duplicate_exact_rereads)) AS duplicate_exact_rereads,
-    toUInt64(sum(compaction_count)) AS compaction_count,
-    toUInt64(sum(inferred_compaction_count)) AS inferred_compaction_count,
-    toUInt64(sum(sidecar_judge_calls)) AS sidecar_judge_calls,
-    toFloat64(sum(sidecar_judge_seconds)) AS sidecar_judge_seconds,
-    toFloat64(sum(sidecar_judge_cost_usd)) AS sidecar_judge_cost_usd,
-    toFloat64(sum(cost_usd)) AS cost_usd,
-    toFloat64(sum(subagent_cost_usd)) AS subagent_cost_usd,
-    toFloat64(sum(failure_recovery_seconds)) AS failure_recovery_seconds,
-    toFloat64(sum(failure_recovery_tokens)) AS failure_recovery_tokens,
-    toFloat64(sum(cache_creation_5m_tokens)) AS cache_creation_5m_tokens,
-    toFloat64(sum(cache_creation_1h_tokens)) AS cache_creation_1h_tokens,
-    toUInt64(countIf(labelled = 1)) AS labelled_tasks,
-    toUInt64(countIf(coalesce(corrected_next, 0) = 1)) AS corrected_next_tasks,
-    toUInt64(countIf(corrected_next IS NOT NULL)) AS corrected_next_den,
-    toUInt64(countIf(friction_target_next = 'assistant')) AS assistant_friction_next_tasks,
-    toUInt64(countIf(friction_target_next = 'environment_or_tooling')) AS env_friction_next_tasks,
-    toUInt64(countIf(coalesce(proactive_gap_next, 0.0) >= 0.5)) AS proactive_gap_next_tasks,
-    toUInt64(countIf(proactive_gap_next IS NOT NULL)) AS proactive_gap_next_den,
+    existing.date AS date,
+    existing.project_bucket AS project_bucket,
+    existing.bucket_class AS bucket_class,
+    existing.harness AS harness,
+    existing.model AS model,
+    existing.effort AS effort,
+    existing.service_tier AS service_tier,
+    existing.is_clean_interactive AS is_clean_interactive,
+    toUInt64(0) AS tasks,
+    toUInt64(0) AS sessions,
+    toUInt64(0) AS structural_clean_tasks,
+    toUInt64(0) AS edited_source_tasks,
+    toUInt64(0) AS verified_tasks,
+    toUInt64(0) AS abandoned_red_verify_tasks,
+    toUInt64(0) AS ended_on_failed_tool_tasks,
+    toUInt64(0) AS post_edit_vcs_diff_tasks,
+    toUInt64(0) AS error_burst_tasks,
+    toUInt64(0) AS edit_ping_pong_tasks,
+    toUInt64(0) AS tool_calls,
+    toUInt64(0) AS failed_tool_calls,
+    toUInt64(0) AS verify_calls,
+    toUInt64(0) AS zero_edit_verify_flakes,
+    toUInt64(0) AS duplicate_exact_rereads,
+    toUInt64(0) AS compaction_count,
+    toUInt64(0) AS inferred_compaction_count,
+    toUInt64(0) AS sidecar_judge_calls,
+    toFloat64(0) AS sidecar_judge_seconds,
+    toFloat64(0) AS sidecar_judge_cost_usd,
+    toFloat64(0) AS cost_usd,
+    toFloat64(0) AS subagent_cost_usd,
+    toFloat64(0) AS failure_recovery_seconds,
+    toFloat64(0) AS failure_recovery_tokens,
+    toFloat64(0) AS cache_creation_5m_tokens,
+    toFloat64(0) AS cache_creation_1h_tokens,
+    toUInt64(0) AS labelled_tasks,
+    toUInt64(0) AS corrected_next_tasks,
+    toUInt64(0) AS corrected_next_den,
+    toUInt64(0) AS assistant_friction_next_tasks,
+    toUInt64(0) AS env_friction_next_tasks,
+    toUInt64(0) AS proactive_gap_next_tasks,
+    toUInt64(0) AS proactive_gap_next_den,
     now64(3) AS refreshed_at
-FROM introspection.task_diagnostics_snapshot
-{where_clause}GROUP BY
-    date,
-    project_bucket,
-    bucket_class,
-    harness,
-    model,
-    effort,
-    service_tier,
-    is_clean_interactive
+FROM (
+    SELECT
+        date,
+        project_bucket,
+        bucket_class,
+        harness,
+        model,
+        effort,
+        service_tier,
+        is_clean_interactive
+    FROM introspection.daily_anchor_rollups FINAL
+    WHERE {rollup_date_filter} AND tasks > 0
+) AS existing
+LEFT ANTI JOIN new_groups
+    ON existing.date = new_groups.date
+    AND existing.project_bucket = new_groups.project_bucket
+    AND existing.bucket_class = new_groups.bucket_class
+    AND existing.harness = new_groups.harness
+    AND existing.model = new_groups.model
+    AND existing.effort = new_groups.effort
+    AND existing.service_tier = new_groups.service_tier
+    AND existing.is_clean_interactive = new_groups.is_clean_interactive
 """.strip()
 
 
@@ -796,8 +879,10 @@ def view_file_statements(views_file: str) -> list[str]:
 
 def rollup_refresher_ddl(refresher: RollupRefresher) -> str:
     waits = ", ".join(f"{DATABASE}.{dep}" for dep in refresher.depends_on)
-    where = f"{refresher.where_clause}\n" if refresher.where_clause else ""
-    select = _ROLLUP_SELECT.format(where_clause=where)
+    select = _ROLLUP_SELECT.format(
+        where_clause=refresher.where_clause,
+        rollup_date_filter=refresher.rollup_date_filter,
+    )
     return (
         f"CREATE MATERIALIZED VIEW {DATABASE}.{refresher.name}\n"
         f"REFRESH {refresher.schedule} DEPENDS ON {waits}\n"
@@ -1283,7 +1368,7 @@ def status(run: SqlRunner) -> dict[str, Any]:
         "SELECT count() AS rows, uniqExact(date) AS active_days, "
         "if(count() > 0, toString(min(date)), '') AS min_date, "
         "if(count() > 0, toString(max(date)), '') AS max_date "
-        f"FROM {DATABASE}.{ROLLUP_TABLE} FINAL FORMAT JSONEachRow"
+        f"FROM {DATABASE}.{ROLLUP_TABLE} FINAL WHERE tasks > 0 FORMAT JSONEachRow"
     )
     rollup_rows = [json.loads(line) for line in rollups_raw.splitlines() if line]
     return {

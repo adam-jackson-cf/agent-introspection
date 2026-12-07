@@ -129,7 +129,8 @@ def test_rollup_refreshers_respect_schedule_memory_cap_and_append_semantics() ->
     assert "DEPENDS ON introspection.refresh_task_diagnostics_recent" in today_ddl
     assert f"SETTINGS {facts.SWEEP_RETRY_SETTINGS}" in today_ddl
     assert "APPEND TO introspection.daily_anchor_rollups EMPTY" in today_ddl
-    assert "INTERVAL 2 DAY" in today_ddl
+    assert "WHERE toDate(start_ts, 'UTC') >= toDate(now64(9) - INTERVAL 2 DAY, 'UTC')" in today_ddl
+    assert "WHERE date >= toDate(now64(9) - INTERVAL 2 DAY, 'UTC') AND tasks > 0" in today_ddl
     assert "additional_table_filters" not in today_ddl
 
     history_ddl = by_name[facts.ROLLUP_HISTORY_REFRESHER]
@@ -140,10 +141,19 @@ def test_rollup_refreshers_respect_schedule_memory_cap_and_append_semantics() ->
     ) in history_ddl
     assert f"SETTINGS {facts.HISTORY_RETRY_SETTINGS}" in history_ddl
     assert "APPEND TO introspection.daily_anchor_rollups EMPTY" in history_ddl
-    assert "WHERE " not in history_ddl
+    assert (
+        f"WHERE toDate(start_ts, 'UTC') >= "
+        f"toDate(now64(9) - INTERVAL {facts.ROLLUP_HISTORY_DAYS} DAY, 'UTC')"
+    ) in history_ddl
+    assert (
+        f"WHERE date >= toDate(now64(9) - INTERVAL {facts.ROLLUP_HISTORY_DAYS} DAY, 'UTC') "
+        "AND tasks > 0"
+    ) in history_ddl
     assert "additional_table_filters" not in history_ddl
 
     for ddl in refreshers:
+        assert "WITH new_groups AS (" in ddl
+        assert "LEFT ANTI JOIN new_groups" in ddl
         settings = _refresher_settings(ddl)
         ceiling = int(settings["max_memory_usage"])
         assert ceiling == facts.REFRESH_MAX_MEMORY
@@ -159,6 +169,50 @@ def test_rollup_refreshers_respect_schedule_memory_cap_and_append_semantics() ->
     assert len(verified_rollups) == 2
     assert all("REFRESH EVERY 1 YEAR OFFSET " in s for s in verified_rollups)
     assert all("introspection." not in s for s in verified_rollups)
+
+
+def test_rollup_anti_join_zeros_vanished_groups_only_within_refresher_window() -> None:
+    assert facts.ROLLUP_HISTORY_DAYS < facts.SNAPSHOT_DAYS
+    assert facts.ROLLUP_HISTORY_DAYS == 89
+    key_columns = (
+        "date",
+        "project_bucket",
+        "bucket_class",
+        "harness",
+        "model",
+        "effort",
+        "service_tier",
+        "is_clean_interactive",
+    )
+    by_name = {refresher.name: refresher for refresher in facts.ROLLUP_REFRESHERS}
+    expected_days = {
+        facts.ROLLUP_HISTORY_REFRESHER: facts.ROLLUP_HISTORY_DAYS,
+        facts.ROLLUP_TODAY_REFRESHER: facts.ROLLUP_TODAY_DAYS,
+    }
+    for name, days in expected_days.items():
+        ddl = facts.rollup_refresher_ddl(by_name[name])
+        cutoff = f"toDate(now64(9) - INTERVAL {days} DAY, 'UTC')"
+        assert f"WHERE toDate(start_ts, 'UTC') >= {cutoff}" in ddl
+        assert f"FROM introspection.daily_anchor_rollups FINAL\n    WHERE date >= {cutoff}" in ddl
+        assert "AND tasks > 0" in ddl
+        for col in key_columns:
+            assert f"existing.{col} = new_groups.{col}" in ddl
+        tombstone_branch = ddl.split("UNION ALL", 1)[1]
+        assert "toUInt64(0) AS tasks" in tombstone_branch
+        for col in REQUIRED_ROLLUP_COLUMNS:
+            assert re.search(rf"\bAS {col}\b", tombstone_branch), f"missing {col} in tombstone"
+
+
+def test_rollup_select_matches_verified_numerator_to_edited_source_denominator() -> None:
+    for refresher in facts.ROLLUP_REFRESHERS:
+        ddl = facts.rollup_refresher_ddl(refresher)
+        assert "toUInt64(countIf(edited_source_code = 1)) AS edited_source_tasks" in ddl
+        assert re.search(
+            r"toUInt64\(countIf\(edited_source_code = 1 AND verified_after_last_edit = 1\)\)"
+            r"\s+AS verified_tasks",
+            ddl,
+        )
+        assert "countIf(verified_after_last_edit = 1)" not in ddl
 
 
 def test_rollup_refreshers_are_wired_into_plan_named_status_and_backfill() -> None:
@@ -183,7 +237,7 @@ def test_rollup_refreshers_are_wired_into_plan_named_status_and_backfill() -> No
 
     def run(sql: str) -> str:
         ran.append(sql)
-        if "daily_anchor_rollups FINAL FORMAT JSONEachRow" in sql:
+        if "daily_anchor_rollups FINAL WHERE tasks > 0 FORMAT JSONEachRow" in sql:
             return f"{rollup_summary}\n"
         if sql.startswith("SELECT count()"):
             return "3\n"
@@ -245,6 +299,8 @@ def test_trend_views_declare_calendar_and_active_windows_and_six_states() -> Non
 
     for view_sql in (calendar, active):
         assert "FROM introspection.daily_anchor_rollups FINAL" in view_sql
+        assert "WHERE tasks > 0" in view_sql
+        assert "HAVING sum(tasks) > 0" in view_sql
         assert "tasks < 20" in view_sql
         assert "active_days < 14" in view_sql
         for state in TREND_STATES:
@@ -353,6 +409,11 @@ def _rollup_row(day: date, bucket: str, spec: _DaySpec) -> dict[str, Any]:
 def _build_trend_fixture_rows(today: date) -> list[dict[str, Any]]:
     schedules: tuple[tuple[str, range, _DaySpec], ...] = (
         ("bucket-insufficient", range(8), _DaySpec(tasks=2, failed_tool_calls=5)),
+        (
+            "bucket-insufficient",
+            range(8, 18),
+            _DaySpec(tasks=0, tool_calls=0, failed_tool_calls=0, cost_usd=0.0),
+        ),
         ("bucket-resolved", range(14, 34), _DaySpec(failed_tool_calls=15)),
         ("bucket-resolved", range(14), _DaySpec(failed_tool_calls=0)),
         ("bucket-partial", range(14, 34), _DaySpec(failed_tool_calls=20)),
@@ -366,7 +427,6 @@ def _build_trend_fixture_rows(today: date) -> list[dict[str, Any]]:
         ("bucket-spike", range(1), _DaySpec(failed_tool_calls=60)),
         ("bucket-idle-gap", range(40, 60), _DaySpec(failed_tool_calls=15)),
         ("bucket-idle-gap", range(20, 34), _DaySpec(failed_tool_calls=1)),
-        ("bucket-archive-150d", range(150, 151), _DaySpec(tasks=5, cost_usd=4.5)),
     )
     return [
         _rollup_row(today - timedelta(days=offset), bucket, spec)
@@ -380,10 +440,20 @@ def _query_json_rows(run: facts.SqlRunner, sql: str) -> list[dict[str, Any]]:
     return [json.loads(line) for line in lines if line.strip()]
 
 
-def _seed_live_claude_task(run: facts.SqlRunner) -> None:
-    ts_str = (datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)).strftime(
-        "%Y-%m-%d %H:%M:%S"
+def _insert_rollup_rows(run: facts.SqlRunner, rows: list[dict[str, Any]]) -> None:
+    payload = "\n".join(json.dumps(row) for row in rows)
+    run(
+        "INSERT INTO introspection.daily_anchor_rollups "
+        f"SELECT *, now64(3) FROM format(JSONEachRow, {facts.sql_string(payload)})"
     )
+
+
+def _seed_live_claude_tasks(run: facts.SqlRunner, task_ts: datetime) -> None:
+    ts_str = task_ts.strftime("%Y-%m-%d %H:%M:%S")
+    docs_ts = (task_ts + timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
+    edit_ts = (task_ts + timedelta(minutes=2, seconds=2)).strftime("%Y-%m-%d %H:%M:%S")
+    verify_ts = (task_ts + timedelta(minutes=2, seconds=4)).strftime("%Y-%m-%d %H:%M:%S")
+    old_ts = (task_ts - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
     run(
         "INSERT INTO introspection.spans "
         "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
@@ -393,9 +463,25 @@ def _seed_live_claude_task(run: facts.SqlRunner) -> None:
         "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high'), "
         "map(), map()), "
         f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-roll-1', 'sp-llm-1', "
-        "'sp-int-1', 'claude_code.llm_request', 2000000000, false, 'OK', '', "
+        "'sp-int-1', 'claude_code.llm_request', 200000000, false, 'OK', '', "
         "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high', "
-        "'speed', 'fast'), map('ttft_ms', 200.0), map('success', true))"
+        "'speed', 'standard'), map('ttft_ms', 200.0), map('success', true)), "
+        f"('claude-code', toDateTime64('{docs_ts}', 9, 'UTC'), 'tr-roll-docs', 'sp-docs-int', '', "
+        "'claude_code.interaction', 6000000000, false, 'OK', '', "
+        "map('session.id', 'sess-roll-docs', 'model', 'claude-opus-4-6', 'effort', 'high'), "
+        "map(), map()), "
+        f"('claude-code', toDateTime64('{docs_ts}', 9, 'UTC'), 'tr-roll-docs', 'sp-docs-llm', "
+        "'sp-docs-int', 'claude_code.llm_request', 1000000000, false, 'OK', '', "
+        "map('session.id', 'sess-roll-docs', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'fast'), map('ttft_ms', 150.0), map('success', true)), "
+        f"('claude-code', toDateTime64('{old_ts}', 9, 'UTC'), 'tr-roll-90d', 'sp-90d-int', '', "
+        "'claude_code.interaction', 5000000000, false, 'OK', '', "
+        "map('session.id', 'sess-roll-90d', 'model', 'claude-opus-4-6', 'effort', 'high'), "
+        "map(), map()), "
+        f"('claude-code', toDateTime64('{old_ts}', 9, 'UTC'), 'tr-roll-90d', 'sp-90d-llm', "
+        "'sp-90d-int', 'claude_code.llm_request', 1000000000, false, 'OK', '', "
+        "map('session.id', 'sess-roll-90d', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 150.0), map('success', true))"
     )
     run(
         "INSERT INTO introspection.logs "
@@ -404,11 +490,90 @@ def _seed_live_claude_task(run: facts.SqlRunner) -> None:
         f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-roll-1', 'tr-roll-1', "
         "'sp-llm-1', 'api_request', 'INFO', "
         "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 1000.0, 'cache_read_tokens', 500.0, "
+        "'cache_creation_tokens', 300.0, 'cache_creation_5m_tokens', 100.0, "
+        "'cache_creation_1h_tokens', 200.0, 'output_tokens', 250.0, 'cost_usd', 0.75), map()), "
+        f"('claude-code', toDateTime64('{docs_ts}', 9, 'UTC'), 'lg-docs-api', 'tr-roll-docs', "
+        "'sp-docs-llm', 'api_request', 'INFO', "
+        "map('session.id', 'sess-roll-docs', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'fast'), "
+        "map('input_tokens', 800.0, 'output_tokens', 120.0, 'cost_usd', 0.25), map()), "
+        f"('claude-code', toDateTime64('{edit_ts}', 9, 'UTC'), 'lg-docs-edit', 'tr-roll-docs', "
+        "'sp-docs-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-roll-docs', 'tool_use_id', 'tu-docs-edit', "
+        "'tool_name', 'Edit', 'success', 'true'), map('duration_ms', 120.0), map()), "
+        f"('claude-code', toDateTime64('{verify_ts}', 9, 'UTC'), 'lg-docs-verify', 'tr-roll-docs', "
+        "'sp-docs-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-roll-docs', 'tool_use_id', 'tu-docs-verify', "
+        "'tool_name', 'Bash', 'success', 'true'), map('duration_ms', 450.0), map()), "
+        f"('claude-code', toDateTime64('{old_ts}', 9, 'UTC'), 'lg-90d-api', 'tr-roll-90d', "
+        "'sp-90d-llm', 'api_request', 'INFO', "
+        "map('session.id', 'sess-roll-90d', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 500.0, 'output_tokens', 50.0, 'cost_usd', 9.99), map())"
+    )
+    run(
+        "INSERT INTO introspection.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES "
+        f"('hk-docs-edit', 'claude-code', 'sess-roll-docs', 'tool_call', "
+        f"toDateTime64('{edit_ts}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-docs-edit', 'command_head', '', 'command_sub', '', "
+        "'targets', '[\"README.md\"]', 'arguments_hash', 'h-edit', "
+        "'workdir', '/Users/test/Projects/docs-repo', 'verification_kinds', '[]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 42.0, 'segments', 1.0)), "
+        f"('hk-docs-verify', 'claude-code', 'sess-roll-docs', 'tool_call', "
+        f"toDateTime64('{verify_ts}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-docs-verify', 'command_head', 'pytest', 'command_sub', '', "
+        "'targets', '[]', 'arguments_hash', 'h-verify', "
+        "'workdir', '/Users/test/Projects/docs-repo', 'verification_kinds', '[\"test\"]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 12.0, 'segments', 1.0))"
+    )
+
+
+def _mutate_task_dimensions(run: facts.SqlRunner, task_ts: datetime) -> None:
+    ts_str = task_ts.strftime("%Y-%m-%d %H:%M:%S")
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool, loaded_at) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-roll-1', 'sp-int-1', '', "
+        "'claude_code.interaction', 500000000, false, 'OK', '', "
+        "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high'), "
+        "map(), map(), now64(3) + INTERVAL 5 SECOND), "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-roll-1', 'sp-llm-1', "
+        "'sp-int-1', 'claude_code.llm_request', 200000000, false, 'OK', '', "
+        "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'fast'), map('ttft_ms', 200.0), map('success', true), "
+        "now64(3) + INTERVAL 5 SECOND)"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool, loaded_at) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-roll-1', 'tr-roll-1', "
+        "'sp-llm-1', 'api_request', 'INFO', "
+        "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high', "
         "'speed', 'fast'), "
         "map('input_tokens', 1000.0, 'cache_read_tokens', 500.0, "
         "'cache_creation_tokens', 300.0, 'cache_creation_5m_tokens', 100.0, "
-        "'cache_creation_1h_tokens', 200.0, 'output_tokens', 250.0, 'cost_usd', 0.75), map())"
+        "'cache_creation_1h_tokens', 200.0, 'output_tokens', 0.0, 'cost_usd', 0.75), map(), "
+        "now64(3) + INTERVAL 5 SECOND)"
     )
+
+
+def _refresh_recent_and_today_rollup(run: facts.SqlRunner) -> None:
+    for view in (
+        "refresh_usage_events_recent",
+        "refresh_task_outcomes_recent",
+        "refresh_tool_calls_recent",
+        "refresh_model_calls_recent",
+        "refresh_task_labels_recent",
+        "refresh_task_diagnostics_recent",
+        facts.ROLLUP_TODAY_REFRESHER,
+    ):
+        facts.refresh_named(run, view, lambda _s: None)
 
 
 def _assert_trend_views(run: facts.SqlRunner) -> None:
@@ -431,6 +596,9 @@ def _assert_trend_views(run: facts.SqlRunner) -> None:
     for bucket, state in expected_shared.items():
         assert cal[bucket]["trend_state"] == state
         assert act[bucket]["trend_state"] == state
+    # Zeroed tombstone days (tasks = 0) must NOT inflate active_days
+    assert int(cal["bucket-insufficient"]["active_days"]) == 8
+    assert int(act["bucket-insufficient"]["active_days"]) == 8
     assert float(cal["bucket-partial"]["rate_ratio"]) == pytest.approx(0.5)
     assert float(cal["bucket-partial"]["recent_verify_rate"]) == pytest.approx(1.0)
     assert float(cal["bucket-partial"]["recent_cost_per_task"]) == pytest.approx(0.5)
@@ -441,56 +609,154 @@ def _assert_trend_views(run: facts.SqlRunner) -> None:
     assert int(act["bucket-idle-gap"]["prior_active_days"]) == 20
 
 
+def _assert_tasks_and_cost(
+    actual: tuple[int, float], expected_tasks: int, expected_cost: float
+) -> None:
+    assert actual[0] == expected_tasks
+    assert actual[1] == pytest.approx(expected_cost)
+
+
+def _assert_docs_verification_and_dimension_replacement(
+    run: facts.SqlRunner, task_ts: datetime
+) -> None:
+    docs_diag = _query_json_rows(
+        run,
+        "SELECT edited_source_code, verified_after_last_edit "
+        "FROM introspection.task_diagnostics_snapshot WHERE session_id = 'sess-roll-docs'",
+    )
+    assert len(docs_diag) == 1
+    assert (
+        int(docs_diag[0]["edited_source_code"]),
+        int(docs_diag[0]["verified_after_last_edit"]),
+    ) == (
+        0,
+        1,
+    )
+
+    live_rollups = _query_json_rows(
+        run,
+        "SELECT project_bucket, service_tier, is_clean_interactive, tasks, sessions, "
+        "edited_source_tasks, verified_tasks, cost_usd, "
+        "cache_creation_5m_tokens, cache_creation_1h_tokens "
+        "FROM introspection.daily_anchor_rollups FINAL WHERE tasks > 0 "
+        "ORDER BY service_tier, is_clean_interactive",
+    )
+    assert len(live_rollups) == 2
+    docs_row = next(r for r in live_rollups if r["service_tier"] == "fast")
+    assert (int(docs_row["edited_source_tasks"]), int(docs_row["verified_tasks"])) == (0, 0)
+    std_row = next(r for r in live_rollups if r["service_tier"] == "standard")
+    assert (int(std_row["tasks"]), int(std_row["sessions"])) == (1, 1)
+    assert int(std_row["is_clean_interactive"]) == 1
+    assert float(std_row["cost_usd"]) == pytest.approx(0.75)
+    assert float(std_row["cache_creation_5m_tokens"]) == pytest.approx(100.0)
+    assert float(std_row["cache_creation_1h_tokens"]) == pytest.approx(200.0)
+
+    # Flip service_tier (standard -> fast) AND is_clean_interactive (1 -> 0)
+    _mutate_task_dimensions(run, task_ts)
+    _refresh_recent_and_today_rollup(run)
+
+    after_rows = _query_json_rows(
+        run,
+        "SELECT service_tier, is_clean_interactive, tasks, cost_usd "
+        "FROM introspection.daily_anchor_rollups FINAL "
+        f"WHERE date = '{task_ts.date().isoformat()}' "
+        "ORDER BY service_tier, is_clean_interactive",
+    )
+    by_dim = {
+        (row["service_tier"], int(row["is_clean_interactive"])): (
+            int(row["tasks"]),
+            float(row["cost_usd"]),
+        )
+        for row in after_rows
+    }
+    _assert_tasks_and_cost(by_dim["standard", 1], 0, 0.0)
+    _assert_tasks_and_cost(by_dim["fast", 0], 1, 0.75)
+    _assert_tasks_and_cost(by_dim["fast", 1], 1, 0.25)
+    assert sum(tasks for tasks, _ in by_dim.values()) == 2
+    assert sum(cost for _, cost in by_dim.values()) == pytest.approx(1.0)
+
+
 @pytest.mark.boundary
 @pytest.mark.deferred
 def test_clickhouse_daily_rollups_retention_and_ae19_trend_views() -> None:
     run = _docker_clickhouse_runner(_clickhouse_container())
     signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
-    today = datetime.now(UTC).date()
+    now_utc = datetime.now(UTC).replace(microsecond=0)
+    today = now_utc.date()
+    task_ts = now_utc - timedelta(hours=1)
+    if task_ts.date() != today:
+        task_ts = datetime(today.year, today.month, today.day, 0, 5, tzinfo=UTC)
 
     run("DROP DATABASE IF EXISTS introspection SYNC")
     try:
         run(signoz_stub)
         facts.install(run, ("claude-code", "codex", "oh-my-pi"))
-        _seed_live_claude_task(run)
+        _seed_live_claude_tasks(run, task_ts)
         facts.refresh_snapshots(run)
 
-        live_rollups = _query_json_rows(
+        _assert_docs_verification_and_dimension_replacement(run, task_ts)
+
+        # Archived dates older than 89d (90d and 150d) must survive history refresh + re-install;
+        # stale unbacked date within 89d (5d) must be zeroed and excluded from active days.
+        archive_and_stale = [
+            _rollup_row(
+                today - timedelta(days=150), "bucket-archive-150d", _DaySpec(tasks=5, cost_usd=4.5)
+            ),
+            _rollup_row(
+                today - timedelta(days=90), "bucket-archive-90d", _DaySpec(tasks=3, cost_usd=2.25)
+            ),
+            _rollup_row(
+                today - timedelta(days=5), "bucket-vanished-day", _DaySpec(tasks=2, cost_usd=1.0)
+            ),
+        ]
+        _insert_rollup_rows(run, archive_and_stale)
+        facts.refresh_named(run, facts.ROLLUP_HISTORY_REFRESHER, lambda _s: None)
+
+        preserved = {
+            row["project_bucket"]: (int(row["tasks"]), float(row["cost_usd"]))
+            for row in _query_json_rows(
+                run,
+                "SELECT project_bucket, tasks, cost_usd "
+                "FROM introspection.daily_anchor_rollups FINAL "
+                "WHERE project_bucket IN "
+                "('bucket-archive-150d', 'bucket-archive-90d', 'bucket-vanished-day')",
+            )
+        }
+        _assert_tasks_and_cost(preserved["bucket-archive-150d"], 5, 4.5)
+        _assert_tasks_and_cost(preserved["bucket-archive-90d"], 3, 2.25)
+        _assert_tasks_and_cost(preserved["bucket-vanished-day"], 0, 0.0)
+
+        # Re-install must NEVER drop or overwrite >89d archived rollups
+        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        after_reinstall = {
+            row["project_bucket"]: (int(row["tasks"]), float(row["cost_usd"]))
+            for row in _query_json_rows(
+                run,
+                "SELECT project_bucket, tasks, cost_usd "
+                "FROM introspection.daily_anchor_rollups FINAL "
+                "WHERE project_bucket IN ('bucket-archive-150d', 'bucket-archive-90d')",
+            )
+        }
+        _assert_tasks_and_cost(after_reinstall["bucket-archive-150d"], 5, 4.5)
+        _assert_tasks_and_cost(after_reinstall["bucket-archive-90d"], 3, 2.25)
+
+        # Zeroed day must not appear in trend views or inflate active_days
+        vanished_trends = _query_json_rows(
             run,
-            "SELECT harness, model, effort, service_tier, tasks, sessions, "
-            "cost_usd, cache_creation_5m_tokens, cache_creation_1h_tokens "
-            "FROM introspection.daily_anchor_rollups FINAL",
+            "SELECT project_bucket FROM introspection.daily_anchor_trends_active "
+            "WHERE project_bucket = 'bucket-vanished-day'",
         )
-        assert len(live_rollups) == 1
-        assert (int(live_rollups[0]["tasks"]), int(live_rollups[0]["sessions"])) == (1, 1)
-        assert live_rollups[0]["service_tier"] == "fast"
-        assert float(live_rollups[0]["cost_usd"]) == pytest.approx(0.75)
-        assert float(live_rollups[0]["cache_creation_5m_tokens"]) == pytest.approx(100.0)
-        assert float(live_rollups[0]["cache_creation_1h_tokens"]) == pytest.approx(200.0)
+        assert vanished_trends == []
 
         fixture_rows = _build_trend_fixture_rows(today)
-        payload = "\n".join(json.dumps(row) for row in fixture_rows)
-        run(
-            "INSERT INTO introspection.daily_anchor_rollups "
-            f"SELECT *, now64(3) FROM format(JSONEachRow, {facts.sql_string(payload)})"
-        )
-
-        # Re-install must NEVER drop >90d historical rollups
-        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
-        archived = _query_json_rows(
-            run,
-            "SELECT project_bucket, tasks, cost_usd FROM introspection.daily_anchor_rollups FINAL "
-            "WHERE project_bucket = 'bucket-archive-150d'",
-        )
-        assert len(archived) == 1
-        assert int(archived[0]["tasks"]) == 5
-        assert float(archived[0]["cost_usd"]) == pytest.approx(4.5)
+        _insert_rollup_rows(run, fixture_rows)
 
         st = facts.status(run)
         loader_views = {row["view"] for row in st["loaders"]}
         assert facts.ROLLUP_TODAY_REFRESHER in loader_views
         assert facts.ROLLUP_HISTORY_REFRESHER in loader_views
-        assert int(st["rollups"]["rows"]) >= len(fixture_rows)
+        non_zero_fixtures = sum(1 for row in fixture_rows if int(row["tasks"]) > 0)
+        assert int(st["rollups"]["rows"]) >= non_zero_fixtures + 2
         assert st["rollups"]["min_date"] == (today - timedelta(days=150)).isoformat()
 
         _assert_trend_views(run)

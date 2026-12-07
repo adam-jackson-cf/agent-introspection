@@ -84,6 +84,7 @@ WITH
                 0.0
             ) AS day_failure_rate
         FROM introspection.daily_anchor_rollups FINAL
+        WHERE tasks > 0
         GROUP BY project_bucket, bucket_class, date
         HAVING sum(tasks) > 0
     ),
@@ -290,6 +291,7 @@ WITH
                 0.0
             ) AS day_failure_rate
         FROM introspection.daily_anchor_rollups FINAL
+        WHERE tasks > 0
         GROUP BY project_bucket, bucket_class, date
         HAVING sum(tasks) > 0
     ),
