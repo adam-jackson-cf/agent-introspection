@@ -66,7 +66,6 @@ const DAY_MS = 86_400_000;
 const RAW_MAX_RANGE_DAYS = 92;
 const WHOLE_UTC_DAY_SNAP_DAYS = 1;
 const ROLLUP_MAX_RANGE_DAYS = 730 + WHOLE_UTC_DAY_SNAP_DAYS;
-const ROLLUP_VIEWS = LONG_RANGE_VIEWS;
 const REGISTRY_TTL_MS = 60_000;
 const SHARED_TTL_MS = 600_000;
 const CACHE_ENTRIES = 32;
@@ -125,7 +124,7 @@ function maxRangeDaysFor(
 ): number {
   if (options?.maxRangeDays !== undefined) return options.maxRangeDays;
   const view = url.searchParams.get("view") ?? "";
-  return ROLLUP_VIEWS.has(view as ViewId)
+  return LONG_RANGE_VIEWS.has(view as ViewId)
     ? ROLLUP_MAX_RANGE_DAYS
     : RAW_MAX_RANGE_DAYS;
 }
@@ -138,7 +137,7 @@ function parseWindowRange(
   const end = url.searchParams.get("end") ?? "";
   if (!UTC.test(start) || !UTC.test(end))
     return badRequest("start and end must be RFC 3339 UTC timestamps");
-  const window = ROLLUP_VIEWS.has(
+  const window = LONG_RANGE_VIEWS.has(
     (url.searchParams.get("view") ?? "") as ViewId,
   )
     ? snapToUtcDays({ start, end })
@@ -437,7 +436,7 @@ export function createApp(
   }> {
     const filters = viewScope(id, requested);
     const queries = queriesFor(id, filters, features);
-    const useSnapshots = withinSnapshots || ROLLUP_VIEWS.has(id);
+    const useSnapshots = withinSnapshots || LONG_RANGE_VIEWS.has(id);
     const bound = params(filters, queries);
     const asOf = factsAsOf(refreshersFor(queries, useSnapshots));
     const settled = await batchSettled(
