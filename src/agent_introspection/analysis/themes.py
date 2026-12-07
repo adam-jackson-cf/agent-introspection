@@ -555,7 +555,6 @@ _TASK_METRIC_EXTRACTORS: Final[dict[str, _MetricPairFn]] = {
     "TH-05": lambda t: (float(_int(t.get("cache_cliff"))), 1.0),
     "TH-06": _th06_metric_pair,
     "TH-07": _th07_metric_pair,
-    "TH-08": lambda t: (float(_int(t.get("errored"))), 1.0),
     "TH-09": _th09_metric_pair,
     "TH-10": lambda t: (1.0 if _int(t.get("gate_bypasses")) > 0 else 0.0, 1.0),
     "TH-11": lambda t: (1.0 if _int(t.get("env_errors")) > 0 else 0.0, 1.0),
@@ -575,7 +574,7 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
         if spec.weight_kind == "continuous":
             return [{"weight_kind": "continuous", **dict(point)} for point in provided]
         return [dict(point) for point in provided]
-    if spec.theme_id == "TH-08" and bucket.fault_linkages:
+    if spec.theme_id == "TH-08":
         cutoff_iso = theme_builders.resolve_fault_cutoff(bucket)
         cutoff_epoch = theme_builders.parse_iso_utc(cutoff_iso) if cutoff_iso else None
         by_day_faults: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])

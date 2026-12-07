@@ -2321,3 +2321,48 @@ def test_extract_to_themes_preserves_per_test_zero_assertion_count_in_th01(tmp_p
     ast_quality = th01["deterministic_tables"]["test_ast_quality"]
     assert ast_quality["test_files_analyzed"] == 2
     assert ast_quality["zero_assertion_tests"] == 3
+
+
+def test_drift_multivariate_reports_truncation_and_missing_recent_window() -> None:
+    def row(window: str, idx: int, *, model: str, window_total: int) -> dict[str, Any]:
+        return {
+            "harness": "claude-code",
+            "model": model,
+            "effort": "high",
+            "service_tier": "standard",
+            "window": window,
+            "window_total": window_total,
+            "duration_seconds": 40.0 + (idx % 3) * 2.0,
+            "model_steps": 5 + (idx % 2),
+            "tool_calls": 10 + (idx % 4),
+            "failed_tool_calls": idx % 2,
+            "reasoning_per_step": 400.0 + (idx % 3) * 15.0,
+            "min_cache_rate": 0.88 - (idx % 2) * 0.02,
+            "peak_input_tokens": 35_000.0 + idx * 400.0,
+            "cost_usd": 0.25 + (idx % 3) * 0.02,
+        }
+
+    mv_rows = [
+        *(row("baseline", i, model="capped", window_total=80_000) for i in range(15)),
+        *(row("recent", i, model="capped", window_total=6) for i in range(6)),
+        *(row("baseline", i, model="stale", window_total=15) for i in range(15)),
+    ]
+
+    def run(sql: str) -> str:
+        return _jsonl(mv_rows) if "is_structural_clean = 1" in sql else ""
+
+    by_model = {
+        entry["model"]: entry
+        for entry in diagnose.drift(run, baseline_days=60, recent_days=14)["multivariate_drift"]
+    }
+    capped = by_model["capped"]
+    assert capped["baseline_total"] == 80_000
+    assert capped["observed_total"] == 6
+    assert capped["truncated"] is True
+    assert capped["status"] == "ok"
+
+    stale = by_model["stale"]
+    assert stale["observed_n"] == 0
+    assert stale["truncated"] is False
+    assert stale["status"] == "insufficient_observations"
+    assert stale["triggered"] is False
