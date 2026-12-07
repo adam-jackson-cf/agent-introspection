@@ -344,6 +344,27 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("Jane", "Doe"),
             "~/repo/app.py missing",
         ),
+        (
+            r"FileNotFoundError: C:\Users\O'Brien\repo\app.py missing",
+            ("O'Brien", "Brien"),
+            r"~\repo\app.py missing",
+        ),
+        (
+            "FileNotFoundError: /home/smith,john/repo/app.py missing",
+            ("smith", "john"),
+            "~/repo/app.py missing",
+        ),
+        (
+            "Key load error: -----BEGIN RSA PRIVATE KEY-----\n"
+            "MIIEpAIBAAKCAQEAsecretKeyBody123\n-----END RSA PRIVATE KEY----- failed",
+            ("MIIEpAIBAAKCAQEA", "secretKeyBody123"),
+            "Key load error: [REDACTED] failed",
+        ),
+        (
+            "Truncated key: -----BEGIN PRIVATE KEY----- MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgw",
+            ("MIIEvgIBADANBgkq", "BAQEFAASCBKgw"),
+            "Truncated key: [REDACTED]",
+        ),
     ]
 
     records: list[ErrorRecord] = []
