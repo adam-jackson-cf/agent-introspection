@@ -293,6 +293,11 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       Date.parse(clampedCustom.end) - Date.parse(clampedCustom.start),
     ).toBe(MAX_STANDARD_RANGE_DAYS * 86_400_000);
     expect(clampFiltersForView(customLong, "overview")).toEqual(customLong);
+    expect(clampFiltersForView(WEEK, "cost")).toEqual({
+      ...WEEK,
+      start: "2026-09-24T00:00:00.000Z",
+      end: "2026-10-02T00:00:00.000Z",
+    });
   });
 
   test("matchingView rejects responses with different bucket, class, or window_mode", () => {
