@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from importlib.resources import files
 from typing import Any, Final, cast
@@ -281,6 +281,8 @@ def _rollup_cutoff_date(days: int) -> str:
 
 ROLLUP_TABLE = "daily_anchor_rollups"
 ROLLUP_FILE = "006_rollups.sql"
+ROLLUP_ARCHIVE_VIEWS: Final = ("usage_events", "task_outcomes", "tool_calls", "model_calls")
+ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW: Final = "task_diagnostics_archive"
 ROLLUP_TODAY_REFRESHER = "refresh_daily_anchor_rollups_today"
 ROLLUP_HISTORY_REFRESHER = "refresh_daily_anchor_rollups_history"
 ROLLUP_HISTORY_DAYS = 89
@@ -357,7 +359,7 @@ WITH new_groups AS (
         toUInt64(countIf(coalesce(proactive_gap_next, 0.0) >= 0.5)) AS proactive_gap_next_tasks,
         toUInt64(countIf(proactive_gap_next IS NOT NULL)) AS proactive_gap_next_den,
         now64(3) AS refreshed_at
-    FROM introspection.task_diagnostics_snapshot
+    FROM {source_view}
     {where_clause}
     GROUP BY
         date,
@@ -880,6 +882,7 @@ def view_file_statements(views_file: str) -> list[str]:
 def rollup_refresher_ddl(refresher: RollupRefresher) -> str:
     waits = ", ".join(f"{DATABASE}.{dep}" for dep in refresher.depends_on)
     select = _ROLLUP_SELECT.format(
+        source_view=f"{DATABASE}.task_diagnostics_snapshot",
         where_clause=refresher.where_clause,
         rollup_date_filter=refresher.rollup_date_filter,
     )
@@ -890,6 +893,106 @@ def rollup_refresher_ddl(refresher: RollupRefresher) -> str:
         f"APPEND TO {DATABASE}.{ROLLUP_TABLE} EMPTY\n"
         f"AS\n{select}\n"
         f"SETTINGS {REFRESH_SETTINGS}"
+    )
+
+
+def _rollup_archive_snapshots() -> tuple[Snapshot, ...]:
+    by_view = {snapshot.view: snapshot for snapshot in SNAPSHOTS}
+    return tuple(by_view[view] for view in ROLLUP_ARCHIVE_VIEWS)
+
+
+def _rollup_day_raw_filters(day: date) -> tuple[str, str, str]:
+    day_start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+    pad_start = (day_start - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+    pad_end = (day_start + timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+    bound = (
+        f"ts >= toDateTime64('{pad_start}', 9, 'UTC') AND ts < toDateTime64('{pad_end}', 9, 'UTC')"
+    ).replace("'", "\\'")
+    filters = (
+        f"additional_table_filters = {{'{DATABASE}.spans': '{bound}', "
+        f"'{DATABASE}.logs': '{bound}'}}"
+    )
+    return pad_start, pad_end, filters
+
+
+def rollup_archive_diagnostics_view_sql() -> str:
+    sql = render_view_sql("005_diagnostics.sql")
+    header = f"CREATE OR REPLACE VIEW {DATABASE}.task_diagnostics AS"
+    archive_header = f"CREATE OR REPLACE VIEW {DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW} AS"
+    if header not in sql:
+        raise FactsError("005_diagnostics.sql missing expected task_diagnostics view header")
+    sql = sql.replace(header, archive_header, 1)
+    for view in ROLLUP_ARCHIVE_VIEWS:
+        sql = sql.replace(f"{DATABASE}.{view}_snapshot", f"{DATABASE}.{view}_archive")
+    return sql
+
+
+def rollup_archive_setup_statements() -> list[str]:
+    snapshots = _rollup_archive_snapshots()
+    return [
+        f"DROP VIEW IF EXISTS {DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
+        *(f"DROP TABLE IF EXISTS {DATABASE}.{s.view}_archive SYNC" for s in snapshots),
+        *(
+            f"CREATE TABLE {DATABASE}.{s.view}_archive ENGINE = MergeTree ORDER BY {s.order_by}"
+            f" EMPTY AS SELECT * FROM {DATABASE}.{s.view}"
+            for s in snapshots
+        ),
+        rollup_archive_diagnostics_view_sql(),
+    ]
+
+
+def rollup_archive_teardown_statements() -> list[str]:
+    snapshots = _rollup_archive_snapshots()
+    return [
+        f"DROP VIEW IF EXISTS {DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
+        *(f"DROP TABLE IF EXISTS {DATABASE}.{s.view}_archive SYNC" for s in snapshots),
+    ]
+
+
+def rollup_archive_day_statements(day: date) -> list[str]:
+    day_str = day.isoformat()
+    pad_start, pad_end, day_filters = _rollup_day_raw_filters(day)
+    statements: list[str] = []
+    for snapshot in _rollup_archive_snapshots():
+        archive_table = f"{DATABASE}.{snapshot.view}_archive"
+        statements.append(f"TRUNCATE TABLE {archive_table}")
+        statements.append(
+            f"INSERT INTO {archive_table}\n"
+            f"SELECT * FROM {DATABASE}.{snapshot.view}\n"
+            f"WHERE {snapshot.time_column} >= toDateTime64('{pad_start}', 9, 'UTC')"
+            f" AND {snapshot.time_column} < toDateTime64('{pad_end}', 9, 'UTC')\n"
+            f"SETTINGS {REFRESH_SETTINGS}, {day_filters}"
+        )
+    select = _ROLLUP_SELECT.format(
+        source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
+        where_clause=f"WHERE toDate(start_ts, 'UTC') = toDate('{day_str}')",
+        rollup_date_filter=f"date = toDate('{day_str}')",
+    )
+    statements.append(
+        f"INSERT INTO {DATABASE}.{ROLLUP_TABLE}\n{select}\n"
+        f"SETTINGS {REFRESH_SETTINGS}, {day_filters}"
+    )
+    return statements
+
+
+def rollup_active_dates_statement(start_date: date, end_date: date) -> str:
+    start_ts = f"{start_date.isoformat()} 00:00:00"
+    end_excl = f"{(end_date + timedelta(days=1)).isoformat()} 00:00:00"
+    return (
+        "SELECT DISTINCT toString(d) AS day FROM ("
+        f"SELECT toDate(ts, 'UTC') AS d FROM {DATABASE}.spans "
+        f"WHERE ts >= toDateTime64('{start_ts}', 9, 'UTC') "
+        f"AND ts < toDateTime64('{end_excl}', 9, 'UTC') "
+        "UNION DISTINCT "
+        f"SELECT toDate(ts, 'UTC') AS d FROM {DATABASE}.logs "
+        f"WHERE ts >= toDateTime64('{start_ts}', 9, 'UTC') "
+        f"AND ts < toDateTime64('{end_excl}', 9, 'UTC') "
+        "UNION DISTINCT "
+        f"SELECT date AS d FROM {DATABASE}.{ROLLUP_TABLE} FINAL "
+        f"WHERE date >= toDate('{start_date.isoformat()}') "
+        f"AND date <= toDate('{end_date.isoformat()}') AND tasks > 0"
+        ") ORDER BY d "
+        f"SETTINGS {REFRESH_SETTINGS} FORMAT JSONEachRow"
     )
 
 
@@ -1320,6 +1423,83 @@ def install(
     }
 
 
+def _resolve_rollup_dates(
+    days: int | None, start_date: date | None, end_date: date | None
+) -> tuple[date, date]:
+    if days is not None and days < 0:
+        raise ValueError("days must be non-negative")
+    resolved_end = end_date or datetime.now(UTC).date()
+    if start_date is not None:
+        resolved_start = start_date
+    elif days is not None:
+        resolved_start = resolved_end - timedelta(days=days)
+    else:
+        raise ValueError("specify days or start_date")
+    if resolved_start > resolved_end:
+        raise ValueError("start_date must not exceed end_date")
+    return resolved_start, resolved_end
+
+
+def _run_rollup_archive_day(run: SqlRunner, day: date) -> None:
+    for statement in rollup_archive_day_statements(day):
+        try:
+            run(statement)
+        except FactsError as exc:
+            raise FactsError(
+                f"rollup backfill failed for {day.isoformat()} (rerun is idempotent): {exc}"
+            ) from exc
+
+
+def _teardown_rollup_archive(run: SqlRunner, *, suppress_errors: bool) -> None:
+    for statement in rollup_archive_teardown_statements():
+        try:
+            run(statement)
+        except FactsError:
+            if not suppress_errors:
+                raise
+
+
+def backfill_daily_rollups(
+    run: SqlRunner,
+    *,
+    days: int | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    resolved_start, resolved_end = _resolve_rollup_dates(days, start_date, end_date)
+    output = run(rollup_active_dates_statement(resolved_start, resolved_end))
+    active_dates = [
+        date.fromisoformat(json.loads(line)["day"]) for line in output.splitlines() if line.strip()
+    ]
+    if not active_dates:
+        return {
+            "start_date": resolved_start.isoformat(),
+            "end_date": resolved_end.isoformat(),
+            "days_processed": 0,
+            "dates": [],
+        }
+    failed = False
+    try:
+        for statement in rollup_archive_setup_statements():
+            run(statement)
+        for index, day in enumerate(active_dates, 1):
+            _run_rollup_archive_day(run, day)
+            if progress is not None:
+                progress(f"facts rollup backfill: {day.isoformat()} ({index}/{len(active_dates)})")
+    except FactsError:
+        failed = True
+        raise
+    finally:
+        _teardown_rollup_archive(run, suppress_errors=failed)
+    return {
+        "start_date": resolved_start.isoformat(),
+        "end_date": resolved_end.isoformat(),
+        "days_processed": len(active_dates),
+        "dates": [day.isoformat() for day in active_dates],
+    }
+
+
 def backfill(
     run: SqlRunner,
     *,
@@ -1348,6 +1528,14 @@ def backfill(
                     f"{done * 100 // len(windows)}%"
                 )
         counts[target] = int(run(f"SELECT count() FROM {DATABASE}.{target} FINAL").strip())
+    archive_end = (end - timedelta(days=ROLLUP_HISTORY_DAYS + 1)).date()
+    if start.date() <= archive_end:
+        backfill_daily_rollups(
+            run,
+            start_date=start.date(),
+            end_date=archive_end,
+            progress=progress,
+        )
     refresh_view(run, ROLLUP_HISTORY_REFRESHER)
     return {"start": start.isoformat(), "end": end.isoformat(), "rows": counts}
 

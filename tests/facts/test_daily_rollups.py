@@ -265,6 +265,131 @@ def test_rollup_refreshers_are_wired_into_plan_named_status_and_backfill() -> No
     assert installed["rollups"] == [facts.ROLLUP_TABLE]
 
 
+def test_rollup_archive_sql_replaces_snapshots_and_bounds_memory() -> None:
+    archive_view = facts.rollup_archive_diagnostics_view_sql()
+    assert "CREATE OR REPLACE VIEW introspection.task_diagnostics_archive AS" in archive_view
+    assert "_snapshot" not in archive_view
+    for view in facts.ROLLUP_ARCHIVE_VIEWS:
+        assert f"introspection.{view}_archive" in archive_view
+
+    protected = ("spans", "logs", "hook_events", "prompt_labels", "daily_anchor_rollups")
+    lifecycle = [
+        *facts.rollup_archive_setup_statements(),
+        *facts.rollup_archive_teardown_statements(),
+    ]
+    for statement in lifecycle:
+        for table in protected:
+            assert not re.search(
+                rf"(?:DROP|TRUNCATE)\s+TABLE\s+(?:IF\s+EXISTS\s+)?introspection\.{table}\b",
+                statement,
+                re.IGNORECASE,
+            )
+
+    old_day = date(2026, 7, 10)
+    day_sql = facts.rollup_archive_day_statements(old_day)
+    inserts = [s for s in day_sql if s.startswith("INSERT INTO ")]
+    assert len(inserts) == len(facts.ROLLUP_ARCHIVE_VIEWS) + 1
+    for statement in inserts:
+        settings_clause = statement.rsplit("SETTINGS ", 1)[1]
+        assert f"max_memory_usage = {facts.REFRESH_MAX_MEMORY}" in settings_clause
+        assert "max_threads = 2" in settings_clause
+        assert "additional_table_filters = {'introspection.spans':" in settings_clause
+        assert "'introspection.logs':" in settings_clause
+        assert "2026-07-09 00:00:00" in settings_clause
+        assert "2026-07-12 00:00:00" in settings_clause
+
+    rollup_insert = inserts[-1]
+    assert rollup_insert.startswith("INSERT INTO introspection.daily_anchor_rollups\n")
+    assert "FROM introspection.task_diagnostics_archive" in rollup_insert
+    assert "WHERE toDate(start_ts, 'UTC') = toDate('2026-07-10')" in rollup_insert
+    assert "WHERE date = toDate('2026-07-10') AND tasks > 0" in rollup_insert
+
+
+def test_backfill_daily_rollups_lifecycle_cleanup_and_validation() -> None:
+    old_day = date(2026, 7, 10)
+    ran: list[str] = []
+    notes: list[str] = []
+
+    def run_empty(sql: str) -> str:
+        ran.append(sql)
+        return ""
+
+    empty_res = facts.backfill_daily_rollups(run_empty, start_date=old_day, end_date=old_day)
+    assert empty_res == {
+        "start_date": "2026-07-10",
+        "end_date": "2026-07-10",
+        "days_processed": 0,
+        "dates": [],
+    }
+    assert len(ran) == 1
+
+    ran.clear()
+
+    def run_active(sql: str) -> str:
+        ran.append(sql)
+        if "SELECT DISTINCT toString(d) AS day" in sql:
+            return '{"day": "2026-07-10"}\n'
+        return ""
+
+    active_res = facts.backfill_daily_rollups(
+        run_active,
+        days=150,
+        end_date=date(2026, 12, 7),
+        progress=notes.append,
+    )
+    assert active_res == {
+        "start_date": "2026-07-10",
+        "end_date": "2026-12-07",
+        "days_processed": 1,
+        "dates": ["2026-07-10"],
+    }
+    assert notes == ["facts rollup backfill: 2026-07-10 (1/1)"]
+    assert "DROP VIEW IF EXISTS introspection.task_diagnostics_archive" in ran[-5]
+    assert "DROP TABLE IF EXISTS introspection.model_calls_archive SYNC" in ran[-1]
+
+    # Cleanup runs even when a per-day statement raises FactsError
+    failed_ran: list[str] = []
+
+    def run_failing(sql: str) -> str:
+        failed_ran.append(sql)
+        if "SELECT DISTINCT toString(d) AS day" in sql:
+            return '{"day": "2026-07-10"}\n'
+        if sql.startswith("INSERT INTO introspection.daily_anchor_rollups"):
+            raise facts.FactsError("oom boom")
+        return ""
+
+    with pytest.raises(facts.FactsError, match="rollup backfill failed for 2026-07-10"):
+        facts.backfill_daily_rollups(run_failing, start_date=old_day, end_date=old_day)
+    assert any(
+        s == "DROP TABLE IF EXISTS introspection.task_outcomes_archive SYNC" for s in failed_ran
+    )
+
+    with pytest.raises(ValueError, match="non-negative"):
+        facts.backfill_daily_rollups(run_empty, days=-1)
+    with pytest.raises(ValueError, match="specify days or start_date"):
+        facts.backfill_daily_rollups(run_empty)
+    with pytest.raises(ValueError, match="must not exceed"):
+        facts.backfill_daily_rollups(run_empty, start_date=date(2026, 7, 11), end_date=old_day)
+
+
+def test_backfill_past_history_window_runs_archive_rollup_backfill() -> None:
+    ran: list[str] = []
+
+    def run(sql: str) -> str:
+        ran.append(sql)
+        if sql.startswith("SELECT count()"):
+            return "1\n"
+        if "SELECT DISTINCT toString(d) AS day" in sql:
+            return '{"day": "2026-07-10"}\n'
+        return ""
+
+    facts.backfill(run, days=150, now=datetime(2026, 12, 7, 6, tzinfo=UTC))
+
+    assert any("SELECT DISTINCT toString(d) AS day" in s for s in ran)
+    assert any("FROM introspection.task_diagnostics_archive" in s for s in ran)
+    assert f"SYSTEM REFRESH VIEW introspection.{facts.ROLLUP_HISTORY_REFRESHER}" in ran
+
+
 def test_rollup_refreshers_skip_when_task_diagnostics_fails() -> None:
     def failing(sql: str) -> str:
         if sql == "SYSTEM WAIT VIEW introspection.refresh_task_diagnostics_recent":
@@ -760,5 +885,143 @@ def test_clickhouse_daily_rollups_retention_and_ae19_trend_views() -> None:
         assert st["rollups"]["min_date"] == (today - timedelta(days=150)).isoformat()
 
         _assert_trend_views(run)
+    finally:
+        run("DROP DATABASE IF EXISTS introspection SYNC")
+
+
+def _seed_150d_archive_claude_task(run: facts.SqlRunner, old_ts: datetime) -> None:
+    ts_str = old_ts.strftime("%Y-%m-%d %H:%M:%S")
+    edit_ts = (old_ts + timedelta(seconds=2)).strftime("%Y-%m-%d %H:%M:%S")
+    verify_ts = (old_ts + timedelta(seconds=4)).strftime("%Y-%m-%d %H:%M:%S")
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-arch-150d', 'sp-arch-int', '', "
+        "'claude_code.interaction', 8000000000, false, 'OK', '', "
+        "map('session.id', 'sess-arch-150d', 'model', 'claude-opus-4-6', 'effort', 'high'), "
+        "map(), map()), "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-arch-150d', 'sp-arch-llm', "
+        "'sp-arch-int', 'claude_code.llm_request', 1200000000, false, 'OK', '', "
+        "map('session.id', 'sess-arch-150d', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), map('ttft_ms', 180.0), map('success', true))"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-arch-api', 'tr-arch-150d', "
+        "'sp-arch-llm', 'api_request', 'INFO', "
+        "map('session.id', 'sess-arch-150d', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'speed', 'standard'), "
+        "map('input_tokens', 2000.0, 'cache_read_tokens', 800.0, "
+        "'cache_creation_tokens', 400.0, 'cache_creation_5m_tokens', 150.0, "
+        "'cache_creation_1h_tokens', 250.0, 'output_tokens', 350.0, 'cost_usd', 3.25), map()), "
+        f"('claude-code', toDateTime64('{edit_ts}', 9, 'UTC'), 'lg-arch-edit', 'tr-arch-150d', "
+        "'sp-arch-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-arch-150d', 'tool_use_id', 'tu-arch-edit', "
+        "'tool_name', 'Edit', 'success', 'true'), map('duration_ms', 90.0), map()), "
+        f"('claude-code', toDateTime64('{verify_ts}', 9, 'UTC'), 'lg-arch-verify', 'tr-arch-150d', "
+        "'sp-arch-int', 'tool_result', 'INFO', "
+        "map('session.id', 'sess-arch-150d', 'tool_use_id', 'tu-arch-verify', "
+        "'tool_name', 'Bash', 'success', 'true'), map('duration_ms', 350.0), map())"
+    )
+    run(
+        "INSERT INTO introspection.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES "
+        f"('hk-arch-edit', 'claude-code', 'sess-arch-150d', 'tool_call', "
+        f"toDateTime64('{edit_ts}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-arch-edit', 'command_head', '', 'command_sub', '', "
+        "'targets', '[\"src/app.py\"]', 'arguments_hash', 'h-arch-edit', "
+        "'workdir', '/Users/test/Projects/archive-repo', 'verification_kinds', '[]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 42.0, 'segments', 1.0)), "
+        f"('hk-arch-verify', 'claude-code', 'sess-arch-150d', 'tool_call', "
+        f"toDateTime64('{verify_ts}', 6, 'UTC'), "
+        "map('tool_use_id', 'tu-arch-verify', 'command_head', 'pytest', 'command_sub', '', "
+        "'targets', '[]', 'arguments_hash', 'h-arch-verify', "
+        "'workdir', '/Users/test/Projects/archive-repo', 'verification_kinds', '[\"test\"]'), "
+        "map('gate_bypass', 0.0, 'gate_run', 0.0, 'arguments_length', 12.0, 'segments', 1.0))"
+    )
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_backfill_daily_rollups_past_90d_snapshot_horizon() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
+    now_utc = datetime.now(UTC).replace(microsecond=0)
+    old_day = (now_utc - timedelta(days=150)).date()
+    old_ts = datetime(old_day.year, old_day.month, old_day.day, 12, 0, tzinfo=UTC)
+
+    run("DROP DATABASE IF EXISTS introspection SYNC")
+    try:
+        run(signoz_stub)
+        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        _seed_150d_archive_claude_task(run, old_ts)
+        facts.refresh_snapshots(run)
+
+        # Prove the 90d snapshot horizon excludes the 150-day-old task
+        snap_rows = _query_json_rows(
+            run,
+            "SELECT task_id FROM introspection.task_diagnostics_snapshot "
+            "WHERE session_id = 'sess-arch-150d'",
+        )
+        assert snap_rows == []
+        pre_rollups = _query_json_rows(
+            run,
+            "SELECT tasks FROM introspection.daily_anchor_rollups FINAL "
+            f"WHERE date = '{old_day.isoformat()}' AND tasks > 0",
+        )
+        assert pre_rollups == []
+
+        result = facts.backfill_daily_rollups(run, days=155, end_date=now_utc.date())
+        assert result["days_processed"] == 1
+        assert result["dates"] == [old_day.isoformat()]
+
+        rows = _query_json_rows(
+            run,
+            "SELECT project_bucket, bucket_class, harness, model, effort, service_tier, "
+            "is_clean_interactive, tasks, sessions, edited_source_tasks, verified_tasks, "
+            "tool_calls, verify_calls, cost_usd, cache_creation_5m_tokens, "
+            "cache_creation_1h_tokens "
+            "FROM introspection.daily_anchor_rollups FINAL "
+            f"WHERE date = '{old_day.isoformat()}' AND tasks > 0",
+        )
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["project_bucket"] == "archive-repo"
+        assert row["bucket_class"] == "code_repo"
+        assert row["harness"] == "claude-code"
+        assert row["model"] == "claude-opus-4-6"
+        assert row["effort"] == "high"
+        assert row["service_tier"] == "standard"
+        assert int(row["is_clean_interactive"]) == 1
+        assert (int(row["tasks"]), int(row["sessions"])) == (1, 1)
+        assert (int(row["edited_source_tasks"]), int(row["verified_tasks"])) == (1, 1)
+        assert (int(row["tool_calls"]), int(row["verify_calls"])) == (2, 1)
+        assert float(row["cost_usd"]) == pytest.approx(3.25)
+        assert float(row["cache_creation_5m_tokens"]) == pytest.approx(150.0)
+        assert float(row["cache_creation_1h_tokens"]) == pytest.approx(250.0)
+
+        # Verify scratch archive tables and view are cleaned up
+        leftover = _query_json_rows(
+            run,
+            "SELECT name FROM system.tables "
+            "WHERE database = 'introspection' AND name LIKE '%\\_archive'",
+        )
+        assert leftover == []
+
+        # History refresher (89d window) must preserve the 150-day-old backfilled row
+        facts.refresh_named(run, facts.ROLLUP_HISTORY_REFRESHER, lambda _s: None)
+        after_refresh = _query_json_rows(
+            run,
+            "SELECT tasks, cost_usd FROM introspection.daily_anchor_rollups FINAL "
+            f"WHERE date = '{old_day.isoformat()}' AND tasks > 0",
+        )
+        assert len(after_refresh) == 1
+        _assert_tasks_and_cost(
+            (int(after_refresh[0]["tasks"]), float(after_refresh[0]["cost_usd"])), 1, 3.25
+        )
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")

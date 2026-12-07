@@ -244,7 +244,9 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
         assert support["provider.generation_rate", harness]["alignment"] == "differs"
         assert support["cache.creation_ttl", harness]["alignment"] == "not applicable"
         assert support["provider.service_tier", harness]["alignment"] == "aligned"
-        assert support["tools.sidecar_judges", harness]["route"] == "codex.sidecar_judge"
+        assert support["tools.sidecar_judges", harness]["alignment"] == "not applicable"
+        assert support["tools.sidecar_judges", harness]["route"] == ""
+    assert "codex.sidecar_judge" not in {str(row["route"]) for row in registry.routes}
     assert support["cache.creation_ttl", "claude-code"]["alignment"] == "aligned"
     assert support["cache.creation_ttl", "oh-my-pi"]["alignment"] == "not emitted"
     assert support["tools.sidecar_judges", "antigravity-cli"]["alignment"] == "not applicable"
