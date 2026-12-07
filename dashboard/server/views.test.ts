@@ -306,6 +306,16 @@ describe("view queries", () => {
     }
   });
 
+  test("session-window bucket filtering resolves untasked Codex child sessions through codex_spawn_sessions to parent tasks", () => {
+    const cacheKpi = VIEW_QUERIES.cache["kpi"]!;
+    expect(cacheKpi).toContain("FROM introspection.codex_spawn_sessions AS s");
+    expect(cacheKpi).toContain("LEFT ANTI JOIN");
+    expect(cacheKpi).toContain(
+      "ON w.harness = e.harness AND w.session_id = e.ancestor_session_id AND e.root_spawn_at >= w.start_at",
+    );
+    expect(cacheKpi).toContain("WHERE e.root_spawn_at <= w.end_at");
+  });
+
   test("bucket filter helpers bind safely as no-ops when empty and escape ClickHouse strings", () => {
     expect(BUCKET_FILTER).toBe(
       "({project_bucket:String} = '' OR project_bucket = {project_bucket:String})",

@@ -63,6 +63,23 @@ const inRollupWindow = (alias = "r"): string =>
   `${alias}.date >= toDate(${START}) AND ${alias}.date <= toDate(${END} - INTERVAL 1 SECOND) AND ${harnessFilter(`${alias}.harness`)} AND ${bucketScope(alias)}`;
 const BUCKET_UNSET =
   "({project_bucket:String} = '' AND {bucket_class:String} = '')";
+const CODEX_SPAWN_SESSIONS_TABLE = "introspection.codex_spawn_sessions";
+const CODEX_SPAWN_EDGES = `SELECT
+        s.harness AS harness,
+        s.child_session_id AS child_session_id,
+        s.parent_session_id AS parent_session_id,
+        s.spawn_ts AS spawn_ts
+    FROM ${CODEX_SPAWN_SESSIONS_TABLE} AS s
+    LEFT ANTI JOIN (
+        SELECT DISTINCT harness, session_id
+        FROM ${TASK_DIAGNOSTICS_TABLE}
+        WHERE ${HARNESS_FILTER} AND session_id != ''
+    ) AS existing_child
+        ON existing_child.harness = s.harness AND existing_child.session_id = s.child_session_id
+    WHERE ${harnessFilter("s.harness")}
+        AND NOT ${BUCKET_UNSET}
+        AND s.spawn_ts >= now64(9) - INTERVAL ${SNAPSHOT_DAYS + 1} DAY
+        AND s.spawn_ts < ${END}`;
 const inSessionWindow = (table: string): string =>
   `${inWindow("ts")} AND (${BUCKET_UNSET} OR (harness, session_id, ts) IN (
         SELECT x.harness, x.session_id, x.ts
@@ -72,7 +89,38 @@ const inSessionWindow = (table: string): string =>
                 toDateTime64(end_ts, 9, 'UTC') AS end_at, project_bucket, bucket_class
             FROM ${TASK_DIAGNOSTICS_TABLE} WHERE ${HARNESS_FILTER} AND session_id != '' AND start_ts < ${END}) AS w
             ON w.harness = x.harness AND w.session_id = x.session_id AND x.at >= w.start_at
-        WHERE x.at <= w.end_at AND ${bucketScope("w")}))`;
+        WHERE x.at <= w.end_at AND ${bucketScope("w")}) OR (harness, session_id) IN (
+        WITH codex_edges AS (${CODEX_SPAWN_EDGES})
+        SELECT e.harness, e.child_session_id
+        FROM (
+            SELECT
+                e1.harness AS harness,
+                e1.child_session_id AS child_session_id,
+                coalesce(
+                    nullIf(e4.parent_session_id, ''),
+                    nullIf(e3.parent_session_id, ''),
+                    nullIf(e2.parent_session_id, ''),
+                    e1.parent_session_id
+                ) AS ancestor_session_id,
+                toDateTime64(multiIf(
+                    e4.parent_session_id != '', e4.spawn_ts,
+                    e3.parent_session_id != '', e3.spawn_ts,
+                    e2.parent_session_id != '', e2.spawn_ts,
+                    e1.spawn_ts
+                ), 9, 'UTC') AS root_spawn_at
+            FROM codex_edges AS e1
+            LEFT JOIN codex_edges AS e2
+                ON e2.harness = e1.harness AND e2.child_session_id = e1.parent_session_id
+            LEFT JOIN codex_edges AS e3
+                ON e3.harness = e1.harness AND e3.child_session_id = e2.parent_session_id
+            LEFT JOIN codex_edges AS e4
+                ON e4.harness = e1.harness AND e4.child_session_id = e3.parent_session_id
+        ) AS e
+        ASOF INNER JOIN (SELECT harness, session_id, toDateTime64(start_ts, 9, 'UTC') AS start_at,
+                toDateTime64(end_ts, 9, 'UTC') AS end_at, project_bucket, bucket_class
+            FROM ${TASK_DIAGNOSTICS_TABLE} WHERE ${HARNESS_FILTER} AND session_id != '' AND start_ts < ${END}) AS w
+            ON w.harness = e.harness AND w.session_id = e.ancestor_session_id AND e.root_spawn_at >= w.start_at
+        WHERE e.root_spawn_at <= w.end_at AND ${bucketScope("w")}))`;
 const taskBucketMember = (alias = ""): string => {
   const prefix = alias ? `${alias}.` : "";
   return `(${BUCKET_UNSET} OR (${prefix}harness, ${prefix}task_id) IN (SELECT harness, task_id FROM ${TASK_DIAGNOSTICS_TABLE} WHERE ${HARNESS_FILTER} AND ${bucketScope()}))`;

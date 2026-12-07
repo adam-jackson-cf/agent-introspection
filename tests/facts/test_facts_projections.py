@@ -242,7 +242,13 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
     assert "introspection.refresh_task_labels_recent" in diag_waits[1]
     views = "".join(facts.view_file_statements(name)[0] for name in facts.VIEW_FILES)
     fact_views = set(re.findall(r"CREATE OR REPLACE VIEW introspection\.(\w+)\b", views))
-    helpers = {"hook_rows", "hook_tool_calls", "session_buckets", "sidecar_judges"}
+    helpers = {
+        "codex_spawn_sessions",
+        "hook_rows",
+        "hook_tool_calls",
+        "session_buckets",
+        "sidecar_judges",
+    }
     assert {s.view for s in facts.SNAPSHOTS} == fact_views - helpers
 
 
