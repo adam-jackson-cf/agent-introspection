@@ -98,7 +98,16 @@ def _clean_git_env() -> dict[str, str]:
 
 def _run_git(repo_path: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-c", "core.quotepath=false", *args],
+        [
+            "git",
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "diff.noprefix=false",
+            "-c",
+            "diff.mnemonicPrefix=false",
+            *args,
+        ],
         cwd=repo_path,
         env=_clean_git_env(),
         capture_output=True,
@@ -512,9 +521,27 @@ def _list_commit_headers(
 
 def _commit_file_statuses(repo_path: Path, header: _CommitHeader) -> list[tuple[str, str]]:
     if header.parent_sha is not None:
-        args = ["diff", "--name-status", "--no-renames", header.parent_sha, header.sha]
+        args = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-status",
+            "--no-renames",
+            header.parent_sha,
+            header.sha,
+        ]
     else:
-        args = ["diff-tree", "--no-commit-id", "--name-status", "-r", "--root", header.sha]
+        args = [
+            "diff-tree",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-commit-id",
+            "--name-status",
+            "-r",
+            "--root",
+            "--no-renames",
+            header.sha,
+        ]
     res = _run_git(repo_path, args)
     if res.returncode != 0:
         return []
@@ -557,10 +584,19 @@ def _parse_unified_diff(stdout: str) -> dict[str, _FileDiffLines]:
 
 
 def _commit_diff_lines(repo_path: Path, header: _CommitHeader) -> dict[str, _FileDiffLines]:
+    diff_flags = [
+        "--unified=0",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ]
     if header.parent_sha is not None:
-        args = ["diff", "--unified=0", "--no-color", "--no-renames", header.parent_sha, header.sha]
+        args = ["diff", *diff_flags, header.parent_sha, header.sha]
     else:
-        args = ["show", "--unified=0", "--no-color", "--format=", "--no-renames", header.sha]
+        args = ["show", *diff_flags, "--format=", header.sha]
     res = _run_git(repo_path, args)
     if res.returncode != 0:
         return {}
@@ -568,7 +604,7 @@ def _commit_diff_lines(repo_path: Path, header: _CommitHeader) -> dict[str, _Fil
 
 
 def _read_blob_text(repo_path: Path, rev: str, file_path: str) -> str | None:
-    res = _run_git(repo_path, ["show", f"{rev}:{file_path}"])
+    res = _run_git(repo_path, ["show", "--no-textconv", f"{rev}:{file_path}"])
     if res.returncode != 0 or "\x00" in res.stdout:
         return None
     return res.stdout

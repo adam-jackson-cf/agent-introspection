@@ -14,6 +14,7 @@ from agent_introspection.analysis import extract_bridges, extract_sources, fault
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _EXTRACT_PAGE_ROWS = 20_000
+_STALE_CAPTURE_SECONDS = 86_400
 
 
 def _validate_db(database: str) -> str:
@@ -368,31 +369,116 @@ def _default_project_bucket(repo: Path, home_dir: Path | None) -> str:
     return project_buckets.canon_repo_token(repo.name)
 
 
+def _parse_capture_window_row(row: Mapping[str, Any]) -> tuple[float, float] | None:
+    raw_count = row.get("row_count")
+    first_raw = str(row.get("first_ts") or "").strip()
+    last_raw = str(row.get("last_ts") or "").strip()
+    if (raw_count is not None and str(raw_count).strip() == "0") or not first_raw or not last_raw:
+        return None
+    try:
+        first_epoch = fault_linkage.parse_timestamp_utc(first_raw)
+        last_epoch = fault_linkage.parse_timestamp_utc(last_raw)
+    except (TypeError, ValueError):
+        return None
+    return (first_epoch, last_epoch) if first_epoch <= last_epoch else None
+
+
+def _telemetry_capture_window(
+    run: facts.SqlRunner,
+    database: str,
+) -> tuple[float, float] | None:
+    db = _validate_db(database)
+    sql = f"""
+SELECT
+    count() AS row_count,
+    if(count() > 0, formatDateTime(min(ts), '%Y-%m-%dT%H:%i:%SZ', 'UTC'), '') AS first_ts,
+    if(count() > 0, formatDateTime(max(ts), '%Y-%m-%dT%H:%i:%SZ', 'UTC'), '') AS last_ts
+FROM {db}.tool_calls_snapshot
+FORMAT JSONEachRow
+"""
+    try:
+        rows = _query_rows(run, sql)
+    except (facts.FactsError, OSError, RuntimeError):
+        return None
+    return _parse_capture_window_row(rows[0]) if rows else None
+
+
+def _resolve_telemetry_coverage(
+    run: facts.SqlRunner | None,
+    database: str,
+    *,
+    ch_enriched: bool,
+    now_epoch: float,
+    caveats: list[dict[str, str]],
+) -> tuple[str | None, str | None]:
+    if run is None or not ch_enriched:
+        return None, None
+    window = _telemetry_capture_window(run, database)
+    if window is None:
+        caveats.append({
+            "code": "telemetry_capture_empty",
+            "message": (
+                "ClickHouse tool_calls_snapshot has no captured telemetry rows; "
+                "fault linkage is reported as git_only."
+            ),
+        })
+        return None, None
+    first_capture, last_capture = window
+    start_epoch = max(first_capture, now_epoch - facts.SNAPSHOT_DAYS * 86_400)
+    if start_epoch > last_capture:
+        caveats.append({
+            "code": "telemetry_capture_empty",
+            "message": (
+                "ClickHouse tool_calls_snapshot has no retained telemetry within the "
+                f"{facts.SNAPSHOT_DAYS}-day snapshot window; fault linkage is reported as git_only."
+            ),
+        })
+        return None, None
+    return (
+        fault_linkage.format_timestamp_utc(start_epoch),
+        fault_linkage.format_timestamp_utc(last_capture),
+    )
+
+
 def _fault_linkage_block(
     git_data: Mapping[str, Any],
     telemetry_events: Sequence[Mapping[str, Any]],
     *,
     observation_cutoff: str,
-    coverage_start: str | None,
+    coverage_window: tuple[str | None, str | None],
     caveats: list[dict[str, str]],
 ) -> dict[str, Any]:
+    coverage_start, coverage_end = coverage_window
     block = extract_bridges.build_fault_linkage(
         git_data,
         telemetry_events,
         observation_cutoff=observation_cutoff,
         telemetry_coverage_start=coverage_start,
+        telemetry_coverage_end=coverage_end,
     )
-    uncovered = [rec for rec in block["records"] if not rec["telemetry_covered"]]
-    if coverage_start is not None and uncovered:
-        uncovered_commits = len({rec["commit_sha"] for rec in uncovered})
-        caveats.append({
-            "code": "telemetry_coverage_gap",
-            "message": (
-                f"{len(uncovered)} linked entit(ies) from {uncovered_commits} commit(s) predate "
-                f"retained telemetry (coverage starts {coverage_start}); their telemetry fault "
-                "counts are unmeasured."
-            ),
-        })
+    if coverage_start is not None and coverage_end is not None:
+        uncovered = [rec for rec in block["records"] if not rec["telemetry_covered"]]
+        if uncovered:
+            uncovered_commits = len({rec["commit_sha"] for rec in uncovered})
+            caveats.append({
+                "code": "telemetry_coverage_gap",
+                "message": (
+                    f"{len(uncovered)} linked entit(ies) from {uncovered_commits} commit(s) "
+                    f"fall outside retained telemetry ({coverage_start} to {coverage_end}); "
+                    "their telemetry fault counts are unmeasured."
+                ),
+            })
+        cutoff_epoch = fault_linkage.parse_timestamp_utc(observation_cutoff)
+        end_epoch = fault_linkage.parse_timestamp_utc(coverage_end)
+        if cutoff_epoch - end_epoch > _STALE_CAPTURE_SECONDS:
+            caveats.append({
+                "code": "telemetry_capture_stale",
+                "message": (
+                    f"Captured telemetry ends at {coverage_end}, more than 24h before "
+                    f"observation cutoff {observation_cutoff}; measured fault windows are "
+                    f"clamped to {coverage_end}."
+                ),
+            })
     return block
 
 
@@ -431,6 +517,13 @@ def extract(  # noqa: PLR0913
     session_windows, telemetry_events, task_rows, ch_enriched, caveats = _fetch_extract_clickhouse(
         run, project_bucket, since, until, database
     )
+    coverage_window = _resolve_telemetry_coverage(
+        run,
+        database,
+        ch_enriched=ch_enriched,
+        now_epoch=now_epoch,
+        caveats=caveats,
+    )
     session_windows, telemetry_events = extract_bridges.normalize_extract_telemetry(
         session_windows,
         telemetry_events,
@@ -456,18 +549,6 @@ def extract(  # noqa: PLR0913
         until=until,
         project_bucket=project_bucket,
     )
-    bridge_cfg = extract_bridges.ExtractBridgeConfig(
-        project_bucket=project_bucket,
-        since=since,
-        until=until,
-        agent_rails_logs=tuple(agent_rails_logs),
-        jev_audit_dir=jev_audit_dir,
-        session_jsonls=tuple(session_jsonls),
-        session_harness=session_harness,
-        include_gh=include_gh,
-        gh_repo=gh_repo,
-        gh_runner=gh_runner,
-    )
     return {
         "schema_version": "1.0",
         "project_bucket": project_bucket,
@@ -487,13 +568,22 @@ def extract(  # noqa: PLR0913
             git_data,
             telemetry_events,
             observation_cutoff=observation_cutoff,
-            coverage_start=(
-                fault_linkage.format_timestamp_utc(now_epoch - facts.SNAPSHOT_DAYS * 86_400)
-                if ch_enriched
-                else None
-            ),
+            coverage_window=coverage_window,
             caveats=caveats,
         ),
-        "bridges": extract_bridges.run_extract_bridges(bridge_cfg),
+        "bridges": extract_bridges.run_extract_bridges(
+            extract_bridges.ExtractBridgeConfig(
+                project_bucket=project_bucket,
+                since=since,
+                until=until,
+                agent_rails_logs=tuple(agent_rails_logs),
+                jev_audit_dir=jev_audit_dir,
+                session_jsonls=tuple(session_jsonls),
+                session_harness=session_harness,
+                include_gh=include_gh,
+                gh_repo=gh_repo,
+                gh_runner=gh_runner,
+            )
+        ),
         "caveats": caveats,
     }

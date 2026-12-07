@@ -600,6 +600,54 @@ def test_extract_reports_assertion_removal_in_unittest_testcase(tmp_path: Path) 
     assert (delta["delta_assertion_count"], delta["delta_zero_assertion_tests"]) == (-1, 1)
 
 
+@pytest.mark.boundary
+def test_extract_repo_commits_ignores_user_diff_config(tmp_path: Path) -> None:
+    repo = tmp_path / "diff-config-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Test Author")
+    _git(repo, "config", "user.email", "test@example.com")
+    fail_diff = tmp_path / "fail_diff.sh"
+    fail_diff.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    fail_diff.chmod(0o755)
+    _git(repo, "config", "diff.noprefix", "true")
+    _git(repo, "config", "diff.mnemonicPrefix", "true")
+    _git(repo, "config", "diff.external", str(fail_diff))
+
+    _write(
+        repo,
+        "src/app.py",
+        "def calc(x: int) -> int:\n    # TODO: handle negatives\n    return x + 1\n",
+    )
+    c1 = _commit(repo, "feat: add calc", "2026-10-01T10:00:00Z")
+
+    _write(
+        repo,
+        "src/app.py",
+        "def calc(x: int) -> int:\n"
+        "    # Guard against negative values\n"
+        "    if x < 0:\n"
+        "        return 0  # type: ignore\n"
+        "    return x + 1\n",
+    )
+    c2 = _commit(repo, "fix: guard negative calc input", "2026-10-02T10:00:00Z")
+
+    result = extract_repo_commits(repo, "diff-config-bucket")
+    by_sha = {c["commit_sha"]: c for c in result["commits"]}
+
+    assert by_sha[c1]["lines_added"] == 3
+    assert by_sha[c1]["lines_removed"] == 0
+    assert by_sha[c1]["file_churn"] == {"src/app.py": 3}
+    assert by_sha[c1]["comments_added"]["todo_fixme_hack"] == 1
+
+    assert by_sha[c2]["lines_added"] == 3
+    assert by_sha[c2]["lines_removed"] == 1
+    assert by_sha[c2]["file_churn"] == {"src/app.py": 4}
+    assert by_sha[c2]["comments_added"]["doc_or_explanatory"] == 1
+    assert by_sha[c2]["comments_added"]["suppression_bypass"] == 1
+    assert by_sha[c2]["comments_removed"]["todo_fixme_hack"] == 1
+
+
 _CURSOR = re.compile(r"\) > \(((?:'(?:[^'\\]|\\.)*'(?:, )?)+)\)")
 
 

@@ -1801,10 +1801,21 @@ def test_extract_withholds_fault_rates_for_commits_older_than_telemetry(tmp_path
             "test_deltas": [],
         }
 
+    def fake_ch(sql: str) -> str:
+        if "AS first_ts" in sql:
+            return _jsonl([
+                {
+                    "row_count": 25,
+                    "first_ts": "2026-07-01T00:00:00Z",
+                    "last_ts": "2026-11-06T00:00:00Z",
+                }
+            ])
+        return ""
+
     out = study.extract(
         repo_dir,
         bucket="coverage-repo",
-        run=lambda _sql: "",
+        run=fake_ch,
         deps=study.ExtractDeps(
             git_extractor=fake_git_extract,
             ae18_extractor=lambda *_a, **_kw: ((), ()),
@@ -1814,6 +1825,7 @@ def test_extract_withholds_fault_rates_for_commits_older_than_telemetry(tmp_path
     assert out["clickhouse_enriched"] is True
     block = out["fault_linkage"]
     assert block["telemetry_coverage_start"] == "2026-08-08T00:00:00Z"
+    assert block["telemetry_coverage_end"] == "2026-11-06T00:00:00Z"
     covered = {rec["commit_sha"]: rec["telemetry_covered"] for rec in block["records"]}
     assert covered == {"c_old": False, "c_new": True}
     summary = block["summary"]
@@ -1825,6 +1837,7 @@ def test_extract_withholds_fault_rates_for_commits_older_than_telemetry(tmp_path
     assert uncovered_7d["tool_failure_rate"] is None
     assert uncovered_7d["revert_or_fixup_rate"] == pytest.approx(0.0)
     assert any(c["code"] == "telemetry_coverage_gap" for c in out["caveats"])
+    assert not any(c["code"] == "telemetry_capture_stale" for c in out["caveats"])
 
     themed = study.theme_packets(
         lambda _sql: "",
@@ -1839,6 +1852,119 @@ def test_extract_withholds_fault_rates_for_commits_older_than_telemetry(tmp_path
     assert flt["eligible_7d_entities"] == 1
     assert flt["eligible_30d_entities"] == 1
     assert any(c["code"] == "ae16_outside_telemetry_coverage" for c in th08["data_caveats"])
+
+
+@pytest.mark.parametrize(
+    "capture_response",
+    [
+        "",
+        _jsonl([{"row_count": 0, "first_ts": "", "last_ts": ""}]),
+    ],
+)
+def test_extract_empty_telemetry_capture_reports_git_only_and_caveat(
+    tmp_path: Path,
+    capture_response: str,
+) -> None:
+    repo_dir = tmp_path / "empty-capture-repo"
+    repo_dir.mkdir()
+    commits = {"c_one": "2026-10-01T10:00:00Z", "c_two": "2026-10-15T10:00:00Z"}
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "coverage-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": len(commits),
+            "cochange_edges": 0,
+            "commits": [_coverage_commit(sha, ts) for sha, ts in commits.items()],
+            "symbol_deltas": [_coverage_symbol(sha, ts) for sha, ts in commits.items()],
+            "test_deltas": [],
+        }
+
+    def fake_ch(sql: str) -> str:
+        if "AS first_ts" in sql:
+            return capture_response
+        return ""
+
+    out = study.extract(
+        repo_dir,
+        bucket="coverage-repo",
+        run=fake_ch,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+            now_fn=lambda: 1793923200.0,
+        ),
+    )
+    block = out["fault_linkage"]
+    assert block["telemetry_coverage_start"] is None
+    assert block["telemetry_coverage_end"] is None
+    assert block["summary"]["fault_evidence"] == "git_only"
+    assert block["summary"]["overall"]["windows"]["7d"]["tool_failure_rate"] is None
+    assert all(rec["telemetry_covered"] is False for rec in block["records"])
+    caveat_codes = {c["code"] for c in out["caveats"]}
+    assert "telemetry_capture_empty" in caveat_codes
+    assert "telemetry_coverage_gap" not in caveat_codes
+
+
+def test_extract_late_starting_and_stale_capture_clamps_window_and_cutoff(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "stale-capture-repo"
+    repo_dir.mkdir()
+    commits = {
+        "c_before_start": "2026-09-01T10:00:00Z",
+        "c_covered": "2026-10-01T10:00:00Z",
+        "c_after_end": "2026-10-25T10:00:00Z",
+    }
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "coverage-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": len(commits),
+            "cochange_edges": 0,
+            "commits": [_coverage_commit(sha, ts) for sha, ts in commits.items()],
+            "symbol_deltas": [_coverage_symbol(sha, ts) for sha, ts in commits.items()],
+            "test_deltas": [],
+        }
+
+    def fake_ch(sql: str) -> str:
+        if "AS first_ts" in sql:
+            return _jsonl([
+                {
+                    "row_count": 42,
+                    "first_ts": "2026-09-15T00:00:00Z",
+                    "last_ts": "2026-10-20T00:00:00Z",
+                }
+            ])
+        return ""
+
+    out = study.extract(
+        repo_dir,
+        bucket="coverage-repo",
+        run=fake_ch,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+            now_fn=lambda: 1793923200.0,
+        ),
+    )
+    block = out["fault_linkage"]
+    assert block["observation_cutoff"] == "2026-11-06T00:00:00Z"
+    assert block["telemetry_coverage_start"] == "2026-09-15T00:00:00Z"
+    assert block["telemetry_coverage_end"] == "2026-10-20T00:00:00Z"
+    covered = {rec["commit_sha"]: rec["telemetry_covered"] for rec in block["records"]}
+    assert covered == {"c_before_start": False, "c_covered": True, "c_after_end": False}
+
+    summary = block["summary"]
+    assert summary["fault_evidence"] == "telemetry_and_git"
+    assert summary["observation_cutoff"] == "2026-10-20T00:00:00Z"
+    assert summary["total_entities"] == 1
+    assert summary["telemetry_uncovered_entities"] == 2
+    assert summary["overall"]["windows"]["7d"]["eligible_entities"] == 1
+    assert summary["overall"]["windows"]["30d"]["eligible_entities"] == 0
+    assert summary["overall"]["windows"]["30d"]["excluded_incomplete_window"] == 1
+
+    caveat_codes = {c["code"] for c in out["caveats"]}
+    assert {"telemetry_coverage_gap", "telemetry_capture_stale"} <= caveat_codes
 
 
 def _sanitized_git_env() -> dict[str, str]:
@@ -1949,6 +2075,14 @@ def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
 
     def fake_ch(sql: str) -> str:
         captured_sql.append(sql)
+        if "AS first_ts" in sql:
+            return _jsonl([
+                {
+                    "row_count": 10,
+                    "first_ts": "2026-10-01T00:00:00Z",
+                    "last_ts": "2026-11-10T00:00:00Z",
+                }
+            ])
         if "GROUP BY session_id" in sql:
             return _jsonl([
                 {
@@ -2067,12 +2201,15 @@ def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
         deps=study.ExtractDeps(
             git_extractor=fake_git_extract,
             ae18_extractor=lambda *_a, **_kw: ((), ()),
+            now_fn=lambda: 1794268800.0,
         ),
     )
-    assert len(captured_sql) == 3
+    assert len(captured_sql) == 4
     assert "LEFT ARRAY JOIN targets AS target" in captured_sql[0]
     assert "ARRAY JOIN targets AS target" in captured_sql[1]
     assert "FROM introspection.task_diagnostics_snapshot" in captured_sql[2]
+    assert "min(ts)" in captured_sql[3]
+    assert "max(ts)" in captured_sql[3]
     assert out["clickhouse_enriched"] is True
     assert out["session_windows_matched"] == 1
 
@@ -2293,6 +2430,14 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(tmp_pa
     )
 
     def fake_ch(sql: str) -> str:
+        if "AS first_ts" in sql:
+            return _jsonl([
+                {
+                    "row_count": 10,
+                    "first_ts": "2026-10-01T00:00:00Z",
+                    "last_ts": "2026-11-06T00:00:00Z",
+                }
+            ])
         if "GROUP BY session_id" in sql:
             return _jsonl([
                 {
@@ -2420,6 +2565,7 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(tmp_pa
             git_extractor=fake_git_extract,
             ae18_extractor=lambda *_a, **_kw: ((), ()),
             home_dir=fake_home,
+            now_fn=lambda: 1793923200.0,
         ),
     )
     assert out["session_windows_matched"] == 1
@@ -2785,6 +2931,14 @@ def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_f
 
     def fake_ch(sql: str) -> str:
         captured_sql.append(sql)
+        if "AS first_ts" in sql:
+            return _jsonl([
+                {
+                    "row_count": 10,
+                    "first_ts": "2026-10-01T00:00:00Z",
+                    "last_ts": "2026-11-10T00:00:00Z",
+                }
+            ])
         if "GROUP BY session_id" in sql:
             return _jsonl([
                 {
@@ -2955,6 +3109,7 @@ def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_f
         deps=study.ExtractDeps(
             git_extractor=fake_git_extract,
             ae18_extractor=lambda *_a, **_kw: ((), ()),
+            now_fn=lambda: 1794268800.0,
         ),
     )
     failure_sql = captured_sql[1]
