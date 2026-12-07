@@ -14,6 +14,7 @@ from typing import Any
 
 from agent_introspection import facts, findings
 from agent_introspection.analysis import themes
+from agent_introspection.analysis.fault_linkage import parse_timestamp_utc
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _THEME_TASK_PAGE_ROWS = 50_000
@@ -146,7 +147,9 @@ def _tool_where(spec: _ThemeFilterSpec) -> str:
     ])
 
 
-def _theme_tasks_sql(spec: _ThemeFilterSpec, bucket: str, after: Sequence[str] = ()) -> str:
+def _theme_tasks_sql(
+    spec: _ThemeFilterSpec, bucket: str, page_rows: int, after: Sequence[str] = ()
+) -> str:
     where = _task_where(spec)
     if bucket:
         where += f" AND project_bucket = {facts.sql_string(bucket)}"
@@ -158,7 +161,7 @@ SELECT
     harness,
     session_id,
     task_id,
-    toString(start_ts) AS start_ts,
+    start_ts,
     model,
     effort,
     service_tier,
@@ -223,20 +226,23 @@ SELECT
 FROM {spec.database}.task_diagnostics_snapshot
 WHERE {where}
 ORDER BY start_ts ASC, task_id ASC, harness ASC, session_id ASC
-LIMIT {_THEME_TASK_PAGE_ROWS}
+LIMIT {page_rows}
 FORMAT JSONEachRow
 """
 
 
 def _theme_task_rows(
-    run: facts.SqlRunner, spec: _ThemeFilterSpec, bucket: str
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    page_rows: int = _THEME_TASK_PAGE_ROWS,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     after: tuple[str, ...] = ()
     while True:
-        page = _query_rows(run, _theme_tasks_sql(spec, bucket, after))
+        page = _query_rows(run, _theme_tasks_sql(spec, bucket, page_rows, after))
         rows.extend(page)
-        if len(page) < _THEME_TASK_PAGE_ROWS:
+        if len(page) < page_rows:
             return rows
         last = page[-1]
         after = tuple(
@@ -445,17 +451,33 @@ def _regime_markers_from_extract(extract_data: Mapping[str, Any]) -> list[dict[s
     return markers
 
 
+def _commit_epoch(delta: Mapping[str, Any]) -> float:
+    try:
+        return parse_timestamp_utc(str(delta.get("commit_ts") or ""))
+    except ValueError:
+        return -math.inf
+
+
+def _current_test_deltas(test_deltas: Any) -> list[Mapping[str, Any]]:
+    latest: dict[str, tuple[float, Mapping[str, Any]]] = {}
+    for td in test_deltas:
+        if not isinstance(td, Mapping):
+            continue
+        path = str(td.get("file_path", ""))
+        epoch = _commit_epoch(td)
+        current = latest.get(path)
+        if current is None or epoch > current[0]:
+            latest[path] = (epoch, td)
+    return [td for _, td in latest.values() if isinstance(td.get("after"), Mapping)]
+
+
 def _ast_snapshots_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
     git_block = extract_data.get("git")
     if not isinstance(git_block, Mapping):
         return []
     snapshots: list[dict[str, Any]] = []
-    for td in git_block.get("test_deltas", ()):
-        if not isinstance(td, Mapping):
-            continue
-        after = td.get("after")
-        if not isinstance(after, Mapping):
-            continue
+    for td in _current_test_deltas(git_block.get("test_deltas", ())):
+        after = td["after"]
         test_entry: dict[str, Any] = {
             "is_test_file": True,
             "file_path": str(td.get("file_path", "")),

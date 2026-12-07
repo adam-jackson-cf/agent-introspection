@@ -658,6 +658,47 @@ def test_fetch_gh_pr_metadata_error_and_validation_paths() -> None:
     assert non_list_res["status"] == "error"
 
 
+def test_fetch_gh_pr_metadata_pages_past_prs_created_after_until() -> None:
+    def pr(number: int, created: str) -> dict[str, Any]:
+        return {
+            "number": number,
+            "state": "closed",
+            "created_at": created,
+            "updated_at": "2026-11-20T10:00:00Z",
+            "closed_at": "2026-11-20T10:00:00Z",
+            "merged_at": None,
+            "review_comments": 0,
+            "head": {"sha": f"sha{number}"},
+        }
+
+    first_page = [pr(n, "2026-11-15T10:00:00Z") for n in range(1000, 1100)]
+    requested_pages: list[str] = []
+
+    def fake_runner(cmd: Sequence[str]) -> str:
+        endpoint = cmd[2]
+        if endpoint.startswith("repos/acme/demo/pulls?"):
+            requested_pages.append(endpoint.rsplit("page=", 1)[1])
+            if endpoint.endswith("&page=1"):
+                return json.dumps(first_page)
+            if endpoint.endswith("&page=2"):
+                return json.dumps([pr(7, "2026-10-15T10:00:00Z")])
+            return json.dumps([])
+        if endpoint in ("repos/acme/demo/pulls/7/reviews", "repos/acme/demo/pulls/7/comments"):
+            return json.dumps([])
+        raise AssertionError(f"Unexpected endpoint: {endpoint}")
+
+    result = fetch_gh_pr_metadata(
+        "acme/demo",
+        since="2026-10-01T00:00:00Z",
+        until="2026-11-01T00:00:00Z",
+        runner=fake_runner,
+        limit=5,
+    )
+    assert result["status"] == "ok"
+    assert [entry["number"] for entry in result["prs"]] == [7]
+    assert requested_pages == ["1", "2"]
+
+
 def test_bridges_edge_cases_and_directory_expansion(tmp_path: Path) -> None:
     # Directory scanning for agent-rails (including empty dir and unreadable/corrupt sqlite)
     rails_dir = tmp_path / "rails-dir"

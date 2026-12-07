@@ -2924,6 +2924,16 @@ def _assert_v2_judge_filters(run: facts.SqlRunner) -> None:
     assert codex_only == {}
 
 
+def _assert_v2_theme_task_rows(run: facts.SqlRunner) -> None:
+    spec = theme_runner._ThemeFilterSpec(days=30, database=facts.DATABASE)
+    rows = theme_runner._theme_task_rows(run, spec, "")
+    assert {"raidar", "oh-my-pi-config"} <= {row["project_bucket"] for row in rows}
+    keys = [(row["start_ts"], row["task_id"], row["harness"], row["session_id"]) for row in rows]
+    assert keys == sorted(keys)
+    paged = theme_runner._theme_task_rows(run, spec, "", page_rows=1)
+    assert [row["task_id"] for row in paged] == [row["task_id"] for row in rows]
+
+
 def _assert_v2_extract_clickhouse(run: facts.SqlRunner) -> None:
     from agent_introspection.analysis import extract as analysis_extract
 
@@ -2973,6 +2983,7 @@ def _assert_v2_codex_judges_and_tools(
     ]
 
     _assert_v2_judge_filters(run)
+    _assert_v2_theme_task_rows(run)
     _assert_v2_extract_clickhouse(run)
 
     tool_cats = {
