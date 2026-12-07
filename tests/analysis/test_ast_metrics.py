@@ -938,3 +938,37 @@ test.each([
     assert delta["delta_assertion_count"] == -1
     candidates = theme_runner._jev_candidates_from_extract({"git": {"test_deltas": [delta]}})
     assert [c["item_id"] for c in candidates["test_assertion_weakened"]] == [f"abc:{path}"]
+
+
+def test_ts_class_with_next_line_open_brace_and_multiline_heritage_extracts_methods() -> None:
+    source = """\
+export class NextLineBrace
+{
+  alpha(x: number): number {
+    return x + 1;
+  }
+}
+
+export abstract class MultiLineHeritage
+  extends BaseService
+  implements Runnable
+{
+  beta(): void {
+    return;
+  }
+}
+"""
+    snap = analyze_source("web/classes.ts", source)
+    by_name = {sym.qualified_name: sym for sym in snap.symbols}
+    assert set(by_name) == {
+        "NextLineBrace",
+        "NextLineBrace.alpha",
+        "MultiLineHeritage",
+        "MultiLineHeritage.beta",
+    }
+    assert by_name["NextLineBrace"].kind == "class"
+    assert by_name["NextLineBrace"].method_count == 1
+    assert by_name["NextLineBrace"].is_exported is True
+    assert by_name["MultiLineHeritage"].kind == "class"
+    assert by_name["MultiLineHeritage"].method_count == 1
+    assert by_name["MultiLineHeritage.beta"].kind == "method"

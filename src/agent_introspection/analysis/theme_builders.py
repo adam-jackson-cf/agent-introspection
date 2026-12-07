@@ -70,14 +70,19 @@ def sanitize_text(value: str) -> str:
     return jev_actions.sanitize_text(value)
 
 
-def _num(value: Any, default: float = 0.0) -> float:
+def _opt_num(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
-        return default
+        return None
     try:
         parsed = float(value)
     except (TypeError, ValueError):
-        return default
-    return parsed if math.isfinite(parsed) else default
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _num(value: Any, default: float = 0.0) -> float:
+    parsed = _opt_num(value)
+    return default if parsed is None else parsed
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -992,6 +997,20 @@ def _build_th09(
     return tables, flagged, []
 
 
+def _hook_latency_row(name: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    triggers = sum(1 for r in rows if _bool(r.get("blocked")) or _bool(r.get("triggered")))
+    latencies = [val for r in rows if (val := _opt_num(r.get("latency_ms"))) is not None]
+    return {
+        "hook_source": name,
+        "invocations": len(rows),
+        "triggers_or_blocks": triggers,
+        "block_rate": _rate(triggers, len(rows)),
+        "cancelled_count": sum(1 for r in rows if _bool(r.get("cancelled"))),
+        "p50_latency_ms": _median(latencies),
+        "p95_latency_ms": _percentile(latencies, 95.0),
+    }
+
+
 def _build_th10(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1006,23 +1025,7 @@ def _build_th10(
     for event in bucket.hook_events:
         key = str(event.get("source") or event.get("hook_name") or "unknown")
         by_hook[key].append(event)
-    hook_rows = [
-        {
-            "hook_source": name,
-            "invocations": len(rows),
-            "triggers_or_blocks": sum(
-                1 for r in rows if _bool(r.get("blocked")) or _bool(r.get("triggered"))
-            ),
-            "block_rate": _rate(
-                sum(1 for r in rows if _bool(r.get("blocked")) or _bool(r.get("triggered"))),
-                len(rows),
-            ),
-            "cancelled_count": sum(1 for r in rows if _bool(r.get("cancelled"))),
-            "p50_latency_ms": _median([_num(r.get("latency_ms")) for r in rows]),
-            "p95_latency_ms": _percentile([_num(r.get("latency_ms")) for r in rows], 95.0),
-        }
-        for name, rows in sorted(by_hook.items())
-    ]
+    hook_rows = [_hook_latency_row(name, rows) for name, rows in sorted(by_hook.items())]
     tables = {
         "gate_and_diff_hygiene": {
             "edit_tasks": len(scope_tasks),

@@ -1239,7 +1239,7 @@ def _find_signature_block_end(
 
 _MAX_SIGNATURE_LINES: Final = 32
 _SIGNATURE_TERMINATORS: Final = ("{", ";", "=>")
-_SIGNATURE_CONTINUE_START: Final = ("{", ":", "=>", "|", "&")
+_SIGNATURE_CONTINUE_START: Final = ("{", ":", "=>", "|", "&", "extends ", "implements ")
 _SIGNATURE_CONTINUE_END: Final = (":", "|", "&")
 
 
@@ -1421,26 +1421,34 @@ def _ts_extract_class(
     match: re.Match[str],
 ) -> tuple[SymbolMetrics, list[SymbolMetrics], int]:
     class_name = match.group(2)
-    is_exported = bool(match.group(1))
-    end_idx = _find_signature_block_end(code_lines, start_idx, angle_generics=True)
+    opener = _find_body_open(code_lines, start_idx, angle_generics=True)
+    end_idx = (
+        _find_block_end(code_lines, opener[0], opener[1])
+        if opener is not None
+        else _find_block_end(code_lines, start_idx)
+    )
     methods: list[SymbolMetrics] = []
     depth = 1
-    idx = start_idx + 1
+    idx = (opener[0] if opener is not None else start_idx) + 1
     while idx < end_idx:
         line = code_lines[idx]
         if depth == 1:
             method_match = _TS_METHOD_RE.match(_joined_signature(code_lines, idx)[0])
             if method_match and method_match.group(1) not in _TS_CONTROL_KEYWORDS:
                 m_end = _find_signature_block_end(code_lines, idx, angle_generics=True)
-                m_name = f"{class_name}.{method_match.group(1)}"
-                m_params = _count_params(method_match.group(2))
-                is_pub = not method_match.group(1).startswith("_")
                 methods.append(
                     _ts_build_symbol(
                         code_lines,
                         comment_lines,
                         raw_lines,
-                        (m_name, "method", idx, m_end, m_params, is_pub),
+                        (
+                            f"{class_name}.{method_match.group(1)}",
+                            "method",
+                            idx,
+                            m_end,
+                            _count_params(method_match.group(2)),
+                            not method_match.group(1).startswith("_"),
+                        ),
                     )
                 )
                 idx = m_end + 1
@@ -1463,7 +1471,7 @@ def _ts_extract_class(
         return_count=sum(m.return_count for m in methods),
         type_escapes=_ts_type_escapes(code_slice, comment_slice),
         swallowed_catches=_ts_swallowed_catches(code_slice),
-        is_exported=is_exported,
+        is_exported=bool(match.group(1)),
         method_count=len(methods),
         body_hash=_source_fingerprint(raw_lines[start_idx : end_idx + 1]),
     )
@@ -1548,7 +1556,7 @@ def _ts_extract_symbols(
     while idx < len(code_lines):
         line = code_lines[idx]
         if depth == 0:
-            cls_match = _TS_CLASS_RE.match(line)
+            cls_match = _TS_CLASS_RE.match(_joined_signature(code_lines, idx)[0])
             if cls_match:
                 cls_sym, methods, end_idx = _ts_extract_class(
                     code_lines, comment_lines, raw_lines, idx, cls_match
