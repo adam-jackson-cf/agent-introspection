@@ -280,6 +280,7 @@ def build_fault_linkage(
     *,
     observation_cutoff: str,
     telemetry_coverage_start: str | None,
+    telemetry_coverage_end: str | None = None,
 ) -> dict[str, Any]:
     """Run AE-16 forward fault linkage and cutoff-aware summary."""
     linkage_records = fault_linkage.link_faults(
@@ -287,17 +288,25 @@ def build_fault_linkage(
         telemetry_events=telemetry_events,
         followup_commits=_to_followup_commits(git_data["commits"]),
     )
-    coverage_epoch = (
+    telemetry_available = (
+        telemetry_coverage_start is not None and telemetry_coverage_end is not None
+    )
+    start_epoch = (
         fault_linkage.parse_timestamp_utc(telemetry_coverage_start)
-        if telemetry_coverage_start is not None
+        if telemetry_available and telemetry_coverage_start is not None
+        else None
+    )
+    end_epoch = (
+        fault_linkage.parse_timestamp_utc(telemetry_coverage_end)
+        if telemetry_available and telemetry_coverage_end is not None
         else None
     )
     covered_flags = [
-        coverage_epoch is not None
-        and fault_linkage.parse_timestamp_utc(rec.commit_ts) >= coverage_epoch
+        start_epoch is not None
+        and end_epoch is not None
+        and start_epoch <= fault_linkage.parse_timestamp_utc(rec.commit_ts) <= end_epoch
         for rec in linkage_records
     ]
-    telemetry_available = coverage_epoch is not None
     measured = [
         rec
         for rec, covered in zip(linkage_records, covered_flags, strict=True)
@@ -308,10 +317,16 @@ def build_fault_linkage(
         for rec, covered in zip(linkage_records, covered_flags, strict=True)
         if telemetry_available and not covered
     ]
+    cutoff_epoch = fault_linkage.parse_timestamp_utc(observation_cutoff)
+    measured_cutoff = (
+        fault_linkage.format_timestamp_utc(min(cutoff_epoch, end_epoch))
+        if end_epoch is not None
+        else observation_cutoff
+    )
     linkage_summary = {
         **fault_linkage.summarize_fault_linkage(
             measured,
-            observation_cutoff=observation_cutoff,
+            observation_cutoff=measured_cutoff,
             telemetry_measured=telemetry_available,
         ),
         "fault_evidence": "telemetry_and_git" if telemetry_available else "git_only",
@@ -324,7 +339,8 @@ def build_fault_linkage(
     }
     return {
         "observation_cutoff": observation_cutoff,
-        "telemetry_coverage_start": telemetry_coverage_start,
+        "telemetry_coverage_start": telemetry_coverage_start if telemetry_available else None,
+        "telemetry_coverage_end": telemetry_coverage_end if telemetry_available else None,
         "summary": linkage_summary,
         "records": [
             {**rec.to_dict(), "telemetry_covered": covered}
