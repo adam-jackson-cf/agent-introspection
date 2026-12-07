@@ -318,6 +318,10 @@ describe("view queries", () => {
         "GROUP BY r.project_bucket, r.bucket_class, r.date",
       );
       expect(sql).toContain("r.tasks > 0 AND r.is_clean_interactive = 1");
+      expect(sql).toContain(
+        "r.date <= toDate({end:DateTime64(3, 'UTC')} - INTERVAL 1 SECOND)",
+      );
+      expect(sql).not.toContain("now()");
       expect(sql).not.toContain("daily_anchor_trends_calendar");
       expect(sql).not.toContain("daily_anchor_trends_active");
       expect(sql).toContain(
@@ -443,6 +447,12 @@ describe("view queries", () => {
     expect(c["tail_sessions"]).toContain(
       "greatest({start:DateTime64(3, 'UTC')}, {end:DateTime64(3, 'UTC')} - INTERVAL 90 DAY)",
     );
+    for (const key of ["tail_sessions", "tail_summary"]) {
+      expect(c[key]).toContain("d.project_bucket = {project_bucket:String}");
+      expect(c[key]).toContain("d.bucket_class = {bucket_class:String}");
+      expect(c[key]).not.toMatch(/OR project_bucket = /);
+      expect(c[key]).not.toMatch(/OR bucket_class = /);
+    }
     expect(FACET_QUERIES["buckets"]).toContain(
       "FROM introspection.daily_anchor_rollups AS r FINAL",
     );
