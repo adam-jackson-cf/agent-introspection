@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
-import subprocess
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -13,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from agent_introspection import facts, project_buckets
+from agent_introspection.analysis.git_extract import _run_git
 
 MANIFEST_VERSION: Final = 1
 PRIMARY_WINDOW: Final = "recent_14d_vs_prior_42d"
@@ -391,20 +390,6 @@ def classify_tier(
     )
 
 
-def _sanitized_git_env() -> dict[str, str]:
-    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-
-
-def _run_git(repo_path: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-c", "core.quotePath=false", "-C", str(repo_path), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_sanitized_git_env(),
-    )
-
-
 def parse_ls_tree_lines(output: str) -> tuple[tuple[str, int], ...]:
     entries: list[tuple[str, int]] = []
     for line in output.splitlines():
@@ -650,6 +635,17 @@ def _extract_changepoints(records: Sequence[_CommitRecord]) -> tuple[GateChangep
     return tuple(changepoints)
 
 
+def _baseline_before(repo_path: Path, until: str | None) -> tuple[_CommitRecord, ...]:
+    args = ["log", "-1", "--first-parent", "--format=%H%x09%cI"]
+    if until:
+        args.append(f"--until={until}")
+    result = _run_git(repo_path, args)
+    sha, _, ts = result.stdout.strip().partition("\t")
+    if result.returncode != 0 or not sha:
+        return ()
+    return (_CommitRecord(commit_sha=sha, commit_ts=ts, subject="", paths=()),)
+
+
 def extract_ae18_timeline(
     repo_path: Path,
     *,
@@ -677,7 +673,11 @@ def extract_ae18_timeline(
         raise RuntimeError(f"git log failed for {repo_path}: {result.stderr.strip()}")
     records = _parse_git_log_records(result.stdout)
     bucket = project_bucket or repo_path.resolve().name
-    checkpoints = _sample_checkpoints(records, max_checkpoints)
+    checkpoints = (
+        _sample_checkpoints(records, max_checkpoints)
+        if records
+        else _baseline_before(repo_path, until)
+    )
     snapshots = tuple(
         extract_ae18_baseline(
             repo_path,

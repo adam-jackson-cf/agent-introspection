@@ -490,6 +490,16 @@ def test_ae18_baseline_and_timeline_real_git_repo(tmp_path: Path) -> None:
     assert [snap.commit_sha for snap in filtered_history] == [sha2]
     assert [cp.commit_sha for cp in filtered_cps] == [sha2]
 
+    quiet_history, quiet_cps = scope.extract_ae18_timeline(
+        repo,
+        since="2026-10-06T00:00:00Z",
+        until="2026-10-09T00:00:00Z",
+        project_bucket="sample-service",
+    )
+    assert [snap.commit_sha for snap in quiet_history] == [sha2]
+    assert quiet_history[0].gates["ci"] is True
+    assert quiet_cps == ()
+
 
 @pytest.mark.boundary
 def test_build_study_manifest_real_git_repo(tmp_path: Path) -> None:
