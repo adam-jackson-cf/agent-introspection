@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,6 +28,10 @@ COMMENT_SUBTYPES: Final[tuple[str, ...]] = (
 )
 
 _GIT_TIMEOUT_SECONDS: Final[float] = 30.0
+_COCHANGE_WINDOW_DAYS: Final[int] = 90
+_COCHANGE_WINDOW_SECONDS: Final[int] = _COCHANGE_WINDOW_DAYS * 86_400
+_COCHANGE_MIN_SUPPORT: Final[int] = 3
+_COCHANGE_MIN_CONFIDENCE: Final[float] = 0.5
 _MAX_COCHANGE_FILES_PER_COMMIT: Final[int] = 30
 _SESSION_BEFORE_GRACE_S: Final[int] = 60
 _SESSION_AFTER_GRACE_S: Final[int] = 300
@@ -71,7 +75,15 @@ class _CommitHeader:
     sha: str
     parent_sha: str | None
     commit_ts: str
+    commit_epoch: int
     subject: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CochangeCommit:
+    sha: str
+    commit_ts: int
+    files: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,90 +290,154 @@ def match_commit_to_session(
     return best_id, "agent_matched"
 
 
-def _repo_head_ts(repo_path: Path) -> datetime | None:
-    res = _run_git(repo_path, ["log", "-1", "--format=%cI"])
-    if res.returncode != 0 or not res.stdout.strip():
+def _parse_cochange_header(line: str) -> tuple[str, int] | None:
+    parts = line[len("__COMMIT__") :].split("\x1f", 1)
+    if len(parts) != 2:
         return None
     try:
-        return _parse_iso_utc(res.stdout.strip())
+        return parts[0].strip(), int(parts[1].strip())
     except ValueError:
         return None
 
 
-def _parse_cochange_log(stdout: str) -> list[tuple[str, ...]]:
-    commits: list[tuple[str, ...]] = []
-    current: set[str] = set()
-    in_commit = False
+def _parse_cochange_log(stdout: str) -> list[_CochangeCommit]:
+    commits: list[_CochangeCommit] = []
+    current_sha: str | None = None
+    current_ts = 0
+    current_files: set[str] = set()
     for raw_line in stdout.splitlines():
         if raw_line.startswith("__COMMIT__"):
-            if in_commit and current:
-                commits.append(tuple(sorted(current)))
-            current = set()
-            in_commit = True
+            if current_sha is not None:
+                commits.append(
+                    _CochangeCommit(current_sha, current_ts, tuple(sorted(current_files)))
+                )
+            parsed = _parse_cochange_header(raw_line)
+            current_sha, current_ts = parsed if parsed is not None else (None, 0)
+            current_files = set()
             continue
         path = raw_line.strip()
-        if path:
-            current.add(_normalize_path(path))
-    if in_commit and current:
-        commits.append(tuple(sorted(current)))
+        if path and current_sha is not None:
+            current_files.add(_normalize_path(path))
+    if current_sha is not None:
+        commits.append(_CochangeCommit(current_sha, current_ts, tuple(sorted(current_files))))
     return commits
 
 
-def _tally_cochange_counts(
-    commit_files: Sequence[tuple[str, ...]],
-) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
-    file_counts: dict[str, int] = defaultdict(int)
-    pair_counts: dict[tuple[str, str], int] = defaultdict(int)
-    for files in commit_files:
-        if len(files) > _MAX_COCHANGE_FILES_PER_COMMIT:
-            continue
-        for path in files:
-            file_counts[path] += 1
-        if len(files) >= 2:
-            for left, right in combinations(files, 2):
-                pair_counts[left, right] += 1
-                pair_counts[right, left] += 1
-    return file_counts, pair_counts
-
-
-def build_cochange_graph(
+def _fetch_cochange_history(
     repo_path: Path,
-    *,
-    days: int = 90,
-    min_support: int = 3,
-    min_confidence: float = 0.5,
-    as_of: str | None = None,
-) -> dict[str, tuple[tuple[str, float, int], ...]]:
-    anchor = _parse_iso_utc(as_of) if as_of else _repo_head_ts(repo_path)
-    if anchor is None:
-        return {}
-    since_dt = anchor - timedelta(days=max(1, days))
+    headers: Sequence[_CommitHeader],
+) -> list[_CochangeCommit]:
+    min_ts = min(header.commit_epoch for header in headers)
+    max_ts = max(header.commit_epoch for header in headers)
+    since_iso = datetime.fromtimestamp(min_ts - _COCHANGE_WINDOW_SECONDS, tz=UTC).isoformat()
+    until_iso = datetime.fromtimestamp(max_ts, tz=UTC).isoformat()
     res = _run_git(
         repo_path,
         [
             "log",
             "--no-merges",
             "--name-only",
-            "--format=__COMMIT__%H",
-            f"--since={since_dt.isoformat()}",
-            f"--until={anchor.isoformat()}",
+            "--format=__COMMIT__%H%x1f%ct",
+            f"--since={since_iso}",
+            f"--until={until_iso}",
         ],
     )
     if res.returncode != 0:
-        return {}
-    file_counts, pair_counts = _tally_cochange_counts(_parse_cochange_log(res.stdout))
-    edges_by_file: dict[str, list[tuple[str, float, int]]] = defaultdict(list)
-    for (src, dst), support in pair_counts.items():
-        if support < min_support:
-            continue
-        denom = file_counts[src]
-        confidence = support / denom if denom else 0.0
-        if confidence >= min_confidence:
+        return []
+    return list(reversed(_parse_cochange_log(res.stdout)))
+
+
+class _CochangeWindow:
+    __slots__ = ("_cursor", "_entries", "_file_counts", "_history", "_history_pos", "_pair_counts")
+
+    def __init__(self, history: Sequence[_CochangeCommit]) -> None:
+        self._history = history
+        self._history_pos = {entry.sha: idx for idx, entry in enumerate(history)}
+        self._cursor = 0
+        self._entries: deque[_CochangeCommit] = deque()
+        self._file_counts: dict[str, int] = {}
+        self._pair_counts: dict[tuple[str, str], int] = {}
+
+    def _apply_files(self, files: tuple[str, ...], delta: int) -> None:
+        if not files or len(files) > _MAX_COCHANGE_FILES_PER_COMMIT:
+            return
+        for path in files:
+            updated = self._file_counts.get(path, 0) + delta
+            if updated > 0:
+                self._file_counts[path] = updated
+            else:
+                self._file_counts.pop(path, None)
+        if len(files) < 2:
+            return
+        for left, right in combinations(files, 2):
+            updated = self._pair_counts.get((left, right), 0) + delta
+            if updated > 0:
+                self._pair_counts[left, right] = updated
+            else:
+                self._pair_counts.pop((left, right), None)
+
+    def _push_until(
+        self,
+        end_idx: int | None,
+        commit_epoch: int,
+        cutoff_ts: int,
+        *,
+        stop_sha: str | None,
+    ) -> None:
+        while self._cursor < len(self._history):
+            entry = self._history[self._cursor]
+            if end_idx is not None:
+                if self._cursor >= end_idx:
+                    break
+            elif entry.commit_ts > commit_epoch or entry.sha == stop_sha:
+                break
+            self._cursor += 1
+            if entry.commit_ts >= cutoff_ts:
+                self._entries.append(entry)
+                self._apply_files(entry.files, 1)
+
+    def _evict_before(self, cutoff_ts: int) -> None:
+        while self._entries and self._entries[0].commit_ts < cutoff_ts:
+            expired = self._entries.popleft()
+            self._apply_files(expired.files, -1)
+
+    def advance_before(self, sha: str, commit_epoch: int) -> None:
+        cutoff_ts = commit_epoch - _COCHANGE_WINDOW_SECONDS
+        self._push_until(self._history_pos.get(sha), commit_epoch, cutoff_ts, stop_sha=sha)
+        self._evict_before(cutoff_ts)
+
+    def advance_through(self, sha: str, commit_epoch: int) -> None:
+        cutoff_ts = commit_epoch - _COCHANGE_WINDOW_SECONDS
+        target_idx = self._history_pos.get(sha)
+        end_idx = target_idx + 1 if target_idx is not None else None
+        self._push_until(end_idx, commit_epoch, cutoff_ts, stop_sha=None)
+        self._evict_before(cutoff_ts)
+
+    def _append_edge(
+        self,
+        edges_by_file: dict[str, list[tuple[str, float, int]]],
+        src: str,
+        dst: str,
+        support: int,
+    ) -> None:
+        denom = self._file_counts.get(src, 0)
+        if not denom:
+            return
+        confidence = support / denom
+        if confidence >= _COCHANGE_MIN_CONFIDENCE:
             edges_by_file[src].append((dst, round(confidence, 4), support))
-    return {
-        src: tuple(sorted(targets, key=lambda item: (-item[1], -item[2], item[0])))
-        for src, targets in sorted(edges_by_file.items())
-    }
+
+    def build_graph(self) -> dict[str, tuple[tuple[str, float, int], ...]]:
+        edges_by_file: dict[str, list[tuple[str, float, int]]] = defaultdict(list)
+        for (left, right), support in self._pair_counts.items():
+            if support < _COCHANGE_MIN_SUPPORT:
+                continue
+            self._append_edge(edges_by_file, left, right, support)
+            self._append_edge(edges_by_file, right, left, support)
+        return {
+            src: tuple(sorted(targets, key=lambda item: (-item[1], -item[2], item[0])))
+            for src, targets in sorted(edges_by_file.items())
+        }
 
 
 def detect_forgotten_siblings(
@@ -405,7 +481,7 @@ def _list_commit_headers(
         "log",
         "--no-merges",
         f"-n{max(1, max_commits)}",
-        "--format=%H%x1f%P%x1f%cI%x1f%s",
+        "--format=%H%x1f%P%x1f%cI%x1f%ct%x1f%s",
     ]
     if since:
         args.append(f"--since={since}")
@@ -418,13 +494,18 @@ def _list_commit_headers(
     for line in res.stdout.splitlines():
         if not line.strip():
             continue
-        parts = line.split("\x1f", 3)
-        if len(parts) < 4:
+        parts = line.split("\x1f", 4)
+        if len(parts) < 5:
             continue
-        sha, parents, commit_ts, subject = parts
-        parent_sha = parents.split()[0] if parents.strip() else None
+        sha, parents, commit_ts, epoch_raw, subject = parts
         headers.append(
-            _CommitHeader(sha=sha, parent_sha=parent_sha, commit_ts=commit_ts, subject=subject)
+            _CommitHeader(
+                sha=sha,
+                parent_sha=parents.split()[0] if parents.strip() else None,
+                commit_ts=commit_ts,
+                commit_epoch=int(epoch_raw),
+                subject=subject,
+            )
         )
     return headers
 
@@ -621,6 +702,37 @@ def _extract_single_commit(
     return commit_row, sym_rows, test_rows
 
 
+def _extract_commits_with_cochange(
+    repo_path: Path,
+    project_bucket: str,
+    headers: Sequence[_CommitHeader],
+    session_windows: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int]:
+    window = _CochangeWindow(_fetch_cochange_history(repo_path, headers))
+    extracted: list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]] = []
+    for header in reversed(headers):
+        window.advance_before(header.sha, header.commit_epoch)
+        extracted.append(
+            _extract_single_commit(
+                repo_path,
+                project_bucket,
+                header,
+                window.build_graph(),
+                session_windows,
+            )
+        )
+    window.advance_through(headers[0].sha, headers[0].commit_epoch)
+    cochange_edges = sum(len(edges) for edges in window.build_graph().values())
+    commit_rows: list[dict[str, Any]] = []
+    symbol_deltas: list[dict[str, Any]] = []
+    test_deltas: list[dict[str, Any]] = []
+    for row, sym_rows, test_rows in reversed(extracted):
+        commit_rows.append(row)
+        symbol_deltas.extend(sym_rows)
+        test_deltas.extend(test_rows)
+    return commit_rows, symbol_deltas, test_deltas, cochange_edges
+
+
 def extract_repo_commits(  # noqa: PLR0913
     repo_path: Path,
     project_bucket: str,
@@ -631,23 +743,18 @@ def extract_repo_commits(  # noqa: PLR0913
     max_commits: int = 200,
 ) -> dict[str, Any]:
     resolved_repo = Path(repo_path)
-    cochange_graph = build_cochange_graph(resolved_repo, as_of=until)
     headers = _list_commit_headers(
         resolved_repo,
         since=since,
         until=until,
         max_commits=max_commits,
     )
-    commit_rows: list[dict[str, Any]] = []
-    symbol_deltas: list[dict[str, Any]] = []
-    test_deltas: list[dict[str, Any]] = []
-    for header in headers:
-        row, sym_rows, test_rows = _extract_single_commit(
-            resolved_repo, project_bucket, header, cochange_graph, session_windows
+    if headers:
+        commit_rows, symbol_deltas, test_deltas, cochange_edges = _extract_commits_with_cochange(
+            resolved_repo, project_bucket, headers, session_windows
         )
-        commit_rows.append(row)
-        symbol_deltas.extend(sym_rows)
-        test_deltas.extend(test_rows)
+    else:
+        commit_rows, symbol_deltas, test_deltas, cochange_edges = [], [], [], 0
     return {
         "project_bucket": project_bucket,
         "repo_path": str(resolved_repo),
@@ -655,5 +762,5 @@ def extract_repo_commits(  # noqa: PLR0913
         "commits": commit_rows,
         "symbol_deltas": symbol_deltas,
         "test_deltas": test_deltas,
-        "cochange_edges": sum(len(v) for v in cochange_graph.values()),
+        "cochange_edges": cochange_edges,
     }
