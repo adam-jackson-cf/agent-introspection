@@ -2893,6 +2893,56 @@ def _assert_v2_claude_and_omp(diag: dict[str, dict[str, Any]]) -> None:
     assert float(omp["sidecar_judge_cost_usd"]) == pytest.approx(0.03)
 
 
+def _assert_v2_judge_filters(run: facts.SqlRunner) -> None:
+    default_spec = theme_runner._ThemeFilterSpec(days=30, database=facts.DATABASE)
+    by_bucket, judge_caveats = theme_runner._theme_sidecar_judges(run, default_spec, "")
+    assert judge_caveats == []
+    assert set(by_bucket) == {"raidar", "oh-my-pi-config"}
+    omp_judges = {row["judge_name"]: row for row in by_bucket["oh-my-pi-config"]}
+    assert int(omp_judges["jev-scope"]["calls"]) == 1
+    assert int(omp_judges["jev-scope"]["fire_count"]) == 1
+    assert int(omp_judges["complexity"]["calls"]) == 1
+    assert int(omp_judges["complexity"]["fire_count"]) == 0
+    scoped_judges, scoped_caveats = theme_runner._theme_sidecar_judges(
+        run, default_spec, "oh-my-pi-config"
+    )
+    assert scoped_caveats == []
+    assert set(scoped_judges) == {"oh-my-pi-config"}
+
+    omp_spec = theme_runner._ThemeFilterSpec(
+        days=30, database=facts.DATABASE, harness="oh-my-pi", hygiene="structural_clean"
+    )
+    omp_only, omp_caveats = theme_runner._theme_sidecar_judges(run, omp_spec, "")
+    assert omp_caveats == []
+    assert set(omp_only) == {"oh-my-pi-config"}
+
+    codex_spec = theme_runner._ThemeFilterSpec(
+        days=30, database=facts.DATABASE, harness="codex", hygiene="clean_only"
+    )
+    codex_only, codex_caveats = theme_runner._theme_sidecar_judges(run, codex_spec, "")
+    assert codex_caveats == []
+    assert codex_only == {}
+
+
+def _assert_v2_extract_clickhouse(run: facts.SqlRunner) -> None:
+    from agent_introspection.analysis import extract as analysis_extract
+
+    win_rows, telemetry_events, task_rows, ch_ok, ch_caveats = (
+        analysis_extract._fetch_extract_clickhouse(
+            run,
+            "raidar",
+            "2020-01-01T00:00:00Z",
+            "2099-01-01T00:00:00Z",
+            facts.DATABASE,
+        )
+    )
+    assert ch_ok is True
+    assert ch_caveats == []
+    assert win_rows
+    assert any(ev["event_kind"] == "user_correction" for ev in telemetry_events)
+    assert any(int(row.get("corrected_next") or 0) == 1 for row in task_rows)
+
+
 def _assert_v2_codex_judges_and_tools(
     run: facts.SqlRunner, diag: dict[str, dict[str, Any]]
 ) -> None:
@@ -2922,19 +2972,8 @@ def _assert_v2_codex_judges_and_tools(
         {"harness": "oh-my-pi", "judge_kind": "complexity", "non_noop_fired": 0},
     ]
 
-    by_bucket, judge_caveats = theme_runner._theme_sidecar_judges(run, facts.DATABASE, 30, "")
-    assert judge_caveats == []
-    assert set(by_bucket) == {"raidar", "oh-my-pi-config"}
-    omp_judges = {row["judge_name"]: row for row in by_bucket["oh-my-pi-config"]}
-    assert int(omp_judges["jev-scope"]["calls"]) == 1
-    assert int(omp_judges["jev-scope"]["fire_count"]) == 1
-    assert int(omp_judges["complexity"]["calls"]) == 1
-    assert int(omp_judges["complexity"]["fire_count"]) == 0
-    scoped_judges, scoped_caveats = theme_runner._theme_sidecar_judges(
-        run, facts.DATABASE, 30, "oh-my-pi-config"
-    )
-    assert scoped_caveats == []
-    assert set(scoped_judges) == {"oh-my-pi-config"}
+    _assert_v2_judge_filters(run)
+    _assert_v2_extract_clickhouse(run)
 
     tool_cats = {
         r["call_id"]: (r["error_category"], r["project_bucket"], r["bucket_class"])

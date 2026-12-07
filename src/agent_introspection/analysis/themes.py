@@ -538,7 +538,7 @@ def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
     corrected = task.get("corrected_next")
     if corrected is None:
         return (0.0, 0.0)
-    target = str(task.get("friction_target_next") or task.get("friction_target") or "")
+    target = str(task.get("friction_target_next") or "")
     hit = 1.0 if (_bool(corrected) and target != "environment_or_tooling") else 0.0
     return (hit, 1.0)
 

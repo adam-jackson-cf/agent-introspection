@@ -667,13 +667,13 @@ def _build_th07(
     target_counts: Counter[str] = Counter()
     proactive_scores: list[float] = []
     for task in bucket.tasks:
-        if hi := str(task.get("handoff_intent_next") or task.get("handoff_intent") or ""):
+        if hi := str(task.get("handoff_intent_next") or ""):
             handoff_counts[hi] += 1
         if task.get("prompt_specificity") is not None and _bool(task.get("labelled", True)):
             spec_counts[str(_int(task.get("prompt_specificity")))] += 1
-        if task.get("rework_severity_next") is not None:
+        if task.get("corrected_next") is not None and task.get("rework_severity_next") is not None:
             rework_counts[str(_int(task.get("rework_severity_next")))] += 1
-        if ft := str(task.get("friction_target_next") or task.get("friction_target") or ""):
+        if ft := str(task.get("friction_target_next") or ""):
             target_counts[ft] += 1
         pg = task.get("proactive_gap_next")
         if pg is not None:
@@ -689,17 +689,21 @@ def _build_th07(
             "correction_labelled_tasks": len(correction_known),
             "correction_count": corrected,
             "correction_rate": _rate(corrected, len(correction_known)),
+            "proactive_gap_labelled_tasks": len(proactive_scores),
             "proactive_gap_flagged_rate": _rate(
                 sum(1 for s in proactive_scores if s >= 0.5), len(proactive_scores)
             ),
             "proactive_gap_mean": round(statistics.fmean(proactive_scores), 4)
             if proactive_scores
             else None,
+            "handoff_intent_labelled_tasks": sum(handoff_counts.values()),
             "handoff_intent_distribution": dict(sorted(handoff_counts.items())),
             "prompt_specificity_distribution": dict(sorted(spec_counts.items())),
+            "rework_severity_labelled_tasks": sum(rework_counts.values()),
             "rework_severity_distribution": dict(sorted(rework_counts.items())),
         },
         "friction_target_split": {
+            "labelled_tasks": sum(target_counts.values()),
             "assistant": assistant_cnt,
             "environment_or_tooling": env_cnt,
             "external_or_user": target_counts["external_or_user"],
@@ -723,14 +727,13 @@ def _build_th07(
     flagged = [
         {
             "task_id": str(t.get("task_id", "")),
-            "friction_target": str(t.get("friction_target_next") or t.get("friction_target") or ""),
+            "friction_target": str(t.get("friction_target_next") or ""),
             "correction_kind_next": str(t.get("correction_kind_next", "")),
             "rework_severity_next": _int(t.get("rework_severity_next")),
         }
         for t in bucket.tasks
         if _bool(t.get("corrected_next"))
-        and str(t.get("friction_target_next") or t.get("friction_target") or "")
-        != "environment_or_tooling"
+        and str(t.get("friction_target_next") or "") != "environment_or_tooling"
     ][:MAX_FLAGGED_EXAMPLES]
     return tables, flagged, []
 
@@ -1009,8 +1012,7 @@ def _build_th11(
     env_friction_labels = sum(
         1
         for t in bucket.tasks
-        if str(t.get("friction_target_next") or t.get("friction_target") or "")
-        == "environment_or_tooling"
+        if str(t.get("friction_target_next") or "") == "environment_or_tooling"
     )
     tables = {
         "env_error_breakdown": [

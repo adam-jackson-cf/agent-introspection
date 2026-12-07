@@ -22,10 +22,24 @@ _NOOP_DECISIONS = frozenset({"allow", "allowed", "pass", "passed", "ok", "noop",
 _CANCELLED_DECISIONS = frozenset({"cancel", "cancelled", "canceled"})
 
 
+_HARNESS_GROUPS: dict[str, tuple[str, ...]] = {
+    "codex": ("codex-app-server", "codex_cli_rs", "codex_exec"),
+}
+_HYGIENE_COLUMNS: dict[str, str] = {
+    "structural_clean": "is_structural_clean = 1",
+    "clean_only": "is_clean_interactive = 1",
+    "clean_interactive": "is_clean_interactive = 1",
+}
+
+
 @dataclass(frozen=True)
 class _ThemeFilterSpec:
     days: int
     database: str = facts.DATABASE
+    harness: str = ""
+    since: str | None = None
+    until: str | None = None
+    hygiene: str = ""
 
 
 def _validate_db(database: str) -> str:
@@ -67,10 +81,38 @@ def _as_float(value: Any) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
-def _harness_clause(database: str, alias: str = "") -> str:
-    if database == facts.DATABASE:
+def _harness_clause(spec: _ThemeFilterSpec, alias: str = "") -> str:
+    if spec.harness:
+        members = _HARNESS_GROUPS.get(spec.harness, (spec.harness,))
+        if len(members) == 1:
+            return f"{alias}harness = {facts.sql_string(members[0])}"
+        vals = ", ".join(facts.sql_string(member) for member in members)
+        return f"{alias}harness IN ({vals})"
+    if spec.database == facts.DATABASE:
         return facts.enabled_filter(f"{alias}harness")
-    return f"{alias}harness IN (SELECT harness FROM {database}.harnesses WHERE enabled = 1)"
+    return f"{alias}harness IN (SELECT harness FROM {spec.database}.harnesses WHERE enabled = 1)"
+
+
+def _time_clauses(spec: _ThemeFilterSpec, ts_col: str) -> list[str]:
+    if spec.since or spec.until:
+        clauses: list[str] = []
+        if spec.since:
+            lit = facts.sql_string(spec.since)
+            clauses.append(f"{ts_col} >= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+        if spec.until:
+            lit = facts.sql_string(spec.until)
+            clauses.append(f"{ts_col} <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+        return clauses
+    return [f"{ts_col} >= now() - INTERVAL {spec.days} DAY"]
+
+
+def _hygiene_clause(spec: _ThemeFilterSpec) -> str:
+    if not spec.hygiene:
+        return ""
+    clause = _HYGIENE_COLUMNS.get(spec.hygiene)
+    if clause is None:
+        raise ValueError(f"unknown hygiene mode: {spec.hygiene!r}")
+    return clause
 
 
 def _eval_sessions_exclusion(database: str, alias: str = "") -> str:
@@ -84,18 +126,21 @@ def _eval_sessions_exclusion(database: str, alias: str = "") -> str:
 
 
 def _task_where(spec: _ThemeFilterSpec) -> str:
-    return " AND ".join([
-        f"start_ts >= now() - INTERVAL {spec.days} DAY",
-        _harness_clause(spec.database),
+    clauses = [
+        *_time_clauses(spec, "start_ts"),
+        _harness_clause(spec),
         f"NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')",
         _eval_sessions_exclusion(spec.database),
-    ])
+    ]
+    if hygiene := _hygiene_clause(spec):
+        clauses.append(hygiene)
+    return " AND ".join(clauses)
 
 
 def _tool_where(spec: _ThemeFilterSpec) -> str:
     return " AND ".join([
-        f"ts >= now() - INTERVAL {spec.days} DAY",
-        _harness_clause(spec.database),
+        *_time_clauses(spec, "ts"),
+        _harness_clause(spec),
         f"NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')",
         f"NOT match(workdir, '{findings.EVALUATION_PATH}')",
     ])
@@ -216,9 +261,27 @@ FORMAT JSONEachRow
 """
 
 
-def _theme_sidecar_judges_sql(database: str, days: int, bucket: str) -> str:
+def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
     bucket_expr = "if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')"
-    bucket_clause = f" AND {bucket_expr} = {facts.sql_string(bucket)}" if bucket else ""
+    clauses = [
+        *_time_clauses(spec, "sj.ts"),
+        _harness_clause(spec, "sj."),
+        f"NOT match(sj.session_id, '{findings.AUTOMATED_TEST_SESSION}')",
+        _eval_sessions_exclusion(spec.database, "sj."),
+    ]
+    if bucket:
+        clauses.append(f"{bucket_expr} = {facts.sql_string(bucket)}")
+    if _hygiene_clause(spec):
+        task_where = _task_where(spec)
+        if bucket:
+            task_where += f" AND project_bucket = {facts.sql_string(bucket)}"
+        clauses.append(
+            f"(sj.harness, sj.session_id) IN ("
+            f"SELECT DISTINCT harness, session_id "
+            f"FROM {spec.database}.task_diagnostics_snapshot "
+            f"WHERE {task_where})"
+        )
+    where = " AND ".join(clauses)
     return f"""
 SELECT
     {bucket_expr} AS project_bucket,
@@ -227,10 +290,10 @@ SELECT
     sum(sj.duration_seconds) AS seconds,
     sum(sj.cost_usd) AS cost_usd,
     sum(sj.non_noop_fired) AS fire_count
-FROM {database}.sidecar_judges AS sj
-LEFT JOIN {database}.session_buckets AS sb
+FROM {spec.database}.sidecar_judges AS sj
+LEFT JOIN {spec.database}.session_buckets AS sb
     ON sb.session_id = sj.session_id
-WHERE sj.ts >= now() - INTERVAL {days} DAY{bucket_clause}
+WHERE {where}
 GROUP BY project_bucket, judge_name
 FORMAT JSONEachRow
 """
@@ -238,11 +301,10 @@ FORMAT JSONEachRow
 
 def _theme_sidecar_judges(
     run: facts.SqlRunner,
-    database: str,
-    days: int,
+    spec: _ThemeFilterSpec,
     bucket: str,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
-    sql = _theme_sidecar_judges_sql(database, days, bucket)
+    sql = _theme_sidecar_judges_sql(spec, bucket)
     try:
         rows = _query_rows(run, sql)
     except (facts.FactsError, OSError, RuntimeError) as exc:
@@ -648,6 +710,10 @@ def theme_packets(  # noqa: PLR0913
     recent_days: int = 14,
     prior_days: int = 42,
     window_mode: str = "calendar",
+    harness: str = "",
+    since: str | None = None,
+    until: str | None = None,
+    hygiene: str = "",
     extract_data: Mapping[str, Any] | None = None,
     jev_runner: themes.JevSliceRunner | None = None,
     extra_caveats: Sequence[dict[str, str]] = (),
@@ -666,10 +732,18 @@ def theme_packets(  # noqa: PLR0913
     if unknown:
         raise ValueError(f"unknown theme_id(s): {', '.join(unknown)}")
 
-    spec = _ThemeFilterSpec(days=days, database=db)
+    spec = _ThemeFilterSpec(
+        days=days,
+        database=db,
+        harness=harness,
+        since=since,
+        until=until,
+        hygiene=hygiene,
+    )
+    _hygiene_clause(spec)
     tasks_by_bucket = _group_rows_by_bucket(_theme_task_rows(run, spec, bucket))
     tools_by_bucket = _group_rows_by_bucket(_query_rows(run, _theme_tools_sql(spec, bucket)))
-    judges_by_bucket, judge_caveats = _theme_sidecar_judges(run, db, days, bucket)
+    judges_by_bucket, judge_caveats = _theme_sidecar_judges(run, spec, bucket)
     audits_by_bucket = _theme_telemetry_audit(run, spec, bucket)
 
     extract_bucket = (
@@ -728,7 +802,14 @@ def theme_packets(  # noqa: PLR0913
             "window_mode": window_mode,
             "as_of": observation_date.isoformat(),
         },
-        "filters": {"bucket": bucket, "themes": selected_themes},
+        "filters": {
+            "bucket": bucket,
+            "themes": selected_themes,
+            "harness": harness,
+            "since": since,
+            "until": until,
+            "hygiene": hygiene,
+        },
         "jev_enabled": jev_runner is not None,
         "bucket_count": len(packets),
         "packets": packets,
