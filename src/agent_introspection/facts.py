@@ -10,7 +10,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
@@ -285,7 +285,6 @@ ROLLUP_ARCHIVE_VIEWS: Final = ("usage_events", "task_outcomes", "tool_calls", "m
 ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE: Final = "session_buckets_archive"
 ROLLUP_ARCHIVE_SESSION_BUCKET_VIEWS: Final = ("task_outcomes", "tool_calls")
 ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW: Final = "task_diagnostics_archive"
-ROLLUP_ARCHIVE_CHUNK_DAYS: Final = 45
 _SESSION_BUCKETS_REF = re.compile(rf"\b{DATABASE}\.session_buckets\b")
 ROLLUP_TODAY_REFRESHER = "refresh_daily_anchor_rollups_today"
 ROLLUP_HISTORY_REFRESHER = "refresh_daily_anchor_rollups_history"
@@ -921,25 +920,8 @@ def _rollup_raw_filters(start_day: date, end_day: date) -> str:
     )
 
 
-def rollup_archive_chunks(active_dates: Sequence[date]) -> list[tuple[date, date]]:
-    ordered = sorted(set(active_dates))
-    if not ordered:
-        return []
-    chunks: list[tuple[date, date]] = []
-    chunk_start = chunk_end = ordered[0]
-    max_span = timedelta(days=ROLLUP_ARCHIVE_CHUNK_DAYS - 1)
-    for day in ordered[1:]:
-        if day - chunk_start <= max_span:
-            chunk_end = day
-        else:
-            chunks.append((chunk_start, chunk_end))
-            chunk_start = chunk_end = day
-    chunks.append((chunk_start, chunk_end))
-    return chunks
-
-
-def rollup_archive_context_window(chunk_start: date, chunk_end: date) -> tuple[date, date]:
-    return chunk_start - timedelta(days=SNAPSHOT_DAYS - 1), chunk_end
+def rollup_archive_context_window(day: date) -> tuple[date, date]:
+    return day - timedelta(days=SNAPSHOT_DAYS - 1), day
 
 
 def rollup_archive_source_view_sql(view: str) -> str:
@@ -993,7 +975,8 @@ def rollup_archive_setup_statements() -> list[str]:
             f" EMPTY AS SELECT * FROM {DATABASE}.session_buckets"
         ),
         *(
-            f"CREATE TABLE {DATABASE}.{s.view}_archive ENGINE = MergeTree ORDER BY {s.order_by}"
+            f"CREATE TABLE {DATABASE}.{s.view}_archive ENGINE = MergeTree"
+            f" PARTITION BY toYYYYMMDD({s.time_column}, 'UTC') ORDER BY {s.order_by}"
             f" EMPTY AS SELECT * FROM {DATABASE}.{s.view}"
             for s in snapshots
         ),
@@ -1031,48 +1014,58 @@ def _rollup_archive_load_day_statements(day: date) -> list[str]:
     ]
 
 
-def rollup_archive_chunk_statements(
-    chunk_start: date,
-    chunk_end: date,
-    context_dates: Sequence[date],
-) -> list[str]:
-    ctx_start, ctx_end = rollup_archive_context_window(chunk_start, chunk_end)
-    next_day = ctx_end + timedelta(days=1)
-    start_str = chunk_start.isoformat()
-    end_str = chunk_end.isoformat()
-    ctx_filters = _rollup_raw_filters(ctx_start, ctx_end)
-    statements = [
-        f"TRUNCATE TABLE {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}",
-        *(
-            f"TRUNCATE TABLE {DATABASE}.{snapshot.view}_archive"
-            for snapshot in _rollup_archive_snapshots()
-        ),
+def _rollup_archive_drop_day_statements(day: date) -> list[str]:
+    partition = day.strftime("%Y%m%d")
+    return [
+        f"ALTER TABLE {DATABASE}.{snapshot.view}_archive DROP PARTITION '{partition}'"
+        for snapshot in _rollup_archive_snapshots()
     ]
-    ordered_dates = sorted(set(context_dates))
-    full_days = [day for day in ordered_dates if ctx_start <= day <= ctx_end]
-    has_next_day = chunk_end in full_days or next_day in ordered_dates
-    if full_days or has_next_day:
+
+
+def _rollup_archive_insert_day_statement(day: date, ctx_filters: str) -> str:
+    day_str = day.isoformat()
+    select = _ROLLUP_SELECT.format(
+        source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
+        where_clause=f"WHERE toDate(start_ts, 'UTC') = toDate('{day_str}')",
+        rollup_date_filter=f"date = toDate('{day_str}')",
+    )
+    return (
+        f"INSERT INTO {DATABASE}.{ROLLUP_TABLE}\n{select}\n"
+        f"SETTINGS {REFRESH_SETTINGS}, {ctx_filters}"
+    )
+
+
+def rollup_archive_day_statements(
+    day: date,
+    context_dates: Sequence[date],
+    loaded_days: Collection[date] = (),
+) -> list[str]:
+    ctx_start, ctx_end = rollup_archive_context_window(day)
+    next_day = ctx_end + timedelta(days=1)
+    ctx_filters = _rollup_raw_filters(ctx_start, ctx_end)
+    loaded = set(loaded_days)
+    context_set = set(context_dates)
+    active_in_ctx = sorted(d for d in context_set if ctx_start <= d <= ctx_end)
+    load_next_day = next_day in context_set
+    statements = [
+        stmt
+        for old_day in sorted(d for d in loaded if d < ctx_start or d > ctx_end)
+        for stmt in _rollup_archive_drop_day_statements(old_day)
+    ]
+    statements.append(f"TRUNCATE TABLE {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}")
+    if active_in_ctx or load_next_day:
         statements.append(
             f"INSERT INTO {DATABASE}.{ROLLUP_ARCHIVE_SESSION_BUCKETS_TABLE}\n"
             f"SELECT * FROM {DATABASE}.session_buckets\n"
             f"SETTINGS {REFRESH_SETTINGS}, {ctx_filters}"
         )
-    for day in full_days:
-        statements.extend(_rollup_archive_load_day_statements(day))
-    if has_next_day:
+    for load_day in (d for d in active_in_ctx if d not in loaded):
+        statements.extend(_rollup_archive_load_day_statements(load_day))
+    if load_next_day:
         statements.extend(_rollup_archive_load_day_statements(next_day))
-    select = _ROLLUP_SELECT.format(
-        source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
-        where_clause=(
-            f"WHERE toDate(start_ts, 'UTC') >= toDate('{start_str}')"
-            f" AND toDate(start_ts, 'UTC') <= toDate('{end_str}')"
-        ),
-        rollup_date_filter=f"date >= toDate('{start_str}') AND date <= toDate('{end_str}')",
-    )
-    statements.append(
-        f"INSERT INTO {DATABASE}.{ROLLUP_TABLE}\n{select}\n"
-        f"SETTINGS {REFRESH_SETTINGS}, {ctx_filters}"
-    )
+    statements.append(_rollup_archive_insert_day_statement(day, ctx_filters))
+    if load_next_day:
+        statements.extend(_rollup_archive_drop_day_statements(next_day))
     return statements
 
 
@@ -1548,26 +1541,22 @@ def _fetch_active_dates(run: SqlRunner, start_date: date, end_date: date) -> lis
     ]
 
 
-def _chunk_label(chunk_start: date, chunk_end: date) -> str:
-    if chunk_start == chunk_end:
-        return chunk_start.isoformat()
-    return f"{chunk_start.isoformat()}..{chunk_end.isoformat()}"
-
-
-def _run_rollup_archive_chunk(run: SqlRunner, chunk_start: date, chunk_end: date) -> None:
-    ctx_start, ctx_end = rollup_archive_context_window(chunk_start, chunk_end)
-    next_day = ctx_end + timedelta(days=1)
-    context_dates = [
-        day for day in _fetch_active_dates(run, ctx_start, next_day) if ctx_start <= day <= next_day
-    ]
-    label = _chunk_label(chunk_start, chunk_end)
-    for statement in rollup_archive_chunk_statements(chunk_start, chunk_end, context_dates):
+def _run_rollup_archive_day(
+    run: SqlRunner,
+    day: date,
+    context_dates: Sequence[date],
+    loaded_days: set[date],
+) -> None:
+    ctx_start, ctx_end = rollup_archive_context_window(day)
+    for statement in rollup_archive_day_statements(day, context_dates, loaded_days):
         try:
             run(statement)
         except FactsError as exc:
             raise FactsError(
-                f"rollup backfill failed for {label} (rerun is idempotent): {exc}"
+                f"rollup backfill failed for {day.isoformat()} (rerun is idempotent): {exc}"
             ) from exc
+    loaded_days.difference_update({d for d in loaded_days if d < ctx_start or d > ctx_end})
+    loaded_days.update(d for d in context_dates if ctx_start <= d <= ctx_end)
 
 
 def _teardown_rollup_archive(run: SqlRunner, *, suppress_errors: bool) -> None:
@@ -1588,7 +1577,16 @@ def backfill_daily_rollups(
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     resolved_start, resolved_end = _resolve_rollup_dates(days, start_date, end_date)
-    active_dates = _fetch_active_dates(run, resolved_start, resolved_end)
+    horizon_dates = sorted(
+        set(
+            _fetch_active_dates(
+                run,
+                rollup_archive_context_window(resolved_start)[0],
+                resolved_end + timedelta(days=1),
+            )
+        )
+    )
+    active_dates = [day for day in horizon_dates if resolved_start <= day <= resolved_end]
     if not active_dates:
         return {
             "start_date": resolved_start.isoformat(),
@@ -1596,16 +1594,17 @@ def backfill_daily_rollups(
             "days_processed": 0,
             "dates": [],
         }
-    chunks = rollup_archive_chunks(active_dates)
+    loaded_days: set[date] = set()
     failed = False
     try:
         for statement in rollup_archive_setup_statements():
             run(statement)
-        for index, (chunk_start, chunk_end) in enumerate(chunks, 1):
-            _run_rollup_archive_chunk(run, chunk_start, chunk_end)
+        for index, day in enumerate(active_dates, 1):
+            _run_rollup_archive_day(run, day, horizon_dates, loaded_days)
             if progress is not None:
-                label = _chunk_label(chunk_start, chunk_end)
-                progress(f"facts rollup backfill: {label} (chunk {index}/{len(chunks)})")
+                progress(
+                    f"facts rollup backfill: {day.isoformat()} (day {index}/{len(active_dates)})"
+                )
     except FactsError:
         failed = True
         raise
