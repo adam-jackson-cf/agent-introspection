@@ -257,6 +257,14 @@ def test_p5_redacts_compound_credential_fields_and_uri_passwords() -> None:
             ("redis_pw_8841",),
             "redis://:[REDACTED]@cache.internal:6379/0",
         ),
+        (
+            (
+                "error: database connection rejected for "
+                "postgresql://service_account:huntersecret@db/app"
+            )[:80],
+            ("huntersec", "hunter"),
+            "postgresql://service_account:[REDACTED]",
+        ),
     ]
 
     records: list[ErrorRecord] = []
@@ -279,6 +287,9 @@ def test_p5_redacts_compound_credential_fields_and_uri_passwords() -> None:
         "AuthenticationError: invalid signature"
     )
     assert _exemplar("TokenError: expired session") == "TokenError: expired session"
+    assert _exemplar("Connect refused https://db.internal:5432") == (
+        "Connect refused https://db.internal:5432"
+    )
     assert _exemplar("author: alice_dev failed") == "author: alice_dev failed"
 
 
