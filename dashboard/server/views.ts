@@ -23,9 +23,7 @@ const A = "introspection.model_call_attempts_snapshot";
 const L = "introspection.task_labels_snapshot";
 const H = "introspection.hook_rows";
 const D = "introspection.task_diagnostics_snapshot";
-const R = "introspection.daily_anchor_rollups FINAL";
-const TC = "introspection.daily_anchor_trends_calendar";
-const TA = "introspection.daily_anchor_trends_active";
+const R = "introspection.daily_anchor_rollups";
 
 export const MIN_RATE_N = 20;
 
@@ -60,8 +58,8 @@ const inBucketWindow = (ts: string): string =>
   `${inWindow(ts)} AND ${bucketScope()}`;
 const inBucketWindowOf = (alias: string, ts: string): string =>
   `${inWindowOf(alias, ts)} AND ${bucketScope(alias)}`;
-const inRollupWindow = (): string =>
-  `date >= toDate(${START}) AND date <= toDate(${END} - INTERVAL 1 SECOND) AND ${HARNESS_FILTER} AND ${bucketScope()}`;
+const inRollupWindow = (alias = "r"): string =>
+  `${alias}.date >= toDate(${START}) AND ${alias}.date <= toDate(${END} - INTERVAL 1 SECOND) AND ${harnessFilter(`${alias}.harness`)} AND ${bucketScope(alias)}`;
 
 const EXPLICIT = "outcome IN ('succeeded', 'failed', 'aborted')";
 const NOT_POLLING =
@@ -196,79 +194,330 @@ const TREND_ORDER: readonly TrendState[] = [
 ];
 
 export const FACET_QUERIES: ViewQueries = {
-  buckets: `SELECT project_bucket, bucket_class,
-    toUInt64(sum(tasks)) AS tasks,
-    uniqExactIf(date, tasks > 0) AS active_days,
-    round(sum(cost_usd), 4) AS cost_usd
-FROM ${R}
-WHERE project_bucket != '' AND harness IN ${ENABLED_HARNESSES}
-GROUP BY project_bucket, bucket_class
+  buckets: `SELECT r.project_bucket AS project_bucket, r.bucket_class AS bucket_class,
+    toUInt64(sum(r.tasks)) AS tasks,
+    uniqExactIf(r.date, r.tasks > 0) AS active_days,
+    round(sum(r.cost_usd), 4) AS cost_usd
+FROM ${R} AS r FINAL
+WHERE r.project_bucket != '' AND r.harness IN ${ENABLED_HARNESSES}
+GROUP BY r.project_bucket, r.bucket_class
 HAVING tasks > 0
 ORDER BY tasks DESC, project_bucket ASC`,
-  bucket_classes: `SELECT bucket_class,
-    uniqExact(project_bucket) AS buckets,
-    toUInt64(sum(tasks)) AS tasks,
-    round(sum(cost_usd), 4) AS cost_usd
-FROM ${R}
-WHERE bucket_class != '' AND harness IN ${ENABLED_HARNESSES}
-GROUP BY bucket_class
+  bucket_classes: `SELECT r.bucket_class AS bucket_class,
+    uniqExact(r.project_bucket) AS buckets,
+    toUInt64(sum(r.tasks)) AS tasks,
+    round(sum(r.cost_usd), 4) AS cost_usd
+FROM ${R} AS r FINAL
+WHERE r.bucket_class != '' AND r.harness IN ${ENABLED_HARNESSES}
+GROUP BY r.bucket_class
 HAVING tasks > 0
 ORDER BY tasks DESC, bucket_class ASC`,
 };
 
-export const overviewTrendsQuery = (windowMode: WindowMode): string => `SELECT
-    project_bucket, bucket_class, window_mode,
-    active_days, recent_active_days, prior_active_days,
-    tasks, recent_tasks, prior_tasks,
-    recent_failure_rate, prior_failure_rate,
-    recent_verify_rate, prior_verify_rate,
-    recent_correction_rate, prior_correction_rate,
-    recent_cost_per_task, prior_cost_per_task,
-    rate_ratio, trend_state
-FROM ${windowMode === "active" ? TA : TC}
-WHERE ${bucketScope()}
-ORDER BY ${orderRank(TREND_ORDER, "trend_state")}, tasks DESC, project_bucket ASC`;
+const TREND_WINDOW_CALENDAR = `    as_of AS (
+        SELECT toDate(now(), 'UTC') AS ref_date
+    ),
+    windowed AS (
+        SELECT
+            d.project_bucket AS project_bucket,
+            d.bucket_class AS bucket_class,
+            d.date AS date,
+            d.day_tasks AS day_tasks,
+            d.day_tool_calls AS day_tool_calls,
+            d.day_failed_tool_calls AS day_failed_tool_calls,
+            d.day_edited_source_tasks AS day_edited_source_tasks,
+            d.day_verified_tasks AS day_verified_tasks,
+            d.day_corrected_next_tasks AS day_corrected_next_tasks,
+            d.day_corrected_next_den AS day_corrected_next_den,
+            d.day_cost_usd AS day_cost_usd,
+            d.day_failure_rate AS day_failure_rate,
+            multiIf(
+                d.date >= a.ref_date - INTERVAL 13 DAY AND d.date <= a.ref_date, 'recent',
+                d.date >= a.ref_date - INTERVAL 55 DAY AND d.date < a.ref_date - INTERVAL 13 DAY, 'prior',
+                ''
+            ) AS window_bucket
+        FROM daily AS d
+        CROSS JOIN as_of AS a
+        WHERE d.date >= a.ref_date - INTERVAL 55 DAY AND d.date <= a.ref_date
+    )`;
 
-const OVERVIEW_DAILY = `SELECT toString(date) AS day,
-    toUInt64(sum(tasks)) AS tasks,
-    toUInt64(sum(sessions)) AS sessions,
-    toUInt64(sum(tool_calls)) AS tool_calls,
-    toUInt64(sum(failed_tool_calls)) AS failed_tool_calls,
-    toUInt64(sum(edited_source_tasks)) AS edited_source_tasks,
-    toUInt64(sum(verified_tasks)) AS verified_tasks,
-    toUInt64(sum(abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
-    toUInt64(sum(corrected_next_tasks)) AS corrected_next_tasks,
-    toUInt64(sum(corrected_next_den)) AS corrected_next_den,
-    round(sum(cost_usd), 4) AS cost_usd,
-    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
-    if(sum(tool_calls) > 0, 100 * sum(failed_tool_calls) / sum(tool_calls), NULL) AS failure_rate,
-    if(sum(edited_source_tasks) > 0, 100 * sum(verified_tasks) / sum(edited_source_tasks), NULL) AS verify_rate,
-    if(sum(corrected_next_den) > 0, 100 * sum(corrected_next_tasks) / sum(corrected_next_den), NULL) AS correction_rate
-FROM ${R}
-WHERE ${inRollupWindow()}
-GROUP BY date
+const TREND_WINDOW_ACTIVE = `    ranked AS (
+        SELECT
+            d.project_bucket AS project_bucket,
+            d.bucket_class AS bucket_class,
+            d.date AS date,
+            d.day_tasks AS day_tasks,
+            d.day_tool_calls AS day_tool_calls,
+            d.day_failed_tool_calls AS day_failed_tool_calls,
+            d.day_edited_source_tasks AS day_edited_source_tasks,
+            d.day_verified_tasks AS day_verified_tasks,
+            d.day_corrected_next_tasks AS day_corrected_next_tasks,
+            d.day_corrected_next_den AS day_corrected_next_den,
+            d.day_cost_usd AS day_cost_usd,
+            d.day_failure_rate AS day_failure_rate,
+            row_number() OVER (
+                PARTITION BY d.project_bucket, d.bucket_class
+                ORDER BY d.date DESC
+            ) AS active_day_rank
+        FROM daily AS d
+    ),
+    windowed AS (
+        SELECT
+            rk.project_bucket AS project_bucket,
+            rk.bucket_class AS bucket_class,
+            rk.date AS date,
+            rk.day_tasks AS day_tasks,
+            rk.day_tool_calls AS day_tool_calls,
+            rk.day_failed_tool_calls AS day_failed_tool_calls,
+            rk.day_edited_source_tasks AS day_edited_source_tasks,
+            rk.day_verified_tasks AS day_verified_tasks,
+            rk.day_corrected_next_tasks AS day_corrected_next_tasks,
+            rk.day_corrected_next_den AS day_corrected_next_den,
+            rk.day_cost_usd AS day_cost_usd,
+            rk.day_failure_rate AS day_failure_rate,
+            multiIf(
+                rk.active_day_rank <= 14, 'recent',
+                rk.active_day_rank <= 56, 'prior',
+                ''
+            ) AS window_bucket
+        FROM ranked AS rk
+        WHERE rk.active_day_rank <= 56
+    )`;
+
+export const overviewTrendsQuery = (windowMode: WindowMode): string => `WITH
+    daily AS (
+        SELECT
+            r.project_bucket AS project_bucket,
+            r.bucket_class AS bucket_class,
+            r.date AS date,
+            toUInt64(sum(r.tasks)) AS day_tasks,
+            toUInt64(sum(r.tool_calls)) AS day_tool_calls,
+            toUInt64(sum(r.failed_tool_calls)) AS day_failed_tool_calls,
+            toUInt64(sum(r.edited_source_tasks)) AS day_edited_source_tasks,
+            toUInt64(sum(r.verified_tasks)) AS day_verified_tasks,
+            toUInt64(sum(r.corrected_next_tasks)) AS day_corrected_next_tasks,
+            toUInt64(sum(r.corrected_next_den)) AS day_corrected_next_den,
+            toFloat64(sum(r.cost_usd)) AS day_cost_usd,
+            if(
+                sum(r.tool_calls) > 0,
+                toFloat64(sum(r.failed_tool_calls)) / toFloat64(sum(r.tool_calls)),
+                0.0
+            ) AS day_failure_rate
+        FROM ${R} AS r FINAL
+        WHERE ${harnessFilter("r.harness")} AND ${bucketScope("r")}
+        GROUP BY r.project_bucket, r.bucket_class, r.date
+        HAVING day_tasks > 0
+    ),
+${windowMode === "active" ? TREND_WINDOW_ACTIVE : TREND_WINDOW_CALENDAR},
+    agg AS (
+        SELECT
+            w.project_bucket AS project_bucket,
+            w.bucket_class AS bucket_class,
+            toUInt64(count()) AS active_days,
+            toUInt64(countIf(w.window_bucket = 'recent')) AS recent_active_days,
+            toUInt64(countIf(w.window_bucket = 'prior')) AS prior_active_days,
+            toUInt64(sum(w.day_tasks)) AS tasks,
+            toUInt64(sumIf(w.day_tasks, w.window_bucket = 'recent')) AS recent_tasks,
+            toUInt64(sumIf(w.day_tasks, w.window_bucket = 'prior')) AS prior_tasks,
+            toUInt64(sumIf(w.day_tool_calls, w.window_bucket = 'recent')) AS recent_tool_calls,
+            toUInt64(sumIf(w.day_tool_calls, w.window_bucket = 'prior')) AS prior_tool_calls,
+            toUInt64(sumIf(w.day_failed_tool_calls, w.window_bucket = 'recent')) AS recent_failed_tool_calls,
+            toUInt64(sumIf(w.day_failed_tool_calls, w.window_bucket = 'prior')) AS prior_failed_tool_calls,
+            toUInt64(sumIf(w.day_edited_source_tasks, w.window_bucket = 'recent')) AS recent_edited_source_tasks,
+            toUInt64(sumIf(w.day_edited_source_tasks, w.window_bucket = 'prior')) AS prior_edited_source_tasks,
+            toUInt64(sumIf(w.day_verified_tasks, w.window_bucket = 'recent')) AS recent_verified_tasks,
+            toUInt64(sumIf(w.day_verified_tasks, w.window_bucket = 'prior')) AS prior_verified_tasks,
+            toUInt64(sumIf(w.day_corrected_next_tasks, w.window_bucket = 'recent')) AS recent_corrected_next_tasks,
+            toUInt64(sumIf(w.day_corrected_next_tasks, w.window_bucket = 'prior')) AS prior_corrected_next_tasks,
+            toUInt64(sumIf(w.day_corrected_next_den, w.window_bucket = 'recent')) AS recent_corrected_next_den,
+            toUInt64(sumIf(w.day_corrected_next_den, w.window_bucket = 'prior')) AS prior_corrected_next_den,
+            toFloat64(sumIf(w.day_cost_usd, w.window_bucket = 'recent')) AS recent_cost_usd,
+            toFloat64(sumIf(w.day_cost_usd, w.window_bucket = 'prior')) AS prior_cost_usd,
+            toUInt64(maxIf(w.day_failed_tool_calls, w.window_bucket = 'recent')) AS recent_max_day_failed,
+            groupArrayIf(w.day_failure_rate, w.window_bucket = 'recent' AND w.day_tool_calls > 0) AS recent_day_rates
+        FROM windowed AS w
+        GROUP BY w.project_bucket, w.bucket_class
+    ),
+    scored AS (
+        SELECT
+            a.project_bucket AS project_bucket,
+            a.bucket_class AS bucket_class,
+            a.active_days AS active_days,
+            a.recent_active_days AS recent_active_days,
+            a.prior_active_days AS prior_active_days,
+            a.tasks AS tasks,
+            a.recent_tasks AS recent_tasks,
+            a.prior_tasks AS prior_tasks,
+            if(
+                a.recent_tool_calls > 0,
+                toNullable(toFloat64(a.recent_failed_tool_calls) / toFloat64(a.recent_tool_calls)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS recent_failure_rate,
+            if(
+                a.prior_tool_calls > 0,
+                toNullable(toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_tool_calls)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS prior_failure_rate,
+            if(
+                a.recent_edited_source_tasks > 0,
+                toNullable(toFloat64(a.recent_verified_tasks) / toFloat64(a.recent_edited_source_tasks)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS recent_verify_rate,
+            if(
+                a.prior_edited_source_tasks > 0,
+                toNullable(toFloat64(a.prior_verified_tasks) / toFloat64(a.prior_edited_source_tasks)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS prior_verify_rate,
+            if(
+                a.recent_corrected_next_den > 0,
+                toNullable(toFloat64(a.recent_corrected_next_tasks) / toFloat64(a.recent_corrected_next_den)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS recent_correction_rate,
+            if(
+                a.prior_corrected_next_den > 0,
+                toNullable(toFloat64(a.prior_corrected_next_tasks) / toFloat64(a.prior_corrected_next_den)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS prior_correction_rate,
+            if(
+                a.recent_tasks > 0,
+                toNullable(a.recent_cost_usd / toFloat64(a.recent_tasks)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS recent_cost_per_task,
+            if(
+                a.prior_tasks > 0,
+                toNullable(a.prior_cost_usd / toFloat64(a.prior_tasks)),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS prior_cost_per_task,
+            if(
+                a.recent_tool_calls > 0 AND a.prior_tool_calls > 0 AND a.prior_failed_tool_calls > 0,
+                toNullable(
+                    (toFloat64(a.recent_failed_tool_calls) / toFloat64(a.recent_tool_calls))
+                    / (toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_tool_calls))
+                ),
+                CAST(NULL, 'Nullable(Float64)')
+            ) AS rate_ratio,
+            toUInt64(
+                arrayCount(
+                    rate -> rate >= greatest(
+                        if(
+                            a.prior_tool_calls > 0,
+                            toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_tool_calls),
+                            0.0
+                        ) * 1.5,
+                        if(
+                            a.prior_tool_calls > 0,
+                            toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_tool_calls),
+                            0.0
+                        ) + 0.05
+                    ),
+                    a.recent_day_rates
+                )
+            ) AS recent_elevated_days,
+            if(
+                a.recent_failed_tool_calls > 0,
+                toFloat64(a.recent_max_day_failed) / toFloat64(a.recent_failed_tool_calls),
+                0.0
+            ) AS recent_spike_day_share
+        FROM agg AS a
+    )
+SELECT
+    s.project_bucket AS project_bucket,
+    s.bucket_class AS bucket_class,
+    toLowCardinality('${windowMode === "active" ? "active_days" : "calendar"}') AS window_mode,
+    s.active_days AS active_days,
+    s.recent_active_days AS recent_active_days,
+    s.prior_active_days AS prior_active_days,
+    s.tasks AS tasks,
+    s.recent_tasks AS recent_tasks,
+    s.prior_tasks AS prior_tasks,
+    s.recent_failure_rate * 100.0 AS recent_failure_rate,
+    s.prior_failure_rate * 100.0 AS prior_failure_rate,
+    s.recent_verify_rate * 100.0 AS recent_verify_rate,
+    s.prior_verify_rate * 100.0 AS prior_verify_rate,
+    s.recent_correction_rate * 100.0 AS recent_correction_rate,
+    s.prior_correction_rate * 100.0 AS prior_correction_rate,
+    s.recent_cost_per_task AS recent_cost_per_task,
+    s.prior_cost_per_task AS prior_cost_per_task,
+    s.rate_ratio AS rate_ratio,
+    toLowCardinality(
+        multiIf(
+            s.tasks < 20
+                OR s.active_days < 14
+                OR s.recent_tasks = 0
+                OR s.prior_tasks = 0
+                OR isNull(s.recent_failure_rate)
+                OR isNull(s.prior_failure_rate), 'insufficient_history',
+            (
+                (coalesce(s.prior_failure_rate, 0.0) = 0.0 AND coalesce(s.recent_failure_rate, 0.0) >= 0.03)
+                OR (
+                    coalesce(s.prior_failure_rate, 0.0) > 0.0
+                    AND coalesce(s.rate_ratio, 0.0) >= 1.25
+                    AND (coalesce(s.recent_failure_rate, 0.0) - coalesce(s.prior_failure_rate, 0.0)) >= 0.02
+                )
+            )
+                AND s.recent_active_days >= 4
+                AND s.recent_elevated_days <= 2
+                AND s.recent_spike_day_share >= 0.50, 'episodic_spike',
+            (coalesce(s.prior_failure_rate, 0.0) = 0.0 AND coalesce(s.recent_failure_rate, 0.0) >= 0.03)
+                OR (
+                    coalesce(s.prior_failure_rate, 0.0) > 0.0
+                    AND coalesce(s.rate_ratio, 0.0) >= 1.25
+                    AND (coalesce(s.recent_failure_rate, 0.0) - coalesce(s.prior_failure_rate, 0.0)) >= 0.02
+                ), 'worsening_emerging',
+            coalesce(s.prior_failure_rate, 0.0) >= 0.03
+                AND (
+                    coalesce(s.recent_failure_rate, 0.0) <= 0.01
+                    OR (coalesce(s.rate_ratio, 1.0) <= 0.40 AND coalesce(s.recent_failure_rate, 0.0) <= 0.02)
+                ), 'improving_resolved',
+            coalesce(s.prior_failure_rate, 0.0) > 0.0
+                AND coalesce(s.rate_ratio, 1.0) <= 0.75
+                AND (coalesce(s.prior_failure_rate, 0.0) - coalesce(s.recent_failure_rate, 0.0)) >= 0.02, 'improving_partial',
+            'persistent_flat'
+        )
+    ) AS trend_state
+FROM scored AS s
+ORDER BY ${orderRank(TREND_ORDER, "trend_state")}, s.tasks DESC, s.project_bucket ASC`;
+
+const OVERVIEW_DAILY = `SELECT toString(r.date) AS day,
+    toUInt64(sum(r.tasks)) AS tasks,
+    toUInt64(sum(r.sessions)) AS sessions,
+    toUInt64(sum(r.tool_calls)) AS tool_calls,
+    toUInt64(sum(r.failed_tool_calls)) AS failed_tool_calls,
+    toUInt64(sum(r.edited_source_tasks)) AS edited_source_tasks,
+    toUInt64(sum(r.verified_tasks)) AS verified_tasks,
+    toUInt64(sum(r.abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
+    toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
+    toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
+    round(sum(r.cost_usd), 4) AS cost_usd,
+    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(r.tool_calls) > 0, 100 * sum(r.failed_tool_calls) / sum(r.tool_calls), NULL) AS failure_rate,
+    if(sum(r.edited_source_tasks) > 0, 100 * sum(r.verified_tasks) / sum(r.edited_source_tasks), NULL) AS verify_rate,
+    if(sum(r.corrected_next_den) > 0, 100 * sum(r.corrected_next_tasks) / sum(r.corrected_next_den), NULL) AS correction_rate
+FROM ${R} AS r FINAL
+WHERE ${inRollupWindow("r")}
+GROUP BY r.date
 HAVING tasks > 0
-ORDER BY date ASC`;
+ORDER BY r.date ASC`;
 
-const OVERVIEW_TIER_SUMMARY = `SELECT bucket_class,
-    uniqExact(project_bucket) AS buckets,
-    uniqExactIf(date, tasks > 0) AS active_days,
-    toUInt64(sum(tasks)) AS tasks,
-    toUInt64(sum(edited_source_tasks)) AS edited_source_tasks,
-    toUInt64(sum(verified_tasks)) AS verified_tasks,
-    toUInt64(sum(abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
-    toUInt64(sum(tool_calls)) AS tool_calls,
-    toUInt64(sum(failed_tool_calls)) AS failed_tool_calls,
-    toUInt64(sum(corrected_next_tasks)) AS corrected_next_tasks,
-    toUInt64(sum(corrected_next_den)) AS corrected_next_den,
-    round(sum(cost_usd), 4) AS cost_usd,
-    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
-    if(sum(tool_calls) > 0, 100 * sum(failed_tool_calls) / sum(tool_calls), NULL) AS failure_rate,
-    if(sum(edited_source_tasks) > 0, 100 * sum(verified_tasks) / sum(edited_source_tasks), NULL) AS verify_rate,
-    if(sum(corrected_next_den) > 0, 100 * sum(corrected_next_tasks) / sum(corrected_next_den), NULL) AS correction_rate
-FROM ${R}
-WHERE ${inRollupWindow()}
-GROUP BY bucket_class
+const OVERVIEW_TIER_SUMMARY = `SELECT r.bucket_class AS bucket_class,
+    uniqExact(r.project_bucket) AS buckets,
+    uniqExactIf(r.date, r.tasks > 0) AS active_days,
+    toUInt64(sum(r.tasks)) AS tasks,
+    toUInt64(sum(r.edited_source_tasks)) AS edited_source_tasks,
+    toUInt64(sum(r.verified_tasks)) AS verified_tasks,
+    toUInt64(sum(r.abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
+    toUInt64(sum(r.tool_calls)) AS tool_calls,
+    toUInt64(sum(r.failed_tool_calls)) AS failed_tool_calls,
+    toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
+    toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
+    round(sum(r.cost_usd), 4) AS cost_usd,
+    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(r.tool_calls) > 0, 100 * sum(r.failed_tool_calls) / sum(r.tool_calls), NULL) AS failure_rate,
+    if(sum(r.edited_source_tasks) > 0, 100 * sum(r.verified_tasks) / sum(r.edited_source_tasks), NULL) AS verify_rate,
+    if(sum(r.corrected_next_den) > 0, 100 * sum(r.corrected_next_tasks) / sum(r.corrected_next_den), NULL) AS correction_rate
+FROM ${R} AS r FINAL
+WHERE ${inRollupWindow("r")}
+GROUP BY r.bucket_class
 ORDER BY ${orderRank(BUCKET_CLASSES, "bucket_class")}, tasks DESC`;
 
 export const overviewQueries = (windowMode: WindowMode): ViewQueries => ({
@@ -465,57 +714,57 @@ GROUP BY day
 ORDER BY day ASC`,
   },
   cost: {
-    kpi: `SELECT toUInt64(sum(tasks)) AS tasks,
-    toUInt64(sum(sessions)) AS sessions,
-    uniqExactIf(date, tasks > 0) AS active_days,
-    round(sum(cost_usd), 4) AS cost_usd,
-    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
-    round(greatest(0.0, sum(cost_usd) - sum(subagent_cost_usd)), 4) AS root_cost_usd,
-    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
-    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task
-FROM ${R}
-WHERE ${inRollupWindow()}`,
-    daily: `SELECT toString(date) AS day,
-    toUInt64(sum(tasks)) AS tasks,
-    toUInt64(sum(sessions)) AS sessions,
-    round(sum(cost_usd), 4) AS cost_usd,
-    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
-    round(greatest(0.0, sum(cost_usd) - sum(subagent_cost_usd)), 4) AS root_cost_usd,
-    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
-    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task
-FROM ${R}
-WHERE ${inRollupWindow()}
-GROUP BY date
+    kpi: `SELECT toUInt64(sum(r.tasks)) AS tasks,
+    toUInt64(sum(r.sessions)) AS sessions,
+    uniqExactIf(r.date, r.tasks > 0) AS active_days,
+    round(sum(r.cost_usd), 4) AS cost_usd,
+    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    round(greatest(0.0, sum(r.cost_usd) - sum(r.subagent_cost_usd)), 4) AS root_cost_usd,
+    if(sum(r.cost_usd) > 0, 100 * sum(r.subagent_cost_usd) / sum(r.cost_usd), NULL) AS subagent_share_rate,
+    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task
+FROM ${R} AS r FINAL
+WHERE ${inRollupWindow("r")}`,
+    daily: `SELECT toString(r.date) AS day,
+    toUInt64(sum(r.tasks)) AS tasks,
+    toUInt64(sum(r.sessions)) AS sessions,
+    round(sum(r.cost_usd), 4) AS cost_usd,
+    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    round(greatest(0.0, sum(r.cost_usd) - sum(r.subagent_cost_usd)), 4) AS root_cost_usd,
+    if(sum(r.cost_usd) > 0, 100 * sum(r.subagent_cost_usd) / sum(r.cost_usd), NULL) AS subagent_share_rate,
+    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task
+FROM ${R} AS r FINAL
+WHERE ${inRollupWindow("r")}
+GROUP BY r.date
 HAVING tasks > 0 OR cost_usd > 0
-ORDER BY date ASC`,
-    by_bucket: `SELECT project_bucket, bucket_class,
-    toUInt64(sum(tasks)) AS tasks,
-    toUInt64(sum(sessions)) AS sessions,
-    uniqExactIf(date, tasks > 0) AS active_days,
-    round(sum(cost_usd), 4) AS cost_usd,
-    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
-    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
-    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task,
-    if(sum(sum(cost_usd)) OVER () > 0, 100 * sum(cost_usd) / sum(sum(cost_usd)) OVER (), NULL) AS share_of_total_rate,
+ORDER BY r.date ASC`,
+    by_bucket: `SELECT r.project_bucket AS project_bucket, r.bucket_class AS bucket_class,
+    toUInt64(sum(r.tasks)) AS tasks,
+    toUInt64(sum(r.sessions)) AS sessions,
+    uniqExactIf(r.date, r.tasks > 0) AS active_days,
+    round(sum(r.cost_usd), 4) AS cost_usd,
+    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(r.cost_usd) > 0, 100 * sum(r.subagent_cost_usd) / sum(r.cost_usd), NULL) AS subagent_share_rate,
+    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task,
+    if(sum(sum(r.cost_usd)) OVER () > 0, 100 * sum(r.cost_usd) / sum(sum(r.cost_usd)) OVER (), NULL) AS share_of_total_rate,
     count() OVER () AS total_rows
-FROM ${R}
-WHERE ${inRollupWindow()}
-GROUP BY project_bucket, bucket_class
+FROM ${R} AS r FINAL
+WHERE ${inRollupWindow("r")}
+GROUP BY r.project_bucket, r.bucket_class
 HAVING cost_usd > 0 OR tasks > 0
 ORDER BY cost_usd DESC, tasks DESC
 LIMIT 30`,
-    by_class: `SELECT bucket_class,
-    uniqExact(project_bucket) AS buckets,
-    toUInt64(sum(tasks)) AS tasks,
-    toUInt64(sum(sessions)) AS sessions,
-    round(sum(cost_usd), 4) AS cost_usd,
-    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
-    if(sum(cost_usd) > 0, 100 * sum(subagent_cost_usd) / sum(cost_usd), NULL) AS subagent_share_rate,
-    if(sum(tasks) > 0, sum(cost_usd) / sum(tasks), NULL) AS cost_per_task,
-    if(sum(sum(cost_usd)) OVER () > 0, 100 * sum(cost_usd) / sum(sum(cost_usd)) OVER (), NULL) AS share_of_total_rate
-FROM ${R}
-WHERE ${inRollupWindow()}
-GROUP BY bucket_class
+    by_class: `SELECT r.bucket_class AS bucket_class,
+    uniqExact(r.project_bucket) AS buckets,
+    toUInt64(sum(r.tasks)) AS tasks,
+    toUInt64(sum(r.sessions)) AS sessions,
+    round(sum(r.cost_usd), 4) AS cost_usd,
+    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    if(sum(r.cost_usd) > 0, 100 * sum(r.subagent_cost_usd) / sum(r.cost_usd), NULL) AS subagent_share_rate,
+    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task,
+    if(sum(sum(r.cost_usd)) OVER () > 0, 100 * sum(r.cost_usd) / sum(sum(r.cost_usd)) OVER (), NULL) AS share_of_total_rate
+FROM ${R} AS r FINAL
+WHERE ${inRollupWindow("r")}
+GROUP BY r.bucket_class
 HAVING cost_usd > 0 OR tasks > 0
 ORDER BY cost_usd DESC, ${orderRank(BUCKET_CLASSES, "bucket_class")}`,
     tail_summary: `SELECT count() AS sessions,

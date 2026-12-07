@@ -16,12 +16,17 @@ import {
 import {
   ALL_TIME_DAYS,
   DEFAULT_DAYS,
+  LONG_RANGE_VIEWS,
+  MAX_STANDARD_RANGE_DAYS,
   apiQuery,
+  clampFiltersForView,
   filterQuery,
   lastDays,
   presetFor,
+  presetsForView,
   readFilters,
   sessionQuery,
+  supportsLongRange,
 } from "./app-state";
 import {
   bucketClassLabel,
@@ -33,7 +38,12 @@ import {
   verifyDepthLabel,
   windowModeLabel,
 } from "./format";
-import { NAV_STAGES, readLocation, stageOfLocation } from "./routes";
+import {
+  NAV_STAGES,
+  locationSupportsLongRange,
+  readLocation,
+  stageOfLocation,
+} from "./routes";
 
 const WEEK = {
   start: "2026-09-24T12:00:00.000Z",
@@ -235,6 +245,54 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(allTime.range).toBe(ALL_TIME_DAYS);
     expect(presetFor(allTime)).toBe("All time");
     expect(filterQuery(allTime).get("range")).toBe("all");
+  });
+
+  test("restricts 180d and all-time presets to overview and cost and clamps non-rollup views to 90d", () => {
+    expect([...LONG_RANGE_VIEWS].toSorted()).toEqual(["cost", "overview"]);
+    expect(supportsLongRange("/")).toBe(true);
+    expect(supportsLongRange("/overview")).toBe(true);
+    expect(supportsLongRange("cost")).toBe(true);
+    expect(supportsLongRange("/verification")).toBe(false);
+    expect(supportsLongRange("tools")).toBe(false);
+    expect(locationSupportsLongRange(readLocation("/overview", ""))).toBe(true);
+    expect(locationSupportsLongRange(readLocation("/cost", ""))).toBe(true);
+    expect(locationSupportsLongRange(readLocation("/verification", ""))).toBe(
+      false,
+    );
+
+    expect(Object.keys(presetsForView("overview"))).toEqual(
+      expect.arrayContaining(["Last 180 days", "All time"]),
+    );
+    expect(Object.keys(presetsForView("cost"))).toEqual(
+      expect.arrayContaining(["Last 180 days", "All time"]),
+    );
+    expect(Object.keys(presetsForView("verification"))).not.toContain(
+      "Last 180 days",
+    );
+    expect(Object.keys(presetsForView("verification"))).not.toContain(
+      "All time",
+    );
+
+    // Preset ranges > 90d clamp to 90d on non-rollup views
+    const clamped180 = readFilters("?range=180&harness=oh-my-pi", "/tools");
+    expect(clamped180.range).toBe(MAX_STANDARD_RANGE_DAYS);
+    expect(clamped180.harness).toBe("oh-my-pi");
+    expect(readFilters("?range=all", "/verification").range).toBe(
+      MAX_STANDARD_RANGE_DAYS,
+    );
+
+    // Custom ranges > 90d clamp start to 90d before end on non-rollup views
+    const customLong = {
+      start: "2026-01-01T00:00:00.000Z",
+      end: "2026-09-28T00:00:00.000Z",
+      harness: "" as const,
+    };
+    const clampedCustom = clampFiltersForView(customLong, "verification");
+    expect(clampedCustom.end).toBe("2026-09-28T00:00:00.000Z");
+    expect(
+      Date.parse(clampedCustom.end) - Date.parse(clampedCustom.start),
+    ).toBe(MAX_STANDARD_RANGE_DAYS * 86_400_000);
+    expect(clampFiltersForView(customLong, "overview")).toEqual(customLong);
   });
 
   test("matchingView rejects responses with different bucket, class, or window_mode", () => {

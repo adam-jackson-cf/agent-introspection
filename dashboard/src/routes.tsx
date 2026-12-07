@@ -1,5 +1,6 @@
 import { type ComponentType } from "react";
 import {
+  LONG_RANGE_VIEWS,
   type Features,
   type Row,
   type ViewId,
@@ -124,6 +125,9 @@ export const readLocation = (
   if (path === "glossary") return { kind: "glossary" };
   return readViewLocation(path);
 };
+
+export const locationSupportsLongRange = (location: Location): boolean =>
+  location.kind === "view" && LONG_RANGE_VIEWS.has(location.view.id);
 
 export const locationPath = (location: {
   view: ViewSpec;

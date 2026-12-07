@@ -16,6 +16,10 @@ export const VIEW_IDS = [
   "interventions",
 ] as const;
 export type ViewId = (typeof VIEW_IDS)[number];
+export const LONG_RANGE_VIEWS: ReadonlySet<ViewId> = new Set([
+  "overview",
+  "cost",
+]);
 
 export const DETAIL_PATHS = ["pipeline/coverage"] as const;
 export const PAGE_PATHS = ["glossary"] as const;
