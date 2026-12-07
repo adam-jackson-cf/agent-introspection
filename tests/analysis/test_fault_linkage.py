@@ -218,6 +218,46 @@ def test_window_boundaries_and_zero_backward_leakage() -> None:
     assert payload["windows"]["30d"]["rework_churn_lines"] == 64
 
 
+def test_symbol_named_followup_commits_only_count_against_their_symbol() -> None:
+    entities = [
+        EntityChange("repo", "c0", _ts(), "src/billing.py", "billing.charge"),
+        EntityChange("repo", "c0", _ts(), "src/billing.py", "billing.refund"),
+    ]
+    commits = [
+        GitFollowupCommit(
+            "repo",
+            "c_refund",
+            _ts(timedelta(hours=2)),
+            "src/billing.py",
+            is_revert_or_fixup=True,
+            churn_lines=10,
+            session_id="s_refund",
+            qualified_name="billing.refund",
+        ),
+        GitFollowupCommit(
+            "repo",
+            "c_file",
+            _ts(timedelta(hours=3)),
+            "src/billing.py",
+            churn_lines=5,
+            session_id="s_file",
+        ),
+    ]
+
+    by_symbol = {rec.qualified_name: rec for rec in link_faults(entities, (), commits)}
+
+    charge = by_symbol["billing.charge"].window_24h
+    assert charge.followup_commits == 1
+    assert charge.reverts_or_fixups == 0
+    assert charge.rework_churn_lines == 5
+    assert charge.distinct_sessions_to_stabilize == 1
+    refund = by_symbol["billing.refund"].window_24h
+    assert refund.followup_commits == 2
+    assert refund.reverts_or_fixups == 1
+    assert refund.rework_churn_lines == 15
+    assert refund.distinct_sessions_to_stabilize == 2
+
+
 def test_complexity_ratchet_streak_and_refactor_reset() -> None:
     changes = [
         # Monotonic 3-step chain on fn_ratchet: +2 -> +3 -> +4, plus one beyond 30d (+9)

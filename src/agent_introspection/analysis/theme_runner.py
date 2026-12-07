@@ -102,6 +102,11 @@ def _time_clauses(spec: _ThemeFilterSpec, ts_col: str) -> list[str]:
         if spec.until:
             lit = facts.sql_string(spec.until)
             clauses.append(f"{ts_col} <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+            if not spec.since:
+                clauses.append(
+                    f"{ts_col} >= parseDateTime64BestEffort({lit}, 6, 'UTC')"
+                    f" - INTERVAL {spec.days} DAY"
+                )
         return clauses
     return [f"{ts_col} >= now() - INTERVAL {spec.days} DAY"]
 
