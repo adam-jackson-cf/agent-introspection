@@ -55,25 +55,131 @@ def _task_provenance_sql(db: str, bucket_lit: str, since: str | None, until: str
     clauses: list[str] = []
     if since:
         lit = facts.sql_string(since)
-        clauses.append(f"end_ts >= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+        clauses.append(f"t.end_ts >= parseDateTime64BestEffort({lit}, 6, 'UTC')")
     if until:
         lit = facts.sql_string(until)
-        clauses.append(f"start_ts <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+        clauses.append(f"t.start_ts <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
     bounds = "".join(f" AND {clause}" for clause in clauses)
     return f"""
 SELECT
-    session_id,
-    formatDateTime(start_ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS start_ts,
-    harness,
-    model,
-    effort,
-    compaction_count + inferred_compaction_count AS compactions
-FROM {db}.task_diagnostics_snapshot
-WHERE project_bucket = {bucket_lit} AND session_id != ''{bounds}
-ORDER BY start_ts ASC
+    t.session_id AS session_id,
+    formatDateTime(t.start_ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS start_ts,
+    formatDateTime(t.end_ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS end_ts,
+    t.harness AS harness,
+    t.model AS model,
+    t.effort AS effort,
+    t.compaction_count + t.inferred_compaction_count AS compactions,
+    t.corrected_next AS corrected_next
+FROM {db}.task_diagnostics_snapshot AS t
+WHERE t.project_bucket = {bucket_lit} AND t.session_id != ''{bounds}
+ORDER BY t.start_ts ASC
 LIMIT {_EXTRACT_ROW_LIMIT}
 FORMAT JSONEachRow
 """
+
+
+def _session_edited_files(win_rows: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:
+    by_session: dict[str, tuple[str, ...]] = {}
+    for row in win_rows:
+        session_id = str(row.get("session_id") or "")
+        raw_files = row.get("edited_files", ())
+        if not session_id or not isinstance(raw_files, Sequence) or isinstance(raw_files, str):
+            continue
+        files = tuple(dict.fromkeys(str(item) for item in raw_files if item))
+        if files:
+            by_session[session_id] = files
+    return by_session
+
+
+def _is_corrected(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes"}
+    return False
+
+
+def _build_failure_telemetry(
+    fail_rows: Sequence[Mapping[str, Any]],
+    edited_by_session: Mapping[str, tuple[str, ...]],
+    project_bucket: str,
+) -> tuple[list[dict[str, Any]], int, int]:
+    events: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    unknown_outcomes = 0
+    unattributed_targetless = 0
+    for row in fail_rows:
+        outcome = row.get("outcome")
+        if outcome == "unknown":
+            unknown_outcomes += 1
+            continue
+        ts = str(row.get("ts") or "")
+        if outcome != "failed" or not ts:
+            continue
+        session_id = str(row.get("session_id") or "")
+        event_kind = _map_tool_failure_kind(
+            str(row.get("action_kind") or ""), str(row.get("error_category") or "")
+        )
+        file_path = str(row.get("file_path") or "")
+        if file_path:
+            seen.add((session_id, ts, event_kind, file_path))
+            events.append({
+                "project_bucket": project_bucket,
+                "file_path": file_path,
+                "ts": ts,
+                "event_kind": event_kind,
+                "session_id": session_id,
+            })
+            continue
+        session_files = edited_by_session.get(session_id, ())
+        if not session_files:
+            unattributed_targetless += 1
+            continue
+        for edited_path in session_files:
+            key = (session_id, ts, event_kind, edited_path)
+            if key in seen:
+                continue
+            seen.add(key)
+            events.append({
+                "project_bucket": project_bucket,
+                "file_path": edited_path,
+                "ts": ts,
+                "event_kind": event_kind,
+                "session_id": session_id,
+            })
+    return events, unknown_outcomes, unattributed_targetless
+
+
+def _build_correction_telemetry(
+    task_rows: Sequence[Mapping[str, Any]],
+    edited_by_session: Mapping[str, tuple[str, ...]],
+    project_bucket: str,
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for row in task_rows:
+        if not _is_corrected(row.get("corrected_next")):
+            continue
+        session_id = str(row.get("session_id") or "")
+        ts = str(row.get("end_ts") or row.get("start_ts") or "")
+        session_files = edited_by_session.get(session_id, ())
+        if not session_id or not ts or not session_files:
+            continue
+        for edited_path in session_files:
+            key = (session_id, ts, edited_path)
+            if key in seen:
+                continue
+            seen.add(key)
+            events.append({
+                "project_bucket": project_bucket,
+                "file_path": edited_path,
+                "ts": ts,
+                "event_kind": "user_correction",
+                "session_id": session_id,
+            })
+    return events
 
 
 def _fetch_extract_clickhouse(
@@ -94,6 +200,7 @@ def _fetch_extract_clickhouse(
     db = _validate_db(database)
     bucket_lit = facts.sql_string(project_bucket)
     bounds = _date_bounds_clause("ts", since, until)
+    failure_bounds = _date_bounds_clause("t.ts", since, until)
     window_sql = f"""
 SELECT
     session_id,
@@ -110,18 +217,17 @@ FORMAT JSONEachRow
 """
     failure_sql = f"""
 SELECT
-    session_id,
-    formatDateTime(ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS ts,
+    t.session_id AS session_id,
+    formatDateTime(t.ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS ts,
     target AS file_path,
-    action_kind,
-    error_category,
-    outcome
-FROM {db}.tool_calls_snapshot
-ARRAY JOIN targets AS target
-WHERE project_bucket = {bucket_lit}
-    AND outcome != 'succeeded'
-    AND target != ''{bounds}
-ORDER BY ts ASC
+    t.action_kind AS action_kind,
+    t.error_category AS error_category,
+    t.outcome AS outcome
+FROM {db}.tool_calls_snapshot AS t
+LEFT ARRAY JOIN targets AS target
+WHERE t.project_bucket = {bucket_lit}
+    AND t.outcome != 'succeeded'{failure_bounds}
+ORDER BY t.ts ASC
 LIMIT {_EXTRACT_ROW_LIMIT}
 FORMAT JSONEachRow
 """
@@ -135,33 +241,30 @@ FORMAT JSONEachRow
             "message": extract_sources.sanitize_text(f"ClickHouse enrichment skipped: {exc}"),
         }
         return [], [], [], False, [caveat]
-    telemetry_events = [
-        {
-            "project_bucket": project_bucket,
-            "file_path": str(row.get("file_path", "")),
-            "ts": str(row.get("ts", "")),
-            "event_kind": _map_tool_failure_kind(
-                str(row.get("action_kind", "")), str(row.get("error_category", ""))
-            ),
-            "session_id": str(row.get("session_id", "")),
-        }
-        for row in fail_rows
-        if row.get("outcome") == "failed" and row.get("ts") and row.get("file_path")
-    ]
-    unknown_outcomes = sum(1 for row in fail_rows if row.get("outcome") == "unknown")
-    caveats = (
-        [
-            {
-                "code": "unknown_tool_outcomes",
-                "message": (
-                    f"{unknown_outcomes} tool call target(s) had no recorded outcome "
-                    "and were not counted as failures."
-                ),
-            }
-        ]
-        if unknown_outcomes
-        else []
+    edited_by_session = _session_edited_files(win_rows)
+    telemetry_events, unknown_outcomes, unattributed_targetless = _build_failure_telemetry(
+        fail_rows, edited_by_session, project_bucket
     )
+    telemetry_events.extend(
+        _build_correction_telemetry(task_rows, edited_by_session, project_bucket)
+    )
+    caveats: list[dict[str, str]] = []
+    if unknown_outcomes:
+        caveats.append({
+            "code": "unknown_tool_outcomes",
+            "message": (
+                f"{unknown_outcomes} tool call target(s) had no recorded outcome "
+                "and were not counted as failures."
+            ),
+        })
+    if unattributed_targetless:
+        caveats.append({
+            "code": "unattributed_targetless_failures",
+            "message": (
+                f"{unattributed_targetless} targetless failed tool call(s) occurred in sessions "
+                "with no recorded edited files and could not be linked to files."
+            ),
+        })
     return win_rows, telemetry_events, task_rows, True, caveats
 
 

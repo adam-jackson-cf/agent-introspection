@@ -886,3 +886,85 @@ def test_th02_instruction_compliance_uses_next_label_population() -> None:
     compliance = pkt["deterministic_tables"]["instruction_compliance"]
     assert compliance["evaluated_tasks"] == 0
     assert compliance["ignored_instruction_rate"] is None
+
+
+def test_th07_and_th11_use_only_next_outcome_labels_not_incoming_prompt_labels() -> None:
+    tasks = [
+        # Unlabelled outgoing turn with incoming friction_target='assistant' and
+        # handoff_intent='redirect_fix': must NOT be attributed as causing friction!
+        {
+            "task_id": "t-incoming-only",
+            "start_day": "2026-10-01",
+            "labelled": 1,
+            "corrected_next": None,
+            "friction_target": "assistant",
+            "friction_target_next": "",
+            "handoff_intent": "redirect_fix",
+            "handoff_intent_next": "",
+            "rework_severity_next": 0,
+            "proactive_gap_next": None,
+        },
+        # Corrected turn with v1 next label (friction_target_next="") but incoming
+        # friction_target="environment_or_tooling": incoming label must NOT suppress
+        # assistant correction in TH-07 nor count as env friction in TH-11.
+        {
+            "task_id": "t-v1-corrected",
+            "start_day": "2026-10-02",
+            "labelled": 1,
+            "corrected_next": 1,
+            "correction_kind_next": "missed_context",
+            "friction_target": "environment_or_tooling",
+            "friction_target_next": "",
+            "handoff_intent": "redirect_fix",
+            "handoff_intent_next": "redirect_fix",
+            "rework_severity_next": 2,
+            "proactive_gap_next": 0.7,
+        },
+        # Clean v2-labelled outgoing turn with explicit friction_target_next='none'.
+        {
+            "task_id": "t-v2-clean",
+            "start_day": "2026-10-03",
+            "labelled": 1,
+            "corrected_next": 0,
+            "friction_target": "assistant",
+            "friction_target_next": "none",
+            "handoff_intent": "redirect_fix",
+            "handoff_intent_next": "approve_continue",
+            "rework_severity_next": 0,
+            "proactive_gap_next": 0.1,
+        },
+    ]
+    packets = {
+        p["theme_id"]: p
+        for p in themes.build_bucket_theme_packets(
+            {"project_bucket": "demo", "tasks": tasks},
+            theme_ids=("TH-07", "TH-11"),
+        )
+    }
+
+    th07 = packets["TH-07"]
+    split = th07["deterministic_tables"]["friction_target_split"]
+    assert split["labelled_tasks"] == 1
+    assert split["assistant"] == 0
+    assert split["environment_or_tooling"] == 0
+    assert split["none"] == 1
+
+    rates = th07["deterministic_tables"]["v2_label_rates"]
+    assert rates["total_tasks"] == 3
+    assert rates["correction_labelled_tasks"] == 2
+    assert rates["proactive_gap_labelled_tasks"] == 2
+    assert rates["handoff_intent_labelled_tasks"] == 2
+    assert rates["handoff_intent_distribution"] == {
+        "approve_continue": 1,
+        "redirect_fix": 1,
+    }
+    assert rates["rework_severity_labelled_tasks"] == 2
+    assert rates["rework_severity_distribution"] == {"0": 1, "2": 1}
+
+    # t-v1-corrected must be flagged (not masked by incoming environment_or_tooling).
+    assert [ex["task_id"] for ex in th07["flagged_examples"]] == ["t-v1-corrected"]
+    assert th07["flagged_examples"][0]["friction_target"] == ""
+
+    # TH-11 must NOT count incoming friction_target="environment_or_tooling".
+    th11_env = packets["TH-11"]["deterministic_tables"]["env_friction_impact"]
+    assert th11_env["environment_friction_label_count"] == 0

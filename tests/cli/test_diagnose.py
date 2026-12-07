@@ -1476,14 +1476,14 @@ def _theme_fake_run(bucket: str = "acme-app") -> Callable[[str], str]:
     ]
 
     def fake_run(sql: str) -> str:
+        if "FROM introspection.sidecar_judges" in sql:
+            return _jsonl(judge_rows)
         if "FROM introspection.prompt_labels" in sql:
             return _jsonl(audit_rows)
         if "FROM introspection.task_diagnostics_snapshot" in sql:
             return _jsonl(task_rows)
         if "FROM introspection.tool_calls_snapshot" in sql:
             return _jsonl(tool_rows)
-        if "FROM introspection.sidecar_judges" in sql:
-            return _jsonl(judge_rows)
         return ""
 
     return fake_run
@@ -1608,6 +1608,8 @@ def test_theme_packets_page_tasks_past_page_size_and_weight_aggregated_tool_call
     task_queries: list[str] = []
 
     def fake_run(sql: str) -> str:
+        if "FROM introspection.sidecar_judges" in sql:
+            return ""
         if "FROM introspection.task_diagnostics_snapshot" in sql and f"LIMIT {page_rows}\n" in sql:
             page = len(task_queries)
             task_queries.append(sql)
@@ -2561,3 +2563,264 @@ def test_drift_multivariate_reports_truncation_and_missing_recent_window() -> No
     assert stale["truncated"] is False
     assert stale["status"] == "insufficient_observations"
     assert stale["triggered"] is False
+
+
+def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_files(
+    tmp_path: Path,
+) -> None:
+    repo_dir = tmp_path / "targetless-repo"
+    repo_dir.mkdir()
+    captured_sql: list[str] = []
+
+    def fake_ch(sql: str) -> str:
+        captured_sql.append(sql)
+        if "GROUP BY session_id" in sql:
+            return _jsonl([
+                {
+                    "session_id": "sess-edit",
+                    "start_ts": "2026-11-01T09:55:00Z",
+                    "end_ts": "2026-11-01T10:30:00Z",
+                    "edited_files": ["src/app.py", "src/util.py"],
+                },
+                {
+                    "session_id": "sess-no-edits",
+                    "start_ts": "2026-11-01T11:00:00Z",
+                    "end_ts": "2026-11-01T11:05:00Z",
+                    "edited_files": [],
+                },
+            ])
+        if "FROM introspection.tool_calls_snapshot" in sql:
+            return _jsonl([
+                {
+                    "session_id": "sess-edit",
+                    "ts": "2026-11-01T12:00:00Z",
+                    "file_path": "",
+                    "action_kind": "verify",
+                    "error_category": "test_or_lint",
+                    "outcome": "failed",
+                },
+                {
+                    "session_id": "sess-edit",
+                    "ts": "2026-11-01T12:00:00Z",
+                    "file_path": "",
+                    "action_kind": "verify",
+                    "error_category": "test_or_lint",
+                    "outcome": "failed",
+                },
+                {
+                    "session_id": "sess-no-edits",
+                    "ts": "2026-11-01T12:15:00Z",
+                    "file_path": "",
+                    "action_kind": "verify",
+                    "error_category": "test_or_lint",
+                    "outcome": "failed",
+                },
+            ])
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return _jsonl([
+                {
+                    "session_id": "sess-edit",
+                    "start_ts": "2026-11-01T11:30:00Z",
+                    "end_ts": "2026-11-01T12:30:00Z",
+                    "harness": "claude-code",
+                    "model": "claude-opus-4-6",
+                    "effort": "high",
+                    "compactions": 0,
+                    "corrected_next": 1,
+                },
+                {
+                    "session_id": "sess-edit",
+                    "start_ts": "2026-11-01T11:30:00Z",
+                    "end_ts": "2026-11-01T12:30:00Z",
+                    "harness": "claude-code",
+                    "model": "claude-opus-4-6",
+                    "effort": "high",
+                    "compactions": 0,
+                    "corrected_next": True,
+                },
+                {
+                    "session_id": "sess-edit",
+                    "start_ts": "2026-11-01T13:00:00Z",
+                    "end_ts": "",
+                    "harness": "claude-code",
+                    "model": "claude-opus-4-6",
+                    "effort": "high",
+                    "compactions": 0,
+                    "corrected_next": 1,
+                },
+                {
+                    "session_id": "sess-edit",
+                    "start_ts": "2026-11-01T14:00:00Z",
+                    "end_ts": "2026-11-01T14:05:00Z",
+                    "harness": "claude-code",
+                    "model": "claude-opus-4-6",
+                    "effort": "high",
+                    "compactions": 0,
+                    "corrected_next": 0,
+                },
+                {
+                    "session_id": "sess-no-edits",
+                    "start_ts": "2026-11-01T12:40:00Z",
+                    "end_ts": "2026-11-01T12:45:00Z",
+                    "harness": "claude-code",
+                    "model": "claude-opus-4-6",
+                    "effort": "high",
+                    "compactions": 0,
+                    "corrected_next": 1,
+                },
+            ])
+        return ""
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "targetless-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": 1,
+            "cochange_edges": 0,
+            "commits": [
+                {
+                    "project_bucket": "targetless-repo",
+                    "commit_sha": "c1",
+                    "parent_sha": None,
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "commit_kind": "regular",
+                    "is_revert": False,
+                    "is_fixup": False,
+                    "session_id": "sess-edit",
+                    "commit_author_mode": "agent_matched",
+                    "files_changed": 2,
+                    "touched_files": ["src/app.py", "src/util.py"],
+                    "file_churn": {"src/app.py": 5, "src/util.py": 3},
+                    "lines_added": 8,
+                    "lines_removed": 0,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                }
+            ],
+            "symbol_deltas": [
+                {
+                    "project_bucket": "targetless-repo",
+                    "commit_sha": "c1",
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "file_path": "src/app.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "run",
+                    "change_type": "created",
+                    "after_sloc": 5,
+                    "after_cognitive": 1,
+                    "delta_sloc": 5,
+                    "delta_cognitive": 1,
+                    "session_id": "sess-edit",
+                    "commit_author_mode": "agent_matched",
+                },
+                {
+                    "project_bucket": "targetless-repo",
+                    "commit_sha": "c1",
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "file_path": "src/util.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "helper",
+                    "change_type": "created",
+                    "after_sloc": 3,
+                    "after_cognitive": 1,
+                    "delta_sloc": 3,
+                    "delta_cognitive": 1,
+                    "session_id": "sess-edit",
+                    "commit_author_mode": "agent_matched",
+                },
+            ],
+            "test_deltas": [],
+        }
+
+    out = study.extract(
+        repo_dir,
+        bucket="targetless-repo",
+        since="2026-11-01T00:00:00Z",
+        until="2026-11-10T00:00:00Z",
+        run=fake_ch,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+        ),
+    )
+    failure_sql = captured_sql[1]
+    assert "LEFT ARRAY JOIN targets AS target" in failure_sql
+    assert "target != ''" not in failure_sql
+    task_sql = captured_sql[2]
+    assert "AS end_ts" in task_sql
+    assert "corrected_next" in task_sql
+
+    rec_by_file = {r["file_path"]: r for r in out["fault_linkage"]["records"]}
+    for path in ("src/app.py", "src/util.py"):
+        win24 = rec_by_file[path]["windows"]["24h"]
+        # Duplicate targetless failure at 12:00Z deduplicates to 1 per file.
+        assert win24["verify_failures"] == 1
+        # Duplicate corrected task at 12:30Z deduplicates to 1 + fallback start_ts 13:00Z = 2.
+        assert win24["user_corrections"] == 2
+
+    caveat = next(c for c in out["caveats"] if c["code"] == "unattributed_targetless_failures")
+    assert "1 targetless failed tool call(s)" in caveat["message"]
+
+
+def test_theme_sidecar_judges_sql_applies_harness_dates_bucket_and_hygiene_filters() -> None:
+    from agent_introspection.analysis import theme_runner
+
+    default_spec = theme_runner._ThemeFilterSpec(days=30, database="introspection")
+    default_sql = theme_runner._theme_sidecar_judges_sql(default_spec, "")
+    assert "sj.ts >= now() - INTERVAL 30 DAY" in default_sql
+    assert "sj.harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)" in (
+        default_sql
+    )
+    assert "NOT match(sj.session_id," in default_sql
+    assert "(sj.harness, sj.session_id) NOT IN (" in default_sql
+    assert "task_diagnostics_snapshot" not in default_sql
+
+    codex_hygiene_spec = theme_runner._ThemeFilterSpec(
+        days=90,
+        database="custom_db",
+        harness="codex",
+        since="2026-10-01T00:00:00Z",
+        until="2026-11-01T00:00:00Z",
+        hygiene="structural_clean",
+    )
+    scoped_sql = theme_runner._theme_sidecar_judges_sql(codex_hygiene_spec, "acme-app")
+    assert "sj.harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')" in scoped_sql
+    assert "sj.ts >= parseDateTime64BestEffort('2026-10-01T00:00:00Z', 6, 'UTC')" in scoped_sql
+    assert "sj.ts <= parseDateTime64BestEffort('2026-11-01T00:00:00Z', 6, 'UTC')" in scoped_sql
+    assert "= 'acme-app'" in scoped_sql
+    assert "(sj.harness, sj.session_id) IN (SELECT DISTINCT harness, session_id" in scoped_sql
+    assert "FROM custom_db.task_diagnostics_snapshot" in scoped_sql
+    assert "is_structural_clean = 1" in scoped_sql
+    assert "project_bucket = 'acme-app'" in scoped_sql
+
+    single_harness_spec = theme_runner._ThemeFilterSpec(
+        days=14,
+        harness="oh-my-pi",
+        hygiene="clean_only",
+    )
+    clean_sql = theme_runner._theme_sidecar_judges_sql(single_harness_spec, "")
+    assert "sj.harness = 'oh-my-pi'" in clean_sql
+    assert "is_clean_interactive = 1" in clean_sql
+
+    captured: list[str] = []
+
+    def capture_run(sql: str) -> str:
+        captured.append(sql)
+        return ""
+
+    study.theme_packets(
+        capture_run,
+        bucket="acme-app",
+        theme_ids=("TH-12",),
+        harness="codex",
+        hygiene="clean_only",
+    )
+    judge_sql = next(q for q in captured if "FROM introspection.sidecar_judges" in q)
+    assert "sj.harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')" in judge_sql
+    assert "is_clean_interactive = 1" in judge_sql
+
+    with pytest.raises(ValueError, match="unknown hygiene mode"):
+        study.theme_packets(capture_run, theme_ids=("TH-12",), hygiene="bogus")
