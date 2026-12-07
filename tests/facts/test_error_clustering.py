@@ -526,6 +526,36 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("dock_argv_att_pw33",),
             "'-p[REDACTED]'",
         ),
+        (
+            r"Error command: [\"docker\", \"login\", \"--password\", \"hunter_esc_pw1\"]",
+            ("hunter_esc_pw1",),
+            r"\"--password\", [REDACTED]]",
+        ),
+        (
+            r"Error command: [\"cli\", \"--token\", \"foo\\\"bar_esc_tok2\"] failed",
+            ("foo", "bar_esc_tok2"),
+            r"\"--token\", [REDACTED]]",
+        ),
+        (
+            r"Error command: [\"docker\", \"login\", \"-p\", \"hunter_esc_dock3\"]",
+            ("hunter_esc_dock3",),
+            r"\"-p\", [REDACTED]]",
+        ),
+        (
+            r"Error command: [\"/usr/bin/mysql\", \"-u\", \"root\", \"-phunter_esc_my4\"]",
+            ("hunter_esc_my4",),
+            r"\"-p[REDACTED]\"",
+        ),
+        (
+            r"Error command: [\"redis-cli\", \"-a\", \"hunter_esc_redis5\"]",
+            ("hunter_esc_redis5",),
+            r"\"-a\", [REDACTED]]",
+        ),
+        (
+            r"Error command: [\"docker\", \"login\", \"--password\", \"hunter_esc_trunc6",
+            ("hunter_esc_trunc6",),
+            r"\"--password\", [REDACTED]",
+        ),
     ]
 
     records: list[ErrorRecord] = []
@@ -849,3 +879,30 @@ def test_facts_cluster_errors_cli_command() -> None:
     assert "secretpw456" not in serialized
     assert "INTERVAL 14 DAY" in seen_sql[0]
     assert "error_category = 'other_error'" in seen_sql[0]
+
+
+def test_facts_cluster_errors_cli_redacts_json_escaped_argv_secrets() -> None:
+    import argparse
+
+    from agent_introspection.cli.facts import _cluster_errors
+
+    signature = r"Error command: [\"docker\", \"login\", \"--password\", \"hunter_secret\"]"
+
+    def fake_run(_sql: str) -> str:
+        row = {
+            "failure_signature": signature,
+            "command_head": "docker",
+            "error_category": "other_error",
+            "harness": "codex",
+            "project_bucket": "app",
+            "n": 3,
+        }
+        return json.dumps(row)
+
+    args = argparse.Namespace(
+        days=14, min_count=1, max_clusters=10, threshold=0.55, all_categories=False
+    )
+    summary = _cluster_errors(args, fake_run)
+    assert len(summary["clusters"]) == 1
+    serialized = json.dumps(summary)
+    assert "hunter_secret" not in serialized

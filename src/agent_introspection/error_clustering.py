@@ -100,12 +100,6 @@ _FLAG_SECRET_RE = re.compile(
     + r"[A-Za-z0-9_.-]*(?<![-_]stdin)\s+)"
     + _CRED_VALUE_RE
 )
-_ARGV_FLAG_SECRET_RE = re.compile(
-    r"(?i)(b?[\"']--?[A-Za-z0-9_.-]*"
-    + _CRED_KEYWORD_RE
-    + r"[A-Za-z0-9_.-]*(?<![-_]stdin)[\"']\s*,\s*b?)"
-    + r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$))"
-)
 _SHORT_PASS_FLAG_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])(?:docker\s+login|podman\s+login|mysql|mariadb|redis-cli)"
     r"\b[^\n;|&]*?\s+(?-i:-p|-a)(?:\s+|=))" + _CRED_VALUE_RE
@@ -114,23 +108,67 @@ _MYSQL_ATTACHED_PASS_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])(?:docker\s+login|podman\s+login|mysql|mariadb)\b[^\n;|&]*?\s(?-i:-p))(?=[^\s=])"
     + _CRED_VALUE_RE
 )
-_ARGV_ELEMENT_RE = r"(?:b?(?:\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*')|\[REDACTED\])"
-_ARGV_PATH_PREFIX_RE = r"b?[\"'](?:[^\"'\s,\]]*/)?"
-_ARGV_ARGS_BEFORE_FLAG_RE = r"[\"'](?:\s*,\s*" + _ARGV_ELEMENT_RE + r")*?\s*,\s*"
-_ARGV_SHORT_PASS_RE = re.compile(
-    r"(?i)("
-    + _ARGV_PATH_PREFIX_RE
-    + r"(?:(?:docker|podman)[\"']\s*,\s*b?[\"']login|mysql|mariadb|redis-cli)"
-    + _ARGV_ARGS_BEFORE_FLAG_RE
-    + r"b?[\"'](?-i:-p|-a)[\"']\s*,\s*b?)"
-    + r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$))"
+_ARGV_PLAIN_QUOTE_RE = r"[\"']"
+_ARGV_PLAIN_VALUE_RE = (
+    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$))"
 )
-_ARGV_MYSQL_ATTACHED_PASS_RE = re.compile(
-    r"(?i)("
-    + _ARGV_PATH_PREFIX_RE
-    + r"(?:(?:docker|podman)[\"']\s*,\s*b?[\"']login|mysql|mariadb)"
-    + _ARGV_ARGS_BEFORE_FLAG_RE
-    + r"b?([\"'])(?-i:-p))(?!\2)(?:\\.|(?!\2)[^\\])+"
+_ARGV_PLAIN_ELEMENT_RE = r"b?(?:\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*')"
+_ARGV_ESCAPED_QUOTE_RE = r"\\\""
+_ARGV_ESCAPED_BODY_RE = r"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))"
+_ARGV_ESCAPED_VALUE_RE = r"\\\"" + _ARGV_ESCAPED_BODY_RE + r"*(?:\\\"|\\?$)"
+_ARGV_ESCAPED_ELEMENT_RE = r"b?\\\"" + _ARGV_ESCAPED_BODY_RE + r"*\\\""
+
+
+def _argv_secret_res(
+    quote: str, value: str, element: str, attached: str
+) -> tuple[re.Pattern[str], ...]:
+    element_or_redacted = r"(?:" + element + r"|\[REDACTED\])"
+    path_prefix = r"b?" + quote + r"(?:[^\"'\s,\]]*/)?"
+    args_before_flag = quote + r"(?:\s*,\s*" + element_or_redacted + r")*?\s*,\s*"
+    login = r"(?:docker|podman)" + quote + r"\s*,\s*b?" + quote + r"login"
+    flag = re.compile(
+        r"(?i)(b?"
+        + quote
+        + r"--?[A-Za-z0-9_.-]*"
+        + _CRED_KEYWORD_RE
+        + r"[A-Za-z0-9_.-]*(?<![-_]stdin)"
+        + quote
+        + r"\s*,\s*b?)"
+        + value
+    )
+    short_pass = re.compile(
+        r"(?i)("
+        + path_prefix
+        + r"(?:"
+        + login
+        + r"|mysql|mariadb|redis-cli)"
+        + args_before_flag
+        + r"b?"
+        + quote
+        + r"(?-i:-p|-a)"
+        + quote
+        + r"\s*,\s*b?)"
+        + value
+    )
+    attached_pass = re.compile(
+        r"(?i)(" + path_prefix + r"(?:" + login + r"|mysql|mariadb)" + args_before_flag + attached
+    )
+    return flag, short_pass, attached_pass
+
+
+_ARGV_SECRET_RES: tuple[re.Pattern[str], ...] = (
+    *_argv_secret_res(
+        _ARGV_PLAIN_QUOTE_RE,
+        _ARGV_PLAIN_VALUE_RE,
+        _ARGV_PLAIN_ELEMENT_RE,
+        r"b?([\"'])(?-i:-p))(?!\2)(?:\\.|(?!\2)[^\\])+",
+    ),
+    *_argv_secret_res(
+        _ARGV_ESCAPED_QUOTE_RE,
+        _ARGV_ESCAPED_VALUE_RE,
+        _ARGV_ESCAPED_ELEMENT_RE,
+        r"b?\\\"(?-i:-p))(?!\\\")" + _ARGV_ESCAPED_BODY_RE + r"+",
+    ),
 )
 _BASIC_FLAG_SEP_RE = (
     r"(?<![A-Za-z0-9_.-])(?:-[uU](?:\s+|=|(?:\\?\"|')\s*,\s*b?)?|"
@@ -310,9 +348,8 @@ def _redact_core_secrets(text: str) -> str:
     redacted = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
     redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]\2", redacted)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _ARGV_FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _ARGV_SHORT_PASS_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _ARGV_MYSQL_ATTACHED_PASS_RE.sub(r"\1[REDACTED]", redacted)
+    for pattern in _ARGV_SECRET_RES:
+        redacted = pattern.sub(r"\1[REDACTED]", redacted)
     redacted = _MYSQL_ATTACHED_PASS_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _SHORT_PASS_FLAG_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _BASIC_USER_WRAPPED_RE.sub(_redact_basic_user_quoted, redacted)
