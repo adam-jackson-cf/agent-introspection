@@ -902,6 +902,10 @@ def _rollup_archive_snapshots() -> tuple[Snapshot, ...]:
     return tuple(by_view[view] for view in ROLLUP_ARCHIVE_VIEWS)
 
 
+def _rollup_archive_event_snapshots() -> tuple[Snapshot, ...]:
+    return tuple(s for s in _rollup_archive_snapshots() if s.view != "task_outcomes")
+
+
 def _rollup_raw_filters(start_day: date, end_day: date) -> str:
     pad_start = (
         datetime(start_day.year, start_day.month, start_day.day, tzinfo=UTC) - timedelta(days=1)
@@ -973,10 +977,14 @@ def rollup_archive_teardown_statements() -> list[str]:
     ]
 
 
-def _rollup_archive_load_day_statements(day: date) -> list[str]:
+def _rollup_archive_load_day_statements(
+    day: date,
+    snapshots: Sequence[Snapshot] | None = None,
+) -> list[str]:
     day_start = f"{day.isoformat()} 00:00:00"
     day_end = f"{(day + timedelta(days=1)).isoformat()} 00:00:00"
     day_filters = _rollup_raw_filters(day, day)
+    targets = _rollup_archive_snapshots() if snapshots is None else snapshots
     return [
         (
             f"INSERT INTO {DATABASE}.{snapshot.view}_archive\n"
@@ -985,7 +993,7 @@ def _rollup_archive_load_day_statements(day: date) -> list[str]:
             f" AND {snapshot.time_column} < toDateTime64('{day_end}', 9, 'UTC')\n"
             f"SETTINGS {REFRESH_SETTINGS}, {day_filters}"
         )
-        for snapshot in _rollup_archive_snapshots()
+        for snapshot in targets
     ]
 
 
@@ -995,14 +1003,21 @@ def rollup_archive_chunk_statements(
     context_dates: Sequence[date],
 ) -> list[str]:
     ctx_start, ctx_end = rollup_archive_context_window(chunk_end)
+    next_day = ctx_end + timedelta(days=1)
     start_str = chunk_start.isoformat()
     end_str = chunk_end.isoformat()
     statements = [
         f"TRUNCATE TABLE {DATABASE}.{snapshot.view}_archive"
         for snapshot in _rollup_archive_snapshots()
     ]
-    for day in sorted(set(context_dates)):
+    ordered_dates = sorted(set(context_dates))
+    full_days = [day for day in ordered_dates if ctx_start <= day <= ctx_end]
+    for day in full_days:
         statements.extend(_rollup_archive_load_day_statements(day))
+    if chunk_end in full_days or next_day in ordered_dates:
+        statements.extend(
+            _rollup_archive_load_day_statements(next_day, _rollup_archive_event_snapshots())
+        )
     select = _ROLLUP_SELECT.format(
         source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}",
         where_clause=(
@@ -1499,8 +1514,9 @@ def _chunk_label(chunk_start: date, chunk_end: date) -> str:
 
 def _run_rollup_archive_chunk(run: SqlRunner, chunk_start: date, chunk_end: date) -> None:
     ctx_start, ctx_end = rollup_archive_context_window(chunk_end)
+    next_day = ctx_end + timedelta(days=1)
     context_dates = [
-        day for day in _fetch_active_dates(run, ctx_start, ctx_end) if ctx_start <= day <= ctx_end
+        day for day in _fetch_active_dates(run, ctx_start, next_day) if ctx_start <= day <= next_day
     ]
     label = _chunk_label(chunk_start, chunk_end)
     for statement in rollup_archive_chunk_statements(chunk_start, chunk_end, context_dates):
