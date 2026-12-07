@@ -265,6 +265,23 @@ def test_p5_redacts_compound_credential_fields_and_uri_passwords() -> None:
             ("huntersec", "hunter"),
             "postgresql://service_account:[REDACTED]",
         ),
+        (
+            ("error: database connection rejected for postgresql://svcuser:123456789012345@db/app")[
+                :80
+            ],
+            ("123456789", "123456"),
+            "postgresql://svcuser:[REDACTED]",
+        ),
+        (
+            "Connect failed postgresql://svcuser:98765",
+            ("98765",),
+            "postgresql://svcuser:[REDACTED]",
+        ),
+        (
+            "Cache timeout redis://:54321",
+            ("54321",),
+            "redis://:[REDACTED]",
+        ),
     ]
 
     records: list[ErrorRecord] = []
