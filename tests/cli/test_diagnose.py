@@ -1181,6 +1181,104 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(tmp_path: Path) -
     assert out["bridges"]["gh_pr"]["pr_count"] == 1
 
 
+def test_diagnose_extract_stratifies_fault_linkage_by_matched_task_provenance(
+    tmp_path: Path,
+) -> None:
+    repo_dir = tmp_path / "demo-repo"
+    repo_dir.mkdir()
+
+    def delta(sha: str, ts: str, session_id: str) -> dict[str, Any]:
+        return {
+            "project_bucket": "demo-repo",
+            "commit_sha": sha,
+            "commit_ts": ts,
+            "file_path": f"{sha}.py",
+            "is_test_file": False,
+            "qualified_name": "run",
+            "change_type": "created",
+            "delta_sloc": 5,
+            "delta_cognitive": 1,
+            "session_id": session_id,
+            "commit_author_mode": "agent_matched" if session_id else "unmatched_commit",
+        }
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "commit_count": 0,
+            "cochange_edges": 0,
+            "commits": [],
+            "symbol_deltas": [
+                delta("aaa111", "2026-11-01T10:00:00+01:00", "s1"),
+                delta("bbb222", "2026-11-02T12:00:00Z", "s2"),
+                delta("ccc333", "2026-11-02T12:00:00Z", ""),
+            ],
+            "test_deltas": [
+                {
+                    "file_path": "tests/test_a.py",
+                    "change_type": "modified",
+                    "before": {},
+                    "after": {},
+                },
+                {
+                    "file_path": "tests/test_b.py",
+                    "change_type": "modified",
+                    "before": None,
+                    "after": {},
+                },
+                {
+                    "file_path": "tests/test_c.py",
+                    "change_type": "created",
+                    "before": None,
+                    "after": {},
+                },
+            ],
+        }
+
+    def task(session_id: str, start_ts: str, model: str, compactions: int) -> str:
+        return json.dumps({
+            "session_id": session_id,
+            "start_ts": start_ts,
+            "harness": "claude-code" if session_id == "s1" else "codex",
+            "model": model,
+            "effort": "high",
+            "compactions": compactions,
+        })
+
+    def run(sql: str) -> str:
+        if "task_diagnostics_snapshot" not in sql:
+            return ""
+        return "\n".join([
+            task("s1", "2026-11-01T08:30:00Z", "opus", 0),
+            task("s2", "2026-11-02T09:00:00Z", "sonnet", 1),
+            task("s2", "2026-11-02T11:00:00Z", "gpt-5", 0),
+            task("s2", "2026-11-02T13:00:00Z", "later-model", 0),
+        ])
+
+    out = study.extract(
+        repo_dir,
+        bucket="demo-repo",
+        run=run,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+        ),
+    )
+    strata = {
+        (s["harness"], s["model"], s["effort"], s["post_compaction"]): s["entity_count"]
+        for s in out["fault_linkage"]["summary"]["by_stratum"]
+    }
+    assert strata == {
+        ("claude-code", "opus", "high", False): 1,
+        ("codex", "gpt-5", "high", True): 1,
+        ("", "", "", False): 1,
+    }
+    assert [d["file_path"] for d in out["git"]["test_deltas"]] == [
+        "tests/test_a.py",
+        "tests/test_c.py",
+    ]
+    assert "unmeasured_test_revisions" in {c["code"] for c in out["caveats"]}
+
+
 def _sample_theme_tasks(bucket: str, count: int = 24) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for idx in range(count):
@@ -1818,9 +1916,10 @@ def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
             ae18_extractor=lambda *_a, **_kw: ((), ()),
         ),
     )
-    assert len(captured_sql) == 2
+    assert len(captured_sql) == 3
     assert "LEFT ARRAY JOIN targets AS target" in captured_sql[0]
     assert "ARRAY JOIN targets AS target" in captured_sql[1]
+    assert "FROM introspection.task_diagnostics_snapshot" in captured_sql[2]
     assert out["clickhouse_enriched"] is True
     assert out["session_windows_matched"] == 1
 

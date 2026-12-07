@@ -853,3 +853,36 @@ def test_th02_unlabelled_recent_tasks_do_not_read_as_resolved() -> None:
     assert gate["total_tasks"] == 168
     drift = pkt["deterministic_tables"]["post_compaction_drift"]
     assert drift["non_compacted_ignored_instruction_rate"] == pytest.approx(0.5)
+
+
+def test_th02_instruction_compliance_uses_next_label_population() -> None:
+    tasks = [
+        {"task_id": "cur-only", "labelled": 1, "corrected_next": None},
+        {"task_id": "neither", "labelled": 0, "corrected_next": None},
+        {"task_id": "clean", "labelled": 1, "corrected_next": 0},
+        {
+            "task_id": "next-ignored",
+            "labelled": 0,
+            "corrected_next": 1,
+            "correction_kind_next": "ignored_instruction",
+        },
+        {
+            "task_id": "next-missed",
+            "labelled": 0,
+            "corrected_next": 1,
+            "correction_kind_next": "missed_context",
+        },
+    ]
+    pkt = themes.build_theme_packet("TH-02", themes.BucketData(project_bucket="demo", tasks=tasks))
+    compliance = pkt["deterministic_tables"]["instruction_compliance"]
+    assert compliance["evaluated_tasks"] == 3
+    assert compliance["ignored_instruction_rate"] == pytest.approx(1 / 3, abs=1e-4)
+    assert compliance["missed_context_rate"] == pytest.approx(1 / 3, abs=1e-4)
+
+    unobserved = [{"task_id": f"t{n}", "labelled": 0, "corrected_next": None} for n in range(3)]
+    pkt = themes.build_theme_packet(
+        "TH-02", themes.BucketData(project_bucket="demo", tasks=unobserved)
+    )
+    compliance = pkt["deterministic_tables"]["instruction_compliance"]
+    assert compliance["evaluated_tasks"] == 0
+    assert compliance["ignored_instruction_rate"] is None
