@@ -137,13 +137,27 @@ def _task_where(spec: _ThemeFilterSpec) -> str:
     return " AND ".join(clauses)
 
 
-def _tool_where(spec: _ThemeFilterSpec) -> str:
-    return " AND ".join([
+def _filtered_task_members(spec: _ThemeFilterSpec, bucket: str, columns: str) -> str:
+    task_where = _task_where(spec)
+    if bucket:
+        task_where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    return (
+        f"SELECT DISTINCT {columns} FROM {spec.database}.task_diagnostics_snapshot "
+        f"WHERE {task_where}"
+    )
+
+
+def _tool_where(spec: _ThemeFilterSpec, bucket: str = "") -> str:
+    clauses = [
         *_time_clauses(spec, "ts"),
         _harness_clause(spec),
         f"NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')",
         f"NOT match(workdir, '{findings.EVALUATION_PATH}')",
-    ])
+    ]
+    if _hygiene_clause(spec):
+        members = _filtered_task_members(spec, bucket, "harness, task_id")
+        clauses.append(f"(harness, task_id) IN ({members})")
+    return " AND ".join(clauses)
 
 
 def _theme_tasks_sql(
@@ -250,7 +264,7 @@ def _theme_task_rows(
 
 
 def _theme_tools_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
-    where = _tool_where(spec)
+    where = _tool_where(spec, bucket)
     if bucket:
         where += f" AND project_bucket = {facts.sql_string(bucket)}"
     return f"""
@@ -309,15 +323,8 @@ def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
     if bucket:
         clauses.append(f"{bucket_expr} = {facts.sql_string(bucket)}")
     if _hygiene_clause(spec):
-        task_where = _task_where(spec)
-        if bucket:
-            task_where += f" AND project_bucket = {facts.sql_string(bucket)}"
-        clauses.append(
-            f"(sj.harness, sj.session_id) IN ("
-            f"SELECT DISTINCT harness, session_id "
-            f"FROM {spec.database}.task_diagnostics_snapshot "
-            f"WHERE {task_where})"
-        )
+        members = _filtered_task_members(spec, bucket, "harness, session_id")
+        clauses.append(f"(sj.harness, sj.session_id) IN ({members})")
     where = " AND ".join(clauses)
     return f"""
 SELECT

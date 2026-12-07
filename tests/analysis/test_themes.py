@@ -328,7 +328,7 @@ def test_themes_th01_through_th06_deterministic_tables() -> None:
     assert th06["file_collisions_and_ping_pong"]["file_collisions"] is None
     assert any(c["code"] == "file_collisions_unavailable" for c in by_id["TH-06"]["data_caveats"])
     assert th06["file_collisions_and_ping_pong"]["edit_ping_pong_count"] == 1
-    assert th06["subagent_usd_share"]["subagent_cost_usd"] == pytest.approx(2.4)
+    assert th06["subagent_usd_share"]["subagent_cost_usd"] == pytest.approx(2.6)
 
 
 def test_themes_th07_through_th12_deterministic_tables() -> None:
