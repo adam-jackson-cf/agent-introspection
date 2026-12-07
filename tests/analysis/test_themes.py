@@ -759,6 +759,46 @@ def test_th08_excludes_incomplete_followup_windows_for_always_faulty_entity() ->
     assert "30 commit(s)" in caveat["message"]
 
 
+def test_th08_trend_ignores_history_outside_telemetry_coverage() -> None:
+    start = date(2026, 6, 1)
+
+    def faults(*, covered: bool) -> list[dict[str, Any]]:
+        return [
+            {
+                "commit_sha": f"sha-{day_idx:02d}",
+                "commit_ts": f"{(start + timedelta(days=day_idx)).isoformat()}T12:00:00Z",
+                "file_path": "src/app.py",
+                "qualified_name": "run",
+                "fault_7d": False,
+                "fault_30d": False,
+                "monotonic_complexity_ratchet": False,
+                "telemetry_covered": covered,
+            }
+            for day_idx in range(40)
+        ]
+
+    def th08(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        return themes.build_theme_packet(
+            "TH-08",
+            themes.BucketData(
+                project_bucket="demo",
+                fault_linkages=rows,
+                fault_observation_cutoff="2026-11-10T00:00:00Z",
+            ),
+        )
+
+    assert th08(faults(covered=True))["ae19_gate"]["active_days"] == 40
+
+    pkt = th08(faults(covered=False))
+    gate = pkt["ae19_gate"]
+    assert gate["active_days"] == 0
+    assert gate["trend_state"] == "insufficient_history"
+    table = pkt["deterministic_tables"]["fault_linkage_and_ratcheting"]
+    assert table["telemetry_uncovered_entities"] == 40
+    assert table["eligible_7d_entities"] == 0
+    assert table["fault_7d_rate"] is None
+
+
 def test_th08_without_fault_linkages_does_not_trend_on_task_errors() -> None:
     start = date(2026, 9, 1)
     tasks = [
