@@ -58,13 +58,16 @@ _TS_FUNC_RE = re.compile(
     r"^\s*(export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*"
     r"([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)[^{;]*\{"
 )
+_TS_ARROW_GENERICS = r"(?:<(?:[^<>]|<[^<>]*>)*>\s*)?"
 _TS_ARROW_BLOCK_RE = re.compile(
     r"^\s*(export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
-    r"(?:async\s+)?(?:\(([^)]*)\)|([A-Za-z_$][\w$]*))\s*(?::[^=]+)?=>\s*\{"
+    rf"(?:async\s+)?(?:{_TS_ARROW_GENERICS}\(([^)]*)\)|([A-Za-z_$][\w$]*))"
+    r"\s*(?::[^=]+)?=>\s*\{"
 )
 _TS_ARROW_EXPR_RE = re.compile(
     r"^\s*(export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
-    r"(?:async\s+)?(?:\(([^)]*)\)|([A-Za-z_$][\w$]*))\s*(?::[^=]+)?=>\s*(?!\{)\S"
+    rf"(?:async\s+)?(?:{_TS_ARROW_GENERICS}\(([^)]*)\)|([A-Za-z_$][\w$]*))"
+    r"\s*(?::[^=]+)?=>\s*(?!\{)\S"
 )
 _TS_METHOD_RE = re.compile(
     r"^\s*(?:(?:public|private|protected|static|async|readonly|override|get|set)\s+)*"

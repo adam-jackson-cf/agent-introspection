@@ -275,6 +275,7 @@ def _coerce_bucket(raw: BucketData | Mapping[str, Any]) -> BucketData:
             ast_snapshots=raw.get("ast_snapshots", ()),
             fault_linkages=raw.get("fault_linkages", ()),
             fault_observation_cutoff=cutoff_str or None,
+            fault_telemetry_available=raw.get("fault_telemetry_available", True) is not False,
             hook_events=raw.get("hook_events", ()),
             error_clusters=raw.get("error_clusters", ()),
             drift_status=raw.get("drift_status", {}),
@@ -303,6 +304,7 @@ def _coerce_bucket(raw: BucketData | Mapping[str, Any]) -> BucketData:
         ast_snapshots=bucket.ast_snapshots,
         fault_linkages=bucket.fault_linkages,
         fault_observation_cutoff=bucket.fault_observation_cutoff,
+        fault_telemetry_available=bucket.fault_telemetry_available,
         hook_events=bucket.hook_events,
         error_clusters=bucket.error_clusters,
         drift_status=bucket.drift_status,
@@ -576,6 +578,27 @@ def _task_metric_pair(theme_id: str, task: Mapping[str, Any]) -> tuple[float, fl
     return _TASK_METRIC_EXTRACTORS[theme_id](task)
 
 
+def _th08_daily_points(bucket: BucketData) -> list[dict[str, Any]]:
+    if not bucket.fault_telemetry_available:
+        return []
+    cutoff_iso = theme_builders.resolve_fault_cutoff(bucket)
+    cutoff_epoch = theme_builders.parse_iso_utc(cutoff_iso) if cutoff_iso else None
+    by_day_faults: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
+    for row in bucket.fault_linkages:
+        if not theme_builders.fault_window_complete(row, cutoff_epoch, window_days=7):
+            continue
+        day = _task_day(row)
+        if day == "unknown":
+            continue
+        by_day_faults[day][0] += 1.0 if _bool(row.get("fault_7d")) else 0.0
+        by_day_faults[day][1] += 1.0
+        by_day_faults[day][2] += 1.0
+    return [
+        {"date": day, "numerator": vals[0], "denominator": vals[1], "tasks": round(vals[2])}
+        for day, vals in sorted(by_day_faults.items())
+    ]
+
+
 def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, Any]]:
     provided = bucket.daily_series.get(spec.theme_id) or bucket.daily_series.get(
         spec.primary_metric
@@ -585,22 +608,7 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
             return [{"weight_kind": "continuous", **dict(point)} for point in provided]
         return [dict(point) for point in provided]
     if spec.theme_id == "TH-08":
-        cutoff_iso = theme_builders.resolve_fault_cutoff(bucket)
-        cutoff_epoch = theme_builders.parse_iso_utc(cutoff_iso) if cutoff_iso else None
-        by_day_faults: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
-        for row in bucket.fault_linkages:
-            if not theme_builders.fault_window_complete(row, cutoff_epoch, window_days=7):
-                continue
-            day = _task_day(row)
-            if day == "unknown":
-                continue
-            by_day_faults[day][0] += 1.0 if _bool(row.get("fault_7d")) else 0.0
-            by_day_faults[day][1] += 1.0
-            by_day_faults[day][2] += 1.0
-        return [
-            {"date": day, "numerator": vals[0], "denominator": vals[1], "tasks": round(vals[2])}
-            for day, vals in sorted(by_day_faults.items())
-        ]
+        return _th08_daily_points(bucket)
     by_day: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
     for task in bucket.tasks:
         day = _task_day(task)

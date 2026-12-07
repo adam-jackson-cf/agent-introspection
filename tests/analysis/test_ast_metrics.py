@@ -765,3 +765,31 @@ def test_expression_bodied_arrow_scores_like_block_body(
     assert [(d.qualified_name, d.delta_cognitive) for d in deltas] == [
         ("pick", expr_sym.cognitive_complexity)
     ]
+
+
+def test_generic_arrows_are_tracked_across_creation_modification_and_conversion() -> None:
+    path = "web/generic.ts"
+    plain = "export const identity = (value: number): number => value;\n"
+    generic = "export const identity = <T,>(value: T): T => value;\n"
+    generic_branchy = "export const identity = <T,>(value: T): T => (value ? value : value);\n"
+    block = (
+        "export const count = async <T extends Array<U>, U>(items: T): Promise<number> => {\n"
+        "  return items.length;\n};\n"
+    )
+
+    def names(src: str) -> set[str]:
+        return {s.qualified_name for s in analyze_source(path, src).symbols}
+
+    assert {"identity", "count"} <= names(generic + block)
+    created = diff_file_snapshots(None, analyze_source(path, generic + block))
+    assert {(d.qualified_name, d.change_type) for d in created} == {
+        ("identity", "created"),
+        ("count", "created"),
+    }
+    converted = diff_file_snapshots(analyze_source(path, plain), analyze_source(path, generic))
+    assert all(d.change_type == "modified" for d in converted)
+    modified = diff_file_snapshots(
+        analyze_source(path, generic), analyze_source(path, generic_branchy)
+    )
+    assert [(d.qualified_name, d.change_type) for d in modified] == [("identity", "modified")]
+    assert modified[0].delta_cognitive > 0
