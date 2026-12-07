@@ -64,7 +64,7 @@ const BUCKET_UNSET =
   "({project_bucket:String} = '' AND {bucket_class:String} = '')";
 const bucketMember = (key: "session_id" | "task_id", alias = ""): string => {
   const prefix = alias ? `${alias}.` : "";
-  return `(${BUCKET_UNSET} OR (${prefix}harness, ${prefix}${key}) IN (SELECT harness, ${key} FROM ${T} WHERE ${HARNESS_FILTER} AND ${bucketScope()}))`;
+  return `(${BUCKET_UNSET} OR (${prefix}harness, ${prefix}${key}) IN (SELECT harness, ${key} FROM ${D} WHERE ${HARNESS_FILTER} AND ${bucketScope()}))`;
 };
 const inSessionWindow = (ts: string): string =>
   `${inWindow(ts)} AND ${bucketMember("session_id")}`;
@@ -662,7 +662,7 @@ export const VIEW_QUERIES: Record<Exclude<ViewId, "pipeline">, ViewQueries> = {
     countIf(edited_source_code = 1) AS edited_source_tasks,
     countIf(edited_source_code = 1 AND verified_after_last_edit = 1) AS verified_tasks,
     if(edited_source_tasks > 0, 100 * verified_tasks / edited_source_tasks, NULL) AS verified_rate,
-    countIf(abandoned_red_verify = 1) AS abandoned_red_verify,
+    countIf(edited_source_code = 1 AND abandoned_red_verify = 1) AS abandoned_red_verify,
     if(edited_source_tasks > 0, 100 * abandoned_red_verify / edited_source_tasks, NULL) AS abandoned_red_rate,
     countIf(edited_source_code = 1 AND post_edit_vcs_diff = 1) AS post_edit_vcs_diff,
     if(edited_source_tasks > 0, 100 * post_edit_vcs_diff / edited_source_tasks, NULL) AS vcs_diff_rate,
@@ -699,7 +699,7 @@ ORDER BY post_edit_vcs_diff DESC`,
     toString(start_ts) AS started, verify_depth, edit_calls, verify_calls,
     failed_tool_calls, count() OVER () AS total_rows
 FROM ${D}
-WHERE ${inBucketWindow("start_ts")} AND abandoned_red_verify = 1
+WHERE ${inBucketWindow("start_ts")} AND edited_source_code = 1 AND abandoned_red_verify = 1
 ORDER BY start_ts DESC
 LIMIT 30`,
     policy_denials: `SELECT harness, tool, project_bucket, bucket_class,
@@ -716,7 +716,7 @@ LIMIT 30`,
     count() AS tasks,
     countIf(edited_source_code = 1) AS edited_source_tasks,
     countIf(edited_source_code = 1 AND verified_after_last_edit = 1) AS verified_tasks,
-    countIf(abandoned_red_verify = 1) AS abandoned_red_verify,
+    countIf(edited_source_code = 1 AND abandoned_red_verify = 1) AS abandoned_red_verify,
     countIf(edited_source_code = 1 AND post_edit_vcs_diff = 1) AS post_edit_vcs_diff,
     if(edited_source_tasks > 0, 100 * verified_tasks / edited_source_tasks, NULL) AS verify_rate,
     if(edited_source_tasks > 0, 100 * post_edit_vcs_diff / edited_source_tasks, NULL) AS vcs_diff_rate,
