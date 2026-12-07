@@ -3199,6 +3199,7 @@ def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_f
             return _jsonl([
                 {
                     "session_id": "sess-edit",
+                    "call_id": "call-1",
                     "ts": "2026-11-01T12:00:00Z",
                     "file_path": "",
                     "action_kind": "verify",
@@ -3207,6 +3208,16 @@ def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_f
                 },
                 {
                     "session_id": "sess-edit",
+                    "call_id": "call-1",
+                    "ts": "2026-11-01T12:00:00Z",
+                    "file_path": "",
+                    "action_kind": "verify",
+                    "error_category": "test_or_lint",
+                    "outcome": "failed",
+                },
+                {
+                    "session_id": "sess-edit",
+                    "call_id": "call-2",
                     "ts": "2026-11-01T12:00:00Z",
                     "file_path": "",
                     "action_kind": "verify",
@@ -3363,8 +3374,7 @@ def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_f
     rec_by_file = {r["file_path"]: r for r in out["fault_linkage"]["records"]}
     for path in ("src/app.py", "src/util.py"):
         win24 = rec_by_file[path]["windows"]["24h"]
-        # Duplicate targetless failure at 12:00Z deduplicates to 1 per file.
-        assert win24["verify_failures"] == 1
+        assert win24["verify_failures"] == 2
         # Duplicate corrected task at 12:30Z deduplicates to 1 + fallback start_ts 13:00Z = 2.
         assert win24["user_corrections"] == 2
 

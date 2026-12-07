@@ -146,7 +146,7 @@ def _build_failure_telemetry(
     project_bucket: str,
 ) -> tuple[list[dict[str, Any]], int, int]:
     events: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str, str]] = set()
+    seen: set[tuple[str, str, str, str, str]] = set()
     unknown_outcomes = 0
     unattributed_targetless = 0
     for row in fail_rows:
@@ -158,12 +158,13 @@ def _build_failure_telemetry(
         if outcome != "failed" or not ts:
             continue
         session_id = str(row.get("session_id") or "")
+        call_id = str(row.get("call_id") or "")
         event_kind = _map_tool_failure_kind(
             str(row.get("action_kind") or ""), str(row.get("error_category") or "")
         )
         file_path = str(row.get("file_path") or "")
         if file_path:
-            seen.add((session_id, ts, event_kind, file_path))
+            seen.add((session_id, call_id, ts, event_kind, file_path))
             events.append({
                 "project_bucket": project_bucket,
                 "file_path": file_path,
@@ -177,7 +178,7 @@ def _build_failure_telemetry(
             unattributed_targetless += 1
             continue
         for edited_path in session_files:
-            key = (session_id, ts, event_kind, edited_path)
+            key = (session_id, call_id, ts, event_kind, edited_path)
             if key in seen:
                 continue
             seen.add(key)
