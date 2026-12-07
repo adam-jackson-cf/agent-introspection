@@ -1836,3 +1836,254 @@ def test_themes_handles_missing_provenance_and_fractional_th09_end_to_end() -> N
     assert th12_cov["v2_labelled_tasks"] is None
     assert th12_cov["v2_coverage_rate"] is None
     assert any(c["code"] == "missing_classifier_provenance" for c in by_id["TH-12"]["data_caveats"])
+
+
+def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    repo_dir = fake_home / "Projects" / "work" / "demo-repo"
+    repo_dir.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
+
+    rails_log = tmp_path / "rails.jsonl"
+    rails_log.write_text(
+        "\n".join([
+            json.dumps({
+                "ts": "2026-11-02T10:00:00Z",
+                "project_bucket": "demo-repo",
+                "rule_id": "r.keep",
+                "decision": "block",
+                "hook_event": "PreToolUse",
+                "latency_ms": 15.0,
+            }),
+            json.dumps({
+                "ts": "2026-11-02T11:00:00Z",
+                "project_bucket": "other-repo",
+                "rule_id": "r.other_bucket",
+                "decision": "block",
+                "hook_event": "PreToolUse",
+                "latency_ms": 99.0,
+            }),
+            json.dumps({
+                "ts": "2026-11-10T10:00:00Z",
+                "project_bucket": "demo-repo",
+                "rule_id": "r.after_until",
+                "decision": "deny",
+                "hook_event": "PreToolUse",
+                "latency_ms": 20.0,
+            }),
+        ])
+        + "\n",
+        encoding="utf-8",
+    )
+    jev_dir = tmp_path / "jev"
+    (jev_dir / "guard").mkdir(parents=True)
+    (jev_dir / "guard" / "2026-11-02.jsonl").write_text(
+        json.dumps({
+            "ts": "2026-11-02T12:00:00Z",
+            "decision": "block",
+            "latency_ms": 30.0,
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+    (jev_dir / "guard" / "2026-11-10.jsonl").write_text(
+        json.dumps({
+            "ts": "2026-11-10T12:00:00Z",
+            "decision": "allow",
+            "latency_ms": 40.0,
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def fake_ch(sql: str) -> str:
+        if "GROUP BY session_id" in sql:
+            return _jsonl([
+                {
+                    "session_id": "sess-in",
+                    "start_ts": "2026-11-01T09:55:00Z",
+                    "end_ts": "2026-11-01T10:05:00Z",
+                    "edited_files": [
+                        str(repo_dir / "src" / "app.py"),
+                        "~/Projects/work/demo-repo/src/../lib/util.py",
+                        "~/Projects/work/other-repo/src/app.py",
+                        "/etc/hosts",
+                        "../escape.py",
+                    ],
+                },
+                {
+                    "session_id": "sess-outside",
+                    "start_ts": "2026-11-01T09:55:00Z",
+                    "end_ts": "2026-11-01T10:05:00Z",
+                    "edited_files": ["~/Projects/work/demo-repo-extra/src/app.py"],
+                },
+            ])
+        return _jsonl([
+            {
+                "session_id": "sess-in",
+                "ts": "2026-11-01T12:00:00Z",
+                "file_path": "~/Projects/work/demo-repo/src/app.py",
+                "action_kind": "verify",
+                "error_category": "test_or_lint",
+            },
+            {
+                "session_id": "sess-in",
+                "ts": "2026-11-01T12:05:00Z",
+                "file_path": str(repo_dir / "lib" / "util.py"),
+                "action_kind": "mutate_edit",
+                "error_category": "edit_mismatch",
+            },
+            {
+                "session_id": "sess-in",
+                "ts": "2026-11-01T12:10:00Z",
+                "file_path": "~/Projects/work/other-repo/src/app.py",
+                "action_kind": "verify",
+                "error_category": "test_or_lint",
+            },
+        ])
+
+    seen_windows: list[Any] = []
+
+    def fake_git_extract(*_args: Any, **kwargs: Any) -> dict[str, Any]:
+        seen_windows.extend(kwargs.get("session_windows", ()))
+        return {
+            "project_bucket": "demo-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": 1,
+            "cochange_edges": 0,
+            "commits": [
+                {
+                    "project_bucket": "demo-repo",
+                    "commit_sha": "c1",
+                    "parent_sha": None,
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "commit_kind": "regular",
+                    "is_revert": False,
+                    "is_fixup": False,
+                    "session_id": "sess-in",
+                    "commit_author_mode": "agent_matched",
+                    "files_changed": 2,
+                    "touched_files": ["src/app.py", "lib/util.py"],
+                    "file_churn": {"src/app.py": 5, "lib/util.py": 3},
+                    "lines_added": 8,
+                    "lines_removed": 0,
+                    "comments_added": {},
+                    "comments_removed": {},
+                    "forgotten_siblings": [],
+                }
+            ],
+            "symbol_deltas": [
+                {
+                    "project_bucket": "demo-repo",
+                    "commit_sha": "c1",
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "file_path": "src/app.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "run",
+                    "change_type": "created",
+                    "after_sloc": 5,
+                    "after_cognitive": 1,
+                    "delta_sloc": 5,
+                    "delta_cognitive": 1,
+                    "session_id": "sess-in",
+                    "commit_author_mode": "agent_matched",
+                },
+                {
+                    "project_bucket": "demo-repo",
+                    "commit_sha": "c1",
+                    "commit_ts": "2026-11-01T10:00:00Z",
+                    "file_path": "lib/util.py",
+                    "language": "python",
+                    "is_test_file": False,
+                    "qualified_name": "helper",
+                    "change_type": "created",
+                    "after_sloc": 3,
+                    "after_cognitive": 0,
+                    "delta_sloc": 3,
+                    "delta_cognitive": 0,
+                    "session_id": "sess-in",
+                    "commit_author_mode": "agent_matched",
+                },
+            ],
+            "test_deltas": [],
+        }
+
+    monkeypatch.setattr(
+        "agent_introspection.analysis.git_extract.extract_repo_commits", fake_git_extract
+    )
+    monkeypatch.setattr(
+        "agent_introspection.analysis.scope.extract_ae18_timeline", lambda *_a, **_kw: ((), ())
+    )
+
+    out = diagnose.extract(
+        repo_dir,
+        bucket="demo-repo",
+        since="2026-11-01T00:00:00Z",
+        until="2026-11-05T23:59:59Z",
+        run=fake_ch,
+        agent_rails_logs=(rails_log,),
+        jev_audit_dir=jev_dir,
+    )
+    assert out["session_windows_matched"] == 1
+    assert seen_windows[0]["edited_files"] == ["src/app.py", "lib/util.py"]
+
+    rec_by_file = {r["file_path"]: r for r in out["fault_linkage"]["records"]}
+    assert rec_by_file["src/app.py"]["windows"]["24h"]["verify_failures"] == 1
+    assert rec_by_file["lib/util.py"]["windows"]["24h"]["tool_failures"] == 1
+
+    rails_bridge = out["bridges"]["agent_rails"]
+    assert rails_bridge["event_count"] == 1
+    assert [ev["rule_id"] for ev in rails_bridge["events"]] == ["r.keep"]
+    assert rails_bridge["summary"]["by_decision"] == {"block": 1}
+
+    jev_bridge = out["bridges"]["jev_guard"]
+    assert jev_bridge["project_bucket"] == "unattributed"
+    assert jev_bridge["event_count"] == 1
+    assert jev_bridge["events"][0]["project_bucket"] == "unattributed"
+
+    # In theme_packets, scoped rails events attach to demo-repo and jev_guard goes to unattributed
+    themed = diagnose.theme_packets(
+        lambda _sql: "",
+        theme_ids=("TH-10",),
+        extract_data=out,
+    )
+    assert set(themed["packets"]) == {"demo-repo", "unattributed"}
+    demo_hooks = {
+        row["hook_source"]
+        for row in themed["packets"]["demo-repo"][0]["deterministic_tables"][
+            "hook_trigger_and_latency"
+        ]
+    }
+    unattr_hooks = {
+        row["hook_source"]
+        for row in themed["packets"]["unattributed"][0]["deterministic_tables"][
+            "hook_trigger_and_latency"
+        ]
+    }
+    assert demo_hooks == {"agent_rails:r.keep"}
+    assert unattr_hooks == {"jev_guard:guard"}
+
+
+def test_drift_stop_hook_sql_reads_latency_ms_and_excludes_automated_test_sessions() -> None:
+    seen_sql: list[str] = []
+
+    def run(sql: str) -> str:
+        seen_sql.append(sql)
+        if "hook_rows" in sql:
+            return _jsonl([
+                *[{"window": "baseline", "latency_ms": 20.0 + i} for i in range(5)],
+                *[{"window": "recent", "latency_ms": 180.0 + i * 2.0} for i in range(5)],
+            ])
+        return ""
+
+    res = diagnose.drift(run, harness="claude-code", baseline_days=30, recent_days=7)
+    hook_sql = next(q for q in seen_sql if "hook_rows" in q)
+    assert "event_type = 'turn_stop'" in hook_sql
+    assert "attrs_number['latency_ms']" in hook_sql
+    assert "NOT match(session_id," in hook_sql
+    assert res["stop_hook_side_channel"]["status"] == "ok"
+    assert res["stop_hook_side_channel"]["shifted"] is True
+    assert res["stop_hook_side_channel"]["may_confound_model_latency"] is True

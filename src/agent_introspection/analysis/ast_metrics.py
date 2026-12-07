@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -205,6 +206,7 @@ class SymbolMetrics:
     swallowed_catches: int
     is_exported: bool = True
     method_count: int = 0
+    body_hash: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -223,6 +225,7 @@ class SymbolMetrics:
             "swallowed_catches": self.swallowed_catches,
             "is_exported": self.is_exported,
             "method_count": self.method_count,
+            "body_hash": self.body_hash,
         }
 
 
@@ -385,6 +388,11 @@ def _count_sloc_prefix(lines: Sequence[str], comment_prefix: str | None) -> int:
             continue
         count += 1
     return count
+
+
+def _source_fingerprint(lines: Sequence[str]) -> str:
+    normalized = "\n".join(stripped for line in lines if (stripped := line.strip()))
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
 def _count_params(param_text: str) -> int:
@@ -598,12 +606,13 @@ def _py_function_metrics(
     walker = _PyMetricsWalker(root_node=node)
     walker.walk(node, 0)
     comment_escapes = _py_comment_type_escapes(lines, start, end)
+    raw_slice = lines[start - 1 : end]
     return SymbolMetrics(
         qualified_name=qualified_name,
         kind="method" if is_method else "function",
         start_line=start,
         end_line=end,
-        sloc=_count_sloc_prefix(lines[start - 1 : end], "#"),
+        sloc=_count_sloc_prefix(raw_slice, "#"),
         cyclomatic_complexity=walker.cyclomatic,
         cognitive_complexity=walker.cognitive,
         max_nesting_depth=walker.max_nesting,
@@ -613,6 +622,7 @@ def _py_function_metrics(
         type_escapes=walker.type_escapes + comment_escapes,
         swallowed_catches=walker.swallowed_catches,
         is_exported=not node.name.startswith("_"),
+        body_hash=_source_fingerprint(raw_slice),
     )
 
 
@@ -644,12 +654,13 @@ def _py_class_metrics(
         for sub in ast.walk(node)
         if isinstance(sub, ast.ExceptHandler) and _is_swallowed_py_handler(sub)
     )
+    raw_slice = lines[start - 1 : end]
     cls_sym = SymbolMetrics(
         qualified_name=qualified_name,
         kind="class",
         start_line=start,
         end_line=end,
-        sloc=_count_sloc_prefix(lines[start - 1 : end], "#"),
+        sloc=_count_sloc_prefix(raw_slice, "#"),
         cyclomatic_complexity=class_cyclomatic,
         cognitive_complexity=class_cognitive,
         max_nesting_depth=class_nesting,
@@ -660,6 +671,7 @@ def _py_class_metrics(
         swallowed_catches=class_swallowed,
         is_exported=not node.name.startswith("_"),
         method_count=len(methods),
+        body_hash=_source_fingerprint(raw_slice),
     )
     return cls_sym, methods
 
@@ -1103,6 +1115,7 @@ def _ts_import_and_export_counts(source: str, code_lines: Sequence[str]) -> tupl
 def _ts_build_symbol(
     code_lines: Sequence[str],
     comment_lines: Sequence[str],
+    raw_lines: Sequence[str],
     header: tuple[str, str, int, int, int, bool],
 ) -> SymbolMetrics:
     qname, kind, start_idx, end_idx, param_count, is_exported = header
@@ -1124,12 +1137,14 @@ def _ts_build_symbol(
         type_escapes=_ts_type_escapes(code_slice, comment_slice),
         swallowed_catches=_ts_swallowed_catches(code_slice),
         is_exported=is_exported,
+        body_hash=_source_fingerprint(raw_lines[start_idx : end_idx + 1]),
     )
 
 
 def _ts_extract_class(
     code_lines: Sequence[str],
     comment_lines: Sequence[str],
+    raw_lines: Sequence[str],
     start_idx: int,
     match: re.Match[str],
 ) -> tuple[SymbolMetrics, list[SymbolMetrics], int]:
@@ -1152,6 +1167,7 @@ def _ts_extract_class(
                     _ts_build_symbol(
                         code_lines,
                         comment_lines,
+                        raw_lines,
                         (m_name, "method", idx, m_end, m_params, is_pub),
                     )
                 )
@@ -1177,6 +1193,7 @@ def _ts_extract_class(
         swallowed_catches=_ts_swallowed_catches(code_slice),
         is_exported=is_exported,
         method_count=len(methods),
+        body_hash=_source_fingerprint(raw_lines[start_idx : end_idx + 1]),
     )
     return cls_sym, methods, end_idx
 
@@ -1204,6 +1221,7 @@ def _ts_match_top_func(line: str) -> tuple[str, int, bool, bool] | None:
 def _ts_extract_symbols(
     code_lines: Sequence[str],
     comment_lines: Sequence[str],
+    raw_lines: Sequence[str],
 ) -> list[SymbolMetrics]:
     symbols: list[SymbolMetrics] = []
     depth = 0
@@ -1214,7 +1232,7 @@ def _ts_extract_symbols(
             cls_match = _TS_CLASS_RE.match(line)
             if cls_match:
                 cls_sym, methods, end_idx = _ts_extract_class(
-                    code_lines, comment_lines, idx, cls_match
+                    code_lines, comment_lines, raw_lines, idx, cls_match
                 )
                 symbols.append(cls_sym)
                 symbols.extend(methods)
@@ -1228,6 +1246,7 @@ def _ts_extract_symbols(
                     _ts_build_symbol(
                         code_lines,
                         comment_lines,
+                        raw_lines,
                         (name, "function", idx, end_idx, params, is_exported),
                     )
                 )
@@ -1294,8 +1313,9 @@ def _analyze_ts_tests(code_lines: Sequence[str], source: str) -> TestQualityMetr
 
 
 def _analyze_ts_js(file_path: str, source: str, language: str, *, is_test: bool) -> FileSnapshot:
+    raw_lines = source.splitlines()
     code_lines, comment_lines = _strip_brace_source(source, backtick_escapes=True)
-    symbols = _ts_extract_symbols(code_lines, comment_lines)
+    symbols = _ts_extract_symbols(code_lines, comment_lines, raw_lines)
     import_fanout, export_count = _ts_import_and_export_counts(source, code_lines)
     return FileSnapshot(
         file_path=file_path,
@@ -1342,6 +1362,7 @@ def _go_swallowed_catches(code_slice: Sequence[str]) -> int:
 def _go_extract_symbols(
     code_lines: Sequence[str],
     comment_lines: Sequence[str],
+    raw_lines: Sequence[str],
 ) -> list[SymbolMetrics]:
     symbols: list[SymbolMetrics] = []
     method_counts: dict[str, int] = {}
@@ -1350,7 +1371,7 @@ def _go_extract_symbols(
     while idx < len(code_lines):
         line = code_lines[idx]
         if depth == 0:
-            sym, end_idx, receiver = _go_match_top_symbol(code_lines, comment_lines, idx)
+            sym, end_idx, receiver = _go_match_top_symbol(code_lines, comment_lines, raw_lines, idx)
             if sym is not None:
                 symbols.append(sym)
                 if receiver:
@@ -1370,6 +1391,7 @@ def _go_extract_symbols(
 def _go_match_top_symbol(
     code_lines: Sequence[str],
     comment_lines: Sequence[str],
+    raw_lines: Sequence[str],
     idx: int,
 ) -> tuple[SymbolMetrics | None, int, str]:
     line = code_lines[idx]
@@ -1385,7 +1407,7 @@ def _go_match_top_symbol(
             _count_params(params),
             name[:1].isupper(),
         )
-        sym = _go_build_symbol(code_lines, comment_lines, header)
+        sym = _go_build_symbol(code_lines, comment_lines, raw_lines, header)
         return sym, end_idx, receiver
     f_match = _GO_FUNC_RE.match(line)
     if f_match:
@@ -1394,6 +1416,7 @@ def _go_match_top_symbol(
         sym = _go_build_symbol(
             code_lines,
             comment_lines,
+            raw_lines,
             (name, "function", idx, end_idx, _count_params(params), name[:1].isupper()),
         )
         return sym, end_idx, ""
@@ -1418,6 +1441,7 @@ def _go_match_top_symbol(
             type_escapes=_go_type_escapes(comment_slice),
             swallowed_catches=0,
             is_exported=name[:1].isupper(),
+            body_hash=_source_fingerprint(raw_lines[idx : end_idx + 1]),
         )
         return sym, end_idx, ""
     return None, idx, ""
@@ -1426,6 +1450,7 @@ def _go_match_top_symbol(
 def _go_build_symbol(
     code_lines: Sequence[str],
     comment_lines: Sequence[str],
+    raw_lines: Sequence[str],
     header: tuple[str, str, int, int, int, bool],
 ) -> SymbolMetrics:
     qname, kind, start_idx, end_idx, param_count, is_exported = header
@@ -1447,6 +1472,7 @@ def _go_build_symbol(
         type_escapes=_go_type_escapes(comment_slice),
         swallowed_catches=_go_swallowed_catches(code_slice),
         is_exported=is_exported,
+        body_hash=_source_fingerprint(raw_lines[start_idx : end_idx + 1]),
     )
 
 
@@ -1487,8 +1513,9 @@ def _analyze_go_tests(
 
 
 def _analyze_go(file_path: str, source: str, *, is_test: bool) -> FileSnapshot:
+    raw_lines = source.splitlines()
     code_lines, comment_lines = _strip_brace_source(source, backtick_escapes=False)
-    symbols = _go_extract_symbols(code_lines, comment_lines)
+    symbols = _go_extract_symbols(code_lines, comment_lines, raw_lines)
     export_count = sum(1 for sym in symbols if sym.is_exported)
     return FileSnapshot(
         file_path=file_path,
@@ -1510,7 +1537,7 @@ def _analyze_go(file_path: str, source: str, *, is_test: bool) -> FileSnapshot:
 # ---------------------------------------------------------------------------
 
 
-def _lightweight_symbol(name: str, kind: str, line_no: int) -> SymbolMetrics:
+def _lightweight_symbol(name: str, kind: str, line_no: int, line_text: str) -> SymbolMetrics:
     return SymbolMetrics(
         qualified_name=name,
         kind=kind,
@@ -1525,6 +1552,7 @@ def _lightweight_symbol(name: str, kind: str, line_no: int) -> SymbolMetrics:
         return_count=0,
         type_escapes=0,
         swallowed_catches=0,
+        body_hash=_source_fingerprint((line_text,)),
     )
 
 
@@ -1537,19 +1565,19 @@ def _analyze_lightweight(file_path: str, source: str, language: str) -> FileSnap
             match = _SHELL_FUNC_RE.match(line)
             if match:
                 name = match.group(1) or match.group(2)
-                symbols.append(_lightweight_symbol(name, "function", idx))
+                symbols.append(_lightweight_symbol(name, "function", idx, line))
     elif language == "sql":
         sloc = _count_sloc_prefix(lines, "--")
         for idx, line in enumerate(lines, start=1):
             match = _SQL_SECTION_RE.match(line)
             if match:
-                symbols.append(_lightweight_symbol(match.group(1), "section", idx))
+                symbols.append(_lightweight_symbol(match.group(1), "section", idx, line))
     elif language == "markdown":
         sloc = _count_sloc_prefix(lines, None)
         for idx, line in enumerate(lines, start=1):
             match = _MD_HEADING_RE.match(line)
             if match:
-                symbols.append(_lightweight_symbol(match.group(2).strip(), "section", idx))
+                symbols.append(_lightweight_symbol(match.group(2).strip(), "section", idx, line))
     else:
         sloc = _count_sloc_prefix(lines, None)
     return FileSnapshot(
@@ -1599,6 +1627,7 @@ def _symbol_changed(before: SymbolMetrics, after: SymbolMetrics) -> bool:
         or before.swallowed_catches != after.swallowed_catches
         or before.method_count != after.method_count
         or before.is_exported != after.is_exported
+        or before.body_hash != after.body_hash
     )
 
 

@@ -642,3 +642,50 @@ def test_th09_fractional_spend_and_th12_provenance_variants() -> None:
     assert audit_cov["question_version_coverage_rate"] == pytest.approx(0.75)
     assert audit_cov["friction_target_coverage_rate"] == pytest.approx(0.5)
     assert not any(c["code"] == "missing_classifier_provenance" for c in audit_pkt["data_caveats"])
+
+
+def test_th06_daily_rate_uses_delegating_tasks_only() -> None:
+    start = date(2026, 9, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(34):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        # 2 delegating tasks per day (1 errored, 1 clean -> steady 50% error rate)
+        tasks.append({
+            "task_id": f"del-err-{day_idx}",
+            "start_day": day,
+            "delegations": 2,
+            "errored": 1,
+        })
+        tasks.append({
+            "task_id": f"del-ok-{day_idx}",
+            "start_day": day,
+            "has_delegation": True,
+            "errored": 0,
+        })
+        # Single-agent volume jumps 10x in recent window; must NOT dilute TH-06 rate
+        single_count = 1 if day_idx < 20 else 10
+        for slot in range(single_count):
+            tasks.append({
+                "task_id": f"single-{day_idx}-{slot}",
+                "start_day": day,
+                "delegations": 0,
+                "errored": 0,
+            })
+    # Day with only single-agent tasks should not be counted as an active delegation day
+    tasks.append({
+        "task_id": "single-only-day",
+        "start_day": (start + timedelta(days=34)).isoformat(),
+        "delegations": 0,
+        "errored": 1,
+    })
+
+    bucket = themes.BucketData(project_bucket="demo", tasks=tasks)
+    pkt = themes.build_theme_packet("TH-06", bucket)
+    gate = pkt["ae19_gate"]
+    assert gate["active_days"] == 34
+    assert gate["total_tasks"] == 68
+    assert gate["trend_state"] == "persistent_flat"
+    assert gate["rate_ratio"] == pytest.approx(1.0)
+    rates = pkt["deterministic_tables"]["delegation_rates"]
+    assert rates["delegated_tasks"] == 68
+    assert rates["delegated_error_rate"] == pytest.approx(0.5)

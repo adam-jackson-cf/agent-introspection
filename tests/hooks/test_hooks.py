@@ -443,6 +443,54 @@ def test_stop_sanitizes_bad_stop_reason_and_handles_plain_string_content(tmp_pat
     assert "secret" not in json.dumps(item)
 
 
+def test_stop_records_latency_ms_when_present_in_payload_or_timing(tmp_path: Path) -> None:
+    ctx = context(tmp_path)
+    (direct,) = hooks.normalize(
+        "claude-code",
+        "Stop",
+        {"session_id": SESSION, "prompt_id": "p-1", "latency_ms": 42.5},
+        ctx,
+    )
+    assert direct["attrs"]["latency_ms"] == pytest.approx(42.5)
+
+    (dur,) = hooks.normalize(
+        "claude-code",
+        "Stop",
+        {"session_id": SESSION, "prompt_id": "p-2", "duration_ms": 120},
+        ctx,
+    )
+    assert dur["attrs"]["latency_ms"] == pytest.approx(120.0)
+
+    (nested,) = hooks.normalize(
+        "claude-code",
+        "Stop",
+        {"session_id": SESSION, "prompt_id": "p-3", "timing": {"elapsed_ms": 88.1256}},
+        ctx,
+    )
+    assert nested["attrs"]["latency_ms"] == pytest.approx(88.126)
+
+    (span,) = hooks.normalize(
+        "claude-code",
+        "Stop",
+        {
+            "session_id": SESSION,
+            "prompt_id": "p-4",
+            "timing": {"start_ms": 1000.0, "end_ms": 1175.5},
+        },
+        ctx,
+    )
+    assert span["attrs"]["latency_ms"] == pytest.approx(175.5)
+
+    for bad in (-1.0, True, "50", float("nan"), float("inf")):
+        (ignored,) = hooks.normalize(
+            "claude-code",
+            "Stop",
+            {"session_id": SESSION, "prompt_id": "p-bad", "latency_ms": bad},
+            ctx,
+        )
+        assert "latency_ms" not in ignored["attrs"]
+
+
 def test_precompact_and_omp_session_compact_emit_sanitized_compaction(tmp_path: Path) -> None:
     ctx = context(tmp_path)
     (auto,) = hooks.normalize(

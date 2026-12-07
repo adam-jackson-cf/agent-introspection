@@ -433,3 +433,40 @@ def test_diff_file_snapshots_created_modified_deleted() -> None:
     deleted_all = diff_file_snapshots(v1, None)
     assert all(d.change_type == "deleted" for d in deleted_all)
     assert diff_file_snapshots(None, None) == []
+
+
+def test_body_hash_detects_metric_preserving_edits_and_ignores_line_shifts() -> None:
+    py_v1 = analyze_source(
+        "src/calc.py",
+        "def unchanged() -> int:\n    return 10\n\ndef compute() -> int:\n    return 1\n",
+    )
+    py_v2 = analyze_source(
+        "src/calc.py",
+        "\n\ndef unchanged() -> int:\n    return 10\n\ndef compute() -> int:\n    return 2\n",
+    )
+    by_name = {sym.qualified_name: sym for sym in py_v1.symbols}
+    assert len(by_name["compute"].body_hash) == 16
+    assert by_name["compute"].to_dict()["body_hash"] == by_name["compute"].body_hash
+
+    deltas = {d.qualified_name: d for d in diff_file_snapshots(py_v1, py_v2)}
+    assert set(deltas) == {"compute"}
+    assert deltas["compute"].change_type == "modified"
+    assert deltas["compute"].delta_sloc == 0
+    assert deltas["compute"].delta_cyclomatic == 0
+    assert deltas["compute"].delta_cognitive == 0
+
+    ts_v1 = analyze_source(
+        "web/msg.ts", 'export function greet(): string {\n  return "hello";\n}\n'
+    )
+    ts_v2 = analyze_source(
+        "web/msg.ts", 'export function greet(): string {\n  return "world";\n}\n'
+    )
+    ts_deltas = diff_file_snapshots(ts_v1, ts_v2)
+    assert [d.qualified_name for d in ts_deltas] == ["greet"]
+    assert ts_deltas[0].change_type == "modified"
+
+    go_v1 = analyze_source("pkg/val.go", "package p\n\nfunc Value() int {\n\treturn 1\n}\n")
+    go_v2 = analyze_source("pkg/val.go", "package p\n\nfunc Value() int {\n\treturn 2\n}\n")
+    go_deltas = diff_file_snapshots(go_v1, go_v2)
+    assert [d.qualified_name for d in go_deltas] == ["Value"]
+    assert go_deltas[0].change_type == "modified"
