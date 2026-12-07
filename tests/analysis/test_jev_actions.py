@@ -296,3 +296,26 @@ def test_evaluate_flagged_slice_caps_skips_and_handles_item_failures() -> None:
     assert summary["results"][0]["item_id"] == "~/rule-1"
     assert summary["results"][1]["status"] == "failed"
     assert summary["results"][1]["reason"] == "unexpected_answers"
+
+
+@pytest.mark.parametrize("bad_cost", [None, "abc", "0.01", -1.0, float("nan")])
+def test_evaluate_flagged_slice_reports_malformed_cost_as_failed_item(bad_cost: object) -> None:
+    def post(_body: bytes, _key: str) -> dict[str, Any]:
+        return {
+            "model": classify.JEV_PINNED_MODEL,
+            "answers": {"rule_mechanizable": {"type": "noul", "noul": 0.9}},
+            "usage": {"cost": bad_cost},
+        }
+
+    summary = jev_actions.evaluate_flagged_slice(
+        "rule_mechanizable",
+        [{"item_id": "rule-1", "rule_text": "Never use pip; always use uv."}],
+        key="k",
+        post=post,
+    )
+    assert summary["skipped"] == 0
+    assert summary["failed"] == 1
+    assert summary["evaluated"] == 0
+    assert summary["results"][0]["status"] == "failed"
+    assert summary["results"][0]["reason"] == "unexpected_answers"
+    assert summary["total_cost_usd"] == pytest.approx(0.0)

@@ -1158,6 +1158,12 @@ def test_diagnose_extract_with_bridges_and_clickhouse_fallback(tmp_path: Path) -
     assert out["clickhouse_enriched"] is False
     assert out["caveats"][0]["code"] == "clickhouse_unavailable"
     assert out["fault_linkage"]["summary"]["total_entities"] == 2
+    offline_7d = out["fault_linkage"]["summary"]["overall"]["windows"]["7d"]
+    assert out["fault_linkage"]["summary"]["fault_evidence"] == "git_only"
+    assert offline_7d["tool_failure_rate"] is None
+    assert offline_7d["user_correction_rate"] is None
+    assert offline_7d["any_fault_rate"] is None
+    assert offline_7d["reverts_or_fixups"] == 1
     first_rec = out["fault_linkage"]["records"][0]
     assert first_rec["windows"]["7d"]["reverts_or_fixups"] == 1
     assert first_rec["complexity_ratchet_streak"] == 1
@@ -1810,6 +1816,14 @@ def test_extract_withholds_fault_rates_for_commits_older_than_telemetry(tmp_path
     assert block["telemetry_coverage_start"] == "2026-08-08T00:00:00Z"
     covered = {rec["commit_sha"]: rec["telemetry_covered"] for rec in block["records"]}
     assert covered == {"c_old": False, "c_new": True}
+    summary = block["summary"]
+    assert summary["fault_evidence"] == "telemetry_and_git"
+    assert summary["total_entities"] == 1
+    assert summary["telemetry_uncovered_entities"] == 1
+    assert summary["telemetry_uncovered"]["total_entities"] == 1
+    uncovered_7d = summary["telemetry_uncovered"]["overall"]["windows"]["7d"]
+    assert uncovered_7d["tool_failure_rate"] is None
+    assert uncovered_7d["revert_or_fixup_rate"] == pytest.approx(0.0)
     assert any(c["code"] == "telemetry_coverage_gap" for c in out["caveats"])
 
     themed = study.theme_packets(
@@ -2623,7 +2637,8 @@ def test_extract_validates_until_iso_and_th08_excludes_incomplete_windows(tmp_pa
     summary_7d = out_with_until["fault_linkage"]["summary"]["overall"]["windows"]["7d"]
     assert summary_7d["eligible_entities"] == 1
     assert summary_7d["excluded_incomplete_window"] == 1
-    assert summary_7d["any_fault_rate"] == pytest.approx(1.0)
+    assert summary_7d["any_fault_rate"] is None
+    assert summary_7d["revert_or_fixup_rate"] == pytest.approx(1.0)
 
     out_default_cutoff = study.extract(repo_dir, bucket="cutoff-repo", deps=deps)
     assert out_default_cutoff["fault_linkage"]["observation_cutoff"] == "2026-11-06T00:00:00Z"
