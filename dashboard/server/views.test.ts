@@ -286,6 +286,26 @@ describe("view queries", () => {
     expect(daily).toContain("GROUP BY day, model ORDER BY day, model");
   });
 
+  test("task outcome reads use task_diagnostics bucket membership, so tasks resolved from scratch sessions to a repository are kept", () => {
+    const reads = [
+      ...all
+        .join("\n")
+        .matchAll(
+          /FROM introspection\.task_outcomes_snapshot(?: AS (\w+))?[\s\S]*?\bWHERE ([^\n]*)/g,
+        ),
+    ].filter(([, , where]) => where!.includes("{start:DateTime64(3, 'UTC')}"));
+    expect(reads.length).toBeGreaterThanOrEqual(15);
+    for (const [, alias, where] of reads) {
+      const prefix = alias ? `${alias}.` : "";
+      expect(where).toContain(
+        `(${prefix}harness, ${prefix}task_id) IN (SELECT harness, task_id FROM introspection.task_diagnostics_snapshot`,
+      );
+      expect(where!.match(/OR [\w.]+ = \{project_bucket:String\}/g)).toEqual([
+        "OR project_bucket = {project_bucket:String}",
+      ]);
+    }
+  });
+
   test("bucket filter helpers bind safely as no-ops when empty and escape ClickHouse strings", () => {
     expect(BUCKET_FILTER).toBe(
       "({project_bucket:String} = '' OR project_bucket = {project_bucket:String})",
