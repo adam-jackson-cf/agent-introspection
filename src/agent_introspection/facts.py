@@ -172,10 +172,11 @@ REFRESH_SETTINGS = (
     f"max_memory_usage = {REFRESH_MAX_MEMORY}, "
     f"max_bytes_before_external_group_by = {REFRESH_SPILL_BYTES}, "
     f"max_bytes_before_external_sort = {REFRESH_SPILL_BYTES}, "
-    "join_algorithm = 'grace_hash,hash'"
+    "join_algorithm = 'grace_hash,hash', "
+    "max_block_size = 8192"
 )
 BACKFILL_WINDOW = timedelta(hours=6)
-LOAD_SETTINGS = f"{REFRESH_SETTINGS}, max_block_size = 8192, max_insert_threads = 1"
+LOAD_SETTINGS = f"{REFRESH_SETTINGS}, max_insert_threads = 1"
 RECENT_PERIOD_MINUTES = 20
 RECENT_OFFSET_MINUTES = {
     "usage_events": 1,

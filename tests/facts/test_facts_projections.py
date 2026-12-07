@@ -50,6 +50,8 @@ def test_every_loader_renders_its_window_into_an_append_refresh() -> None:
         assert ddl.count("SETTINGS") == 2
         assert ddl.endswith(f"\nSETTINGS {facts.LOAD_SETTINGS}")
         assert "max_memory_usage = 1610612736" in ddl
+        assert "max_block_size = 8192" in facts.REFRESH_SETTINGS
+        assert facts.LOAD_SETTINGS.count("max_block_size") == 1
 
 
 def test_span_loaders_select_by_end_time_and_log_loader_by_ingest_time() -> None:
