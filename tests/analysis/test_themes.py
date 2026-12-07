@@ -691,6 +691,19 @@ def test_th06_daily_rate_uses_delegating_tasks_only() -> None:
     assert rates["delegated_error_rate"] == pytest.approx(0.5)
 
 
+def test_th06_single_agent_cohort_excludes_subagent_rows() -> None:
+    tasks = [
+        {"task_id": "root", "delegations": 1, "errored": 0},
+        {"task_id": "child", "is_subagent": 1, "errored": 1},
+        {"task_id": "solo", "delegations": 0, "errored": 0},
+    ]
+    pkt = themes.build_theme_packet("TH-06", themes.BucketData(project_bucket="demo", tasks=tasks))
+    rates = pkt["deterministic_tables"]["delegation_rates"]
+    assert rates["total_tasks"] == 2
+    assert rates["delegation_rate"] == pytest.approx(0.5)
+    assert rates["single_agent_error_rate"] == pytest.approx(0.0)
+
+
 def test_th08_excludes_incomplete_followup_windows_for_always_faulty_entity() -> None:
     start = date(2026, 10, 1)
     cutoff = "2026-11-10T00:00:00Z"
