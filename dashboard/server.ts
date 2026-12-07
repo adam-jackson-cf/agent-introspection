@@ -20,6 +20,7 @@ import {
   type Registry,
   type Row,
   type SessionResponse,
+  type SnapshotCoverage,
   type ViewId,
   type ViewResponse,
   type WindowMode,
@@ -352,6 +353,86 @@ function queriesFor(
 const tenMinutes = (bound: Record<string, string>) =>
   `${bound["start"]!.slice(0, 15)}|${bound["end"]!.slice(0, 15)}`;
 
+const TASK_DIAGNOSTICS_REF = /\bintrospection\.task_diagnostics_snapshot\b/;
+
+function diagnosticsDatasets(
+  id: Exclude<ViewId, "pipeline">,
+  queries: ViewQueries,
+  filters: Filters,
+): string[] {
+  if (id === "cost") return [];
+  const hasBucketFilter = Boolean(
+    filters.project_bucket || filters.bucket_class,
+  );
+  if (id !== "verification" && !hasBucketFilter) return [];
+  return Object.entries(queries)
+    .filter(([, sql]) => TASK_DIAGNOSTICS_REF.test(sql))
+    .map(([name]) => name);
+}
+
+function snapshotCoverageFor(
+  id: Exclude<ViewId, "pipeline">,
+  queries: ViewQueries,
+  filters: Filters,
+  withinSnapshots: boolean,
+  nowMs: number,
+): SnapshotCoverage | undefined {
+  const datasets = diagnosticsDatasets(id, queries, filters);
+  if (datasets.length === 0) return undefined;
+  const horizonMs = nowMs - SNAPSHOT_DAYS * DAY_MS;
+  const endMs = Date.parse(filters.end);
+  if (withinSnapshots && endMs > horizonMs) return undefined;
+  const horizonStart = new Date(horizonMs).toISOString();
+  const state = endMs <= horizonMs ? "unavailable" : "partial";
+  return {
+    source: "task_diagnostics_snapshot",
+    horizonDays: SNAPSHOT_DAYS,
+    horizonStart,
+    coveredStart: state === "unavailable" ? filters.end : horizonStart,
+    state,
+    reason: id === "verification" ? "verification" : "bucket_filter",
+    scope:
+      datasets.length === Object.keys(queries).length ? "view" : "datasets",
+    datasets,
+  };
+}
+
+function runnableQueries(
+  queries: ViewQueries,
+  useSnapshots: boolean,
+  coverage: SnapshotCoverage | undefined,
+): ViewQueries {
+  const active =
+    coverage?.state === "unavailable"
+      ? Object.fromEntries(
+          Object.entries(queries).filter(
+            ([name]) => !coverage.datasets.includes(name),
+          ),
+        )
+      : queries;
+  return useSnapshots ? active : live(active);
+}
+
+function emptyDataFor(queries: ViewQueries): Record<string, Row[]> {
+  return Object.fromEntries(Object.keys(queries).map((name) => [name, []]));
+}
+
+function refresherScopeFor(
+  executed: ViewQueries,
+  useSnapshots: boolean,
+  coverage: SnapshotCoverage | undefined,
+): string[] {
+  const scope = refreshersFor(executed, useSnapshots);
+  if (useSnapshots || coverage?.state !== "partial") return scope;
+  return [
+    ...new Set([
+      ...scope,
+      "refresh_task_diagnostics_history",
+      "refresh_task_diagnostics_recent",
+    ]),
+  ];
+}
+
 function attachOverviewVerdict(
   id: Exclude<ViewId, "pipeline">,
   data: Record<string, Row[]>,
@@ -433,21 +514,29 @@ export function createApp(
     errors: Record<string, string>;
     asOf: Promise<ViewResponse["asOf"]>;
     verdict?: OverviewVerdict;
+    coverage?: SnapshotCoverage;
   }> {
     const filters = viewScope(id, requested);
     const queries = queriesFor(id, filters, features);
     const useSnapshots = withinSnapshots || LONG_RANGE_VIEWS.has(id);
-    const bound = params(filters, queries);
-    const asOf = factsAsOf(refreshersFor(queries, useSnapshots));
-    const settled = await batchSettled(
-      query,
-      useSnapshots ? queries : live(queries),
-      bound,
+    const coverage = snapshotCoverageFor(
+      id,
+      queries,
+      filters,
+      withinSnapshots,
+      dependencies.now().getTime(),
     );
-    const names = Object.keys(queries);
+    const executed = runnableQueries(queries, useSnapshots, coverage);
+    const bound = params(filters, executed);
+    const asOf = factsAsOf(refresherScopeFor(executed, useSnapshots, coverage));
+    const settled = await batchSettled(query, executed, bound);
+    const names = Object.keys(executed);
     if (names.length > 0 && Object.keys(settled.errors).length === names.length)
       throw new Error(Object.values(settled.errors)[0]);
-    let data = settled.data;
+    let data: Record<string, Row[]> = {
+      ...emptyDataFor(queries),
+      ...settled.data,
+    };
     if (id === "interventions")
       data = interventionsData(
         data,
@@ -461,7 +550,12 @@ export function createApp(
       settled.errors,
       filters.window_mode,
     );
-    return { ...attached, errors: settled.errors, asOf };
+    return {
+      ...attached,
+      errors: settled.errors,
+      asOf,
+      ...(coverage ? { coverage } : {}),
+    };
   }
 
   async function view(id: ViewId, filters: Filters): Promise<ViewResponse> {
@@ -496,7 +590,7 @@ export function createApp(
                 unroutedRows(query, reg, bound),
               ),
             });
-            return { ...res, asOf, verdict: undefined };
+            return { ...res, asOf, verdict: undefined, coverage: undefined };
           })()
         : await loadStandardView(id, filters, withinSnapshots);
     const sqlDone = performance.now();
@@ -521,6 +615,7 @@ export function createApp(
       thresholds: { minRateN: MIN_RATE_N },
       contributions: contributed,
       ...(loaded.verdict ? { verdict: loaded.verdict } : {}),
+      ...(loaded.coverage ? { coverage: loaded.coverage } : {}),
     };
   }
 
