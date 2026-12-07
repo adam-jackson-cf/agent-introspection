@@ -544,6 +544,34 @@ def _current_test_deltas(test_deltas: Any) -> list[Mapping[str, Any]]:
     return [td for _, td in latest.values() if isinstance(td.get("after"), Mapping)]
 
 
+def _comment_only_snapshots(
+    commits: Any,
+    attached_shas: set[str],
+) -> list[dict[str, Any]]:
+    if not isinstance(commits, Sequence) or isinstance(commits, str | bytes):
+        return []
+    out: list[dict[str, Any]] = []
+    seen_shas = set(attached_shas)
+    for commit in commits:
+        if not isinstance(commit, Mapping):
+            continue
+        comments = commit.get("comments_added")
+        if not isinstance(comments, Mapping):
+            continue
+        sha = str(commit.get("commit_sha", ""))
+        if sha and sha in seen_shas:
+            continue
+        if sha:
+            seen_shas.add(sha)
+        if any(_as_int(v) > 0 for v in comments.values()):
+            out.append({
+                "is_test_file": False,
+                "comment_only": True,
+                "comment_subtypes": dict(comments),
+            })
+    return out
+
+
 def _ast_snapshots_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
     git_block = extract_data.get("git")
     if not isinstance(git_block, Mapping):
@@ -589,6 +617,7 @@ def _ast_snapshots_from_extract(extract_data: Mapping[str, Any]) -> list[dict[st
             entry["comment_subtypes"] = comments_by_sha[sha]
             attached_comments.add(sha)
         snapshots.append(entry)
+    snapshots.extend(_comment_only_snapshots(git_block.get("commits", ()), attached_comments))
     return snapshots
 
 

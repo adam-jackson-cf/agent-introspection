@@ -1164,3 +1164,80 @@ def test_th10_omits_missing_hook_latencies_from_percentiles() -> None:
     assert rows["agent_rails:zero_ms"]["p95_latency_ms"] == pytest.approx(0.0)
     assert rows["jev_guard:p1"]["p50_latency_ms"] is None
     assert rows["jev_guard:p1"]["p95_latency_ms"] is None
+
+
+def test_th06_daily_points_and_flagged_exclude_subagent_rows() -> None:
+    start = date(2026, 9, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(56):
+        day = (start + timedelta(days=day_idx)).isoformat()
+        tasks.append({
+            "task_id": f"root-{day_idx}",
+            "start_day": day,
+            "is_subagent": False,
+            "delegations": 1,
+            "errored": False,
+        })
+        tasks.append({
+            "task_id": f"sub-{day_idx}",
+            "start_day": day,
+            "is_subagent": True,
+            "delegations": 1,
+            "errored": True,
+        })
+    pkt = themes.build_theme_packet("TH-06", themes.BucketData(project_bucket="demo", tasks=tasks))
+    assert pkt["ae19_gate"]["total_tasks"] == 56
+    assert pkt["ae19_gate"]["rate_ratio"] == pytest.approx(1.0)
+    assert pkt["flagged_examples"] == []
+
+
+def test_th08_retains_comment_counts_for_commits_without_symbol_deltas() -> None:
+    from agent_introspection.analysis import theme_runner
+
+    snaps = theme_runner._ast_snapshots_from_extract({
+        "git": {
+            "commits": [
+                {
+                    "commit_sha": "aaa111",
+                    "comments_added": {
+                        "doc_or_explanatory": 2,
+                        "todo_fixme_hack": 1,
+                        "suppression_bypass": 0,
+                        "narration_boilerplate": 3,
+                    },
+                },
+                {
+                    "commit_sha": "bbb222",
+                    "comments_added": {
+                        "doc_or_explanatory": 1,
+                        "todo_fixme_hack": 0,
+                        "suppression_bypass": 4,
+                        "narration_boilerplate": 0,
+                    },
+                },
+            ],
+            "symbol_deltas": [
+                {
+                    "commit_sha": "aaa111",
+                    "is_test_file": False,
+                    "file_path": "src/a.py",
+                    "language": "python",
+                    "change_type": "modified",
+                    "delta_sloc": 5,
+                    "delta_cognitive": 1,
+                }
+            ],
+        }
+    })
+    pkt = themes.build_theme_packet(
+        "TH-08", themes.BucketData(project_bucket="demo", ast_snapshots=snaps)
+    )
+    tables = pkt["deterministic_tables"]
+    assert tables["comment_subtypes"] == {
+        "doc_or_explanatory": 3,
+        "todo_fixme_hack": 1,
+        "suppression_bypass": 4,
+        "narration_boilerplate": 3,
+    }
+    assert [row["language"] for row in tables["ast_by_language"]] == ["python"]
+    assert tables["ast_by_language"][0]["modified_count"] == 1

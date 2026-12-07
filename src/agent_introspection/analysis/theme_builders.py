@@ -675,7 +675,8 @@ def _build_th06(
             "edit_ping_pong_count": _int(t.get("edit_ping_pong_count")),
         }
         for t in bucket.tasks
-        if (is_delegating_task(t) and _bool(t.get("errored"))) or _bool(t.get("has_edit_ping_pong"))
+        if (not _bool(t.get("is_subagent")) and is_delegating_task(t) and _bool(t.get("errored")))
+        or _bool(t.get("has_edit_ping_pong"))
     ][:MAX_FLAGGED_EXAMPLES]
     caveats = [
         caveat(
@@ -895,7 +896,8 @@ def _build_th08(
     by_lang: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     comments: Counter[str] = Counter()
     for snap in prod_ast:
-        by_lang[str(snap.get("language") or "unknown")].append(snap)
+        if not _bool(snap.get("comment_only")):
+            by_lang[str(snap.get("language") or "unknown")].append(snap)
         sub = snap.get("comment_subtypes")
         if isinstance(sub, Mapping):
             for k, v in sub.items():
