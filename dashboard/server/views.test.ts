@@ -425,7 +425,10 @@ describe("view queries", () => {
         "edited_source_code = 1 AND abandoned_red_verify = 1",
       );
     expect(VIEW_QUERIES.cache["kpi"]).toContain(
-      "IN (SELECT harness, session_id FROM introspection.task_diagnostics_snapshot WHERE",
+      "ASOF INNER JOIN (SELECT harness, session_id, toDateTime64(start_ts, 9, 'UTC') AS start_at",
+    );
+    expect(VIEW_QUERIES.cache["kpi"]).toContain(
+      "WHERE x.at <= w.end_at AND ({project_bucket:String} = '' OR w.project_bucket = {project_bucket:String})",
     );
     expect(v["policy_denials"]).toContain("outcome = 'policy_blocked'");
     expect(v["daily"]).toContain(
@@ -451,8 +454,10 @@ describe("view queries", () => {
     expect(c["tail_summary"]).toContain("cost_usd >= 50.0");
     expect(c["tail_summary"]).toContain("duration_seconds >= 3600.0");
     expect(c["tail_sessions"]).toContain(
-      "greatest({start:DateTime64(3, 'UTC')}, {end:DateTime64(3, 'UTC')} - INTERVAL 90 DAY)",
+      "greatest({start:DateTime64(3, 'UTC')}, {end:DateTime64(3, 'UTC')} - INTERVAL 90 DAY, now64(3) - INTERVAL 90 DAY)",
     );
+    for (const column of ["covered_start", "tail_unavailable", "tail_partial"])
+      expect(c["tail_summary"]).toContain(`AS ${column}`);
     for (const key of ["tail_sessions", "tail_summary"]) {
       expect(c[key]).toContain("d.project_bucket = {project_bucket:String}");
       expect(c[key]).toContain("d.bucket_class = {bucket_class:String}");

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Row } from "../src/contracts";
 import { LOADERS, PARITY } from "./pipeline";
 import {
@@ -6,6 +6,7 @@ import {
   SENT_FROM_TOTALS,
   spoolDelivery,
 } from "./record-route";
+import { VIEW_QUERIES } from "./views";
 
 const CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE";
 
@@ -196,5 +197,138 @@ describe("source parity against a ClickHouse server", () => {
       fact_output: 250,
       ok: 1,
     });
+  }, 120000);
+});
+
+const DB = `views_deferred_${process.pid}`;
+const DAY_MS = 86_400_000;
+
+const ts = (ms: number): string =>
+  new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+
+async function viewRows(
+  sql: string,
+  params: Record<string, string>,
+): Promise<Row[]> {
+  const out = await clickhouse(
+    `${sql.replaceAll("introspection.", `${DB}.`)} FORMAT JSONEachRow`,
+    params,
+  );
+  return out
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Row);
+}
+
+const scope = (
+  start: number,
+  end: number,
+  project_bucket = "",
+): Record<string, string> => ({
+  start: ts(start),
+  end: ts(end),
+  harness: "",
+  project_bucket,
+  bucket_class: "",
+});
+
+const now = Date.now();
+const day = Math.floor(now / DAY_MS) * DAY_MS - 2 * DAY_MS;
+const at = (minutes: number): string => ts(day + minutes * 60_000);
+
+beforeAll(async () => {
+  const diagnostics = [
+    ["s1", "t1", at(600), at(610), "alpha", 1.0],
+    ["s1", "t2", at(620), at(630), "beta", 2.0],
+    [
+      "old",
+      "t3",
+      ts(now - 100 * DAY_MS),
+      ts(now - 100 * DAY_MS),
+      "alpha",
+      70.0,
+    ],
+    ["new", "t4", ts(now - 10 * DAY_MS), ts(now - 10 * DAY_MS), "alpha", 80.0],
+  ]
+    .map(
+      ([session, task, start, end, bucket, cost]) =>
+        `('codex_exec', '${session}', '${task}', toDateTime64('${start}', 9, 'UTC'), toDateTime64('${end}', 9, 'UTC'), '${bucket}', 'code_repo', 'm', 60.0, ${cost}, 0.0)`,
+    )
+    .join(", ");
+  const usage = [
+    [at(605), 100],
+    [at(615), 10],
+    [at(625), 1000],
+  ]
+    .map(
+      ([when, input]) =>
+        `('codex_exec', 's1', toDateTime64('${when}', 9, 'UTC'), ${input}, 0, 0, 1)`,
+    )
+    .join(", ");
+  for (const sql of [
+    `CREATE DATABASE ${DB}`,
+    `CREATE TABLE ${DB}.harnesses ENGINE = Memory AS SELECT 'codex_exec' AS harness, toUInt8(1) AS enabled`,
+    `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64)', ${diagnostics})`,
+    `CREATE TABLE ${DB}.usage_events_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, ts DateTime64(9, \\'UTC\\'), input_tokens UInt64, cached_input UInt64, cache_creation_input Nullable(UInt64), output_tokens UInt64', ${usage})`,
+  ])
+    await clickhouse(sql);
+});
+
+afterAll(async () => {
+  await clickhouse(`DROP DATABASE IF EXISTS ${DB} SYNC`);
+});
+
+describe("bucket attribution against a ClickHouse server", () => {
+  test("session rows count only toward the bucket of the task interval that contains them", async () => {
+    const window = [day, day + DAY_MS] as const;
+    const inputFor = async (bucket: string): Promise<number> => {
+      const kpi = await viewRows(
+        VIEW_QUERIES.cache["kpi"]!,
+        scope(...window, bucket),
+      );
+      return Number(
+        kpi.find((row) => row["harness"] === "codex_exec")?.["input"] ?? 0,
+      );
+    };
+    expect(await inputFor("alpha")).toBe(100);
+    expect(await inputFor("beta")).toBe(1000);
+    expect(await inputFor("")).toBe(1110);
+  }, 120000);
+});
+
+describe("cost tail coverage against a ClickHouse server", () => {
+  test("a range ending before the snapshot horizon reports tails as unavailable", async () => {
+    const [summary] = await viewRows(
+      VIEW_QUERIES.cost["tail_summary"]!,
+      scope(now - 200 * DAY_MS, now - 150 * DAY_MS),
+    );
+    expect(summary).toMatchObject({
+      tail_unavailable: 1,
+      tail_partial: 0,
+      sessions: 0,
+    });
+  }, 120000);
+
+  test("a range crossing the snapshot horizon discloses the covered start and drops older sessions", async () => {
+    const params = scope(now - 120 * DAY_MS, now);
+    const [summary] = await viewRows(
+      VIEW_QUERIES.cost["tail_summary"]!,
+      params,
+    );
+    expect(summary).toMatchObject({
+      tail_unavailable: 0,
+      tail_partial: 1,
+      tail_sessions: 1,
+    });
+    const covered = Date.parse(
+      `${String(summary!["covered_start"]).replace(" ", "T")}Z`,
+    );
+    expect(Math.abs(covered - (now - 90 * DAY_MS))).toBeLessThan(DAY_MS);
+    const sessions = await viewRows(
+      VIEW_QUERIES.cost["tail_sessions"]!,
+      params,
+    );
+    expect(sessions.map((row) => row["session_id"])).toEqual(["new"]);
   }, 120000);
 });

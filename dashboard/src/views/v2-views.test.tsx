@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { FilterBar, StageNav, ViewNav } from "../app-parts";
 import { filterQuery, lastDays } from "../app-state";
 import { ViewContext, type ViewContextValue } from "../components";
-import type { FacetsResponse, Filters, Registry } from "../contracts";
+import type { FacetsResponse, Filters, Registry, Row } from "../contracts";
 import { readLocation } from "../routes";
 import Cost from "./Cost";
 import Overview from "./Overview";
@@ -464,6 +464,31 @@ describe("Cost view", () => {
     expect(html).toContain("Code repository");
     expect(html).toContain("grid-strip");
     expect(html).not.toContain(">code_repo<");
+  });
+
+  test("discloses tail coverage when the range precedes or crosses the 90-day snapshot horizon", () => {
+    const render = (tail: Row) =>
+      renderView(<Cost data={{ tail_summary: [tail], tail_sessions: [] }} />);
+    const unavailable = render({
+      sessions: 0,
+      tail_sessions: 0,
+      covered_start: "2026-09-08 12:00:00.000",
+      tail_unavailable: 1,
+      tail_partial: 0,
+    });
+    expect(unavailable).toContain(
+      "Tail sessions unavailable: selected range ends before the 90-day session snapshot horizon.",
+    );
+    expect(unavailable).not.toContain("No tail sessions");
+    const partial = render({
+      sessions: 3,
+      tail_sessions: 0,
+      covered_start: "2026-09-08 12:00:00.000",
+      tail_unavailable: 0,
+      tail_partial: 1,
+    });
+    expect(partial).toContain("covers 2026-09-08 onward only");
+    expect(partial).toContain("No tail sessions");
   });
 });
 
