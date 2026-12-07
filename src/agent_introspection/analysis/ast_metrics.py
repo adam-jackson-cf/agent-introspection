@@ -388,7 +388,12 @@ def is_test_file(path: str | Path) -> bool:
             or "tests" in parent_parts
         )
     if lang in {"typescript", "javascript"}:
-        return ".test." in lower_name or ".spec." in lower_name or "__tests__" in parent_parts
+        return (
+            ".test." in lower_name
+            or ".spec." in lower_name
+            or ".deferred." in lower_name
+            or "__tests__" in parent_parts
+        )
     if lang == "go":
         return lower_name.endswith("_test.go")
     return False
