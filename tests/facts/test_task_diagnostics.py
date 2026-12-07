@@ -591,7 +591,7 @@ def test_task_labels_view_preserves_legacy_columns_and_adds_v2_fields() -> None:
     assert added <= set(columns)
     assert "t.harness = 'codex_exec'" in sql
     assert "n.classifier_version >= 2" in sql
-    assert "dateDiff('second', t.end_ts, n.next_ts)" in sql
+    assert "dateDiff('second', t.end_ts, n.label_ts)" in sql
     assert "least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before" in sql
     assert "INTERVAL 60 MINUTE" in sql
     assert "INTERVAL 10 MINUTE" not in sql

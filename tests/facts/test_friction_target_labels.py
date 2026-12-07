@@ -86,11 +86,11 @@ def test_task_labels_view_projects_friction_target_and_friction_target_next() ->
     assert re.search(r"\bfriction_target\b", labels_cte)
     assert "FROM introspection.prompt_labels FINAL" in labels_cte
 
-    own_cte = _extract_cte(sql, "own")
-    assert "o.friction_target AS friction_target" in own_cte
-
-    next_cte = _extract_cte(sql, "next")
-    assert "n.friction_target AS friction_target" in next_cte
+    # Guard against ClickHouse CTE re-expansion: `tasks` (which reads live task_outcomes) must be
+    # scanned only once and joined via ASOF LEFT JOINs rather than fanned out through own/next CTEs.
+    assert len(re.findall(r"\bFROM\s+tasks\b", sql)) == 1
+    assert "ASOF LEFT JOIN labels AS o" in sql
+    assert "ASOF LEFT JOIN labels AS n" in sql
 
     columns = _extract_outer_select_columns(sql)
     legacy = (
@@ -111,9 +111,14 @@ def test_task_labels_view_projects_friction_target_and_friction_target_next() ->
     assert tuple(columns[: len(legacy)]) == legacy
     assert columns[-2:] == ["friction_target", "friction_target_next"]
 
-    assert "coalesce(o.friction_target, '') AS friction_target" in sql
+    own_expr = re.search(
+        r"if\(\s*o\.session_id != ''\s+AND o\.label_ts >= t\.start_ts - INTERVAL 5 SECOND,\s*"
+        r"o\.friction_target,\s*''\s*\)\s+AS friction_target",
+        sql,
+    )
+    assert own_expr is not None
     next_expr = re.search(
-        r"if\(\s*n\.task_id != ''\s+AND n\.next_ts <= t\.end_ts \+ INTERVAL 60 MINUTE"
+        r"if\(\s*n\.session_id != ''\s+AND n\.label_ts <= t\.end_ts \+ INTERVAL 60 MINUTE"
         r"\s+AND n\.classifier_version >= 2,\s*n\.friction_target,\s*''\s*\)"
         r"\s+AS friction_target_next",
         sql,
