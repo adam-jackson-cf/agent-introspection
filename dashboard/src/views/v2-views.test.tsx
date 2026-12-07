@@ -1,9 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FilterBar, StageNav, ViewNav } from "../app-parts";
+import {
+  CoverageNotice,
+  FilterBar,
+  RangeNotice,
+  StageNav,
+  ViewNav,
+} from "../app-parts";
 import { filterQuery, lastDays } from "../app-state";
 import { ViewContext, type ViewContextValue } from "../components";
-import type { FacetsResponse, Filters, Registry, Row } from "../contracts";
+import type {
+  FacetsResponse,
+  Filters,
+  Registry,
+  Row,
+  SnapshotCoverage,
+  ViewResponse,
+} from "../contracts";
 import { readLocation } from "../routes";
 import Cost from "./Cost";
 import Overview from "./Overview";
@@ -607,5 +620,107 @@ describe("Two-level navigation and filter bar", () => {
     expect(stageLongHtml).toContain('href="/verification?range=90"');
     expect(stageLongHtml).toContain('href="/interventions?range=90"');
     expect(stageLongHtml).toContain('href="/pipeline?range=90"');
+  });
+});
+
+describe("Snapshot coverage disclosure", () => {
+  const unavailableCoverage: SnapshotCoverage = {
+    source: "task_diagnostics_snapshot",
+    horizonDays: 90,
+    horizonStart: "2026-09-08T12:00:00.000Z",
+    coveredStart: "2026-08-31T00:00:00.000Z",
+    state: "unavailable",
+    reason: "verification",
+    scope: "datasets",
+    datasets: ["kpi", "verify_depth", "vcs_diff", "abandoned_tasks", "daily"],
+  };
+
+  test("CoverageNotice explains unavailable and partial snapshot ranges while RangeNotice stays quiet when unavailable", () => {
+    const baseResponse: ViewResponse = {
+      view: "verification",
+      filters: baseFilters,
+      queriedAt: "2026-12-07T12:00:00.000Z",
+      elapsedMs: 10,
+      timings: { registryMs: 1, routeCountsMs: 2, sqlMs: 7 },
+      asOf: null,
+      data: { kpi: [], policy_denials: [] },
+      errors: {},
+      thresholds: { minRateN: 20 },
+      contributions: {},
+      coverage: unavailableCoverage,
+    };
+    const unavailableHtml = renderToStaticMarkup(
+      <>
+        <CoverageNotice response={baseResponse} />
+        <RangeNotice response={baseResponse} />
+      </>,
+    );
+    expect(unavailableHtml).toContain("90-day task_diagnostics_snapshot");
+    expect(unavailableHtml).toContain("2026-09-08");
+    expect(unavailableHtml).not.toContain(
+      "No data for this view in the selected range or harness.",
+    );
+
+    const partialHtml = renderToStaticMarkup(
+      <CoverageNotice
+        response={{
+          ...baseResponse,
+          view: "cache",
+          coverage: {
+            ...unavailableCoverage,
+            state: "partial",
+            reason: "bucket_filter",
+            scope: "view",
+            coveredStart: unavailableCoverage.horizonStart,
+          },
+        }}
+      />,
+    );
+    expect(partialHtml).toContain("covers 2026-09-08 onward only");
+    expect(partialHtml).toContain("Clear the project or class filter");
+  });
+
+  test("Verification panels show unavailable horizon notice instead of silent zeros while keeping policy_denials", () => {
+    const ctx: ViewContextValue = {
+      registry,
+      minRateN: 20,
+      contributions: {},
+      filters: baseFilters,
+      sessionHref: (harness, session) =>
+        `/session?harness=${harness}&session=${session}`,
+      viewHref: (id) => `/${id}`,
+      navigate: () => {},
+      errors: {},
+      coverage: unavailableCoverage,
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <Verification
+          data={{
+            kpi: [],
+            verify_depth: [],
+            vcs_diff: [],
+            abandoned_tasks: [],
+            daily: [],
+            policy_denials: [
+              {
+                harness: "oh-my-pi",
+                tool: "bash",
+                project_bucket: "agent-introspection",
+                bucket_class: "code_repo",
+                denied: 4,
+                tasks: 2,
+                last_seen: "2026-08-20T10:00:00Z",
+                total_rows: 1,
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("Unavailable beyond 90 days");
+    expect(html).toContain("2026-09-08");
+    expect(html).not.toContain("0 of 0 source-editing tasks");
+    expect(html).toContain("bash");
   });
 });

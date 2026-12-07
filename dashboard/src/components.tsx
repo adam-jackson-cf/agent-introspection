@@ -23,6 +23,7 @@ import {
   type Registry,
   type Row,
   type SignalSupport,
+  type SnapshotCoverage,
   type TrendState,
   type ViewPath,
 } from "./contracts";
@@ -49,6 +50,7 @@ export type ViewContextValue = {
   viewHref: (id: ViewPath, next?: Filters) => string;
   navigate: (path: string, next: Filters) => void;
   errors: Record<string, string>;
+  coverage?: SnapshotCoverage | undefined;
 };
 export const ViewContext = createContext<ViewContextValue | null>(null);
 export const useView = (): ViewContextValue => {
@@ -387,13 +389,41 @@ function usePartSeries(band: Band | null): [boolean, (parts: boolean) => void] {
   return [parts, report];
 }
 
+function unavailableCoverage(
+  coverage: SnapshotCoverage | undefined,
+  source: string | string[] = [],
+): SnapshotCoverage | null {
+  if (coverage?.state !== "unavailable") return null;
+  const keys = [source].flat();
+  return keys.some((key) => coverage.datasets.includes(key)) ? coverage : null;
+}
+
+function UnavailableCoverageNotice({
+  coverage,
+}: {
+  coverage: SnapshotCoverage;
+}) {
+  return (
+    <div className="not-applicable" role="status">
+      <b>Unavailable beyond {coverage.horizonDays} days</b>
+      <p>
+        Backed by the {coverage.horizonDays}-day diagnostics snapshot (from{" "}
+        {coverage.horizonStart.slice(0, 10)}).
+      </p>
+    </div>
+  );
+}
+
 function PanelBody(props: {
   missing: SignalSupport[] | null;
   failed: string[];
+  unavailable: SnapshotCoverage | null;
   children: ReactNode;
 }) {
   if (props.missing) return <NotApplicableNotice entries={props.missing} />;
   if (props.failed.length > 0) return <PanelError messages={props.failed} />;
+  if (props.unavailable)
+    return <UnavailableCoverageNotice coverage={props.unavailable} />;
   return props.children;
 }
 
@@ -422,6 +452,7 @@ export function Panel({
   if (signals[0] !== undefined && shown[0] !== signals[0]) return null;
   const chips = panelChips(context, shown);
   const failed = failedSources(context.errors, source);
+  const unavailable = unavailableCoverage(context.coverage, source);
   const sharedRow =
     band !== null && sameChips(chips, band.chips) && parts === band.neutral;
   const ownRow = chips.length > 0 && !sharedRow;
@@ -446,7 +477,11 @@ export function Panel({
           }}
         >
           <Boundary label={title}>
-            <PanelBody missing={missing} failed={failed}>
+            <PanelBody
+              missing={missing}
+              failed={failed}
+              unavailable={unavailable}
+            >
               {children}
             </PanelBody>
           </Boundary>

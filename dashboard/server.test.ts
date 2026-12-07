@@ -836,4 +836,138 @@ describe("dashboard v2 filters, facets, and views", () => {
       bucket_classes: [],
     });
   });
+
+  test("discloses 90-day task_diagnostics_snapshot coverage on older verification and bucket-filtered ranges", async () => {
+    const now = new Date("2026-12-07T12:00:00.000Z");
+    const horizon = "2026-09-08T12:00:00.000Z";
+    const oldStart = "2026-08-01T00:00:00.000Z";
+    const oldEnd = "2026-08-31T00:00:00.000Z";
+    const straddleStart = "2026-08-15T00:00:00.000Z";
+    const straddleEnd = "2026-10-15T00:00:00.000Z";
+
+    const run = async (queryString: string) => {
+      const seen: string[] = [];
+      const app = createApp({
+        now: () => now,
+        query: async (sql) => {
+          seen.push(sql);
+          if (sql.includes("system.view_refreshes"))
+            return [
+              {
+                view: "load_spans",
+                as_of: "2026-12-07 11:59:00",
+                stale: 0,
+              },
+              {
+                view: "refresh_task_diagnostics_recent",
+                as_of: "2026-12-07 11:45:00",
+                stale: 0,
+              },
+            ];
+          return registryRows(registry(), sql);
+        },
+      });
+      const res = await app(
+        new Request(`http://127.0.0.1:4173/api/view?${queryString}`, {
+          headers: HOST,
+        }),
+      );
+      expect(res.status).toBe(200);
+      return { body: (await res.json()) as ViewResponse, seen };
+    };
+
+    // 1. Verification fully before the 90d horizon: skips task_diagnostics_snapshot queries, still queries live tool_calls for policy_denials
+    const verOld = await run(
+      `view=verification&start=${oldStart}&end=${oldEnd}&harness=`,
+    );
+    expect(verOld.body.coverage).toEqual({
+      source: "task_diagnostics_snapshot",
+      horizonDays: 90,
+      horizonStart: horizon,
+      coveredStart: oldEnd,
+      state: "unavailable",
+      reason: "verification",
+      scope: "datasets",
+      datasets: ["kpi", "verify_depth", "vcs_diff", "abandoned_tasks", "daily"],
+    });
+    expect(
+      verOld.seen.some((sql) => sql.includes("introspection.task_diagnostics")),
+    ).toBe(false);
+    expect(
+      verOld.seen.some((sql) => /FROM introspection\.tool_calls\b/.test(sql)),
+    ).toBe(true);
+    expect(verOld.body.data["kpi"]).toEqual([]);
+
+    // 2. Verification straddling the 90d horizon: partial coverage, keeps task_diagnostics_snapshot (never live task_diagnostics)
+    const verPartial = await run(
+      `view=verification&start=${straddleStart}&end=${straddleEnd}&harness=`,
+    );
+    expect(verPartial.body.coverage).toMatchObject({
+      state: "partial",
+      reason: "verification",
+      horizonStart: horizon,
+      coveredStart: horizon,
+    });
+    expect(
+      verPartial.seen.some((sql) =>
+        sql.includes("introspection.task_diagnostics_snapshot"),
+      ),
+    ).toBe(true);
+    expect(
+      verPartial.seen.some((sql) =>
+        /introspection\.task_diagnostics\b/.test(sql),
+      ),
+    ).toBe(false);
+    expect(verPartial.body.asOf?.at).toBe("2026-12-07T11:45:00Z");
+
+    // 3. Bucket-filtered cache fully before horizon: whole view unavailable, skips all dataset queries
+    const cacheBucketOld = await run(
+      `view=cache&start=${oldStart}&end=${oldEnd}&harness=&project_bucket=agent-introspection`,
+    );
+    expect(cacheBucketOld.body.coverage).toMatchObject({
+      state: "unavailable",
+      reason: "bucket_filter",
+      scope: "view",
+    });
+    expect(
+      cacheBucketOld.seen.some((sql) =>
+        sql.includes("introspection.usage_events"),
+      ),
+    ).toBe(false);
+
+    // 4. Unfiltered cache fully before horizon: full historical live coverage, no coverage notice
+    const cacheUnfilteredOld = await run(
+      `view=cache&start=${oldStart}&end=${oldEnd}&harness=`,
+    );
+    expect(cacheUnfilteredOld.body.coverage).toBeUndefined();
+    expect(
+      cacheUnfilteredOld.seen.some((sql) =>
+        /FROM introspection\.usage_events\b/.test(sql),
+      ),
+    ).toBe(true);
+
+    // 5. Bucket-filtered guardrails fully before horizon: datasets scope (user_signals skipped, tool_calls still run live)
+    const guardrailsBucketOld = await run(
+      `view=guardrails&start=${oldStart}&end=${oldEnd}&harness=&bucket_class=code_repo`,
+    );
+    expect(guardrailsBucketOld.body.coverage).toMatchObject({
+      state: "unavailable",
+      reason: "bucket_filter",
+      scope: "datasets",
+    });
+    expect(guardrailsBucketOld.body.coverage?.datasets).toContain(
+      "decision_kpi",
+    );
+    expect(guardrailsBucketOld.body.coverage?.datasets).not.toContain("bypass");
+    expect(
+      guardrailsBucketOld.seen.some((sql) =>
+        /FROM introspection\.tool_calls\b/.test(sql),
+      ),
+    ).toBe(true);
+    expect(
+      guardrailsBucketOld.seen.some((sql) =>
+        /FROM introspection\.user_signals\b/.test(sql),
+      ),
+    ).toBe(false);
+  });
 });

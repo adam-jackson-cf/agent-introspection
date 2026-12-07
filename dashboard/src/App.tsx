@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Filters, ViewPath } from "./contracts";
 import { useAppData, useRouting } from "./app-data";
 import {
+  CoverageNotice,
   FilterBar,
   LoadingSkeleton,
   Notices,
@@ -184,6 +185,7 @@ export default function App() {
             onRetry={refresh}
           />
           <PartialNotice response={viewResponse} />
+          <CoverageNotice response={viewResponse} />
           <RangeNotice response={viewResponse} />
           <div className={data.lastGoodView ? "stale-data" : undefined}>
             <PageBody

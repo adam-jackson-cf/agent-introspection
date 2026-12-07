@@ -127,7 +127,9 @@ export const live = (queries: Record<string, string>): Record<string, string> =>
   Object.fromEntries(
     Object.entries(queries).map(([name, sql]) => [
       name,
-      sql.replace(/introspection\.(\w+)_snapshot\b/g, "introspection.$1"),
+      sql.replace(/introspection\.(\w+)_snapshot\b/g, (match, view: string) =>
+        view === "task_diagnostics" ? match : `introspection.${view}`,
+      ),
     ]),
   );
 

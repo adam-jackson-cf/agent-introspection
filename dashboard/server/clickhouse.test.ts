@@ -9,6 +9,7 @@ import {
   dashboardPort,
   DEFAULT_CLICKHOUSE_URL,
   DEFAULT_PORT,
+  live,
   type Query,
 } from "./clickhouse";
 
@@ -218,5 +219,18 @@ describe("batch", () => {
     expect(data["third"]).toEqual([]);
     expect(data["first"]).toEqual([{ ok: 1 }]);
     await expect(batch(query, named)).rejects.toThrow("Code: 241");
+  });
+});
+
+describe("live query rewrite", () => {
+  test("rewrites snapshot tables to live views except task_diagnostics_snapshot", () => {
+    const rewritten = live({
+      raw: "SELECT * FROM introspection.usage_events_snapshot JOIN introspection.task_diagnostics_snapshot USING (session_id)",
+      tools: "SELECT * FROM introspection.tool_calls_snapshot",
+    });
+    expect(rewritten["raw"]).toBe(
+      "SELECT * FROM introspection.usage_events JOIN introspection.task_diagnostics_snapshot USING (session_id)",
+    );
+    expect(rewritten["tools"]).toBe("SELECT * FROM introspection.tool_calls");
   });
 });

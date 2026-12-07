@@ -469,6 +469,17 @@ export type Contributions = Record<
   Partial<Record<Harness, Contribution>>
 >;
 
+export type SnapshotCoverage = {
+  source: "task_diagnostics_snapshot";
+  horizonDays: number;
+  horizonStart: string;
+  coveredStart: string;
+  state: "partial" | "unavailable";
+  reason: "verification" | "bucket_filter";
+  scope: "view" | "datasets";
+  datasets: string[];
+};
+
 export type ViewResponse = {
   view: ViewId;
   filters: Filters;
@@ -486,6 +497,7 @@ export type ViewResponse = {
   thresholds: { minRateN: number };
   contributions: Contributions;
   verdict?: OverviewVerdict | undefined;
+  coverage?: SnapshotCoverage | undefined;
 };
 
 export type SessionResponse = {

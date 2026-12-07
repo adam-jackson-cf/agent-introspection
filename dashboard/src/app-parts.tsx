@@ -9,6 +9,7 @@ import {
   type Harness,
   type Registry,
   type SessionResponse,
+  type SnapshotCoverage,
   type ViewId,
   type ViewPath,
   type ViewResponse,
@@ -546,9 +547,41 @@ export function Notices(props: {
   );
 }
 
+function coverageMessage(coverage: SnapshotCoverage): string {
+  const since = coverage.horizonStart.slice(0, 10);
+  const days = coverage.horizonDays;
+  if (coverage.reason === "verification")
+    return coverage.state === "unavailable"
+      ? `Verification diagnostics use the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics are unavailable; policy denials remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
+      : `Verification diagnostics cover ${since} onward only (${days}-day task_diagnostics_snapshot horizon); tasks earlier in the selected range are excluded.`;
+  if (coverage.state === "partial")
+    return `Project-bucket filtering on this view covers ${since} onward only (${days}-day task_diagnostics_snapshot horizon); earlier activity in the selected range is excluded. Clear the project or class filter for unfiltered history, or open Overview or Cost for full bucket-scoped history.`;
+  if (coverage.scope === "datasets")
+    return `Project-bucket filtering for ${coverage.datasets.join(", ")} uses the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so those panels are unavailable; other panels remain available.`;
+  return `Project-bucket filtering on this view uses the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so bucket-filtered metrics are unavailable. Clear the project or class filter for unfiltered history, or open Overview or Cost for bucket-scoped history beyond ${days} days.`;
+}
+
+export function CoverageNotice({
+  response,
+}: {
+  response: ViewResponse | null;
+}) {
+  if (!response?.coverage) return null;
+  return (
+    <p
+      className="range-notice"
+      role="status"
+      data-coverage={response.coverage.state}
+    >
+      {coverageMessage(response.coverage)}
+    </p>
+  );
+}
+
 export function RangeNotice({ response }: { response: ViewResponse | null }) {
   if (
     !response ||
+    response.coverage?.state === "unavailable" ||
     !Object.values(response.data).every((rows) => rows.length === 0)
   )
     return null;
@@ -613,6 +646,7 @@ export function PageBody(props: {
           minRateN: viewResponse.thresholds.minRateN,
           viewHref,
           navigate,
+          coverage: viewResponse.coverage,
         }}
       >
         <DayRangeContext.Provider value={filters}>
