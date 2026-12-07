@@ -1692,6 +1692,103 @@ def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(tmp_path: Path)
     assert called == [("rule_mechanizable", "sk-or-test-key")]
 
 
+def test_diagnose_themes_cli_inherits_and_validates_historical_extract_window(
+    tmp_path: Path,
+) -> None:
+    captured: list[str] = []
+
+    def capture_run(sql: str) -> str:
+        captured.append(sql)
+        return ""
+
+    parser = _cli_parser(tmp_path, capture_run)
+    bounded = tmp_path / "bounded.json"
+    bounded.write_text(
+        json.dumps({
+            "project_bucket": "acme-app",
+            "window": {
+                "since": "2026-09-01T00:00:00Z",
+                "until": "2026-10-01T00:00:00Z",
+                "max_commits": 200,
+            },
+        }),
+        encoding="utf-8",
+    )
+    themed = diagnose_command(
+        parser.parse_args([
+            "diagnose",
+            "themes",
+            "--theme",
+            "TH-12",
+            "--extract-json",
+            str(bounded),
+        ])
+    )
+    assert themed["windows"]["as_of"] == "2026-10-01"
+    assert (themed["filters"]["since"], themed["filters"]["until"]) == (
+        "2026-09-01T00:00:00Z",
+        "2026-10-01T00:00:00Z",
+    )
+    assert captured
+    assert all("now() - INTERVAL" not in sql for sql in captured)
+    assert any(
+        "parseDateTime64BestEffort('2026-10-01T00:00:00Z', 6, 'UTC')" in sql for sql in captured
+    )
+
+    same = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--theme",
+        "TH-12",
+        "--extract-json",
+        str(bounded),
+        "--until",
+        "2026-10-01T00:00:00+00:00",
+    ])
+    assert diagnose_command(same)["windows"]["as_of"] == "2026-10-01"
+    conflicting = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--theme",
+        "TH-12",
+        "--extract-json",
+        str(bounded),
+        "--until",
+        "2026-11-01T00:00:00Z",
+    ])
+    with pytest.raises(ValueError, match="does not match --extract-json window until"):
+        diagnose_command(conflicting)
+
+    captured.clear()
+    open_ended = tmp_path / "open_ended.json"
+    open_ended.write_text(
+        json.dumps({
+            "project_bucket": "acme-app",
+            "window": {"since": None, "until": None, "max_commits": 200},
+            "fault_linkage": {"observation_cutoff": "2026-10-15T08:00:00Z", "records": []},
+        }),
+        encoding="utf-8",
+    )
+    themed = diagnose_command(
+        parser.parse_args([
+            "diagnose",
+            "themes",
+            "--theme",
+            "TH-12",
+            "--days",
+            "30",
+            "--extract-json",
+            str(open_ended),
+        ])
+    )
+    assert themed["windows"]["as_of"] == "2026-10-15"
+    assert all("now() - INTERVAL" not in sql for sql in captured)
+    assert any(
+        "parseDateTime64BestEffort('2026-10-15T08:00:00Z', 6, 'UTC') - INTERVAL 30 DAY" in sql
+        for sql in captured
+    )
+
+
 def test_diagnose_themes_cli_keeps_packets_when_jev_rejects_key(tmp_path: Path) -> None:
     extract_path = tmp_path / "extract.json"
     extract_path.write_text(

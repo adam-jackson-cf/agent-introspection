@@ -31,6 +31,46 @@ def _load_extract_json(path: Path | None) -> dict[str, Any] | None:
     return raw
 
 
+def _extract_window_bounds(extract_data: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    raw_window = extract_data.get("window")
+    window: Mapping[str, Any] = raw_window if isinstance(raw_window, Mapping) else {}
+    since = window.get("since")
+    until = window.get("until")
+    if not until:
+        block = extract_data.get("fault_linkage")
+        if isinstance(block, Mapping):
+            until = block.get("observation_cutoff")
+    return (
+        since if isinstance(since, str) and since.strip() else None,
+        until if isinstance(until, str) and until.strip() else None,
+    )
+
+
+def _merge_window_bound(name: str, cli_value: str | None, extract_value: str | None) -> str | None:
+    if cli_value is None:
+        return extract_value
+    cli_epoch = themes.parse_iso_utc(cli_value)
+    if cli_epoch is None:
+        raise ValueError(f"--{name} must be an ISO-8601 timestamp: {cli_value!r}")
+    if extract_value is not None and themes.parse_iso_utc(extract_value) != cli_epoch:
+        raise ValueError(
+            f"--{name} {cli_value!r} does not match --extract-json window {name} {extract_value!r}"
+        )
+    return cli_value
+
+
+def _resolve_themes_window(
+    args: argparse.Namespace, extract_data: Mapping[str, Any] | None
+) -> tuple[str | None, str | None]:
+    extract_since, extract_until = (
+        _extract_window_bounds(extract_data) if extract_data is not None else (None, None)
+    )
+    return (
+        _merge_window_bound("since", args.since, extract_since),
+        _merge_window_bound("until", args.until, extract_until),
+    )
+
+
 def _jev_unavailable_caveat(message: str) -> dict[str, str]:
     return {"code": "jev_unavailable", "severity": "warning", "message": message}
 
@@ -102,6 +142,7 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
     config = app_config(args)
     run = facts.runner(config, args.machine.clickhouse)
     extract_data = _load_extract_json(args.extract_json)
+    since, until = _resolve_themes_window(args, extract_data)
     jev_runner, caveats, jev_unavailable = _build_jev_runner(args)
     result = study.theme_packets(
         run,
@@ -111,6 +152,8 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
         recent_days=args.recent_days,
         prior_days=args.prior_days,
         window_mode=args.window_mode,
+        since=since,
+        until=until,
         extract_data=extract_data,
         jev_runner=jev_runner,
         extra_caveats=caveats,
@@ -200,6 +243,8 @@ def _add_v2_parsers(parser: Any) -> None:
     themes_parser.add_argument(
         "--window-mode", choices=("calendar", "active_days"), default="calendar"
     )
+    themes_parser.add_argument("--since", default=None)
+    themes_parser.add_argument("--until", default=None)
     themes_parser.add_argument("--extract-json", type=Path, default=None)
     themes_parser.add_argument("--run-jev", action="store_true")
     themes_parser.add_argument("--output", type=Path, default=None)

@@ -379,6 +379,7 @@ class _MergedCommitFile:
     churn_lines: int
     session_id: str
     touched_test_files: frozenset[str]
+    target_symbols: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,6 +523,7 @@ def _index_commits_by_file(
         key = (commit.project_bucket, commit.file_path, commit.commit_sha)
         epoch = parse_timestamp_utc(commit.commit_ts)
         tests = frozenset(tests_by_commit.get((commit.project_bucket, commit.commit_sha), ()))
+        targets = frozenset((commit.qualified_name,)) if commit.qualified_name else frozenset()
         existing = merged.get(key)
         if existing is None:
             merged[key] = _MergedCommitFile(
@@ -531,6 +533,7 @@ def _index_commits_by_file(
                 churn_lines=commit.churn_lines,
                 session_id=commit.session_id,
                 touched_test_files=tests,
+                target_symbols=targets,
             )
         else:
             merged[key] = _MergedCommitFile(
@@ -540,6 +543,11 @@ def _index_commits_by_file(
                 churn_lines=commit.churn_lines if commit.churn_lines > 0 else existing.churn_lines,
                 session_id=existing.session_id or commit.session_id,
                 touched_test_files=existing.touched_test_files | tests,
+                target_symbols=(
+                    existing.target_symbols | targets
+                    if existing.target_symbols and targets
+                    else frozenset()
+                ),
             )
 
     by_file: dict[tuple[str, str], list[_MergedCommitFile]] = defaultdict(list)
@@ -633,6 +641,7 @@ def _compute_window_counts(
         item
         for item in _slice_forward(indexes.commits_by_file.get(file_key), commit_epoch, end_epoch)
         if item.commit_sha != entity.commit_sha
+        and (not item.target_symbols or entity.qualified_name in item.target_symbols)
     ]
 
     counts = {
