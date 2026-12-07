@@ -305,6 +305,34 @@ FORMAT JSONEachRow
 """
 
 
+def _mark_spawned_child_tasks(
+    run: facts.SqlRunner, db: str, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    codex = _HARNESS_GROUPS["codex"]
+    if not any(row.get("harness") in codex for row in rows):
+        return rows
+    child = "coalesce(nullIf(attrs_string['receiver_thread_id'], ''), "
+    spawns = _query_rows(
+        run,
+        f"SELECT DISTINCT harness, {child}attrs_string['target_thread_id']) AS child_session_id "
+        f"FROM {db}.logs WHERE harness IN ({', '.join(map(facts.sql_string, codex))}) "
+        "AND event_name = 'codex.agent_communication' AND attrs_string['kind'] = 'spawn' "
+        "AND attrs_string['sender_thread_id'] NOT IN ('', child_session_id) "
+        "AND child_session_id != '' FORMAT JSONEachRow",
+    )
+    children = {(s.get("harness"), s.get("child_session_id")) for s in spawns}
+    for row in rows:
+        if (row.get("harness"), row.get("session_id")) in children:
+            row["is_subagent"] = 1
+    return rows
+
+
+def _observation_date(as_of: dt.date | None, until: str | None) -> dt.date:
+    if as_of is not None or not until:
+        return as_of or dt.datetime.now(dt.UTC).date()
+    return dt.datetime.fromtimestamp(parse_timestamp_utc(until), dt.UTC).date()
+
+
 def _theme_sidecar_judges(
     run: facts.SqlRunner,
     spec: _ThemeFilterSpec,
@@ -772,7 +800,9 @@ def theme_packets(  # noqa: PLR0913
         hygiene=hygiene,
     )
     _hygiene_clause(spec)
-    tasks_by_bucket = _group_rows_by_bucket(_theme_task_rows(run, spec, bucket))
+    tasks_by_bucket = _group_rows_by_bucket(
+        _mark_spawned_child_tasks(run, db, _theme_task_rows(run, spec, bucket))
+    )
     tools_by_bucket = _group_rows_by_bucket(_query_rows(run, _theme_tools_sql(spec, bucket)))
     judges_by_bucket, judge_caveats = _theme_sidecar_judges(run, spec, bucket)
     audits_by_bucket = _theme_telemetry_audit(run, spec, bucket)
@@ -793,7 +823,7 @@ def theme_packets(  # noqa: PLR0913
     if bucket and not bucket_names:
         bucket_names.add(bucket)
 
-    observation_date = as_of or dt.datetime.now(dt.UTC).date()
+    observation_date = _observation_date(as_of, until)
     ctx = _ThemeBuildContext(
         windows_meta={
             "days": days,
