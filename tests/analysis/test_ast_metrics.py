@@ -474,6 +474,35 @@ def test_body_hash_detects_metric_preserving_edits_and_ignores_line_shifts() -> 
 
 
 @pytest.mark.parametrize(
+    ("before", "after", "name"),
+    [
+        ("def handler():\n    return 1\n", "@route\ndef handler():\n    return 1\n", "handler"),
+        ("@route\ndef handler():\n    return 1\n", "def handler():\n    return 1\n", "handler"),
+        (
+            '@route("/old")\ndef handler():\n    return 1\n',
+            '@route("/new")\ndef handler():\n    return 1\n',
+            "handler",
+        ),
+        (
+            "class Api:\n    @cache\n    def get(self):\n        return 1\n",
+            "class Api:\n    @auth\n    def get(self):\n        return 1\n",
+            "Api.get",
+        ),
+        (
+            "class Api:\n    def get(self):\n        return 1\n",
+            "@dataclass\nclass Api:\n    def get(self):\n        return 1\n",
+            "Api",
+        ),
+    ],
+)
+def test_python_decorator_only_changes_produce_deltas(before: str, after: str, name: str) -> None:
+    deltas = diff_file_snapshots(
+        analyze_source("src/api.py", before), analyze_source("src/api.py", after)
+    )
+    assert name in {d.qualified_name for d in deltas}
+
+
+@pytest.mark.parametrize(
     ("path", "template", "name", "end_line"),
     [
         (

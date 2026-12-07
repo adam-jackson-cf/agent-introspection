@@ -594,6 +594,15 @@ def _py_comment_type_escapes(lines: Sequence[str], start: int, end: int) -> int:
     return sum(1 for line in sliced if _PY_TYPE_ESCAPE_COMMENT.search(line))
 
 
+def _py_decorated_fingerprint(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+    lines: Sequence[str],
+    end: int,
+) -> str:
+    first = min((dec.lineno for dec in node.decorator_list), default=node.lineno)
+    return _source_fingerprint(lines[first - 1 : end])
+
+
 def _py_function_metrics(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     lines: Sequence[str],
@@ -622,7 +631,7 @@ def _py_function_metrics(
         type_escapes=walker.type_escapes + comment_escapes,
         swallowed_catches=walker.swallowed_catches,
         is_exported=not node.name.startswith("_"),
-        body_hash=_source_fingerprint(raw_slice),
+        body_hash=_py_decorated_fingerprint(node, lines, end),
     )
 
 
@@ -671,7 +680,7 @@ def _py_class_metrics(
         swallowed_catches=class_swallowed,
         is_exported=not node.name.startswith("_"),
         method_count=len(methods),
-        body_hash=_source_fingerprint(raw_slice),
+        body_hash=_py_decorated_fingerprint(node, lines, end),
     )
     return cls_sym, methods
 

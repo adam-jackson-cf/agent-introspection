@@ -12,7 +12,7 @@ from agent_introspection import facts
 from agent_introspection.analysis import extract_bridges, extract_sources
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_EXTRACT_ROW_LIMIT = 20_000
+_EXTRACT_PAGE_ROWS = 20_000
 
 
 def _validate_db(database: str) -> str:
@@ -30,6 +30,29 @@ def _validate_positive(name: str, value: int) -> int:
 def _query_rows(run: facts.SqlRunner, sql: str) -> list[dict[str, Any]]:
     raw = run(sql)
     return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def _cursor_clause(columns: str, after: Sequence[str]) -> str:
+    if not after:
+        return ""
+    cursor = ", ".join(facts.sql_string(value) for value in after)
+    return f" AND ({columns}) > ({cursor})"
+
+
+def _paged_rows(
+    run: facts.SqlRunner,
+    build_sql: Callable[[Sequence[str]], str],
+    cursor_keys: Sequence[str],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    after: tuple[str, ...] = ()
+    while True:
+        page = _query_rows(run, build_sql(after))
+        rows.extend(page)
+        if len(page) < _EXTRACT_PAGE_ROWS:
+            return rows
+        last = page[-1]
+        after = tuple(str(last.get(key) or "") for key in cursor_keys)
 
 
 def _date_bounds_clause(ts_col: str, since: str | None, until: str | None) -> str:
@@ -51,7 +74,18 @@ def _map_tool_failure_kind(action_kind: str, error_category: str) -> str:
     return "tool_failure"
 
 
-def _task_provenance_sql(db: str, bucket_lit: str, since: str | None, until: str | None) -> str:
+_TASK_CURSOR_KEYS = ("cursor_ts", "task_id", "harness", "session_id")
+_WINDOW_CURSOR_KEYS = ("session_id",)
+_FAILURE_CURSOR_KEYS = ("cursor_ts", "session_id", "call_id", "file_path")
+
+
+def _task_provenance_sql(
+    db: str,
+    bucket_lit: str,
+    since: str | None,
+    until: str | None,
+    after: Sequence[str],
+) -> str:
     clauses: list[str] = []
     if since:
         lit = facts.sql_string(since)
@@ -60,9 +94,12 @@ def _task_provenance_sql(db: str, bucket_lit: str, since: str | None, until: str
         lit = facts.sql_string(until)
         clauses.append(f"t.start_ts <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
     bounds = "".join(f" AND {clause}" for clause in clauses)
+    bounds += _cursor_clause("toString(t.start_ts), t.task_id, t.harness, t.session_id", after)
     return f"""
 SELECT
     t.session_id AS session_id,
+    t.task_id AS task_id,
+    toString(t.start_ts) AS cursor_ts,
     formatDateTime(t.start_ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS start_ts,
     formatDateTime(t.end_ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS end_ts,
     t.harness AS harness,
@@ -72,8 +109,8 @@ SELECT
     t.corrected_next AS corrected_next
 FROM {db}.task_diagnostics_snapshot AS t
 WHERE t.project_bucket = {bucket_lit} AND t.session_id != ''{bounds}
-ORDER BY t.start_ts ASC
-LIMIT {_EXTRACT_ROW_LIMIT}
+ORDER BY cursor_ts ASC, task_id ASC, harness ASC, session_id ASC
+LIMIT {_EXTRACT_PAGE_ROWS}
 FORMAT JSONEachRow
 """
 
@@ -201,7 +238,10 @@ def _fetch_extract_clickhouse(
     bucket_lit = facts.sql_string(project_bucket)
     bounds = _date_bounds_clause("ts", since, until)
     failure_bounds = _date_bounds_clause("t.ts", since, until)
-    window_sql = f"""
+
+    def window_sql(after: Sequence[str]) -> str:
+        cursor = _cursor_clause("session_id", after)
+        return f"""
 SELECT
     session_id,
     formatDateTime(min(ts), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS start_ts,
@@ -209,15 +249,20 @@ SELECT
     groupUniqArrayIf(target, action_kind = 'mutate_edit' AND target != '') AS edited_files
 FROM {db}.tool_calls_snapshot
 LEFT ARRAY JOIN targets AS target
-WHERE project_bucket = {bucket_lit} AND session_id != ''{bounds}
+WHERE project_bucket = {bucket_lit} AND session_id != ''{bounds}{cursor}
 GROUP BY session_id
-ORDER BY start_ts ASC
-LIMIT {_EXTRACT_ROW_LIMIT}
+ORDER BY session_id ASC
+LIMIT {_EXTRACT_PAGE_ROWS}
 FORMAT JSONEachRow
 """
-    failure_sql = f"""
+
+    def failure_sql(after: Sequence[str]) -> str:
+        cursor = _cursor_clause("toString(t.ts), t.session_id, toString(t.call_id), target", after)
+        return f"""
 SELECT
     t.session_id AS session_id,
+    toString(t.ts) AS cursor_ts,
+    toString(t.call_id) AS call_id,
     formatDateTime(t.ts, '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS ts,
     target AS file_path,
     t.action_kind AS action_kind,
@@ -226,21 +271,27 @@ SELECT
 FROM {db}.tool_calls_snapshot AS t
 LEFT ARRAY JOIN targets AS target
 WHERE t.project_bucket = {bucket_lit}
-    AND t.outcome != 'succeeded'{failure_bounds}
-ORDER BY t.ts ASC
-LIMIT {_EXTRACT_ROW_LIMIT}
+    AND t.outcome != 'succeeded'{failure_bounds}{cursor}
+ORDER BY cursor_ts ASC, session_id ASC, call_id ASC, file_path ASC
+LIMIT {_EXTRACT_PAGE_ROWS}
 FORMAT JSONEachRow
 """
+
     try:
-        win_rows = _query_rows(run, window_sql)
-        fail_rows = _query_rows(run, failure_sql)
-        task_rows = _query_rows(run, _task_provenance_sql(db, bucket_lit, since, until))
+        win_rows = _paged_rows(run, window_sql, _WINDOW_CURSOR_KEYS)
+        fail_rows = _paged_rows(run, failure_sql, _FAILURE_CURSOR_KEYS)
+        task_rows = _paged_rows(
+            run,
+            lambda after: _task_provenance_sql(db, bucket_lit, since, until, after),
+            _TASK_CURSOR_KEYS,
+        )
     except (facts.FactsError, OSError, RuntimeError) as exc:
         caveat = {
             "code": "clickhouse_unavailable",
             "message": extract_sources.sanitize_text(f"ClickHouse enrichment skipped: {exc}"),
         }
         return [], [], [], False, [caveat]
+    win_rows.sort(key=lambda row: (str(row.get("start_ts") or ""), str(row.get("session_id"))))
     edited_by_session = _session_edited_files(win_rows)
     telemetry_events, unknown_outcomes, unattributed_targetless = _build_failure_telemetry(
         fail_rows, edited_by_session, project_bucket
