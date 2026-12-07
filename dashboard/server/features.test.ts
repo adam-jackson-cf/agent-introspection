@@ -85,4 +85,29 @@ describe("experimental features", () => {
     expect(on["comparisons"]).toEqual([]);
     expect(on["baseline_daily"]).toBeDefined();
   });
+
+  test("Actions ignores bucket filters so telemetry and unbucketed workflow records share one scope", async () => {
+    const bound: Record<string, string>[] = [];
+    const query: Query = async (sql, params) => {
+      if (params && sql.includes("AS failures_rate")) bound.push(params);
+      return registryRows(withOutcomes(), sql);
+    };
+    const app = createApp({
+      query,
+      workflow: () => ({}),
+      features: { intervention_outcomes: true },
+    });
+    const response = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=interventions&start=${START}&end=${END}&harness=&project_bucket=repo-a&bucket_class=code_repo`,
+        { headers: HOST },
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(bound).not.toHaveLength(0);
+    for (const params of bound) {
+      expect(params["project_bucket"]).toBe("");
+      expect(params["bucket_class"]).toBe("");
+    }
+  });
 });

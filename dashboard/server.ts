@@ -5,6 +5,7 @@ import {
   LONG_RANGE_VIEWS,
   PAGE_PATHS,
   VIEW_IDS,
+  UNBUCKETED_VIEWS,
   WINDOW_MODES,
   snapToUtcDays,
   type BucketClass,
@@ -203,6 +204,11 @@ export function parseFilters(
   if (extra instanceof Response) return extra;
   return { ...range, harness, ...extra };
 }
+
+const viewScope = (id: ViewId, filters: Filters): Filters =>
+  UNBUCKETED_VIEWS.has(id)
+    ? { ...filters, project_bucket: undefined, bucket_class: undefined }
+    : filters;
 
 const toClickHouseTs = (iso: string): string =>
   iso.replace("T", " ").replace("Z", "");
@@ -406,7 +412,7 @@ export function createApp(
 
   async function loadStandardView(
     id: Exclude<ViewId, "pipeline">,
-    filters: Filters,
+    requested: Filters,
     withinSnapshots: boolean,
   ): Promise<{
     data: Record<string, Row[]>;
@@ -414,6 +420,7 @@ export function createApp(
     asOf: Promise<ViewResponse["asOf"]>;
     verdict?: OverviewVerdict;
   }> {
+    const filters = viewScope(id, requested);
     const queries = queriesFor(id, filters, features);
     const useSnapshots = withinSnapshots || ROLLUP_VIEWS.has(id);
     const bound = params(filters, queries);
