@@ -1967,6 +1967,58 @@ def test_extract_late_starting_and_stale_capture_clamps_window_and_cutoff(tmp_pa
     assert {"telemetry_coverage_gap", "telemetry_capture_stale"} <= caveat_codes
 
 
+def test_themes_excludes_fault_windows_beyond_stale_telemetry_capture(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "stale-themes-repo"
+    repo_dir.mkdir()
+    commit_ts = "2026-10-15T10:00:00Z"
+
+    def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "project_bucket": "coverage-repo",
+            "repo_path": str(repo_dir),
+            "commit_count": 1,
+            "cochange_edges": 0,
+            "commits": [_coverage_commit("c_oct15", commit_ts)],
+            "symbol_deltas": [_coverage_symbol("c_oct15", commit_ts)],
+            "test_deltas": [],
+        }
+
+    def fake_ch(sql: str) -> str:
+        if "AS first_ts" in sql:
+            return _jsonl([
+                {
+                    "row_count": 42,
+                    "first_ts": "2026-09-15T00:00:00Z",
+                    "last_ts": "2026-10-20T00:00:00Z",
+                }
+            ])
+        return ""
+
+    out = study.extract(
+        repo_dir,
+        bucket="coverage-repo",
+        run=fake_ch,
+        deps=study.ExtractDeps(
+            git_extractor=fake_git_extract,
+            ae18_extractor=lambda *_a, **_kw: ((), ()),
+            now_fn=lambda: 1793923200.0,
+        ),
+    )
+    assert out["fault_linkage"]["observation_cutoff"] == "2026-11-06T00:00:00Z"
+    assert out["fault_linkage"]["summary"]["overall"]["windows"]["7d"]["eligible_entities"] == 0
+
+    themed = study.theme_packets(
+        lambda _sql: "", bucket="coverage-repo", theme_ids=("TH-08",), extract_data=out
+    )
+    fault_table = themed["packets"]["coverage-repo"][0]["deterministic_tables"][
+        "fault_linkage_and_ratcheting"
+    ]
+    assert fault_table["observation_cutoff"] == "2026-10-20T00:00:00Z"
+    assert fault_table["eligible_7d_entities"] == 0
+    assert fault_table["excluded_7d_entities"] == 1
+    assert fault_table["fault_7d_rate"] is None
+
+
 def _sanitized_git_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
