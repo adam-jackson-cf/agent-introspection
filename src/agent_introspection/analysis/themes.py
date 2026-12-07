@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import statistics
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -230,7 +231,7 @@ class ThemePacket:
         }
 
 
-def make_trend_gate(window_mode: str) -> TrendGateFn:
+def make_trend_gate(window_mode: str, *, as_of: dt.date | None = None) -> TrendGateFn:
     """Build an AE-19 TrendGateFn backed by ``analysis.trends.classify_trend``."""
 
     def _gate(
@@ -249,6 +250,7 @@ def make_trend_gate(window_mode: str) -> TrendGateFn:
             recent_days=recent_days,
             prior_days=baseline_days,
             regime_markers=regime_markers,
+            as_of=as_of,
         )
 
     return _gate

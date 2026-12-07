@@ -1667,7 +1667,16 @@ def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
                 "file_path": "small.py",
                 "action_kind": "verify",
                 "error_category": "test_or_lint",
-            }
+                "outcome": "failed",
+            },
+            {
+                "session_id": "sess-1",
+                "ts": "2026-11-01T12:30:00Z",
+                "file_path": "big.py",
+                "action_kind": "verify",
+                "error_category": "",
+                "outcome": "unknown",
+            },
         ])
 
     def fake_git_extract(*_a: Any, **_kw: Any) -> dict[str, Any]:
@@ -1770,8 +1779,12 @@ def test_extract_clickhouse_queries_expand_targets_array_and_per_file_churn(
 
     records_by_file = {rec["file_path"]: rec for rec in out["fault_linkage"]["records"]}
     assert records_by_file["small.py"]["windows"]["24h"]["verify_failures"] == 1
+    assert records_by_file["big.py"]["windows"]["24h"]["verify_failures"] == 0
+    assert records_by_file["big.py"]["windows"]["24h"]["tool_failures"] == 0
     assert records_by_file["small.py"]["windows"]["7d"]["rework_churn_lines"] == 2
     assert records_by_file["big.py"]["windows"]["7d"]["rework_churn_lines"] == 120
+    unknown_caveat = next(c for c in out["caveats"] if c["code"] == "unknown_tool_outcomes")
+    assert unknown_caveat["message"].startswith("1 tool call target(s)")
 
 
 def test_themes_handles_missing_provenance_and_fractional_th09_end_to_end() -> None:
@@ -1830,6 +1843,39 @@ def test_themes_handles_missing_provenance_and_fractional_th09_end_to_end() -> N
     assert th12_cov["v2_labelled_tasks"] is None
     assert th12_cov["v2_coverage_rate"] is None
     assert any(c["code"] == "missing_classifier_provenance" for c in by_id["TH-12"]["data_caveats"])
+
+
+def test_themes_calendar_windows_end_at_observation_date_for_inactive_projects() -> None:
+    import datetime as dt
+
+    origin = dt.date(2026, 10, 1)
+    rows = [
+        {
+            "session_id": f"s-{day_idx}",
+            "task_id": f"t-{day_idx}-{slot}",
+            "start_ts": f"{(origin + dt.timedelta(days=day_idx)).isoformat()} 10:0{slot}:00",
+            "project_bucket": "dormant-app",
+            "bucket_class": "code_repo",
+            "errored": 1 if slot == 0 else 0,
+            "tool_calls": 4,
+        }
+        for day_idx in range(34)
+        for slot in range(2)
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return _jsonl(rows)
+        return ""
+
+    def th04_route(as_of: dt.date) -> tuple[str, str]:
+        res = study.theme_packets(fake_run, bucket="dormant-app", theme_ids=("TH-04",), as_of=as_of)
+        assert res["windows"]["as_of"] == as_of.isoformat()
+        gate = res["packets"]["dormant-app"][0]["ae19_gate"]
+        return str(gate["trend_state"]), str(gate["priority_route"])
+
+    assert th04_route(dt.date(2026, 11, 3))[0] == "persistent_flat"
+    assert th04_route(dt.date(2026, 12, 7)) == ("insufficient_history", "hold_low_n")
 
 
 def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(tmp_path: Path) -> None:
@@ -1918,6 +1964,7 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(tmp_pa
                 "file_path": "~/Projects/work/demo-repo/src/app.py",
                 "action_kind": "verify",
                 "error_category": "test_or_lint",
+                "outcome": "failed",
             },
             {
                 "session_id": "sess-in",
@@ -1925,6 +1972,7 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(tmp_pa
                 "file_path": str(repo_dir / "lib" / "util.py"),
                 "action_kind": "mutate_edit",
                 "error_category": "edit_mismatch",
+                "outcome": "failed",
             },
             {
                 "session_id": "sess-in",
@@ -1932,6 +1980,7 @@ def test_extract_normalizes_telemetry_paths_and_scopes_bridges_with_until(tmp_pa
                 "file_path": "~/Projects/work/other-repo/src/app.py",
                 "action_kind": "verify",
                 "error_category": "test_or_lint",
+                "outcome": "failed",
             },
         ])
 

@@ -455,3 +455,13 @@ def test_pca_q_mewma_reports_missing_observations() -> None:
     res = stats.pca_q_mewma_detect(base, [])
     assert res["status"] == "insufficient_observations"
     assert res["triggered"] is False
+
+
+def test_pca_q_mewma_false_alerts_stay_rare_over_long_observation_horizons() -> None:
+    triggered = 0
+    for seed in range(8):
+        rng = random.Random(1000 + seed)
+        base = [[rng.gauss(0.0, 1.0) for _ in range(8)] for _ in range(400)]
+        obs = [[rng.gauss(0.0, 1.0) for _ in range(8)] for _ in range(2000)]
+        triggered += stats.pca_q_mewma_detect(base, obs)["triggered"]
+    assert triggered <= 1

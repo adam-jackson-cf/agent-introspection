@@ -367,7 +367,7 @@ def _build_th03(
     err_counts: Counter[str] = Counter()
     if bucket.tool_calls:
         for call in bucket.tool_calls:
-            if str(call.get("outcome", "")) != "succeeded":
+            if str(call.get("outcome", "")) == "failed":
                 err_counts[str(call.get("error_category") or "other_error")] += 1
     else:
         for task in bucket.tasks:
@@ -399,6 +399,9 @@ def _build_th03(
     ]
     tables = {
         "error_category_pareto": pareto,
+        "unknown_outcome_calls": sum(
+            1 for call in bucket.tool_calls if str(call.get("outcome", "")) == "unknown"
+        ),
         "retry_and_burst_metrics": {
             "total_tool_calls": sum(_int(t.get("tool_calls")) for t in bucket.tasks),
             "failed_tool_calls": sum(_int(t.get("failed_tool_calls")) for t in bucket.tasks),
@@ -991,7 +994,7 @@ def _build_th11(
     )
     if bucket.tool_calls:
         for call in bucket.tool_calls:
-            if str(call.get("outcome", "")) != "succeeded":
+            if str(call.get("outcome", "")) == "failed":
                 cat = _normalize_env_category(str(call.get("error_category") or ""))
                 if cat is not None:
                     counts[cat] += 1

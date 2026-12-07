@@ -782,3 +782,29 @@ def test_th08_without_fault_linkages_does_not_trend_on_task_errors() -> None:
     assert gate["trend_state"] == "insufficient_history"
     assert gate["active_days"] == 0
     assert gate["priority_route"] != "replicate_lever_no_fix"
+
+
+def test_unknown_tool_outcomes_are_not_counted_as_failures() -> None:
+    bucket = {
+        "project_bucket": "demo",
+        "tool_calls": [
+            {"outcome": "unknown", "error_category": "env_missing"},
+            {"outcome": "unknown", "error_category": ""},
+            {"outcome": "failed", "error_category": "env_missing"},
+            {"outcome": "succeeded", "error_category": ""},
+        ],
+    }
+    packets = {
+        p["theme_id"]: p
+        for p in themes.build_bucket_theme_packets(bucket, theme_ids=("TH-03", "TH-11"))
+    }
+    th03 = packets["TH-03"]["deterministic_tables"]
+    assert th03["error_category_pareto"] == [
+        {"error_category": "env_missing", "count": 1, "share": 1.0}
+    ]
+    assert th03["unknown_outcome_calls"] == 2
+    env_counts = {
+        row["category"]: row["count"]
+        for row in packets["TH-11"]["deterministic_tables"]["env_error_breakdown"]
+    }
+    assert env_counts["env_missing"] == 1

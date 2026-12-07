@@ -751,17 +751,25 @@ def _score_observed(
     }
 
 
+_MIN_ALERT_HORIZON = 10
+_MIN_STEP_ALPHA = 1e-9
+
+
+def _step_alpha(alpha: float, horizon: int) -> float:
+    chart_steps = 2 * max(_MIN_ALERT_HORIZON, horizon)
+    return max(_MIN_STEP_ALPHA, alpha / chart_steps)
+
+
 def _fit_pca_mewma_model(
     z_base: list[list[float]],
     active_cols: list[int],
     lam: float,
     variance_explained: float,
-    alpha: float,
+    alpha_step: float,
 ) -> _PcaMewmaModel:
     cov = _sample_covariance(z_base)
     eigenvalues, eigenvectors = _jacobi_eigen(cov)
     n_components = _select_pc_count(eigenvalues, variance_explained)
-    alpha_step = max(1e-7, alpha / 10.0)
     q_ucl = _jackson_mudholkar_ucl(
         eigenvalues[n_components:], len(z_base), n_components, alpha_step
     )
@@ -810,7 +818,9 @@ def pca_q_mewma_detect(  # noqa: PLR0913
     if not active_cols:
         return _merge_constant_shifts(_insufficient_pca_result(), shifts)
 
-    model = _fit_pca_mewma_model(z_base, active_cols, lam, variance_explained, alpha)
+    model = _fit_pca_mewma_model(
+        z_base, active_cols, lam, variance_explained, _step_alpha(alpha, len(clean_obs))
+    )
     result = _score_observed(z_obs, model)
     if not clean_obs:
         result["status"] = "insufficient_observations"
