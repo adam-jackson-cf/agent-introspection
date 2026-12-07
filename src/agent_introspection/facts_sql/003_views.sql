@@ -1152,7 +1152,7 @@ GROUP BY hc_producer, hc_tool_use_id;
 
 CREATE OR REPLACE VIEW introspection.tool_calls AS
 SELECT
-    * EXCEPT (stored_signature, stored_hash, windowed_signature),
+    tc.* EXCEPT (stored_signature, stored_hash, windowed_signature),
     multiIf(
         lower(tool) IN ('bash', 'exec_command', 'exec', 'shell', 'local_shell', 'write_stdin', 'run', 'js', 'run_command'), 'shell',
         lower(tool) IN ('read', 'read_file', 'view_file', 'view_image', 'lsp', 'lsp_evidence_bind'), 'read',
@@ -1237,15 +1237,15 @@ SELECT
             tool_family IN ('mcp', 'web'), 'mcp_or_web',
             coalesce(exit_code, -1) IN (124, 137)
                 OR match(failure_signature, '(?i)(timed out|timeout|deadline exceeded|killed|out of memory|oom|sigkill|sigterm)'), 'timeout_oom',
-            match(failure_signature, '(?i)(no such file|enoent|file not found|filenotfounderror|does not exist|not a directory|cannot find path|path not found)')
-                OR (tool_family IN ('read', 'search') AND match(failure_signature, '(?i)(not found)')), 'path_not_found',
-            coalesce(exit_code, -1) = 127
-                OR match(failure_signature, '(?i)(command not found|modulenotfounderror|no module named|cannot find module|cannot find package|connection refused|econnrefused|worktree|lockfile|not installed|executable file not found|missing api key|environment variable)'), 'env_missing',
-            match(failure_signature, '(?i)(error ts[0-9]{4}|ts[0-9]{4}:|error\\[e[0-9]{4}\\]|cannot compile|failed to compile|compilation failed|build failed|eaddrinuse|address already in use|syntaxerror|alembic|migration failed|unresolved import|cannot resolve)')
+            match(failure_signature, '(?i)(error ts([0-9]{4}|n)|ts([0-9]{4}|n):|error\\[e([0-9]{4}|n)\\]|cannot compile|failed to compile|compilation failed|build failed|eaddrinuse|address already in use|syntaxerror|alembic|migration failed|unresolved import|cannot resolve)')
                 OR (
                     command_head IN ('tsc', 'vite', 'bun', 'cargo', 'go', 'alembic', 'webpack', 'esbuild', 'rollup', 'docker')
                     AND match(failure_signature, '(?i)(build|compile|type error|typecheck|bundle|syntax|cannot find name|property .* does not exist)')
                 ), 'build_compile',
+            match(failure_signature, '(?i)(no such file|enoent|file not found|filenotfounderror|does not exist|not a directory|cannot find path|path not found)')
+                OR (tool_family IN ('read', 'search') AND match(failure_signature, '(?i)(not found)')), 'path_not_found',
+            coalesce(exit_code, -1) = 127
+                OR match(failure_signature, '(?i)(command not found|modulenotfounderror|no module named|cannot find module|cannot find package|connection refused|econnrefused|worktree|lockfile|not installed|executable file not found|missing api key|environment variable)'), 'env_missing',
             match(failure_signature, '(?i)(traceback|typeerror|keyerror|attributeerror|jsondecodeerror|assertionerror|referenceerror|valueerror|nameerror|importerror|runtimeerror|indexerror|zerodivisionerror|panic:|invalid tool arguments|malformed json|schema validation|unexpected token|unhandled rejection)'), 'runtime_or_syntax',
             match(failure_signature, '(?i)(unrecognized arguments|unknown flag|invalid option|unknown option|usage:|unknown command|unknown subcommand|missing required argument|too few arguments)'), 'cli_usage',
             'other_error'
@@ -1253,17 +1253,19 @@ SELECT
     ) AS error_category,
     toLowCardinality(
         arrayMap(
-            (pb_wd, pb_tb, pb_rk) -> multiIf(
+            (pb_wd, pb_tb, pb_rk, pb_sb) -> multiIf(
                 pb_wd != '' AND NOT startsWith(pb_wd, 'scratch:'), pb_wd,
                 arrayFirst(b -> NOT startsWith(b, 'scratch:'), pb_tb) != '', arrayFirst(b -> NOT startsWith(b, 'scratch:'), pb_tb),
                 pb_wd != '', pb_wd,
                 arrayElement(pb_tb, 1) != '', arrayElement(pb_tb, 1),
                 pb_rk != '', pb_rk,
+                pb_sb != '' AND pb_sb != 'unattributed', pb_sb,
                 'unattributed'
             ),
             [{pb_tool_workdir}],
             [arrayFilter(b -> b != '', arrayMap(pb_t_elem -> {pb_tool_target_elem}, targets))],
-            [{pb_tool_repo_key}]
+            [{pb_tool_repo_key}],
+            [coalesce(sb.sb_project_bucket, '')]
         )[1]
     ) AS project_bucket,
     {pb_bucket_class_tool} AS bucket_class
@@ -1494,7 +1496,13 @@ FROM (
     ) AS r ON r.root_trace = trace_id
     WHERE harness = 'antigravity-cli' AND name LIKE 'execute_tool %'
 )
-);
+) AS tc
+LEFT JOIN (
+    SELECT
+        session_id AS sb_session_id,
+        project_bucket AS sb_project_bucket
+    FROM introspection.session_buckets
+) AS sb ON sb.sb_session_id = tc.session_id;
 
 CREATE OR REPLACE VIEW introspection.user_signals AS
 WITH codex_turn_sessions AS (
@@ -1647,34 +1655,11 @@ SELECT
         OR lower(attrs_string['outcome']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
         OR lower(attrs_string['verdict']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
     ) AS non_noop_fired
+-- Note: codex.guardian_probe_comparison is intentionally excluded at load time in
+-- select_logs.sql (sanitization policy, commit 4585129), so sidecar_judges only
+-- projects loaded span-level sidecar judge invocations.
 FROM introspection.spans FINAL
 WHERE name LIKE 'Advisor:%'
     OR name LIKE 'invoke_agent Advisor:%'
     OR name LIKE 'judgment %'
-    OR name = 'execute_tool advise'
-UNION ALL
-SELECT
-    harness,
-    coalesce(nullIf(attrs_string['conversation.id'], ''), attrs_string['thread.id']) AS session_id,
-    trace_id,
-    ts,
-    toLowCardinality('codex.guardian_probe_comparison') AS judge_kind,
-    if(
-        mapContains(attrs_number, 'duration_ms'),
-        greatest(0.0, attrs_number['duration_ms'] / 1000.0),
-        greatest(0.0, toFloat64OrZero(attrs_string['duration_ms']) / 1000.0)
-    ) AS duration_seconds,
-    if(
-        mapContains(attrs_number, 'cost_usd'),
-        greatest(0.0, attrs_number['cost_usd']),
-        toFloat64(0.0)
-    ) AS cost_usd,
-    toUInt8(
-        attrs_bool['diverged']
-        OR attrs_bool['blocked']
-        OR attrs_bool['fired']
-        OR lower(attrs_string['decision']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'agree', 'match')
-        OR lower(attrs_string['outcome']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'agree', 'match')
-    ) AS non_noop_fired
-FROM introspection.logs FINAL
-WHERE event_name = 'codex.guardian_probe_comparison';
+    OR name = 'execute_tool advise';

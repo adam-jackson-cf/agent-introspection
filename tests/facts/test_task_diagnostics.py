@@ -1006,6 +1006,19 @@ def test_task_failure_episodes_stays_open_across_unknown_tool_outcomes() -> None
     assert "lagInFrame" not in ep_block
 
 
+def test_tool_calls_falls_back_to_session_buckets_and_matches_n_normalized_compiler_codes() -> None:
+    sql = _view_sql("003_views.sql", "tool_calls")
+    assert "FROM introspection.session_buckets" in sql
+    assert "coalesce(sb.sb_project_bucket, '')" in sql
+    assert "error ts([0-9]{4}|n)" in sql
+    assert r"error\\[e([0-9]{4}|n)\\]" in sql
+
+
+def test_sidecar_judges_respects_guardian_probe_sanitization_exclusion() -> None:
+    sql = _view_sql("003_views.sql", "sidecar_judges")
+    assert "event_name = 'codex.guardian_probe_comparison'" not in sql
+
+
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
 
 
@@ -2240,17 +2253,17 @@ def _eval_error_category(err_block: str, case: _ErrCase) -> str:
             "timeout_oom",
             ec in (124, 137) or bool(_pat("timeout_oom", "mcp_or_web").search(case.sig)),
         ),
+        ("build_compile", bool(_pat("build_compile", "timeout_oom").search(case.sig))),
         (
             "path_not_found",
-            bool(_pat("path_not_found", "timeout_oom").search(case.sig))
+            bool(_pat("path_not_found", "build_compile").search(case.sig))
             or (
                 case.tool_family in ("read", "search")
                 and bool(re.search(r"(?i)(not found)", case.sig))
             ),
         ),
         ("env_missing", ec == 127 or bool(_pat("env_missing", "path_not_found").search(case.sig))),
-        ("build_compile", bool(_pat("build_compile", "env_missing").search(case.sig))),
-        ("runtime_or_syntax", bool(_pat("runtime_or_syntax", "build_compile").search(case.sig))),
+        ("runtime_or_syntax", bool(_pat("runtime_or_syntax", "env_missing").search(case.sig))),
         ("cli_usage", bool(_pat("cli_usage", "runtime_or_syntax").search(case.sig))),
     )
     return next((name for name, matched in checks if matched), "other_error")
@@ -2268,7 +2281,9 @@ def _eval_error_category(err_block: str, case: _ErrCase) -> str:
         (_ErrCase("Connection refused (ECONNREFUSED)"), "env_missing"),
         (_ErrCase("zsh: command not found: foo", exit_code=127), "env_missing"),
         (_ErrCase("src/a.ts(4,1): error TS2345: Argument of type", exit_code=2), "build_compile"),
+        (_ErrCase("error TSN: Property foo does not exist", exit_code=2), "build_compile"),
         (_ErrCase("error[E0308]: mismatched types"), "build_compile"),
+        (_ErrCase("error[EN]: mismatched types"), "build_compile"),
         (_ErrCase("Error: listen EADDRINUSE: address already in use"), "build_compile"),
         (_ErrCase("SyntaxError: invalid syntax"), "build_compile"),
         (_ErrCase("Traceback (most recent call last): TypeError: bad"), "runtime_or_syntax"),
@@ -2786,9 +2801,16 @@ def _seed_v2_codex_scenario(ds: _SyntheticDataset, t_cx: datetime) -> None:
             harness="codex-app-server",
             ts=t_cx + timedelta(seconds=15),
             trace_id=tr_cx_shared,
-            event_name="codex.guardian_probe_comparison",
-            attrs_string={"conversation.id": "sess-v2-cx", "decision": "diverged"},
-            attrs_number={"duration_ms": 1200.0, "cost_usd": 0.03},
+            event_name="codex.tool_result",
+            attrs_string={
+                "conversation.id": "sess-v2-cx",
+                "call_id": "cx-call-n-ts",
+                "tool_name": "exec_command",
+                "success": "false",
+                "x.command_head": "node",
+                "x.failure_signature": "error TSN: Property foo does not exist",
+            },
+            attrs_number={"duration_ms": 200.0, "x.exit_code": 1.0},
         )
     )
 
@@ -2849,9 +2871,9 @@ def _assert_v2_codex_judges_and_tools(
     assert float(cx2["cost_usd"]) == pytest.approx(0.0425, abs=1e-4)
     assert float(cx2["subagent_cost_usd"]) == pytest.approx(0.0)
     assert (int(cx2["compaction_count"]), int(cx2["inferred_compaction_count"])) == (1, 1)
-    assert int(cx1["sidecar_judge_calls"]) == 1
-    assert float(cx1["sidecar_judge_seconds"]) == pytest.approx(1.2)
-    assert float(cx1["sidecar_judge_cost_usd"]) == pytest.approx(0.03)
+    assert int(cx1["sidecar_judge_calls"]) == 0
+    assert float(cx1["sidecar_judge_seconds"]) == pytest.approx(0.0)
+    assert float(cx1["sidecar_judge_cost_usd"]) == pytest.approx(0.0)
 
     judges = [
         json.loads(line)
@@ -2865,11 +2887,6 @@ def _assert_v2_codex_judges_and_tools(
         {"harness": "claude-code", "judge_kind": "advise", "non_noop_fired": 1},
         {"harness": "oh-my-pi", "judge_kind": "jev-scope", "non_noop_fired": 1},
         {"harness": "oh-my-pi", "judge_kind": "complexity", "non_noop_fired": 0},
-        {
-            "harness": "codex-app-server",
-            "judge_kind": "codex.guardian_probe_comparison",
-            "non_noop_fired": 1,
-        },
     ]
 
     tool_cats = {
@@ -2886,6 +2903,7 @@ def _assert_v2_codex_judges_and_tools(
     assert tool_cats["t-f1"] == ("build_compile", "raidar", "code_repo")
     assert tool_cats["t-f2"] == ("test_or_lint", "raidar", "code_repo")
     assert tool_cats["t-f3"] == ("runtime_or_syntax", "raidar", "code_repo")
+    assert tool_cats["cx-call-n-ts"] == ("build_compile", "agent-introspection", "code_repo")
 
 
 @pytest.mark.boundary

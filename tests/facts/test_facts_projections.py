@@ -838,7 +838,6 @@ def test_sidecar_judges_and_session_buckets_views_cover_required_sources() -> No
         "name LIKE 'Advisor:%'",
         "name LIKE 'judgment %'",
         "name = 'execute_tool advise'",
-        "event_name = 'codex.guardian_probe_comparison'",
     ):
         assert needle in judges
 
