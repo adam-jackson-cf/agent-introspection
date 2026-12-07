@@ -67,6 +67,14 @@ _STOP_WORDS: frozenset[str] = frozenset({
 # Privacy redaction regexes (P5)
 _WHITESPACE_RE = re.compile(r"\s+")
 _URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)[^\s/?#]+@")
+_CRED_VALUE_RE = (
+    r"(?:\\\"(?:[^\"\\]|\\(?!\"))*(?:\\\"|\\?$)|"
+    r"\\'(?:[^'\\]|\\(?!'))*(?:\\'|\\?$)|"
+    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
+    r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
+    r"\\.[^\s\"'\\]*|"
+    r"[^\s\"'\\]+(?<![.,;)\"'}]))+)"
+)
 _KV_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])"
     r"(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\?[\"'])?\s*[=:])"
@@ -74,22 +82,14 @@ _KV_SECRET_RE = re.compile(
     r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
     r"[A-Za-z0-9_.-]*(?:\\?[\"'])?\s*[=:]\s*)"
-    r"(?:(?:Bearer|Basic)\s+)?"
-    r"(?:\\\"(?:[^\"\\]|\\(?!\"))*(?:\\\"|\\?$)|"
-    r"\\'(?:[^'\\]|\\(?!'))*(?:\\'|\\?$)|"
-    r"\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
-    r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
-    r"[^\s]+(?<![.,;)\"'}]))"
+    r"(?:(?:Bearer|Basic)\s+)?" + _CRED_VALUE_RE
 )
 _FLAG_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*"
     r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
     r"[A-Za-z0-9_.-]*\s+)"
-    r"(?!--?\w)"
-    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
-    r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
-    r"[^\s]+(?<![.,;)\"']))"
+    r"(?!--?\w)" + _CRED_VALUE_RE
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
@@ -110,7 +110,9 @@ _LONG_OPAQUE_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_-])(?![0-9a-fA-F]+(?![A-Za-z0-9_-]))"
     r"(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])"
 )
-_HOME_POSIX_RE = re.compile(r"(?:/private)?/(?:Users|home)/[^/\s;:'\",)]+")
+_HOME_POSIX_RE = re.compile(
+    r"(?:/private)?/(?:Users|home)/(?:[^/\r\n;:'\",)]+(?=/)|[^/\s;:'\",)]+)"
+)
 _HOME_ROOT_RE = re.compile(r"/root(?=$|[/\s;:'\",)])")
 _HOME_WINDOWS_RE = re.compile(
     r"(?i)[A-Za-z]:(?:\\{1,2}Users\\{1,2}(?:[^\\/\r\n;:'\",)]+(?=\\)|[^\\/\s;:'\",)]+)|"

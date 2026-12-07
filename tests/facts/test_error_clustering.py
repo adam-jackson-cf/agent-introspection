@@ -329,6 +329,21 @@ def test_p5_redacts_unterminated_and_escaped_quoted_secrets_and_spaced_windows_h
             ("abcd1234", "AbCdEfGhIjKlMnOpQrStUvWx"),
             "[REDACTED] while authenticating",
         ),
+        (
+            "CLI failed: --password 'foo'\"'\"'bar_shlex' while logging in",
+            ("foo", "bar_shlex"),
+            "--password [REDACTED] while logging in",
+        ),
+        (
+            r"CLI failed: --password esc\ space\ secret_val next",
+            ("esc", "space", "secret_val"),
+            "--password [REDACTED] next",
+        ),
+        (
+            "FileNotFoundError: /Users/Jane Doe/repo/app.py missing",
+            ("Jane", "Doe"),
+            "~/repo/app.py missing",
+        ),
     ]
 
     records: list[ErrorRecord] = []
