@@ -14,7 +14,6 @@ from typing import Any
 
 from agent_introspection import facts, findings
 from agent_introspection.analysis import themes
-from agent_introspection.analysis.fault_linkage import parse_timestamp_utc
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _THEME_TASK_PAGE_ROWS = 50_000
@@ -267,6 +266,38 @@ FORMAT JSONEachRow
 """
 
 
+def _theme_env_failures_sql(spec: _ThemeFilterSpec) -> str:
+    categories = ", ".join(map(facts.sql_string, themes.ENV_FAILURE_CATEGORIES))
+    return f"""
+SELECT
+    harness,
+    task_id,
+    count() AS env_failure_calls
+FROM {spec.database}.tool_calls_snapshot
+WHERE {_tool_where(spec)}
+    AND task_id != ''
+    AND outcome = 'failed'
+    AND error_category IN ({categories})
+GROUP BY harness, task_id
+FORMAT JSONEachRow
+"""
+
+
+def _attach_env_failures(
+    run: facts.SqlRunner, spec: _ThemeFilterSpec, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    failures = {
+        (str(row.get("harness") or ""), str(row.get("task_id") or "")): _as_int(
+            row.get("env_failure_calls")
+        )
+        for row in _query_rows(run, _theme_env_failures_sql(spec))
+    }
+    for row in rows:
+        key = (str(row.get("harness") or ""), str(row.get("task_id") or ""))
+        row["env_failure_calls"] = failures.get(key, 0)
+    return rows
+
+
 def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
     bucket_expr = "if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')"
     clauses = [
@@ -330,7 +361,10 @@ def _mark_spawned_child_tasks(
 def _observation_date(as_of: dt.date | None, until: str | None) -> dt.date:
     if as_of is not None or not until:
         return as_of or dt.datetime.now(dt.UTC).date()
-    return dt.datetime.fromtimestamp(parse_timestamp_utc(until), dt.UTC).date()
+    epoch = themes.parse_iso_utc(until)
+    if epoch is None:
+        raise ValueError(f"invalid until timestamp: {until!r}")
+    return dt.datetime.fromtimestamp(epoch, dt.UTC).date()
 
 
 def _theme_sidecar_judges(
@@ -480,10 +514,8 @@ def _regime_markers_from_extract(extract_data: Mapping[str, Any]) -> list[dict[s
 
 
 def _commit_epoch(delta: Mapping[str, Any]) -> float:
-    try:
-        return parse_timestamp_utc(str(delta.get("commit_ts") or ""))
-    except ValueError:
-        return -math.inf
+    epoch = themes.parse_iso_utc(delta.get("commit_ts"))
+    return -math.inf if epoch is None else epoch
 
 
 def _current_test_deltas(test_deltas: Any) -> list[Mapping[str, Any]]:
@@ -801,7 +833,9 @@ def theme_packets(  # noqa: PLR0913
     )
     _hygiene_clause(spec)
     tasks_by_bucket = _group_rows_by_bucket(
-        _mark_spawned_child_tasks(run, db, _theme_task_rows(run, spec, bucket))
+        _attach_env_failures(
+            run, spec, _mark_spawned_child_tasks(run, db, _theme_task_rows(run, spec, bucket))
+        )
     )
     tools_by_bucket = _group_rows_by_bucket(_query_rows(run, _theme_tools_sql(spec, bucket)))
     judges_by_bucket, judge_caveats = _theme_sidecar_judges(run, spec, bucket)

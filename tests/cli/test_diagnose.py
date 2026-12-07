@@ -1989,6 +1989,64 @@ def test_themes_handles_missing_provenance_and_fractional_th09_end_to_end() -> N
     assert any(c["code"] == "missing_classifier_provenance" for c in by_id["TH-12"]["data_caveats"])
 
 
+def test_themes_th11_counts_non_env_missing_failures_and_th06_collisions_unknown() -> None:
+    import datetime as dt
+
+    origin = dt.date(2026, 9, 1)
+    rows: list[dict[str, Any]] = []
+    env_failures: list[dict[str, Any]] = []
+    for day_idx in range(40):
+        day = (origin + dt.timedelta(days=day_idx)).isoformat()
+        for slot in range(2):
+            task_id = f"t-{day_idx}-{slot}"
+            rows.append({
+                "harness": "claude-code",
+                "session_id": f"s-{day_idx}",
+                "task_id": task_id,
+                "start_ts": f"{day} 10:0{slot}:00",
+                "project_bucket": "sandbox-app",
+                "bucket_class": "code_repo",
+                "tool_calls": 4,
+                "env_errors": 0,
+                "dominant_error_category": "permission_sandbox",
+                "failure_recovery_seconds": 5.0,
+            })
+            if day_idx >= 26 or slot == 0:
+                env_failures.append({
+                    "harness": "claude-code",
+                    "task_id": task_id,
+                    "env_failure_calls": 2,
+                })
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return _jsonl(rows)
+        if "AS env_failure_calls" in sql:
+            return _jsonl(env_failures)
+        return ""
+
+    res = study.theme_packets(
+        fake_run,
+        bucket="sandbox-app",
+        theme_ids=("TH-06", "TH-11"),
+        window_mode="active_days",
+        recent_days=14,
+        prior_days=42,
+    )
+    by_id = {p["theme_id"]: p for p in res["packets"]["sandbox-app"]}
+    th11 = by_id["TH-11"]
+    assert th11["ae19_gate"]["trend_state"] == "worsening_emerging"
+    impact = th11["deterministic_tables"]["env_friction_impact"]
+    assert impact["tasks_with_env_errors"] == 54
+    assert impact["total_env_errors"] == 108
+    assert impact["env_friction_rate"] == pytest.approx(54 / 80, abs=1e-4)
+    assert impact["recovery_seconds_lost"] == pytest.approx(270.0)
+
+    th06 = by_id["TH-06"]
+    assert th06["deterministic_tables"]["file_collisions_and_ping_pong"]["file_collisions"] is None
+    assert any(c["code"] == "file_collisions_unavailable" for c in th06["data_caveats"])
+
+
 def test_themes_calendar_windows_end_at_observation_date_for_inactive_projects() -> None:
     import datetime as dt
 

@@ -36,6 +36,7 @@ _ENV_CATEGORIES: Final[tuple[str, ...]] = (
     "path_not_found",
     "build_compile",
 )
+ENV_FAILURE_CATEGORIES: Final[tuple[str, ...]] = (*_ENV_CATEGORIES, "runtime_or_syntax")
 
 
 @dataclass(frozen=True, slots=True)
@@ -624,7 +625,6 @@ def _build_th06(
     total_usd = sum(_num(t.get("cost_usd")) for t in bucket.tasks)
     sub_usd = sum(_num(t.get("subagent_cost_usd")) for t in bucket.tasks)
     ping_pong = sum(_int(t.get("edit_ping_pong_count")) for t in bucket.tasks)
-    collisions = sum(_int(t.get("file_collisions")) for t in bucket.tasks)
     tables = {
         "delegation_rates": {
             "total_tasks": len(bucket.tasks),
@@ -644,7 +644,7 @@ def _build_th06(
             "subagent_cost_share": _rate(sub_usd, total_usd),
         },
         "file_collisions_and_ping_pong": {
-            "file_collisions": collisions,
+            "file_collisions": None,
             "edit_ping_pong_count": ping_pong,
             "tasks_with_edit_ping_pong": sum(
                 1 for t in bucket.tasks if _bool(t.get("has_edit_ping_pong"))
@@ -661,14 +661,17 @@ def _build_th06(
             "delegations": _int(t.get("delegations")),
             "subagent_cost_usd": round(_num(t.get("subagent_cost_usd")), 4),
             "edit_ping_pong_count": _int(t.get("edit_ping_pong_count")),
-            "file_collisions": _int(t.get("file_collisions")),
         }
         for t in bucket.tasks
-        if (is_delegating_task(t) and _bool(t.get("errored")))
-        or _bool(t.get("has_edit_ping_pong"))
-        or _int(t.get("file_collisions")) > 0
+        if (is_delegating_task(t) and _bool(t.get("errored"))) or _bool(t.get("has_edit_ping_pong"))
     ][:MAX_FLAGGED_EXAMPLES]
-    return tables, flagged, []
+    caveats = [
+        caveat(
+            "file_collisions_unavailable",
+            "Concurrent-agent file collision telemetry is not collected; collisions are unknown.",
+        )
+    ]
+    return tables, flagged, caveats
 
 
 def _build_th07(
@@ -1016,6 +1019,10 @@ def _normalize_env_category(raw: str) -> str | None:
     return None
 
 
+def env_failure_calls(task: Mapping[str, Any]) -> int:
+    return _int(task.get("env_failure_calls"))
+
+
 def _build_th11(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1035,8 +1042,8 @@ def _build_th11(
         for task in bucket.tasks:
             cat = _normalize_env_category(str(task.get("dominant_error_category") or ""))
             if cat is not None:
-                counts[cat] += max(1, _int(task.get("env_errors")))
-    env_tasks = [t for t in bucket.tasks if _int(t.get("env_errors")) > 0]
+                counts[cat] += max(1, env_failure_calls(task))
+    env_tasks = [t for t in bucket.tasks if env_failure_calls(t) > 0]
     env_friction_labels = sum(
         1
         for t in bucket.tasks
@@ -1050,7 +1057,7 @@ def _build_th11(
         "env_friction_impact": {
             "tasks_with_env_errors": len(env_tasks),
             "env_friction_rate": _rate(len(env_tasks), len(bucket.tasks)),
-            "total_env_errors": sum(_int(t.get("env_errors")) for t in bucket.tasks),
+            "total_env_errors": sum(env_failure_calls(t) for t in bucket.tasks),
             "environment_friction_label_count": env_friction_labels,
             "recovery_seconds_lost": round(
                 sum(_num(t.get("failure_recovery_seconds")) for t in env_tasks), 2
@@ -1060,10 +1067,10 @@ def _build_th11(
     flagged = [
         {
             "task_id": str(t.get("task_id", "")),
-            "env_errors": _int(t.get("env_errors")),
+            "env_errors": env_failure_calls(t),
             "dominant_error_category": str(t.get("dominant_error_category", "")),
         }
-        for t in sorted(env_tasks, key=lambda x: -_int(x.get("env_errors")))[:MAX_FLAGGED_EXAMPLES]
+        for t in sorted(env_tasks, key=lambda x: -env_failure_calls(x))[:MAX_FLAGGED_EXAMPLES]
     ]
     return tables, flagged, []
 

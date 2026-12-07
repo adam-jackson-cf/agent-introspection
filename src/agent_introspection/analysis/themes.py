@@ -12,6 +12,7 @@ from typing import Any, Final, Protocol
 from agent_introspection import project_buckets
 from agent_introspection.analysis import theme_builders, trends
 from agent_introspection.analysis.theme_builders import (
+    ENV_FAILURE_CATEGORIES as ENV_FAILURE_CATEGORIES,
     MAX_FLAGGED_EXAMPLES,
     BucketData,
     _bool,
@@ -22,6 +23,7 @@ from agent_introspection.analysis.theme_builders import (
     is_assistant_correction as _is_assistant_correction,
     is_delegating_task as _is_delegating_task,
     is_non_code_bucket as _is_non_code_bucket,
+    parse_iso_utc as parse_iso_utc,
     sanitize_text,
     sanitize_value as _sanitize_value,
 )
@@ -569,7 +571,7 @@ _TASK_METRIC_EXTRACTORS: Final[dict[str, _MetricPairFn]] = {
     "TH-07": _th07_metric_pair,
     "TH-09": _th09_metric_pair,
     "TH-10": lambda t: (1.0 if _int(t.get("gate_bypasses")) > 0 else 0.0, 1.0),
-    "TH-11": lambda t: (1.0 if _int(t.get("env_errors")) > 0 else 0.0, 1.0),
+    "TH-11": lambda t: (1.0 if theme_builders.env_failure_calls(t) > 0 else 0.0, 1.0),
     "TH-12": lambda t: (1.0 if str(t.get("project_bucket", "")) == "unattributed" else 0.0, 1.0),
 }
 
