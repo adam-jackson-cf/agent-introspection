@@ -71,6 +71,10 @@ _PEM_PRIVATE_KEY_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)[^\s/?#]+@")
+_CRED_KEYWORD_RE = (
+    r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
+    r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
+)
 _CRED_VALUE_RE = (
     r"(?:\\\"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))*(?:\\\"|\\?$)|"
     r"\\'(?:\\\\(?:\\'|\\\\|.)|[^'\\]|\\(?!'))*(?:\\'|\\?$)|"
@@ -83,16 +87,22 @@ _KV_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])"
     r"(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\?[\"'])?\s*[=:])"
     r"[A-Za-z0-9_.-]*"
-    r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
-    r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
-    r"[A-Za-z0-9_.-]*(?:\\?[\"'])?\s*[=:]\s*)"
-    r"(?:(?:Bearer|Basic)\s+)?" + _CRED_VALUE_RE
+    + _CRED_KEYWORD_RE
+    + r"[A-Za-z0-9_.-]*(?:\\?[\"'])?\s*[=:]\s*)"
+    + r"(?:(?:Bearer|Basic)\s+)?"
+    + _CRED_VALUE_RE
 )
 _FLAG_SECRET_RE = re.compile(
     r"(?i)((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*"
-    r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
-    r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
-    r"[A-Za-z0-9_.-]*(?<![-_]stdin)\s+)" + _CRED_VALUE_RE
+    + _CRED_KEYWORD_RE
+    + r"[A-Za-z0-9_.-]*(?<![-_]stdin)\s+)"
+    + _CRED_VALUE_RE
+)
+_ARGV_FLAG_SECRET_RE = re.compile(
+    r"(?i)(b?[\"']--?[A-Za-z0-9_.-]*"
+    + _CRED_KEYWORD_RE
+    + r"[A-Za-z0-9_.-]*(?<![-_]stdin)[\"']\s*,\s*b?)"
+    + r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$))"
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
 _PREFIXED_SECRET_RE = re.compile(
@@ -226,6 +236,7 @@ def _redact_core_secrets(text: str) -> str:
     redacted = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
     redacted = _URI_USERINFO_RE.sub(r"\1[REDACTED]@", redacted)
     redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _ARGV_FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_RE.sub(r"\1[REDACTED]", redacted)
     redacted = _PREFIXED_SECRET_RE.sub("[REDACTED]", redacted)
