@@ -282,6 +282,20 @@ def test_rollup_archive_sql_replaces_snapshots_and_bounds_memory() -> None:
     assert not re.search(r"\bintrospection\.session_buckets\b", archive_view)
     for view in facts.ROLLUP_ARCHIVE_VIEWS:
         assert f"introspection.{view}_archive" in archive_view
+    hygiene_cutoff = "toDateTime64(addDays(toDate({hygiene_end:String}), 1), 9, 'UTC')"
+    hygiene_filter = (
+        "        FROM introspection.task_outcomes_archive\n"
+        f"        WHERE start_ts < {hygiene_cutoff}\n"
+        "    ),\n"
+        "    task_windows AS ("
+    )
+    assert hygiene_filter in archive_view
+    assert archive_view.count("{hygiene_end:String}") == 1
+    task_windows_section = archive_view.split("task_windows AS (", 1)[1].split("task_trace_map", 1)[
+        0
+    ]
+    assert "FROM introspection.task_outcomes_archive" in task_windows_section
+    assert "hygiene_end" not in task_windows_section
 
     # Every archive view that references session_buckets must have an _archive_src view
     views_sql = facts.split_statements(facts.render_view_sql("003_views.sql"))
@@ -423,7 +437,9 @@ def _assert_day1_archive_statements(
 
     rollup_insert = inserts[-1]
     assert rollup_insert.startswith("INSERT INTO introspection.daily_anchor_rollups\n")
-    assert "FROM introspection.task_diagnostics_archive" in rollup_insert
+    assert (
+        "FROM introspection.task_diagnostics_archive(hygiene_end = '2026-07-01')" in rollup_insert
+    )
     assert "WHERE toDate(start_ts, 'UTC') = toDate('2026-07-01')" in rollup_insert
     assert "WHERE date = toDate('2026-07-01') AND tasks > 0" in rollup_insert
     _assert_ctx_memory_settings(rollup_insert, ctx_start, ctx_end)
@@ -458,6 +474,10 @@ def test_rollup_archive_day_statements_slide_partitioned_90d_window() -> None:
     assert all("2026-07-01 00:00:00" not in s.split("SETTINGS ", 1)[0] for s in day2_inserts[1:-1])
     assert all(">= toDateTime64('2026-07-02 00:00:00'" in s for s in day2_inserts[1 : 1 + n_views])
     assert all(">= toDateTime64('2026-07-03 00:00:00'" in s for s in day2_inserts[1 + n_views : -1])
+    assert (
+        "FROM introspection.task_diagnostics_archive(hygiene_end = '2026-07-02')"
+        in day2_inserts[-1]
+    )
     assert "WHERE toDate(start_ts, 'UTC') = toDate('2026-07-02')" in day2_inserts[-1]
 
     # Stale-only day with no raw context dates still truncates session_buckets and tombstones
@@ -1755,33 +1775,40 @@ def _seed_chunk_start_lookback_reread_and_filler(
     )
 
 
-def _seed_straddling_clone_sessions(run: facts.SqlRunner, target_day: date) -> None:
+def _seed_straddling_clone_sessions(
+    run: facts.SqlRunner,
+    target_day: date,
+    offsets: tuple[int, ...] = (-40, 0, 10),
+    *,
+    repo: str = "straddle-clone-repo",
+    prefix: str = "inv-clone",
+) -> None:
     span_rows: list[str] = []
     log_rows: list[str] = []
-    for idx, offset in enumerate((-40, 0, 10), 1):
+    for idx, offset in enumerate(offsets, 1):
         day = target_day + timedelta(days=offset)
         ts_str = f"{day.isoformat()} 12:30:00"
-        sid = f"sess-inv-clone-{idx}"
-        tid = f"tr-inv-clone-{idx}"
+        sid = f"sess-{prefix}-{idx}"
+        tid = f"tr-{prefix}-{idx}"
         span_rows.append(
             f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), '{tid}', "
-            f"'sp-inv-clone-int-{idx}', '', 'claude_code.interaction', 12000000000, false, 'OK', "
+            f"'sp-{prefix}-int-{idx}', '', 'claude_code.interaction', 12000000000, false, 'OK', "
             f"'', map('session.id', '{sid}', 'model', 'claude-opus-4-6', 'effort', 'medium', "
-            "'cwd', '/Users/test/Projects/work/straddle-clone-repo'), map(), map())"
+            f"'cwd', '/Users/test/Projects/work/{repo}'), map(), map())"
         )
         for step in range(5):
             step_ts = f"{day.isoformat()} 12:30:0{step}"
             span_rows.append(
                 f"('claude-code', toDateTime64('{step_ts}', 9, 'UTC'), '{tid}', "
-                f"'sp-inv-clone-llm-{idx}-{step}', 'sp-inv-clone-int-{idx}', "
+                f"'sp-{prefix}-llm-{idx}-{step}', 'sp-{prefix}-int-{idx}', "
                 "'claude_code.llm_request', 800000000, false, 'OK', '', "
                 f"map('session.id', '{sid}', 'model', 'claude-opus-4-6', 'effort', 'medium', "
                 "'speed', 'standard'), map('ttft_ms', 100.0, 'output_tokens', 10000.0), "
                 "map('success', true))"
             )
         log_rows.append(
-            f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-inv-clone-{idx}', "
-            f"'{tid}', 'sp-inv-clone-llm-{idx}-0', 'api_request', 'INFO', "
+            f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'lg-{prefix}-{idx}', "
+            f"'{tid}', 'sp-{prefix}-llm-{idx}-0', 'api_request', 'INFO', "
             f"map('session.id', '{sid}', 'model', 'claude-opus-4-6', 'effort', 'medium', "
             "'speed', 'standard'), "
             "map('input_tokens', 2000.0, 'output_tokens', 50000.0, 'cost_usd', 2.00), map())"
@@ -1859,5 +1886,53 @@ def test_clickhouse_backfill_daily_rollups_overlapping_ranges_are_invariant() ->
         )
         mid_rows = _fetch_parity_rollups(run, target_day, target_day)
         _assert_rollup_rows_equal(mid_rows, single_rows)
+    finally:
+        run("DROP DATABASE IF EXISTS introspection SYNC")
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_backfill_daily_rollups_next_day_spillover_skips_hygiene() -> None:
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
+    target_day = (datetime.now(UTC) - timedelta(days=120)).date()
+    next_day = target_day + timedelta(days=1)
+
+    run("DROP DATABASE IF EXISTS introspection SYNC")
+    try:
+        run(signoz_stub)
+        facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        _seed_straddling_clone_sessions(
+            run,
+            target_day,
+            offsets=(-40, 0, 1),
+            repo="next-day-clone-repo",
+            prefix="spill-clone",
+        )
+
+        facts.backfill_daily_rollups(run, start_date=target_day, end_date=next_day)
+
+        # On D, D + 1d spillover is loaded into task_outcomes_archive for midnight attribution,
+        # but must be excluded from hygiene_clones so D only sees 2 matching sessions (D-40, D).
+        day_rows = _fetch_parity_rollups(run, target_day, target_day)
+        assert len(day_rows) == 1
+        assert day_rows[0]["project_bucket"] == "next-day-clone-repo"
+        assert int(day_rows[0]["tasks"]) == 1
+        assert int(day_rows[0]["is_clean_interactive"]) == 1
+        assert int(day_rows[0]["structural_clean_tasks"]) == 1
+
+        # On D + 1d, all 3 matching sessions (D-40, D, D+1) are <= hygiene_end -> clone.
+        next_rows = _fetch_parity_rollups(run, next_day, next_day)
+        assert len(next_rows) == 1
+        assert next_rows[0]["project_bucket"] == "next-day-clone-repo"
+        assert int(next_rows[0]["tasks"]) == 1
+        assert int(next_rows[0]["is_clean_interactive"]) == 0
+        assert int(next_rows[0]["structural_clean_tasks"]) == 0
+
+        # Single-day backfill [D, D] with D + 1d spillover present must stay identical and clean.
+        run("TRUNCATE TABLE introspection.daily_anchor_rollups")
+        facts.backfill_daily_rollups(run, start_date=target_day, end_date=target_day)
+        single_day_rows = _fetch_parity_rollups(run, target_day, target_day)
+        _assert_rollup_rows_equal(single_day_rows, day_rows)
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")
