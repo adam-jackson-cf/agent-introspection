@@ -861,6 +861,10 @@ def test_sidecar_judges_and_session_buckets_views_cover_required_sources() -> No
         "AS bucket_class",
     ):
         assert needle in buckets
+    # Guard against ClickHouse CTE re-expansion blowing past the 1.50 GiB refresh memory budget:
+    # direct_votes must be referenced only once (via sid_peers propagation), not twice.
+    assert buckets.count("FROM direct_votes") == 1
+    assert "JOIN direct_votes" not in buckets
 
 
 def test_task_outcomes_restricts_root_model_effort_and_service_tier_to_non_subagents() -> None:

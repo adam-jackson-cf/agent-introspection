@@ -163,9 +163,9 @@ CREATE OR REPLACE VIEW introspection.session_buckets AS
 WITH
     raw_direct_paths AS (
         SELECT
-            sid AS session_id,
-            span_path AS raw_path,
-            toUInt64(5) AS w
+            p.1 AS session_id,
+            p.2 AS raw_path,
+            p.3 AS w
         FROM (
             SELECT
                 arrayDistinct(arrayFilter(x -> x != '', [
@@ -174,88 +174,88 @@ WITH
                     attrs_string['session.id'],
                     attrs_string['gen_ai.conversation.id']
                 ])) AS sids,
-                if(attrs_string['cwd'] != '', attrs_string['cwd'], attrs_string['agy.tool.workdir']) AS span_path
+                if(attrs_string['cwd'] != '', attrs_string['cwd'], attrs_string['agy.tool.workdir']) AS span_path,
+                attrs_string['gen_ai.conversation.id'] AS agy_sid,
+                if(
+                    attrs_string['gen_ai.conversation.id'] != ''
+                        AND attrs_string['agy.tool.targets'] NOT IN ('', '[]'),
+                    JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)'),
+                    CAST([], 'Array(String)')
+                ) AS agy_targets
             FROM introspection.spans FINAL
-            WHERE attrs_string['cwd'] != '' OR attrs_string['agy.tool.workdir'] != ''
+            WHERE attrs_string['cwd'] != ''
+                OR attrs_string['agy.tool.workdir'] != ''
+                OR (
+                    attrs_string['gen_ai.conversation.id'] != ''
+                    AND attrs_string['agy.tool.targets'] NOT IN ('', '[]')
+                )
         )
-        ARRAY JOIN sids AS sid
-        WHERE sid != '' AND span_path != ''
+        ARRAY JOIN arrayConcat(
+            if(
+                span_path != '',
+                arrayMap(s -> (s, span_path, toUInt64(5)), sids),
+                CAST([], 'Array(Tuple(String, String, UInt64))')
+            ),
+            arrayMap(t -> (agy_sid, t, toUInt64(1)), arrayFilter(t -> t != '', agy_targets))
+        ) AS p
         UNION ALL
         SELECT
-            sid AS session_id,
-            target_path AS raw_path,
-            toUInt64(1) AS w
-        FROM (
-            SELECT
-                attrs_string['gen_ai.conversation.id'] AS sid,
-                JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)') AS tlist
-            FROM introspection.spans FINAL
-            WHERE attrs_string['gen_ai.conversation.id'] != ''
-                AND attrs_string['agy.tool.targets'] != ''
-                AND attrs_string['agy.tool.targets'] != '[]'
-        )
-        ARRAY JOIN tlist AS target_path
-        WHERE sid != '' AND target_path != ''
-        UNION ALL
-        SELECT
-            sid AS session_id,
-            log_path AS raw_path,
-            toUInt64(5) AS w
+            p.1 AS session_id,
+            p.2 AS raw_path,
+            p.3 AS w
         FROM (
             SELECT
                 arrayDistinct(arrayFilter(x -> x != '', [
                     attrs_string['conversation.id'],
                     attrs_string['session.id']
                 ])) AS sids,
-                if(attrs_string['x.workdir'] != '', attrs_string['x.workdir'], attrs_string['cwd']) AS log_path
+                if(attrs_string['x.workdir'] != '', attrs_string['x.workdir'], attrs_string['cwd']) AS log_path,
+                if(
+                    attrs_string['x.targets'] NOT IN ('', '[]'),
+                    JSONExtract(attrs_string['x.targets'], 'Array(String)'),
+                    CAST([], 'Array(String)')
+                ) AS log_targets
             FROM introspection.logs FINAL
-            WHERE attrs_string['x.workdir'] != '' OR attrs_string['cwd'] != ''
+            WHERE (attrs_string['conversation.id'] != '' OR attrs_string['session.id'] != '')
+                AND (
+                    attrs_string['x.workdir'] != ''
+                    OR attrs_string['cwd'] != ''
+                    OR attrs_string['x.targets'] NOT IN ('', '[]')
+                )
         )
-        ARRAY JOIN sids AS sid
-        WHERE sid != '' AND log_path != ''
-        UNION ALL
-        SELECT
-            sid AS session_id,
-            target_path AS raw_path,
-            toUInt64(1) AS w
-        FROM (
-            SELECT
-                arrayDistinct(arrayFilter(x -> x != '', [
-                    attrs_string['conversation.id'],
-                    attrs_string['session.id']
-                ])) AS sids,
-                JSONExtract(attrs_string['x.targets'], 'Array(String)') AS tlist
-            FROM introspection.logs FINAL
-            WHERE attrs_string['x.targets'] != ''
-                AND attrs_string['x.targets'] != '[]'
-                AND (attrs_string['conversation.id'] != '' OR attrs_string['session.id'] != '')
-        )
-        ARRAY JOIN sids AS sid
-        ARRAY JOIN tlist AS target_path
-        WHERE sid != '' AND target_path != ''
+        ARRAY JOIN arrayFlatten(arrayMap(
+            s -> arrayConcat(
+                if(
+                    log_path != '',
+                    [(s, log_path, toUInt64(5))],
+                    CAST([], 'Array(Tuple(String, String, UInt64))')
+                ),
+                arrayMap(t -> (s, t, toUInt64(1)), arrayFilter(t -> t != '', log_targets))
+            ),
+            sids
+        )) AS p
         UNION ALL
         SELECT
             session_id,
-            attrs_string['workdir'] AS raw_path,
-            toUInt64(4) AS w
-        FROM introspection.hook_events FINAL
-        WHERE session_id != '' AND attrs_string['workdir'] != ''
-        UNION ALL
-        SELECT
-            session_id,
-            target_path AS raw_path,
-            toUInt64(1) AS w
+            p.1 AS raw_path,
+            p.2 AS w
         FROM (
             SELECT
                 session_id,
-                JSONExtract(attrs_string['targets'], 'Array(String)') AS tlist
+                attrs_string['workdir'] AS workdir,
+                if(
+                    attrs_string['targets'] NOT IN ('', '[]'),
+                    JSONExtract(attrs_string['targets'], 'Array(String)'),
+                    CAST([], 'Array(String)')
+                ) AS targets
             FROM introspection.hook_events FINAL
             WHERE session_id != ''
-                AND attrs_string['targets'] != ''
-                AND attrs_string['targets'] != '[]'
+                AND (attrs_string['workdir'] != '' OR attrs_string['targets'] NOT IN ('', '[]'))
         )
-        ARRAY JOIN tlist AS target_path
-        WHERE session_id != '' AND target_path != ''
+        ARRAY JOIN arrayConcat(
+            if(workdir != '', [(workdir, toUInt64(4))], CAST([], 'Array(Tuple(String, UInt64))')),
+            arrayMap(t -> (t, toUInt64(1)), arrayFilter(t -> t != '', targets))
+        ) AS p
     ),
     span_trace_sids AS (
         SELECT DISTINCT
@@ -338,36 +338,41 @@ WITH
         GROUP BY session_id, bucket
         HAVING bucket != ''
     ),
-    trace_votes AS (
+    sid_peers AS (
         SELECT
-            ts.trace_id AS trace_id,
-            dv.bucket AS bucket,
-            toUInt64(sum(dv.weight)) AS weight
-        FROM span_trace_sids AS ts
-        INNER JOIN direct_votes AS dv ON dv.session_id = ts.session_id
-        GROUP BY ts.trace_id, dv.bucket
-    ),
-    propagated_votes AS (
-        SELECT
-            ts.session_id AS session_id,
-            tv.bucket AS bucket,
-            toUInt64(sum(tv.weight)) AS weight
-        FROM span_trace_sids AS ts
-        INNER JOIN trace_votes AS tv ON tv.trace_id = ts.trace_id
-        GROUP BY ts.session_id, tv.bucket
+            src_sid AS session_id,
+            groupArray((peer_sid, shared_traces)) AS peers
+        FROM (
+            SELECT
+                src_sid,
+                peer_sid,
+                toUInt64(count()) AS shared_traces
+            FROM (
+                SELECT
+                    trace_id,
+                    groupUniqArray(session_id) AS peer_sids
+                FROM span_trace_sids
+                GROUP BY trace_id
+            )
+            ARRAY JOIN peer_sids AS src_sid
+            ARRAY JOIN peer_sids AS peer_sid
+            GROUP BY src_sid, peer_sid
+        )
+        GROUP BY src_sid
     ),
     combined_votes AS (
         SELECT
-            session_id,
-            bucket,
+            v.1 AS session_id,
+            dv.bucket AS bucket,
             toUInt8(NOT startsWith(bucket, 'scratch:')) AS is_non_scratch,
-            toUInt64(sumIf(weight, is_direct = 1)) AS direct_w,
-            toUInt64(sumIf(weight, is_direct = 0)) AS prop_w
-        FROM (
-            SELECT session_id, bucket, weight, toUInt8(1) AS is_direct FROM direct_votes
-            UNION ALL
-            SELECT session_id, bucket, weight, toUInt8(0) AS is_direct FROM propagated_votes
-        )
+            toUInt64(sumIf(v.2, v.3 = 1)) AS direct_w,
+            toUInt64(sumIf(v.2, v.3 = 0)) AS prop_w
+        FROM direct_votes AS dv
+        LEFT JOIN sid_peers AS sp ON sp.session_id = dv.session_id
+        ARRAY JOIN arrayConcat(
+            [(dv.session_id, dv.weight, toUInt8(1))],
+            arrayMap(p -> (p.1, dv.weight * p.2, toUInt8(0)), sp.peers)
+        ) AS v
         GROUP BY session_id, bucket
     )
 SELECT
