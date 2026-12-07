@@ -175,9 +175,27 @@ _PY_ASSERT_CALLS: Final[frozenset[str]] = frozenset({
     "assertNotIn",
     "assertRaises",
     "assertRaisesRegex",
+    "assertWarns",
+    "assertWarnsRegex",
+    "assertLogs",
+    "assertNoLogs",
     "assertAlmostEqual",
+    "assertNotAlmostEqual",
     "assertGreater",
+    "assertGreaterEqual",
     "assertLess",
+    "assertLessEqual",
+    "assertRegex",
+    "assertNotRegex",
+    "assertIsInstance",
+    "assertNotIsInstance",
+    "assertCountEqual",
+    "assertMultiLineEqual",
+    "assertSequenceEqual",
+    "assertListEqual",
+    "assertTupleEqual",
+    "assertSetEqual",
+    "assertDictEqual",
 })
 
 _BRACE_BOOL_OP = re.compile(r"&&|\|\|")
@@ -940,6 +958,42 @@ class _StripState:
     in_block_comment: bool = False
     quote: str | None = None
     escape: bool = False
+    last_code: str = ""
+
+
+_REGEX_PREV_CHARS: Final = frozenset("(,=:[!&|?{};+-*%~^")
+_REGEX_PREV_KEYWORD = re.compile(
+    r"(?:^|[^\w$])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$"
+)
+
+
+def _regex_allowed(code_buf: Sequence[str], last_code: str) -> bool:
+    prefix = "".join(code_buf).rstrip()
+    if not prefix:
+        return not last_code or last_code in _REGEX_PREV_CHARS
+    return prefix[-1] in _REGEX_PREV_CHARS or bool(_REGEX_PREV_KEYWORD.search(prefix))
+
+
+def _regex_literal_end(line: str, start: int) -> int | None:
+    in_class = False
+    idx = start + 1
+    length = len(line)
+    while idx < length:
+        ch = line[idx]
+        if ch == "\\":
+            idx += 2
+            continue
+        if in_class:
+            in_class = ch != "]"
+        elif ch == "[":
+            in_class = True
+        elif ch == "/":
+            idx += 1
+            while idx < length and (line[idx].isalnum() or line[idx] == "_"):
+                idx += 1
+            return idx
+        idx += 1
+    return None
 
 
 def _strip_quoted_char(
@@ -984,36 +1038,72 @@ def _strip_line_char(
     return ch, "", 1
 
 
+def _regex_literal_at(
+    raw_line: str, idx: int, code_buf: Sequence[str], state: _StripState
+) -> int | None:
+    nxt = raw_line[idx + 1] if idx + 1 < len(raw_line) else ""
+    if raw_line[idx] != "/" or nxt in {"/", "*"} or not _regex_allowed(code_buf, state.last_code):
+        return None
+    return _regex_literal_end(raw_line, idx)
+
+
+def _strip_brace_line(
+    raw_line: str,
+    state: _StripState,
+    *,
+    backtick_escapes: bool,
+    regex_literals: bool,
+) -> tuple[str, str]:
+    code_buf: list[str] = []
+    comment_buf: list[str] = []
+    idx = 0
+    length = len(raw_line)
+    while idx < length:
+        ch = raw_line[idx]
+        nxt = raw_line[idx + 1] if idx + 1 < length else ""
+        in_code = not state.in_block_comment and state.quote is None
+        if in_code and ch == "/" and nxt == "/":
+            comment_buf.append(raw_line[idx:])
+            break
+        end = (
+            _regex_literal_at(raw_line, idx, code_buf, state)
+            if regex_literals and in_code
+            else None
+        )
+        if end is not None:
+            code_buf.append("/" + " " * (end - idx - 1))
+            idx = end
+            continue
+        c_out, m_out, step = _strip_line_char(ch, nxt, state, backtick_escapes=backtick_escapes)
+        code_buf.append(c_out)
+        if m_out:
+            comment_buf.append(m_out)
+        idx += step
+    if state.quote in {"'", '"'}:
+        state.quote = None
+        state.escape = False
+    code_line = "".join(code_buf)
+    stripped = code_line.rstrip()
+    if stripped:
+        state.last_code = stripped[-1]
+    return code_line, "".join(comment_buf)
+
+
 def _strip_brace_source(
     source: str,
     *,
     backtick_escapes: bool,
+    regex_literals: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """Strip string bodies & comments while preserving exact 1:1 line numbers."""
     code_lines: list[str] = []
     comment_lines: list[str] = []
     state = _StripState()
     for raw_line in source.splitlines():
-        code_buf: list[str] = []
-        comment_buf: list[str] = []
-        idx = 0
-        length = len(raw_line)
-        while idx < length:
-            ch = raw_line[idx]
-            nxt = raw_line[idx + 1] if idx + 1 < length else ""
-            if not state.in_block_comment and state.quote is None and ch == "/" and nxt == "/":
-                comment_buf.append(raw_line[idx:])
-                break
-            c_out, m_out, step = _strip_line_char(ch, nxt, state, backtick_escapes=backtick_escapes)
-            code_buf.append(c_out)
-            if m_out:
-                comment_buf.append(m_out)
-            idx += step
-        if state.quote in {"'", '"'}:
-            state.quote = None
-            state.escape = False
-        code_lines.append("".join(code_buf))
-        comment_lines.append("".join(comment_buf))
+        code_line, comment_line = _strip_brace_line(
+            raw_line, state, backtick_escapes=backtick_escapes, regex_literals=regex_literals
+        )
+        code_lines.append(code_line)
+        comment_lines.append(comment_line)
     return code_lines, comment_lines
 
 
@@ -1489,7 +1579,9 @@ def _analyze_ts_tests(code_lines: Sequence[str], source: str) -> TestQualityMetr
 
 def _analyze_ts_js(file_path: str, source: str, language: str, *, is_test: bool) -> FileSnapshot:
     raw_lines = source.splitlines()
-    code_lines, comment_lines = _strip_brace_source(source, backtick_escapes=True)
+    code_lines, comment_lines = _strip_brace_source(
+        source, backtick_escapes=True, regex_literals=True
+    )
     symbols = _ts_extract_symbols(code_lines, comment_lines, raw_lines)
     import_fanout, export_count = _ts_import_and_export_counts(source, code_lines)
     return FileSnapshot(

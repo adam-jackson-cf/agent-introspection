@@ -676,6 +676,44 @@ def test_unittest_testcase_classes_are_collected_regardless_of_name(header: str)
     ) == (1, 0, 1)
 
 
+def test_specialized_unittest_assertions_count_as_assertions() -> None:
+    header = "import unittest\n\n\nclass WidgetTests(unittest.TestCase):\n    def test_one(self):\n"
+    before = analyze_source("tests/test_widget.py", header + "        self.assertEqual([1], [1])\n")
+    after = analyze_source(
+        "tests/test_widget.py", header + "        self.assertListEqual([1], [1])\n"
+    )
+    assert before.test_quality is not None
+    assert after.test_quality is not None
+    assert (
+        (after.test_quality.assertion_count, after.test_quality.zero_assertion_tests)
+        == (
+            before.test_quality.assertion_count,
+            before.test_quality.zero_assertion_tests,
+        )
+        == (1, 0)
+    )
+
+
+@pytest.mark.parametrize(
+    "regex_decl",
+    [
+        "const OPEN = /\\{/;\n",
+        "const CLS = /[/{]+/g;\n",
+        "const ESC = /\\/{/u;\n",
+        "function wrap(s) {\n  return s.replace(/{/g, '[');\n}\n",
+    ],
+)
+def test_js_regex_literal_braces_do_not_hide_following_symbols(regex_decl: str) -> None:
+    body = "function keep(a, b) {\n  return a / b / 2;\n}\n\nfunction other() {\n  return 1;\n}\n"
+    for path in ("web/util.js", "web/util.ts"):
+        before = analyze_source(path, body)
+        after = analyze_source(path, regex_decl + body)
+        assert after.parse_error is False
+        names = {s.qualified_name for s in after.symbols}
+        assert {"keep", "other"} <= names
+        assert not [d for d in diff_file_snapshots(before, after) if d.change_type == "deleted"]
+
+
 def test_callback_free_pending_test_does_not_swallow_next_test() -> None:
     snap = analyze_source(
         "web/app.test.ts",
