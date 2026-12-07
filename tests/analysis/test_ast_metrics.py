@@ -581,3 +581,14 @@ def test_multiline_signatures_are_extracted_and_diffed(
     sym = next(s for s in v1.symbols if s.qualified_name == name)
     assert (sym.param_count, sym.start_line, sym.end_line) == span
     assert name in {d.qualified_name for d in diff_file_snapshots(v1, v2)}
+
+
+def test_callback_free_pending_test_does_not_swallow_next_test() -> None:
+    snap = analyze_source(
+        "web/app.test.ts",
+        'test.todo("pending");\n\ntest("works", () => {\n  expect(1).toBe(1);\n});\n'
+        'it("empty", () => {\n});\n',
+    )
+    quality = snap.test_quality
+    assert quality is not None
+    assert (quality.test_count, quality.assertion_count, quality.zero_assertion_tests) == (3, 1, 1)

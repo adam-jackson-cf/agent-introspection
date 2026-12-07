@@ -999,6 +999,20 @@ def _find_block_end(code_lines: Sequence[str], start_idx: int, start_col: int = 
     return len(code_lines) - 1 if code_lines else start_idx
 
 
+def _find_call_end(code_lines: Sequence[str], start_idx: int, open_col: int) -> int:
+    depth = 0
+    for idx in range(start_idx, len(code_lines)):
+        line = code_lines[idx]
+        for ch in line[open_col:] if idx == start_idx else line:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth <= 0:
+                    return idx
+    return len(code_lines) - 1
+
+
 _TYPE_BRACE_PREV: Final = frozenset(":|&,")
 _TYPE_BRACE_KEYWORDS: Final = ("interface", "struct")
 
@@ -1354,13 +1368,15 @@ def _ts_scan_test_blocks(code_lines: Sequence[str]) -> tuple[int, int, int, int,
         line = code_lines[idx]
         if _TS_DESCRIBE_RE.search(line):
             describe_depth += 1
-        if _TS_TEST_START_RE.search(line):
-            end_idx = _find_block_end(code_lines, idx)
+        test_match = _TS_TEST_START_RE.search(line)
+        if test_match:
+            end_idx = _find_call_end(code_lines, idx, test_match.end() - 1)
             block = "\n".join(code_lines[idx : end_idx + 1])
             test_count += 1
             asserts = len(_TS_ASSERT_RE.findall(block))
             assertion_count += asserts
-            zero_assertion += int(asserts == 0)
+            has_callback = "=>" in block or "function" in block
+            zero_assertion += int(asserts == 0 and has_callback)
             control_flow += len(_TS_TEST_CF_RE.findall(block))
             idx = end_idx + 1
             continue

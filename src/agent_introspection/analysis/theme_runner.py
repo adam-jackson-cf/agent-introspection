@@ -16,7 +16,7 @@ from agent_introspection import facts, findings
 from agent_introspection.analysis import themes
 
 _DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_THEME_ROW_LIMIT = 50_000
+_THEME_TASK_PAGE_ROWS = 50_000
 _BLOCKED_DECISIONS = frozenset({"block", "blocked", "deny", "denied", "reject", "rejected"})
 _NOOP_DECISIONS = frozenset({"allow", "allowed", "pass", "passed", "ok", "noop", "unknown", ""})
 _CANCELLED_DECISIONS = frozenset({"cancel", "cancelled", "canceled"})
@@ -101,10 +101,13 @@ def _tool_where(spec: _ThemeFilterSpec) -> str:
     ])
 
 
-def _theme_tasks_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
+def _theme_tasks_sql(spec: _ThemeFilterSpec, bucket: str, after: Sequence[str] = ()) -> str:
     where = _task_where(spec)
     if bucket:
         where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    if after:
+        cursor = ", ".join(facts.sql_string(value) for value in after)
+        where += f" AND (toString(start_ts), task_id, harness, session_id) > ({cursor})"
     return f"""
 SELECT
     harness,
@@ -174,10 +177,26 @@ SELECT
     outcome_state
 FROM {spec.database}.task_diagnostics_snapshot
 WHERE {where}
-ORDER BY start_ts ASC, task_id ASC
-LIMIT {_THEME_ROW_LIMIT}
+ORDER BY start_ts ASC, task_id ASC, harness ASC, session_id ASC
+LIMIT {_THEME_TASK_PAGE_ROWS}
 FORMAT JSONEachRow
 """
+
+
+def _theme_task_rows(
+    run: facts.SqlRunner, spec: _ThemeFilterSpec, bucket: str
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    after: tuple[str, ...] = ()
+    while True:
+        page = _query_rows(run, _theme_tasks_sql(spec, bucket, after))
+        rows.extend(page)
+        if len(page) < _THEME_TASK_PAGE_ROWS:
+            return rows
+        last = page[-1]
+        after = tuple(
+            str(last.get(key) or "") for key in ("start_ts", "task_id", "harness", "session_id")
+        )
 
 
 def _theme_tools_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
@@ -188,10 +207,11 @@ def _theme_tools_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
 SELECT
     project_bucket,
     outcome,
-    error_category
+    error_category,
+    count() AS calls
 FROM {spec.database}.tool_calls_snapshot
 WHERE {where}
-LIMIT {_THEME_ROW_LIMIT}
+GROUP BY project_bucket, outcome, error_category
 FORMAT JSONEachRow
 """
 
@@ -647,7 +667,7 @@ def theme_packets(  # noqa: PLR0913
         raise ValueError(f"unknown theme_id(s): {', '.join(unknown)}")
 
     spec = _ThemeFilterSpec(days=days, database=db)
-    tasks_by_bucket = _group_rows_by_bucket(_query_rows(run, _theme_tasks_sql(spec, bucket)))
+    tasks_by_bucket = _group_rows_by_bucket(_theme_task_rows(run, spec, bucket))
     tools_by_bucket = _group_rows_by_bucket(_query_rows(run, _theme_tools_sql(spec, bucket)))
     judges_by_bucket, judge_caveats = _theme_sidecar_judges(run, db, days, bucket)
     audits_by_bucket = _theme_telemetry_audit(run, spec, bucket)

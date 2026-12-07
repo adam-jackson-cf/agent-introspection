@@ -832,3 +832,24 @@ def test_th07_unlabelled_recent_tasks_do_not_read_as_resolved() -> None:
     assert rates["total_tasks"] == 224
     assert rates["correction_labelled_tasks"] == 168
     assert rates["correction_rate"] == pytest.approx(0.5)
+
+
+def test_th02_unlabelled_recent_tasks_do_not_read_as_resolved() -> None:
+    start = date(2026, 9, 1)
+    tasks = [
+        {
+            "task_id": f"t{day_idx}-{n}",
+            "start_day": (start + timedelta(days=day_idx)).isoformat(),
+            "corrected_next": (1 if n < 2 else 0) if day_idx < 42 else None,
+            "correction_kind_next": "ignored_instruction" if day_idx < 42 and n < 2 else "",
+        }
+        for day_idx in range(56)
+        for n in range(4)
+    ]
+    pkt = themes.build_theme_packet("TH-02", themes.BucketData(project_bucket="demo", tasks=tasks))
+    gate = pkt["ae19_gate"]
+    assert gate["trend_state"] != "improving_resolved"
+    assert gate["priority_route"] != "replicate_lever_no_fix"
+    assert gate["total_tasks"] == 168
+    drift = pkt["deterministic_tables"]["post_compaction_drift"]
+    assert drift["non_compacted_ignored_instruction_rate"] == pytest.approx(0.5)
