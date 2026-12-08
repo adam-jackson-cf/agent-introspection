@@ -455,7 +455,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(NAV_STAGES.map((stage) => stage.title)).toEqual([
       "Overview",
       "Themes",
-      "Reference",
+      "Health",
     ]);
     const themeStage = NAV_STAGES.find((stage) => stage.id === "themes")!;
     expect(themeStage.views).toEqual([
@@ -502,13 +502,16 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     }
 
     const pipeline = readLocation("/pipeline", "");
-    expect(stageOfLocation(pipeline).id).toBe("reference");
+    expect(stageOfLocation(pipeline).id).toBe("health");
+    if (pipeline.kind === "view") {
+      expect(pipeline.view.navTitle).toBe("Overview");
+    }
 
     const coverage = readLocation("/pipeline/coverage", "");
     expect(coverage.kind).toBe("view");
-    expect(stageOfLocation(coverage).id).toBe("reference");
+    expect(stageOfLocation(coverage).id).toBe("health");
 
     const glossary = readLocation("/glossary", "");
-    expect(stageOfLocation(glossary).id).toBe("reference");
+    expect(stageOfLocation(glossary).id).toBe("overview");
   });
 });

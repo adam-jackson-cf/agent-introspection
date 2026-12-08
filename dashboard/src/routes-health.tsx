@@ -38,6 +38,7 @@ export const HEALTH_VIEWS: ViewSpec[] = [
   {
     id: "pipeline",
     title: "Pipeline",
+    navTitle: "Overview",
     question:
       "Is the fact loader fresh, complete, and correct for every harness?",
     component: Pipeline,

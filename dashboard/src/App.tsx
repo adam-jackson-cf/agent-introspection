@@ -26,7 +26,7 @@ import {
   sessionQuery,
 } from "./app-state";
 import { enabledHarnesses } from "./harness-scope";
-import { locationPath, stageOfLocation, type Location } from "./routes";
+import { locationPath, stageOfLocation, VIEWS, type Location } from "./routes";
 
 const locationTitle = (location: Location) => {
   if (location.kind === "view")
@@ -53,8 +53,19 @@ const isStaleHarness = (
 ): boolean =>
   registry !== null && harness !== "" && !harnesses.includes(harness);
 
+const stageNavItemCount = (stage: ReturnType<typeof stageOfLocation>): number =>
+  stage.views.reduce((total, id) => {
+    const view = VIEWS.find((entry) => entry.id === id);
+    return total + 1 + (view?.details?.length ?? 0);
+  }, 0) + (stage.includesGlossary ? 1 : 0);
+
 const stageHasSidebar = (stage: ReturnType<typeof stageOfLocation>): boolean =>
-  stage.views.length + (stage.includesGlossary ? 1 : 0) > 1;
+  stageNavItemCount(stage) > 1;
+
+const topbarTitle = (location: Location, fallback: string): string =>
+  location.kind === "view" && !location.detail
+    ? (location.view.navTitle ?? location.view.title)
+    : fallback;
 
 const topbarParent = (
   location: Location,
@@ -64,7 +75,7 @@ const topbarParent = (
 ) => {
   if (location.kind !== "view" || !location.detail) return undefined;
   return {
-    title: location.view.title,
+    title: location.view.navTitle ?? location.view.title,
     href: viewHref(location.view.id),
     onOpen: () => {
       const next = clampFiltersForView(activeFilters, location.view.id);
@@ -111,16 +122,16 @@ const pageTitleAction = (
   };
   if (location.kind === "view") {
     if (location.view.id === "overview")
-      return linkTo("pipeline", "Open Pipeline →");
+      return linkTo("pipeline", "Open Health →");
     if (stage.id === "themes") return linkTo("glossary", "Open Glossary →");
     if (location.view.id === "pipeline") {
       return location.detail
-        ? linkTo("pipeline", "Back to Pipeline →")
+        ? linkTo("pipeline", "Back to Health overview →")
         : linkTo("pipeline/coverage", "Open Coverage grid →");
     }
   }
   if (location.kind === "glossary") {
-    return linkTo("pipeline", "Open Pipeline →");
+    return linkTo("pipeline", "Open Health →");
   }
   if (location.kind === "session") {
     const next = clampFiltersForView(activeFilters, "overview");
@@ -242,7 +253,7 @@ export default function App() {
       <main className="main">
         <Topbar
           stageTitle={stage.title}
-          title={title}
+          title={topbarTitle(location, title)}
           showBrand={!showSidebar}
           showMobileNav={showSidebar}
           parent={parent}
