@@ -351,6 +351,8 @@ describe("recombination", () => {
   });
 });
 
+const noRows: Query = async () => [];
+
 const run = async (
   params: Record<string, string> = {},
   list: Row[] = [],
@@ -961,6 +963,7 @@ describe("pipeline calculations come from the server", () => {
         spoolExceptions: 0,
         freshness: [{ lag_status: "healthy" }],
         hostParity: [{ harness: "claude-code", parity_status: "healthy" }],
+        unavailable: [],
       }),
     ).toMatchObject({ tone: "improving", label: "Healthy" });
 
@@ -973,6 +976,7 @@ describe("pipeline calculations come from the server", () => {
         spoolExceptions: 0,
         freshness: [{ lag_status: "warning" }],
         hostParity: [{ harness: "claude-code", parity_status: "warning" }],
+        unavailable: [],
       }),
     ).toMatchObject({ tone: "episodic", label: "Degraded", warning_count: 2 });
 
@@ -985,7 +989,25 @@ describe("pipeline calculations come from the server", () => {
         spoolExceptions: 0,
         freshness: [{ lag_status: "critical" }],
         hostParity: [{ harness: "claude-code", parity_status: "critical" }],
+        unavailable: [],
       }),
     ).toMatchObject({ tone: "worsening", label: "Inspect", critical_count: 2 });
+  });
+
+  test("a failed required check makes the verdict unavailable instead of healthy", async () => {
+    const { data, errors } = await pipelineData(noRows, registry(), {}, true, {
+      counts: Promise.resolve(
+        counting([{ harness: "claude-code", t0: 3, u0: 2 }], []),
+      ),
+      sanitization: Promise.reject(new Error("sanitization query failed")),
+      unrouted: Promise.resolve({ list: [], totals: [] }),
+    });
+    expect(errors["sanitization"]).toBeDefined();
+    const verdict = data["verdict"]![0]!;
+    expect(verdict["label"]).not.toBe("Healthy");
+    expect(String(verdict["headline"])).toContain(
+      "sanitization check failed to run",
+    );
+    expect(verdict["unavailable_count"]).toBe(1);
   });
 });

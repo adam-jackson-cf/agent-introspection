@@ -866,6 +866,34 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     expect(html).not.toContain("capped at");
   });
 
+  test("Session outcome filter offers outcomes that only occur after the first page", () => {
+    const calls = Array.from({ length: 100 }, (_, i) => ({
+      at: `2026-09-29 10:00:${String(i % 60).padStart(2, "0")}`,
+      tool: "bash",
+      outcome: "succeeded",
+    }));
+    const html = renderWith(
+      <Session
+        response={{
+          harness: "claude-code",
+          session: "s-long",
+          queriedAt: "2026-09-30T12:00:00Z",
+          data: {
+            head_counts: [{ tasks: 0, calls: 245, failed: 3, signals: 0 }],
+            call_outcomes: [
+              { outcome: "failed", n: 3 },
+              { outcome: "succeeded", n: 242 },
+            ],
+            tasks: [],
+            calls,
+            signals: [],
+          },
+        }}
+      />,
+    );
+    expect(html).toContain('<option value="failed">');
+  });
+
   test("Pipeline renders server verdict and explicit Fact lag and Host parity thresholds", () => {
     const html = renderWith(
       <Pipeline

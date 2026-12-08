@@ -239,21 +239,30 @@ const at = (minutes: number): string => ts(day + minutes * 60_000);
 
 beforeAll(async () => {
   const diagnostics = [
-    ["s1", "t1", at(600), at(610), "alpha", 1.0],
-    ["s1", "t2", at(620), at(630), "beta", 2.0],
+    ["s1", "t1", at(600), at(610), "alpha", 1_000, 200],
+    ["s1", "t2", at(620), at(630), "beta", 2_000, 400],
     [
       "old",
       "t3",
       ts(now - 100 * DAY_MS),
       ts(now - 100 * DAY_MS),
       "alpha",
-      70.0,
+      5_500_000,
+      700_000,
     ],
-    ["new", "t4", ts(now - 10 * DAY_MS), ts(now - 10 * DAY_MS), "alpha", 80.0],
+    [
+      "new",
+      "t4",
+      ts(now - 10 * DAY_MS),
+      ts(now - 10 * DAY_MS),
+      "alpha",
+      4_800_000,
+      600_000,
+    ],
   ]
     .map(
-      ([session, task, start, end, bucket, cost]) =>
-        `('codex_exec', '${session}', '${task}', toDateTime64('${start}', 9, 'UTC'), toDateTime64('${end}', 9, 'UTC'), '${bucket}', 'code_repo', 'm', 60.0, ${cost}, 0.0)`,
+      ([session, task, start, end, bucket, input, output]) =>
+        `('codex_exec', '${session}', '${task}', toDateTime64('${start}', 9, 'UTC'), toDateTime64('${end}', 9, 'UTC'), '${bucket}', 'code_repo', 'm', 60.0, 0.0, 0.0, ${input}, ${output}, 0, 1)`,
     )
     .join(", ");
   const usage = [
@@ -280,7 +289,7 @@ beforeAll(async () => {
   for (const sql of [
     `CREATE DATABASE ${DB}`,
     `CREATE TABLE ${DB}.harnesses ENGINE = Memory AS SELECT 'codex_exec' AS harness, toUInt8(1) AS enabled`,
-    `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64)', ${diagnostics})`,
+    `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64), input_tokens UInt64, output_tokens Nullable(Float64), cached_input UInt64, is_clean_interactive UInt8', ${diagnostics})`,
     `CREATE TABLE ${DB}.usage_events_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, ts DateTime64(9, \\'UTC\\'), input_tokens UInt64, cached_input UInt64, cache_creation_input Nullable(UInt64), output_tokens UInt64', ${usage})`,
     `CREATE TABLE ${DB}.codex_spawn_sessions ENGINE = Memory AS SELECT * FROM values('harness String, child_session_id String, parent_session_id String, spawn_ts DateTime64(9, \\'UTC\\')', ${spawnedFromAlphaTask})`,
   ])

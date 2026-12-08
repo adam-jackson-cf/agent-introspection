@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import facts
+from agent_introspection import facts, facts_rollups
 from tests.support.repo_paths import REPO_ROOT
 
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
@@ -687,6 +687,35 @@ def test_backfill_daily_rollups_lifecycle_cleanup_and_validation() -> None:
         facts.backfill_daily_rollups(run_empty)
     with pytest.raises(ValueError, match="must not exceed"):
         facts.backfill_daily_rollups(run_empty, start_date=date(2026, 7, 11), end_date=old_day)
+
+
+def test_install_migration_rebuilds_rollups_older_than_history_refresher() -> None:
+    today = date(2026, 12, 8)
+    archive_end = today - timedelta(days=facts.ROLLUP_HISTORY_DAYS + 1)
+    ran: list[str] = []
+
+    def run(sql: str) -> str:
+        ran.append(sql)
+        if "SELECT toString(min(date)) AS day" in sql:
+            return '{"day": "2026-03-02"}\n'
+        if "SELECT DISTINCT toString(d) AS day" in sql:
+            return '{"day": "2026-03-02"}\n'
+        return ""
+
+    added = facts_rollups.rollup_migrated_columns()
+    assert {"output_tokens", "subagent_tokens"} <= added
+    current = {"date", "tasks", *added}
+
+    assert facts.backfill_migrated_rollup_history(run, (), today=today) is None
+    assert facts.backfill_migrated_rollup_history(run, current, today=today) is None
+    assert ran == []
+
+    result = facts.backfill_migrated_rollup_history(run, current - {"output_tokens"}, today=today)
+    assert result is not None
+    assert result["start_date"] == "2026-03-02"
+    assert result["end_date"] == archive_end.isoformat()
+    assert result["dates"] == ["2026-03-02"]
+    assert any(s.startswith("INSERT INTO introspection.daily_anchor_rollups") for s in ran)
 
 
 def test_backfill_past_history_window_runs_archive_rollup_backfill() -> None:

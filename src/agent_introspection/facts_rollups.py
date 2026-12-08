@@ -427,3 +427,46 @@ def backfill_daily_rollups(
         "days_processed": len(active_dates),
         "dates": [day.isoformat() for day in active_dates],
     }
+
+
+_ROLLUP_ADDED_COLUMN = re.compile(
+    rf"ALTER TABLE {DATABASE}\.{ROLLUP_TABLE} ADD COLUMN IF NOT EXISTS (\w+)"
+)
+
+
+def rollup_migrated_columns() -> frozenset[str]:
+    return frozenset(_ROLLUP_ADDED_COLUMN.findall(_sql(ROLLUP_FILE)))
+
+
+def existing_rollup_columns(run: SqlRunner) -> frozenset[str]:
+    output = run(
+        "SELECT name FROM system.columns "
+        f"WHERE database = '{DATABASE}' AND table = '{ROLLUP_TABLE}' FORMAT JSONEachRow"
+    )
+    return frozenset(json.loads(line)["name"] for line in output.splitlines() if line.strip())
+
+
+def backfill_migrated_rollup_history(
+    run: SqlRunner,
+    columns_before_install: Collection[str],
+    *,
+    today: date | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, Any] | None:
+    if not columns_before_install or rollup_migrated_columns() <= set(columns_before_install):
+        return None
+    archive_end = (today or datetime.now(UTC).date()) - timedelta(days=ROLLUP_HISTORY_DAYS + 1)
+    output = run(
+        f"SELECT toString(min(date)) AS day FROM {DATABASE}.{ROLLUP_TABLE} FINAL "
+        f"WHERE date <= toDate('{archive_end.isoformat()}') AND {ROLLUP_NON_EMPTY_PREDICATE} "
+        "HAVING count() > 0 FORMAT JSONEachRow"
+    )
+    rows = [json.loads(line) for line in output.splitlines() if line.strip()]
+    if not rows:
+        return None
+    return backfill_daily_rollups(
+        run,
+        start_date=date.fromisoformat(rows[0]["day"]),
+        end_date=archive_end,
+        progress=progress,
+    )

@@ -808,6 +808,7 @@ type PipelineVerdictInputs = {
   spoolExceptions: number;
   freshness: Row[];
   hostParity: Row[];
+  unavailable: string[];
 };
 
 function collectFreshnessIssues(
@@ -900,14 +901,33 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
     critical,
     warnings,
   );
+  const unavailable = inputs.unavailable.map((name) => `${name} check`);
   if (critical.length > 0) {
+    const failedToRun =
+      unavailable.length > 0
+        ? ` The ${joinLabels(unavailable)} failed to run.`
+        : "";
     return {
       tone: "worsening",
       mark: "✕",
       label: "Inspect",
-      headline: `Inspect ${joinLabels([...critical, ...warnings])} before trusting affected metrics.`,
+      headline: `Inspect ${joinLabels([...critical, ...warnings])} before trusting affected metrics.${failedToRun}`,
       critical_count: critical.length,
       warning_count: warnings.length,
+      unavailable_count: unavailable.length,
+    };
+  }
+  if (unavailable.length > 0) {
+    const alsoInspect =
+      warnings.length > 0 ? ` Also inspect ${joinLabels(warnings)}.` : "";
+    return {
+      tone: "episodic",
+      mark: "!",
+      label: "Unavailable",
+      headline: `Pipeline health is unknown: the ${joinLabels(unavailable)} failed to run.${alsoInspect}`,
+      critical_count: 0,
+      warning_count: warnings.length,
+      unavailable_count: unavailable.length,
     };
   }
   if (warnings.length > 0) {
@@ -921,6 +941,7 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
       headline: `Inspect ${joinLabels(warnings)} before trusting affected metrics.`,
       critical_count: 0,
       warning_count: warnings.length,
+      unavailable_count: 0,
     };
   }
   return {
@@ -931,7 +952,29 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
       "Pipeline loaders, hook spools, sanitization, coverage, source parity, freshness lag, and host parity checks are healthy.",
     critical_count: 0,
     warning_count: 0,
+    unavailable_count: 0,
   };
+}
+
+const REQUIRED_CHECK_QUERIES: ReadonlyArray<[string, readonly string[]]> = [
+  ["loader", ["loaders", "loader_summary"]],
+  ["hook spool", ["spool_status", "spool_delivery"]],
+  ["freshness lag", ["freshness"]],
+  ["source parity", ["parity"]],
+  ["host parity", ["host_parity"]],
+];
+
+function unavailableChecks(
+  settledErrors: Record<string, string>,
+  routes: RouteCounts | null,
+  sanitization: Row[] | null,
+): string[] {
+  const unavailable: string[] = [];
+  if (routes === null) unavailable.push("coverage");
+  if (sanitization === null) unavailable.push("sanitization");
+  for (const [label, keys] of REQUIRED_CHECK_QUERIES)
+    if (keys.some((key) => key in settledErrors)) unavailable.push(label);
+  return unavailable;
 }
 
 const decorateDailyRows = (rows: Row[]): Row[] =>
@@ -1296,6 +1339,7 @@ function assemblePipelineData(args: {
     spoolExceptions: spoolExceptionRows.length,
     freshness,
     hostParity,
+    unavailable: unavailableChecks(settledErrors, routes, sanitization),
   });
   const missed = unrouted ?? { list: [], totals: [] };
   return {
