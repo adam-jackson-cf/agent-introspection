@@ -675,50 +675,6 @@ export function DailyChart({
   );
 }
 
-export type BarItem = {
-  key: string;
-  label: ReactNode;
-  value: number | null;
-  color: string;
-  detail?: ReactNode;
-};
-
-export function BarList({
-  items,
-  format,
-  max,
-}: {
-  items: BarItem[];
-  format: Format;
-  max?: number;
-}) {
-  const top = max ?? Math.max(0, ...items.map((item) => item.value ?? 0));
-  return (
-    <ul className="bar-list">
-      {items.map((item) => (
-        <li key={item.key}>
-          <span className="bar-label">{item.label}</span>
-          <span className="bar-track">
-            {item.value !== null && top > 0 && (
-              <span
-                className="bar"
-                style={{
-                  width: `${Math.max(0.5, (100 * item.value) / top)}%`,
-                  background: item.color,
-                }}
-              />
-            )}
-            <span className="bar-value">
-              {item.value === null ? "No value" : format(item.value)}
-            </span>
-          </span>
-          {item.detail && <span className="bar-detail">{item.detail}</span>}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export type Column = {
   key: string;
   label: string;

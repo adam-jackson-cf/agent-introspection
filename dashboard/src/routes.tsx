@@ -1,11 +1,5 @@
 import { type ComponentType } from "react";
-import {
-  LONG_RANGE_VIEWS,
-  type Features,
-  type Row,
-  type ViewId,
-  type ViewPath,
-} from "./contracts";
+import { type Row, type ViewId, type ViewPath } from "./contracts";
 import { HEALTH_VIEWS } from "./routes-health";
 import { OUTCOME_VIEWS } from "./routes-outcomes";
 
@@ -20,12 +14,11 @@ export type ViewSpec = {
   id: ViewId;
   title: string;
   question: string;
-  questionWithout?: { feature: keyof Features; question: string };
   component: ComponentType<{ data: Record<string, Row[]> }>;
   details?: DetailSpec[];
 };
 
-export type StageId = "overview" | "themes" | "actions" | "reference";
+export type StageId = "overview" | "themes" | "reference";
 
 export type StageSpec = {
   id: StageId;
@@ -48,22 +41,13 @@ export const NAV_STAGES: readonly StageSpec[] = [
     defaultPath: "verification",
     views: [
       "verification",
+      "instruction",
       "tools",
-      "guardrails",
+      "models",
+      "context",
       "friction",
-      "intent",
-      "cache",
       "cost",
-      "provider",
-      "effort",
-      "recurrence",
     ],
-  },
-  {
-    id: "actions",
-    title: "Actions",
-    defaultPath: "interventions",
-    views: ["interventions"],
   },
   {
     id: "reference",
@@ -73,9 +57,6 @@ export const NAV_STAGES: readonly StageSpec[] = [
     includesGlossary: true,
   },
 ];
-
-export const NAV_GROUPS: { title: string; views: readonly ViewId[] }[] =
-  NAV_STAGES.map((stage) => ({ title: stage.title, views: stage.views }));
 
 const BY_ID = new Map(
   [...HEALTH_VIEWS, ...OUTCOME_VIEWS].map((view) => [view.id, view]),
@@ -96,7 +77,7 @@ export type Location =
 export const stageOfLocation = (location: Location): StageSpec => {
   if (location.kind === "view") return stageOfView(location.view.id);
   if (location.kind === "glossary" || location.kind === "session")
-    return NAV_STAGES[3]!;
+    return NAV_STAGES.find((stage) => stage.id === "reference")!;
   return NAV_STAGES[0]!;
 };
 
@@ -125,9 +106,6 @@ export const readLocation = (
   if (path === "glossary") return { kind: "glossary" };
   return readViewLocation(path);
 };
-
-export const locationSupportsLongRange = (location: Location): boolean =>
-  location.kind === "view" && LONG_RANGE_VIEWS.has(location.view.id);
 
 export const locationPath = (location: {
   view: ViewSpec;

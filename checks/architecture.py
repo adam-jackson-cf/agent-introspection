@@ -11,20 +11,19 @@ FOUNDATION = frozenset({
     "command_shape",
     "config",
     "diagnose_stats",
-    "interventions",
     "json_types",
-    "workflow",
 })
 FACTS_LAYER = frozenset({
     "facts",
     "facts_backup",
     "classify",
+    "error_clustering",
     "inbox",
     "probes",
     "probe_fixtures",
     "project_buckets",
 })
-DIAGNOSIS_LAYER = frozenset({"analysis", "diagnose", "diagnose_stats"})
+DIAGNOSIS_LAYER = frozenset({"analysis", "diagnose"})
 CLI_IMPORTS: frozenset[tuple[str, str]] = frozenset()
 
 

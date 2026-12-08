@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,11 +8,8 @@ import pytest
 
 from agent_introspection.config import (
     DEFAULT_DASHBOARD_PORT,
-    DEFAULT_DRAFTING_MODEL,
     ConfigurationError,
-    DatabaseConfig,
     MachineRole,
-    default_database_path,
     load_config,
     parse_config,
     require_host,
@@ -24,33 +20,21 @@ from tests.support.repo_paths import REPO_ROOT
 def test_documented_defaults_are_canonical() -> None:
     config = parse_config({})
 
-    assert config.database.path == default_database_path()
-    assert default_database_path().parts[-4:] == (
-        ".local",
-        "share",
-        "agent-introspection",
-        "introspection.sqlite3",
-    )
-    assert config.database.busy_timeout_ms == 5_000
     assert config.signoz.clickhouse_url == "http://127.0.0.1:8123"
     assert config.signoz.clickhouse_user == "default"
+    assert config.dashboard.port == DEFAULT_DASHBOARD_PORT
     assert config.otlp_logs_endpoint == "http://127.0.0.1:4318/v1/logs"
 
 
-def test_parse_config_expands_paths_and_preserves_explicit_values(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("INTROSPECTION_ROOT", str(tmp_path))
-
+def test_parse_config_preserves_explicit_values() -> None:
     config = parse_config({
-        "database": {"path": "$INTROSPECTION_ROOT/state.sqlite3", "busy_timeout_ms": 12_000},
         "signoz": {"clickhouse_url": "http://localhost:18123/", "clickhouse_user": "reader"},
+        "dashboard": {"port": 5174},
     })
 
-    assert config.database.path == tmp_path / "state.sqlite3"
-    assert config.database.busy_timeout_ms == 12_000
     assert config.signoz.clickhouse_url == "http://localhost:18123"
     assert config.signoz.clickhouse_user == "reader"
+    assert config.dashboard.port == 5174
 
 
 @pytest.mark.parametrize(
@@ -58,8 +42,6 @@ def test_parse_config_expands_paths_and_preserves_explicit_values(
     [
         ({"scheduler": {"interval_seconds": 300}}, "unsupported keys in configuration: scheduler"),
         ({"signoz": {"otlp_http_endpoint": "x"}}, "unsupported keys in signoz"),
-        ({"database": {"busy_timeout_ms": 0}}, "positive integer"),
-        ({"database": {"path": ""}}, "non-empty string"),
         ({"signoz": "orbstack"}, "TOML table"),
     ],
 )
@@ -102,11 +84,7 @@ EXAMPLE = REPO_ROOT / "config.example.toml"
 
 
 def test_example_configuration_is_valid_and_the_defaults() -> None:
-    example = load_config(EXAMPLE)
-    assert example.database.path == Path.home() / default_database_path().relative_to(
-        default_database_path().parents[3]
-    )
-    assert replace(example, database=DatabaseConfig()) == parse_config({})
+    assert load_config(EXAMPLE) == parse_config({})
 
 
 def test_the_openrouter_key_command_is_an_argv_list_and_never_the_key() -> None:
@@ -122,14 +100,19 @@ def test_the_openrouter_key_command_is_an_argv_list_and_never_the_key() -> None:
         parse_config({"labels": "security"})
 
 
-def test_experimental_features_are_off_unless_set_true() -> None:
-    assert parse_config({}).experimental_intervention_outcomes is False
-    on = parse_config({"experimental": {"intervention_outcomes": True}})
-    assert on.experimental_intervention_outcomes is True
-    with pytest.raises(ConfigurationError, match="must be true or false"):
-        parse_config({"experimental": {"intervention_outcomes": "yes"}})
-    with pytest.raises(ConfigurationError, match="unsupported keys in experimental: outcomes"):
-        parse_config({"experimental": {"outcomes": True}})
+def test_retired_workflow_tables_are_safely_ignored() -> None:
+    config = parse_config({
+        "database": {
+            "path": "~/.local/share/agent-introspection/introspection.sqlite3",
+            "busy_timeout_ms": 5000,
+        },
+        "drafting": {"model": "o3"},
+        "experimental": {"intervention_outcomes": True},
+        "dashboard": {"port": 5174},
+    })
+
+    assert config.dashboard.port == 5174
+    assert config == parse_config({"dashboard": {"port": 5174}})
 
 
 def test_the_dashboard_port_defaults_to_4173_and_must_be_a_tcp_port() -> None:
@@ -140,18 +123,6 @@ def test_the_dashboard_port_defaults_to_4173_and_must_be_a_tcp_port() -> None:
             parse_config({"dashboard": {"port": port}})
     with pytest.raises(ConfigurationError, match="unsupported keys in dashboard: host"):
         parse_config({"dashboard": {"host": "0.0.0.0"}})
-
-
-def test_the_drafting_model_has_a_default_and_rejects_invalid_values() -> None:
-    assert parse_config({}).drafting.model == DEFAULT_DRAFTING_MODEL == "gpt-5.4"
-    assert parse_config({"drafting": {"model": "gpt-5.4-mini"}}).drafting.model == "gpt-5.4-mini"
-    for bad in ("", "   ", "gpt 5", "--flag", 5):
-        with pytest.raises(ConfigurationError, match=r"drafting\.model must be a valid model name"):
-            parse_config({"drafting": {"model": bad}})
-    with pytest.raises(ConfigurationError, match="unsupported keys in drafting: effort"):
-        parse_config({"drafting": {"effort": "high"}})
-    with pytest.raises(ConfigurationError, match="drafting must be a TOML table"):
-        parse_config({"drafting": "gpt-5.4"})
 
 
 def test_signoz_reads_url_user_and_password_variable_name() -> None:

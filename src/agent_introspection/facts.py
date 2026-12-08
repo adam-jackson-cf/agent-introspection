@@ -139,6 +139,15 @@ RETIRED_OBJECTS = (
     "DROP VIEW IF EXISTS introspection.load_session_projects",
     "DROP VIEW IF EXISTS introspection.session_project",
     "DROP TABLE IF EXISTS introspection.session_projects",
+    "DROP VIEW IF EXISTS introspection.refresh_task_labels",
+    "DROP VIEW IF EXISTS introspection.refresh_task_labels_history",
+    "DROP VIEW IF EXISTS introspection.refresh_task_labels_recent",
+    "DROP VIEW IF EXISTS introspection.task_labels_snapshot",
+    "DROP TABLE IF EXISTS introspection.task_labels_history",
+    "DROP TABLE IF EXISTS introspection.task_labels_recent",
+    "DROP VIEW IF EXISTS introspection.task_labels",
+    "DROP VIEW IF EXISTS introspection.daily_anchor_trends_calendar",
+    "DROP VIEW IF EXISTS introspection.daily_anchor_trends_active",
 )
 
 _BACKFILL_WINDOWS = {
@@ -181,7 +190,6 @@ RECENT_PERIOD_MINUTES = 20
 RECENT_OFFSET_MINUTES = {
     "usage_events": 1,
     "task_outcomes": 2,
-    "task_labels": 3,
     "task_diagnostics": 4,
     "tool_calls": 6,
     "user_signals": 7,
@@ -246,7 +254,7 @@ class Snapshot:
         return (self.reads,) if isinstance(self.reads, str) else self.reads
 
 
-VIEW_FILES = ("003_views.sql", "004_labels.sql", "005_diagnostics.sql")
+VIEW_FILES = ("003_views.sql", "005_diagnostics.sql")
 SNAPSHOTS = (
     Snapshot("usage_events", "(harness, ts)"),
     Snapshot("task_outcomes", "(harness, start_ts)", "start_ts"),
@@ -254,13 +262,12 @@ SNAPSHOTS = (
     Snapshot("user_signals", "(harness, ts)"),
     Snapshot("model_calls", "(harness, ts)"),
     Snapshot("model_call_attempts", "(harness, ts)"),
-    Snapshot("task_labels", "(harness, start_ts)", "start_ts", "004_labels.sql", "task_outcomes"),
     Snapshot(
         "task_diagnostics",
         "(harness, start_ts)",
         "start_ts",
         "005_diagnostics.sql",
-        ("usage_events", "task_outcomes", "tool_calls", "model_calls", "task_labels"),
+        ("usage_events", "task_outcomes", "tool_calls", "model_calls"),
     ),
 )
 assert set(RECENT_OFFSET_MINUTES) == {s.view for s in SNAPSHOTS}, "one recent minute per snapshot"
@@ -348,7 +355,7 @@ WITH new_groups AS (
         toUInt64(sum(sidecar_judge_calls)) AS sidecar_judge_calls,
         toFloat64(sum(sidecar_judge_seconds)) AS sidecar_judge_seconds,
         toFloat64(sum(sidecar_judge_cost_usd)) AS sidecar_judge_cost_usd,
-        toFloat64(sum(cost_usd)) AS cost_usd,
+        toFloat64(sum(d.cost_usd)) AS cost_usd,
         toFloat64(sum(subagent_cost_usd)) AS subagent_cost_usd,
         toFloat64(sum(failure_recovery_seconds)) AS failure_recovery_seconds,
         toFloat64(sum(failure_recovery_tokens)) AS failure_recovery_tokens,
@@ -362,9 +369,43 @@ WITH new_groups AS (
             AS env_friction_next_tasks,
         toUInt64(countIf(coalesce(proactive_gap_next, 0.0) >= 0.5)) AS proactive_gap_next_tasks,
         toUInt64(countIf(proactive_gap_next IS NOT NULL)) AS proactive_gap_next_den,
-        now64(3) AS refreshed_at
-    FROM {source_view}
+        now64(3) AS refreshed_at,
+        toUInt64(countIf(coalesce(errored, 0) = 1)) AS errored_tasks,
+        toUInt64(countIf(coalesce(interrupted, 0) = 1)) AS interrupted_tasks,
+        toUInt64(countIf(coalesce(steered, 0) = 1)) AS steered_tasks,
+        toUInt64(countIf(sentiment_next = 'frustrated')) AS frustrated_next_tasks,
+        toUInt64(countIf(correction_kind_next = 'ignored_instruction'))
+            AS ignored_instruction_tasks,
+        toUInt64(countIf(correction_kind_next = 'missed_context')) AS missed_context_tasks,
+        toUInt64(sum(instruction_load_calls)) AS instruction_load_calls,
+        toUInt64(countIf(cache_cliff = 1)) AS cache_cliff_tasks,
+        toUInt64(sum(input_tokens)) AS input_tokens,
+        toUInt64(sum(cached_input)) AS cached_input,
+        toUInt64(sum(cache_creation_input)) AS cache_creation_input,
+        toUInt64(countIf(is_subagent = 0 AND d.delegations > 0)) AS delegated_tasks,
+        toUInt64(countIf(is_subagent = 0 AND d.delegations > 0 AND coalesce(errored, 0) = 1))
+            AS delegated_errored_tasks,
+        toUInt64(sum(d.delegations)) AS delegations,
+        toFloat64(sumIf(d.cost_usd, coalesce(errored, 0) = 1)) AS errored_cost_usd,
+        toFloat64(sumIf(d.cost_usd, is_structural_clean = 1)) AS structural_clean_cost_usd,
+        toFloat64(sumIf(d.cost_usd, edited_source_code = 1 AND verified_after_last_edit = 1))
+            AS verified_edit_cost_usd,
+        toUInt64(sum(d.gate_bypasses)) AS gate_bypasses,
+        toUInt64(countIf(d.gate_bypasses > 0)) AS gate_bypass_tasks,
+        toUInt64(sum(policy_blocked_calls)) AS policy_blocked_calls,
+        toUInt64(sum(env_errors)) AS env_failure_calls,
+        toUInt64(countIf(env_errors > 0)) AS env_failure_tasks,
+        toUInt64(sum(build_compile_errors)) AS build_compile_errors,
+        toUInt64(sum(sidecar_judge_fired)) AS sidecar_judge_fired,
+        toUInt64(countIf(v2_labelled = 1)) AS v2_labelled_tasks,
+        toUInt64(countIf(unclassified_correction_next = 1)) AS unclassified_correction_tasks,
+        toFloat64(sum(duration_seconds)) AS duration_seconds,
+        toUInt64(sum(model_steps)) AS model_steps,
+        toUInt64(sum(greatest(0.0, coalesce(reasoning_tokens, 0.0)))) AS reasoning_tokens,
+        toUInt64(sum(runtime_errors)) AS runtime_errors
+    FROM {source_view} AS d
     {where_clause}
+        AND is_subagent = 0
     GROUP BY
         date,
         project_bucket,
@@ -419,7 +460,37 @@ SELECT
     toUInt64(0) AS env_friction_next_tasks,
     toUInt64(0) AS proactive_gap_next_tasks,
     toUInt64(0) AS proactive_gap_next_den,
-    now64(3) AS refreshed_at
+    now64(3) AS refreshed_at,
+    toUInt64(0) AS errored_tasks,
+    toUInt64(0) AS interrupted_tasks,
+    toUInt64(0) AS steered_tasks,
+    toUInt64(0) AS frustrated_next_tasks,
+    toUInt64(0) AS ignored_instruction_tasks,
+    toUInt64(0) AS missed_context_tasks,
+    toUInt64(0) AS instruction_load_calls,
+    toUInt64(0) AS cache_cliff_tasks,
+    toUInt64(0) AS input_tokens,
+    toUInt64(0) AS cached_input,
+    toUInt64(0) AS cache_creation_input,
+    toUInt64(0) AS delegated_tasks,
+    toUInt64(0) AS delegated_errored_tasks,
+    toUInt64(0) AS delegations,
+    toFloat64(0) AS errored_cost_usd,
+    toFloat64(0) AS structural_clean_cost_usd,
+    toFloat64(0) AS verified_edit_cost_usd,
+    toUInt64(0) AS gate_bypasses,
+    toUInt64(0) AS gate_bypass_tasks,
+    toUInt64(0) AS policy_blocked_calls,
+    toUInt64(0) AS env_failure_calls,
+    toUInt64(0) AS env_failure_tasks,
+    toUInt64(0) AS build_compile_errors,
+    toUInt64(0) AS sidecar_judge_fired,
+    toUInt64(0) AS v2_labelled_tasks,
+    toUInt64(0) AS unclassified_correction_tasks,
+    toFloat64(0) AS duration_seconds,
+    toUInt64(0) AS model_steps,
+    toUInt64(0) AS reasoning_tokens,
+    toUInt64(0) AS runtime_errors
 FROM (
     SELECT
         date,
@@ -1428,8 +1499,8 @@ def refresh_plan() -> list[tuple[str, tuple[str, ...]]]:
         (loader.name, ()) for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE
     ]
     by_view = {snapshot.view: snapshot for snapshot in SNAPSHOTS}
-    # Snapshots reading a single upstream view (task_labels) run per-part; snapshots reading
-    # multiple *_snapshot views (task_diagnostics) wait for both parts of all upstreams.
+    # Primary snapshots run per-part; composite snapshots reading multiple *_snapshot views
+    # (task_diagnostics) wait for both parts of all upstreams.
     primary = [s for s in SNAPSHOTS if len(s.upstream_views()) <= 1]
     composite = [s for s in SNAPSHOTS if len(s.upstream_views()) > 1]
     for part, snapshot in itertools.product((0, 1), primary):

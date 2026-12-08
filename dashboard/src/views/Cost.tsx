@@ -7,6 +7,8 @@ import {
   Section,
   SessionLink,
   useView,
+  VerdictBanner,
+  verdictFromData,
   ViewLink,
 } from "../components";
 import {
@@ -19,12 +21,14 @@ import {
   num,
   orDash,
   SERIES,
+  serviceTierLabel,
   shortTime,
 } from "../format";
 
 const DAILY_SPEND_SERIES = [
   { key: "root_cost_usd", label: "Root spend", color: SERIES[0]! },
   { key: "subagent_cost_usd", label: "Subagent spend", color: SERIES[1]! },
+  { key: "errored_cost_usd", label: "Errored spend", color: SERIES[2]! },
 ];
 
 const DAILY_TABLE_COLUMNS: Column[] = [
@@ -41,6 +45,12 @@ const DAILY_TABLE_COLUMNS: Column[] = [
     label: "Subagent spend",
     numeric: true,
     render: (row) => fmtUsd(maybe(row["subagent_cost_usd"])),
+  },
+  {
+    key: "errored_cost_usd",
+    label: "Errored spend",
+    numeric: true,
+    render: (row) => fmtUsd(maybe(row["errored_cost_usd"])),
   },
   {
     key: "cost_usd",
@@ -89,10 +99,16 @@ const BY_BUCKET_COLUMNS: Column[] = [
     render: (row) => fmtPct(maybe(row["subagent_share_rate"])),
   },
   {
-    key: "cost_per_task",
-    label: "Cost / task",
+    key: "errored_cost_usd",
+    label: "Errored spend",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_per_task"])),
+    render: (row) => fmtUsd(maybe(row["errored_cost_usd"])),
+  },
+  {
+    key: "cost_per_clean_task",
+    label: "$ / clean task",
+    numeric: true,
+    render: (row) => fmtUsd(maybe(row["cost_per_clean_task"])),
   },
 ];
 
@@ -121,6 +137,57 @@ const BY_CLASS_COLUMNS: Column[] = [
     label: "Subagent %",
     numeric: true,
     render: (row) => fmtPct(maybe(row["subagent_share_rate"])),
+  },
+  {
+    key: "errored_cost_usd",
+    label: "Errored spend",
+    numeric: true,
+    render: (row) => fmtUsd(maybe(row["errored_cost_usd"])),
+  },
+];
+
+const BY_TIER_TTL_COLUMNS: Column[] = [
+  {
+    key: "service_tier",
+    label: "Service tier",
+    render: (row) => serviceTierLabel(row["service_tier"]),
+  },
+  { key: "tasks", label: "Tasks", numeric: true },
+  {
+    key: "cost_usd",
+    label: "Spend",
+    numeric: true,
+    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+  },
+  {
+    key: "share_of_total_rate",
+    label: "Share",
+    numeric: true,
+    render: (row) => fmtPct(maybe(row["share_of_total_rate"])),
+  },
+  {
+    key: "input_tokens",
+    label: "Input tokens",
+    numeric: true,
+    render: (row) => fmtCount(maybe(row["input_tokens"])),
+  },
+  {
+    key: "cache_hit_rate",
+    label: "Cache hit %",
+    numeric: true,
+    render: (row) => fmtPct(maybe(row["cache_hit_rate"])),
+  },
+  {
+    key: "cache_creation_5m_tokens",
+    label: "5m cache write",
+    numeric: true,
+    render: (row) => fmtCount(maybe(row["cache_creation_5m_tokens"])),
+  },
+  {
+    key: "cache_creation_1h_tokens",
+    label: "1h cache write",
+    numeric: true,
+    render: (row) => fmtCount(maybe(row["cache_creation_1h_tokens"])),
   },
 ];
 
@@ -176,51 +243,78 @@ const TAIL_SESSION_COLUMNS: Column[] = [
   },
 ];
 
-const HORIZON = "90-day session snapshot";
+type TailThresholds = {
+  costLabel: string;
+  durationLabel: string;
+  criteria: string;
+};
+
+function tailThresholds(tail: Row): TailThresholds {
+  const cost = maybe(tail["cost_threshold_usd"]);
+  const duration = maybe(tail["duration_threshold_seconds"]);
+  const costLabel =
+    cost === null
+      ? "cost threshold"
+      : Number.isInteger(cost)
+        ? `$${cost}`
+        : fmtUsd(cost);
+  const durationLabel =
+    duration === null
+      ? "duration threshold"
+      : duration % 60 === 0
+        ? `${duration / 60}m`
+        : fmtSeconds(duration);
+  return {
+    costLabel,
+    durationLabel,
+    criteria: `≥ ${costLabel} spend or ≥ ${durationLabel} duration`,
+  };
+}
 
 type TailCoverage = {
-  scope: string;
-  sessionsDetail: string;
-  tailSessions: string;
-  tailDetail: string;
+  panelTitle: string;
+  summaryLine: string;
   tableSubtitle: string;
   empty: string;
 };
 
 function tailCoverage(tail: Row, failed: boolean): TailCoverage {
+  const thresholds = tailThresholds(tail);
+  const hasServerThresholds =
+    maybe(tail["cost_threshold_usd"]) !== null &&
+    maybe(tail["duration_threshold_seconds"]) !== null;
+  const panelTitle = hasServerThresholds
+    ? `Tail sessions (${thresholds.criteria})`
+    : "Long-tail sessions";
+
   if (failed) {
     return {
-      scope: "",
-      sessionsDetail: "session count unavailable",
-      tailSessions: "—",
-      tailDetail: "Tail summary unavailable",
+      panelTitle,
+      summaryLine: "Tail summary unavailable (session count unavailable).",
       tableSubtitle:
-        "Sessions hitting at least $50 spend or 60 minutes duration; open a session to inspect turns",
+        "High-spend or long-duration sessions; open a session to inspect turns",
       empty: "Tail summary unavailable.",
     };
   }
   if (num(tail["tail_unavailable"]) === 1) {
-    const scope = `unavailable: selected range ends before the ${HORIZON} horizon`;
+    const scope =
+      "unavailable: selected range ends before the snapshot horizon";
     return {
-      scope,
-      sessionsDetail: `— distinct sessions (${scope})`,
-      tailSessions: "—",
-      tailDetail: `Tail sessions ${scope}`,
-      tableSubtitle: `Sessions hitting at least $50 spend or 60 minutes duration (${scope}); open a session to inspect turns`,
+      panelTitle,
+      summaryLine: `Tail sessions ${scope}.`,
+      tableSubtitle: `Sessions hitting ${thresholds.criteria} (${scope}); open a session to inspect turns`,
       empty: `Tail sessions ${scope}.`,
     };
   }
   const scope =
     num(tail["tail_partial"]) === 1
-      ? `covers ${String(tail["covered_start"]).slice(0, 10)} onward only (${HORIZON} horizon)`
-      : "up to 90 days";
+      ? `covers ${String(tail["covered_start"]).slice(0, 10)} onward only`
+      : "selected range";
   return {
-    scope,
-    sessionsDetail: `${fmtCount(num(tail["sessions"]))} distinct sessions (${scope})`,
-    tailSessions: fmtCount(num(tail["tail_sessions"])),
-    tailDetail: `${fmtPct(maybe(tail["tail_cost_share_rate"]))} of spend · ${fmtCount(num(tail["cost_ge_50_sessions"]))} ≥ $50 · ${fmtCount(num(tail["duration_ge_60m_sessions"]))} ≥ 60m (${scope})`,
-    tableSubtitle: `Sessions hitting at least $50 spend or 60 minutes duration (${scope}); open a session to inspect turns`,
-    empty: "No tail sessions (≥ $50 or ≥ 60m) in the selected range.",
+    panelTitle,
+    summaryLine: `${fmtCount(num(tail["tail_sessions"]))} tail of ${fmtCount(num(tail["sessions"]))} distinct sessions · ${fmtPct(maybe(tail["tail_cost_share_rate"]))} of spend · ${fmtCount(num(tail["cost_ge_50_sessions"]))} ≥ ${thresholds.costLabel} · ${fmtCount(num(tail["duration_ge_60m_sessions"]))} ≥ ${thresholds.durationLabel} (${scope})`,
+    tableSubtitle: `Sessions hitting ${thresholds.criteria} (${scope}); open a session to inspect turns`,
+    empty: `No tail sessions (${thresholds.criteria}) in the selected range.`,
   };
 }
 
@@ -235,42 +329,63 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
 
   return (
     <>
-      <Section title="At a glance" zone="primary" strip>
+      <VerdictBanner verdict={verdictFromData(data)} />
+      <Section title="At a glance" zone="primary" strip columns={6}>
         <Kpi
-          title="Total spend"
+          title="Total trace spend"
           source="kpi"
+          span={1}
           value={fmtUsd(maybe(kpi["cost_usd"]))}
-          detail={`${fmtCount(num(kpi["tasks"]))} tasks across ${fmtCount(num(kpi["active_days"]))} active days in selected range`}
-          signals={["usage.input_tokens", "usage.output_tokens"]}
+          detail={`${fmtCount(num(kpi["tasks"]))} tasks · ${fmtCount(num(kpi["active_days"]))} active days`}
+          signals={["cost.trace_spend"]}
         />
         <Kpi
-          title="Subagent spend share"
+          title="Subagent share"
           source="kpi"
+          span={1}
           value={fmtPct(maybe(kpi["subagent_share_rate"]))}
-          detail={`${fmtUsd(maybe(kpi["subagent_cost_usd"]))} subagent · ${fmtUsd(maybe(kpi["root_cost_usd"]))} root in selected range`}
-          signals={["usage.input_tokens"]}
+          detail={`${fmtUsd(maybe(kpi["subagent_cost_usd"]))} subagent · ${fmtUsd(maybe(kpi["root_cost_usd"]))} root`}
+          signals={["cost.trace_spend"]}
         />
         <Kpi
-          title="Cost per task"
+          title="Errored spend share"
           source="kpi"
-          value={fmtUsd(maybe(kpi["cost_per_task"]))}
-          detail={coverage.sessionsDetail}
-          signals={["usage.active_sessions"]}
+          span={1}
+          value={fmtPct(maybe(kpi["errored_spend_share"]))}
+          detail={`${fmtUsd(maybe(kpi["errored_cost_usd"]))} on errored tasks`}
+          signals={["cost.errored_spend"]}
         />
         <Kpi
-          title="Tail sessions"
-          source="tail_summary"
-          value={coverage.tailSessions}
-          detail={coverage.tailDetail}
-          signals={["usage.active_sessions"]}
+          title="$ / clean interactive task"
+          source="kpi"
+          span={1}
+          value={fmtUsd(maybe(kpi["cost_per_clean_interactive_task"]))}
+          detail={`${fmtCount(num(kpi["clean_interactive_tasks"]))} clean interactive tasks`}
+          signals={["cost.trace_spend"]}
+        />
+        <Kpi
+          title="$ / verified source edit"
+          source="kpi"
+          span={1}
+          value={fmtUsd(maybe(kpi["cost_per_verified_source_edit"]))}
+          detail={`${fmtCount(num(kpi["verified_tasks"]))} verified tasks`}
+          signals={["cost.trace_spend"]}
+        />
+        <Kpi
+          title="Sidecar judge spend"
+          source="kpi"
+          span={1}
+          value={fmtUsd(maybe(kpi["sidecar_judge_cost_usd"]))}
+          detail={`${fmtCount(num(kpi["sidecar_judge_calls"]))} judge calls`}
+          signals={["cost.trace_spend"]}
         />
       </Section>
       <Section title="Daily spend" zone="primary">
         <Panel
           title="Daily spend breakdown"
           source="daily"
-          subtitle="Root and subagent USD spend per calendar day in selected range (UTC days); idle days stay empty"
-          signals={["usage.input_tokens", "usage.output_tokens"]}
+          subtitle="Stacked root, subagent, and errored task USD spend per calendar day over the selected range (UTC days); idle days stay empty"
+          signals={["cost.trace_spend", "cost.errored_spend"]}
           span={12}
         >
           <DailyChart
@@ -283,12 +398,15 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
           <TableView columns={DAILY_TABLE_COLUMNS} rows={daily} />
         </Panel>
       </Section>
-      <Section title="Spend by project bucket and class" zone="detail">
+      <Section
+        title="Spend by project bucket, class, and billing tier"
+        zone="detail"
+      >
         <Panel
           title="Spend by project bucket"
           source="by_bucket"
           subtitle="Top project buckets by USD spend in selected range; share is percent of total spend"
-          signals={["tools.project_bucket", "usage.input_tokens"]}
+          signals={["cost.trace_spend", "cost.errored_spend"]}
           span={7}
         >
           <DataTable
@@ -301,7 +419,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
           title="Spend by bucket class"
           source="by_class"
           subtitle="Rollup spend grouped by bucket class in selected range; share is percent of total spend"
-          signals={["tools.project_bucket", "usage.input_tokens"]}
+          signals={["cost.trace_spend", "cost.errored_spend"]}
           span={5}
         >
           <DataTable
@@ -309,23 +427,37 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
             rows={data["by_class"] ?? []}
             empty="No bucket-class spend in the selected range."
           />
-          <ViewLink view="cache">Open Cache efficiency</ViewLink>
+          <ViewLink view="context">Open Context</ViewLink>
+        </Panel>
+        <Panel
+          title="Service tier and cache TTL"
+          source="by_tier_ttl"
+          subtitle="Spend, input volume, 5m vs. 1h cache-creation tokens, and cache hit rate by service tier"
+          signals={["cost.trace_spend"]}
+          span={12}
+        >
+          <DataTable
+            columns={BY_TIER_TTL_COLUMNS}
+            rows={data["by_tier_ttl"] ?? []}
+            empty="No service-tier spend rows in the selected range."
+          />
         </Panel>
       </Section>
       <Section title="Long-tail sessions" zone="detail">
         <Panel
-          title="Sessions over $50 or 60 minutes"
+          title={coverage.panelTitle}
           source={["tail_sessions", "tail_summary"]}
           subtitle={coverage.tableSubtitle}
-          signals={["usage.active_sessions"]}
+          signals={["cost.trace_spend"]}
           span={12}
         >
+          <p className="scope">{coverage.summaryLine}</p>
           <DataTable
             columns={TAIL_SESSION_COLUMNS}
             rows={data["tail_sessions"] ?? []}
             empty={coverage.empty}
           />
-          <ViewLink view="effort">Open Reasoning effort</ViewLink>
+          <ViewLink view="models">Open Models</ViewLink>
         </Panel>
       </Section>
     </>

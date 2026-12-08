@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import difflib
-import sqlite3
 import subprocess
 import time
 import tomllib
@@ -29,7 +28,6 @@ from agent_introspection.config import (
     require_host,
     retired_paths,
 )
-from agent_introspection.workflow import connect_workflow
 
 DEFAULT_BACKFILL_DAYS: Final = 90
 
@@ -181,7 +179,6 @@ def _facts(config: AppConfig, options: SetupOptions, progress: Progress) -> dict
         return {"planned": ["facts install", f"facts backfill --days {options.backfill_days}"]}
     run = facts.runner(config, options.machine.clickhouse)
     installed = facts.install(run, config.harnesses_enabled)
-    connect_workflow(config.database.path, busy_timeout_ms=config.database.busy_timeout_ms).close()
     backfilled = facts.backfill(run, days=options.backfill_days, progress=progress)
     return {"install": installed, "backfill": backfilled}
 
@@ -266,7 +263,6 @@ def _step(name: str, run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         RuntimeError,
         ValueError,
         facts.FactsError,
-        sqlite3.Error,
         subprocess.SubprocessError,
     ) as exc:
         raise SetupError(name, f"{type(exc).__name__}: {exc}") from None

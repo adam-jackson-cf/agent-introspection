@@ -22,7 +22,8 @@ WITH
         status_line,
         extract(status_line, '(?i)((error|fail|denied|not permitted|no such|traceback|exception|cannot|can''t|invalid|not found).*)')
     ) AS status_window,
-    substringUTF8(coalesce(CAST(resource.`service.version`, 'Nullable(String)'), ''), 1, 64) AS service_version
+    substringUTF8(coalesce(CAST(resource.`service.version`, 'Nullable(String)'), ''), 1, 64) AS service_version,
+    substringUTF8(coalesce(CAST(resource.`host.name`, 'Nullable(String)'), ''), 1, 128) AS host_name
 SELECT
     serviceName AS harness,
     timestamp AS ts,
@@ -104,10 +105,12 @@ SELECT
                 CAST(map('x.status_hash', lower(substring(hex(SHA256(status_normalised)), 1, 16))), 'Map(LowCardinality(String), String)')
             )
         ),
-        if(
-            service_version = '',
-            CAST(map(), 'Map(LowCardinality(String), String)'),
-            CAST(map('x.service_version', service_version), 'Map(LowCardinality(String), String)')
+        CAST(
+            mapFilter(
+                (k, v) -> v != '',
+                map('x.service_version', service_version, 'x.host_name', host_name)
+            ),
+            'Map(LowCardinality(String), String)'
         )
     ) AS attrs_string,
     mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_number) AS attrs_number,

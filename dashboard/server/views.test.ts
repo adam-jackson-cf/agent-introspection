@@ -1,37 +1,57 @@
 import { describe, expect, test } from "bun:test";
-import { VERIFY_DEPTHS } from "../src/contracts";
-import { live } from "./clickhouse";
+import {
+  ANALYTICAL_VIEWS,
+  COST_TAIL_DURATION_SECONDS_THRESHOLD,
+  COST_TAIL_USD_THRESHOLD,
+  THEME_VIEW_IDS,
+  VERIFY_DEPTHS,
+} from "../src/contracts";
 import {
   BUCKET_CLASS_FILTER,
   BUCKET_FILTER,
   buildOverviewVerdict,
+  buildThemeVerdict,
   escapeClickHouseString,
-  EVALUATION_PATH,
   FACET_QUERIES,
-  GENERIC_CLASS,
   HARNESS_FILTER,
   overviewQueries,
+  overviewThemeHealthQuery,
   overviewTrendsQuery,
   SESSION_QUERIES,
+  themeTrendQuery,
   VIEW_QUERIES,
+  viewQueriesFor,
 } from "./views";
 
-describe("view queries", () => {
+describe("Facts v2 9-view queries", () => {
   const all = [
     ...Object.values(VIEW_QUERIES).flatMap((queries) => Object.values(queries)),
     ...Object.values(SESSION_QUERIES),
   ];
 
-  test("hook_rows is a view and is never read with FINAL", () => {
-    for (const sql of all) expect(sql).not.toMatch(/hook_rows\s+FINAL/);
-    expect(VIEW_QUERIES.provider["retries"]).toContain(
-      "event_type = 'retry' AND attrs_string['phase'] = 'start'",
-    );
-  });
-
-  test("view queries read snapshots and lookup views, never the raw spans or logs", () => {
-    for (const sql of all)
+  test("zero legacy task_labels, task_outcomes, clean_completion, quick_follow_up, or raw span/log reads (except mcp_connections)", () => {
+    for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
+      for (const [key, sql] of Object.entries(queries)) {
+        if (view === "tools" && key === "mcp_connections") {
+          expect(sql).toContain("FROM introspection.logs FINAL");
+          expect(sql).toContain("event_name = 'mcp_server_connection'");
+        } else {
+          expect(sql).not.toMatch(/introspection\.(spans|logs)\b/);
+        }
+      }
+    }
+    for (const sql of Object.values(SESSION_QUERIES)) {
       expect(sql).not.toMatch(/introspection\.(spans|logs)\b/);
+    }
+    for (const sql of all) {
+      expect(sql).not.toContain("task_labels");
+      expect(sql).not.toContain("task_outcomes");
+      expect(sql).not.toContain("clean_completion");
+      expect(sql).not.toContain("quick_follow_up");
+      expect(sql).not.toContain("session_project");
+      expect(sql).not.toContain("project_root");
+      expect(sql).not.toMatch(/hook_rows\s+FINAL/);
+    }
   });
 
   test("All is the union of the enabled harnesses in every windowed view query", () => {
@@ -44,276 +64,96 @@ describe("view queries", () => {
           expect(sql).toContain(
             "IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
           );
-    expect(VIEW_QUERIES.intent["recent"]).toContain(
-      "l.harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
+  });
+
+  test("all 8 analytical views expose their exact canonical dataset keys", () => {
+    expect(Object.keys(VIEW_QUERIES).toSorted()).toEqual(
+      [...ANALYTICAL_VIEWS].toSorted(),
     );
-  });
-
-  test("signals hidden on some machines are still queried, for machines that show them", () => {
-    const text = all.join("\n");
-    for (const column of [
-      "cache_creation_input",
-      "stream_disconnect",
-      "response_model",
-      "sandbox_outcome",
-      "tps_p50",
-    ])
-      expect(text).toContain(column);
-  });
-
-  test("intent queries read task_labels snapshots with bound parameters", () => {
-    const intent = VIEW_QUERIES.intent;
-    expect(Object.keys(intent).toSorted()).toEqual([
-      "correction_kind_totals",
+    expect(Object.keys(VIEW_QUERIES.overview).toSorted()).toEqual([
+      "daily",
+      "theme_health",
+      "tier_summary",
+      "trends",
+    ]);
+    expect(Object.keys(VIEW_QUERIES.verification).toSorted()).toEqual([
+      "abandoned_tasks",
+      "bypass_calls",
+      "daily",
+      "decisions",
+      "hook_executions",
+      "kpi",
+      "policy_denials",
+      "trend",
+      "vcs_diff",
+      "verification_kinds",
+      "verify_depth",
+    ]);
+    expect(Object.keys(VIEW_QUERIES.instruction).toSorted()).toEqual([
+      "by_bucket",
+      "daily",
+      "kpi",
+      "loads_by_kind",
+      "top_targets",
+      "trend",
+    ]);
+    expect(Object.keys(VIEW_QUERIES.tools).toSorted()).toEqual([
+      "by_tool",
+      "daily",
+      "env_by_host",
+      "error_categories",
+      "kpi",
+      "mcp_connections",
+      "repeated_calls",
+      "signatures",
+      "trend",
+    ]);
+    expect(Object.keys(VIEW_QUERIES.models).toSorted()).toEqual([
+      "by_model_effort",
+      "daily",
+      "delegation_summary",
+      "kpi",
+      "probe_summary",
+      "provider_errors",
+      "provider_latency",
+      "provider_retries",
+      "trend",
+    ]);
+    expect(Object.keys(VIEW_QUERIES.context).toSorted()).toEqual([
+      "by_model",
+      "daily",
+      "kpi",
+      "trend",
+      "uncached_sessions",
+    ]);
+    expect(Object.keys(VIEW_QUERIES.friction).toSorted()).toEqual([
       "correction_kinds",
       "daily",
-      "effort_payoff",
+      "friction_targets",
+      "handoff_and_specificity",
       "kpi",
-      "recent",
-      "task_type_mix",
-      "task_types",
+      "regimes",
+      "tasks",
+      "trend",
     ]);
-    for (const sql of Object.values(intent)) {
-      expect(sql).toContain("introspection.task_labels_snapshot");
-      expect(sql).toContain("{start:DateTime64(3, 'UTC')}");
-      expect(sql).toContain("{harness:String}");
-    }
-    expect(intent["kpi"]).toContain(
-      "countIf(harness != 'codex_exec' AND corrected_next IS NOT NULL)",
-    );
-    expect(live(intent)["kpi"]).toContain(
-      "FROM introspection.task_labels WHERE",
-    );
-    for (const sql of Object.values(intent))
-      expect(sql).not.toContain("session_project");
-  });
-
-  test("Claude Code reasoning comes from tasks, and failures cluster across harnesses", () => {
-    expect(VIEW_QUERIES.effort["usage"]).toContain(
-      "harness = 'claude-code' AND reasoning_tokens IS NOT NULL",
-    );
-    expect(VIEW_QUERIES.effort["daily_reasoning"]).toContain(
-      "FROM introspection.task_outcomes_snapshot",
-    );
-    expect(VIEW_QUERIES.guardrails["bypass"]).not.toContain("codex%");
-    expect(VIEW_QUERIES.recurrence["actionable"]).toContain(
-      "GROUP BY tool_family, failure_class HAVING ((occurrences >= 3 AND tasks >= 2 AND days >= 2) OR (occurrences >= 5 AND tasks >= 3))",
-    );
-    for (const key of ["actionable", "actionable_summary"])
-      expect(VIEW_QUERIES.recurrence[key]).toContain(
-        `AND NOT match(failure_class, '${GENERIC_CLASS}')`,
-      );
-    expect(VIEW_QUERIES.tools["repeated_calls"]).toContain(
-      "GROUP BY harness, task_id, tool, arguments_hash HAVING attempts >= 2\n    ORDER BY failed DESC, longest_run DESC, attempts DESC LIMIT 25",
-    );
-    expect(VIEW_QUERIES.interventions["cluster_daily"]).toContain(
-      "GROUP BY day, harness, tool_family, failure_class",
-    );
-    expect(SESSION_QUERIES["tasks"]).toContain(
-      "l.corrected_next AS corrected_next",
-    );
-  });
-
-  test("failure signatures group by the full-line hash so a shared prefix does not merge", () => {
-    const tools = VIEW_QUERIES.tools["signatures"];
-    expect(tools).toContain(
-      "argMax(failure_signature, (ts, session_id)) AS signature",
-    );
-    expect(tools).toContain(
-      "if(failure_signature_hash != '', failure_signature_hash, failure_signature) AS signature_key",
-    );
-    expect(tools).toContain("GROUP BY harness, tool, signature_key");
-  });
-
-  test("evaluation workspaces are excluded by each tool call's working directory", () => {
-    const path = `'${EVALUATION_PATH}'`;
-    for (const key of ["clusters", "targets", "target_summary", "actionable"])
-      expect(VIEW_QUERIES.recurrence[key]).toContain(
-        `NOT match(c.workdir, ${path})`,
-      );
-    const text = Object.values(VIEW_QUERIES)
-      .flatMap((queries) => Object.values(queries))
-      .join("\n");
-    expect(text).not.toContain("session_project");
-    expect(text).not.toContain("project_root");
-  });
-
-  test("verification queries read only rows that carry the command shape", () => {
-    for (const key of [
-      "verification_kpi",
-      "verification_kinds",
-      "verification_caught",
-      "gate_runs",
-    ])
-      expect(VIEW_QUERIES.guardrails[key]).toContain(
-        "shape_v2 = 1 AND tool_family = 'shell'",
-      );
-  });
-
-  test("policy_blocked appears only in the guardrails and verification policy-denial queries", () => {
-    const allowed = [
-      "guardrails.policy_refusals_by_tool",
-      "guardrails.policy_refusals_daily",
-      "guardrails.policy_refusals_kpi",
-      "verification.policy_denials",
-    ];
-    const found: string[] = [];
-    for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
-      for (const [key, sql] of Object.entries(queries)) {
-        if (sql.includes("policy_blocked")) found.push(`${view}.${key}`);
-      }
-    }
-    expect(found.toSorted()).toEqual(allowed);
-    expect(VIEW_QUERIES.tools["kpi"]).toContain(
-      "outcome IN ('succeeded', 'failed', 'aborted')",
-    );
-    expect(VIEW_QUERIES.guardrails["policy_refusals_by_tool"]).toContain(
-      "count() OVER () AS total_rows",
-    );
-  });
-
-  test("kind rows order by a fixed kind order, then harness order, never by value", () => {
-    expect(VIEW_QUERIES.guardrails["verification_kinds"]).toMatch(
-      /ORDER BY if\(indexOf\(\['unit_test'.*kind\).*indexOf\(\['oh-my-pi'/s,
-    );
-  });
-
-  test("kind rows count the failures caught later in the same task", () => {
-    const kinds = VIEW_QUERIES.guardrails["verification_kinds"]!;
-    expect(kinds).toContain(
-      "countIf(failed > 0 AND arrayExists(t -> t > first_failure, successes)) AS caught",
-    );
-    expect(kinds).toContain("coalesce(k.caught, 0) AS caught");
-    expect(kinds).toContain("toString(max(ts)) AS last_seen");
-    expect(kinds).toContain("k.harness = r.harness AND k.kind = r.kind");
-    expect(VIEW_QUERIES.effort["intervals"]).toContain(
-      "quantilesExact(0.25, 0.5, 0.75)",
-    );
-  });
-
-  test("truncated cache.models and friction.tasks queries return total_rows", () => {
-    expect(VIEW_QUERIES.cache["models"]).toContain(
-      "count() OVER () AS total_rows",
-    );
-    expect(VIEW_QUERIES.friction["tasks"]).toContain(
-      "count() OVER () AS total_rows",
-    );
+    expect(Object.keys(VIEW_QUERIES.cost).toSorted()).toEqual([
+      "by_bucket",
+      "by_class",
+      "by_tier_ttl",
+      "daily",
+      "kpi",
+      "tail_sessions",
+      "tail_summary",
+      "trend",
+    ]);
   });
 
   test("all daily chart queries standardize on UTC days", () => {
-    const dailyQueries = [
-      VIEW_QUERIES.cache["daily"],
-      VIEW_QUERIES.effort["daily_tasks"],
-      VIEW_QUERIES.effort["daily_reasoning"],
-      VIEW_QUERIES.tools["daily"],
-      VIEW_QUERIES.friction["daily"],
-      VIEW_QUERIES.friction["daily_signals"],
-      VIEW_QUERIES.guardrails["decisions_daily"],
-      VIEW_QUERIES.guardrails["sandbox_daily"],
-      VIEW_QUERIES.guardrails["policy_refusals_daily"],
-      VIEW_QUERIES.provider["daily"],
-      VIEW_QUERIES.provider["throughput_daily"],
-      VIEW_QUERIES.recurrence["daily"],
-      VIEW_QUERIES.intent["daily"],
-      VIEW_QUERIES.overview["daily"],
-      VIEW_QUERIES.verification["daily"],
-      VIEW_QUERIES.cost["daily"],
-      VIEW_QUERIES.interventions["cluster_daily"],
-      VIEW_QUERIES.interventions["task_daily"],
-      VIEW_QUERIES.interventions["baseline_daily"],
-    ];
-    for (const sql of dailyQueries) {
+    for (const view of ANALYTICAL_VIEWS) {
+      const sql = VIEW_QUERIES[view]["daily"];
       expect(sql).toBeDefined();
       expect(sql).not.toContain("Europe/London");
     }
-  });
-
-  test("interventions cluster_daily buckets by task start_ts so midnight-spanning tasks count once", () => {
-    const sql = VIEW_QUERIES.interventions["cluster_daily"]!;
-    expect(sql).toContain("toString(toDate(t.start_ts)) AS day");
-    expect(sql).toContain("FROM introspection.task_outcomes_snapshot");
-    expect(sql).toContain("ON t.harness = f.harness AND t.task_id = f.task_id");
-  });
-
-  test("friction kpi derives observed components deterministically across all rows", () => {
-    const sql = VIEW_QUERIES.friction["kpi"]!;
-    expect(sql).not.toContain("any(friction_observed)");
-    expect(sql).toContain("if(interrupted_den > 0, 'interrupt', '')");
-    expect(sql).toContain("if(errored_den > 0, 'error', '')");
-    expect(sql).toContain("if(follow_up_den > 0, 'follow_up', '')");
-    expect(VIEW_QUERIES.friction["tasks"]).not.toContain("t.steered = 1");
-    expect(VIEW_QUERIES.friction["where_to_look"]).not.toContain("steered = 1");
-  });
-
-  test("guardrails tool_decision queries exclude blank detail values", () => {
-    for (const key of [
-      "decisions",
-      "decision_kpi",
-      "decision_sources",
-      "decisions_daily",
-    ]) {
-      expect(VIEW_QUERIES.guardrails[key]).toContain(
-        "signal = 'tool_decision' AND detail != ''",
-      );
-    }
-  });
-
-  test("provider output-rate queries break down by model, require >=50 tokens for P50/P10, and guard <5 calls", () => {
-    const latency = VIEW_QUERIES.provider["latency"]!;
-    expect(latency).toContain("GROUP BY model ORDER BY calls DESC");
-    expect(latency).not.toContain("GROUP BY harness, model");
-    expect(latency).toContain("output_tokens >= 50");
-    expect(latency).toContain(
-      "sumIf(output_tokens, timed) / nullIf(sumIf(duration_seconds, timed), 0)",
-    );
-    expect(latency).toContain(
-      "if(rate_calls >= 5, quantileExactIf(0.5)(output_tokens / duration_seconds, qualified), NULL) AS output_rate_p50",
-    );
-    expect(latency).toContain(
-      "if(rate_calls >= 5, quantileExactIf(0.1)(output_tokens / duration_seconds, qualified), NULL) AS output_rate_p10",
-    );
-    expect(latency).toContain(
-      "if(gen_calls >= 5, quantileExactIf(0.5)(output_tokens / (duration_seconds - ttft_seconds), gen_qualified), NULL) AS tps_p50",
-    );
-
-    const kpi = VIEW_QUERIES.provider["throughput_kpi"]!;
-    expect(kpi).toContain("toStartOfHour(least(");
-    expect(kpi).toContain("AS hour_output_rate");
-    expect(kpi).toContain("AS output_rate");
-
-    const daily = VIEW_QUERIES.provider["throughput_daily"]!;
-    expect(daily).toContain("toString(toDate(ts)) AS day, model");
-    expect(daily).toContain("GROUP BY day, model ORDER BY day, model");
-  });
-
-  test("task outcome reads use task_diagnostics bucket membership, so tasks resolved from scratch sessions to a repository are kept", () => {
-    const reads = [
-      ...all
-        .join("\n")
-        .matchAll(
-          /FROM introspection\.task_outcomes_snapshot(?: AS (\w+))?[\s\S]*?\bWHERE ([^\n]*)/g,
-        ),
-    ].filter(([, , where]) => where!.includes("{start:DateTime64(3, 'UTC')}"));
-    expect(reads.length).toBeGreaterThanOrEqual(15);
-    for (const [, alias, where] of reads) {
-      const prefix = alias ? `${alias}.` : "";
-      expect(where).toContain(
-        `(${prefix}harness, ${prefix}task_id) IN (SELECT harness, task_id FROM introspection.task_diagnostics_snapshot`,
-      );
-      expect(where!.match(/OR [\w.]+ = \{project_bucket:String\}/g)).toEqual([
-        "OR project_bucket = {project_bucket:String}",
-      ]);
-    }
-  });
-
-  test("session-window bucket filtering resolves untasked Codex child sessions through codex_spawn_sessions to parent tasks", () => {
-    const cacheKpi = VIEW_QUERIES.cache["kpi"]!;
-    expect(cacheKpi).toContain("FROM introspection.codex_spawn_sessions AS s");
-    expect(cacheKpi).toContain("LEFT ANTI JOIN");
-    expect(cacheKpi).toContain(
-      "ON w.harness = e.harness AND w.session_id = e.ancestor_session_id AND e.root_spawn_at >= w.start_at",
-    );
-    expect(cacheKpi).toContain("WHERE e.root_spawn_at <= w.end_at");
   });
 
   test("bucket filter helpers bind safely as no-ops when empty and escape ClickHouse strings", () => {
@@ -324,52 +164,42 @@ describe("view queries", () => {
       "({bucket_class:String} = '' OR bucket_class = {bucket_class:String})",
     );
     expect(escapeClickHouseString("a'b\\c")).toBe("a\\'b\\\\c");
-    for (const sql of Object.values(VIEW_QUERIES).flatMap((queries) =>
-      Object.values(queries),
-    )) {
-      expect(sql).toContain("{project_bucket:String}");
-      expect(sql).toContain("{bucket_class:String}");
+    for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
+      for (const [key, sql] of Object.entries(queries)) {
+        if (view === "models" && key === "probe_summary") continue;
+        expect(sql).toContain("{project_bucket:String}");
+        expect(sql).toContain("{bucket_class:String}");
+      }
     }
   });
 
-  test("overview queries compute calendar vs active trends over daily_anchor_rollups with harness scope and percentage rates", () => {
-    const cal = overviewTrendsQuery("calendar");
-    const act = overviewTrendsQuery("active");
-    for (const sql of [cal, act]) {
+  test("AE-19 trend engine supports calendar vs active window_mode across overview and all 7 themes", () => {
+    const calOverview = overviewTrendsQuery("calendar");
+    const actOverview = overviewTrendsQuery("active");
+    const calHealth = overviewThemeHealthQuery("calendar");
+    const actHealth = overviewThemeHealthQuery("active");
+
+    for (const sql of [calOverview, actOverview, calHealth, actHealth]) {
       expect(sql).toContain(
         "FROM introspection.daily_anchor_rollups AS r FINAL",
       );
-      expect(sql).toContain(
-        "r.harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1) AND ({harness:String} = '' OR r.harness = {harness:String})",
-      );
-      expect(sql).toContain("r.project_bucket = {project_bucket:String}");
-      expect(sql).toContain("r.bucket_class = {bucket_class:String}");
-      expect(sql).toContain(
-        "GROUP BY r.project_bucket, r.bucket_class, r.date",
-      );
-      expect(sql).toContain("r.tasks > 0 AND r.is_clean_interactive = 1");
+      expect(sql).toContain("r.is_clean_interactive = 1");
       expect(sql).toContain(
         "r.date <= toDate({end:DateTime64(3, 'UTC')} - INTERVAL 1 SECOND)",
       );
       expect(sql).not.toContain("now()");
-      expect(sql).not.toContain("daily_anchor_trends_calendar");
-      expect(sql).not.toContain("daily_anchor_trends_active");
-      expect(sql).toContain(
-        "s.recent_failure_rate * 100.0 AS recent_failure_rate",
-      );
-      expect(sql).toContain(
-        "s.prior_failure_rate * 100.0 AS prior_failure_rate",
-      );
-      expect(sql).toContain(
-        "s.recent_verify_rate * 100.0 AS recent_verify_rate",
-      );
-      expect(sql).toContain("s.prior_verify_rate * 100.0 AS prior_verify_rate");
-      expect(sql).toContain(
-        "s.recent_correction_rate * 100.0 AS recent_correction_rate",
-      );
-      expect(sql).toContain(
-        "s.prior_correction_rate * 100.0 AS prior_correction_rate",
-      );
+      expect(sql).toContain("tasks < 20");
+      expect(sql).toContain("active_days < 14");
+      expect(sql).toContain("* 3.0,");
+      expect(sql).toContain("+ 0.25");
+      expect(sql).toContain(">= 0.30");
+      expect(sql).toContain("<= 0.08");
+      expect(sql).toContain(">= 1.30");
+      expect(sql).toContain("<= 0.70");
+      expect(sql).toContain(">= 0.70");
+      expect(sql).toContain(">= 0.50");
+      expect(sql).toContain("<= 0.05");
+      expect(sql).toContain(">= 0.05");
       for (const state of [
         "insufficient_history",
         "episodic_spike",
@@ -380,36 +210,63 @@ describe("view queries", () => {
       ])
         expect(sql).toContain(`'${state}'`);
     }
-    expect(cal).toContain("toLowCardinality('calendar') AS window_mode");
-    expect(cal).toContain("a.ref_date - INTERVAL 55 DAY");
-    expect(act).toContain("toLowCardinality('active_days') AS window_mode");
-    expect(act).toContain("active_day_rank <= 56");
 
-    const active = overviewQueries("active");
-    expect(Object.keys(active).toSorted()).toEqual([
-      "daily",
-      "tier_summary",
-      "trends",
-    ]);
-    expect(active["daily"]).toContain(
-      "FROM introspection.daily_anchor_rollups AS r FINAL",
+    for (const themeId of [
+      "TH-01",
+      "TH-02",
+      "TH-03",
+      "TH-04",
+      "TH-05",
+      "TH-06",
+      "TH-07",
+      "TH-09",
+      "TH-10",
+      "TH-11",
+      "TH-12",
+    ]) {
+      expect(calHealth).toContain(`'${themeId}' AS theme_id`);
+    }
+    expect(calHealth).toContain("'pipeline' AS view");
+
+    expect(calOverview).toContain(
+      "toLowCardinality('calendar') AS window_mode",
     );
-    expect(active["tier_summary"]).toContain("GROUP BY r.bucket_class");
+    expect(actOverview).toContain(
+      "toLowCardinality('active_days') AS window_mode",
+    );
+    expect(actOverview).toContain("active_day_rank <= 56");
+
+    for (const view of THEME_VIEW_IDS) {
+      expect(calHealth).toContain(`'${view}' AS view`);
+      const calTheme = themeTrendQuery(view, "calendar");
+      const actTheme = themeTrendQuery(view, "active");
+      expect(calTheme).toContain("toLowCardinality('calendar') AS window_mode");
+      expect(actTheme).toContain(
+        "toLowCardinality('active_days') AS window_mode",
+      );
+      expect(actTheme).toContain("active_day_rank <= 56");
+      expect(viewQueriesFor(view, "active")["trend"]).toContain(
+        "active_day_rank <= 56",
+      );
+    }
+
+    const activeOverview = overviewQueries("active");
+    expect(activeOverview["theme_health"]).toContain("active_day_rank <= 56");
+    expect(activeOverview["trends"]).toContain("active_day_rank <= 56");
   });
 
   test("all daily_anchor_rollups queries qualify source columns with r. so aggregate aliases never shadow them", () => {
     const rollupQueries: [string, string][] = [
       ["facets.buckets", FACET_QUERIES["buckets"]!],
       ["facets.bucket_classes", FACET_QUERIES["bucket_classes"]!],
-      ["overview.trends.calendar", overviewTrendsQuery("calendar")],
-      ["overview.trends.active", overviewTrendsQuery("active")],
-      ["overview.daily", VIEW_QUERIES.overview["daily"]!],
-      ["overview.tier_summary", VIEW_QUERIES.overview["tier_summary"]!],
-      ["cost.kpi", VIEW_QUERIES.cost["kpi"]!],
-      ["cost.daily", VIEW_QUERIES.cost["daily"]!],
-      ["cost.by_bucket", VIEW_QUERIES.cost["by_bucket"]!],
-      ["cost.by_class", VIEW_QUERIES.cost["by_class"]!],
     ];
+    for (const view of ANALYTICAL_VIEWS) {
+      for (const [key, sql] of Object.entries(VIEW_QUERIES[view])) {
+        if (sql.includes("daily_anchor_rollups"))
+          rollupQueries.push([`${view}.${key}`, sql]);
+      }
+    }
+    expect(rollupQueries.length).toBeGreaterThan(20);
     const sourceColumns = [
       "tasks",
       "sessions",
@@ -422,6 +279,10 @@ describe("view queries", () => {
       "corrected_next_den",
       "cost_usd",
       "subagent_cost_usd",
+      "errored_cost_usd",
+      "input_tokens",
+      "cached_input",
+      "reasoning_tokens",
     ];
     for (const [, sql] of rollupQueries) {
       expect(sql).toContain(
@@ -437,74 +298,204 @@ describe("view queries", () => {
     }
   });
 
-  test("verification queries cover all verify_depth values, post_edit_vcs_diff, abandoned_red_verify, and policy_denials", () => {
+  test("verification covers rollup KPIs, verify_depth, verification_kinds, vcs_diff, bypass_calls, policy_denials, hook_executions, and decisions", () => {
     const v = VIEW_QUERIES.verification;
-    expect(Object.keys(v).toSorted()).toEqual([
-      "abandoned_tasks",
-      "daily",
-      "kpi",
-      "policy_denials",
-      "vcs_diff",
-      "verify_depth",
-    ]);
+    expect(v["kpi"]).toContain(
+      "FROM introspection.daily_anchor_rollups AS r FINAL",
+    );
+    expect(v["daily"]).toContain(
+      "FROM introspection.daily_anchor_rollups AS r FINAL",
+    );
     for (const depth of VERIFY_DEPTHS)
       expect(v["verify_depth"]).toContain(`'${depth}'`);
+    expect(v["verification_kinds"]).toContain(
+      "shape_v2 = 1 AND tool_family = 'shell'",
+    );
+    expect(v["verification_kinds"]).toContain("AS p50_ms");
+    expect(v["verification_kinds"]).toContain("AS p95_ms");
+    expect(v["verification_kinds"]).toMatch(
+      /ORDER BY if\(indexOf\(\['unit_test'.*kind\).*indexOf\(\['oh-my-pi'/s,
+    );
     expect(v["vcs_diff"]).toContain("post_edit_vcs_diff");
-    for (const key of ["kpi", "daily", "abandoned_tasks"])
-      expect(v[key]).toContain(
-        "edited_source_code = 1 AND abandoned_red_verify = 1",
-      );
-    expect(VIEW_QUERIES.cache["kpi"]).toContain(
-      "ASOF INNER JOIN (SELECT harness, session_id, toDateTime64(start_ts, 9, 'UTC') AS start_at",
-    );
-    expect(VIEW_QUERIES.cache["kpi"]).toContain(
-      "WHERE x.at <= w.end_at AND ({project_bucket:String} = '' OR w.project_bucket = {project_bucket:String})",
-    );
+    expect(v["abandoned_tasks"]).toContain("abandoned_red_verify = 1");
+    expect(v["bypass_calls"]).toContain("gate_bypass = 1");
     expect(v["policy_denials"]).toContain("outcome = 'policy_blocked'");
-    expect(v["daily"]).toContain(
-      "FROM introspection.task_diagnostics_snapshot",
+    expect(v["hook_executions"]).toContain(
+      "FROM introspection.hook_executions",
+    );
+    expect(v["decisions"]).toContain(
+      "signal = 'tool_decision' AND detail != ''",
     );
   });
 
-  test("cost queries use daily_anchor_rollups for spend and clamp session tail queries to 90 days", () => {
+  test("instruction queries instruction_loads and rollup compliance metrics without compaction double-counting", () => {
+    const i = VIEW_QUERIES.instruction;
+    expect(i["trend"]).toContain("ignored_instruction_rate");
+    expect(i["kpi"]).toContain("AS total_compactions");
+    expect(i["kpi"]).toContain("AS explicit_compactions");
+    expect(i["kpi"]).toContain("AS inferred_compactions");
+    expect(i["kpi"]).not.toContain(
+      "sum(r.compaction_count) + sum(r.inferred_compaction_count)",
+    );
+    expect(i["loads_by_kind"]).toContain(
+      "FROM introspection.instruction_loads",
+    );
+    expect(i["top_targets"]).toContain("FROM introspection.instruction_loads");
+    expect(i["top_targets"]).toContain("context_chars");
+    expect(i["by_bucket"]).toContain("r.ignored_instruction_tasks");
+    expect(i["by_bucket"]).toContain("r.missed_context_tasks");
+  });
+
+  test("tools covers error_categories, by_tool P95, failure_signature_hash, repeated_calls, env_by_host with path_not_found, and mcp_connections", () => {
+    const t = VIEW_QUERIES.tools;
+    expect(t["trend"]).toContain("tool_failure_rate");
+    expect(t["trend"]).toContain("env_failure_rate");
+    expect(t["error_categories"]).toContain("GROUP BY error_category");
+    expect(t["by_tool"]).toContain("p95_duration_ms");
+    expect(t["by_tool"]).toContain("mcp_server_name");
+    expect(t["signatures"]).toContain(
+      "if(failure_signature_hash != '', failure_signature_hash, failure_signature) AS signature_key",
+    );
+    expect(t["signatures"]).toContain("GROUP BY harness, tool, signature_key");
+    expect(t["repeated_calls"]).toContain(
+      "GROUP BY harness, task_id, tool, arguments_hash HAVING attempts >= 2",
+    );
+    expect(t["env_by_host"]).toContain("host_name");
+    expect(t["env_by_host"]).toContain("path_not_found");
+    expect(t["env_by_host"]).toContain("signal = 'sandbox_outcome'");
+    expect(t["mcp_connections"]).toContain(
+      "event_name = 'mcp_server_connection'",
+    );
+  });
+
+  test("models covers by_model_effort, server-flagged enough_calls on provider_latency, provider_retries, delegation_summary, and probe_summary FINAL", () => {
+    const m = VIEW_QUERIES.models;
+    expect(m["trend"]).toContain("errored_task_rate");
+    expect(m["trend"]).toContain("delegated_error_rate");
+    expect(m["by_model_effort"]).toContain(
+      "GROUP BY r.harness, r.model, r.effort, service_tier",
+    );
+    expect(m["provider_latency"]).toContain(
+      "toUInt8(timed_calls >= 5) AS enough_calls",
+    );
+    expect(m["provider_latency"]).toContain("tps_p50");
+    expect(m["provider_latency"]).toContain("stream_disconnect");
+    expect(m["provider_latency"]).toContain("response_model");
+    expect(m["provider_errors"]).toContain(
+      "GROUP BY harness, model, error_class",
+    );
+    expect(m["provider_retries"]).toContain(
+      "FROM introspection.model_call_attempts_snapshot",
+    );
+    expect(m["delegation_summary"]).toContain(
+      "FROM introspection.delegation_topology",
+    );
+    expect(m["probe_summary"]).toContain("FROM introspection.probe_runs FINAL");
+  });
+
+  test("context covers cache cliffs, 5m/1h TTL creation tokens, non-double-counted compactions, and session-attributed uncached_sessions", () => {
+    const c = VIEW_QUERIES.context;
+    expect(c["trend"]).toContain("cache_cliff_rate");
+    expect(c["kpi"]).toContain("r.cache_creation_5m_tokens");
+    expect(c["kpi"]).toContain("r.cache_creation_1h_tokens");
+    expect(c["kpi"]).toContain("AS total_compactions");
+    expect(c["kpi"]).toContain("AS explicit_compactions");
+    expect(c["kpi"]).toContain("AS inferred_compactions");
+    expect(c["kpi"]).not.toContain(
+      "sum(r.compaction_count) + sum(r.inferred_compaction_count)",
+    );
+    expect(c["kpi"]).toContain("r.duplicate_exact_rereads");
+    expect(c["by_model"]).toContain("AS total_compactions");
+    expect(c["by_model"]).toContain("AS explicit_compactions");
+    expect(c["uncached_sessions"]).toContain(
+      "FROM introspection.codex_spawn_sessions AS s",
+    );
+    expect(c["uncached_sessions"]).toContain("ASOF INNER JOIN");
+  });
+
+  test("friction covers v2 behavioral_regime, outcome_state, friction_target_next, 8 correction_kinds, and preserves Level-0 scores", () => {
+    const f = VIEW_QUERIES.friction;
+    expect(f["trend"]).toContain("assistant_correction_rate");
+    expect(f["regimes"]).toContain("GROUP BY behavioral_regime, outcome_state");
+    expect(f["friction_targets"]).toContain("friction_target_next");
+    expect(f["correction_kinds"]).toContain("correction_kind_next");
+    expect(f["correction_kinds"]).not.toContain("rework_severity_next > 0");
+    expect(f["handoff_and_specificity"]).toContain(
+      "'handoff_intent' AS dimension",
+    );
+    expect(f["handoff_and_specificity"]).toContain(
+      "'prompt_specificity' AS dimension",
+    );
+    expect(f["handoff_and_specificity"]).toContain(
+      "'rework_severity' AS dimension",
+    );
+    expect(f["handoff_and_specificity"]).not.toContain(
+      "prompt_specificity > 0",
+    );
+    expect(f["handoff_and_specificity"]).not.toContain(
+      "rework_severity_next > 0",
+    );
+    expect(f["handoff_and_specificity"]).toContain("'task_type' AS dimension");
+    expect(f["tasks"]).toContain(
+      "FROM introspection.task_diagnostics_snapshot",
+    );
+    expect(f["tasks"]).toContain("outcome_state");
+    expect(f["tasks"]).toContain("behavioral_regime");
+  });
+
+  test("cost covers errored_spend_share, cleanInteractiveScope alignment, $/clean_interactive_task, $/verified_source_edit, by_tier_ttl, and server tail thresholds", () => {
     const c = VIEW_QUERIES.cost;
-    expect(Object.keys(c).toSorted()).toEqual([
+    expect(c["trend"]).toContain("errored_spend_share");
+    for (const key of [
+      "kpi",
+      "daily",
       "by_bucket",
       "by_class",
-      "daily",
-      "kpi",
-      "tail_sessions",
-      "tail_summary",
-    ]);
-    for (const key of ["kpi", "daily", "by_bucket", "by_class"])
-      expect(c[key]).toContain(
-        "FROM introspection.daily_anchor_rollups AS r FINAL",
-      );
-    expect(c["kpi"]).toContain("r.subagent_cost_usd");
-    expect(c["tail_summary"]).toContain("cost_usd >= 50.0");
-    expect(c["tail_summary"]).toContain("duration_seconds >= 3600.0");
+      "by_tier_ttl",
+    ]) {
+      expect(c[key]).toContain("r.is_clean_interactive = 1");
+    }
+    expect(c["tail_sessions"]).toContain("d.is_clean_interactive = 1");
+    expect(c["kpi"]).toContain("cost_per_clean_interactive_task");
+    expect(c["kpi"]).toContain("cost_per_verified_source_edit");
+    expect(c["kpi"]).toContain("sidecar_judge_cost_usd");
+    expect(c["by_tier_ttl"]).toContain("r.cache_creation_5m_tokens");
+    expect(c["by_tier_ttl"]).toContain("r.cache_creation_1h_tokens");
+    expect(c["tail_summary"]).toContain(
+      `toFloat64(${COST_TAIL_USD_THRESHOLD}.0) AS cost_threshold_usd`,
+    );
+    expect(c["tail_summary"]).toContain(
+      `toUInt64(${COST_TAIL_DURATION_SECONDS_THRESHOLD}) AS duration_threshold_seconds`,
+    );
     expect(c["tail_sessions"]).toContain(
       "greatest({start:DateTime64(3, 'UTC')}, {end:DateTime64(3, 'UTC')} - INTERVAL 90 DAY, now64(3) - INTERVAL 90 DAY)",
     );
-    for (const column of ["covered_start", "tail_unavailable", "tail_partial"])
-      expect(c["tail_summary"]).toContain(`AS ${column}`);
-    for (const key of ["tail_sessions", "tail_summary"]) {
-      expect(c[key]).toContain("d.project_bucket = {project_bucket:String}");
-      expect(c[key]).toContain("d.bucket_class = {bucket_class:String}");
-      expect(c[key]).not.toMatch(/OR project_bucket = /);
-      expect(c[key]).not.toMatch(/OR bucket_class = /);
-    }
-    expect(FACET_QUERIES["buckets"]).toContain(
-      "FROM introspection.daily_anchor_rollups AS r FINAL",
-    );
-    expect(FACET_QUERIES["bucket_classes"]).toContain(
-      "GROUP BY r.bucket_class",
+  });
+
+  test("SESSION_QUERIES read task_diagnostics_snapshot with Facts v2 columns", () => {
+    const tasks = SESSION_QUERIES["tasks"]!;
+    expect(tasks).toContain("FROM introspection.task_diagnostics_snapshot");
+    for (const col of [
+      "project_bucket",
+      "bucket_class",
+      "behavioral_regime",
+      "outcome_state",
+      "is_structural_clean",
+      "friction_target_next",
+      "proactive_gap_next",
+      "verify_depth",
+      "cost_usd",
+      "subagent_cost_usd",
+    ])
+      expect(tasks).toContain(col);
+    expect(SESSION_QUERIES["head_counts"]).toContain(
+      "FROM introspection.task_diagnostics_snapshot",
     );
   });
 });
 
-describe("overview verdict builder", () => {
-  test("returns insufficient when rollups are empty or all buckets lack history", () => {
+describe("AE-19 verdict builders", () => {
+  test("overview verdict returns insufficient when rollups are empty or all buckets lack history", () => {
     const empty = buildOverviewVerdict([], [], "calendar");
     expect(empty.tone).toBe("insufficient");
     expect(empty.buckets_total).toBe(0);
@@ -534,7 +525,7 @@ describe("overview verdict builder", () => {
     expect(sparse.headline).toContain("14 active days vs. prior 42");
   });
 
-  test("prioritizes worsening, then episodic, then improving, then flat", () => {
+  test("overview verdict prioritizes worsening, then episodic, then improving, then flat", () => {
     const worsening = buildOverviewVerdict(
       [
         {
@@ -590,7 +581,6 @@ describe("overview verdict builder", () => {
       "calendar",
     );
     expect(episodic.tone).toBe("episodic");
-    expect(episodic.headline).toContain("1 bucket showing an episodic spike");
 
     const improving = buildOverviewVerdict(
       [
@@ -600,18 +590,11 @@ describe("overview verdict builder", () => {
           recent_tasks: 12,
           active_days: 20,
         },
-        {
-          trend_state: "persistent_flat",
-          tasks: 25,
-          recent_tasks: 8,
-          active_days: 15,
-        },
       ],
       [],
       "active",
     );
     expect(improving.tone).toBe("improving");
-    expect(improving.headline).toContain("1 bucket improving and 1 flat");
 
     const flat = buildOverviewVerdict(
       [
@@ -626,6 +609,65 @@ describe("overview verdict builder", () => {
       "calendar",
     );
     expect(flat.tone).toBe("flat");
-    expect(flat.headline).toContain("All 1 classified bucket steady");
+  });
+
+  test("theme verdict builds closed-template headlines for every trend state and window_mode", () => {
+    const empty = buildThemeVerdict("verification", [], [], "calendar");
+    expect(empty).toMatchObject({
+      tone: "insufficient",
+      trend_state: "insufficient_history",
+      metric: "abandoned_red_verify_rate",
+      tasks: 0,
+    });
+
+    const worsening = buildThemeVerdict(
+      "tools",
+      [
+        {
+          trend_state: "worsening_emerging",
+          tasks: 85,
+          recent_tasks: 30,
+          active_days: 24,
+          recent_rate: 12.5,
+          prior_rate: 5.0,
+          rate_ratio: 2.5,
+        },
+      ],
+      [],
+      "active",
+    );
+    expect(worsening).toMatchObject({
+      tone: "worsening",
+      window_mode: "active",
+      trend_state: "worsening_emerging",
+      metric: "tool_failure_rate",
+      recent_rate: 12.5,
+      prior_rate: 5.0,
+      rate_ratio: 2.5,
+      tasks: 85,
+      recent_tasks: 30,
+      active_days: 24,
+    });
+    expect(worsening.headline).toContain("Tool failure rate is worsening");
+    expect(worsening.headline).toContain("14 active days vs. prior 42");
+
+    const resolved = buildThemeVerdict(
+      "friction",
+      [
+        {
+          trend_state: "improving_resolved",
+          tasks: 60,
+          recent_tasks: 20,
+          active_days: 18,
+          recent_rate: 2.0,
+          prior_rate: 14.0,
+          rate_ratio: 0.14,
+        },
+      ],
+      [],
+      "calendar",
+    );
+    expect(resolved.tone).toBe("improving");
+    expect(resolved.headline).toContain("is improving (resolved)");
   });
 });

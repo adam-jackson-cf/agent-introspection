@@ -1,8 +1,6 @@
 import os
-import sqlite3
 import subprocess
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import ExitStack, closing
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -10,8 +8,6 @@ import pytest
 from agent_introspection.hook_install import OmpProgram
 from tests.support import home_guard, tier_guard
 from tests.support.otlp_collector import Collector
-
-type OpenWorkflow = Callable[..., sqlite3.Connection]
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -58,18 +54,6 @@ class FakeOmp:
 @pytest.fixture
 def fake_omp() -> FakeOmp:
     return FakeOmp()
-
-
-@pytest.fixture
-def open_workflow() -> Iterator[OpenWorkflow]:
-    from agent_introspection.workflow import connect_workflow
-
-    with ExitStack() as stack:
-
-        def open_store(path: Path | str = ":memory:", **options: int) -> sqlite3.Connection:
-            return stack.enter_context(closing(connect_workflow(path, **options)))
-
-        yield open_store
 
 
 @pytest.fixture

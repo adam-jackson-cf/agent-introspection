@@ -369,7 +369,7 @@ dashboard_views_clean() {
   since="$(date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   window="start=$since&end=$now"
-  for view in pipeline cache effort tools friction guardrails provider recurrence intent interventions; do
+  for view in overview verification instruction tools models context friction cost pipeline; do
     curl -fsS -m 30 "http://127.0.0.1:$port/api/view?view=$view&$window" >"$ROOT/state/verify/view-$view.json" || return 1
     python3 -I -c 'import json, sys; sys.exit(1 if json.load(open(sys.argv[1])).get("errors") else 0)' \
       "$ROOT/state/verify/view-$view.json" || {

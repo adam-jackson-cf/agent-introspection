@@ -491,6 +491,17 @@ def test_relabel_below_version_targets_older_versions_only_when_requested() -> N
     assert f"question_version = '{classify.QUESTION_VERSION}'" in ch_flag.statements[0]
 
 
+def test_relabel_query_includes_antigravity_cli_matching_pending_query() -> None:
+    for query in (
+        classify._pending_query(7, 50, None, relabel=False),
+        classify._pending_query(7, 50, None, relabel=True),
+        classify._pending_query(7, 50, 2, relabel=False),
+    ):
+        assert "harness = 'antigravity-cli', attributes_string['gen_ai.conversation.id']" in query
+        assert "resource.`service.name`::String = 'antigravity-cli'" in query
+        assert "attributes_string['event.name'] = 'agy.user_prompt'" in query
+
+
 def test_correction_kind_excludes_none_and_is_gated_by_correction_threshold() -> None:
     assert "none" not in classify.CORRECTION_KINDS
 

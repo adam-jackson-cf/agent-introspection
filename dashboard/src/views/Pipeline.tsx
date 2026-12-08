@@ -1,64 +1,101 @@
-import { DailyChart, DataTable, TableView, type Column } from "../charts";
-import { VIEW_IDS, type Harness, type Row, type ViewId } from "../contracts";
+import {
+  DailyChart,
+  DataTable,
+  TableView,
+  type Column,
+  type Series,
+} from "../charts";
+import { isViewId, type Harness, type Row } from "../contracts";
 import {
   HarnessName,
   Kpi,
   Panel,
+  RateValue,
   Section,
   ShowLink,
-  useView,
   useSelectedHarnesses,
+  useView,
   ViewLink,
 } from "../components";
 import { presetFor } from "../app-state";
-
 import { OTHER_TOKEN } from "../tokens";
 import {
+  allRow,
   fmtCount,
+  fmtDecimal,
+  fmtPct,
   fmtSeconds,
+  fmtUsd,
   HARNESS_COLOR,
   HARNESS_LABEL,
+  jevJudgmentLabel,
+  jevPrimitiveLabel,
   maybe,
   num,
+  orDash,
+  recombinationCheckLabel,
+  sanitizationSourceLabel,
+  sentenceCase,
+  shortTime,
 } from "../format";
 import { CoverageSummary, StateChip } from "./PipelineCoverage";
 
-const UNRESOLVED_KEY = "unresolved";
-const UNRESOLVED_LABEL = "unresolved (Codex hook)";
+type Data = Record<string, Row[]>;
+
+const dailyRowKey = (row: Row): string =>
+  String(row["harness_key"] || row["harness"] || "unresolved");
 
 export function dailyByHarness(rows: Row[]) {
   const daily = new Map<string, Row>();
   for (const row of rows) {
     const day = String(row["day"]);
     const entry = daily.get(day) ?? { day };
-    entry[row["harness"] === "" ? UNRESOLVED_KEY : String(row["harness"])] =
-      row["n"];
+    entry[dailyRowKey(row)] = row["n"];
     daily.set(day, entry);
   }
   return daily;
 }
 
-function dailySeriesOf(selected: readonly Harness[], dailyRows: Row[]) {
-  const series = selected.map((harness) => ({
-    key: harness as string,
-    label: HARNESS_LABEL[harness] as string,
-    color: HARNESS_COLOR[harness] as string,
+function dailySeriesOf(
+  selected: readonly Harness[],
+  dailyRows: Row[],
+): Series[] {
+  const series: Series[] = selected.map((harness) => ({
+    key: harness,
+    label: HARNESS_LABEL[harness],
+    color: HARNESS_COLOR[harness],
   }));
-  if (dailyRows.some((row) => row["harness"] === ""))
+  const seen = new Set(series.map((entry) => entry.key));
+  for (const row of dailyRows) {
+    const key = dailyRowKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
     series.push({
-      key: UNRESOLVED_KEY,
-      label: UNRESOLVED_LABEL,
+      key,
+      label: String(row["harness_label"] || sentenceCase(key)),
       color: OTHER_TOKEN,
     });
+  }
   return series;
 }
 
-type Data = Record<string, Row[]>;
+const fmtLatencyMs = (value: number | null): string => {
+  if (value === null) return "—";
+  if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
+  return `${Math.round(value)} ms`;
+};
+
+const dash = (value: unknown, render: (n: number) => string) =>
+  value == null ? "—" : render(num(value));
+
+const delivery = (received: unknown, sent: unknown) =>
+  received == null || sent == null
+    ? "—"
+    : `${fmtCount(num(received))} / ${fmtCount(num(sent))}`;
 
 const PERIOD = {
   loaders: "current",
   freshness: "last day",
-  parity: "up to 7 days",
   sanitization: "all time",
 } as const;
 
@@ -66,12 +103,12 @@ function CoverageKpi({ data }: { data: Data }) {
   const { filters } = useView();
   const summary = data["coverage_summary"]?.[0] ?? {};
   const unrouted = data["unrouted_summary"]?.[0] ?? {};
-  const unroutedText = `${fmtCount(num(unrouted["rows"]))} unrouted rows, not used by any signal`;
+  const unroutedText = `${fmtCount(num(unrouted["rows"]))} unrouted rows`;
   return (
     <Kpi
       title="Coverage"
       value={`${num(summary["unexplained"])} unexplained`}
-      detail={`${num(summary["cells"])} signal × harness cells · ${unroutedText} · ${presetFor(filters).toLowerCase()}`}
+      detail={`${num(summary["cells"])} cells · ${unroutedText} · ${presetFor(filters).toLowerCase()}`}
       signals={["pipeline.coverage"]}
       source={["coverage", "unrouted"]}
       span={1}
@@ -85,17 +122,14 @@ function GlanceBand({ data }: { data: Data }) {
   const summaryOf = (key: string): Row => data[key]?.[0] ?? {};
   const loaderSummary = summaryOf("loader_summary");
   const freshnessSummary = summaryOf("freshness_summary");
-  const paritySummary = summaryOf("parity_summary");
   const sanitizationAll =
     (data["sanitization"] ?? []).find((row) => row["source"] === "") ?? {};
+  const hostParityAll = allRow(data["host_parity"]);
   const missingFacts = num(freshnessSummary["missing_facts"]);
-  const maxLag =
-    freshnessSummary["max_lag_seconds"] == null
-      ? null
-      : num(freshnessSummary["max_lag_seconds"]);
-  const compared = num(paritySummary["harnesses"]);
+  const maxLag = maybe(freshnessSummary["max_lag_seconds"]);
+  const hostCalls = num(hostParityAll["calls"]);
   return (
-    <Section title="At a glance" columns={5}>
+    <Section title="At a glance" zone="primary" strip columns={5}>
       <Kpi
         title="Loaders and snapshots"
         value={`${num(loaderSummary["ok"])} / ${num(loaderSummary["total"])}`}
@@ -124,24 +158,6 @@ function GlanceBand({ data }: { data: Data }) {
       />
       <CoverageKpi data={data} />
       <Kpi
-        title="Source parity"
-        value={
-          compared === 0
-            ? "—"
-            : `${num(paritySummary["matching"])} / ${compared}`
-        }
-        detail={`${
-          compared === 0
-            ? "no harness with usage rows to compare against the raw source"
-            : "harnesses match the raw source"
-        } · ${PERIOD.parity}`}
-        signals={["pipeline.parity"]}
-        source={["parity", "parity_summary"]}
-        span={1}
-      >
-        <ShowLink target="source-parity">Show source parity</ShowLink>
-      </Kpi>
-      <Kpi
         title="Sanitization"
         value={`${fmtCount(num(sanitizationAll["violations"]))} violations`}
         detail={`flagged stored rows · ${PERIOD.sanitization}`}
@@ -150,6 +166,17 @@ function GlanceBand({ data }: { data: Data }) {
         span={1}
       >
         <ShowLink target="sanitization">Show sanitization</ShowLink>
+      </Kpi>
+      <Kpi
+        title="Host parity"
+        value={fmtPct(maybe(hostParityAll["fill_rate"]))}
+        detail={`${fmtCount(num(hostParityAll["with_host"]))} / ${fmtCount(hostCalls)} calls · ${fmtCount(num(hostParityAll["distinct_hosts"]))} hosts`}
+        n={hostCalls}
+        signals={["pipeline.host_parity"]}
+        source="host_parity"
+        span={1}
+      >
+        <ShowLink target="host-parity">Show host parity</ShowLink>
       </Kpi>
     </Section>
   );
@@ -179,15 +206,12 @@ function ExceptionTable(props: {
 }
 
 function LoaderError({ row }: { row: Row }) {
-  if (num(row["refresh_error"]) !== 1)
-    return num(row["stale"]) === 1 ? "Overdue" : "—";
-
+  const summary = String(row["error_summary"] ?? row["status_label"] ?? "—");
+  if (num(row["refresh_error"]) !== 1) return summary;
   const code = num(row["error_code"]);
   return (
     <details className="loader-error">
-      <summary>
-        {code === 241 ? "Memory limit exceeded" : "Refresh failed"}
-      </summary>
+      <summary>{summary}</summary>
       <dl>
         {code > 0 && (
           <>
@@ -218,9 +242,14 @@ function LoaderError({ row }: { row: Row }) {
 
 const LOADER_COLUMNS: Column[] = [
   { key: "view", label: "View" },
-  { key: "status", label: "Status" },
   {
-    key: "refresh_error",
+    key: "status_label",
+    label: "Health",
+    render: (row) => String(row["status_label"] ?? row["status"] ?? "—"),
+  },
+  { key: "status", label: "Schedule" },
+  {
+    key: "error_summary",
     label: "Error",
     render: (row) => <LoaderError row={row} />,
   },
@@ -231,7 +260,12 @@ const LOADER_COLUMNS: Column[] = [
     numeric: true,
     render: (row) => fmtSeconds(num(row["age_seconds"])),
   },
-  { key: "written_rows", label: "Rows written", numeric: true },
+  {
+    key: "written_rows",
+    label: "Rows written",
+    numeric: true,
+    render: (row) => fmtCount(num(row["written_rows"])),
+  },
 ];
 
 const FRESHNESS_COLUMNS: Column[] = [
@@ -240,7 +274,11 @@ const FRESHNESS_COLUMNS: Column[] = [
     label: "Harness",
     render: (row) => <HarnessName value={row["harness"]} />,
   },
-  { key: "source", label: "Source" },
+  {
+    key: "source",
+    label: "Source",
+    render: (row) => sentenceCase(String(row["source"] ?? "")),
+  },
   {
     key: "source_latest",
     label: "SigNoz latest",
@@ -263,28 +301,13 @@ const FRESHNESS_COLUMNS: Column[] = [
   },
 ];
 
-const loaderSummaryText = (summary: Row) => {
-  const failing = num(summary["failing"]);
-  return `${num(summary["ok"])} on schedule${failing > 0 ? `, ${failing} stale or failing` : ""}`;
-};
-
-const freshnessSummaryText = (summary: Row) => {
-  const sources = num(summary["sources"]);
-  const missing = num(summary["missing_facts"]);
-  return `${sources} sources, ${missing === 0 ? "all with facts" : `${sources - missing} with facts`}`;
-};
-
-const dash = (value: unknown, render: (n: number) => string) =>
-  value == null ? "—" : render(num(value));
-
-const delivery = (received: unknown, sent: unknown) =>
-  received == null || sent == null
-    ? "—"
-    : `${fmtCount(num(received))} / ${fmtCount(num(sent))}`;
-
 const SPOOL_COLUMNS: Column[] = [
   { key: "host", label: "Host" },
-  { key: "state", label: "State" },
+  {
+    key: "state",
+    label: "State",
+    render: (row) => sentenceCase(String(row["state"] ?? "")),
+  },
   {
     key: "pending",
     label: "Pending",
@@ -313,12 +336,12 @@ const SPOOL_COLUMNS: Column[] = [
     key: "delivery_gap",
     label: "Delivery",
     render: (row) =>
-      num(row["delivery_gap"]) === 1 ? "records lost after send" : "ok",
+      num(row["delivery_gap"]) === 1 ? "Records lost after send" : "OK",
   },
   {
     key: "last_error_class",
     label: "Last error",
-    render: (row) => String(row["last_error_class"] ?? "") || "—",
+    render: (row) => sentenceCase(String(row["last_error_class"] ?? "")),
   },
   { key: "cli_version", label: "CLI version" },
   {
@@ -329,17 +352,308 @@ const SPOOL_COLUMNS: Column[] = [
   },
 ];
 
+const JEV_JUDGMENT_COLUMNS: Column[] = [
+  {
+    key: "judgment",
+    label: "Judgment",
+    render: (row) => jevJudgmentLabel(row["judgment"]),
+  },
+  {
+    key: "primitive",
+    label: "Primitive",
+    render: (row) => jevPrimitiveLabel(row["primitive"]),
+  },
+  {
+    key: "cases",
+    label: "Cases",
+    numeric: true,
+    render: (row) => fmtCount(num(row["cases"])),
+  },
+  {
+    key: "attempts",
+    label: "Attempts",
+    numeric: true,
+    render: (row) => fmtCount(num(row["attempts"])),
+  },
+  {
+    key: "triggered_or_populated",
+    label: "Triggered / populated",
+    numeric: true,
+    render: (row) => fmtCount(num(row["triggered_or_populated"])),
+  },
+  {
+    key: "trigger_rate",
+    label: "Trigger rate",
+    numeric: true,
+    render: (row) => (
+      <RateValue pct={maybe(row["trigger_rate"])} n={num(row["cases"])} />
+    ),
+  },
+  {
+    key: "avg_confidence_or_score",
+    label: "Avg confidence / score",
+    numeric: true,
+    render: (row) => fmtDecimal(maybe(row["avg_confidence_or_score"])),
+  },
+  {
+    key: "v2_cases",
+    label: "v2 cases",
+    numeric: true,
+    render: (row) => fmtCount(num(row["v2_cases"])),
+  },
+  {
+    key: "failed_cases",
+    label: "Failed",
+    numeric: true,
+    render: (row) => fmtCount(num(row["failed_cases"])),
+  },
+];
+
+const JEV_FAILURE_COLUMNS: Column[] = [
+  {
+    key: "reason",
+    label: "Reason",
+    render: (row) => sentenceCase(String(row["reason"] ?? "")),
+  },
+  {
+    key: "status",
+    label: "Status",
+    render: (row) => sentenceCase(String(row["status"] ?? "")),
+  },
+  {
+    key: "failures",
+    label: "Failures",
+    numeric: true,
+    render: (row) => fmtCount(num(row["failures"])),
+  },
+  {
+    key: "attempts",
+    label: "Attempts",
+    numeric: true,
+    render: (row) => fmtCount(num(row["attempts"])),
+  },
+  {
+    key: "last_seen",
+    label: "Last seen (UTC)",
+    render: (row) => shortTime(row["last_seen"]),
+  },
+];
+
+const SIDECAR_JUDGE_COLUMNS: Column[] = [
+  {
+    key: "judge_kind",
+    label: "Judge kind",
+    render: (row) => sentenceCase(String(row["judge_kind"] ?? "")),
+  },
+  {
+    key: "calls",
+    label: "Calls",
+    numeric: true,
+    render: (row) => fmtCount(num(row["calls"])),
+  },
+  {
+    key: "fired",
+    label: "Fired",
+    numeric: true,
+    render: (row) => fmtCount(num(row["fired"])),
+  },
+  {
+    key: "fire_rate",
+    label: "Fire rate",
+    numeric: true,
+    render: (row) => (
+      <RateValue pct={maybe(row["fire_rate"])} n={num(row["calls"])} />
+    ),
+  },
+  {
+    key: "total_seconds",
+    label: "Total time",
+    numeric: true,
+    render: (row) => fmtSeconds(maybe(row["total_seconds"])),
+  },
+  {
+    key: "cost_usd",
+    label: "Spend",
+    numeric: true,
+    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+  },
+];
+
+const PROBE_RUN_COLUMNS: Column[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) => <HarnessName value={row["harness"]} />,
+  },
+  { key: "model", label: "Model", render: (row) => orDash(row["model"]) },
+  {
+    key: "runs",
+    label: "Runs",
+    numeric: true,
+    render: (row) => fmtCount(num(row["runs"])),
+  },
+  {
+    key: "pass_rate",
+    label: "Pass rate",
+    numeric: true,
+    render: (row) => (
+      <RateValue pct={maybe(row["pass_rate"])} n={num(row["runs"])} />
+    ),
+  },
+  {
+    key: "avg_score",
+    label: "Avg score",
+    numeric: true,
+    render: (row) => fmtDecimal(maybe(row["avg_score"])),
+  },
+  {
+    key: "last_run_at",
+    label: "Last run (UTC)",
+    render: (row) => shortTime(row["last_run_at"]),
+  },
+];
+
+const HOST_PARITY_COLUMNS: Column[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) =>
+      row["harness"] ? <HarnessName value={row["harness"]} /> : "All harnesses",
+  },
+  {
+    key: "calls",
+    label: "Tool calls",
+    numeric: true,
+    render: (row) => fmtCount(num(row["calls"])),
+  },
+  {
+    key: "with_host",
+    label: "With host",
+    numeric: true,
+    render: (row) => fmtCount(num(row["with_host"])),
+  },
+  {
+    key: "fill_rate",
+    label: "Fill rate",
+    numeric: true,
+    render: (row) => fmtPct(maybe(row["fill_rate"])),
+  },
+  {
+    key: "distinct_hosts",
+    label: "Distinct hosts",
+    numeric: true,
+    render: (row) => fmtCount(num(row["distinct_hosts"])),
+  },
+];
+
+const HOOK_OTEL_PARITY_COLUMNS: Column[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) =>
+      row["harness"] ? <HarnessName value={row["harness"]} /> : "All harnesses",
+  },
+  {
+    key: "hook_sessions",
+    label: "Hook sessions",
+    numeric: true,
+    render: (row) => fmtCount(num(row["hook_sessions"])),
+  },
+  {
+    key: "otel_sessions",
+    label: "OTel sessions",
+    numeric: true,
+    render: (row) => fmtCount(num(row["otel_sessions"])),
+  },
+  {
+    key: "matched_sessions",
+    label: "Matched",
+    numeric: true,
+    render: (row) => fmtCount(num(row["matched_sessions"])),
+  },
+  {
+    key: "parity_rate",
+    label: "Parity",
+    numeric: true,
+    render: (row) => fmtPct(maybe(row["parity_rate"])),
+  },
+];
+
+const OUTPUT_LENGTH_PARITY_COLUMNS: Column[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) =>
+      row["harness"] ? <HarnessName value={row["harness"]} /> : "All harnesses",
+  },
+  {
+    key: "calls",
+    label: "Calls",
+    numeric: true,
+    render: (row) => fmtCount(num(row["calls"])),
+  },
+  {
+    key: "null_rate",
+    label: "Null %",
+    numeric: true,
+    render: (row) => fmtPct(maybe(row["null_rate"])),
+  },
+  {
+    key: "truncated_calls",
+    label: "Truncated",
+    numeric: true,
+    render: (row) => fmtCount(num(row["truncated_calls"])),
+  },
+  {
+    key: "truncation_rate",
+    label: "Truncated %",
+    numeric: true,
+    render: (row) => fmtPct(maybe(row["truncation_rate"])),
+  },
+];
+
+const loaderSummaryText = (summary: Row) => {
+  const failing = num(summary["failing"]);
+  return `${num(summary["ok"])} on schedule${failing > 0 ? `, ${failing} stale or failing` : ""}`;
+};
+
+const freshnessSummaryText = (summary: Row) => {
+  const sources = num(summary["sources"]);
+  const missing = num(summary["missing_facts"]);
+  return `${sources} sources, ${missing === 0 ? "all with facts" : `${sources - missing} with facts`}`;
+};
+
 const spoolSummaryText = (summary: Row) => {
   const unknown = num(summary["unknown"]);
   return `${num(summary["reporting"])} hosts reporting${unknown > 0 ? `, ${unknown} unknown` : ""}`;
 };
+
+function LoaderRefreshPanel({ data }: { data: Data }) {
+  return (
+    <Panel
+      id="loader-refresh"
+      title="Loader and snapshot refresh"
+      subtitle="Refreshable materialized views in the introspection database"
+      signals={["pipeline.loader_refresh"]}
+      source={["loaders", "loader_summary"]}
+    >
+      <ExceptionTable
+        summary={loaderSummaryText(data["loader_summary"]?.[0] ?? {})}
+        columns={LOADER_COLUMNS}
+        exceptions={data["loader_exceptions"] ?? []}
+        all={data["loaders"] ?? []}
+        empty="No loader reported."
+      />
+    </Panel>
+  );
+}
 
 function SpoolPanel({ data }: { data: Data }) {
   return (
     <Panel
       id="spool-status"
       title="Hook spool by host"
-      subtitle="Latest spool status per machine; a host silent for over 5 minutes is unknown, never a backlog of 0. Received vs sent compares records SigNoz holds with the host's own sent counter over 24h, ignoring the last 5 minutes; fewer received than sent means the collector accepted batches it lost"
+      subtitle="Latest spool status per machine; a host silent for over 5 minutes is unknown. Received vs sent compares records SigNoz holds with the host's sent counter over 24h"
       signals={["pipeline.loader_refresh"]}
       source="spool_status"
     >
@@ -354,44 +668,194 @@ function SpoolPanel({ data }: { data: Data }) {
   );
 }
 
+function HarnessFreshnessPanel({ data }: { data: Data }) {
+  return (
+    <Panel
+      title="Freshness by harness"
+      subtitle="Latest row in the last day: SigNoz versus facts"
+      signals={["pipeline.freshness"]}
+      source={["freshness", "freshness_summary"]}
+      span={12}
+    >
+      <ExceptionTable
+        summary={freshnessSummaryText(data["freshness_summary"]?.[0] ?? {})}
+        columns={FRESHNESS_COLUMNS}
+        exceptions={data["freshness_exceptions"] ?? []}
+        all={data["freshness"] ?? []}
+        empty="No harness produced rows in the last day."
+      />
+    </Panel>
+  );
+}
+
 function FreshnessBand({ data }: { data: Data }) {
   return (
-    <Section title="Is the loader fresh?">
+    <Section title="Is the loader fresh?" zone="detail">
+      <LoaderRefreshPanel data={data} />
+      <SpoolPanel data={data} />
+      <HarnessFreshnessPanel data={data} />
+    </Section>
+  );
+}
+
+function JevBand({ data }: { data: Data }) {
+  const jev = data["jev_decisions"]?.[0] ?? {};
+  const calls = num(jev["calls"]);
+  return (
+    <>
+      <Section title="Jev decisions" zone="detail" strip columns={5}>
+        <Kpi
+          title="Decisions"
+          value={fmtCount(calls)}
+          detail={`${fmtCount(num(jev["labelled"]))} labelled · ${fmtCount(num(jev["failed"]))} failed`}
+          signals={["pipeline.jev_decisions"]}
+          source="jev_decisions"
+          span={1}
+        />
+        <Kpi
+          title="Attempts & retries"
+          value={fmtCount(num(jev["attempts"]))}
+          detail={`${fmtPct(maybe(jev["retry_rate"]))} retry rate · ${fmtCount(num(jev["retries"]))} retried`}
+          n={calls}
+          signals={["pipeline.jev_decisions"]}
+          source="jev_decisions"
+          span={1}
+        />
+        <Kpi
+          title="Labelling spend"
+          value={fmtUsd(maybe(jev["cost_usd"]))}
+          detail={`${fmtCount(num(jev["question_versions"]))} question versions`}
+          signals={["pipeline.jev_decisions"]}
+          source="jev_decisions"
+          span={1}
+        />
+        <Kpi
+          title="Latency (P50 / P95)"
+          value={fmtLatencyMs(maybe(jev["p50_latency_ms"]))}
+          detail={`P95 ${fmtLatencyMs(maybe(jev["p95_latency_ms"]))} · ${fmtCount(num(jev["timed"]))} timed`}
+          signals={["pipeline.jev_decisions"]}
+          source="jev_decisions"
+          span={1}
+        />
+        <Kpi
+          title="v2 vs v1 rows"
+          value={`${fmtCount(num(jev["v2_rows"]))} v2`}
+          detail={`${fmtCount(num(jev["v1_rows"]))} v1 rows`}
+          signals={["pipeline.jev_decisions"]}
+          source="jev_decisions"
+          span={1}
+        />
+      </Section>
+      <Section title="Jev judgments and failures" zone="detail">
+        <Panel
+          id="jev-judgments"
+          title="Per-judgment breakdown"
+          subtitle="All 11 Jev prompt judgments across choice, binary (noul), and 0–2 score primitives"
+          signals={["pipeline.jev_decisions"]}
+          source="jev_judgments"
+          span={12}
+        >
+          <DataTable
+            columns={JEV_JUDGMENT_COLUMNS}
+            rows={data["jev_judgments"] ?? []}
+            empty="No Jev judgment evaluations in the selected range."
+          />
+        </Panel>
+        <Panel
+          id="jev-failures"
+          title="Jev failure reasons"
+          subtitle="Non-labelled or errored Jev decisions grouped by failure reason and status"
+          signals={["pipeline.jev_decisions"]}
+          source="jev_failures"
+          span={12}
+        >
+          <DataTable
+            columns={JEV_FAILURE_COLUMNS}
+            rows={data["jev_failures"] ?? []}
+            empty="No Jev classification failures in the selected range."
+          />
+        </Panel>
+      </Section>
+    </>
+  );
+}
+
+function JudgesProbesHostBand({ data }: { data: Data }) {
+  return (
+    <Section title="Sidecar judges, probes, and telemetry parity" zone="detail">
       <Panel
-        id="loader-refresh"
-        title="Loader and snapshot refresh"
-        subtitle="Refreshable materialized views in the introspection database"
-        signals={["pipeline.loader_refresh"]}
-        source={["loaders", "loader_summary"]}
+        title="Sidecar LLM judges"
+        subtitle="Call volume, non-noop fire rate, runtime, and spend by judge kind"
+        signals={["pipeline.sidecar_judges"]}
+        source="sidecar_judges"
+        span={6}
       >
-        <ExceptionTable
-          summary={loaderSummaryText(data["loader_summary"]?.[0] ?? {})}
-          columns={LOADER_COLUMNS}
-          exceptions={data["loader_exceptions"] ?? []}
-          all={data["loaders"] ?? []}
-          empty="No loader reported."
+        <DataTable
+          columns={SIDECAR_JUDGE_COLUMNS}
+          rows={data["sidecar_judges"] ?? []}
+          empty="No sidecar judge calls in the selected range."
         />
       </Panel>
-      <SpoolPanel data={data} />
       <Panel
-        title="Freshness by harness"
-        subtitle="Latest row in the last day: SigNoz versus facts"
-        signals={["pipeline.freshness"]}
-        source={["freshness", "freshness_summary"]}
+        title="Canary probes"
+        subtitle="Synthetic probe runs, pass rate, and average score by harness and model"
+        signals={["models.probes"]}
+        source="probe_runs"
+        span={6}
       >
-        <ExceptionTable
-          summary={freshnessSummaryText(data["freshness_summary"]?.[0] ?? {})}
-          columns={FRESHNESS_COLUMNS}
-          exceptions={data["freshness_exceptions"] ?? []}
-          all={data["freshness"] ?? []}
-          empty="No harness produced rows in the last day."
+        <DataTable
+          columns={PROBE_RUN_COLUMNS}
+          rows={data["probe_runs"] ?? []}
+          empty="No probe runs in the selected range."
+        />
+      </Panel>
+      <Panel
+        id="host-parity"
+        title="Host attribution parity"
+        subtitle="Tool calls with host attribution and distinct hosts per harness"
+        signals={["pipeline.host_parity"]}
+        source="host_parity"
+        span={4}
+      >
+        <DataTable
+          columns={HOST_PARITY_COLUMNS}
+          rows={data["host_parity"] ?? []}
+          empty="No host parity rows in the selected range."
+        />
+      </Panel>
+      <Panel
+        id="hook-otel-parity"
+        title="Hook vs. OTel session parity"
+        subtitle="Distinct sessions observed in activity hooks versus OTel task diagnostics"
+        signals={["pipeline.parity"]}
+        source="hook_otel_parity"
+        span={4}
+      >
+        <DataTable
+          columns={HOOK_OTEL_PARITY_COLUMNS}
+          rows={data["hook_otel_parity"] ?? []}
+          empty="No hook or OTel session rows in the selected range."
+        />
+      </Panel>
+      <Panel
+        id="output-length-parity"
+        title="Tool output length parity"
+        subtitle="Share of tool calls missing output length or hitting the 2086-byte truncation cap"
+        signals={["pipeline.parity"]}
+        source="output_length_parity"
+        span={4}
+      >
+        <DataTable
+          columns={OUTPUT_LENGTH_PARITY_COLUMNS}
+          rows={data["output_length_parity"] ?? []}
+          empty="No tool call output-length rows in the selected range."
         />
       </Panel>
     </Section>
   );
 }
 
-function DailyPanel({ data }: { data: Data; signals: string[] }) {
+function DailyPanel({ data }: { data: Data }) {
   const selected = useSelectedHarnesses();
   const dailyRows = data["daily_rows"] ?? [];
   const daily = dailyByHarness(dailyRows);
@@ -407,7 +871,7 @@ function DailyPanel({ data }: { data: Data; signals: string[] }) {
       <DailyChart
         rows={[...daily.values()]}
         series={dailySeries}
-        kind="stack"
+        seriesKind="volume"
         format={(value) => fmtCount(value)}
       />
       <TableView
@@ -425,14 +889,16 @@ function DailyPanel({ data }: { data: Data; signals: string[] }) {
   );
 }
 
-function checksPanels(data: Data) {
-  const window = String(data["parity_summary"]?.[0]?.["window_label"] ?? "");
+function ChecksPanels({ data }: { data: Data }) {
+  const windowLabel = String(
+    data["parity_summary"]?.[0]?.["window_label"] ?? "",
+  );
   return (
     <>
       <Panel
         id="source-parity"
         title="Source parity"
-        subtitle={`usage_events versus a direct SigNoz recount · ${window}`}
+        subtitle={`Usage events versus a direct SigNoz recount${windowLabel ? ` · ${windowLabel}` : ""}`}
         signals={["pipeline.parity"]}
         source={["parity", "parity_summary"]}
       >
@@ -502,8 +968,16 @@ function checksPanels(data: Data) {
       >
         <DataTable
           columns={[
-            { key: "check", label: "Fact" },
-            { key: "measure", label: "Measure" },
+            {
+              key: "check",
+              label: "Fact",
+              render: (row) => recombinationCheckLabel(row["check"]),
+            },
+            {
+              key: "measure",
+              label: "Measure",
+              render: (row) => sentenceCase(String(row["measure"] ?? "")),
+            },
             { key: "all", label: "All", numeric: true },
             { key: "sum_of_harnesses", label: "Σ harnesses", numeric: true },
             {
@@ -517,98 +991,40 @@ function checksPanels(data: Data) {
           rows={data["recombination"] ?? []}
         />
       </Panel>
+      <Panel
+        id="sanitization"
+        title="Sanitization"
+        subtitle="Stored rows holding raw text, identity keys, or home paths · all time"
+        signals={["pipeline.sanitization"]}
+        source="sanitization"
+        span={12}
+      >
+        <DataTable
+          columns={[
+            {
+              key: "source",
+              label: "Table",
+              render: (row) => sanitizationSourceLabel(row["source"]),
+            },
+            { key: "rows", label: "Rows", numeric: true },
+            { key: "forbidden_keys", label: "Dropped keys", numeric: true },
+            { key: "long_status", label: "Text > 160", numeric: true },
+            { key: "home_paths", label: "Home paths", numeric: true },
+          ]}
+          rows={(data["sanitization"] ?? []).filter(
+            (row) => row["source"] !== "",
+          )}
+        />
+      </Panel>
     </>
-  );
-}
-
-function sanitizationPanel(data: Data) {
-  return (
-    <Panel
-      id="sanitization"
-      title="Sanitization"
-      subtitle="Stored rows holding raw text, identity keys, or home paths · all time"
-      signals={["pipeline.sanitization"]}
-      source="sanitization"
-    >
-      <DataTable
-        columns={[
-          { key: "source", label: "Table" },
-          { key: "rows", label: "Rows", numeric: true },
-          { key: "forbidden_keys", label: "Dropped keys", numeric: true },
-          { key: "long_status", label: "Text > 160", numeric: true },
-          { key: "home_paths", label: "Home paths", numeric: true },
-        ]}
-        rows={(data["sanitization"] ?? []).filter(
-          (row) => row["source"] !== "",
-        )}
-      />
-    </Panel>
-  );
-}
-
-const fmtLatencyMs = (value: number | null): string => {
-  if (value === null) return "—";
-  if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
-  return `${Math.round(value)} ms`;
-};
-
-const PROMPT_LABEL_FAILURE_COLUMNS: Column[] = [
-  { key: "reason", label: "Reason" },
-  {
-    key: "failures",
-    label: "Failed calls",
-    numeric: true,
-    render: (row) => fmtCount(num(row["failures"])),
-  },
-  {
-    key: "attempts",
-    label: "Attempts",
-    numeric: true,
-    render: (row) => fmtCount(num(row["attempts"])),
-  },
-  {
-    key: "last_seen",
-    label: "Last seen (UTC)",
-    render: (row) => String(row["last_seen"] ?? "").slice(0, 16) || "—",
-  },
-];
-
-function promptLabelsSummary(usage: Row): string {
-  const calls = fmtCount(num(usage["calls"]));
-  const labelled = fmtCount(num(usage["labelled"]));
-  const failed = fmtCount(num(usage["failed"]));
-  const cost = `$${num(usage["cost_usd"]).toFixed(4)}`;
-  const p50 = fmtLatencyMs(maybe(usage["p50_latency_ms"]));
-  const p95 = fmtLatencyMs(maybe(usage["p95_latency_ms"]));
-  return `${calls} calls (${labelled} labelled, ${failed} failed) · ${cost} · P50 ${p50} · P95 ${p95}`;
-}
-
-function PromptLabelsPanel({ data }: { data: Data }) {
-  const usage = data["prompt_labels_usage"]?.[0] ?? {};
-  return (
-    <Panel
-      id="prompt-labels"
-      title="Prompt labelling (Jev usage)"
-      subtitle="Labelling volume, cost, latency, and failures by reason code (ignores the harness filter)"
-      signals={["labels.jev_usage"]}
-      source={["prompt_labels_usage", "prompt_labels_failures"]}
-    >
-      <p className="exception-summary">{promptLabelsSummary(usage)}</p>
-      <DataTable
-        columns={PROMPT_LABEL_FAILURE_COLUMNS}
-        rows={data["prompt_labels_failures"] ?? []}
-        empty="No prompt-labelling failures in the selected range."
-      />
-    </Panel>
   );
 }
 
 function SignalView({ view }: { view: string }) {
   const { registry } = useView();
-  const known = (VIEW_IDS as readonly string[]).includes(view);
   const title =
     registry.signals.find((entry) => entry.view === view)?.view_title ?? view;
-  return known ? <ViewLink view={view as ViewId}>{title}</ViewLink> : title;
+  return isViewId(view) ? <ViewLink view={view}>{title}</ViewLink> : title;
 }
 
 function RegistryLists({ data }: { data: Data }) {
@@ -633,7 +1049,11 @@ function RegistryLists({ data }: { data: Data }) {
                 label: "Harness",
                 render: (row) => <HarnessName value={row["harness"]} />,
               },
-              { key: "source", label: "Source" },
+              {
+                key: "source",
+                label: "Source",
+                render: (row) => sentenceCase(String(row["source"] ?? "")),
+              },
               { key: "reason", label: "Explanation" },
             ]}
             rows={data["strays"] ?? []}
@@ -645,13 +1065,17 @@ function RegistryLists({ data }: { data: Data }) {
                 key: "harness",
                 label: "Harness",
                 render: (row) =>
-                  row["harness"] === "" ? (
-                    UNRESOLVED_LABEL
-                  ) : (
+                  row["harness"] ? (
                     <HarnessName value={row["harness"]} />
+                  ) : (
+                    "Unresolved hook"
                   ),
               },
-              { key: "source", label: "Source" },
+              {
+                key: "source",
+                label: "Source",
+                render: (row) => sentenceCase(String(row["source"] ?? "")),
+              },
               {
                 key: "name",
                 label: "Span or event",
@@ -711,24 +1135,26 @@ function RegistryLists({ data }: { data: Data }) {
   );
 }
 
-export default function Pipeline({ data }: { data: Data }) {
+export function Pipeline({ data }: { data: Data }) {
   return (
     <>
       <GlanceBand data={data} />
       <FreshnessBand data={data} />
-      <Section title="Is it complete and correct?">
-        <DailyPanel data={data} signals={["pipeline.freshness"]} />
+      <JevBand data={data} />
+      <JudgesProbesHostBand data={data} />
+      <Section title="Is it complete and correct?" zone="detail">
+        <DailyPanel data={data} />
         <CoverageSummary
           data={data}
           span={4}
           linked
           signals={["pipeline.coverage"]}
         />
-        {checksPanels(data)}
-        {sanitizationPanel(data)}
-        <PromptLabelsPanel data={data} />
+        <ChecksPanels data={data} />
       </Section>
       <RegistryLists data={data} />
     </>
   );
 }
+
+export default Pipeline;

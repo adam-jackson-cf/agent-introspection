@@ -172,6 +172,7 @@ def _rich_code_bucket() -> themes.BucketData:
             {"outcome": "failed", "error_category": "permission_sandbox"},
             {"outcome": "failed", "error_category": "env_missing"},
             {"outcome": "failed", "error_category": "path_not_found"},
+            {"outcome": "failed", "error_category": "timeout_oom"},
             {"outcome": "failed", "error_category": "runtime_or_syntax"},
             {"outcome": "succeeded", "error_category": ""},
         ],
@@ -281,7 +282,8 @@ def test_all_12_themes_build_valid_schema_complete_packets_and_preserve_p5() -> 
         assert packet["bucket_class"] == "code_repo"
         assert packet["tier"] == "A"
         assert set(packet["ae19_gate"]) == CANONICAL_AE19_KEYS
-        assert len(packet["ae19_gate"]["regime_markers"]) == 2
+        expected_markers = 0 if packet["theme_id"] == "TH-08" else 2
+        assert len(packet["ae19_gate"]["regime_markers"]) == expected_markers
         assert packet["deterministic_tables"]["applicable"] is True
         assert packet["jev_slices"] == []  # opt-in only!
 
@@ -361,10 +363,10 @@ def test_themes_th07_through_th12_deterministic_tables() -> None:
     th11 = by_id["TH-11"]["deterministic_tables"]
     env_cats = {row["category"]: row["count"] for row in th11["env_error_breakdown"]}
     assert env_cats == {
-        "permission_sandbox": 1,
         "env_missing": 1,
+        "permission_sandbox": 1,
         "path_not_found": 1,
-        "build_compile": 1,
+        "timeout_oom": 1,
     }
 
     th12 = by_id["TH-12"]["deterministic_tables"]
@@ -408,19 +410,19 @@ def test_gini_coefficient_exact_math() -> None:
 @pytest.mark.parametrize(
     ("baseline", "recent", "lower_is_better", "expected_state", "expected_route"),
     [
-        ([(1, 2)] * 5, [(1, 2)] * 3, True, "insufficient_history", "monitor_collect_history"),
-        ([(8, 10)] * 20, [(0, 10)] * 14, True, "improving_resolved", "replicate_lever_no_fix"),
-        ([(8, 10)] * 20, [(4, 10)] * 14, True, "improving_partial", "verify_rollout_or_plateau"),
-        ([(3, 10)] * 20, [(3, 10)] * 14, True, "persistent_flat", "active_intervention_target"),
-        ([(1, 10)] * 20, [(7, 10)] * 14, True, "worsening_emerging", "urgent_active_regression"),
+        ([(1, 2)] * 5, [(1, 2)] * 3, True, "insufficient_history", "hold_low_n"),
+        ([(8, 10)] * 20, [(0, 10)] * 14, True, "improving_resolved", "replicate_lever"),
+        ([(8, 10)] * 20, [(4, 10)] * 14, True, "improving_partial", "monitor_rollout"),
+        ([(3, 10)] * 20, [(3, 10)] * 14, True, "persistent_flat", "active_gap"),
+        ([(1, 10)] * 20, [(7, 10)] * 14, True, "worsening_emerging", "active_gap"),
         (
             [(0, 10)] * 20,
             [(0, 10)] * 5 + [(15, 15)] + [(0, 10)] * 8,
             True,
             "episodic_spike",
-            "incident_regression_guard",
+            "incident_guard",
         ),
-        ([(2, 10)] * 20, [(10, 10)] * 14, False, "improving_resolved", "replicate_lever_no_fix"),
+        ([(2, 10)] * 20, [(10, 10)] * 14, False, "improving_resolved", "replicate_lever"),
     ],
 )
 def test_default_trend_gate_classifies_all_ae19_states(
@@ -430,10 +432,21 @@ def test_default_trend_gate_classifies_all_ae19_states(
     expected_state: str,
     expected_route: str,
 ) -> None:
+    from agent_introspection.analysis import trends
+
     points = _daily_points(date(2026, 9, 1), baseline, recent)
     result = themes.default_trend_gate(points, lower_is_better=lower_is_better)
+    canonical = trends.classify_trend(
+        points,
+        metric_kind="rate",
+        lower_is_better=lower_is_better,
+        window_mode="active_days",
+    )
+    assert result == canonical
     assert result["trend_state"] == expected_state
     assert result["priority_route"] == expected_route
+    assert themes.PRIORITY_ROUTES is trends.PRIORITY_ROUTES
+    assert themes.TREND_PRIORITY_ROUTES is trends.PRIORITY_ROUTES
 
 
 def test_custom_trend_gate_opt_in_jev_runner_and_build_all_buckets() -> None:
@@ -482,7 +495,7 @@ def test_custom_trend_gate_opt_in_jev_runner_and_build_all_buckets() -> None:
 
     th01 = all_packets["agent-introspection"][0]
     assert th01["ae19_gate"]["trend_state"] == "worsening_emerging"
-    assert th01["ae19_gate"]["priority_route"] == "urgent_active_regression"
+    assert th01["ae19_gate"]["priority_route"] == "active_gap"
     assert th01["ae19_gate"]["slope"] == pytest.approx(0.042)
     assert len(th01["jev_slices"]) == 1
     assert "diff_summary" not in th01["jev_slices"][0]
@@ -544,8 +557,6 @@ def test_sparse_code_bucket_emits_caveats_and_uses_task_fallbacks() -> None:
 
 
 def test_th09_fractional_spend_and_th12_provenance_variants() -> None:
-    from agent_introspection.analysis import trends
-
     start = date(2026, 9, 1)
     spend_tasks: list[dict[str, Any]] = []
     for day_idx in range(40):
@@ -580,30 +591,15 @@ def test_th09_fractional_spend_and_th12_provenance_variants() -> None:
     bucket = themes.BucketData(project_bucket="demo", tasks=spend_tasks)
     pkt_default = themes.build_theme_packet("TH-09", bucket)
     assert pkt_default["ae19_gate"]["trend_state"] == "worsening_emerging"
-    assert pkt_default["ae19_gate"]["rate_ratio"] == pytest.approx(3.6)
+    assert pkt_default["ae19_gate"]["priority_route"] == "active_gap"
+    assert pkt_default["ae19_gate"]["rate_ratio"] == pytest.approx(4.0)
     assert pkt_default["ae19_gate"]["active_days"] == 40
     assert pkt_default["ae19_gate"]["total_tasks"] == 80
 
-    def _active_gate(
-        daily_points: Sequence[Mapping[str, Any]],
-        *,
-        lower_is_better: bool = True,
-        regime_markers: Sequence[Mapping[str, Any]] = (),
-        recent_days: int = themes.DEFAULT_RECENT_DAYS,
-        baseline_days: int = themes.DEFAULT_BASELINE_DAYS,
-    ) -> dict[str, Any]:
-        return trends.classify_trend(
-            daily_points,
-            lower_is_better=lower_is_better,
-            window_mode="active_days",
-            recent_days=recent_days,
-            prior_days=baseline_days,
-            regime_markers=regime_markers,
-        )
-
-    pkt_trends = themes.build_theme_packet("TH-09", bucket, trend_gate=_active_gate)
-    assert pkt_trends["ae19_gate"]["trend_state"] == "worsening_emerging"
-    assert pkt_trends["ae19_gate"]["rate_ratio"] == pytest.approx(4.0)
+    pkt_trends = themes.build_theme_packet(
+        "TH-09", bucket, trend_gate=themes.make_trend_gate("active_days")
+    )
+    assert pkt_default["ae19_gate"] == pkt_trends["ae19_gate"]
     assert pkt_trends["ae19_gate"]["wilson_overlap"] is False
 
     # TH-12: known v1 tasks report exact 0.0% without missing-provenance caveat.
@@ -834,7 +830,7 @@ def test_th08_without_fault_linkages_does_not_trend_on_task_errors() -> None:
     gate = packets["TH-08"]["ae19_gate"]
     assert gate["trend_state"] == "insufficient_history"
     assert gate["active_days"] == 0
-    assert gate["priority_route"] != "replicate_lever_no_fix"
+    assert gate["priority_route"] != "replicate_lever"
 
 
 def test_unknown_tool_outcomes_are_not_counted_as_failures() -> None:
@@ -878,7 +874,7 @@ def test_th07_unlabelled_recent_tasks_do_not_read_as_resolved() -> None:
     pkt = themes.build_theme_packet("TH-07", themes.BucketData(project_bucket="demo", tasks=tasks))
     gate = pkt["ae19_gate"]
     assert gate["trend_state"] != "improving_resolved"
-    assert gate["priority_route"] != "replicate_lever_no_fix"
+    assert gate["priority_route"] != "replicate_lever"
     assert gate["active_days"] == 42
     assert gate["total_tasks"] == 168
     rates = pkt["deterministic_tables"]["v2_label_rates"]
@@ -902,7 +898,7 @@ def test_th02_unlabelled_recent_tasks_do_not_read_as_resolved() -> None:
     pkt = themes.build_theme_packet("TH-02", themes.BucketData(project_bucket="demo", tasks=tasks))
     gate = pkt["ae19_gate"]
     assert gate["trend_state"] != "improving_resolved"
-    assert gate["priority_route"] != "replicate_lever_no_fix"
+    assert gate["priority_route"] != "replicate_lever"
     assert gate["total_tasks"] == 168
     drift = pkt["deterministic_tables"]["post_compaction_drift"]
     assert drift["non_compacted_ignored_instruction_rate"] == pytest.approx(0.5)
@@ -1187,7 +1183,8 @@ def test_th06_daily_points_and_flagged_exclude_subagent_rows() -> None:
         })
     pkt = themes.build_theme_packet("TH-06", themes.BucketData(project_bucket="demo", tasks=tasks))
     assert pkt["ae19_gate"]["total_tasks"] == 56
-    assert pkt["ae19_gate"]["rate_ratio"] == pytest.approx(1.0)
+    assert pkt["ae19_gate"]["trend_state"] == "persistent_flat"
+    assert pkt["ae19_gate"]["rate_ratio"] is None
     assert pkt["flagged_examples"] == []
 
 
@@ -1241,3 +1238,18 @@ def test_th08_retains_comment_counts_for_commits_without_symbol_deltas() -> None
     }
     assert [row["language"] for row in tables["ast_by_language"]] == ["python"]
     assert tables["ast_by_language"][0]["modified_count"] == 1
+
+
+def test_bucket_class_inference_uses_canonical_prefix_and_unattributed_rules() -> None:
+    cases = [
+        ("eval:test-guidance", "eval_sandbox", "excluded", False),
+        ("bot:orca-bot", "automated_bot", "excluded", False),
+        ("docs:planning", "docs_planning", "C", False),
+        ("unattributed", "unattributed", "excluded", False),
+        ("agent-introspection", "code_repo", "A", True),
+    ]
+    for bucket_name, expected_class, expected_tier, expected_applicable in cases:
+        pkt = themes.build_theme_packet("TH-01", {"project_bucket": bucket_name})
+        assert pkt["bucket_class"] == expected_class
+        assert pkt["tier"] == expected_tier
+        assert pkt["deterministic_tables"]["applicable"] is expected_applicable

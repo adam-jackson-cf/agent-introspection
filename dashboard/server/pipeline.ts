@@ -9,7 +9,10 @@ import type {
   SignalRoute,
 } from "../src/contracts";
 import { HARNESSES } from "../src/contracts";
-import { HARNESS_SERVICES_SQL } from "../src/harnesses.generated";
+import {
+  HARNESS_LABEL,
+  HARNESS_SERVICES_SQL,
+} from "../src/harnesses.generated";
 import { enabledHarnesses, isHidden } from "../src/harness-scope";
 import {
   batch,
@@ -513,10 +516,14 @@ SELECT count() AS harnesses, countIf(ok = 1) AS matching,
         substring(toString(${PARITY_WINDOW_END}), 1, 16), ' UTC'), '') AS window_label
 FROM checked WHERE ${SELECTED}`;
 
-const RECOMBINATION: Record<
-  string,
-  { table: string; ts: string; measures: string[] }
-> = {
+type RecombinationSpec = {
+  table: string;
+  ts?: string;
+  timeFilter?: string;
+  measures: string[];
+};
+
+const RECOMBINATION: Record<string, RecombinationSpec> = {
   usage: {
     table: "introspection.usage_events_snapshot",
     ts: "ts",
@@ -528,15 +535,28 @@ const RECOMBINATION: Record<
       "uniqExact(harness, session_id) AS sessions",
     ],
   },
-  tasks: {
-    table: "introspection.task_outcomes_snapshot",
+  diagnostics: {
+    table: "introspection.task_diagnostics_snapshot",
     ts: "start_ts",
     measures: [
       "count() AS tasks",
-      "sum(clean_completion) AS clean_n",
-      "count(clean_completion) AS clean_den",
-      "sum(interrupted) AS interrupted_n",
-      "count(interrupted) AS interrupted_den",
+      "countIf(is_structural_clean = 1) AS structural_clean_tasks",
+      "countIf(edited_source_code = 1) AS edited_source_tasks",
+      "countIf(edited_source_code = 1 AND verified_after_last_edit = 1) AS verified_tasks",
+      "countIf(coalesce(errored, 0) = 1) AS errored_tasks",
+      "countIf(coalesce(interrupted, 0) = 1) AS interrupted_tasks",
+    ],
+  },
+  rollups: {
+    table: "introspection.daily_anchor_rollups FINAL",
+    timeFilter:
+      "date >= toDate({start:DateTime64(3, 'UTC')}) AND date <= toDate({end:DateTime64(3, 'UTC')} - INTERVAL 1 SECOND)",
+    measures: [
+      "toUInt64(sum(tasks)) AS tasks",
+      "toUInt64(sum(tool_calls)) AS tool_calls",
+      "toUInt64(sum(failed_tool_calls)) AS failed_tool_calls",
+      "toUInt64(sum(edited_source_tasks)) AS edited_source_tasks",
+      "toUInt64(sum(verified_tasks)) AS verified_tasks",
     ],
   },
   tools: {
@@ -561,7 +581,10 @@ const measureNames = (measures: string[]) =>
 export function recombinationQueries(): Record<string, string> {
   const queries: Record<string, string> = {};
   for (const [check, spec] of Object.entries(RECOMBINATION)) {
-    const where = `${spec.ts} >= {start:DateTime64(3, 'UTC')} AND ${spec.ts} < {end:DateTime64(3, 'UTC')} AND harness IN ${ENABLED_HARNESSES}`;
+    const timeWhere =
+      spec.timeFilter ??
+      `${spec.ts} >= {start:DateTime64(3, 'UTC')} AND ${spec.ts} < {end:DateTime64(3, 'UTC')}`;
+    const where = `${timeWhere} AND harness IN ${ENABLED_HARNESSES}`;
     queries[`${check}:all`] =
       `SELECT ${spec.measures.join(", ")} FROM ${spec.table} WHERE ${where}`;
     queries[`${check}:harness`] =
@@ -694,6 +717,57 @@ const unroutedSummary = (totals: Row[]): Row => ({
   rows: totals.reduce((sum, row) => sum + Number(row["rows"] ?? 0), 0),
 });
 
+const UNRESOLVED_HARNESS_KEY = "unresolved";
+const UNRESOLVED_HARNESS_LABEL = "unresolved (Codex hook)";
+
+export function classifyLoaderStatus(row: Row): {
+  status_label: string;
+  error_category: string;
+  error_summary: string;
+} {
+  if (Number(row["refresh_error"] ?? 0) === 1) {
+    const code = Number(row["error_code"] ?? 0);
+    if (code === 241) {
+      return {
+        status_label: "Memory limit exceeded",
+        error_category: "memory_limit_exceeded",
+        error_summary: "Memory limit exceeded",
+      };
+    }
+    return {
+      status_label: "Refresh failed",
+      error_category: code > 0 ? "clickhouse_error" : "refresh_failed",
+      error_summary: "Refresh failed",
+    };
+  }
+  if (Number(row["stale"] ?? 0) === 1) {
+    return {
+      status_label: "Overdue",
+      error_category: "overdue",
+      error_summary: "Overdue",
+    };
+  }
+  return {
+    status_label: "OK",
+    error_category: "ok",
+    error_summary: "—",
+  };
+}
+
+const decorateLoaders = (rows: Row[]): Row[] =>
+  rows.map((row) => ({ ...row, ...classifyLoaderStatus(row) }));
+
+const decorateDailyRows = (rows: Row[]): Row[] =>
+  rows.map((row) => {
+    const raw = String(row["harness"] ?? "");
+    const harnessKey = raw === "" ? UNRESOLVED_HARNESS_KEY : raw;
+    const harnessLabel =
+      raw === ""
+        ? UNRESOLVED_HARNESS_LABEL
+        : ((HARNESS_LABEL as Record<string, string>)[raw] ?? raw);
+    return { ...row, harness_key: harnessKey, harness_label: harnessLabel };
+  });
+
 const loaderExceptions = (rows: Row[]): Row[] =>
   rows.filter((row) => Number(row["stale"]) === 1);
 
@@ -716,26 +790,260 @@ const DAILY_ROWS = `SELECT toString(toDate(ts)) AS day, harness, count() AS n FR
         AND (${HARNESS_FILTER} OR (harness = '' AND {harness:String} = ''))
 ) GROUP BY day, harness ORDER BY day, harness`;
 
-const PROMPT_LABELS_USAGE = `SELECT
+const JEV_DECISIONS = `SELECT
     count() AS calls,
+    toUInt64(sum(attempts)) AS attempts,
+    countIf(attempts > 1) AS retries,
+    if(calls > 0, 100 * retries / calls, NULL) AS retry_rate,
     countIf(status = 'labelled') AS labelled,
     countIf(status != 'labelled' OR reason != '') AS failed,
-    sum(cost_usd) AS cost_usd,
+    round(sum(cost_usd), 6) AS cost_usd,
     countIf(latency_ms > 0) AS timed,
     if(timed > 0, quantileExactIf(0.5)(latency_ms, latency_ms > 0), NULL) AS p50_latency_ms,
-    if(timed > 0, quantileExactIf(0.95)(latency_ms, latency_ms > 0), NULL) AS p95_latency_ms
+    if(timed > 0, quantileExactIf(0.95)(latency_ms, latency_ms > 0), NULL) AS p95_latency_ms,
+    countIf(classifier_version >= 2) AS v2_rows,
+    countIf(classifier_version < 2) AS v1_rows,
+    uniqExactIf(question_version, question_version != '') AS question_versions
 FROM introspection.prompt_labels FINAL
-WHERE ${WINDOW}`;
+WHERE ${WINDOW} AND ${HARNESS_FILTER}`;
 
-const PROMPT_LABELS_FAILURES = `SELECT
+type JevJudgmentSpec = {
+  judgment: string;
+  primitive: "choice" | "noul" | "score";
+  evalCond: string;
+  trigCond: string;
+  avgCol?: string;
+  avgCond?: string;
+  failScope: string;
+};
+
+const JEV_JUDGMENT_SPECS: readonly JevJudgmentSpec[] = [
+  {
+    judgment: "task_type",
+    primitive: "choice",
+    evalCond: "status = 'labelled'",
+    trigCond: "task_type != ''",
+    avgCol: "task_type_confidence",
+    avgCond: "status = 'labelled' AND task_type != ''",
+    failScope: "1",
+  },
+  {
+    judgment: "sentiment",
+    primitive: "score",
+    evalCond: "status = 'labelled'",
+    trigCond: "sentiment != ''",
+    avgCol: "sentiment_confidence",
+    avgCond: "status = 'labelled' AND sentiment != ''",
+    failScope: "1",
+  },
+  {
+    judgment: "correction",
+    primitive: "noul",
+    evalCond: "status = 'labelled'",
+    trigCond: "correction >= 0.5",
+    avgCol: "correction",
+    avgCond: "status = 'labelled'",
+    failScope: "1",
+  },
+  {
+    judgment: "correction_kind",
+    primitive: "choice",
+    evalCond: "status = 'labelled' AND correction >= 0.5",
+    trigCond: "correction_kind NOT IN ('', 'none')",
+    failScope: "status != 'labelled' OR correction >= 0.5",
+  },
+  {
+    judgment: "proactive_gap",
+    primitive: "noul",
+    evalCond: "status = 'labelled' AND classifier_version >= 2",
+    trigCond: "proactive_gap >= 0.5",
+    avgCol: "proactive_gap",
+    avgCond: "status = 'labelled' AND classifier_version >= 2",
+    failScope: "classifier_version >= 2",
+  },
+  {
+    judgment: "handoff_any_fits",
+    primitive: "noul",
+    evalCond: "status = 'labelled' AND classifier_version >= 2",
+    trigCond: "handoff_any_fits >= 0.5",
+    avgCol: "handoff_any_fits",
+    avgCond: "status = 'labelled' AND classifier_version >= 2",
+    failScope: "classifier_version >= 2",
+  },
+  {
+    judgment: "handoff_intent",
+    primitive: "choice",
+    evalCond: "status = 'labelled' AND classifier_version >= 2",
+    trigCond: "handoff_intent != ''",
+    failScope: "classifier_version >= 2",
+  },
+  {
+    judgment: "prompt_specificity",
+    primitive: "score",
+    evalCond: "status = 'labelled' AND classifier_version >= 2",
+    trigCond: "prompt_specificity > 0",
+    avgCol: "prompt_specificity_score",
+    avgCond: "status = 'labelled' AND classifier_version >= 2",
+    failScope: "classifier_version >= 2",
+  },
+  {
+    judgment: "complexity",
+    primitive: "score",
+    evalCond: "status = 'labelled' AND classifier_version >= 2",
+    trigCond: "complexity > 0",
+    avgCol: "complexity_score",
+    avgCond: "status = 'labelled' AND classifier_version >= 2",
+    failScope: "classifier_version >= 2",
+  },
+  {
+    judgment: "rework_severity",
+    primitive: "score",
+    evalCond:
+      "status = 'labelled' AND classifier_version >= 2 AND correction >= 0.5",
+    trigCond: "rework_severity > 0",
+    avgCol: "rework_severity_score",
+    avgCond:
+      "status = 'labelled' AND classifier_version >= 2 AND correction >= 0.5",
+    failScope: "classifier_version >= 2",
+  },
+  {
+    judgment: "friction_target",
+    primitive: "choice",
+    evalCond: "status = 'labelled' AND classifier_version >= 2",
+    trigCond: "friction_target NOT IN ('', 'none')",
+    avgCol: "friction_target_confidence",
+    avgCond:
+      "status = 'labelled' AND classifier_version >= 2 AND friction_target != ''",
+    failScope: "classifier_version >= 2",
+  },
+];
+
+const jevJudgmentMetrics = (spec: JevJudgmentSpec): string => {
+  const k = spec.judgment;
+  const avgExpr =
+    spec.avgCol && spec.avgCond
+      ? `if(countIf(${spec.avgCond}) > 0, toNullable(round(avgIf(${spec.avgCol}, ${spec.avgCond}), 4)), CAST(NULL, 'Nullable(Float64)'))`
+      : `CAST(NULL, 'Nullable(Float64)')`;
+  return `    toUInt64(countIf(${spec.evalCond})) AS ${k}_cases,
+    toUInt64(sumIf(attempts, ${spec.evalCond})) AS ${k}_attempts,
+    toUInt64(countIf(${spec.evalCond} AND (${spec.trigCond}))) AS ${k}_triggered,
+    ${avgExpr} AS ${k}_avg,
+    toUInt64(countIf(${spec.evalCond} AND classifier_version >= 2)) AS ${k}_v2,
+    toUInt64(countIf((status != 'labelled' OR reason != '') AND (${spec.failScope}))) AS ${k}_failed`;
+};
+
+const jevJudgmentProjection = (spec: JevJudgmentSpec): string => {
+  const k = spec.judgment;
+  return `SELECT
+    '${k}' AS judgment,
+    '${spec.primitive}' AS primitive,
+    ${k}_cases AS cases,
+    ${k}_attempts AS attempts,
+    ${k}_triggered AS triggered_or_populated,
+    if(${k}_cases > 0, 100 * ${k}_triggered / ${k}_cases, NULL) AS trigger_rate,
+    ${k}_avg AS avg_confidence_or_score,
+    ${k}_v2 AS v2_cases,
+    ${k}_failed AS failed_cases
+FROM stats`;
+};
+
+export const JEV_JUDGMENTS = `WITH stats AS (
+SELECT
+${JEV_JUDGMENT_SPECS.map(jevJudgmentMetrics).join(",\n")}
+FROM introspection.prompt_labels FINAL
+WHERE ${WINDOW} AND ${HARNESS_FILTER}
+)
+${JEV_JUDGMENT_SPECS.map(jevJudgmentProjection).join("\nUNION ALL\n")}`;
+
+const JEV_FAILURES = `SELECT
     if(reason != '', reason, status) AS reason,
+    status,
     count() AS failures,
-    sum(attempts) AS attempts,
+    toUInt64(sum(attempts)) AS attempts,
     toString(max(classified_at)) AS last_seen
 FROM introspection.prompt_labels FINAL
-WHERE ${WINDOW} AND (status != 'labelled' OR reason != '')
-GROUP BY reason
-ORDER BY failures DESC, reason`;
+WHERE ${WINDOW} AND ${HARNESS_FILTER} AND (status != 'labelled' OR reason != '')
+GROUP BY reason, status
+ORDER BY failures DESC, reason, status`;
+
+const SIDECAR_JUDGES = `SELECT
+    judge_kind,
+    count() AS calls,
+    toUInt64(sum(non_noop_fired)) AS fired,
+    if(calls > 0, 100 * fired / calls, NULL) AS fire_rate,
+    round(sum(duration_seconds), 2) AS total_seconds,
+    round(sum(cost_usd), 4) AS cost_usd
+FROM introspection.sidecar_judges
+WHERE ${WINDOW} AND ${SELECTED}
+GROUP BY judge_kind
+ORDER BY calls DESC, judge_kind`;
+
+const PROBE_RUNS = `SELECT
+    harness,
+    model,
+    count() AS runs,
+    toUInt64(sum(passed)) AS passed,
+    if(runs > 0, 100 * passed / runs, NULL) AS pass_rate,
+    round(avg(score), 4) AS avg_score,
+    toString(max(ts)) AS last_run_at
+FROM introspection.probe_runs FINAL
+WHERE ${WINDOW} AND ${SELECTED}
+GROUP BY harness, model
+ORDER BY last_run_at DESC, harness, model`;
+
+const HOST_PARITY = `SELECT
+    harness,
+    count() AS calls,
+    countIf(host_name != '') AS with_host,
+    if(calls > 0, 100 * with_host / calls, NULL) AS fill_rate,
+    uniqExactIf(host_name, host_name != '') AS distinct_hosts
+FROM introspection.tool_calls_snapshot
+WHERE ${inWindow("ts")}
+GROUP BY ROLLUP(harness)
+ORDER BY harness`;
+
+const HOOK_OTEL_PARITY = `WITH
+    otel AS (
+        SELECT DISTINCT harness, session_id
+        FROM introspection.task_diagnostics_snapshot
+        WHERE ${inWindow("start_ts")} AND session_id != ''
+    ),
+    hooks AS (
+        SELECT DISTINCT harness, session_id
+        FROM introspection.hook_rows
+        WHERE ${inWindow("ts")} AND session_id != ''
+    ),
+    combined AS (
+        SELECT
+            if(o.harness != '', o.harness, h.harness) AS harness,
+            toUInt8(o.session_id != '') AS has_otel,
+            toUInt8(h.session_id != '') AS has_hook
+        FROM otel AS o
+        FULL OUTER JOIN hooks AS h
+            ON o.harness = h.harness AND o.session_id = h.session_id
+    )
+SELECT
+    harness,
+    countIf(has_hook = 1) AS hook_sessions,
+    countIf(has_otel = 1) AS otel_sessions,
+    countIf(has_hook = 1 AND has_otel = 1) AS matched_sessions,
+    if(count() > 0, 100 * countIf(has_hook = 1 AND has_otel = 1) / count(), NULL) AS parity_rate
+FROM combined
+GROUP BY ROLLUP(harness)
+ORDER BY harness`;
+
+const OUTPUT_LENGTH_PARITY = `SELECT
+    harness,
+    count() AS calls,
+    countIf(output_length IS NOT NULL) AS populated_calls,
+    countIf(output_length IS NULL) AS null_calls,
+    if(calls > 0, 100 * null_calls / calls, NULL) AS null_rate,
+    countIf(output_length IS NOT NULL AND output_length >= 2086) AS truncated_calls,
+    if(populated_calls > 0, 100 * truncated_calls / populated_calls, NULL) AS truncation_rate
+FROM introspection.tool_calls_snapshot
+WHERE ${inWindow("ts")}
+GROUP BY ROLLUP(harness)
+ORDER BY harness`;
 
 export const sanitizationRows = (query: Query): Promise<Row[]> =>
   query(SANITIZATION);
@@ -788,8 +1096,14 @@ export async function pipelineData(
     parity: PARITY,
     parity_summary: PARITY_SUMMARY,
     daily_rows: DAILY_ROWS,
-    prompt_labels_usage: PROMPT_LABELS_USAGE,
-    prompt_labels_failures: PROMPT_LABELS_FAILURES,
+    jev_decisions: JEV_DECISIONS,
+    jev_judgments: JEV_JUDGMENTS,
+    jev_failures: JEV_FAILURES,
+    sidecar_judges: SIDECAR_JUDGES,
+    probe_runs: PROBE_RUNS,
+    host_parity: HOST_PARITY,
+    hook_otel_parity: HOOK_OTEL_PARITY,
+    output_length_parity: OUTPUT_LENGTH_PARITY,
     spool_status: SPOOL_STATUS,
     spool_delivery: SPOOL_DELIVERY,
     ...recombinationQueries(),
@@ -814,11 +1128,12 @@ export async function pipelineData(
     results["spool_status"]!,
     results["spool_delivery"]!,
   );
+  const loaders = decorateLoaders(results["loaders"]!);
   const noUnrouted: Unrouted = { list: [], totals: [] };
   const missed = unrouted ?? noUnrouted;
   return {
     data: {
-      loaders: results["loaders"]!,
+      loaders,
       loader_summary: results["loader_summary"]!,
       freshness: results["freshness"]!,
       freshness_summary: results["freshness_summary"]!,
@@ -826,14 +1141,20 @@ export async function pipelineData(
       parity_summary: results["parity_summary"]!,
       recombination: recombine(results, settled.errors),
       sanitization: sanitization ?? [],
-      daily_rows: results["daily_rows"]!,
-      prompt_labels_usage: results["prompt_labels_usage"]!,
-      prompt_labels_failures: results["prompt_labels_failures"]!,
+      daily_rows: decorateDailyRows(results["daily_rows"]!),
+      jev_decisions: results["jev_decisions"]!,
+      jev_judgments: results["jev_judgments"]!,
+      jev_failures: results["jev_failures"]!,
+      sidecar_judges: results["sidecar_judges"]!,
+      probe_runs: results["probe_runs"]!,
+      host_parity: results["host_parity"]!,
+      hook_otel_parity: results["hook_otel_parity"]!,
+      output_length_parity: results["output_length_parity"]!,
       coverage,
       coverage_summary: [coverageSummary(coverage)],
       coverage_states: coverageStates(coverage),
       coverage_by_view: coverageByView(registry, coverage),
-      loader_exceptions: loaderExceptions(results["loaders"]!),
+      loader_exceptions: loaderExceptions(loaders),
       freshness_exceptions: freshnessExceptions(results["freshness"]!),
       unrouted: selected(missed.list),
       unrouted_summary: [unroutedSummary(selected(missed.totals))],

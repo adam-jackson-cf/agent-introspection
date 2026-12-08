@@ -19,10 +19,10 @@ from agent_introspection.cli.common import app_config
 URL_VARIABLE: Final = "INTROSPECTION_DASHBOARD_URL"
 DASHBOARD_ADDRESS: Final = "127.0.0.1"
 TIMEOUT_SECONDS: Final = 120
-MAX_DAYS: Final = 92
+MAX_DAYS: Final = 730
 DEFAULT_DAYS: Final = 7
 OVERVIEW_WORKERS: Final = 4
-OVERVIEW_FINDINGS: Final = 20
+_WINDOW_MODE_CHOICES: Final[tuple[str, ...]] = ("calendar", "active", "active_days")
 _OPENER = build_opener(ProxyHandler({}))
 
 type UrlOpener = Callable[[str, float], Any]
@@ -41,22 +41,55 @@ class Window:
     start: str
     end: str
     harness: str = ""
+    project_bucket: str = ""
+    bucket_class: str = ""
+    window_mode: str = ""
 
 
 def _utc(instant: datetime) -> str:
     return instant.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def window_for(days: int | None, start: str | None, end: str | None, harness: str) -> Window:
+def _normalize_window_mode(mode: str | None) -> str:
+    if not mode:
+        return ""
+    return "active" if mode == "active_days" else mode
+
+
+def window_for(  # noqa: PLR0913
+    days: int | None,
+    start: str | None,
+    end: str | None,
+    harness: str,
+    *,
+    project_bucket: str = "",
+    bucket_class: str = "",
+    window_mode: str = "",
+) -> Window:
+    normalized_mode = _normalize_window_mode(window_mode)
     if start is not None or end is not None:
         if start is None or end is None or days is not None:
             raise ValueError("give --start and --end together, without --days")
-        return Window(start, end, harness)
+        return Window(
+            start,
+            end,
+            harness,
+            project_bucket=project_bucket,
+            bucket_class=bucket_class,
+            window_mode=normalized_mode,
+        )
     span = DEFAULT_DAYS if days is None else days
     if not 1 <= span <= MAX_DAYS:
         raise ValueError(f"--days must be between 1 and {MAX_DAYS}")
     now = datetime.now(UTC)
-    return Window(_utc(now - timedelta(days=span)), _utc(now), harness)
+    return Window(
+        _utc(now - timedelta(days=span)),
+        _utc(now),
+        harness,
+        project_bucket=project_bucket,
+        bucket_class=bucket_class,
+        window_mode=normalized_mode,
+    )
 
 
 def dashboard_url(port: int) -> str:
@@ -115,7 +148,6 @@ def views(base: str, opener: UrlOpener = _open_url) -> dict[str, Any]:
         })
     return {
         "views": list(listed.values()),
-        "features": registry["features"],
         "harnesses": [
             entry["harness"] for entry in registry["harnesses"] if int(entry["enabled"]) == 1
         ],
@@ -138,6 +170,22 @@ def _trimmed(response: dict[str, Any], rows: int | None) -> dict[str, Any]:
     }
 
 
+def _view_params(view_id: str, window: Window) -> dict[str, str]:
+    params: dict[str, str] = {
+        "view": view_id,
+        "start": window.start,
+        "end": window.end,
+        "harness": window.harness,
+    }
+    if window.project_bucket:
+        params["project_bucket"] = window.project_bucket
+    if window.bucket_class:
+        params["bucket_class"] = window.bucket_class
+    if window.window_mode:
+        params["window_mode"] = window.window_mode
+    return params
+
+
 def view(
     base: str,
     view_id: str,
@@ -145,12 +193,7 @@ def view(
     rows: int | None,
     opener: UrlOpener = _open_url,
 ) -> dict[str, Any]:
-    response = _get(
-        base,
-        "/api/view",
-        {"view": view_id, "start": window.start, "end": window.end, "harness": window.harness},
-        opener=opener,
-    )
+    response = _get(base, "/api/view", _view_params(view_id, window), opener=opener)
     return _trimmed(response, rows)
 
 
@@ -194,7 +237,6 @@ def _digest(
         "errors": response["errors"],
         "route_missing": _missing_routes(response["contributions"]),
         "as_of": response["asOf"],
-        "findings": response["data"].get("findings", []),
     }
 
 
@@ -208,13 +250,16 @@ def overview(base: str, window: Window, opener: UrlOpener = _open_url) -> dict[s
                 titles.items(),
             )
         )
-    findings = [row for digest in digests for row in digest.pop("findings", [])]
     return {
-        "window": {"start": window.start, "end": window.end, "harness": window.harness},
-        "features": registry["features"],
+        "window": {
+            "start": window.start,
+            "end": window.end,
+            "harness": window.harness,
+            "project_bucket": window.project_bucket,
+            "bucket_class": window.bucket_class,
+            "window_mode": window.window_mode,
+        },
         "views": digests,
-        "findings": findings[:OVERVIEW_FINDINGS],
-        "findings_total": len(findings),
     }
 
 
@@ -227,6 +272,14 @@ def _window_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--start", help="range start, RFC 3339 UTC (with --end)")
     parser.add_argument("--end", help="range end, RFC 3339 UTC (with --start)")
     parser.add_argument("--harness", default="", help="one enabled harness (default: All)")
+    parser.add_argument("--bucket", default="", help="one project bucket (default: All)")
+    parser.add_argument("--bucket-class", default="", help="one bucket class (default: All)")
+    parser.add_argument(
+        "--window-mode",
+        choices=_WINDOW_MODE_CHOICES,
+        default=None,
+        help="trend window mode: calendar or active/active_days (default: server default)",
+    )
 
 
 def _row_count(value: str) -> int:
@@ -259,17 +312,14 @@ def add_dashboard_parser(commands: Any) -> None:
     )
     dashboard.add_parser("status", help="whether the dashboard service is installed and running")
     dashboard.add_parser("remove", help="stop the dashboard service and delete its file")
-    dashboard.add_parser(
-        "views", help="every view, the questions its signals answer, and the features turned on"
-    )
+    dashboard.add_parser("views", help="every view and the questions its signals answer")
     one = dashboard.add_parser("view", help="one view's datasets, as the dashboard shows them")
     one.add_argument("view", help="a view id from `dashboard views`")
     _window_arguments(one)
     _rows_argument(one)
     overview = dashboard.add_parser(
         "overview",
-        help="every view's dataset sizes, failed queries, missing routes and freshness, "
-        "and the active findings",
+        help="every view's dataset sizes, failed queries, missing routes and freshness",
     )
     _window_arguments(overview)
     session = dashboard.add_parser("session", help="one session's drill-down")
@@ -279,7 +329,15 @@ def add_dashboard_parser(commands: Any) -> None:
 
 
 def _window(args: argparse.Namespace) -> Window:
-    return window_for(args.days, args.start, args.end, args.harness)
+    return window_for(
+        args.days,
+        args.start,
+        args.end,
+        args.harness,
+        project_bucket=args.bucket,
+        bucket_class=args.bucket_class,
+        window_mode=_normalize_window_mode(args.window_mode),
+    )
 
 
 def _base(args: argparse.Namespace) -> str:

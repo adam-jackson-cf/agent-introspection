@@ -1,9 +1,9 @@
 import {
-  BUCKET_CLASSES,
-  HARNESSES,
-  LONG_RANGE_VIEWS,
-  WINDOW_MODES,
+  isBucketClass,
+  isHarness,
   isProjectBucket,
+  isWindowMode,
+  LONG_RANGE_VIEWS,
   snapToUtcDays,
   type BucketClass,
   type FacetsResponse,
@@ -94,23 +94,17 @@ const readHarness = (
   const key =
     pathname.replace(/^\//, "") === "session" ? "filter_harness" : "harness";
   const value = query.get(key) ?? "";
-  return (HARNESSES as readonly string[]).includes(value)
-    ? (value as Filters["harness"])
-    : "";
+  return isHarness(value) ? value : "";
 };
 
 const readWindowMode = (query: URLSearchParams): WindowMode => {
   const value = query.get("window_mode") ?? "";
-  return (WINDOW_MODES as readonly string[]).includes(value)
-    ? (value as WindowMode)
-    : "calendar";
+  return isWindowMode(value) ? value : "calendar";
 };
 
 const readBucketClass = (query: URLSearchParams): BucketClass | undefined => {
   const value = query.get("bucket_class") ?? "";
-  return (BUCKET_CLASSES as readonly string[]).includes(value)
-    ? (value as BucketClass)
-    : undefined;
+  return isBucketClass(value) ? value : undefined;
 };
 
 const readProjectBucket = (query: URLSearchParams): string | undefined => {

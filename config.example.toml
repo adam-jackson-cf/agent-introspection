@@ -1,3 +1,9 @@
-[database]
-path = "~/.local/share/agent-introspection/introspection.sqlite3"
-busy_timeout_ms = 5000
+[signoz]
+clickhouse_url = "http://127.0.0.1:8123"
+clickhouse_user = "default"
+
+[dashboard]
+port = 4173
+
+[harnesses]
+enabled = ["claude-code", "codex"]

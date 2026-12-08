@@ -32,8 +32,6 @@ def _stratum(model: str, harness: str, window: str, **overrides: Any) -> dict[st
         "task_type": str(overrides.get("task_type", "bugfix")),
         "window": window,
         "tasks": tasks,
-        "clean_n": tasks - corrected_n,
-        "clean_den": tasks,
         "corrected_n": corrected_n,
         "corrected_den": tasks,
         "frustrated_n": corrected_n // 2,
@@ -61,107 +59,219 @@ def _stratum(model: str, harness: str, window: str, **overrides: Any) -> dict[st
     return row
 
 
-def test_summary_aggregates_kpis_highlights_and_gates_low_n() -> None:
-    seen_sql: list[str] = []
+def _shifted_mv_rows(model: str = "claude-opus-4-6") -> list[dict[str, Any]]:
+    return [
+        *[
+            {
+                "harness": "claude-code",
+                "model": model,
+                "effort": "high",
+                "service_tier": "standard",
+                "window": "baseline",
+                "window_total": 15,
+                "duration_seconds": 40.0 + (idx % 3) * 2.0,
+                "model_steps": 5 + (idx % 2),
+                "tool_calls": 10 + (idx % 4),
+                "failed_tool_calls": idx % 2,
+                "reasoning_per_step": 400.0 + (idx % 3) * 15.0,
+                "min_cache_rate": 0.88 - (idx % 2) * 0.02,
+                "peak_input_tokens": 35_000.0 + idx * 400.0,
+                "cost_usd": 0.25 + (idx % 3) * 0.02,
+            }
+            for idx in range(15)
+        ],
+        *[
+            {
+                "harness": "claude-code",
+                "model": model,
+                "effort": "high",
+                "service_tier": "standard",
+                "window": "recent",
+                "window_total": 8,
+                "duration_seconds": 210.0 + idx * 5.0,
+                "model_steps": 25 + idx,
+                "tool_calls": 60 + idx,
+                "failed_tool_calls": 16 + idx,
+                "reasoning_per_step": 110.0,
+                "min_cache_rate": 0.18,
+                "peak_input_tokens": 170_000.0,
+                "cost_usd": 2.60,
+            }
+            for idx in range(8)
+        ],
+    ]
 
-    def run(sql: str) -> str:
-        seen_sql.append(sql)
-        if "AS unverified_corr_n" in sql:
-            return _jsonl([
+
+def _summary_fixture_runner(seen_sql: list[str]) -> Callable[[str], str]:
+    import datetime as dt
+
+    origin = dt.date(2026, 9, 1)
+    daily_rows = [
+        {
+            "day": (origin + dt.timedelta(days=day_idx)).isoformat(),
+            "project_bucket": "acme-core",
+            "bucket_class": "code_repo",
+            "tasks": 3,
+            "tool_calls": 20,
+            "failed_tool_calls": 8 if day_idx >= 26 else 1,
+        }
+        for day_idx in range(40)
+    ]
+    fixtures: tuple[tuple[str, list[dict[str, Any]]], ...] = (
+        ("window_total", _shifted_mv_rows()),
+        (
+            "sum(r.structural_clean_tasks)",
+            [
                 {
                     "tasks": 120,
+                    "sessions": 24,
+                    "structural_clean_tasks": 115,
+                    "clean_interactive_tasks": 110,
                     "labelled_tasks": 100,
-                    "clean_n": 80,
-                    "clean_den": 100,
                     "corrected_n": 24,
                     "corrected_den": 100,
                     "frustrated_n": 10,
-                    "frustrated_den": 100,
                     "proactive_gap_n": 12,
-                    "edited_den": 80,
-                    "unverified_edit_n": 30,
-                    "blind_edit_n": 25,
-                    "cache_cliff_n": 20,
+                    "proactive_gap_den": 100,
+                    "edited_source_tasks": 80,
+                    "verified_tasks": 50,
+                    "abandoned_red_verify_tasks": 4,
+                    "ended_on_failed_tool_tasks": 6,
+                    "tool_calls": 600,
+                    "failed_tool_calls": 120,
+                    "cache_cliff_tasks": 20,
+                    "errored_tasks": 8,
+                    "interrupted_tasks": 3,
+                    "assistant_friction_tasks": 18,
+                    "env_friction_tasks": 6,
+                    "cost_usd": 42.5,
+                    "subagent_cost_usd": 5.25,
                     "total_duration_s": 1000.0,
-                    "wasted_post_error_s": 220.0,
-                    "unverified_corr_n": 18,
-                    "unverified_corr_den": 30,
-                    "verified_corr_n": 5,
-                    "verified_corr_den": 50,
-                    "blind_corr_n": 15,
-                    "blind_corr_den": 25,
-                    "nonblind_corr_n": 6,
-                    "nonblind_corr_den": 55,
-                    "high_ctx_ignored_n": 12,
-                    "high_ctx_den": 30,
-                    "low_ctx_ignored_n": 4,
-                    "low_ctx_den": 70,
-                    "cliff_corr_n": 12,
-                    "cliff_corr_den": 20,
-                    "nocliff_corr_n": 12,
-                    "nocliff_corr_den": 80,
+                    "failure_recovery_s": 220.0,
                 }
-            ])
-        if "GROUP BY archetype" in sql:
-            return _jsonl([
+            ],
+        ),
+        (
+            "GROUP BY harness",
+            [
                 {
-                    "archetype": "clean_delivery",
-                    "tasks": 80,
-                    "duration_s": 500.0,
-                    "wasted_post_error_s": 20.0,
-                },
-                {
-                    "archetype": "error_spiral",
-                    "tasks": 40,
-                    "duration_s": 500.0,
-                    "wasted_post_error_s": 200.0,
-                },
-            ])
-        if "GROUP BY error_category" in sql:
-            return _jsonl([
-                {"error_category": "test_failure", "calls": 33, "tasks": 14, "sessions": 9}
-            ])
-        if "GROUP BY repo_key" in sql:
-            return _jsonl([
-                {
-                    "repo_key": "acme/core",
-                    "tasks": 60,
-                    "corrected_n": 15,
-                    "corrected_den": 50,
-                    "frustrated_n": 5,
-                    "frustrated_den": 50,
-                    "wasted_post_error_s": 140.0,
-                    "total_duration_s": 600.0,
+                    "harness": "claude-code",
+                    "tasks": 120,
+                    "sessions": 24,
+                    "edited_source_tasks": 80,
+                    "verified_tasks": 50,
+                    "tool_calls": 600,
+                    "failed_tool_calls": 120,
+                    "corrected_n": 24,
+                    "corrected_den": 100,
+                    "cost_usd": 42.5,
+                    "total_duration_s": 1000.0,
+                    "failure_recovery_s": 220.0,
                 }
-            ])
+            ],
+        ),
+        ("GROUP BY project_bucket, bucket_class, date", daily_rows),
+        (
+            "GROUP BY project_bucket, bucket_class",
+            [
+                {
+                    "project_bucket": "acme-core",
+                    "bucket_class": "code_repo",
+                    "tasks": 120,
+                    "sessions": 24,
+                    "edited_source_tasks": 80,
+                    "verified_tasks": 50,
+                    "tool_calls": 600,
+                    "failed_tool_calls": 120,
+                    "corrected_n": 24,
+                    "corrected_den": 100,
+                    "frustrated_n": 10,
+                    "cost_usd": 42.5,
+                    "total_duration_s": 1000.0,
+                    "failure_recovery_s": 220.0,
+                }
+            ],
+        ),
+        (
+            "GROUP BY error_category",
+            [{"error_category": "test_or_lint", "calls": 33, "tasks": 14, "sessions": 9}],
+        ),
+    )
+
+    def run(sql: str) -> str:
+        seen_sql.append(sql)
+        for marker, rows in fixtures:
+            if marker in sql:
+                return _jsonl(rows)
         return ""
 
-    out = diagnose.summary(run, days=30, harness="", repo="acme/core")
+    return run
+
+
+def test_summary_aggregates_rollups_ae19_trends_pca_alerts_and_gates_low_n() -> None:
+    seen_sql: list[str] = []
+    out = diagnose.summary(_summary_fixture_runner(seen_sql), days=180)
+    assert out["window_days"] == 180
     assert out["overview"]["tasks"] == 120
     assert out["overview"]["labelled_share_pct"] == pytest.approx(83.33)
+    assert out["overview"]["verified_edit_pct"] == pytest.approx(62.5)
     assert out["overview"]["unverified_edit_pct"] == pytest.approx(37.5)
-    assert out["overview"]["wasted_post_error_share_pct"] == pytest.approx(22.0)
-    assert out["archetypes"][0]["share_pct"] == pytest.approx(66.67)
-    assert out["top_error_categories"][0]["error_category"] == "test_failure"
-    assert out["top_repos"][0]["repo_key"] == "acme/core"
-    assert any("Unverified edits correlate" in h for h in out["highlights"])
-    assert any("Blind edits correlate" in h for h in out["highlights"])
-    assert any("Cache cliffs correlate" in h for h in out["highlights"])
-    assert any("Context >= 100k tokens" in h for h in out["highlights"])
-    assert any("Post-error recovery consumes" in h for h in out["highlights"])
+    assert out["overview"]["tool_failure_rate_pct"] == pytest.approx(20.0)
+    assert out["overview"]["failure_recovery_share_pct"] == pytest.approx(22.0)
+    assert "archetypes" not in out
+    assert "clean_completion_pct" not in out["overview"]
+    assert out["harnesses"][0]["harness"] == "claude-code"
+    assert out["top_buckets"][0]["project_bucket"] == "acme-core"
+    assert out["top_buckets"][0]["trend_state"] == "worsening_emerging"
+    assert out["bucket_trends"][0]["priority_route"] == "active_gap"
+    assert out["top_error_categories"][0]["error_category"] == "test_or_lint"
+    assert len(out["drift_alerts"]) == 1
+    assert out["drift_alerts"][0]["detector"] == "pca_q_mewma"
+    assert out["drift_alerts"][0]["model"] == "claude-opus-4-6"
+    for phrase in (
+        "Unverified source edits",
+        "Tool failures affect",
+        "Failure recovery consumes",
+        "worsening_emerging",
+        "PCA Q + MEWMA drift",
+    ):
+        assert any(phrase in h for h in out["highlights"])
+
+    rollup_sqls = [q for q in seen_sql if "daily_anchor_rollups" in q and "FINAL" in q]
+    assert len(rollup_sqls) == 4
+    assert all("is_clean_interactive = 1" in q for q in rollup_sqls)
+    assert all("'eval_sandbox'" in q and "'unattributed'" in q for q in rollup_sqls)
+    assert any("INTERVAL 180 DAY" in q for q in rollup_sqls)
     assert any("harnesses WHERE enabled = 1" in q for q in seen_sql)
 
+    # Explicit --bucket / --bucket-class / --include-all-classes bypass default class exclusion.
+    def _record_sql(target: list[str]) -> Callable[[str], str]:
+        def _run(sql: str) -> str:
+            target.append(sql)
+            return ""
+
+        return _run
+
+    explicit_sql: list[str] = []
+    diagnose.summary(_record_sql(explicit_sql), days=30, bucket="eval:bench")
+    assert any("project_bucket = 'eval:bench'" in q for q in explicit_sql)
+    assert all("bucket_class NOT IN" not in q for q in explicit_sql)
+
+    all_classes_sql: list[str] = []
+    diagnose.summary(_record_sql(all_classes_sql), days=30, include_all_classes=True)
+    assert all("bucket_class NOT IN" not in q for q in all_classes_sql)
+
     def low_n_run(sql: str) -> str:
-        if "AS unverified_corr_n" in sql:
+        if "sum(structural_clean_tasks)" in sql:
             return _jsonl([
                 {
                     "tasks": 5,
+                    "edited_source_tasks": 5,
+                    "verified_tasks": 1,
+                    "tool_calls": 10,
+                    "failed_tool_calls": 5,
                     "total_duration_s": 100.0,
-                    "wasted_post_error_s": 50.0,
-                    "unverified_corr_n": 4,
-                    "unverified_corr_den": 5,
-                    "verified_corr_n": 0,
-                    "verified_corr_den": 5,
+                    "failure_recovery_s": 50.0,
                 }
             ])
         return ""
@@ -257,7 +367,10 @@ def test_drift_classifies_all_five_statuses_and_supports_by_effort() -> None:
         "verified_after_edit_rate": 90.0,
     })
 
+    seen_sql: list[str] = []
+
     def run(sql: str) -> str:
+        seen_sql.append(sql)
         if "AS task_type," in sql:
             return _jsonl(strata_rows)
         if "AS day," in sql and "task_diagnostics_snapshot" in sql:
@@ -268,11 +381,34 @@ def test_drift_classifies_all_five_statuses_and_supports_by_effort() -> None:
             return _jsonl(call_rows)
         return ""
 
-    res = diagnose.drift(run, baseline_days=60, recent_days=14, by_effort=True)
+    res = diagnose.drift(
+        run,
+        baseline_days=60,
+        recent_days=14,
+        bucket="acme-core",
+        bucket_class="code_repo",
+        by_effort=True,
+    )
+    assert res["primary_detector"] == "pca_q_mewma"
+    assert res["filters"]["bucket"] == "acme-core"
+    assert res["filters"]["bucket_class"] == "code_repo"
+    task_sqls = [q for q in seen_sql if "task_diagnostics_snapshot" in q]
+    assert len(task_sqls) == 3
+    for query in task_sqls:
+        assert "is_structural_clean = 1" in query
+        assert "clean_completion" not in query
+        assert "project_bucket = 'acme-core'" in query
+        assert "bucket_class = 'code_repo'" in query
+        assert "NOT IN ('', child_session_id)" not in query
+    mv_sql = next(q for q in task_sqls if "window_total" in q)
+    assert "is_subagent = 0" in mv_sql
+    assert "codex_spawn_sessions" not in mv_sql
+
     by_model = {m["model"]: m for m in res["models"]}
     assert by_model["m-step"]["status"] == "step_regression"
     assert by_model["m-step"]["effort"] == "high"
     assert by_model["m-step"]["metrics"]["operational"]["ttft_p50"]["delta"] == pytest.approx(0.4)
+    assert "clean_rate" not in by_model["m-step"]["metrics"]["outcome_fidelity"]
     assert by_model["m-ewma"]["status"] == "gradual_erosion"
     assert by_model["m-watch"]["status"] == "watch"
     assert by_model["m-stable"]["status"] == "stable"
@@ -286,357 +422,16 @@ def test_drift_classifies_all_five_statuses_and_supports_by_effort() -> None:
     }
 
 
-def test_friction_builds_lift_tables_correction_kinds_chains_and_burn() -> None:
-    def run(sql: str) -> str:
-        if "GROUP BY archetype" in sql:
-            return _jsonl([
-                {
-                    "archetype": "blind_edit_fail",
-                    "tasks": 25,
-                    "total_duration_s": 500.0,
-                    "wasted_post_error_s": 180.0,
-                    "corr_n": 10,
-                    "corr_den": 25,
-                }
-            ])
-        if "'context_bucket'" in sql:
-            return _jsonl([
-                {
-                    "dimension": "overall",
-                    "bucket": "all",
-                    "tasks": 100,
-                    "corr_n": 20,
-                    "corr_den": 100,
-                    "frust_n": 10,
-                    "frust_den": 100,
-                },
-                {
-                    "dimension": "overall",
-                    "bucket": "edited",
-                    "tasks": 50,
-                    "corr_n": 15,
-                    "corr_den": 50,
-                    "frust_n": 5,
-                    "frust_den": 50,
-                },
-                {
-                    "dimension": "context_bucket",
-                    "bucket": ">=150k",
-                    "tasks": 20,
-                    "corr_n": 10,
-                    "corr_den": 20,
-                    "frust_n": 4,
-                    "frust_den": 20,
-                },
-                {
-                    "dimension": "discipline",
-                    "bucket": "verified_after_last_edit:no",
-                    "tasks": 20,
-                    "corr_n": 12,
-                    "corr_den": 20,
-                    "frust_n": 4,
-                    "frust_den": 20,
-                },
-                {
-                    "dimension": "discipline",
-                    "bucket": "cache_cliff:yes",
-                    "tasks": 15,
-                    "corr_n": 6,
-                    "corr_den": 15,
-                    "frust_n": 3,
-                    "frust_den": 15,
-                },
-            ])
-        if "GROUP BY correction_kind" in sql:
-            return _jsonl([
-                {"correction_kind": "missed_context", "tasks": 8, "wasted_post_error_s": 90.0},
-                {"correction_kind": "passive_punt", "tasks": 4, "wasted_post_error_s": 30.0},
-                {"correction_kind": "hallucinated_claim", "tasks": 4, "wasted_post_error_s": 40.0},
-            ])
-        if "HAVING max_chain_len >= 2" in sql:
-            return _jsonl([
-                {
-                    "harness": "claude-code",
-                    "session_id": "sess-chain-1",
-                    "repo_key": "acme/core",
-                    "model": "claude-sonnet-4",
-                    "max_chain_len": 3,
-                    "corrected_tasks": 3,
-                    "tasks": 5,
-                    "wasted_post_error_s": 210.0,
-                }
-            ])
-        if "ORDER BY post_first_error_s DESC" in sql:
-            return _jsonl([
-                {
-                    "harness": "claude-code",
-                    "session_id": "sess-burn-1",
-                    "task_id": "t-1",
-                    "start_ts": "2026-11-10 10:00:00",
-                    "model": "claude-sonnet-4",
-                    "effort": "high",
-                    "repo_key": "acme/core",
-                    "archetype": "error_spiral",
-                    "duration_seconds": 300.0,
-                    "post_first_error_s": 240.0,
-                    "reasoning_per_step": 900.0,
-                    "corrected_next": 1,
-                    "correction_kind_next": "missed_context",
-                }
-            ])
-        return ""
-
-    out = diagnose.friction(run, days=30, harness="claude-code", repo="acme/core", model="claude")
-    assert out["archetypes"][0]["archetype"] == "blind_edit_fail"
-    ctx_lift = out["root_cause_lifts"]["context_bucket"][0]
-    assert ctx_lift["corrected_next"]["relative_lift"] == pytest.approx(2.5)
-    disc = {r["bucket"]: r for r in out["root_cause_lifts"]["discipline"]}
-    assert disc["verified_after_last_edit:no"]["corrected_next"]["overall_rate"] == pytest.approx(
-        30.0
-    )
-    assert disc["verified_after_last_edit:no"]["corrected_next"]["relative_lift"] == pytest.approx(
-        2.0
-    )
-    assert disc["cache_cliff:yes"]["corrected_next"]["overall_rate"] == pytest.approx(20.0)
-    assert disc["cache_cliff:yes"]["corrected_next"]["relative_lift"] == pytest.approx(2.0)
-    assert [k["correction_kind"] for k in out["correction_kinds"]] == [
-        "missed_context",
-        "passive_punt",
-        "hallucinated_claim",
-    ]
-    assert out["correction_chains"][0]["max_chain_len"] == 3
-    assert out["top_wasted_burn_tasks"][0]["session_id"] == "sess-burn-1"
-
-
-def test_workflows_effort_payoff_time_split_scorecards_ngrams_and_repos() -> None:
-    fixtures: list[tuple[str, list[dict[str, Any]]]] = [
-        (
-            "GROUP BY model, task_type, effort",
-            [
-                {
-                    "model": "m1",
-                    "task_type": "bugfix",
-                    "effort": "low",
-                    "tasks": 40,
-                    "reasoning_per_step_p50": 100.0,
-                    "duration_p50": 30.0,
-                    "corr_n": 20,
-                    "corr_den": 40,
-                    "clean_n": 20,
-                    "clean_den": 40,
-                },
-                {
-                    "model": "m1",
-                    "task_type": "bugfix",
-                    "effort": "high",
-                    "tasks": 40,
-                    "reasoning_per_step_p50": 600.0,
-                    "duration_p50": 60.0,
-                    "corr_n": 4,
-                    "corr_den": 40,
-                    "clean_n": 36,
-                    "clean_den": 40,
-                },
-                {
-                    "model": "m1",
-                    "task_type": "docs",
-                    "effort": "low",
-                    "tasks": 30,
-                    "reasoning_per_step_p50": 80.0,
-                    "duration_p50": 20.0,
-                    "corr_n": 3,
-                    "corr_den": 30,
-                    "clean_n": 27,
-                    "clean_den": 30,
-                },
-                {
-                    "model": "m1",
-                    "task_type": "docs",
-                    "effort": "xhigh",
-                    "tasks": 30,
-                    "reasoning_per_step_p50": 500.0,
-                    "duration_p50": 50.0,
-                    "corr_n": 3,
-                    "corr_den": 30,
-                    "clean_n": 27,
-                    "clean_den": 30,
-                },
-                {
-                    "model": "m1",
-                    "task_type": "ops",
-                    "effort": "medium",
-                    "tasks": 25,
-                    "reasoning_per_step_p50": 120.0,
-                    "duration_p50": 40.0,
-                    "corr_n": 5,
-                    "corr_den": 25,
-                    "clean_n": 20,
-                    "clean_den": 25,
-                },
-                {
-                    "model": "m1",
-                    "task_type": "ops",
-                    "effort": "high",
-                    "tasks": 25,
-                    "reasoning_per_step_p50": 220.0,
-                    "duration_p50": 45.0,
-                    "corr_n": 4,
-                    "corr_den": 25,
-                    "clean_n": 21,
-                    "clean_den": 25,
-                },
-            ],
-        ),
-        (
-            "total_model_time_s",
-            [
-                {
-                    "tasks": 100,
-                    "total_model_time_s": 500.0,
-                    "total_tool_time_s": 300.0,
-                    "total_wait_time_s": 200.0,
-                    "median_model_time_s": 5.0,
-                    "median_tool_time_s": 3.0,
-                    "median_wait_time_s": 2.0,
-                }
-            ],
-        ),
-        (
-            "GROUP BY tool",
-            [
-                {
-                    "tool": "Bash",
-                    "calls": 100,
-                    "failed_calls": 12,
-                    "duration_p50_ms": 450.0,
-                    "duration_p95_ms": 3200.0,
-                    "dominant_error_category": "test_failure",
-                }
-            ],
-        ),
-        (
-            "GROUP BY mcp_server_name",
-            [
-                {
-                    "mcp_server_name": "github",
-                    "calls": 20,
-                    "failed_calls": 1,
-                    "duration_p50_ms": 200.0,
-                    "duration_p95_ms": 900.0,
-                    "dominant_error_category": "auth_error",
-                }
-            ],
-        ),
-        (
-            "tool NOT IN (",
-            [
-                {
-                    "harness": "claude-code",
-                    "session_id": "s1",
-                    "task_id": "t1",
-                    "day": "2026-11-01",
-                    "action_kind": "explore_read",
-                    "command_head": "",
-                    "command_sub": "",
-                },
-                {
-                    "harness": "claude-code",
-                    "session_id": "s1",
-                    "task_id": "t1",
-                    "day": "2026-11-01",
-                    "action_kind": "mutate_edit",
-                    "command_head": "",
-                    "command_sub": "",
-                },
-                {
-                    "harness": "claude-code",
-                    "session_id": "s1",
-                    "task_id": "t1",
-                    "day": "2026-11-01",
-                    "action_kind": "verify",
-                    "command_head": "pytest",
-                    "command_sub": "tests",
-                },
-                {
-                    "harness": "claude-code",
-                    "session_id": "s2",
-                    "task_id": "t2",
-                    "day": "2026-11-02",
-                    "action_kind": "explore_read",
-                    "command_head": "",
-                    "command_sub": "",
-                },
-                {
-                    "harness": "claude-code",
-                    "session_id": "s2",
-                    "task_id": "t2",
-                    "day": "2026-11-02",
-                    "action_kind": "mutate_edit",
-                    "command_head": "",
-                    "command_sub": "",
-                },
-                {
-                    "harness": "claude-code",
-                    "session_id": "s2",
-                    "task_id": "t2",
-                    "day": "2026-11-02",
-                    "action_kind": "verify",
-                    "command_head": "pytest",
-                    "command_sub": "tests",
-                },
-            ],
-        ),
-        (
-            "GROUP BY repo_key",
-            [
-                {
-                    "repo_key": "acme/core",
-                    "tasks": 40,
-                    "tool_calls": 200,
-                    "tool_failures": 20,
-                    "verified_n": 25,
-                    "edited_den": 30,
-                    "blind_edit_n": 3,
-                    "corr_n": 6,
-                    "corr_den": 30,
-                    "wasted_post_error_s": 80.0,
-                    "total_duration_s": 800.0,
-                }
-            ],
-        ),
-    ]
-
-    def run(sql: str) -> str:
-        for marker, rows in fixtures:
-            if marker in sql:
-                return _jsonl(rows)
-        return ""
-
-    out = diagnose.workflows(run, days=30)
-    recs = {r["task_type"]: r["recommendation"] for r in out["effort_payoff"]["recommendations"]}
-    assert recs == {
-        "bugfix": "prefer_high_effort",
-        "docs": "prefer_lower_effort",
-        "ops": "no_clear_difference",
-    }
-    assert out["time_split"]["model_share_pct"] == pytest.approx(50.0)
-    assert out["time_split"]["tool_share_pct"] == pytest.approx(30.0)
-    assert out["time_split"]["wait_share_pct"] == pytest.approx(20.0)
-    assert out["tool_scorecard"][0]["failure_rate_pct"] == pytest.approx(12.0)
-    assert out["mcp_scorecard"][0]["mcp_server_name"] == "github"
-    assert out["ngrams"]["trigrams"][0]["sequence"] == [
-        "explore_read",
-        "mutate_edit",
-        "verify:pytest tests",
-    ]
-    assert out["ngrams"]["trigrams"][0]["sessions"] == 2
-    assert out["ngrams"]["trigrams"][0]["days"] == 2
-    assert out["repo_scorecard"][0]["tool_failure_rate_pct"] == pytest.approx(10.0)
+def test_retired_friction_and_workflows_removed() -> None:
+    assert not hasattr(diagnose, "friction")
+    assert not hasattr(diagnose, "workflows")
 
 
 def test_session_annotates_trajectory_and_compresses_phases() -> None:
     def run(sql: str) -> str:
         if "task_diagnostics_snapshot" in sql:
+            assert "archetype" not in sql
+            assert "clean_completion" not in sql
             return _jsonl([
                 {
                     "task_id": "task-1",
@@ -645,18 +440,27 @@ def test_session_annotates_trajectory_and_compresses_phases() -> None:
                     "model": "claude-sonnet-4",
                     "effort": "high",
                     "repo_key": "acme/core",
+                    "project_bucket": "acme-core",
+                    "bucket_class": "code_repo",
                     "task_type": "bugfix",
                     "duration_seconds": 120.5,
                     "post_first_error_s": 35.0,
+                    "cost_usd": 0.425,
+                    "subagent_cost_usd": 0.075,
                     "read_edit_ratio": 1.33,
                     "blind_edited_files": 1,
                     "edited_code": 1,
+                    "verify_depth": "V_GREEN_UNIT",
                     "verified_after_last_edit": 1,
                     "cache_cliff": 1,
-                    "archetype": "recovered_after_error",
-                    "clean_completion": 1,
+                    "behavioral_regime": "recovered_error",
+                    "outcome_state": "accepted",
+                    "is_structural_clean": 1,
+                    "is_clean_interactive": 1,
                     "corrected_next": 0,
                     "correction_kind_next": "",
+                    "friction_target_next": "none",
+                    "proactive_gap_next": 0.125,
                     "sentiment_next": "neutral",
                 }
             ])
@@ -688,15 +492,29 @@ def test_session_annotates_trajectory_and_compresses_phases() -> None:
     assert out["task_count"] == 1
     task = out["tasks"][0]
     assert task["phases"] == "explore(4) -> edit(2) -> verify:fail(1) -> edit(1) -> verify:ok(1)"
+    assert task["project_bucket"] == "acme-core"
+    assert task["bucket_class"] == "code_repo"
+    assert task["behavioral_regime"] == "recovered_error"
+    assert task["outcome_state"] == "accepted"
+    assert task["is_structural_clean"] is True
+    assert task["is_clean_interactive"] is True
+    assert task["friction_target_next"] == "none"
+    assert task["proactive_gap_next"] == pytest.approx(0.125)
+    assert task["cost_usd"] == pytest.approx(0.425)
+    assert task["subagent_cost_usd"] == pytest.approx(0.075)
+    assert task["verify_depth"] == "V_GREEN_UNIT"
+    assert "archetype" not in task
+    assert "clean_completion" not in task
     assert task["read_edit_ratio"] == pytest.approx(1.33)
     assert task["blind_edited_files"] == 1
     assert task["cache_cliff"] is True
     assert task["post_first_error_s"] == pytest.approx(35.0)
-    assert task["archetype"] == "recovered_after_error"
     assert len(task["tool_errors"]) == 1
     assert task["tool_errors"][0]["error_category"] == "test_or_lint"
     assert out["summary"]["cache_cliff_tasks"] == 1
     assert out["summary"]["blind_edit_tasks"] == 1
+    assert out["summary"]["total_cost_usd"] == pytest.approx(0.425)
+    assert out["summary"]["total_subagent_cost_usd"] == pytest.approx(0.075)
 
 
 def test_session_query_includes_omp_subagent_calls_via_root_session_and_task_id() -> None:
@@ -713,18 +531,27 @@ def test_session_query_includes_omp_subagent_calls_via_root_session_and_task_id(
                     "model": "claude-opus-4-6",
                     "effort": "high",
                     "repo_key": "acme/core",
+                    "project_bucket": "acme-core",
+                    "bucket_class": "code_repo",
                     "task_type": "feature",
                     "duration_seconds": 40.0,
                     "post_first_error_s": 0.0,
+                    "cost_usd": 0.15,
+                    "subagent_cost_usd": 0.03,
                     "read_edit_ratio": 1.0,
                     "blind_edited_files": 0,
                     "edited_code": 1,
+                    "verify_depth": "V_GREEN_UNIT",
                     "verified_after_last_edit": 1,
                     "cache_cliff": 0,
-                    "archetype": "clean_autonomous",
-                    "clean_completion": 1,
+                    "behavioral_regime": "verified_clean_edit",
+                    "outcome_state": "clean_accepted",
+                    "is_structural_clean": 1,
+                    "is_clean_interactive": 1,
                     "corrected_next": 0,
                     "correction_kind_next": "",
+                    "friction_target_next": "none",
+                    "proactive_gap_next": 0.0,
                     "sentiment_next": "neutral",
                 }
             ])
@@ -757,6 +584,8 @@ def test_diagnose_validation_and_sql_escaping() -> None:
         diagnose.summary(run, database="bad;db")
     with pytest.raises(ValueError, match="days must be >= 1"):
         diagnose.summary(run, days=0)
+    with pytest.raises(ValueError, match="unknown bucket_class"):
+        diagnose.summary(run, bucket_class="bogus_class")
     with pytest.raises(ValueError, match="baseline_days"):
         diagnose.drift(run, baseline_days=0)
     with pytest.raises(ValueError, match="harness and session_id"):
@@ -776,8 +605,24 @@ def test_cli_diagnose_parser_and_command_dispatch_all_subcommands(tmp_path: Path
     sub = parser.add_subparsers(dest="command", required=True)
     add_diagnose_parser(sub)
 
+    for retired in (["diagnose", "friction"], ["diagnose", "workflows"]):
+        with pytest.raises(SystemExit) as raised:
+            parser.parse_args(retired)
+        assert raised.value.code == 2
+
     invocations = [
-        ["diagnose", "summary", "--days", "14", "--harness", "claude-code", "--repo", "acme/app"],
+        [
+            "diagnose",
+            "summary",
+            "--days",
+            "180",
+            "--harness",
+            "claude-code",
+            "--bucket",
+            "acme-app",
+            "--bucket-class",
+            "code_repo",
+        ],
         [
             "diagnose",
             "drift",
@@ -785,25 +630,16 @@ def test_cli_diagnose_parser_and_command_dispatch_all_subcommands(tmp_path: Path
             "claude-sonnet-4",
             "--harness",
             "claude-code",
+            "--bucket",
+            "acme-app",
+            "--bucket-class",
+            "code_repo",
             "--baseline-days",
             "45",
             "--recent-days",
             "7",
             "--by-effort",
         ],
-        [
-            "diagnose",
-            "friction",
-            "--days",
-            "21",
-            "--harness",
-            "claude-code",
-            "--repo",
-            "acme/app",
-            "--model",
-            "claude-sonnet-4",
-        ],
-        ["diagnose", "workflows", "--days", "14", "--harness", "claude-code", "--repo", "acme/app"],
         ["diagnose", "session", "claude-code", "sess-99"],
     ]
 
@@ -814,8 +650,10 @@ def test_cli_diagnose_parser_and_command_dispatch_all_subcommands(tmp_path: Path
         json.dumps(result)
 
     assert any("sess-99" in q for q in seen)
-    assert any("INTERVAL 21 DAY" in q for q in seen)
+    assert any("INTERVAL 180 DAY" in q for q in seen)
     assert any("INTERVAL 52 DAY" in q for q in seen)
+    assert any("project_bucket = 'acme-app'" in q for q in seen)
+    assert any("bucket_class = 'code_repo'" in q for q in seen)
 
 
 def test_task_queries_exclude_evaluation_sessions_via_tool_call_workdirs() -> None:
@@ -825,7 +663,7 @@ def test_task_queries_exclude_evaluation_sessions_via_tool_call_workdirs() -> No
         seen.append(sql)
         return ""
 
-    diagnose.summary(run, days=14)
+    diagnose.drift(run, baseline_days=30, recent_days=7)
     task_queries = [q for q in seen if "task_diagnostics_snapshot" in q]
     assert task_queries
     for query in task_queries:
@@ -891,13 +729,16 @@ def test_drift_includes_multivariate_pca_q_mewma_and_stop_hook_side_channel() ->
     ]
 
     def run(sql: str) -> str:
-        if "is_structural_clean = 1" in sql:
+        if "window_total" in sql and "is_structural_clean = 1" in sql:
             return _jsonl(mv_rows)
         if "hook_rows" in sql:
             return _jsonl(hook_rows)
         return ""
 
     res = diagnose.drift(run, baseline_days=60, recent_days=14)
+    assert res["primary_detector"] == "pca_q_mewma"
+    assert len(res["alerts"]) == 1
+    assert res["alerts"][0]["model"] == "claude-opus-4-6"
     assert len(res["multivariate_drift"]) == 1
     stratum = res["multivariate_drift"][0]
     assert stratum["harness"] == "claude-code"
@@ -959,15 +800,20 @@ def test_diagnose_scope_cli_and_p5_sanitization(tmp_path: Path) -> None:
         str(output_path),
     ])
     result = diagnose_command(args)
-    assert result["manifest_version"] == 1
-    assert len(result["buckets"]) == 1
-    bucket = result["buckets"][0]
+    assert result == {
+        "output": str(output_path),
+        "manifest_version": 1,
+        "bucket_count": 1,
+        "buckets": ["acme-api"],
+    }
+    assert output_path.exists()
+    written = json.loads(output_path.read_text(encoding="utf-8"))
+    assert written["manifest_version"] == 1
+    assert len(written["buckets"]) == 1
+    bucket = written["buckets"][0]
     assert bucket["project_bucket"] == "acme-api"
     assert bucket["tier"] == "A_telemetry_only"
     assert "/Users/" not in str(bucket["local_path"])
-    assert output_path.exists()
-    written = json.loads(output_path.read_text(encoding="utf-8"))
-    assert written["buckets"][0]["project_bucket"] == "acme-api"
 
 
 def test_diagnose_extract_with_bridges_and_clickhouse_fallback(tmp_path: Path) -> None:
@@ -1518,12 +1364,20 @@ def test_diagnose_themes_wires_all_12_themes_with_trends_gate_and_extract_enrich
         "--output",
         str(out_path),
     ])
-    result = diagnose_command(args)
+    summary_out = diagnose_command(args)
+    assert summary_out["output"] == str(out_path)
+    assert summary_out["bucket_count"] == 1
+    assert summary_out["buckets"] == ["acme-app"]
+    assert summary_out["packet_count"] == len(themes.THEME_REGISTRY)
+    assert summary_out["jev_enabled"] is False
+    assert "packets" not in summary_out
+    assert out_path.exists()
+
+    result = json.loads(out_path.read_text(encoding="utf-8"))
     assert result["bucket_count"] == 1
     assert result["jev_enabled"] is False
     packets = {p["theme_id"]: p for p in result["packets"]["acme-app"]}
     assert set(packets) == set(themes.THEME_REGISTRY)
-    assert out_path.exists()
 
     for pkt in packets.values():
         assert "ae19_gate" in pkt
@@ -2280,13 +2134,19 @@ def test_diagnose_extract_and_themes_end_to_end_real_git_repo(tmp_path: Path) ->
         "--output",
         str(extract_json),
     ])
-    extracted = diagnose_command(extract_args)
+    extracted_summary = diagnose_command(extract_args)
+    assert extracted_summary["output"] == str(extract_json)
+    assert extracted_summary["project_bucket"] == "sample-service"
+    assert extracted_summary["clickhouse_enriched"] is False
+    assert extracted_summary["commit_count"] == 2
+    assert "git" not in extracted_summary
+    assert extract_json.exists()
+    extracted = json.loads(extract_json.read_text(encoding="utf-8"))
     assert extracted["project_bucket"] == "sample-service"
     assert extracted["clickhouse_enriched"] is False
     assert extracted["git"]["commit_count"] == 2
     assert extracted["ae18"]["latest_baseline"]["gates"]["agents_md"] is True
     assert extracted["ae18"]["latest_baseline"]["gates"]["pre_commit"] is True
-    assert extract_json.exists()
 
     themes_args = parser.parse_args([
         "diagnose",
@@ -3144,7 +3004,7 @@ def test_drift_multivariate_reports_truncation_and_missing_recent_window() -> No
     ]
 
     def run(sql: str) -> str:
-        return _jsonl(mv_rows) if "is_structural_clean = 1" in sql else ""
+        return _jsonl(mv_rows) if "window_total" in sql and "is_structural_clean = 1" in sql else ""
 
     by_model = {
         entry["model"]: entry
@@ -3521,18 +3381,16 @@ def test_theme_packets_exclude_spawned_codex_child_tasks_from_root_only_themes()
             "project_bucket": "acme-app",
             "model": "gpt-5",
             "errored": errored,
+            "is_subagent": is_subagent,
         }
-        for session_id, errored in (("thread-root", 0), ("thread-child", 1))
+        for session_id, errored, is_subagent in (("thread-root", 0, 0), ("thread-child", 1, 1))
     ]
+    seen_sql: list[str] = []
 
     def fake_run(sql: str) -> str:
+        seen_sql.append(sql)
         if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
             return _jsonl([dict(row) for row in task_rows])
-        if "FROM introspection.logs" in sql and "'spawn'" in sql:
-            return _jsonl([
-                {"harness": "codex-app-server", "child_session_id": "thread-child"},
-                {"harness": "codex_exec", "child_session_id": "thread-root"},
-            ])
         return ""
 
     out = study.theme_packets(fake_run, theme_ids=("TH-04",))
@@ -3540,6 +3398,8 @@ def test_theme_packets_exclude_spawned_codex_child_tasks_from_root_only_themes()
     assert th04["root_only_filter"] == {"root_tasks": 1, "excluded_subagent_rows": 1}
     assert th04["stratum_breakdown"][0]["tasks"] == 1
     assert th04["stratum_breakdown"][0]["errored_rate"] == pytest.approx(0.0)
+    assert any("is_subagent" in q for q in seen_sql if "task_diagnostics_snapshot" in q)
+    assert not any("FROM introspection.logs" in q for q in seen_sql)
 
 
 def test_theme_packets_anchor_trend_windows_to_until_when_as_of_omitted() -> None:
@@ -3550,3 +3410,162 @@ def test_theme_packets_anchor_trend_windows_to_until_when_as_of_omitted() -> Non
         until="2026-11-24T23:30:00-02:00",
     )
     assert out["windows"]["as_of"] == "2026-11-25"
+
+
+def test_diagnose_themes_cli_forwards_harness_hygiene_as_of_and_repeatable_extract_json(
+    tmp_path: Path,
+) -> None:
+    ext_a = tmp_path / "ext_a.json"
+    ext_b = tmp_path / "ext_b.json"
+    ext_a.write_text(
+        json.dumps({
+            "project_bucket": "repo-a",
+            "window": {"since": "2026-10-01T00:00:00Z", "until": "2026-11-01T00:00:00Z"},
+            "ae18": {"latest_baseline": {"gates": {"agents_md": True}}, "changepoints": []},
+        }),
+        encoding="utf-8",
+    )
+    ext_b.write_text(
+        json.dumps({
+            "project_bucket": "repo-b",
+            "window": {"since": "2026-10-01T00:00:00Z", "until": "2026-11-01T00:00:00Z"},
+            "ae18": {"latest_baseline": {"gates": {"agents_md": False}}, "changepoints": []},
+        }),
+        encoding="utf-8",
+    )
+
+    seen_sql: list[str] = []
+
+    def capture_run(sql: str) -> str:
+        seen_sql.append(sql)
+        return ""
+
+    parser = _cli_parser(tmp_path, capture_run)
+    out_path = tmp_path / "themes-multi.json"
+    args = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--harness",
+        "codex",
+        "--hygiene",
+        "clean_interactive",
+        "--as-of",
+        "2026-11-01",
+        "--extract-json",
+        str(ext_a),
+        "--extract-json",
+        str(ext_b),
+        "--theme",
+        "TH-02",
+        "--output",
+        str(out_path),
+    ])
+    summary_out = diagnose_command(args)
+    assert summary_out == {
+        "output": str(out_path),
+        "schema_version": themes.THEME_PACKET_SCHEMA_VERSION,
+        "bucket_count": 2,
+        "buckets": ["repo-a", "repo-b"],
+        "packet_count": 2,
+        "jev_enabled": False,
+        "windows": {
+            "recent_days": 14,
+            "prior_days": 42,
+            "window_mode": "calendar",
+            "as_of": "2026-11-01",
+        },
+    }
+    assert out_path.exists()
+    written = json.loads(out_path.read_text(encoding="utf-8"))
+    assert written["filters"]["harness"] == "codex"
+    assert written["filters"]["hygiene"] == "clean_interactive"
+    assert written["windows"]["as_of"] == "2026-11-01"
+    assert sorted(written["packets"]) == ["repo-a", "repo-b"]
+    assert (
+        written["packets"]["repo-a"][0]["deterministic_tables"]["governance_footprint"][
+            "has_agents_md"
+        ]
+        is True
+    )
+    assert (
+        written["packets"]["repo-b"][0]["deterministic_tables"]["governance_footprint"][
+            "has_agents_md"
+        ]
+        is False
+    )
+    assert any("is_clean_interactive = 1" in q for q in seen_sql)
+    assert any("codex-app-server" in q for q in seen_sql)
+
+    with pytest.raises(SystemExit) as raised:
+        parser.parse_args(["diagnose", "themes", "--hygiene", "bogus"])
+    assert raised.value.code == 2
+
+    bad_as_of = parser.parse_args(["diagnose", "themes", "--as-of", "not-a-date"])
+    with pytest.raises(ValueError, match="--as-of"):
+        diagnose_command(bad_as_of)
+
+
+def test_drift_promotes_triggered_pca_q_mewma_into_model_status() -> None:
+    strata_rows = [
+        _stratum("claude-opus-4-6", "claude-code", "baseline", tasks=30, corrected_n=3),
+        _stratum("claude-opus-4-6", "claude-code", "recent", tasks=30, corrected_n=3),
+    ]
+    mv_rows = _shifted_mv_rows()
+
+    def run(sql: str) -> str:
+        if "window_total" in sql:
+            return _jsonl(mv_rows)
+        if "AS task_type," in sql:
+            return _jsonl(strata_rows)
+        return ""
+
+    res = diagnose.drift(run, baseline_days=60, recent_days=14)
+    assert len(res["alerts"]) == 1
+    model_entry = res["models"][0]
+    assert model_entry["status"] == "multivariate_drift"
+    assert any(sig["detector"] == "pca_q_mewma" for sig in model_entry["triggered_signals"])
+
+
+def test_diagnose_summary_and_drift_expand_codex_group_and_align_clean_cohort() -> None:
+    seen_summary: list[str] = []
+
+    def record_summary(sql: str) -> str:
+        seen_summary.append(sql)
+        return ""
+
+    diagnose.summary(record_summary, days=30, harness="codex")
+    codex_in = "harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')"
+    assert all(codex_in in q for q in seen_summary)
+    rollup_sqls = [q for q in seen_summary if "daily_anchor_rollups" in q]
+    task_sqls = [q for q in seen_summary if "task_diagnostics_snapshot" in q]
+    assert rollup_sqls
+    assert task_sqls
+    assert all("is_clean_interactive = 1" in q for q in rollup_sqls)
+    assert all("is_clean_interactive = 1" in q for q in task_sqls)
+
+    seen_drift: list[str] = []
+
+    def record_drift(sql: str) -> str:
+        seen_drift.append(sql)
+        return ""
+
+    diagnose.drift(record_drift, harness="codex")
+    assert all(codex_in in q for q in seen_drift)
+    drift_task_sqls = [q for q in seen_drift if "task_diagnostics_snapshot" in q]
+    assert all("is_clean_interactive = 1" in q for q in drift_task_sqls)
+
+
+def test_diagnose_themes_cli_normalizes_active_window_mode(tmp_path: Path) -> None:
+    parser = _cli_parser(tmp_path, lambda _sql: "")
+    args = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--bucket",
+        "acme-app",
+        "--theme",
+        "TH-04",
+        "--window-mode",
+        "active",
+    ])
+    result = diagnose_command(args)
+    assert result["windows"]["window_mode"] == "active_days"

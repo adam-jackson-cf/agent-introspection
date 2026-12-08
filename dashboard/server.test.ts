@@ -45,6 +45,8 @@ describe("ttlCache", () => {
     expect(await cached("k", load)).toBe(2);
     expect(await cached("k", load)).toBe(2);
     expect(calls).toBe(2);
+    expect(await cached("k", load, true)).toBe(3);
+    expect(calls).toBe(3);
   });
 });
 
@@ -94,10 +96,10 @@ describe("request handling", () => {
       seen.push({ sql, params });
       return registryRows(registry(), sql);
     };
-    const app = createApp({ query, workflow: () => ({}) });
+    const app = createApp({ query });
     const response = await app(
       new Request(
-        `http://127.0.0.1:4173/api/view?view=cache&start=${START}&end=${END}&harness=oh-my-pi`,
+        `http://127.0.0.1:4173/api/view?view=context&start=${START}&end=${END}&harness=oh-my-pi`,
         {
           headers: HOST,
         },
@@ -132,7 +134,7 @@ describe("request handling", () => {
 describe("partial views", () => {
   const NOW = new Date("2026-09-30T12:00:10.000Z");
   const load = async (query: Query, view: string) => {
-    const app = createApp({ query, workflow: () => ({}), now: () => NOW });
+    const app = createApp({ query, now: () => NOW });
     const response = await app(
       new Request(
         `http://127.0.0.1:4173/api/view?view=${view}&start=${START}&end=${END}&harness=`,
@@ -143,19 +145,19 @@ describe("partial views", () => {
   };
 
   test("one failing branch returns 200 with that dataset empty and named in errors", async () => {
-    const failing = VIEW_QUERIES.provider!["latency"]!;
+    const failing = VIEW_QUERIES.models["provider_latency"]!;
     const query: Query = async (sql) => {
       if (sql === failing)
         throw new Error("Code: 241. DB::Exception: Memory limit exceeded");
       return registryRows(registry(), sql);
     };
-    const { response, body } = await load(query, "provider");
+    const { response, body } = await load(query, "models");
     expect(response.status).toBe(200);
-    expect(Object.keys(body.errors)).toEqual(["latency"]);
-    expect(body.errors["latency"]).toContain("Code: 241");
-    expect(body.data["latency"]).toEqual([]);
+    expect(Object.keys(body.errors)).toEqual(["provider_latency"]);
+    expect(body.errors["provider_latency"]).toContain("Code: 241");
+    expect(body.data["provider_latency"]).toEqual([]);
     expect(Object.keys(body.data)).toEqual(
-      expect.arrayContaining(Object.keys(VIEW_QUERIES.provider!)),
+      expect.arrayContaining(Object.keys(VIEW_QUERIES.models)),
     );
   });
 
@@ -166,7 +168,7 @@ describe("partial views", () => {
   });
 
   test("every branch failing fails the request", async () => {
-    for (const view of ["provider", "pipeline"]) {
+    for (const view of ["models", "pipeline"]) {
       const { response, body } = await load(failEveryBranch, view);
       expect(response.status).toBe(503);
       expect(JSON.stringify(body)).toContain("Code: 241");
@@ -194,10 +196,10 @@ describe("snapshot horizon", () => {
       seen.push(sql);
       return registryRows(registry(), sql);
     };
-    const app = createApp({ query, workflow: () => ({}), now: () => now });
+    const app = createApp({ query, now: () => now });
     const response = await app(
       new Request(
-        `http://127.0.0.1:4173/api/view?view=cache&start=${start.toISOString()}&end=${now.toISOString()}&harness=`,
+        `http://127.0.0.1:4173/api/view?view=context&start=${start.toISOString()}&end=${now.toISOString()}&harness=`,
         { headers: HOST },
       ),
     );
@@ -216,12 +218,12 @@ describe("snapshot horizon", () => {
       seen.push(sql);
       return registryRows(registry(), sql);
     };
-    const app = createApp({ query, workflow: () => ({}), now: () => now });
+    const app = createApp({ query, now: () => now });
     const load = async (end: Date) => {
       const start = new Date(end.getTime() - 7 * 86_400_000);
       const response = await app(
         new Request(
-          `http://127.0.0.1:4173/api/view?view=cache&start=${start.toISOString()}&end=${end.toISOString()}&harness=`,
+          `http://127.0.0.1:4173/api/view?view=pipeline&start=${start.toISOString()}&end=${end.toISOString()}&harness=`,
           { headers: HOST },
         ),
       );
@@ -256,12 +258,12 @@ describe("snapshot horizon", () => {
       }
       return registryRows(registry(), sql);
     };
-    const app = createApp({ query, workflow: () => ({}), now: () => now });
+    const app = createApp({ query, now: () => now });
     const load = async () =>
       (await (
         await app(
           new Request(
-            `http://127.0.0.1:4173/api/view?view=cache&start=${START}&end=${END}&harness=`,
+            `http://127.0.0.1:4173/api/view?view=context&start=${START}&end=${END}&harness=`,
             { headers: HOST },
           ),
         )
@@ -294,7 +296,7 @@ describe("snapshot horizon", () => {
       }
       return registryRows(registry(), sql);
     };
-    const app = createApp({ query, workflow: () => ({}), now: () => now });
+    const app = createApp({ query, now: () => now });
     const load = async () => {
       const start = new Date(now.getTime() - 7 * 86_400_000);
       const response = await app(
@@ -333,7 +335,7 @@ describe("registry", () => {
       seen.push(sql);
       return registryRows(reg, sql);
     };
-    const app = createApp({ query, workflow: () => ({}) });
+    const app = createApp({ query });
     const served = (await (
       await app(
         new Request("http://127.0.0.1:4173/api/registry", { headers: HOST }),
@@ -366,7 +368,7 @@ describe("registry", () => {
       seen.push(sql);
       return registryRows(reg, sql);
     };
-    const app = createApp({ query, workflow: () => ({}) });
+    const app = createApp({ query });
     const served = (await (
       await app(
         new Request("http://127.0.0.1:4173/api/registry", { headers: HOST }),
@@ -383,7 +385,7 @@ describe("registry", () => {
     expect(served.hidden).toEqual([
       {
         signal: "provider.throughput",
-        view: "provider",
+        view: "models",
         title: "Output throughput",
         missing: "Codex CLI",
         note: "no per-call duration",
@@ -401,7 +403,7 @@ describe("registry", () => {
     expect(pipeline.data["hidden"]).toEqual(served.hidden as unknown as Row[]);
     const disabled = await app(
       new Request(
-        `http://127.0.0.1:4173/api/view?view=cache&start=${START}&end=${END}&harness=codex_exec`,
+        `http://127.0.0.1:4173/api/view?view=context&start=${START}&end=${END}&harness=codex_exec`,
         { headers: HOST },
       ),
     );
@@ -412,7 +414,6 @@ describe("registry", () => {
         queried.push(sql);
         return registryRows(reg, sql);
       },
-      workflow: () => ({}),
     });
     const before = queried.length;
     const session = await sessionApp(
@@ -514,29 +515,37 @@ describe("dashboard v2 filters, facets, and views", () => {
     ).toBeInstanceOf(Response);
   });
 
-  test("allows 180d and 365d ranges on rollup views while keeping 92d cap on raw views", async () => {
+  test("allows 180d and 365d ranges on all 8 analytical rollup views while keeping 92d cap on pipeline", async () => {
     const end = "2026-12-01T00:00:00.000Z";
     const start180 = "2026-06-04T00:00:00.000Z";
     const start365 = "2025-12-01T00:00:00.000Z";
     const start900 = "2024-05-01T00:00:00.000Z";
 
-    expect(parse(`view=overview&start=${start180}&end=${end}`)).toMatchObject({
-      start: start180,
-      end,
-    });
-    expect(parse(`view=cost&start=${start365}&end=${end}`)).toMatchObject({
-      start: start365,
-      end,
-    });
-    expect(parse(`view=overview&start=${start900}&end=${end}`)).toBeInstanceOf(
+    for (const view of [
+      "overview",
+      "verification",
+      "instruction",
+      "tools",
+      "models",
+      "context",
+      "friction",
+      "cost",
+    ]) {
+      expect(parse(`view=${view}&start=${start180}&end=${end}`)).toMatchObject({
+        start: start180,
+        end,
+      });
+      expect(parse(`view=${view}&start=${start365}&end=${end}`)).toMatchObject({
+        start: start365,
+        end,
+      });
+      expect(parse(`view=${view}&start=${start900}&end=${end}`)).toBeInstanceOf(
+        Response,
+      );
+    }
+    expect(parse(`view=pipeline&start=${start180}&end=${end}`)).toBeInstanceOf(
       Response,
     );
-    expect(parse(`view=cache&start=${start180}&end=${end}`)).toBeInstanceOf(
-      Response,
-    );
-    expect(
-      parse(`view=verification&start=${start180}&end=${end}`),
-    ).toBeInstanceOf(Response);
 
     // 365d on cost must stay on daily_anchor_rollups and task_diagnostics_snapshot (never live task_diagnostics)
     const seen: string[] = [];
@@ -668,7 +677,7 @@ describe("dashboard v2 filters, facets, and views", () => {
   test("overview omits verdict when the trends query fails", async () => {
     const app = createApp({
       query: async (sql) => {
-        if (sql.includes("AS trend_state"))
+        if (sql.includes("GROUP BY w.project_bucket, w.bucket_class"))
           throw new Error("trends rollup query failed");
         return registryRows(registry(), sql);
       },
@@ -686,26 +695,73 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(body.data["verdict"]).toBeUndefined();
   });
 
-  test("serves verification, cost, and SPA routes for overview/verification/cost", async () => {
+  test("all 7 theme views support window_mode=active and attach a server verdict", async () => {
     const assets = new Map([["/index.html", new Response("<html></html>")]]);
+    const seen: string[] = [];
     const app = createApp({
-      query: async (sql) => registryRows(registry(), sql),
+      query: async (sql) => {
+        seen.push(sql);
+        if (sql.includes("AS trend_state")) {
+          return [
+            {
+              trend_state: "worsening_emerging",
+              tasks: 45,
+              recent_tasks: 18,
+              active_days: 19,
+              recent_rate: 12.0,
+              prior_rate: 4.0,
+              rate_ratio: 3.0,
+            },
+          ];
+        }
+        return registryRows(registry(), sql);
+      },
       assets,
     });
-    for (const view of ["verification", "cost"] as const) {
+    const themeViews = [
+      "verification",
+      "instruction",
+      "tools",
+      "models",
+      "context",
+      "friction",
+      "cost",
+    ] as const;
+    for (const view of themeViews) {
       const res = await app(
         new Request(
-          `http://127.0.0.1:4173/api/view?view=${view}&start=${START}&end=${END}&harness=`,
+          `http://127.0.0.1:4173/api/view?view=${view}&start=${START}&end=${END}&harness=&window_mode=active`,
           { headers: HOST },
         ),
       );
       expect(res.status).toBe(200);
       const body = (await res.json()) as ViewResponse;
       expect(Object.keys(body.data).toSorted()).toEqual(
-        Object.keys(VIEW_QUERIES[view]).toSorted(),
+        [...Object.keys(VIEW_QUERIES[view]), "verdict"].toSorted(),
       );
+      expect(body.verdict).toMatchObject({
+        tone: "worsening",
+        window_mode: "active",
+        trend_state: "worsening_emerging",
+        tasks: 45,
+        recent_tasks: 18,
+      });
+      expect(body.data["verdict"]).toEqual([body.verdict as unknown as Row]);
     }
-    for (const path of ["/overview", "/verification", "/cost"]) {
+    expect(seen.some((sql) => sql.includes("active_day_rank <= 56"))).toBe(
+      true,
+    );
+    for (const path of [
+      "/overview",
+      "/verification",
+      "/instruction",
+      "/tools",
+      "/models",
+      "/context",
+      "/friction",
+      "/cost",
+      "/pipeline",
+    ]) {
       const page = await app(
         new Request(`http://127.0.0.1:4173${path}`, { headers: HOST }),
       );
@@ -738,15 +794,24 @@ describe("dashboard v2 filters, facets, and views", () => {
     }
   });
 
-  test("rollup views widen a partial-day window to whole UTC days; raw views keep exact bounds", () => {
+  test("analytical rollup views widen a partial-day window to whole UTC days; pipeline keeps exact bounds", () => {
     const start = "2026-09-21T12:00:00.000Z";
     const end = "2026-09-22T12:00:00.000Z";
-    for (const view of ["overview", "cost"])
+    for (const view of [
+      "overview",
+      "verification",
+      "instruction",
+      "tools",
+      "models",
+      "context",
+      "friction",
+      "cost",
+    ])
       expect(parse(`view=${view}&start=${start}&end=${end}`)).toMatchObject({
         start: "2026-09-21T00:00:00.000Z",
         end: "2026-09-23T00:00:00.000Z",
       });
-    expect(parse(`view=cache&start=${start}&end=${end}`)).toMatchObject({
+    expect(parse(`view=pipeline&start=${start}&end=${end}`)).toMatchObject({
       start,
       end,
     });
@@ -876,7 +941,7 @@ describe("dashboard v2 filters, facets, and views", () => {
       return { body: (await res.json()) as ViewResponse, seen };
     };
 
-    // 1. Verification fully before the 90d horizon: skips task_diagnostics_snapshot queries, still queries live tool_calls for policy_denials
+    // 1. Verification fully before the 90d horizon: skips snapshot drilldown queries, still runs rollup KPI/daily/trend and hook_executions
     const verOld = await run(
       `view=verification&start=${oldStart}&end=${oldEnd}&harness=`,
     );
@@ -888,15 +953,25 @@ describe("dashboard v2 filters, facets, and views", () => {
       state: "unavailable",
       reason: "verification",
       scope: "datasets",
-      datasets: ["kpi", "verify_depth", "vcs_diff", "abandoned_tasks", "daily"],
+      datasets: [
+        "verify_depth",
+        "verification_kinds",
+        "vcs_diff",
+        "abandoned_tasks",
+        "bypass_calls",
+        "policy_denials",
+        "decisions",
+      ],
     });
     expect(
       verOld.seen.some((sql) => sql.includes("introspection.task_diagnostics")),
     ).toBe(false);
     expect(
-      verOld.seen.some((sql) => /FROM introspection\.tool_calls\b/.test(sql)),
+      verOld.seen.some((sql) =>
+        sql.includes("FROM introspection.daily_anchor_rollups AS r FINAL"),
+      ),
     ).toBe(true);
-    expect(verOld.body.data["kpi"]).toEqual([]);
+    expect(verOld.body.data["verify_depth"]).toEqual([]);
 
     // 2. Verification straddling the 90d horizon: partial coverage, keeps task_diagnostics_snapshot (never live task_diagnostics)
     const verPartial = await run(
@@ -920,54 +995,48 @@ describe("dashboard v2 filters, facets, and views", () => {
     ).toBe(false);
     expect(verPartial.body.asOf?.at).toBe("2026-12-07T11:45:00Z");
 
-    // 3. Bucket-filtered cache fully before horizon: whole view unavailable, skips all dataset queries
-    const cacheBucketOld = await run(
-      `view=cache&start=${oldStart}&end=${oldEnd}&harness=&project_bucket=agent-introspection`,
+    // 3. Bucket-filtered context fully before horizon: skips uncached_sessions snapshot, still runs rollup queries
+    const contextBucketOld = await run(
+      `view=context&start=${oldStart}&end=${oldEnd}&harness=&project_bucket=agent-introspection`,
     );
-    expect(cacheBucketOld.body.coverage).toMatchObject({
-      state: "unavailable",
-      reason: "bucket_filter",
-      scope: "view",
-    });
-    expect(
-      cacheBucketOld.seen.some((sql) =>
-        sql.includes("introspection.usage_events"),
-      ),
-    ).toBe(false);
-
-    // 4. Unfiltered cache fully before horizon: full historical live coverage, no coverage notice
-    const cacheUnfilteredOld = await run(
-      `view=cache&start=${oldStart}&end=${oldEnd}&harness=`,
-    );
-    expect(cacheUnfilteredOld.body.coverage).toBeUndefined();
-    expect(
-      cacheUnfilteredOld.seen.some((sql) =>
-        /FROM introspection\.usage_events\b/.test(sql),
-      ),
-    ).toBe(true);
-
-    // 5. Bucket-filtered guardrails fully before horizon: datasets scope (user_signals skipped, tool_calls still run live)
-    const guardrailsBucketOld = await run(
-      `view=guardrails&start=${oldStart}&end=${oldEnd}&harness=&bucket_class=code_repo`,
-    );
-    expect(guardrailsBucketOld.body.coverage).toMatchObject({
+    expect(contextBucketOld.body.coverage).toMatchObject({
       state: "unavailable",
       reason: "bucket_filter",
       scope: "datasets",
+      datasets: ["uncached_sessions"],
     });
-    expect(guardrailsBucketOld.body.coverage?.datasets).toContain(
-      "decision_kpi",
-    );
-    expect(guardrailsBucketOld.body.coverage?.datasets).not.toContain("bypass");
     expect(
-      guardrailsBucketOld.seen.some((sql) =>
-        /FROM introspection\.tool_calls\b/.test(sql),
-      ),
-    ).toBe(true);
-    expect(
-      guardrailsBucketOld.seen.some((sql) =>
-        /FROM introspection\.user_signals\b/.test(sql),
+      contextBucketOld.seen.some((sql) =>
+        sql.includes("introspection.usage_events"),
       ),
     ).toBe(false);
+    expect(
+      contextBucketOld.seen.some((sql) =>
+        sql.includes("FROM introspection.daily_anchor_rollups AS r FINAL"),
+      ),
+    ).toBe(true);
+
+    // 4. Instruction fully before horizon: no snapshot datasets, so no coverage notice
+    const instrOld = await run(
+      `view=instruction&start=${oldStart}&end=${oldEnd}&harness=`,
+    );
+    expect(instrOld.body.coverage).toBeUndefined();
+    expect(
+      instrOld.seen.some((sql) =>
+        sql.includes("FROM introspection.daily_anchor_rollups AS r FINAL"),
+      ),
+    ).toBe(true);
+
+    // 5. Friction straddling the 90d horizon: snapshot_horizon partial coverage for task_diagnostics_snapshot datasets
+    const frictionPartial = await run(
+      `view=friction&start=${straddleStart}&end=${straddleEnd}&harness=`,
+    );
+    expect(frictionPartial.body.coverage).toMatchObject({
+      state: "partial",
+      reason: "snapshot_horizon",
+      scope: "datasets",
+    });
+    expect(frictionPartial.body.coverage?.datasets).toContain("regimes");
+    expect(frictionPartial.body.coverage?.datasets).not.toContain("kpi");
   });
 });

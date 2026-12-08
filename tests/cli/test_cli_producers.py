@@ -16,8 +16,7 @@ from tests.support.producer_clickhouse import FakeClickHouse, FakeService, fake_
 def _config(tmp_path: Path, enabled: tuple[str, ...] = ("claude-code", "codex")) -> Path:
     path = tmp_path / "config.toml"
     listed = ", ".join(f'"{key}"' for key in enabled)
-    database = tmp_path / "workflow.sqlite3"
-    path.write_text(f'[database]\npath = "{database}"\n\n[harnesses]\nenabled = [{listed}]\n')
+    path.write_text(f"[harnesses]\nenabled = [{listed}]\n")
     return path
 
 

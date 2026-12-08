@@ -12,26 +12,28 @@ import {
   type ReactNode,
 } from "react";
 import {
-  TREND_STATES,
+  toTrendState,
   TREND_STATE_LABELS,
   type Contribution,
   type Contributions,
   type Filters,
   type Harness,
   type OverviewVerdict,
-  type OverviewVerdictTone,
   type Registry,
   type Row,
   type SignalSupport,
   type SnapshotCoverage,
-  type TrendState,
+  type VerdictTone,
   type ViewPath,
+  type ViewVerdict,
 } from "./contracts";
 import {
   fmtCount,
   fmtPct,
+  fmtRatio,
   HARNESS_COLOR,
   HARNESS_LABEL,
+  maybe,
   num,
   plain,
   TREND_STATE_MARKS,
@@ -68,9 +70,6 @@ const selectedHarnesses = (
 
 export const useSelectedHarnesses = (): readonly Harness[] =>
   selectedHarnesses(useView());
-
-export const useVisible = (signal: string): boolean =>
-  !isHidden(useView().registry, signal);
 
 const supportFor = (registry: Registry, signal: string, harness: Harness) =>
   registry.support.find(
@@ -440,7 +439,7 @@ export function Panel({
   subtitle?: string;
   signals: string[];
   source?: string | string[] | undefined;
-  span?: 1 | 3 | 4 | 5 | 6 | 7 | 8 | 12;
+  span?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 12;
   id?: string;
   children: ReactNode;
 }) {
@@ -507,7 +506,7 @@ export function Kpi({
   signals: string[];
   source?: string | string[];
   n?: number;
-  span?: 1 | 3;
+  span?: 1 | 2 | 3 | 4;
   children?: ReactNode;
 }) {
   const { minRateN } = useView();
@@ -546,7 +545,7 @@ export function Section({
   children,
 }: {
   title: string;
-  columns?: 5;
+  columns?: 4 | 5 | 6;
   zone?: "primary" | "detail";
   strip?: boolean;
   children: ReactNode;
@@ -681,23 +680,14 @@ export function ViewLink({
   );
 }
 
-const VERDICT_TONE_BADGE: Record<
-  OverviewVerdictTone,
-  { mark: string; label: string }
-> = {
-  worsening: { mark: "↑", label: "Worsening" },
-  episodic: { mark: "▲", label: "Episodic spike" },
-  improving: { mark: "✓", label: "Improving" },
-  flat: { mark: "→", label: "Steady" },
-  insufficient: { mark: "○", label: "Insufficient history" },
-};
-
-const toTrendState = (value: unknown): TrendState => {
-  const raw = String(value ?? "");
-  return (TREND_STATES as readonly string[]).includes(raw)
-    ? (raw as TrendState)
-    : "insufficient_history";
-};
+const VERDICT_TONE_BADGE: Record<VerdictTone, { mark: string; label: string }> =
+  {
+    worsening: { mark: "↑", label: "Worsening" },
+    episodic: { mark: "▲", label: "Episodic spike" },
+    improving: { mark: "✓", label: "Improving" },
+    flat: { mark: "→", label: "Steady" },
+    insufficient: { mark: "○", label: "Insufficient history" },
+  };
 
 export function TrendBadge({ state }: { state: unknown }) {
   const resolved = toTrendState(state);
@@ -709,26 +699,39 @@ export function TrendBadge({ state }: { state: unknown }) {
   );
 }
 
-const toVerdictTone = (value: unknown): OverviewVerdictTone => {
+const toVerdictTone = (value: unknown): VerdictTone => {
   const raw = String(value ?? "");
-  return raw in VERDICT_TONE_BADGE
-    ? (raw as OverviewVerdictTone)
-    : "insufficient";
+  return raw in VERDICT_TONE_BADGE ? (raw as VerdictTone) : "insufficient";
 };
+
+export const verdictFromData = (data: Record<string, Row[]>): Row | undefined =>
+  data["verdict"]?.[0];
+
+function verdictMetaParts(
+  verdict: ViewVerdict | OverviewVerdict | Row,
+): string[] {
+  const parts: string[] = [];
+  const buckets = maybe(verdict["buckets_total"]);
+  const ratio = maybe(verdict["rate_ratio"]);
+  if (buckets !== null) parts.push(`${fmtCount(buckets)} buckets`);
+  else if (ratio !== null) parts.push(fmtRatio(ratio));
+  parts.push(
+    `${fmtCount(num(verdict["tasks"]))} tasks`,
+    `${fmtCount(num(verdict["active_days"]))} active days`,
+    windowModeLabel(verdict["window_mode"] ?? "calendar"),
+  );
+  return parts;
+}
 
 export function VerdictBanner({
   verdict,
 }: {
-  verdict: OverviewVerdict | Row | null | undefined;
+  verdict: ViewVerdict | OverviewVerdict | Row | null | undefined;
 }) {
   const headline = String(verdict?.["headline"] ?? "").trim();
   if (!verdict || headline === "") return null;
   const tone = toVerdictTone(verdict["tone"]);
   const badge = VERDICT_TONE_BADGE[tone];
-  const buckets = fmtCount(num(verdict["buckets_total"]));
-  const tasks = fmtCount(num(verdict["tasks"]));
-  const activeDays = fmtCount(num(verdict["active_days"]));
-  const mode = windowModeLabel(verdict["window_mode"] ?? "calendar");
   return (
     <div
       className={`verdict-banner verdict-${tone}`}
@@ -743,7 +746,7 @@ export function VerdictBanner({
         <p className="verdict-headline">{headline}</p>
       </div>
       <span className="verdict-meta">
-        {buckets} buckets · {tasks} tasks · {activeDays} active days · {mode}
+        {verdictMetaParts(verdict).join(" · ")}
       </span>
     </div>
   );

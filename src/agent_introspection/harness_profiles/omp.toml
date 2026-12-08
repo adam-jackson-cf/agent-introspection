@@ -47,8 +47,8 @@ purpose = "Lets the activity extension send `omp.user_prompt` with the prompt te
 [capabilities]
 export = { status = "native", evidence = "Spans under `service.name` oh-my-pi once `~/.omp/.env` names the collector and the service." }
 session_identity = { status = "native", route = "omp.chat", evidence = "`gen_ai.conversation.id` on chat spans; runs and tool calls share the chat's trace; it equals the session file `id`." }
-task_boundary = { status = "native", route = "omp.run", evidence = "One root `invoke_agent` span per user-initiated run." }
-model_usage = { status = "native", route = "omp.chat", lacks = ["cache.creation_ttl"], evidence = "`gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_creation.input_tokens`, and `gen_ai.usage.output_tokens` on each chat span; omp does not split cache creation into 5m vs 1h TTL tiers." }
+task_boundary = { status = "native", route = "omp.run", not_applicable = ["verification.hooks"], evidence = "One root `invoke_agent` span per user-initiated run; omp extensions do not emit `hook_execution_complete` lifecycle hook telemetry." }
+model_usage = { status = "native", route = "omp.chat", lacks = ["context.cache_ttl"], evidence = "`gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_creation.input_tokens`, and `gen_ai.usage.output_tokens` on each chat span; omp does not split cache creation into 5m vs 1h TTL tiers." }
 reasoning_usage = { status = "native", route = "omp.chat", evidence = "`gen_ai.usage.reasoning.output_tokens` on chat spans, 0 when absent." }
 model_identity = { status = "native", route = "omp.chat", evidence = "`gen_ai.request.model`, `gen_ai.response.model`, and `pi.gen_ai.request.reasoning.effort` on chat spans." }
 model_outcome = { status = "hook", route = "hook.retry", lacks = ["provider.stream_disconnects"], evidence = "Span status, duration, `gen_ai.response.time_to_first_chunk`, and finish reasons on chat spans; retries come from the `auto_retry_start` hook. Stream state is not recorded, so Stream disconnects is not emitted." }

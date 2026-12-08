@@ -58,15 +58,69 @@ REQUIRED_ROLLUP_COLUMNS = (
     "proactive_gap_next_tasks",
     "proactive_gap_next_den",
     "refreshed_at",
+    "errored_tasks",
+    "interrupted_tasks",
+    "steered_tasks",
+    "frustrated_next_tasks",
+    "ignored_instruction_tasks",
+    "missed_context_tasks",
+    "instruction_load_calls",
+    "cache_cliff_tasks",
+    "input_tokens",
+    "cached_input",
+    "cache_creation_input",
+    "delegated_tasks",
+    "delegated_errored_tasks",
+    "delegations",
+    "errored_cost_usd",
+    "structural_clean_cost_usd",
+    "verified_edit_cost_usd",
+    "gate_bypasses",
+    "gate_bypass_tasks",
+    "policy_blocked_calls",
+    "env_failure_calls",
+    "env_failure_tasks",
+    "build_compile_errors",
+    "sidecar_judge_fired",
+    "v2_labelled_tasks",
+    "unclassified_correction_tasks",
+    "duration_seconds",
+    "model_steps",
+    "reasoning_tokens",
+    "runtime_errors",
 )
 
-TREND_STATES = (
-    "insufficient_history",
-    "improving_resolved",
-    "improving_partial",
-    "persistent_flat",
-    "worsening_emerging",
-    "episodic_spike",
+V2_ADDED_ROLLUP_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("errored_tasks", "UInt64"),
+    ("interrupted_tasks", "UInt64"),
+    ("steered_tasks", "UInt64"),
+    ("frustrated_next_tasks", "UInt64"),
+    ("ignored_instruction_tasks", "UInt64"),
+    ("missed_context_tasks", "UInt64"),
+    ("instruction_load_calls", "UInt64"),
+    ("cache_cliff_tasks", "UInt64"),
+    ("input_tokens", "UInt64"),
+    ("cached_input", "UInt64"),
+    ("cache_creation_input", "UInt64"),
+    ("delegated_tasks", "UInt64"),
+    ("delegated_errored_tasks", "UInt64"),
+    ("delegations", "UInt64"),
+    ("errored_cost_usd", "Float64"),
+    ("structural_clean_cost_usd", "Float64"),
+    ("verified_edit_cost_usd", "Float64"),
+    ("gate_bypasses", "UInt64"),
+    ("gate_bypass_tasks", "UInt64"),
+    ("policy_blocked_calls", "UInt64"),
+    ("env_failure_calls", "UInt64"),
+    ("env_failure_tasks", "UInt64"),
+    ("build_compile_errors", "UInt64"),
+    ("sidecar_judge_fired", "UInt64"),
+    ("v2_labelled_tasks", "UInt64"),
+    ("unclassified_correction_tasks", "UInt64"),
+    ("duration_seconds", "Float64"),
+    ("model_steps", "UInt64"),
+    ("reasoning_tokens", "UInt64"),
+    ("runtime_errors", "UInt64"),
 )
 
 
@@ -95,7 +149,9 @@ def test_daily_rollups_table_is_non_destructive_and_declares_all_columns() -> No
                 re.IGNORECASE,
             )
 
-    create_table = next(s for s in _rollup_sql_statements() if "CREATE TABLE IF NOT EXISTS" in s)
+    rollup_stmts = _rollup_sql_statements()
+    create_idx = next(i for i, s in enumerate(rollup_stmts) if "CREATE TABLE IF NOT EXISTS" in s)
+    create_table = rollup_stmts[create_idx]
     assert "introspection.daily_anchor_rollups" in create_table
     assert "ENGINE = ReplacingMergeTree(refreshed_at)" in create_table
     assert "PARTITION BY toYYYYMM(date)" in create_table
@@ -112,6 +168,13 @@ def test_daily_rollups_table_is_non_destructive_and_declares_all_columns() -> No
         assert re.search(rf"ORDER BY \([^)]*\b{key_col}\b", create_table, re.DOTALL)
     for column in REQUIRED_ROLLUP_COLUMNS:
         assert re.search(rf"\b{column}\b", create_table), f"missing column {column}"
+    for col, col_type in V2_ADDED_ROLLUP_COLUMNS:
+        alter = (
+            "ALTER TABLE introspection.daily_anchor_rollups "
+            f"ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT 0"
+        )
+        alter_idx = next((i for i, s in enumerate(rollup_stmts) if alter in s), -1)
+        assert alter_idx > create_idx, f"missing in-place ALTER TABLE for {col}"
 
 
 def test_rollup_refreshers_respect_schedule_memory_cap_and_append_semantics() -> None:
@@ -153,6 +216,8 @@ def test_rollup_refreshers_respect_schedule_memory_cap_and_append_semantics() ->
 
     for ddl in refreshers:
         assert "WITH new_groups AS (" in ddl
+        assert "AND is_subagent = 0" in ddl
+        assert "toUInt64(sum(runtime_errors)) AS runtime_errors" in ddl
         assert "LEFT ANTI JOIN new_groups" in ddl
         settings = _refresher_settings(ddl)
         ceiling = int(settings["max_memory_usage"])
@@ -459,6 +524,7 @@ def _assert_day1_archive_statements(
         "FROM introspection.task_diagnostics_archive(hygiene_end = '2026-07-01')" in rollup_insert
     )
     assert "WHERE toDate(start_ts, 'UTC') = toDate('2026-07-01')" in rollup_insert
+    assert "AND is_subagent = 0" in rollup_insert
     assert "WHERE date = toDate('2026-07-01') AND tasks > 0" in rollup_insert
     _assert_ctx_memory_settings(rollup_insert, ctx_start, ctx_end)
 
@@ -616,42 +682,13 @@ def test_rollup_refreshers_skip_when_task_diagnostics_fails() -> None:
     ) in message
 
 
-def test_trend_views_declare_calendar_and_active_windows_and_six_states() -> None:
+def test_retired_trend_views_removed_from_rollups_and_dropped_on_install() -> None:
     statements = _rollup_sql_statements()
-    cal_head = "CREATE OR REPLACE VIEW introspection.daily_anchor_trends_calendar"
-    act_head = "CREATE OR REPLACE VIEW introspection.daily_anchor_trends_active"
-    calendar = next(s for s in statements if cal_head in s)
-    active = next(s for s in statements if act_head in s)
-
-    assert "INTERVAL 13 DAY" in calendar
-    assert "INTERVAL 55 DAY" in calendar
-    assert "row_number() OVER" in active
-    assert "active_day_rank <= 14" in active
-    assert "active_day_rank <= 56" in active
-
-    for view_sql in (calendar, active):
-        assert "FROM introspection.daily_anchor_rollups FINAL" in view_sql
-        assert "WHERE tasks > 0 AND is_clean_interactive = 1" in view_sql
-        assert "HAVING sum(tasks) > 0" in view_sql
-        assert "tasks < 20" in view_sql
-        assert "active_days < 14" in view_sql
-        for state in TREND_STATES:
-            assert f"'{state}'" in view_sql, f"missing trend_state {state}"
-        for col in (
-            "active_days",
-            "tasks",
-            "recent_failure_rate",
-            "prior_failure_rate",
-            "recent_verify_rate",
-            "prior_verify_rate",
-            "recent_correction_rate",
-            "prior_correction_rate",
-            "recent_cost_per_task",
-            "prior_cost_per_task",
-            "rate_ratio",
-            "trend_state",
-        ):
-            assert col in view_sql
+    for view in ("daily_anchor_trends_calendar", "daily_anchor_trends_active"):
+        assert not any(view in stmt for stmt in statements), f"retired view {view} still in rollups"
+        drop_stmt = f"DROP VIEW IF EXISTS introspection.{view}"
+        assert drop_stmt in facts.RETIRED_OBJECTS
+        assert drop_stmt in facts.install_statements()
 
 
 def _clickhouse_container() -> str:
@@ -740,57 +777,19 @@ def _rollup_row(
     }
 
 
-def _build_trend_fixture_rows(today: date) -> list[dict[str, Any]]:
-    schedules: tuple[tuple[str, range, _DaySpec], ...] = (
-        ("bucket-insufficient", range(8), _DaySpec(tasks=2, failed_tool_calls=5)),
-        (
-            "bucket-insufficient",
-            range(8, 18),
-            _DaySpec(tasks=0, tool_calls=0, failed_tool_calls=0, cost_usd=0.0),
-        ),
-        ("bucket-resolved", range(14, 34), _DaySpec(failed_tool_calls=15)),
-        ("bucket-resolved", range(14), _DaySpec(failed_tool_calls=0)),
-        ("bucket-partial", range(14, 34), _DaySpec(failed_tool_calls=20)),
-        ("bucket-partial", range(14), _DaySpec(failed_tool_calls=10)),
-        ("bucket-flat", range(14, 34), _DaySpec(failed_tool_calls=10)),
-        ("bucket-flat", range(14), _DaySpec(failed_tool_calls=10)),
-        ("bucket-worsening", range(14, 34), _DaySpec(failed_tool_calls=4)),
-        ("bucket-worsening", range(14), _DaySpec(failed_tool_calls=12)),
-        ("bucket-spike", range(14, 34), _DaySpec(failed_tool_calls=4)),
-        ("bucket-spike", range(1, 14), _DaySpec(failed_tool_calls=4)),
-        ("bucket-spike", range(1), _DaySpec(failed_tool_calls=60)),
-        ("bucket-idle-gap", range(40, 60), _DaySpec(failed_tool_calls=15)),
-        ("bucket-idle-gap", range(20, 34), _DaySpec(failed_tool_calls=1)),
-    )
-    rows = [
-        _rollup_row(today - timedelta(days=offset), bucket, spec)
-        for bucket, offsets, spec in schedules
-        for offset in offsets
-    ]
-    # Heavy-failure non-clean rows on recent days must be excluded from AE-19 trend views
-    rows.extend(
-        _rollup_row(
-            today - timedelta(days=offset),
-            "bucket-flat",
-            _DaySpec(tasks=5, tool_calls=100, failed_tool_calls=90, cost_usd=10.0),
-            is_clean_interactive=0,
-        )
-        for offset in range(14)
-    )
-    return rows
-
-
 def _query_json_rows(run: facts.SqlRunner, sql: str) -> list[dict[str, Any]]:
     lines = run(f"{sql} FORMAT JSONEachRow").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
 
 
 def _insert_rollup_rows(run: facts.SqlRunner, rows: list[dict[str, Any]]) -> None:
-    payload = "\n".join(json.dumps(row) for row in rows)
-    run(
-        "INSERT INTO introspection.daily_anchor_rollups "
-        f"SELECT *, now64(3) FROM format(JSONEachRow, {facts.sql_string(payload)})"
-    )
+    cols = ", ".join(rows[0].keys())
+    for chunk in facts.insert_chunks([json.dumps(row) for row in rows]):
+        payload = "\n".join(chunk)
+        run(
+            f"INSERT INTO introspection.daily_anchor_rollups ({cols}) "
+            f"SELECT {cols} FROM format(JSONEachRow, {facts.sql_string(payload)})"
+        )
 
 
 def _seed_live_claude_tasks(run: facts.SqlRunner, task_ts: datetime) -> None:
@@ -805,7 +804,8 @@ def _seed_live_claude_tasks(run: facts.SqlRunner, task_ts: datetime) -> None:
         "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
         f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-roll-1', 'sp-int-1', '', "
         "'claude_code.interaction', 5000000000, false, 'OK', '', "
-        "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high'), "
+        "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/app-repo'), "
         "map(), map()), "
         f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-roll-1', 'sp-llm-1', "
         "'sp-int-1', 'claude_code.llm_request', 200000000, false, 'OK', '', "
@@ -885,7 +885,8 @@ def _mutate_task_dimensions(run: facts.SqlRunner, task_ts: datetime) -> None:
         "status_code, status_message, attrs_string, attrs_number, attrs_bool, loaded_at) VALUES "
         f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-roll-1', 'sp-int-1', '', "
         "'claude_code.interaction', 500000000, false, 'OK', '', "
-        "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high'), "
+        "map('session.id', 'sess-roll-1', 'model', 'claude-opus-4-6', 'effort', 'high', "
+        "'cwd', '/Users/test/Projects/work/app-repo'), "
         "map(), map(), now64(3) + INTERVAL 5 SECOND), "
         f"('claude-code', toDateTime64('{ts_str}', 9, 'UTC'), 'tr-roll-1', 'sp-llm-1', "
         "'sp-int-1', 'claude_code.llm_request', 200000000, false, 'OK', '', "
@@ -914,49 +915,78 @@ def _refresh_recent_and_today_rollup(run: facts.SqlRunner) -> None:
         "refresh_task_outcomes_recent",
         "refresh_tool_calls_recent",
         "refresh_model_calls_recent",
-        "refresh_task_labels_recent",
         "refresh_task_diagnostics_recent",
         facts.ROLLUP_TODAY_REFRESHER,
     ):
         facts.refresh_named(run, view, lambda _s: None)
 
 
-def _assert_trend_views(run: facts.SqlRunner) -> None:
-    expected_shared = {
-        "bucket-insufficient": "insufficient_history",
-        "bucket-resolved": "improving_resolved",
-        "bucket-partial": "improving_partial",
-        "bucket-flat": "persistent_flat",
-        "bucket-worsening": "worsening_emerging",
-        "bucket-spike": "episodic_spike",
-    }
-    cal = {
-        row["project_bucket"]: row
-        for row in _query_json_rows(run, "SELECT * FROM introspection.daily_anchor_trends_calendar")
-    }
-    act = {
-        row["project_bucket"]: row
-        for row in _query_json_rows(run, "SELECT * FROM introspection.daily_anchor_trends_active")
-    }
-    for bucket, state in expected_shared.items():
-        assert cal[bucket]["trend_state"] == state
-        assert act[bucket]["trend_state"] == state
-    # Zeroed tombstone days (tasks = 0) must NOT inflate active_days
-    assert int(cal["bucket-insufficient"]["active_days"]) == 8
-    assert int(act["bucket-insufficient"]["active_days"]) == 8
-    # Non-clean (is_clean_interactive = 0) heavy-failure rows must NOT pollute bucket-flat
-    assert float(cal["bucket-flat"]["recent_failure_rate"]) == pytest.approx(0.10)
-    assert float(act["bucket-flat"]["recent_failure_rate"]) == pytest.approx(0.10)
-    assert int(cal["bucket-flat"]["recent_tasks"]) == 28
-    assert int(act["bucket-flat"]["recent_tasks"]) == 28
-    assert float(cal["bucket-partial"]["rate_ratio"]) == pytest.approx(0.5)
-    assert float(cal["bucket-partial"]["recent_verify_rate"]) == pytest.approx(1.0)
-    assert float(cal["bucket-partial"]["recent_cost_per_task"]) == pytest.approx(0.5)
+def _seed_same_day_codex_subagent_and_runtime_error(
+    run: facts.SqlRunner, task_ts: datetime
+) -> None:
+    parent_ts = (task_ts + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+    spawn_ts = (task_ts + timedelta(minutes=5, seconds=5)).strftime("%Y-%m-%d %H:%M:%S")
+    child_ts = (task_ts + timedelta(minutes=5, seconds=6)).strftime("%Y-%m-%d %H:%M:%S")
+    tool_ts = (task_ts + timedelta(minutes=5, seconds=8)).strftime("%Y-%m-%d %H:%M:%S")
+    run(
+        "INSERT INTO introspection.spans "
+        "(harness, ts, trace_id, span_id, parent_span_id, name, duration_ns, has_error, "
+        "status_code, status_message, attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('codex-app-server', toDateTime64('{parent_ts}', 9, 'UTC'), 'tr-sub-p', 'sp-sub-p', '', "
+        "'session_task.turn', 30000000000, false, 'OK', '', "
+        "map('thread.id', 'sess-sub-parent', 'turn.id', 'turn-sub-p', 'model', 'gpt-5.4', "
+        "'codex.turn.reasoning_effort', 'medium'), "
+        "map('codex.turn.token_usage.output_tokens', 400.0), map()), "
+        f"('codex-app-server', toDateTime64('{parent_ts}', 9, 'UTC'), 'tr-sub-p', "
+        "'sp-sub-cwd', '', 'session_task.run', 1000000000, false, 'OK', '', "
+        "map('thread.id', 'sess-sub-parent', 'cwd', '/Users/test/Projects/work/subagent-repo'), "
+        "map(), map()), "
+        f"('codex-app-server', toDateTime64('{child_ts}', 9, 'UTC'), 'tr-sub-c', 'sp-sub-c', '', "
+        "'session_task.turn', 10000000000, false, 'OK', '', "
+        "map('thread.id', 'sess-sub-child', 'turn.id', 'turn-sub-c', 'model', 'gpt-5.4', "
+        "'codex.turn.reasoning_effort', 'medium'), "
+        "map('codex.turn.token_usage.output_tokens', 200.0), map())"
+    )
+    run(
+        "INSERT INTO introspection.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool) VALUES "
+        f"('codex-app-server', toDateTime64('{parent_ts}', 9, 'UTC'), 'lg-sub-p-use', 'tr-sub-p', "
+        "'sp-sub-p', 'codex.sse_event', 'INFO', "
+        "map('conversation.id', 'sess-sub-parent', 'model', 'gpt-5.4', "
+        "'model_reasoning_effort', 'medium', 'service_tier', 'standard', "
+        "'event.kind', 'response.completed'), "
+        "map('input_token_count', 2000.0, 'cached_token_count', 0.0, "
+        "'output_token_count', 400.0), map()), "
+        f"('codex-app-server', toDateTime64('{spawn_ts}', 9, 'UTC'), 'lg-sub-spawn', 'tr-sub-c', "
+        "'', 'codex.agent_communication', 'INFO', "
+        "map('kind', 'spawn', 'sender_thread_id', 'sess-sub-parent', "
+        "'receiver_thread_id', 'sess-sub-child'), map(), map()), "
+        f"('codex-app-server', toDateTime64('{child_ts}', 9, 'UTC'), 'lg-sub-c-err', 'tr-sub-c', "
+        "'sp-sub-c', 'codex.sse_event', 'ERROR', "
+        "map('conversation.id', 'sess-sub-child', 'model', 'gpt-5.4', "
+        "'model_reasoning_effort', 'medium', 'service_tier', 'standard', "
+        "'event.kind', 'response.completed', 'error.message', 'upstream timeout'), "
+        "map('input_token_count', 1000.0, 'cached_token_count', 0.0, "
+        "'output_token_count', 200.0), map()), "
+        f"('codex-app-server', toDateTime64('{tool_ts}', 9, 'UTC'), 'lg-sub-tool-rt', 'tr-sub-p', "
+        "'sp-sub-p', 'codex.tool_result', 'INFO', "
+        "map('conversation.id', 'sess-sub-parent', 'call_id', 'call-rt-1', "
+        "'tool_name', 'exec_command', 'success', 'false', 'x.command_head', 'python', "
+        "'x.workdir', '~/Projects/work/subagent-repo', "
+        "'x.failure_signature', 'Traceback: KeyError: missing'), "
+        "map('duration_ms', 100.0, 'x.exit_code', 1.0), map())"
+    )
 
-    assert cal["bucket-idle-gap"]["trend_state"] == "insufficient_history"
-    assert act["bucket-idle-gap"]["trend_state"] == "improving_resolved"
-    assert int(act["bucket-idle-gap"]["recent_active_days"]) == 14
-    assert int(act["bucket-idle-gap"]["prior_active_days"]) == 20
+
+def _assert_retired_trend_views_dropped(run: facts.SqlRunner) -> None:
+    remaining = _query_json_rows(
+        run,
+        "SELECT name FROM system.tables "
+        "WHERE database = 'introspection' "
+        "AND name IN ('daily_anchor_trends_calendar', 'daily_anchor_trends_active')",
+    )
+    assert remaining == []
 
 
 def _assert_tasks_and_cost(
@@ -1076,8 +1106,13 @@ def test_clickhouse_daily_rollups_retention_and_ae19_trend_views() -> None:
         _assert_tasks_and_cost(preserved["bucket-archive-90d"], 3, 2.25)
         _assert_tasks_and_cost(preserved["bucket-vanished-day"], 0, 0.0)
 
-        # Re-install must NEVER drop or overwrite >89d archived rollups
+        # Re-install must NEVER drop or overwrite >89d archived rollups, and MUST drop retired views
+        run(
+            "CREATE OR REPLACE VIEW introspection.daily_anchor_trends_calendar AS SELECT 1 AS dummy"
+        )
+        run("CREATE OR REPLACE VIEW introspection.daily_anchor_trends_active AS SELECT 1 AS dummy")
         facts.install(run, ("claude-code", "codex", "oh-my-pi"))
+        _assert_retired_trend_views_dropped(run)
         after_reinstall = {
             row["project_bucket"]: (int(row["tasks"]), float(row["cost_usd"]))
             for row in _query_json_rows(
@@ -1090,26 +1125,26 @@ def test_clickhouse_daily_rollups_retention_and_ae19_trend_views() -> None:
         _assert_tasks_and_cost(after_reinstall["bucket-archive-150d"], 5, 4.5)
         _assert_tasks_and_cost(after_reinstall["bucket-archive-90d"], 3, 2.25)
 
-        # Zeroed day must not appear in trend views or inflate active_days
-        vanished_trends = _query_json_rows(
+        # Codex child-thread subagents (is_subagent = 1) must NOT be counted in rollups,
+        # while parent runtime_errors must roll up cleanly.
+        _seed_same_day_codex_subagent_and_runtime_error(run, task_ts)
+        _refresh_recent_and_today_rollup(run)
+        codex_rollups = _query_json_rows(
             run,
-            "SELECT project_bucket FROM introspection.daily_anchor_trends_active "
-            "WHERE project_bucket = 'bucket-vanished-day'",
+            "SELECT tasks, errored_tasks, runtime_errors "
+            "FROM introspection.daily_anchor_rollups FINAL "
+            "WHERE harness = 'codex-app-server' AND tasks > 0",
         )
-        assert vanished_trends == []
-
-        fixture_rows = _build_trend_fixture_rows(today)
-        _insert_rollup_rows(run, fixture_rows)
+        assert len(codex_rollups) == 1
+        assert int(codex_rollups[0]["tasks"]) == 1
+        assert int(codex_rollups[0]["errored_tasks"]) == 0
+        assert int(codex_rollups[0]["runtime_errors"]) == 1
 
         st = facts.status(run)
         loader_views = {row["view"] for row in st["loaders"]}
         assert facts.ROLLUP_TODAY_REFRESHER in loader_views
         assert facts.ROLLUP_HISTORY_REFRESHER in loader_views
-        non_zero_fixtures = sum(1 for row in fixture_rows if int(row["tasks"]) > 0)
-        assert int(st["rollups"]["rows"]) >= non_zero_fixtures + 2
         assert st["rollups"]["min_date"] == (today - timedelta(days=150)).isoformat()
-
-        _assert_trend_views(run)
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")
 
@@ -1263,6 +1298,10 @@ _ROLLUP_FLOAT_COLUMNS = frozenset({
     "failure_recovery_tokens",
     "cache_creation_5m_tokens",
     "cache_creation_1h_tokens",
+    "errored_cost_usd",
+    "structural_clean_cost_usd",
+    "verified_edit_cost_usd",
+    "duration_seconds",
 })
 
 

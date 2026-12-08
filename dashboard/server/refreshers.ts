@@ -8,7 +8,7 @@ const LOADERS = ["load_spans", "sweep_spans", "load_logs", "sweep_logs"];
 const RECORD_LOADERS: Array<[RegExp, string[]]> = [
   [/introspection\.hook_rows\b/, ["load_hook_events", "sweep_hook_events"]],
   [
-    /introspection\.daily_anchor_(?:rollups|trends_calendar|trends_active)\b/,
+    /introspection\.daily_anchor_rollups\b/,
     [
       "refresh_daily_anchor_rollups_today",
       "refresh_daily_anchor_rollups_history",
@@ -34,6 +34,7 @@ export function refreshersFor(
     ),
   );
   for (const view of views) {
+    if (!view) continue;
     names.add(`refresh_${view}_history`);
     names.add(`refresh_${view}_recent`);
   }

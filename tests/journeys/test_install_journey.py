@@ -14,16 +14,15 @@ REPO = REPO_ROOT
 LEVER_TIMEOUT_SECONDS = 1500
 DOCTOR_MARKER = "LEVER DOCTOR FAILED"
 VIEWS = (
-    "pipeline",
-    "cache",
-    "effort",
+    "overview",
+    "verification",
+    "instruction",
     "tools",
+    "models",
+    "context",
     "friction",
-    "guardrails",
-    "provider",
-    "recurrence",
-    "intent",
-    "interventions",
+    "cost",
+    "pipeline",
 )
 
 

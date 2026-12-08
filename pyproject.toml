@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agent-introspection"
 version = "0.1.0"
-description = "ClickHouse-materialized agent telemetry facts and approval-gated intervention proposals"
+description = "ClickHouse-materialized agent telemetry facts, theme diagnostics, and dashboard"
 requires-python = ">=3.12"
 dependencies = []
 

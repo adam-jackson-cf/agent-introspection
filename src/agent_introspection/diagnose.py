@@ -1,23 +1,24 @@
 from __future__ import annotations
 
-import json
 import math
-import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from agent_introspection import diagnose_stats, facts, findings
+from agent_introspection import diagnose_stats, facts, project_buckets
+from agent_introspection.analysis import _sql, trends
 
-_DB_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_LOW_EFFORTS = frozenset({"minimal", "low", "medium"})
-_HIGH_EFFORTS = frozenset({"high", "xhigh", "max"})
-_NGRAM_ROW_LIMIT = 50_000
-_POLLING_TOOLS = (
-    "'wait', 'write_stdin', 'wait_agent', 'wait_threads', "
-    "'collaborationwait_agent', 'sleep', 'get_goal', 'get_usage_limits'"
-)
+_VALID_BUCKET_CLASSES = frozenset(project_buckets.BUCKET_CLASSES)
+_TREND_STATE_ORDER: dict[str, int] = {
+    "worsening_emerging": 0,
+    "episodic_spike": 1,
+    "persistent_flat": 2,
+    "improving_partial": 3,
+    "improving_resolved": 4,
+    "insufficient_history": 5,
+}
+_TREND_LOOKBACK_DAYS = 56
 
 _DRIFT_RATE_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
     ("operational", "cache_cliff_rate", "cache_cliff_n", "tasks", "up"),
@@ -36,7 +37,6 @@ _DRIFT_RATE_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
     ("proactiveness", "proactive_gap_rate", "proactive_gap_n", "proactive_gap_den", "up"),
     ("outcome_fidelity", "corrected_rate", "corrected_n", "corrected_den", "up"),
     ("outcome_fidelity", "frustrated_rate", "frustrated_n", "frustrated_den", "up"),
-    ("outcome_fidelity", "clean_rate", "clean_n", "clean_den", "down"),
     ("outcome_fidelity", "loop_rate", "loop_n", "tasks", "up"),
 )
 
@@ -61,19 +61,33 @@ _DAILY_CONTROL_SPECS: tuple[tuple[str, str, str], ...] = (
 _SIGNIFICANT_WATCH_METRICS = frozenset({
     "corrected_rate",
     "frustrated_rate",
-    "clean_rate",
     "verified_after_edit_rate",
     "blind_edit_rate",
     "cache_cliff_rate",
     "proactive_gap_rate",
 })
 
+_PCA_FEATURE_NAMES: tuple[str, ...] = (
+    "duration_seconds",
+    "model_steps",
+    "tool_calls",
+    "failed_tool_calls",
+    "reasoning_per_step",
+    "min_cache_rate",
+    "peak_input_tokens",
+    "cost_usd",
+)
+_MULTIVARIATE_ROWS_PER_WINDOW = 5_000
+_STOP_HOOK_ROWS_PER_WINDOW = 10_000
+
 
 @dataclass(frozen=True)
 class _FilterSpec:
     days: int
     harness: str = ""
-    repo: str = ""
+    bucket: str = ""
+    bucket_class: str = ""
+    include_all_classes: bool = False
     model: str = ""
     database: str = facts.DATABASE
 
@@ -85,6 +99,9 @@ class _DriftSpec:
     recent_days: int
     model: str = ""
     harness: str = ""
+    bucket: str = ""
+    bucket_class: str = ""
+    include_all_classes: bool = False
     by_effort: bool = False
 
     @property
@@ -92,43 +109,10 @@ class _DriftSpec:
         return self.baseline_days + self.recent_days
 
 
-def _validate_db(database: str) -> str:
-    if not _DB_IDENTIFIER.fullmatch(database):
-        raise ValueError(f"invalid database identifier: {database!r}")
-    return database
-
-
-def _validate_positive(name: str, value: int) -> int:
-    if value < 1:
-        raise ValueError(f"{name} must be >= 1, got {value}")
-    return value
-
-
-def _query_rows(run: facts.SqlRunner, sql: str) -> list[dict[str, Any]]:
-    raw = run(sql)
-    return [json.loads(line) for line in raw.splitlines() if line.strip()]
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    if value is None or value == "":
-        return default
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(numeric):
-        return default
-    return round(numeric)
-
-
-def _as_float(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return None
-    return numeric if math.isfinite(numeric) else None
+def _validate_bucket_class(bucket_class: str) -> str:
+    if bucket_class and bucket_class not in _VALID_BUCKET_CLASSES:
+        raise ValueError(f"unknown bucket_class: {bucket_class!r}")
+    return bucket_class
 
 
 def _round_opt(value: float | None, digits: int = 2) -> float | None:
@@ -143,46 +127,55 @@ def _pct(numerator: float, denominator: float) -> float | None:
     return round(100.0 * numerator / denominator, 2)
 
 
-def _harness_clause(harness: str, database: str, alias: str = "") -> str:
-    if harness:
-        return f"{alias}harness = {facts.sql_string(harness)}"
-    if database == facts.DATABASE:
-        return facts.enabled_filter(f"{alias}harness")
-    return f"{alias}harness IN (SELECT harness FROM {database}.harnesses WHERE enabled = 1)"
+def _bucket_class_clauses(
+    spec: _FilterSpec,
+    *,
+    alias: str = "",
+    require_clean_interactive: bool = False,
+) -> list[str]:
+    clauses: list[str] = []
+    if spec.bucket:
+        clauses.append(f"{alias}project_bucket = {facts.sql_string(spec.bucket)}")
+    if spec.bucket_class:
+        clauses.append(f"{alias}bucket_class = {facts.sql_string(spec.bucket_class)}")
+    if not spec.bucket and not spec.bucket_class and not spec.include_all_classes:
+        if require_clean_interactive:
+            clauses.append(f"{alias}is_clean_interactive = 1")
+        excluded = ", ".join(facts.sql_string(cls) for cls in _sql.NON_INTERACTIVE_BUCKET_CLASSES)
+        clauses.append(f"{alias}bucket_class NOT IN ({excluded})")
+    return clauses
 
 
-def _eval_sessions_exclusion(database: str, alias: str = "") -> str:
-    return (
-        f"({alias}harness, {alias}session_id) NOT IN ("
-        f"SELECT harness, session_id FROM {database}.tool_calls_snapshot "
-        "WHERE session_id != '' AND workdir != '' "
-        "GROUP BY harness, session_id "
-        f"HAVING min(match(workdir, '{findings.EVALUATION_PATH}')) = 1)"
-    )
+def _spawned_child_sessions_exclusion(alias: str = "") -> str:
+    return f"{alias}is_subagent = 0"
 
 
-def _spawned_child_sessions_exclusion(database: str) -> str:
-    child = (
-        "coalesce(nullIf(attrs_string['receiver_thread_id'], ''), attrs_string['target_thread_id'])"
-    )
-    return (
-        "(harness, session_id) NOT IN ("
-        f"SELECT harness, {child} AS child_session_id FROM {database}.logs "
-        "WHERE event_name = 'codex.agent_communication' AND attrs_string['kind'] = 'spawn' "
-        "AND attrs_string['sender_thread_id'] NOT IN ('', child_session_id) "
-        "AND child_session_id != '')"
-    )
+def _rollup_where(spec: _FilterSpec, *, days: int | None = None, alias: str = "") -> str:
+    span = spec.days if days is None else days
+    clauses = [
+        f"{alias}date >= toDate(now(), 'UTC') - INTERVAL {span} DAY",
+        _sql.harness_clause(spec.harness, spec.database, alias),
+        *_bucket_class_clauses(spec, alias=alias, require_clean_interactive=True),
+    ]
+    return " AND ".join(clauses)
 
 
-def _task_where(spec: _FilterSpec, *, ts_col: str = "start_ts", alias: str = "") -> str:
+def _task_where(
+    spec: _FilterSpec,
+    *,
+    ts_col: str = "start_ts",
+    alias: str = "",
+    structural_clean: bool = False,
+) -> str:
     clauses = [
         f"{alias}{ts_col} >= now() - INTERVAL {spec.days} DAY",
-        _harness_clause(spec.harness, spec.database, alias),
-        f"NOT match({alias}session_id, '{findings.AUTOMATED_TEST_SESSION}')",
-        _eval_sessions_exclusion(spec.database, alias),
+        _sql.harness_clause(spec.harness, spec.database, alias),
+        f"NOT match({alias}session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
+        _sql.eval_sessions_exclusion(spec.database, alias),
     ]
-    if spec.repo:
-        clauses.append(f"{alias}repo_key = {facts.sql_string(spec.repo)}")
+    if structural_clean:
+        clauses.append(f"{alias}is_structural_clean = 1")
+    clauses.extend(_bucket_class_clauses(spec, alias=alias, require_clean_interactive=True))
     if spec.model:
         clauses.append(f"{alias}model = {facts.sql_string(spec.model)}")
     return " AND ".join(clauses)
@@ -191,20 +184,19 @@ def _task_where(spec: _FilterSpec, *, ts_col: str = "start_ts", alias: str = "")
 def _tool_where(spec: _FilterSpec, *, alias: str = "") -> str:
     clauses = [
         f"{alias}ts >= now() - INTERVAL {spec.days} DAY",
-        _harness_clause(spec.harness, spec.database, alias),
-        f"NOT match({alias}session_id, '{findings.AUTOMATED_TEST_SESSION}')",
-        f"NOT match({alias}workdir, '{findings.EVALUATION_PATH}')",
+        _sql.harness_clause(spec.harness, spec.database, alias),
+        f"NOT match({alias}session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
+        f"NOT match({alias}workdir, '{project_buckets.EVALUATION_PATH}')",
+        *_bucket_class_clauses(spec, alias=alias),
     ]
-    if spec.repo:
-        clauses.append(f"{alias}repo_key = {facts.sql_string(spec.repo)}")
     return " AND ".join(clauses)
 
 
 def _model_call_where(days: int, *, harness: str, model: str, database: str) -> str:
     clauses = [
         f"ts >= now() - INTERVAL {days} DAY",
-        _harness_clause(harness, database),
-        f"NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')",
+        _sql.harness_clause(harness, database),
+        f"NOT match(session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
         "model != ''",
     ]
     if model:
@@ -213,215 +205,317 @@ def _model_call_where(days: int, *, harness: str, model: str, database: str) -> 
 
 
 def _summary_overview_sql(spec: _FilterSpec) -> str:
-    where = _task_where(spec)
     return f"""
 SELECT
-    count() AS tasks,
-    countIf(labelled = 1) AS labelled_tasks,
-    countIf(clean_completion = 1) AS clean_n,
-    countIf(clean_completion IS NOT NULL) AS clean_den,
-    countIf(corrected_next = 1) AS corrected_n,
-    countIf(corrected_next IS NOT NULL) AS corrected_den,
-    countIf(sentiment_next = 'frustrated') AS frustrated_n,
-    countIf(sentiment_next != '') AS frustrated_den,
-    countIf(proactive_gap_next >= 0.5) AS proactive_gap_n,
-    countIf(proactive_gap_next IS NOT NULL) AS proactive_gap_den,
-    countIf(edited_code = 1) AS edited_den,
-    countIf(edited_code = 1 AND verified_after_last_edit = 0) AS unverified_edit_n,
-    countIf(edited_code = 1 AND blind_edited_files > 0) AS blind_edit_n,
-    countIf(cache_cliff = 1) AS cache_cliff_n,
-    sum(duration_seconds) AS total_duration_s,
-    sum(post_first_error_s) AS wasted_post_error_s,
-    countIf(edited_code = 1 AND verified_after_last_edit = 0 AND corrected_next = 1)
-        AS unverified_corr_n,
-    countIf(edited_code = 1 AND verified_after_last_edit = 0 AND corrected_next IS NOT NULL)
-        AS unverified_corr_den,
-    countIf(edited_code = 1 AND verified_after_last_edit = 1 AND corrected_next = 1)
-        AS verified_corr_n,
-    countIf(edited_code = 1 AND verified_after_last_edit = 1 AND corrected_next IS NOT NULL)
-        AS verified_corr_den,
-    countIf(edited_code = 1 AND blind_edited_files > 0 AND corrected_next = 1) AS blind_corr_n,
-    countIf(edited_code = 1 AND blind_edited_files > 0 AND corrected_next IS NOT NULL)
-        AS blind_corr_den,
-    countIf(edited_code = 1 AND blind_edited_files = 0 AND corrected_next = 1) AS nonblind_corr_n,
-    countIf(edited_code = 1 AND blind_edited_files = 0 AND corrected_next IS NOT NULL)
-        AS nonblind_corr_den,
-    countIf(coalesce(peak_input_tokens, 0.0) >= 100000
-        AND correction_kind_next = 'ignored_instruction') AS high_ctx_ignored_n,
-    countIf(coalesce(peak_input_tokens, 0.0) >= 100000 AND corrected_next IS NOT NULL)
-        AS high_ctx_den,
-    countIf(peak_input_tokens IS NOT NULL AND peak_input_tokens < 100000
-        AND correction_kind_next = 'ignored_instruction') AS low_ctx_ignored_n,
-    countIf(peak_input_tokens IS NOT NULL AND peak_input_tokens < 100000
-        AND corrected_next IS NOT NULL) AS low_ctx_den,
-    countIf(cache_cliff = 1 AND corrected_next = 1) AS cliff_corr_n,
-    countIf(cache_cliff = 1 AND corrected_next IS NOT NULL) AS cliff_corr_den,
-    countIf(cache_cliff = 0 AND corrected_next = 1) AS nocliff_corr_n,
-    countIf(cache_cliff = 0 AND corrected_next IS NOT NULL) AS nocliff_corr_den,
-    countIf(is_structural_clean = 1) AS structural_clean_n,
-    countIf(is_clean_interactive = 1) AS clean_interactive_n,
-    countIf(friction_target_next = 'assistant') AS assistant_friction_n,
-    countIf(friction_target_next = 'environment_or_tooling') AS env_friction_n
-FROM {spec.database}.task_diagnostics_snapshot
-WHERE {where}
+    sum(r.tasks) AS tasks,
+    sum(r.sessions) AS sessions,
+    sum(r.structural_clean_tasks) AS structural_clean_tasks,
+    sumIf(r.tasks, r.is_clean_interactive = 1) AS clean_interactive_tasks,
+    sum(r.labelled_tasks) AS labelled_tasks,
+    sum(r.corrected_next_tasks) AS corrected_n,
+    sum(r.corrected_next_den) AS corrected_den,
+    sum(r.frustrated_next_tasks) AS frustrated_n,
+    sum(r.proactive_gap_next_tasks) AS proactive_gap_n,
+    sum(r.proactive_gap_next_den) AS proactive_gap_den,
+    sum(r.edited_source_tasks) AS edited_source_tasks,
+    sum(r.verified_tasks) AS verified_tasks,
+    sum(r.abandoned_red_verify_tasks) AS abandoned_red_verify_tasks,
+    sum(r.ended_on_failed_tool_tasks) AS ended_on_failed_tool_tasks,
+    sum(r.tool_calls) AS tool_calls,
+    sum(r.failed_tool_calls) AS failed_tool_calls,
+    sum(r.cache_cliff_tasks) AS cache_cliff_tasks,
+    sum(r.errored_tasks) AS errored_tasks,
+    sum(r.interrupted_tasks) AS interrupted_tasks,
+    sum(r.assistant_friction_next_tasks) AS assistant_friction_tasks,
+    sum(r.env_friction_next_tasks) AS env_friction_tasks,
+    sum(r.cost_usd) AS cost_usd,
+    sum(r.subagent_cost_usd) AS subagent_cost_usd,
+    sum(r.duration_seconds) AS total_duration_s,
+    sum(r.failure_recovery_seconds) AS failure_recovery_s
+FROM {spec.database}.daily_anchor_rollups AS r FINAL
+WHERE {_rollup_where(spec)}
 FORMAT JSONEachRow
 """
 
 
-def _summary_overview(row: dict[str, Any]) -> dict[str, Any]:
-    tasks = _as_int(row.get("tasks"))
-    labelled = _as_int(row.get("labelled_tasks"))
-    edited_den = _as_int(row.get("edited_den"))
-    total_dur = _as_float(row.get("total_duration_s")) or 0.0
-    wasted = _as_float(row.get("wasted_post_error_s")) or 0.0
-    proactive_den = _as_int(row.get("proactive_gap_den")) or tasks
+def _summary_harnesses_sql(spec: _FilterSpec) -> str:
+    return f"""
+SELECT
+    harness,
+    sum(tasks) AS tasks,
+    sum(sessions) AS sessions,
+    sum(edited_source_tasks) AS edited_source_tasks,
+    sum(verified_tasks) AS verified_tasks,
+    sum(tool_calls) AS tool_calls,
+    sum(failed_tool_calls) AS failed_tool_calls,
+    sum(corrected_next_tasks) AS corrected_n,
+    sum(corrected_next_den) AS corrected_den,
+    sum(cost_usd) AS cost_usd,
+    sum(duration_seconds) AS total_duration_s,
+    sum(failure_recovery_seconds) AS failure_recovery_s
+FROM {spec.database}.daily_anchor_rollups FINAL
+WHERE {_rollup_where(spec)} AND harness != ''
+GROUP BY harness
+ORDER BY tasks DESC, harness ASC
+FORMAT JSONEachRow
+"""
+
+
+def _summary_buckets_sql(spec: _FilterSpec) -> str:
+    return f"""
+SELECT
+    project_bucket,
+    bucket_class,
+    sum(tasks) AS tasks,
+    sum(sessions) AS sessions,
+    sum(edited_source_tasks) AS edited_source_tasks,
+    sum(verified_tasks) AS verified_tasks,
+    sum(tool_calls) AS tool_calls,
+    sum(failed_tool_calls) AS failed_tool_calls,
+    sum(corrected_next_tasks) AS corrected_n,
+    sum(corrected_next_den) AS corrected_den,
+    sum(frustrated_next_tasks) AS frustrated_n,
+    sum(cost_usd) AS cost_usd,
+    sum(duration_seconds) AS total_duration_s,
+    sum(failure_recovery_seconds) AS failure_recovery_s
+FROM {spec.database}.daily_anchor_rollups FINAL
+WHERE {_rollup_where(spec)} AND project_bucket != ''
+GROUP BY project_bucket, bucket_class
+ORDER BY cost_usd DESC, tasks DESC, project_bucket ASC
+LIMIT 25
+FORMAT JSONEachRow
+"""
+
+
+def _summary_bucket_daily_sql(spec: _FilterSpec) -> str:
+    trend_days = max(spec.days, _TREND_LOOKBACK_DAYS)
+    return f"""
+SELECT
+    toString(date) AS day,
+    project_bucket,
+    bucket_class,
+    sum(tasks) AS tasks,
+    sum(tool_calls) AS tool_calls,
+    sum(failed_tool_calls) AS failed_tool_calls
+FROM {spec.database}.daily_anchor_rollups FINAL
+WHERE {_rollup_where(spec, days=trend_days)} AND project_bucket != ''
+GROUP BY project_bucket, bucket_class, date
+ORDER BY project_bucket ASC, date ASC
+FORMAT JSONEachRow
+"""
+
+
+def _summary_overview(row: Mapping[str, Any]) -> dict[str, Any]:
+    tasks = _sql.as_int(row.get("tasks"))
+    labelled = _sql.as_int(row.get("labelled_tasks"))
+    edited_source = _sql.as_int(row.get("edited_source_tasks"))
+    verified = _sql.as_int(row.get("verified_tasks"))
+    unverified = max(0, edited_source - verified)
+    tool_calls = _sql.as_int(row.get("tool_calls"))
+    failed_tools = _sql.as_int(row.get("failed_tool_calls"))
+    corr_den = _sql.as_int(row.get("corrected_den"))
+    proactive_den = _sql.as_int(row.get("proactive_gap_den")) or tasks
+    total_dur = _sql.as_float(row.get("total_duration_s"))
+    recovery_s = _sql.as_float(row.get("failure_recovery_s"))
+    cost_usd = _sql.as_float(row.get("cost_usd"))
+    subagent_cost = _sql.as_float(row.get("subagent_cost_usd"))
     return {
         "tasks": tasks,
+        "sessions": _sql.as_int(row.get("sessions")),
+        "structural_clean_tasks": _sql.as_int(row.get("structural_clean_tasks")),
+        "clean_interactive_tasks": _sql.as_int(row.get("clean_interactive_tasks")),
         "labelled_tasks": labelled,
         "labelled_share_pct": _pct(labelled, tasks),
-        "clean_completion_pct": _pct(_as_int(row.get("clean_n")), _as_int(row.get("clean_den"))),
-        "corrected_pct": _pct(_as_int(row.get("corrected_n")), _as_int(row.get("corrected_den"))),
-        "frustrated_pct": _pct(
-            _as_int(row.get("frustrated_n")), _as_int(row.get("frustrated_den"))
-        ),
-        "proactive_gap_pct": _pct(_as_int(row.get("proactive_gap_n")), proactive_den),
-        "edited_tasks": edited_den,
-        "unverified_edit_pct": _pct(_as_int(row.get("unverified_edit_n")), edited_den),
-        "blind_edit_pct": _pct(_as_int(row.get("blind_edit_n")), edited_den),
-        "cache_cliff_pct": _pct(_as_int(row.get("cache_cliff_n")), tasks),
+        "corrected_pct": _pct(_sql.as_int(row.get("corrected_n")), corr_den),
+        "frustrated_pct": _pct(_sql.as_int(row.get("frustrated_n")), corr_den or labelled),
+        "proactive_gap_pct": _pct(_sql.as_int(row.get("proactive_gap_n")), proactive_den),
+        "edited_source_tasks": edited_source,
+        "verified_edit_pct": _pct(verified, edited_source),
+        "unverified_edit_pct": _pct(unverified, edited_source),
+        "abandoned_red_verify_tasks": _sql.as_int(row.get("abandoned_red_verify_tasks")),
+        "ended_on_failed_tool_tasks": _sql.as_int(row.get("ended_on_failed_tool_tasks")),
+        "tool_calls": tool_calls,
+        "failed_tool_calls": failed_tools,
+        "tool_failure_rate_pct": _pct(failed_tools, tool_calls),
+        "cache_cliff_pct": _pct(_sql.as_int(row.get("cache_cliff_tasks")), tasks),
+        "errored_tasks": _sql.as_int(row.get("errored_tasks")),
+        "interrupted_tasks": _sql.as_int(row.get("interrupted_tasks")),
+        "assistant_friction_tasks": _sql.as_int(row.get("assistant_friction_tasks")),
+        "environment_friction_tasks": _sql.as_int(row.get("env_friction_tasks")),
+        "cost_usd": round(cost_usd, 4),
+        "subagent_cost_usd": round(subagent_cost, 4),
         "total_duration_s": round(total_dur, 2),
-        "wasted_post_error_s": round(wasted, 2),
-        "wasted_post_error_share_pct": _pct(wasted, total_dur),
-        "structural_clean_tasks": _as_int(row.get("structural_clean_n")),
-        "clean_interactive_tasks": _as_int(row.get("clean_interactive_n")),
-        "assistant_friction_tasks": _as_int(row.get("assistant_friction_n")),
-        "environment_friction_tasks": _as_int(row.get("env_friction_n")),
+        "failure_recovery_s": round(recovery_s, 2),
+        "failure_recovery_share_pct": _pct(recovery_s, total_dur),
     }
 
 
-def _rate_highlight(
-    row: dict[str, Any],
-    keys: tuple[str, str, str, str],
-    template: str,
-) -> str | None:
-    comp = diagnose_stats.rate_comparison(
-        _as_int(row.get(keys[0])),
-        _as_int(row.get(keys[1])),
-        _as_int(row.get(keys[2])),
-        _as_int(row.get(keys[3])),
-        min_n=diagnose_stats.MIN_RATE_N,
+def _compute_bucket_trends(
+    daily_rows: Sequence[Mapping[str, Any]],
+) -> tuple[dict[tuple[str, str], dict[str, Any]], list[dict[str, Any]]]:
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in daily_rows:
+        bucket = str(row.get("project_bucket", ""))
+        bclass = str(row.get("bucket_class", ""))
+        day = str(row.get("day", ""))
+        if not bucket or not day:
+            continue
+        grouped[bucket, bclass].append({
+            "date": day,
+            "tasks": _sql.as_int(row.get("tasks")),
+            "numerator": _sql.as_int(row.get("failed_tool_calls")),
+            "denominator": _sql.as_int(row.get("tool_calls")),
+        })
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    ordered_list: list[dict[str, Any]] = []
+    for (bucket, bclass), points in grouped.items():
+        gate = trends.classify_trend(points, metric_kind="rate", lower_is_better=True)
+        entry = {
+            "project_bucket": bucket,
+            "bucket_class": bclass,
+            "trend_state": gate["trend_state"],
+            "priority_route": gate["priority_route"],
+            "active_days": gate["active_days"],
+            "total_tasks": gate["total_tasks"],
+            "recent_failure_rate": gate["recent_rate"],
+            "prior_failure_rate": gate["prior_rate"],
+            "rate_ratio": gate["rate_ratio"],
+        }
+        by_key[bucket, bclass] = entry
+        ordered_list.append(entry)
+    ordered_list.sort(
+        key=lambda item: (
+            _TREND_STATE_ORDER.get(str(item["trend_state"]), 99),
+            -_sql.as_int(item["total_tasks"]),
+            str(item["project_bucket"]),
+        )
     )
-    delta = comp["delta_pp"]
-    if comp["significant"] and delta is not None and delta > 0:
-        return template.format(delta=delta, n=_as_int(row.get(keys[1])))
-    return None
+    return by_key, ordered_list
+
+
+def _format_harness_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    edited = _sql.as_int(row.get("edited_source_tasks"))
+    tool_calls = _sql.as_int(row.get("tool_calls"))
+    return {
+        "harness": str(row["harness"]),
+        "tasks": _sql.as_int(row.get("tasks")),
+        "sessions": _sql.as_int(row.get("sessions")),
+        "edited_source_tasks": edited,
+        "verified_edit_pct": _pct(_sql.as_int(row.get("verified_tasks")), edited),
+        "tool_failure_rate_pct": _pct(_sql.as_int(row.get("failed_tool_calls")), tool_calls),
+        "corrected_pct": _pct(
+            _sql.as_int(row.get("corrected_n")), _sql.as_int(row.get("corrected_den"))
+        ),
+        "cost_usd": round(_sql.as_float(row.get("cost_usd")), 4),
+        "total_duration_s": round(_sql.as_float(row.get("total_duration_s")), 2),
+        "failure_recovery_s": round(_sql.as_float(row.get("failure_recovery_s")), 2),
+    }
+
+
+def _format_bucket_row(
+    row: Mapping[str, Any],
+    trends_by_key: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> dict[str, Any]:
+    bucket = str(row["project_bucket"])
+    bclass = str(row.get("bucket_class", ""))
+    edited = _sql.as_int(row.get("edited_source_tasks"))
+    tool_calls = _sql.as_int(row.get("tool_calls"))
+    corr_den = _sql.as_int(row.get("corrected_den"))
+    trend = trends_by_key.get((bucket, bclass))
+    return {
+        "project_bucket": bucket,
+        "bucket_class": bclass,
+        "tasks": _sql.as_int(row.get("tasks")),
+        "sessions": _sql.as_int(row.get("sessions")),
+        "edited_source_tasks": edited,
+        "verified_edit_pct": _pct(_sql.as_int(row.get("verified_tasks")), edited),
+        "tool_failure_rate_pct": _pct(_sql.as_int(row.get("failed_tool_calls")), tool_calls),
+        "corrected_pct": _pct(_sql.as_int(row.get("corrected_n")), corr_den),
+        "frustrated_pct": _pct(_sql.as_int(row.get("frustrated_n")), corr_den),
+        "cost_usd": round(_sql.as_float(row.get("cost_usd")), 4),
+        "total_duration_s": round(_sql.as_float(row.get("total_duration_s")), 2),
+        "failure_recovery_s": round(_sql.as_float(row.get("failure_recovery_s")), 2),
+        "trend_state": str(trend["trend_state"]) if trend else "insufficient_history",
+        "priority_route": str(trend["priority_route"]) if trend else "hold_low_n",
+        "rate_ratio": trend["rate_ratio"] if trend else None,
+    }
 
 
 def _summary_highlights(
-    row: dict[str, Any], overview: dict[str, Any], drift_alerts: list[dict[str, Any]]
+    overview: Mapping[str, Any],
+    bucket_trends: Sequence[Mapping[str, Any]],
+    drift_alerts: Sequence[Mapping[str, Any]],
+    stop_hook_side_channel: Mapping[str, Any],
 ) -> list[str]:
     highlights: list[str] = []
-    rate_checks = (
-        (
-            ("unverified_corr_n", "unverified_corr_den", "verified_corr_n", "verified_corr_den"),
-            "Unverified edits correlate with +{delta}pp higher user corrections (n={n})",
-        ),
-        (
-            ("blind_corr_n", "blind_corr_den", "nonblind_corr_n", "nonblind_corr_den"),
-            "Blind edits correlate with +{delta}pp higher user corrections (n={n})",
-        ),
-        (
-            ("cliff_corr_n", "cliff_corr_den", "nocliff_corr_n", "nocliff_corr_den"),
-            "Cache cliffs correlate with +{delta}pp higher user corrections (n={n})",
-        ),
-    )
-    for keys, template in rate_checks:
-        note = _rate_highlight(row, keys, template)
-        if note is not None:
-            highlights.append(note)
-    ctx_comp = diagnose_stats.rate_comparison(
-        _as_int(row.get("high_ctx_ignored_n")),
-        _as_int(row.get("high_ctx_den")),
-        _as_int(row.get("low_ctx_ignored_n")),
-        _as_int(row.get("low_ctx_den")),
-        min_n=diagnose_stats.MIN_RATE_N,
-    )
-    if (
-        ctx_comp["significant"]
-        and ctx_comp["recent_rate"] is not None
-        and ctx_comp["baseline_rate"]
-        and ctx_comp["recent_rate"] / ctx_comp["baseline_rate"] >= 1.5
-    ):
-        ratio = round(ctx_comp["recent_rate"] / ctx_comp["baseline_rate"], 2)
+    min_n = diagnose_stats.MIN_RATE_N
+    unverified = overview["unverified_edit_pct"]
+    if overview["edited_source_tasks"] >= min_n and unverified is not None and unverified >= 25.0:
         highlights.append(
-            f"Context >= 100k tokens lifts ignored_instruction corrections by {ratio}x "
-            f"(n={_as_int(row.get('high_ctx_den'))})"
+            f"Unverified source edits account for {unverified}% of edited tasks "
+            f"(n={overview['edited_source_tasks']})"
         )
-    wasted_share = overview["wasted_post_error_share_pct"]
-    if (
-        overview["tasks"] >= diagnose_stats.MIN_RATE_N
-        and wasted_share is not None
-        and wasted_share >= 15.0
-    ):
+    tool_fail = overview["tool_failure_rate_pct"]
+    if overview["tool_calls"] >= min_n and tool_fail is not None and tool_fail >= 15.0:
         highlights.append(
-            f"Post-error recovery consumes {wasted_share}% of task wall time "
-            f"({overview['wasted_post_error_s']}s across n={overview['tasks']})"
+            f"Tool failures affect {tool_fail}% of tool calls (n={overview['tool_calls']})"
         )
+    recovery_share = overview["failure_recovery_share_pct"]
+    if overview["tasks"] >= min_n and recovery_share is not None and recovery_share >= 15.0:
+        highlights.append(
+            f"Failure recovery consumes {recovery_share}% of task wall time "
+            f"({overview['failure_recovery_s']}s across n={overview['tasks']})"
+        )
+    for item in bucket_trends:
+        if item["trend_state"] in ("worsening_emerging", "episodic_spike"):
+            highlights.append(
+                f"Bucket {item['project_bucket']} ({item['bucket_class']}): "
+                f"{item['trend_state']} (route={item['priority_route']}, n={item['total_tasks']})"
+            )
     for alert in drift_alerts[:5]:
-        signals = ", ".join(s["metric"] for s in alert["triggered_signals"][:3])
+        features = ", ".join(alert.get("dominant_features", ())[:3])
         highlights.append(
-            f"Model {alert['model']} ({alert['harness']}): {alert['status']}"
-            + (f" on {signals}" if signals else "")
+            f"PCA Q + MEWMA drift on {alert['model']} ({alert['harness']})"
+            + (f" driven by {features}" if features else "")
+        )
+    if stop_hook_side_channel.get("may_confound_model_latency"):
+        highlights.append(
+            "Stop-hook side-channel latency shifted upward and may confound model latency"
         )
     return highlights
 
 
-def summary(
+def summary(  # noqa: PLR0913
     run: facts.SqlRunner,
     *,
     days: int = 30,
     harness: str = "",
-    repo: str = "",
+    bucket: str = "",
+    bucket_class: str = "",
+    include_all_classes: bool = False,
     database: str = facts.DATABASE,
 ) -> dict[str, Any]:
-    """High-level diagnostic summary with archetypes, errors, repos, drift alerts, highlights."""
-    db = _validate_db(database)
+    """Rollup-backed diagnostic summary with AE-19 bucket trends and PCA Q + MEWMA drift alerts."""
+    db = _sql.validate_db(database)
     spec = _FilterSpec(
-        days=_validate_positive("days", days), harness=harness, repo=repo, database=db
+        days=_sql.validate_positive("days", days),
+        harness=harness,
+        bucket=bucket,
+        bucket_class=_validate_bucket_class(bucket_class),
+        include_all_classes=include_all_classes,
+        database=db,
     )
-    where = _task_where(spec)
-    overview_rows = _query_rows(run, _summary_overview_sql(spec))
-    overview_raw = overview_rows[0] if overview_rows else {}
-    overview = _summary_overview(overview_raw)
-    total_tasks = overview["tasks"]
-
-    archetype_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    if(archetype = '', 'unknown', archetype) AS archetype,
-    count() AS tasks,
-    sum(duration_seconds) AS duration_s,
-    sum(post_first_error_s) AS wasted_post_error_s
-FROM {db}.task_diagnostics_snapshot
-WHERE {where}
-GROUP BY archetype
-ORDER BY tasks DESC, archetype ASC
-FORMAT JSONEachRow
-""",
+    overview_rows = _sql.query_rows(run, _summary_overview_sql(spec))
+    overview = _summary_overview(overview_rows[0] if overview_rows else {})
+    harnesses = [_format_harness_row(r) for r in _sql.query_rows(run, _summary_harnesses_sql(spec))]
+    trends_by_key, bucket_trends = _compute_bucket_trends(
+        _sql.query_rows(run, _summary_bucket_daily_sql(spec))
     )
-    archetypes = [
-        {
-            "archetype": str(r["archetype"]),
-            "tasks": _as_int(r.get("tasks")),
-            "share_pct": _pct(_as_int(r.get("tasks")), total_tasks),
-            "duration_s": round(_as_float(r.get("duration_s")) or 0.0, 2),
-            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
-        }
-        for r in archetype_rows
+    top_buckets = [
+        _format_bucket_row(r, trends_by_key)
+        for r in _sql.query_rows(run, _summary_buckets_sql(spec))
     ]
-
-    error_rows = _query_rows(
+    error_rows = _sql.query_rows(
         run,
         f"""
 SELECT
@@ -440,73 +534,40 @@ FORMAT JSONEachRow
     top_error_categories = [
         {
             "error_category": str(r["error_category"]),
-            "calls": _as_int(r.get("calls")),
-            "tasks": _as_int(r.get("tasks")),
-            "sessions": _as_int(r.get("sessions")),
+            "calls": _sql.as_int(r.get("calls")),
+            "tasks": _sql.as_int(r.get("tasks")),
+            "sessions": _sql.as_int(r.get("sessions")),
         }
         for r in error_rows
     ]
-
-    repo_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    repo_key,
-    anyIf(project_bucket, project_bucket != '') AS project_bucket,
-    anyIf(bucket_class, bucket_class != '') AS bucket_class,
-    count() AS tasks,
-    countIf(corrected_next = 1) AS corrected_n,
-    countIf(corrected_next IS NOT NULL) AS corrected_den,
-    countIf(sentiment_next = 'frustrated') AS frustrated_n,
-    countIf(sentiment_next != '') AS frustrated_den,
-    sum(post_first_error_s) AS wasted_post_error_s,
-    sum(duration_seconds) AS total_duration_s
-FROM {db}.task_diagnostics_snapshot
-WHERE {where} AND repo_key != ''
-GROUP BY repo_key
-ORDER BY wasted_post_error_s DESC, tasks DESC, repo_key ASC
-LIMIT 15
-FORMAT JSONEachRow
-""",
+    drift_cfg = _DriftSpec(
+        database=db,
+        baseline_days=45,
+        recent_days=14,
+        harness=harness,
+        bucket=bucket,
+        bucket_class=spec.bucket_class,
+        include_all_classes=include_all_classes,
     )
-    top_repos = [
-        {
-            "repo_key": str(r["repo_key"]),
-            "project_bucket": str(r.get("project_bucket", "")),
-            "bucket_class": str(r.get("bucket_class", "")),
-            "tasks": _as_int(r.get("tasks")),
-            "corrected_pct": _pct(_as_int(r.get("corrected_n")), _as_int(r.get("corrected_den"))),
-            "frustrated_pct": _pct(
-                _as_int(r.get("frustrated_n")), _as_int(r.get("frustrated_den"))
-            ),
-            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
-            "total_duration_s": round(_as_float(r.get("total_duration_s")) or 0.0, 2),
-        }
-        for r in repo_rows
-    ]
-
-    drift_scan = drift(run, harness=harness, baseline_days=45, recent_days=14, database=db)
-    drift_alerts = [
-        {
-            "model": m["model"],
-            "harness": m["harness"],
-            "status": m["status"],
-            "triggered_signals": m["triggered_signals"],
-            "sample_counts": m["sample_counts"],
-        }
-        for m in drift_scan["models"]
-        if m["status"] not in ("stable", "insufficient_data")
-    ]
-
+    _, drift_alerts, stop_hook_side_channel = _multivariate_drift_scan(run, drift_cfg)
     return {
         "window_days": spec.days,
-        "filters": {"harness": harness, "repo": repo},
+        "filters": {
+            "harness": harness,
+            "bucket": bucket,
+            "bucket_class": spec.bucket_class,
+            "include_all_classes": include_all_classes,
+        },
         "overview": overview,
-        "archetypes": archetypes,
+        "harnesses": harnesses,
+        "top_buckets": top_buckets,
+        "bucket_trends": bucket_trends,
         "top_error_categories": top_error_categories,
-        "top_repos": top_repos,
         "drift_alerts": drift_alerts,
-        "highlights": _summary_highlights(overview_raw, overview, drift_alerts),
+        "stop_hook_side_channel": stop_hook_side_channel,
+        "highlights": _summary_highlights(
+            overview, bucket_trends, drift_alerts, stop_hook_side_channel
+        ),
     }
 
 
@@ -516,20 +577,27 @@ def _drift_group_cols(by_effort: bool) -> tuple[str, str]:
     return ("model, harness, '' AS effort", "model, harness")
 
 
-def _drift_task_strata_sql(cfg: _DriftSpec) -> str:
-    spec = _FilterSpec(
-        days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
+def _drift_filter_spec(cfg: _DriftSpec) -> _FilterSpec:
+    return _FilterSpec(
+        days=cfg.total_days,
+        harness=cfg.harness,
+        bucket=cfg.bucket,
+        bucket_class=cfg.bucket_class,
+        include_all_classes=cfg.include_all_classes,
+        model=cfg.model,
+        database=cfg.database,
     )
+
+
+def _drift_task_strata_sql(cfg: _DriftSpec) -> str:
     select_cols, group_cols = _drift_group_cols(cfg.by_effort)
-    where = _task_where(spec) + " AND model != ''"
+    where = _task_where(_drift_filter_spec(cfg), structural_clean=True) + " AND model != ''"
     return f"""
 SELECT
     {select_cols},
     if(task_type = '', 'unlabelled', task_type) AS task_type,
     if(start_ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
     count() AS tasks,
-    countIf(clean_completion = 1) AS clean_n,
-    countIf(clean_completion IS NOT NULL) AS clean_den,
     countIf(corrected_next = 1) AS corrected_n,
     countIf(corrected_next IS NOT NULL) AS corrected_den,
     countIf(sentiment_next = 'frustrated') AS frustrated_n,
@@ -587,11 +655,8 @@ FORMAT JSONEachRow
 
 
 def _drift_daily_tasks_sql(cfg: _DriftSpec) -> str:
-    spec = _FilterSpec(
-        days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
-    )
     select_cols, group_cols = _drift_group_cols(cfg.by_effort)
-    where = _task_where(spec) + " AND model != ''"
+    where = _task_where(_drift_filter_spec(cfg), structural_clean=True) + " AND model != ''"
     return f"""
 SELECT
     toString(toDate(start_ts)) AS day,
@@ -651,8 +716,8 @@ def _build_rate_strata(
     for task_type, windows in sorted(by_task_type.items()):
         rec = windows.get("recent", {})
         base = windows.get("baseline", {})
-        rn, rd = _as_int(rec.get(n_key)), _as_int(rec.get(den_key))
-        bn, bd = _as_int(base.get(n_key)), _as_int(base.get(den_key))
+        rn, rd = _sql.as_int(rec.get(n_key)), _sql.as_int(rec.get(den_key))
+        bn, bd = _sql.as_int(base.get(n_key)), _sql.as_int(base.get(den_key))
         tot_rn += rn
         tot_rd += rd
         tot_bn += bn
@@ -676,10 +741,10 @@ def _build_median_strata(
         base = windows.get("baseline", {})
         strata.append({
             "task_type": task_type,
-            "recent_median": _as_float(rec.get(med_key)),
-            "recent_den": _as_int(rec.get(den_key)),
-            "base_median": _as_float(base.get(med_key)),
-            "base_den": _as_int(base.get(den_key)),
+            "recent_median": _sql.as_opt_float(rec.get(med_key)),
+            "recent_den": _sql.as_int(rec.get(den_key)),
+            "base_median": _sql.as_opt_float(base.get(med_key)),
+            "base_den": _sql.as_int(base.get(den_key)),
         })
     return strata
 
@@ -708,16 +773,18 @@ def _drift_metrics_bundle(
     rec_calls = call_windows.get("recent", {})
     base_calls = call_windows.get("baseline", {})
     sections["operational"]["ttft_p50"] = _scalar_delta(
-        _as_float(rec_calls.get("ttft_p50")), _as_float(base_calls.get("ttft_p50"))
+        _sql.as_opt_float(rec_calls.get("ttft_p50")),
+        _sql.as_opt_float(base_calls.get("ttft_p50")),
     )
     sections["operational"]["output_rate"] = _scalar_delta(
-        _as_float(rec_calls.get("output_rate")), _as_float(base_calls.get("output_rate"))
+        _sql.as_opt_float(rec_calls.get("output_rate")),
+        _sql.as_opt_float(base_calls.get("output_rate")),
     )
     sections["operational"]["call_error_rate"] = diagnose_stats.rate_comparison(
-        _as_int(rec_calls.get("failed_calls")),
-        _as_int(rec_calls.get("calls")),
-        _as_int(base_calls.get("failed_calls")),
-        _as_int(base_calls.get("calls")),
+        _sql.as_int(rec_calls.get("failed_calls")),
+        _sql.as_int(rec_calls.get("calls")),
+        _sql.as_int(base_calls.get("failed_calls")),
+        _sql.as_int(base_calls.get("calls")),
     )
     watch_signals: list[dict[str, Any]] = []
     for section, metric, n_key, den_key, adverse in _DRIFT_RATE_SPECS:
@@ -754,12 +821,13 @@ def _drift_control_charts(
         base_vals = [
             val
             for r in rows
-            if r.get("window") == "baseline" and (val := _as_float(r.get(metric))) is not None
+            if r.get("window") == "baseline"
+            and (val := _sql.as_opt_float(r.get(metric))) is not None
         ]
         rec_series = [
             (str(r["day"]), val)
             for r in rows
-            if r.get("window") == "recent" and (val := _as_float(r.get(metric))) is not None
+            if r.get("window") == "recent" and (val := _sql.as_opt_float(r.get(metric))) is not None
         ]
         mean, std = diagnose_stats.baseline_stats(base_vals)
         cusum = diagnose_stats.cusum_detect(rec_series, baseline_mean=mean, baseline_std=std)
@@ -791,21 +859,29 @@ def _drift_control_charts(
     return charts, cusum_hits, ewma_hits
 
 
+@dataclass(frozen=True)
+class _DriftHits:
+    pca: list[dict[str, Any]]
+    cusum: list[dict[str, Any]]
+    ewma: list[dict[str, Any]]
+    watch: list[dict[str, Any]]
+
+
 def _drift_status(
     baseline_tasks: int,
     recent_tasks: int,
-    cusum_hits: list[dict[str, Any]],
-    ewma_hits: list[dict[str, Any]],
-    watch_hits: list[dict[str, Any]],
+    hits: _DriftHits,
 ) -> tuple[str, list[dict[str, Any]]]:
+    triggered = [*hits.pca, *hits.cusum, *hits.ewma, *hits.watch]
+    if hits.pca:
+        return ("multivariate_drift", triggered)
     if baseline_tasks < diagnose_stats.MIN_RATE_N or recent_tasks < diagnose_stats.MIN_RATE_N:
         return ("insufficient_data", [])
-    triggered = [*cusum_hits, *ewma_hits, *watch_hits]
-    if cusum_hits:
+    if hits.cusum:
         return ("step_regression", triggered)
-    if ewma_hits:
+    if hits.ewma:
         return ("gradual_erosion", triggered)
-    if watch_hits:
+    if hits.watch:
         return ("watch", triggered)
     return ("stable", [])
 
@@ -848,22 +924,57 @@ def _index_drift_rows(
     )
 
 
+def _matching_pca_signals(
+    key: tuple[str, str, str],
+    mv_alerts: Sequence[Mapping[str, Any]],
+    *,
+    by_effort: bool,
+) -> list[dict[str, Any]]:
+    m_name, h_name, effort_val = key
+    hits: list[dict[str, Any]] = []
+    for alert in mv_alerts:
+        if alert["model"] != m_name or alert["harness"] != h_name:
+            continue
+        if by_effort and alert["effort"] != effort_val:
+            continue
+        features = list(alert.get("dominant_features", ()))
+        hits.append({
+            "metric": ", ".join(features) or "multivariate",
+            "detector": "pca_q_mewma",
+            "effort": alert["effort"],
+            "service_tier": alert["service_tier"],
+            "dominant_features": features,
+            "first_alert_index": alert["first_alert_index"],
+        })
+    return hits
+
+
 def _build_drift_entry(
     key: tuple[str, str, str],
     index: _DriftIndex,
+    mv_alerts: Sequence[Mapping[str, Any]],
     *,
     by_effort: bool,
 ) -> dict[str, Any]:
     m_name, h_name, effort_val = key
     by_type = index.cohorts[key]
     call_windows = index.calls_by_mh.get((m_name, h_name), {})
-    base_tasks = sum(_as_int(w.get("baseline", {}).get("tasks")) for w in by_type.values())
-    rec_tasks = sum(_as_int(w.get("recent", {}).get("tasks")) for w in by_type.values())
+    base_tasks = sum(_sql.as_int(w.get("baseline", {}).get("tasks")) for w in by_type.values())
+    rec_tasks = sum(_sql.as_int(w.get("recent", {}).get("tasks")) for w in by_type.values())
     metrics, watch_hits = _drift_metrics_bundle(by_type, call_windows)
     charts, cusum_hits, ewma_hits = _drift_control_charts(
         index.daily_tasks.get(key, []), index.daily_calls.get((m_name, h_name), [])
     )
-    status, triggered = _drift_status(base_tasks, rec_tasks, cusum_hits, ewma_hits, watch_hits)
+    status, triggered = _drift_status(
+        base_tasks,
+        rec_tasks,
+        _DriftHits(
+            pca=_matching_pca_signals(key, mv_alerts, by_effort=by_effort),
+            cusum=cusum_hits,
+            ewma=ewma_hits,
+            watch=watch_hits,
+        ),
+    )
     entry: dict[str, Any] = {
         "model": m_name,
         "harness": h_name,
@@ -872,8 +983,8 @@ def _build_drift_entry(
         "sample_counts": {
             "baseline_tasks": base_tasks,
             "recent_tasks": rec_tasks,
-            "baseline_calls": _as_int(call_windows.get("baseline", {}).get("calls")),
-            "recent_calls": _as_int(call_windows.get("recent", {}).get("calls")),
+            "baseline_calls": _sql.as_int(call_windows.get("baseline", {}).get("calls")),
+            "recent_calls": _sql.as_int(call_windows.get("recent", {}).get("calls")),
         },
         "metrics": metrics,
         "control_charts": charts,
@@ -883,28 +994,11 @@ def _build_drift_entry(
     return entry
 
 
-_PCA_FEATURE_NAMES: tuple[str, ...] = (
-    "duration_seconds",
-    "model_steps",
-    "tool_calls",
-    "failed_tool_calls",
-    "reasoning_per_step",
-    "min_cache_rate",
-    "peak_input_tokens",
-    "cost_usd",
-)
-_MULTIVARIATE_ROWS_PER_WINDOW = 5_000
-_STOP_HOOK_ROWS_PER_WINDOW = 10_000
-
-
 def _drift_multivariate_tasks_sql(cfg: _DriftSpec) -> str:
-    spec = _FilterSpec(
-        days=cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
-    )
     where = (
-        _task_where(spec)
-        + " AND model != '' AND is_structural_clean = 1 AND "
-        + _spawned_child_sessions_exclusion(cfg.database)
+        _task_where(_drift_filter_spec(cfg), structural_clean=True)
+        + " AND model != '' AND "
+        + _spawned_child_sessions_exclusion()
     )
     cohort = "harness, model, effort, service_tier, drift_window"
     return f"""
@@ -970,8 +1064,8 @@ FROM (
         ) AS latency_ms
     FROM {cfg.database}.hook_rows
     WHERE ts >= now() - INTERVAL {cfg.total_days} DAY
-        AND {_harness_clause(cfg.harness, cfg.database)}
-        AND NOT match(session_id, '{findings.AUTOMATED_TEST_SESSION}')
+        AND {_sql.harness_clause(cfg.harness, cfg.database)}
+        AND NOT match(session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')
         AND event_type = 'turn_stop'
         AND (
             mapContains(attrs_number, 'latency_ms')
@@ -988,7 +1082,7 @@ FORMAT JSONEachRow
 def _feature_vector(row: Mapping[str, Any]) -> list[float] | None:
     vec: list[float] = []
     for name in _PCA_FEATURE_NAMES:
-        val = _as_float(row.get(name))
+        val = _sql.as_opt_float(row.get(name))
         if val is None:
             return None
         vec.append(val)
@@ -1014,7 +1108,7 @@ def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[st
             str(row.get("service_tier", "")),
         )
         grouped[key][window].append(vec)
-        totals[*key, window] = _as_int(row.get("window_total"))
+        totals[*key, window] = _sql.as_int(row.get("window_total"))
     results: list[dict[str, Any]] = []
     for key in sorted(grouped):
         h_name, m_name, effort_val, tier_val = key
@@ -1045,11 +1139,30 @@ def _build_multivariate_drift(rows: Sequence[Mapping[str, Any]]) -> list[dict[st
     return results
 
 
+def _multivariate_alerts(multivariate: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "detector": "pca_q_mewma",
+            "harness": str(entry["harness"]),
+            "model": str(entry["model"]),
+            "effort": str(entry["effort"]),
+            "service_tier": str(entry["service_tier"]),
+            "status": str(entry["status"]),
+            "dominant_features": list(entry["dominant_features"]),
+            "baseline_n": _sql.as_int(entry["baseline_n"]),
+            "observed_n": _sql.as_int(entry["observed_n"]),
+            "first_alert_index": entry["first_alert_index"],
+        }
+        for entry in multivariate
+        if entry.get("triggered")
+    ]
+
+
 def _build_stop_hook_side_channel(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     baseline_ms: list[float] = []
     observed_ms: list[float] = []
     for row in rows:
-        latency = _as_float(row.get("latency_ms"))
+        latency = _sql.as_opt_float(row.get("latency_ms"))
         if latency is None:
             continue
         window = str(row.get("window", ""))
@@ -1060,738 +1173,70 @@ def _build_stop_hook_side_channel(rows: Sequence[Mapping[str, Any]]) -> dict[str
     return diagnose_stats.stop_hook_side_channel(baseline_ms, observed_ms)
 
 
+def _multivariate_drift_scan(
+    run: facts.SqlRunner,
+    cfg: _DriftSpec,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    mv_rows = _sql.query_rows(run, _drift_multivariate_tasks_sql(cfg))
+    stop_hook_rows = _sql.query_rows(run, _drift_stop_hook_sql(cfg))
+    multivariate = _build_multivariate_drift(mv_rows)
+    return (
+        multivariate,
+        _multivariate_alerts(multivariate),
+        _build_stop_hook_side_channel(stop_hook_rows),
+    )
+
+
 def drift(  # noqa: PLR0913
     run: facts.SqlRunner,
     *,
     model: str = "",
     harness: str = "",
+    bucket: str = "",
+    bucket_class: str = "",
+    include_all_classes: bool = False,
     baseline_days: int = 60,
     recent_days: int = 14,
     by_effort: bool = False,
     database: str = facts.DATABASE,
 ) -> dict[str, Any]:
-    """Mix-adjusted drift detector with CUSUM, EWMA, PCA Q + MEWMA, and Stop-hook side-channel."""
+    """PCA Q + MEWMA and Stop-hook drift detector with mix-adjusted structural-clean breakdown."""
     cfg = _DriftSpec(
-        database=_validate_db(database),
-        baseline_days=_validate_positive("baseline_days", baseline_days),
-        recent_days=_validate_positive("recent_days", recent_days),
+        database=_sql.validate_db(database),
+        baseline_days=_sql.validate_positive("baseline_days", baseline_days),
+        recent_days=_sql.validate_positive("recent_days", recent_days),
         model=model,
         harness=harness,
+        bucket=bucket,
+        bucket_class=_validate_bucket_class(bucket_class),
+        include_all_classes=include_all_classes,
         by_effort=by_effort,
     )
+    multivariate, alerts, stop_hook_side_channel = _multivariate_drift_scan(run, cfg)
     index = _index_drift_rows(
-        _query_rows(run, _drift_task_strata_sql(cfg)),
-        _query_rows(run, _drift_calls_sql(cfg)),
-        _query_rows(run, _drift_daily_tasks_sql(cfg)),
-        _query_rows(run, _drift_daily_calls_sql(cfg)),
+        _sql.query_rows(run, _drift_task_strata_sql(cfg)),
+        _sql.query_rows(run, _drift_calls_sql(cfg)),
+        _sql.query_rows(run, _drift_daily_tasks_sql(cfg)),
+        _sql.query_rows(run, _drift_daily_calls_sql(cfg)),
     )
     models_out = [
-        _build_drift_entry(key, index, by_effort=by_effort) for key in sorted(index.cohorts)
+        _build_drift_entry(key, index, alerts, by_effort=by_effort) for key in sorted(index.cohorts)
     ]
-    mv_rows = _query_rows(run, _drift_multivariate_tasks_sql(cfg))
-    stop_hook_rows = _query_rows(run, _drift_stop_hook_sql(cfg))
     return {
+        "primary_detector": "pca_q_mewma",
         "windows": {"baseline_days": cfg.baseline_days, "recent_days": cfg.recent_days},
-        "filters": {"model": model, "harness": harness, "by_effort": by_effort},
-        "models": models_out,
-        "multivariate_drift": _build_multivariate_drift(mv_rows),
-        "stop_hook_side_channel": _build_stop_hook_side_channel(stop_hook_rows),
-    }
-
-
-def _friction_lifts_sql(spec: _FilterSpec) -> str:
-    where = _task_where(spec)
-    return f"""
-WITH scoped AS (
-    SELECT * FROM {spec.database}.task_diagnostics_snapshot WHERE {where}
-)
-SELECT 'overall' AS dimension, 'all' AS bucket, count() AS tasks,
-    countIf(corrected_next = 1) AS corr_n, countIf(corrected_next IS NOT NULL) AS corr_den,
-    countIf(sentiment_next = 'frustrated') AS frust_n, countIf(sentiment_next != '') AS frust_den
-FROM scoped
-UNION ALL
-SELECT 'overall' AS dimension, 'edited' AS bucket, count() AS tasks,
-    countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE edited_code = 1
-UNION ALL
-SELECT 'context_bucket' AS dimension,
-    multiIf(
-        peak_input_tokens < 30000, '<30k',
-        peak_input_tokens < 80000, '30k-80k',
-        peak_input_tokens < 150000, '80k-150k',
-        '>=150k'
-    ) AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE peak_input_tokens IS NOT NULL GROUP BY bucket
-UNION ALL
-SELECT 'turn_bucket' AS dimension,
-    multiIf(turn_index <= 3, '1-3', turn_index <= 7, '4-7', '8+') AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped GROUP BY bucket
-UNION ALL
-SELECT 'prompt_length_bucket' AS dimension,
-    multiIf(prompt_length < 80, '<80', prompt_length < 300, '80-300', '300+') AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE labelled = 1 GROUP BY bucket
-UNION ALL
-SELECT 'discipline' AS dimension,
-    if(verified_after_last_edit = 1, 'verified_after_last_edit:yes', 'verified_after_last_edit:no')
-        AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE edited_code = 1 GROUP BY bucket
-UNION ALL
-SELECT 'discipline' AS dimension,
-    if(blind_edited_files > 0, 'blind_edit:yes', 'blind_edit:no') AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE edited_code = 1 GROUP BY bucket
-UNION ALL
-SELECT 'discipline' AS dimension,
-    if(cache_cliff = 1, 'cache_cliff:yes', 'cache_cliff:no') AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped GROUP BY bucket
-UNION ALL
-SELECT * FROM (
-    SELECT 'repo' AS dimension, toString(repo_key) AS bucket,
-        count() AS tasks, countIf(corrected_next = 1) AS corr_n,
-        countIf(corrected_next IS NOT NULL) AS corr_den,
-        countIf(sentiment_next = 'frustrated') AS frust_n,
-        countIf(sentiment_next != '') AS frust_den
-    FROM scoped WHERE repo_key != '' GROUP BY repo_key ORDER BY tasks DESC LIMIT 15
-)
-UNION ALL
-SELECT * FROM (
-    SELECT 'model_effort' AS dimension, concat(model, ' (', effort, ')') AS bucket,
-        count() AS tasks, countIf(corrected_next = 1) AS corr_n,
-        countIf(corrected_next IS NOT NULL) AS corr_den,
-        countIf(sentiment_next = 'frustrated') AS frust_n,
-        countIf(sentiment_next != '') AS frust_den
-    FROM scoped WHERE model != '' GROUP BY model, effort ORDER BY tasks DESC LIMIT 20
-)
-UNION ALL
-SELECT * FROM (
-    SELECT 'project_bucket' AS dimension, toString(project_bucket) AS bucket,
-        count() AS tasks, countIf(corrected_next = 1) AS corr_n,
-        countIf(corrected_next IS NOT NULL) AS corr_den,
-        countIf(sentiment_next = 'frustrated') AS frust_n,
-        countIf(sentiment_next != '') AS frust_den
-    FROM scoped WHERE project_bucket != '' GROUP BY project_bucket ORDER BY tasks DESC LIMIT 15
-)
-UNION ALL
-SELECT 'behavioral_regime' AS dimension, toString(behavioral_regime) AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE behavioral_regime != '' GROUP BY behavioral_regime
-UNION ALL
-SELECT 'outcome_state' AS dimension, toString(outcome_state) AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE outcome_state != '' GROUP BY outcome_state
-UNION ALL
-SELECT 'friction_target_next' AS dimension, toString(friction_target_next) AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE friction_target_next != '' GROUP BY friction_target_next
-UNION ALL
-SELECT 'service_tier' AS dimension, toString(service_tier) AS bucket,
-    count() AS tasks, countIf(corrected_next = 1), countIf(corrected_next IS NOT NULL),
-    countIf(sentiment_next = 'frustrated'), countIf(sentiment_next != '')
-FROM scoped WHERE service_tier != '' GROUP BY service_tier
-FORMAT JSONEachRow
-"""
-
-
-def _assemble_lift_tables(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    baselines: dict[str, dict[str, Any]] = {}
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        dim = str(row["dimension"])
-        if dim == "overall":
-            baselines[str(row["bucket"])] = row
-        else:
-            grouped[dim].append(row)
-    all_base = baselines.get("all", {})
-    edited_base = baselines.get("edited", all_base)
-    tables: dict[str, list[dict[str, Any]]] = {}
-    for dim, dim_rows in grouped.items():
-        items: list[dict[str, Any]] = []
-        for row in dim_rows:
-            bucket = str(row["bucket"])
-            use_edited = dim == "discipline" and (
-                bucket.startswith(("verified_after_last_edit:", "blind_edit:"))
-            )
-            base = edited_base if use_edited else all_base
-            items.append({
-                "bucket": bucket,
-                "tasks": _as_int(row.get("tasks")),
-                "corrected_next": diagnose_stats.lift_row(
-                    bucket,
-                    _as_int(row.get("corr_n")),
-                    _as_int(row.get("corr_den")),
-                    _as_int(base.get("corr_n")),
-                    _as_int(base.get("corr_den")),
-                ),
-                "frustrated": diagnose_stats.lift_row(
-                    bucket,
-                    _as_int(row.get("frust_n")),
-                    _as_int(row.get("frust_den")),
-                    _as_int(base.get("frust_n")),
-                    _as_int(base.get("frust_den")),
-                ),
-            })
-        tables[dim] = items
-    return tables
-
-
-def friction(  # noqa: PLR0913
-    run: facts.SqlRunner,
-    *,
-    days: int = 30,
-    harness: str = "",
-    repo: str = "",
-    model: str = "",
-    database: str = facts.DATABASE,
-) -> dict[str, Any]:
-    """Friction root-cause analysis: archetypes, lift tables, correction kinds, chains, burn."""
-    db = _validate_db(database)
-    spec = _FilterSpec(
-        days=_validate_positive("days", days), harness=harness, repo=repo, model=model, database=db
-    )
-    where = _task_where(spec)
-
-    arch_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    if(archetype = '', 'unknown', archetype) AS archetype,
-    count() AS tasks,
-    sum(duration_seconds) AS total_duration_s,
-    sum(post_first_error_s) AS wasted_post_error_s,
-    countIf(corrected_next = 1) AS corr_n,
-    countIf(corrected_next IS NOT NULL) AS corr_den
-FROM {db}.task_diagnostics_snapshot
-WHERE {where}
-GROUP BY archetype
-ORDER BY tasks DESC, archetype ASC
-FORMAT JSONEachRow
-""",
-    )
-    total_tasks = sum(_as_int(r.get("tasks")) for r in arch_rows)
-    archetypes = [
-        {
-            "archetype": str(r["archetype"]),
-            "tasks": _as_int(r.get("tasks")),
-            "share_pct": _pct(_as_int(r.get("tasks")), total_tasks),
-            "total_duration_s": round(_as_float(r.get("total_duration_s")) or 0.0, 2),
-            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
-            "corrected_pct": _pct(_as_int(r.get("corr_n")), _as_int(r.get("corr_den"))),
-        }
-        for r in arch_rows
-    ]
-
-    lift_rows = _query_rows(run, _friction_lifts_sql(spec))
-    root_cause_lifts = _assemble_lift_tables(lift_rows)
-
-    kind_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    correction_kind_next AS correction_kind,
-    count() AS tasks,
-    sum(post_first_error_s) AS wasted_post_error_s
-FROM {db}.task_diagnostics_snapshot
-WHERE {where} AND correction_kind_next != ''
-GROUP BY correction_kind
-ORDER BY tasks DESC, correction_kind ASC
-FORMAT JSONEachRow
-""",
-    )
-    total_corr = sum(_as_int(r.get("tasks")) for r in kind_rows)
-    correction_kinds = [
-        {
-            "correction_kind": str(r["correction_kind"]),
-            "tasks": _as_int(r.get("tasks")),
-            "share_pct": _pct(_as_int(r.get("tasks")), total_corr),
-            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
-        }
-        for r in kind_rows
-    ]
-
-    chain_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    harness,
-    session_id,
-    anyIf(repo_key, repo_key != '') AS repo_key,
-    anyIf(model, model != '') AS model,
-    max(correction_chain_len) AS max_chain_len,
-    countIf(corrected_next = 1) AS corrected_tasks,
-    count() AS tasks,
-    sum(post_first_error_s) AS wasted_post_error_s
-FROM (
-    SELECT
-        harness,
-        session_id,
-        repo_key,
-        model,
-        correction_chain_len,
-        corrected_next,
-        post_first_error_s
-    FROM {db}.task_diagnostics_snapshot
-    WHERE {where} AND session_id != ''
-)
-GROUP BY harness, session_id
-HAVING max_chain_len >= 2
-ORDER BY max_chain_len DESC, wasted_post_error_s DESC
-LIMIT 20
-FORMAT JSONEachRow
-""",
-    )
-    correction_chains = [
-        {
-            "harness": str(r["harness"]),
-            "session_id": str(r["session_id"]),
-            "repo_key": str(r.get("repo_key", "")),
-            "model": str(r.get("model", "")),
-            "max_chain_len": _as_int(r.get("max_chain_len")),
-            "corrected_tasks": _as_int(r.get("corrected_tasks")),
-            "tasks": _as_int(r.get("tasks")),
-            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
-        }
-        for r in chain_rows
-    ]
-
-    burn_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    harness,
-    session_id,
-    task_id,
-    start_ts,
-    model,
-    effort,
-    service_tier,
-    repo_key,
-    project_bucket,
-    bucket_class,
-    archetype,
-    behavioral_regime,
-    outcome_state,
-    duration_seconds,
-    post_first_error_s,
-    reasoning_per_step,
-    corrected_next,
-    correction_kind_next,
-    friction_target_next
-FROM {db}.task_diagnostics_snapshot
-WHERE {where} AND (post_first_error_s > 0 OR (corrected_next = 1 AND reasoning_per_step > 0))
-ORDER BY post_first_error_s DESC, duration_seconds DESC
-LIMIT 20
-FORMAT JSONEachRow
-""",
-    )
-    top_wasted_burn_tasks = [
-        {
-            "harness": str(r["harness"]),
-            "session_id": str(r["session_id"]),
-            "task_id": str(r["task_id"]),
-            "start_ts": str(r["start_ts"]),
-            "model": str(r.get("model", "")),
-            "effort": str(r.get("effort", "")),
-            "service_tier": str(r.get("service_tier", "")),
-            "repo_key": str(r.get("repo_key", "")),
-            "project_bucket": str(r.get("project_bucket", "")),
-            "bucket_class": str(r.get("bucket_class", "")),
-            "archetype": str(r.get("archetype", "")),
-            "behavioral_regime": str(r.get("behavioral_regime", "")),
-            "outcome_state": str(r.get("outcome_state", "")),
-            "duration_seconds": _round_opt(_as_float(r.get("duration_seconds"))),
-            "post_first_error_s": _round_opt(_as_float(r.get("post_first_error_s"))),
-            "reasoning_per_step": _round_opt(_as_float(r.get("reasoning_per_step"))),
-            "corrected_next": _as_int(r.get("corrected_next"))
-            if r.get("corrected_next") is not None
-            else None,
-            "correction_kind_next": str(r.get("correction_kind_next", "")),
-            "friction_target_next": str(r.get("friction_target_next", "")),
-        }
-        for r in burn_rows
-    ]
-
-    return {
-        "window_days": spec.days,
-        "filters": {"harness": harness, "repo": repo, "model": model},
-        "archetypes": archetypes,
-        "root_cause_lifts": root_cause_lifts,
-        "correction_kinds": correction_kinds,
-        "correction_chains": correction_chains,
-        "top_wasted_burn_tasks": top_wasted_burn_tasks,
-    }
-
-
-def _effort_tier_totals(rows: list[dict[str, Any]], tier: frozenset[str]) -> dict[str, Any]:
-    subset = [r for r in rows if str(r.get("effort", "")).lower() in tier]
-    tasks = sum(_as_int(r.get("tasks")) for r in subset)
-    corr_n = sum(_as_int(r.get("corr_n")) for r in subset)
-    corr_den = sum(_as_int(r.get("corr_den")) for r in subset)
-    dur_pairs = [
-        (dur, _as_int(r.get("tasks")))
-        for r in subset
-        if (dur := _as_float(r.get("duration_p50"))) is not None and _as_int(r.get("tasks")) > 0
-    ]
-    dur_w = sum(w for _, w in dur_pairs)
-    dur_p50 = round(sum(d * w for d, w in dur_pairs) / dur_w, 2) if dur_w > 0 else None
-    return {"tasks": tasks, "corr_n": corr_n, "corr_den": corr_den, "duration_p50": dur_p50}
-
-
-def _effort_recommendations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    by_pair: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        by_pair[str(row["model"]), str(row["task_type"])].append(row)
-    recs: list[dict[str, Any]] = []
-    for (m_name, t_type), pair_rows in sorted(by_pair.items()):
-        low = _effort_tier_totals(pair_rows, _LOW_EFFORTS)
-        high = _effort_tier_totals(pair_rows, _HIGH_EFFORTS)
-        if (
-            low["corr_den"] < diagnose_stats.MIN_RATE_N
-            or high["corr_den"] < diagnose_stats.MIN_RATE_N
-        ):
-            continue
-        comp = diagnose_stats.rate_comparison(
-            high["corr_n"], high["corr_den"], low["corr_n"], low["corr_den"]
-        )
-        delta = comp["delta_pp"]
-        dur_ratio = (
-            round(high["duration_p50"] / low["duration_p50"], 2)
-            if high["duration_p50"] is not None and low["duration_p50"] not in (None, 0.0)
-            else None
-        )
-        if comp["significant"] and delta is not None and delta < 0:
-            action = "prefer_high_effort"
-            reason = f"High effort lowers corrections by {abs(delta)}pp with statistical confidence"
-        elif (
-            dur_ratio is not None
-            and dur_ratio >= 1.5
-            and (not comp["significant"] or (delta or 0) >= 0)
-        ):
-            action = "prefer_lower_effort"
-            reason = f"High effort is {dur_ratio}x slower without significant correction reduction"
-        else:
-            action = "no_clear_difference"
-            reason = "No statistically significant correction payoff between effort tiers"
-        recs.append({
-            "model": m_name,
-            "task_type": t_type,
-            "recommendation": action,
-            "reason": reason,
-            "low_tier_tasks": low["tasks"],
-            "high_tier_tasks": high["tasks"],
-            "corrected_delta_pp": delta,
-            "duration_ratio": dur_ratio,
-        })
-    return recs
-
-
-def _format_step(row: dict[str, Any]) -> str:
-    kind = str(row.get("action_kind", "")).strip()
-    head = str(row.get("command_head", "")).strip()
-    sub = str(row.get("command_sub", "")).strip()
-    if head and sub:
-        return f"{kind}:{head} {sub}"
-    if head:
-        return f"{kind}:{head}"
-    return kind
-
-
-def _collect_ngrams_for_width(
-    by_task: Mapping[tuple[str, str], list[tuple[str, str, str]]],
-    width: int,
-    limit: int,
-) -> list[dict[str, Any]]:
-    counts: dict[tuple[str, ...], int] = defaultdict(int)
-    tasks_seen: dict[tuple[str, ...], set[tuple[str, str]]] = defaultdict(set)
-    sessions_seen: dict[tuple[str, ...], set[str]] = defaultdict(set)
-    days_seen: dict[tuple[str, ...], set[str]] = defaultdict(set)
-    for task_key, steps in by_task.items():
-        if len(steps) < width:
-            continue
-        step_names = [step[0] for step in steps]
-        for idx in range(len(steps) - width + 1):
-            gram = tuple(step_names[idx : idx + width])
-            counts[gram] += 1
-            tasks_seen[gram].add(task_key)
-            session_id = steps[idx][1]
-            day = steps[idx][2]
-            if session_id:
-                sessions_seen[gram].add(session_id)
-            if day:
-                days_seen[gram].add(day)
-    ranked = sorted(
-        counts,
-        key=lambda g: (len(sessions_seen[g]), len(days_seen[g]), counts[g], g),
-        reverse=True,
-    )
-    return [
-        {
-            "sequence": list(gram),
-            "occurrences": counts[gram],
-            "tasks": len(tasks_seen[gram]),
-            "sessions": len(sessions_seen[gram]),
-            "days": len(days_seen[gram]),
-        }
-        for gram in ranked
-        if counts[gram] >= 2
-    ][:limit]
-
-
-def _mine_ngrams(rows: list[dict[str, Any]], *, limit: int = 15) -> dict[str, list[dict[str, Any]]]:
-    by_task: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
-    for row in rows:
-        step = _format_step(row)
-        if not step:
-            continue
-        task_key = (str(row.get("harness", "")), str(row.get("task_id", "")))
-        by_task[task_key].append((step, str(row.get("session_id", "")), str(row.get("day", ""))))
-    return {
-        "bigrams": _collect_ngrams_for_width(by_task, 2, limit),
-        "trigrams": _collect_ngrams_for_width(by_task, 3, limit),
-    }
-
-
-def _scorecard_entry(row: dict[str, Any], name_key: str) -> dict[str, Any]:
-    calls = _as_int(row.get("calls"))
-    failed = _as_int(row.get("failed_calls"))
-    return {
-        name_key: str(row[name_key]),
-        "calls": calls,
-        "failed_calls": failed,
-        "failure_rate_pct": _pct(failed, calls),
-        "duration_p50_ms": _round_opt(_as_float(row.get("duration_p50_ms"))),
-        "duration_p95_ms": _round_opt(_as_float(row.get("duration_p95_ms"))),
-        "dominant_error_category": str(row.get("dominant_error_category", "")),
-    }
-
-
-def _workflows_time_split(row: dict[str, Any]) -> dict[str, Any]:
-    model_s = _as_float(row.get("total_model_time_s")) or 0.0
-    tool_s = _as_float(row.get("total_tool_time_s")) or 0.0
-    wait_s = _as_float(row.get("total_wait_time_s")) or 0.0
-    total = model_s + tool_s + wait_s
-    return {
-        "tasks": _as_int(row.get("tasks")),
-        "total_model_time_s": round(model_s, 2),
-        "total_tool_time_s": round(tool_s, 2),
-        "total_wait_time_s": round(wait_s, 2),
-        "median_model_time_s": _round_opt(_as_float(row.get("median_model_time_s"))),
-        "median_tool_time_s": _round_opt(_as_float(row.get("median_tool_time_s"))),
-        "median_wait_time_s": _round_opt(_as_float(row.get("median_wait_time_s"))),
-        "model_share_pct": _pct(model_s, total),
-        "tool_share_pct": _pct(tool_s, total),
-        "wait_share_pct": _pct(wait_s, total),
-    }
-
-
-def workflows(
-    run: facts.SqlRunner,
-    *,
-    days: int = 30,
-    harness: str = "",
-    repo: str = "",
-    database: str = facts.DATABASE,
-) -> dict[str, Any]:
-    """Workflow & efficiency diagnostics: effort payoff, time split, tool/MCP, n-grams, repos."""
-    db = _validate_db(database)
-    spec = _FilterSpec(
-        days=_validate_positive("days", days), harness=harness, repo=repo, database=db
-    )
-    t_where = _task_where(spec)
-    c_where = _tool_where(spec)
-
-    effort_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    model,
-    task_type,
-    effort,
-    anyIf(service_tier, service_tier != '') AS service_tier,
-    count() AS tasks,
-    quantileExactIf(0.5)(reasoning_per_step, reasoning_per_step IS NOT NULL)
-        AS reasoning_per_step_p50,
-    quantileExact(0.5)(duration_seconds) AS duration_p50,
-    countIf(corrected_next = 1) AS corr_n,
-    countIf(corrected_next IS NOT NULL) AS corr_den,
-    countIf(clean_completion = 1) AS clean_n,
-    countIf(clean_completion IS NOT NULL) AS clean_den
-FROM {db}.task_diagnostics_snapshot
-WHERE {t_where} AND model != '' AND task_type != ''
-GROUP BY model, task_type, effort
-ORDER BY model ASC, task_type ASC, tasks DESC
-FORMAT JSONEachRow
-""",
-    )
-    effort_matrix = [
-        {
-            "model": str(r["model"]),
-            "task_type": str(r["task_type"]),
-            "effort": str(r["effort"]),
-            "service_tier": str(r.get("service_tier", "")),
-            "tasks": _as_int(r.get("tasks")),
-            "reasoning_per_step_p50": _round_opt(_as_float(r.get("reasoning_per_step_p50"))),
-            "duration_p50": _round_opt(_as_float(r.get("duration_p50"))),
-            "corrected_rate": _pct(_as_int(r.get("corr_n")), _as_int(r.get("corr_den"))),
-            "corrected_ci": diagnose_stats.wilson_interval(
-                _as_int(r.get("corr_n")), _as_int(r.get("corr_den"))
-            ),
-            "clean_rate": _pct(_as_int(r.get("clean_n")), _as_int(r.get("clean_den"))),
-        }
-        for r in effort_rows
-    ]
-
-    split_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    count() AS tasks,
-    sum(model_time_s) AS total_model_time_s,
-    sum(tool_time_s) AS total_tool_time_s,
-    sum(wait_time_s) AS total_wait_time_s,
-    quantileExact(0.5)(model_time_s) AS median_model_time_s,
-    quantileExact(0.5)(tool_time_s) AS median_tool_time_s,
-    quantileExact(0.5)(wait_time_s) AS median_wait_time_s
-FROM {db}.task_diagnostics_snapshot
-WHERE {t_where}
-FORMAT JSONEachRow
-""",
-    )
-    time_split = _workflows_time_split(split_rows[0] if split_rows else {})
-
-    tool_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    tool,
-    count() AS calls,
-    countIf(outcome = 'failed') AS failed_calls,
-    quantileExactIf(0.5)(duration_ms, duration_ms IS NOT NULL) AS duration_p50_ms,
-    quantileExactIf(0.95)(duration_ms, duration_ms IS NOT NULL) AS duration_p95_ms,
-    arrayElement(
-        topKIf(1)(error_category, outcome = 'failed' AND error_category != ''), 1
-    ) AS dominant_error_category
-FROM {db}.tool_calls_snapshot
-WHERE {c_where} AND tool != ''
-GROUP BY tool
-ORDER BY calls DESC, tool ASC
-LIMIT 30
-FORMAT JSONEachRow
-""",
-    )
-    mcp_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    mcp_server_name,
-    count() AS calls,
-    countIf(outcome = 'failed') AS failed_calls,
-    quantileExactIf(0.5)(duration_ms, duration_ms IS NOT NULL) AS duration_p50_ms,
-    quantileExactIf(0.95)(duration_ms, duration_ms IS NOT NULL) AS duration_p95_ms,
-    arrayElement(
-        topKIf(1)(error_category, outcome = 'failed' AND error_category != ''), 1
-    ) AS dominant_error_category
-FROM {db}.tool_calls_snapshot
-WHERE {c_where} AND mcp_server_name != ''
-GROUP BY mcp_server_name
-ORDER BY calls DESC, mcp_server_name ASC
-LIMIT 20
-FORMAT JSONEachRow
-""",
-    )
-
-    ngram_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    harness,
-    session_id,
-    task_id,
-    toString(toDate(ts)) AS day,
-    action_kind,
-    command_head,
-    command_sub
-FROM {db}.tool_calls_snapshot
-WHERE {c_where} AND task_id != '' AND action_kind != '' AND tool NOT IN ({_POLLING_TOOLS})
-ORDER BY harness ASC, session_id ASC, task_id ASC, ts ASC
-LIMIT {_NGRAM_ROW_LIMIT}
-FORMAT JSONEachRow
-""",
-    )
-
-    repo_rows = _query_rows(
-        run,
-        f"""
-SELECT
-    repo_key,
-    anyIf(project_bucket, project_bucket != '') AS project_bucket,
-    anyIf(bucket_class, bucket_class != '') AS bucket_class,
-    count() AS tasks,
-    sum(tool_calls) AS tool_calls,
-    sum(failed_tool_calls) AS tool_failures,
-    countIf(edited_code = 1 AND verified_after_last_edit = 1) AS verified_n,
-    countIf(edited_code = 1) AS edited_den,
-    countIf(edited_code = 1 AND blind_edited_files > 0) AS blind_edit_n,
-    countIf(corrected_next = 1) AS corr_n,
-    countIf(corrected_next IS NOT NULL) AS corr_den,
-    sum(post_first_error_s) AS wasted_post_error_s,
-    sum(duration_seconds) AS total_duration_s
-FROM {db}.task_diagnostics_snapshot
-WHERE {t_where} AND repo_key != ''
-GROUP BY repo_key
-ORDER BY tasks DESC, repo_key ASC
-LIMIT 25
-FORMAT JSONEachRow
-""",
-    )
-    repo_scorecard = [
-        {
-            "repo_key": str(r["repo_key"]),
-            "project_bucket": str(r.get("project_bucket", "")),
-            "bucket_class": str(r.get("bucket_class", "")),
-            "tasks": _as_int(r.get("tasks")),
-            "tool_calls": _as_int(r.get("tool_calls")),
-            "tool_failures": _as_int(r.get("tool_failures")),
-            "tool_failure_rate_pct": _pct(
-                _as_int(r.get("tool_failures")), _as_int(r.get("tool_calls"))
-            ),
-            "verified_after_edit_pct": _pct(
-                _as_int(r.get("verified_n")), _as_int(r.get("edited_den"))
-            ),
-            "blind_edit_pct": _pct(_as_int(r.get("blind_edit_n")), _as_int(r.get("edited_den"))),
-            "corrected_pct": _pct(_as_int(r.get("corr_n")), _as_int(r.get("corr_den"))),
-            "wasted_post_error_s": round(_as_float(r.get("wasted_post_error_s")) or 0.0, 2),
-            "total_duration_s": round(_as_float(r.get("total_duration_s")) or 0.0, 2),
-        }
-        for r in repo_rows
-    ]
-
-    return {
-        "window_days": spec.days,
-        "filters": {"harness": harness, "repo": repo},
-        "effort_payoff": {
-            "matrix": effort_matrix,
-            "recommendations": _effort_recommendations(effort_rows),
+        "filters": {
+            "model": model,
+            "harness": harness,
+            "bucket": bucket,
+            "bucket_class": cfg.bucket_class,
+            "include_all_classes": include_all_classes,
+            "by_effort": by_effort,
         },
-        "time_split": time_split,
-        "tool_scorecard": [_scorecard_entry(r, "tool") for r in tool_rows],
-        "mcp_scorecard": [_scorecard_entry(r, "mcp_server_name") for r in mcp_rows],
-        "ngrams": _mine_ngrams(ngram_rows),
-        "repo_scorecard": repo_scorecard,
+        "alerts": alerts,
+        "multivariate_drift": multivariate,
+        "stop_hook_side_channel": stop_hook_side_channel,
+        "models": models_out,
     }
 
 
@@ -1837,8 +1282,10 @@ def _tool_error_entry(call: dict[str, Any]) -> dict[str, Any]:
         "command_sub": str(call.get("command_sub", "")),
         "error_category": str(call.get("error_category", "")),
         "failure_class": str(call.get("failure_class", "")),
-        "exit_code": _as_int(call.get("exit_code")) if call.get("exit_code") is not None else None,
-        "duration_ms": _round_opt(_as_float(call.get("duration_ms"))),
+        "exit_code": _sql.as_int(call.get("exit_code"))
+        if call.get("exit_code") is not None
+        else None,
+        "duration_ms": _round_opt(_sql.as_opt_float(call.get("duration_ms"))),
     }
 
 
@@ -1855,7 +1302,7 @@ def _session_tool_calls(
         if task_ids
         else ""
     )
-    return _query_rows(
+    return _sql.query_rows(
         run,
         f"""
 SELECT
@@ -1879,6 +1326,49 @@ FORMAT JSONEachRow
     )
 
 
+def _session_task_entry(
+    task: Mapping[str, Any], task_calls: list[dict[str, Any]]
+) -> dict[str, Any]:
+    phases_text, phase_runs = _compress_phases(task_calls)
+    errors = [_tool_error_entry(c) for c in task_calls if str(c.get("outcome")) == "failed"]
+    return {
+        "task_id": str(task["task_id"]),
+        "turn_index": _sql.as_int(task.get("turn_index")),
+        "start_ts": str(task.get("start_ts", "")),
+        "model": str(task.get("model", "")),
+        "effort": str(task.get("effort", "")),
+        "repo_key": str(task.get("repo_key", "")),
+        "project_bucket": str(task.get("project_bucket", "")),
+        "bucket_class": str(task.get("bucket_class", "")),
+        "task_type": str(task.get("task_type", "")),
+        "duration_seconds": _round_opt(_sql.as_opt_float(task.get("duration_seconds"))),
+        "post_first_error_s": _round_opt(_sql.as_opt_float(task.get("post_first_error_s"))),
+        "cost_usd": _round_opt(_sql.as_opt_float(task.get("cost_usd")), 6),
+        "subagent_cost_usd": _round_opt(_sql.as_opt_float(task.get("subagent_cost_usd")), 6),
+        "phases": phases_text,
+        "phase_runs": phase_runs,
+        "read_edit_ratio": _round_opt(_sql.as_opt_float(task.get("read_edit_ratio"))),
+        "blind_edited_files": _sql.as_int(task.get("blind_edited_files")),
+        "verify_depth": str(task.get("verify_depth", "")),
+        "verified_after_last_edit": _sql.as_int(task.get("verified_after_last_edit"))
+        if _sql.as_int(task.get("edited_code")) == 1
+        else None,
+        "cache_cliff": bool(_sql.as_int(task.get("cache_cliff"))),
+        "behavioral_regime": str(task.get("behavioral_regime", "")),
+        "outcome_state": str(task.get("outcome_state", "")),
+        "is_structural_clean": bool(_sql.as_int(task.get("is_structural_clean"))),
+        "is_clean_interactive": bool(_sql.as_int(task.get("is_clean_interactive"))),
+        "corrected_next": _sql.as_int(task.get("corrected_next"))
+        if task.get("corrected_next") is not None
+        else None,
+        "correction_kind_next": str(task.get("correction_kind_next", "")),
+        "friction_target_next": str(task.get("friction_target_next", "")),
+        "proactive_gap_next": _round_opt(_sql.as_opt_float(task.get("proactive_gap_next")), 4),
+        "frustrated": str(task.get("sentiment_next", "")) == "frustrated",
+        "tool_errors": errors,
+    }
+
+
 def session(
     run: facts.SqlRunner,
     *,
@@ -1886,14 +1376,14 @@ def session(
     session_id: str,
     database: str = facts.DATABASE,
 ) -> dict[str, Any]:
-    """Annotated per-task trajectory and compressed phase summary for one session."""
-    db = _validate_db(database)
+    """Annotated per-task Facts v2 trajectory and compressed phase summary for one session."""
+    db = _sql.validate_db(database)
     if not harness.strip() or not session_id.strip():
         raise ValueError("harness and session_id must be non-empty")
     h_lit = facts.sql_string(harness)
     s_lit = facts.sql_string(session_id)
 
-    task_rows = _query_rows(
+    task_rows = _sql.query_rows(
         run,
         f"""
 SELECT
@@ -1903,18 +1393,27 @@ SELECT
     model,
     effort,
     repo_key,
+    project_bucket,
+    bucket_class,
     task_type,
     duration_seconds,
     post_first_error_s,
+    cost_usd,
+    subagent_cost_usd,
     read_edit_ratio,
     blind_edited_files,
     edited_code,
+    verify_depth,
     verified_after_last_edit,
     cache_cliff,
-    archetype,
-    clean_completion,
+    behavioral_regime,
+    outcome_state,
+    is_structural_clean,
+    is_clean_interactive,
     corrected_next,
     correction_kind_next,
+    friction_target_next,
+    proactive_gap_next,
     sentiment_next
 FROM {db}.task_diagnostics_snapshot
 WHERE harness = {h_lit} AND session_id = {s_lit}
@@ -1928,44 +1427,13 @@ FORMAT JSONEachRow
     for call in call_rows:
         calls_by_task[str(call.get("task_id", ""))].append(call)
 
-    annotated: list[dict[str, Any]] = []
-    for task in task_rows:
-        tid = str(task["task_id"])
-        task_calls = calls_by_task.get(tid, [])
-        phases_text, phase_runs = _compress_phases(task_calls)
-        errors = [_tool_error_entry(c) for c in task_calls if str(c.get("outcome")) == "failed"]
-        annotated.append({
-            "task_id": tid,
-            "turn_index": _as_int(task.get("turn_index")),
-            "start_ts": str(task.get("start_ts", "")),
-            "model": str(task.get("model", "")),
-            "effort": str(task.get("effort", "")),
-            "repo_key": str(task.get("repo_key", "")),
-            "task_type": str(task.get("task_type", "")),
-            "duration_seconds": _round_opt(_as_float(task.get("duration_seconds"))),
-            "post_first_error_s": _round_opt(_as_float(task.get("post_first_error_s"))),
-            "phases": phases_text,
-            "phase_runs": phase_runs,
-            "read_edit_ratio": _round_opt(_as_float(task.get("read_edit_ratio"))),
-            "blind_edited_files": _as_int(task.get("blind_edited_files")),
-            "verified_after_last_edit": _as_int(task.get("verified_after_last_edit"))
-            if _as_int(task.get("edited_code")) == 1
-            else None,
-            "cache_cliff": bool(_as_int(task.get("cache_cliff"))),
-            "archetype": str(task.get("archetype", "")),
-            "clean_completion": _as_int(task.get("clean_completion"))
-            if task.get("clean_completion") is not None
-            else None,
-            "corrected_next": _as_int(task.get("corrected_next"))
-            if task.get("corrected_next") is not None
-            else None,
-            "correction_kind_next": str(task.get("correction_kind_next", "")),
-            "frustrated": str(task.get("sentiment_next", "")) == "frustrated",
-            "tool_errors": errors,
-        })
-
+    annotated = [
+        _session_task_entry(task, calls_by_task.get(str(task["task_id"]), [])) for task in task_rows
+    ]
     total_dur = sum((t["duration_seconds"] or 0.0) for t in annotated)
     total_wasted = sum((t["post_first_error_s"] or 0.0) for t in annotated)
+    total_cost = sum((t["cost_usd"] or 0.0) for t in annotated)
+    total_subagent_cost = sum((t["subagent_cost_usd"] or 0.0) for t in annotated)
     return {
         "harness": harness,
         "session_id": session_id,
@@ -1973,6 +1441,8 @@ FORMAT JSONEachRow
         "summary": {
             "total_duration_s": round(total_dur, 2),
             "total_wasted_post_error_s": round(total_wasted, 2),
+            "total_cost_usd": round(total_cost, 6),
+            "total_subagent_cost_usd": round(total_subagent_cost, 6),
             "corrected_tasks": sum(1 for t in annotated if t["corrected_next"] == 1),
             "frustrated_tasks": sum(1 for t in annotated if t["frustrated"]),
             "cache_cliff_tasks": sum(1 for t in annotated if t["cache_cliff"]),

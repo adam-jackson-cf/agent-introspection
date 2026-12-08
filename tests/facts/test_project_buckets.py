@@ -93,6 +93,9 @@ PATH_PARITY_CASES: tuple[tuple[str, tuple[str, str] | None], ...] = (
     ("~/Projects/personal/game-system_v2/src", ("game-system", "code_repo")),
     ("~/Projects/work/x1-experiment", ("scout", "code_repo")),
     ("~/Projects/work/x11-bench", ("scout", "code_repo")),
+    ("~/Projects/work/x1-wt/branch", ("scout", "code_repo")),
+    ("~/Projects/work/x11-worktrees/run", ("scout", "code_repo")),
+    ("~/Projects/personal/finance-planner-wt/feat", ("financial-planner", "code_repo")),
     ("~/Projects/work/demo-app-worktrees/feature-1", ("demo-app", "code_repo")),
     ("~/Projects/tools/custom-tool-wt", ("custom-tool", "code_repo")),
     ("/home/nuc/.local/state/pr-lander/repos/org__raidar/main", ("raidar", "code_repo")),
@@ -201,6 +204,35 @@ def test_all_nine_bucket_classes_are_represented_and_unattributed_is_default() -
     observed_classes.add(project_buckets.bucket_class_for("unattributed"))
     assert observed_classes == set(project_buckets.BUCKET_CLASSES)
     assert len(project_buckets.BUCKET_CLASSES) == 9
+
+
+def test_canonical_constants_and_sql_parts_have_no_dead_keys() -> None:
+    assert project_buckets.NON_INTERACTIVE_BUCKET_CLASSES == (
+        "eval_sandbox",
+        "automated_bot",
+        "scratch_tmp",
+        "personal_chat",
+        "system_memory",
+        "unattributed",
+    )
+    assert project_buckets.ENV_FAILURE_CATEGORIES == (
+        "env_missing",
+        "permission_sandbox",
+        "path_not_found",
+        "timeout_oom",
+    )
+    parts = project_buckets.sql_parts()
+    assert "pb_cwd_path" not in parts
+    assert "pb_bucket_class_task" not in parts
+    assert parts["pb_non_interactive_bucket_classes"] == (
+        "'eval_sandbox', 'automated_bot', 'scratch_tmp', "
+        "'personal_chat', 'system_memory', 'unattributed'"
+    )
+    assert parts["pb_env_failure_categories"] == (
+        "'env_missing', 'permission_sandbox', 'path_not_found', 'timeout_oom'"
+    )
+    for prefix, cls in project_buckets._BUCKET_PREFIX_CLASSES:
+        assert f"startsWith(pb_b, '{prefix}'), '{cls}'" in parts["pb_bucket_class_diag"]
 
 
 def test_p5_privacy_no_personal_usernames_or_hardcoded_home_paths() -> None:

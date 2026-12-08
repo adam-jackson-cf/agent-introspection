@@ -29,21 +29,33 @@ import {
   supportsLongRange,
 } from "./app-state";
 import {
+  allRow,
   bucketClassLabel,
+  correctionKindLabel,
+  effortLabel,
+  errorCategoryLabel,
+  fmtDecimal,
+  fmtFlag,
+  fmtMs,
+  fmtProbabilityFlag,
   fmtRatio,
   fmtSeconds,
   fmtUsd,
+  formatHarnesses,
+  frictionTargetLabel,
+  handoffIntentLabel,
+  humanLabel,
+  loadKindLabel,
   maybe,
-  trendStateLabel,
+  outcomeLabel,
+  regimeLabel,
+  serviceTierLabel,
+  taskTypeLabel,
+  TREND_STATE_LABELS,
   verifyDepthLabel,
   windowModeLabel,
 } from "./format";
-import {
-  NAV_STAGES,
-  locationSupportsLongRange,
-  readLocation,
-  stageOfLocation,
-} from "./routes";
+import { NAV_STAGES, VIEWS, readLocation, stageOfLocation } from "./routes";
 
 const WEEK = {
   start: "2026-09-24T12:00:00.000Z",
@@ -196,8 +208,8 @@ describe("formatters", () => {
   });
 
   test("Dashboard v2 human label and currency/ratio formatters never leak raw snake_case", () => {
-    expect(trendStateLabel("worsening_emerging")).toBe("Worsening (emerging)");
-    expect(trendStateLabel("insufficient_history")).toBe(
+    expect(TREND_STATE_LABELS.worsening_emerging).toBe("Worsening (emerging)");
+    expect(TREND_STATE_LABELS.insufficient_history).toBe(
       "Insufficient history",
     );
     expect(bucketClassLabel("code_repo")).toBe("Code repository");
@@ -206,11 +218,48 @@ describe("formatters", () => {
     expect(verifyDepthLabel("V_NONE")).toBe("No verification");
     expect(windowModeLabel("calendar")).toBe("Calendar days");
     expect(windowModeLabel("active")).toBe("Active days");
+    expect(effortLabel("xhigh")).toBe("Extra high");
+    expect(effortLabel("")).toBe("Default");
+    expect(regimeLabel("blind_unverified_edit")).toBe("Blind unverified edit");
+    expect(outcomeLabel("corrected_frustrated")).toBe("Corrected (frustrated)");
+    expect(frictionTargetLabel("environment_or_tooling")).toBe(
+      "Environment or tooling",
+    );
+    expect(correctionKindLabel("ignored_instruction")).toBe(
+      "Ignored instruction",
+    );
+    expect(handoffIntentLabel("redirect_fix")).toBe("Redirect or fix");
+    expect(taskTypeLabel("bugfix")).toBe("Bug fix");
+    expect(fmtDecimal(null)).toBe("—");
+    expect(fmtDecimal(1.5)).toBe("1.50");
+    expect(fmtFlag(null)).toBe("—");
+    expect(fmtFlag(1)).toBe("Yes");
+    expect(fmtFlag(0)).toBe("No");
+    expect(fmtProbabilityFlag(null)).toBe("—");
+    expect(fmtProbabilityFlag(0.72)).toBe("Yes (72%)");
+    expect(fmtProbabilityFlag(0.5)).toBe("Yes (50%)");
+    expect(fmtProbabilityFlag(0.24)).toBe("No");
+    expect(allRow([{ harness: "claude-code" }, { harness: "", x: 1 }])).toEqual(
+      { harness: "", x: 1 },
+    );
     expect(fmtUsd(null)).toBe("—");
     expect(fmtUsd(0.0042)).toBe("$0.0042");
     expect(fmtUsd(123.4)).toBe("$123.40");
     expect(fmtRatio(null)).toBe("—");
     expect(fmtRatio(1.5)).toBe("1.50×");
+    expect(errorCategoryLabel("permission_sandbox")).toBe(
+      "Permission or sandbox",
+    );
+    expect(errorCategoryLabel("timeout_oom")).toBe("Timeout or OOM");
+    expect(loadKindLabel("hook_context")).toBe("Hook context");
+    expect(loadKindLabel("agents_doc")).toBe("AGENTS.md read");
+    expect(serviceTierLabel("priority")).toBe("Priority");
+    expect(humanLabel("policy_blocked")).toBe("Policy blocked");
+    expect(humanLabel("AutomatedReviewer")).toBe("Automated reviewer");
+    expect(fmtMs(null)).toBe("—");
+    expect(fmtMs(420)).toBe("420 ms");
+    expect(fmtMs(1500)).toBe("1.5 s");
+    expect(formatHarnesses("claude-code, oh-my-pi")).toBe("Claude Code, omp");
   });
 });
 
@@ -255,52 +304,74 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(filterQuery(allTime).get("range")).toBe("all");
   });
 
-  test("restricts 180d and all-time presets to overview and cost and clamps non-rollup views to 90d", () => {
-    expect([...LONG_RANGE_VIEWS].toSorted()).toEqual(["cost", "overview"]);
-    expect(supportsLongRange("/")).toBe(true);
-    expect(supportsLongRange("/overview")).toBe(true);
-    expect(supportsLongRange("cost")).toBe(true);
-    expect(supportsLongRange("/verification")).toBe(false);
-    expect(supportsLongRange("tools")).toBe(false);
-    expect(locationSupportsLongRange(readLocation("/overview", ""))).toBe(true);
-    expect(locationSupportsLongRange(readLocation("/cost", ""))).toBe(true);
-    expect(locationSupportsLongRange(readLocation("/verification", ""))).toBe(
-      false,
-    );
+  test("enables 180d and all-time presets across all 8 analytical views and clamps pipeline to 90d", () => {
+    expect([...LONG_RANGE_VIEWS].toSorted()).toEqual([
+      "context",
+      "cost",
+      "friction",
+      "instruction",
+      "models",
+      "overview",
+      "tools",
+      "verification",
+    ]);
+    for (const path of [
+      "/",
+      "/overview",
+      "/verification",
+      "/instruction",
+      "/tools",
+      "/models",
+      "/context",
+      "/friction",
+      "/cost",
+    ]) {
+      expect(supportsLongRange(path)).toBe(true);
+    }
+    expect(supportsLongRange("/pipeline")).toBe(false);
+    expect(supportsLongRange("/pipeline/coverage")).toBe(false);
+    expect(supportsLongRange("/glossary")).toBe(false);
 
     expect(Object.keys(presetsForView("overview"))).toEqual(
+      expect.arrayContaining(["Last 180 days", "All time"]),
+    );
+    expect(Object.keys(presetsForView("verification"))).toEqual(
+      expect.arrayContaining(["Last 180 days", "All time"]),
+    );
+    expect(Object.keys(presetsForView("instruction"))).toEqual(
       expect.arrayContaining(["Last 180 days", "All time"]),
     );
     expect(Object.keys(presetsForView("cost"))).toEqual(
       expect.arrayContaining(["Last 180 days", "All time"]),
     );
-    expect(Object.keys(presetsForView("verification"))).not.toContain(
+    expect(Object.keys(presetsForView("pipeline"))).not.toContain(
       "Last 180 days",
     );
-    expect(Object.keys(presetsForView("verification"))).not.toContain(
-      "All time",
-    );
+    expect(Object.keys(presetsForView("pipeline"))).not.toContain("All time");
 
-    // Preset ranges > 90d clamp to 90d on non-rollup views
-    const clamped180 = readFilters("?range=180&harness=oh-my-pi", "/tools");
+    // Preset ranges > 90d clamp to 90d on non-analytical views (pipeline)
+    const clamped180 = readFilters("?range=180&harness=oh-my-pi", "/pipeline");
     expect(clamped180.range).toBe(MAX_STANDARD_RANGE_DAYS);
     expect(clamped180.harness).toBe("oh-my-pi");
-    expect(readFilters("?range=all", "/verification").range).toBe(
+    expect(readFilters("?range=all", "/pipeline").range).toBe(
       MAX_STANDARD_RANGE_DAYS,
     );
+    expect(readFilters("?range=180", "/verification").range).toBe(180);
+    expect(readFilters("?range=all", "/tools").range).toBe(ALL_TIME_DAYS);
 
-    // Custom ranges > 90d clamp start to 90d before end on non-rollup views
+    // Custom ranges > 90d clamp start to 90d before end on pipeline
     const customLong = {
       start: "2026-01-01T00:00:00.000Z",
       end: "2026-09-28T00:00:00.000Z",
       harness: "" as const,
     };
-    const clampedCustom = clampFiltersForView(customLong, "verification");
+    const clampedCustom = clampFiltersForView(customLong, "pipeline");
     expect(clampedCustom.end).toBe("2026-09-28T00:00:00.000Z");
     expect(
       Date.parse(clampedCustom.end) - Date.parse(clampedCustom.start),
     ).toBe(MAX_STANDARD_RANGE_DAYS * 86_400_000);
     expect(clampFiltersForView(customLong, "overview")).toEqual(customLong);
+    expect(clampFiltersForView(customLong, "verification")).toEqual(customLong);
     expect(clampFiltersForView(WEEK, "cost")).toEqual({
       ...WEEK,
       start: "2026-09-24T00:00:00.000Z",
@@ -309,6 +380,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     const snapped = clampFiltersForView(WEEK, "overview");
     expect(clampFiltersForView(snapped, "overview")).toBe(snapped);
     expect(clampFiltersForView(snapped, "cost")).toBe(snapped);
+    expect(clampFiltersForView(snapped, "instruction")).toBe(snapped);
   });
 
   test("matchingView rejects responses with different bucket, class, or window_mode", () => {
@@ -379,26 +451,55 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(fallback).toEqual(EMPTY_FACETS);
   });
 
-  test("readLocation defaults '/' to overview and maps all 4 stages and legacy routes", () => {
+  test("readLocation defaults '/' to overview and maps all 3 stages, 7 themes, and retired routes", () => {
     expect(NAV_STAGES.map((stage) => stage.title)).toEqual([
       "Overview",
       "Themes",
-      "Actions",
       "Reference",
     ]);
+    const themeStage = NAV_STAGES.find((stage) => stage.id === "themes")!;
+    expect(themeStage.views).toEqual([
+      "verification",
+      "instruction",
+      "tools",
+      "models",
+      "context",
+      "friction",
+      "cost",
+    ]);
+    const titleById = new Map(VIEWS.map((view) => [view.id, view.title]));
+    expect(themeStage.views.map((id) => titleById.get(id))).toEqual([
+      "Verification",
+      "Instruction",
+      "Tools",
+      "Models",
+      "Context",
+      "Friction",
+      "Cost",
+    ]);
+
     const landing = readLocation("/", "");
     expect(landing.kind).toBe("view");
     if (landing.kind === "view") expect(landing.view.id).toBe("overview");
     expect(stageOfLocation(landing).id).toBe("overview");
 
-    const verification = readLocation("/verification", "");
-    expect(stageOfLocation(verification).id).toBe("themes");
+    for (const id of themeStage.views) {
+      const target = readLocation(`/${id}`, "");
+      expect(target.kind).toBe("view");
+      expect(stageOfLocation(target).id).toBe("themes");
+    }
 
-    const cost = readLocation("/cost", "");
-    expect(stageOfLocation(cost).id).toBe("themes");
-
-    const actions = readLocation("/interventions", "");
-    expect(stageOfLocation(actions).id).toBe("actions");
+    for (const retired of [
+      "/cache",
+      "/effort",
+      "/guardrails",
+      "/intent",
+      "/provider",
+      "/recurrence",
+      "/interventions",
+    ]) {
+      expect(readLocation(retired, "").kind).toBe("unknown");
+    }
 
     const pipeline = readLocation("/pipeline", "");
     expect(stageOfLocation(pipeline).id).toBe("reference");

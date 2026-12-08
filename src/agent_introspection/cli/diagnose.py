@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import classify, diagnose, facts
-from agent_introspection.analysis import jev_actions, study, themes
+from agent_introspection import classify, diagnose, facts, project_buckets
+from agent_introspection.analysis import _sql, jev_actions, study, themes
 from agent_introspection.cli.common import app_config
+
+_HYGIENE_CHOICES: tuple[str, ...] = ("structural_clean", "clean_interactive")
+_WINDOW_MODE_CHOICES: tuple[str, ...] = ("calendar", "active", "active_days")
+
+
+def _normalize_themes_window_mode(mode: str) -> str:
+    return "active_days" if mode == "active" else mode
 
 
 def _write_output(path: Path | None, payload: dict[str, Any]) -> None:
@@ -19,9 +27,53 @@ def _write_output(path: Path | None, payload: dict[str, Any]) -> None:
     resolved.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _load_extract_json(path: Path | None) -> dict[str, Any] | None:
-    if path is None:
-        return None
+def _scope_output_summary(path: Path, result: Mapping[str, Any]) -> dict[str, Any]:
+    raw_buckets = result.get("buckets")
+    bucket_list = raw_buckets if isinstance(raw_buckets, list) else []
+    return {
+        "output": str(path.expanduser()),
+        "manifest_version": result.get("manifest_version"),
+        "bucket_count": len(bucket_list),
+        "buckets": [
+            str(item.get("project_bucket", "")) for item in bucket_list if isinstance(item, Mapping)
+        ],
+    }
+
+
+def _extract_output_summary(path: Path, result: Mapping[str, Any]) -> dict[str, Any]:
+    raw_git = result.get("git")
+    git_map: Mapping[str, Any] = raw_git if isinstance(raw_git, Mapping) else {}
+    raw_caveats = result.get("caveats")
+    raw_bridges = result.get("bridges")
+    return {
+        "output": str(path.expanduser()),
+        "project_bucket": str(result.get("project_bucket", "")),
+        "clickhouse_enriched": bool(result.get("clickhouse_enriched", False)),
+        "commit_count": git_map.get("commit_count", 0),
+        "bridges": sorted(str(name) for name in raw_bridges)
+        if isinstance(raw_bridges, Mapping)
+        else [],
+        "caveat_count": len(raw_caveats) if isinstance(raw_caveats, list) else 0,
+    }
+
+
+def _themes_output_summary(path: Path, result: Mapping[str, Any]) -> dict[str, Any]:
+    raw_packets = result.get("packets")
+    packets_map: Mapping[str, Any] = raw_packets if isinstance(raw_packets, Mapping) else {}
+    return {
+        "output": str(path.expanduser()),
+        "schema_version": result.get("schema_version"),
+        "bucket_count": result.get("bucket_count", len(packets_map)),
+        "buckets": sorted(str(name) for name in packets_map),
+        "packet_count": sum(
+            len(items) for items in packets_map.values() if isinstance(items, list)
+        ),
+        "jev_enabled": bool(result.get("jev_enabled", False)),
+        "windows": result.get("windows", {}),
+    }
+
+
+def _load_extract_json(path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(path.expanduser().read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -29,6 +81,20 @@ def _load_extract_json(path: Path | None) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         raise ValueError("--extract-json must contain a JSON object")
     return raw
+
+
+def _load_extract_jsons(paths: Sequence[Path]) -> list[dict[str, Any]]:
+    payloads: list[dict[str, Any]] = []
+    for entry in paths:
+        resolved = entry.expanduser()
+        candidates = (
+            sorted(p for p in resolved.glob("*.json") if p.is_file())
+            if resolved.is_dir()
+            else [resolved]
+        )
+        for path in candidates:
+            payloads.append(_load_extract_json(path))
+    return payloads
 
 
 def _extract_window_bounds(extract_data: Mapping[str, Any]) -> tuple[str | None, str | None]:
@@ -46,29 +112,57 @@ def _extract_window_bounds(extract_data: Mapping[str, Any]) -> tuple[str | None,
     )
 
 
-def _merge_window_bound(name: str, cli_value: str | None, extract_value: str | None) -> str | None:
-    if cli_value is None:
-        return extract_value
-    cli_epoch = themes.parse_iso_utc(cli_value)
-    if cli_epoch is None:
-        raise ValueError(f"--{name} must be an ISO-8601 timestamp: {cli_value!r}")
-    if extract_value is not None and themes.parse_iso_utc(extract_value) != cli_epoch:
-        raise ValueError(
-            f"--{name} {cli_value!r} does not match --extract-json window {name} {extract_value!r}"
-        )
-    return cli_value
+def _merge_window_bound(
+    name: str,
+    cli_value: str | None,
+    extract_values: Sequence[str],
+    *,
+    pick_max: bool,
+) -> str | None:
+    if cli_value is not None:
+        cli_epoch = themes.parse_iso_utc(cli_value)
+        if cli_epoch is None:
+            raise ValueError(f"--{name} must be an ISO-8601 timestamp: {cli_value!r}")
+        for extract_value in extract_values:
+            if themes.parse_iso_utc(extract_value) != cli_epoch:
+                raise ValueError(
+                    f"--{name} {cli_value!r} does not match --extract-json window "
+                    f"{name} {extract_value!r}"
+                )
+        return cli_value
+    parsed = [
+        (epoch, val) for val in extract_values if (epoch := themes.parse_iso_utc(val)) is not None
+    ]
+    if not parsed:
+        return extract_values[0] if extract_values else None
+    chosen = max(parsed, key=lambda item: item[0]) if pick_max else min(parsed, key=lambda i: i[0])
+    return chosen[1]
 
 
 def _resolve_themes_window(
-    args: argparse.Namespace, extract_data: Mapping[str, Any] | None
+    args: argparse.Namespace, extract_payloads: Sequence[Mapping[str, Any]]
 ) -> tuple[str | None, str | None]:
-    extract_since, extract_until = (
-        _extract_window_bounds(extract_data) if extract_data is not None else (None, None)
-    )
+    sinces: list[str] = []
+    untils: list[str] = []
+    for payload in extract_payloads:
+        ext_since, ext_until = _extract_window_bounds(payload)
+        if ext_since is not None:
+            sinces.append(ext_since)
+        if ext_until is not None:
+            untils.append(ext_until)
     return (
-        _merge_window_bound("since", args.since, extract_since),
-        _merge_window_bound("until", args.until, extract_until),
+        _merge_window_bound("since", args.since, sinces, pick_max=False),
+        _merge_window_bound("until", args.until, untils, pick_max=True),
     )
+
+
+def _parse_as_of(raw: str | None) -> dt.date | None:
+    if raw is None:
+        return None
+    try:
+        return dt.date.fromisoformat(raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"--as-of must be an ISO date (YYYY-MM-DD): {raw!r}") from exc
 
 
 def _jev_unavailable_caveat(message: str) -> dict[str, str]:
@@ -111,7 +205,9 @@ def _run_scope(args: argparse.Namespace) -> dict[str, Any]:
         days=args.days,
         include_history=not args.no_history,
     )
-    _write_output(args.output, result)
+    if args.output is not None:
+        _write_output(args.output, result)
+        return _scope_output_summary(args.output, result)
     return result
 
 
@@ -134,15 +230,19 @@ def _run_extract(args: argparse.Namespace) -> dict[str, Any]:
         include_gh=args.include_gh,
         gh_repo=args.gh_repo,
     )
-    _write_output(args.output, result)
+    if args.output is not None:
+        _write_output(args.output, result)
+        return _extract_output_summary(args.output, result)
     return result
 
 
 def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
     config = app_config(args)
     run = facts.runner(config, args.machine.clickhouse)
-    extract_data = _load_extract_json(args.extract_json)
-    since, until = _resolve_themes_window(args, extract_data)
+    extract_paths = [Path(p) for p in (args.extract_json or ())]
+    extract_payloads = _load_extract_jsons(extract_paths)
+    since, until = _resolve_themes_window(args, extract_payloads)
+    as_of = _parse_as_of(args.as_of)
     jev_runner, caveats, jev_unavailable = _build_jev_runner(args)
     result = study.theme_packets(
         run,
@@ -151,10 +251,13 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
         days=args.days,
         recent_days=args.recent_days,
         prior_days=args.prior_days,
-        window_mode=args.window_mode,
+        window_mode=_normalize_themes_window_mode(args.window_mode),
+        harness=args.harness,
         since=since,
         until=until,
-        extract_data=extract_data,
+        hygiene=args.hygiene or "",
+        extract_jsons=extract_paths or None,
+        as_of=as_of,
         jev_runner=jev_runner,
         extra_caveats=caveats,
     )
@@ -163,7 +266,9 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
         for bucket_packets in result["packets"].values():
             for packet in bucket_packets:
                 packet["data_caveats"].append(dict(caveat))
-    _write_output(args.output, result)
+    if args.output is not None:
+        _write_output(args.output, result)
+        return _themes_output_summary(args.output, result)
     return result
 
 
@@ -181,25 +286,45 @@ def diagnose_command(args: argparse.Namespace) -> dict[str, Any]:
     run = facts.runner(config, args.machine.clickhouse)
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
         "summary": lambda: diagnose.summary(
-            run, days=args.days, harness=args.harness, repo=args.repo
+            run,
+            days=args.days,
+            harness=args.harness,
+            bucket=args.bucket,
+            bucket_class=args.bucket_class or "",
+            include_all_classes=args.include_all_classes,
         ),
         "drift": lambda: diagnose.drift(
             run,
             model=args.model,
             harness=args.harness,
+            bucket=args.bucket,
+            bucket_class=args.bucket_class or "",
+            include_all_classes=args.include_all_classes,
             baseline_days=args.baseline_days,
             recent_days=args.recent_days,
             by_effort=args.by_effort,
         ),
-        "friction": lambda: diagnose.friction(
-            run, days=args.days, harness=args.harness, repo=args.repo, model=args.model
-        ),
-        "workflows": lambda: diagnose.workflows(
-            run, days=args.days, harness=args.harness, repo=args.repo
-        ),
         "session": lambda: diagnose.session(run, harness=args.harness, session_id=args.session_id),
     }
     return handlers[args.diagnose_command]()
+
+
+def _add_bucket_filter_args(parser: Any) -> None:
+    parser.add_argument("--bucket", default="", help="filter by project_bucket")
+    parser.add_argument(
+        "--bucket-class",
+        choices=project_buckets.BUCKET_CLASSES,
+        default=None,
+        help="filter by bucket_class",
+    )
+    parser.add_argument(
+        "--include-all-classes",
+        action="store_true",
+        help=(
+            "include non-interactive bucket classes "
+            f"({', '.join(_sql.NON_INTERACTIVE_BUCKET_CLASSES)})"
+        ),
+    )
 
 
 def _add_v2_parsers(parser: Any) -> None:
@@ -237,58 +362,47 @@ def _add_v2_parsers(parser: Any) -> None:
     )
     themes_parser.add_argument("--bucket", default="")
     themes_parser.add_argument("--theme", action="append", default=[])
+    themes_parser.add_argument("--harness", default="")
+    themes_parser.add_argument("--hygiene", choices=_HYGIENE_CHOICES, default=None)
+    themes_parser.add_argument("--as-of", default=None)
     themes_parser.add_argument("--days", type=int, default=90)
     themes_parser.add_argument("--recent-days", type=int, default=14)
     themes_parser.add_argument("--prior-days", type=int, default=42)
-    themes_parser.add_argument(
-        "--window-mode", choices=("calendar", "active_days"), default="calendar"
-    )
+    themes_parser.add_argument("--window-mode", choices=_WINDOW_MODE_CHOICES, default="calendar")
     themes_parser.add_argument("--since", default=None)
     themes_parser.add_argument("--until", default=None)
-    themes_parser.add_argument("--extract-json", type=Path, default=None)
+    themes_parser.add_argument("--extract-json", action="append", type=Path, default=[])
     themes_parser.add_argument("--run-jev", action="store_true")
     themes_parser.add_argument("--output", type=Path, default=None)
 
 
 def add_diagnose_parser(commands: Any) -> None:
     parser = commands.add_parser(
-        "diagnose", help="run statistical drift, friction, workflow, and session diagnostics"
+        "diagnose",
+        help="run rollup summaries, PCA Q + MEWMA drift checks, session trajectories, and studies",
     ).add_subparsers(dest="diagnose_command", required=True)
 
     summary_parser = parser.add_parser(
-        "summary", help="high-level diagnostic summary with archetypes, errors, repos, and alerts"
+        "summary",
+        help="rollup-backed diagnostic summary with AE-19 bucket trends and PCA Q + MEWMA alerts",
     )
     summary_parser.add_argument("--days", type=int, default=30)
     summary_parser.add_argument("--harness", default="")
-    summary_parser.add_argument("--repo", default="")
+    _add_bucket_filter_args(summary_parser)
 
     drift_parser = parser.add_parser(
         "drift",
-        help="mix-adjusted drift analysis with CUSUM, EWMA, PCA Q + MEWMA, and Stop-hook checks",
+        help="PCA Q + MEWMA and Stop-hook drift analysis with structural-clean filters",
     )
     drift_parser.add_argument("--model", default="")
     drift_parser.add_argument("--harness", default="")
+    _add_bucket_filter_args(drift_parser)
     drift_parser.add_argument("--baseline-days", type=int, default=60)
     drift_parser.add_argument("--recent-days", type=int, default=14)
     drift_parser.add_argument("--by-effort", action="store_true")
 
-    friction_parser = parser.add_parser(
-        "friction", help="root-cause lift tables, correction kinds, chains, and wasted burn"
-    )
-    friction_parser.add_argument("--days", type=int, default=30)
-    friction_parser.add_argument("--harness", default="")
-    friction_parser.add_argument("--repo", default="")
-    friction_parser.add_argument("--model", default="")
-
-    workflows_parser = parser.add_parser(
-        "workflows", help="effort payoff, wall-clock split, tool/MCP scorecards, and n-grams"
-    )
-    workflows_parser.add_argument("--days", type=int, default=30)
-    workflows_parser.add_argument("--harness", default="")
-    workflows_parser.add_argument("--repo", default="")
-
     session_parser = parser.add_parser(
-        "session", help="annotated per-task trajectory for a single session"
+        "session", help="annotated Facts v2 per-task trajectory for a single session"
     )
     session_parser.add_argument("harness", help="harness name, e.g. claude-code")
     session_parser.add_argument("session_id", help="session identifier")

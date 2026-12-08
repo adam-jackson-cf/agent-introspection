@@ -4,7 +4,6 @@ import argparse
 import http.client
 import json
 import os
-import sqlite3
 import subprocess
 from pathlib import Path
 from typing import Any, NoReturn
@@ -21,19 +20,12 @@ from agent_introspection.cli.facts import (
 )
 from agent_introspection.cli.onboarding import ONBOARDING_HANDLERS, add_onboarding_parsers
 from agent_introspection.cli.probe import add_probe_parser, probe_command
-from agent_introspection.cli.proposals import (
-    PROPOSAL_HANDLERS,
-    add_candidates_parser,
-    add_proposal_parser,
-    candidates_export,
-)
 from agent_introspection.config import ConfigurationError
 from agent_introspection.hook_install import SYSTEM_OMP, OmpProgram
 from agent_introspection.schedule import SYSTEM_HOST, SchedulerHost, log_line
 
 EXIT_CONFIG = 10
 EXIT_FACTS = 30
-EXIT_DATABASE = 40
 EXIT_VALIDATION = 50
 EXIT_CONFLICT = 60
 EXIT_INTERNAL = 70
@@ -58,8 +50,6 @@ def _parser(
     add_spool_parser(commands)
     add_diagnose_parser(commands)
     add_probe_parser(commands)
-    add_candidates_parser(commands)
-    add_proposal_parser(commands)
     add_onboarding_parsers(commands)
     hook = commands.add_parser("hook", help="normalize one activity-hook envelope from stdin")
     hook.add_argument("producer", help=" or ".join(hooks.PRODUCERS))
@@ -73,13 +63,9 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         "spool": spool_command,
         "diagnose": diagnose_command,
         "probe": probe_command,
-        "candidates": candidates_export,
         **ONBOARDING_HANDLERS,
     }
-    handler = commands.get(args.command)
-    if handler is not None:
-        return handler(args)
-    return PROPOSAL_HANDLERS[args.proposal_command](args)
+    return commands[args.command](args)
 
 
 def _fail(code: int, exc: BaseException, log: bool = False) -> NoReturn:
@@ -110,8 +96,6 @@ def main(
         _fail(EXIT_CONFIG, exc, log)
     except facts.FactsError as exc:
         _fail(EXIT_FACTS, exc, log)
-    except sqlite3.Error as exc:
-        _fail(EXIT_DATABASE, exc, log)
     except (ValueError, KeyError, PermissionError) as exc:
         _fail(EXIT_VALIDATION, exc, log)
     except RuntimeError as exc:

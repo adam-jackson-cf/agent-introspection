@@ -1,8 +1,8 @@
 # Setup workflow
 
 Install Agent Introspection on one machine, the user's own desktop, against the SigNoz
-on it; or reinstall it after a change that re-projects the facts or changes finding
-identities. This single-machine path is the default. To also send records from other
+on it; or reinstall it after a change that re-projects the facts. This single-machine path
+is the default. To also send records from other
 machines, finish here first, then follow the
 [additional machines workflow](additional-machines-workflow.md).
 
@@ -97,10 +97,7 @@ all four on `127.0.0.1` only and needs Docker Compose 2.24.4 or later. For a
    planned settings and hooks. Its stderr summary lists each file it would add (new)
    or change (backed up first). A dry run that passes means the real run will get
    through every step; it runs no `doctor`.
-6. **Workflow store** (only for a reinstall that changes finding identities): copy
-   `~/.local/share/agent-introspection/introspection.sqlite3` to
-   `introspection.sqlite3.pre-<date>`. Rows are immutable; retired findings go dormant.
-7. **Setup.** After the user confirms, `agent-introspection setup <options>`: config,
+6. **Setup.** After the user confirms, `agent-introspection setup <options>`: config,
    preflight, `facts install` and `facts backfill` (often several minutes, even on an
    empty SigNoz, so run `setup` with a long timeout or in the background and wait for
    its `done`; the backfill prints each table's progress in tenths), `harness configure` for each
@@ -122,18 +119,18 @@ all four on `127.0.0.1` only and needs Docker Compose 2.24.4 or later. For a
      Its stderr summary lists each file it added or changed with its backup (a file
      that did not exist gets none), every doctor check that is not a pass with its fix,
      and the next steps; the JSON report on stdout holds the detail.
-8. **Restart** running sessions of each configured harness: they read their settings
+7. **Restart** running sessions of each configured harness: they read their settings
    at start. `pgrep -fl claude`, `pgrep -fl codex`, and `pgrep -fl omp` list them;
    ask the user to restart each rather than killing it.
-9. **First sync.** `agent-introspection facts sync`: `spool`, `labels`, `findings`,
-   and `evaluations` report no error. `labels` is `off` without a key command (labels
-   are optional), and never `skipped` when one is set. Hook records reach
-   `hook_events` through SigNoz, so allow a minute before checking them.
-10. **Doctor.** `agent-introspection doctor` exits 0 (no check fails), and each
-    `warn`, `off`, or `info` has a reason the user accepts.
-11. **Validate.** The [validation workflow](validation-workflow.md), then the
+8. **First sync.** `agent-introspection facts sync`: `spool` and `labels` report no
+   error. `labels` is `off` without a key command (labels are optional), and never
+   `skipped` when one is set. Hook records reach `hook_events` through SigNoz, so allow
+   a minute before checking them.
+9. **Doctor.** `agent-introspection doctor` exits 0 (no check fails), and each
+   `warn`, `off`, or `info` has a reason the user accepts.
+10. **Validate.** The [validation workflow](validation-workflow.md), then the
     `introspection-health` workflow over 90 days.
-12. **Record** a reinstall in the commit or pull request message: date, commit, steps,
+11. **Record** a reinstall in the commit or pull request message: date, commit, steps,
     row counts, parity results, and anything unresolved.
 
 ## Done when

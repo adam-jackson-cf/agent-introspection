@@ -1,6 +1,6 @@
 ---
 name: "introspection-health"
-description: "Use when checking health (doctor, preflight, loaders, freshness, parity, sanitization, coverage grid, inbox, prompt labels, producer drift), before changing the facts store, or before trusting findings or dashboard figures. Checks the Agent Introspection pipeline without weakening or bypassing a failed check."
+description: "Use when checking health (doctor, preflight, loaders, freshness, parity, sanitization, coverage grid, inbox, prompt labels, producer drift), before changing the facts store, or before trusting diagnostic reports or dashboard figures. Checks the Agent Introspection pipeline without weakening or bypassing a failed check."
 ---
 
 # Health
@@ -37,7 +37,8 @@ meaningless.
    latest `facts sync` has no error and `labels` is not `skipped` (for example due to a
    missing OpenRouter key). Check scheduler output in `sync-launchd.log` (macOS) or the
    user journal (Linux), and confirm `hooks.log` has no steady stream of failures.
-5. **Dashboard Pipeline view** (and Intent view for prompt labels) for the target window:
+5. **Dashboard Pipeline view** (including its Jev Decisions section, plus the Friction view
+   for prompt-label outcomes) for the target window:
    - source parity (last 7 days) and `All = Σ harnesses` recombination;
    - sanitization: no forbidden keys, no stored diagnostic text over 160 characters (new
      rows are capped at 80), no home paths in rows loaded at or after `HOME_PATH_CUTOFF`

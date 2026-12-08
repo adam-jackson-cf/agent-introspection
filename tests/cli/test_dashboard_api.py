@@ -29,11 +29,11 @@ REGISTRY: dict[str, Any] = {
             "unit": "%",
         },
         {
-            "signal": "intervene.findings",
-            "view": "interventions",
-            "view_title": "Findings and fixes",
-            "title": "Active findings",
-            "question": "Which failures recur?",
+            "signal": "work.tasks",
+            "view": "work",
+            "view_title": "Work",
+            "title": "Tasks",
+            "question": "What work ran?",
             "unit": "count",
         },
     ],
@@ -42,7 +42,6 @@ REGISTRY: dict[str, Any] = {
         {"harness": "codex_exec", "label": "Codex exec", "enabled": 0},
     ],
     "hidden": [],
-    "features": {"intervention_outcomes": False},
 }
 FRICTION = {
     "view": "friction",
@@ -70,7 +69,7 @@ def _route(url_path: str, query: dict[str, str], registry: dict[str, Any]) -> tu
         return 200, SESSION
     if query.get("view") == "friction":
         return 200, FRICTION
-    if query.get("view") == "interventions":
+    if query.get("view") == "work":
         return 503, {"error": "ClickHouse is down"}
     return 400, {"error": "view must be a known view"}
 
@@ -162,11 +161,10 @@ def test_views_list_each_views_questions_and_the_enabled_harnesses(
 
     assert [(entry["view"], entry["title"]) for entry in result["views"]] == [
         ("friction", "Friction"),
-        ("interventions", "Findings and fixes"),
+        ("work", "Work"),
     ]
     assert result["views"][0]["signals"][0]["question"] == "How often are tasks interrupted?"
     assert result["harnesses"] == ["claude-code"]
-    assert result["features"] == {"intervention_outcomes": False}
 
 
 def test_the_overview_flags_missing_routes_and_keeps_going_past_a_failed_view(
@@ -175,11 +173,94 @@ def test_the_overview_flags_missing_routes_and_keeps_going_past_a_failed_view(
     fake = FakeDashboard()
     result = _run(capsys, "overview", "--days", "7", machine=fake.machine)
 
-    friction, interventions = result["views"]
+    friction, work = result["views"]
     assert friction["route_missing"] == ["friction.interrupt (claude-code)"]
     assert friction["datasets"] == {"rates": 5}
-    assert "ClickHouse is down" in interventions["failed"]
-    assert result["findings_total"] == 0
+    assert "ClickHouse is down" in work["failed"]
+
+
+def test_a_view_forwards_bucket_class_and_window_mode_filters(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeDashboard()
+    _run(
+        capsys,
+        "view",
+        "friction",
+        "--days",
+        "730",
+        "--harness",
+        "claude-code",
+        "--bucket",
+        "agent-introspection",
+        "--bucket-class",
+        "code_repo",
+        "--window-mode",
+        "active",
+        machine=fake.machine,
+    )
+    req = fake.seen[-1]
+    assert req["project_bucket"] == "agent-introspection"
+    assert req["bucket_class"] == "code_repo"
+    assert req["window_mode"] == "active"
+    assert req["harness"] == "claude-code"
+
+
+def test_overview_forwards_bucket_class_and_window_mode_filters(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeDashboard()
+    result = _run(
+        capsys,
+        "overview",
+        "--days",
+        "180",
+        "--bucket",
+        "agent-introspection",
+        "--bucket-class",
+        "code_repo",
+        "--window-mode",
+        "calendar",
+        machine=fake.machine,
+    )
+    assert result["window"]["project_bucket"] == "agent-introspection"
+    assert result["window"]["bucket_class"] == "code_repo"
+    assert result["window"]["window_mode"] == "calendar"
+    view_reqs = [req for req in fake.seen if req["path"] == "/api/view"]
+    assert view_reqs
+    for req in view_reqs:
+        assert req["project_bucket"] == "agent-introspection"
+        assert req["bucket_class"] == "code_repo"
+        assert req["window_mode"] == "calendar"
+
+
+def test_dashboard_cli_normalizes_active_days_window_mode(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeDashboard()
+    _run(
+        capsys,
+        "view",
+        "friction",
+        "--days",
+        "30",
+        "--window-mode",
+        "active_days",
+        machine=fake.machine,
+    )
+    assert fake.seen[-1]["window_mode"] == "active"
+
+    overview_res = _run(
+        capsys,
+        "overview",
+        "--days",
+        "30",
+        "--window-mode",
+        "active_days",
+        machine=fake.machine,
+    )
+    assert overview_res["window"]["window_mode"] == "active"
+    assert fake.seen[-1]["window_mode"] == "active"
 
 
 def test_an_unknown_view_or_a_bad_window_is_a_validation_error(
@@ -188,7 +269,7 @@ def test_an_unknown_view_or_a_bad_window_is_a_validation_error(
     fake = FakeDashboard()
     for argv in (
         ["view", "nope"],
-        ["view", "friction", "--days", "93"],
+        ["view", "friction", "--days", "731"],
         ["view", "friction", "--start", "2026-11-01T00:00:00Z"],
     ):
         with pytest.raises(SystemExit) as raised:
@@ -244,8 +325,8 @@ def test_a_signal_an_enabled_harness_cannot_produce_is_listed_only_as_hidden(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     hidden = {
-        "signal": "intervene.findings",
-        "view": "interventions",
+        "signal": "work.tasks",
+        "view": "work",
         "missing": ["codex"],
         "note": "",
     }
@@ -254,7 +335,7 @@ def test_a_signal_an_enabled_harness_cannot_produce_is_listed_only_as_hidden(
     result = _run(capsys, "views", machine=fake.machine)
 
     shown = {entry["view"]: [s["signal"] for s in entry["signals"]] for entry in result["views"]}
-    assert shown == {"friction": ["friction.interrupt"], "interventions": []}
+    assert shown == {"friction": ["friction.interrupt"], "work": []}
     assert result["hidden"] == [hidden]
 
 

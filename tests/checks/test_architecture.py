@@ -23,7 +23,6 @@ def _write_module(root: Path, rel_path: str, source: str) -> Path:
         "import agent_introspection.analysis",
         "from agent_introspection.analysis import themes",
         "from agent_introspection import diagnose",
-        "from . import diagnose_stats",
     ],
 )
 def test_facts_layer_cannot_import_diagnosis_layer(
