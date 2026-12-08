@@ -786,6 +786,22 @@ export function classifyTrend(
           opts.priorDays,
           opts.asOf,
         );
+  return classifyWindowedTrend(recentWin, priorWin, opts);
+}
+
+export function classifyTrendWindows(
+  recentWin: readonly Ae19DailyPoint[],
+  priorWin: readonly Ae19DailyPoint[],
+  options: ClassifyTrendOptions = {},
+): TrendClassification {
+  return classifyWindowedTrend(recentWin, priorWin, normalizeOptions(options));
+}
+
+function classifyWindowedTrend(
+  recentWin: readonly Ae19DailyPoint[],
+  priorWin: readonly Ae19DailyPoint[],
+  opts: NormalizedTrendOptions,
+): TrendClassification {
   const ordered = [...priorWin, ...recentWin];
   const activeDays = ordered.length;
   const totalTasks = ordered.reduce((sum, pt) => sum + pointTasks(pt), 0);
