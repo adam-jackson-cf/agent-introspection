@@ -124,7 +124,7 @@ export function ViewNav(props: {
         return (
           <Fragment key={view.id}>
             <NavLink
-              title={view.title}
+              title={view.navTitle ?? view.title}
               current={current === view.id && currentDetail === null}
               href={href}
               onOpen={() => navigate(href, next)}
@@ -340,10 +340,10 @@ export function PageHead(props: {
     <div className="head" data-zone="header">
       <div className="head-main">
         <div className="eyebrow">
-          {location.kind === "view" && !location.detail
+          {location.kind === "view"
             ? groupOf(location.view.id)
             : location.kind === "glossary"
-              ? "Reference"
+              ? "Overview"
               : "Drill-down"}
         </div>
         <div className="head-title-row">

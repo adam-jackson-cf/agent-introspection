@@ -1425,9 +1425,35 @@ describe("Two-level navigation and filter bar", () => {
     expect(stageHtml).toContain("Overview");
     expect(stageHtml).toContain("Themes");
     expect(stageHtml).not.toContain("Actions");
-    expect(stageHtml).toContain("Reference");
+    expect(stageHtml).toContain("Health");
     expect(stageHtml.match(/aria-current="page"/g)).toHaveLength(1);
     expect(stageHtml).toContain('class="stage-tab active"');
+
+    const overviewNavHtml = renderToStaticMarkup(
+      <ViewNav
+        location={readLocation("/overview", "")}
+        filters={baseFilters}
+        viewHref={(id) => `/${id}`}
+        navigate={() => {}}
+      />,
+    );
+    expect(overviewNavHtml).toContain("Overview");
+    expect(overviewNavHtml).toContain("Glossary");
+    expect(overviewNavHtml.match(/aria-current="page"/g)).toHaveLength(1);
+
+    const healthNavHtml = renderToStaticMarkup(
+      <ViewNav
+        location={readLocation("/pipeline", "")}
+        filters={baseFilters}
+        viewHref={(id) => `/${id}`}
+        navigate={() => {}}
+      />,
+    );
+    expect(healthNavHtml).toContain("Health");
+    expect(healthNavHtml).toContain("Overview");
+    expect(healthNavHtml).toContain("Coverage grid");
+    expect(healthNavHtml).not.toContain("Glossary");
+    expect(healthNavHtml.match(/aria-current="page"/g)).toHaveLength(1);
 
     const navHtml = renderToStaticMarkup(
       <ViewNav

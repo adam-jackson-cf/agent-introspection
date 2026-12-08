@@ -13,12 +13,13 @@ export type DetailSpec = {
 export type ViewSpec = {
   id: ViewId;
   title: string;
+  navTitle?: string;
   question: string;
   component: ComponentType<{ data: Record<string, Row[]> }>;
   details?: DetailSpec[];
 };
 
-export type StageId = "overview" | "themes" | "reference";
+export type StageId = "overview" | "themes" | "health";
 
 export type StageSpec = {
   id: StageId;
@@ -34,6 +35,7 @@ export const NAV_STAGES: readonly StageSpec[] = [
     title: "Overview",
     defaultPath: "overview",
     views: ["overview"],
+    includesGlossary: true,
   },
   {
     id: "themes",
@@ -50,11 +52,10 @@ export const NAV_STAGES: readonly StageSpec[] = [
     ],
   },
   {
-    id: "reference",
-    title: "Reference",
+    id: "health",
+    title: "Health",
     defaultPath: "pipeline",
     views: ["pipeline"],
-    includesGlossary: true,
   },
 ];
 
@@ -77,7 +78,7 @@ export type Location =
 export const stageOfLocation = (location: Location): StageSpec => {
   if (location.kind === "view") return stageOfView(location.view.id);
   if (location.kind === "glossary" || location.kind === "session")
-    return NAV_STAGES.find((stage) => stage.id === "reference")!;
+    return NAV_STAGES.find((stage) => stage.id === "overview")!;
   return NAV_STAGES[0]!;
 };
 
