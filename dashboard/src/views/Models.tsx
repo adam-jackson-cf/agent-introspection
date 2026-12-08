@@ -95,31 +95,6 @@ function fmtDeltaPp(
   return `${sign}${delta.toFixed(1)} pp${baseText}`;
 }
 
-const isWorseningEmerging = (r: number, p: number): boolean =>
-  p === 0 ? r >= 0.05 : r / p >= 1.3 && r - p >= 0.05;
-
-const isImprovingResolved = (r: number, p: number): boolean => {
-  if (p <= 0 || p - r < 0.05) return false;
-  const reduction = 1 - r / p;
-  return reduction >= 0.7 || (reduction >= 0.5 && r <= 0.05);
-};
-
-const isImprovingPartial = (r: number, p: number): boolean =>
-  p > 0 && r / p <= 0.7 && p - r >= 0.05;
-
-function deriveSecondaryTrendState(
-  recent: number | null,
-  prior: number | null,
-): TrendState {
-  if (recent === null || prior === null) return "insufficient_history";
-  const r = recent / 100;
-  const p = prior / 100;
-  if (isWorseningEmerging(r, p)) return "worsening_emerging";
-  if (isImprovingResolved(r, p)) return "improving_resolved";
-  if (isImprovingPartial(r, p)) return "improving_partial";
-  return "persistent_flat";
-}
-
 const fmtThroughput = (value: number | null, enough: number): string =>
   enough === 1 && value !== null ? value.toFixed(0) : "—";
 
@@ -557,7 +532,7 @@ function ModelsDeltas({
 
   const delRecentRate = maybe(trend["recent_delegated_error_rate"]);
   const delPriorRate = maybe(trend["prior_delegated_error_rate"]);
-  const delTrendState = deriveSecondaryTrendState(delRecentRate, delPriorRate);
+  const delTrendState = toTrendState(trend["delegated_error_rate_trend_state"]);
 
   const statesInView = [
     ...new Set<TrendState>([rootTrendState, delTrendState]),

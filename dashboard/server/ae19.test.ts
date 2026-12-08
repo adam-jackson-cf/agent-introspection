@@ -438,4 +438,44 @@ describe("AE-19 classifyTrend parity", () => {
     )["theme_health"]![0]!;
     expect(healthRow["trend_state"]).toBe("persistent_flat");
   });
+
+  test("delegated-error gate classifies sparse delegated cohorts through AE-19 instead of raw percentages", () => {
+    const originMs = Date.parse("2026-08-01T00:00:00.000Z");
+    const dates = Array.from({ length: 56 }, (_, i) =>
+      new Date(originMs + i * DAY_MS).toISOString().slice(0, 10),
+    );
+    const row = applyAe19ToViewData(
+      "models",
+      {
+        trend: [
+          {
+            view: "models",
+            theme_id: "TH-04",
+            metric: "errored_task_rate",
+            tasks: 2800,
+            recent_delegated_error_rate: 100,
+            prior_delegated_error_rate: 0,
+            trend_state: "insufficient_history",
+            _ae19_dates: dates,
+            _ae19_tasks: dates.map(() => 50),
+            _ae19_num: dates.map(() => 5),
+            _ae19_den: dates.map(() => 50),
+            _ae19_delegated_error_rate_num: dates.map((_, i) =>
+              i === 50 ? 1 : 0,
+            ),
+            _ae19_delegated_error_rate_den: dates.map((_, i) =>
+              i === 10 || i === 50 ? 1 : 0,
+            ),
+          },
+        ],
+      },
+      "calendar",
+      "2026-09-26T00:00:00.000Z",
+    )["trend"]![0]!;
+    expect(row["trend_state"]).toBe("persistent_flat");
+    expect(row["delegated_error_rate_trend_state"]).toBe(
+      "insufficient_history",
+    );
+    expect(row).not.toHaveProperty("_ae19_delegated_error_rate_num");
+  });
 });
