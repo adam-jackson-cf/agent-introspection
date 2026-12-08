@@ -357,4 +357,85 @@ describe("AE-19 classifyTrend parity", () => {
       tasks: 560,
     });
   });
+
+  test("active-day windows keep the SQL assignment when zero-denominator days are dropped", () => {
+    const originMs = Date.parse("2026-08-01T00:00:00.000Z");
+    const dates = Array.from({ length: 56 }, (_, i) =>
+      new Date(originMs + i * DAY_MS).toISOString().slice(0, 10),
+    );
+    const dayPairs: [number, number][] = [
+      ...Array.from({ length: 35 }, (): [number, number] => [10, 50]),
+      ...Array.from({ length: 7 }, (): [number, number] => [25, 50]),
+      ...Array.from({ length: 14 }, (_, i): [number, number] =>
+        i % 2 === 0 ? [0, 0] : [10, 50],
+      ),
+    ];
+    const row = applyAe19ToViewData(
+      "tools",
+      {
+        trend: [
+          {
+            view: "tools",
+            theme_id: "TH-03",
+            metric: "tool_failure_rate",
+            tasks: 2800,
+            active_days: 56,
+            recent_active_days: 14,
+            prior_active_days: 42,
+            trend_state: "insufficient_history",
+            _ae19_dates: dates,
+            _ae19_tasks: dates.map(() => 50),
+            _ae19_num: dayPairs.map(([num]) => num),
+            _ae19_den: dayPairs.map(([, den]) => den),
+          },
+        ],
+      },
+      "active",
+      "2026-09-26T00:00:00.000Z",
+    )["trend"]![0]!;
+    expect(row).toMatchObject({
+      recent_active_days: 7,
+      prior_active_days: 42,
+      trend_state: "persistent_flat",
+    });
+  });
+
+  test("token-share series use weighted-ratio intervals, not binomial counts over tokens", () => {
+    const originMs = Date.parse("2026-08-01T00:00:00.000Z");
+    const dates = Array.from({ length: 56 }, (_, i) =>
+      new Date(originMs + i * DAY_MS).toISOString().slice(0, 10),
+    );
+    const dailyShare = [0.04, 0.16, 0.07, 0.13, 0.1, 0.05, 0.15];
+    const dens = dates.map((_, i) => 2_000_000 + (i % 5) * 250_000);
+    const nums = dens.map((den, i) =>
+      Math.round(den * dailyShare[i % 7]! * (i >= 42 ? 0.88 : 1)),
+    );
+    const tokenRow = {
+      view: "cost",
+      theme_id: "TH-09",
+      metric: "errored_token_share",
+      den_unit: "tokens",
+      tasks: 2240,
+      active_days: 56,
+      trend_state: "insufficient_history",
+      _ae19_dates: dates,
+      _ae19_tasks: dates.map(() => 40),
+      _ae19_num: nums,
+      _ae19_den: dens,
+    };
+    const costRow = applyAe19ToViewData(
+      "cost",
+      { trend: [{ ...tokenRow }] },
+      "calendar",
+      "2026-09-26T00:00:00.000Z",
+    )["trend"]![0]!;
+    expect(costRow["trend_state"]).toBe("persistent_flat");
+    const healthRow = applyAe19ToViewData(
+      "overview",
+      { trends: [], theme_health: [{ ...tokenRow }] },
+      "calendar",
+      "2026-09-26T00:00:00.000Z",
+    )["theme_health"]![0]!;
+    expect(healthRow["trend_state"]).toBe("persistent_flat");
+  });
 });

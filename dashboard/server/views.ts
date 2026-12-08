@@ -26,10 +26,9 @@ import {
 import { SNAPSHOT_DAYS } from "./clickhouse";
 import { EFFORT_ORDER, VERIFICATION_KINDS } from "../src/format";
 import {
-  classifyTrend,
+  classifyTrendWindows,
   DEFAULT_PRIOR_DAYS,
   DEFAULT_RECENT_DAYS,
-  selectActiveDayWindows,
   type Ae19DailyPoint,
 } from "./ae19";
 
@@ -2198,6 +2197,7 @@ const AE19_INTERNAL_KEYS = new Set([
 ]);
 
 const AE19_DAY_MS = 86_400_000;
+const AE19_WINDOW_DAYS = DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS;
 const NON_TASK_DEN_UNITS = new Set(["tool calls", "tokens"]);
 const NON_TASK_DEN_METRICS = new Set([
   "tool_failure_rate",
@@ -2222,6 +2222,16 @@ function isTaskSubsetDenominated(
   return true;
 }
 
+function isTokenDenominated(
+  viewId: AnalyticalViewId,
+  dataset: "trends" | "theme_health" | "trend",
+  row: Row,
+): boolean {
+  if (dataset === "trends") return false;
+  if (dataset === "trend") return viewId === "cost";
+  return String(row["den_unit"] ?? "") === "tokens";
+}
+
 const positiveNumber = (value: unknown): number => {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
@@ -2232,28 +2242,89 @@ const arrayColumn = (row: Row, key: string): unknown[] => {
   return Array.isArray(value) ? value : [];
 };
 
-function extractAe19Points(
+type Ae19Bucket = "recent" | "prior" | "";
+
+function activeDayBuckets(
+  buckets: Ae19Bucket[],
+  order: readonly number[],
+): Ae19Bucket[] {
+  for (let rank = 0; rank < order.length; rank += 1) {
+    const idx = order[order.length - 1 - rank]!;
+    if (rank < DEFAULT_RECENT_DAYS) buckets[idx] = "recent";
+    else if (rank < AE19_WINDOW_DAYS) buckets[idx] = "prior";
+  }
+  return buckets;
+}
+
+function calendarBuckets(
+  buckets: Ae19Bucket[],
+  days: readonly string[],
+  order: readonly number[],
+  endDay: string,
+): Ae19Bucket[] {
+  const endMs = Date.parse(`${endDay}T00:00:00.000Z`);
+  const recentStartMs = endMs - (DEFAULT_RECENT_DAYS - 1) * AE19_DAY_MS;
+  const priorStartMs = endMs - (AE19_WINDOW_DAYS - 1) * AE19_DAY_MS;
+  for (const idx of order) {
+    const dayMs = Date.parse(`${days[idx]}T00:00:00.000Z`);
+    if (dayMs >= recentStartMs && dayMs <= endMs) buckets[idx] = "recent";
+    else if (dayMs >= priorStartMs && dayMs < recentStartMs)
+      buckets[idx] = "prior";
+  }
+  return buckets;
+}
+
+function ae19SqlBuckets(
+  days: readonly string[],
+  order: readonly number[],
+  windowMode: WindowMode,
+  asOf: string | undefined,
+): Ae19Bucket[] {
+  const buckets: Ae19Bucket[] = days.map(() => "");
+  if (order.length === 0) return buckets;
+  if (windowMode === "active") return activeDayBuckets(buckets, order);
+  const endDay = asOf ?? days[order[order.length - 1]!]!;
+  return calendarBuckets(buckets, days, order, endDay);
+}
+
+function extractAe19Windows(
   row: Row,
   clampTasksToDen: boolean,
-): Ae19DailyPoint[] | null {
+  windowMode: WindowMode,
+  asOf: string | undefined,
+): [Ae19DailyPoint[], Ae19DailyPoint[]] | null {
   const dates = row["_ae19_dates"];
   if (!Array.isArray(dates)) return null;
   const tasks = arrayColumn(row, "_ae19_tasks");
   const nums = arrayColumn(row, "_ae19_num");
   const dens = arrayColumn(row, "_ae19_den");
-  const points: Ae19DailyPoint[] = [];
-  for (let i = 0; i < dates.length; i += 1) {
-    const den = positiveNumber(dens[i]);
+  const days = dates.map((value) => {
+    const text = String(value ?? "");
+    return text.length >= 10 ? text.slice(0, 10) : "";
+  });
+  const order = days
+    .map((_, idx) => idx)
+    .filter((idx) => days[idx] !== "")
+    .toSorted((a, b) => days[a]!.localeCompare(days[b]!));
+  const buckets = ae19SqlBuckets(days, order, windowMode, asOf);
+  const recent: Ae19DailyPoint[] = [];
+  const prior: Ae19DailyPoint[] = [];
+  for (const idx of order) {
+    const bucket = buckets[idx];
+    if (bucket === "") continue;
+    const den = positiveNumber(dens[idx]);
     if (den <= 0) continue;
-    const dayTasks = positiveNumber(tasks[i]);
-    points.push({
-      date: String(dates[i] ?? ""),
-      tasks: clampTasksToDen ? Math.min(dayTasks, den) : dayTasks,
-      numerator: Number(nums[i] ?? 0),
+    const dayTasks = positiveNumber(tasks[idx]);
+    const pointTasks = clampTasksToDen ? Math.min(dayTasks, den) : dayTasks;
+    if (Math.trunc(pointTasks) <= 0) continue;
+    (bucket === "recent" ? recent : prior).push({
+      date: days[idx]!,
+      tasks: pointTasks,
+      numerator: Number(nums[idx] ?? 0),
       denominator: den,
     });
   }
-  return points;
+  return [recent, prior];
 }
 
 const sumAe19Tasks = (pts: readonly Ae19DailyPoint[]): number =>
@@ -2261,37 +2332,6 @@ const sumAe19Tasks = (pts: readonly Ae19DailyPoint[]): number =>
     (sum, pt) => sum + Math.max(0, Math.trunc(Number(pt.tasks ?? 0))),
     0,
   );
-
-function splitAe19Windows(
-  points: readonly Ae19DailyPoint[],
-  windowMode: WindowMode,
-  asOf: string | undefined,
-): [Ae19DailyPoint[], Ae19DailyPoint[]] {
-  if (windowMode === "active") return selectActiveDayWindows(points);
-  const dated = points
-    .map((pt): [string, Ae19DailyPoint] => [
-      typeof pt.date === "string" && pt.date.length >= 10
-        ? pt.date.slice(0, 10)
-        : "",
-      pt,
-    ])
-    .filter(([day, pt]) => day !== "" && Number(pt.tasks ?? 0) > 0)
-    .toSorted((a, b) => a[0].localeCompare(b[0]));
-  if (dated.length === 0) return [[], []];
-  const endDay = asOf ?? dated[dated.length - 1]![0];
-  const endMs = Date.parse(`${endDay.slice(0, 10)}T00:00:00.000Z`);
-  const recentStartMs = endMs - (DEFAULT_RECENT_DAYS - 1) * AE19_DAY_MS;
-  const priorEndMs = recentStartMs - AE19_DAY_MS;
-  const priorStartMs = priorEndMs - (DEFAULT_PRIOR_DAYS - 1) * AE19_DAY_MS;
-  const recent: Ae19DailyPoint[] = [];
-  const prior: Ae19DailyPoint[] = [];
-  for (const [day, pt] of dated) {
-    const dayMs = Date.parse(`${day}T00:00:00.000Z`);
-    if (dayMs >= recentStartMs && dayMs <= endMs) recent.push(pt);
-    else if (dayMs >= priorStartMs && dayMs <= priorEndMs) prior.push(pt);
-  }
-  return [recent, prior];
-}
 
 function stripAe19Internal(row: Row): Row {
   const clean: Row = {};
@@ -2301,22 +2341,25 @@ function stripAe19Internal(row: Row): Row {
   return clean;
 }
 
+type Ae19RowOptions = {
+  clampTasksToDen: boolean;
+  continuousWeights: boolean;
+};
+
 function classifyAe19Row(
   row: Row,
   windowMode: WindowMode,
   asOf: string | undefined,
-  clampTasksToDen: boolean,
+  { clampTasksToDen, continuousWeights }: Ae19RowOptions,
 ): Row {
-  const points = extractAe19Points(row, clampTasksToDen);
-  if (points === null) return row;
-  const result = classifyTrend(points, {
+  const windows = extractAe19Windows(row, clampTasksToDen, windowMode, asOf);
+  if (windows === null) return row;
+  const [recentWin, priorWin] = windows;
+  const result = classifyTrendWindows(recentWin, priorWin, {
     metricKind: "rate",
-    weightKind: "auto",
+    weightKind: continuousWeights ? "continuous" : "auto",
     lowerIsBetter: true,
-    windowMode: windowMode === "active" ? "active_days" : "calendar",
-    asOf,
   });
-  const [recentWin, priorWin] = splitAe19Windows(points, windowMode, asOf);
   const clean = stripAe19Internal(row);
   const updates: Row = { trend_state: result.trend_state };
   if ("active_days" in clean) updates["active_days"] = result.active_days;
@@ -2332,6 +2375,15 @@ function classifyAe19Row(
   }
   return { ...clean, ...updates };
 }
+
+const ae19RowOptions = (
+  viewId: AnalyticalViewId,
+  dataset: "trends" | "theme_health" | "trend",
+  row: Row,
+): Ae19RowOptions => ({
+  clampTasksToDen: isTaskSubsetDenominated(viewId, dataset, row),
+  continuousWeights: isTokenDenominated(viewId, dataset, row),
+});
 
 const trendStateRank = (row: Row): number => {
   const idx = TREND_ORDER.indexOf(toTrendState(row["trend_state"]));
@@ -2371,7 +2423,7 @@ export function applyAe19ToViewData(
           row,
           windowMode,
           asOf,
-          isTaskSubsetDenominated(id, "trends", row),
+          ae19RowOptions(id, "trends", row),
         ),
       ),
     );
@@ -2380,18 +2432,13 @@ export function applyAe19ToViewData(
         row,
         windowMode,
         asOf,
-        isTaskSubsetDenominated(id, "theme_health", row),
+        ae19RowOptions(id, "theme_health", row),
       ),
     );
     return { ...data, trends, theme_health: themeHealth };
   }
   const trend = (data["trend"] ?? []).map((row) =>
-    classifyAe19Row(
-      row,
-      windowMode,
-      asOf,
-      isTaskSubsetDenominated(id, "trend", row),
-    ),
+    classifyAe19Row(row, windowMode, asOf, ae19RowOptions(id, "trend", row)),
   );
   return { ...data, trend };
 }
