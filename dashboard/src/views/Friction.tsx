@@ -48,7 +48,7 @@ const DAY_MS = 86_400_000;
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `in ${filters.project_bucket}`;
-  if (filters.bucket_class) {
+  if (filters.bucket_class && filters.bucket_class !== "all") {
     return `in ${bucketClassLabel(filters.bucket_class)}`;
   }
   return "(All classes)";
@@ -366,8 +366,14 @@ function FrictionDeltas({ all, trend }: { all: Row; trend: Row }) {
             </p>
             <p>
               Selected range: {fmtPct(maybe(all["assistant_correction_rate"]))}{" "}
-              ({fmtCount(num(all["assistant_friction_next_tasks"]))} of{" "}
-              {fmtCount(labelledDen)} labelled follow-up tasks).
+              (
+              {fmtCount(
+                num(
+                  all["assistant_correction_next_tasks"] ??
+                    all["assistant_friction_next_tasks"],
+                ),
+              )}{" "}
+              of {fmtCount(labelledDen)} labelled follow-up tasks).
             </p>
           </div>
         }

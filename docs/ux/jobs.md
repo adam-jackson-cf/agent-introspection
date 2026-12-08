@@ -2,7 +2,9 @@
 
 agreed: 2026-12-08
 
-> Decider (STOP A, `codex exec`, 2026-12-08): Agreed all 5 jobs (J1–J5), all 30 questions (Q1–Q30), held questions (`TH-08`, `W6`), locked preferences (`Instrument Panel` dark palette, 3-stage nav & concise names, idle-day chart continuity), and `style: project` (`tokens: none`). Deferred to user/data owner: `src/agent_introspection/facts.py` rollup numerator alignment for `post_edit_vcs_diff_tasks` (`edited_source_code = 1`) — leave Q4's affected post-edit diff rate blank pending refreshed server values; `dashboard/server/views.ts` projection of `recent_tool_calls` for Q2; legacy docs `docs/ux/AGENTS.md` and `docs/ux/CLAUDE.md` kept untouched.
+> Decider (STOP A, `codex exec`, 2026-12-08): Agreed all 5 jobs (J1–J5), all 30 questions (Q1–Q30), held questions (`TH-08`, `W6`), locked preferences (`Instrument Panel` dark palette, 3-stage nav & concise names, idle-day chart continuity), and `style: project` (`tokens: none`).
+>
+> Post-hill-climb user decisions (2026-12-08): Renamed `Reference` stage to `Health` (`Overview` `/pipeline`, `Coverage grid` `/pipeline/coverage`) and moved `Glossary` under `Overview` (`Overview` `/overview`, `Glossary` `/glossary`) so all 3 stages share a consistent left-hand sidebar; shifted Cost metrics globally from USD spend to **token spend** (`input_tokens + output_tokens`); defaulted `Bucket class` to `Code repository` (`code_repo`) with a new `All attributed` option (excluding `unattributed`); approved `post_edit_vcs_diff_tasks` alignment (`edited_source_code = 1`) and root+child token/spend rollup attribution; deleted obsolete `docs/ux/AGENTS.md` and `docs/ux/CLAUDE.md`.
 
 ## Jobs
 

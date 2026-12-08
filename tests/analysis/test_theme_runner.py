@@ -707,3 +707,114 @@ def test_shared_sql_helpers_and_regression_fixes() -> None:
     # _theme_tasks_sql selects is_subagent directly
     tasks_sql = theme_runner._theme_tasks_sql(theme_runner._ThemeFilterSpec(days=30), "demo", 100)
     assert "is_subagent," in tasks_sql
+
+
+def test_rollup_query_and_daily_series_support_assistant_corrections_and_tokens() -> None:
+    sql = theme_runner._theme_rollup_rows_sql(theme_runner._ThemeFilterSpec(days=180), "demo")
+    for col in (
+        "assistant_correction_next_tasks",
+        "subagent_cost_usd",
+        "input_tokens",
+        "output_tokens",
+        "subagent_tokens",
+        "errored_tokens",
+        "structural_clean_tokens",
+        "verified_edit_tokens",
+    ):
+        assert f"sum({col}) AS {col}" in sql
+    assert facts.ROLLUP_NON_EMPTY_PREDICATE in sql
+
+    # Mixed legacy + v2 rows on same day, plus pre-upgrade legacy fallback & subagent-only row
+    rows = [
+        # Pre-upgrade legacy row (assistant_correction_next_tasks defaulted to 0, v2=0 -> fallback)
+        {
+            "date": "2026-06-01",
+            "project_bucket": "demo",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "tasks": 4,
+            "corrected_next_tasks": 3,
+            "corrected_next_den": 4,
+            "assistant_friction_next_tasks": 0,
+            "assistant_correction_next_tasks": 0,
+            "v2_labelled_tasks": 0,
+            "cost_usd": 4.0,
+            "errored_cost_usd": 1.0,
+            "input_tokens": 10_000,
+            "output_tokens": 2_000,
+            "subagent_tokens": 1_500,
+            "errored_tokens": 3_000,
+            "structural_clean_tokens": 12_000,
+            "verified_edit_tokens": 8_000,
+        },
+        # Mixed v1+v2 row (3 legacy corrections + 2 v2 assistant + 1 v2 env -> ac=5, af=2)
+        {
+            "date": "2026-06-01",
+            "project_bucket": "demo",
+            "harness": "codex-app-server",
+            "model": "gpt-5.4",
+            "effort": "medium",
+            "tasks": 6,
+            "corrected_next_tasks": 6,
+            "corrected_next_den": 6,
+            "assistant_friction_next_tasks": 2,
+            "assistant_correction_next_tasks": 5,
+            "v2_labelled_tasks": 3,
+            "cost_usd": 6.0,
+            "errored_cost_usd": 0.0,
+            "input_tokens": 20_000,
+            "output_tokens": 4_000,
+            "subagent_tokens": 0,
+            "errored_tokens": 0,
+            "structural_clean_tokens": 24_000,
+            "verified_edit_tokens": 12_000,
+        },
+        # Pure v2 row where all corrections were env/external (ac=0 MUST stay 0)
+        {
+            "date": "2026-06-02",
+            "project_bucket": "demo",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "tasks": 5,
+            "corrected_next_tasks": 2,
+            "corrected_next_den": 5,
+            "assistant_friction_next_tasks": 0,
+            "assistant_correction_next_tasks": 0,
+            "v2_labelled_tasks": 5,
+            "cost_usd": 5.0,
+            "errored_cost_usd": 0.0,
+        },
+        # Subagent-only row (tasks=0, spend & tokens > 0)
+        {
+            "date": "2026-06-02",
+            "project_bucket": "demo",
+            "harness": "codex-app-server",
+            "model": "gpt-5.4",
+            "effort": "medium",
+            "tasks": 0,
+            "cost_usd": 2.0,
+            "subagent_cost_usd": 2.0,
+            "errored_cost_usd": 2.0,
+            "input_tokens": 4_000,
+            "output_tokens": 1_000,
+            "subagent_tokens": 5_000,
+            "errored_tokens": 5_000,
+        },
+    ]
+    by_day = theme_runner._aggregate_rollups_by_day(rows)
+    assert by_day["2026-06-01"]["assistant_correction_next_tasks"] == pytest.approx(8.0)
+    assert by_day["2026-06-01"]["input_tokens"] == pytest.approx(30_000.0)
+    assert by_day["2026-06-01"]["output_tokens"] == pytest.approx(6_000.0)
+    assert by_day["2026-06-01"]["subagent_tokens"] == pytest.approx(1_500.0)
+    assert by_day["2026-06-02"]["assistant_correction_next_tasks"] == pytest.approx(0.0)
+    assert by_day["2026-06-02"]["subagent_cost_usd"] == pytest.approx(2.0)
+    assert by_day["2026-06-02"]["subagent_tokens"] == pytest.approx(5_000.0)
+
+    series = theme_runner._daily_series_from_rollups("demo", rows)
+    th07 = {pt["date"]: pt for pt in series["TH-07"]}
+    assert (th07["2026-06-01"]["numerator"], th07["2026-06-01"]["denominator"]) == (8.0, 10.0)
+    assert (th07["2026-06-02"]["numerator"], th07["2026-06-02"]["denominator"]) == (0.0, 5.0)
+    th09 = {pt["date"]: pt for pt in series["TH-09"]}
+    assert (th09["2026-06-02"]["numerator"], th09["2026-06-02"]["denominator"]) == (2.0, 7.0)

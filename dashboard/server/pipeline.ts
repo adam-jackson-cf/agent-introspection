@@ -757,6 +757,183 @@ export function classifyLoaderStatus(row: Row): {
 const decorateLoaders = (rows: Row[]): Row[] =>
   rows.map((row) => ({ ...row, ...classifyLoaderStatus(row) }));
 
+export const FACT_LAG_WARN_SECONDS = 3600;
+export const FACT_LAG_CRITICAL_SECONDS = 21_600;
+export const HOST_PARITY_GOOD_PCT = 95;
+export const HOST_PARITY_WARN_PCT = 50;
+
+export type ThresholdStatus =
+  | "healthy"
+  | "warning"
+  | "critical"
+  | "missing"
+  | "empty";
+
+export function classifyFactLag(row: Row): ThresholdStatus {
+  if (Number(row["facts_missing"] ?? 0) === 1) return "missing";
+  const lag = Number(row["lag_seconds"] ?? 0);
+  if (lag > FACT_LAG_CRITICAL_SECONDS) return "critical";
+  if (lag > FACT_LAG_WARN_SECONDS) return "warning";
+  return "healthy";
+}
+
+export function classifyHostParity(row: Row): ThresholdStatus {
+  if (Number(row["calls"] ?? 0) <= 0) return "empty";
+  const rate = Number(row["fill_rate"] ?? 0);
+  if (rate >= HOST_PARITY_GOOD_PCT) return "healthy";
+  if (rate >= HOST_PARITY_WARN_PCT) return "warning";
+  return "critical";
+}
+
+const decorateFreshness = (rows: Row[]): Row[] =>
+  rows.map((row) => ({ ...row, lag_status: classifyFactLag(row) }));
+
+const decorateHostParity = (rows: Row[]): Row[] =>
+  rows.map((row) => ({ ...row, parity_status: classifyHostParity(row) }));
+
+const joinLabels = (items: string[]): string => {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+};
+
+const pluralWord = (n: number, word: string): string =>
+  `${n} ${n === 1 ? word : word.endsWith("s") ? `${word}es` : `${word}s`}`;
+
+type PipelineVerdictInputs = {
+  unexplained: number;
+  parity: Row[];
+  sanitization: Row[];
+  loadersFailing: number;
+  spoolExceptions: number;
+  freshness: Row[];
+  hostParity: Row[];
+};
+
+function collectFreshnessIssues(
+  freshness: Row[],
+  critical: string[],
+  warnings: string[],
+): void {
+  const missing = freshness.filter(
+    (row) => row["lag_status"] === "missing",
+  ).length;
+  const criticalLag = freshness.filter(
+    (row) => row["lag_status"] === "critical",
+  ).length;
+  const warningLag = freshness.filter(
+    (row) => row["lag_status"] === "warning",
+  ).length;
+  if (missing > 0) critical.push(pluralWord(missing, "missing-fact source"));
+  if (criticalLag > 0)
+    critical.push(`${pluralWord(criticalLag, "source")} with fact lag > 6 h`);
+  if (warningLag > 0)
+    warnings.push(`${pluralWord(warningLag, "source")} with fact lag > 1 h`);
+}
+
+function collectParityAndHostIssues(
+  parity: Row[],
+  hostParity: Row[],
+  critical: string[],
+  warnings: string[],
+): number {
+  const parityMismatches = parity.filter((row) => Number(row["ok"]) !== 1);
+  if (parityMismatches.length > 0) {
+    const names = parityMismatches
+      .map(
+        (row) =>
+          (HARNESS_LABEL as Record<string, string>)[String(row["harness"])] ??
+          String(row["harness"]),
+      )
+      .join(", ");
+    warnings.push(`${names} source parity`);
+  }
+  const perHarnessHost = hostParity.filter(
+    (row) => String(row["harness"] ?? "") !== "",
+  );
+  const criticalHost = perHarnessHost.filter(
+    (row) => row["parity_status"] === "critical",
+  ).length;
+  const warningHost = perHarnessHost.filter(
+    (row) => row["parity_status"] === "warning",
+  ).length;
+  if (criticalHost > 0)
+    critical.push(
+      `${pluralWord(criticalHost, "harness")} with host parity < ${HOST_PARITY_WARN_PCT}%`,
+    );
+  if (warningHost > 0)
+    warnings.push(
+      `${pluralWord(warningHost, "harness")} with host parity < ${HOST_PARITY_GOOD_PCT}%`,
+    );
+  return parityMismatches.length;
+}
+
+function collectSystemCriticalIssues(
+  inputs: PipelineVerdictInputs,
+  critical: string[],
+): void {
+  if (inputs.unexplained > 0) critical.push("unexplained coverage cells");
+  const allSanitization = inputs.sanitization.find(
+    (row) => row["source"] === "",
+  );
+  const sanitizationViolations = allSanitization
+    ? Number(allSanitization["violations"])
+    : 0;
+  if (sanitizationViolations > 0)
+    critical.push(
+      pluralWord(sanitizationViolations, "all-time sanitization violation"),
+    );
+  if (inputs.loadersFailing > 0)
+    critical.push(pluralWord(inputs.loadersFailing, "failing loader"));
+  if (inputs.spoolExceptions > 0)
+    critical.push(pluralWord(inputs.spoolExceptions, "hook spool exception"));
+}
+
+export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
+  const critical: string[] = [];
+  const warnings: string[] = [];
+  collectSystemCriticalIssues(inputs, critical);
+  collectFreshnessIssues(inputs.freshness, critical, warnings);
+  const parityMismatchCount = collectParityAndHostIssues(
+    inputs.parity,
+    inputs.hostParity,
+    critical,
+    warnings,
+  );
+  if (critical.length > 0) {
+    return {
+      tone: "worsening",
+      mark: "✕",
+      label: "Inspect",
+      headline: `Inspect ${joinLabels([...critical, ...warnings])} before trusting affected metrics.`,
+      critical_count: critical.length,
+      warning_count: warnings.length,
+    };
+  }
+  if (warnings.length > 0) {
+    return {
+      tone: "episodic",
+      mark: "!",
+      label:
+        parityMismatchCount > 0 && warnings.length === 1
+          ? "Parity mismatch"
+          : "Degraded",
+      headline: `Inspect ${joinLabels(warnings)} before trusting affected metrics.`,
+      critical_count: 0,
+      warning_count: warnings.length,
+    };
+  }
+  return {
+    tone: "improving",
+    mark: "✓",
+    label: "Healthy",
+    headline:
+      "Pipeline loaders, hook spools, sanitization, coverage, source parity, freshness lag, and host parity checks are healthy.",
+    critical_count: 0,
+    warning_count: 0,
+  };
+}
+
 const decorateDailyRows = (rows: Row[]): Row[] =>
   rows.map((row) => {
     const raw = String(row["harness"] ?? "");
@@ -1081,6 +1258,82 @@ async function settle<T>(
   }
 }
 
+function assemblePipelineData(args: {
+  registry: Registry;
+  params: Params;
+  results: Record<string, Row[]>;
+  settledErrors: Record<string, string>;
+  routes: RouteCounts | null;
+  sanitization: Row[] | null;
+  unrouted: Unrouted | null;
+}): Record<string, Row[]> {
+  const {
+    registry,
+    params,
+    results,
+    settledErrors,
+    routes,
+    sanitization,
+    unrouted,
+  } = args;
+  const selected = selectedHarness(params);
+  const coverage = selected(routes ? coverageGrid(registry, routes) : []);
+  const spool = withDelivery(
+    results["spool_status"]!,
+    results["spool_delivery"]!,
+  );
+  const loaders = decorateLoaders(results["loaders"]!);
+  const freshness = decorateFreshness(results["freshness"]!);
+  const hostParity = decorateHostParity(results["host_parity"]!);
+  const sanitizationRowsOut = sanitization ?? [];
+  const coverageSummaryRow = coverageSummary(coverage);
+  const spoolExceptionRows = spoolExceptions(spool);
+  const verdict = buildPipelineVerdict({
+    unexplained: Number(coverageSummaryRow["unexplained"] ?? 0),
+    parity: results["parity"]!,
+    sanitization: sanitizationRowsOut,
+    loadersFailing: Number(results["loader_summary"]?.[0]?.["failing"] ?? 0),
+    spoolExceptions: spoolExceptionRows.length,
+    freshness,
+    hostParity,
+  });
+  const missed = unrouted ?? { list: [], totals: [] };
+  return {
+    verdict: [verdict],
+    loaders,
+    loader_summary: results["loader_summary"]!,
+    freshness,
+    freshness_summary: results["freshness_summary"]!,
+    parity: results["parity"]!,
+    parity_summary: results["parity_summary"]!,
+    recombination: recombine(results, settledErrors),
+    sanitization: sanitizationRowsOut,
+    daily_rows: decorateDailyRows(results["daily_rows"]!),
+    jev_decisions: results["jev_decisions"]!,
+    jev_judgments: results["jev_judgments"]!,
+    jev_failures: results["jev_failures"]!,
+    sidecar_judges: results["sidecar_judges"]!,
+    probe_runs: results["probe_runs"]!,
+    host_parity: hostParity,
+    hook_otel_parity: results["hook_otel_parity"]!,
+    output_length_parity: results["output_length_parity"]!,
+    coverage,
+    coverage_summary: [coverageSummaryRow],
+    coverage_states: coverageStates(coverage),
+    coverage_by_view: coverageByView(registry, coverage),
+    loader_exceptions: loaderExceptions(loaders),
+    freshness_exceptions: freshnessExceptions(freshness),
+    unrouted: selected(missed.list),
+    unrouted_summary: [unroutedSummary(selected(missed.totals))],
+    spool_status: spool,
+    spool_exceptions: spoolExceptionRows,
+    spool_summary: [spoolSummary(spool)],
+    strays: selected(registry.strays.map((entry) => ({ ...entry }))),
+    exclusions: registry.exclusions.map((entry) => ({ ...entry })),
+    hidden: registry.hidden.map((entry) => ({ ...entry })),
+  };
+}
+
 export async function pipelineData(
   query: Query,
   registry: Registry,
@@ -1115,56 +1368,22 @@ export async function pipelineData(
     settle(shared.sanitization, "sanitization", failed),
     settle(shared.unrouted, "unrouted", failed),
   ]);
-  const results = settled.data;
   const errors: Record<string, string> = { ...failed };
   for (const [key, message] of Object.entries(settled.errors))
     errors[/:(all|harness)$/.test(key) ? "recombination" : key] = message;
   const parts = Object.keys(queries).length + 3;
   if (Object.keys(settled.errors).length + Object.keys(failed).length === parts)
     throw new Error(Object.values(errors)[0]);
-  const selected = selectedHarness(params);
-  const coverage = selected(routes ? coverageGrid(registry, routes) : []);
-  const spool = withDelivery(
-    results["spool_status"]!,
-    results["spool_delivery"]!,
-  );
-  const loaders = decorateLoaders(results["loaders"]!);
-  const noUnrouted: Unrouted = { list: [], totals: [] };
-  const missed = unrouted ?? noUnrouted;
   return {
-    data: {
-      loaders,
-      loader_summary: results["loader_summary"]!,
-      freshness: results["freshness"]!,
-      freshness_summary: results["freshness_summary"]!,
-      parity: results["parity"]!,
-      parity_summary: results["parity_summary"]!,
-      recombination: recombine(results, settled.errors),
-      sanitization: sanitization ?? [],
-      daily_rows: decorateDailyRows(results["daily_rows"]!),
-      jev_decisions: results["jev_decisions"]!,
-      jev_judgments: results["jev_judgments"]!,
-      jev_failures: results["jev_failures"]!,
-      sidecar_judges: results["sidecar_judges"]!,
-      probe_runs: results["probe_runs"]!,
-      host_parity: results["host_parity"]!,
-      hook_otel_parity: results["hook_otel_parity"]!,
-      output_length_parity: results["output_length_parity"]!,
-      coverage,
-      coverage_summary: [coverageSummary(coverage)],
-      coverage_states: coverageStates(coverage),
-      coverage_by_view: coverageByView(registry, coverage),
-      loader_exceptions: loaderExceptions(loaders),
-      freshness_exceptions: freshnessExceptions(results["freshness"]!),
-      unrouted: selected(missed.list),
-      unrouted_summary: [unroutedSummary(selected(missed.totals))],
-      spool_status: spool,
-      spool_exceptions: spoolExceptions(spool),
-      spool_summary: [spoolSummary(spool)],
-      strays: selected(registry.strays.map((entry) => ({ ...entry }))),
-      exclusions: registry.exclusions.map((entry) => ({ ...entry })),
-      hidden: registry.hidden.map((entry) => ({ ...entry })),
-    },
+    data: assemblePipelineData({
+      registry,
+      params,
+      results: settled.data,
+      settledErrors: settled.errors,
+      routes,
+      sanitization,
+      unrouted,
+    }),
     errors,
   };
 }

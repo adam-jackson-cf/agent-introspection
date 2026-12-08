@@ -1,0 +1,368 @@
+"""ClickHouse query builders and loaders for Stage 2 theme packets."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from agent_introspection import error_clustering, facts, project_buckets
+from agent_introspection.analysis import _sql, themes
+
+_THEME_TASK_PAGE_ROWS = 50_000
+_THEME_TASK_CURSOR_KEYS: tuple[str, ...] = ("start_ts", "task_id", "harness", "session_id")
+
+_HYGIENE_COLUMNS: dict[str, str] = {
+    "structural_clean": "is_structural_clean = 1",
+    "clean_only": "is_clean_interactive = 1",
+    "clean_interactive": "is_clean_interactive = 1",
+}
+
+
+@dataclass(frozen=True)
+class _ThemeFilterSpec:
+    days: int
+    database: str = facts.DATABASE
+    harness: str = ""
+    since: str | None = None
+    until: str | None = None
+    hygiene: str = ""
+
+
+def _harness_clause(spec: _ThemeFilterSpec, alias: str = "") -> str:
+    return _sql.harness_clause(spec.harness, spec.database, alias)
+
+
+def _time_clauses(spec: _ThemeFilterSpec, ts_col: str) -> list[str]:
+    if spec.since or spec.until:
+        clauses: list[str] = []
+        if spec.since:
+            lit = facts.sql_string(spec.since)
+            clauses.append(f"{ts_col} >= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+        if spec.until:
+            lit = facts.sql_string(spec.until)
+            clauses.append(f"{ts_col} <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
+            if not spec.since:
+                clauses.append(
+                    f"{ts_col} >= parseDateTime64BestEffort({lit}, 6, 'UTC')"
+                    f" - INTERVAL {spec.days} DAY"
+                )
+        return clauses
+    return [f"{ts_col} >= now() - INTERVAL {spec.days} DAY"]
+
+
+def _hygiene_clause(spec: _ThemeFilterSpec) -> str:
+    if not spec.hygiene:
+        return ""
+    clause = _HYGIENE_COLUMNS.get(spec.hygiene)
+    if clause is None:
+        raise ValueError(f"unknown hygiene mode: {spec.hygiene!r}")
+    return clause
+
+
+def _task_where(spec: _ThemeFilterSpec) -> str:
+    clauses = [
+        *_time_clauses(spec, "start_ts"),
+        _harness_clause(spec),
+        f"NOT match(session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
+        _sql.eval_sessions_exclusion(spec.database),
+    ]
+    if hygiene := _hygiene_clause(spec):
+        clauses.append(hygiene)
+    return " AND ".join(clauses)
+
+
+def _filtered_task_members(spec: _ThemeFilterSpec, bucket: str, columns: str) -> str:
+    task_where = _task_where(spec)
+    if bucket:
+        task_where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    return (
+        f"SELECT DISTINCT {columns} FROM {spec.database}.task_diagnostics_snapshot "
+        f"WHERE {task_where}"
+    )
+
+
+def _tool_where(spec: _ThemeFilterSpec, bucket: str = "", alias: str = "") -> str:
+    clauses = [
+        *_time_clauses(spec, f"{alias}ts"),
+        _harness_clause(spec, alias),
+        f"NOT match({alias}session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
+        f"NOT match({alias}workdir, '{project_buckets.EVALUATION_PATH}')",
+    ]
+    if _hygiene_clause(spec):
+        members = _filtered_task_members(spec, bucket, "harness, task_id")
+        clauses.append(f"({alias}harness, {alias}task_id) IN ({members})")
+    return " AND ".join(clauses)
+
+
+def _theme_tasks_sql(
+    spec: _ThemeFilterSpec, bucket: str, page_rows: int, after: Sequence[str] = ()
+) -> str:
+    where = _task_where(spec)
+    if bucket:
+        where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    where += _sql.cursor_clause("toString(start_ts), task_id, harness, session_id", after)
+    return f"""
+SELECT
+    harness,
+    session_id,
+    task_id,
+    start_ts,
+    model,
+    effort,
+    service_tier,
+    project_bucket,
+    bucket_class,
+    task_type,
+    duration_seconds,
+    cost_usd,
+    subagent_cost_usd,
+    peak_input_tokens,
+    min_cache_rate,
+    cache_cliff,
+    cache_creation_5m_tokens,
+    cache_creation_1h_tokens,
+    delegations,
+    tool_calls,
+    failed_tool_calls,
+    edit_mismatch_errors,
+    env_errors,
+    mcp_errors,
+    verify_calls,
+    verify_depth,
+    edited_code,
+    edited_source_code,
+    verified_after_last_edit,
+    abandoned_red_verify,
+    gate_bypasses,
+    has_repeat,
+    has_loop,
+    has_error_burst,
+    error_burst_count,
+    duplicate_exact_rereads,
+    edit_ping_pong_count,
+    has_edit_ping_pong,
+    zero_edit_verify_flakes,
+    post_edit_vcs_diff,
+    ended_on_failed_tool,
+    failure_recovery_seconds,
+    failure_recovery_tokens,
+    dominant_error_category,
+    interrupted,
+    steered,
+    errored,
+    labelled,
+    corrected_next,
+    correction_kind_next,
+    proactive_gap_next,
+    handoff_intent_next,
+    prompt_specificity,
+    rework_severity_next,
+    friction_target,
+    friction_target_next,
+    compaction_count,
+    inferred_compaction_count,
+    sidecar_judge_calls,
+    sidecar_judge_seconds,
+    sidecar_judge_cost_usd,
+    is_subagent,
+    is_structural_clean,
+    is_clean_interactive,
+    behavioral_regime,
+    outcome_state
+FROM {spec.database}.task_diagnostics_snapshot
+WHERE {where}
+ORDER BY start_ts ASC, task_id ASC, harness ASC, session_id ASC
+LIMIT {page_rows}
+FORMAT JSONEachRow
+"""
+
+
+def _theme_task_rows(
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    page_rows: int = _THEME_TASK_PAGE_ROWS,
+) -> list[dict[str, Any]]:
+    return _sql.paged_rows(
+        run,
+        lambda after: _theme_tasks_sql(spec, bucket, page_rows, after),
+        _THEME_TASK_CURSOR_KEYS,
+        page_rows=page_rows,
+    )
+
+
+def _theme_tools_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
+    where = _tool_where(spec, bucket)
+    if bucket:
+        where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    return f"""
+SELECT
+    project_bucket,
+    outcome,
+    error_category,
+    count() AS calls
+FROM {spec.database}.tool_calls_snapshot
+WHERE {where}
+GROUP BY project_bucket, outcome, error_category
+FORMAT JSONEachRow
+"""
+
+
+def _theme_task_tool_outcomes_sql(spec: _ThemeFilterSpec, bucket: str = "") -> str:
+    categories = ", ".join(map(facts.sql_string, themes.ENV_FAILURE_CATEGORIES))
+    where = _tool_where(spec, bucket)
+    if bucket:
+        where += f" AND project_bucket = {facts.sql_string(bucket)}"
+    return f"""
+SELECT
+    harness,
+    task_id,
+    countIf(outcome = 'failed' AND error_category IN ({categories})) AS env_failure_calls,
+    countIf(outcome = 'unknown') AS unknown_outcome_calls
+FROM {spec.database}.tool_calls_snapshot
+WHERE {where}
+    AND task_id != ''
+    AND outcome IN ('failed', 'unknown')
+GROUP BY harness, task_id
+FORMAT JSONEachRow
+"""
+
+
+def _attach_task_tool_outcomes(
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    rows: list[dict[str, Any]],
+    bucket: str = "",
+) -> list[dict[str, Any]]:
+    outcomes = {
+        (str(row.get("harness") or ""), str(row.get("task_id") or "")): (
+            _sql.as_int(row.get("env_failure_calls")),
+            _sql.as_int(row.get("unknown_outcome_calls")),
+        )
+        for row in _sql.query_rows(run, _theme_task_tool_outcomes_sql(spec, bucket))
+    }
+    for row in rows:
+        key = (str(row.get("harness") or ""), str(row.get("task_id") or ""))
+        row["env_failure_calls"], row["unknown_outcome_calls"] = outcomes.get(key, (0, 0))
+    return rows
+
+
+def _theme_error_clusters_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
+    where = _tool_where(spec, bucket, alias="tc.")
+    if bucket:
+        where += f" AND tc.project_bucket = {facts.sql_string(bucket)}"
+    return f"""
+SELECT
+    if(tc.project_bucket != '', toString(tc.project_bucket), 'unattributed') AS project_bucket,
+    tc.failure_signature AS failure_signature,
+    tc.command_head AS command_head,
+    tc.error_category AS error_category,
+    tc.harness AS harness,
+    toUInt64(count()) AS calls
+FROM {spec.database}.tool_calls_snapshot AS tc
+WHERE {where}
+    AND tc.outcome IN ('failed', 'policy_blocked')
+    AND tc.failure_signature != ''
+GROUP BY project_bucket, failure_signature, command_head, error_category, harness
+FORMAT JSONEachRow
+"""
+
+
+def _theme_error_clusters(
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    bucket: str,
+) -> dict[str, list[dict[str, Any]]]:
+    try:
+        rows = _sql.query_rows(run, _theme_error_clusters_sql(spec, bucket))
+    except (facts.FactsError, OSError, RuntimeError):
+        return {}
+    by_bucket: dict[str, list[error_clustering.ErrorRecord]] = defaultdict(list)
+    for row in rows:
+        sig = str(row.get("failure_signature") or "").strip()
+        if not sig:
+            continue
+        name = str(row.get("project_bucket") or "unattributed")
+        by_bucket[name].append(
+            error_clustering.ErrorRecord(
+                signature=sig,
+                count=max(1, _sql.as_int(row.get("calls"), 1)),
+                command_head=str(row.get("command_head") or ""),
+                error_category=str(row.get("error_category") or "other_error"),
+                harness=str(row.get("harness") or ""),
+                project_bucket=name,
+            )
+        )
+    clustered: dict[str, list[dict[str, Any]]] = {}
+    for name, records in by_bucket.items():
+        summary = error_clustering.summarize_error_clusters(
+            records,
+            min_cluster_count=error_clustering.DEFAULT_MIN_CLUSTER_COUNT,
+            max_clusters=10,
+        )
+        entries = [
+            {
+                "cluster_id": str(c.get("cluster_id", "")),
+                "count": _sql.as_int(c.get("total_count")),
+                "representative": str(c.get("exemplar") or c.get("normalized_pattern") or ""),
+            }
+            for c in summary.get("clusters", ())
+        ]
+        if entries:
+            clustered[name] = entries
+    return clustered
+
+
+def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
+    bucket_expr = "if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')"
+    clauses = [
+        *_time_clauses(spec, "sj.ts"),
+        _harness_clause(spec, "sj."),
+        f"NOT match(sj.session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
+        _sql.eval_sessions_exclusion(spec.database, "sj."),
+    ]
+    if bucket:
+        clauses.append(f"{bucket_expr} = {facts.sql_string(bucket)}")
+    if _hygiene_clause(spec):
+        members = _filtered_task_members(spec, bucket, "harness, session_id")
+        clauses.append(f"(sj.harness, sj.session_id) IN ({members})")
+    where = " AND ".join(clauses)
+    return f"""
+SELECT
+    {bucket_expr} AS project_bucket,
+    sj.judge_kind AS judge_name,
+    count() AS calls,
+    sum(sj.duration_seconds) AS seconds,
+    sum(sj.cost_usd) AS cost_usd,
+    sum(sj.non_noop_fired) AS fire_count
+FROM {spec.database}.sidecar_judges AS sj
+LEFT JOIN {spec.database}.session_buckets AS sb
+    ON sb.session_id = sj.session_id
+WHERE {where}
+GROUP BY project_bucket, judge_name
+FORMAT JSONEachRow
+"""
+
+
+def _theme_sidecar_judges(
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    bucket: str,
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+    sql = _theme_sidecar_judges_sql(spec, bucket)
+    try:
+        rows = _sql.query_rows(run, sql)
+    except (facts.FactsError, OSError, RuntimeError) as exc:
+        caveat = {
+            "code": "sidecar_judges_unavailable",
+            "severity": "warning",
+            "message": themes.sanitize_text(f"Sidecar judge query failed: {exc}"),
+        }
+        return {}, [caveat]
+    by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        name = str(row.get("project_bucket") or "unattributed")
+        by_bucket[name].append(row)
+    return by_bucket, []

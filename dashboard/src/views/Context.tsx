@@ -41,7 +41,7 @@ const DAY_MS = 86_400_000;
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `in ${filters.project_bucket}`;
-  if (filters.bucket_class) {
+  if (filters.bucket_class && filters.bucket_class !== "all") {
     return `in ${bucketClassLabel(filters.bucket_class)}`;
   }
   return "(All classes)";

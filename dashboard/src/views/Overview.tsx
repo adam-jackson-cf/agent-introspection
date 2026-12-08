@@ -34,12 +34,11 @@ import {
   fmtCount,
   fmtPct,
   fmtRatio,
-  fmtUsd,
+  fmtTokens,
   formatUtcRange,
   maybe,
   num,
   orDash,
-  plural,
   TREND_STATE_MARKS,
 } from "../format";
 
@@ -82,8 +81,8 @@ const DAILY_TASK_SERIES = [
   { key: "tasks", label: "Daily tasks", color: CHART_SERIES[0] },
 ];
 
-const DAILY_SPEND_SERIES = [
-  { key: "cost_usd", label: "Daily spend", color: CHART_SERIES[2] },
+const DAILY_TOKEN_SERIES = [
+  { key: "total_tokens", label: "Daily tokens", color: CHART_SERIES[2] },
 ];
 
 const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -105,61 +104,6 @@ function comparatorLabel(filters: Filters): string {
 function presentTrendStates(rows: Row[]): TrendState[] {
   const seen = new Set(rows.map((row) => toTrendState(row["trend_state"])));
   return TREND_KEY_ORDER.filter((state) => seen.has(state));
-}
-
-type ThemeCounts = {
-  worsening: number;
-  episodic: number;
-  improving: number;
-  steady: number;
-  insufficient: number;
-};
-
-type ThemeTone =
-  | "worsening"
-  | "episodic"
-  | "improving"
-  | "flat"
-  | "insufficient";
-
-type ThemeSummary = ThemeCounts & {
-  tone: ThemeTone;
-  mark: string;
-  headline: string;
-  metrics: number;
-};
-
-const THEME_STATE_BUCKET: Record<TrendState, keyof ThemeCounts> = {
-  worsening_emerging: "worsening",
-  episodic_spike: "episodic",
-  improving_resolved: "improving",
-  improving_partial: "improving",
-  persistent_flat: "steady",
-  insufficient_history: "insufficient",
-};
-
-const THEME_TONE_MARKS: Record<ThemeTone, string> = {
-  worsening: "▼",
-  episodic: "▲",
-  improving: "↑",
-  flat: "=",
-  insufficient: "○",
-};
-
-const THEME_TONE_CLASS: Record<ThemeTone, string> = {
-  worsening: "verdict-worsening",
-  episodic: "verdict-episodic",
-  improving: "verdict-improving verdict-improving_resolved",
-  flat: "verdict-flat verdict-persistent_flat",
-  insufficient: "verdict-insufficient",
-};
-
-function pickThemeTone(counts: ThemeCounts): ThemeTone {
-  if (counts.worsening > 0) return "worsening";
-  if (counts.episodic > 0) return "episodic";
-  if (counts.improving > 0) return "improving";
-  if (counts.steady > 0) return "flat";
-  return "insufficient";
 }
 
 const COMPACT_TREND_LABELS: Record<TrendState, string> = {
@@ -196,68 +140,8 @@ function CompactTrendBadge({ state }: { state: unknown }) {
   );
 }
 
-function summarizeThemeHealth(rows: Row[]): ThemeSummary {
-  const counts: ThemeCounts = {
-    worsening: 0,
-    episodic: 0,
-    improving: 0,
-    steady: 0,
-    insufficient: 0,
-  };
-  const themes = new Set<string>();
-  for (const row of rows) {
-    themes.add(String(row["theme_id"] ?? row["theme_label"] ?? ""));
-    counts[THEME_STATE_BUCKET[toTrendState(row["trend_state"])]] += 1;
-  }
-  const tone = pickThemeTone(counts);
-  const suffix =
-    counts.insufficient > 0 ? `, ${counts.insufficient} low history` : "";
-  const headline = `${plural(themes.size, "theme")}, ${plural(rows.length, "metric")} (14d vs. 42d): ${counts.worsening} worsening, ${counts.episodic} spiking, ${counts.improving} improving, ${counts.steady} steady${suffix}.`;
-  return {
-    tone,
-    mark: THEME_TONE_MARKS[tone],
-    headline,
-    metrics: rows.length,
-    ...counts,
-  };
-}
-
-function ThemeHealthBanner({ rows }: { rows: Row[] }) {
-  if (rows.length === 0) return null;
-  const summary = summarizeThemeHealth(rows);
-  return (
-    <div
-      className={`verdict-banner theme-health-banner ${THEME_TONE_CLASS[summary.tone]}`}
-      data-zone="head"
-      data-q="Q1"
-      data-state={summary.tone}
-      role="status"
-    >
-      <div className="verdict-main">
-        <span className="verdict-badge" data-state={summary.tone}>
-          <b aria-hidden="true">{summary.mark}</b>
-          Theme health
-        </span>
-        <p className="verdict-headline">{summary.headline}</p>
-      </div>
-    </div>
-  );
-}
-
-function labelBucketVerdict(verdict: Row | undefined): Row | undefined {
-  if (!verdict) return undefined;
-  const headline = String(verdict["headline"] ?? "").trim();
-  if (!headline) return verdict;
-  if (headline.startsWith("Project bucket verdict:")) return verdict;
-  return {
-    ...verdict,
-    headline: `Project bucket verdict: ${headline}`,
-  };
-}
-
 function formatDenValue(value: number | null, unit: string): string {
   if (value === null) return "—";
-  if (unit === "USD") return `${fmtUsd(value)} USD`;
   return `${fmtCount(value)} ${unit}`;
 }
 
@@ -267,9 +151,6 @@ function formatThemeFraction(
   unit: string,
 ): string {
   if (numerator === null || denominator === null) return "—";
-  if (unit === "USD") {
-    return `${fmtUsd(numerator)} / ${fmtUsd(denominator)} USD`;
-  }
   return `${fmtCount(numerator)} / ${fmtCount(denominator)} ${unit}`;
 }
 
@@ -372,8 +253,12 @@ function buildBucketRows(rows: Row[]): TrackedBarRow[] {
           value: fmtPct(maybe(row["recent_correction_rate"])),
         },
         {
-          label: "Recent $/task",
-          value: fmtUsd(maybe(row["recent_cost_per_task"])),
+          label: "Tokens",
+          value: fmtTokens(maybe(row["total_tokens"])),
+        },
+        {
+          label: "Recent tokens / task",
+          value: fmtTokens(maybe(row["recent_tokens_per_task"])),
         },
       ],
     };
@@ -440,7 +325,7 @@ const TREND_LOOKUP_COLUMNS: Column[] = [
     render: (row) => (
       <RateValue
         pct={maybe(row["recent_failure_rate"])}
-        n={num(row["recent_tasks"])}
+        n={num(row["recent_tool_calls"] ?? row["recent_tasks"])}
       />
     ),
   },
@@ -469,10 +354,16 @@ const TREND_LOOKUP_COLUMNS: Column[] = [
     render: (row) => fmtPct(maybe(row["recent_correction_rate"])),
   },
   {
-    key: "recent_cost_per_task",
-    label: "Recent $/task",
+    key: "total_tokens",
+    label: "Tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["recent_cost_per_task"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
+  },
+  {
+    key: "recent_tokens_per_task",
+    label: "Tokens / task",
+    numeric: true,
+    render: (row) => fmtTokens(maybe(row["recent_tokens_per_task"])),
   },
   { key: "active_days", label: "Days", numeric: true },
   { key: "tasks", label: "Tasks", numeric: true },
@@ -518,10 +409,16 @@ const TIER_COLUMNS: Column[] = [
     ),
   },
   {
-    key: "cost_usd",
-    label: "Spend",
+    key: "total_tokens",
+    label: "Tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
+  },
+  {
+    key: "tokens_per_task",
+    label: "Tokens / task",
+    numeric: true,
+    render: (row) => fmtTokens(maybe(row["tokens_per_task"])),
   },
 ];
 
@@ -529,16 +426,16 @@ const DAILY_TABLE_COLUMNS: Column[] = [
   { key: "day", label: "Day", render: (row) => orDash(row["day"]) },
   { key: "tasks", label: "Tasks", numeric: true },
   {
-    key: "cost_usd",
-    label: "Spend",
+    key: "total_tokens",
+    label: "Total tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
-    key: "subagent_cost_usd",
-    label: "Subagent spend",
+    key: "subagent_tokens",
+    label: "Subagent tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["subagent_cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["subagent_tokens"])),
   },
   {
     key: "failure_rate",
@@ -622,17 +519,16 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
     { swatch: "var(--color-raised)", label: "Track: 0..5% scale" },
   ];
 
-  const bucketVerdict = labelBucketVerdict(verdictFromData(data));
+  const verdict = verdictFromData(data);
 
   return (
     <>
-      <ThemeHealthBanner rows={themeHealth} />
       <VerdictBanner
-        verdict={bucketVerdict}
-        dataQ="Q2"
+        verdict={verdict}
+        dataQ="Q1 Q2"
         infoExtra={
           <p>
-            Applies to project buckets that meet the classification floor (at
+            Combines diagnostic theme trends and classified project buckets (at
             least 20 tasks and 14 active days across both comparison windows).
             Smaller buckets appear in the folded insufficient-history list
             below.
@@ -859,9 +755,9 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
         </Panel>
 
         <Panel
-          title="Daily tasks and spend"
+          title="Daily tasks and tokens"
           source="daily"
-          subtitle="Completed root tasks and USD spend per calendar day (UTC days); empty slots mark idle days"
+          subtitle="Completed root tasks and total tokens (input + output) per calendar day (UTC days); empty slots mark idle days"
           signals={["overview.theme_trends"]}
           span={12}
           zone="trend-l2"
@@ -873,7 +769,10 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
                 swatch: CHART_SERIES[0],
                 label: "Daily tasks (completed root tasks)",
               },
-              { swatch: CHART_SERIES[2], label: "Daily spend (USD)" },
+              {
+                swatch: CHART_SERIES[2],
+                label: "Daily tokens (input + output)",
+              },
               {
                 swatch: "var(--color-raised)",
                 label: "Empty slot: idle UTC day with no completed tasks",
@@ -889,10 +788,10 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
           />
           <DailyChart
             rows={daily}
-            series={DAILY_SPEND_SERIES}
+            series={DAILY_TOKEN_SERIES}
             seriesKind="volume"
             height={150}
-            format={fmtUsd}
+            format={fmtTokens}
           />
           <TableView columns={DAILY_TABLE_COLUMNS} rows={daily} />
         </Panel>

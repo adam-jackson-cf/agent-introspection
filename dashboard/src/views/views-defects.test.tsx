@@ -57,6 +57,8 @@ const registry = {
   harnesses: [{ harness: "claude-code", label: "Claude Code", enabled: 1 }],
   support: [],
   routes: [],
+  strays: [],
+  exclusions: [],
   hidden: [],
 } as unknown as Registry;
 
@@ -112,8 +114,9 @@ describe("Session view", () => {
             proactive_gap_next: 0,
             corrected_next: 1,
             correction_kind: "ignored_instruction",
-            cost_usd: 1.25,
-            subagent_cost_usd: 0.4,
+            input_tokens: 120_000,
+            output_tokens: 30_000,
+            total_tokens: 150_000,
           },
         ],
         calls: [
@@ -155,7 +158,7 @@ describe("Session view", () => {
     expect(html).toContain("Assistant");
     expect(html).toContain("Shell bash");
     expect(html).toContain("Test or lint");
-    expect(html).toContain("$1.25 USD");
+    expect(html).toContain("150K");
     expect(html).not.toContain("clean_completion");
     expect(html).not.toContain("quick_follow_up");
     expect(html).not.toContain(">verified_clean_edit<");
@@ -590,7 +593,6 @@ describe("Models view", () => {
               delegation_calls: 27,
               max_depth: 3,
               child_sessions: 14,
-              subagent_cost_usd: 19.75,
             },
           ],
           probe_summary: [
@@ -611,7 +613,8 @@ describe("Models view", () => {
     expect(html).toContain("Delegation topology");
     expect(html).toContain("agent-introspection");
     expect(html).toContain("Code repository");
-    expect(html).toContain("$19.75");
+    expect(html).toContain(">27<");
+    expect(html).toContain(">14<");
     expect(html).toContain("Canary probes");
     expect(html).toContain("93.3%");
     expect(html).toContain("0.91");
@@ -827,5 +830,82 @@ describe("Daily chart subtitles", () => {
     }
     expect(viewsWithDaily.size).toBe(8);
     expect(checked).toBe(16);
+  });
+});
+
+describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", () => {
+  test("Session renders Previous/Next pagination controls when total calls exceed initial page", () => {
+    const calls = Array.from({ length: 100 }, (_, i) => ({
+      at: `2026-09-29 10:00:${String(i % 60).padStart(2, "0")}`,
+      tool: "bash",
+      outcome: "succeeded",
+      error_category: "",
+      command: "pwd",
+      exit_code: 0,
+      failure_signature: "",
+      targets: "",
+    }));
+    const html = renderWith(
+      <Session
+        response={{
+          harness: "claude-code",
+          session: "s-long",
+          queriedAt: "2026-09-30T12:00:00Z",
+          data: {
+            head_counts: [{ tasks: 2, calls: 245, failed: 3, signals: 0 }],
+            tasks: [],
+            calls,
+            signals: [],
+          },
+        }}
+      />,
+    );
+    expect(html).toContain("Showing 1–100 of 245 tool calls");
+    expect(html).toContain("← Previous");
+    expect(html).toContain("Next →");
+    expect(html).not.toContain("capped at");
+  });
+
+  test("Pipeline renders server verdict and explicit Fact lag and Host parity thresholds", () => {
+    const html = renderWith(
+      <Pipeline
+        data={{
+          verdict: [
+            {
+              tone: "episodic",
+              mark: "!",
+              label: "Degraded",
+              headline:
+                "Inspect 1 source with fact lag &gt; 1 h before trusting affected metrics.",
+            },
+          ],
+          freshness: [
+            {
+              harness: "claude-code",
+              source: "spans",
+              facts_missing: 0,
+              lag_seconds: 5400,
+              lag_status: "warning",
+              source_age_seconds: 120,
+            },
+          ],
+          host_parity: [
+            {
+              harness: "claude-code",
+              calls: 100,
+              with_host: 80,
+              fill_rate: 80,
+              distinct_hosts: 1,
+              parity_status: "warning",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain("Degraded");
+    expect(html).toContain("Healthy (&gt;= 95%)");
+    expect(html).toContain("Degraded (50%–95%)");
+    expect(html).toContain("Critical (&lt; 50%)");
+    expect(html).toContain("state-chip serious");
   });
 });

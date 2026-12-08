@@ -268,6 +268,25 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     const def = readFilters("", "/overview");
     expect(def.range).toBe(DEFAULT_DAYS);
     expect(def.window_mode).toBe("calendar");
+    expect(def.bucket_class).toBe("code_repo");
+
+    const allClasses = readFilters("?bucket_class=all", "/overview");
+    expect(allClasses.bucket_class).toBe("all");
+    expect(filterQuery(allClasses).get("bucket_class")).toBe("all");
+    expect(apiQuery(allClasses).get("bucket_class")).toBe("all");
+
+    const allAttributed = readFilters(
+      "?bucket_class=all_attributed",
+      "/overview",
+    );
+    expect(allAttributed.bucket_class).toBe("all_attributed");
+    expect(filterQuery(allAttributed).get("bucket_class")).toBe(
+      "all_attributed",
+    );
+    expect(apiQuery(allAttributed).get("bucket_class")).toBe("all_attributed");
+
+    expect(bucketClassLabel("all_attributed")).toBe("All attributed");
+    expect(bucketClassLabel("all")).toBe("All classes");
 
     const parsed = readFilters(
       "?range=180&harness=claude-code&bucket_class=code_repo&project_bucket=agent-introspection&window_mode=active",
@@ -427,11 +446,16 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
           bucket_class: "code_repo",
           tasks: 42,
           active_days: 10,
-          cost_usd: 12.5,
+          total_tokens: 1_250_000,
         },
       ],
       bucket_classes: [
-        { bucket_class: "code_repo", buckets: 1, tasks: 42, cost_usd: 12.5 },
+        {
+          bucket_class: "code_repo",
+          buckets: 1,
+          tasks: 42,
+          total_tokens: 1_250_000,
+        },
       ],
     };
     const loaded = await fetchFacets(

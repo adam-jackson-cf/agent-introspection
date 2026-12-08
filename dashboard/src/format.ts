@@ -94,6 +94,7 @@ export const fmtCount = (value: number | null) =>
     : Math.abs(value) >= 10_000
       ? compact.format(value)
       : whole.format(Math.round(value));
+export const fmtTokens = (value: number | null): string => fmtCount(value);
 export const fmtPct = (value: number | null, digits = 1) =>
   value === null ? "—" : `${value.toFixed(digits)}%`;
 export const fmtDecimal = (value: number | null, digits = 2): string =>
@@ -218,8 +219,12 @@ export const BUCKET_CLASS_LABELS: Record<BucketClass, string> = {
   system_memory: "System memory",
   unattributed: "Unattributed",
 };
-export const bucketClassLabel = (value: unknown): string =>
-  lookupLabel(BUCKET_CLASS_LABELS, value);
+export const bucketClassLabel = (value: unknown): string => {
+  const key = String(value ?? "").trim();
+  if (key === "all_attributed") return "All attributed";
+  if (key === "all") return "All classes";
+  return lookupLabel(BUCKET_CLASS_LABELS, value);
+};
 
 export const VERIFY_DEPTH_LABELS: Record<VerifyDepth, string> = {
   V_GREEN_FULL_GATE: "Full gate green",

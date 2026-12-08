@@ -114,7 +114,6 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store (Facts v2) ─�
 ## Go Deeper
 
 - `agent-introspection --help`, and `--help` on each command: every command and option.
-- [docs/ux/AGENTS.md](docs/ux/AGENTS.md): design and UX standards for the dashboard.
 - [tests/sandbox/README.md](tests/sandbox/README.md): the disposable install sandbox.
 
 ## Contributing

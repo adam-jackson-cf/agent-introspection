@@ -290,8 +290,9 @@ describe("Overview view", () => {
           prior_verify_rate: 80.0,
           recent_correction_rate: 12.0,
           prior_correction_rate: 10.0,
-          recent_cost_per_task: 0.45,
-          prior_cost_per_task: 0.4,
+          total_tokens: 4_500_000,
+          recent_tokens_per_task: 90_000,
+          prior_tokens_per_task: 80_000,
           rate_ratio: 1.85,
           trend_state: "worsening_emerging",
         },
@@ -311,8 +312,9 @@ describe("Overview view", () => {
           prior_verify_rate: 90.0,
           recent_correction_rate: 5.0,
           prior_correction_rate: 8.0,
-          recent_cost_per_task: 0.2,
-          prior_cost_per_task: 0.25,
+          total_tokens: 1_200_000,
+          recent_tokens_per_task: 40_000,
+          prior_tokens_per_task: 50_000,
           rate_ratio: 0.22,
           trend_state: "improving_resolved",
         },
@@ -323,7 +325,8 @@ describe("Overview view", () => {
           tasks: 12,
           failure_rate: 10.0,
           verify_rate: 80.0,
-          cost_usd: 5.5,
+          total_tokens: 1_100_000,
+          subagent_tokens: 200_000,
         },
       ],
       tier_summary: [
@@ -338,7 +341,8 @@ describe("Overview view", () => {
           failure_rate: 12.5,
           verify_rate: 83.3,
           correction_rate: 8.0,
-          cost_usd: 22.5,
+          total_tokens: 4_500_000,
+          tokens_per_task: 90_000,
         },
       ],
     });
@@ -357,7 +361,9 @@ describe("Overview view", () => {
     expect(html).toContain("18.5%");
     expect(html).toContain("84.0%");
     expect(html).toContain("1.85×");
-    expect(html).toContain("$22.50");
+    expect(html).toContain("Daily tasks and tokens");
+    expect(html).toContain("4.5M");
+    expect(html).toContain("90K");
     expect(html).not.toContain(">worsening_emerging<");
     expect(html).not.toContain(">improving_resolved<");
     expect(html).not.toContain(">code_repo<");
@@ -516,6 +522,10 @@ describe("Verification view", () => {
     });
     expect(html).toContain("verdict-banner verdict-improving");
     expect(html).toContain('data-columns="3"');
+    expect(html).toContain("Post-edit diff");
+    expect(html).toContain("60.0%");
+    expect(html).toContain("62.5%");
+    expect(html).not.toContain("Blank pending");
     expect(html).toContain("Full gate green");
     expect(html).toContain("No verification");
     expect(html).toContain("Failed verification");
@@ -826,8 +836,8 @@ describe("Models view", () => {
           delegated_tasks: 28,
           delegated_task_share_rate: 20.0,
           delegated_error_rate: 3.6,
-          subagent_cost_share_rate: 25.0,
-          subagent_cost_usd: 32.5,
+          subagent_token_share: 25.0,
+          subagent_tokens: 3_250_000,
           reasoning_tokens: 420000,
           delegations: 45,
         },
@@ -853,8 +863,8 @@ describe("Models view", () => {
           structural_clean_rate: 92.0,
           errored_rate: 2.0,
           duration_per_task: 48.0,
-          cost_usd: 75.0,
-          cost_per_task: 1.5,
+          total_tokens: 7_500_000,
+          tokens_per_task: 150_000,
           reasoning_tokens: 210000,
           model_steps: 340,
         },
@@ -909,7 +919,6 @@ describe("Models view", () => {
           delegation_calls: 34,
           max_depth: 2,
           child_sessions: 19,
-          subagent_cost_usd: 18.4,
         },
       ],
       probe_summary: [
@@ -932,6 +941,8 @@ describe("Models view", () => {
     expect(html).toContain("Provider retries");
     expect(html).toContain("Api error");
     expect(html).toContain("Code repository");
+    expect(html).toContain("Tokens per task");
+    expect(html).toContain("150K");
     expect(html).toContain("95.8%");
     expect(html).toContain("0.94");
     expect(html).not.toContain(">xhigh<");
@@ -1180,13 +1191,13 @@ describe("Friction view", () => {
 });
 
 describe("Cost view", () => {
-  test("renders verdict, 5-KPI strip, bucket/class/tier breakdowns, and tail sessions with server thresholds", () => {
+  test("renders verdict, 5-KPI strip, bucket/class/tier breakdowns, and tail sessions with server token thresholds", () => {
     const html = renderView("cost", {
       verdict: [
         {
           tone: "flat",
           window_mode: "calendar",
-          headline: "Errored spend share steady at 8.8% over 14 active days.",
+          headline: "Errored token share steady at 8.8% over 14 active days.",
           rate_ratio: 1.02,
           tasks: 100,
           recent_tasks: 48,
@@ -1197,31 +1208,34 @@ describe("Cost view", () => {
         {
           tasks: 100,
           active_days: 12,
-          cost_usd: 142.5,
-          subagent_cost_usd: 42.75,
-          root_cost_usd: 99.75,
-          subagent_share_rate: 30.0,
-          errored_cost_usd: 12.5,
-          errored_spend_share: 8.8,
+          input_tokens: 12_000_000,
+          output_tokens: 2_250_000,
+          total_tokens: 14_250_000,
+          subagent_tokens: 4_275_000,
+          root_tokens: 9_975_000,
+          subagent_token_share: 30.0,
+          errored_tokens: 1_250_000,
+          errored_token_share: 8.8,
+          structural_clean_tasks: 75,
           clean_interactive_tasks: 75,
-          cost_per_clean_interactive_task: 1.9,
+          tokens_per_clean_task: 190_000,
           verified_tasks: 40,
-          cost_per_verified_source_edit: 2.35,
+          verified_edit_tokens: 9_400_000,
+          tokens_per_verified_edit: 235_000,
           sidecar_judge_calls: 18,
-          sidecar_judge_cost_usd: 0.42,
         },
       ],
       tail_summary: [
         {
           sessions: 25,
-          total_cost_usd: 142.5,
+          total_tokens: 14_250_000,
           tail_sessions: 2,
-          tail_cost_usd: 110.0,
-          tail_cost_share_rate: 77.2,
-          cost_ge_50_sessions: 1,
-          duration_ge_60m_sessions: 2,
-          cost_threshold_usd: 50,
-          duration_threshold_seconds: 3600,
+          tail_tokens: 11_000_000,
+          tail_token_share_rate: 77.2,
+          tokens_ge_threshold_sessions: 1,
+          duration_ge_threshold_sessions: 2,
+          token_threshold: 5_000_000,
+          duration_threshold_seconds: 1800,
           covered_start: "2026-09-08 12:00:00.000",
           tail_unavailable: 0,
           tail_partial: 0,
@@ -1231,12 +1245,13 @@ describe("Cost view", () => {
         {
           day: "2026-09-27",
           tasks: 10,
-          cost_usd: 25.0,
-          subagent_cost_usd: 5.0,
-          root_cost_usd: 20.0,
-          errored_cost_usd: 3.0,
-          subagent_share_rate: 20.0,
-          cost_per_task: 2.5,
+          total_tokens: 2_500_000,
+          subagent_tokens: 500_000,
+          root_tokens: 2_000_000,
+          errored_tokens: 300_000,
+          subagent_token_share: 20.0,
+          errored_token_share: 12.0,
+          tokens_per_task: 250_000,
         },
       ],
       by_bucket: [
@@ -1244,12 +1259,13 @@ describe("Cost view", () => {
           project_bucket: "agent-introspection",
           bucket_class: "code_repo",
           tasks: 80,
+          structural_clean_tasks: 75,
           active_days: 10,
-          cost_usd: 120.0,
-          subagent_cost_usd: 40.0,
-          errored_cost_usd: 10.0,
-          subagent_share_rate: 33.3,
-          cost_per_clean_task: 1.85,
+          total_tokens: 12_000_000,
+          subagent_tokens: 4_000_000,
+          errored_tokens: 1_000_000,
+          subagent_token_share: 33.3,
+          tokens_per_clean_task: 185_000,
           share_of_total_rate: 84.2,
           total_rows: 1,
         },
@@ -1259,10 +1275,10 @@ describe("Cost view", () => {
           bucket_class: "code_repo",
           buckets: 2,
           tasks: 100,
-          cost_usd: 142.5,
-          subagent_cost_usd: 42.75,
-          errored_cost_usd: 12.5,
-          subagent_share_rate: 30.0,
+          total_tokens: 14_250_000,
+          subagent_tokens: 4_275_000,
+          errored_tokens: 1_250_000,
+          subagent_token_share: 30.0,
           share_of_total_rate: 100.0,
         },
       ],
@@ -1270,9 +1286,10 @@ describe("Cost view", () => {
         {
           service_tier: "priority",
           tasks: 65,
-          cost_usd: 98.0,
+          total_tokens: 9_800_000,
           share_of_total_rate: 68.8,
-          input_tokens: 4100000,
+          input_tokens: 8_200_000,
+          output_tokens: 1_600_000,
           cache_hit_rate: 86.5,
           cache_creation_5m_tokens: 320000,
           cache_creation_1h_tokens: 180000,
@@ -1287,10 +1304,11 @@ describe("Cost view", () => {
           model: "claude-opus-4",
           tasks: 12,
           duration_seconds: 4200,
-          cost_usd: 64.2,
-          subagent_cost_usd: 20.0,
-          subagent_share_rate: 31.2,
-          is_cost_tail: 1,
+          total_tokens: 6_420_000,
+          input_tokens: 5_420_000,
+          output_tokens: 1_000_000,
+          cache_hit_rate: 81.2,
+          is_token_tail: 1,
           is_duration_tail: 1,
           started: "2026-09-26T14:00:00Z",
           total_rows: 1,
@@ -1300,19 +1318,18 @@ describe("Cost view", () => {
     expect(html).toContain("verdict-banner verdict-flat");
     expect(html).toContain('data-columns="5"');
     expect(html).toContain("grid-strip");
-    expect(html).toContain("$142.50");
+    expect(html).toContain("14.3M");
     expect(html).toContain("30.0%");
     expect(html).toContain("8.8%");
-    expect(html).toContain("$1.90");
-    expect(html).toContain("$2.35");
-    expect(html).toContain("$0.42");
-    expect(html).toContain("Spend by service tier");
+    expect(html).toContain("190K");
+    expect(html).toContain("235K");
+    expect(html).toContain("Token spend by service tier");
     expect(html).toContain("Priority");
     expect(html).toContain("Long-tail sessions");
-    expect(html).toContain("At least $50 spend or 60 min duration");
+    expect(html).toContain("At least 5M tokens or 30 min duration");
     expect(html).toContain("2 of 25 sessions");
-    expect(html).toContain("77.2% of selected spend");
-    expect(html).toContain("$64.20");
+    expect(html).toContain("77.2% of selected tokens");
+    expect(html).toContain("6.4M");
     expect(html).toContain("1.2 h");
     expect(html).toContain("Inspect tail…ef12");
     expect(html).toContain("Code repository");
@@ -1327,8 +1344,8 @@ describe("Cost view", () => {
     const unavailable = render({
       sessions: 0,
       tail_sessions: 0,
-      cost_threshold_usd: 50,
-      duration_threshold_seconds: 3600,
+      token_threshold: 5_000_000,
+      duration_threshold_seconds: 1800,
       covered_start: "2026-09-08 12:00:00.000",
       tail_unavailable: 1,
       tail_partial: 0,
@@ -1336,22 +1353,22 @@ describe("Cost view", () => {
     expect(unavailable).toContain(
       "Tail sessions unavailable: selected range ends before the snapshot horizon.",
     );
-    expect(unavailable).toContain("At least $50 spend or 60 min duration");
+    expect(unavailable).toContain("At least 5M tokens or 30 min duration");
     expect(unavailable).not.toContain("No long-tail sessions");
 
     const partial = render({
       sessions: 3,
       tail_sessions: 0,
-      cost_threshold_usd: 25,
+      token_threshold: 2_500_000,
       duration_threshold_seconds: 1800,
       covered_start: "2026-09-08 12:00:00.000",
       tail_unavailable: 0,
       tail_partial: 1,
     });
-    expect(partial).toContain("At least $25 spend or 30 min duration");
+    expect(partial).toContain("At least 2.5M tokens or 30 min duration");
     expect(partial).toContain("covers 2026-09-08 onward only");
     expect(partial).toContain(
-      "No long-tail sessions (at least $25 spend or 30 min duration) in the selected range.",
+      "No long-tail sessions (at least 2.5m tokens or 30 min duration) in the selected range.",
     );
   });
 
@@ -1363,13 +1380,20 @@ describe("Cost view", () => {
     const html = renderView(
       "cost",
       {
-        kpi: [{ tasks: 10, active_days: 2, cost_usd: 15, cost_per_task: 1.5 }],
+        kpi: [
+          {
+            tasks: 10,
+            active_days: 2,
+            total_tokens: 1_500_000,
+            tokens_per_task: 150_000,
+          },
+        ],
         tail_summary: [],
         tail_sessions: [],
       },
       ctx,
     );
-    expect(html).toContain("$15.00");
+    expect(html).toContain("1.5M");
     expect(html).toContain("Long-tail sessions");
     expect(html).toContain('role="alert"');
     expect(html).toContain("Query failed. Try a shorter range or retry.");
@@ -1487,11 +1511,16 @@ describe("Two-level navigation and filter bar", () => {
           bucket_class: "code_repo",
           tasks: 50,
           active_days: 10,
-          cost_usd: 25.0,
+          total_tokens: 2_500_000,
         },
       ],
       bucket_classes: [
-        { bucket_class: "code_repo", buckets: 1, tasks: 50, cost_usd: 25.0 },
+        {
+          bucket_class: "code_repo",
+          buckets: 1,
+          tasks: 50,
+          total_tokens: 2_500_000,
+        },
       ],
     };
     const renderBar = (viewId: ViewId, filters: Filters = baseFilters) =>
@@ -1523,6 +1552,14 @@ describe("Two-level navigation and filter bar", () => {
       expect(html).toContain("Last 180 days");
       expect(html).toContain("All time");
       expect(html).toContain("Code repository (50)");
+      expect(html).toContain("All attributed (50)");
+      expect(html).toContain("All classes (50)");
+      expect(html.indexOf('value="code_repo"')).toBeLessThan(
+        html.indexOf('value="all_attributed"'),
+      );
+      expect(html.indexOf('value="all_attributed"')).toBeLessThan(
+        html.indexOf('value="all"'),
+      );
       expect(html).toContain("agent-introspection");
     }
 
@@ -1638,5 +1675,51 @@ describe("Snapshot coverage disclosure", () => {
     expect(html).toContain("2026-09-08");
     expect(html).not.toContain("0 of 0 source-editing tasks");
     expect(html).toContain("bash");
+  });
+
+  test("Coverage grid auto-expands view groups with unexplained cells and leaves healthy groups collapsed", () => {
+    const CoverageView = VIEWS.find((v) => v.id === "pipeline")!.details![0]!
+      .component;
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <CoverageView
+          data={{
+            coverage_summary: [{ cells: 2, unexplained: 1 }],
+            coverage: [
+              {
+                signal: "tools.failure_rate",
+                title: "Tool failure rate",
+                view: "tools",
+                harness: "claude-code",
+                alignment: "aligned",
+                route: "claude.tool_calls",
+                own: 0,
+                foreign: 0,
+                unexplained: 1,
+                state: "possible break",
+              },
+              {
+                signal: "pipeline.jev_decisions",
+                title: "Jev decisions",
+                view: "pipeline",
+                harness: "claude-code",
+                alignment: "aligned",
+                route: "claude.jev",
+                own: 10,
+                foreign: 0,
+                unexplained: 0,
+                state: "healthy",
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toMatch(
+      /<details class="l2-fold" open="" data-q="Q28"><summary><span>Tools<\/span>/,
+    );
+    expect(html).toMatch(
+      /<details class="l2-fold" data-q="Q28"><summary><span>Pipeline<\/span>/,
+    );
   });
 });

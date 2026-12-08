@@ -1,9 +1,11 @@
 import { Fragment, type ReactNode } from "react";
 import {
   BUCKET_CLASSES,
+  DEFAULT_BUCKET_CLASS,
   UNBUCKETED_VIEWS,
   WINDOW_MODES,
   type BucketClass,
+  type BucketClassFilter,
   type FacetsResponse,
   type Filters,
   type Harness,
@@ -402,25 +404,58 @@ function CustomRange(props: {
   );
 }
 
+const matchesBucketClassFilter = (
+  entryClass: BucketClass,
+  filter: BucketClassFilter,
+): boolean => {
+  if (filter === "" || filter === "all") return true;
+  if (filter === "all_attributed") return entryClass !== "unattributed";
+  return entryClass === filter;
+};
+
+const OTHER_BUCKET_CLASSES = BUCKET_CLASSES.filter(
+  (cls) => cls !== DEFAULT_BUCKET_CLASS,
+);
+
 function BucketClassSelect(props: {
-  value: BucketClass | "";
+  value: BucketClassFilter;
   facets: FacetsResponse;
-  onChange: (value: BucketClass | "") => void;
+  onChange: (value: BucketClassFilter) => void;
 }) {
   const { value, facets, onChange } = props;
   const counts = new Map(
     facets.bucket_classes.map((entry) => [entry.bucket_class, entry.tasks]),
   );
+  const hasCounts = facets.bucket_classes.length > 0;
+  const attributedTotal = facets.bucket_classes
+    .filter((entry) => entry.bucket_class !== "unattributed")
+    .reduce((sum, entry) => sum + entry.tasks, 0);
+  const allTotal = facets.bucket_classes.reduce(
+    (sum, entry) => sum + entry.tasks,
+    0,
+  );
+  const defaultCount = counts.get(DEFAULT_BUCKET_CLASS);
   return (
     <div className="filter">
       <label htmlFor="bucket-class">Bucket class</label>
       <select
         id="bucket-class"
         value={value}
-        onChange={(event) => onChange(event.target.value as BucketClass | "")}
+        onChange={(event) => onChange(event.target.value as BucketClassFilter)}
       >
-        <option value="">All classes</option>
-        {BUCKET_CLASSES.map((cls) => {
+        <option value={DEFAULT_BUCKET_CLASS}>
+          {bucketClassLabel(DEFAULT_BUCKET_CLASS)}
+          {defaultCount !== undefined ? ` (${defaultCount})` : ""}
+        </option>
+        <option value="all_attributed">
+          {bucketClassLabel("all_attributed")}
+          {hasCounts ? ` (${attributedTotal})` : ""}
+        </option>
+        <option value="all">
+          {bucketClassLabel("all")}
+          {hasCounts ? ` (${allTotal})` : ""}
+        </option>
+        {OTHER_BUCKET_CLASSES.map((cls) => {
           const count = counts.get(cls);
           return (
             <option key={cls} value={cls}>
@@ -436,13 +471,13 @@ function BucketClassSelect(props: {
 
 function ProjectBucketSelect(props: {
   value: string;
-  bucketClass: BucketClass | "";
+  bucketClass: BucketClassFilter;
   facets: FacetsResponse;
   onChange: (value: string) => void;
 }) {
   const { value, bucketClass, facets, onChange } = props;
-  const visible = facets.buckets.filter(
-    (entry) => bucketClass === "" || entry.bucket_class === bucketClass,
+  const visible = facets.buckets.filter((entry) =>
+    matchesBucketClassFilter(entry.bucket_class, bucketClass),
   );
   const hasCurrent =
     value !== "" && visible.some((entry) => entry.project_bucket === value);
@@ -491,16 +526,16 @@ function WindowModeSelect(props: {
 const isFilterBarDirty = (filters: Filters, custom: boolean): boolean =>
   filters.harness !== "" ||
   Boolean(filters.project_bucket) ||
-  Boolean(filters.bucket_class) ||
+  (filters.bucket_class ?? DEFAULT_BUCKET_CLASS) !== DEFAULT_BUCKET_CLASS ||
   custom ||
   filters.range !== DEFAULT_DAYS ||
   (filters.window_mode ?? "calendar") !== "calendar";
 
 function BucketFilters(props: {
-  bucketClass: BucketClass | "";
+  bucketClass: BucketClassFilter;
   projectBucket: string;
   facets: FacetsResponse;
-  onClassChange: (nextClass: BucketClass | "") => void;
+  onClassChange: (nextClass: BucketClassFilter) => void;
   onBucketChange: (value: string) => void;
 }) {
   return (
@@ -541,19 +576,18 @@ export function FilterBar(props: {
     change,
   } = props;
   const presets = presetsForView(viewId);
-  const bucketClass = filters.bucket_class ?? "";
+  const bucketClass = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
   const projectBucket = filters.project_bucket ?? "";
-  const handleClassChange = (nextClass: BucketClass | "") => {
-    const keepBucket =
-      nextClass === "" ||
-      facets.buckets.some(
-        (entry) =>
-          entry.project_bucket === projectBucket &&
-          entry.bucket_class === nextClass,
-      );
+  const handleClassChange = (nextClass: BucketClassFilter) => {
+    const resolved = nextClass || DEFAULT_BUCKET_CLASS;
+    const keepBucket = facets.buckets.some(
+      (entry) =>
+        entry.project_bucket === projectBucket &&
+        matchesBucketClassFilter(entry.bucket_class, resolved),
+    );
     change({
       ...filters,
-      bucket_class: nextClass || undefined,
+      bucket_class: resolved,
       project_bucket: keepBucket ? filters.project_bucket : undefined,
     });
   };
@@ -567,6 +601,7 @@ export function FilterBar(props: {
       ...lastDays(DEFAULT_DAYS),
       range: DEFAULT_DAYS,
       harness: "",
+      bucket_class: DEFAULT_BUCKET_CLASS,
       window_mode: "calendar",
     });
   };
