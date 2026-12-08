@@ -65,6 +65,8 @@ from agent_introspection.facts_rollups import (
     ROLLUP_TODAY_REFRESHER as ROLLUP_TODAY_REFRESHER,
     RollupRefresher as RollupRefresher,
     backfill_daily_rollups as backfill_daily_rollups,
+    backfill_migrated_rollup_history as backfill_migrated_rollup_history,
+    existing_rollup_columns as existing_rollup_columns,
     rollup_active_dates_statement as rollup_active_dates_statement,
     rollup_archive_context_window as rollup_archive_context_window,
     rollup_archive_day_statements as rollup_archive_day_statements,
@@ -373,10 +375,20 @@ def install(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     verify(run, enabled)
+    columns_before_install = existing_rollup_columns(run)
     statements = install_statements(enabled)
     for statement in statements:
         run(statement)
     refresh_all(run, refresh_plan(), sleep)
+    try:
+        rollup_migration = backfill_migrated_rollup_history(run, columns_before_install)
+    except FactsError as exc:
+        raise FactsError(
+            "rollup columns were added but rebuilding rollups older than "
+            f"{ROLLUP_HISTORY_DAYS} days failed; finish it with "
+            "`agent-introspection facts backfill --days <days of retained history>`: "
+            f"{exc}"
+        ) from exc
     registry = load_registry()
     harnesses = enabled_harnesses(registry, enabled)
     return {
@@ -384,6 +396,7 @@ def install(
         "loaders": [loader.name for loader in LOADERS],
         "snapshots": [f"{snapshot.view}_snapshot" for snapshot in SNAPSHOTS],
         "rollups": [ROLLUP_TABLE],
+        "rollup_migration": rollup_migration,
         "registry": {"signals": len(registry.signals), "support": len(registry.support)},
         "harnesses": {
             "enabled": list(harnesses),

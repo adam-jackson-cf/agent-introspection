@@ -739,14 +739,10 @@ export function Session({ response }: { response: SessionResponse }) {
 
   const callOutcomes = useMemo(
     () =>
-      [
-        ...new Set(
-          calls
-            .map((row) => String(row["outcome"] ?? ""))
-            .filter((val) => val !== ""),
-        ),
-      ].toSorted(),
-    [calls],
+      sessionRows(data, "call_outcomes")
+        .map((row) => String(row["outcome"] ?? ""))
+        .filter((val) => val !== ""),
+    [data],
   );
 
   const filteredCalls = useMemo(

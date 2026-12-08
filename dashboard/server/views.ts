@@ -2273,6 +2273,9 @@ GROUP BY model, effort ORDER BY input DESC`,
     quantileExact(0.5)(duration_seconds) AS p50
 FROM ${MODEL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}
 GROUP BY outcome, error_class ORDER BY n DESC`,
+  call_outcomes: `SELECT outcome, count() AS n
+FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND outcome != ''
+GROUP BY outcome ORDER BY outcome`,
   signals: `${SESSION_SIGNALS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
 ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
   head_counts: `SELECT
