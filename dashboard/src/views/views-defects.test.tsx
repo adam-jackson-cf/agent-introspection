@@ -1126,6 +1126,45 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     expect(pipelineHtml).toContain(">N/A<");
   });
 
+  test("Session straddling the snapshot horizon discloses partial turn coverage and scopes turn numbering", () => {
+    const straddlingSession: SessionResponse = {
+      harness: "claude-code",
+      session: "straddle-1",
+      queriedAt: "2026-12-08T00:00:00Z",
+      source: "live",
+      predatesSnapshot: true,
+      diagnosticsHorizonDays: 90,
+      data: {
+        tasks: [
+          {
+            task_id: "t-recent",
+            started: "2026-12-01T10:00:00Z",
+            outcome_state: "clean_accepted",
+          },
+        ],
+        calls: [],
+        signals: [],
+      },
+    };
+    const html = renderWith(<Session response={straddlingSession} />);
+    expect(html).toContain("Partial turn history");
+    expect(html).toContain("Retained turn 1");
+    expect(html).toContain("retained (last 90 days)");
+    expect(html).not.toContain("Historical session beyond 90 days");
+
+    const recentHtml = renderWith(
+      <Session
+        response={{
+          ...straddlingSession,
+          source: "snapshot",
+          predatesSnapshot: undefined,
+        }}
+      />,
+    );
+    expect(recentHtml).not.toContain("Partial turn history");
+    expect(recentHtml).not.toContain("Retained turn");
+  });
+
   test("Round-2 Pipeline fixes: unrouted error guard, spool gap stage labels, unknown facts check, and Eligible column in Hook-OTel parity", () => {
     const pipelineR2Html = renderWith(
       <Pipeline

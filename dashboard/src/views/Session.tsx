@@ -374,14 +374,6 @@ const matchesSignalFilters = (
   return matchesSelectedTurn(sig, "turn_id", tasks, selectedTurn);
 };
 
-const resolveHistoricalHorizon = (
-  response: SessionResponse,
-  taskCount: number,
-): number | null =>
-  response.predatesSnapshot === true && taskCount === 0
-    ? (response.diagnosticsHorizonDays ?? 90)
-    : null;
-
 const turnDiagnosticsEmptyText = (
   historicalHorizonDays: number | null,
 ): string =>
@@ -389,18 +381,45 @@ const turnDiagnosticsEmptyText = (
     ? `Historical session beyond the ${historicalHorizonDays}-day diagnostics snapshot horizon — per-turn task diagnostics are unavailable.`
     : "No diagnostic turns in this session.";
 
+function sessionTurnCoverage(
+  response: SessionResponse,
+  retainedTurns: number,
+  taskTotal: number,
+): {
+  historicalHorizonDays: number | null;
+  partialTurns: boolean;
+  turnName: string;
+  turnsLabel: string;
+} {
+  const historicalHorizonDays =
+    response.predatesSnapshot === true
+      ? (response.diagnosticsHorizonDays ?? 90)
+      : null;
+  const partialTurns = historicalHorizonDays !== null && retainedTurns > 0;
+  return {
+    historicalHorizonDays,
+    partialTurns,
+    turnName: partialTurns ? "Retained turn" : "Turn",
+    turnsLabel: partialTurns
+      ? `${fmtCount(taskTotal)} retained (last ${historicalHorizonDays} days)`
+      : fmtCount(taskTotal),
+  };
+}
+
 function TurnTrajectoryStrip({
   tasks,
   multiDay,
   selectedTurn,
   onSelectTurn,
   historicalHorizonDays = null,
+  turnName,
 }: {
   tasks: Row[];
   multiDay: boolean;
   selectedTurn: number | null;
   onSelectTurn: (turn: number | null) => void;
   historicalHorizonDays?: number | null;
+  turnName: string;
 }) {
   if (tasks.length === 0) {
     if (historicalHorizonDays !== null) {
@@ -442,7 +461,7 @@ function TurnTrajectoryStrip({
                   borderBottom: "1px solid var(--color-rule)",
                 }}
               >
-                Turn {idx + 1}
+                {turnName} {idx + 1}
               </span>
               <dl className="turn-node-dl">
                 <dt>Started</dt>
@@ -852,10 +871,8 @@ export function Session({ response }: { response: SessionResponse }) {
     clientFiltered: filteredSignals,
   });
 
-  const historicalHorizonDays = resolveHistoricalHorizon(
-    response,
-    tasks.length,
-  );
+  const { historicalHorizonDays, partialTurns, turnName, turnsLabel } =
+    sessionTurnCoverage(response, tasks.length, taskTotal);
   const firstStarted = formatFirstStarted(tasks);
   const turnSelectValue = selectedTurn === null ? "" : String(selectedTurn);
   const handleTurnSelect = (value: string) =>
@@ -886,7 +903,7 @@ export function Session({ response }: { response: SessionResponse }) {
             ),
           },
           { label: "Started", value: firstStarted },
-          { label: "Turns", value: fmtCount(taskTotal) },
+          { label: "Turns", value: turnsLabel },
           { label: "Tool calls", value: fmtCount(callTotal) },
           { label: "Failed tool calls", value: fmtCount(failed) },
           { label: "User signals", value: fmtCount(signalTotal) },
@@ -924,17 +941,29 @@ export function Session({ response }: { response: SessionResponse }) {
           }
         >
           <KeyStrip items={outcomeKeyItems} />
+          {partialTurns && (
+            <div className="not-applicable" role="status">
+              <b>Partial turn history</b>
+              <p>
+                This session started before the {historicalHorizonDays}-day
+                diagnostics snapshot horizon. Only turns inside the horizon are
+                shown and numbered; usage, model calls, tool calls, and signals
+                cover the full session.
+              </p>
+            </div>
+          )}
           <TurnTrajectoryStrip
             tasks={tasks}
             multiDay={multiDay}
             selectedTurn={selectedTurn}
             onSelectTurn={setSelectedTurn}
             historicalHorizonDays={historicalHorizonDays}
+            turnName={turnName}
           />
           {selectedTurn !== null && (
             <div className="inline-controls">
               <span className="scope">
-                Filtering diagnostics, tool calls, and signals to Turn{" "}
+                Filtering diagnostics, tool calls, and signals to {turnName}{" "}
                 {selectedTurn + 1}
               </span>
               <button
@@ -1059,7 +1088,7 @@ export function Session({ response }: { response: SessionResponse }) {
                   <option value="">All turns</option>
                   {tasks.map((_, idx) => (
                     <option key={idx} value={String(idx)}>
-                      Turn {idx + 1}
+                      {turnName} {idx + 1}
                     </option>
                   ))}
                 </select>
@@ -1121,7 +1150,7 @@ export function Session({ response }: { response: SessionResponse }) {
                   <option value="">All turns</option>
                   {tasks.map((_, idx) => (
                     <option key={idx} value={String(idx)}>
-                      Turn {idx + 1}
+                      {turnName} {idx + 1}
                     </option>
                   ))}
                 </select>

@@ -217,6 +217,7 @@ type SecondaryMetricSpec = {
   alias: string;
   numExpr: string;
   denExpr: string;
+  trendGate?: true;
 };
 
 type ThemeTrendSpec = {
@@ -312,6 +313,7 @@ export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
         alias: "delegated_error_rate",
         numExpr: "toFloat64(sum(r.delegated_errored_tasks))",
         denExpr: "toFloat64(sum(r.delegated_tasks))",
+        trendGate: true,
       },
     ],
   },
@@ -774,6 +776,15 @@ FROM scored AS s
 ORDER BY ${orderRank(OVERVIEW_THEME_IDS, "theme_id")}`;
 };
 
+const secArrays = (
+  sec: SecondaryMetricSpec,
+  indent: string,
+  source: (part: "num" | "den") => string,
+): string =>
+  sec.trendGate
+    ? `,\n${indent}${source("num")} AS _ae19_${sec.alias}_num,\n${indent}${source("den")} AS _ae19_${sec.alias}_den`
+    : "";
+
 export const themeTrendQuery = (
   view: ThemeViewId,
   windowMode: WindowMode,
@@ -789,19 +800,19 @@ export const themeTrendQuery = (
   const secAgg = secondaries
     .map(
       (sec) =>
-        `            toFloat64(sumIf(w.day_${sec.alias}_num, w.window_bucket = 'recent')) AS recent_${sec.alias}_num,\n            toFloat64(sumIf(w.day_${sec.alias}_den, w.window_bucket = 'recent')) AS recent_${sec.alias}_den,\n            toFloat64(sumIf(w.day_${sec.alias}_num, w.window_bucket = 'prior')) AS prior_${sec.alias}_num,\n            toFloat64(sumIf(w.day_${sec.alias}_den, w.window_bucket = 'prior')) AS prior_${sec.alias}_den`,
+        `            toFloat64(sumIf(w.day_${sec.alias}_num, w.window_bucket = 'recent')) AS recent_${sec.alias}_num,\n            toFloat64(sumIf(w.day_${sec.alias}_den, w.window_bucket = 'recent')) AS recent_${sec.alias}_den,\n            toFloat64(sumIf(w.day_${sec.alias}_num, w.window_bucket = 'prior')) AS prior_${sec.alias}_num,\n            toFloat64(sumIf(w.day_${sec.alias}_den, w.window_bucket = 'prior')) AS prior_${sec.alias}_den${secArrays(sec, "            ", (part) => `groupArray(toFloat64(w.day_${sec.alias}_${part}))`)}`,
     )
     .join(",\n");
   const secScored = secondaries
     .map(
       (sec) =>
-        `            if(a.recent_${sec.alias}_den > 0, toNullable(100.0 * a.recent_${sec.alias}_num / a.recent_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS recent_${sec.alias},\n            if(a.prior_${sec.alias}_den > 0, toNullable(100.0 * a.prior_${sec.alias}_num / a.prior_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS prior_${sec.alias}`,
+        `            if(a.recent_${sec.alias}_den > 0, toNullable(100.0 * a.recent_${sec.alias}_num / a.recent_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS recent_${sec.alias},\n            if(a.prior_${sec.alias}_den > 0, toNullable(100.0 * a.prior_${sec.alias}_num / a.prior_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS prior_${sec.alias}${secArrays(sec, "            ", (part) => `a._ae19_${sec.alias}_${part}`)}`,
     )
     .join(",\n");
   const secOut = secondaries
     .map(
       (sec) =>
-        `    s.recent_${sec.alias} AS recent_${sec.alias},\n    s.prior_${sec.alias} AS prior_${sec.alias}`,
+        `    s.recent_${sec.alias} AS recent_${sec.alias},\n    s.prior_${sec.alias} AS prior_${sec.alias}${secArrays(sec, "    ", (part) => `s._ae19_${sec.alias}_${part}`)}`,
     )
     .join(",\n");
 
@@ -2189,13 +2200,6 @@ function themeSummaryForVerdict(
   };
 }
 
-const AE19_INTERNAL_KEYS = new Set([
-  "_ae19_dates",
-  "_ae19_tasks",
-  "_ae19_num",
-  "_ae19_den",
-]);
-
 const AE19_DAY_MS = 86_400_000;
 const AE19_WINDOW_DAYS = DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS;
 const NON_TASK_DEN_UNITS = new Set(["tool calls", "tokens"]);
@@ -2289,6 +2293,7 @@ function ae19SqlBuckets(
 
 function extractAe19Windows(
   row: Row,
+  series: string,
   clampTasksToDen: boolean,
   windowMode: WindowMode,
   asOf: string | undefined,
@@ -2296,8 +2301,8 @@ function extractAe19Windows(
   const dates = row["_ae19_dates"];
   if (!Array.isArray(dates)) return null;
   const tasks = arrayColumn(row, "_ae19_tasks");
-  const nums = arrayColumn(row, "_ae19_num");
-  const dens = arrayColumn(row, "_ae19_den");
+  const nums = arrayColumn(row, `${series}_num`);
+  const dens = arrayColumn(row, `${series}_den`);
   const days = dates.map((value) => {
     const text = String(value ?? "");
     return text.length >= 10 ? text.slice(0, 10) : "";
@@ -2336,7 +2341,7 @@ const sumAe19Tasks = (pts: readonly Ae19DailyPoint[]): number =>
 function stripAe19Internal(row: Row): Row {
   const clean: Row = {};
   for (const [key, value] of Object.entries(row)) {
-    if (!AE19_INTERNAL_KEYS.has(key)) clean[key] = value;
+    if (!key.startsWith("_ae19_")) clean[key] = value;
   }
   return clean;
 }
@@ -2344,15 +2349,46 @@ function stripAe19Internal(row: Row): Row {
 type Ae19RowOptions = {
   clampTasksToDen: boolean;
   continuousWeights: boolean;
+  gatedSecondaries: readonly string[];
 };
+
+function secondaryTrendStates(
+  row: Row,
+  aliases: readonly string[],
+  windowMode: WindowMode,
+  asOf: string | undefined,
+): Row {
+  const states: Row = {};
+  for (const alias of aliases) {
+    const windows = extractAe19Windows(
+      row,
+      `_ae19_${alias}`,
+      true,
+      windowMode,
+      asOf,
+    );
+    if (windows === null) continue;
+    states[`${alias}_trend_state`] = classifyTrendWindows(...windows, {
+      metricKind: "rate",
+      lowerIsBetter: true,
+    }).trend_state;
+  }
+  return states;
+}
 
 function classifyAe19Row(
   row: Row,
   windowMode: WindowMode,
   asOf: string | undefined,
-  { clampTasksToDen, continuousWeights }: Ae19RowOptions,
+  { clampTasksToDen, continuousWeights, gatedSecondaries }: Ae19RowOptions,
 ): Row {
-  const windows = extractAe19Windows(row, clampTasksToDen, windowMode, asOf);
+  const windows = extractAe19Windows(
+    row,
+    "_ae19",
+    clampTasksToDen,
+    windowMode,
+    asOf,
+  );
   if (windows === null) return row;
   const [recentWin, priorWin] = windows;
   const result = classifyTrendWindows(recentWin, priorWin, {
@@ -2361,7 +2397,10 @@ function classifyAe19Row(
     lowerIsBetter: true,
   });
   const clean = stripAe19Internal(row);
-  const updates: Row = { trend_state: result.trend_state };
+  const updates: Row = {
+    trend_state: result.trend_state,
+    ...secondaryTrendStates(row, gatedSecondaries, windowMode, asOf),
+  };
   if ("active_days" in clean) updates["active_days"] = result.active_days;
   if ("recent_active_days" in clean)
     updates["recent_active_days"] = recentWin.length;
@@ -2383,6 +2422,12 @@ const ae19RowOptions = (
 ): Ae19RowOptions => ({
   clampTasksToDen: isTaskSubsetDenominated(viewId, dataset, row),
   continuousWeights: isTokenDenominated(viewId, dataset, row),
+  gatedSecondaries:
+    dataset === "trend" && viewId !== "overview"
+      ? (THEME_TREND_SPECS[viewId].secondaries ?? [])
+          .filter((sec) => sec.trendGate)
+          .map((sec) => sec.alias)
+      : [],
 });
 
 const trendStateRank = (row: Row): number => {
