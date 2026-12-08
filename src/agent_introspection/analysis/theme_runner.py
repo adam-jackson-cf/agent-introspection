@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_introspection import facts
+from agent_introspection import facts, project_buckets
 from agent_introspection.analysis import _sql, themes
 from agent_introspection.analysis.theme_audits import (
     _audit_hook_otel_parity as _audit_hook_otel_parity,
@@ -44,9 +44,11 @@ from agent_introspection.analysis.theme_queries import (
     _ThemeFilterSpec as _ThemeFilterSpec,
 )
 from agent_introspection.analysis.theme_rollups import (
+    _MIN_TREND_LOOKBACK_DAYS,
     _aggregate_rollups_by_day as _aggregate_rollups_by_day,
     _daily_series_from_rollups as _daily_series_from_rollups,
     _merge_regime_markers,
+    _range_exceeds_snapshot_window,
     _row_assistant_corrections as _row_assistant_corrections,
     _telemetry_share_regime_markers,
     _theme_rollup_rows,
@@ -154,6 +156,36 @@ def _group_rows_by_bucket(rows: Sequence[dict[str, Any]]) -> dict[str, list[dict
     return grouped
 
 
+def _explicit_extract_buckets(
+    bucket: str,
+    extracts_by_bucket: Mapping[str, Mapping[str, Any]],
+    all_extracts: Sequence[tuple[str, Mapping[str, Any]]],
+) -> set[str]:
+    names: set[str] = set()
+    for eb in extracts_by_bucket:
+        if eb and (not bucket or bucket == eb):
+            names.add(eb)
+    for _, payload in all_extracts:
+        for bridge_bucket in _extract_bridge_buckets(payload):
+            if not bucket or bucket == bridge_bucket:
+                names.add(bridge_bucket)
+    return names
+
+
+def _bucket_has_tasks(
+    name: str,
+    tasks_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
+    rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    allow_rollup_only: bool,
+) -> bool:
+    if any(_sql.as_int(row.get("is_subagent")) == 0 for row in tasks_by_bucket.get(name, ())):
+        return True
+    if allow_rollup_only:
+        return sum(_sql.as_int(row.get("tasks")) for row in rollups_by_bucket.get(name, ())) > 0
+    return False
+
+
 def _collect_bucket_names(
     bucket: str,
     sources: Sequence[Mapping[str, Any]],
@@ -163,13 +195,7 @@ def _collect_bucket_names(
     names: set[str] = set()
     for src in sources:
         names.update(src)
-    for eb in extracts_by_bucket:
-        if eb and (not bucket or bucket == eb):
-            names.add(eb)
-    for _, payload in all_extracts:
-        for bridge_bucket in _extract_bridge_buckets(payload):
-            if not bucket or bucket == bridge_bucket:
-                names.add(bridge_bucket)
+    names.update(_explicit_extract_buckets(bucket, extracts_by_bucket, all_extracts))
     if bucket and not names:
         names.add(bucket)
     return names
@@ -179,6 +205,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     run: facts.SqlRunner,
     *,
     bucket: str = "",
+    bucket_class: str = "",
+    include_unattributed: bool = False,
     theme_ids: Sequence[str] = (),
     days: int = 90,
     recent_days: int = 14,
@@ -202,6 +230,9 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     _sql.validate_positive("prior_days", prior_days)
     if window_mode not in {"calendar", "active_days"}:
         raise ValueError("window_mode must be 'calendar' or 'active_days'")
+    project_buckets.expand_bucket_class_filter(
+        bucket_class, include_unattributed=include_unattributed
+    )
     selected_themes = list(theme_ids) if theme_ids else list(themes.THEME_REGISTRY)
     unknown = [tid for tid in selected_themes if tid not in themes.THEME_REGISTRY]
     if unknown:
@@ -214,6 +245,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         since=since,
         until=until,
         hygiene=hygiene,
+        bucket_class=bucket_class,
+        include_unattributed=include_unattributed,
     )
     _hygiene_clause(spec)
     observation_date = _observation_date(as_of, until)
@@ -233,13 +266,20 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     )
     probe_rows = _theme_probe_runs(run, spec, recent_days) if "TH-04" in selected_themes else []
     label_markers = _labeler_version_regime_markers(run, spec, bucket)
+    exceeds_snapshot = _range_exceeds_snapshot_window(spec, observation_date)
+    trend_lookback = max(recent_days + prior_days, _MIN_TREND_LOOKBACK_DAYS)
     rollups_by_bucket: dict[str, list[dict[str, Any]]] = {}
     rollup_caveats: list[dict[str, str]] = []
-    if _uses_longitudinal_rollups(spec, observation_date):
-        rollups_by_bucket, rollup_caveats = _theme_rollup_rows(run, spec, bucket)
+    if _uses_longitudinal_rollups(spec, observation_date, trend_lookback_days=trend_lookback):
+        rollups_by_bucket, rollup_caveats = _theme_rollup_rows(
+            run, spec, bucket, lookback_days=max(days, trend_lookback)
+        )
 
     extracts_by_bucket, all_extracts = _index_extract_inputs(extract_data, extract_by_bucket)
-    bucket_names = _collect_bucket_names(
+    explicit_buckets = _explicit_extract_buckets(bucket, extracts_by_bucket, all_extracts)
+    if bucket:
+        explicit_buckets.add(bucket)
+    raw_bucket_names = _collect_bucket_names(
         bucket,
         (
             tasks_by_bucket,
@@ -251,6 +291,17 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         extracts_by_bucket,
         all_extracts,
     )
+    bucket_names = {
+        name
+        for name in raw_bucket_names
+        if name in explicit_buckets
+        or _bucket_has_tasks(
+            name,
+            tasks_by_bucket,
+            rollups_by_bucket,
+            allow_rollup_only=exceeds_snapshot,
+        )
+    }
     ctx = _ThemeBuildContext(
         windows_meta={
             "days": days,
@@ -297,6 +348,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         },
         "filters": {
             "bucket": bucket,
+            "bucket_class": bucket_class,
+            "include_unattributed": include_unattributed,
             "themes": selected_themes,
             "harness": harness,
             "since": since,

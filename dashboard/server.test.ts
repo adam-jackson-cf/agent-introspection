@@ -118,6 +118,7 @@ describe("request handling", () => {
         harness: "oh-my-pi",
         project_bucket: "",
         bucket_class: "",
+        include_unattributed: "0",
       });
     }
   });
@@ -480,16 +481,35 @@ describe("dashboard v2 filters, facets, and views", () => {
   test("validates project_bucket, bucket_class, and window_mode strictly", () => {
     expect(
       parse(
-        `view=overview&start=${START}&end=${END}&harness=&project_bucket=eval:scout-benchmarks&bucket_class=code_repo&window_mode=active`,
+        `view=overview&start=${START}&end=${END}&harness=&project_bucket=eval:scout-benchmarks&bucket_class=code_generation&include_unattributed=1&window_mode=active`,
       ),
     ).toEqual({
       start: START,
       end: END,
       harness: "",
       project_bucket: "eval:scout-benchmarks",
-      bucket_class: "code_repo",
+      bucket_class: "code_generation",
+      include_unattributed: true,
       window_mode: "active",
     });
+    expect(
+      parse(
+        `view=overview&start=${START}&end=${END}&bucket_class=prose_generation&include_unattributed=0`,
+      ),
+    ).toMatchObject({
+      bucket_class: "prose_generation",
+      include_unattributed: false,
+    });
+    expect(
+      parse(
+        `view=overview&start=${START}&end=${END}&bucket_class=sandbox_automation`,
+      ),
+    ).toMatchObject({
+      bucket_class: "sandbox_automation",
+    });
+    expect(
+      parse(`view=overview&start=${START}&end=${END}&include_unattributed=yes`),
+    ).toBeInstanceOf(Response);
     expect(
       parse(
         `view=tools&start=${START}&end=${END}&project_bucket=agent-introspection/sub_1.0`,
@@ -1037,10 +1057,10 @@ describe("dashboard v2 filters, facets, and views", () => {
       ),
     ).toBe(true);
 
-    // 4. Instruction fully before horizon: loads_by_kind and top_targets scope via task_diagnostics_snapshot,
-    // so coverage reports unavailable snapshot_horizon for those two datasets while rollups still run
+    // 4. Instruction fully before horizon: loads_by_kind and top_targets scope via task_diagnostics_snapshot.
+    // Fully unfiltered (bucket_class=all + include_unattributed=1) reports snapshot_horizon; excluding unattributed reports bucket_filter.
     const instrOld = await run(
-      `view=instruction&start=${oldStart}&end=${oldEnd}&harness=`,
+      `view=instruction&start=${oldStart}&end=${oldEnd}&harness=&include_unattributed=1`,
     );
     expect(instrOld.body.coverage).toMatchObject({
       source: "task_diagnostics_snapshot",
@@ -1050,6 +1070,13 @@ describe("dashboard v2 filters, facets, and views", () => {
       scope: "datasets",
       datasets: ["loads_by_kind", "top_targets"],
     });
+    const instrFiltered = await run(
+      `view=instruction&start=${oldStart}&end=${oldEnd}&harness=&bucket_class=all`,
+    );
+    expect(instrFiltered.body.coverage).toMatchObject({
+      state: "unavailable",
+      reason: "bucket_filter",
+    });
     expect(
       instrOld.seen.some((sql) =>
         sql.includes("FROM introspection.daily_anchor_rollups AS r FINAL"),
@@ -1058,9 +1085,9 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(instrOld.body.data["loads_by_kind"]).toEqual([]);
     expect(instrOld.body.data["top_targets"]).toEqual([]);
 
-    // 5. Friction straddling the 90d horizon: snapshot_horizon partial coverage for task_diagnostics_snapshot datasets
+    // 5. Friction straddling the 90d horizon: snapshot_horizon partial coverage when fully unfiltered
     const frictionPartial = await run(
-      `view=friction&start=${straddleStart}&end=${straddleEnd}&harness=`,
+      `view=friction&start=${straddleStart}&end=${straddleEnd}&harness=&bucket_class=all&include_unattributed=1`,
     );
     expect(frictionPartial.body.coverage).toMatchObject({
       state: "partial",
@@ -1138,7 +1165,7 @@ describe("dashboard v2 filters, facets, and views", () => {
 
     const sigRes = await app(
       new Request(
-        "http://127.0.0.1:4173/api/session/signals?harness=claude-code&session=s1&offset=100&limit=100&turn_id=t2",
+        "http://127.0.0.1:4173/api/session/signals?harness=claude-code&session=s1&offset=100&limit=100&turn_id=t2&signal=steer",
         { headers: HOST },
       ),
     );
@@ -1150,5 +1177,22 @@ describe("dashboard v2 filters, facets, and views", () => {
       limit: 100,
       total: 130,
     });
+    const sigCall = callsSeen.find((entry) =>
+      entry.sql.includes("FROM introspection.user_signals"),
+    );
+    expect(sigCall?.params).toMatchObject({
+      harness: "claude-code",
+      session: "s1",
+      turn_id: "t2",
+      signal_type: "steer",
+    });
+
+    const badSignal = await app(
+      new Request(
+        `http://127.0.0.1:4173/api/session/signals?harness=claude-code&session=s1&signal=${"x".repeat(65)}`,
+        { headers: HOST },
+      ),
+    );
+    expect(badSignal.status).toBe(400);
   });
 });

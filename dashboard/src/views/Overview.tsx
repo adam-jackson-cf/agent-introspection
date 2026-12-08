@@ -71,10 +71,29 @@ const BUCKET_PRIORITY_ORDER: Record<TrendState, number> = {
   insufficient_history: 5,
 };
 
-const DAILY_RATE_SERIES = [
+const RATE_STEPS = [5, 10, 15, 25, 50, 75, 100] as const;
+
+function niceRateMax(values: number[], minCeiling: number): number {
+  const maxVal = Math.max(0, ...values);
+  return RATE_STEPS.find((step) => step >= minCeiling && step >= maxVal) ?? 100;
+}
+
+const fmtRateAxis = (value: number | null): string =>
+  fmtPct(value, value !== null && value > 0 && value < 10 ? 1 : 0);
+
+const DAILY_RISK_SERIES = [
   { key: "failure_rate", label: "Tool failure", color: CHART_SERIES[0] },
-  { key: "verify_rate", label: "Verified after edit", color: CHART_SERIES[1] },
   { key: "correction_rate", label: "Corrected next", color: CHART_SERIES[2] },
+];
+
+const DAILY_VERIFY_SERIES = [
+  { key: "verify_rate", label: "Verified after edit", color: CHART_SERIES[1] },
+];
+
+const DAILY_RATE_SERIES = [
+  DAILY_RISK_SERIES[0]!,
+  DAILY_VERIFY_SERIES[0]!,
+  DAILY_RISK_SERIES[1]!,
 ];
 
 const DAILY_TASK_SERIES = [
@@ -154,7 +173,7 @@ function formatThemeFraction(
   return `${fmtCount(numerator)} / ${fmtCount(denominator)} ${unit}`;
 }
 
-function buildThemeRows(rows: Row[]): TrackedBarRow[] {
+function buildThemeRows(rows: Row[], rateMax: number): TrackedBarRow[] {
   return rows.map((row) => {
     const themeId = String(row["theme_id"] ?? "");
     const themeLabel = orDash(row["theme_label"]);
@@ -179,7 +198,7 @@ function buildThemeRows(rows: Row[]): TrackedBarRow[] {
       bars: [
         {
           value: recentRate,
-          max: 25,
+          max: rateMax,
           color: CHART_SERIES[0],
           tick: priorRate,
           label: fmtPct(recentRate),
@@ -210,7 +229,7 @@ function buildThemeRows(rows: Row[]): TrackedBarRow[] {
   });
 }
 
-function buildBucketRows(rows: Row[]): TrackedBarRow[] {
+function buildBucketRows(rows: Row[], rateMax: number): TrackedBarRow[] {
   return rows.map((row) => {
     const bucket = String(row["project_bucket"] ?? "");
     const recentRate = maybe(row["recent_failure_rate"]);
@@ -231,7 +250,7 @@ function buildBucketRows(rows: Row[]): TrackedBarRow[] {
       bars: [
         {
           value: recentRate,
-          max: 5,
+          max: rateMax,
           color: CHART_SERIES[0],
           tick: priorRate,
           label: fmtPct(recentRate),
@@ -487,6 +506,21 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
     correction_rate_n: num(row["corrected_next_den"]),
   }));
 
+  const themeScale = niceRateMax(
+    themeHealth.flatMap((row) => [
+      num(row["recent_rate"]),
+      num(row["prior_rate"]),
+    ]),
+    25,
+  );
+  const bucketScale = niceRateMax(
+    eligibleBuckets.flatMap((row) => [
+      num(row["recent_failure_rate"]),
+      num(row["prior_failure_rate"]),
+    ]),
+    5,
+  );
+
   const themeKeyItems = [
     ...presentTrendStates(themeHealth).map((state) => ({
       glyph: TREND_STATE_MARKS[state],
@@ -500,7 +534,7 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
       swatch: "var(--color-text-2)",
       label: "Tick: prior 42d rate",
     },
-    { swatch: "var(--color-raised)", label: "Track: 0..25% scale" },
+    { swatch: "var(--color-raised)", label: `Track: 0..${themeScale}% scale` },
   ];
 
   const bucketKeyItems = [
@@ -516,7 +550,7 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
       swatch: "var(--color-text-2)",
       label: "Tick: prior 42d rate",
     },
-    { swatch: "var(--color-raised)", label: "Track: 0..5% scale" },
+    { swatch: "var(--color-raised)", label: `Track: 0..${bucketScale}% scale` },
   ];
 
   const verdict = verdictFromData(data);
@@ -579,9 +613,9 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
           <KeyStrip items={themeKeyItems} />
           <TrackedBarList
             labelHeader="Metric (Theme)"
-            barHeaders={["Recent rate vs. prior (0..25%)"]}
+            barHeaders={[`Recent rate vs. prior (0..${themeScale}%)`]}
             columnHeaders={["Recent denominator"]}
-            rows={buildThemeRows(themeHealth)}
+            rows={buildThemeRows(themeHealth, themeScale)}
             empty="No theme health rollup rows in the selected scope."
           />
         </Panel>
@@ -613,9 +647,9 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
           <KeyStrip items={bucketKeyItems} />
           <TrackedBarList
             labelHeader="Bucket"
-            barHeaders={["Rate vs. prior (0..5%)"]}
+            barHeaders={[`Rate vs. prior (0..${bucketScale}%)`]}
             columnHeaders={["Tasks", "Days"]}
-            rows={buildBucketRows(eligibleBuckets)}
+            rows={buildBucketRows(eligibleBuckets, bucketScale)}
             empty="No project buckets with sufficient history in scope."
           />
           <p className="scope">
@@ -737,9 +771,18 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
           />
           <DailyChart
             rows={dailyRates}
-            series={DAILY_RATE_SERIES}
+            series={DAILY_RISK_SERIES}
             seriesKind="rate"
-            height={220}
+            height={170}
+            max={100}
+            markers={{ minN: minRateN }}
+            format={fmtRateAxis}
+          />
+          <DailyChart
+            rows={dailyRates}
+            series={DAILY_VERIFY_SERIES}
+            seriesKind="rate"
+            height={160}
             max={100}
             fixed
             markers={{ minN: minRateN }}

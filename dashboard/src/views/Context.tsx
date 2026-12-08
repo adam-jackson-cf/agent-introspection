@@ -41,11 +41,24 @@ const DAY_MS = 86_400_000;
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `in ${filters.project_bucket}`;
+  const suffix = filters.include_unattributed ? " + unattributed" : "";
   if (filters.bucket_class && filters.bucket_class !== "all") {
-    return `in ${bucketClassLabel(filters.bucket_class)}`;
+    return `in ${bucketClassLabel(filters.bucket_class)}${suffix}`;
   }
-  return "(All classes)";
+  return `(all categories${suffix})`;
 }
+
+const CLIFF_RATE_STEPS = [25, 50, 75, 100] as const;
+
+function niceRateMax(values: number[], minCeiling: number): number {
+  const maxVal = Math.max(0, ...values);
+  return (
+    CLIFF_RATE_STEPS.find((step) => step >= minCeiling && step >= maxVal) ?? 100
+  );
+}
+
+const fmtRateAxis = (value: number | null): string =>
+  fmtPct(value, value !== null && value > 0 && value < 10 ? 1 : 0);
 
 function fmtDeltaPp(
   recent: number | null,
@@ -61,8 +74,17 @@ function fmtDeltaPp(
 }
 
 const DAILY_RATE_SERIES: Series[] = [
-  { key: "cache_hit_rate", label: "Cache hit", color: CHART_SERIES[0] },
+  {
+    key: "uncached_input_rate",
+    label: "Uncached input",
+    color: CHART_SERIES[0],
+  },
   { key: "cache_cliff_rate", label: "Cache cliff", color: CHART_SERIES[2] },
+];
+
+const DAILY_TABLE_RATE_SERIES: Series[] = [
+  { key: "cache_hit_rate", label: "Cache hit", color: CHART_SERIES[0] },
+  ...DAILY_RATE_SERIES,
 ];
 
 function hasRateIdleGaps(rows: Row[], series: readonly Series[]): boolean {
@@ -83,7 +105,7 @@ function hasRateIdleGaps(rows: Row[], series: readonly Series[]): boolean {
 const dailyRateKey = (minRateN: number, hasIdleGaps: boolean) => [
   {
     swatch: CHART_SERIES[0],
-    label: "Cache hit (share of input tokens, higher is better)",
+    label: "Uncached input (100% − cache hit, lower is better)",
   },
   {
     swatch: CHART_SERIES[2],
@@ -370,7 +392,10 @@ function fmtTtlWrites(writes5m: number, writes1h: number): string {
   return `${fmtCount(writes5m)} (5m) / ${fmtCount(writes1h)} (1h)`;
 }
 
-function buildModelBarRows(byModel: Row[]): TrackedBarRow[] {
+function buildModelBarRows(
+  byModel: Row[],
+  cliffScale: number,
+): TrackedBarRow[] {
   return byModel.slice(0, 10).map((row, idx) => {
     const harness = String(row["harness"] ?? "");
     const model = orDash(row["model"]);
@@ -400,7 +425,7 @@ function buildModelBarRows(byModel: Row[]): TrackedBarRow[] {
         },
         {
           value: cliffRate,
-          max: 25,
+          max: cliffScale,
           color: CHART_SERIES[2],
           label: cliffRate !== null ? fmtPct(cliffRate) : "—",
           title:
@@ -466,11 +491,16 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
   const daily = data["daily"] ?? [];
   const tasks = num(all["tasks"]);
 
-  const dailyRates = daily.map((row) => ({
-    ...row,
-    cache_hit_rate_n: num(row["tasks"]),
-    cache_cliff_rate_n: num(row["tasks"]),
-  }));
+  const dailyRates = daily.map((row) => {
+    const hitRate = maybe(row["cache_hit_rate"]);
+    return {
+      ...row,
+      uncached_input_rate: hitRate !== null ? Math.max(0, 100 - hitRate) : null,
+      uncached_input_rate_n: num(row["tasks"]),
+      cache_hit_rate_n: num(row["tasks"]),
+      cache_cliff_rate_n: num(row["tasks"]),
+    };
+  });
 
   const dailyTokens = daily.map((row) => {
     const creation = num(row["cache_creation_input"]);
@@ -484,7 +514,11 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
   });
 
   const byModel = data["by_model"] ?? [];
-  const modelBarRows = buildModelBarRows(byModel);
+  const cliffScale = niceRateMax(
+    byModel.map((row) => num(row["cache_cliff_rate"])),
+    25,
+  );
+  const modelBarRows = buildModelBarRows(byModel, cliffScale);
 
   const lookupRows: Row[] = byModel.map((row) => {
     const writes5m = num(row["cache_creation_5m_tokens"]);
@@ -520,18 +554,21 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
         dataQ="Q16"
       >
         <Panel
-          title="Daily cache hit and cache cliff rates"
+          title="Daily uncached input and cache cliff rates"
           source="daily"
-          subtitle="Higher cache hit and lower cache cliff rates are better (UTC days)"
+          subtitle="Lower uncached input (100% − cache hit) and cache cliff rates are better (UTC days)"
           signals={["usage.cache_utilization", "context.cache_cliff"]}
           span={12}
           zone="series"
           dataQ="Q16"
           infoExtra={
             <p>
-              A cache cliff marks a sharp mid-session drop in prompt cache
-              reuse. Hollow points indicate low daily volume (fewer than{" "}
-              {minRateN} tasks). Contributor note: omp is Oh My Pi.
+              Uncached input rate is 100% − cache hit rate so small cache-miss
+              shifts stay legible alongside cache cliffs on an auto-fitted axis;
+              exact cache hit percentages remain in the table below. A cache
+              cliff marks a sharp mid-session drop in prompt cache reuse. Hollow
+              points indicate low daily volume (fewer than {minRateN} tasks).
+              Contributor note: omp is Oh My Pi.
             </p>
           }
         >
@@ -547,14 +584,13 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
             seriesKind="rate"
             height={180}
             max={100}
-            fixed
             markers={{ minN: minRateN }}
-            format={(value) => fmtPct(value, 0)}
+            format={fmtRateAxis}
           />
           <TableView
             columns={[
               { key: "day", label: "Day" },
-              ...rateSeriesColumns(DAILY_RATE_SERIES),
+              ...rateSeriesColumns(DAILY_TABLE_RATE_SERIES),
             ]}
             rows={dailyRates}
           />
@@ -620,7 +656,7 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
               },
               {
                 swatch: CHART_SERIES[2],
-                label: "Cache cliff rate (0..25%, lower is better)",
+                label: `Cache cliff rate (0..${cliffScale}%, lower is better)`,
               },
               {
                 swatch: "var(--color-raised)",
@@ -630,7 +666,10 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
           />
           <TrackedBarList
             labelHeader="Harness · Model"
-            barHeaders={["Cache hit (0..100%)", "Cache cliff (0..25%)"]}
+            barHeaders={[
+              "Cache hit (0..100%)",
+              `Cache cliff (0..${cliffScale}%)`,
+            ]}
             columnHeaders={[
               "Tasks",
               "Cache writes (tokens)",

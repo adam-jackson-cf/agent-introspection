@@ -26,6 +26,7 @@ FACTS_LAYER = frozenset({
     "probes",
     "probe_fixtures",
     "project_buckets",
+    "project_buckets_sql",
 })
 DIAGNOSIS_LAYER = frozenset({"analysis", "diagnose"})
 CLI_IMPORTS: frozenset[tuple[str, str]] = frozenset()

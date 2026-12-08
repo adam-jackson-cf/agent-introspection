@@ -47,11 +47,12 @@ function formatTaskScope(
   cleanTasks: number,
   filters: Filters,
 ): string {
+  const suffix = filters.include_unattributed ? " + unattributed" : "";
   const scope = filters.project_bucket
     ? `in ${filters.project_bucket}`
     : filters.bucket_class && filters.bucket_class !== "all"
-      ? `in ${bucketClassLabel(filters.bucket_class)}`
-      : "across all classes";
+      ? `in ${bucketClassLabel(filters.bucket_class)}${suffix}`
+      : `across all categories${suffix}`;
   if (cleanTasks > 0 && cleanTasks === tasks) {
     return `${plural(tasks, "root task")} ${scope} (all clean interactive)`;
   }
@@ -758,26 +759,33 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
   const byClass = rowsOf(data, "by_class");
   const byTier = normalizeTierRows(rowsOf(data, "by_tier_ttl"));
 
-  const maxTokensRaw = Math.max(
-    0,
-    ...byBucket.map((r) => num(r["total_tokens"])),
-    ...byClass.map((r) => num(r["total_tokens"])),
-    ...byTier.map((r) => num(r["total_tokens"])),
+  const bucketScale = niceTokenMax(
+    Math.max(0, ...byBucket.map((r) => num(r["total_tokens"]))),
   );
-  const tokenScale = niceTokenMax(maxTokensRaw);
-  const tokenScaleLabel = fmtTokens(tokenScale);
+  const classScale = niceTokenMax(
+    Math.max(0, ...byClass.map((r) => num(r["total_tokens"]))),
+  );
+  const tierScale = niceTokenMax(
+    Math.max(0, ...byTier.map((r) => num(r["total_tokens"]))),
+  );
+  const bucketScaleLabel = fmtTokens(bucketScale);
+  const classScaleLabel = fmtTokens(classScale);
+  const tierScaleLabel = fmtTokens(tierScale);
 
   const sharedTokenKey = [
-    { swatch: CHART_SERIES[0], label: "Total tokens (input + output)" },
+    {
+      swatch: CHART_SERIES[0],
+      label: "Bar fill: total tokens (input + output)",
+    },
     {
       swatch: "var(--color-raised)",
-      label: `Unfilled track = 0..${tokenScaleLabel} tokens`,
+      label: "Unfilled track: panel scale maximum",
     },
   ];
 
-  const bucketBarRows = buildBucketBarRows(byBucket, tokenScale);
-  const classBarRows = buildClassBarRows(byClass, tokenScale);
-  const tierBarRows = buildTierBarRows(byTier, tokenScale);
+  const bucketBarRows = buildBucketBarRows(byBucket, bucketScale);
+  const classBarRows = buildClassBarRows(byClass, classScale);
+  const tierBarRows = buildTierBarRows(byTier, tierScale);
 
   const tail = firstRow(data, "tail_summary");
   const tailSessions = rowsOf(data, "tail_sessions");
@@ -892,7 +900,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
         >
           <TrackedBarList
             labelHeader="Project bucket"
-            barHeaders={[`Tokens (0..${tokenScaleLabel})`]}
+            barHeaders={[`Tokens (0..${bucketScaleLabel})`]}
             columnHeaders={[
               "Subagent share",
               "Tokens / clean task",
@@ -901,6 +909,10 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
             rows={bucketBarRows}
             empty="No project bucket token spend in the selected range."
           />
+          <p className="scope">
+            Bar scale: 0..{bucketScaleLabel} tokens (independent of class and
+            service tier panels).
+          </p>
         </Panel>
 
         <Panel
@@ -921,11 +933,15 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
         >
           <TrackedBarList
             labelHeader="Bucket class"
-            barHeaders={[`Tokens (0..${tokenScaleLabel})`]}
+            barHeaders={[`Tokens (0..${classScaleLabel})`]}
             columnHeaders={["Subagent share", "Tokens / task", "Root tasks"]}
             rows={classBarRows}
             empty="No bucket-class token spend in the selected range."
           />
+          <p className="scope">
+            Bar scale: 0..{classScaleLabel} tokens (independent of project
+            bucket and service tier panels).
+          </p>
         </Panel>
 
         <Panel
@@ -948,11 +964,15 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
         >
           <TrackedBarList
             labelHeader="Service tier"
-            barHeaders={[`Tokens (0..${tokenScaleLabel})`]}
+            barHeaders={[`Tokens (0..${tierScaleLabel})`]}
             columnHeaders={["Root tasks", "Cache hit (input token base)"]}
             rows={tierBarRows}
             empty="No service-tier token spend rows in the selected range."
           />
+          <p className="scope">
+            Bar scale: 0..{tierScaleLabel} tokens (independent of project bucket
+            and bucket class panels).
+          </p>
         </Panel>
 
         <Panel

@@ -76,6 +76,19 @@ const supportFor = (registry: Registry, signal: string, harness: Harness) =>
     (entry) => entry.signal === signal && entry.harness === harness,
   );
 
+const SUPPORTED_ALIGNMENTS = new Set(["aligned", "differs", "not applicable"]);
+
+export function isPanelSignalSupported(
+  context: Pick<ViewContextValue, "registry" | "filters">,
+  signal: string,
+): boolean {
+  if (!isHidden(context.registry, signal)) return true;
+  return selectedHarnesses(context).some((harness) => {
+    const alignment = supportFor(context.registry, signal, harness)?.alignment;
+    return alignment !== undefined && SUPPORTED_ALIGNMENTS.has(alignment);
+  });
+}
+
 export function notApplicable(
   context: ViewContextValue,
   signals: string[],
@@ -498,10 +511,14 @@ export function Panel({
   const context = useView();
   const band = useContext(BandContext);
   const [parts, reportSeries] = usePartSeries(band);
+  const supported = signals.filter((signal) =>
+    isPanelSignalSupported(context, signal),
+  );
+  if (signals.length > 0 && supported.length === 0) return null;
+  const missing = notApplicable(context, supported);
   const shown = signals.filter((signal) => !isHidden(context.registry, signal));
-  const missing = notApplicable(context, shown);
-  if (signals[0] !== undefined && shown[0] !== signals[0]) return null;
-  const chips = panelChips(context, shown);
+  const chipSignals = shown.length > 0 ? shown : supported;
+  const chips = panelChips(context, chipSignals);
   const failed = failedSources(context.errors, source);
   const unavailable = unavailableCoverage(context.coverage, source);
   const ownRow = showOwnContributorRow(band, chips, parts, hideContributors);
@@ -518,9 +535,9 @@ export function Panel({
         title={title}
         subtitle={subtitle}
         infoExtra={infoExtra}
-        shown={shown}
+        shown={supported}
       />
-      {ownRow && <Contributors signals={shown} neutral={parts} />}
+      {ownRow && <Contributors signals={chipSignals} neutral={parts} />}
       <div className="panel-body">
         <PanelContext.Provider
           value={{
@@ -634,17 +651,17 @@ export function Kpi({
 
 const bandSignals = (
   children: ReactNode,
-  hidden: (s: string) => boolean,
+  supported: (s: string) => boolean,
 ): string[][] =>
   Children.toArray(children).flatMap((child): string[][] => {
     if (!isValidElement<{ signals?: string[]; children?: ReactNode }>(child))
       return [];
     if (child.type === Fragment)
-      return bandSignals(child.props.children, hidden);
+      return bandSignals(child.props.children, supported);
     const signals = child.props.signals;
-    return Array.isArray(signals) && !(signals[0] && hidden(signals[0]))
-      ? [signals.filter((signal) => !hidden(signal))]
-      : [];
+    if (!Array.isArray(signals)) return [];
+    const active = signals.filter((signal) => supported(signal));
+    return active.length > 0 ? [active] : [];
   });
 
 function SectionHead({
@@ -684,7 +701,7 @@ export function Section({
 }) {
   const context = useView();
   const panels = bandSignals(children, (signal) =>
-    isHidden(context.registry, signal),
+    isPanelSignalSupported(context, signal),
   );
   const union = [...new Set(panels.flat())];
   const chips = panelChips(context, union);

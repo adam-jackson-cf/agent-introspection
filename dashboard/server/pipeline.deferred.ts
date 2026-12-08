@@ -231,6 +231,7 @@ const scope = (
   harness: "",
   project_bucket,
   bucket_class: "",
+  include_unattributed: "1",
 });
 
 const now = Date.now();

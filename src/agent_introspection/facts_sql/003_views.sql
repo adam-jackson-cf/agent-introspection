@@ -1100,19 +1100,49 @@ FROM introspection.spans FINAL
 WHERE harness = 'antigravity-cli' AND attrs_string['gen_ai.operation.name'] = 'chat';
 
 CREATE OR REPLACE VIEW introspection.model_call_attempts AS
+WITH
+    codex_trace_sessions AS (
+        SELECT
+            harness,
+            trace_id,
+            anyIf(
+                coalesce(nullIf(attrs_string['conversation.id'], ''), attrs_string['thread.id']),
+                coalesce(nullIf(attrs_string['conversation.id'], ''), attrs_string['thread.id']) != ''
+            ) AS session_id
+        FROM introspection.spans FINAL
+        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND name IN (
+                'session_task.turn',
+                'session_task.run',
+                'run_sampling_request',
+                'try_run_sampling_request',
+                'handle_responses'
+            )
+            AND (attrs_string['conversation.id'] != '' OR attrs_string['thread.id'] != '')
+        GROUP BY harness, trace_id
+    )
 SELECT
-    ts,
-    harness,
-    attrs_string['model'] AS model,
-    name AS kind,
-    toNullable(duration_ns / 1e9) AS duration_seconds,
-    span_id AS source_id
-FROM introspection.spans FINAL
-WHERE harness LIKE 'codex%' AND name IN ('run_sampling_request', 'try_run_sampling_request')
+    s.ts AS ts,
+    s.harness AS harness,
+    coalesce(
+        nullIf(s.attrs_string['conversation.id'], ''),
+        nullIf(s.attrs_string['thread.id'], ''),
+        tsess.session_id,
+        ''
+    ) AS session_id,
+    s.attrs_string['model'] AS model,
+    s.name AS kind,
+    toNullable(s.duration_ns / 1e9) AS duration_seconds,
+    s.span_id AS source_id
+FROM introspection.spans AS s FINAL
+LEFT JOIN codex_trace_sessions AS tsess
+    ON tsess.harness = s.harness AND tsess.trace_id = s.trace_id
+WHERE s.harness LIKE 'codex%' AND s.name IN ('run_sampling_request', 'try_run_sampling_request')
 UNION ALL
 SELECT
     ts,
     harness,
+    attrs_string['session.id'],
     attrs_string['model'],
     event_name,
     CAST(NULL, 'Nullable(Float64)'),

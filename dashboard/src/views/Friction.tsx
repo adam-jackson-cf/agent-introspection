@@ -42,16 +42,27 @@ import {
   plural,
   regimeLabel,
   shortTime,
+  taskTypeLabel,
 } from "../format";
 
 const DAY_MS = 86_400_000;
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `in ${filters.project_bucket}`;
+  const suffix = filters.include_unattributed ? " + unattributed" : "";
   if (filters.bucket_class && filters.bucket_class !== "all") {
-    return `in ${bucketClassLabel(filters.bucket_class)}`;
+    return `in ${bucketClassLabel(filters.bucket_class)}${suffix}`;
   }
-  return "(All classes)";
+  return `(all categories${suffix})`;
+}
+
+function formatLabelledCoverage(labelledDen: number, tasks: number): string {
+  if (tasks <= 0) {
+    return `${plural(labelledDen, "labelled follow-up task")} · correction denominator`;
+  }
+  const pct = (labelledDen / tasks) * 100;
+  const lowNote = labelledDen / tasks < 0.2 ? " (low label coverage)" : "";
+  return `${fmtCount(labelledDen)} of ${fmtCount(tasks)} tasks labelled (${fmtPct(pct)}) · correction denominator${lowNote}`;
 }
 
 function fmtDeltaPp(
@@ -245,6 +256,10 @@ const dimensionColumns = (
       ),
   },
 ];
+
+const TASK_TYPE_COLUMNS = dimensionColumns("Task type", (row) =>
+  taskTypeLabel(row["value"]),
+);
 
 const HANDOFF_INTENT_COLUMNS = dimensionColumns("Handoff intent", (row) =>
   handoffIntentLabel(row["value"]),
@@ -555,6 +570,9 @@ export function Friction({ data }: { data: Record<string, Row[]> }) {
     buildRegimeBarRows(regimes);
 
   const handoffRows = rowsOf(data, "handoff_and_specificity");
+  const taskTypes = handoffRows.filter(
+    (row) => row["dimension"] === "task_type",
+  );
   const handoffIntents = handoffRows.filter(
     (row) => row["dimension"] === "handoff_intent",
   );
@@ -579,7 +597,7 @@ export function Friction({ data }: { data: Record<string, Row[]> }) {
           },
           {
             label: "Labelled follow-ups",
-            value: `${plural(labelledDen, "labelled follow-up task")} (correction denominator)`,
+            value: formatLabelledCoverage(labelledDen, tasks),
           },
         ]}
       />
@@ -763,13 +781,26 @@ export function Friction({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Follow-up labels and severity"
           source="handoff_and_specificity"
-          subtitle="Handoff intents, prompt specificity, and rework severity on labelled tasks"
+          subtitle="Task types, handoff intents, prompt specificity, and rework severity on labelled tasks"
           signals={["friction.handoff_intent", "intent.corrected"]}
           span={12}
           zone="breakdown"
           dataQ="Q21"
           hideContributors
         >
+          <FoldSection
+            summary="Task types"
+            count={taskTypes.length}
+            dataQ="Q21"
+          >
+            <DataTable
+              label="Task types"
+              columns={TASK_TYPE_COLUMNS}
+              rows={taskTypes}
+              empty="No task type rows in the selected range."
+            />
+          </FoldSection>
+
           <FoldSection
             summary="Handoff intents"
             count={handoffIntents.length}

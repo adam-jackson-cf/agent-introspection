@@ -65,18 +65,20 @@ const TREND_STATE_COLOR: Record<TrendState, string> = {
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `in ${filters.project_bucket}`;
+  const suffix = filters.include_unattributed ? " + unattributed" : "";
   if (filters.bucket_class && filters.bucket_class !== "all") {
-    return `in ${bucketClassLabel(filters.bucket_class)}`;
+    return `in ${bucketClassLabel(filters.bucket_class)}${suffix}`;
   }
-  return "(All classes)";
+  return `(all categories${suffix})`;
 }
 
 function cleanScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return filters.project_bucket;
+  const suffix = filters.include_unattributed ? " + unattributed" : "";
   if (filters.bucket_class && filters.bucket_class !== "all") {
-    return bucketClassLabel(filters.bucket_class);
+    return `${bucketClassLabel(filters.bucket_class)}${suffix}`;
   }
-  return "all classes";
+  return `all categories${suffix}`;
 }
 
 function fmtDeltaPp(
@@ -628,12 +630,12 @@ function ModelsDeltas({
         span={1}
         infoExtra={
           <div>
-            <strong>Hygiene filter scope</strong>
+            <strong>Interactive hygiene check</strong>
             <p>
-              Under the default Clean interactive scope, non-interactive and
-              structurally unclean tasks are excluded, so Structural clean reads
-              100% until a project bucket or bucket class filter widens the
-              scope.
+              Structural clean measures the share of tasks in the active
+              category or bucket scope passing outcome-free interactive
+              provenance and timing hygiene checks (excluding synthetic or
+              automated noise).
             </p>
           </div>
         }
@@ -1013,10 +1015,10 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
           dataQ="Q13"
           infoExtra={
             <p>
-              Under the All classes interactive scope, structural clean stays at
-              100%; filtering by a project bucket or bucket class (including
-              Code repository) includes all tasks in that scope so unclean
-              cohorts remain visible.
+              Structural clean measures the daily share of tasks in the active
+              category or bucket scope passing interactive provenance and timing
+              hygiene checks; it intentionally ignores tool errors and
+              verification outcomes.
             </p>
           }
         >
@@ -1060,7 +1062,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
           subtitle={
             bucketFiltered
               ? "Compare tokens per task, structural clean rate, and root error rate across harness, model, effort, and service tier"
-              : "Compare tokens per task, structural clean rate, and root error rate across all classes; filter by project bucket for matched comparisons"
+              : "Compare tokens per task, structural clean rate, and root error rate across all categories; filter by project bucket for matched comparisons"
           }
           signals={["task.count", "effort.level", "effort.reasoning_tokens"]}
           span={12}
@@ -1183,20 +1185,22 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Provider retries"
           source="provider_retries"
-          subtitle="Recorded model call retry attempts grouped by harness, model, and attempt kind"
+          subtitle="Recorded model call retry attempts grouped by harness, model, and attempt kind (tracked at harness and model level)"
           signals={["provider.retries"]}
           span={12}
           zone="breakdown"
           dataQ="Q14"
           hideContributors
+          infoExtra={
+            <p>
+              Retry attempts are tracked at harness and model level across the
+              selected time range, independent of project bucket or category
+              filters.
+            </p>
+          }
         >
           {providerRetries.length === 0 ? (
-            <p className="empty">
-              Zero recorded retry attempts in scope.
-              {bucketFiltered
-                ? " Provider retry attempts are not attributed to a project bucket or bucket class; clear the bucket filter to inspect them."
-                : ""}
-            </p>
+            <p className="empty">Zero recorded retry attempts in scope.</p>
           ) : (
             <DataTable
               columns={PROVIDER_RETRY_COLUMNS}

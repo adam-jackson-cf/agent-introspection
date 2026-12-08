@@ -80,18 +80,55 @@ export const isBucketClass = (value: unknown): value is BucketClass =>
   typeof value === "string" &&
   (BUCKET_CLASSES as readonly string[]).includes(value);
 
-export const DEFAULT_BUCKET_CLASS: BucketClass = "code_repo";
+export const ATTRIBUTED_BUCKET_CLASSES = [
+  "code_repo",
+  "config_tooling",
+  "docs_planning",
+  "eval_sandbox",
+  "scratch_tmp",
+  "automated_bot",
+  "personal_chat",
+  "system_memory",
+] as const;
+export type AttributedBucketClass = (typeof ATTRIBUTED_BUCKET_CLASSES)[number];
+
+export const ACTIVITY_CATEGORIES = [
+  "code_generation",
+  "prose_generation",
+  "sandbox_automation",
+] as const;
+export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
+
+export const isActivityCategory = (value: unknown): value is ActivityCategory =>
+  typeof value === "string" &&
+  (ACTIVITY_CATEGORIES as readonly string[]).includes(value);
+
+export const ACTIVITY_CATEGORY_CLASSES: Record<
+  ActivityCategory,
+  readonly BucketClass[]
+> = {
+  code_generation: ["code_repo", "config_tooling"],
+  prose_generation: ["docs_planning", "personal_chat", "system_memory"],
+  sandbox_automation: ["eval_sandbox", "scratch_tmp", "automated_bot"],
+};
+
+export const DEFAULT_BUCKET_CLASS: ActivityCategory = "code_generation";
 
 export const BUCKET_CLASS_FILTER_SPECIAL = ["all_attributed", "all"] as const;
 export type BucketClassFilterSpecial =
   (typeof BUCKET_CLASS_FILTER_SPECIAL)[number];
-export type BucketClassFilter = BucketClass | BucketClassFilterSpecial | "";
+export type BucketClassFilter =
+  | ActivityCategory
+  | BucketClass
+  | BucketClassFilterSpecial
+  | "";
 
 export const isBucketClassFilter = (
   value: unknown,
 ): value is BucketClassFilter =>
   typeof value === "string" &&
   (value === "" ||
+    isActivityCategory(value) ||
     isBucketClass(value) ||
     (BUCKET_CLASS_FILTER_SPECIAL as readonly string[]).includes(value));
 
@@ -228,6 +265,7 @@ export type Filters = {
   range?: number | undefined;
   project_bucket?: string | undefined;
   bucket_class?: BucketClassFilter | undefined;
+  include_unattributed?: boolean | undefined;
   window_mode?: WindowMode | undefined;
 };
 

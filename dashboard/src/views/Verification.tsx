@@ -139,10 +139,12 @@ function buildVerifyKeyItems(minRateN: number, hasIdleGaps: boolean) {
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `root tasks in ${filters.project_bucket}`;
-  if (filters.bucket_class && filters.bucket_class !== "all") {
-    return `root tasks (${bucketClassLabel(filters.bucket_class)})`;
-  }
-  return "root tasks (all classes)";
+  const base =
+    filters.bucket_class && filters.bucket_class !== "all"
+      ? bucketClassLabel(filters.bucket_class)
+      : "all categories";
+  const suffix = filters.include_unattributed ? " + unattributed" : "";
+  return `root tasks (${base}${suffix})`;
 }
 
 function formatDeltaPp(

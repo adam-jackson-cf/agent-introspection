@@ -10,23 +10,63 @@ from typing import Any
 from agent_introspection import facts
 from agent_introspection.analysis import _sql, themes
 from agent_introspection.analysis.theme_drift import _row_day
-from agent_introspection.analysis.theme_queries import _harness_clause, _ThemeFilterSpec
+from agent_introspection.analysis.theme_queries import (
+    _bucket_class_clause,
+    _harness_clause,
+    _ThemeFilterSpec,
+)
 
 _MIN_REGIME_SHARE = 0.60
+_MIN_TREND_LOOKBACK_DAYS = 56
 
 
-def _uses_longitudinal_rollups(spec: _ThemeFilterSpec, observation_date: dt.date) -> bool:
+def _parse_iso_date(raw: str | None) -> dt.date | None:
+    if not raw:
+        return None
+    epoch = themes.parse_iso_utc(raw)
+    if epoch is None:
+        return None
+    return dt.datetime.fromtimestamp(epoch, dt.UTC).date()
+
+
+def _range_exceeds_snapshot_window(
+    spec: _ThemeFilterSpec,
+    observation_date: dt.date,
+    *,
+    today: dt.date | None = None,
+) -> bool:
     if spec.days > facts.SNAPSHOT_DAYS:
         return True
-    if spec.since:
-        since_epoch = themes.parse_iso_utc(spec.since)
-        if since_epoch is not None:
-            since_date = dt.datetime.fromtimestamp(since_epoch, dt.UTC).date()
-            return (observation_date - since_date).days > facts.SNAPSHOT_DAYS
-    return False
+    now_date = today if today is not None else dt.datetime.now(dt.UTC).date()
+    since_date = _parse_iso_date(spec.since)
+    if since_date is not None:
+        return (now_date - since_date).days > facts.SNAPSHOT_DAYS or (
+            observation_date - since_date
+        ).days > facts.SNAPSHOT_DAYS
+    until_date = _parse_iso_date(spec.until)
+    anchor_date = until_date if until_date is not None else observation_date
+    start_date = anchor_date - dt.timedelta(days=spec.days)
+    return (now_date - start_date).days > facts.SNAPSHOT_DAYS
 
 
-def _rollup_date_clauses(spec: _ThemeFilterSpec) -> list[str]:
+def _uses_longitudinal_rollups(
+    spec: _ThemeFilterSpec,
+    observation_date: dt.date,
+    *,
+    trend_lookback_days: int = _MIN_TREND_LOOKBACK_DAYS,
+    today: dt.date | None = None,
+) -> bool:
+    if _range_exceeds_snapshot_window(spec, observation_date, today=today):
+        return True
+    return not spec.since and spec.days < max(trend_lookback_days, _MIN_TREND_LOOKBACK_DAYS)
+
+
+def _rollup_date_clauses(
+    spec: _ThemeFilterSpec,
+    *,
+    lookback_days: int | None = None,
+) -> list[str]:
+    span = max(spec.days, lookback_days) if lookback_days is not None else spec.days
     if spec.since or spec.until:
         clauses: list[str] = []
         if spec.since:
@@ -38,20 +78,27 @@ def _rollup_date_clauses(spec: _ThemeFilterSpec) -> list[str]:
             if not spec.since:
                 clauses.append(
                     f"date >= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))"
-                    f" - INTERVAL {spec.days} DAY"
+                    f" - INTERVAL {span} DAY"
                 )
         return clauses
-    return [f"date >= toDate(now(), 'UTC') - INTERVAL {spec.days} DAY"]
+    return [f"date >= toDate(now(), 'UTC') - INTERVAL {span} DAY"]
 
 
-def _theme_rollup_rows_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
+def _theme_rollup_rows_sql(
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    *,
+    lookback_days: int | None = None,
+) -> str:
     clauses = [
-        *_rollup_date_clauses(spec),
+        *_rollup_date_clauses(spec, lookback_days=lookback_days),
         _harness_clause(spec),
         facts.ROLLUP_NON_EMPTY_PREDICATE,
     ]
     if bucket:
         clauses.append(f"project_bucket = {facts.sql_string(bucket)}")
+    if bclass_clause := _bucket_class_clause(spec):
+        clauses.append(bclass_clause)
     # daily_anchor_rollups partitions by is_clean_interactive (a subset of is_structural_clean);
     # filtering is_clean_interactive = 1 avoids mixing dirty tasks from is_clean_interactive = 0.
     if spec.hygiene in {"clean_only", "clean_interactive", "structural_clean"}:
@@ -102,9 +149,13 @@ def _theme_rollup_rows(
     run: facts.SqlRunner,
     spec: _ThemeFilterSpec,
     bucket: str,
+    *,
+    lookback_days: int | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
     try:
-        rows = _sql.query_rows(run, _theme_rollup_rows_sql(spec, bucket))
+        rows = _sql.query_rows(
+            run, _theme_rollup_rows_sql(spec, bucket, lookback_days=lookback_days)
+        )
     except (facts.FactsError, OSError, RuntimeError) as exc:
         caveat = {
             "code": "daily_anchor_rollups_unavailable",

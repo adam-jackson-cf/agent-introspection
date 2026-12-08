@@ -111,7 +111,17 @@ type SessionPageParams = {
   beforeTs: string;
   idParam: string;
   outcome: string;
+  signalType: string;
 };
+
+function parseShortFilter(
+  raw: string | null,
+  maxLen: number,
+  message: string,
+): string | Response {
+  const value = raw ?? "";
+  return value.length > maxLen ? badRequest(message) : value;
+}
 
 function parsePageInt(
   raw: string | null,
@@ -163,12 +173,25 @@ function parseSessionPageParams(
     "before_ts",
   );
   if (beforeTs instanceof Response) return beforeTs;
-  const idParam =
-    url.searchParams.get(kind === "calls" ? "task_id" : "turn_id") ?? "";
-  if (idParam.length > 256) return badRequest("task/turn id is too long");
-  const outcome = url.searchParams.get("outcome") ?? "";
-  if (outcome.length > 64) return badRequest("outcome filter is too long");
-  return { offset, limit, afterTs, beforeTs, idParam, outcome };
+  const idParam = parseShortFilter(
+    url.searchParams.get(kind === "calls" ? "task_id" : "turn_id"),
+    256,
+    "task/turn id is too long",
+  );
+  if (idParam instanceof Response) return idParam;
+  const outcome = parseShortFilter(
+    url.searchParams.get("outcome"),
+    64,
+    "outcome filter is too long",
+  );
+  if (outcome instanceof Response) return outcome;
+  const signalType = parseShortFilter(
+    url.searchParams.get("signal") ?? url.searchParams.get("signal_type"),
+    64,
+    "signal filter is too long",
+  );
+  if (signalType instanceof Response) return signalType;
+  return { offset, limit, afterTs, beforeTs, idParam, outcome, signalType };
 }
 
 function buildSessionPageBound(
@@ -187,7 +210,7 @@ function buildSessionPageBound(
   };
   return kind === "calls"
     ? { ...base, task_id: page.idParam, outcome: page.outcome }
-    : { ...base, turn_id: page.idParam };
+    : { ...base, turn_id: page.idParam, signal_type: page.signalType };
 }
 
 function parseSessionIdentity(url: URL):
@@ -247,43 +270,61 @@ function parseWindowRange(
 }
 
 function validateOptionalParam(
-  raw: string,
+  raw: string | null,
   valid: (value: string) => boolean,
   message: string,
 ): string | Response {
-  if (raw === "") return "";
+  if (raw === null || raw === "") return "";
   return valid(raw) ? raw : badRequest(message);
+}
+
+function parseIncludeUnattributed(
+  raw: string | null,
+): boolean | undefined | Response {
+  if (raw === null || raw === "") return undefined;
+  if (raw === "1") return true;
+  if (raw === "0") return false;
+  return badRequest("include_unattributed must be '0' or '1'");
 }
 
 function parseOptionalFilters(
   url: URL,
-): Pick<Filters, "project_bucket" | "bucket_class" | "window_mode"> | Response {
+):
+  | Pick<
+      Filters,
+      "project_bucket" | "bucket_class" | "include_unattributed" | "window_mode"
+    >
+  | Response {
   const projectBucket = validateOptionalParam(
-    url.searchParams.get("project_bucket") ?? "",
+    url.searchParams.get("project_bucket"),
     isProjectBucket,
     "project_bucket must be 1-512 characters without control characters when provided",
   );
   if (projectBucket instanceof Response) return projectBucket;
   const bucketClass = validateOptionalParam(
-    url.searchParams.get("bucket_class") ?? "",
+    url.searchParams.get("bucket_class"),
     isBucketClassFilter,
-    "bucket_class must be empty, 'all', 'all_attributed', or a known bucket class",
+    "bucket_class must be empty, 'all', 'all_attributed', an activity category, or a known bucket class",
   );
   if (bucketClass instanceof Response) return bucketClass;
+  const includeUnattributed = parseIncludeUnattributed(
+    url.searchParams.get("include_unattributed"),
+  );
+  if (includeUnattributed instanceof Response) return includeUnattributed;
   const windowMode = validateOptionalParam(
-    url.searchParams.get("window_mode") ?? "",
+    url.searchParams.get("window_mode"),
     isWindowMode,
     "window_mode must be 'calendar' or 'active'",
   );
   if (windowMode instanceof Response) return windowMode;
-  const optional: Pick<
-    Filters,
-    "project_bucket" | "bucket_class" | "window_mode"
-  > = {};
-  if (projectBucket) optional.project_bucket = projectBucket;
-  if (bucketClass) optional.bucket_class = bucketClass as BucketClassFilter;
-  if (windowMode) optional.window_mode = windowMode as WindowMode;
-  return optional;
+  return {
+    ...(projectBucket ? { project_bucket: projectBucket } : {}),
+    ...(bucketClass ? { bucket_class: bucketClass as BucketClassFilter } : {}),
+    ...(includeUnattributed !== undefined
+      ? { include_unattributed: includeUnattributed }
+      : {}),
+    ...(windowMode ? { window_mode: windowMode as WindowMode } : {}),
+  };
 }
 
 export function parseFilters(
@@ -302,11 +343,26 @@ export function parseFilters(
 
 const viewScope = (id: ViewId, filters: Filters): Filters =>
   UNBUCKETED_VIEWS.has(id)
-    ? { ...filters, project_bucket: undefined, bucket_class: undefined }
+    ? {
+        ...filters,
+        project_bucket: undefined,
+        bucket_class: undefined,
+        include_unattributed: undefined,
+      }
     : filters;
 
 const toClickHouseTs = (iso: string): string =>
   iso.replace("T", " ").replace("Z", "");
+
+const bindIfUsed = (
+  bound: Record<string, string>,
+  sql: string,
+  key: string,
+  present: boolean,
+  value: string,
+): void => {
+  if (present || sql.includes(`{${key}:String}`)) bound[key] = value;
+};
 
 const params = (
   filters: Filters,
@@ -318,16 +374,27 @@ const params = (
     harness: filters.harness,
   };
   const sql = queries ? Object.values(queries).join("\n") : "";
-  if (
-    filters.project_bucket !== undefined ||
-    sql.includes("{project_bucket:String}")
-  )
-    bound["project_bucket"] = filters.project_bucket ?? "";
-  if (
-    filters.bucket_class !== undefined ||
-    sql.includes("{bucket_class:String}")
-  )
-    bound["bucket_class"] = filters.bucket_class ?? "";
+  bindIfUsed(
+    bound,
+    sql,
+    "project_bucket",
+    filters.project_bucket !== undefined,
+    filters.project_bucket ?? "",
+  );
+  bindIfUsed(
+    bound,
+    sql,
+    "bucket_class",
+    filters.bucket_class !== undefined,
+    filters.bucket_class ?? "",
+  );
+  bindIfUsed(
+    bound,
+    sql,
+    "include_unattributed",
+    filters.include_unattributed !== undefined,
+    filters.include_unattributed ? "1" : "0",
+  );
   return bound;
 };
 
@@ -455,14 +522,17 @@ function snapshotDatasets(
     .map(([name]) => name);
 }
 
+const isUnfilteredBucketScope = (filters: Filters): boolean =>
+  !filters.project_bucket &&
+  (!filters.bucket_class || filters.bucket_class === "all") &&
+  Boolean(filters.include_unattributed);
+
 const coverageReasonFor = (
   id: Exclude<ViewId, "pipeline">,
   filters: Filters,
 ): SnapshotCoverage["reason"] => {
   if (id === "verification") return "verification";
-  const hasBucketClass =
-    Boolean(filters.bucket_class) && filters.bucket_class !== "all";
-  if (filters.project_bucket || hasBucketClass) return "bucket_filter";
+  if (!isUnfilteredBucketScope(filters)) return "bucket_filter";
   return "snapshot_horizon";
 };
 
@@ -558,6 +628,17 @@ function attachViewVerdict(
   );
   return { data: { ...data, verdict: [verdict] }, verdict };
 }
+
+const hasSessionSnapshotRows = (data: Record<string, Row[]>): boolean =>
+  ["tasks", "usage", "calls", "signals"].some(
+    (key) => (data[key]?.length ?? 0) > 0,
+  );
+
+const pageTotal = (result: Record<string, Row[]>): number =>
+  Number(result["total"]?.[0]?.["total"] ?? 0);
+
+const isUnfilteredSessionPage = (page: SessionPageParams): boolean =>
+  page.idParam === "" && page.outcome === "" && page.signalType === "";
 
 export function createApp(
   overrides: Partial<Dependencies> = {},
@@ -725,11 +806,16 @@ export function createApp(
       return badRequest("harness and session are required");
     if (!enabledHarnesses(await registry()).includes(harness))
       return badRequest("harness is not enabled on this machine");
+    const bound = { harness, session };
+    const snap = await batch(query, SESSION_QUERIES, bound);
+    const data = hasSessionSnapshotRows(snap)
+      ? snap
+      : await batch(query, live(SESSION_QUERIES), bound);
     const response: SessionResponse = {
       harness,
       session,
       queriedAt: dependencies.now().toISOString(),
-      data: await batch(query, live(SESSION_QUERIES), { harness, session }),
+      data,
     };
     return json(response);
   }
@@ -748,19 +834,16 @@ export function createApp(
       kind === "calls"
         ? SESSION_CALLS_PAGE_QUERIES
         : SESSION_SIGNALS_PAGE_QUERIES;
-    const result = await batch(
-      query,
-      live(queries),
-      buildSessionPageBound(kind, id.harness, id.session, page),
-    );
-    const totalRows = result["total"] ?? [];
-    const total = totalRows.length > 0 ? Number(totalRows[0]!["total"]) : 0;
+    const bound = buildSessionPageBound(kind, id.harness, id.session, page);
+    const snap = await batch(query, queries, bound);
+    const useLive = pageTotal(snap) === 0 && isUnfilteredSessionPage(page);
+    const result = useLive ? await batch(query, live(queries), bound) : snap;
     const body: SessionPageResponse = {
       harness: id.harness as SessionPageResponse["harness"],
       session: id.session,
       offset: page.offset,
       limit: page.limit,
-      total,
+      total: pageTotal(result),
       rows: result["rows"] ?? [],
     };
     return json(body);
@@ -821,7 +904,7 @@ if (import.meta.main) {
   const assets = await loadAssets(securityHeaders);
   const port = dashboardPort();
   const app = createApp({ assets, port });
-  Bun.serve({ hostname: ADDRESS, port, fetch: app });
+  Bun.serve({ hostname: ADDRESS, port, fetch: app, idleTimeout: 120 });
   void app(
     new Request(`http://${ADDRESS}:${port}/api/registry`, {
       headers: { host: `${ADDRESS}:${port}` },

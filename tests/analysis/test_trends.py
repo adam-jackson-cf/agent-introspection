@@ -429,3 +429,26 @@ def test_canonical_trend_states_and_priority_routes_contract() -> None:
     assert trends.MIN_TREND_ACTIVE_DAYS == 14
     assert trends.DEFAULT_RECENT_DAYS == 14
     assert trends.DEFAULT_PRIOR_DAYS == 42
+
+
+def test_prior_window_historical_spike_does_not_override_resolved_recent_window() -> None:
+    # 30 prior days with a 3-day 80% spike (overall prior rate = 8%), then 14 recent days at 0%.
+    # A prior-only spike must not override improving_resolved when recent rate is 0%.
+    resolved_after_spike = [0.0] * 10 + [0.80, 0.80, 0.80] + [0.0] * 17 + [0.0] * 14
+    pts = _make_daily_series("2026-10-01", resolved_after_spike, tasks_per_day=20)
+    res = trends.classify_trend(pts)
+    assert res["trend_state"] == "improving_resolved"
+    assert res["priority_route"] == "replicate_lever"
+
+    # Near-zero recent rate (1%) after a prior spike also resolves instead of episodic_spike.
+    near_zero_after_spike = [0.0] * 10 + [0.90, 0.90, 0.90] + [0.0] * 17 + [0.01] * 14
+    pts_nz = _make_daily_series("2026-10-01", near_zero_after_spike, tasks_per_day=20)
+    res_nz = trends.classify_trend(pts_nz)
+    assert res_nz["trend_state"] == "improving_resolved"
+
+    # A spike inside the RECENT 14-day window still triggers episodic_spike.
+    recent_spike = [0.0] * 30 + [0.0] * 6 + [0.75, 0.80] + [0.0] * 6
+    pts_recent = _make_daily_series("2026-10-01", recent_spike, tasks_per_day=20)
+    res_recent = trends.classify_trend(pts_recent)
+    assert res_recent["trend_state"] == "episodic_spike"
+    assert res_recent["priority_route"] == "incident_guard"

@@ -18,6 +18,7 @@ import {
   overviewThemeHealthQuery,
   overviewTrendsQuery,
   SESSION_QUERIES,
+  SESSION_SIGNALS_PAGE_QUERIES,
   themeTrendQuery,
   VIEW_QUERIES,
   viewQueriesFor,
@@ -105,6 +106,7 @@ describe("Facts v2 9-view queries", () => {
       "trend",
     ]);
     expect(Object.keys(VIEW_QUERIES.tools).toSorted()).toEqual([
+      "by_mcp_tool",
       "by_tool",
       "daily",
       "env_by_host",
@@ -163,21 +165,44 @@ describe("Facts v2 9-view queries", () => {
     }
   });
 
-  test("bucket filter helpers bind safely as no-ops when empty and escape ClickHouse strings", () => {
+  test("bucket filter helpers support activity categories, orthogonal include_unattributed, and escape ClickHouse strings", () => {
     expect(BUCKET_FILTER).toBe(
       "({project_bucket:String} = '' OR project_bucket = {project_bucket:String})",
     );
-    expect(BUCKET_CLASS_FILTER).toBe(
-      "({bucket_class:String} = '' OR {bucket_class:String} = 'all' OR ({bucket_class:String} = 'all_attributed' AND bucket_class != 'unattributed' AND bucket_class != '') OR bucket_class = {bucket_class:String})",
+    expect(BUCKET_CLASS_FILTER).toContain(
+      "{project_bucket:String} = 'unattributed'",
+    );
+    expect(BUCKET_CLASS_FILTER).toContain(
+      "{include_unattributed:String} = '1'",
+    );
+    expect(BUCKET_CLASS_FILTER).toContain(
+      "{bucket_class:String} = 'code_generation' AND bucket_class IN ('code_repo', 'config_tooling')",
+    );
+    expect(BUCKET_CLASS_FILTER).toContain(
+      "{bucket_class:String} = 'prose_generation' AND bucket_class IN ('docs_planning', 'personal_chat', 'system_memory')",
+    );
+    expect(BUCKET_CLASS_FILTER).toContain(
+      "{bucket_class:String} = 'sandbox_automation' AND bucket_class IN ('eval_sandbox', 'scratch_tmp', 'automated_bot')",
+    );
+    expect(BUCKET_CLASS_FILTER).toContain(
+      "{bucket_class:String} IN ('', 'all', 'all_attributed') AND bucket_class != 'unattributed' AND bucket_class != ''",
     );
     expect(escapeClickHouseString("a'b\\c")).toBe("a\\'b\\\\c");
     for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
       for (const [key, sql] of Object.entries(queries)) {
-        if (view === "models" && key === "probe_summary") continue;
+        if (
+          view === "models" &&
+          (key === "probe_summary" || key === "provider_retries")
+        )
+          continue;
         expect(sql).toContain("{project_bucket:String}");
         expect(sql).toContain("{bucket_class:String}");
+        expect(sql).toContain("{include_unattributed:String}");
       }
     }
+    expect(VIEW_QUERIES.overview["tier_summary"]).toContain(
+      "r.is_clean_interactive = 1",
+    );
   });
 
   test("AE-19 trend engine supports calendar vs active window_mode across overview and all 7 themes", () => {
@@ -207,6 +232,11 @@ describe("Facts v2 9-view queries", () => {
       expect(sql).toContain(">= 0.50");
       expect(sql).toContain("<= 0.05");
       expect(sql).toContain(">= 0.05");
+      expect(sql).toContain(">= 0.02");
+      expect(sql).toContain("least(0.05, greatest(0.01,");
+      expect(sql).toContain(
+        "(r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0)",
+      );
       for (const state of [
         "insufficient_history",
         "episodic_spike",
@@ -257,6 +287,10 @@ describe("Facts v2 9-view queries", () => {
       );
     }
 
+    expect(calHealth).toContain("HAVING day_tasks > 0 OR th09_den > 0");
+    expect(themeTrendQuery("cost", "calendar")).toContain(
+      "HAVING day_tasks > 0 OR day_den > 0",
+    );
     const activeOverview = overviewQueries("active");
     expect(activeOverview["theme_health"]).toContain("active_day_rank <= 56");
     expect(activeOverview["trends"]).toContain("active_day_rank <= 56");
@@ -332,6 +366,10 @@ describe("Facts v2 9-view queries", () => {
     expect(v["hook_executions"]).toContain(
       "FROM introspection.hook_executions",
     );
+    expect(v["hook_executions"]).toContain(
+      "ORDER BY (blocks + errors + cancels) DESC, context_chars DESC, calls DESC",
+    );
+    expect(v["hook_executions"]).toContain("LIMIT 50");
     expect(v["decisions"]).toContain(
       "signal = 'tool_decision' AND detail != ''",
     );
@@ -361,6 +399,11 @@ describe("Facts v2 9-view queries", () => {
     expect(t["error_categories"]).toContain("GROUP BY error_category");
     expect(t["by_tool"]).toContain("p95_duration_ms");
     expect(t["by_tool"]).toContain("mcp_server_name");
+    expect(t["by_tool"]).toContain("AND NOT (mcp_server_name != ''");
+    expect(t["by_mcp_tool"]).toContain(
+      "AND (tc.mcp_server_name != '' OR startsWith(tc.tool, 'mcp__') OR startsWith(tc.tool, 'mcp:'))",
+    );
+    expect(t["by_mcp_tool"]).toContain("LIMIT 30");
     expect(t["signatures"]).toContain(
       "if(failure_signature_hash != '', failure_signature_hash, failure_signature) AS signature_key",
     );
@@ -371,9 +414,14 @@ describe("Facts v2 9-view queries", () => {
     expect(t["env_by_host"]).toContain("host_name");
     expect(t["env_by_host"]).toContain("path_not_found");
     expect(t["env_by_host"]).toContain("signal = 'sandbox_outcome'");
+    expect(t["env_by_host"]).toContain(
+      "AND s.project_bucket = t.project_bucket",
+    );
+    expect(t["env_by_host"]).toContain("AND s.bucket_class = t.bucket_class");
     expect(t["mcp_connections"]).toContain(
       "event_name = 'mcp_server_connection'",
     );
+    expect(t["mcp_connections"]).toContain("' / '");
   });
 
   test("models covers by_model_effort, server-flagged enough_calls on provider_latency, provider_retries, delegation_summary, and probe_summary FINAL", () => {
@@ -381,10 +429,17 @@ describe("Facts v2 9-view queries", () => {
     expect(m["trend"]).toContain("errored_task_rate");
     expect(m["trend"]).toContain("delegated_error_rate");
     expect(m["by_model_effort"]).toContain(
+      "if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier",
+    );
+    expect(m["by_model_effort"]).toContain(
       "GROUP BY r.harness, r.model, r.effort, service_tier",
     );
     expect(m["provider_latency"]).toContain(
       "toUInt8(timed_calls >= 5) AS enough_calls",
+    );
+    expect(m["provider_latency"]).toContain("duration_seconds >= 0.1");
+    expect(m["provider_latency"]).toContain(
+      "quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p50",
     );
     expect(m["provider_latency"]).toContain("tps_p50");
     expect(m["provider_latency"]).toContain("stream_disconnect");
@@ -395,6 +450,7 @@ describe("Facts v2 9-view queries", () => {
     expect(m["provider_retries"]).toContain(
       "FROM introspection.model_call_attempts_snapshot",
     );
+    expect(m["provider_retries"]).not.toContain("{bucket_class:String}");
     expect(m["delegation_summary"]).toContain(
       "FROM introspection.delegation_topology",
     );
@@ -418,9 +474,13 @@ describe("Facts v2 9-view queries", () => {
     expect(c["by_model"]).toContain("AS total_compactions");
     expect(c["by_model"]).toContain("AS explicit_compactions");
     expect(c["uncached_sessions"]).toContain(
+      "HAVING distinct_buckets = 1 AND distinct_classes = 1",
+    );
+    expect(c["uncached_sessions"]).toContain(
       "FROM introspection.codex_spawn_sessions AS s",
     );
     expect(c["uncached_sessions"]).toContain("ASOF INNER JOIN");
+    expect(c["uncached_sessions"]).toContain("x.at <= w.end_at");
   });
 
   test("friction covers v2 behavioral_regime, outcome_state, friction_target_next, 8 correction_kinds, and preserves Level-0 scores", () => {
@@ -460,6 +520,9 @@ describe("Facts v2 9-view queries", () => {
     );
     expect(f["tasks"]).toContain("outcome_state");
     expect(f["tasks"]).toContain("behavioral_regime");
+    expect(f["tasks"]).toContain(
+      "ORDER BY (coalesce(corrected_next, 0) = 1 OR friction_target_next != '') DESC, start_ts DESC",
+    );
   });
 
   test("cost covers errored_token_share, cleanInteractiveScope alignment, tokens_per_clean_task, tokens_per_verified_edit, by_tier_ttl, and server token tail thresholds", () => {
@@ -483,11 +546,15 @@ describe("Facts v2 9-view queries", () => {
       "by_tier_ttl",
     ]) {
       expect(c[key]).toContain("r.is_clean_interactive = 1");
-      expect(c[key]).toContain("{bucket_class:String} = 'all'");
+      expect(c[key]).toContain("{bucket_class:String} = 'code_generation'");
       expect(c[key]).toContain(
-        "{bucket_class:String} = 'all_attributed' AND r.bucket_class != 'unattributed' AND r.bucket_class != ''",
+        "{bucket_class:String} IN ('', 'all', 'all_attributed') AND r.bucket_class != 'unattributed' AND r.bucket_class != ''",
       );
+      expect(c[key]).toContain("{include_unattributed:String} = '1'");
     }
+    expect(c["by_tier_ttl"]).toContain(
+      "if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier",
+    );
     expect(c["tail_sessions"]).toContain("d.is_clean_interactive = 1");
     expect(c["kpi"]).toContain("tokens_per_clean_task");
     expect(c["kpi"]).toContain("tokens_per_verified_edit");
@@ -524,6 +591,18 @@ describe("Facts v2 9-view queries", () => {
       expect(tasks).toContain(col);
     expect(SESSION_QUERIES["head_counts"]).toContain(
       "FROM introspection.task_diagnostics_snapshot",
+    );
+    expect(SESSION_QUERIES["model_calls"]).toContain(
+      "quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p50",
+    );
+    expect(SESSION_QUERIES["signal_types"]).toContain(
+      "GROUP BY signal ORDER BY n DESC, signal",
+    );
+    expect(SESSION_SIGNALS_PAGE_QUERIES["rows"]).toContain(
+      "({signal_type:String} = '' OR signal = {signal_type:String})",
+    );
+    expect(SESSION_SIGNALS_PAGE_QUERIES["total"]).toContain(
+      "({signal_type:String} = '' OR signal = {signal_type:String})",
     );
   });
 });

@@ -1,6 +1,7 @@
 import {
   isHarness,
   TREND_STATE_LABELS,
+  type ActivityCategory,
   type BehavioralRegime,
   type BucketClass,
   type CorrectionKind,
@@ -208,6 +209,12 @@ export const shortUuid7 = (value: unknown): string => {
   return `${raw.slice(0, 4)}…${raw.slice(-4)}`;
 };
 
+export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategory, string> = {
+  code_generation: "Code generation",
+  prose_generation: "Prose generation",
+  sandbox_automation: "Sandbox & automation",
+};
+
 export const BUCKET_CLASS_LABELS: Record<BucketClass, string> = {
   code_repo: "Code repository",
   config_tooling: "Config and tooling",
@@ -221,8 +228,10 @@ export const BUCKET_CLASS_LABELS: Record<BucketClass, string> = {
 };
 export const bucketClassLabel = (value: unknown): string => {
   const key = String(value ?? "").trim();
+  if (key in ACTIVITY_CATEGORY_LABELS)
+    return ACTIVITY_CATEGORY_LABELS[key as ActivityCategory];
   if (key === "all_attributed") return "All attributed";
-  if (key === "all") return "All classes";
+  if (key === "all") return "All categories";
   return lookupLabel(BUCKET_CLASS_LABELS, value);
 };
 

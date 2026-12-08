@@ -359,6 +359,21 @@ const matchesCallFilters = (
   return matchesSelectedTurn(call, "task_id", tasks, selectedTurn);
 };
 
+const signalTypeOf = (row: Row): string =>
+  String(row["signal"] ?? row["signal_type"] ?? "");
+
+const matchesSignalFilters = (
+  sig: Row,
+  signalTypeFilter: string,
+  tasks: Row[],
+  selectedTurn: number | null,
+): boolean => {
+  if (signalTypeFilter && signalTypeOf(sig) !== signalTypeFilter) {
+    return false;
+  }
+  return matchesSelectedTurn(sig, "turn_id", tasks, selectedTurn);
+};
+
 function TurnTrajectoryStrip({
   tasks,
   multiDay,
@@ -469,6 +484,7 @@ function buildSessionPageUrl(
     afterTs: string;
     beforeTs: string;
     outcome?: string;
+    signalType?: string;
   },
 ): string {
   const query = new URLSearchParams({
@@ -483,6 +499,7 @@ function buildSessionPageUrl(
   if (args.afterTs) query.set("after_ts", args.afterTs);
   if (args.beforeTs) query.set("before_ts", args.beforeTs);
   if (args.outcome) query.set("outcome", args.outcome);
+  if (args.signalType) query.set("signal_type", args.signalType);
   return `/api/session/${kind}?${query.toString()}`;
 }
 
@@ -538,6 +555,7 @@ function useSessionPage(args: {
   afterTs: string;
   beforeTs: string;
   outcome?: string;
+  signalType?: string;
   clientFiltered: Row[];
 }): PaginatedState {
   const {
@@ -550,6 +568,7 @@ function useSessionPage(args: {
     afterTs,
     beforeTs,
     outcome = "",
+    signalType = "",
     clientFiltered,
   } = args;
   const needsServer = initialTotal > initialRows.length;
@@ -563,10 +582,11 @@ function useSessionPage(args: {
 
   useEffect(() => {
     setOffset(0);
-  }, [harness, session, taskId, outcome]);
+  }, [harness, session, taskId, outcome, signalType]);
 
   const useInitial =
-    !needsServer || (offset === 0 && taskId === "" && outcome === "");
+    !needsServer ||
+    (offset === 0 && taskId === "" && outcome === "" && signalType === "");
 
   useEffect(() => {
     if (useInitial) {
@@ -586,6 +606,7 @@ function useSessionPage(args: {
       afterTs,
       beforeTs,
       outcome,
+      signalType,
     });
     fetch(url, { signal: controller.signal })
       .then(async (res) => {
@@ -612,6 +633,7 @@ function useSessionPage(args: {
     afterTs,
     beforeTs,
     outcome,
+    signalType,
   ]);
 
   return resolvePaginatedView({
@@ -690,6 +712,7 @@ export function Session({ response }: { response: SessionResponse }) {
 
   const [selectedTurn, setSelectedTurn] = useState<number | null>(null);
   const [callOutcomeFilter, setCallOutcomeFilter] = useState<string>("");
+  const [signalTypeFilter, setSignalTypeFilter] = useState<string>("");
 
   const multiDay = useMemo(() => {
     const days = new Set(
@@ -753,12 +776,20 @@ export function Session({ response }: { response: SessionResponse }) {
     [calls, callOutcomeFilter, selectedTurn, tasks],
   );
 
+  const signalTypes = useMemo(() => {
+    const fromFacet = sessionRows(data, "signal_types")
+      .map(signalTypeOf)
+      .filter((val) => val !== "");
+    if (fromFacet.length > 0) return fromFacet;
+    return [...new Set(signals.map(signalTypeOf).filter((val) => val !== ""))];
+  }, [data, signals]);
+
   const filteredSignals = useMemo(
     () =>
       signals.filter((sig) =>
-        matchesSelectedTurn(sig, "turn_id", tasks, selectedTurn),
+        matchesSignalFilters(sig, signalTypeFilter, tasks, selectedTurn),
       ),
-    [signals, selectedTurn, tasks],
+    [signals, signalTypeFilter, selectedTurn, tasks],
   );
 
   const turnBounds = useMemo(
@@ -788,6 +819,7 @@ export function Session({ response }: { response: SessionResponse }) {
     taskId: turnBounds.taskId,
     afterTs: turnBounds.afterTs,
     beforeTs: turnBounds.beforeTs,
+    signalType: signalTypeFilter,
     clientFiltered: filteredSignals,
   });
 
@@ -1059,6 +1091,18 @@ export function Session({ response }: { response: SessionResponse }) {
                     </option>
                   ))}
                 </select>
+                <select
+                  aria-label="Filter user signals by type"
+                  value={signalTypeFilter}
+                  onChange={(event) => setSignalTypeFilter(event.target.value)}
+                >
+                  <option value="">All signal types</option>
+                  {signalTypes.map((sigType) => (
+                    <option key={sigType} value={sigType}>
+                      {humanLabel(sigType)}
+                    </option>
+                  ))}
+                </select>
               </div>
               <PaginationBar
                 label="User signals"
@@ -1072,7 +1116,7 @@ export function Session({ response }: { response: SessionResponse }) {
               <DataTable
                 columns={SIGNAL_COLUMNS}
                 rows={signalsPage.rows}
-                empty="No interrupts, steers, approvals, or sandbox outcomes match the selected turn."
+                empty="No interrupts, steers, approvals, or sandbox outcomes match the selected turn or type."
                 label="User signals"
               />
             </div>

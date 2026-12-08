@@ -247,6 +247,8 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
     result = study.theme_packets(
         run,
         bucket=args.bucket,
+        bucket_class=args.bucket_class or "",
+        include_unattributed=args.include_unattributed,
         theme_ids=tuple(args.theme or ()),
         days=args.days,
         recent_days=args.recent_days,
@@ -291,6 +293,7 @@ def diagnose_command(args: argparse.Namespace) -> dict[str, Any]:
             harness=args.harness,
             bucket=args.bucket,
             bucket_class=args.bucket_class or "",
+            include_unattributed=args.include_unattributed,
             include_all_classes=args.include_all_classes,
         ),
         "drift": lambda: diagnose.drift(
@@ -299,6 +302,7 @@ def diagnose_command(args: argparse.Namespace) -> dict[str, Any]:
             harness=args.harness,
             bucket=args.bucket,
             bucket_class=args.bucket_class or "",
+            include_unattributed=args.include_unattributed,
             include_all_classes=args.include_all_classes,
             baseline_days=args.baseline_days,
             recent_days=args.recent_days,
@@ -313,9 +317,17 @@ def _add_bucket_filter_args(parser: Any) -> None:
     parser.add_argument("--bucket", default="", help="filter by project_bucket")
     parser.add_argument(
         "--bucket-class",
-        choices=project_buckets.BUCKET_CLASSES,
+        choices=project_buckets.BUCKET_CLASS_FILTER_CHOICES,
         default=None,
-        help="filter by bucket_class",
+        help=(
+            "filter by activity category "
+            "(code_generation, prose_generation, sandbox_automation, all) or bucket_class"
+        ),
+    )
+    parser.add_argument(
+        "--include-unattributed",
+        action="store_true",
+        help="include unattributed buckets alongside the selected class or category filter",
     )
     parser.add_argument(
         "--include-all-classes",
@@ -361,6 +373,20 @@ def _add_v2_parsers(parser: Any) -> None:
         help="Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating",
     )
     themes_parser.add_argument("--bucket", default="")
+    themes_parser.add_argument(
+        "--bucket-class",
+        choices=project_buckets.BUCKET_CLASS_FILTER_CHOICES,
+        default=None,
+        help=(
+            "filter by activity category "
+            "(code_generation, prose_generation, sandbox_automation, all) or bucket_class"
+        ),
+    )
+    themes_parser.add_argument(
+        "--include-unattributed",
+        action="store_true",
+        help="include unattributed buckets alongside the selected class or category filter",
+    )
     themes_parser.add_argument("--theme", action="append", default=[])
     themes_parser.add_argument("--harness", default="")
     themes_parser.add_argument("--hygiene", choices=_HYGIENE_CHOICES, default=None)

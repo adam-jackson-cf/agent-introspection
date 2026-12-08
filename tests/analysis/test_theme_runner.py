@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import facts
-from agent_introspection.analysis import _sql, extract, scope, study, theme_runner
+from agent_introspection.analysis import _sql, extract, scope, study, theme_rollups, theme_runner
 
 
 def _jsonl(rows: Sequence[Mapping[str, Any]]) -> str:
@@ -818,3 +818,110 @@ def test_rollup_query_and_daily_series_support_assistant_corrections_and_tokens(
     assert (th07["2026-06-02"]["numerator"], th07["2026-06-02"]["denominator"]) == (0.0, 5.0)
     th09 = {pt["date"]: pt for pt in series["TH-09"]}
     assert (th09["2026-06-02"]["numerator"], th09["2026-06-02"]["denominator"]) == (2.0, 7.0)
+
+
+def test_short_historical_ranges_outside_snapshot_window_use_rollups() -> None:
+    today = dt.date(2026, 12, 8)
+    # 30-day historical window (Jun 1 - Jun 30) is outside the current 90-day snapshot window.
+    hist_spec = theme_runner._ThemeFilterSpec(
+        days=30,
+        since="2026-06-01T00:00:00Z",
+        until="2026-06-30T23:59:59Z",
+    )
+    assert theme_rollups._uses_longitudinal_rollups(hist_spec, dt.date(2026, 6, 30), today=today)
+
+    # Historical until-only window (no since) also reaches outside current snapshot window.
+    until_only_spec = theme_runner._ThemeFilterSpec(
+        days=30,
+        until="2026-06-30T23:59:59Z",
+    )
+    assert theme_rollups._uses_longitudinal_rollups(
+        until_only_spec, dt.date(2026, 6, 30), today=today
+    )
+
+    # Recent 30-day window (no since) uses rollups so 14d+42d AE-19 history isn't starved.
+    recent_30_spec = theme_runner._ThemeFilterSpec(days=30)
+    assert theme_rollups._uses_longitudinal_rollups(recent_30_spec, today, today=today)
+
+    # Default 90-day current window stays on task_diagnostics_snapshot.
+    current_90_spec = theme_runner._ThemeFilterSpec(days=90)
+    assert not theme_rollups._uses_longitudinal_rollups(current_90_spec, today, today=today)
+
+
+def test_themes_30d_fetches_56d_rollups_filters_zero_task_buckets_and_applies_categories() -> None:
+    today = dt.datetime.now(dt.UTC).date()
+    origin = today - dt.timedelta(days=55)
+    rollup_rows: list[dict[str, Any]] = []
+    for day_idx in range(56):
+        day = (origin + dt.timedelta(days=day_idx)).isoformat()
+        recent = day_idx >= 42
+        rollup_rows.append({
+            "date": day,
+            "project_bucket": "active-repo",
+            "bucket_class": "code_repo",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "tasks": 5,
+            "tool_calls": 20,
+            "failed_tool_calls": 0 if recent else 8,
+            "errored_tasks": 0 if recent else 2,
+            "cost_usd": 5.0,
+            "errored_cost_usd": 0.0 if recent else 2.0,
+        })
+    # Stale bucket only in prior 56d rollup (0 tasks in 30d task_diagnostics_snapshot)
+    rollup_rows.append({
+        "date": origin.isoformat(),
+        "project_bucket": "stale-prior-only",
+        "bucket_class": "code_repo",
+        "harness": "claude-code",
+        "model": "claude-opus-4-6",
+        "effort": "high",
+        "tasks": 10,
+        "tool_calls": 40,
+        "failed_tool_calls": 4,
+        "errored_tasks": 1,
+        "cost_usd": 4.0,
+        "errored_cost_usd": 0.5,
+    })
+    active_task = _task_row("active-repo", today.isoformat(), 0)
+    subagent_only_task = _task_row("subagent-only-repo", today.isoformat(), 1, is_subagent=1)
+    orphan_tool = {
+        "project_bucket": "orphan-tools-only",
+        "outcome": "succeeded",
+        "error_category": "",
+        "calls": 3,
+    }
+    captured: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "FROM introspection.daily_anchor_rollups FINAL" in sql:
+            return _jsonl(rollup_rows)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl([active_task, subagent_only_task])
+        if "GROUP BY project_bucket, outcome, error_category" in sql:
+            return _jsonl([orphan_tool])
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        theme_ids=("TH-04",),
+        days=30,
+        bucket_class="code_generation",
+        include_unattributed=True,
+    )
+    # Only active-repo has root tasks in the 30-day window; 0-task buckets are excluded.
+    assert list(out["packets"]) == ["active-repo"]
+    assert out["bucket_count"] == 1
+    assert out["filters"]["bucket_class"] == "code_generation"
+    assert out["filters"]["include_unattributed"] is True
+
+    # Rollup SQL fetched 56 days so AE-19 classified active-repo instead of insufficient_history.
+    rollup_sql = next(q for q in captured if "FROM introspection.daily_anchor_rollups FINAL" in q)
+    assert "INTERVAL 56 DAY" in rollup_sql
+    assert "bucket_class IN ('code_repo', 'config_tooling', 'unattributed')" in rollup_sql
+    assert out["packets"]["active-repo"][0]["ae19_gate"]["trend_state"] == "improving_resolved"
+
+    task_sql = next(q for q in captured if "FROM introspection.task_diagnostics_snapshot" in q)
+    assert "bucket_class IN ('code_repo', 'config_tooling', 'unattributed')" in task_sql

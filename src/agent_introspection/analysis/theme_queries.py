@@ -28,10 +28,24 @@ class _ThemeFilterSpec:
     since: str | None = None
     until: str | None = None
     hygiene: str = ""
+    bucket_class: str = ""
+    include_unattributed: bool = False
 
 
 def _harness_clause(spec: _ThemeFilterSpec, alias: str = "") -> str:
     return _sql.harness_clause(spec.harness, spec.database, alias)
+
+
+def _bucket_class_clause(spec: _ThemeFilterSpec, column: str = "bucket_class") -> str:
+    classes = project_buckets.expand_bucket_class_filter(
+        spec.bucket_class, include_unattributed=spec.include_unattributed
+    )
+    if not classes:
+        return ""
+    if len(classes) == 1:
+        return f"{column} = {facts.sql_string(classes[0])}"
+    vals = ", ".join(facts.sql_string(cls) for cls in classes)
+    return f"{column} IN ({vals})"
 
 
 def _time_clauses(spec: _ThemeFilterSpec, ts_col: str) -> list[str]:
@@ -68,6 +82,8 @@ def _task_where(spec: _ThemeFilterSpec) -> str:
         f"NOT match(session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
         _sql.eval_sessions_exclusion(spec.database),
     ]
+    if bclass_clause := _bucket_class_clause(spec):
+        clauses.append(bclass_clause)
     if hygiene := _hygiene_clause(spec):
         clauses.append(hygiene)
     return " AND ".join(clauses)
@@ -90,6 +106,8 @@ def _tool_where(spec: _ThemeFilterSpec, bucket: str = "", alias: str = "") -> st
         f"NOT match({alias}session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
         f"NOT match({alias}workdir, '{project_buckets.EVALUATION_PATH}')",
     ]
+    if bclass_clause := _bucket_class_clause(spec, f"{alias}bucket_class"):
+        clauses.append(bclass_clause)
     if _hygiene_clause(spec):
         members = _filtered_task_members(spec, bucket, "harness, task_id")
         clauses.append(f"({alias}harness, {alias}task_id) IN ({members})")
@@ -317,6 +335,7 @@ def _theme_error_clusters(
 
 def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
     bucket_expr = "if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')"
+    class_expr = "if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')"
     clauses = [
         *_time_clauses(spec, "sj.ts"),
         _harness_clause(spec, "sj."),
@@ -325,6 +344,8 @@ def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
     ]
     if bucket:
         clauses.append(f"{bucket_expr} = {facts.sql_string(bucket)}")
+    if bclass_clause := _bucket_class_clause(spec, class_expr):
+        clauses.append(bclass_clause)
     if _hygiene_clause(spec):
         members = _filtered_task_members(spec, bucket, "harness, session_id")
         clauses.append(f"(sj.harness, sj.session_id) IN ({members})")
