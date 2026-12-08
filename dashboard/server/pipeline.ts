@@ -792,19 +792,19 @@ const DAILY_ROWS = `SELECT toString(toDate(ts)) AS day, harness, count() AS n FR
 
 const JEV_DECISIONS = `SELECT
     count() AS calls,
-    toUInt64(sum(attempts)) AS attempts,
-    countIf(attempts > 1) AS retries,
-    if(calls > 0, 100 * retries / calls, NULL) AS retry_rate,
-    countIf(status = 'labelled') AS labelled,
-    countIf(status != 'labelled' OR reason != '') AS failed,
-    round(sum(cost_usd), 6) AS cost_usd,
-    countIf(latency_ms > 0) AS timed,
-    if(timed > 0, quantileExactIf(0.5)(latency_ms, latency_ms > 0), NULL) AS p50_latency_ms,
-    if(timed > 0, quantileExactIf(0.95)(latency_ms, latency_ms > 0), NULL) AS p95_latency_ms,
-    countIf(classifier_version >= 2) AS v2_rows,
-    countIf(classifier_version < 2) AS v1_rows,
-    uniqExactIf(question_version, question_version != '') AS question_versions
-FROM introspection.prompt_labels FINAL
+    toUInt64(sum(pl.attempts)) AS attempts,
+    countIf(pl.attempts > 1) AS retries,
+    if(count() > 0, 100 * countIf(pl.attempts > 1) / count(), NULL) AS retry_rate,
+    countIf(pl.status = 'labelled') AS labelled,
+    countIf(pl.status != 'labelled' OR pl.reason != '') AS failed,
+    round(sum(pl.cost_usd), 6) AS cost_usd,
+    countIf(pl.latency_ms > 0) AS timed,
+    if(countIf(pl.latency_ms > 0) > 0, quantileExactIf(0.5)(pl.latency_ms, pl.latency_ms > 0), NULL) AS p50_latency_ms,
+    if(countIf(pl.latency_ms > 0) > 0, quantileExactIf(0.95)(pl.latency_ms, pl.latency_ms > 0), NULL) AS p95_latency_ms,
+    countIf(pl.classifier_version >= 2) AS v2_rows,
+    countIf(pl.classifier_version < 2) AS v1_rows,
+    uniqExactIf(pl.question_version, pl.question_version != '') AS question_versions
+FROM introspection.prompt_labels AS pl FINAL
 WHERE ${WINDOW} AND ${HARNESS_FILTER}`;
 
 type JevJudgmentSpec = {
@@ -956,13 +956,13 @@ WHERE ${WINDOW} AND ${HARNESS_FILTER}
 ${JEV_JUDGMENT_SPECS.map(jevJudgmentProjection).join("\nUNION ALL\n")}`;
 
 const JEV_FAILURES = `SELECT
-    if(reason != '', reason, status) AS reason,
-    status,
+    if(pl.reason != '', pl.reason, pl.status) AS reason,
+    pl.status AS status,
     count() AS failures,
-    toUInt64(sum(attempts)) AS attempts,
-    toString(max(classified_at)) AS last_seen
-FROM introspection.prompt_labels FINAL
-WHERE ${WINDOW} AND ${HARNESS_FILTER} AND (status != 'labelled' OR reason != '')
+    toUInt64(sum(pl.attempts)) AS attempts,
+    toString(max(pl.classified_at)) AS last_seen
+FROM introspection.prompt_labels AS pl FINAL
+WHERE pl.ts >= ${START} AND pl.ts < {end:DateTime64(3, 'UTC')} AND ${HARNESS_FILTER} AND (pl.status != 'labelled' OR pl.reason != '')
 GROUP BY reason, status
 ORDER BY failures DESC, reason, status`;
 

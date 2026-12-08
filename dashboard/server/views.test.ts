@@ -29,12 +29,19 @@ describe("Facts v2 9-view queries", () => {
     ...Object.values(SESSION_QUERIES),
   ];
 
-  test("zero legacy task_labels, task_outcomes, clean_completion, quick_follow_up, or raw span/log reads (except mcp_connections)", () => {
+  test("zero legacy task_labels, task_outcomes, clean_completion, quick_follow_up, or raw span/log reads (except mcp_connections and instruction loads)", () => {
     for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
       for (const [key, sql] of Object.entries(queries)) {
         if (view === "tools" && key === "mcp_connections") {
           expect(sql).toContain("FROM introspection.logs FINAL");
           expect(sql).toContain("event_name = 'mcp_server_connection'");
+        } else if (
+          view === "instruction" &&
+          (key === "loads_by_kind" || key === "top_targets")
+        ) {
+          expect(sql).toContain("FROM introspection.task_diagnostics_snapshot");
+          expect(sql).toContain("FROM introspection.logs FINAL");
+          expect(sql).toContain("FROM introspection.spans FINAL");
         } else {
           expect(sql).not.toMatch(/introspection\.(spans|logs)\b/);
         }
@@ -337,10 +344,9 @@ describe("Facts v2 9-view queries", () => {
     expect(i["kpi"]).not.toContain(
       "sum(r.compaction_count) + sum(r.inferred_compaction_count)",
     );
-    expect(i["loads_by_kind"]).toContain(
-      "FROM introspection.instruction_loads",
-    );
-    expect(i["top_targets"]).toContain("FROM introspection.instruction_loads");
+    expect(i["loads_by_kind"]).toContain("instruction_events");
+    expect(i["loads_by_kind"]).toContain("introspection.tool_calls_snapshot");
+    expect(i["top_targets"]).toContain("instruction_events");
     expect(i["top_targets"]).toContain("context_chars");
     expect(i["by_bucket"]).toContain("r.ignored_instruction_tasks");
     expect(i["by_bucket"]).toContain("r.missed_context_tasks");
@@ -390,7 +396,9 @@ describe("Facts v2 9-view queries", () => {
     expect(m["delegation_summary"]).toContain(
       "FROM introspection.delegation_topology",
     );
-    expect(m["probe_summary"]).toContain("FROM introspection.probe_runs FINAL");
+    expect(m["probe_summary"]).toContain(
+      "FROM introspection.probe_runs AS p FINAL",
+    );
   });
 
   test("context covers cache cliffs, 5m/1h TTL creation tokens, non-double-counted compactions, and session-attributed uncached_sessions", () => {

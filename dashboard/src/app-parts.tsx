@@ -1,3 +1,4 @@
+import { Fragment, type ReactNode } from "react";
 import {
   BUCKET_CLASSES,
   UNBUCKETED_VIEWS,
@@ -22,13 +23,15 @@ import {
 } from "./components";
 import {
   clampFiltersForView,
+  DEFAULT_DAYS,
   fromInput,
+  lastDays,
   presetFor,
   presetsForView,
   toInput,
 } from "./app-state";
 import { DayRangeContext } from "./charts";
-import { bucketClassLabel, windowModeLabel } from "./format";
+import { bucketClassLabel, fmtMs, shortTime, windowModeLabel } from "./format";
 import {
   groupOf,
   NAV_STAGES,
@@ -107,6 +110,8 @@ export function ViewNav(props: {
   const { location, filters, viewHref, navigate } = props;
   const activeStage = stageOfLocation(location);
   const current = location.kind === "view" ? location.view.id : null;
+  const currentDetail =
+    location.kind === "view" ? (location.detail?.id ?? null) : null;
   const stageViews = activeStage.views
     .map((id) => VIEWS.find((view) => view.id === id))
     .filter((view): view is (typeof VIEWS)[number] => view !== undefined);
@@ -117,13 +122,28 @@ export function ViewNav(props: {
         const next = clampFiltersForView(filters, view.id);
         const href = viewHref(view.id, next);
         return (
-          <NavLink
-            key={view.id}
-            title={view.title}
-            current={current === view.id}
-            href={href}
-            onOpen={() => navigate(href, next)}
-          />
+          <Fragment key={view.id}>
+            <NavLink
+              title={view.title}
+              current={current === view.id && currentDetail === null}
+              href={href}
+              onOpen={() => navigate(href, next)}
+            />
+            {(view.details ?? []).map((detail) => {
+              const detailPath = `${view.id}/${detail.id}` as ViewPath;
+              const detailNext = clampFiltersForView(filters, detailPath);
+              const detailHref = viewHref(detailPath, detailNext);
+              return (
+                <NavLink
+                  key={detailPath}
+                  title={detail.title}
+                  current={current === view.id && currentDetail === detail.id}
+                  href={detailHref}
+                  onOpen={() => navigate(detailHref, detailNext)}
+                />
+              );
+            })}
+          </Fragment>
         );
       })}
       {activeStage.includesGlossary && (
@@ -150,8 +170,7 @@ export function Sidebar({ nav }: { nav: React.ReactNode }) {
       </div>
       <nav aria-label="Views">{nav}</nav>
       <p className="note">
-        One definition per signal for every harness. Harnesses are never ranked;
-        each panel&apos;s notes say how each producer reaches the signal.
+        Definitions, coverage, and ingestion health across enabled harnesses.
       </p>
     </aside>
   );
@@ -160,44 +179,59 @@ export function Sidebar({ nav }: { nav: React.ReactNode }) {
 export function Topbar(props: {
   stageTitle: string;
   title: string;
+  showBrand?: boolean;
+  showMobileNav?: boolean;
   parent?: { title: string; href: string; onOpen: () => void } | undefined;
   stages: React.ReactNode;
   nav: React.ReactNode;
   onRefresh: () => void;
 }) {
-  const { parent } = props;
+  const { parent, showMobileNav = true } = props;
+  const showCrumb = props.stageTitle !== props.title || parent !== undefined;
   return (
     <>
       <header className="topbar" data-zone="nav">
-        {props.stages}
+        <div className="topbar-left">
+          {props.showBrand && (
+            <span className="brand brand-inline">
+              <span className="mark" />
+              Agent <span>introspection</span>
+            </span>
+          )}
+          {props.stages}
+        </div>
         <div className="topbar-right">
-          <div className="crumb">
-            {props.stageTitle} /{" "}
-            {parent && (
-              <>
-                <a
-                  href={parent.href}
-                  onClick={(event) => {
-                    if (!isPlainClick(event)) return;
-                    event.preventDefault();
-                    parent.onOpen();
-                  }}
-                >
-                  {parent.title}
-                </a>{" "}
-                /{" "}
-              </>
-            )}
-            <b>{props.title}</b>
-          </div>
+          {showCrumb && (
+            <div className="crumb">
+              {props.stageTitle} /{" "}
+              {parent && (
+                <>
+                  <a
+                    href={parent.href}
+                    onClick={(event) => {
+                      if (!isPlainClick(event)) return;
+                      event.preventDefault();
+                      parent.onOpen();
+                    }}
+                  >
+                    {parent.title}
+                  </a>{" "}
+                  /{" "}
+                </>
+              )}
+              <b>{props.title}</b>
+            </div>
+          )}
           <button className="refresh" onClick={props.onRefresh}>
             ↻ Refresh
           </button>
         </div>
       </header>
-      <nav className="mobile-nav" aria-label="Views" data-zone="nav">
-        {props.nav}
-      </nav>
+      {showMobileNav && (
+        <nav className="mobile-nav" aria-label="Views" data-zone="nav">
+          {props.nav}
+        </nav>
+      )}
     </>
   );
 }
@@ -212,39 +246,82 @@ const headingQuestion = (location: Location) => {
   return `${window.location.pathname} is not a view.`;
 };
 
-const liveText = (
-  loading: boolean,
-  failure: string,
-  viewResponse: ViewResponse | null,
-  sessionResponse: SessionResponse | null,
-) => {
-  if (loading) return "Loading…";
-  if (failure) return "Query failed";
-  if (viewResponse)
-    return `Queried ${viewResponse.queriedAt.slice(11, 19)} UTC · ${viewResponse.elapsedMs} ms`;
-  if (sessionResponse)
-    return `Queried ${sessionResponse.queriedAt.slice(11, 19)} UTC`;
-  return "";
-};
-
-function ViewDetail({ response }: { response: ViewResponse }) {
-  const { timings, asOf } = response;
+function ViewLiveStatus({ response }: { response: ViewResponse }) {
+  const { timings, asOf, elapsedMs, queriedAt } = response;
   return (
-    <>
-      <span className="timings">
-        {" "}
-        (registry {timings.registryMs} · route counts {timings.routeCountsMs} ·
-        SQL {timings.sqlMs} ms)
-      </span>
-      {asOf && (
-        <div className={asOf.stale ? "as-of-stale" : undefined}>
-          Data as of {asOf.at.slice(11, 16)} UTC
-          {asOf.stale ? " · older than the refresh schedule" : ""}
-          {asOf.historyStale ? " · older history not refreshed" : ""}
+    <div className="live">
+      <div className="live-summary" aria-live="polite">
+        {asOf && (
+          <span className={asOf.stale ? "as-of-stale" : undefined}>
+            Data as of {shortTime(asOf.at)} UTC
+            {asOf.stale ? " · stale" : ""}
+            {asOf.historyStale ? " · history stale" : ""}
+          </span>
+        )}
+        <span className="live-query">Query {fmtMs(elapsedMs)}</span>
+      </div>
+      <InfoPopover label="Query timing details">
+        <div className="live-details">
+          <p>
+            Registry: {timings.registryMs} ms · Route counts:{" "}
+            {timings.routeCountsMs} ms · SQL: {timings.sqlMs} ms · Queried{" "}
+            {queriedAt.slice(11, 19)} UTC
+          </p>
+          {asOf?.stale && (
+            <p className="as-of-stale">
+              Freshness is older than the refresh schedule.
+            </p>
+          )}
+          {asOf?.historyStale && (
+            <p className="as-of-stale">
+              Older history has not been refreshed recently.
+            </p>
+          )}
         </div>
-      )}
-    </>
+      </InfoPopover>
+    </div>
   );
+}
+
+function LiveStatus(props: {
+  loading: boolean;
+  elapsedSeconds: number;
+  failure: string;
+  viewResponse: ViewResponse | null;
+  sessionResponse: SessionResponse | null;
+}) {
+  const { loading, elapsedSeconds, failure, viewResponse, sessionResponse } =
+    props;
+  if (loading) {
+    return (
+      <div className="live">
+        <span aria-live="polite">Loading…</span>
+        {elapsedSeconds > 0 && (
+          <span aria-hidden="true" className="live-sep">
+            {elapsedSeconds} s
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (failure) {
+    return (
+      <div className="live">
+        <span aria-live="polite">Query failed</span>
+      </div>
+    );
+  }
+  if (viewResponse) return <ViewLiveStatus response={viewResponse} />;
+  if (sessionResponse) {
+    return (
+      <div className="live">
+        <span aria-live="polite">
+          Queried {shortTime(sessionResponse.queriedAt)} UTC
+        </span>
+      </div>
+    );
+  }
+  return null;
 }
 
 export function PageHead(props: {
@@ -256,11 +333,12 @@ export function PageHead(props: {
   failure: string;
   viewResponse: ViewResponse | null;
   sessionResponse: SessionResponse | null;
+  titleAction?: ReactNode;
 }) {
   const { location, title, heading, loading, failure, viewResponse } = props;
   return (
     <div className="head" data-zone="header">
-      <div>
+      <div className="head-main">
         <div className="eyebrow">
           {location.kind === "view" && !location.detail
             ? groupOf(location.view.id)
@@ -268,22 +346,23 @@ export function PageHead(props: {
               ? "Reference"
               : "Drill-down"}
         </div>
-        <h1 ref={heading} tabIndex={-1}>
-          {title}
-        </h1>
+        <div className="head-title-row">
+          <h1 ref={heading} tabIndex={-1}>
+            {title}
+          </h1>
+          {props.titleAction && (
+            <div className="head-action">{props.titleAction}</div>
+          )}
+        </div>
         <p>{headingQuestion(location)}</p>
       </div>
-      <div className="live">
-        <span aria-live="polite">
-          {liveText(loading, failure, viewResponse, props.sessionResponse)}
-        </span>
-        {loading && props.elapsedSeconds > 0 && (
-          <span aria-hidden="true"> {props.elapsedSeconds} s</span>
-        )}
-        {!loading && !failure && viewResponse && (
-          <ViewDetail response={viewResponse} />
-        )}
-      </div>
+      <LiveStatus
+        loading={loading}
+        elapsedSeconds={props.elapsedSeconds}
+        failure={failure}
+        viewResponse={viewResponse}
+        sessionResponse={props.sessionResponse}
+      />
     </div>
   );
 }
@@ -409,6 +488,38 @@ function WindowModeSelect(props: {
   );
 }
 
+const isFilterBarDirty = (filters: Filters, custom: boolean): boolean =>
+  filters.harness !== "" ||
+  Boolean(filters.project_bucket) ||
+  Boolean(filters.bucket_class) ||
+  custom ||
+  filters.range !== DEFAULT_DAYS ||
+  (filters.window_mode ?? "calendar") !== "calendar";
+
+function BucketFilters(props: {
+  bucketClass: BucketClass | "";
+  projectBucket: string;
+  facets: FacetsResponse;
+  onClassChange: (nextClass: BucketClass | "") => void;
+  onBucketChange: (value: string) => void;
+}) {
+  return (
+    <>
+      <BucketClassSelect
+        value={props.bucketClass}
+        facets={props.facets}
+        onChange={props.onClassChange}
+      />
+      <ProjectBucketSelect
+        value={props.projectBucket}
+        bucketClass={props.bucketClass}
+        facets={props.facets}
+        onChange={props.onBucketChange}
+      />
+    </>
+  );
+}
+
 export function FilterBar(props: {
   viewId?: ViewId;
   filters: Filters;
@@ -446,13 +557,27 @@ export function FilterBar(props: {
       project_bucket: keepBucket ? filters.project_bucket : undefined,
     });
   };
+  const windowMode = filters.window_mode ?? "calendar";
+  const unbucketed = UNBUCKETED_VIEWS.has(viewId);
+  const isDirty = isFilterBarDirty(filters, custom);
+  const rangeLabel = custom ? "Custom range" : presetFor(filters, presets);
+  const handleClear = () => {
+    setCustom(false);
+    change({
+      ...lastDays(DEFAULT_DAYS),
+      range: DEFAULT_DAYS,
+      harness: "",
+      window_mode: "calendar",
+    });
+  };
   return (
     <div className="filters" aria-label="Filters" data-zone="filters">
       <div className="filter">
         <label htmlFor="range">Time range · UTC</label>
         <select
           id="range"
-          value={custom ? "Custom range" : presetFor(filters, presets)}
+          title="Rolling N-day presets span N+1 inclusive UTC calendar dates including today"
+          value={rangeLabel}
           onChange={(event) => {
             const preset = presets[event.target.value];
             setCustom(preset === undefined);
@@ -463,21 +588,50 @@ export function FilterBar(props: {
             <option key={label}>{label}</option>
           ))}
         </select>
-        {(custom || presetFor(filters, presets) === "Custom range") && (
+        {rangeLabel === "Custom range" && (
           <CustomRange filters={filters} change={change} />
         )}
       </div>
       <WindowModeSelect
-        value={filters.window_mode ?? "calendar"}
-        onChange={(window_mode) => change({ ...filters, window_mode })}
+        value={windowMode}
+        onChange={(nextMode) => change({ ...filters, window_mode: nextMode })}
       />
-      <div className="filter-group">
-        <HarnessSelector
-          value={filters.harness}
-          harnesses={harnesses}
-          onChange={(harness) => change({ ...filters, harness })}
+      <HarnessSelector
+        value={filters.harness}
+        harnesses={harnesses}
+        onChange={(harness) => change({ ...filters, harness })}
+      />
+      {!unbucketed && (
+        <BucketFilters
+          bucketClass={bucketClass}
+          projectBucket={projectBucket}
+          facets={facets}
+          onClassChange={handleClassChange}
+          onBucketChange={(value) =>
+            change({ ...filters, project_bucket: value || undefined })
+          }
         />
-        <InfoPopover label="What the harness choice covers">
+      )}
+      <div className="filter-actions">
+        <button
+          type="button"
+          className="filter-clear"
+          disabled={!isDirty}
+          onClick={handleClear}
+        >
+          Clear
+        </button>
+        {unbucketed && (
+          <p className="scope" data-scope="unbucketed">
+            All projects: this view is not filtered by bucket
+          </p>
+        )}
+        <InfoPopover label="About time range and harness filters">
+          <p className="scope">
+            Rolling N-day presets span N+1 inclusive UTC calendar dates
+            including today (for example, Last 14 days covers 14d + today = 15
+            UTC dates).
+          </p>
           <p className="scope">
             {filters.harness === ""
               ? "All = the union of each enabled harness's rows for the same signal"
@@ -485,27 +639,6 @@ export function FilterBar(props: {
           </p>
         </InfoPopover>
       </div>
-      {UNBUCKETED_VIEWS.has(viewId) ? (
-        <p className="scope" data-scope="unbucketed">
-          All projects: this view is not filtered by bucket
-        </p>
-      ) : (
-        <>
-          <BucketClassSelect
-            value={bucketClass}
-            facets={facets}
-            onChange={handleClassChange}
-          />
-          <ProjectBucketSelect
-            value={projectBucket}
-            bucketClass={bucketClass}
-            facets={facets}
-            onChange={(value) =>
-              change({ ...filters, project_bucket: value || undefined })
-            }
-          />
-        </>
-      )}
     </div>
   );
 }

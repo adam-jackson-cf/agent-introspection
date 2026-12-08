@@ -1,44 +1,43 @@
+import type { ReactNode } from "react";
 import {
-  DailyChart,
   DataTable,
-  TableView,
+  TrackedBarList,
   type Column,
-  type Series,
+  type TrackedBarRow,
 } from "../charts";
 import { isViewId, type Harness, type Row } from "../contracts";
 import {
   HarnessName,
-  Kpi,
+  InfoPopover,
+  KeyStrip,
   Panel,
   RateValue,
   Section,
-  ShowLink,
   useSelectedHarnesses,
   useView,
   ViewLink,
 } from "../components";
-import { presetFor } from "../app-state";
-import { OTHER_TOKEN } from "../tokens";
 import {
   allRow,
+  CHART_SERIES,
   fmtCount,
   fmtDecimal,
   fmtPct,
   fmtSeconds,
   fmtUsd,
-  HARNESS_COLOR,
   HARNESS_LABEL,
   jevJudgmentLabel,
   jevPrimitiveLabel,
   maybe,
   num,
   orDash,
+  plural,
   recombinationCheckLabel,
   sanitizationSourceLabel,
   sentenceCase,
   shortTime,
 } from "../format";
-import { CoverageSummary, StateChip } from "./PipelineCoverage";
+import { StateChip } from "./PipelineCoverage";
 
 type Data = Record<string, Row[]>;
 
@@ -56,33 +55,17 @@ export function dailyByHarness(rows: Row[]) {
   return daily;
 }
 
-function dailySeriesOf(
-  selected: readonly Harness[],
-  dailyRows: Row[],
-): Series[] {
-  const series: Series[] = selected.map((harness) => ({
-    key: harness,
-    label: HARNESS_LABEL[harness],
-    color: HARNESS_COLOR[harness],
-  }));
-  const seen = new Set(series.map((entry) => entry.key));
-  for (const row of dailyRows) {
-    const key = dailyRowKey(row);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    series.push({
-      key,
-      label: String(row["harness_label"] || sentenceCase(key)),
-      color: OTHER_TOKEN,
-    });
-  }
-  return series;
-}
-
 const fmtLatencyMs = (value: number | null): string => {
   if (value === null) return "—";
   if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
   return `${Math.round(value)} ms`;
+};
+
+const fmtLag = (seconds: number): string => {
+  if (seconds <= 0) return "0 s";
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  if (seconds < 7200) return `${(seconds / 60).toFixed(1)} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
 };
 
 const dash = (value: unknown, render: (n: number) => string) =>
@@ -93,115 +76,40 @@ const delivery = (received: unknown, sent: unknown) =>
     ? "—"
     : `${fmtCount(num(received))} / ${fmtCount(num(sent))}`;
 
-const PERIOD = {
-  loaders: "current",
-  freshness: "last day",
-  sanitization: "all time",
-} as const;
+const UNEXPLAINED_STATES = new Set([
+  "stray (unexplained)",
+  "possible break",
+  "not in use, rows present",
+]);
 
-function CoverageKpi({ data }: { data: Data }) {
-  const { filters } = useView();
-  const summary = data["coverage_summary"]?.[0] ?? {};
-  const unrouted = data["unrouted_summary"]?.[0] ?? {};
-  const unroutedText = `${fmtCount(num(unrouted["rows"]))} unrouted rows`;
-  return (
-    <Kpi
-      title="Coverage"
-      value={`${num(summary["unexplained"])} unexplained`}
-      detail={`${num(summary["cells"])} cells · ${unroutedText} · ${presetFor(filters).toLowerCase()}`}
-      signals={["pipeline.coverage"]}
-      source={["coverage", "unrouted"]}
-      span={1}
-    >
-      <ViewLink view="pipeline/coverage">Open coverage grid</ViewLink>
-    </Kpi>
-  );
-}
+const CORRECTION_SCOPED_JUDGMENTS = new Set([
+  "correction_kind",
+  "rework_severity",
+]);
 
-function GlanceBand({ data }: { data: Data }) {
-  const summaryOf = (key: string): Row => data[key]?.[0] ?? {};
-  const loaderSummary = summaryOf("loader_summary");
-  const freshnessSummary = summaryOf("freshness_summary");
-  const sanitizationAll =
-    (data["sanitization"] ?? []).find((row) => row["source"] === "") ?? {};
-  const hostParityAll = allRow(data["host_parity"]);
-  const missingFacts = num(freshnessSummary["missing_facts"]);
-  const maxLag = maybe(freshnessSummary["max_lag_seconds"]);
-  const hostCalls = num(hostParityAll["calls"]);
-  return (
-    <Section title="At a glance" zone="primary" strip columns={5}>
-      <Kpi
-        title="Loaders and snapshots"
-        value={`${num(loaderSummary["ok"])} / ${num(loaderSummary["total"])}`}
-        detail={`${
-          num(loaderSummary["failing"]) === 0
-            ? "on schedule, no errors"
-            : `${num(loaderSummary["failing"])} stale or failing`
-        } · ${PERIOD.loaders}`}
-        signals={["pipeline.loader_refresh"]}
-        source={["loaders", "loader_summary"]}
-        span={1}
-      >
-        <ShowLink target="loader-refresh">Show loader refresh</ShowLink>
-      </Kpi>
-      <Kpi
-        title="Max fact lag"
-        value={missingFacts ? "no facts" : fmtSeconds(maxLag)}
-        detail={`${
-          missingFacts
-            ? `${missingFacts} source(s) with SigNoz rows but no fact rows`
-            : "SigNoz latest row minus fact latest row"
-        } · ${PERIOD.freshness}`}
-        signals={["pipeline.freshness"]}
-        source={["freshness", "freshness_summary"]}
-        span={1}
-      />
-      <CoverageKpi data={data} />
-      <Kpi
-        title="Sanitization"
-        value={`${fmtCount(num(sanitizationAll["violations"]))} violations`}
-        detail={`flagged stored rows · ${PERIOD.sanitization}`}
-        signals={["pipeline.sanitization"]}
-        source="sanitization"
-        span={1}
-      >
-        <ShowLink target="sanitization">Show sanitization</ShowLink>
-      </Kpi>
-      <Kpi
-        title="Host parity"
-        value={fmtPct(maybe(hostParityAll["fill_rate"]))}
-        detail={`${fmtCount(num(hostParityAll["with_host"]))} / ${fmtCount(hostCalls)} calls · ${fmtCount(num(hostParityAll["distinct_hosts"]))} hosts`}
-        n={hostCalls}
-        signals={["pipeline.host_parity"]}
-        source="host_parity"
-        span={1}
-      >
-        <ShowLink target="host-parity">Show host parity</ShowLink>
-      </Kpi>
-    </Section>
-  );
-}
-
-function ExceptionTable(props: {
-  summary: string;
-  columns: Column[];
-  exceptions: Row[];
-  all: Row[];
-  empty: string;
+function HealthMark({
+  kind,
+}: {
+  kind: "healthy" | "unexplained" | "mismatch";
 }) {
-  const { summary, columns, exceptions, all, empty } = props;
-  if (all.length === 0) return <p className="empty">{empty}</p>;
+  if (kind === "healthy") {
+    return (
+      <span className="state-chip good">
+        <b aria-hidden="true">✓</b>
+      </span>
+    );
+  }
+  if (kind === "unexplained") {
+    return (
+      <span className="state-chip critical">
+        <b aria-hidden="true">✕</b>
+      </span>
+    );
+  }
   return (
-    <>
-      <p className="exception-summary">{summary}</p>
-      {exceptions.length > 0 && (
-        <DataTable columns={columns} rows={exceptions} />
-      )}
-      <details className="table-view">
-        <summary>Show all {all.length}</summary>
-        <DataTable columns={columns} rows={all} />
-      </details>
-    </>
+    <span className="state-chip serious">
+      <b aria-hidden="true">!</b>
+    </span>
   );
 }
 
@@ -282,7 +190,7 @@ const FRESHNESS_COLUMNS: Column[] = [
   {
     key: "source_latest",
     label: "SigNoz latest",
-    render: (row) => String(row["source_latest"]).slice(0, 19),
+    render: (row) => String(row["source_latest"] ?? "").slice(0, 19),
   },
   {
     key: "lag_seconds",
@@ -291,7 +199,7 @@ const FRESHNESS_COLUMNS: Column[] = [
     render: (row) =>
       num(row["facts_missing"]) === 1
         ? "no facts"
-        : fmtSeconds(num(row["lag_seconds"])),
+        : fmtLag(num(row["lag_seconds"])),
   },
   {
     key: "source_age_seconds",
@@ -349,63 +257,6 @@ const SPOOL_COLUMNS: Column[] = [
     label: "Reported",
     numeric: true,
     render: (row) => `${fmtSeconds(num(row["age_seconds"]))} ago`,
-  },
-];
-
-const JEV_JUDGMENT_COLUMNS: Column[] = [
-  {
-    key: "judgment",
-    label: "Judgment",
-    render: (row) => jevJudgmentLabel(row["judgment"]),
-  },
-  {
-    key: "primitive",
-    label: "Primitive",
-    render: (row) => jevPrimitiveLabel(row["primitive"]),
-  },
-  {
-    key: "cases",
-    label: "Cases",
-    numeric: true,
-    render: (row) => fmtCount(num(row["cases"])),
-  },
-  {
-    key: "attempts",
-    label: "Attempts",
-    numeric: true,
-    render: (row) => fmtCount(num(row["attempts"])),
-  },
-  {
-    key: "triggered_or_populated",
-    label: "Triggered / populated",
-    numeric: true,
-    render: (row) => fmtCount(num(row["triggered_or_populated"])),
-  },
-  {
-    key: "trigger_rate",
-    label: "Trigger rate",
-    numeric: true,
-    render: (row) => (
-      <RateValue pct={maybe(row["trigger_rate"])} n={num(row["cases"])} />
-    ),
-  },
-  {
-    key: "avg_confidence_or_score",
-    label: "Avg confidence / score",
-    numeric: true,
-    render: (row) => fmtDecimal(maybe(row["avg_confidence_or_score"])),
-  },
-  {
-    key: "v2_cases",
-    label: "v2 cases",
-    numeric: true,
-    render: (row) => fmtCount(num(row["v2_cases"])),
-  },
-  {
-    key: "failed_cases",
-    label: "Failed",
-    numeric: true,
-    render: (row) => fmtCount(num(row["failed_cases"])),
   },
 ];
 
@@ -561,7 +412,7 @@ const HOOK_OTEL_PARITY_COLUMNS: Column[] = [
   },
   {
     key: "otel_sessions",
-    label: "OTel sessions",
+    label: "OpenTelemetry sessions",
     numeric: true,
     render: (row) => fmtCount(num(row["otel_sessions"])),
   },
@@ -612,413 +463,92 @@ const OUTPUT_LENGTH_PARITY_COLUMNS: Column[] = [
   },
 ];
 
-const loaderSummaryText = (summary: Row) => {
-  const failing = num(summary["failing"]);
-  return `${num(summary["ok"])} on schedule${failing > 0 ? `, ${failing} stale or failing` : ""}`;
-};
+const SOURCE_PARITY_COLUMNS: Column[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) => <HarnessName value={row["harness"]} />,
+  },
+  { key: "raw_operations", label: "Raw ops", numeric: true },
+  { key: "fact_operations", label: "Fact ops", numeric: true },
+  {
+    key: "raw_input",
+    label: "Raw input",
+    numeric: true,
+    render: (row) => fmtCount(num(row["raw_input"])),
+  },
+  {
+    key: "fact_input",
+    label: "Fact input",
+    numeric: true,
+    render: (row) => fmtCount(num(row["fact_input"])),
+  },
+  {
+    key: "raw_cached",
+    label: "Raw cached",
+    numeric: true,
+    render: (row) => fmtCount(num(row["raw_cached"])),
+  },
+  {
+    key: "fact_cached",
+    label: "Fact cached",
+    numeric: true,
+    render: (row) => fmtCount(num(row["fact_cached"])),
+  },
+  {
+    key: "raw_output",
+    label: "Raw output",
+    numeric: true,
+    render: (row) => fmtCount(num(row["raw_output"])),
+  },
+  {
+    key: "fact_output",
+    label: "Fact output",
+    numeric: true,
+    render: (row) => fmtCount(num(row["fact_output"])),
+  },
+  {
+    key: "ok",
+    label: "Match",
+    render: (row) => (
+      <StateChip state={num(row["ok"]) === 1 ? "healthy" : "possible break"} />
+    ),
+  },
+];
 
-const freshnessSummaryText = (summary: Row) => {
-  const sources = num(summary["sources"]);
-  const missing = num(summary["missing_facts"]);
-  return `${sources} sources, ${missing === 0 ? "all with facts" : `${sources - missing} with facts`}`;
-};
+const RECOMBINATION_COLUMNS: Column[] = [
+  {
+    key: "check",
+    label: "Fact",
+    render: (row) => recombinationCheckLabel(row["check"]),
+  },
+  {
+    key: "measure",
+    label: "Measure",
+    render: (row) => sentenceCase(String(row["measure"] ?? "")),
+  },
+  { key: "all", label: "All", numeric: true },
+  { key: "sum_of_harnesses", label: "Σ harnesses", numeric: true },
+  {
+    key: "ok",
+    label: "Match",
+    render: (row) => (
+      <StateChip state={row["ok"] ? "healthy" : "possible break"} />
+    ),
+  },
+];
 
-const spoolSummaryText = (summary: Row) => {
-  const unknown = num(summary["unknown"]);
-  return `${num(summary["reporting"])} hosts reporting${unknown > 0 ? `, ${unknown} unknown` : ""}`;
-};
-
-function LoaderRefreshPanel({ data }: { data: Data }) {
-  return (
-    <Panel
-      id="loader-refresh"
-      title="Loader and snapshot refresh"
-      subtitle="Refreshable materialized views in the introspection database"
-      signals={["pipeline.loader_refresh"]}
-      source={["loaders", "loader_summary"]}
-    >
-      <ExceptionTable
-        summary={loaderSummaryText(data["loader_summary"]?.[0] ?? {})}
-        columns={LOADER_COLUMNS}
-        exceptions={data["loader_exceptions"] ?? []}
-        all={data["loaders"] ?? []}
-        empty="No loader reported."
-      />
-    </Panel>
-  );
-}
-
-function SpoolPanel({ data }: { data: Data }) {
-  return (
-    <Panel
-      id="spool-status"
-      title="Hook spool by host"
-      subtitle="Latest spool status per machine; a host silent for over 5 minutes is unknown. Received vs sent compares records SigNoz holds with the host's sent counter over 24h"
-      signals={["pipeline.loader_refresh"]}
-      source="spool_status"
-    >
-      <ExceptionTable
-        summary={spoolSummaryText(data["spool_summary"]?.[0] ?? {})}
-        columns={SPOOL_COLUMNS}
-        exceptions={data["spool_exceptions"] ?? []}
-        all={data["spool_status"] ?? []}
-        empty="No host reported a spool status."
-      />
-    </Panel>
-  );
-}
-
-function HarnessFreshnessPanel({ data }: { data: Data }) {
-  return (
-    <Panel
-      title="Freshness by harness"
-      subtitle="Latest row in the last day: SigNoz versus facts"
-      signals={["pipeline.freshness"]}
-      source={["freshness", "freshness_summary"]}
-      span={12}
-    >
-      <ExceptionTable
-        summary={freshnessSummaryText(data["freshness_summary"]?.[0] ?? {})}
-        columns={FRESHNESS_COLUMNS}
-        exceptions={data["freshness_exceptions"] ?? []}
-        all={data["freshness"] ?? []}
-        empty="No harness produced rows in the last day."
-      />
-    </Panel>
-  );
-}
-
-function FreshnessBand({ data }: { data: Data }) {
-  return (
-    <Section title="Is the loader fresh?" zone="detail">
-      <LoaderRefreshPanel data={data} />
-      <SpoolPanel data={data} />
-      <HarnessFreshnessPanel data={data} />
-    </Section>
-  );
-}
-
-function JevBand({ data }: { data: Data }) {
-  const jev = data["jev_decisions"]?.[0] ?? {};
-  const calls = num(jev["calls"]);
-  return (
-    <>
-      <Section title="Jev decisions" zone="detail" strip columns={5}>
-        <Kpi
-          title="Decisions"
-          value={fmtCount(calls)}
-          detail={`${fmtCount(num(jev["labelled"]))} labelled · ${fmtCount(num(jev["failed"]))} failed`}
-          signals={["pipeline.jev_decisions"]}
-          source="jev_decisions"
-          span={1}
-        />
-        <Kpi
-          title="Attempts & retries"
-          value={fmtCount(num(jev["attempts"]))}
-          detail={`${fmtPct(maybe(jev["retry_rate"]))} retry rate · ${fmtCount(num(jev["retries"]))} retried`}
-          n={calls}
-          signals={["pipeline.jev_decisions"]}
-          source="jev_decisions"
-          span={1}
-        />
-        <Kpi
-          title="Labelling spend"
-          value={fmtUsd(maybe(jev["cost_usd"]))}
-          detail={`${fmtCount(num(jev["question_versions"]))} question versions`}
-          signals={["pipeline.jev_decisions"]}
-          source="jev_decisions"
-          span={1}
-        />
-        <Kpi
-          title="Latency (P50 / P95)"
-          value={fmtLatencyMs(maybe(jev["p50_latency_ms"]))}
-          detail={`P95 ${fmtLatencyMs(maybe(jev["p95_latency_ms"]))} · ${fmtCount(num(jev["timed"]))} timed`}
-          signals={["pipeline.jev_decisions"]}
-          source="jev_decisions"
-          span={1}
-        />
-        <Kpi
-          title="v2 vs v1 rows"
-          value={`${fmtCount(num(jev["v2_rows"]))} v2`}
-          detail={`${fmtCount(num(jev["v1_rows"]))} v1 rows`}
-          signals={["pipeline.jev_decisions"]}
-          source="jev_decisions"
-          span={1}
-        />
-      </Section>
-      <Section title="Jev judgments and failures" zone="detail">
-        <Panel
-          id="jev-judgments"
-          title="Per-judgment breakdown"
-          subtitle="All 11 Jev prompt judgments across choice, binary (noul), and 0–2 score primitives"
-          signals={["pipeline.jev_decisions"]}
-          source="jev_judgments"
-          span={12}
-        >
-          <DataTable
-            columns={JEV_JUDGMENT_COLUMNS}
-            rows={data["jev_judgments"] ?? []}
-            empty="No Jev judgment evaluations in the selected range."
-          />
-        </Panel>
-        <Panel
-          id="jev-failures"
-          title="Jev failure reasons"
-          subtitle="Non-labelled or errored Jev decisions grouped by failure reason and status"
-          signals={["pipeline.jev_decisions"]}
-          source="jev_failures"
-          span={12}
-        >
-          <DataTable
-            columns={JEV_FAILURE_COLUMNS}
-            rows={data["jev_failures"] ?? []}
-            empty="No Jev classification failures in the selected range."
-          />
-        </Panel>
-      </Section>
-    </>
-  );
-}
-
-function JudgesProbesHostBand({ data }: { data: Data }) {
-  return (
-    <Section title="Sidecar judges, probes, and telemetry parity" zone="detail">
-      <Panel
-        title="Sidecar LLM judges"
-        subtitle="Call volume, non-noop fire rate, runtime, and spend by judge kind"
-        signals={["pipeline.sidecar_judges"]}
-        source="sidecar_judges"
-        span={6}
-      >
-        <DataTable
-          columns={SIDECAR_JUDGE_COLUMNS}
-          rows={data["sidecar_judges"] ?? []}
-          empty="No sidecar judge calls in the selected range."
-        />
-      </Panel>
-      <Panel
-        title="Canary probes"
-        subtitle="Synthetic probe runs, pass rate, and average score by harness and model"
-        signals={["models.probes"]}
-        source="probe_runs"
-        span={6}
-      >
-        <DataTable
-          columns={PROBE_RUN_COLUMNS}
-          rows={data["probe_runs"] ?? []}
-          empty="No probe runs in the selected range."
-        />
-      </Panel>
-      <Panel
-        id="host-parity"
-        title="Host attribution parity"
-        subtitle="Tool calls with host attribution and distinct hosts per harness"
-        signals={["pipeline.host_parity"]}
-        source="host_parity"
-        span={4}
-      >
-        <DataTable
-          columns={HOST_PARITY_COLUMNS}
-          rows={data["host_parity"] ?? []}
-          empty="No host parity rows in the selected range."
-        />
-      </Panel>
-      <Panel
-        id="hook-otel-parity"
-        title="Hook vs. OTel session parity"
-        subtitle="Distinct sessions observed in activity hooks versus OTel task diagnostics"
-        signals={["pipeline.parity"]}
-        source="hook_otel_parity"
-        span={4}
-      >
-        <DataTable
-          columns={HOOK_OTEL_PARITY_COLUMNS}
-          rows={data["hook_otel_parity"] ?? []}
-          empty="No hook or OTel session rows in the selected range."
-        />
-      </Panel>
-      <Panel
-        id="output-length-parity"
-        title="Tool output length parity"
-        subtitle="Share of tool calls missing output length or hitting the 2086-byte truncation cap"
-        signals={["pipeline.parity"]}
-        source="output_length_parity"
-        span={4}
-      >
-        <DataTable
-          columns={OUTPUT_LENGTH_PARITY_COLUMNS}
-          rows={data["output_length_parity"] ?? []}
-          empty="No tool call output-length rows in the selected range."
-        />
-      </Panel>
-    </Section>
-  );
-}
-
-function DailyPanel({ data }: { data: Data }) {
-  const selected = useSelectedHarnesses();
-  const dailyRows = data["daily_rows"] ?? [];
-  const daily = dailyByHarness(dailyRows);
-  const dailySeries = dailySeriesOf(selected, dailyRows);
-  return (
-    <Panel
-      title="Fact rows per day"
-      subtitle="Curated spans, logs, and activity-hook events loaded per harness (UTC days) · rows per day"
-      signals={["pipeline.freshness"]}
-      source="daily_rows"
-      span={8}
-    >
-      <DailyChart
-        rows={[...daily.values()]}
-        series={dailySeries}
-        seriesKind="volume"
-        format={(value) => fmtCount(value)}
-      />
-      <TableView
-        columns={[
-          { key: "day", label: "Day" },
-          ...dailySeries.map((entry) => ({
-            key: entry.key,
-            label: entry.label,
-            numeric: true,
-          })),
-        ]}
-        rows={[...daily.values()]}
-      />
-    </Panel>
-  );
-}
-
-function ChecksPanels({ data }: { data: Data }) {
-  const windowLabel = String(
-    data["parity_summary"]?.[0]?.["window_label"] ?? "",
-  );
-  return (
-    <>
-      <Panel
-        id="source-parity"
-        title="Source parity"
-        subtitle={`Usage events versus a direct SigNoz recount${windowLabel ? ` · ${windowLabel}` : ""}`}
-        signals={["pipeline.parity"]}
-        source={["parity", "parity_summary"]}
-      >
-        <DataTable
-          columns={[
-            {
-              key: "harness",
-              label: "Harness",
-              render: (row) => <HarnessName value={row["harness"]} />,
-            },
-            { key: "raw_operations", label: "Raw ops", numeric: true },
-            { key: "fact_operations", label: "Fact ops", numeric: true },
-            {
-              key: "raw_input",
-              label: "Raw input",
-              numeric: true,
-              render: (row) => fmtCount(num(row["raw_input"])),
-            },
-            {
-              key: "fact_input",
-              label: "Fact input",
-              numeric: true,
-              render: (row) => fmtCount(num(row["fact_input"])),
-            },
-            {
-              key: "raw_cached",
-              label: "Raw cached",
-              numeric: true,
-              render: (row) => fmtCount(num(row["raw_cached"])),
-            },
-            {
-              key: "fact_cached",
-              label: "Fact cached",
-              numeric: true,
-              render: (row) => fmtCount(num(row["fact_cached"])),
-            },
-            {
-              key: "raw_output",
-              label: "Raw output",
-              numeric: true,
-              render: (row) => fmtCount(num(row["raw_output"])),
-            },
-            {
-              key: "fact_output",
-              label: "Fact output",
-              numeric: true,
-              render: (row) => fmtCount(num(row["fact_output"])),
-            },
-            {
-              key: "ok",
-              label: "Match",
-              render: (row) => (
-                <StateChip
-                  state={num(row["ok"]) === 1 ? "healthy" : "possible break"}
-                />
-              ),
-            },
-          ]}
-          rows={data["parity"] ?? []}
-        />
-      </Panel>
-      <Panel
-        title="All = Σ harnesses"
-        subtitle="Direct All aggregate versus the sum of per-harness aggregates (covers all enabled harnesses; ignores the harness filter)"
-        signals={["pipeline.recombination"]}
-        source="recombination"
-      >
-        <DataTable
-          columns={[
-            {
-              key: "check",
-              label: "Fact",
-              render: (row) => recombinationCheckLabel(row["check"]),
-            },
-            {
-              key: "measure",
-              label: "Measure",
-              render: (row) => sentenceCase(String(row["measure"] ?? "")),
-            },
-            { key: "all", label: "All", numeric: true },
-            { key: "sum_of_harnesses", label: "Σ harnesses", numeric: true },
-            {
-              key: "ok",
-              label: "Match",
-              render: (row) => (
-                <StateChip state={row["ok"] ? "healthy" : "possible break"} />
-              ),
-            },
-          ]}
-          rows={data["recombination"] ?? []}
-        />
-      </Panel>
-      <Panel
-        id="sanitization"
-        title="Sanitization"
-        subtitle="Stored rows holding raw text, identity keys, or home paths · all time"
-        signals={["pipeline.sanitization"]}
-        source="sanitization"
-        span={12}
-      >
-        <DataTable
-          columns={[
-            {
-              key: "source",
-              label: "Table",
-              render: (row) => sanitizationSourceLabel(row["source"]),
-            },
-            { key: "rows", label: "Rows", numeric: true },
-            { key: "forbidden_keys", label: "Dropped keys", numeric: true },
-            { key: "long_status", label: "Text > 160", numeric: true },
-            { key: "home_paths", label: "Home paths", numeric: true },
-          ]}
-          rows={(data["sanitization"] ?? []).filter(
-            (row) => row["source"] !== "",
-          )}
-        />
-      </Panel>
-    </>
-  );
-}
+const SANITIZATION_COLUMNS: Column[] = [
+  {
+    key: "source",
+    label: "Table",
+    render: (row) => sanitizationSourceLabel(row["source"]),
+  },
+  { key: "rows", label: "Rows", numeric: true },
+  { key: "forbidden_keys", label: "Dropped keys", numeric: true },
+  { key: "long_status", label: "Text > 160 chars", numeric: true },
+  { key: "home_paths", label: "Home paths", numeric: true },
+];
 
 function SignalView({ view }: { view: string }) {
   const { registry } = useView();
@@ -1027,132 +557,1276 @@ function SignalView({ view }: { view: string }) {
   return isViewId(view) ? <ViewLink view={view}>{title}</ViewLink> : title;
 }
 
-function RegistryLists({ data }: { data: Data }) {
+const rowsOf = (data: Data, key: string): Row[] => data[key] ?? [];
+const firstRow = (data: Data, key: string): Row => rowsOf(data, key)[0] ?? {};
+
+const STRAY_COLUMNS: Column[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) => <HarnessName value={row["harness"]} />,
+  },
+  {
+    key: "source",
+    label: "Source",
+    render: (row) => sentenceCase(String(row["source"] ?? "")),
+  },
+  { key: "reason", label: "Explanation" },
+];
+
+const UNROUTED_COLUMNS: Column[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) =>
+      row["harness"] ? (
+        <HarnessName value={row["harness"]} />
+      ) : (
+        "Unresolved hook"
+      ),
+  },
+  {
+    key: "source",
+    label: "Source",
+    render: (row) => sentenceCase(String(row["source"] ?? "")),
+  },
+  {
+    key: "name",
+    label: "Span or event",
+    render: (row) => String(row["name"]) || "(no event name)",
+  },
+  { key: "n", label: "Rows", numeric: true },
+];
+
+const EXCLUSION_COLUMNS: Column[] = [
+  { key: "title", label: "Signal" },
+  {
+    key: "view",
+    label: "View",
+    render: (row) => <SignalView view={String(row["view"])} />,
+  },
+  { key: "missing", label: "Missing for" },
+  { key: "reason", label: "Reason" },
+];
+
+const HIDDEN_COLUMNS: Column[] = [
+  { key: "title", label: "Signal" },
+  {
+    key: "view",
+    label: "View",
+    render: (row) => <SignalView view={String(row["view"])} />,
+  },
+  { key: "missing", label: "Not emitted by" },
+  { key: "note", label: "Why" },
+];
+
+const sanitizationSummaryRow = (data: Data): Row =>
+  rowsOf(data, "sanitization").find((row) => row["source"] === "") ?? {};
+
+const parityMismatchNames = (parityMismatches: Row[]): string =>
+  parityMismatches
+    .map(
+      (row) =>
+        HARNESS_LABEL[String(row["harness"]) as Harness] ??
+        String(row["harness"]),
+    )
+    .join(", ");
+
+const joinIssues = (items: string[]): string => {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+};
+
+interface VerdictIssueSummary {
+  issues: string[];
+  criticalCount: number;
+  parityNames: string;
+}
+
+function collectVerdictIssues(data: Data): VerdictIssueSummary {
+  const unexplained = num(firstRow(data, "coverage_summary")["unexplained"]);
+  const parityMismatches = rowsOf(data, "parity").filter(
+    (row) => num(row["ok"]) !== 1,
+  );
+  const parityNames = parityMismatchNames(parityMismatches);
+  const sanitizationViolations = num(
+    sanitizationSummaryRow(data)["violations"],
+  );
+  const loadersFailing = num(firstRow(data, "loader_summary")["failing"]);
+  const spoolExceptions = rowsOf(data, "spool_exceptions").length;
+
+  const issues: string[] = [];
+  if (unexplained > 0) issues.push("unexplained coverage cells");
+  if (parityMismatches.length > 0) issues.push(`${parityNames} source parity`);
+  if (sanitizationViolations > 0) {
+    issues.push(
+      `${plural(sanitizationViolations, "all-time sanitization violation")}`,
+    );
+  }
+  if (loadersFailing > 0) issues.push(plural(loadersFailing, "failing loader"));
+  if (spoolExceptions > 0) {
+    issues.push(plural(spoolExceptions, "hook spool exception"));
+  }
+  const criticalCount =
+    (unexplained > 0 ? 1 : 0) +
+    (sanitizationViolations > 0 ? 1 : 0) +
+    (loadersFailing > 0 ? 1 : 0) +
+    (spoolExceptions > 0 ? 1 : 0);
+  return { issues, criticalCount, parityNames };
+}
+
+function buildStatusHeadline(data: Data): {
+  tone: "worsening" | "episodic" | "improving";
+  mark: string;
+  label: string;
+  headline: string;
+} {
+  const { issues, criticalCount, parityNames } = collectVerdictIssues(data);
+  if (criticalCount > 0) {
+    return {
+      tone: "worsening",
+      mark: "✕",
+      label: "Inspect",
+      headline: `Inspect ${joinIssues(issues)} before trusting affected metrics.`,
+    };
+  }
+  if (parityNames !== "") {
+    return {
+      tone: "episodic",
+      mark: "!",
+      label: "Parity mismatch",
+      headline: `Inspect ${parityNames} source parity mismatch before trusting affected metrics.`,
+    };
+  }
+  return {
+    tone: "improving",
+    mark: "✓",
+    label: "Healthy",
+    headline:
+      "Pipeline loaders, hook spools, sanitization, coverage, and source parity checks are healthy.",
+  };
+}
+
+interface HarnessCoverageStat {
+  unexplained: number;
+  healthy: number;
+  total: number;
+}
+
+interface HarnessFreshnessStat {
+  maxLag: number;
+  missing: number;
+  sources: string[];
+}
+
+interface SpoolSummaryInfo {
+  reporting: number;
+  unknown: number;
+  maxAge: number | null;
+  pending: number;
+  rejected: number;
+  healthy: boolean;
+}
+
+function summarizeSpools(data: Data): SpoolSummaryInfo {
+  const spoolSummary = firstRow(data, "spool_summary");
+  const reportingSpools = rowsOf(data, "spool_status").filter(
+    (row) => row["state"] !== "unknown",
+  );
+  return {
+    reporting: num(spoolSummary["reporting"]),
+    unknown: num(spoolSummary["unknown"]),
+    maxAge:
+      reportingSpools.length > 0
+        ? Math.max(...reportingSpools.map((row) => num(row["age_seconds"])))
+        : null,
+    pending: reportingSpools.reduce((sum, row) => sum + num(row["pending"]), 0),
+    rejected: reportingSpools.reduce(
+      (sum, row) => sum + num(row["rejected"]),
+      0,
+    ),
+    healthy: rowsOf(data, "spool_exceptions").length === 0,
+  };
+}
+
+function buildCoverageByHarness(
+  selected: readonly Harness[],
+  coverageRows: Row[],
+): Map<Harness, HarnessCoverageStat> {
+  const map = new Map<Harness, HarnessCoverageStat>();
+  for (const harness of selected) {
+    const rows = coverageRows.filter((row) => row["harness"] === harness);
+    map.set(harness, {
+      total: rows.length,
+      healthy: rows.filter((row) => row["state"] === "healthy").length,
+      unexplained: rows.filter((row) =>
+        UNEXPLAINED_STATES.has(String(row["state"] ?? "")),
+      ).length,
+    });
+  }
+  return map;
+}
+
+function buildParityByHarness(parityRows: Row[]): Map<Harness, Row> {
+  const map = new Map<Harness, Row>();
+  for (const row of parityRows) {
+    map.set(String(row["harness"]) as Harness, row);
+  }
+  return map;
+}
+
+function buildFreshnessByHarness(
+  selected: readonly Harness[],
+  freshnessRows: Row[],
+): Map<Harness, HarnessFreshnessStat> {
+  const map = new Map<Harness, HarnessFreshnessStat>();
+  for (const harness of selected) {
+    const rows = freshnessRows.filter((row) => row["harness"] === harness);
+    if (rows.length === 0) continue;
+    map.set(harness, {
+      missing: rows.filter((row) => num(row["facts_missing"]) === 1).length,
+      maxLag: Math.max(...rows.map((row) => num(row["lag_seconds"]))),
+      sources: rows.map((row) => sentenceCase(String(row["source"] ?? ""))),
+    });
+  }
+  return map;
+}
+
+interface HealthKeyArgs {
+  selected: readonly Harness[];
+  loadersFailing: number;
+  spoolHealthy: boolean;
+  sanitizationViolations: number;
+  coverageByHarness: Map<Harness, HarnessCoverageStat>;
+  parityByHarness: Map<Harness, Row>;
+  freshnessByHarness: Map<Harness, HarnessFreshnessStat>;
+}
+
+const hasHealthyHealthMark = (args: HealthKeyArgs): boolean =>
+  args.loadersFailing === 0 ||
+  args.spoolHealthy ||
+  args.sanitizationViolations === 0 ||
+  [...args.coverageByHarness.values()].some(
+    (entry) => entry.total > 0 && entry.unexplained === 0,
+  ) ||
+  [...args.parityByHarness.values()].some((row) => num(row["ok"]) === 1);
+
+const hasCoverageOrFreshnessCritical = (args: HealthKeyArgs): boolean =>
+  [...args.coverageByHarness.values()].some((entry) => entry.unexplained > 0) ||
+  [...args.freshnessByHarness.values()].some((entry) => entry.missing > 0);
+
+const hasMismatchHealthMark = (args: HealthKeyArgs): boolean =>
+  args.loadersFailing > 0 ||
+  !args.spoolHealthy ||
+  [...args.parityByHarness.values()].some((row) => num(row["ok"]) !== 1);
+
+const hasBlankHealthCell = (args: HealthKeyArgs): boolean =>
+  args.selected.some(
+    (harness) =>
+      !args.coverageByHarness.get(harness)?.total ||
+      !args.parityByHarness.has(harness),
+  );
+
+const criticalKeyLabel = (args: HealthKeyArgs): string => {
+  const hasCov = hasCoverageOrFreshnessCritical(args);
+  const hasSan = args.sanitizationViolations > 0;
+  if (hasCov && hasSan) {
+    return "Unexplained foreign rows or all-time sanitization violation";
+  }
+  if (hasSan) return "Sanitization violation (all-time stored rows)";
+  return "Unexplained foreign rows or missing facts";
+};
+
+function buildHealthKeyItems(args: HealthKeyArgs) {
+  const items: { glyph: string; swatch: string; label: string }[] = [];
+  if (hasHealthyHealthMark(args)) {
+    items.push({
+      glyph: "✓",
+      swatch: "var(--color-status-healthy)",
+      label: "Healthy",
+    });
+  }
+  if (hasCoverageOrFreshnessCritical(args) || args.sanitizationViolations > 0) {
+    items.push({
+      glyph: "✕",
+      swatch: "var(--color-status-stray-unexplained)",
+      label: criticalKeyLabel(args),
+    });
+  }
+  if (hasMismatchHealthMark(args)) {
+    items.push({
+      glyph: "!",
+      swatch: "var(--color-status-possible-break)",
+      label: "Parity mismatch (raw source vs facts counts differ)",
+    });
+  }
+  if (hasBlankHealthCell(args)) {
+    items.push({
+      glyph: "—",
+      swatch: "var(--color-muted)",
+      label: "No rows or idle in check window",
+    });
+  }
+  return items;
+}
+
+function buildHostParityRows(rows: Row[]): TrackedBarRow[] {
+  return rows
+    .filter((row) => String(row["harness"] ?? "") !== "")
+    .map((row) => {
+      const harness = String(row["harness"]);
+      const rate = maybe(row["fill_rate"]);
+      const calls = num(row["calls"]);
+      const withHost = num(row["with_host"]);
+      const distinctHosts = num(row["distinct_hosts"]);
+      return {
+        key: harness,
+        label: <HarnessName value={harness} />,
+        bars: [
+          {
+            value: rate,
+            max: 100,
+            color: CHART_SERIES[0],
+            label: fmtPct(rate),
+            title: `${fmtCount(withHost)} / ${fmtCount(calls)} tool calls carry host attribution`,
+          },
+        ],
+        columns: [
+          `${fmtCount(withHost)} / ${fmtCount(calls)}`,
+          plural(distinctHosts, "host"),
+        ],
+        detail: [
+          { label: "Fill rate", value: fmtPct(rate) },
+          { label: "Calls with host", value: fmtCount(withHost) },
+          { label: "Total tool calls", value: fmtCount(calls) },
+          { label: "Distinct hosts", value: fmtCount(distinctHosts) },
+        ],
+      };
+    });
+}
+
+function SanitizationDetail({
+  violations,
+  rows,
+  forbiddenKeys,
+  longStatus,
+  homePaths,
+}: {
+  violations: number;
+  rows: number;
+  forbiddenKeys: number;
+  longStatus: number;
+  homePaths: number;
+}) {
+  const hasBreakdown = forbiddenKeys + longStatus + homePaths > 0;
   return (
-    <details className="disclosure-band">
-      <summary>
-        Registry lists: stray and unrouted rows, excluded signals, signals
-        hidden on this machine
-      </summary>
-      <div className="grid">
-        <Panel
-          title="Stray and unrouted rows"
-          subtitle="Registered strays, then rows no route claims (not used by any signal)"
-          signals={["pipeline.coverage"]}
-          source="unrouted"
-          span={12}
-        >
-          <DataTable
-            columns={[
-              {
-                key: "harness",
-                label: "Harness",
-                render: (row) => <HarnessName value={row["harness"]} />,
-              },
-              {
-                key: "source",
-                label: "Source",
-                render: (row) => sentenceCase(String(row["source"] ?? "")),
-              },
-              { key: "reason", label: "Explanation" },
-            ]}
-            rows={data["strays"] ?? []}
-            label="Stray and unrouted rows: registered strays"
-          />
-          <DataTable
-            columns={[
-              {
-                key: "harness",
-                label: "Harness",
-                render: (row) =>
-                  row["harness"] ? (
-                    <HarnessName value={row["harness"]} />
-                  ) : (
-                    "Unresolved hook"
-                  ),
-              },
-              {
-                key: "source",
-                label: "Source",
-                render: (row) => sentenceCase(String(row["source"] ?? "")),
-              },
-              {
-                key: "name",
-                label: "Span or event",
-                render: (row) => String(row["name"]) || "(no event name)",
-              },
-              { key: "n", label: "Rows", numeric: true },
-            ]}
-            rows={data["unrouted"] ?? []}
-            total={num(data["unrouted_summary"]?.[0]?.["names"])}
-            empty="Every row is claimed by a route or a registered stray."
-          />
-        </Panel>
-        <Panel
-          title="Excluded signals"
-          subtitle="Signals left off the dashboard because no harness produces them, natively or through an activity hook"
-          signals={["pipeline.coverage"]}
-          span={12}
-        >
-          <DataTable
-            columns={[
-              { key: "title", label: "Signal" },
-              {
-                key: "view",
-                label: "View",
-                render: (row) => <SignalView view={String(row["view"])} />,
-              },
-              { key: "missing", label: "Missing for" },
-              { key: "reason", label: "Reason" },
-            ]}
-            rows={data["exclusions"] ?? []}
-            empty="No signal is excluded: some harness produces every signal."
-          />
-        </Panel>
-        <Panel
-          title="Signals hidden on this machine"
-          subtitle="An enabled harness does not emit them, so their panels are not shown here; a machine without that harness shows them"
-          signals={["pipeline.coverage"]}
-          span={12}
-        >
-          <DataTable
-            columns={[
-              { key: "title", label: "Signal" },
-              {
-                key: "view",
-                label: "View",
-                render: (row) => <SignalView view={String(row["view"])} />,
-              },
-              { key: "missing", label: "Not emitted by" },
-              { key: "note", label: "Why" },
-            ]}
-            rows={data["hidden"] ?? []}
-            empty="No signal is hidden: every enabled harness reaches every signal."
-          />
-        </Panel>
+    <span className="session-link-wrap">
+      <span>
+        <HealthMark kind={violations === 0 ? "healthy" : "unexplained"} />{" "}
+        {plural(violations, "violation")} of {fmtCount(rows)} stored rows
+        {hasBreakdown
+          ? ` (${fmtCount(forbiddenKeys)} dropped keys · ${fmtCount(longStatus)} text > 160 chars · ${fmtCount(homePaths)} home paths)`
+          : ""}
+      </span>
+      <InfoPopover label="About sanitization violations">
+        <div className="verdict-gate-note">
+          <p>
+            Violations sum three all-time checks across stored facts tables:
+          </p>
+          <p>
+            <strong>Dropped keys</strong>: {fmtCount(forbiddenKeys)} ·{" "}
+            <strong>Text &gt; 160 chars</strong>: {fmtCount(longStatus)} ·{" "}
+            <strong>Home paths</strong>: {fmtCount(homePaths)}.
+          </p>
+          <p>
+            Open <strong>Registry exceptions</strong> below for per-table
+            counts.
+          </p>
+        </div>
+      </InfoPopover>
+    </span>
+  );
+}
+
+function SystemChecksList({
+  loadersOk,
+  loadersTotal,
+  loadersFailing,
+  spools,
+  sanitizationAll,
+}: {
+  loadersOk: number;
+  loadersTotal: number;
+  loadersFailing: number;
+  spools: SpoolSummaryInfo;
+  sanitizationAll: Row;
+}) {
+  return (
+    <dl className="head-context">
+      <div className="head-context-row">
+        <dt>Loaders (Current)</dt>
+        <dd>
+          <HealthMark kind={loadersFailing === 0 ? "healthy" : "mismatch"} />{" "}
+          {fmtCount(loadersOk)} of {fmtCount(loadersTotal)} on schedule
+          {loadersFailing > 0
+            ? ` (${fmtCount(loadersFailing)} stale or failing)`
+            : ""}
+        </dd>
       </div>
+      <div className="head-context-row">
+        <dt>Hook spools (Current)</dt>
+        <dd>
+          <HealthMark kind={spools.healthy ? "healthy" : "mismatch"} />{" "}
+          {plural(spools.reporting, "spool reporting host")}
+          {spools.unknown > 0 ? `, ${fmtCount(spools.unknown)} unknown` : ""}
+        </dd>
+      </div>
+      <div className="head-context-row">
+        <dt>Max heartbeat age</dt>
+        <dd>
+          {spools.maxAge === null
+            ? "—"
+            : `${fmtLag(spools.maxAge)} (oldest reporting host)`}
+        </dd>
+      </div>
+      <div className="head-context-row">
+        <dt>Pending events</dt>
+        <dd>{plural(spools.pending, "event")} queued across reporting hosts</dd>
+      </div>
+      <div className="head-context-row">
+        <dt>Rejected events</dt>
+        <dd>
+          {plural(spools.rejected, "event")} rejected across reporting hosts
+        </dd>
+      </div>
+      <div className="head-context-row">
+        <dt>Sanitization (All-time)</dt>
+        <dd>
+          <SanitizationDetail
+            violations={num(sanitizationAll["violations"])}
+            rows={num(sanitizationAll["rows"])}
+            forbiddenKeys={num(sanitizationAll["forbidden_keys"])}
+            longStatus={num(sanitizationAll["long_status"])}
+            homePaths={num(sanitizationAll["home_paths"])}
+          />
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function CoverageHealthCell({
+  harness,
+  stat,
+}: {
+  harness: Harness;
+  stat: HarnessCoverageStat | undefined;
+}) {
+  if (!stat || stat.total === 0) {
+    return (
+      <td>
+        <span className="muted-rate">—</span>
+      </td>
+    );
+  }
+  const bad = stat.unexplained > 0;
+  return (
+    <td>
+      <details className="cell-detail">
+        <summary
+          aria-label={`${HARNESS_LABEL[harness]} coverage: ${bad ? "unexplained foreign rows" : "healthy"}`}
+        >
+          <HealthMark kind={bad ? "unexplained" : "healthy"} />
+        </summary>
+        <dl className="turn-node-dl">
+          <dt>Healthy</dt>
+          <dd>
+            {fmtCount(stat.healthy)} / {fmtCount(stat.total)}
+          </dd>
+          <dt>Unexplained</dt>
+          <dd>{fmtCount(stat.unexplained)}</dd>
+        </dl>
+        <ViewLink view="pipeline/coverage" filterPatch={{ harness }}>
+          Open {HARNESS_LABEL[harness]} Coverage grid →
+        </ViewLink>
+      </details>
+    </td>
+  );
+}
+
+function ParityHealthCell({
+  harness,
+  row,
+  parityWindow,
+}: {
+  harness: Harness;
+  row: Row | undefined;
+  parityWindow: string;
+}) {
+  if (!row) {
+    return (
+      <td>
+        <span className="muted-rate">—</span>
+      </td>
+    );
+  }
+  const ok = num(row["ok"]) === 1;
+  const rawInput = num(row["raw_input"]);
+  const factInput = num(row["fact_input"]);
+  const deltaPct = rawInput > 0 ? ((factInput - rawInput) / rawInput) * 100 : 0;
+  const signedDelta = `${deltaPct >= 0 ? "+" : ""}${deltaPct.toFixed(1)}% input tokens`;
+  return (
+    <td>
+      <details className="cell-detail">
+        <summary
+          aria-label={`${HARNESS_LABEL[harness]} source parity: ${ok ? "healthy" : "parity mismatch"}`}
+        >
+          <HealthMark kind={ok ? "healthy" : "mismatch"} />
+        </summary>
+        <dl className="turn-node-dl">
+          <dt>State</dt>
+          <dd>
+            {ok
+              ? "Healthy"
+              : "Parity mismatch (source and facts counts differ)"}
+          </dd>
+          <dt>Operations</dt>
+          <dd>
+            {fmtCount(num(row["fact_operations"]))} of{" "}
+            {fmtCount(num(row["raw_operations"]))}
+          </dd>
+          <dt>Input delta</dt>
+          <dd>{signedDelta}</dd>
+          <dt>Window</dt>
+          <dd>{parityWindow}</dd>
+        </dl>
+      </details>
+    </td>
+  );
+}
+
+function FactLagHealthCell({
+  harness,
+  entry,
+}: {
+  harness: Harness;
+  entry: HarnessFreshnessStat | undefined;
+}) {
+  if (!entry) {
+    return (
+      <td aria-label="No active rows in 24h" title="No active rows in 24h" />
+    );
+  }
+  const lagText = entry.missing > 0 ? "no facts" : fmtLag(entry.maxLag);
+  return (
+    <td>
+      <details className="cell-detail">
+        <summary aria-label={`${HARNESS_LABEL[harness]} fact lag: ${lagText}`}>
+          {entry.missing > 0 ? (
+            <span className="state-chip critical">
+              <b aria-hidden="true">✕</b>
+              no facts
+            </span>
+          ) : (
+            lagText
+          )}
+        </summary>
+        <dl className="turn-node-dl">
+          <dt>Lag</dt>
+          <dd>
+            {entry.missing > 0
+              ? "Missing facts"
+              : `${fmtCount(entry.maxLag)} seconds (${lagText}; max across active sources)`}
+          </dd>
+          <dt>Sources</dt>
+          <dd>{entry.sources.join(", ")}</dd>
+          <dt>Missing</dt>
+          <dd>{fmtCount(entry.missing)} missing-fact sources</dd>
+        </dl>
+      </details>
+    </td>
+  );
+}
+
+function PerHarnessHealthTable({
+  selected,
+  coverageByHarness,
+  parityByHarness,
+  freshnessByHarness,
+  parityWindow,
+}: {
+  selected: readonly Harness[];
+  coverageByHarness: Map<Harness, HarnessCoverageStat>;
+  parityByHarness: Map<Harness, Row>;
+  freshnessByHarness: Map<Harness, HarnessFreshnessStat>;
+  parityWindow: string;
+}) {
+  const checkRows = [
+    {
+      key: "coverage",
+      label: "Coverage cells (selected)",
+      cells: selected.map((harness) => (
+        <CoverageHealthCell
+          key={harness}
+          harness={harness}
+          stat={coverageByHarness.get(harness)}
+        />
+      )),
+    },
+    {
+      key: "parity",
+      label: "Source parity (7d)",
+      cells: selected.map((harness) => (
+        <ParityHealthCell
+          key={harness}
+          harness={harness}
+          row={parityByHarness.get(harness)}
+          parityWindow={parityWindow}
+        />
+      )),
+    },
+    {
+      key: "lag",
+      label: "Fact lag (24h)",
+      cells: selected.map((harness) => (
+        <FactLagHealthCell
+          key={harness}
+          harness={harness}
+          entry={freshnessByHarness.get(harness)}
+        />
+      )),
+    },
+  ];
+  return (
+    <div className="table-wrap no-scroll-trap">
+      <table role="grid" aria-label="Per-harness pipeline health checks">
+        <thead>
+          <tr>
+            <td className="matrix-row-label">Check</td>
+            {selected.map((harness) => (
+              <th scope="col" key={harness}>
+                <HarnessName value={harness} />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {checkRows.map((row) => (
+            <tr key={row.key}>
+              <td className="matrix-row-label">{row.label}</td>
+              {row.cells}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const hostParityScopeSuffix = (hostParityAll: Row): string =>
+  num(hostParityAll["calls"]) > 0
+    ? ` (overall ${fmtPct(maybe(hostParityAll["fill_rate"]))}, ${fmtCount(num(hostParityAll["with_host"]))} / ${fmtCount(num(hostParityAll["calls"]))} calls across ${plural(num(hostParityAll["distinct_hosts"]), "tool-call host")})`
+    : "";
+
+function HealthChecksMap({ data }: { data: Data }) {
+  const selected = useSelectedHarnesses();
+  const loaderSummary = firstRow(data, "loader_summary");
+  const loadersFailing = num(loaderSummary["failing"]);
+  const spools = summarizeSpools(data);
+  const sanitizationAll = sanitizationSummaryRow(data);
+  const sanitizationViolations = num(sanitizationAll["violations"]);
+  const parityWindow = String(
+    firstRow(data, "parity_summary")["window_label"] ?? "Trailing 7d",
+  );
+  const coverageByHarness = buildCoverageByHarness(
+    selected,
+    rowsOf(data, "coverage"),
+  );
+  const parityByHarness = buildParityByHarness(rowsOf(data, "parity"));
+  const freshnessByHarness = buildFreshnessByHarness(
+    selected,
+    rowsOf(data, "freshness"),
+  );
+  const keyItems = buildHealthKeyItems({
+    selected,
+    loadersFailing,
+    spoolHealthy: spools.healthy,
+    sanitizationViolations,
+    coverageByHarness,
+    parityByHarness,
+    freshnessByHarness,
+  });
+  const hostParityAll = allRow(data["host_parity"]);
+  const hostParityRows = buildHostParityRows(rowsOf(data, "host_parity"));
+
+  return (
+    <Section zone="map" dataQ="Q25" hideContributors>
+      <Panel
+        title="Pipeline health checks"
+        subtitle="System checks and per-harness coverage, source parity, freshness lag, and host attribution"
+        signals={[
+          "pipeline.loader_refresh",
+          "pipeline.coverage",
+          "pipeline.freshness",
+          "pipeline.parity",
+          "pipeline.sanitization",
+          "pipeline.host_parity",
+        ]}
+        source={[
+          "loaders",
+          "loader_summary",
+          "spool_status",
+          "sanitization",
+          "coverage",
+          "parity",
+          "freshness",
+          "host_parity",
+        ]}
+        span={12}
+        zone="map"
+        dataQ="Q25"
+        hideContributors
+        infoExtra={
+          <>
+            <p>
+              <strong>Source parity</strong> compares raw SigNoz operation and
+              token totals against loaded facts over the trailing 7 days.
+            </p>
+            <p>
+              <strong>Fact lag</strong> measures the maximum gap between the
+              latest raw SigNoz timestamp and the latest facts row across active
+              sources in the last 24 hours; blank cells indicate no activity in
+              that window.
+            </p>
+            <p>
+              <strong>Sanitization</strong> checks all-time stored rows for
+              dropped forbidden keys, truncated status strings, or leaked home
+              paths.
+            </p>
+          </>
+        }
+      >
+        <KeyStrip items={keyItems} />
+
+        <p className="scope">System and host checks (not harness-filtered)</p>
+        <SystemChecksList
+          loadersOk={num(loaderSummary["ok"])}
+          loadersTotal={num(loaderSummary["total"])}
+          loadersFailing={loadersFailing}
+          spools={spools}
+          sanitizationAll={sanitizationAll}
+        />
+
+        <p className="scope">
+          Per-harness checks (blank Fact lag cell = no active rows in 24h)
+        </p>
+        <PerHarnessHealthTable
+          selected={selected}
+          coverageByHarness={coverageByHarness}
+          parityByHarness={parityByHarness}
+          freshnessByHarness={freshnessByHarness}
+          parityWindow={parityWindow}
+        />
+
+        <p className="scope">
+          Host parity: tool calls carrying host attribution
+          {hostParityScopeSuffix(hostParityAll)}
+        </p>
+        <KeyStrip
+          items={[
+            {
+              swatch: CHART_SERIES[0],
+              label: "Calls carrying host attribution",
+            },
+            {
+              swatch: "var(--color-raised)",
+              label: "Unfilled track: 0..100% scale",
+            },
+          ]}
+        />
+        <TrackedBarList
+          labelHeader="Harness"
+          barHeaders={["Host parity share"]}
+          columnHeaders={["With host / calls", "Hosts"]}
+          rows={hostParityRows}
+          empty="No host parity rows in the selected range."
+        />
+      </Panel>
+    </Section>
+  );
+}
+
+const formatJudgmentMean = (row: Row): string => {
+  const avg = maybe(row["avg_confidence_or_score"]);
+  if (avg === null) return "—";
+  const primitive = String(row["primitive"] ?? "");
+  const judgment = String(row["judgment"] ?? "");
+  if (primitive === "noul") return `${fmtDecimal(avg)} (0..1 prob)`;
+  if (primitive === "choice" || judgment === "sentiment") {
+    return `${fmtDecimal(avg)} (0..1 conf)`;
+  }
+  return `${fmtDecimal(avg)} / 2 score`;
+};
+
+function JevSections({ data }: { data: Data }) {
+  const jev = data["jev_decisions"]?.[0] ?? {};
+  const calls = num(jev["calls"]);
+  const attempts = num(jev["attempts"]);
+  const failed = num(jev["failed"]);
+  const v2Rows = num(jev["v2_rows"]);
+  const v1Rows = num(jev["v1_rows"]);
+  const totalRubricRows = v2Rows + v1Rows;
+  const modernShare =
+    totalRubricRows > 0 ? (100 * v2Rows) / totalRubricRows : null;
+  const failures = data["jev_failures"] ?? [];
+
+  const sortedJudgments = [...(data["jev_judgments"] ?? [])].toSorted(
+    (a, b) =>
+      (maybe(b["trigger_rate"]) ?? -1) - (maybe(a["trigger_rate"]) ?? -1) ||
+      jevJudgmentLabel(a["judgment"]).localeCompare(
+        jevJudgmentLabel(b["judgment"]),
+      ),
+  );
+
+  const judgmentBarRows: TrackedBarRow[] = sortedJudgments.map((row) => {
+    const key = String(row["judgment"] ?? "");
+    const rate = maybe(row["trigger_rate"]);
+    const cases = num(row["cases"]);
+    const triggered = num(row["triggered_or_populated"]);
+    const baseUnit = CORRECTION_SCOPED_JUDGMENTS.has(key)
+      ? "corrections"
+      : "prompts";
+    return {
+      key,
+      label: jevJudgmentLabel(key),
+      bars: [
+        {
+          value: rate,
+          max: 100,
+          color: CHART_SERIES[0],
+          label: fmtPct(rate),
+          title: `${fmtCount(triggered)} / ${fmtCount(cases)} ${baseUnit}`,
+        },
+      ],
+      columns: [
+        jevPrimitiveLabel(row["primitive"]),
+        `${fmtCount(cases)} ${baseUnit}`,
+        formatJudgmentMean(row),
+      ],
+      detail: [
+        {
+          label: "Fired or populated",
+          value: `${fmtCount(triggered)} / ${fmtCount(cases)} (${fmtPct(rate)})`,
+        },
+        { label: "Attempts", value: fmtCount(num(row["attempts"])) },
+        { label: "Modern cases", value: fmtCount(num(row["v2_cases"])) },
+        { label: "Failed cases", value: fmtCount(num(row["failed_cases"])) },
+      ],
+    };
+  });
+
+  return (
+    <>
+      <Section
+        title="Jev prompt classification"
+        zone="summary"
+        dataQ="Q26"
+        hideContributors
+      >
+        <Panel
+          title="Jev decisions"
+          subtitle="Classification call volume, retry overhead, spend, and latency"
+          signals={["pipeline.jev_decisions"]}
+          source="jev_decisions"
+          span={6}
+          zone="summary"
+          dataQ="Q26"
+          hideContributors
+        >
+          <dl className="head-context">
+            <div className="head-context-row">
+              <dt>Calls</dt>
+              <dd>{fmtCount(calls)}</dd>
+            </div>
+            <div className="head-context-row">
+              <dt>Attempts</dt>
+              <dd>{fmtCount(attempts)}</dd>
+            </div>
+            <div className="head-context-row">
+              <dt>Retry rate</dt>
+              <dd>{fmtPct(maybe(jev["retry_rate"]))}</dd>
+            </div>
+            <div className="head-context-row">
+              <dt>Decision spend</dt>
+              <dd>{fmtUsd(maybe(jev["cost_usd"]))} USD</dd>
+            </div>
+            <div className="head-context-row">
+              <dt>Median latency</dt>
+              <dd>{fmtLatencyMs(maybe(jev["p50_latency_ms"]))}</dd>
+            </div>
+            <div className="head-context-row">
+              <dt>Tail latency</dt>
+              <dd>P95 {fmtLatencyMs(maybe(jev["p95_latency_ms"]))}</dd>
+            </div>
+          </dl>
+        </Panel>
+
+        <Panel
+          title="Jev failure and rubric audit"
+          subtitle="Failed classifications and modern versus legacy rubric coverage"
+          signals={["pipeline.jev_decisions"]}
+          source={["jev_decisions", "jev_failures"]}
+          span={6}
+          zone="next"
+          dataQ="Q26"
+          hideContributors
+        >
+          <dl className="head-context">
+            <div className="head-context-row">
+              <dt>Failed rows</dt>
+              <dd>{fmtCount(failed)} in scope</dd>
+            </div>
+            <div className="head-context-row">
+              <dt>Rubric version mix</dt>
+              <dd>
+                {modernShare === null
+                  ? "—"
+                  : `${fmtPct(modernShare, 0)} modern (${fmtCount(v1Rows)} legacy)`}
+              </dd>
+            </div>
+            <div className="head-context-row">
+              <dt>Rubric versions</dt>
+              <dd>{fmtCount(num(jev["question_versions"]))}</dd>
+            </div>
+          </dl>
+          {failures.length > 0 && (
+            <DataTable
+              columns={JEV_FAILURE_COLUMNS}
+              rows={failures}
+              label="Jev failure reasons"
+            />
+          )}
+        </Panel>
+      </Section>
+
+      <Section zone="jev-judgments" dataQ="Q26" hideContributors>
+        <Panel
+          id="jev-judgments"
+          title="Jev judgment breakdown"
+          subtitle="All prompt judgments across binary, choice, and score primitives"
+          signals={["pipeline.jev_decisions"]}
+          source="jev_judgments"
+          span={12}
+          zone="jev-judgments"
+          dataQ="Q26"
+          hideContributors
+          infoExtra={
+            <>
+              <p>
+                <strong>Binary</strong> judgments emit a 0..1 probability and
+                count as fired at &gt;= 0.5.
+              </p>
+              <p>
+                <strong>Choice</strong> judgments select a category with an
+                optional 0..1 confidence (— when the rubric emits no confidence
+                score).
+              </p>
+              <p>
+                <strong>Score</strong> judgments emit a rubric score on a 0..2
+                scale (Sentiment reports 0..1 confidence).
+              </p>
+            </>
+          }
+        >
+          <KeyStrip
+            items={[
+              {
+                swatch: CHART_SERIES[0],
+                label:
+                  "Fired or populated rate (Binary: probability >= 0.5 fires; Choice/Score: populated share)",
+              },
+              {
+                swatch: "var(--color-raised)",
+                label: "Unfilled track: 0..100% scale",
+              },
+              {
+                glyph: "—",
+                swatch: "var(--color-muted)",
+                label: "No numeric mean emitted for choice judgment",
+              },
+            ]}
+          />
+          <TrackedBarList
+            labelHeader="Judgment"
+            barHeaders={["Fired or populated"]}
+            columnHeaders={["Primitive", "Base", "Mean conf / prob / score"]}
+            rows={judgmentBarRows}
+            empty="No Jev judgment evaluations in the selected range."
+          />
+        </Panel>
+      </Section>
+    </>
+  );
+}
+
+function LookupFold({
+  summary,
+  count,
+  countLabel,
+  dataQ,
+  children,
+}: {
+  summary: string;
+  count: number;
+  countLabel?: string;
+  dataQ: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className="l2-fold" data-q={dataQ}>
+      <summary>
+        <span>{summary}</span>
+        <span className="fold-count">{countLabel ?? plural(count, "row")}</span>
+      </summary>
+      <div className="l2-fold-body">{children}</div>
     </details>
   );
 }
 
+function RegistryExceptionsFold({ data }: { data: Data }) {
+  const sanitizationRows = rowsOf(data, "sanitization").filter(
+    (row) => row["source"] !== "",
+  );
+  const strayRows = rowsOf(data, "strays");
+  const unroutedRows = rowsOf(data, "unrouted");
+  const exclusionRows = rowsOf(data, "exclusions");
+  const hiddenRows = rowsOf(data, "hidden");
+  const totalCount =
+    sanitizationRows.length +
+    strayRows.length +
+    unroutedRows.length +
+    exclusionRows.length +
+    hiddenRows.length;
+  return (
+    <LookupFold
+      summary="Registry exceptions"
+      count={totalCount}
+      dataQ="Q25 Q27"
+    >
+      <p className="scope">Sanitization breakdown by stored table</p>
+      <DataTable
+        columns={SANITIZATION_COLUMNS}
+        rows={sanitizationRows}
+        empty="No sanitization rows."
+        label="Sanitization"
+      />
+      <p className="scope">Registered strays</p>
+      <DataTable
+        columns={STRAY_COLUMNS}
+        rows={strayRows}
+        empty="No registered strays."
+        label="Registered strays"
+      />
+      <p className="scope">Unrouted rows</p>
+      <DataTable
+        columns={UNROUTED_COLUMNS}
+        rows={unroutedRows}
+        total={num(firstRow(data, "unrouted_summary")["names"])}
+        empty="Every row is claimed by a route or a registered stray."
+        label="Unrouted rows"
+      />
+      <p className="scope">Excluded signals</p>
+      <DataTable
+        columns={EXCLUSION_COLUMNS}
+        rows={exclusionRows}
+        empty="No signal is excluded: some harness produces every signal."
+        label="Excluded signals"
+      />
+      <p className="scope">Signals hidden on this machine</p>
+      <DataTable
+        columns={HIDDEN_COLUMNS}
+        rows={hiddenRows}
+        empty="No signal is hidden: every enabled harness reaches every signal."
+        label="Signals hidden on this machine"
+      />
+    </LookupFold>
+  );
+}
+
+function ParityLookupSection({ data }: { data: Data }) {
+  const loaders = rowsOf(data, "loaders");
+  const spools = rowsOf(data, "spool_status");
+  const freshness = rowsOf(data, "freshness");
+  const parity = rowsOf(data, "parity");
+  const recombination = rowsOf(data, "recombination");
+  const hostParity = rowsOf(data, "host_parity");
+  const hookOtel = rowsOf(data, "hook_otel_parity");
+  const outputLen = rowsOf(data, "output_length_parity");
+  const sidecarJudges = rowsOf(data, "sidecar_judges");
+  const probeRuns = rowsOf(data, "probe_runs");
+
+  return (
+    <Section
+      title="Pipeline telemetry lookup"
+      zone="parity-l2"
+      dataQ="Q25 Q27"
+      hideContributors
+    >
+      <div
+        style={{ gridColumn: "span 12" }}
+        data-zone="parity-l2"
+        data-q="Q25 Q27"
+      >
+        <LookupFold summary="Loaders" count={loaders.length} dataQ="Q25">
+          <div id="loader-refresh">
+            <DataTable
+              columns={LOADER_COLUMNS}
+              rows={loaders}
+              empty="No loader reported."
+              label="Loaders"
+            />
+          </div>
+        </LookupFold>
+
+        <LookupFold summary="Hook spools" count={spools.length} dataQ="Q25">
+          <DataTable
+            columns={SPOOL_COLUMNS}
+            rows={spools}
+            empty="No host reported a spool status."
+            label="Hook spools"
+          />
+        </LookupFold>
+
+        <LookupFold
+          summary="Fact freshness"
+          count={freshness.length}
+          dataQ="Q25"
+        >
+          <DataTable
+            columns={FRESHNESS_COLUMNS}
+            rows={freshness}
+            empty="No harness produced rows in the last day."
+            label="Fact freshness"
+          />
+        </LookupFold>
+
+        <LookupFold
+          summary="Source parity"
+          count={parity.length + recombination.length}
+          countLabel={`${plural(parity.length, "harness")}, ${plural(recombination.length, "check")}`}
+          dataQ="Q25 Q27"
+        >
+          <DataTable
+            columns={SOURCE_PARITY_COLUMNS}
+            rows={parity}
+            empty="No source parity rows in the selected range."
+            label="Source parity"
+          />
+          <p className="scope">
+            All = Σ harnesses (direct All aggregate versus sum of per-harness
+            aggregates; ignores the harness filter)
+          </p>
+          <DataTable
+            columns={RECOMBINATION_COLUMNS}
+            rows={recombination}
+            empty="No recombination checks in the selected range."
+            label="Recombination parity"
+          />
+        </LookupFold>
+
+        <LookupFold summary="Host parity" count={hostParity.length} dataQ="Q27">
+          <DataTable
+            columns={HOST_PARITY_COLUMNS}
+            rows={hostParity}
+            empty="No host parity rows in the selected range."
+            label="Host parity"
+          />
+        </LookupFold>
+
+        <LookupFold
+          summary="Hook vs OpenTelemetry parity"
+          count={hookOtel.length}
+          dataQ="Q27"
+        >
+          <p className="scope">
+            Compares sessions observed via activity hooks against sessions
+            captured via OpenTelemetry telemetry.
+          </p>
+          <DataTable
+            columns={HOOK_OTEL_PARITY_COLUMNS}
+            rows={hookOtel}
+            empty="No hook or OpenTelemetry session rows in the selected range."
+            label="Hook-OTel parity"
+          />
+        </LookupFold>
+
+        <LookupFold
+          summary="Output length parity"
+          count={outputLen.length}
+          dataQ="Q27"
+        >
+          <DataTable
+            columns={OUTPUT_LENGTH_PARITY_COLUMNS}
+            rows={outputLen}
+            empty="No tool call output-length rows in the selected range."
+            label="Output length parity"
+          />
+        </LookupFold>
+
+        <LookupFold
+          summary="Sidecar judges"
+          count={sidecarJudges.length}
+          dataQ="Q27"
+        >
+          <DataTable
+            columns={SIDECAR_JUDGE_COLUMNS}
+            rows={sidecarJudges}
+            empty="No sidecar judge calls in the selected range."
+            label="Sidecar judges"
+          />
+        </LookupFold>
+
+        <LookupFold
+          summary="Canary probes"
+          count={probeRuns.length}
+          dataQ="Q27"
+        >
+          <DataTable
+            columns={PROBE_RUN_COLUMNS}
+            rows={probeRuns}
+            empty="No probe runs in the selected range."
+            label="Canary probes"
+          />
+        </LookupFold>
+
+        <RegistryExceptionsFold data={data} />
+      </div>
+    </Section>
+  );
+}
+
 export function Pipeline({ data }: { data: Data }) {
+  const status = buildStatusHeadline(data);
   return (
     <>
-      <GlanceBand data={data} />
-      <FreshnessBand data={data} />
-      <JevBand data={data} />
-      <JudgesProbesHostBand data={data} />
-      <Section title="Is it complete and correct?" zone="detail">
-        <DailyPanel data={data} />
-        <CoverageSummary
-          data={data}
-          span={4}
-          linked
-          signals={["pipeline.coverage"]}
-        />
-        <ChecksPanels data={data} />
-      </Section>
-      <RegistryLists data={data} />
+      <div
+        className={`verdict-banner verdict-${status.tone}`}
+        data-zone="head"
+        data-q="Q25"
+        role="status"
+      >
+        <div className="verdict-main">
+          <span className="verdict-badge" data-state={status.tone}>
+            <b aria-hidden="true">{status.mark}</b>
+            {status.label}
+          </span>
+          <p className="verdict-headline">{status.headline}</p>
+        </div>
+      </div>
+      <HealthChecksMap data={data} />
+      <JevSections data={data} />
+      <ParityLookupSection data={data} />
     </>
   );
 }

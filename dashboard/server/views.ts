@@ -33,7 +33,6 @@ const MODEL_CALLS_TABLE = "introspection.model_calls_snapshot";
 const MODEL_CALL_ATTEMPTS_TABLE = "introspection.model_call_attempts_snapshot";
 const TASK_DIAGNOSTICS_TABLE = "introspection.task_diagnostics_snapshot";
 const DAILY_ANCHOR_ROLLUPS_TABLE = "introspection.daily_anchor_rollups";
-const INSTRUCTION_LOADS_TABLE = "introspection.instruction_loads";
 const HOOK_EXECUTIONS_TABLE = "introspection.hook_executions";
 const DELEGATION_TOPOLOGY_TABLE = "introspection.delegation_topology";
 const PROBE_RUNS_TABLE = "introspection.probe_runs";
@@ -679,6 +678,15 @@ SELECT
 FROM scored AS s
 ORDER BY ${orderRank(TREND_ORDER, "trend_state")}, s.tasks DESC, s.project_bucket ASC`;
 
+const themeDenUnit = (denExpr: string): string => {
+  if (denExpr.includes("tool_calls")) return "tool calls";
+  if (denExpr.includes("corrected_next_den")) return "labelled prompts";
+  if (denExpr.includes("corrected_next_tasks")) return "corrected tasks";
+  if (denExpr.includes("delegated_tasks")) return "delegated tasks";
+  if (denExpr.includes("cost_usd")) return "USD";
+  return "tasks";
+};
+
 const themeHealthBranch = (
   spec: ThemeTrendSpec,
   numCol: string,
@@ -689,6 +697,7 @@ const themeHealthBranch = (
             '${escapeClickHouseString(spec.themeLabel)}' AS theme_label,
             '${spec.metric}' AS metric,
             '${escapeClickHouseString(spec.metricLabel)}' AS metric_label,
+            '${themeDenUnit(spec.denExpr)}' AS den_unit,
             toUInt64(count()) AS active_days,
             toUInt64(countIf(w.window_bucket = 'recent')) AS recent_active_days,
             toUInt64(countIf(w.window_bucket = 'prior')) AS prior_active_days,
@@ -759,12 +768,17 @@ ${ae19WindowCte(windowMode)},
             a.theme_label AS theme_label,
             a.metric AS metric,
             a.metric_label AS metric_label,
+            a.den_unit AS den_unit,
             a.active_days AS active_days,
             a.recent_active_days AS recent_active_days,
             a.prior_active_days AS prior_active_days,
             a.tasks AS tasks,
             a.recent_tasks AS recent_tasks,
             a.prior_tasks AS prior_tasks,
+            a.recent_num AS recent_num,
+            a.recent_den AS recent_den,
+            a.prior_num AS prior_num,
+            a.prior_den AS prior_den,
             if(a.recent_den > 0, toNullable(a.recent_num / a.recent_den), CAST(NULL, 'Nullable(Float64)')) AS recent_rate,
             if(a.prior_den > 0, toNullable(a.prior_num / a.prior_den), CAST(NULL, 'Nullable(Float64)')) AS prior_rate,
             if(
@@ -785,6 +799,7 @@ SELECT
     s.theme_label AS theme_label,
     s.metric AS metric,
     s.metric_label AS metric_label,
+    s.den_unit AS den_unit,
     toLowCardinality('${windowMode === "active" ? "active_days" : "calendar"}') AS window_mode,
     s.active_days AS active_days,
     s.recent_active_days AS recent_active_days,
@@ -792,6 +807,10 @@ SELECT
     s.tasks AS tasks,
     s.recent_tasks AS recent_tasks,
     s.prior_tasks AS prior_tasks,
+    s.recent_num AS recent_num,
+    s.recent_den AS recent_den,
+    s.prior_num AS prior_num,
+    s.prior_den AS prior_den,
     s.recent_rate * 100.0 AS recent_rate,
     s.prior_rate * 100.0 AS prior_rate,
     s.rate_ratio AS rate_ratio,
@@ -890,6 +909,8 @@ ${ae19WindowCte(windowMode)},
             a.tasks AS tasks,
             a.recent_tasks AS recent_tasks,
             a.prior_tasks AS prior_tasks,
+            a.recent_den AS recent_den,
+            a.prior_den AS prior_den,
             if(a.recent_den > 0, toNullable(a.recent_num / a.recent_den), CAST(NULL, 'Nullable(Float64)')) AS recent_rate,
             if(a.prior_den > 0, toNullable(a.prior_num / a.prior_den), CAST(NULL, 'Nullable(Float64)')) AS prior_rate,
             if(
@@ -917,6 +938,8 @@ SELECT
     s.tasks AS tasks,
     s.recent_tasks AS recent_tasks,
     s.prior_tasks AS prior_tasks,
+    s.recent_den AS recent_den,
+    s.prior_den AS prior_den,
     s.recent_rate * 100.0 AS recent_rate,
     s.prior_rate * 100.0 AS prior_rate,
     s.rate_ratio AS rate_ratio,
@@ -995,6 +1018,79 @@ GROUP BY d.harness, d.session_id`;
 const COMPACTION_ROLLUP_COLS = `toUInt64(sum(r.compaction_count)) AS total_compactions,
     toUInt64(greatest(0, toInt64(sum(r.compaction_count)) - toInt64(sum(r.inferred_compaction_count)))) AS explicit_compactions,
     toUInt64(sum(r.inferred_compaction_count)) AS inferred_compactions`;
+
+const INSTRUCTION_LOADS_CTE = `instruction_session_buckets AS (
+    SELECT td.harness AS harness, td.session_id AS session_id,
+        argMax(td.project_bucket, td.start_ts) AS project_bucket,
+        argMax(td.bucket_class, td.start_ts) AS bucket_class
+    FROM ${TASK_DIAGNOSTICS_TABLE} AS td
+    WHERE td.start_ts >= ${START} - INTERVAL 1 DAY AND td.start_ts < ${END} + INTERVAL 1 DAY
+        AND td.session_id != '' AND td.project_bucket != ''
+    GROUP BY td.harness, td.session_id
+),
+instruction_events AS (
+    SELECT l.harness AS harness, l.session_id AS session_id, l.ts AS ts,
+        toLowCardinality(if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')) AS project_bucket,
+        toLowCardinality(if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')) AS bucket_class,
+        l.load_kind AS load_kind, l.target_name AS target_name, l.context_chars AS context_chars
+    FROM (
+        SELECT harness,
+            coalesce(nullIf(attrs_string['session.id'], ''), nullIf(attrs_string['conversation.id'], ''), nullIf(attrs_string['gen_ai.conversation.id'], ''), attrs_string['thread.id']) AS session_id,
+            ts,
+            toLowCardinality(multiIf(
+                event_name IN ('skill_activated', 'codex.skill_invocation'), 'skill',
+                event_name = 'plugin_loaded', 'plugin',
+                'hook_context'
+            )) AS load_kind,
+            coalesce(nullIf(attrs_string['skill_name'], ''), nullIf(attrs_string['skill.name'], ''), nullIf(attrs_string['skill'], ''), nullIf(attrs_string['plugin_name'], ''), nullIf(attrs_string['plugin.name'], ''), nullIf(attrs_string['plugin'], ''), nullIf(attrs_string['hook_name'], ''), nullIf(attrs_string['hook.name'], ''), nullIf(attrs_string['hook_event'], ''), nullIf(attrs_string['name'], ''), toString(event_name)) AS target_name,
+            toUInt64(greatest(0.0,
+                if(mapContains(attrs_number, 'additional_context_chars'), attrs_number['additional_context_chars'], toFloat64OrZero(attrs_string['additional_context_chars']))
+                + if(mapContains(attrs_number, 'system_message_chars'), attrs_number['system_message_chars'], toFloat64OrZero(attrs_string['system_message_chars']))
+                + if(mapContains(attrs_number, 'context_chars'), attrs_number['context_chars'], toFloat64OrZero(attrs_string['context_chars']))
+            )) AS context_chars
+        FROM introspection.logs FINAL
+        WHERE ts >= ${START} AND ts < ${END} AND ${HARNESS_FILTER}
+            AND (
+                event_name IN ('skill_activated', 'codex.skill_invocation', 'plugin_loaded')
+                OR (
+                    event_name = 'hook_execution_complete'
+                    AND (
+                        if(mapContains(attrs_number, 'additional_context_chars'), attrs_number['additional_context_chars'], toFloat64OrZero(attrs_string['additional_context_chars'])) > 0
+                        OR if(mapContains(attrs_number, 'system_message_chars'), attrs_number['system_message_chars'], toFloat64OrZero(attrs_string['system_message_chars'])) > 0
+                    )
+                )
+            )
+        UNION ALL
+        SELECT harness,
+            coalesce(nullIf(attrs_string['gen_ai.conversation.id'], ''), nullIf(attrs_string['session.id'], ''), attrs_string['conversation.id']) AS session_id,
+            ts,
+            toLowCardinality('skill') AS load_kind,
+            attrs_string['skill'] AS target_name,
+            toUInt64(greatest(0.0, if(mapContains(attrs_number, 'context_chars'), attrs_number['context_chars'], toFloat64OrZero(attrs_string['context_chars'])))) AS context_chars
+        FROM introspection.spans FINAL
+        WHERE ts >= ${START} AND ts < ${END} AND ${HARNESS_FILTER}
+            AND harness = 'oh-my-pi' AND attrs_string['skill'] != ''
+    ) AS l
+    LEFT JOIN instruction_session_buckets AS sb ON sb.harness = l.harness AND sb.session_id = l.session_id
+    UNION ALL
+    SELECT tc.harness AS harness, tc.session_id AS session_id, tc.ts AS ts,
+        tc.project_bucket AS project_bucket, tc.bucket_class AS bucket_class,
+        toLowCardinality(multiIf(
+            match(target, '(?i)(^|/)SKILL\\\\.md$'), 'skill_doc',
+            match(target, '(?i)(^|/)AGENTS\\\\.md$'), 'agents_doc',
+            match(target, '(?i)(^|/)CLAUDE\\\\.md$'), 'claude_doc',
+            'reference_doc'
+        )) AS load_kind,
+        target AS target_name,
+        toUInt64(greatest(0.0, coalesce(tc.output_length, 0.0))) AS context_chars
+    FROM ${TOOL_CALLS_TABLE} AS tc
+    ARRAY JOIN tc.targets AS target
+    WHERE tc.ts >= ${START} AND tc.ts < ${END} AND ${harnessFilter("tc.harness")} AND ${bucketScope("tc")} AND tc.action_kind = 'explore_read'
+        AND (
+            match(target, '(?i)(^|/)(SKILL|AGENTS|CLAUDE)\\\\.md$')
+            OR match(target, '(?i)(^|/)references/.*\\\\.md$')
+        )
+)`;
 
 const STATIC_THEME_QUERIES: Record<ThemeViewId, ViewQueries> = {
   verification: {
@@ -1159,26 +1255,28 @@ WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.date
 HAVING tasks > 0 OR instruction_load_calls > 0
 ORDER BY r.date ASC`,
-    loads_by_kind: `SELECT harness, load_kind,
+    loads_by_kind: `WITH ${INSTRUCTION_LOADS_CTE}
+SELECT il.harness AS harness, il.load_kind AS load_kind,
     count() AS loads,
-    uniqExactIf(session_id, session_id != '') AS sessions,
-    uniqExactIf(target_name, target_name != '') AS unique_targets,
-    toUInt64(sum(context_chars)) AS context_chars
-FROM ${INSTRUCTION_LOADS_TABLE}
-WHERE ${inBucketWindow("ts")}
-GROUP BY harness, load_kind
+    uniqExactIf(il.session_id, il.session_id != '') AS sessions,
+    uniqExactIf(il.target_name, il.target_name != '') AS unique_targets,
+    toUInt64(sum(il.context_chars)) AS context_chars
+FROM instruction_events AS il
+WHERE ${bucketScope("il")}
+GROUP BY il.harness, il.load_kind
 ORDER BY loads DESC, harness, load_kind`,
-    top_targets: `SELECT load_kind, target_name,
+    top_targets: `WITH ${INSTRUCTION_LOADS_CTE}
+SELECT il.load_kind AS load_kind, il.target_name AS target_name,
     count() AS loads,
-    uniqExactIf(session_id, session_id != '') AS sessions,
-    arrayStringConcat(arraySort(groupUniqArray(harness)), ', ') AS harnesses,
-    toUInt64(sum(context_chars)) AS context_chars,
-    round(avg(context_chars), 1) AS avg_context_chars,
-    toString(max(ts)) AS last_seen,
+    uniqExactIf(il.session_id, il.session_id != '') AS sessions,
+    arrayStringConcat(arraySort(groupUniqArray(il.harness)), ', ') AS harnesses,
+    toUInt64(sum(il.context_chars)) AS context_chars,
+    round(avg(il.context_chars), 1) AS avg_context_chars,
+    toString(max(il.ts)) AS last_seen,
     count() OVER () AS total_rows
-FROM ${INSTRUCTION_LOADS_TABLE}
-WHERE ${inBucketWindow("ts")} AND target_name != ''
-GROUP BY load_kind, target_name
+FROM instruction_events AS il
+WHERE ${bucketScope("il")} AND il.target_name != ''
+GROUP BY il.load_kind, il.target_name
 ORDER BY loads DESC, context_chars DESC, target_name ASC
 LIMIT 30`,
     by_bucket: `SELECT r.project_bucket AS project_bucket, r.bucket_class AS bucket_class,
@@ -1513,17 +1611,17 @@ WHERE first_ts >= ${START} AND first_ts < ${END} AND ${HARNESS_FILTER} AND ${buc
 GROUP BY harness, project_bucket, bucket_class
 ORDER BY subagent_cost_usd DESC, delegation_calls DESC
 LIMIT 30`,
-    probe_summary: `SELECT harness, model,
+    probe_summary: `SELECT p.harness AS harness, p.model AS model,
     count() AS runs,
-    toUInt64(sum(passed)) AS passed,
-    toUInt64(countIf(passed = 0)) AS failed,
-    ${rateOf("passed", "runs")} AS pass_rate,
-    round(avg(score), 4) AS avg_score,
-    ${rateOf("sum(proactive_passed)", "runs")} AS proactive_pass_rate,
-    toString(max(ts)) AS last_run_at
-FROM ${PROBE_RUNS_TABLE} FINAL
-WHERE ${inWindow("ts")}
-GROUP BY harness, model
+    toUInt64(sum(p.passed)) AS passed,
+    toUInt64(countIf(p.passed = 0)) AS failed,
+    ${rateOf("toUInt64(sum(p.passed))", "count()")} AS pass_rate,
+    round(avg(p.score), 4) AS avg_score,
+    ${rateOf("sum(p.proactive_passed)", "count()")} AS proactive_pass_rate,
+    toString(max(p.ts)) AS last_run_at
+FROM ${PROBE_RUNS_TABLE} AS p FINAL
+WHERE p.ts >= ${START} AND p.ts < ${END} AND ${harnessFilter("p.harness")}
+GROUP BY p.harness, p.model
 ORDER BY last_run_at DESC, harness, model
 LIMIT 30`,
   },

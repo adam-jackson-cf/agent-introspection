@@ -1,8 +1,28 @@
-import { DailyChart, DataTable, TableView, type Column } from "../charts";
-import { type Row } from "../contracts";
 import {
+  DailyChart,
+  DataTable,
+  idleBridges,
+  TableView,
+  TrackedBarList,
+  type Column,
+  type Series,
+  type TrackedBarRow,
+} from "../charts";
+import {
+  toTrendState,
+  TREND_STATE_LABELS,
+  VERIFY_DEPTHS,
+  type Filters,
+  type Row,
+} from "../contracts";
+import {
+  FoldSection,
   HarnessName,
+  HeadContext,
+  KeyStrip,
   Kpi,
+  notApplicable,
+  NotApplicableNotice,
   Panel,
   RateValue,
   rateSeriesColumns,
@@ -11,141 +31,216 @@ import {
   useView,
   VerdictBanner,
   verdictFromData,
-  ViewLink,
 } from "../components";
 import {
   allRow,
   bucketClassLabel,
+  CHART_SERIES,
   fmtCount,
   fmtMs,
   fmtPct,
+  fmtRatio,
+  formatUtcRange,
   humanLabel,
   maybe,
   num,
   orDash,
-  SERIES,
+  plural,
   shortTime,
+  toolNameLabel,
   VERIFICATION_LABEL,
   verifyDepthLabel,
 } from "../format";
 
-const DAILY_RATE_SERIES = [
-  { key: "verify_rate", label: "Verified after edit", color: SERIES[0]! },
-  { key: "vcs_diff_rate", label: "Post-edit diff", color: SERIES[1]! },
-  { key: "abandoned_red_rate", label: "Abandoned red", color: SERIES[2]! },
+const DAY_MS = 86_400_000;
+
+const DAILY_VERIFY_SERIES: Series[] = [
+  { key: "verify_rate", label: "Verified after edit", color: CHART_SERIES[1] },
 ];
 
-const DAILY_VOLUME_SERIES = [
-  { key: "verify_calls", label: "Verify calls", color: SERIES[0]! },
-  { key: "gate_bypasses", label: "Gate bypasses", color: SERIES[2]! },
-  { key: "policy_blocked_calls", label: "Policy denials", color: SERIES[1]! },
-];
-
-const DAILY_VOLUME_COLUMNS: Column[] = [
-  { key: "day", label: "Day", render: (row) => orDash(row["day"]) },
-  { key: "verify_calls", label: "Verify calls", numeric: true },
-  { key: "gate_bypasses", label: "Gate bypasses", numeric: true },
-  { key: "policy_blocked_calls", label: "Policy denials", numeric: true },
-  { key: "edited_source_tasks", label: "Source tasks", numeric: true },
-];
-
-const DEPTH_COLUMNS: Column[] = [
+const DAILY_ABANDONED_SERIES: Series[] = [
   {
-    key: "verify_depth",
-    label: "Verification depth",
-    render: (row) => verifyDepthLabel(row["verify_depth"]),
-  },
-  { key: "edited_source_tasks", label: "Source tasks", numeric: true },
-  {
-    key: "share_rate",
-    label: "Share",
-    numeric: true,
-    render: (row) => fmtPct(maybe(row["share_rate"])),
-  },
-  {
-    key: "corrected_rate",
-    label: "Correction rate",
-    numeric: true,
-    render: (row) => (
-      <RateValue
-        pct={maybe(row["corrected_rate"])}
-        n={num(row["corrected_den"])}
-      />
-    ),
-  },
-  { key: "abandoned_red_verify", label: "Abandoned red", numeric: true },
-];
-
-const KIND_COLUMNS: Column[] = [
-  {
-    key: "kind",
-    label: "Verification kind",
-    render: (row) =>
-      VERIFICATION_LABEL[String(row["kind"])] ?? humanLabel(row["kind"]),
-  },
-  {
-    key: "harness",
-    label: "Harness",
-    render: (row) => <HarnessName value={row["harness"]} />,
-  },
-  { key: "runs", label: "Runs", numeric: true },
-  { key: "failed", label: "Failed", numeric: true },
-  {
-    key: "failed_rate",
-    label: "Failed rate",
-    numeric: true,
-    render: (row) => (
-      <RateValue pct={maybe(row["failed_rate"])} n={num(row["explicit"])} />
-    ),
-  },
-  {
-    key: "p50_ms",
-    label: "P50",
-    numeric: true,
-    render: (row) => fmtMs(maybe(row["p50_ms"])),
-  },
-  {
-    key: "p95_ms",
-    label: "P95",
-    numeric: true,
-    render: (row) => fmtMs(maybe(row["p95_ms"])),
-  },
-  { key: "caught", label: "Caught", numeric: true },
-  { key: "tasks", label: "Tasks", numeric: true },
-  {
-    key: "last_seen",
-    label: "Last seen (UTC)",
-    render: (row) => shortTime(row["last_seen"]),
+    key: "abandoned_red_rate",
+    label: "Abandoned red",
+    color: CHART_SERIES[2],
   },
 ];
 
-const VCS_DIFF_COLUMNS: Column[] = [
-  {
-    key: "post_edit_vcs_diff",
-    label: "Post-edit diff",
-    render: (row) =>
-      num(row["post_edit_vcs_diff"]) === 1 ? "Diff checked" : "No diff check",
-  },
-  { key: "tasks", label: "Tasks", numeric: true },
-  {
-    key: "share_rate",
-    label: "Share",
-    numeric: true,
-    render: (row) => fmtPct(maybe(row["share_rate"])),
-  },
-  {
-    key: "corrected_rate",
-    label: "Correction rate",
-    numeric: true,
-    render: (row) => (
-      <RateValue
-        pct={maybe(row["corrected_rate"])}
-        n={num(row["corrected_den"])}
-      />
-    ),
-  },
-  { key: "abandoned_red_verify", label: "Abandoned red", numeric: true },
-];
+const fmtSmallRateAxis = (value: number | null): string =>
+  fmtPct(value, value !== null && value > 0 && value < 10 ? 1 : 0);
+
+function hasRateIdleGaps(rows: Row[], series: readonly Series[]): boolean {
+  if (rows.length < 2) return false;
+  const dayNums = rows
+    .map((row) => Date.parse(`${String(row["day"] ?? "")}T00:00:00Z`))
+    .filter((ms) => Number.isFinite(ms))
+    .toSorted((a, b) => a - b);
+  for (let i = 1; i < dayNums.length; i += 1) {
+    if (dayNums[i]! - dayNums[i - 1]! > DAY_MS) return true;
+  }
+  return series.some((entry) => {
+    const pts = rows.map((row, idx) => [idx, maybe(row[entry.key])] as const);
+    return idleBridges(pts).length > 0;
+  });
+}
+
+function buildRateKeyItems(
+  swatch: string,
+  label: string,
+  minRateN: number,
+  hasIdleGaps: boolean,
+) {
+  return [
+    { swatch, label },
+    {
+      swatch,
+      hollow: true,
+      label: `Hollow point: low daily volume (< ${minRateN} tasks)`,
+    },
+    ...(hasIdleGaps
+      ? [
+          {
+            swatch: "var(--color-axis)",
+            dashed: true,
+            label: "Dashed bridge: spans days with no observation",
+          },
+        ]
+      : []),
+  ];
+}
+
+function taskScopeLabel(filters: Filters): string {
+  if (filters.project_bucket) return `root tasks in ${filters.project_bucket}`;
+  if (filters.bucket_class) {
+    return `root tasks (${bucketClassLabel(filters.bucket_class)})`;
+  }
+  return "root tasks (all classes)";
+}
+
+function formatDeltaPp(
+  recent: number | null,
+  prior: number | null,
+  base?: number,
+): string {
+  if (recent === null || prior === null) return "Insufficient history";
+  const diff = recent - prior;
+  const sign = diff > 0 ? "+" : "";
+  const baseText =
+    base !== undefined && base > 0 ? ` · ${plural(base, "task")}` : "";
+  return `${sign}${diff.toFixed(1)} pp${baseText}`;
+}
+
+function formatObservedCorrected(row: Row | undefined): string {
+  if (!row) return "";
+  const den = num(row["corrected_den"]);
+  if (den <= 0) return "";
+  return `${fmtPct(maybe(row["corrected_rate"]))} (${fmtCount(num(row["corrected_n"]))} / ${fmtCount(den)})`;
+}
+
+function buildDepthRows(rows: Row[]): TrackedBarRow[] {
+  const byDepth = new Map(
+    rows.map((row) => [String(row["verify_depth"]), row]),
+  );
+  const totalEdited = rows.reduce(
+    (sum, row) => sum + num(row["edited_source_tasks"]),
+    0,
+  );
+  const ordered = [...VERIFY_DEPTHS]
+    .map((depth) => {
+      const row = byDepth.get(depth);
+      const editedCount = row ? num(row["edited_source_tasks"]) : 0;
+      const share =
+        row && maybe(row["share_rate"]) !== null
+          ? maybe(row["share_rate"])
+          : totalEdited > 0
+            ? (editedCount / totalEdited) * 100
+            : 0;
+      return { depth, row, editedCount, share };
+    })
+    .toSorted((a, b) => b.editedCount - a.editedCount);
+
+  return ordered.map(({ depth, row, editedCount, share }) => {
+    const label = verifyDepthLabel(depth);
+    return {
+      key: depth,
+      ariaLabel: label,
+      label,
+      bars: [
+        {
+          value: share,
+          max: 100,
+          color: CHART_SERIES[0],
+          label: fmtPct(share),
+          title: `${fmtCount(editedCount)} of ${plural(totalEdited, "edited task")} (${fmtPct(share)})`,
+        },
+      ],
+      columns: [formatObservedCorrected(row)],
+      detail: [
+        { label: "Edited source tasks", value: fmtCount(editedCount) },
+        { label: "Share of edited tasks", value: fmtPct(share) },
+        {
+          label: "Corrected / labelled",
+          value: formatObservedCorrected(row) || "No labelled follow-ups",
+        },
+        {
+          label: "Abandoned red",
+          value: fmtCount(row ? num(row["abandoned_red_verify"]) : 0),
+        },
+      ],
+    };
+  });
+}
+
+function buildDiffRows(rows: Row[]): TrackedBarRow[] {
+  const byFlag = new Map(
+    rows.map((row) => [num(row["post_edit_vcs_diff"]) === 1 ? 1 : 0, row]),
+  );
+  const total = rows.reduce((sum, row) => sum + num(row["tasks"]), 0);
+  const cohorts = [
+    { flag: 0, label: "No diff check" },
+    { flag: 1, label: "Diff checked" },
+  ]
+    .map((cohort) => {
+      const row = byFlag.get(cohort.flag);
+      const count = row ? num(row["tasks"]) : 0;
+      const share =
+        row && maybe(row["share_rate"]) !== null
+          ? maybe(row["share_rate"])
+          : total > 0
+            ? (count / total) * 100
+            : 0;
+      return { ...cohort, row, count, share };
+    })
+    .toSorted((a, b) => b.count - a.count);
+
+  return cohorts.map(({ flag, label, row, count, share }) => ({
+    key: `vcs-diff-${flag}`,
+    ariaLabel: label,
+    label,
+    bars: [
+      {
+        value: share,
+        max: 100,
+        color: CHART_SERIES[0],
+        label: fmtPct(share),
+        title: `${fmtCount(count)} of ${plural(total, "edited task")} (${fmtPct(share)})`,
+      },
+    ],
+    columns: [formatObservedCorrected(row)],
+    detail: [
+      { label: "Edited source tasks", value: fmtCount(count) },
+      { label: "Share of edited tasks", value: fmtPct(share) },
+      {
+        label: "Corrected / labelled",
+        value: formatObservedCorrected(row) || "No labelled follow-ups",
+      },
+      {
+        label: "Abandoned red",
+        value: fmtCount(row ? num(row["abandoned_red_verify"]) : 0),
+      },
+    ],
+  }));
+}
 
 const HOOK_COLUMNS: Column[] = [
   {
@@ -195,7 +290,15 @@ const POLICY_DENIAL_COLUMNS: Column[] = [
     label: "Harness",
     render: (row) => <HarnessName value={row["harness"]} />,
   },
-  { key: "tool", label: "Tool", render: (row) => orDash(row["tool"]) },
+  {
+    key: "tool",
+    label: "Tool",
+    render: (row) => (
+      <span title={String(row["tool"] ?? "")}>
+        {toolNameLabel(row["tool"])}
+      </span>
+    ),
+  },
   {
     key: "project_bucket",
     label: "Project bucket",
@@ -247,7 +350,11 @@ const BYPASS_COLUMNS: Column[] = [
     key: "session_id",
     label: "Session",
     render: (row) => (
-      <SessionLink harness={row["harness"]} session={row["session_id"]} />
+      <SessionLink
+        harness={row["harness"]}
+        session={row["session_id"]}
+        showCopy
+      />
     ),
   },
   {
@@ -269,6 +376,49 @@ const BYPASS_COLUMNS: Column[] = [
   },
 ];
 
+const KIND_COLUMNS: Column[] = [
+  {
+    key: "kind",
+    label: "Verification kind",
+    render: (row) =>
+      VERIFICATION_LABEL[String(row["kind"])] ?? humanLabel(row["kind"]),
+  },
+  {
+    key: "harness",
+    label: "Harness",
+    render: (row) => <HarnessName value={row["harness"]} />,
+  },
+  { key: "runs", label: "Runs", numeric: true },
+  { key: "failed", label: "Failed", numeric: true },
+  {
+    key: "failed_rate",
+    label: "Failed rate",
+    numeric: true,
+    render: (row) => (
+      <RateValue pct={maybe(row["failed_rate"])} n={num(row["explicit"])} />
+    ),
+  },
+  {
+    key: "p50_ms",
+    label: "P50",
+    numeric: true,
+    render: (row) => fmtMs(maybe(row["p50_ms"])),
+  },
+  {
+    key: "p95_ms",
+    label: "P95",
+    numeric: true,
+    render: (row) => fmtMs(maybe(row["p95_ms"])),
+  },
+  { key: "caught", label: "Caught", numeric: true },
+  { key: "tasks", label: "Tasks", numeric: true },
+  {
+    key: "last_seen",
+    label: "Last seen (UTC)",
+    render: (row) => shortTime(row["last_seen"]),
+  },
+];
+
 const ABANDONED_COLUMNS: Column[] = [
   {
     key: "harness",
@@ -279,7 +429,11 @@ const ABANDONED_COLUMNS: Column[] = [
     key: "session_id",
     label: "Session",
     render: (row) => (
-      <SessionLink harness={row["harness"]} session={row["session_id"]} />
+      <SessionLink
+        harness={row["harness"]}
+        session={row["session_id"]}
+        showCopy
+      />
     ),
   },
   {
@@ -309,88 +463,360 @@ const ABANDONED_COLUMNS: Column[] = [
   },
 ];
 
+function TrendGateInfo({ trend }: { trend: Row | undefined }) {
+  const recent = maybe(trend?.["recent_rate"]);
+  const prior = maybe(trend?.["prior_rate"]);
+  const state = toTrendState(trend?.["trend_state"]);
+  return (
+    <>
+      <div>
+        <strong>{TREND_STATE_LABELS[state]}</strong> (trailing 14d vs. prior
+        42d)
+      </div>
+      <div>
+        Recent 14d: {fmtPct(recent)} · Prior 42d: {fmtPct(prior)} · Ratio:{" "}
+        {fmtRatio(maybe(trend?.["rate_ratio"]))}
+      </div>
+      <div>
+        Window base: {fmtCount(num(trend?.["recent_tasks"]))} recent /{" "}
+        {fmtCount(num(trend?.["prior_tasks"]))} prior tasks across{" "}
+        {fmtCount(num(trend?.["active_days"]))} active days.
+      </div>
+    </>
+  );
+}
+
+function VerificationFolds({ data }: { data: Record<string, Row[]> }) {
+  const view = useView();
+  const policyMissing = notApplicable(view, ["guard.policy_blocked"]);
+  const hooks = data["hook_executions"] ?? [];
+  const denials = data["policy_denials"] ?? [];
+  const decisions = data["decisions"] ?? [];
+  const bypasses = data["bypass_calls"] ?? [];
+  const kinds = data["verification_kinds"] ?? [];
+  const abandoned = data["abandoned_tasks"] ?? [];
+  return (
+    <div style={{ gridColumn: "1 / -1" }} data-zone="breakdown" data-q="Q5 Q6">
+      <FoldSection
+        summary="Lifecycle hooks"
+        count={hooks.length}
+        defaultOpen={false}
+        dataQ="Q6"
+      >
+        <DataTable
+          columns={HOOK_COLUMNS}
+          rows={hooks}
+          label="Lifecycle hooks"
+          empty="No lifecycle hook executions in the selected range."
+        />
+      </FoldSection>
+      <FoldSection
+        summary="Policy refusals (all tool calls incl. subagent/unattributed)"
+        count={denials.length}
+        defaultOpen={false}
+        dataQ="Q6"
+      >
+        {policyMissing ? (
+          <NotApplicableNotice entries={policyMissing} />
+        ) : (
+          <DataTable
+            columns={POLICY_DENIAL_COLUMNS}
+            rows={denials}
+            label="Policy refusals"
+            empty="No policy-blocked tool calls in the selected range."
+          />
+        )}
+      </FoldSection>
+      <FoldSection
+        summary="Approval decisions"
+        count={decisions.length}
+        defaultOpen={false}
+        dataQ="Q6"
+      >
+        <DataTable
+          columns={DECISION_COLUMNS}
+          rows={decisions}
+          label="Approval decisions"
+          empty="No tool approval decisions in the selected range."
+        />
+      </FoldSection>
+      <FoldSection
+        summary="Gate bypasses (all tool calls incl. subagent)"
+        count={bypasses.length}
+        defaultOpen={false}
+        dataQ="Q6"
+      >
+        <DataTable
+          columns={BYPASS_COLUMNS}
+          rows={bypasses}
+          label="Gate bypasses"
+          empty="No quality-gate bypass commands in the selected range."
+        />
+      </FoldSection>
+      <FoldSection
+        summary="Verification kinds"
+        count={kinds.length}
+        defaultOpen={false}
+        dataQ="Q5"
+      >
+        <DataTable
+          columns={KIND_COLUMNS}
+          rows={kinds}
+          label="Verification kinds"
+          empty="No verification commands recorded in the selected range."
+        />
+      </FoldSection>
+      <FoldSection
+        summary="Abandoned red sessions"
+        count={abandoned.length}
+        defaultOpen={false}
+        dataQ="Q5"
+      >
+        <DataTable
+          columns={ABANDONED_COLUMNS}
+          rows={abandoned}
+          label="Abandoned red sessions"
+          empty="No abandoned red verification tasks in the selected range."
+        />
+      </FoldSection>
+    </div>
+  );
+}
+
+function VerificationBreakdown({
+  data,
+  kpi,
+  edited,
+}: {
+  data: Record<string, Row[]>;
+  kpi: Row;
+  edited: number;
+}) {
+  const view = useView();
+  const policyMissing = notApplicable(view, ["guard.policy_blocked"]);
+  const depthRows = data["verify_depth"] ?? [];
+  const diffRows = data["vcs_diff"] ?? [];
+  const depthTotal =
+    depthRows.reduce((sum, row) => sum + num(row["edited_source_tasks"]), 0) ||
+    edited;
+  const diffTotal =
+    diffRows.reduce((sum, row) => sum + num(row["tasks"]), 0) || edited;
+  return (
+    <Section
+      title="Verification depth and guardrails"
+      zone="breakdown"
+      dataQ="Q5 Q6"
+      hideContributors
+    >
+      <Panel
+        title="Verification depth tiers"
+        source="verify_depth"
+        subtitle="Single-window snapshot shares across source-editing tasks; Corrected / labelled uses labelled follow-up prompts as denominator"
+        signals={["verification.depth"]}
+        span={12}
+        zone="breakdown"
+        dataQ="Q5"
+        hideContributors
+        infoExtra={
+          <>
+            <div>
+              Highest verification tier reached after the final source edit:
+              Full gate green, Unit tests green, Type check green, Lint only,
+              Remote CI, Stale verification (edits after last green check),
+              Failed verification, and No verification.
+            </div>
+            <div>
+              <strong>Corrected / labelled</strong> shows the share of tasks
+              with a labelled follow-up prompt that triggered a correction;
+              cells stay blank when a tier has zero labelled follow-ups.
+            </div>
+            <div>
+              Snapshot cohort totals (<code>verify_depth</code>) can differ
+              slightly from daily rollups (<code>daily_anchor_rollups</code> in
+              the KPI strip) when in-flight tasks cross refresh or UTC day
+              boundaries.
+            </div>
+          </>
+        }
+      >
+        <KeyStrip
+          items={[
+            {
+              swatch: CHART_SERIES[0],
+              label: "Bar fill: single-window cohort share (no prior tick)",
+            },
+            {
+              swatch: "var(--color-raised)",
+              label: "Unfilled track: 0..100% scale",
+            },
+          ]}
+        />
+        <TrackedBarList
+          labelHeader="Tier"
+          barHeaders={[
+            `Share of ${plural(depthTotal, "edited task")} (0..100%)`,
+          ]}
+          columnHeaders={["Corrected / labelled"]}
+          rows={buildDepthRows(depthRows)}
+          empty="No source-editing tasks in the selected range."
+        />
+      </Panel>
+
+      <Panel
+        title="Post-edit VCS diff adoption"
+        source="vcs_diff"
+        subtitle="Whether source-editing tasks ran a VCS diff check after editing; Corrected / labelled counts labelled follow-up tasks"
+        signals={["verification.post_edit_diff"]}
+        span={12}
+        zone="breakdown"
+        dataQ="Q5"
+        hideContributors
+        infoExtra={
+          <>
+            <div>
+              Splits source-editing tasks by whether a version-control diff
+              check ran after the final edit.{" "}
+              <strong>Corrected / labelled</strong> uses labelled follow-up
+              tasks as its denominator (blank when zero labelled follow-ups
+              exist).
+            </div>
+            <div>
+              Snapshot totals (<code>vcs_diff</code>) can differ slightly from
+              daily rollups (<code>daily_anchor_rollups</code>) due to in-flight
+              tasks at refresh boundaries.
+            </div>
+          </>
+        }
+      >
+        <KeyStrip
+          items={[
+            {
+              swatch: CHART_SERIES[0],
+              label: "Bar fill: single-window cohort share (no prior tick)",
+            },
+            {
+              swatch: "var(--color-raised)",
+              label: "Unfilled track: 0..100% scale",
+            },
+          ]}
+        />
+        <TrackedBarList
+          labelHeader="Cohort"
+          barHeaders={[
+            `Share of ${plural(diffTotal, "edited task")} (0..100%)`,
+          ]}
+          columnHeaders={["Corrected / labelled"]}
+          rows={buildDiffRows(diffRows)}
+          empty="No source-editing diff data in the selected range."
+        />
+      </Panel>
+
+      <Panel
+        title="Guardrails and hooks summary"
+        source="kpi"
+        subtitle="Root task guardrail counts in selected range; detailed tables below cover all tool calls"
+        signals={["guard.gate_bypass", "guard.policy_blocked"]}
+        span={12}
+        zone="breakdown"
+        dataQ="Q6"
+        hideContributors
+      >
+        <dl className="head-context">
+          <div className="head-context-row">
+            <dt>Gate bypasses</dt>
+            <dd>
+              {plural(num(kpi["gate_bypasses"]), "call")} across{" "}
+              {plural(num(kpi["gate_bypass_tasks"]), "task")}
+            </dd>
+          </div>
+          <div className="head-context-row">
+            <dt>Zero-edit verification flakes</dt>
+            <dd>{plural(num(kpi["zero_edit_verify_flakes"]), "task")}</dd>
+          </div>
+          <div className="head-context-row">
+            <dt>Policy denials</dt>
+            <dd>
+              {policyMissing
+                ? "Not applicable for enabled harnesses"
+                : plural(num(kpi["policy_blocked_calls"]), "call")}
+            </dd>
+          </div>
+          <div className="head-context-row">
+            <dt>Verification calls</dt>
+            <dd>{plural(num(kpi["verify_calls"]), "call")} in range</dd>
+          </div>
+        </dl>
+      </Panel>
+
+      <VerificationFolds data={data} />
+    </Section>
+  );
+}
+
 export default function Verification({
   data,
 }: {
   data: Record<string, Row[]>;
 }) {
-  const { minRateN } = useView();
+  const { minRateN, filters } = useView();
   const kpi = allRow(data["kpi"]);
+  const trend = data["trend"]?.[0];
   const tasks = num(kpi["tasks"]);
   const edited = num(kpi["edited_source_tasks"]);
-  const daily = data["daily"] ?? [];
-  const dailyRates = daily.map((row) => ({
+  const dailyRates = (data["daily"] ?? []).map((row) => ({
     ...row,
     verify_rate_n: num(row["edited_source_tasks"]),
-    vcs_diff_rate_n: num(row["edited_source_tasks"]),
     abandoned_red_rate_n: num(row["tasks"]),
   }));
 
+  const trendRecent = maybe(trend?.["recent_rate"]);
+  const trendPrior = maybe(trend?.["prior_rate"]);
+  const trendState = toTrendState(trend?.["trend_state"]);
+
   return (
     <>
-      <VerdictBanner verdict={verdictFromData(data)} />
-      <Section title="At a glance" zone="primary" strip columns={5}>
-        <Kpi
-          title="Verified after edit"
-          source="kpi"
-          span={1}
-          value={fmtPct(maybe(kpi["verified_rate"]))}
-          detail={`${fmtCount(num(kpi["verified_tasks"]))} of ${fmtCount(edited)} source-editing tasks`}
-          n={edited}
-          signals={["verification.depth"]}
-        />
-        <Kpi
-          title="Abandoned red checks"
-          source="kpi"
-          span={1}
-          value={fmtPct(maybe(kpi["abandoned_red_rate"]))}
-          detail={`${fmtCount(num(kpi["abandoned_red_verify"]))} of ${fmtCount(tasks)} tasks ended red`}
-          n={tasks}
-          signals={["verification.abandoned_red"]}
-        />
-        <Kpi
-          title="Post-edit diff check"
-          source="kpi"
-          span={1}
-          value={fmtPct(maybe(kpi["vcs_diff_rate"]))}
-          detail={`${fmtCount(num(kpi["post_edit_vcs_diff"]))} of ${fmtCount(edited)} source-editing tasks`}
-          n={edited}
-          signals={["verification.post_edit_diff"]}
-        />
-        <Kpi
-          title="Gate bypasses"
-          source="kpi"
-          span={1}
-          value={fmtCount(num(kpi["gate_bypasses"]))}
-          detail={`${fmtCount(num(kpi["gate_bypass_tasks"]))} tasks · ${fmtCount(num(kpi["zero_edit_verify_flakes"]))} zero-edit flakes`}
-          signals={["guard.gate_bypass"]}
-        />
-        <Kpi
-          title="Policy denials"
-          source="kpi"
-          span={1}
-          value={fmtCount(num(kpi["policy_blocked_calls"]))}
-          detail={`${fmtCount(num(kpi["verify_calls"]))} verification calls in range`}
-          signals={["guard.policy_blocked"]}
-        />
-      </Section>
-      <Section title="Daily verification and guardrail trend" zone="primary">
+      <VerdictBanner verdict={verdictFromData(data)} dataQ="Q4" />
+      <HeadContext
+        dataQ="Q4"
+        rows={[
+          { label: "Range", value: formatUtcRange(filters) },
+          {
+            label: "Tasks",
+            value: `${fmtCount(tasks)} ${taskScopeLabel(filters)}`,
+          },
+        ]}
+      />
+
+      <Section zone="series" dataQ="Q4">
         <Panel
-          title="Daily verification and abandoned-red rates"
+          title="Daily verified-after-edit rate"
           source="daily"
-          subtitle="Verified, post-edit diff, and abandoned-red rates per day over the selected range (UTC days); dashed bridges connect active days across idle gaps"
-          signals={[
-            "verification.depth",
-            "verification.post_edit_diff",
-            "verification.abandoned_red",
-          ]}
+          subtitle="Higher is better · share of edited tasks verified after edit (UTC days)"
+          signals={["verification.depth"]}
           span={6}
+          zone="series"
+          dataQ="Q4"
+          infoExtra={
+            <>
+              The daily post-edit VCS diff line is omitted until the facts-store
+              rollup restricts <code>post_edit_vcs_diff_tasks</code> to{" "}
+              <code>edited_source_code = 1</code>.
+            </>
+          }
         >
+          <KeyStrip
+            items={buildRateKeyItems(
+              CHART_SERIES[1],
+              "Verified after edit (edited tasks, higher is better)",
+              minRateN,
+              hasRateIdleGaps(dailyRates, DAILY_VERIFY_SERIES),
+            )}
+          />
           <DailyChart
             rows={dailyRates}
-            series={DAILY_RATE_SERIES}
+            series={DAILY_VERIFY_SERIES}
             seriesKind="rate"
-            height={220}
+            height={200}
             max={100}
             fixed
             markers={{ minN: minRateN }}
@@ -399,141 +825,99 @@ export default function Verification({
           <TableView
             columns={[
               { key: "day", label: "Day" },
-              ...rateSeriesColumns(DAILY_RATE_SERIES),
+              ...rateSeriesColumns(DAILY_VERIFY_SERIES),
             ]}
             rows={dailyRates}
           />
         </Panel>
+
         <Panel
-          title="Daily verification and guardrail volume"
+          title="Daily abandoned red rate"
           source="daily"
-          subtitle="Verification calls, gate bypasses, and policy-blocked calls per calendar day (UTC days)"
-          signals={[
-            "guard.verification",
-            "guard.gate_bypass",
-            "guard.policy_blocked",
-          ]}
-          span={6}
-        >
-          <DailyChart
-            rows={daily}
-            series={DAILY_VOLUME_SERIES}
-            seriesKind="volume"
-            height={220}
-            format={fmtCount}
-          />
-          <TableView columns={DAILY_VOLUME_COLUMNS} rows={daily} />
-        </Panel>
-      </Section>
-      <Section title="Verification depth, kinds, and diff checks" zone="detail">
-        <Panel
-          title="Verification depth"
-          source="verify_depth"
-          subtitle="Highest verification tier on source-editing tasks; share uses source-editing tasks and correction rate uses labelled follow-up prompts"
-          signals={["verification.depth"]}
-          span={6}
-        >
-          <DataTable
-            columns={DEPTH_COLUMNS}
-            rows={data["verify_depth"] ?? []}
-            empty="No source-editing tasks in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Post-edit diff adoption"
-          source="vcs_diff"
-          subtitle="Source-editing tasks split by post-edit version-control diff check; correction rate compares labelled follow-up prompts"
-          signals={["verification.post_edit_diff"]}
-          span={6}
-        >
-          <DataTable
-            columns={VCS_DIFF_COLUMNS}
-            rows={data["vcs_diff"] ?? []}
-            empty="No source-editing diff data in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Verification runs by kind"
-          source="verification_kinds"
-          subtitle="Chained shell commands count toward each verification kind they run; caught counts failed kinds that later passed in the same task"
-          signals={["guard.verification"]}
-          span={12}
-        >
-          <DataTable
-            columns={KIND_COLUMNS}
-            rows={data["verification_kinds"] ?? []}
-            empty="No verification commands recorded in the selected range."
-          />
-        </Panel>
-      </Section>
-      <Section title="Guardrails, hooks, and abandoned checks" zone="detail">
-        <Panel
-          title="Hook executions"
-          source="hook_executions"
-          subtitle="Lifecycle hook calls with P50/P95 duration, blocking counts, non-blocking errors, cancellations, and injected context size"
-          signals={["verification.hooks"]}
-          span={12}
-        >
-          <DataTable
-            columns={HOOK_COLUMNS}
-            rows={data["hook_executions"] ?? []}
-            empty="No lifecycle hook executions in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Policy denials"
-          source="policy_denials"
-          subtitle="Policy-blocked tool calls grouped by harness, tool, and project bucket"
-          signals={["guard.policy_blocked"]}
-          span={6}
-        >
-          <DataTable
-            columns={POLICY_DENIAL_COLUMNS}
-            rows={data["policy_denials"] ?? []}
-            empty="No policy-blocked tool calls in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Approval decisions"
-          source="decisions"
-          subtitle="Tool approval and rejection counts grouped by decision and source"
-          signals={["guard.decisions", "guard.rejections"]}
-          span={6}
-        >
-          <DataTable
-            columns={DECISION_COLUMNS}
-            rows={data["decisions"] ?? []}
-            empty="No tool approval decisions in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Gate bypass commands"
-          source="bypass_calls"
-          subtitle="Commands matching --no-verify, HUSKY=0, SKIP=, or --no-gpg-sign; raw command arguments are never stored"
-          signals={["guard.gate_bypass"]}
-          span={6}
-        >
-          <DataTable
-            columns={BYPASS_COLUMNS}
-            rows={data["bypass_calls"] ?? []}
-            empty="No quality-gate bypass commands in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Abandoned red verification tasks"
-          source="abandoned_tasks"
-          subtitle="Latest source-editing tasks that stopped on a failing verification check; open a session to inspect tool calls"
+          subtitle="Lower is better · share of root tasks ending on failed checks (UTC days)"
           signals={["verification.abandoned_red"]}
           span={6}
+          zone="series"
+          dataQ="Q4"
         >
-          <DataTable
-            columns={ABANDONED_COLUMNS}
-            rows={data["abandoned_tasks"] ?? []}
-            empty="No abandoned red verification tasks in the selected range."
+          <KeyStrip
+            items={buildRateKeyItems(
+              CHART_SERIES[2],
+              "Abandoned red (all root tasks, lower is better)",
+              minRateN,
+              hasRateIdleGaps(dailyRates, DAILY_ABANDONED_SERIES),
+            )}
           />
-          <ViewLink view="tools">Open Tools</ViewLink>
+          <DailyChart
+            rows={dailyRates}
+            series={DAILY_ABANDONED_SERIES}
+            seriesKind="rate"
+            height={200}
+            max={100}
+            markers={{ minN: minRateN }}
+            format={fmtSmallRateAxis}
+          />
+          <TableView
+            columns={[
+              { key: "day", label: "Day" },
+              ...rateSeriesColumns(DAILY_ABANDONED_SERIES),
+            ]}
+            rows={dailyRates}
+          />
         </Panel>
       </Section>
+
+      <Section
+        title="Verification summary"
+        zone="deltas"
+        dataQ="Q4"
+        strip
+        columns={3}
+      >
+        <Kpi
+          title="Trend gate: Abandoned red"
+          source="trend"
+          span={1}
+          dataQ="Q4"
+          value={fmtPct(trendRecent)}
+          detail={formatDeltaPp(
+            trendRecent,
+            trendPrior,
+            num(trend?.["recent_tasks"]),
+          )}
+          trendState={trendState}
+          signals={["verification.abandoned_red"]}
+          infoExtra={<TrendGateInfo trend={trend} />}
+        />
+        <Kpi
+          title="Verified after edit (selected)"
+          source="kpi"
+          span={1}
+          dataQ="Q4"
+          value={fmtPct(maybe(kpi["verified_rate"]))}
+          detail={`${fmtCount(num(kpi["verified_tasks"]))} / ${plural(edited, "edited task")}`}
+          n={edited}
+          signals={["verification.depth"]}
+        />
+        <Kpi
+          title="Post-edit diff"
+          source="kpi"
+          span={1}
+          dataQ="Q4"
+          value=""
+          signals={["verification.post_edit_diff"]}
+          infoExtra={
+            <>
+              Blank pending a facts-store rollup fix aligning{" "}
+              <code>daily_anchor_rollups.post_edit_vcs_diff_tasks</code> to{" "}
+              <code>edited_source_code = 1</code>. See the Post-edit VCS diff
+              adoption cohorts below for task-level shares.
+            </>
+          }
+        />
+      </Section>
+
+      <VerificationBreakdown data={data} kpi={kpi} edited={edited} />
     </>
   );
 }

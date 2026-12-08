@@ -250,7 +250,7 @@ describe("formatters", () => {
     expect(errorCategoryLabel("permission_sandbox")).toBe(
       "Permission or sandbox",
     );
-    expect(errorCategoryLabel("timeout_oom")).toBe("Timeout or OOM");
+    expect(errorCategoryLabel("timeout_oom")).toBe("Timeout or out of memory");
     expect(loadKindLabel("hook_context")).toBe("Hook context");
     expect(loadKindLabel("agents_doc")).toBe("AGENTS.md read");
     expect(serviceTierLabel("priority")).toBe("Priority");

@@ -1,13 +1,24 @@
 import {
   DailyChart,
   DataTable,
+  idleBridges,
   TableView,
+  TrackedBarList,
   type Column,
   type Series,
+  type TrackedBarRow,
 } from "../charts";
-import { type Row } from "../contracts";
 import {
+  toTrendState,
+  type Filters,
+  type Row,
+  type TrendState,
+} from "../contracts";
+import {
+  FoldSection,
   HarnessName,
+  HeadContext,
+  KeyStrip,
   Kpi,
   Panel,
   RateValue,
@@ -16,57 +27,177 @@ import {
   useView,
   VerdictBanner,
   verdictFromData,
+  ViewLink,
 } from "../components";
 import {
   allRow,
   bucketClassLabel,
+  CHART_SERIES,
   effortLabel,
   fmtCount,
   fmtDecimal,
   fmtPct,
   fmtSeconds,
   fmtUsd,
+  formatUtcRange,
+  harnessLabel,
   maybe,
   num,
   orDash,
+  plural,
   sentenceCase,
-  SERIES,
   serviceTierLabel,
   shortTime,
+  TREND_STATE_LABELS,
+  TREND_STATE_MARKS,
 } from "../format";
+
+const DAY_MS = 86_400_000;
+
+const TREND_STATE_COLOR: Record<TrendState, string> = {
+  improving_resolved: "var(--color-trend-improving-resolved)",
+  improving_partial: "var(--color-trend-improving-partial)",
+  persistent_flat: "var(--color-trend-persistent-flat)",
+  worsening_emerging: "var(--color-trend-worsening-emerging)",
+  episodic_spike: "var(--color-trend-episodic-spike)",
+  insufficient_history: "var(--color-trend-insufficient-history)",
+};
+
+function taskScopeLabel(filters: Filters): string {
+  if (filters.project_bucket) return `in ${filters.project_bucket}`;
+  if (filters.bucket_class) {
+    return `in ${bucketClassLabel(filters.bucket_class)}`;
+  }
+  return "(All classes)";
+}
+
+function cleanScopeLabel(filters: Filters): string {
+  if (filters.project_bucket) return filters.project_bucket;
+  if (filters.bucket_class) return bucketClassLabel(filters.bucket_class);
+  return "all classes";
+}
+
+function fmtDeltaPp(
+  recent: number | null,
+  prior: number | null,
+  base?: number,
+): string {
+  if (recent === null || prior === null) return "Insufficient history";
+  const delta = recent - prior;
+  const sign = delta > 0 ? "+" : "";
+  const baseText =
+    base !== undefined && base > 0 ? ` · ${plural(base, "task")}` : "";
+  return `${sign}${delta.toFixed(1)} pp${baseText}`;
+}
+
+const isWorseningEmerging = (r: number, p: number): boolean =>
+  p === 0 ? r >= 0.05 : r / p >= 1.3 && r - p >= 0.05;
+
+const isImprovingResolved = (r: number, p: number): boolean => {
+  if (p <= 0 || p - r < 0.05) return false;
+  const reduction = 1 - r / p;
+  return reduction >= 0.7 || (reduction >= 0.5 && r <= 0.05);
+};
+
+const isImprovingPartial = (r: number, p: number): boolean =>
+  p > 0 && r / p <= 0.7 && p - r >= 0.05;
+
+function deriveSecondaryTrendState(
+  recent: number | null,
+  prior: number | null,
+): TrendState {
+  if (recent === null || prior === null) return "insufficient_history";
+  const r = recent / 100;
+  const p = prior / 100;
+  if (isWorseningEmerging(r, p)) return "worsening_emerging";
+  if (isImprovingResolved(r, p)) return "improving_resolved";
+  if (isImprovingPartial(r, p)) return "improving_partial";
+  return "persistent_flat";
+}
 
 const fmtThroughput = (value: number | null, enough: number): string =>
   enough === 1 && value !== null ? value.toFixed(0) : "—";
 
-const DAILY_RATE_SERIES: Series[] = [
+const DAILY_ERROR_SERIES: Series[] = [
+  {
+    key: "errored_rate",
+    label: "Root task error",
+    color: CHART_SERIES[0],
+  },
+  {
+    key: "delegated_error_rate",
+    label: "Delegated task error",
+    color: CHART_SERIES[2],
+  },
+];
+
+const DAILY_CLEAN_SERIES: Series[] = [
   {
     key: "structural_clean_rate",
     label: "Structural clean",
-    color: SERIES[0]!,
+    color: CHART_SERIES[1],
   },
-  { key: "errored_rate", label: "Errored tasks", color: SERIES[1]! },
-  { key: "delegated_error_rate", label: "Delegated errors", color: SERIES[2]! },
 ];
 
-const DAILY_REASONING_SERIES: Series[] = [
-  { key: "reasoning_tokens", label: "Reasoning tokens", color: SERIES[0]! },
+function hasRateIdleGaps(rows: Row[], series: readonly Series[]): boolean {
+  if (rows.length < 2) return false;
+  const dayNums = rows
+    .map((row) => Date.parse(`${String(row["day"] ?? "")}T00:00:00Z`))
+    .filter((ms) => Number.isFinite(ms))
+    .toSorted((a, b) => a - b);
+  for (let i = 1; i < dayNums.length; i += 1) {
+    if (dayNums[i]! - dayNums[i - 1]! > DAY_MS) return true;
+  }
+  return series.some((entry) => {
+    const pts = rows.map((row, idx) => [idx, maybe(row[entry.key])] as const);
+    return idleBridges(pts).length > 0;
+  });
+}
+
+const dailyErrorSeriesKey = (minRateN: number, hasIdleGaps: boolean) => [
+  { swatch: CHART_SERIES[0], label: "Root error" },
+  { swatch: CHART_SERIES[2], label: "Delegated error" },
+  {
+    swatch: CHART_SERIES[0],
+    hollow: true,
+    label: `Hollow: < ${minRateN} tasks`,
+  },
+  ...(hasIdleGaps
+    ? [
+        {
+          swatch: "var(--color-axis)",
+          dashed: true,
+          label: "Dashed: idle gap",
+        },
+      ]
+    : []),
 ];
 
-const DAILY_REASONING_COLUMNS: Column[] = [
-  { key: "day", label: "Day", render: (row) => orDash(row["day"]) },
+const dailyCleanSeriesKey = (minRateN: number, hasIdleGaps: boolean) => [
+  { swatch: CHART_SERIES[1], label: "Structural clean" },
   {
-    key: "tasks",
-    label: "Tasks",
-    numeric: true,
-    render: (row) => fmtCount(num(row["tasks"])),
+    swatch: CHART_SERIES[1],
+    hollow: true,
+    label: `Hollow: < ${minRateN} tasks`,
   },
-  {
-    key: "reasoning_tokens",
-    label: "Reasoning tokens",
-    numeric: true,
-    render: (row) => fmtCount(num(row["reasoning_tokens"])),
-  },
+  ...(hasIdleGaps
+    ? [
+        {
+          swatch: "var(--color-axis)",
+          dashed: true,
+          label: "Dashed: idle gap",
+        },
+      ]
+    : []),
 ];
+
+const computeErrorScale = (rows: Row[], key: string): number => {
+  const maxRate = Math.max(5, ...rows.map((row) => num(row[key])));
+  return Math.min(100, Math.ceil(maxRate));
+};
+
+const fmtRateAxis = (value: number | null): string =>
+  fmtPct(value, value !== null && value > 0 && value < 10 ? 1 : 0);
 
 const MODEL_EFFORT_COLUMNS: Column[] = [
   {
@@ -95,16 +226,19 @@ const MODEL_EFFORT_COLUMNS: Column[] = [
     key: "structural_clean_rate",
     label: "Structural clean",
     numeric: true,
-    render: (row) => (
-      <RateValue
-        pct={maybe(row["structural_clean_rate"])}
-        n={num(row["tasks"])}
-      />
-    ),
+    render: (row) =>
+      String(row["harness"]) === "codex_exec" ? (
+        ""
+      ) : (
+        <RateValue
+          pct={maybe(row["structural_clean_rate"])}
+          n={num(row["tasks"])}
+        />
+      ),
   },
   {
     key: "errored_rate",
-    label: "Errored",
+    label: "Root error",
     numeric: true,
     render: (row) => (
       <RateValue pct={maybe(row["errored_rate"])} n={num(row["tasks"])} />
@@ -112,31 +246,31 @@ const MODEL_EFFORT_COLUMNS: Column[] = [
   },
   {
     key: "duration_per_task",
-    label: "Avg duration",
+    label: "Average duration",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["duration_per_task"])),
   },
   {
     key: "cost_usd",
-    label: "Spend",
+    label: "Total spend",
     numeric: true,
     render: (row) => fmtUsd(maybe(row["cost_usd"])),
   },
   {
     key: "cost_per_task",
-    label: "Cost / task",
+    label: "Spend per task",
     numeric: true,
     render: (row) => fmtUsd(maybe(row["cost_per_task"])),
   },
   {
     key: "reasoning_tokens",
-    label: "Reasoning",
+    label: "Reasoning tokens",
     numeric: true,
     render: (row) => fmtCount(num(row["reasoning_tokens"])),
   },
   {
     key: "model_steps",
-    label: "Steps",
+    label: "Model steps",
     numeric: true,
     render: (row) => fmtCount(num(row["model_steps"])),
   },
@@ -176,25 +310,25 @@ const PROVIDER_LATENCY_COLUMNS: Column[] = [
   },
   {
     key: "p50",
-    label: "P50 latency",
+    label: "Median latency",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["p50"])),
   },
   {
     key: "p95",
-    label: "P95 latency",
+    label: "95th pct latency",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["p95"])),
   },
   {
     key: "ttft_p50",
-    label: "P50 TTFT",
+    label: "Median time to first token (TTFT)",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["ttft_p50"])),
   },
   {
     key: "ttft_p95",
-    label: "P95 TTFT",
+    label: "95th pct TTFT",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["ttft_p95"])),
   },
@@ -207,7 +341,7 @@ const PROVIDER_LATENCY_COLUMNS: Column[] = [
   },
   {
     key: "output_rate_p50",
-    label: "P50 rate",
+    label: "Median rate (tok/s)",
     numeric: true,
     render: (row) =>
       fmtThroughput(
@@ -217,7 +351,7 @@ const PROVIDER_LATENCY_COLUMNS: Column[] = [
   },
   {
     key: "output_rate_p10",
-    label: "P10 rate",
+    label: "10th pct rate (tok/s)",
     numeric: true,
     render: (row) =>
       fmtThroughput(
@@ -227,7 +361,7 @@ const PROVIDER_LATENCY_COLUMNS: Column[] = [
   },
   {
     key: "tps_p50",
-    label: "Gen rate P50",
+    label: "Median generation rate",
     numeric: true,
     render: (row) =>
       fmtThroughput(maybe(row["tps_p50"]), num(row["enough_gen_calls"])),
@@ -279,13 +413,13 @@ const PROVIDER_RETRY_COLUMNS: Column[] = [
   },
   {
     key: "p50_seconds",
-    label: "P50 duration",
+    label: "Median duration",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["p50_seconds"])),
   },
   {
     key: "p95_seconds",
-    label: "P95 duration",
+    label: "95th pct duration",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["p95_seconds"])),
   },
@@ -305,9 +439,15 @@ const DELEGATION_COLUMNS: Column[] = [
   {
     key: "project_bucket",
     label: "Project bucket",
-    render: (row) => (
-      <span className="bucket-key">{orDash(row["project_bucket"])}</span>
-    ),
+    render: (row) => {
+      const bucket = String(row["project_bucket"] ?? "");
+      if (!bucket) return "—";
+      return (
+        <ViewLink view="models" filterPatch={{ project_bucket: bucket }}>
+          <span className="bucket-key">{bucket}</span>
+        </ViewLink>
+      );
+    },
   },
   {
     key: "bucket_class",
@@ -369,7 +509,7 @@ const PROBE_COLUMNS: Column[] = [
   },
   {
     key: "avg_score",
-    label: "Avg score",
+    label: "Average score",
     numeric: true,
     render: (row) => fmtDecimal(maybe(row["avg_score"])),
   },
@@ -386,64 +526,394 @@ const PROBE_COLUMNS: Column[] = [
   },
 ];
 
-function ModelsGlance({ all }: { all: Row }) {
+function ModelsDeltas({
+  all,
+  trend,
+  scopeLabel,
+}: {
+  all: Row;
+  trend: Row;
+  scopeLabel: string;
+}) {
   const tasks = num(all["tasks"]);
-  const delegated = num(all["delegated_tasks"]);
+  const delegatedTasks = num(all["delegated_tasks"]);
+  const rootTrendState = toTrendState(trend["trend_state"]);
+  const rootRecentRate = maybe(trend["recent_rate"]);
+  const rootPriorRate = maybe(trend["prior_rate"]);
+  const rootRecentTasks = num(trend["recent_tasks"]);
+
+  const delRecentRate = maybe(trend["recent_delegated_error_rate"]);
+  const delPriorRate = maybe(trend["prior_delegated_error_rate"]);
+  const delTrendState = deriveSecondaryTrendState(delRecentRate, delPriorRate);
+
+  const statesInView = [
+    ...new Set<TrendState>([rootTrendState, delTrendState]),
+  ];
+  const deltaKeyItems =
+    statesInView.length > 1
+      ? statesInView.map((state) => ({
+          glyph: TREND_STATE_MARKS[state],
+          swatch: TREND_STATE_COLOR[state],
+          label: TREND_STATE_LABELS[state],
+          state,
+        }))
+      : [];
+
   return (
-    <Section title="At a glance" zone="primary" strip columns={5}>
+    <Section
+      title="Reliability summary"
+      zone="deltas"
+      dataQ="Q13"
+      strip
+      columns={4}
+      keySlot={
+        deltaKeyItems.length > 0 ? (
+          <KeyStrip items={deltaKeyItems} />
+        ) : undefined
+      }
+    >
       <Kpi
-        title="Tasks"
-        source="kpi"
-        value={fmtCount(tasks)}
-        detail={`${fmtCount(num(all["model_steps"]))} steps · ${fmtSeconds(maybe(all["avg_duration_seconds"]))} avg duration`}
+        title="Trend gate: Root error"
+        source={["trend", "kpi"]}
+        dataQ="Q13"
+        trendState={rootTrendState}
+        value={fmtPct(rootRecentRate)}
+        detail={fmtDeltaPp(rootRecentRate, rootPriorRate, rootRecentTasks)}
+        n={rootRecentTasks}
         signals={["task.count"]}
         span={1}
+        infoExtra={
+          <div>
+            <strong>Trailing 14d vs. prior 42d gate</strong>
+            <p>
+              Recent: {fmtPct(rootRecentRate)} ({fmtCount(rootRecentTasks)}{" "}
+              tasks) · Prior: {fmtPct(rootPriorRate)} (
+              {fmtCount(num(trend["prior_tasks"]))} tasks).
+            </p>
+            <p>
+              Selected range: {fmtPct(maybe(all["errored_rate"]))} (
+              {fmtCount(num(all["errored_tasks"]))} of {fmtCount(tasks)} tasks).
+            </p>
+          </div>
+        }
       />
       <Kpi
-        title="Errored task rate"
-        source="kpi"
-        value={fmtPct(maybe(all["errored_rate"]))}
-        detail={`${fmtCount(num(all["errored_tasks"]))} of ${fmtCount(tasks)} tasks`}
-        n={tasks}
-        signals={["task.count"]}
+        title="Trend gate: Delegated error"
+        source={["trend", "kpi"]}
+        dataQ="Q13"
+        trendState={delTrendState}
+        value={fmtPct(delRecentRate)}
+        detail={fmtDeltaPp(delRecentRate, delPriorRate, delegatedTasks)}
+        n={delegatedTasks}
+        signals={["models.delegation"]}
         span={1}
+        infoExtra={
+          <div>
+            <strong>Trailing 14d vs. prior 42d delegated gate</strong>
+            <p>
+              Recent: {fmtPct(delRecentRate)} · Prior: {fmtPct(delPriorRate)}.
+            </p>
+            <p>
+              Selected range: {fmtPct(maybe(all["delegated_error_rate"]))} (
+              {fmtCount(num(all["delegated_errored_tasks"]))} of{" "}
+              {fmtCount(delegatedTasks)} delegated tasks).
+            </p>
+          </div>
+        }
       />
       <Kpi
-        title="Structural clean rate"
+        title="Structural clean"
         source="kpi"
+        dataQ="Q13"
         value={fmtPct(maybe(all["structural_clean_rate"]))}
-        detail={`${fmtCount(num(all["structural_clean_tasks"]))} of ${fmtCount(tasks)} tasks`}
+        detail={`${fmtCount(num(all["structural_clean_tasks"]))} of ${fmtCount(tasks)} tasks (${scopeLabel})`}
         n={tasks}
         signals={["task.count"]}
         span={1}
+        infoExtra={
+          <div>
+            <strong>Hygiene filter scope</strong>
+            <p>
+              Under the default Clean interactive scope, non-interactive and
+              structurally unclean tasks are excluded, so Structural clean reads
+              100% until a project bucket or bucket class filter widens the
+              scope.
+            </p>
+          </div>
+        }
       />
       <Kpi
-        title="Delegation & subagents"
+        title="Tasks with subagents"
         source="kpi"
+        dataQ="Q13"
         value={fmtPct(maybe(all["delegated_task_share_rate"]))}
-        detail={`${fmtPct(maybe(all["delegated_error_rate"]))} delegated error (${fmtCount(delegated)} tasks) · ${fmtPct(maybe(all["subagent_cost_share_rate"]))} subagent spend`}
+        detail={`${fmtCount(delegatedTasks)} of ${fmtCount(tasks)} tasks`}
         n={tasks}
         signals={["models.delegation"]}
         span={1}
-      />
-      <Kpi
-        title="Reasoning tokens"
-        source="kpi"
-        value={fmtCount(num(all["reasoning_tokens"]))}
-        detail={`${fmtCount(num(all["delegations"]))} delegations · ${fmtUsd(maybe(all["subagent_cost_usd"]))} subagent spend`}
-        signals={["effort.reasoning_tokens"]}
-        span={1}
+        infoExtra={
+          <div>
+            <strong>Subagent delegation volume</strong>
+            <p>
+              {fmtCount(num(all["delegations"]))} delegation calls across{" "}
+              {fmtCount(delegatedTasks)} tasks in the selected range. Subagent
+              spend share is tracked on the Cost view.
+            </p>
+          </div>
+        }
       />
     </Section>
   );
 }
 
+const rowsOf = (data: Record<string, Row[]>, key: string): Row[] =>
+  data[key] ?? [];
+
+const computeSpendScale = (cohorts: Row[]): number => {
+  const maxCostPerTask = Math.max(
+    0,
+    ...cohorts.map((row) => num(row["cost_per_task"])),
+  );
+  if (maxCostPerTask <= 3) return 3;
+  if (maxCostPerTask <= 14) return 14;
+  return Math.ceil(maxCostPerTask);
+};
+
+function buildCohortBarRows(
+  visibleCohorts: Row[],
+  spendScale: number,
+  errorScale: number,
+): TrackedBarRow[] {
+  return visibleCohorts.map((row, index) => {
+    const harness = String(row["harness"] ?? "");
+    const isCodexExec = harness === "codex_exec";
+    const model = orDash(row["model"]);
+    const effort = effortLabel(row["effort"]);
+    const tier = serviceTierLabel(row["service_tier"]);
+    const labelText = `${harnessLabel(harness)} · ${model} (${effort}, ${tier})`;
+    const costPerTask = maybe(row["cost_per_task"]);
+    const cleanRate = isCodexExec ? null : maybe(row["structural_clean_rate"]);
+    const errorRate = maybe(row["errored_rate"]);
+    const rowTasks = num(row["tasks"]);
+    return {
+      key: `${harness}-${model}-${String(row["effort"] ?? "")}-${String(row["service_tier"] ?? "")}-${index}`,
+      label: labelText,
+      bars: [
+        {
+          value: costPerTask,
+          max: spendScale,
+          color: CHART_SERIES[2],
+          label: fmtUsd(costPerTask),
+          title: `Spend per task: ${fmtUsd(costPerTask)} (${fmtUsd(maybe(row["cost_usd"]))} total)`,
+        },
+        {
+          value: cleanRate,
+          max: 100,
+          color: CHART_SERIES[1],
+          label: cleanRate !== null ? fmtPct(cleanRate) : "—",
+          title: isCodexExec
+            ? "Structural clean is unmeasured for non-interactive Codex Exec runs"
+            : `Structural clean: ${fmtPct(cleanRate)} (${fmtCount(num(row["structural_clean_tasks"]))} of ${fmtCount(rowTasks)} tasks)`,
+        },
+        {
+          value: errorRate,
+          max: errorScale,
+          color: CHART_SERIES[0],
+          label: errorRate !== null ? fmtPct(errorRate) : "—",
+          title: `Root error: ${fmtPct(errorRate)} (${fmtCount(num(row["errored_tasks"]))} of ${fmtCount(rowTasks)} tasks)`,
+        },
+      ],
+      columns: [
+        rowTasks < 20 ? `${fmtCount(rowTasks)} (low n)` : fmtCount(rowTasks),
+      ],
+      detail: [
+        { label: "Spend per task", value: fmtUsd(costPerTask) },
+        { label: "Total spend", value: fmtUsd(maybe(row["cost_usd"])) },
+        {
+          label: "Structural clean",
+          value: isCodexExec
+            ? "Not applicable for non-interactive Codex Exec runs"
+            : `${fmtPct(cleanRate)} (${fmtCount(num(row["structural_clean_tasks"]))} / ${fmtCount(rowTasks)} tasks)`,
+        },
+        {
+          label: "Root error",
+          value: `${fmtPct(errorRate)} (${fmtCount(num(row["errored_tasks"]))} / ${fmtCount(rowTasks)} tasks)`,
+        },
+        {
+          label: "Average duration",
+          value: fmtSeconds(maybe(row["duration_per_task"])),
+        },
+        {
+          label: "Reasoning tokens",
+          value: fmtCount(num(row["reasoning_tokens"])),
+        },
+        { label: "Model steps", value: fmtCount(num(row["model_steps"])) },
+      ],
+    };
+  });
+}
+
+const errorRateDigits = (errorRate: number | null): number =>
+  errorRate !== null && errorRate > 0 && errorRate < 1 ? 2 : 1;
+
+function fmtCallErrors(
+  failed: number | null,
+  ratedCalls: number,
+  errorRate: number | null,
+): string {
+  const digits = errorRateDigits(errorRate);
+  if (failed === null) return fmtPct(errorRate, digits);
+  if (failed === 0) return `0 / ${fmtCount(ratedCalls)}`;
+  return `${fmtCount(failed)} / ${fmtCount(ratedCalls)} (${fmtPct(errorRate, digits)})`;
+}
+
+function fmtCallErrorFraction(
+  failed: number | null,
+  ratedCalls: number,
+): string {
+  if (failed === null) return "—";
+  return `${fmtCount(failed)} / ${fmtCount(ratedCalls)}`;
+}
+
+const computeTtftScale = (rows: Row[]): number => {
+  const maxObservedTtft = Math.max(
+    0,
+    ...rows.map((row) => maybe(row["ttft_p50"]) ?? 0),
+  );
+  return Math.max(10, Math.ceil(maxObservedTtft));
+};
+
+const computeTpsScale = (rows: Row[]): number => {
+  const maxObservedTps = Math.max(
+    0,
+    ...rows.map((row) =>
+      num(row["enough_calls"]) === 1 ? (maybe(row["output_rate"]) ?? 0) : 0,
+    ),
+  );
+  return Math.max(120, Math.ceil(maxObservedTps / 20) * 20);
+};
+
+function buildLatencyBars(args: {
+  ttftP50: number | null;
+  ttftP95: number | null;
+  throughput: number | null;
+  errorRate: number | null;
+  maxTtft: number;
+  maxTps: number;
+  errorScale: number;
+  errorSummary: string;
+}) {
+  const {
+    ttftP50,
+    ttftP95,
+    throughput,
+    errorRate,
+    maxTtft,
+    maxTps,
+    errorScale,
+    errorSummary,
+  } = args;
+  return [
+    {
+      value: ttftP50,
+      tick: ttftP50 !== null ? ttftP95 : null,
+      max: maxTtft,
+      color: CHART_SERIES[0],
+      label: fmtSeconds(ttftP50),
+      title:
+        ttftP50 !== null
+          ? `Median time to first token (TTFT) ${fmtSeconds(ttftP50)} · 95th pct ${fmtSeconds(ttftP95)} (lower is better)`
+          : "Time to first token (TTFT) is unmeasured for this model",
+    },
+    {
+      value: throughput,
+      max: maxTps,
+      color: CHART_SERIES[1],
+      label: throughput !== null ? `${throughput.toFixed(0)} tok/s` : "—",
+      title:
+        throughput !== null
+          ? `Output throughput: ${throughput.toFixed(0)} tok/s (higher is better)`
+          : "Output throughput is unmeasured (requires at least 5 timed calls)",
+    },
+    {
+      value: errorRate,
+      max: errorScale,
+      color: CHART_SERIES[2],
+      label: fmtPct(errorRate, errorRateDigits(errorRate)),
+      title: `Call error rate: ${errorSummary}`,
+    },
+  ];
+}
+
+function buildLatencyBarRows(
+  visibleLatency: Row[],
+  maxTtft: number,
+  maxTps: number,
+  errorScale: number,
+): TrackedBarRow[] {
+  return visibleLatency.map((row, index) => {
+    const model = orDash(row["model"]);
+    const calls = num(row["calls"]);
+    const ratedCalls = num(row["rated_calls"]) || calls;
+    const failed = maybe(row["failed"]);
+    const errorRate = maybe(row["error_rate"]);
+    const ttftP50 = maybe(row["ttft_p50"]);
+    const ttftP95 = maybe(row["ttft_p95"]);
+    const throughput =
+      num(row["enough_calls"]) === 1 ? maybe(row["output_rate"]) : null;
+    const errorSummary = fmtCallErrors(failed, ratedCalls, errorRate);
+    return {
+      key: `${model}-${index}`,
+      label: model,
+      bars: buildLatencyBars({
+        ttftP50,
+        ttftP95,
+        throughput,
+        errorRate,
+        maxTtft,
+        maxTps,
+        errorScale,
+        errorSummary,
+      }),
+      columns: [fmtCount(calls), fmtCallErrorFraction(failed, ratedCalls)],
+      detail: [
+        { label: "Calls", value: fmtCount(calls) },
+        { label: "Failed calls", value: errorSummary },
+        {
+          label: "Median time to first token (TTFT)",
+          value: fmtSeconds(ttftP50),
+        },
+        { label: "95th pct TTFT", value: fmtSeconds(ttftP95) },
+        { label: "Median latency", value: fmtSeconds(maybe(row["p50"])) },
+        { label: "95th pct latency", value: fmtSeconds(maybe(row["p95"])) },
+        {
+          label: "Output throughput",
+          value: throughput !== null ? `${throughput.toFixed(0)} tok/s` : "—",
+        },
+        {
+          label: "Disconnects",
+          value: fmtCount(num(row["disconnects"])),
+        },
+        {
+          label: "Model mismatches",
+          value: fmtCount(num(row["mismatched_response_model"])),
+        },
+      ],
+    };
+  });
+}
+
 export function Models({ data }: { data: Record<string, Row[]> }) {
   const { filters, minRateN } = useView();
   const all = allRow(data["kpi"]);
-  const daily = data["daily"] ?? [];
-  const bucketFiltered =
-    filters.project_bucket !== "" || filters.bucket_class !== "";
+  const trend = rowsOf(data, "trend")[0] ?? {};
+  const daily = rowsOf(data, "daily");
+  const tasks = num(all["tasks"]);
+  const bucketFiltered = Boolean(
+    filters.project_bucket || filters.bucket_class,
+  );
+  const scopeLabel = cleanScopeLabel(filters);
+
   const dailyRates = daily.map((row) => ({
     ...row,
     structural_clean_rate_n: num(row["tasks"]),
@@ -451,23 +921,114 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
     delegated_error_rate_n: num(row["delegated_tasks"]),
   }));
 
+  const byModelEffort = rowsOf(data, "by_model_effort");
+  const visibleCohorts = byModelEffort.slice(0, 15);
+  const spendScale = computeSpendScale(visibleCohorts);
+  const cohortErrorScale = computeErrorScale(visibleCohorts, "errored_rate");
+  const cohortRows = buildCohortBarRows(
+    visibleCohorts,
+    spendScale,
+    cohortErrorScale,
+  );
+  const providerLatency = rowsOf(data, "provider_latency");
+  const visibleLatency = providerLatency.slice(0, 15);
+  const maxTtft = computeTtftScale(visibleLatency);
+  const maxTps = computeTpsScale(visibleLatency);
+  const latencyErrorScale = computeErrorScale(visibleLatency, "error_rate");
+  const latencyBarRows = buildLatencyBarRows(
+    visibleLatency,
+    maxTtft,
+    maxTps,
+    latencyErrorScale,
+  );
+
+  const providerErrors = rowsOf(data, "provider_errors");
+  const providerRetries = rowsOf(data, "provider_retries");
+  const delegationSummary = rowsOf(data, "delegation_summary");
+  const probeSummary = rowsOf(data, "probe_summary");
+
   return (
     <>
-      <VerdictBanner verdict={verdictFromData(data)} />
-      <ModelsGlance all={all} />
-      <Section title="Daily trend" zone="primary">
+      <VerdictBanner verdict={verdictFromData(data)} dataQ="Q13" />
+      <HeadContext
+        dataQ="Q13"
+        rows={[
+          { label: "Range", value: formatUtcRange(filters) },
+          {
+            label: "Tasks",
+            value: `${plural(tasks, "root task")} ${taskScopeLabel(filters)}`,
+          },
+        ]}
+      />
+
+      <Section zone="series" dataQ="Q13">
         <Panel
-          title="Daily errored and structural-clean rates"
+          title="Daily model error rates"
           source="daily"
-          subtitle="Structural clean, errored, and delegated-error task rates per day (UTC days); dashed bridges connect active days across idle gaps"
+          subtitle="Lower is better · root and delegated task error rates (UTC days)"
           signals={["task.count", "models.delegation"]}
           span={6}
+          zone="series"
+          dataQ="Q13"
+          infoExtra={
+            <p>
+              The y-axis auto-fits to daily error rates so small shifts stay
+              legible. Hollow points mark days with fewer than {minRateN} tasks.
+              Contributor note: omp is Oh My Pi.
+            </p>
+          }
         >
+          <KeyStrip
+            items={dailyErrorSeriesKey(
+              minRateN,
+              hasRateIdleGaps(dailyRates, DAILY_ERROR_SERIES),
+            )}
+          />
           <DailyChart
             rows={dailyRates}
-            series={DAILY_RATE_SERIES}
+            series={DAILY_ERROR_SERIES}
             seriesKind="rate"
-            height={220}
+            height={200}
+            max={100}
+            markers={{ minN: minRateN }}
+            format={fmtRateAxis}
+          />
+          <TableView
+            columns={[
+              { key: "day", label: "Day" },
+              ...rateSeriesColumns(DAILY_ERROR_SERIES),
+            ]}
+            rows={dailyRates}
+          />
+        </Panel>
+
+        <Panel
+          title="Daily structural clean share"
+          source="daily"
+          subtitle="Higher is better · share of tasks passing hygiene checks (UTC days)"
+          signals={["task.count"]}
+          span={6}
+          zone="series"
+          dataQ="Q13"
+          infoExtra={
+            <p>
+              Under the default interactive scope (All classes), structural
+              clean stays at 100%; filter by a project bucket or bucket class to
+              inspect non-interactive and unclean cohorts.
+            </p>
+          }
+        >
+          <KeyStrip
+            items={dailyCleanSeriesKey(
+              minRateN,
+              hasRateIdleGaps(dailyRates, DAILY_CLEAN_SERIES),
+            )}
+          />
+          <DailyChart
+            rows={dailyRates}
+            series={DAILY_CLEAN_SERIES}
+            seriesKind="rate"
+            height={200}
             max={100}
             fixed
             markers={{ minN: minRateN }}
@@ -476,51 +1037,81 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
           <TableView
             columns={[
               { key: "day", label: "Day" },
-              ...rateSeriesColumns(DAILY_RATE_SERIES),
+              ...rateSeriesColumns(DAILY_CLEAN_SERIES),
             ]}
             rows={dailyRates}
           />
         </Panel>
-        <Panel
-          title="Daily reasoning tokens"
-          source="daily"
-          subtitle="Reasoning tokens consumed per day in selected range (UTC days)"
-          signals={["effort.reasoning_tokens"]}
-          span={6}
-        >
-          <DailyChart
-            rows={daily}
-            series={DAILY_REASONING_SERIES}
-            seriesKind="volume"
-            height={220}
-            format={fmtCount}
-          />
-          <TableView columns={DAILY_REASONING_COLUMNS} rows={daily} />
-        </Panel>
       </Section>
-      <Section title="Model, effort, and service tier" zone="detail">
-        <Panel
-          title="Model × effort and service tier"
-          source="by_model_effort"
-          subtitle="Tasks, structural cleanliness, error rates, duration, spend, and reasoning volume by model, requested effort, and service tier"
-          signals={["task.count", "effort.level", "effort.reasoning_tokens"]}
-          span={12}
-        >
-          <DataTable
-            columns={MODEL_EFFORT_COLUMNS}
-            rows={data["by_model_effort"] ?? []}
-            empty="No model and effort rows in the selected range."
-          />
-        </Panel>
-      </Section>
+
+      <ModelsDeltas all={all} trend={trend} scopeLabel={scopeLabel} />
+
       <Section
-        title="Provider reliability, latency, and throughput"
-        zone="detail"
+        title="Model cohorts, latency and orchestration"
+        zone="breakdown"
+        dataQ="Q14 Q15"
+        hideContributors
       >
         <Panel
-          title="Provider latency, TTFT, throughput, and conformance"
+          title="Task-level cohorts"
+          source="by_model_effort"
+          subtitle={
+            bucketFiltered
+              ? "Compare spend per task, structural clean rate, and root error rate across harness, model, effort, and service tier"
+              : "Compare spend per task, structural clean rate, and root error rate across all classes; filter by project bucket for matched comparisons"
+          }
+          signals={["task.count", "effort.level", "effort.reasoning_tokens"]}
+          span={12}
+          zone="breakdown"
+          dataQ="Q14"
+          hideContributors
+          infoExtra={
+            <p>
+              Structural clean is unmeasured (—) for Codex Exec cohorts because
+              non-interactive headless runs are not scored for interactive
+              structural cleanliness. omp is Oh My Pi. Expand any row for exact
+              figures.
+            </p>
+          }
+        >
+          <KeyStrip
+            items={[
+              {
+                swatch: CHART_SERIES[2],
+                label: `Spend per task ($0..$${spendScale} USD, lower is better)`,
+              },
+              {
+                swatch: CHART_SERIES[1],
+                label:
+                  "Structural clean (0..100%, higher is better; — = unmeasured)",
+              },
+              {
+                swatch: CHART_SERIES[0],
+                label: `Root error (0..${cohortErrorScale}%, lower is better)`,
+              },
+              {
+                swatch: "var(--color-raised)",
+                label: "Unfilled track = 0% measured; — = unmeasured",
+              },
+            ]}
+          />
+          <TrackedBarList
+            labelHeader="Harness · Model (Effort, Service tier)"
+            barHeaders={[
+              `Spend per task ($0..$${spendScale})`,
+              "Structural clean (0..100%)",
+              `Root error (0..${cohortErrorScale}%)`,
+            ]}
+            columnHeaders={["Tasks"]}
+            rows={cohortRows}
+            empty="No model and effort cohorts in the selected range."
+          />
+        </Panel>
+
+        <Panel
+          title="Call-level latency, throughput and errors"
           source="provider_latency"
-          subtitle="Per model across selected harnesses; throughput and generation-rate cells require server-qualified call volume"
+          subtitle="Model call responsiveness, generation speed, and call error rate across selected harnesses"
           signals={[
             "provider.latency",
             "provider.ttft",
@@ -530,70 +1121,160 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
             "provider.model_conformance",
           ]}
           span={12}
+          zone="breakdown"
+          dataQ="Q14"
+          hideContributors
+          infoExtra={
+            <p>
+              Time to first token (TTFT) measures time from request start to
+              first output token (median bar and 95th percentile tick; lower is
+              better). Output throughput requires at least 5 timed calls.
+              Unmeasured cells display — instead of an empty bar track. omp is
+              Oh My Pi.
+            </p>
+          }
         >
-          <DataTable
-            columns={PROVIDER_LATENCY_COLUMNS}
-            rows={data["provider_latency"] ?? []}
+          <KeyStrip
+            items={[
+              {
+                swatch: CHART_SERIES[0],
+                label: `Median TTFT bar / 95th pct tick (0..${maxTtft} s, lower is better)`,
+              },
+              {
+                swatch: CHART_SERIES[1],
+                label: `Throughput (0..${maxTps} tok/s, higher is better)`,
+              },
+              {
+                swatch: CHART_SERIES[2],
+                label: `Error rate (0..${latencyErrorScale}%, lower is better)`,
+              },
+              {
+                swatch: "var(--color-raised)",
+                label: "Unfilled track = 0% measured; — = unmeasured",
+              },
+            ]}
+          />
+          <TrackedBarList
+            labelHeader="Model"
+            barHeaders={[
+              `Median TTFT (0..${maxTtft} s)`,
+              `Throughput (0..${maxTps} tok/s)`,
+              `Error rate (0..${latencyErrorScale}%)`,
+            ]}
+            columnHeaders={["Calls", "Errors"]}
+            rows={latencyBarRows}
             empty="No provider latency rows in the selected range."
           />
+          <FoldSection
+            summary="Provider latency and throughput table"
+            count={providerLatency.length}
+            dataQ="Q14"
+          >
+            <DataTable
+              columns={PROVIDER_LATENCY_COLUMNS}
+              rows={providerLatency}
+              empty="No provider latency rows in the selected range."
+            />
+          </FoldSection>
         </Panel>
+
         <Panel
-          title="Provider error classes"
-          source="provider_errors"
-          subtitle="Failed model calls grouped by harness, model, and error class"
-          signals={["provider.error_rate", "provider.calls"]}
-          span={6}
-        >
-          <DataTable
-            columns={PROVIDER_ERROR_COLUMNS}
-            rows={data["provider_errors"] ?? []}
-            empty="No failed model calls in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Provider retries and attempts"
+          title="Provider retries"
           source="provider_retries"
-          subtitle="Model call retries and failed/abandoned attempts grouped by harness, model, and attempt kind (not bucket-attributed)"
+          subtitle="Recorded model call retry attempts grouped by harness, model, and attempt kind"
           signals={["provider.retries"]}
-          span={6}
+          span={12}
+          zone="breakdown"
+          dataQ="Q14"
+          hideContributors
         >
-          <DataTable
-            columns={PROVIDER_RETRY_COLUMNS}
-            rows={data["provider_retries"] ?? []}
-            empty={
-              bucketFiltered
-                ? "Provider retry attempts are not attributed to a project bucket or bucket class; clear the bucket filter to inspect them."
-                : "No provider retry attempts in the selected range."
-            }
-          />
+          {providerRetries.length === 0 ? (
+            <p className="empty">
+              Zero recorded retry attempts in scope.
+              {bucketFiltered
+                ? " Provider retry attempts are not attributed to a project bucket or bucket class; clear the bucket filter to inspect them."
+                : ""}
+            </p>
+          ) : (
+            <DataTable
+              columns={PROVIDER_RETRY_COLUMNS}
+              rows={providerRetries}
+              empty="Zero recorded retry attempts in scope."
+            />
+          )}
         </Panel>
-      </Section>
-      <Section title="Orchestration, delegation, and probes" zone="detail">
+
         <Panel
-          title="Orchestration and delegation"
-          source="delegation_summary"
-          subtitle="Subagent delegation sessions, call depth, child sessions, and subagent spend by harness and project bucket"
-          signals={["models.delegation"]}
-          span={7}
+          title="Model detail tables"
+          source={[
+            "by_model_effort",
+            "provider_errors",
+            "delegation_summary",
+            "probe_summary",
+          ]}
+          subtitle="Full sortable cohort, provider error, delegation depth and subagent spend, and canary probe tables"
+          signals={[
+            "task.count",
+            "provider.error_rate",
+            "models.delegation",
+            "models.probes",
+          ]}
+          span={12}
+          zone="breakdown"
+          dataQ="Q14 Q15"
+          hideContributors
         >
-          <DataTable
-            columns={DELEGATION_COLUMNS}
-            rows={data["delegation_summary"] ?? []}
-            empty="No delegated sessions in the selected range."
-          />
-        </Panel>
-        <Panel
-          title="Canary probes"
-          source="probe_summary"
-          subtitle="Scheduled synthetic model probes tracking pass rate, score, and proactive compliance"
-          signals={["models.probes"]}
-          span={5}
-        >
-          <DataTable
-            columns={PROBE_COLUMNS}
-            rows={data["probe_summary"] ?? []}
-            empty="No canary probe runs in the selected range."
-          />
+          <FoldSection
+            summary="Model and effort table"
+            count={byModelEffort.length}
+            dataQ="Q14"
+          >
+            <DataTable
+              label="Model and effort table"
+              columns={MODEL_EFFORT_COLUMNS}
+              rows={byModelEffort}
+              empty="No model and effort rows in the selected range."
+            />
+          </FoldSection>
+
+          <FoldSection
+            summary="Provider errors"
+            count={providerErrors.length}
+            dataQ="Q14"
+          >
+            <DataTable
+              label="Provider errors"
+              columns={PROVIDER_ERROR_COLUMNS}
+              rows={providerErrors}
+              empty="Zero failed model calls in scope."
+            />
+          </FoldSection>
+
+          <FoldSection
+            summary="Delegation topology"
+            count={delegationSummary.length}
+            dataQ="Q15"
+          >
+            <DataTable
+              label="Delegation topology"
+              columns={DELEGATION_COLUMNS}
+              rows={delegationSummary}
+              empty="No delegated sessions in the selected range."
+            />
+          </FoldSection>
+
+          <FoldSection
+            summary="Canary probes"
+            count={probeSummary.length}
+            dataQ="Q15"
+          >
+            <DataTable
+              label="Canary probes"
+              columns={PROBE_COLUMNS}
+              rows={probeSummary}
+              empty="Zero canary probe runs in the selected range."
+            />
+          </FoldSection>
         </Panel>
       </Section>
     </>

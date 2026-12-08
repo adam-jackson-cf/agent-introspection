@@ -344,11 +344,12 @@ describe("Overview view", () => {
     });
     expect(html).toContain("verdict-banner verdict-worsening");
     expect(html).toContain("1 bucket worsening (14d vs. prior 42d)");
-    expect(html).toContain("Theme health across all 11 telemetry themes");
-    expect(html).toContain("TH-01 · Verification");
-    expect(html).toContain("TH-12 · Telemetry Trust");
+    expect(html).toContain("Diagnostic theme health");
+    expect(html).toContain("Abandoned red rate (Verification)");
+    expect(html).toContain("Host missing rate (Telemetry Trust)");
     expect(html).toContain('href="/pipeline');
-    expect(html).toContain("TH-08 Codebase Quality");
+    expect(html).toContain("Codebase Quality");
+    expect(html).toContain("TH-08 runs as a CLI diagnostic");
     expect(html).toContain("Worsening (emerging)");
     expect(html).toContain("Improving (resolved)");
     expect(html).toContain("Code repository");
@@ -384,7 +385,7 @@ describe("Overview view", () => {
     });
     expect(html).toContain("verdict-insufficient");
     expect(html).toContain("Insufficient history");
-    expect(html).toContain("Active days");
+    expect(html).toContain("Comparator active days");
     expect(html).toContain("No project bucket trends in the selected scope.");
   });
 });
@@ -514,26 +515,26 @@ describe("Verification view", () => {
       ],
     });
     expect(html).toContain("verdict-banner verdict-improving");
-    expect(html).toContain('data-columns="5"');
+    expect(html).toContain('data-columns="3"');
     expect(html).toContain("Full gate green");
     expect(html).toContain("No verification");
     expect(html).toContain("Failed verification");
     expect(html).toContain("Diff checked");
-    expect(html).toContain("sess-123");
-    expect(html).toContain("bash");
+    expect(html).toContain("Inspect sess…5678");
+    expect(html).toContain("Shell bash");
     expect(html).toContain("420 ms");
     expect(html).toContain("2.5 s");
     expect(html).not.toContain("undefined");
-    expect(html).not.toContain("V_GREEN_FULL_GATE");
-    expect(html).not.toContain("V_NONE");
-    expect(html).not.toContain("V_RED");
+    expect(html).not.toContain(">V_GREEN_FULL_GATE<");
+    expect(html).not.toContain(">V_NONE<");
+    expect(html).not.toContain(">V_RED<");
     expect(html).not.toContain(">code_repo<");
     expectNoLegacyLabels(html);
   });
 });
 
 describe("Instruction view", () => {
-  test("renders verdict, compact 4-KPI strip, human load kinds, targets, and bucket compliance", () => {
+  test("renders verdict, compact 5-KPI strip, human load kinds, targets, and bucket compliance", () => {
     const html = renderView("instruction", {
       verdict: [
         {
@@ -628,13 +629,15 @@ describe("Instruction view", () => {
     });
     expect(html).toContain("verdict-banner verdict-flat");
     expect(html).toContain("grid-strip");
+    expect(html).toContain('data-columns="5"');
     expect(html).toContain("Skill activation");
     expect(html).toContain("Hook context");
     expect(html).toContain("AGENTS.md read");
     expect(html).toContain("CLAUDE.md read");
     expect(html).toContain("Claude Code, omp");
     expect(html).toContain("Code repository");
-    expect(html).toContain("9 explicit · 5 inferred");
+    expect(html).toContain("Explicit compactions: 9");
+    expect(html).toContain("Inferred compactions: 5");
     expect(html).not.toContain(">hook_context<");
     expect(html).not.toContain(">agents_doc<");
     expect(html).not.toContain(">claude_doc<");
@@ -644,7 +647,7 @@ describe("Instruction view", () => {
 });
 
 describe("Tools view", () => {
-  test("renders verdict, 6-KPI strip, error categories, signatures, repeats, and host environment table", () => {
+  test("renders verdict, 5-KPI strip, error categories, signatures, repeats, and host environment table", () => {
     const html = renderView("tools", {
       verdict: [
         {
@@ -776,16 +779,17 @@ describe("Tools view", () => {
       ],
     });
     expect(html).toContain("verdict-banner verdict-worsening");
-    expect(html).toContain('data-columns="6"');
+    expect(html).toContain('data-columns="5"');
     expect(html).toContain("Permission or sandbox");
     expect(html).toContain("Build or compile");
-    expect(html).toContain("Timeout or OOM");
+    expect(html).toContain("Timeout or out of memory");
     expect(html).toContain("Config and tooling");
     expect(html).toContain("Path not found");
-    expect(html).toContain("MCP server connections");
+    expect(html).toContain("MCP connections");
+    expect(html).toContain("Top failing MCP servers");
     expect(html).toContain("ECONNREFUSED");
-    expect(html).toContain("tool-ses");
-    expect(html).toContain("repeat-1");
+    expect(html).toContain("Inspect tool…7766");
+    expect(html).toContain("Inspect repe…3344");
     expect(html).toContain("5 / 18");
     expect(html).not.toContain(">permission_sandbox<");
     expect(html).not.toContain(">build_compile<");
@@ -796,7 +800,7 @@ describe("Tools view", () => {
 });
 
 describe("Models view", () => {
-  test("renders verdict, 5-KPI strip, effort/tier labels, provider errors, delegation, and probes", () => {
+  test("renders verdict, 4-KPI strip, effort/tier labels, provider errors, delegation, and probes", () => {
     const html = renderView("models", {
       verdict: [
         {
@@ -921,11 +925,11 @@ describe("Models view", () => {
       ],
     });
     expect(html).toContain("verdict-banner verdict-improving");
-    expect(html).toContain('data-columns="5"');
+    expect(html).toContain('data-columns="4"');
     expect(html).toContain("Extra high");
     expect(html).toContain("Priority");
     expect(html).toContain("Rate limit");
-    expect(html).toContain("Provider retries and attempts");
+    expect(html).toContain("Provider retries");
     expect(html).toContain("Api error");
     expect(html).toContain("Code repository");
     expect(html).toContain("95.8%");
@@ -1017,16 +1021,21 @@ describe("Context view", () => {
     expect(html).toContain('data-columns="5"');
     expect(html).toContain("87.0%");
     expect(html).toContain("8.2%");
-    expect(html).toContain("500K 5m · 250K 1h");
-    expect(html).toContain("11 explicit · 5 inferred · 23 duplicate re-reads");
-    expect(html).toContain("8 (5 explicit · 3 inferred)");
-    expect(html).toContain("ctx-sess");
+    expect(html).toContain("5-minute cache writes: 500K tokens");
+    expect(html).toContain("1-hour cache writes: 250K tokens");
+    expect(html).toContain("Explicit harness compactions: 11");
+    expect(html).toContain("Inferred context-drop compactions: 5");
+    expect(html).toContain("<strong>23</strong>");
+    expect(html).toContain("across selected tasks");
+    expect(html).toContain("410K");
+    expect(html).toContain("190K");
+    expect(html).toContain("Inspect ctx-…4321");
     expectNoLegacyLabels(html);
   });
 });
 
 describe("Friction view", () => {
-  test("renders verdict, 5-KPI strip, regimes, friction targets, correction kinds, handoff dimensions, and tasks without snake_case leaks", () => {
+  test("renders verdict, 3-KPI strip, regimes, friction targets, correction kinds, handoff dimensions, and tasks without snake_case leaks", () => {
     const html = renderView("friction", {
       verdict: [
         {
@@ -1117,12 +1126,12 @@ describe("Friction view", () => {
           corrected_rate: 10.0,
         },
         {
-          dimension: "task_type",
-          value: "bugfix",
-          tasks: 25,
-          share_rate: 25.0,
-          corrected_den: 20,
-          corrected_rate: 15.0,
+          dimension: "rework_severity",
+          value: "1",
+          tasks: 14,
+          share_rate: 28.0,
+          corrected_den: 14,
+          corrected_rate: 71.4,
         },
       ],
       tasks: [
@@ -1143,23 +1152,23 @@ describe("Friction view", () => {
       ],
     });
     expect(html).toContain("verdict-banner verdict-worsening");
-    expect(html).toContain('data-columns="5"');
-    expect(html).toContain("Structural clean rate");
-    expect(html).toContain("Assistant correction rate");
-    expect(html).toContain("Proactive gap rate");
+    expect(html).toContain('data-columns="3"');
+    expect(html).toContain("Trend gate: Assistant corrections");
+    expect(html).toContain("Interrupted tasks");
+    expect(html).toContain("Steered tasks");
+    expect(html).toContain("Daily assistant correction rate");
     expect(html).toContain("Blind unverified edit");
     expect(html).toContain("Corrected (frustrated)");
     expect(html).toContain("Environment or tooling");
     expect(html).toContain("Ignored instruction");
     expect(html).toContain("1.50 / 2");
-    expect(html).toContain("Handoff intent");
+    expect(html).toContain("Handoff intents");
     expect(html).toContain("Redirect or fix");
     expect(html).toContain("Prompt specificity");
     expect(html).toContain("2 / 2");
-    expect(html).toContain("Yes (72%)");
-    expect(html).toContain("Task type");
-    expect(html).toContain("Bug fix");
-    expect(html).toContain("fric-123");
+    expect(html).toContain("Rework severity");
+    expect(html).toContain("1 / 2");
+    expect(html).toContain("Inspect fric…5678");
     expect(html).not.toContain(">blind_unverified_edit<");
     expect(html).not.toContain(">corrected_frustrated<");
     expect(html).not.toContain(">environment_or_tooling<");
@@ -1171,7 +1180,7 @@ describe("Friction view", () => {
 });
 
 describe("Cost view", () => {
-  test("renders verdict, 6-KPI strip, bucket/class/tier breakdowns, and tail sessions with server thresholds", () => {
+  test("renders verdict, 5-KPI strip, bucket/class/tier breakdowns, and tail sessions with server thresholds", () => {
     const html = renderView("cost", {
       verdict: [
         {
@@ -1289,7 +1298,7 @@ describe("Cost view", () => {
       ],
     });
     expect(html).toContain("verdict-banner verdict-flat");
-    expect(html).toContain('data-columns="6"');
+    expect(html).toContain('data-columns="5"');
     expect(html).toContain("grid-strip");
     expect(html).toContain("$142.50");
     expect(html).toContain("30.0%");
@@ -1297,15 +1306,15 @@ describe("Cost view", () => {
     expect(html).toContain("$1.90");
     expect(html).toContain("$2.35");
     expect(html).toContain("$0.42");
-    expect(html).toContain("Service tier and cache TTL");
+    expect(html).toContain("Spend by service tier");
     expect(html).toContain("Priority");
-    expect(html).toContain("Tail sessions (≥ $50 spend or ≥ 60m duration)");
-    expect(html).toContain(
-      "2 tail of 25 distinct sessions · 77.2% of spend · 1 ≥ $50 · 2 ≥ 60m (selected range)",
-    );
+    expect(html).toContain("Long-tail sessions");
+    expect(html).toContain("At least $50 spend or 60 min duration");
+    expect(html).toContain("2 of 25 sessions");
+    expect(html).toContain("77.2% of selected spend");
     expect(html).toContain("$64.20");
     expect(html).toContain("1.2 h");
-    expect(html).toContain("tail-abc");
+    expect(html).toContain("Inspect tail…ef12");
     expect(html).toContain("Code repository");
     expect(html).not.toContain(">code_repo<");
     expect(html).not.toContain(">priority<");
@@ -1327,8 +1336,8 @@ describe("Cost view", () => {
     expect(unavailable).toContain(
       "Tail sessions unavailable: selected range ends before the snapshot horizon.",
     );
-    expect(unavailable).toContain("≥ $50 spend or ≥ 60m duration");
-    expect(unavailable).not.toContain("No tail sessions");
+    expect(unavailable).toContain("At least $50 spend or 60 min duration");
+    expect(unavailable).not.toContain("No long-tail sessions");
 
     const partial = render({
       sessions: 3,
@@ -1339,10 +1348,10 @@ describe("Cost view", () => {
       tail_unavailable: 0,
       tail_partial: 1,
     });
-    expect(partial).toContain("Tail sessions (≥ $25 spend or ≥ 30m duration)");
+    expect(partial).toContain("At least $25 spend or 30 min duration");
     expect(partial).toContain("covers 2026-09-08 onward only");
     expect(partial).toContain(
-      "No tail sessions (≥ $25 spend or ≥ 30m duration) in the selected range.",
+      "No long-tail sessions (at least $25 spend or 30 min duration) in the selected range.",
     );
   });
 
@@ -1375,8 +1384,8 @@ describe("Glossary view", () => {
     const html = renderToStaticMarkup(<Glossary registry={registry} />);
     for (const term of [
       "Core concepts",
-      "Facts v2",
-      "AE-19 trend states",
+      "Core Facts concepts",
+      "Longitudinal trend states",
       "Project bucket",
       "Bucket class",
       "Verification depth",
@@ -1391,11 +1400,12 @@ describe("Glossary view", () => {
       expect(html).toContain(term);
     }
     expect(html).toContain("Outcome-free provenance");
-    expect(html).toContain("0–2 score primitives");
+    expect(html).toContain("choice, binary, and score primitives");
     expect(html).toContain("Tool failure rate");
-    expect(html).toContain("claude.tool_calls");
-    expect(html).toContain("System-wide: it describes the pipeline");
-    expect(html).toContain("Not shown");
+    expect(html).toContain("Aligned: 1");
+    expect(html).toContain("Select lineage");
+    expect(html).toContain("System scope");
+    expect(html).toContain("Excluded signals");
     expect(html).toContain("Unemitted example signal");
     expectNoLegacyLabels(html);
   });
