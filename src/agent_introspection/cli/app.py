@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from agent_introspection import facts, hooks
-from agent_introspection.classify import SYSTEM_OPENROUTER, OpenRouterAccess
+from agent_introspection.classify import SYSTEM_TYPESAFE, TypeSafeAccess
 from agent_introspection.cli.common import SYSTEM_MACHINE, Handler, MachineAccess, diagnostic
 from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
 from agent_introspection.cli.facts import (
@@ -40,10 +40,10 @@ def _emit(value: object, log: bool = False) -> None:
 
 
 def _parser(
-    omp: OmpProgram, scheduler: SchedulerHost, openrouter: OpenRouterAccess, machine: MachineAccess
+    omp: OmpProgram, scheduler: SchedulerHost, typesafe: TypeSafeAccess, machine: MachineAccess
 ) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-introspection")
-    parser.set_defaults(omp=omp, scheduler=scheduler, openrouter=openrouter, machine=machine)
+    parser.set_defaults(omp=omp, scheduler=scheduler, typesafe=typesafe, machine=machine)
     parser.add_argument("--config", default=os.environ.get("AGENT_INTROSPECTION_CONFIG"))
     commands = parser.add_subparsers(dest="command", required=True)
     add_facts_parser(commands)
@@ -81,10 +81,10 @@ def main(
     argv: list[str] | None = None,
     omp: OmpProgram = SYSTEM_OMP,
     scheduler: SchedulerHost = SYSTEM_HOST,
-    openrouter: OpenRouterAccess = SYSTEM_OPENROUTER,
+    typesafe: TypeSafeAccess = SYSTEM_TYPESAFE,
     machine: MachineAccess = SYSTEM_MACHINE,
 ) -> int:
-    args = _parser(omp, scheduler, openrouter, machine).parse_args(argv)
+    args = _parser(omp, scheduler, typesafe, machine).parse_args(argv)
     if args.command == "hook":
         return hooks.main(
             args.producer, args.event, Path(args.config) if args.config is not None else None

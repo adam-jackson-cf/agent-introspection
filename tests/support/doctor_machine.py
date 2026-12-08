@@ -170,7 +170,7 @@ def build_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     for name in (
         "CODEX_HOME",
         "CLAUDE_CONFIG_DIR",
-        "OPENROUTER_API_KEY",
+        "TYPESAFE_API_KEY",
         "INTROSPECTION_CLICKHOUSE_URL",
         "OTEL_EXPORTER_OTLP_ENDPOINT",
         "OTEL_EXPORTER_OTLP_PROTOCOL",
@@ -194,7 +194,7 @@ def build_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
         tmp_path / "config.toml",
         f"[harnesses]\nenabled = {json.dumps(list(ENABLED))}\n"
         '[hooks]\notlp_logs_endpoint = "http://127.0.0.1:4318/v1/logs"\n'
-        '[labels]\nopenrouter_key_command = ["security", "find-generic-password", "-w"]\n',
+        '[labels]\ntypesafe_key_command = ["security", "find-generic-password", "-w"]\n',
     )
     write(runtime / doctor_harness.CONFIG_POINTER, f"{config_path.resolve()}\n")
     built = Machine(home=home, config=config_path, inbox=hooks.inbox_dir(), orca=orca)

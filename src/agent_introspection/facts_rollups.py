@@ -521,5 +521,5 @@ def backfill_migrated_rollup_history(
         end_date=archive_end,
         progress=progress,
         include_rollup_dates=False,
-        tombstone_missing=False,
+        tombstone_missing=True,
     )

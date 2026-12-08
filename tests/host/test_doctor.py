@@ -82,7 +82,7 @@ def test_secret_values_never_appear_in_the_report(
         f'"https://collector.example/v1/logs", protocol = "binary", headers = {{ k = "{SECRET}" }} '
         "} }\n"
     )
-    monkeypatch.setenv("OPENROUTER_API_KEY", SECRET)
+    monkeypatch.setenv("TYPESAFE_API_KEY", SECRET)
     scheduler, access = through_seams(machine)
 
     code = main(
@@ -382,7 +382,7 @@ def test_the_schedule_on_the_signoz_host(
     ("command", "environ", "omp", "expected"),
     [
         (True, {}, None, "pass"),
-        (False, {"OPENROUTER_API_KEY": SECRET}, None, "off"),
+        (False, {"TYPESAFE_API_KEY": SECRET}, None, "off"),
         (False, {}, "/bin/omp", "off"),
         (False, {}, None, "off"),
     ],
@@ -393,7 +393,7 @@ def test_prompt_labels_check_presence_only(
     if not command:
         machine.config.write_text(
             machine.config.read_text().replace(
-                '[labels]\nopenrouter_key_command = ["security", "find-generic-password", "-w"]\n',
+                '[labels]\ntypesafe_key_command = ["security", "find-generic-password", "-w"]\n',
                 "",
             )
         )

@@ -53,7 +53,7 @@ class SetupOptions:
     otlp_endpoint: str | None = None
     harnesses: tuple[str, ...] | None = None
     prompt_export: bool = False
-    openrouter_key_command: tuple[str, ...] | None = None
+    typesafe_key_command: tuple[str, ...] | None = None
     backfill_days: int = DEFAULT_BACKFILL_DAYS
     dashboard: bool = True
     dashboard_port: int | None = None
@@ -86,8 +86,8 @@ def _settings(options: SetupOptions) -> dict[str, dict[str, object]]:
         "signoz": {key: value for key, value in signoz.items() if value is not None},
         "harnesses": {"enabled": list(options.harnesses)} if options.harnesses else {},
         "labels": (
-            {"openrouter_key_command": list(options.openrouter_key_command)}
-            if options.openrouter_key_command
+            {"typesafe_key_command": list(options.typesafe_key_command)}
+            if options.typesafe_key_command
             else {}
         ),
         "dashboard": {"port": options.dashboard_port} if options.dashboard_port is not None else {},

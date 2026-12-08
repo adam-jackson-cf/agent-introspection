@@ -109,8 +109,8 @@ Non-obvious profile details:
    `OTEL_LOG_ASSISTANT_RESPONSES=1`: when the dry run shows such a `change` and the
    user chose that value, do not run the write. For omp, `activity.ts` sends no prompt text until its
    setting is on; omp's own content-capture option sends whole conversations, so
-   `activity.ts` sends just the prompt. Labels need an OpenRouter key:
-   `[labels] openrouter_key_command`, a command that prints it, which the scheduled
+   `activity.ts` sends just the prompt. Labels need a TypeSafe AI API key:
+   `[labels] typesafe_key_command`, a command that prints it, which the scheduled
    sync runs too. New sessions pick up the change; running ones keep sending
    `REDACTED`.
 5. **Restart** running sessions of each changed harness: they read their settings at

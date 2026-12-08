@@ -80,7 +80,7 @@ class Systemd:
 @pytest.fixture
 def home(tmp_path: Path, inbox: Path) -> Path:
     (tmp_path / "agent-introspection").write_text("")
-    (tmp_path / "config.toml").write_text('[labels]\nopenrouter_key_command = ["tool", "key"]\n')
+    (tmp_path / "config.toml").write_text('[labels]\ntypesafe_key_command = ["tool", "key"]\n')
     return tmp_path
 
 
@@ -166,13 +166,13 @@ def test_scheduled_job_path_follows_the_password_and_key_sources() -> None:
 
     assert schedule.job_path(AppConfig(), host) == []
     assert schedule.job_path(AppConfig(signoz=command), host) == ["/usr/bin"]
-    keyed = AppConfig(labels_openrouter_key_command=("pass", "show", "openrouter"))
+    keyed = AppConfig(labels_typesafe_key_command=("pass", "show", "typesafe"))
     assert schedule.job_path(keyed, host) == ["/opt/pass/bin"]
 
     variable = SigNozConfig(clickhouse_url="http://localhost:8123", clickhouse_password_env="CH")
     with pytest.raises(RuntimeError, match="clickhouse_password_command"):
         schedule.job_path(AppConfig(signoz=variable), host)
-    missing = AppConfig(labels_openrouter_key_command=("op", "read", "x"))
+    missing = AppConfig(labels_typesafe_key_command=("op", "read", "x"))
     with pytest.raises(RuntimeError, match="op not found on PATH"):
         schedule.job_path(missing, host)
 

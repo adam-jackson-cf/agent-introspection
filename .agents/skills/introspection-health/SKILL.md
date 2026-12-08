@@ -35,7 +35,7 @@ meaningless.
    collector.
 4. **Logs**: in `~/.local/share/agent-introspection/sync.log` (rotated `.1`, `.2`), the
    latest `facts sync` has no error and `labels` is not `skipped` (for example due to a
-   missing OpenRouter key). Check scheduler output in `sync-launchd.log` (macOS) or the
+   missing TypeSafe API key). Check scheduler output in `sync-launchd.log` (macOS) or the
    user journal (Linux), and confirm `hooks.log` has no steady stream of failures.
 5. **Dashboard Pipeline view** (including its Jev Decisions section, plus the Friction view
    for prompt-label outcomes) for the target window:

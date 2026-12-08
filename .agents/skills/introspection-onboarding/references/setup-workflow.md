@@ -79,8 +79,8 @@ all four on `127.0.0.1` only and needs Docker Compose 2.24.4 or later. For a
      [harness configuration workflow](harness-configuration-workflow.md#choose-the-harnesses));
    - prompt export (`--prompt-export`): prompt text is then kept in SigNoz for its
      retention; the facts store never keeps it;
-   - prompt labels: a command that prints the OpenRouter key
-     (`--openrouter-key-command "security find-generic-password -s openrouter -w"`, for
+   - prompt labels: a command that prints the TypeSafe AI API key
+     (`--typesafe-key-command "security find-generic-password -s typesafe -w"`, for
      example), the one key source, which the scheduled sync runs too; without it,
      labels stay off;
    - only what differs from the `[signoz]` defaults: `--clickhouse-url`,

@@ -91,20 +91,49 @@ def _governance_rule_paths(ae18_block: Mapping[str, Any]) -> list[str]:
     return paths
 
 
+def _baseline_commit_sha(ae18_block: Mapping[str, Any]) -> str:
+    latest = ae18_block.get("latest_baseline")
+    if isinstance(latest, Mapping):
+        return str(latest.get("commit_sha") or "").strip()
+    return ""
+
+
+def _read_governance_text(
+    resolved_repo: Path,
+    rel_path: str,
+    *,
+    commit_sha: str,
+    use_git: bool,
+) -> str | None:
+    if use_git:
+        if not commit_sha:
+            return None
+        return git_extract._read_blob_text(resolved_repo, commit_sha, rel_path)
+    candidate = (resolved_repo / rel_path).resolve()
+    if not candidate.is_relative_to(resolved_repo) or not candidate.is_file():
+        return None
+    try:
+        return candidate.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
 def _rule_mechanizable_candidates(
     resolved_repo: Path,
     ae18_block: Mapping[str, Any],
+    *,
+    allow_git_subprocess: bool = True,
 ) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
+    use_git = allow_git_subprocess and (resolved_repo / ".git").exists()
+    commit_sha = _baseline_commit_sha(ae18_block)
     for rel_path in _governance_rule_paths(ae18_block):
         if len(out) >= _MAX_JEV_CANDIDATES:
             break
-        candidate = (resolved_repo / rel_path).resolve()
-        if not candidate.is_relative_to(resolved_repo) or not candidate.is_file():
-            continue
-        try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        text = _read_governance_text(
+            resolved_repo, rel_path, commit_sha=commit_sha, use_git=use_git
+        )
+        if text is None:
             continue
         out.extend(_extract_bullet_rules(text, rel_path, _MAX_JEV_CANDIDATES - len(out)))
     return out
@@ -219,7 +248,9 @@ def _build_jev_candidates(
     candidates: dict[str, list[dict[str, str]]] = {}
     if weakened := _test_assertion_weakened_candidates(git_data):
         candidates["test_assertion_weakened"] = weakened
-    if rules := _rule_mechanizable_candidates(resolved_repo, ae18_block):
+    if rules := _rule_mechanizable_candidates(
+        resolved_repo, ae18_block, allow_git_subprocess=allow_git_subprocess
+    ):
         candidates["rule_mechanizable"] = rules
     if comments := _comment_value_candidates(
         resolved_repo, git_data, allow_git_subprocess=allow_git_subprocess

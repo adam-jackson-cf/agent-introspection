@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection.analysis import extract
+from agent_introspection.analysis import extract, extract_jev
 from agent_introspection.analysis.git_extract import (
     _COCHANGE_WINDOW_SECONDS,
     _MAX_COCHANGE_FILES_PER_COMMIT,
@@ -720,3 +720,42 @@ def test_fetch_extract_clickhouse_pages_past_row_cap() -> None:
     failures_seen = {ev["session_id"] for ev in events if ev["event_kind"] == "verify_failure"}
     corrections_seen = {ev["session_id"] for ev in events if ev["event_kind"] == "user_correction"}
     assert failures_seen == corrections_seen == set(sessions)
+
+
+@pytest.mark.boundary
+def test_rule_mechanizable_candidates_reads_baseline_commit_not_working_tree(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "git-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Test Author")
+    _git(repo, "config", "user.email", "test@example.com")
+
+    _write(repo, "AGENTS.md", "- Always use uv run instead of pip for all Python scripts.\n")
+    commit1 = _commit(repo, "baseline governance", "2026-10-01T10:00:00Z")
+
+    _write(
+        repo,
+        "AGENTS.md",
+        "- Always use uv run instead of pip for all Python scripts.\n"
+        "- Future committed rule that must not leak into earlier baseline.\n",
+    )
+    _write(repo, "CLAUDE.md", "- Future CLAUDE.md rule added after the baseline commit.\n")
+    _commit(repo, "future governance", "2026-10-02T10:00:00Z")
+
+    _write(repo, "AGENTS.md", "- Uncommitted working tree rule that must never leak.\n")
+
+    at_commit1 = extract_jev._rule_mechanizable_candidates(
+        repo,
+        {
+            "latest_baseline": {
+                "commit_sha": commit1,
+                "governance_files": {"AGENTS.md": 60},
+            }
+        },
+    )
+    assert [r["rule_text"] for r in at_commit1] == [
+        "Always use uv run instead of pip for all Python scripts."
+    ]
+    assert extract_jev._rule_mechanizable_candidates(repo, {"latest_baseline": None}) == []

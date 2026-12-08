@@ -740,7 +740,8 @@ def test_install_migration_rebuilds_rollups_older_than_history_refresher() -> No
         s for s in ran if s.startswith("INSERT INTO introspection.daily_anchor_rollups")
     ]
     assert rollup_inserts
-    assert all("LEFT ANTI JOIN new_groups" not in s for s in rollup_inserts)
+    # Rebuilt raw-backed archive dates MUST tombstone stale pre-reattribution keys
+    assert all("LEFT ANTI JOIN new_groups" in s for s in rollup_inserts)
 
 
 def test_install_migration_preserves_rollup_only_archive_days_without_raw_facts() -> None:
@@ -786,6 +787,11 @@ def test_backfill_past_history_window_runs_archive_rollup_backfill() -> None:
 
     assert any("SELECT DISTINCT toString(d) AS day" in s for s in ran)
     assert any("FROM introspection.task_diagnostics_archive" in s for s in ran)
+    archive_inserts = [
+        s for s in ran if s.startswith("INSERT INTO introspection.daily_anchor_rollups")
+    ]
+    assert archive_inserts
+    assert all("LEFT ANTI JOIN new_groups" in s for s in archive_inserts)
     assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_history" in ran
     assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_recent" in ran
     assert f"SYSTEM REFRESH VIEW introspection.{facts.ROLLUP_HISTORY_REFRESHER}" in ran

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import subprocess
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,8 +21,9 @@ from agent_introspection.facts_registry import (
     service_names_with_aliases,
 )
 
-JEV_PINNED_MODEL = "typesafe/jev-1.13-20260917"
-JEV_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
+JEV_PINNED_MODEL = "jev-1.14.0"
+JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+JEV_INPUT_USD_PER_MTOK: Final = 0.042
 CLASSIFIER_VERSION = 2
 CORRECTION_THRESHOLD = 0.5
 HANDOFF_FIT_THRESHOLD = 0.5
@@ -406,15 +408,15 @@ type HttpOpener = Callable[[urllib.request.Request, float], Any]
 
 
 @dataclass(frozen=True, slots=True)
-class OpenRouterAccess:
+class TypeSafeAccess:
     run_key_command: KeyCommandRunner = _run_key_command
     urlopen: HttpOpener = _urlopen
 
 
-SYSTEM_OPENROUTER: Final = OpenRouterAccess()
+SYSTEM_TYPESAFE: Final = TypeSafeAccess()
 
 
-def _command_key(command: Sequence[str], missing: str, access: OpenRouterAccess) -> str:
+def _command_key(command: Sequence[str], missing: str, access: TypeSafeAccess) -> str:
     try:
         result = access.run_key_command(command)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -425,17 +427,15 @@ def _command_key(command: Sequence[str], missing: str, access: OpenRouterAccess)
     return key
 
 
-def api_key(key_command: Sequence[str] | None, access: OpenRouterAccess = SYSTEM_OPENROUTER) -> str:
+def api_key(key_command: Sequence[str] | None, access: TypeSafeAccess = SYSTEM_TYPESAFE) -> str:
     if key_command is None:
-        raise JevUnavailableError("no OpenRouter key: set [labels] openrouter_key_command")
+        raise JevUnavailableError("no TypeSafe API key: set [labels] typesafe_key_command")
     return _command_key(
-        key_command, "labels.openrouter_key_command printed no OpenRouter key", access
+        key_command, "labels.typesafe_key_command printed no TypeSafe API key", access
     )
 
 
-def http_poster(
-    body: bytes, key: str, access: OpenRouterAccess = SYSTEM_OPENROUTER
-) -> dict[str, Any]:
+def http_poster(body: bytes, key: str, access: TypeSafeAccess = SYSTEM_TYPESAFE) -> dict[str, Any]:
     request = urllib.request.Request(
         JEV_ENDPOINT,
         data=body,
@@ -450,7 +450,7 @@ def http_poster(
             code = exc.code
         if code in (401, 402, 403):
             raise JevUnavailableError(
-                f"OpenRouter refused the key or credit (HTTP {code})"
+                f"TypeSafe AI refused the key or credit (HTTP {code})"
             ) from None
         raise RuntimeError(f"Jev returned HTTP {code}") from None
 
@@ -460,7 +460,31 @@ def _score_level(answer: dict[str, Any], levels: int) -> int:
 
 
 def _is_number(value: object) -> TypeGuard[int | float]:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def usage_cost(usage: object) -> float:
+    """Return USD cost from a Jev response usage block.
+
+    Uses an explicit finite non-negative ``cost`` when present; otherwise computes
+    cost from ``input_tokens`` using direct TypeSafe AI pricing ($0.042 / Mtok
+    input, $0 output).
+    """
+    if usage is None:
+        return 0.0
+    if not isinstance(usage, Mapping):
+        raise ValueError("usage must be a mapping")
+    if "cost" in usage:
+        raw_cost = usage["cost"]
+        if not _is_number(raw_cost) or float(raw_cost) < 0:
+            raise ValueError("usage.cost must be a finite non-negative number")
+        return float(raw_cost)
+    if "input_tokens" in usage:
+        raw_tokens = usage["input_tokens"]
+        if not _is_number(raw_tokens) or float(raw_tokens) < 0:
+            raise ValueError("usage.input_tokens must be a finite non-negative number")
+        return float(raw_tokens) * JEV_INPUT_USD_PER_MTOK / 1_000_000
+    return 0.0
 
 
 def label(answers: dict[str, Any], cost: float, latency_ms: int = 0) -> dict[str, Any]:
@@ -560,7 +584,7 @@ def decide(
     if not isinstance(answers, dict) or not _answers_match(answers):
         raise DecisionError("unexpected_answers", latency_ms)
     try:
-        return label(answers, float(response.get("usage", {}).get("cost", 0.0)), latency_ms)
+        return label(answers, usage_cost(response.get("usage")), latency_ms)
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise DecisionError("unexpected_answers", latency_ms) from exc
 

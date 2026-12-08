@@ -46,7 +46,7 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
         "classify": lambda: _labels(
             run,
             config,
-            args.openrouter,
+            args.typesafe,
             options=(args.days, args.limit, args.relabel),
             retry_failed=bool(args.retry_failed),
         ),
@@ -98,15 +98,15 @@ def _cluster_errors(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str,
 def _labels(
     run: facts.SqlRunner,
     config: AppConfig,
-    access: classify.OpenRouterAccess,
+    access: classify.TypeSafeAccess,
     *,
     options: tuple[int, int, bool] = (2, 60, False),
     retry_failed: bool = False,
 ) -> dict[str, Any]:
     days, limit, relabel = options
-    command = config.labels_openrouter_key_command
+    command = config.labels_typesafe_key_command
     if command is None:
-        return {"status": "off", "reason": "no [labels] openrouter_key_command (optional)"}
+        return {"status": "off", "reason": "no [labels] typesafe_key_command (optional)"}
     try:
         return classify.run(
             run,
@@ -135,7 +135,7 @@ def _sync(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
     shipped = spool.sync(config, access=args.machine.spool)
     _load_spooled(run)
     labels = _labels(
-        run, config, args.openrouter, retry_failed=bool(getattr(args, "retry_failed", False))
+        run, config, args.typesafe, retry_failed=bool(getattr(args, "retry_failed", False))
     )
     return {
         "spool": shipped,

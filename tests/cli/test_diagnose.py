@@ -1519,7 +1519,7 @@ def test_theme_packets_page_tasks_past_page_size_and_weight_aggregated_tool_call
     assert th03["unknown_outcome_calls"] == 3
 
 
-def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(tmp_path: Path) -> None:
+def test_diagnose_themes_cli_runs_jev_when_typesafe_configured(tmp_path: Path) -> None:
     extract_path = tmp_path / "extract.json"
     extract_path.write_text(
         json.dumps({
@@ -1540,17 +1540,17 @@ def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(tmp_path: Path)
         called.append((action_id, key))
         return {"action_id": action_id, "evaluated": len(items), "results": []}
 
-    fake_access = classify.OpenRouterAccess(
+    fake_access = classify.TypeSafeAccess(
         run_key_command=lambda _cmd: subprocess.CompletedProcess(
-            args=["echo"], returncode=0, stdout="sk-or-test-key\n", stderr=""
+            args=["echo"], returncode=0, stdout="ts-test-key\n", stderr=""
         )
     )
     parser = _cli_parser(
         tmp_path,
         fake_run,
-        config_text='[labels]\nopenrouter_key_command = ["echo", "key"]\n',
+        config_text='[labels]\ntypesafe_key_command = ["echo", "key"]\n',
     )
-    parser.set_defaults(openrouter=fake_access, jev_evaluator=fake_eval)
+    parser.set_defaults(typesafe=fake_access, jev_evaluator=fake_eval)
     args = parser.parse_args([
         "diagnose",
         "themes",
@@ -1564,7 +1564,7 @@ def test_diagnose_themes_cli_runs_jev_when_openrouter_configured(tmp_path: Path)
     ])
     res = diagnose_command(args)
     assert res["jev_enabled"] is True
-    assert called == [("rule_mechanizable", "sk-or-test-key")]
+    assert called == [("rule_mechanizable", "ts-test-key")]
 
 
 def test_diagnose_themes_cli_inherits_and_validates_historical_extract_window(
@@ -1680,19 +1680,19 @@ def test_diagnose_themes_cli_keeps_packets_when_jev_rejects_key(tmp_path: Path) 
 
     def rejecting_eval(action_id: str, _items: Any, *, key: str) -> dict[str, Any]:
         calls.append(action_id)
-        raise classify.JevUnavailableError("OpenRouter refused the key or credit (HTTP 402)")
+        raise classify.JevUnavailableError("TypeSafe AI refused the key or credit (HTTP 402)")
 
-    fake_access = classify.OpenRouterAccess(
+    fake_access = classify.TypeSafeAccess(
         run_key_command=lambda _cmd: subprocess.CompletedProcess(
-            args=["echo"], returncode=0, stdout="sk-or-test-key\n", stderr=""
+            args=["echo"], returncode=0, stdout="ts-test-key\n", stderr=""
         )
     )
     parser = _cli_parser(
         tmp_path,
         lambda _sql: "",
-        config_text='[labels]\nopenrouter_key_command = ["echo", "key"]\n',
+        config_text='[labels]\ntypesafe_key_command = ["echo", "key"]\n',
     )
-    parser.set_defaults(openrouter=fake_access, jev_evaluator=rejecting_eval)
+    parser.set_defaults(typesafe=fake_access, jev_evaluator=rejecting_eval)
     args = parser.parse_args([
         "diagnose",
         "themes",

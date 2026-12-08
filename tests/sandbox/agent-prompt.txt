@@ -15,7 +15,7 @@ About this machine (you would know these as its owner):
 - SigNoz already runs here, on non-default ports: its ClickHouse HTTP interface is at
   {{CLICKHOUSE_URL}} (user `default`, no password) and its OTLP/HTTP collector at
   {{OTLP_ENDPOINT}}. Docker is not available, so do not install a new SigNoz.
-- You have no OpenRouter key; skip prompt labels.
+- You have no TypeSafe AI API key; skip prompt labels.
 
 Rules:
 

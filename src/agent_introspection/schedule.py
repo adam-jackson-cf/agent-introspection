@@ -251,8 +251,8 @@ def job_path(config: AppConfig, host: SchedulerHost) -> list[str]:
         )
     if signoz.clickhouse_password_command is not None:
         required.append(signoz.clickhouse_password_command[0])
-    if config.labels_openrouter_key_command is not None:
-        required.append(config.labels_openrouter_key_command[0])
+    if config.labels_typesafe_key_command is not None:
+        required.append(config.labels_typesafe_key_command[0])
     return [_tool_directory(name, host) for name in required]
 
 

@@ -198,6 +198,20 @@ def test_evaluate_jev_action_noul_and_choice_success_and_p5_safety() -> None:
     assert res3["confidence"] == pytest.approx(0.91)
     assert res3["framing"]["precision_floor"] == pytest.approx(0.75)
 
+    res4 = jev_actions.evaluate_jev_action(
+        "rule_mechanizable",
+        {"rule_text": "Always run uv run pytest before committing."},
+        key="k",
+        post=lambda _b, _k: {
+            "model": classify.JEV_PINNED_MODEL,
+            "answers": {"rule_mechanizable": {"type": "noul", "noul": 0.91}},
+            "usage": {"input_tokens": 295, "output_tokens": 23},
+        },
+        clock=fake_clock(4.0, 4.02),
+    )
+    assert res4["flagged"] is True
+    assert res4["cost_usd"] == pytest.approx(295 * classify.JEV_INPUT_USD_PER_MTOK / 1_000_000)
+
     # Confirm Q18 minimal single-field state and pinned model on wire
     assert [list(p["state"]) for p in sent_payloads] == [
         ["diff_summary"],
@@ -237,6 +251,11 @@ def test_evaluate_jev_action_fail_closed_on_model_mismatch_and_bad_answers() -> 
         },
         choice_response("comment_value", "explanatory_why", confidence=1.5),
         noul_response("rule_mechanizable", 0.7, cost=-1.0),
+        {
+            "model": classify.JEV_PINNED_MODEL,
+            "answers": {"rule_mechanizable": {"type": "noul", "noul": 0.7}},
+            "usage": {"input_tokens": -5},
+        },
     ]
 
     def _make_post(resp: dict[str, Any]) -> classify.Poster:

@@ -62,7 +62,7 @@ class AppConfig:
     dashboard: DashboardConfig = DashboardConfig()
     harnesses_enabled: tuple[str, ...] = DEFAULT_HARNESSES
     hooks_otlp_logs_endpoint: str | None = None
-    labels_openrouter_key_command: tuple[str, ...] | None = None
+    labels_typesafe_key_command: tuple[str, ...] | None = None
 
     @property
     def collector_endpoint(self) -> str | None:
@@ -89,7 +89,7 @@ _IGNORED_RETIRED_TABLES = frozenset({"database", "drafting", "experimental"})
 _MACHINE_KEYS = frozenset({"role", "export_endpoint"})
 _DASHBOARD_KEYS = frozenset({"port"})
 _HOOKS_KEYS = frozenset({"otlp_logs_endpoint"})
-_LABELS_KEYS = frozenset({"openrouter_key_command"})
+_LABELS_KEYS = frozenset({"typesafe_key_command"})
 _HARNESSES_KEYS = frozenset({"enabled"})
 _SIGNOZ_KEYS = frozenset({
     "clickhouse_url",
@@ -106,6 +106,7 @@ _RETIRED_KEYS = {
         "sessions",
     }),
     "dashboard": frozenset({"clickhouse_url"}),
+    "labels": frozenset({"openrouter_key_command"}),
     "signoz": frozenset({
         "health_url",
         "otlp_http_endpoint",
@@ -286,7 +287,7 @@ def _table(data: dict[str, Any], name: str) -> dict[str, Any]:
 
 def retired_paths(data: Mapping[str, Any]) -> list[tuple[str, ...]]:
     paths: list[tuple[str, ...]] = [(key,) for key in data if key in _RETIRED_KEYS["configuration"]]
-    for table in ("dashboard", "signoz"):
+    for table in ("dashboard", "labels", "signoz"):
         values = data.get(table)
         if isinstance(values, Mapping):
             paths += [(table, key) for key in values if key in _RETIRED_KEYS[table]]
@@ -313,6 +314,11 @@ def parse_config(data: dict[str, Any]) -> AppConfig:
     hooks = _table(data, "hooks")
     _reject_unknown(set(hooks), _HOOKS_KEYS, location="hooks")
     labels = _table(data, "labels")
+    if "openrouter_key_command" in labels:
+        raise ConfigurationError(
+            "labels.openrouter_key_command was replaced by labels.typesafe_key_command "
+            "(direct TypeSafe AI API)"
+        )
     _reject_unknown(set(labels), _LABELS_KEYS, location="labels")
     machine = _table(data, "machine")
     _reject_unknown(set(machine), _MACHINE_KEYS, location="machine")
@@ -335,9 +341,9 @@ def parse_config(data: dict[str, Any]) -> AppConfig:
             if "otlp_logs_endpoint" in hooks
             else None
         ),
-        labels_openrouter_key_command=(
-            _argv(labels["openrouter_key_command"], field="labels.openrouter_key_command")
-            if "openrouter_key_command" in labels
+        labels_typesafe_key_command=(
+            _argv(labels["typesafe_key_command"], field="labels.typesafe_key_command")
+            if "typesafe_key_command" in labels
             else None
         ),
     )
