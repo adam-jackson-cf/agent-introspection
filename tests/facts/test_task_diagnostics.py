@@ -219,6 +219,7 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "input_tokens",
     "cached_input",
     "cache_creation_input",
+    "subagent_tokens",
 )
 
 

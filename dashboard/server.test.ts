@@ -182,10 +182,10 @@ describe("snapshot horizon", () => {
     expect(
       live({ q: "SELECT 1 FROM introspection.tool_calls_snapshot AS c" }),
     ).toEqual({ q: "SELECT 1 FROM introspection.tool_calls AS c" });
-    const facts = await Bun.file(
-      `${import.meta.dir}/../src/agent_introspection/facts.py`,
+    const factsSchema = await Bun.file(
+      `${import.meta.dir}/../src/agent_introspection/facts_schema.py`,
     ).text();
-    expect(facts).toContain(`SNAPSHOT_DAYS = ${SNAPSHOT_DAYS}\n`);
+    expect(factsSchema).toContain(`SNAPSHOT_DAYS = ${SNAPSHOT_DAYS}\n`);
   });
 
   test("a 90-day window computed just before the request still reads the snapshots", async () => {
@@ -823,6 +823,22 @@ describe("dashboard v2 filters, facets, and views", () => {
       start: "2024-12-01T00:00:00.000Z",
       end: "2026-12-02T00:00:00.000Z",
     });
+
+    expect(
+      parse(
+        "view=overview&start=2026-09-01T00:00:00.000Z&end=2026-09-15T00:00:00.000Z&bucket_class=all_attributed",
+      ),
+    ).toMatchObject({ bucket_class: "all_attributed" });
+    expect(
+      parse(
+        "view=overview&start=2026-09-01T00:00:00.000Z&end=2026-09-15T00:00:00.000Z&bucket_class=all",
+      ),
+    ).toMatchObject({ bucket_class: "all" });
+    expect(
+      parse(
+        "view=overview&start=2026-09-01T00:00:00.000Z&end=2026-09-15T00:00:00.000Z&bucket_class=invalid_class",
+      ),
+    ).toBeInstanceOf(Response);
   });
 
   test("GET /api/facets serves cached bucket metadata and falls back cleanly on empty or failed rollups", async () => {
@@ -839,7 +855,7 @@ describe("dashboard v2 filters, facets, and views", () => {
               bucket_class: "code_repo",
               tasks: 42,
               active_days: 15,
-              cost_usd: 12.5,
+              total_tokens: 1_250_000,
             },
           ];
         }
@@ -849,7 +865,7 @@ describe("dashboard v2 filters, facets, and views", () => {
               bucket_class: "code_repo",
               buckets: 1,
               tasks: 42,
-              cost_usd: 12.5,
+              total_tokens: 1_250_000,
             },
           ];
         }
@@ -872,11 +888,16 @@ describe("dashboard v2 filters, facets, and views", () => {
         bucket_class: "code_repo",
         tasks: 42,
         active_days: 15,
-        cost_usd: 12.5,
+        total_tokens: 1_250_000,
       },
     ]);
     expect(first.bucket_classes).toEqual([
-      { bucket_class: "code_repo", buckets: 1, tasks: 42, cost_usd: 12.5 },
+      {
+        bucket_class: "code_repo",
+        buckets: 1,
+        tasks: 42,
+        total_tokens: 1_250_000,
+      },
     ]);
 
     await app(
@@ -1048,5 +1069,86 @@ describe("dashboard v2 filters, facets, and views", () => {
     });
     expect(frictionPartial.body.coverage?.datasets).toContain("regimes");
     expect(frictionPartial.body.coverage?.datasets).not.toContain("kpi");
+  });
+
+  test("GET /api/session/calls and /api/session/signals paginate with strict parameter validation", async () => {
+    const callsSeen: {
+      sql: string;
+      params: Record<string, string> | undefined;
+    }[] = [];
+    const app = createApp({
+      query: async (sql, params) => {
+        if (sql.includes("FROM introspection.tool_calls")) {
+          callsSeen.push({ sql, params });
+          if (sql.includes("count() AS total")) return [{ total: 245 }];
+          return [
+            { at: "2026-09-28 01:00:00", tool: "bash", outcome: "failed" },
+          ];
+        }
+        if (sql.includes("FROM introspection.user_signals")) {
+          callsSeen.push({ sql, params });
+          if (sql.includes("count() AS total")) return [{ total: 130 }];
+          return [
+            { at: "2026-09-28 01:00:01", signal: "steer", detail: "redirect" },
+          ];
+        }
+        return registryRows(registry(), sql);
+      },
+    });
+
+    const bad = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session/calls?harness=claude-code&session=s1&offset=-5",
+        { headers: HOST },
+      ),
+    );
+    expect(bad.status).toBe(400);
+
+    const badLimit = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session/calls?harness=claude-code&session=s1&limit=999",
+        { headers: HOST },
+      ),
+    );
+    expect(badLimit.status).toBe(400);
+
+    const pageRes = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session/calls?harness=claude-code&session=s1&offset=100&limit=50&task_id=t1&outcome=failed",
+        { headers: HOST },
+      ),
+    );
+    expect(pageRes.status).toBe(200);
+    expect(await pageRes.json()).toEqual({
+      harness: "claude-code",
+      session: "s1",
+      offset: 100,
+      limit: 50,
+      total: 245,
+      rows: [{ at: "2026-09-28 01:00:00", tool: "bash", outcome: "failed" }],
+    });
+    expect(callsSeen[0]?.params).toMatchObject({
+      harness: "claude-code",
+      session: "s1",
+      offset: "100",
+      limit: "50",
+      task_id: "t1",
+      outcome: "failed",
+    });
+
+    const sigRes = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session/signals?harness=claude-code&session=s1&offset=100&limit=100&turn_id=t2",
+        { headers: HOST },
+      ),
+    );
+    expect(sigRes.status).toBe(200);
+    expect(await sigRes.json()).toMatchObject({
+      harness: "claude-code",
+      session: "s1",
+      offset: 100,
+      limit: 100,
+      total: 130,
+    });
   });
 });

@@ -1,11 +1,12 @@
 import {
-  isBucketClass,
+  DEFAULT_BUCKET_CLASS,
+  isBucketClassFilter,
   isHarness,
   isProjectBucket,
   isWindowMode,
   LONG_RANGE_VIEWS,
   snapToUtcDays,
-  type BucketClass,
+  type BucketClassFilter,
   type FacetsResponse,
   type Filters,
   type Registry,
@@ -102,9 +103,11 @@ const readWindowMode = (query: URLSearchParams): WindowMode => {
   return isWindowMode(value) ? value : "calendar";
 };
 
-const readBucketClass = (query: URLSearchParams): BucketClass | undefined => {
+const readBucketClass = (query: URLSearchParams): BucketClassFilter => {
   const value = query.get("bucket_class") ?? "";
-  return isBucketClass(value) ? value : undefined;
+  return value !== "" && isBucketClassFilter(value)
+    ? value
+    : DEFAULT_BUCKET_CLASS;
 };
 
 const readProjectBucket = (query: URLSearchParams): string | undefined => {
@@ -124,8 +127,8 @@ const readScope = (
   return {
     harness: readHarness(query, pathname),
     window_mode: readWindowMode(query),
+    bucket_class: bucketClass,
     ...(projectBucket ? { project_bucket: projectBucket } : {}),
-    ...(bucketClass ? { bucket_class: bucketClass } : {}),
   };
 };
 

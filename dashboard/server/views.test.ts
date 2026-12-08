@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   ANALYTICAL_VIEWS,
   COST_TAIL_DURATION_SECONDS_THRESHOLD,
-  COST_TAIL_USD_THRESHOLD,
+  COST_TAIL_TOKENS_THRESHOLD,
   THEME_VIEW_IDS,
   VERIFY_DEPTHS,
 } from "../src/contracts";
@@ -168,7 +168,7 @@ describe("Facts v2 9-view queries", () => {
       "({project_bucket:String} = '' OR project_bucket = {project_bucket:String})",
     );
     expect(BUCKET_CLASS_FILTER).toBe(
-      "({bucket_class:String} = '' OR bucket_class = {bucket_class:String})",
+      "({bucket_class:String} = '' OR {bucket_class:String} = 'all' OR ({bucket_class:String} = 'all_attributed' AND bucket_class != 'unattributed' AND bucket_class != '') OR bucket_class = {bucket_class:String})",
     );
     expect(escapeClickHouseString("a'b\\c")).toBe("a\\'b\\\\c");
     for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
@@ -284,10 +284,12 @@ describe("Facts v2 9-view queries", () => {
       "abandoned_red_verify_tasks",
       "corrected_next_tasks",
       "corrected_next_den",
-      "cost_usd",
-      "subagent_cost_usd",
-      "errored_cost_usd",
       "input_tokens",
+      "output_tokens",
+      "subagent_tokens",
+      "errored_tokens",
+      "structural_clean_tokens",
+      "verified_edit_tokens",
       "cached_input",
       "reasoning_tokens",
     ];
@@ -424,6 +426,15 @@ describe("Facts v2 9-view queries", () => {
   test("friction covers v2 behavioral_regime, outcome_state, friction_target_next, 8 correction_kinds, and preserves Level-0 scores", () => {
     const f = VIEW_QUERIES.friction;
     expect(f["trend"]).toContain("assistant_correction_rate");
+    expect(f["trend"]).toContain(
+      "if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks)",
+    );
+    expect(f["kpi"]).toContain(
+      "if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks)",
+    );
+    expect(f["daily"]).toContain(
+      "if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks)",
+    );
     expect(f["regimes"]).toContain("GROUP BY behavioral_regime, outcome_state");
     expect(f["friction_targets"]).toContain("friction_target_next");
     expect(f["correction_kinds"]).toContain("correction_kind_next");
@@ -451,9 +462,19 @@ describe("Facts v2 9-view queries", () => {
     expect(f["tasks"]).toContain("behavioral_regime");
   });
 
-  test("cost covers errored_spend_share, cleanInteractiveScope alignment, $/clean_interactive_task, $/verified_source_edit, by_tier_ttl, and server tail thresholds", () => {
+  test("cost covers errored_token_share, cleanInteractiveScope alignment, tokens_per_clean_task, tokens_per_verified_edit, by_tier_ttl, and server token tail thresholds", () => {
     const c = VIEW_QUERIES.cost;
-    expect(c["trend"]).toContain("errored_spend_share");
+    expect(c["trend"]).toContain("errored_token_share");
+    expect(c["trend"]).toContain("subagent_token_share");
+    expect(VIEW_QUERIES.overview["theme_health"]).toContain(
+      "errored_token_share",
+    );
+    expect(VIEW_QUERIES.overview["theme_health"]).toContain(
+      "'tokens' AS den_unit",
+    );
+    expect(VIEW_QUERIES.overview["theme_health"]).toContain(
+      "'Cost' AS theme_label",
+    );
     for (const key of [
       "kpi",
       "daily",
@@ -462,15 +483,19 @@ describe("Facts v2 9-view queries", () => {
       "by_tier_ttl",
     ]) {
       expect(c[key]).toContain("r.is_clean_interactive = 1");
+      expect(c[key]).toContain("{bucket_class:String} = 'all'");
+      expect(c[key]).toContain(
+        "{bucket_class:String} = 'all_attributed' AND r.bucket_class != 'unattributed' AND r.bucket_class != ''",
+      );
     }
     expect(c["tail_sessions"]).toContain("d.is_clean_interactive = 1");
-    expect(c["kpi"]).toContain("cost_per_clean_interactive_task");
-    expect(c["kpi"]).toContain("cost_per_verified_source_edit");
-    expect(c["kpi"]).toContain("sidecar_judge_cost_usd");
+    expect(c["kpi"]).toContain("tokens_per_clean_task");
+    expect(c["kpi"]).toContain("tokens_per_verified_edit");
+    expect(c["kpi"]).toContain("sidecar_judge_calls");
     expect(c["by_tier_ttl"]).toContain("r.cache_creation_5m_tokens");
     expect(c["by_tier_ttl"]).toContain("r.cache_creation_1h_tokens");
     expect(c["tail_summary"]).toContain(
-      `toFloat64(${COST_TAIL_USD_THRESHOLD}.0) AS cost_threshold_usd`,
+      `toUInt64(${COST_TAIL_TOKENS_THRESHOLD}) AS token_threshold`,
     );
     expect(c["tail_summary"]).toContain(
       `toUInt64(${COST_TAIL_DURATION_SECONDS_THRESHOLD}) AS duration_threshold_seconds`,
@@ -492,8 +517,9 @@ describe("Facts v2 9-view queries", () => {
       "friction_target_next",
       "proactive_gap_next",
       "verify_depth",
-      "cost_usd",
-      "subagent_cost_usd",
+      "input_tokens",
+      "output_tokens",
+      "total_tokens",
     ])
       expect(tasks).toContain(col);
     expect(SESSION_QUERIES["head_counts"]).toContain(
@@ -677,5 +703,31 @@ describe("AE-19 verdict builders", () => {
     );
     expect(resolved.tone).toBe("improving");
     expect(resolved.headline).toContain("is improving (resolved)");
+  });
+
+  test("overview verdict combines theme health and bucket trends into one server verdict and projects recent_tool_calls", () => {
+    expect(overviewTrendsQuery("calendar")).toContain(
+      "s.recent_tool_calls AS recent_tool_calls",
+    );
+    const combined = buildOverviewVerdict(
+      [
+        {
+          trend_state: "persistent_flat",
+          tasks: 40,
+          recent_tasks: 12,
+          active_days: 20,
+        },
+      ],
+      [],
+      "calendar",
+      [
+        { theme_id: "TH-01", trend_state: "worsening_emerging" },
+        { theme_id: "TH-02", trend_state: "improving_partial" },
+      ],
+    );
+    expect(combined.tone).toBe("worsening");
+    expect(combined.headline).toContain("2 themes (14d vs. prior 42d)");
+    expect(combined.headline).toContain("1 worsening");
+    expect(combined.headline).toContain("Buckets:");
   });
 });

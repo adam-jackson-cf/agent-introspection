@@ -1,0 +1,474 @@
+"""Pure in-memory extract JSON normalizers for Stage 2 theme packets."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from pathlib import PurePosixPath
+from typing import Any
+
+from agent_introspection.analysis import _sql, jev_actions, themes
+
+_MAX_JEV_CANDIDATES = jev_actions.DEFAULT_MAX_SLICE_ITEMS
+_BLOCKED_DECISIONS = frozenset({"block", "blocked", "deny", "denied", "reject", "rejected"})
+_NOOP_DECISIONS = frozenset({"allow", "allowed", "pass", "passed", "ok", "noop", "unknown", ""})
+_CANCELLED_DECISIONS = frozenset({"cancel", "cancelled", "canceled"})
+
+
+def _ae18_baseline_for_themes(extract_data: Mapping[str, Any]) -> dict[str, Any]:
+    ae18 = extract_data.get("ae18")
+    if not isinstance(ae18, Mapping):
+        return {}
+    latest = ae18.get("latest_baseline")
+    if not isinstance(latest, Mapping):
+        return {}
+    raw_gates = latest.get("gates")
+    gates: Mapping[str, Any] = raw_gates if isinstance(raw_gates, Mapping) else {}
+    raw_gov = latest.get("governance_files")
+    gov: Mapping[str, Any] = raw_gov if isinstance(raw_gov, Mapping) else {}
+    gov_paths = [str(path) for path in gov]
+    has_agents_md = any(PurePosixPath(p).name == "AGENTS.md" for p in gov_paths)
+    has_claude_md = any(PurePosixPath(p).name == "CLAUDE.md" for p in gov_paths)
+    skills_count = sum(
+        1
+        for p in gov_paths
+        if PurePosixPath(p).name == "SKILL.md"
+        or p.startswith((".agents/skills/", ".claude/skills/"))
+    )
+    return {
+        "has_agents_md": has_agents_md or bool(gates.get("agents_md")),
+        "has_claude_md": has_claude_md,
+        "skills_count": skills_count,
+        "total_instruction_bytes": _sql.as_int(latest.get("total_governance_bytes")),
+        "pre_commit_present": bool(gates.get("pre_commit")),
+        "ci_present": bool(gates.get("ci")),
+    }
+
+
+def _regime_markers_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    ae18 = extract_data.get("ae18")
+    if not isinstance(ae18, Mapping):
+        return []
+    raw_cps = ae18.get("changepoints", ())
+    if not isinstance(raw_cps, Sequence):
+        return []
+    markers: list[dict[str, Any]] = []
+    for cp in raw_cps:
+        if not isinstance(cp, Mapping):
+            continue
+        date = str(cp.get("commit_ts", ""))[:10]
+        if len(date) != 10:
+            continue
+        cats = cp.get("categories", ())
+        kind = ",".join(str(c) for c in cats) if isinstance(cats, Sequence) else "governance"
+        markers.append({
+            "date": date,
+            "kind": kind or "governance",
+            "label": themes.sanitize_text(str(cp.get("subject", "")))[:80],
+            "commit_sha": str(cp.get("commit_sha", ""))[:12],
+        })
+    return markers
+
+
+def _commit_epoch(delta: Mapping[str, Any]) -> float:
+    epoch = themes.parse_iso_utc(delta.get("commit_ts"))
+    return -math.inf if epoch is None else epoch
+
+
+def _current_test_deltas(test_deltas: Any) -> list[Mapping[str, Any]]:
+    latest: dict[str, tuple[float, Mapping[str, Any]]] = {}
+    for td in test_deltas:
+        if not isinstance(td, Mapping):
+            continue
+        path = str(td.get("file_path", ""))
+        epoch = _commit_epoch(td)
+        current = latest.get(path)
+        if current is None or epoch > current[0]:
+            latest[path] = (epoch, td)
+    return [td for _, td in latest.values() if isinstance(td.get("after"), Mapping)]
+
+
+def _comment_only_snapshots(
+    commits: Any,
+    attached_shas: set[str],
+) -> list[dict[str, Any]]:
+    if not isinstance(commits, Sequence) or isinstance(commits, str | bytes):
+        return []
+    out: list[dict[str, Any]] = []
+    seen_shas = set(attached_shas)
+    for commit in commits:
+        if not isinstance(commit, Mapping):
+            continue
+        comments = commit.get("comments_added")
+        if not isinstance(comments, Mapping):
+            continue
+        sha = str(commit.get("commit_sha", ""))
+        if sha and sha in seen_shas:
+            continue
+        if sha:
+            seen_shas.add(sha)
+        if any(_sql.as_int(v) > 0 for v in comments.values()):
+            out.append({
+                "is_test_file": False,
+                "comment_only": True,
+                "comment_subtypes": dict(comments),
+            })
+    return out
+
+
+def _ast_snapshots_from_extract(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    git_block = extract_data.get("git")
+    if not isinstance(git_block, Mapping):
+        return []
+    snapshots: list[dict[str, Any]] = []
+    for td in _current_test_deltas(git_block.get("test_deltas", ())):
+        after = td["after"]
+        test_entry: dict[str, Any] = {
+            "is_test_file": True,
+            "file_path": str(td.get("file_path", "")),
+            "language": str(td.get("language", "unknown")),
+            "assertion_count": _sql.as_int(after.get("assertion_count")),
+            "mock_to_assertion_ratio": _sql.as_opt_float(after.get("mock_to_assertion_ratio")),
+            "control_flow_count": _sql.as_int(after.get("in_test_control_flow")),
+            "sleep_wait_markers": _sql.as_int(after.get("sleep_wait_markers")),
+        }
+        if after.get("zero_assertion_tests") is not None:
+            test_entry["zero_assertion_tests"] = _sql.as_int(after.get("zero_assertion_tests"))
+        if after.get("test_count") is not None:
+            test_entry["test_count"] = _sql.as_int(after.get("test_count"))
+        snapshots.append(test_entry)
+    comments_by_sha = {
+        str(c.get("commit_sha", "")): c.get("comments_added")
+        for c in git_block.get("commits", ())
+        if isinstance(c, Mapping) and isinstance(c.get("comments_added"), Mapping)
+    }
+    attached_comments: set[str] = set()
+    for sd in git_block.get("symbol_deltas", ()):
+        if not isinstance(sd, Mapping) or bool(sd.get("is_test_file")):
+            continue
+        sha = str(sd.get("commit_sha", ""))
+        entry: dict[str, Any] = {
+            "is_test_file": False,
+            "file_path": str(sd.get("file_path", "")),
+            "language": str(sd.get("language", "unknown")),
+            "change_type": str(sd.get("change_type", "modified")),
+            "sloc_after": sd.get("after_sloc", sd.get("sloc_after")),
+            "cognitive_after": sd.get("after_cognitive", sd.get("cognitive_after")),
+            "sloc_delta": _sql.as_int(sd.get("delta_sloc", sd.get("sloc_delta"))),
+            "cognitive_delta": _sql.as_int(sd.get("delta_cognitive", sd.get("cognitive_delta"))),
+        }
+        if sha and sha in comments_by_sha and sha not in attached_comments:
+            entry["comment_subtypes"] = comments_by_sha[sha]
+            attached_comments.add(sha)
+        snapshots.append(entry)
+    snapshots.extend(_comment_only_snapshots(git_block.get("commits", ()), attached_comments))
+    return snapshots
+
+
+def _window_has_fault(window: Any) -> bool:
+    if not isinstance(window, Mapping):
+        return False
+    return (
+        _sql.as_int(window.get("tool_failures"))
+        + _sql.as_int(window.get("user_corrections"))
+        + _sql.as_int(window.get("verify_failures"))
+        + _sql.as_int(window.get("build_errors"))
+        + _sql.as_int(window.get("reverts_or_fixups"))
+    ) > 0
+
+
+def _fault_linkages_from_extract(
+    extract_data: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], str | None]:
+    block = extract_data.get("fault_linkage")
+    if not isinstance(block, Mapping):
+        return [], None
+    raw_cutoff = block.get("observation_cutoff")
+    if not (isinstance(raw_cutoff, str) and raw_cutoff.strip()):
+        raw_window = extract_data.get("window")
+        if isinstance(raw_window, Mapping):
+            raw_cutoff = raw_window.get("until")
+    cutoff = raw_cutoff.strip() if isinstance(raw_cutoff, str) and raw_cutoff.strip() else None
+    coverage_end = block.get("telemetry_coverage_end")
+    end_epoch = themes.parse_iso_utc(coverage_end)
+    cutoff_epoch = themes.parse_iso_utc(cutoff)
+    if end_epoch is not None and (cutoff_epoch is None or end_epoch < cutoff_epoch):
+        cutoff = str(coverage_end).strip()
+    out: list[dict[str, Any]] = []
+    for rec in block.get("records", ()):
+        if not isinstance(rec, Mapping):
+            continue
+        raw_windows = rec.get("windows")
+        windows: Mapping[str, Any] = raw_windows if isinstance(raw_windows, Mapping) else {}
+        out.append({
+            "commit_sha": str(rec.get("commit_sha", "")),
+            "commit_ts": str(rec.get("commit_ts", "")),
+            "file_path": str(rec.get("file_path", "")),
+            "qualified_name": str(rec.get("qualified_name", "")),
+            "fault_7d": _window_has_fault(windows.get("7d")),
+            "fault_30d": _window_has_fault(windows.get("30d")),
+            "monotonic_complexity_ratchet": _sql.as_int(rec.get("complexity_ratchet_streak")) > 0,
+            "telemetry_covered": rec.get("telemetry_covered") is not False,
+        })
+    return out, cutoff
+
+
+def _event_matches_bucket(ev: Mapping[str, Any], target_bucket: str, extract_bucket: str) -> bool:
+    ev_bucket = str(ev.get("project_bucket") or "").strip()
+    if ev_bucket:
+        return ev_bucket == target_bucket
+    return target_bucket == extract_bucket
+
+
+def _extract_bridge_buckets(extract_data: Mapping[str, Any] | None) -> set[str]:
+    if not isinstance(extract_data, Mapping):
+        return set()
+    block = extract_data.get("bridges")
+    if not isinstance(block, Mapping):
+        return set()
+    buckets: set[str] = set()
+    for key in ("agent_rails", "jev_guard"):
+        bridge = block.get(key)
+        if not isinstance(bridge, Mapping):
+            continue
+        for ev in bridge.get("events", ()):
+            if isinstance(ev, Mapping):
+                ev_bucket = str(ev.get("project_bucket") or "").strip()
+                if ev_bucket:
+                    buckets.add(ev_bucket)
+    return buckets
+
+
+def _hook_events_from_extract(
+    extract_data: Mapping[str, Any],
+    target_bucket: str,
+    extract_bucket: str,
+) -> list[dict[str, Any]]:
+    block = extract_data.get("bridges")
+    if not isinstance(block, Mapping):
+        return []
+    events: list[dict[str, Any]] = []
+    rails = block.get("agent_rails")
+    if isinstance(rails, Mapping):
+        for ev in rails.get("events", ()):
+            if not isinstance(ev, Mapping) or not _event_matches_bucket(
+                ev, target_bucket, extract_bucket
+            ):
+                continue
+            dec = str(ev.get("decision", "")).lower()
+            src = str(ev.get("rule_id") or ev.get("hook_event") or "unknown")
+            events.append({
+                "source": f"agent_rails:{src}",
+                "blocked": dec in _BLOCKED_DECISIONS,
+                "triggered": dec not in _NOOP_DECISIONS,
+                "cancelled": dec in _CANCELLED_DECISIONS,
+                "latency_ms": _sql.as_opt_float(ev.get("latency_ms")),
+            })
+    jev = block.get("jev_guard")
+    if isinstance(jev, Mapping):
+        for ev in jev.get("events", ()):
+            if not isinstance(ev, Mapping) or not _event_matches_bucket(
+                ev, target_bucket, extract_bucket
+            ):
+                continue
+            dec = str(ev.get("decision", "")).lower()
+            events.append({
+                "source": f"jev_guard:{ev.get('policy') or 'unknown'}",
+                "blocked": dec in _BLOCKED_DECISIONS,
+                "triggered": dec not in _NOOP_DECISIONS,
+                "cancelled": False,
+                "latency_ms": _sql.as_opt_float(ev.get("latency_ms")),
+            })
+    return events
+
+
+def _derive_weakened_test_candidates(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    git_block = extract_data.get("git")
+    if not isinstance(git_block, Mapping):
+        return []
+    weakened: list[dict[str, Any]] = []
+    for td in git_block.get("test_deltas", ()):
+        if not isinstance(td, Mapping):
+            continue
+        if (
+            _sql.as_int(td.get("delta_assertion_count")) < 0
+            or _sql.as_int(td.get("delta_skip_xfail_count")) > 0
+        ):
+            weakened.append({
+                "item_id": f"{td.get('commit_sha', '')}:{td.get('file_path', '')}",
+                "diff_summary": themes.sanitize_text(
+                    f"test_file={td.get('file_path', '')} "
+                    f"delta_assertions={_sql.as_int(td.get('delta_assertion_count'))} "
+                    f"delta_skips={_sql.as_int(td.get('delta_skip_xfail_count'))} "
+                    f"delta_mocks={_sql.as_int(td.get('delta_mock_count'))}"
+                ),
+            })
+            if len(weakened) >= _MAX_JEV_CANDIDATES:
+                break
+    return weakened
+
+
+def _derive_rule_candidates(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    sources: list[Any] = [extract_data.get("governance_rules")]
+    ae18 = extract_data.get("ae18")
+    if isinstance(ae18, Mapping):
+        sources.append(ae18.get("governance_rules"))
+        latest = ae18.get("latest_baseline")
+        if isinstance(latest, Mapping):
+            sources.append(latest.get("governance_rules"))
+    git_block = extract_data.get("git")
+    if isinstance(git_block, Mapping):
+        sources.append(git_block.get("governance_rules"))
+    out: list[dict[str, Any]] = []
+    for block in sources:
+        if not isinstance(block, Sequence) or isinstance(block, str | bytes):
+            continue
+        for idx, item in enumerate(block):
+            if len(out) >= _MAX_JEV_CANDIDATES:
+                return out
+            if isinstance(item, Mapping):
+                raw_text = str(item.get("rule_text") or item.get("text") or "").strip()
+                item_id = str(item.get("item_id") or f"rule-{idx}")
+            else:
+                raw_text = str(item).strip()
+                item_id = f"rule-{idx}"
+            cleaned = themes.sanitize_text(raw_text).strip()
+            if cleaned:
+                out.append({"item_id": themes.sanitize_text(item_id), "rule_text": cleaned})
+    return out
+
+
+def _derive_comment_candidates(extract_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    git_block = extract_data.get("git")
+    if not isinstance(git_block, Mapping):
+        return []
+    sources: list[Any] = [git_block.get("comment_excerpts")]
+    for commit in git_block.get("commits", ()):
+        if isinstance(commit, Mapping):
+            sources.append(commit.get("comment_excerpts") or commit.get("added_comments"))
+    out: list[dict[str, Any]] = []
+    for block in sources:
+        if not isinstance(block, Sequence) or isinstance(block, str | bytes):
+            continue
+        for idx, item in enumerate(block):
+            if len(out) >= _MAX_JEV_CANDIDATES:
+                return out
+            if isinstance(item, Mapping):
+                raw_text = str(item.get("comment_excerpt") or item.get("text") or "").strip()
+                item_id = str(item.get("item_id") or f"comment-{idx}")
+            else:
+                raw_text = str(item).strip()
+                item_id = f"comment-{idx}"
+            cleaned = themes.sanitize_text(raw_text).strip()
+            if cleaned:
+                out.append({
+                    "item_id": themes.sanitize_text(item_id),
+                    "comment_excerpt": cleaned,
+                })
+    return out
+
+
+def _jev_candidates_from_extract(
+    extract_data: Mapping[str, Any],
+) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    explicit = extract_data.get("jev_candidates")
+    if isinstance(explicit, Mapping):
+        for k, v in explicit.items():
+            if isinstance(v, Sequence) and not isinstance(v, str | bytes):
+                items = [dict(item) for item in v if isinstance(item, Mapping)]
+                if items:
+                    out[str(k)] = items[:_MAX_JEV_CANDIDATES]
+    derivations = (
+        ("test_assertion_weakened", _derive_weakened_test_candidates),
+        ("rule_mechanizable", _derive_rule_candidates),
+        ("comment_value", _derive_comment_candidates),
+    )
+    for action_id, derive_fn in derivations:
+        if action_id not in out and (derived := derive_fn(extract_data)):
+            out[action_id] = derived
+    return out
+
+
+def _fault_telemetry_available(extract_data: Mapping[str, Any]) -> bool:
+    if extract_data.get("clickhouse_enriched") is False:
+        return False
+    block = extract_data.get("fault_linkage")
+    if isinstance(block, Mapping):
+        summary = block.get("summary")
+        if isinstance(summary, Mapping) and summary.get("fault_evidence") == "git_only":
+            return False
+        if "telemetry_coverage_start" in block or "telemetry_coverage_end" in block:
+            return bool(block.get("telemetry_coverage_start")) and bool(
+                block.get("telemetry_coverage_end")
+            )
+    return True
+
+
+def _collect_hook_events(
+    all_extracts: Sequence[tuple[str, Mapping[str, Any]]],
+    bucket_name: str,
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for extract_bucket, payload in all_extracts:
+        events.extend(_hook_events_from_extract(payload, bucket_name, extract_bucket))
+    return events
+
+
+def _extract_fields_for_bucket(
+    extract_for_bucket: Mapping[str, Any] | None,
+) -> tuple[
+    dict[str, Any],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    str | None,
+    dict[str, list[dict[str, Any]]],
+    bool,
+    list[dict[str, Any]],
+]:
+    if extract_for_bucket is None:
+        return {}, [], [], [], None, {}, True, []
+    faults, fault_cutoff = _fault_linkages_from_extract(extract_for_bucket)
+    raw_caveats = extract_for_bucket.get("caveats")
+    extract_caveats = [
+        dict(item)
+        for item in (raw_caveats if isinstance(raw_caveats, list) else ())
+        if isinstance(item, Mapping)
+    ]
+    return (
+        _ae18_baseline_for_themes(extract_for_bucket),
+        _regime_markers_from_extract(extract_for_bucket),
+        _ast_snapshots_from_extract(extract_for_bucket),
+        faults,
+        fault_cutoff,
+        _jev_candidates_from_extract(extract_for_bucket),
+        _fault_telemetry_available(extract_for_bucket),
+        extract_caveats,
+    )
+
+
+def _index_extract_inputs(
+    extract_data: Mapping[str, Any] | None,
+    extract_by_bucket: Mapping[str, Mapping[str, Any]] | None,
+) -> tuple[dict[str, Mapping[str, Any]], list[tuple[str, Mapping[str, Any]]]]:
+    indexed: dict[str, Mapping[str, Any]] = {}
+    all_extracts: list[tuple[str, Mapping[str, Any]]] = []
+    seen_ids: set[int] = set()
+    if isinstance(extract_by_bucket, Mapping):
+        for raw_key, payload in extract_by_bucket.items():
+            if not isinstance(payload, Mapping):
+                continue
+            b_name = str(raw_key or payload.get("project_bucket") or "").strip()
+            if b_name:
+                indexed[b_name] = payload
+            if id(payload) not in seen_ids:
+                seen_ids.add(id(payload))
+                all_extracts.append((b_name, payload))
+    if isinstance(extract_data, Mapping):
+        b_name = str(extract_data.get("project_bucket") or "").strip()
+        if b_name:
+            indexed[b_name] = extract_data
+        if id(extract_data) not in seen_ids:
+            all_extracts.append((b_name, extract_data))
+    return indexed, all_extracts

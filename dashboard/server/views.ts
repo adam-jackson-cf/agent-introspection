@@ -3,7 +3,7 @@ import {
   BUCKET_CLASSES,
   CORRECTION_KINDS,
   COST_TAIL_DURATION_SECONDS_THRESHOLD,
-  COST_TAIL_USD_THRESHOLD,
+  COST_TAIL_TOKENS_THRESHOLD,
   ERROR_CATEGORIES,
   FRICTION_TARGETS,
   HANDOFF_INTENTS,
@@ -54,7 +54,7 @@ export const escapeClickHouseString = (value: string): string =>
 export const bucketFilter = (column = "project_bucket"): string =>
   `({project_bucket:String} = '' OR ${column} = {project_bucket:String})`;
 export const bucketClassFilter = (column = "bucket_class"): string =>
-  `({bucket_class:String} = '' OR ${column} = {bucket_class:String})`;
+  `({bucket_class:String} = '' OR {bucket_class:String} = 'all' OR ({bucket_class:String} = 'all_attributed' AND ${column} != 'unattributed' AND ${column} != '') OR ${column} = {bucket_class:String})`;
 export const BUCKET_FILTER = bucketFilter("project_bucket");
 export const BUCKET_CLASS_FILTER = bucketClassFilter("bucket_class");
 
@@ -64,10 +64,12 @@ export const bucketScope = (alias = ""): string => {
 };
 
 const BUCKET_UNSET =
+  "({project_bucket:String} = '' AND ({bucket_class:String} = '' OR {bucket_class:String} = 'all'))";
+const CLEAN_DEFAULT_SCOPE =
   "({project_bucket:String} = '' AND {bucket_class:String} = '')";
 export const cleanInteractiveScope = (alias = ""): string => {
   const prefix = alias ? `${alias}.` : "";
-  return `(NOT ${BUCKET_UNSET} OR ${prefix}is_clean_interactive = 1)`;
+  return `(NOT ${CLEAN_DEFAULT_SCOPE} OR ${prefix}is_clean_interactive = 1)`;
 };
 
 export const inWindow = (ts: string): string =>
@@ -199,7 +201,7 @@ type ThemeTrendSpec = {
 };
 
 const ASSISTANT_CORRECTION_NUM =
-  "toFloat64(if(sum(r.v2_labelled_tasks) > 0, sum(r.assistant_friction_next_tasks), sum(r.corrected_next_tasks)))";
+  "toFloat64(sum(if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks)))";
 
 export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
   verification: {
@@ -306,16 +308,16 @@ export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
   cost: {
     view: "cost",
     themeId: "TH-09",
-    themeLabel: "Cost & Billing Economics",
-    metric: "errored_spend_share",
-    metricLabel: "Errored spend share",
-    numExpr: "toFloat64(sum(r.errored_cost_usd))",
-    denExpr: "toFloat64(sum(r.cost_usd))",
+    themeLabel: "Cost & Token Economics",
+    metric: "errored_token_share",
+    metricLabel: "Errored token share",
+    numExpr: "toFloat64(sum(r.errored_tokens))",
+    denExpr: "toFloat64(sum(r.input_tokens + r.output_tokens))",
     secondaries: [
       {
-        alias: "subagent_share_rate",
-        numExpr: "toFloat64(sum(r.subagent_cost_usd))",
-        denExpr: "toFloat64(sum(r.cost_usd))",
+        alias: "subagent_token_share",
+        numExpr: "toFloat64(sum(r.subagent_tokens))",
+        denExpr: "toFloat64(sum(r.input_tokens + r.output_tokens))",
       },
     ],
   },
@@ -356,7 +358,10 @@ export const OVERVIEW_THEME_HEALTH_SPECS: readonly ThemeTrendSpec[] = [
     denExpr: "toFloat64(sum(r.delegated_tasks))",
   },
   THEME_TREND_SPECS.friction,
-  THEME_TREND_SPECS.cost,
+  {
+    ...THEME_TREND_SPECS.cost,
+    themeLabel: "Cost",
+  },
   {
     view: "verification",
     themeId: "TH-10",
@@ -485,7 +490,7 @@ export const FACET_QUERIES: ViewQueries = {
   buckets: `SELECT r.project_bucket AS project_bucket, r.bucket_class AS bucket_class,
     toUInt64(sum(r.tasks)) AS tasks,
     uniqExactIf(r.date, r.tasks > 0) AS active_days,
-    round(sum(r.cost_usd), 4) AS cost_usd
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE r.project_bucket != '' AND r.harness IN ${ENABLED_HARNESSES}
 GROUP BY r.project_bucket, r.bucket_class
@@ -494,7 +499,7 @@ ORDER BY tasks DESC, project_bucket ASC`,
   bucket_classes: `SELECT r.bucket_class AS bucket_class,
     uniqExact(r.project_bucket) AS buckets,
     toUInt64(sum(r.tasks)) AS tasks,
-    round(sum(r.cost_usd), 4) AS cost_usd
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE r.bucket_class != '' AND r.harness IN ${ENABLED_HARNESSES}
 GROUP BY r.bucket_class
@@ -515,7 +520,7 @@ export const overviewTrendsQuery = (windowMode: WindowMode): string => `WITH
             toUInt64(sum(r.verified_tasks)) AS day_verified_tasks,
             toUInt64(sum(r.corrected_next_tasks)) AS day_corrected_next_tasks,
             toUInt64(sum(r.corrected_next_den)) AS day_corrected_next_den,
-            toFloat64(sum(r.cost_usd)) AS day_cost_usd,
+            toUInt64(sum(r.input_tokens + r.output_tokens)) AS day_total_tokens,
             if(
                 sum(r.tool_calls) > 0,
                 toFloat64(sum(r.failed_tool_calls)) / toFloat64(sum(r.tool_calls)),
@@ -551,8 +556,9 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class")},
             toUInt64(sumIf(w.day_corrected_next_tasks, w.window_bucket = 'prior')) AS prior_corrected_next_tasks,
             toUInt64(sumIf(w.day_corrected_next_den, w.window_bucket = 'recent')) AS recent_corrected_next_den,
             toUInt64(sumIf(w.day_corrected_next_den, w.window_bucket = 'prior')) AS prior_corrected_next_den,
-            toFloat64(sumIf(w.day_cost_usd, w.window_bucket = 'recent')) AS recent_cost_usd,
-            toFloat64(sumIf(w.day_cost_usd, w.window_bucket = 'prior')) AS prior_cost_usd,
+            toUInt64(sum(w.day_total_tokens)) AS total_tokens,
+            toUInt64(sumIf(w.day_total_tokens, w.window_bucket = 'recent')) AS recent_total_tokens,
+            toUInt64(sumIf(w.day_total_tokens, w.window_bucket = 'prior')) AS prior_total_tokens,
             toUInt64(sum(w.day_failed_tool_calls)) AS total_failed_tool_calls,
             toUInt64(max(w.day_failed_tool_calls)) AS max_day_failed,
             if(
@@ -588,6 +594,7 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class")},
             a.tasks AS tasks,
             a.recent_tasks AS recent_tasks,
             a.prior_tasks AS prior_tasks,
+            a.recent_tool_calls AS recent_tool_calls,
             if(
                 a.recent_tool_calls > 0,
                 toNullable(toFloat64(a.recent_failed_tool_calls) / toFloat64(a.recent_tool_calls)),
@@ -618,16 +625,18 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class")},
                 toNullable(toFloat64(a.prior_corrected_next_tasks) / toFloat64(a.prior_corrected_next_den)),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS prior_correction_rate,
+            a.total_tokens AS total_tokens,
+            a.recent_total_tokens AS recent_total_tokens,
             if(
                 a.recent_tasks > 0,
-                toNullable(a.recent_cost_usd / toFloat64(a.recent_tasks)),
+                toNullable(toFloat64(a.recent_total_tokens) / toFloat64(a.recent_tasks)),
                 CAST(NULL, 'Nullable(Float64)')
-            ) AS recent_cost_per_task,
+            ) AS recent_tokens_per_task,
             if(
                 a.prior_tasks > 0,
-                toNullable(a.prior_cost_usd / toFloat64(a.prior_tasks)),
+                toNullable(toFloat64(a.prior_total_tokens) / toFloat64(a.prior_tasks)),
                 CAST(NULL, 'Nullable(Float64)')
-            ) AS prior_cost_per_task,
+            ) AS prior_tokens_per_task,
             if(
                 a.recent_tool_calls > 0 AND a.prior_tool_calls > 0 AND a.prior_failed_tool_calls > 0,
                 toNullable(
@@ -657,14 +666,17 @@ SELECT
     s.tasks AS tasks,
     s.recent_tasks AS recent_tasks,
     s.prior_tasks AS prior_tasks,
+    s.recent_tool_calls AS recent_tool_calls,
     s.recent_failure_rate * 100.0 AS recent_failure_rate,
     s.prior_failure_rate * 100.0 AS prior_failure_rate,
     s.recent_verify_rate * 100.0 AS recent_verify_rate,
     s.prior_verify_rate * 100.0 AS prior_verify_rate,
     s.recent_correction_rate * 100.0 AS recent_correction_rate,
     s.prior_correction_rate * 100.0 AS prior_correction_rate,
-    s.recent_cost_per_task AS recent_cost_per_task,
-    s.prior_cost_per_task AS prior_cost_per_task,
+    s.total_tokens AS total_tokens,
+    s.recent_total_tokens AS recent_total_tokens,
+    s.recent_tokens_per_task AS recent_tokens_per_task,
+    s.prior_tokens_per_task AS prior_tokens_per_task,
     s.rate_ratio AS rate_ratio,
     ${ae19TrendStateExpr("s", {
       recentRate: "recent_failure_rate",
@@ -683,7 +695,7 @@ const themeDenUnit = (denExpr: string): string => {
   if (denExpr.includes("corrected_next_den")) return "labelled prompts";
   if (denExpr.includes("corrected_next_tasks")) return "corrected tasks";
   if (denExpr.includes("delegated_tasks")) return "delegated tasks";
-  if (denExpr.includes("cost_usd")) return "USD";
+  if (denExpr.includes("input_tokens")) return "tokens";
   return "tasks";
 };
 
@@ -956,8 +968,8 @@ const OVERVIEW_DAILY = `SELECT toString(r.date) AS day,
     toUInt64(sum(r.abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
     toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
     ${rateOf("sum(r.failed_tool_calls)", "sum(r.tool_calls)")} AS failure_rate,
     ${rateOf("sum(r.verified_tasks)", "sum(r.edited_source_tasks)")} AS verify_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate
@@ -978,8 +990,9 @@ const OVERVIEW_TIER_SUMMARY = `SELECT r.bucket_class AS bucket_class,
     toUInt64(sum(r.failed_tool_calls)) AS failed_tool_calls,
     toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
+    if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task,
     ${rateOf("sum(r.failed_tool_calls)", "sum(r.tool_calls)")} AS failure_rate,
     ${rateOf("sum(r.verified_tasks)", "sum(r.edited_source_tasks)")} AS verify_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate
@@ -1003,8 +1016,10 @@ const COST_SESSION_ROLLUP = `SELECT d.harness AS harness, d.session_id AS sessio
     argMax(d.model, d.start_ts) AS model,
     count() AS tasks,
     sum(coalesce(d.duration_seconds, 0.0)) AS duration_seconds,
-    sum(coalesce(d.cost_usd, 0.0)) AS cost_usd,
-    sum(coalesce(d.subagent_cost_usd, 0.0)) AS subagent_cost_usd,
+    toUInt64(sum(toFloat64(coalesce(d.input_tokens, 0)))) AS input_tokens,
+    toUInt64(sum(toFloat64(coalesce(d.output_tokens, 0)))) AS output_tokens,
+    toUInt64(sum(toFloat64(coalesce(d.input_tokens, 0)) + toFloat64(coalesce(d.output_tokens, 0)))) AS total_tokens,
+    toUInt64(sum(coalesce(d.cached_input, 0.0))) AS cached_input,
     toString(min(d.start_ts)) AS started
 FROM ${TASK_DIAGNOSTICS_TABLE} AS d
 WHERE d.start_ts >= ${TAIL_START}
@@ -1507,9 +1522,9 @@ LIMIT 30`,
     toUInt64(sum(r.delegated_errored_tasks)) AS delegated_errored_tasks,
     ${rateOf("sum(r.delegated_errored_tasks)", "sum(r.delegated_tasks)")} AS delegated_error_rate,
     toUInt64(sum(r.delegations)) AS delegations,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
-    ${rateOf("sum(r.subagent_cost_usd)", "sum(r.cost_usd)")} AS subagent_cost_share_rate,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
+    ${rateOf("sum(r.subagent_tokens)", "sum(r.input_tokens + r.output_tokens)")} AS subagent_token_share,
     toUInt64(sum(r.reasoning_tokens)) AS reasoning_tokens,
     toUInt64(sum(r.model_steps)) AS model_steps,
     if(sum(r.tasks) > 0, sum(r.duration_seconds) / sum(r.tasks), NULL) AS avg_duration_seconds
@@ -1540,8 +1555,8 @@ ORDER BY r.date ASC`,
     toUInt64(sum(r.errored_tasks)) AS errored_tasks,
     ${rateOf("sum(r.errored_tasks)", "sum(r.tasks)")} AS errored_rate,
     if(sum(r.tasks) > 0, sum(r.duration_seconds) / sum(r.tasks), NULL) AS duration_per_task,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task,
     toUInt64(sum(r.reasoning_tokens)) AS reasoning_tokens,
     toUInt64(sum(r.model_steps)) AS model_steps,
     count() OVER () AS total_rows
@@ -1604,12 +1619,11 @@ LIMIT 30`,
     toUInt64(sum(delegation_calls)) AS delegation_calls,
     toUInt8(max(max_depth)) AS max_depth,
     toUInt64(sum(spawned_child_sessions)) AS child_sessions,
-    round(sum(subagent_cost_usd), 4) AS subagent_cost_usd,
     count() OVER () AS total_rows
 FROM ${DELEGATION_TOPOLOGY_TABLE}
 WHERE first_ts >= ${START} AND first_ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}
 GROUP BY harness, project_bucket, bucket_class
-ORDER BY subagent_cost_usd DESC, delegation_calls DESC
+ORDER BY delegation_calls DESC, child_sessions DESC
 LIMIT 30`,
     probe_summary: `SELECT p.harness AS harness, p.model AS model,
     count() AS runs,
@@ -1710,6 +1724,7 @@ LIMIT 20`,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate,
     toUInt64(sum(r.assistant_friction_next_tasks)) AS assistant_friction_next_tasks,
+    toUInt64(sum(if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks))) AS assistant_correction_next_tasks,
     ${rateOf(ASSISTANT_CORRECTION_NUM, "sum(r.corrected_next_den)")} AS assistant_correction_rate,
     toUInt64(sum(r.env_friction_next_tasks)) AS env_friction_next_tasks,
     ${rateOf("sum(r.env_friction_next_tasks)", "sum(r.corrected_next_den)")} AS env_friction_rate,
@@ -1727,6 +1742,7 @@ ORDER BY harness`,
     toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
     toUInt64(sum(r.assistant_friction_next_tasks)) AS assistant_friction_next_tasks,
+    toUInt64(sum(if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks))) AS assistant_correction_next_tasks,
     ${rateOf(ASSISTANT_CORRECTION_NUM, "sum(r.corrected_next_den)")} AS assistant_correction_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate,
     toUInt64(sum(r.interrupted_tasks)) AS interrupted_tasks,
@@ -1826,74 +1842,80 @@ LIMIT 25`,
   cost: {
     kpi: `SELECT toUInt64(sum(r.tasks)) AS tasks,
     uniqExactIf(r.date, r.tasks > 0) AS active_days,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
-    round(greatest(0.0, sum(r.cost_usd) - sum(r.subagent_cost_usd)), 4) AS root_cost_usd,
-    ${rateOf("sum(r.subagent_cost_usd)", "sum(r.cost_usd)")} AS subagent_share_rate,
-    round(sum(r.errored_cost_usd), 4) AS errored_cost_usd,
-    ${rateOf("sum(r.errored_cost_usd)", "sum(r.cost_usd)")} AS errored_spend_share,
-    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task,
+    toUInt64(sum(r.input_tokens)) AS input_tokens,
+    toUInt64(sum(r.output_tokens)) AS output_tokens,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
+    toUInt64(greatest(0, toInt64(sum(r.input_tokens + r.output_tokens)) - toInt64(sum(r.subagent_tokens)))) AS root_tokens,
+    ${rateOf("sum(r.subagent_tokens)", "sum(r.input_tokens + r.output_tokens)")} AS subagent_token_share,
+    toUInt64(sum(r.errored_tokens)) AS errored_tokens,
+    ${rateOf("sum(r.errored_tokens)", "sum(r.input_tokens + r.output_tokens)")} AS errored_token_share,
+    if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task,
+    toUInt64(sum(r.structural_clean_tasks)) AS structural_clean_tasks,
+    toUInt64(sum(r.structural_clean_tokens)) AS structural_clean_tokens,
+    if(sum(r.structural_clean_tasks) > 0, toFloat64(sum(r.structural_clean_tokens)) / toFloat64(sum(r.structural_clean_tasks)), NULL) AS tokens_per_clean_task,
     toUInt64(sumIf(r.tasks, r.is_clean_interactive = 1)) AS clean_interactive_tasks,
-    if(sumIf(r.tasks, r.is_clean_interactive = 1) > 0, sumIf(r.cost_usd, r.is_clean_interactive = 1) / sumIf(r.tasks, r.is_clean_interactive = 1), NULL) AS cost_per_clean_interactive_task,
     toUInt64(sum(r.verified_tasks)) AS verified_tasks,
-    round(sum(r.verified_edit_cost_usd), 4) AS verified_edit_cost_usd,
-    if(sum(r.verified_tasks) > 0, sum(r.verified_edit_cost_usd) / sum(r.verified_tasks), NULL) AS cost_per_verified_source_edit,
-    toUInt64(sum(r.sidecar_judge_calls)) AS sidecar_judge_calls,
-    round(sum(r.sidecar_judge_cost_usd), 4) AS sidecar_judge_cost_usd
+    toUInt64(sum(r.verified_edit_tokens)) AS verified_edit_tokens,
+    if(sum(r.verified_tasks) > 0, toFloat64(sum(r.verified_edit_tokens)) / toFloat64(sum(r.verified_tasks)), NULL) AS tokens_per_verified_edit,
+    toUInt64(sum(r.sidecar_judge_calls)) AS sidecar_judge_calls
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE ${inCleanRollupWindow("r")}`,
     daily: `SELECT toString(r.date) AS day,
     toUInt64(sum(r.tasks)) AS tasks,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
-    round(greatest(0.0, sum(r.cost_usd) - sum(r.subagent_cost_usd)), 4) AS root_cost_usd,
-    round(sum(r.errored_cost_usd), 4) AS errored_cost_usd,
-    round(sum(r.sidecar_judge_cost_usd), 4) AS sidecar_judge_cost_usd,
-    ${rateOf("sum(r.subagent_cost_usd)", "sum(r.cost_usd)")} AS subagent_share_rate,
-    ${rateOf("sum(r.errored_cost_usd)", "sum(r.cost_usd)")} AS errored_spend_share,
-    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task
+    toUInt64(sum(r.input_tokens)) AS input_tokens,
+    toUInt64(sum(r.output_tokens)) AS output_tokens,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
+    toUInt64(greatest(0, toInt64(sum(r.input_tokens + r.output_tokens)) - toInt64(sum(r.subagent_tokens)))) AS root_tokens,
+    toUInt64(sum(r.errored_tokens)) AS errored_tokens,
+    ${rateOf("sum(r.subagent_tokens)", "sum(r.input_tokens + r.output_tokens)")} AS subagent_token_share,
+    ${rateOf("sum(r.errored_tokens)", "sum(r.input_tokens + r.output_tokens)")} AS errored_token_share,
+    if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.date
-HAVING tasks > 0 OR cost_usd > 0
+HAVING tasks > 0 OR total_tokens > 0
 ORDER BY r.date ASC`,
     by_bucket: `SELECT r.project_bucket AS project_bucket, r.bucket_class AS bucket_class,
     toUInt64(sum(r.tasks)) AS tasks,
+    toUInt64(sum(r.structural_clean_tasks)) AS structural_clean_tasks,
     toUInt64(sumIf(r.tasks, r.is_clean_interactive = 1)) AS clean_interactive_tasks,
     uniqExactIf(r.date, r.tasks > 0) AS active_days,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
-    round(sum(r.errored_cost_usd), 4) AS errored_cost_usd,
-    ${rateOf("sum(r.subagent_cost_usd)", "sum(r.cost_usd)")} AS subagent_share_rate,
-    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task,
-    if(sumIf(r.tasks, r.is_clean_interactive = 1) > 0, sumIf(r.cost_usd, r.is_clean_interactive = 1) / sumIf(r.tasks, r.is_clean_interactive = 1), NULL) AS cost_per_clean_task,
-    ${shareOfTotal("sum(r.cost_usd)")} AS share_of_total_rate,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
+    toUInt64(sum(r.errored_tokens)) AS errored_tokens,
+    ${rateOf("sum(r.subagent_tokens)", "sum(r.input_tokens + r.output_tokens)")} AS subagent_token_share,
+    if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task,
+    if(sum(r.structural_clean_tasks) > 0, toFloat64(sum(r.structural_clean_tokens)) / toFloat64(sum(r.structural_clean_tasks)), NULL) AS tokens_per_clean_task,
+    ${shareOfTotal("sum(r.input_tokens + r.output_tokens)")} AS share_of_total_rate,
     count() OVER () AS total_rows
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.project_bucket, r.bucket_class
-HAVING cost_usd > 0 OR tasks > 0
-ORDER BY cost_usd DESC, tasks DESC
+HAVING total_tokens > 0 OR tasks > 0
+ORDER BY total_tokens DESC, tasks DESC
 LIMIT 30`,
     by_class: `SELECT r.bucket_class AS bucket_class,
     uniqExact(r.project_bucket) AS buckets,
     toUInt64(sum(r.tasks)) AS tasks,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    round(sum(r.subagent_cost_usd), 4) AS subagent_cost_usd,
-    round(sum(r.errored_cost_usd), 4) AS errored_cost_usd,
-    ${rateOf("sum(r.subagent_cost_usd)", "sum(r.cost_usd)")} AS subagent_share_rate,
-    if(sum(r.tasks) > 0, sum(r.cost_usd) / sum(r.tasks), NULL) AS cost_per_task,
-    ${shareOfTotal("sum(r.cost_usd)")} AS share_of_total_rate
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
+    toUInt64(sum(r.errored_tokens)) AS errored_tokens,
+    ${rateOf("sum(r.subagent_tokens)", "sum(r.input_tokens + r.output_tokens)")} AS subagent_token_share,
+    if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task,
+    ${shareOfTotal("sum(r.input_tokens + r.output_tokens)")} AS share_of_total_rate
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.bucket_class
-HAVING cost_usd > 0 OR tasks > 0
-ORDER BY cost_usd DESC, ${orderRank(BUCKET_CLASSES, "bucket_class")}`,
+HAVING total_tokens > 0 OR tasks > 0
+ORDER BY total_tokens DESC, ${orderRank(BUCKET_CLASSES, "bucket_class")}`,
     by_tier_ttl: `SELECT if(r.service_tier = '', 'standard', toString(r.service_tier)) AS service_tier,
     toUInt64(sum(r.tasks)) AS tasks,
-    round(sum(r.cost_usd), 4) AS cost_usd,
-    ${shareOfTotal("sum(r.cost_usd)")} AS share_of_total_rate,
+    toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
+    ${shareOfTotal("sum(r.input_tokens + r.output_tokens)")} AS share_of_total_rate,
     toUInt64(sum(r.input_tokens)) AS input_tokens,
+    toUInt64(sum(r.output_tokens)) AS output_tokens,
     toUInt64(sum(r.cached_input)) AS cached_input,
     round(sum(r.cache_creation_5m_tokens), 1) AS cache_creation_5m_tokens,
     round(sum(r.cache_creation_1h_tokens), 1) AS cache_creation_1h_tokens,
@@ -1901,33 +1923,34 @@ ORDER BY cost_usd DESC, ${orderRank(BUCKET_CLASSES, "bucket_class")}`,
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE ${inCleanRollupWindow("r")}
 GROUP BY service_tier
-HAVING cost_usd > 0 OR tasks > 0
-ORDER BY cost_usd DESC, service_tier ASC`,
+HAVING total_tokens > 0 OR tasks > 0
+ORDER BY total_tokens DESC, service_tier ASC`,
     tail_summary: `SELECT count() AS sessions,
-    round(sum(cost_usd), 4) AS total_cost_usd,
-    countIf(cost_usd >= ${COST_TAIL_USD_THRESHOLD}.0 OR duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0) AS tail_sessions,
-    round(sumIf(cost_usd, cost_usd >= ${COST_TAIL_USD_THRESHOLD}.0 OR duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0), 4) AS tail_cost_usd,
-    ${rateOf(`sumIf(cost_usd, cost_usd >= ${COST_TAIL_USD_THRESHOLD}.0 OR duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0)`, "sum(cost_usd)")} AS tail_cost_share_rate,
-    countIf(cost_usd >= ${COST_TAIL_USD_THRESHOLD}.0) AS cost_ge_50_sessions,
-    countIf(duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0) AS duration_ge_60m_sessions,
-    toFloat64(${COST_TAIL_USD_THRESHOLD}.0) AS cost_threshold_usd,
+    toUInt64(sum(cs.total_tokens)) AS total_tokens,
+    countIf(cs.total_tokens >= ${COST_TAIL_TOKENS_THRESHOLD} OR cs.duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0) AS tail_sessions,
+    toUInt64(sumIf(cs.total_tokens, cs.total_tokens >= ${COST_TAIL_TOKENS_THRESHOLD} OR cs.duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0)) AS tail_tokens,
+    ${rateOf(`sumIf(cs.total_tokens, cs.total_tokens >= ${COST_TAIL_TOKENS_THRESHOLD} OR cs.duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0)`, "sum(cs.total_tokens)")} AS tail_token_share_rate,
+    countIf(cs.total_tokens >= ${COST_TAIL_TOKENS_THRESHOLD}) AS tokens_ge_threshold_sessions,
+    countIf(cs.duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0) AS duration_ge_threshold_sessions,
+    toUInt64(${COST_TAIL_TOKENS_THRESHOLD}) AS token_threshold,
     toUInt64(${COST_TAIL_DURATION_SECONDS_THRESHOLD}) AS duration_threshold_seconds,
     toString(${TAIL_START}) AS covered_start,
     toUInt8(${TAIL_START} >= ${END}) AS tail_unavailable,
     toUInt8(NOT tail_unavailable AND ${TAIL_START} > ${START}) AS tail_partial
-FROM (${COST_SESSION_ROLLUP})`,
+FROM (${COST_SESSION_ROLLUP}) AS cs`,
     tail_sessions: `SELECT harness, session_id, project_bucket, bucket_class, model, tasks,
     round(duration_seconds, 1) AS duration_seconds,
-    round(cost_usd, 4) AS cost_usd,
-    round(subagent_cost_usd, 4) AS subagent_cost_usd,
-    ${rateOf("subagent_cost_usd", "cost_usd")} AS subagent_share_rate,
-    toUInt8(cost_usd >= ${COST_TAIL_USD_THRESHOLD}.0) AS is_cost_tail,
+    total_tokens,
+    input_tokens,
+    output_tokens,
+    ${rateOf("cached_input", "input_tokens")} AS cache_hit_rate,
+    toUInt8(total_tokens >= ${COST_TAIL_TOKENS_THRESHOLD}) AS is_token_tail,
     toUInt8(duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0) AS is_duration_tail,
     started,
     count() OVER () AS total_rows
 FROM (${COST_SESSION_ROLLUP})
-WHERE cost_usd >= ${COST_TAIL_USD_THRESHOLD}.0 OR duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0
-ORDER BY cost_usd DESC, duration_seconds DESC
+WHERE total_tokens >= ${COST_TAIL_TOKENS_THRESHOLD} OR duration_seconds >= ${COST_TAIL_DURATION_SECONDS_THRESHOLD}.0
+ORDER BY total_tokens DESC, duration_seconds DESC
 LIMIT 30`,
   },
 };
@@ -2028,17 +2051,61 @@ function verdictSummary(
   };
 }
 
+const VERDICT_TONE_SEVERITY: Record<VerdictTone, number> = {
+  worsening: 4,
+  episodic: 3,
+  improving: 2,
+  flat: 1,
+  insufficient: 0,
+};
+
+const pickCombinedTone = (a: VerdictTone, b: VerdictTone): VerdictTone =>
+  VERDICT_TONE_SEVERITY[a] >= VERDICT_TONE_SEVERITY[b] ? a : b;
+
+function themeSummaryForVerdict(
+  themeHealth: Row[],
+  windowLabel: string,
+): { tone: VerdictTone; text: string } | null {
+  if (themeHealth.length === 0) return null;
+  const { counts } = countTrends(themeHealth);
+  const improving = counts.improving_resolved + counts.improving_partial;
+  const classified = themeHealth.length - counts.insufficient_history;
+  let tone: VerdictTone = "insufficient";
+  if (counts.worsening_emerging > 0) tone = "worsening";
+  else if (counts.episodic_spike > 0) tone = "episodic";
+  else if (improving > 0) tone = "improving";
+  else if (classified > 0) tone = "flat";
+  const themes = new Set(
+    themeHealth.map((row) =>
+      String(row["theme_id"] ?? row["theme_label"] ?? ""),
+    ),
+  ).size;
+  const suffix =
+    counts.insufficient_history > 0
+      ? `, ${counts.insufficient_history} low history`
+      : "";
+  return {
+    tone,
+    text: `${themes} ${plural(themes, "theme")} (${windowLabel}): ${counts.worsening_emerging} worsening, ${counts.episodic_spike} spiking, ${improving} improving, ${counts.persistent_flat} steady${suffix}`,
+  };
+}
+
 export function buildOverviewVerdict(
   trends: Row[],
   daily: Row[],
   windowMode: WindowMode,
+  themeHealth: Row[] = [],
 ): OverviewVerdict {
   const { counts, tasks, recentTasks, maxActiveDays } = countTrends(trends);
-  const { tone, headline } = verdictSummary(
-    counts,
-    trends.length,
-    windowLabelFor(windowMode),
-  );
+  const windowLabel = windowLabelFor(windowMode);
+  const bucketVerdict = verdictSummary(counts, trends.length, windowLabel);
+  const themeVerdict = themeSummaryForVerdict(themeHealth, windowLabel);
+  const tone = themeVerdict
+    ? pickCombinedTone(themeVerdict.tone, bucketVerdict.tone)
+    : bucketVerdict.tone;
+  const headline = themeVerdict
+    ? `${themeVerdict.text} · Buckets: ${bucketVerdict.headline}`
+    : bucketVerdict.headline;
   return {
     tone,
     window_mode: windowMode,
@@ -2135,18 +2202,65 @@ export function buildThemeVerdict(
   };
 }
 
+export const SESSION_PAGE_SIZE = 100;
+
+const SESSION_CALLS_SELECT = `SELECT toString(ts) AS at, task_id, tool, action_kind, outcome, error_category, exit_code, duration_ms, command_head, command_sub,
+    if(trimBoth(concat(command_head, ' ', command_sub)) = '', '—', trimBoth(concat(command_head, ' ', command_sub))) AS command,
+    failure_signature, arrayStringConcat(targets, ', ') AS targets
+FROM ${TOOL_CALLS_TABLE}`;
+
+const SESSION_SIGNALS_SELECT = `SELECT toString(ts) AS at, turn_id, signal, if(signal = 'prompt', '', detail) AS detail, source, tool
+FROM ${USER_SIGNALS_TABLE}`;
+
+const SESSION_CALLS_FILTER = `harness = {harness:String} AND session_id = {session:String}
+    AND (
+        {task_id:String} = ''
+        OR task_id = {task_id:String}
+        OR (
+            task_id = ''
+            AND {after_ts:String} != ''
+            AND substring(toString(ts), 1, 19) >= {after_ts:String}
+            AND ({before_ts:String} = '' OR substring(toString(ts), 1, 19) < {before_ts:String})
+        )
+    )
+    AND ({outcome:String} = '' OR outcome = {outcome:String})`;
+
+const SESSION_SIGNALS_FILTER = `harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
+    AND (
+        {turn_id:String} = ''
+        OR turn_id = {turn_id:String}
+        OR (
+            turn_id = ''
+            AND {after_ts:String} != ''
+            AND substring(toString(ts), 1, 19) >= {after_ts:String}
+            AND ({before_ts:String} = '' OR substring(toString(ts), 1, 19) < {before_ts:String})
+        )
+    )`;
+
+export const SESSION_CALLS_PAGE_QUERIES: ViewQueries = {
+  rows: `${SESSION_CALLS_SELECT} WHERE ${SESSION_CALLS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
+  total: `SELECT count() AS total FROM ${TOOL_CALLS_TABLE} WHERE ${SESSION_CALLS_FILTER}`,
+};
+
+export const SESSION_SIGNALS_PAGE_QUERIES: ViewQueries = {
+  rows: `${SESSION_SIGNALS_SELECT} WHERE ${SESSION_SIGNALS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
+  total: `SELECT count() AS total FROM ${USER_SIGNALS_TABLE} WHERE ${SESSION_SIGNALS_FILTER}`,
+};
+
 export const SESSION_QUERIES: ViewQueries = {
   tasks: `SELECT task_id, toString(start_ts) AS started, duration_seconds,
     project_bucket, bucket_class, model, effort, service_tier,
-    model_steps, output_tokens, reasoning_tokens,
+    model_steps,
+    toUInt64(toFloat64(coalesce(input_tokens, 0))) AS input_tokens,
+    toUInt64(toFloat64(coalesce(output_tokens, 0))) AS output_tokens,
+    toUInt64(toFloat64(coalesce(input_tokens, 0)) + toFloat64(coalesce(output_tokens, 0))) AS total_tokens,
+    reasoning_tokens,
     tool_calls, failed_tool_calls, edit_calls, verify_calls,
     verify_depth, verified_after_last_edit, abandoned_red_verify,
     behavioral_regime, outcome_state, is_structural_clean, is_clean_interactive,
     interrupted, steered, errored, ended_on_failed_tool,
     task_type, corrected_next, correction_kind_next AS correction_kind,
-    friction_target_next, proactive_gap_next, handoff_intent_next, rework_severity_next,
-    round(coalesce(cost_usd, 0.0), 4) AS cost_usd,
-    round(coalesce(subagent_cost_usd, 0.0), 4) AS subagent_cost_usd
+    friction_target_next, proactive_gap_next, handoff_intent_next, rework_severity_next
 FROM ${TASK_DIAGNOSTICS_TABLE}
 WHERE harness = {harness:String} AND session_id = {session:String}
 ORDER BY start_ts`,
@@ -2154,17 +2268,13 @@ ORDER BY start_ts`,
     sum(output_tokens) AS output, sum(reasoning_tokens) AS reasoning
 FROM ${USAGE_EVENTS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}
 GROUP BY model, effort ORDER BY input DESC`,
-  calls: `SELECT toString(ts) AS at, task_id, tool, action_kind, outcome, error_category, exit_code, duration_ms, command_head, command_sub,
-    if(trimBoth(concat(command_head, ' ', command_sub)) = '', '—', trimBoth(concat(command_head, ' ', command_sub))) AS command,
-    failure_signature, arrayStringConcat(targets, ', ') AS targets
-FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} ORDER BY ts LIMIT 500`,
+  calls: `${SESSION_CALLS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
   model_calls: `SELECT outcome, error_class, count() AS n, quantileExact(0.5)(ttft_seconds) AS ttft_p50,
     quantileExact(0.5)(duration_seconds) AS p50
 FROM ${MODEL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}
 GROUP BY outcome, error_class ORDER BY n DESC`,
-  signals: `SELECT toString(ts) AS at, turn_id, signal, if(signal = 'prompt', '', detail) AS detail, source, tool
-FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
-ORDER BY ts LIMIT 500`,
+  signals: `${SESSION_SIGNALS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
+ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
   head_counts: `SELECT
     (SELECT count() FROM ${TASK_DIAGNOSTICS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS tasks,
     (SELECT count() FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS calls,

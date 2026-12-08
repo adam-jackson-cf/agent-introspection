@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { HARNESSES, type Row } from "../src/contracts";
 import { type Query } from "./clickhouse";
 import {
+  buildPipelineVerdict,
+  classifyFactLag,
+  classifyHostParity,
   classifyLoaderStatus,
   contributions,
   coverageGrid,
@@ -924,5 +927,65 @@ describe("pipeline calculations come from the server", () => {
         harness_label: "omp",
       },
     ]);
+    expect(data["verdict"]).toHaveLength(1);
+    expect(data["host_parity"]![0]).toMatchObject({ parity_status: "healthy" });
+  });
+
+  test("classifies fact lag and host parity thresholds and builds server pipeline verdict", () => {
+    expect(classifyFactLag({ facts_missing: 1, lag_seconds: 0 })).toBe(
+      "missing",
+    );
+    expect(classifyFactLag({ facts_missing: 0, lag_seconds: 3600 })).toBe(
+      "healthy",
+    );
+    expect(classifyFactLag({ facts_missing: 0, lag_seconds: 3601 })).toBe(
+      "warning",
+    );
+    expect(classifyFactLag({ facts_missing: 0, lag_seconds: 21_601 })).toBe(
+      "critical",
+    );
+
+    expect(classifyHostParity({ calls: 0, fill_rate: null })).toBe("empty");
+    expect(classifyHostParity({ calls: 100, fill_rate: 95 })).toBe("healthy");
+    expect(classifyHostParity({ calls: 100, fill_rate: 72 })).toBe("warning");
+    expect(classifyHostParity({ calls: 100, fill_rate: 49.9 })).toBe(
+      "critical",
+    );
+
+    expect(
+      buildPipelineVerdict({
+        unexplained: 0,
+        parity: [{ harness: "claude-code", ok: 1 }],
+        sanitization: [{ source: "", violations: 0 }],
+        loadersFailing: 0,
+        spoolExceptions: 0,
+        freshness: [{ lag_status: "healthy" }],
+        hostParity: [{ harness: "claude-code", parity_status: "healthy" }],
+      }),
+    ).toMatchObject({ tone: "improving", label: "Healthy" });
+
+    expect(
+      buildPipelineVerdict({
+        unexplained: 0,
+        parity: [{ harness: "claude-code", ok: 1 }],
+        sanitization: [{ source: "", violations: 0 }],
+        loadersFailing: 0,
+        spoolExceptions: 0,
+        freshness: [{ lag_status: "warning" }],
+        hostParity: [{ harness: "claude-code", parity_status: "warning" }],
+      }),
+    ).toMatchObject({ tone: "episodic", label: "Degraded", warning_count: 2 });
+
+    expect(
+      buildPipelineVerdict({
+        unexplained: 0,
+        parity: [{ harness: "claude-code", ok: 1 }],
+        sanitization: [{ source: "", violations: 0 }],
+        loadersFailing: 0,
+        spoolExceptions: 0,
+        freshness: [{ lag_status: "critical" }],
+        hostParity: [{ harness: "claude-code", parity_status: "critical" }],
+      }),
+    ).toMatchObject({ tone: "worsening", label: "Inspect", critical_count: 2 });
   });
 });

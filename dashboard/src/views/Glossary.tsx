@@ -45,7 +45,7 @@ const CORE_CONCEPTS: readonly ConceptTerm[] = [
     summary:
       "Nine-tier classification separating interactive engineering work from noise and background activity.",
     detail:
-      "Classes: Code repository, Config and tooling, Docs and planning, Evaluation sandbox, Scratch and temp, Automated bot, Personal chat, System memory, and Unattributed. Analytical views default to clean-interactive work unless filtered.",
+      "Classes: Code repository (default filter), Config and tooling, Docs and planning, Evaluation sandbox, Scratch and temp, Automated bot, Personal chat, System memory, and Unattributed. Use All attributed to include every attributed class except Unattributed, or All classes for the full unfiltered scope.",
   },
   {
     id: "term-verify-depth",
@@ -108,7 +108,7 @@ const CORE_CONCEPTS: readonly ConceptTerm[] = [
     summary:
       "Prompt classification runs evaluating structured judgments across choice, binary, and score primitives.",
     detail:
-      "Tracked on Pipeline with decision volume, attempts and retry rate, spend, latency percentiles, rubric coverage, per-judgment trigger rates, and failure reasons.",
+      "Tracked on Pipeline with decision volume, attempts and retry rate, latency percentiles, rubric coverage, per-judgment trigger rates, and failure reasons.",
   },
   {
     id: "term-sidecar-judges",
@@ -117,7 +117,16 @@ const CORE_CONCEPTS: readonly ConceptTerm[] = [
     summary:
       "Out-of-band LLM judges monitoring guardrails and execution quality alongside primary agent sessions.",
     detail:
-      "Tracked on Pipeline and Cost by judge kind, call volume, non-noop fire rate, runtime, and spend.",
+      "Tracked on Pipeline and Cost by judge kind, call volume, non-noop fire rate, and runtime.",
+  },
+  {
+    id: "term-token-spend",
+    title: "Token spend",
+    shortSummary: "Input plus output tokens across tasks",
+    summary:
+      "Model token consumption measured as input tokens plus output tokens across root tasks, subagents, errored tasks, and sessions.",
+    detail:
+      "Used consistently across Overview, Models, Cost, and Session instead of estimated USD spend because model pricing varies across providers, tiers, and subscriptions.",
   },
 ];
 

@@ -73,7 +73,13 @@ CREATE TABLE IF NOT EXISTS introspection.daily_anchor_rollups
     duration_seconds Float64 DEFAULT 0,
     model_steps UInt64 DEFAULT 0,
     reasoning_tokens UInt64 DEFAULT 0,
-    runtime_errors UInt64 DEFAULT 0
+    runtime_errors UInt64 DEFAULT 0,
+    assistant_correction_next_tasks UInt64 DEFAULT 0,
+    output_tokens UInt64 DEFAULT 0,
+    subagent_tokens UInt64 DEFAULT 0,
+    errored_tokens UInt64 DEFAULT 0,
+    structural_clean_tokens UInt64 DEFAULT 0,
+    verified_edit_tokens UInt64 DEFAULT 0
 )
 ENGINE = ReplacingMergeTree(refreshed_at)
 PARTITION BY toYYYYMM(date)
@@ -118,3 +124,9 @@ ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS duration
 ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS model_steps UInt64 DEFAULT 0;
 ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS reasoning_tokens UInt64 DEFAULT 0;
 ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS runtime_errors UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS assistant_correction_next_tasks UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS output_tokens UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS subagent_tokens UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS errored_tokens UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS structural_clean_tokens UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS verified_edit_tokens UInt64 DEFAULT 0;

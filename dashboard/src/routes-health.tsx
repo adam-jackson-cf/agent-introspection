@@ -32,7 +32,7 @@ export const HEALTH_VIEWS: ViewSpec[] = [
     id: "cost",
     title: "Cost",
     question:
-      "Where is agent spend going across project buckets, errored tasks, subagents, billing tiers, and long-tail sessions?",
+      "Where is agent token spend going across project buckets, errored tasks, subagents, service tiers, and long-tail sessions?",
     component: Cost,
   },
   {

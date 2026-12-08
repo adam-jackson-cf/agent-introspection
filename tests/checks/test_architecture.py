@@ -76,6 +76,14 @@ def test_repo_architecture_boundaries_and_analysis_exports(
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["architecture.py"])
     assert architecture.main() == 0
+    assert {
+        "facts",
+        "facts_backup",
+        "facts_http",
+        "facts_registry",
+        "facts_rollups",
+        "facts_schema",
+    } <= architecture.FACTS_LAYER
     assert set(analysis.__all__) == {
         "ast_metrics",
         "bridges",

@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DataTable, type Column } from "../charts";
-import type { Row, SessionResponse } from "../contracts";
+import type { Row, SessionPageResponse, SessionResponse } from "../contracts";
 import {
   CopyIdButton,
   HarnessName,
@@ -17,7 +17,7 @@ import {
   fmtCount,
   fmtFlag,
   fmtSeconds,
-  fmtUsd,
+  fmtTokens,
   frictionTargetLabel,
   humanLabel,
   maybe,
@@ -163,6 +163,13 @@ const TURN_DIAGNOSTICS_COLUMNS: Column[] = [
       const raw = String(row["friction_target_next"] ?? "").trim();
       return raw === "" ? "" : frictionTargetLabel(raw);
     },
+  },
+  {
+    key: "total_tokens",
+    label: "Tokens",
+    numeric: true,
+    title: "Total attributed model tokens (input + output) for the turn",
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
     key: "is_structural_clean",
@@ -411,8 +418,8 @@ function TurnTrajectoryStrip({
                 <dd>{fmtCount(num(task["tool_calls"]))}</dd>
                 <dt>Failed tool calls</dt>
                 <dd>{fmtCount(num(task["failed_tool_calls"]))}</dd>
-                <dt>Spend</dt>
-                <dd>{fmtUsd(maybe(task["cost_usd"]))} USD</dd>
+                <dt>Tokens</dt>
+                <dd>{fmtTokens(maybe(task["total_tokens"]))}</dd>
               </dl>
             </button>
             {idx < tasks.length - 1 && (
@@ -423,6 +430,250 @@ function TurnTrajectoryStrip({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+const SESSION_PAGE_SIZE = 100;
+
+const turnTimeBounds = (
+  tasks: Row[],
+  selectedTurn: number | null,
+): { taskId: string; afterTs: string; beforeTs: string } => {
+  if (selectedTurn === null) return { taskId: "", afterTs: "", beforeTs: "" };
+  const task = tasks[selectedTurn];
+  if (!task) return { taskId: "", afterTs: "", beforeTs: "" };
+  return {
+    taskId: String(task["task_id"] ?? ""),
+    afterTs: String(task["started"] ?? "").slice(0, 19),
+    beforeTs: String(tasks[selectedTurn + 1]?.["started"] ?? "").slice(0, 19),
+  };
+};
+
+interface PaginatedState {
+  rows: Row[];
+  total: number;
+  offset: number;
+  loading: boolean;
+  error: string | null;
+  setOffset: (next: number) => void;
+}
+
+function buildSessionPageUrl(
+  kind: "calls" | "signals",
+  args: {
+    harness: string;
+    session: string;
+    offset: number;
+    taskId: string;
+    afterTs: string;
+    beforeTs: string;
+    outcome?: string;
+  },
+): string {
+  const query = new URLSearchParams({
+    harness: args.harness,
+    session: args.session,
+    offset: String(args.offset),
+    limit: String(SESSION_PAGE_SIZE),
+  });
+  if (args.taskId) {
+    query.set(kind === "calls" ? "task_id" : "turn_id", args.taskId);
+  }
+  if (args.afterTs) query.set("after_ts", args.afterTs);
+  if (args.beforeTs) query.set("before_ts", args.beforeTs);
+  if (args.outcome) query.set("outcome", args.outcome);
+  return `/api/session/${kind}?${query.toString()}`;
+}
+
+function resolvePaginatedView(args: {
+  needsServer: boolean;
+  useInitial: boolean;
+  initialRows: Row[];
+  initialTotal: number;
+  clientFiltered: Row[];
+  serverData: { rows: Row[]; total: number } | null;
+  offset: number;
+  loading: boolean;
+  error: string | null;
+  setOffset: (next: number) => void;
+}): PaginatedState {
+  if (!args.needsServer) {
+    return {
+      rows: args.clientFiltered,
+      total: args.clientFiltered.length,
+      offset: 0,
+      loading: false,
+      error: null,
+      setOffset: args.setOffset,
+    };
+  }
+  if (args.useInitial) {
+    return {
+      rows: args.initialRows,
+      total: args.initialTotal,
+      offset: 0,
+      loading: false,
+      error: null,
+      setOffset: args.setOffset,
+    };
+  }
+  return {
+    rows: args.serverData ? args.serverData.rows : args.initialRows,
+    total: args.serverData ? args.serverData.total : args.initialTotal,
+    offset: args.offset,
+    loading: args.loading,
+    error: args.error,
+    setOffset: args.setOffset,
+  };
+}
+
+function useSessionPage(args: {
+  kind: "calls" | "signals";
+  harness: string;
+  session: string;
+  initialRows: Row[];
+  initialTotal: number;
+  taskId: string;
+  afterTs: string;
+  beforeTs: string;
+  outcome?: string;
+  clientFiltered: Row[];
+}): PaginatedState {
+  const {
+    kind,
+    harness,
+    session,
+    initialRows,
+    initialTotal,
+    taskId,
+    afterTs,
+    beforeTs,
+    outcome = "",
+    clientFiltered,
+  } = args;
+  const needsServer = initialTotal > initialRows.length;
+  const [offset, setOffset] = useState(0);
+  const [serverData, setServerData] = useState<{
+    rows: Row[];
+    total: number;
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [harness, session, taskId, outcome]);
+
+  const useInitial =
+    !needsServer || (offset === 0 && taskId === "" && outcome === "");
+
+  useEffect(() => {
+    if (useInitial) {
+      setServerData(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    const url = buildSessionPageUrl(kind, {
+      harness,
+      session,
+      offset,
+      taskId,
+      afterTs,
+      beforeTs,
+      outcome,
+    });
+    fetch(url, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as SessionPageResponse;
+      })
+      .then((payload) => {
+        setServerData({ rows: payload.rows, total: payload.total });
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Failed to load page");
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, [
+    useInitial,
+    kind,
+    harness,
+    session,
+    offset,
+    taskId,
+    afterTs,
+    beforeTs,
+    outcome,
+  ]);
+
+  return resolvePaginatedView({
+    needsServer,
+    useInitial,
+    initialRows,
+    initialTotal,
+    clientFiltered,
+    serverData,
+    offset,
+    loading,
+    error,
+    setOffset,
+  });
+}
+
+function PaginationBar({
+  label,
+  offset,
+  pageLength,
+  total,
+  loading,
+  error,
+  onChangeOffset,
+}: {
+  label: string;
+  offset: number;
+  pageLength: number;
+  total: number;
+  loading: boolean;
+  error: string | null;
+  onChangeOffset: (next: number) => void;
+}) {
+  if (total <= SESSION_PAGE_SIZE && offset === 0 && !error) return null;
+  const start = total === 0 ? 0 : offset + 1;
+  const end = Math.min(offset + pageLength, total);
+  const hasPrev = offset > 0;
+  const hasNext = offset + SESSION_PAGE_SIZE < total;
+  return (
+    <div className="inline-controls" aria-label={`${label} pagination`}>
+      <span className="scope">
+        {loading
+          ? `Loading ${label.toLowerCase()}…`
+          : `Showing ${fmtCount(start)}–${fmtCount(end)} of ${fmtCount(total)} ${label.toLowerCase()}`}
+      </span>
+      <button
+        type="button"
+        className="refresh"
+        disabled={!hasPrev || loading}
+        onClick={() => onChangeOffset(Math.max(0, offset - SESSION_PAGE_SIZE))}
+      >
+        ← Previous
+      </button>
+      <button
+        type="button"
+        className="refresh"
+        disabled={!hasNext || loading}
+        onClick={() => onChangeOffset(offset + SESSION_PAGE_SIZE)}
+      >
+        Next →
+      </button>
+      {error && <span className="scope">Page load error: {error}</span>}
     </div>
   );
 }
@@ -514,18 +765,48 @@ export function Session({ response }: { response: SessionResponse }) {
     [signals, selectedTurn, tasks],
   );
 
+  const turnBounds = useMemo(
+    () => turnTimeBounds(tasks, selectedTurn),
+    [tasks, selectedTurn],
+  );
+
+  const callsPage = useSessionPage({
+    kind: "calls",
+    harness: response.harness,
+    session: response.session,
+    initialRows: calls,
+    initialTotal: callTotal,
+    taskId: turnBounds.taskId,
+    afterTs: turnBounds.afterTs,
+    beforeTs: turnBounds.beforeTs,
+    outcome: callOutcomeFilter,
+    clientFiltered: filteredCalls,
+  });
+
+  const signalsPage = useSessionPage({
+    kind: "signals",
+    harness: response.harness,
+    session: response.session,
+    initialRows: signals,
+    initialTotal: signalTotal,
+    taskId: turnBounds.taskId,
+    afterTs: turnBounds.afterTs,
+    beforeTs: turnBounds.beforeTs,
+    clientFiltered: filteredSignals,
+  });
+
   const firstStarted = formatFirstStarted(tasks);
   const turnSelectValue = selectedTurn === null ? "" : String(selectedTurn);
   const handleTurnSelect = (value: string) =>
     setSelectedTurn(value === "" ? null : Number(value));
 
   const toolCallsCountLabel =
-    callTotal > calls.length
-      ? `First ${fmtCount(calls.length)} of ${fmtCount(callTotal)} loaded (turn filter covers loaded calls)`
+    callsPage.total > SESSION_PAGE_SIZE
+      ? `${fmtCount(callsPage.offset + 1)}–${fmtCount(Math.min(callsPage.offset + callsPage.rows.length, callsPage.total))} of ${fmtCount(callsPage.total)}`
       : null;
   const signalsCountLabel =
-    signalTotal > signals.length
-      ? `First ${fmtCount(signals.length)} of ${fmtCount(signalTotal)} loaded (turn filter covers loaded signals)`
+    signalsPage.total > SESSION_PAGE_SIZE
+      ? `${fmtCount(signalsPage.offset + 1)}–${fmtCount(Math.min(signalsPage.offset + signalsPage.rows.length, signalsPage.total))} of ${fmtCount(signalsPage.total)}`
       : null;
 
   return (
@@ -573,9 +854,10 @@ export function Session({ response }: { response: SessionResponse }) {
                 verification).
               </p>
               <p>
-                <strong>Spend</strong> is attributed model token cost for the
-                turn in USD. <strong>User signals</strong> count interrupts,
-                steers, approvals, and sandbox events linked to turns.
+                <strong>Tokens</strong> is total attributed model tokens (input
+                + output) for the turn. <strong>User signals</strong> count
+                interrupts, steers, approvals, and sandbox events linked to
+                turns.
               </p>
             </>
           }
@@ -706,13 +988,6 @@ export function Session({ response }: { response: SessionResponse }) {
               )}
             </summary>
             <div className="l2-fold-body">
-              {callTotal > calls.length && (
-                <p className="scope">
-                  Showing first {fmtCount(calls.length)} of{" "}
-                  {fmtCount(callTotal)} tool calls (turn and outcome filters
-                  cover only the first {fmtCount(calls.length)} loaded calls).
-                </p>
-              )}
               <div className="inline-controls">
                 <select
                   aria-label="Filter tool calls by turn"
@@ -739,11 +1014,29 @@ export function Session({ response }: { response: SessionResponse }) {
                   ))}
                 </select>
               </div>
+              <PaginationBar
+                label="Tool calls"
+                offset={callsPage.offset}
+                pageLength={callsPage.rows.length}
+                total={callsPage.total}
+                loading={callsPage.loading}
+                error={callsPage.error}
+                onChangeOffset={callsPage.setOffset}
+              />
               <DataTable
                 columns={TOOL_CALL_COLUMNS}
-                rows={filteredCalls}
+                rows={callsPage.rows}
                 empty="No tool calls match the selected turn or outcome."
                 label="Tool calls"
+              />
+              <PaginationBar
+                label="Tool calls"
+                offset={callsPage.offset}
+                pageLength={callsPage.rows.length}
+                total={callsPage.total}
+                loading={callsPage.loading}
+                error={callsPage.error}
+                onChangeOffset={callsPage.setOffset}
               />
               <ViewLink view="tools">Open Tools</ViewLink>
             </div>
@@ -757,13 +1050,6 @@ export function Session({ response }: { response: SessionResponse }) {
               )}
             </summary>
             <div className="l2-fold-body">
-              {signalTotal > signals.length && (
-                <p className="scope">
-                  Showing first {fmtCount(signals.length)} of{" "}
-                  {fmtCount(signalTotal)} user signals (capped at{" "}
-                  {fmtCount(signals.length)}).
-                </p>
-              )}
               <div className="inline-controls">
                 <select
                   aria-label="Filter user signals by turn"
@@ -778,9 +1064,18 @@ export function Session({ response }: { response: SessionResponse }) {
                   ))}
                 </select>
               </div>
+              <PaginationBar
+                label="User signals"
+                offset={signalsPage.offset}
+                pageLength={signalsPage.rows.length}
+                total={signalsPage.total}
+                loading={signalsPage.loading}
+                error={signalsPage.error}
+                onChangeOffset={signalsPage.setOffset}
+              />
               <DataTable
                 columns={SIGNAL_COLUMNS}
-                rows={filteredSignals}
+                rows={signalsPage.rows}
                 empty="No interrupts, steers, approvals, or sandbox outcomes match the selected turn."
                 label="User signals"
               />

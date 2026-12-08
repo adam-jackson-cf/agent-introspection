@@ -88,6 +88,12 @@ REQUIRED_ROLLUP_COLUMNS = (
     "model_steps",
     "reasoning_tokens",
     "runtime_errors",
+    "assistant_correction_next_tasks",
+    "output_tokens",
+    "subagent_tokens",
+    "errored_tokens",
+    "structural_clean_tokens",
+    "verified_edit_tokens",
 )
 
 V2_ADDED_ROLLUP_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -121,6 +127,12 @@ V2_ADDED_ROLLUP_COLUMNS: tuple[tuple[str, str], ...] = (
     ("model_steps", "UInt64"),
     ("reasoning_tokens", "UInt64"),
     ("runtime_errors", "UInt64"),
+    ("assistant_correction_next_tasks", "UInt64"),
+    ("output_tokens", "UInt64"),
+    ("subagent_tokens", "UInt64"),
+    ("errored_tokens", "UInt64"),
+    ("structural_clean_tokens", "UInt64"),
+    ("verified_edit_tokens", "UInt64"),
 )
 
 
@@ -193,7 +205,10 @@ def test_rollup_refreshers_respect_schedule_memory_cap_and_append_semantics() ->
     assert f"SETTINGS {facts.SWEEP_RETRY_SETTINGS}" in today_ddl
     assert "APPEND TO introspection.daily_anchor_rollups EMPTY" in today_ddl
     assert "WHERE toDate(start_ts, 'UTC') >= toDate(now64(9) - INTERVAL 2 DAY, 'UTC')" in today_ddl
-    assert "WHERE date >= toDate(now64(9) - INTERVAL 2 DAY, 'UTC') AND tasks > 0" in today_ddl
+    assert (
+        "WHERE date >= toDate(now64(9) - INTERVAL 2 DAY, 'UTC') "
+        f"AND {facts.ROLLUP_NON_EMPTY_PREDICATE}"
+    ) in today_ddl
     assert "additional_table_filters" not in today_ddl
 
     history_ddl = by_name[facts.ROLLUP_HISTORY_REFRESHER]
@@ -210,14 +225,34 @@ def test_rollup_refreshers_respect_schedule_memory_cap_and_append_semantics() ->
     ) in history_ddl
     assert (
         f"WHERE date >= toDate(now64(9) - INTERVAL {facts.ROLLUP_HISTORY_DAYS} DAY, 'UTC') "
-        "AND tasks > 0"
+        f"AND {facts.ROLLUP_NON_EMPTY_PREDICATE}"
     ) in history_ddl
     assert "additional_table_filters" not in history_ddl
 
     for ddl in refreshers:
         assert "WITH new_groups AS (" in ddl
-        assert "AND is_subagent = 0" in ddl
-        assert "toUInt64(sum(runtime_errors)) AS runtime_errors" in ddl
+        where_section = ddl.split("FROM introspection.task_diagnostics_snapshot AS d", 1)[1].split(
+            "GROUP BY", 1
+        )[0]
+        assert "is_subagent = 0" not in where_section
+        assert "toUInt64(countIf(is_subagent = 0)) AS tasks" in ddl
+        assert "toUInt64(uniqExactIf(session_id, is_subagent = 0)) AS sessions" in ddl
+        assert "toFloat64(sum(d.cost_usd)) AS cost_usd" in ddl
+        assert (
+            "toFloat64(sum(if(is_subagent = 1, d.cost_usd, subagent_cost_usd))) "
+            "AS subagent_cost_usd"
+        ) in ddl
+        assert "toUInt64(sumIf(runtime_errors, is_subagent = 0)) AS runtime_errors" in ddl
+        assert "AS assistant_correction_next_tasks" in ddl
+        assert "friction_target_next NOT IN ('environment_or_tooling', 'external_or_user')" in ddl
+        assert (
+            "toUInt64(sum(greatest(0.0, toFloat64(coalesce(d.output_tokens, 0))))) AS output_tokens"
+            in ddl
+        )
+        assert "AS subagent_tokens" in ddl
+        assert "AS errored_tokens" in ddl
+        assert "AS structural_clean_tokens" in ddl
+        assert "AS verified_edit_tokens" in ddl
         assert "LEFT ANTI JOIN new_groups" in ddl
         settings = _refresher_settings(ddl)
         ceiling = int(settings["max_memory_usage"])
@@ -259,7 +294,7 @@ def test_rollup_anti_join_zeros_vanished_groups_only_within_refresher_window() -
         cutoff = f"toDate(now64(9) - INTERVAL {days} DAY, 'UTC')"
         assert f"WHERE toDate(start_ts, 'UTC') >= {cutoff}" in ddl
         assert f"FROM introspection.daily_anchor_rollups FINAL\n    WHERE date >= {cutoff}" in ddl
-        assert "AND tasks > 0" in ddl
+        assert f"AND {facts.ROLLUP_NON_EMPTY_PREDICATE}" in ddl
         for col in key_columns:
             assert f"existing.{col} = new_groups.{col}" in ddl
         tombstone_branch = ddl.split("UNION ALL", 1)[1]
@@ -271,13 +306,23 @@ def test_rollup_anti_join_zeros_vanished_groups_only_within_refresher_window() -
 def test_rollup_select_matches_verified_numerator_to_edited_source_denominator() -> None:
     for refresher in facts.ROLLUP_REFRESHERS:
         ddl = facts.rollup_refresher_ddl(refresher)
-        assert "toUInt64(countIf(edited_source_code = 1)) AS edited_source_tasks" in ddl
+        assert (
+            "toUInt64(countIf(is_subagent = 0 AND edited_source_code = 1)) AS edited_source_tasks"
+            in ddl
+        )
         assert re.search(
-            r"toUInt64\(countIf\(edited_source_code = 1 AND verified_after_last_edit = 1\)\)"
-            r"\s+AS verified_tasks",
+            r"toUInt64\(countIf\(\s*"
+            r"is_subagent = 0 AND edited_source_code = 1 AND verified_after_last_edit = 1"
+            r"\s*\)\)\s+AS verified_tasks",
+            ddl,
+        )
+        assert re.search(
+            r"toUInt64\(countIf\(is_subagent = 0 AND edited_source_code = 1 "
+            r"AND post_edit_vcs_diff = 1\)\)\s+AS post_edit_vcs_diff_tasks",
             ddl,
         )
         assert "countIf(verified_after_last_edit = 1)" not in ddl
+        assert "countIf(post_edit_vcs_diff = 1)" not in ddl
 
 
 def test_rollup_refreshers_are_wired_into_plan_named_status_and_backfill() -> None:
@@ -524,8 +569,10 @@ def _assert_day1_archive_statements(
         "FROM introspection.task_diagnostics_archive(hygiene_end = '2026-07-01')" in rollup_insert
     )
     assert "WHERE toDate(start_ts, 'UTC') = toDate('2026-07-01')" in rollup_insert
-    assert "AND is_subagent = 0" in rollup_insert
-    assert "WHERE date = toDate('2026-07-01') AND tasks > 0" in rollup_insert
+    assert "toUInt64(countIf(is_subagent = 0)) AS tasks" in rollup_insert
+    assert (
+        f"WHERE date = toDate('2026-07-01') AND {facts.ROLLUP_NON_EMPTY_PREDICATE}" in rollup_insert
+    )
     _assert_ctx_memory_settings(rollup_insert, ctx_start, ctx_end)
 
     # Spillover partition for day2 is dropped immediately after day1's rollup insert

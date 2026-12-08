@@ -299,6 +299,12 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
     probes_sig = next(row for row in registry.signals if row["signal"] == "models.probes")
     assert "introspection.probe_runs" in str(probes_sig["formula"])
     assert "introspection.model_probes" not in str(probes_sig["formula"])
+    trace_spend = next(row for row in registry.signals if row["signal"] == "cost.trace_spend")
+    errored_spend = next(row for row in registry.signals if row["signal"] == "cost.errored_spend")
+    assert trace_spend["unit"] == "tokens"
+    assert "subagent_tokens" in str(trace_spend["formula"])
+    assert errored_spend["unit"] == "tokens"
+    assert "errored_tokens" in str(errored_spend["formula"])
 
 
 def test_install_loads_this_machines_harnesses_before_the_registry_rows() -> None:

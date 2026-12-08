@@ -565,8 +565,6 @@ function CoverageMatrixGroups({
   return (
     <>
       {groupedViews.map((group) => {
-        const isDefaultOpen =
-          expandFiltered || (!hasLocalFilter && group.view === "pipeline");
         const orderedSignals =
           sortDir === "ascending"
             ? group.signals
@@ -576,9 +574,10 @@ function CoverageMatrixGroups({
           harnesses,
           cellLookup,
         );
+        const isDefaultOpen = expandFiltered || groupUnexplained > 0;
         return (
           <details
-            key={`${group.view}-${hasLocalFilter ? "f" : "d"}-${stateFilter}-${viewFilter}`}
+            key={`${group.view}-${hasLocalFilter ? "f" : "d"}-${stateFilter}-${viewFilter}-${groupUnexplained > 0 ? "u" : "h"}`}
             className="l2-fold"
             open={isDefaultOpen || undefined}
             data-q="Q28"

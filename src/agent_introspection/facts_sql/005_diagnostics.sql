@@ -326,6 +326,7 @@ WITH
             toUInt8(max(a.is_cache_cliff)) AS cache_cliff,
             sum(a.cost_usd) AS cost_usd,
             sumIf(a.cost_usd, a.is_subagent_call = 1) AS subagent_cost_usd,
+            toUInt64(sumIf(a.total_tokens, a.is_subagent_call = 1)) AS subagent_tokens,
             sum(a.cache_5m_tokens) AS cache_creation_5m_tokens,
             sum(a.cache_1h_tokens) AS cache_creation_1h_tokens,
             toUInt32(sum(a.is_inferred_compaction)) AS inferred_compaction_count,
@@ -397,6 +398,7 @@ WITH
             toUInt8(max(cache_cliff)) AS cache_cliff,
             sum(cost_usd) AS cost_usd,
             sum(subagent_cost_usd) AS subagent_cost_usd,
+            toUInt64(sum(subagent_tokens)) AS subagent_tokens,
             sum(cache_creation_5m_tokens) AS cache_creation_5m_tokens,
             sum(cache_creation_1h_tokens) AS cache_creation_1h_tokens,
             toUInt32(sum(inferred_compaction_count)) AS inferred_compaction_count,
@@ -416,6 +418,7 @@ WITH
                 cache_cliff,
                 cost_usd,
                 subagent_cost_usd,
+                subagent_tokens,
                 cache_creation_5m_tokens,
                 cache_creation_1h_tokens,
                 inferred_compaction_count,
@@ -436,6 +439,7 @@ WITH
                 toUInt8(0) AS cache_cliff,
                 toFloat64(0.0) AS cost_usd,
                 toFloat64(0.0) AS subagent_cost_usd,
+                toUInt64(0) AS subagent_tokens,
                 toFloat64(0.0) AS cache_creation_5m_tokens,
                 toFloat64(0.0) AS cache_creation_1h_tokens,
                 toUInt32(0) AS inferred_compaction_count,
@@ -1206,6 +1210,7 @@ WITH
             toUInt64(sc.cache_creation_input) AS cache_creation_input,
             toFloat64(sc.cost_usd) AS cost_usd,
             toFloat64(sc.subagent_cost_usd) AS subagent_cost_usd,
+            toUInt64(sc.subagent_tokens) AS subagent_tokens,
             toFloat64(sc.cache_creation_5m_tokens) AS cache_creation_5m_tokens,
             toFloat64(sc.cache_creation_1h_tokens) AS cache_creation_1h_tokens,
             t.duration_seconds AS duration_seconds,
@@ -1727,7 +1732,8 @@ SELECT
     b.unclassified_correction_next AS unclassified_correction_next,
     b.input_tokens AS input_tokens,
     b.cached_input AS cached_input,
-    b.cache_creation_input AS cache_creation_input
+    b.cache_creation_input AS cache_creation_input,
+    b.subagent_tokens AS subagent_tokens
 FROM with_session_ctx AS b
 INNER JOIN hygiene_sess_stats AS s ON b.harness = s.harness AND b.session_id = s.session_id
 INNER JOIN hygiene_bin5m AS b5 ON b.harness = b5.harness AND s.sess_bin5m = b5.sess_bin5m

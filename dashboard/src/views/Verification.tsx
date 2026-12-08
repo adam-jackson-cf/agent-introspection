@@ -56,6 +56,7 @@ const DAY_MS = 86_400_000;
 
 const DAILY_VERIFY_SERIES: Series[] = [
   { key: "verify_rate", label: "Verified after edit", color: CHART_SERIES[1] },
+  { key: "vcs_diff_rate", label: "Post-edit diff", color: CHART_SERIES[0] },
 ];
 
 const DAILY_ABANDONED_SERIES: Series[] = [
@@ -109,9 +110,36 @@ function buildRateKeyItems(
   ];
 }
 
+function buildVerifyKeyItems(minRateN: number, hasIdleGaps: boolean) {
+  return [
+    {
+      swatch: CHART_SERIES[1],
+      label: "Verified after edit (edited tasks, higher is better)",
+    },
+    {
+      swatch: CHART_SERIES[0],
+      label: "Post-edit diff (edited tasks, higher is better)",
+    },
+    {
+      swatch: CHART_SERIES[1],
+      hollow: true,
+      label: `Hollow point: low daily volume (< ${minRateN} tasks)`,
+    },
+    ...(hasIdleGaps
+      ? [
+          {
+            swatch: "var(--color-axis)",
+            dashed: true,
+            label: "Dashed bridge: spans days with no observation",
+          },
+        ]
+      : []),
+  ];
+}
+
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `root tasks in ${filters.project_bucket}`;
-  if (filters.bucket_class) {
+  if (filters.bucket_class && filters.bucket_class !== "all") {
     return `root tasks (${bucketClassLabel(filters.bucket_class)})`;
   }
   return "root tasks (all classes)";
@@ -766,6 +794,7 @@ export default function Verification({
   const dailyRates = (data["daily"] ?? []).map((row) => ({
     ...row,
     verify_rate_n: num(row["edited_source_tasks"]),
+    vcs_diff_rate_n: num(row["edited_source_tasks"]),
     abandoned_red_rate_n: num(row["tasks"]),
   }));
 
@@ -789,25 +818,23 @@ export default function Verification({
 
       <Section zone="series" dataQ="Q4">
         <Panel
-          title="Daily verified-after-edit rate"
+          title="Daily verification and post-edit diff rates"
           source="daily"
-          subtitle="Higher is better · share of edited tasks verified after edit (UTC days)"
-          signals={["verification.depth"]}
+          subtitle="Higher is better · share of edited tasks verified or diff-checked after edit (UTC days)"
+          signals={["verification.depth", "verification.post_edit_diff"]}
           span={6}
           zone="series"
           dataQ="Q4"
           infoExtra={
-            <>
-              The daily post-edit VCS diff line is omitted until the facts-store
-              rollup restricts <code>post_edit_vcs_diff_tasks</code> to{" "}
-              <code>edited_source_code = 1</code>.
-            </>
+            <p>
+              Both rates divide by edited source tasks (
+              <code>edited_source_code = 1</code>) per UTC day. Hollow points
+              mark days with fewer than {minRateN} edited tasks.
+            </p>
           }
         >
           <KeyStrip
-            items={buildRateKeyItems(
-              CHART_SERIES[1],
-              "Verified after edit (edited tasks, higher is better)",
+            items={buildVerifyKeyItems(
               minRateN,
               hasRateIdleGaps(dailyRates, DAILY_VERIFY_SERIES),
             )}
@@ -904,15 +931,17 @@ export default function Verification({
           source="kpi"
           span={1}
           dataQ="Q4"
-          value=""
+          value={fmtPct(
+            maybe(kpi["vcs_diff_rate"] ?? kpi["post_edit_diff_rate"]),
+          )}
+          detail={`${fmtCount(num(kpi["post_edit_vcs_diff"]))} / ${plural(edited, "edited task")}`}
+          n={edited}
           signals={["verification.post_edit_diff"]}
           infoExtra={
-            <>
-              Blank pending a facts-store rollup fix aligning{" "}
-              <code>daily_anchor_rollups.post_edit_vcs_diff_tasks</code> to{" "}
-              <code>edited_source_code = 1</code>. See the Post-edit VCS diff
-              adoption cohorts below for task-level shares.
-            </>
+            <p>
+              Share of source-editing tasks (<code>edited_source_code = 1</code>
+              ) that ran a version-control diff check after the final edit.
+            </p>
           }
         />
       </Section>

@@ -30,7 +30,7 @@ import {
   fmtCount,
   fmtPct,
   fmtSeconds,
-  fmtUsd,
+  fmtTokens,
   formatUtcRange,
   maybe,
   num,
@@ -49,7 +49,7 @@ function formatTaskScope(
 ): string {
   const scope = filters.project_bucket
     ? `in ${filters.project_bucket}`
-    : filters.bucket_class
+    : filters.bucket_class && filters.bucket_class !== "all"
       ? `in ${bucketClassLabel(filters.bucket_class)}`
       : "across all classes";
   if (cleanTasks > 0 && cleanTasks === tasks) {
@@ -89,53 +89,44 @@ function hasRateIdleGaps(rows: Row[], series: readonly Series[]): boolean {
   });
 }
 
-function niceSpendMax(value: number): number {
-  if (value <= 0) return 100;
-  if (value <= 1000) {
-    const step = [10, 25, 50, 100, 250, 500, 1000].find(
-      (candidate) => candidate >= value,
-    );
-    return step ?? 1000;
-  }
+function niceTokenMax(value: number): number {
+  if (value <= 0) return 100_000;
   const power = 10 ** Math.floor(Math.log10(value));
   const step = [1, 2, 5, 10].find((candidate) => candidate * power >= value)!;
   return step * power;
 }
 
-const fmtUsdWhole = (amount: number): string =>
-  `$${Math.round(amount).toLocaleString("en")}`;
-
-const DAILY_SPEND_SERIES: Series[] = [
-  { key: "root_cost_usd", label: "Root spend", color: CHART_SERIES[0] },
-  { key: "subagent_cost_usd", label: "Subagent spend", color: CHART_SERIES[1] },
+const DAILY_TOKEN_SERIES: Series[] = [
+  { key: "root_tokens", label: "Root tokens", color: CHART_SERIES[0] },
+  { key: "subagent_tokens", label: "Subagent tokens", color: CHART_SERIES[1] },
 ];
 
-const DAILY_SPEND_KEY = [
-  { swatch: CHART_SERIES[0], label: "Root spend (calendar bars)" },
+const DAILY_TOKEN_KEY = [
+  { swatch: CHART_SERIES[0], label: "Root tokens (calendar bars)" },
   {
     swatch: CHART_SERIES[1],
-    label: "Subagent spend (stacked; empty gap on idle days)",
+    label: "Subagent tokens (stacked; empty gap on idle days)",
   },
 ] as const;
 
 const DAILY_SHARE_SERIES: Series[] = [
   {
-    key: "subagent_share_rate",
-    label: "Subagent share",
+    key: "subagent_token_share",
+    label: "Subagent token share",
     color: CHART_SERIES[1],
   },
   {
-    key: "errored_spend_share",
-    label: "Errored spend share",
+    key: "errored_token_share",
+    label: "Errored token share",
     color: CHART_SERIES[2],
   },
 ];
 
 const dailyShareKey = (minRateN: number, hasIdleGaps: boolean) => [
-  { swatch: CHART_SERIES[1], label: "Subagent share of daily spend" },
+  { swatch: CHART_SERIES[1], label: "Subagent share of daily tokens" },
   {
     swatch: CHART_SERIES[2],
-    label: "Errored spend share (lower is better)",
+    label: "Errored token share (lower is better)",
   },
   {
     swatch: CHART_SERIES[1],
@@ -162,34 +153,34 @@ const DAILY_TABLE_COLUMNS: Column[] = [
     render: (row) => fmtCount(num(row["tasks"])),
   },
   {
-    key: "root_cost_usd",
-    label: "Root spend",
+    key: "root_tokens",
+    label: "Root tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["root_cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["root_tokens"])),
   },
   {
-    key: "subagent_cost_usd",
-    label: "Subagent spend",
+    key: "subagent_tokens",
+    label: "Subagent tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["subagent_cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["subagent_tokens"])),
   },
   {
-    key: "errored_cost_usd",
-    label: "Errored spend",
+    key: "errored_tokens",
+    label: "Errored tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["errored_cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["errored_tokens"])),
   },
   {
-    key: "cost_usd",
-    label: "Total spend",
+    key: "total_tokens",
+    label: "Total tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
-    key: "cost_per_task",
-    label: "Spend per task",
+    key: "tokens_per_task",
+    label: "Tokens / task",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_per_task"])),
+    render: (row) => fmtTokens(maybe(row["tokens_per_task"])),
   },
 ];
 
@@ -219,34 +210,34 @@ const BY_BUCKET_COLUMNS: Column[] = [
     render: (row) => fmtCount(num(row["tasks"])),
   },
   {
-    key: "cost_usd",
-    label: "Spend",
+    key: "total_tokens",
+    label: "Total tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
     key: "share_of_total_rate",
-    label: "Share of spend",
+    label: "Share of tokens",
     numeric: true,
     render: (row) => fmtPct(maybe(row["share_of_total_rate"])),
   },
   {
-    key: "subagent_share_rate",
-    label: "Subagent spend share",
+    key: "subagent_token_share",
+    label: "Subagent token share",
     numeric: true,
-    render: (row) => fmtPct(maybe(row["subagent_share_rate"])),
+    render: (row) => fmtPct(maybe(row["subagent_token_share"])),
   },
   {
-    key: "errored_cost_usd",
-    label: "Errored spend",
+    key: "errored_tokens",
+    label: "Errored tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["errored_cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["errored_tokens"])),
   },
   {
-    key: "cost_per_clean_task",
-    label: "Per clean task",
+    key: "tokens_per_clean_task",
+    label: "Tokens / clean task",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_per_clean_task"])),
+    render: (row) => fmtTokens(maybe(row["tokens_per_clean_task"])),
   },
 ];
 
@@ -269,28 +260,28 @@ const BY_CLASS_COLUMNS: Column[] = [
     render: (row) => fmtCount(num(row["tasks"])),
   },
   {
-    key: "cost_usd",
-    label: "Spend",
+    key: "total_tokens",
+    label: "Total tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
     key: "share_of_total_rate",
-    label: "Share of spend",
+    label: "Share of tokens",
     numeric: true,
     render: (row) => fmtPct(maybe(row["share_of_total_rate"])),
   },
   {
-    key: "subagent_share_rate",
-    label: "Subagent spend share",
+    key: "subagent_token_share",
+    label: "Subagent token share",
     numeric: true,
-    render: (row) => fmtPct(maybe(row["subagent_share_rate"])),
+    render: (row) => fmtPct(maybe(row["subagent_token_share"])),
   },
   {
-    key: "errored_cost_usd",
-    label: "Errored spend",
+    key: "errored_tokens",
+    label: "Errored tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["errored_cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["errored_tokens"])),
   },
 ];
 
@@ -307,14 +298,14 @@ const BY_TIER_TTL_COLUMNS: Column[] = [
     render: (row) => fmtCount(num(row["tasks"])),
   },
   {
-    key: "cost_usd",
-    label: "Spend",
+    key: "total_tokens",
+    label: "Total tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
     key: "share_of_total_rate",
-    label: "Share of spend",
+    label: "Share of tokens",
     numeric: true,
     render: (row) => fmtPct(maybe(row["share_of_total_rate"])),
   },
@@ -322,7 +313,13 @@ const BY_TIER_TTL_COLUMNS: Column[] = [
     key: "input_tokens",
     label: "Input tokens",
     numeric: true,
-    render: (row) => fmtCount(maybe(row["input_tokens"])),
+    render: (row) => fmtTokens(maybe(row["input_tokens"])),
+  },
+  {
+    key: "output_tokens",
+    label: "Output tokens",
+    numeric: true,
+    render: (row) => fmtTokens(maybe(row["output_tokens"])),
   },
   {
     key: "cache_hit_rate",
@@ -393,16 +390,16 @@ const TAIL_SESSION_COLUMNS: Column[] = [
     render: (row) => fmtSeconds(maybe(row["duration_seconds"])),
   },
   {
-    key: "cost_usd",
-    label: "Spend",
+    key: "total_tokens",
+    label: "Total tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
-    key: "subagent_share_rate",
-    label: "Subagent spend share",
+    key: "cache_hit_rate",
+    label: "Cache hit",
     numeric: true,
-    render: (row) => fmtPct(maybe(row["subagent_share_rate"])),
+    render: (row) => fmtPct(maybe(row["cache_hit_rate"])),
   },
   {
     key: "started",
@@ -413,17 +410,13 @@ const TAIL_SESSION_COLUMNS: Column[] = [
 
 function formatTailThresholds(tail: Row): {
   thresholdText: string;
-  costLabel: string;
+  tokenLabel: string;
   durationLabel: string;
 } {
-  const cost = maybe(tail["cost_threshold_usd"]);
+  const tokens = maybe(tail["token_threshold"]);
   const duration = maybe(tail["duration_threshold_seconds"]);
-  const costLabel =
-    cost === null
-      ? "cost threshold"
-      : Number.isInteger(cost)
-        ? `$${cost}`
-        : fmtUsd(cost);
+  const tokenLabel =
+    tokens === null ? "token threshold" : `${fmtTokens(tokens)} tokens`;
   const durationLabel =
     duration === null
       ? "duration threshold"
@@ -431,9 +424,9 @@ function formatTailThresholds(tail: Row): {
         ? `${duration / 60} min`
         : fmtSeconds(duration);
   return {
-    costLabel,
+    tokenLabel,
     durationLabel,
-    thresholdText: `At least ${costLabel} spend or ${durationLabel} duration`,
+    thresholdText: `At least ${tokenLabel} or ${durationLabel} duration`,
   };
 }
 
@@ -442,18 +435,26 @@ function CostDeltas({ kpi, trend }: { kpi: Row; trend: Row }) {
   const erroredRecentRate = maybe(trend["recent_rate"]);
   const erroredPriorRate = maybe(trend["prior_rate"]);
 
-  const costUsd = maybe(kpi["cost_usd"]);
-  const subagentShare = maybe(kpi["subagent_share_rate"]);
-  const subagentUsd = maybe(kpi["subagent_cost_usd"]);
-  const perClean = maybe(kpi["cost_per_clean_interactive_task"]);
-  const perVerified = maybe(kpi["cost_per_verified_source_edit"]);
-  const cleanTasks = num(kpi["clean_interactive_tasks"]);
+  const totalTokens = maybe(kpi["total_tokens"]);
+  const subagentShare = maybe(kpi["subagent_token_share"]);
+  const subagentTokens = maybe(kpi["subagent_tokens"]);
+  const perClean = maybe(kpi["tokens_per_clean_task"]);
+  const perVerified = maybe(kpi["tokens_per_verified_edit"]);
+  const cleanTasks = num(
+    kpi["structural_clean_tasks"] ?? kpi["clean_interactive_tasks"],
+  );
   const verifiedTasks = num(kpi["verified_tasks"]);
 
   return (
-    <Section title="Spend summary" zone="deltas" dataQ="Q22" strip columns={5}>
+    <Section
+      title="Token spend summary"
+      zone="deltas"
+      dataQ="Q22"
+      strip
+      columns={5}
+    >
       <Kpi
-        title="Trend gate: Errored spend share"
+        title="Trend gate: Errored token share"
         source={["trend", "kpi"]}
         dataQ="Q22"
         trendState={erroredTrendState}
@@ -473,79 +474,82 @@ function CostDeltas({ kpi, trend }: { kpi: Row; trend: Row }) {
               {fmtPct(erroredPriorRate)}.
             </p>
             <p>
-              Selected range: {fmtPct(maybe(kpi["errored_spend_share"]))} (
-              {fmtUsd(maybe(kpi["errored_cost_usd"]))} of {fmtUsd(costUsd)}{" "}
-              USD).
+              Selected range: {fmtPct(maybe(kpi["errored_token_share"]))} (
+              {fmtTokens(maybe(kpi["errored_tokens"]))} of{" "}
+              {fmtTokens(totalTokens)} tokens).
             </p>
           </div>
         }
       />
       <Kpi
-        title="Total spend"
+        title="Total tokens"
         source="kpi"
         dataQ="Q22"
-        value={costUsd !== null ? fmtUsd(costUsd) : "—"}
-        detail={`USD · ${plural(num(kpi["active_days"]), "active day")}`}
+        value={totalTokens !== null ? fmtTokens(totalTokens) : "—"}
+        detail={`tokens · ${plural(num(kpi["active_days"]), "active day")}`}
         signals={["cost.trace_spend"]}
         span={1}
         infoExtra={
           <div>
-            <strong>Trace and judge spend</strong>
+            <strong>Input, output, and subagent tokens</strong>
             <p>
-              Root spend: {fmtUsd(maybe(kpi["root_cost_usd"]))} USD · Subagent
-              spend: {fmtUsd(subagentUsd)} USD.
+              Input: {fmtTokens(maybe(kpi["input_tokens"]))} · Output:{" "}
+              {fmtTokens(maybe(kpi["output_tokens"]))} tokens.
             </p>
             <p>
-              Sidecar judges: {fmtUsd(maybe(kpi["sidecar_judge_cost_usd"]))} USD
-              ({fmtCount(num(kpi["sidecar_judge_calls"]))} judge calls in
-              selected range).
+              Root: {fmtTokens(maybe(kpi["root_tokens"]))} · Subagent:{" "}
+              {fmtTokens(subagentTokens)} tokens.
+            </p>
+            <p>
+              Sidecar judges: {fmtCount(num(kpi["sidecar_judge_calls"]))} judge
+              calls in selected range.
             </p>
           </div>
         }
       />
       <Kpi
-        title="Subagent share"
+        title="Subagent token share"
         source="kpi"
         dataQ="Q22"
         value={fmtPct(subagentShare)}
-        detail={`${fmtUsd(subagentUsd)} of total spend`}
+        detail={`${fmtTokens(subagentTokens)} of total tokens`}
         signals={["cost.trace_spend"]}
         span={1}
         infoExtra={
           <p>
-            {fmtPct(subagentShare)} of total spend ({fmtUsd(subagentUsd)}{" "}
-            subagent vs. {fmtUsd(maybe(kpi["root_cost_usd"]))} root).
+            {fmtPct(subagentShare)} of total tokens ({fmtTokens(subagentTokens)}{" "}
+            subagent vs. {fmtTokens(maybe(kpi["root_tokens"]))} root).
           </p>
         }
       />
       <Kpi
-        title="Per clean interactive task"
+        title="Tokens / clean task"
         source="kpi"
         dataQ="Q22"
-        value={perClean !== null ? fmtUsd(perClean) : "—"}
-        detail={`across ${plural(cleanTasks, "clean interactive task")}`}
+        value={perClean !== null ? fmtTokens(perClean) : "—"}
+        detail={`across ${plural(cleanTasks, "clean task")}`}
         signals={["cost.trace_spend"]}
         span={1}
         infoExtra={
           <p>
-            Average spend across {fmtCount(cleanTasks)} clean interactive tasks
-            in the selected range.
+            Average tokens (input + output) across {fmtCount(cleanTasks)}{" "}
+            structural clean tasks in the selected range.
           </p>
         }
       />
       <Kpi
-        title="Per verified edit"
+        title="Tokens / verified edit"
         source="kpi"
         dataQ="Q22"
-        value={perVerified !== null ? fmtUsd(perVerified) : "—"}
+        value={perVerified !== null ? fmtTokens(perVerified) : "—"}
         detail={`across ${plural(verifiedTasks, "verified edit")}`}
         signals={["cost.trace_spend"]}
         span={1}
         infoExtra={
           <div>
-            <strong>Verified source-edit spend</strong>
+            <strong>Verified source-edit tokens</strong>
             <p>
-              {fmtUsd(maybe(kpi["verified_edit_cost_usd"]))} USD across{" "}
+              {fmtTokens(maybe(kpi["verified_edit_tokens"]))} tokens across{" "}
               {fmtCount(verifiedTasks)} verified source edits in the selected
               range.
             </p>
@@ -576,11 +580,11 @@ function normalizeTierRows(byTierRaw: Row[]): Row[] {
 
 function buildBucketBarRows(
   byBucket: Row[],
-  spendScale: number,
+  tokenScale: number,
 ): TrackedBarRow[] {
   return byBucket.slice(0, 12).map((row, i) => {
     const bucket = String(row["project_bucket"] ?? "");
-    const cost = maybe(row["cost_usd"]);
+    const tokens = maybe(row["total_tokens"]);
     const share = maybe(row["share_of_total_rate"]);
     return {
       key: `${bucket}-${i}`,
@@ -594,28 +598,34 @@ function buildBucketBarRows(
       ),
       bars: [
         {
-          value: cost,
-          max: spendScale,
+          value: tokens,
+          max: tokenScale,
           color: CHART_SERIES[0],
-          label: fmtUsd(cost),
-          title: `${bucket || "Bucket"}: ${fmtUsd(cost)} USD (${fmtPct(share)} of spend)`,
+          label: fmtTokens(tokens),
+          title: `${bucket || "Bucket"}: ${fmtTokens(tokens)} tokens (${fmtPct(share)} of tokens)`,
         },
       ],
       columns: [
-        fmtPct(maybe(row["subagent_share_rate"])),
-        fmtUsd(maybe(row["cost_per_clean_task"])),
-        fmtCount(num(row["clean_interactive_tasks"] ?? row["tasks"])),
+        fmtPct(maybe(row["subagent_token_share"])),
+        fmtTokens(maybe(row["tokens_per_clean_task"])),
+        fmtCount(
+          num(
+            row["structural_clean_tasks"] ??
+              row["clean_interactive_tasks"] ??
+              row["tasks"],
+          ),
+        ),
       ],
       detail: [
-        { label: "Spend", value: `${fmtUsd(cost)} USD` },
+        { label: "Total tokens", value: `${fmtTokens(tokens)} tokens` },
         { label: "Share of total", value: fmtPct(share) },
         {
-          label: "Subagent spend",
-          value: `${fmtUsd(maybe(row["subagent_cost_usd"]))} USD`,
+          label: "Subagent tokens",
+          value: `${fmtTokens(maybe(row["subagent_tokens"]))} tokens`,
         },
         {
-          label: "Errored spend",
-          value: `${fmtUsd(maybe(row["errored_cost_usd"]))} USD`,
+          label: "Errored tokens",
+          value: `${fmtTokens(maybe(row["errored_tokens"]))} tokens`,
         },
         { label: "Class", value: bucketClassLabel(row["bucket_class"]) },
         { label: "Tasks", value: fmtCount(num(row["tasks"])) },
@@ -626,67 +636,68 @@ function buildBucketBarRows(
 
 function buildClassBarRows(
   byClass: Row[],
-  spendScale: number,
+  tokenScale: number,
 ): TrackedBarRow[] {
   return byClass.map((row, i) => {
     const label = bucketClassLabel(row["bucket_class"]);
-    const cost = maybe(row["cost_usd"]);
+    const tokens = maybe(row["total_tokens"]);
     const share = maybe(row["share_of_total_rate"]);
     const rowTasks = num(row["tasks"]);
-    const costPerTask =
-      maybe(row["cost_per_task"]) ??
-      (cost !== null && rowTasks > 0 ? cost / rowTasks : null);
+    const tokensPerTask =
+      maybe(row["tokens_per_task"]) ??
+      (tokens !== null && rowTasks > 0 ? tokens / rowTasks : null);
     return {
       key: `${String(row["bucket_class"] ?? "")}-${i}`,
       label,
       bars: [
         {
-          value: cost,
-          max: spendScale,
+          value: tokens,
+          max: tokenScale,
           color: CHART_SERIES[0],
-          label: fmtUsd(cost),
-          title: `${label}: ${fmtUsd(cost)} USD (${fmtPct(share)} of spend)`,
+          label: fmtTokens(tokens),
+          title: `${label}: ${fmtTokens(tokens)} tokens (${fmtPct(share)} of tokens)`,
         },
       ],
       columns: [
-        fmtPct(maybe(row["subagent_share_rate"])),
-        fmtUsd(costPerTask),
+        fmtPct(maybe(row["subagent_token_share"])),
+        fmtTokens(tokensPerTask),
         fmtCount(rowTasks),
       ],
       detail: [
-        { label: "Spend", value: `${fmtUsd(cost)} USD` },
+        { label: "Total tokens", value: `${fmtTokens(tokens)} tokens` },
         { label: "Share of total", value: fmtPct(share) },
         { label: "Buckets", value: fmtCount(num(row["buckets"])) },
         {
-          label: "Subagent spend",
-          value: `${fmtUsd(maybe(row["subagent_cost_usd"]))} USD`,
+          label: "Subagent tokens",
+          value: `${fmtTokens(maybe(row["subagent_tokens"]))} tokens`,
         },
         {
-          label: "Errored spend",
-          value: `${fmtUsd(maybe(row["errored_cost_usd"]))} USD`,
+          label: "Errored tokens",
+          value: `${fmtTokens(maybe(row["errored_tokens"]))} tokens`,
         },
       ],
     };
   });
 }
 
-function buildTierBarRows(byTier: Row[], spendScale: number): TrackedBarRow[] {
+function buildTierBarRows(byTier: Row[], tokenScale: number): TrackedBarRow[] {
   return byTier.map((row, i) => {
     const label = serviceTierLabel(row["service_tier"]);
-    const cost = maybe(row["cost_usd"]);
+    const tokens = maybe(row["total_tokens"]);
     const share = maybe(row["share_of_total_rate"]);
     const inputTokens = num(row["input_tokens"]);
+    const outputTokens = num(row["output_tokens"]);
     const cacheHit = maybe(row["cache_hit_rate"]);
     return {
       key: `${String(row["service_tier"] ?? "")}-${i}`,
       label,
       bars: [
         {
-          value: cost,
-          max: spendScale,
+          value: tokens,
+          max: tokenScale,
           color: CHART_SERIES[0],
-          label: fmtUsd(cost),
-          title: `${label}: ${fmtUsd(cost)} USD (${fmtPct(share)} of spend)`,
+          label: fmtTokens(tokens),
+          title: `${label}: ${fmtTokens(tokens)} tokens (${fmtPct(share)} of tokens)`,
         },
       ],
       columns: [
@@ -694,9 +705,10 @@ function buildTierBarRows(byTier: Row[], spendScale: number): TrackedBarRow[] {
         `${fmtPct(cacheHit)} (${fmtCount(inputTokens)} input tokens)`,
       ],
       detail: [
-        { label: "Spend", value: `${fmtUsd(cost)} USD` },
+        { label: "Total tokens", value: `${fmtTokens(tokens)} tokens` },
         { label: "Share of total", value: fmtPct(share) },
-        { label: "Input tokens", value: fmtCount(inputTokens) },
+        { label: "Input tokens", value: fmtTokens(inputTokens) },
+        { label: "Output tokens", value: fmtTokens(outputTokens) },
         { label: "Cache hit", value: fmtPct(cacheHit) },
       ],
     };
@@ -721,7 +733,7 @@ function describeTailSummary(
   const tailShareValue =
     tailFailed || tailUnavailable
       ? "—"
-      : `${fmtPct(maybe(tail["tail_cost_share_rate"]))} of selected spend`;
+      : `${fmtPct(maybe(tail["tail_token_share_rate"]))} of selected tokens`;
   const tailEmpty = tailUnavailable
     ? "Tail sessions unavailable: selected range ends before the snapshot horizon."
     : `No long-tail sessions (${thresholds.thresholdText.toLowerCase()}) in the selected range.`;
@@ -738,34 +750,34 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
 
   const dailyShares = daily.map((row) => ({
     ...row,
-    subagent_share_rate_n: num(row["tasks"]),
-    errored_spend_share_n: num(row["tasks"]),
+    subagent_token_share_n: num(row["tasks"]),
+    errored_token_share_n: num(row["tasks"]),
   }));
 
   const byBucket = rowsOf(data, "by_bucket");
   const byClass = rowsOf(data, "by_class");
   const byTier = normalizeTierRows(rowsOf(data, "by_tier_ttl"));
 
-  const maxSpendRaw = Math.max(
+  const maxTokensRaw = Math.max(
     0,
-    ...byBucket.map((r) => num(r["cost_usd"])),
-    ...byClass.map((r) => num(r["cost_usd"])),
-    ...byTier.map((r) => num(r["cost_usd"])),
+    ...byBucket.map((r) => num(r["total_tokens"])),
+    ...byClass.map((r) => num(r["total_tokens"])),
+    ...byTier.map((r) => num(r["total_tokens"])),
   );
-  const spendScale = niceSpendMax(maxSpendRaw);
-  const spendScaleLabel = fmtUsdWhole(spendScale);
+  const tokenScale = niceTokenMax(maxTokensRaw);
+  const tokenScaleLabel = fmtTokens(tokenScale);
 
-  const sharedSpendKey = [
-    { swatch: CHART_SERIES[0], label: "Spend" },
+  const sharedTokenKey = [
+    { swatch: CHART_SERIES[0], label: "Total tokens (input + output)" },
     {
       swatch: "var(--color-raised)",
-      label: `Unfilled track = $0..${spendScaleLabel} USD`,
+      label: `Unfilled track = 0..${tokenScaleLabel} tokens`,
     },
   ];
 
-  const bucketBarRows = buildBucketBarRows(byBucket, spendScale);
-  const classBarRows = buildClassBarRows(byClass, spendScale);
-  const tierBarRows = buildTierBarRows(byTier, spendScale);
+  const bucketBarRows = buildBucketBarRows(byBucket, tokenScale);
+  const classBarRows = buildClassBarRows(byClass, tokenScale);
+  const tierBarRows = buildTierBarRows(byTier, tokenScale);
 
   const tail = firstRow(data, "tail_summary");
   const tailSessions = rowsOf(data, "tail_sessions");
@@ -790,31 +802,31 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
         ]}
       />
 
-      <Section title="Daily trace spend and shares" zone="series" dataQ="Q22">
+      <Section title="Daily token spend and shares" zone="series" dataQ="Q22">
         <Panel
-          title="Daily spend"
+          title="Daily total tokens"
           source="daily"
-          subtitle="Stacked root and subagent USD spend per day (UTC days)"
+          subtitle="Stacked root and subagent tokens (input + output) per day (UTC days)"
           signals={["cost.trace_spend"]}
           span={12}
           zone="series"
           dataQ="Q22"
         >
-          <KeyStrip items={DAILY_SPEND_KEY} />
+          <KeyStrip items={DAILY_TOKEN_KEY} />
           <DailyChart
             rows={daily}
-            series={DAILY_SPEND_SERIES}
+            series={DAILY_TOKEN_SERIES}
             seriesKind="volume"
             height={200}
-            format={fmtUsd}
+            format={fmtTokens}
           />
           <TableView columns={DAILY_TABLE_COLUMNS} rows={daily} />
         </Panel>
 
         <Panel
-          title="Daily subagent and errored spend shares"
+          title="Daily subagent and errored token shares"
           source="daily"
-          subtitle="Subagent and errored spend shares per day; lower errored share is better (UTC days)"
+          subtitle="Subagent and errored token shares per day; lower errored share is better (UTC days)"
           signals={["cost.trace_spend", "cost.errored_spend"]}
           span={12}
           zone="series"
@@ -855,16 +867,16 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
       <CostDeltas kpi={kpi} trend={trend} />
 
       <Section
-        title="Spend distribution and long-tail sessions"
+        title="Token spend distribution and long-tail sessions"
         zone="breakdown"
         dataQ="Q23 Q24"
         hideContributors
-        keySlot={<KeyStrip items={sharedSpendKey} />}
+        keySlot={<KeyStrip items={sharedTokenKey} />}
       >
         <Panel
-          title="Spend by project bucket"
+          title="Token spend by project bucket"
           source="by_bucket"
-          subtitle="Click a bucket to filter Cost, or expand ▸ for root, subagent, and errored spend"
+          subtitle="Click a bucket to filter Cost, or expand ▸ for root, subagent, and errored tokens"
           signals={["cost.trace_spend", "cost.errored_spend"]}
           span={12}
           zone="breakdown"
@@ -872,29 +884,29 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
           hideContributors
           infoExtra={
             <p>
-              Expand ▸ on any row for root, subagent, and errored spend. Per
-              clean interactive task divides bucket spend by clean interactive
-              tasks.
+              Expand ▸ on any row for total, subagent, and errored tokens.
+              Tokens / clean task divides structural clean tokens by structural
+              clean tasks.
             </p>
           }
         >
           <TrackedBarList
             labelHeader="Project bucket"
-            barHeaders={[`Spend ($0..${spendScaleLabel} USD)`]}
+            barHeaders={[`Tokens (0..${tokenScaleLabel})`]}
             columnHeaders={[
               "Subagent share",
-              "Per clean interactive",
-              "Clean interactive",
+              "Tokens / clean task",
+              "Clean tasks",
             ]}
             rows={bucketBarRows}
-            empty="No project bucket spend in the selected range."
+            empty="No project bucket token spend in the selected range."
           />
         </Panel>
 
         <Panel
-          title="Spend by bucket class"
+          title="Token spend by bucket class"
           source="by_class"
-          subtitle="Rollup spend by bucket class; expand ▸ for root, subagent, and errored spend"
+          subtitle="Rollup token spend by bucket class; expand ▸ for subagent and errored tokens"
           signals={["cost.trace_spend", "cost.errored_spend"]}
           span={12}
           zone="breakdown"
@@ -902,24 +914,24 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
           hideContributors
           infoExtra={
             <p>
-              Expand ▸ on any row for root, subagent, and errored spend across
+              Expand ▸ on any row for total, subagent, and errored tokens across
               all root tasks in each bucket class.
             </p>
           }
         >
           <TrackedBarList
             labelHeader="Bucket class"
-            barHeaders={[`Spend ($0..${spendScaleLabel} USD)`]}
-            columnHeaders={["Subagent share", "Per root task", "Root tasks"]}
+            barHeaders={[`Tokens (0..${tokenScaleLabel})`]}
+            columnHeaders={["Subagent share", "Tokens / task", "Root tasks"]}
             rows={classBarRows}
-            empty="No bucket-class spend in the selected range."
+            empty="No bucket-class token spend in the selected range."
           />
         </Panel>
 
         <Panel
-          title="Spend by service tier"
+          title="Token spend by service tier"
           source="by_tier_ttl"
-          subtitle="Spend, root task volume, and cache hit rate by billing service tier"
+          subtitle="Total tokens, root task volume, and cache hit rate by service tier"
           signals={["cost.trace_spend"]}
           span={12}
           zone="breakdown"
@@ -927,24 +939,24 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
           hideContributors
           infoExtra={
             <p>
-              Service tiers reflect the provider billing tier reported on model
+              Service tiers reflect the provider service tier reported on model
               calls (Normal/Standard default throughput, Priority faster queue,
-              Flex/Batch discounted tiers). Expand ▸ on any row for spend share,
-              input tokens, and cache hit rate.
+              Flex/Batch discounted tiers). Expand ▸ on any row for token share,
+              input/output split, and cache hit rate.
             </p>
           }
         >
           <TrackedBarList
             labelHeader="Service tier"
-            barHeaders={[`Spend ($0..${spendScaleLabel} USD)`]}
+            barHeaders={[`Tokens (0..${tokenScaleLabel})`]}
             columnHeaders={["Root tasks", "Cache hit (input token base)"]}
             rows={tierBarRows}
-            empty="No service-tier spend rows in the selected range."
+            empty="No service-tier token spend rows in the selected range."
           />
         </Panel>
 
         <Panel
-          title="Spend lookup tables"
+          title="Token spend lookup tables"
           source={["by_bucket", "by_class", "by_tier_ttl"]}
           subtitle="Full sortable project bucket, bucket class, and service tier tables"
           signals={["cost.trace_spend", "cost.errored_spend"]}
@@ -962,7 +974,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
               label="Project bucket lookup table"
               columns={BY_BUCKET_COLUMNS}
               rows={byBucket}
-              empty="No project bucket spend in the selected range."
+              empty="No project bucket token spend in the selected range."
             />
           </FoldSection>
 
@@ -975,7 +987,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
               label="Bucket class lookup table"
               columns={BY_CLASS_COLUMNS}
               rows={byClass}
-              empty="No bucket-class spend in the selected range."
+              empty="No bucket-class token spend in the selected range."
             />
           </FoldSection>
 
@@ -988,7 +1000,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
               label="Service tier lookup table"
               columns={BY_TIER_TTL_COLUMNS}
               rows={byTier}
-              empty="No service-tier spend rows in the selected range."
+              empty="No service-tier token spend rows in the selected range."
             />
           </FoldSection>
         </Panel>
@@ -996,7 +1008,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Long-tail sessions"
           source={["tail_sessions", "tail_summary"]}
-          subtitle="High-spend or long-duration sessions; open a session link to inspect turns and calls"
+          subtitle="High-token or long-duration sessions (>= 5M tokens or >= 30 min); open a session link to inspect turns and calls"
           signals={["cost.trace_spend"]}
           span={12}
           zone="breakdown"
@@ -1013,7 +1025,7 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
               <dd>{tailSessionsValue}</dd>
             </div>
             <div className="head-context-row">
-              <dt>Tail share of spend</dt>
+              <dt>Tail share of tokens</dt>
               <dd>{tailShareValue}</dd>
             </div>
           </dl>

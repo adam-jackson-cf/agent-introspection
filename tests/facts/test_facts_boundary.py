@@ -73,6 +73,12 @@ def test_http_runner_round_trips_queries_errors_and_disconnects_over_real_http(
 def test_password_command_output_is_the_password_and_never_in_errors() -> None:
     ok = SigNozConfig(clickhouse_url="https://ch", clickhouse_password_command=("echo", "s3cret"))
     assert facts.clickhouse_password(ok) == "s3cret"
+    # Detached stdin (DEVNULL) means commands that read stdin see immediate EOF instead of hanging
+    eof_cmd = SigNozConfig(
+        clickhouse_url="https://ch",
+        clickhouse_password_command=("sh", "-c", "cat >/dev/null && echo from-eof"),
+    )
+    assert facts.clickhouse_password(eof_cmd) == "from-eof"
     failing = SigNozConfig(
         clickhouse_url="https://ch", clickhouse_password_command=("sh", "-c", "echo leak; exit 3")
     )

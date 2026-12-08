@@ -84,7 +84,7 @@ const DAILY_COMPACTION_SERIES = [
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `root tasks in ${filters.project_bucket}`;
-  if (filters.bucket_class) {
+  if (filters.bucket_class && filters.bucket_class !== "all") {
     return `root tasks (${bucketClassLabel(filters.bucket_class)})`;
   }
   return "root tasks (all classes)";

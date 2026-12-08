@@ -16,6 +16,10 @@ FOUNDATION = frozenset({
 FACTS_LAYER = frozenset({
     "facts",
     "facts_backup",
+    "facts_http",
+    "facts_registry",
+    "facts_rollups",
+    "facts_schema",
     "classify",
     "error_clustering",
     "inbox",

@@ -38,7 +38,7 @@ import {
   fmtDecimal,
   fmtPct,
   fmtSeconds,
-  fmtUsd,
+  fmtTokens,
   formatUtcRange,
   harnessLabel,
   maybe,
@@ -65,7 +65,7 @@ const TREND_STATE_COLOR: Record<TrendState, string> = {
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `in ${filters.project_bucket}`;
-  if (filters.bucket_class) {
+  if (filters.bucket_class && filters.bucket_class !== "all") {
     return `in ${bucketClassLabel(filters.bucket_class)}`;
   }
   return "(All classes)";
@@ -73,7 +73,9 @@ function taskScopeLabel(filters: Filters): string {
 
 function cleanScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return filters.project_bucket;
-  if (filters.bucket_class) return bucketClassLabel(filters.bucket_class);
+  if (filters.bucket_class && filters.bucket_class !== "all") {
+    return bucketClassLabel(filters.bucket_class);
+  }
   return "all classes";
 }
 
@@ -251,16 +253,16 @@ const MODEL_EFFORT_COLUMNS: Column[] = [
     render: (row) => fmtSeconds(maybe(row["duration_per_task"])),
   },
   {
-    key: "cost_usd",
-    label: "Total spend",
+    key: "total_tokens",
+    label: "Total tokens",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
+    render: (row) => fmtTokens(maybe(row["total_tokens"])),
   },
   {
-    key: "cost_per_task",
-    label: "Spend per task",
+    key: "tokens_per_task",
+    label: "Tokens per task",
     numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_per_task"])),
+    render: (row) => fmtTokens(maybe(row["tokens_per_task"])),
   },
   {
     key: "reasoning_tokens",
@@ -478,12 +480,6 @@ const DELEGATION_COLUMNS: Column[] = [
     numeric: true,
     render: (row) => fmtCount(num(row["child_sessions"])),
   },
-  {
-    key: "subagent_cost_usd",
-    label: "Subagent spend",
-    numeric: true,
-    render: (row) => fmtUsd(maybe(row["subagent_cost_usd"])),
-  },
 ];
 
 const PROBE_COLUMNS: Column[] = [
@@ -657,7 +653,7 @@ function ModelsDeltas({
             <p>
               {fmtCount(num(all["delegations"]))} delegation calls across{" "}
               {fmtCount(delegatedTasks)} tasks in the selected range. Subagent
-              spend share is tracked on the Cost view.
+              token share is tracked on the Cost view.
             </p>
           </div>
         }
@@ -669,19 +665,22 @@ function ModelsDeltas({
 const rowsOf = (data: Record<string, Row[]>, key: string): Row[] =>
   data[key] ?? [];
 
-const computeSpendScale = (cohorts: Row[]): number => {
-  const maxCostPerTask = Math.max(
+const computeTokensScale = (cohorts: Row[]): number => {
+  const maxTokensPerTask = Math.max(
     0,
-    ...cohorts.map((row) => num(row["cost_per_task"])),
+    ...cohorts.map((row) => num(row["tokens_per_task"])),
   );
-  if (maxCostPerTask <= 3) return 3;
-  if (maxCostPerTask <= 14) return 14;
-  return Math.ceil(maxCostPerTask);
+  if (maxTokensPerTask <= 0) return 100_000;
+  const power = 10 ** Math.floor(Math.log10(maxTokensPerTask));
+  const step = [1, 2, 5, 10].find(
+    (candidate) => candidate * power >= maxTokensPerTask,
+  )!;
+  return step * power;
 };
 
 function buildCohortBarRows(
   visibleCohorts: Row[],
-  spendScale: number,
+  tokensScale: number,
   errorScale: number,
 ): TrackedBarRow[] {
   return visibleCohorts.map((row, index) => {
@@ -691,7 +690,7 @@ function buildCohortBarRows(
     const effort = effortLabel(row["effort"]);
     const tier = serviceTierLabel(row["service_tier"]);
     const labelText = `${harnessLabel(harness)} · ${model} (${effort}, ${tier})`;
-    const costPerTask = maybe(row["cost_per_task"]);
+    const tokensPerTask = maybe(row["tokens_per_task"]);
     const cleanRate = isCodexExec ? null : maybe(row["structural_clean_rate"]);
     const errorRate = maybe(row["errored_rate"]);
     const rowTasks = num(row["tasks"]);
@@ -700,11 +699,11 @@ function buildCohortBarRows(
       label: labelText,
       bars: [
         {
-          value: costPerTask,
-          max: spendScale,
+          value: tokensPerTask,
+          max: tokensScale,
           color: CHART_SERIES[2],
-          label: fmtUsd(costPerTask),
-          title: `Spend per task: ${fmtUsd(costPerTask)} (${fmtUsd(maybe(row["cost_usd"]))} total)`,
+          label: fmtTokens(tokensPerTask),
+          title: `Tokens per task: ${fmtTokens(tokensPerTask)} (${fmtTokens(maybe(row["total_tokens"]))} total tokens)`,
         },
         {
           value: cleanRate,
@@ -727,8 +726,8 @@ function buildCohortBarRows(
         rowTasks < 20 ? `${fmtCount(rowTasks)} (low n)` : fmtCount(rowTasks),
       ],
       detail: [
-        { label: "Spend per task", value: fmtUsd(costPerTask) },
-        { label: "Total spend", value: fmtUsd(maybe(row["cost_usd"])) },
+        { label: "Tokens per task", value: fmtTokens(tokensPerTask) },
+        { label: "Total tokens", value: fmtTokens(maybe(row["total_tokens"])) },
         {
           label: "Structural clean",
           value: isCodexExec
@@ -910,7 +909,8 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
   const daily = rowsOf(data, "daily");
   const tasks = num(all["tasks"]);
   const bucketFiltered = Boolean(
-    filters.project_bucket || filters.bucket_class,
+    filters.project_bucket ||
+      (filters.bucket_class && filters.bucket_class !== "all"),
   );
   const scopeLabel = cleanScopeLabel(filters);
 
@@ -923,11 +923,12 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
 
   const byModelEffort = rowsOf(data, "by_model_effort");
   const visibleCohorts = byModelEffort.slice(0, 15);
-  const spendScale = computeSpendScale(visibleCohorts);
+  const tokensScale = computeTokensScale(visibleCohorts);
+  const tokensScaleLabel = fmtTokens(tokensScale);
   const cohortErrorScale = computeErrorScale(visibleCohorts, "errored_rate");
   const cohortRows = buildCohortBarRows(
     visibleCohorts,
-    spendScale,
+    tokensScale,
     cohortErrorScale,
   );
   const providerLatency = rowsOf(data, "provider_latency");
@@ -1012,9 +1013,10 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
           dataQ="Q13"
           infoExtra={
             <p>
-              Under the default interactive scope (All classes), structural
-              clean stays at 100%; filter by a project bucket or bucket class to
-              inspect non-interactive and unclean cohorts.
+              Under the All classes interactive scope, structural clean stays at
+              100%; filtering by a project bucket or bucket class (including
+              Code repository) includes all tasks in that scope so unclean
+              cohorts remain visible.
             </p>
           }
         >
@@ -1057,8 +1059,8 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
           source="by_model_effort"
           subtitle={
             bucketFiltered
-              ? "Compare spend per task, structural clean rate, and root error rate across harness, model, effort, and service tier"
-              : "Compare spend per task, structural clean rate, and root error rate across all classes; filter by project bucket for matched comparisons"
+              ? "Compare tokens per task, structural clean rate, and root error rate across harness, model, effort, and service tier"
+              : "Compare tokens per task, structural clean rate, and root error rate across all classes; filter by project bucket for matched comparisons"
           }
           signals={["task.count", "effort.level", "effort.reasoning_tokens"]}
           span={12}
@@ -1078,7 +1080,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
             items={[
               {
                 swatch: CHART_SERIES[2],
-                label: `Spend per task ($0..$${spendScale} USD, lower is better)`,
+                label: `Tokens per task (0..${tokensScaleLabel} tokens, lower is better)`,
               },
               {
                 swatch: CHART_SERIES[1],
@@ -1098,7 +1100,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
           <TrackedBarList
             labelHeader="Harness · Model (Effort, Service tier)"
             barHeaders={[
-              `Spend per task ($0..$${spendScale})`,
+              `Tokens per task (0..${tokensScaleLabel})`,
               "Structural clean (0..100%)",
               `Root error (0..${cohortErrorScale}%)`,
             ]}
@@ -1212,7 +1214,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
             "delegation_summary",
             "probe_summary",
           ]}
-          subtitle="Full sortable cohort, provider error, delegation depth and subagent spend, and canary probe tables"
+          subtitle="Full sortable cohort, provider error, delegation depth, and canary probe tables"
           signals={[
             "task.count",
             "provider.error_rate",

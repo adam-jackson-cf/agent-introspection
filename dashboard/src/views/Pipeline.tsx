@@ -87,6 +87,39 @@ const CORRECTION_SCOPED_JUDGMENTS = new Set([
   "rework_severity",
 ]);
 
+const FACT_LAG_WARN_SECONDS = 3600;
+const FACT_LAG_CRITICAL_SECONDS = 21_600;
+const HOST_PARITY_GOOD_PCT = 95;
+const HOST_PARITY_WARN_PCT = 50;
+
+type LagSeverity = "missing" | "critical" | "warning" | "healthy";
+
+function resolveLagSeverity(entry: {
+  missing: number;
+  maxLag: number;
+  worstStatus?: LagSeverity | undefined;
+}): LagSeverity {
+  if (entry.worstStatus) return entry.worstStatus;
+  if (entry.missing > 0) return "missing";
+  if (entry.maxLag > FACT_LAG_CRITICAL_SECONDS) return "critical";
+  if (entry.maxLag > FACT_LAG_WARN_SECONDS) return "warning";
+  return "healthy";
+}
+
+function hostParityBarColor(
+  rate: number | null,
+  serverStatus?: unknown,
+): string {
+  const status = String(serverStatus ?? "");
+  if (status === "critical") return "var(--color-status-stray-unexplained)";
+  if (status === "warning") return "var(--color-status-possible-break)";
+  if (status === "healthy") return "var(--color-status-healthy)";
+  if (rate === null) return CHART_SERIES[0];
+  if (rate >= HOST_PARITY_GOOD_PCT) return "var(--color-status-healthy)";
+  if (rate >= HOST_PARITY_WARN_PCT) return "var(--color-status-possible-break)";
+  return "var(--color-status-stray-unexplained)";
+}
+
 function HealthMark({
   kind,
 }: {
@@ -676,12 +709,47 @@ function collectVerdictIssues(data: Data): VerdictIssueSummary {
   return { issues, criticalCount, parityNames };
 }
 
+const SERVER_TONE_DEFAULTS: Record<
+  "worsening" | "episodic" | "improving",
+  { mark: string; label: string }
+> = {
+  worsening: { mark: "✕", label: "Inspect" },
+  episodic: { mark: "!", label: "Degraded" },
+  improving: { mark: "✓", label: "Healthy" },
+};
+
+function serverStatusHeadline(data: Data): {
+  tone: "worsening" | "episodic" | "improving";
+  mark: string;
+  label: string;
+  headline: string;
+} | null {
+  const verdictRows = data["verdict"];
+  if (!verdictRows || verdictRows.length === 0) return null;
+  const row = verdictRows[0]!;
+  if (typeof row["headline"] !== "string" || !row["headline"]) return null;
+  const rawTone = String(row["tone"] || "");
+  const tone =
+    rawTone in SERVER_TONE_DEFAULTS
+      ? (rawTone as keyof typeof SERVER_TONE_DEFAULTS)
+      : "improving";
+  const fallback = SERVER_TONE_DEFAULTS[tone];
+  return {
+    tone,
+    mark: typeof row["mark"] === "string" ? row["mark"] : fallback.mark,
+    label: typeof row["label"] === "string" ? row["label"] : fallback.label,
+    headline: row["headline"],
+  };
+}
+
 function buildStatusHeadline(data: Data): {
   tone: "worsening" | "episodic" | "improving";
   mark: string;
   label: string;
   headline: string;
 } {
+  const server = serverStatusHeadline(data);
+  if (server) return server;
   const { issues, criticalCount, parityNames } = collectVerdictIssues(data);
   if (criticalCount > 0) {
     return {
@@ -718,6 +786,7 @@ interface HarnessFreshnessStat {
   maxLag: number;
   missing: number;
   sources: string[];
+  worstStatus: LagSeverity;
 }
 
 interface SpoolSummaryInfo {
@@ -776,6 +845,29 @@ function buildParityByHarness(parityRows: Row[]): Map<Harness, Row> {
   return map;
 }
 
+const LAG_SEVERITY_RANK: Record<LagSeverity, number> = {
+  missing: 3,
+  critical: 2,
+  warning: 1,
+  healthy: 0,
+};
+
+function rowLagSeverity(row: Row): LagSeverity {
+  const raw = String(row["lag_status"] ?? "");
+  if (
+    raw === "missing" ||
+    raw === "critical" ||
+    raw === "warning" ||
+    raw === "healthy"
+  ) {
+    return raw;
+  }
+  return resolveLagSeverity({
+    missing: num(row["facts_missing"]),
+    maxLag: num(row["lag_seconds"]),
+  });
+}
+
 function buildFreshnessByHarness(
   selected: readonly Harness[],
   freshnessRows: Row[],
@@ -784,10 +876,18 @@ function buildFreshnessByHarness(
   for (const harness of selected) {
     const rows = freshnessRows.filter((row) => row["harness"] === harness);
     if (rows.length === 0) continue;
+    let worstStatus: LagSeverity = "healthy";
+    for (const row of rows) {
+      const severity = rowLagSeverity(row);
+      if (LAG_SEVERITY_RANK[severity] > LAG_SEVERITY_RANK[worstStatus]) {
+        worstStatus = severity;
+      }
+    }
     map.set(harness, {
       missing: rows.filter((row) => num(row["facts_missing"]) === 1).length,
       maxLag: Math.max(...rows.map((row) => num(row["lag_seconds"]))),
       sources: rows.map((row) => sentenceCase(String(row["source"] ?? ""))),
+      worstStatus,
     });
   }
   return map;
@@ -814,12 +914,20 @@ const hasHealthyHealthMark = (args: HealthKeyArgs): boolean =>
 
 const hasCoverageOrFreshnessCritical = (args: HealthKeyArgs): boolean =>
   [...args.coverageByHarness.values()].some((entry) => entry.unexplained > 0) ||
-  [...args.freshnessByHarness.values()].some((entry) => entry.missing > 0);
+  [...args.freshnessByHarness.values()].some(
+    (entry) =>
+      entry.missing > 0 ||
+      entry.worstStatus === "missing" ||
+      entry.worstStatus === "critical",
+  );
 
 const hasMismatchHealthMark = (args: HealthKeyArgs): boolean =>
   args.loadersFailing > 0 ||
   !args.spoolHealthy ||
-  [...args.parityByHarness.values()].some((row) => num(row["ok"]) !== 1);
+  [...args.parityByHarness.values()].some((row) => num(row["ok"]) !== 1) ||
+  [...args.freshnessByHarness.values()].some(
+    (entry) => entry.worstStatus === "warning",
+  );
 
 const hasBlankHealthCell = (args: HealthKeyArgs): boolean =>
   args.selected.some(
@@ -887,7 +995,7 @@ function buildHostParityRows(rows: Row[]): TrackedBarRow[] {
           {
             value: rate,
             max: 100,
-            color: CHART_SERIES[0],
+            color: hostParityBarColor(rate, row["parity_status"]),
             label: fmtPct(rate),
             title: `${fmtCount(withHost)} / ${fmtCount(calls)} tool calls carry host attribution`,
           },
@@ -1106,6 +1214,16 @@ function ParityHealthCell({
   );
 }
 
+const LAG_CHIP: Record<
+  LagSeverity,
+  { tone: string; mark: string; desc: string }
+> = {
+  missing: { tone: "critical", mark: "✕", desc: "Missing facts" },
+  critical: { tone: "critical", mark: "✕", desc: "Critical (> 6 h lag)" },
+  warning: { tone: "serious", mark: "!", desc: "Delayed (> 1 h lag)" },
+  healthy: { tone: "good", mark: "✓", desc: "Healthy (<= 1 h lag)" },
+};
+
 function FactLagHealthCell({
   harness,
   entry,
@@ -1118,27 +1236,31 @@ function FactLagHealthCell({
       <td aria-label="No active rows in 24h" title="No active rows in 24h" />
     );
   }
+  const severity = resolveLagSeverity(entry);
+  const chip = LAG_CHIP[severity];
   const lagText = entry.missing > 0 ? "no facts" : fmtLag(entry.maxLag);
   return (
     <td>
       <details className="cell-detail">
-        <summary aria-label={`${HARNESS_LABEL[harness]} fact lag: ${lagText}`}>
-          {entry.missing > 0 ? (
-            <span className="state-chip critical">
-              <b aria-hidden="true">✕</b>
-              no facts
-            </span>
-          ) : (
-            lagText
-          )}
+        <summary
+          aria-label={`${HARNESS_LABEL[harness]} fact lag: ${lagText} (${chip.desc})`}
+        >
+          <span className={`state-chip ${chip.tone}`}>
+            <b aria-hidden="true">{chip.mark}</b>
+            {lagText}
+          </span>
         </summary>
         <dl className="turn-node-dl">
+          <dt>Status</dt>
+          <dd>{chip.desc}</dd>
           <dt>Lag</dt>
           <dd>
             {entry.missing > 0
               ? "Missing facts"
               : `${fmtCount(entry.maxLag)} seconds (${lagText}; max across active sources)`}
           </dd>
+          <dt>Thresholds</dt>
+          <dd>Healthy &lt;= 1 h · Delayed &gt; 1 h · Critical &gt; 6 h</dd>
           <dt>Sources</dt>
           <dd>{entry.sources.join(", ")}</dd>
           <dt>Missing</dt>
@@ -1296,8 +1418,13 @@ function HealthChecksMap({ data }: { data: Data }) {
             <p>
               <strong>Fact lag</strong> measures the maximum gap between the
               latest raw SigNoz timestamp and the latest facts row across active
-              sources in the last 24 hours; blank cells indicate no activity in
-              that window.
+              sources in the last 24 hours (healthy &lt;= 1 h, delayed &gt; 1 h,
+              critical &gt; 6 h); blank cells indicate no activity in that
+              window.
+            </p>
+            <p>
+              <strong>Host parity</strong> thresholds: healthy &gt;= 95%,
+              degraded 50%–95%, critical &lt; 50%.
             </p>
             <p>
               <strong>Sanitization</strong> checks all-time stored rows for
@@ -1336,8 +1463,16 @@ function HealthChecksMap({ data }: { data: Data }) {
         <KeyStrip
           items={[
             {
-              swatch: CHART_SERIES[0],
-              label: "Calls carrying host attribution",
+              swatch: "var(--color-status-healthy)",
+              label: "Healthy (>= 95%)",
+            },
+            {
+              swatch: "var(--color-status-possible-break)",
+              label: "Degraded (50%–95%)",
+            },
+            {
+              swatch: "var(--color-status-stray-unexplained)",
+              label: "Critical (< 50%)",
             },
             {
               swatch: "var(--color-raised)",

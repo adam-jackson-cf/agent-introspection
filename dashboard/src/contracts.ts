@@ -80,6 +80,21 @@ export const isBucketClass = (value: unknown): value is BucketClass =>
   typeof value === "string" &&
   (BUCKET_CLASSES as readonly string[]).includes(value);
 
+export const DEFAULT_BUCKET_CLASS: BucketClass = "code_repo";
+
+export const BUCKET_CLASS_FILTER_SPECIAL = ["all_attributed", "all"] as const;
+export type BucketClassFilterSpecial =
+  (typeof BUCKET_CLASS_FILTER_SPECIAL)[number];
+export type BucketClassFilter = BucketClass | BucketClassFilterSpecial | "";
+
+export const isBucketClassFilter = (
+  value: unknown,
+): value is BucketClassFilter =>
+  typeof value === "string" &&
+  (value === "" ||
+    isBucketClass(value) ||
+    (BUCKET_CLASS_FILTER_SPECIAL as readonly string[]).includes(value));
+
 export const WINDOW_MODES = ["calendar", "active"] as const;
 export type WindowMode = (typeof WINDOW_MODES)[number];
 
@@ -203,8 +218,8 @@ export const ERROR_CATEGORIES = [
 ] as const;
 export type ErrorCategory = (typeof ERROR_CATEGORIES)[number];
 
-export const COST_TAIL_USD_THRESHOLD = 50;
-export const COST_TAIL_DURATION_SECONDS_THRESHOLD = 3600;
+export const COST_TAIL_TOKENS_THRESHOLD = 5_000_000;
+export const COST_TAIL_DURATION_SECONDS_THRESHOLD = 1800;
 
 export type Filters = {
   start: string;
@@ -212,7 +227,7 @@ export type Filters = {
   harness: Harness | "";
   range?: number | undefined;
   project_bucket?: string | undefined;
-  bucket_class?: BucketClass | "" | undefined;
+  bucket_class?: BucketClassFilter | undefined;
   window_mode?: WindowMode | undefined;
 };
 
@@ -290,14 +305,14 @@ export type BucketFacet = {
   bucket_class: BucketClass;
   tasks: number;
   active_days: number;
-  cost_usd: number;
+  total_tokens: number;
 };
 
 export type BucketClassFacet = {
   bucket_class: BucketClass;
   buckets: number;
   tasks: number;
-  cost_usd: number;
+  total_tokens: number;
 };
 
 export type FacetsResponse = {
@@ -397,4 +412,13 @@ export type SessionResponse = {
   session: string;
   queriedAt: string;
   data: Record<string, Row[]>;
+};
+
+export type SessionPageResponse = {
+  harness: Harness;
+  session: string;
+  offset: number;
+  limit: number;
+  total: number;
+  rows: Row[];
 };

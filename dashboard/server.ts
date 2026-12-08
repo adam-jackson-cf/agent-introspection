@@ -1,6 +1,7 @@
 import {
   DETAIL_PATHS,
   isBucketClass,
+  isBucketClassFilter,
   isHarness,
   isProjectBucket,
   isViewId,
@@ -11,11 +12,13 @@ import {
   UNBUCKETED_VIEWS,
   type BucketClass,
   type BucketClassFacet,
+  type BucketClassFilter,
   type BucketFacet,
   type FacetsResponse,
   type Filters,
   type Registry,
   type Row,
+  type SessionPageResponse,
   type SessionResponse,
   type SnapshotCoverage,
   type ViewId,
@@ -51,7 +54,10 @@ import {
   buildThemeVerdict,
   FACET_QUERIES,
   MIN_RATE_N,
+  SESSION_CALLS_PAGE_QUERIES,
+  SESSION_PAGE_SIZE,
   SESSION_QUERIES,
+  SESSION_SIGNALS_PAGE_QUERIES,
   viewQueriesFor,
   type ViewQueries,
 } from "./server/views";
@@ -93,6 +99,111 @@ function json(body: unknown, status = 200): Response {
 }
 
 const badRequest = (message: string) => json({ error: message }, 400);
+
+const MAX_SESSION_PAGE_LIMIT = 250;
+const MAX_SESSION_PAGE_OFFSET = 100_000;
+const SHORT_TS = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/;
+
+type SessionPageParams = {
+  offset: number;
+  limit: number;
+  afterTs: string;
+  beforeTs: string;
+  idParam: string;
+  outcome: string;
+};
+
+function parsePageInt(
+  raw: string | null,
+  fallback: number,
+  min: number,
+  max: number,
+  name: string,
+): number | Response {
+  if (raw === null || raw === "") return fallback;
+  if (!/^\d+$/.test(raw))
+    return badRequest(`${name} must be a non-negative integer`);
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max)
+    return badRequest(`${name} must be between ${min} and ${max}`);
+  return parsed;
+}
+
+function parseOptionalTs(raw: string | null, name: string): string | Response {
+  if (raw === null || raw === "") return "";
+  return SHORT_TS.test(raw)
+    ? raw.replace("T", " ")
+    : badRequest(`${name} must be YYYY-MM-DD HH:MM:SS`);
+}
+
+function parseSessionPageParams(
+  url: URL,
+  kind: "calls" | "signals",
+): SessionPageParams | Response {
+  const offset = parsePageInt(
+    url.searchParams.get("offset"),
+    0,
+    0,
+    MAX_SESSION_PAGE_OFFSET,
+    "offset",
+  );
+  if (offset instanceof Response) return offset;
+  const limit = parsePageInt(
+    url.searchParams.get("limit"),
+    SESSION_PAGE_SIZE,
+    1,
+    MAX_SESSION_PAGE_LIMIT,
+    "limit",
+  );
+  if (limit instanceof Response) return limit;
+  const afterTs = parseOptionalTs(url.searchParams.get("after_ts"), "after_ts");
+  if (afterTs instanceof Response) return afterTs;
+  const beforeTs = parseOptionalTs(
+    url.searchParams.get("before_ts"),
+    "before_ts",
+  );
+  if (beforeTs instanceof Response) return beforeTs;
+  const idParam =
+    url.searchParams.get(kind === "calls" ? "task_id" : "turn_id") ?? "";
+  if (idParam.length > 256) return badRequest("task/turn id is too long");
+  const outcome = url.searchParams.get("outcome") ?? "";
+  if (outcome.length > 64) return badRequest("outcome filter is too long");
+  return { offset, limit, afterTs, beforeTs, idParam, outcome };
+}
+
+function buildSessionPageBound(
+  kind: "calls" | "signals",
+  harness: string,
+  session: string,
+  page: SessionPageParams,
+): Record<string, string> {
+  const base = {
+    harness,
+    session,
+    after_ts: page.afterTs,
+    before_ts: page.beforeTs,
+    limit: String(page.limit),
+    offset: String(page.offset),
+  };
+  return kind === "calls"
+    ? { ...base, task_id: page.idParam, outcome: page.outcome }
+    : { ...base, turn_id: page.idParam };
+}
+
+function parseSessionIdentity(url: URL):
+  | {
+      harness: ReturnType<typeof isHarness> extends true
+        ? never
+        : Filters["harness"];
+      session: string;
+    }
+  | Response {
+  const harness = url.searchParams.get("harness") ?? "";
+  const session = url.searchParams.get("session") ?? "";
+  if (!isHarness(harness) || session === "" || session.length > 256)
+    return badRequest("harness and session are required");
+  return { harness, session };
+}
 
 function isTrustedRequest(request: Request, port: number): boolean {
   const url = new URL(request.url);
@@ -155,8 +266,8 @@ function parseOptionalFilters(
   if (projectBucket instanceof Response) return projectBucket;
   const bucketClass = validateOptionalParam(
     url.searchParams.get("bucket_class") ?? "",
-    isBucketClass,
-    "bucket_class must be empty or a known bucket class",
+    isBucketClassFilter,
+    "bucket_class must be empty, 'all', 'all_attributed', or a known bucket class",
   );
   if (bucketClass instanceof Response) return bucketClass;
   const windowMode = validateOptionalParam(
@@ -170,7 +281,7 @@ function parseOptionalFilters(
     "project_bucket" | "bucket_class" | "window_mode"
   > = {};
   if (projectBucket) optional.project_bucket = projectBucket;
-  if (bucketClass) optional.bucket_class = bucketClass as BucketClass;
+  if (bucketClass) optional.bucket_class = bucketClass as BucketClassFilter;
   if (windowMode) optional.window_mode = windowMode as WindowMode;
   return optional;
 }
@@ -295,7 +406,7 @@ const toBucketFacet = (row: Row): BucketFacet => ({
     : "unattributed",
   tasks: Number(row["tasks"] ?? 0),
   active_days: Number(row["active_days"] ?? 0),
-  cost_usd: Number(row["cost_usd"] ?? 0),
+  total_tokens: Number(row["total_tokens"] ?? 0),
 });
 
 const toBucketClassFacet = (row: Row): BucketClassFacet => ({
@@ -304,7 +415,7 @@ const toBucketClassFacet = (row: Row): BucketClassFacet => ({
     : "unattributed",
   buckets: Number(row["buckets"] ?? 0),
   tasks: Number(row["tasks"] ?? 0),
-  cost_usd: Number(row["cost_usd"] ?? 0),
+  total_tokens: Number(row["total_tokens"] ?? 0),
 });
 
 async function loadFacets(
@@ -349,7 +460,9 @@ const coverageReasonFor = (
   filters: Filters,
 ): SnapshotCoverage["reason"] => {
   if (id === "verification") return "verification";
-  if (filters.project_bucket || filters.bucket_class) return "bucket_filter";
+  const hasBucketClass =
+    Boolean(filters.bucket_class) && filters.bucket_class !== "all";
+  if (filters.project_bucket || hasBucketClass) return "bucket_filter";
   return "snapshot_horizon";
 };
 
@@ -432,6 +545,7 @@ function attachViewVerdict(
       data["trends"] ?? [],
       data["daily"] ?? [],
       mode,
+      data["theme_health"] ?? [],
     );
     return { data: { ...data, verdict: [verdict] }, verdict };
   }
@@ -620,6 +734,38 @@ export function createApp(
     return json(response);
   }
 
+  async function sessionPageResponse(
+    url: URL,
+    kind: "calls" | "signals",
+  ): Promise<Response> {
+    const id = parseSessionIdentity(url);
+    if (id instanceof Response) return id;
+    if (!enabledHarnesses(await registry()).includes(id.harness as never))
+      return badRequest("harness is not enabled on this machine");
+    const page = parseSessionPageParams(url, kind);
+    if (page instanceof Response) return page;
+    const queries =
+      kind === "calls"
+        ? SESSION_CALLS_PAGE_QUERIES
+        : SESSION_SIGNALS_PAGE_QUERIES;
+    const result = await batch(
+      query,
+      live(queries),
+      buildSessionPageBound(kind, id.harness, id.session, page),
+    );
+    const totalRows = result["total"] ?? [];
+    const total = totalRows.length > 0 ? Number(totalRows[0]!["total"]) : 0;
+    const body: SessionPageResponse = {
+      harness: id.harness as SessionPageResponse["harness"],
+      session: id.session,
+      offset: page.offset,
+      limit: page.limit,
+      total,
+      rows: result["rows"] ?? [],
+    };
+    return json(body);
+  }
+
   async function apiResponse(url: URL): Promise<Response | undefined> {
     try {
       if (url.pathname === "/api/registry")
@@ -628,6 +774,10 @@ export function createApp(
         return json(await facets(url.searchParams.get("refresh") === "1"));
       if (url.pathname === "/api/view") return await viewResponse(url);
       if (url.pathname === "/api/session") return await sessionResponse(url);
+      if (url.pathname === "/api/session/calls")
+        return await sessionPageResponse(url, "calls");
+      if (url.pathname === "/api/session/signals")
+        return await sessionPageResponse(url, "signals");
     } catch (error) {
       return json(
         { error: error instanceof Error ? error.message : "query failed" },
