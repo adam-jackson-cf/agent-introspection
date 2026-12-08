@@ -32,11 +32,18 @@ _TREND_STATE_ORDER: dict[str, int] = {
 _TREND_LOOKBACK_DAYS = 56
 
 
+def _distinct_sessions_expr(alias: str = "") -> str:
+    return (
+        f"toUInt64(uniqExactArray({alias}session_ids))"
+        f" + toUInt64(sumIf({alias}sessions, empty({alias}session_ids)))"
+    )
+
+
 def _summary_overview_sql(spec: _FilterSpec) -> str:
     return f"""
 SELECT
     sum(r.tasks) AS tasks,
-    sum(r.sessions) AS sessions,
+    {_distinct_sessions_expr("r.")} AS sessions,
     sum(r.structural_clean_tasks) AS structural_clean_tasks,
     sumIf(r.tasks, r.is_clean_interactive = 1) AS clean_interactive_tasks,
     sum(r.labelled_tasks) AS labelled_tasks,
@@ -75,7 +82,7 @@ def _summary_harnesses_sql(spec: _FilterSpec) -> str:
 SELECT
     harness,
     sum(tasks) AS tasks,
-    sum(sessions) AS sessions,
+    {_distinct_sessions_expr()} AS sessions,
     sum(edited_source_tasks) AS edited_source_tasks,
     sum(verified_tasks) AS verified_tasks,
     sum(tool_calls) AS tool_calls,
@@ -101,7 +108,7 @@ SELECT
     project_bucket,
     bucket_class,
     sum(tasks) AS tasks,
-    sum(sessions) AS sessions,
+    {_distinct_sessions_expr()} AS sessions,
     sum(edited_source_tasks) AS edited_source_tasks,
     sum(verified_tasks) AS verified_tasks,
     sum(tool_calls) AS tool_calls,

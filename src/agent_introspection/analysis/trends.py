@@ -163,11 +163,17 @@ def select_active_day_windows(
     *,
     recent_days: int = DEFAULT_RECENT_DAYS,
     prior_days: int = DEFAULT_PRIOR_DAYS,
+    as_of: dt.date | None = None,
 ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
-    """Select recent and prior windows from active days (`tasks > 0`) only."""
+    """Select recent and prior windows from active days (`tasks > 0`) on or before `as_of`."""
     if recent_days < 1 or prior_days < 1:
         raise ValueError("recent_days and prior_days must be >= 1")
-    active = [pt for pt in daily_points if _point_is_active(pt) and _point_date(pt)]
+    cutoff = as_of.isoformat() if as_of is not None else None
+    active = [
+        pt
+        for pt in daily_points
+        if _point_is_active(pt) and (day := _point_date(pt)) and (cutoff is None or day <= cutoff)
+    ]
     active.sort(key=_point_date)
     recent = active[-recent_days:]
     before_recent = active[:-recent_days] if len(active) > recent_days else []
@@ -559,7 +565,7 @@ def classify_trend(  # noqa: PLR0913
 
     if window_mode == "active_days":
         recent_win, prior_win = select_active_day_windows(
-            daily_points, recent_days=recent_days, prior_days=prior_days
+            daily_points, recent_days=recent_days, prior_days=prior_days, as_of=as_of
         )
     else:
         recent_win, prior_win = _select_calendar_windows(

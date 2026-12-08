@@ -587,6 +587,78 @@ def test_failure_signature_keeps_ordinary_diagnostics(output: str, expected: str
     assert signature == expected
 
 
+@pytest.mark.parametrize(
+    ("output", "leaked", "expected_marker"),
+    [
+        (
+            "AssertionError: assert 'private customer prompt text' == 'expected result'",
+            "private customer",
+            "'...'",
+        ),
+        (
+            'AssertionError: "alice@example.com" != "bob@example.com"',
+            "alice@example.com",
+            '"..."',
+        ),
+        (
+            "AssertionError: 'alice' != 'bob'",
+            "alice",
+            "'...'",
+        ),
+        (
+            "ValueError: invalid payload 'SuperSecretCustomerRecord'",
+            "SuperSecretCustomerRecord",
+            "'...'",
+        ),
+        (
+            "Error: rejected token eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoiYWxpY2UifQ.sig9876543",
+            "eyJhbGci",
+            "<token>",
+        ),
+        (
+            "Error: bad blob SGVsbG8gd29ybGRzZWNyZXQ= in response",
+            "SGVsbG8g",
+            "<token>",
+        ),
+        (
+            "Error: opaque id aB3dE6fG9hI2jK5l failed validation",
+            "aB3dE6fG9hI2jK5l",
+            "<token>",
+        ),
+        (
+            "Error: can't read 'SuperSecretCustomerData' from store",
+            "SuperSecretCustomerData",
+            "can't read '...'",
+        ),
+        (
+            "Error: isn't matching 'alice@example.com' in payload",
+            "alice@example.com",
+            "isn't matching '...'",
+        ),
+        (
+            "ValueError: invalid payload `SuperSecretCustomerData`",
+            "SuperSecretCustomerData",
+            "`...`",
+        ),
+        (
+            "AssertionError: `alice` != `bob`",
+            "alice",
+            "`...` != `...`",
+        ),
+    ],
+)
+def test_failure_signature_scrubs_quoted_literals_in_assertions_and_opaque_tokens(
+    output: str, leaked: str, expected_marker: str
+) -> None:
+    signature = hooks.failure_signature(output)
+    assert leaked not in signature
+    assert expected_marker in signature
+
+
+def test_failure_signature_keeps_trivial_backtick_identifier_outside_assertions() -> None:
+    assert hooks.failure_signature("Error: missing key `status`") == "Error: missing key `status`"
+
+
 def test_claude_failure_and_subagent_events(tmp_path: Path) -> None:
     ctx = context(tmp_path)
     (failure,) = hooks.normalize(

@@ -95,6 +95,14 @@ REQUIRED_ROLLUP_COLUMNS = (
     "errored_tokens",
     "structural_clean_tokens",
     "verified_edit_tokens",
+    "explicit_outcome_calls",
+    "steer_observed_tasks",
+    "interrupt_observed_tasks",
+    "cache_write_observed_tasks",
+    "v2_followup_labelled_tasks",
+    "v2_followup_corrected_tasks",
+    "v2_assistant_correction_next_tasks",
+    "session_ids",
 )
 
 V2_ADDED_ROLLUP_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -134,6 +142,14 @@ V2_ADDED_ROLLUP_COLUMNS: tuple[tuple[str, str], ...] = (
     ("errored_tokens", "UInt64"),
     ("structural_clean_tokens", "UInt64"),
     ("verified_edit_tokens", "UInt64"),
+    ("explicit_outcome_calls", "UInt64"),
+    ("steer_observed_tasks", "UInt64"),
+    ("interrupt_observed_tasks", "UInt64"),
+    ("cache_write_observed_tasks", "UInt64"),
+    ("v2_followup_labelled_tasks", "UInt64"),
+    ("v2_followup_corrected_tasks", "UInt64"),
+    ("v2_assistant_correction_next_tasks", "UInt64"),
+    ("session_ids", "Array(String)"),
 )
 
 
@@ -182,9 +198,10 @@ def test_daily_rollups_table_is_non_destructive_and_declares_all_columns() -> No
     for column in REQUIRED_ROLLUP_COLUMNS:
         assert re.search(rf"\b{column}\b", create_table), f"missing column {column}"
     for col, col_type in V2_ADDED_ROLLUP_COLUMNS:
+        default_val = "[]" if col_type.startswith("Array(") else "0"
         alter = (
             "ALTER TABLE introspection.daily_anchor_rollups "
-            f"ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT 0"
+            f"ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT {default_val}"
         )
         alter_idx = next((i for i, s in enumerate(rollup_stmts) if alter in s), -1)
         assert alter_idx > create_idx, f"missing in-place ALTER TABLE for {col}"
@@ -717,6 +734,41 @@ def test_install_migration_rebuilds_rollups_older_than_history_refresher() -> No
     assert result["end_date"] == archive_end.isoformat()
     assert result["dates"] == ["2026-03-02"]
     assert any(s.startswith("INSERT INTO introspection.daily_anchor_rollups") for s in ran)
+    active_sql = next(s for s in ran if "SELECT DISTINCT toString(d) AS day" in s)
+    assert "daily_anchor_rollups" not in active_sql
+    rollup_inserts = [
+        s for s in ran if s.startswith("INSERT INTO introspection.daily_anchor_rollups")
+    ]
+    assert rollup_inserts
+    assert all("LEFT ANTI JOIN new_groups" not in s for s in rollup_inserts)
+
+
+def test_install_migration_preserves_rollup_only_archive_days_without_raw_facts() -> None:
+    today = date(2026, 12, 8)
+    ran: list[str] = []
+
+    def run_rollup_only(sql: str) -> str:
+        ran.append(sql)
+        if "SELECT toString(min(date)) AS day" in sql:
+            return '{"day": "2026-03-02"}\n'
+        if "SELECT DISTINCT toString(d) AS day" in sql:
+            # No raw spans or logs remain for 2026-03-02; history survives only in rollups.
+            return ""
+        return ""
+
+    added = facts_rollups.rollup_migrated_columns()
+    current = {"date", "tasks", *added}
+    result = facts.backfill_migrated_rollup_history(
+        run_rollup_only, current - {"session_ids"}, today=today
+    )
+    assert result is not None
+    assert result["days_processed"] == 0
+    assert result["dates"] == []
+    active_sql = next(s for s in ran if "SELECT DISTINCT toString(d) AS day" in s)
+    assert "FROM introspection.spans" in active_sql
+    assert "FROM introspection.logs" in active_sql
+    assert "daily_anchor_rollups" not in active_sql
+    assert not any(s.startswith("INSERT INTO introspection.daily_anchor_rollups") for s in ran)
 
 
 def test_backfill_past_history_window_runs_archive_rollup_backfill() -> None:

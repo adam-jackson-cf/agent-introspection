@@ -47,8 +47,13 @@ def _split_drift_windows(
     if not dated_vecs:
         return [], [], []
     if window_mode == "active_days":
-        recent = dated_vecs[-recent_days:]
-        before = dated_vecs[:-recent_days] if len(dated_vecs) > recent_days else []
+        cutoff = observation_date.isoformat()
+        eligible = sorted(
+            ((day, vec) for day, vec in dated_vecs if day <= cutoff),
+            key=lambda item: item[0],
+        )
+        recent = eligible[-recent_days:]
+        before = eligible[:-recent_days] if len(eligible) > recent_days else []
         prior = before[-prior_days:]
         return (
             [vec for _, vec in prior],
@@ -122,63 +127,83 @@ def _daily_stratum_vectors(
     return out
 
 
+def _probe_effective_model(row: Mapping[str, Any]) -> str:
+    return str(row.get("model") or row.get("response_model") or "")
+
+
+def _format_probe_entry(row: Mapping[str, Any]) -> tuple[dict[str, Any], int, int, float | None]:
+    runs = _sql.as_int(row.get("runs"))
+    completed = (
+        _sql.as_int(row["completed_runs"]) if row.get("completed_runs") is not None else runs
+    )
+    pass_rate = _sql.as_opt_float(row.get("pass_rate")) if completed > 0 else None
+    proactive_rate = _sql.as_opt_float(row.get("proactive_pass_rate")) if completed > 0 else None
+    rec_runs = _sql.as_int(row.get("recent_runs"))
+    base_runs = _sql.as_int(row.get("baseline_runs"))
+    rec_rate = _sql.as_opt_float(row.get("recent_pass_rate")) if rec_runs > 0 else None
+    base_rate = _sql.as_opt_float(row.get("baseline_pass_rate")) if base_runs > 0 else None
+    delta = (
+        round(rec_rate - base_rate, 4) if rec_rate is not None and base_rate is not None else None
+    )
+    entry = {
+        "probe_id": str(row.get("probe_id") or ""),
+        "harness": str(row.get("harness") or ""),
+        "model": _probe_effective_model(row),
+        "effort": str(row.get("effort") or ""),
+        "runs": runs,
+        "completed_runs": completed,
+        "timeout_runs": _sql.as_int(row.get("timeout_runs")),
+        "error_runs": _sql.as_int(row.get("error_runs")),
+        "pass_rate": round(pass_rate, 4) if pass_rate is not None else None,
+        "proactive_pass_rate": round(proactive_rate, 4) if proactive_rate is not None else None,
+        "recent_runs": rec_runs,
+        "recent_pass_rate": round(rec_rate, 4) if rec_rate is not None else None,
+        "baseline_runs": base_runs,
+        "baseline_pass_rate": round(base_rate, 4) if base_rate is not None else None,
+        "pass_rate_delta": delta,
+        "last_run_ts": str(row.get("last_run_ts") or ""),
+    }
+    return entry, runs, completed, pass_rate
+
+
 def _summarize_bucket_probes(
     root_tasks: Sequence[Mapping[str, Any]],
     probe_rows: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
     cohort_pairs = {
-        (str(t.get("harness") or ""), str(t.get("model") or ""))
+        (str(t.get("harness") or ""), _probe_effective_model(t))
         for t in root_tasks
-        if t.get("harness") and t.get("model")
+        if t.get("harness") and _probe_effective_model(t)
     }
     matched = [
         row
         for row in probe_rows
-        if (str(row.get("harness") or ""), str(row.get("model") or "")) in cohort_pairs
+        if (str(row.get("harness") or ""), _probe_effective_model(row)) in cohort_pairs
     ]
     if not matched:
-        return {"available": False, "total_runs": 0, "pass_rate": None, "probes": []}
+        return {
+            "available": False,
+            "total_runs": 0,
+            "completed_runs": 0,
+            "pass_rate": None,
+            "probes": [],
+        }
     total_runs = 0
+    total_completed = 0
     weighted_pass = 0.0
     probes_out: list[dict[str, Any]] = []
     for row in matched:
-        runs = _sql.as_int(row.get("runs"))
-        pass_rate = _sql.as_opt_float(row.get("pass_rate"))
-        rec_runs = _sql.as_int(row.get("recent_runs"))
-        base_runs = _sql.as_int(row.get("baseline_runs"))
-        rec_rate = _sql.as_opt_float(row.get("recent_pass_rate")) if rec_runs > 0 else None
-        base_rate = _sql.as_opt_float(row.get("baseline_pass_rate")) if base_runs > 0 else None
-        delta = (
-            round(rec_rate - base_rate, 4)
-            if rec_rate is not None and base_rate is not None
-            else None
-        )
+        entry, runs, completed, pass_rate = _format_probe_entry(row)
         total_runs += runs
-        if pass_rate is not None:
-            weighted_pass += pass_rate * runs
-        probes_out.append({
-            "probe_id": str(row.get("probe_id") or ""),
-            "harness": str(row.get("harness") or ""),
-            "model": str(row.get("model") or ""),
-            "effort": str(row.get("effort") or ""),
-            "runs": runs,
-            "pass_rate": round(pass_rate, 4) if pass_rate is not None else None,
-            "proactive_pass_rate": (
-                round(val, 4)
-                if (val := _sql.as_opt_float(row.get("proactive_pass_rate"))) is not None
-                else None
-            ),
-            "recent_runs": rec_runs,
-            "recent_pass_rate": round(rec_rate, 4) if rec_rate is not None else None,
-            "baseline_runs": base_runs,
-            "baseline_pass_rate": round(base_rate, 4) if base_rate is not None else None,
-            "pass_rate_delta": delta,
-            "last_run_ts": str(row.get("last_run_ts") or ""),
-        })
+        total_completed += completed
+        if completed > 0 and pass_rate is not None:
+            weighted_pass += pass_rate * completed
+        probes_out.append(entry)
     return {
-        "available": True,
+        "available": total_completed > 0,
         "total_runs": total_runs,
-        "pass_rate": round(weighted_pass / total_runs, 4) if total_runs > 0 else None,
+        "completed_runs": total_completed,
+        "pass_rate": round(weighted_pass / total_completed, 4) if total_completed > 0 else None,
         "probes": probes_out,
     }
 

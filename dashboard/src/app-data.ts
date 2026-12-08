@@ -42,11 +42,24 @@ export function useRouting() {
   return { location, filters, navigate };
 }
 
-const requestUrl = (location: Location, filters: Filters) => {
-  if (location.kind === "view")
-    return `/api/view?view=${location.view.id}&${apiQuery(filters)}`;
-  if (location.kind === "session")
-    return `/api/session?${new URLSearchParams({ harness: location.harness, session: location.session })}`;
+export const requestUrl = (
+  location: Location,
+  filters: Filters,
+  refresh = false,
+) => {
+  if (location.kind === "view") {
+    const query = apiQuery(filters);
+    if (refresh) query.set("refresh", "1");
+    return `/api/view?view=${location.view.id}&${query}`;
+  }
+  if (location.kind === "session") {
+    const query = new URLSearchParams({
+      harness: location.harness,
+      session: location.session,
+    });
+    if (refresh) query.set("refresh", "1");
+    return `/api/session?${query}`;
+  }
   return null;
 };
 
@@ -77,6 +90,14 @@ export const matchingView = (
   sameFilters(response.filters, filters)
     ? response
     : null;
+
+export const fallbackView = (
+  location: Location,
+  response: AppResponse | null,
+  filters: Filters,
+  failure: string,
+): ViewResponse | null =>
+  failure ? matchingView(location, response, filters) : null;
 
 export const matchingSession = (
   location: Location,
@@ -137,33 +158,72 @@ export const EMPTY_FACETS: FacetsResponse = {
   bucket_classes: [],
 };
 
+export type FacetsLoadResult = {
+  facets: FacetsResponse;
+  error: string;
+};
+
+export async function loadFacets(
+  attempt: number,
+  signal: AbortSignal,
+  previous: FacetsResponse = EMPTY_FACETS,
+  load: typeof getJson = getJson,
+): Promise<FacetsLoadResult> {
+  try {
+    const body = await load(facetsUrl(attempt), signal);
+    if (!isFacetsResponse(body)) {
+      return {
+        facets: previous,
+        error: "Project options could not be refreshed.",
+      };
+    }
+    return { facets: body, error: "" };
+  } catch (error) {
+    if (error instanceof Error && isAbort(error)) throw error;
+    return {
+      facets: previous,
+      error: "Project options could not be refreshed; showing cached options.",
+    };
+  }
+}
+
 export async function fetchFacets(
   attempt: number,
   signal: AbortSignal,
   load: typeof getJson = getJson,
+  previous: FacetsResponse = EMPTY_FACETS,
 ): Promise<FacetsResponse> {
-  try {
-    const body = await load(facetsUrl(attempt), signal);
-    return isFacetsResponse(body) ? body : EMPTY_FACETS;
-  } catch {
-    return EMPTY_FACETS;
-  }
+  const result = await loadFacets(attempt, signal, previous, load);
+  return result.facets;
 }
 
 function useFacets() {
   const [facets, setFacets] = useState<FacetsResponse>(EMPTY_FACETS);
+  const [facetsError, setFacetsError] = useState("");
+  const latestFacets = useRef<FacetsResponse>(EMPTY_FACETS);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
-    void fetchFacets(attempt, abort.signal).then((body) => {
-      if (!abort.signal.aborted) setFacets(body);
-    });
+    loadFacets(attempt, abort.signal, latestFacets.current)
+      .then((result) => {
+        if (abort.signal.aborted) return;
+        latestFacets.current = result.facets;
+        setFacets(result.facets);
+        setFacetsError(result.error);
+      })
+      .catch((error: Error) => {
+        if (!isAbort(error)) {
+          setFacetsError(
+            "Project options could not be refreshed; showing cached options.",
+          );
+        }
+      });
     return () => abort.abort();
   }, [attempt]);
   const reload = useCallback(() => {
     setAttempt((count) => count + 1);
   }, []);
-  return { facets, reloadFacets: reload };
+  return { facets, facetsError, reloadFacets: reload };
 }
 
 export const REQUEST_TIMEOUT_MS = 120_000;
@@ -195,73 +255,76 @@ export function useAppData(location: Location, filters: Filters) {
   const [loading, setLoading] = useState(true);
   const [viewFailure, setFailure] = useState("");
   const sequence = useRef(0);
+  const pendingCacheBust = useRef(false);
   const { registry, registryFailure, reload: reloadRegistry } = useRegistry();
-  const { facets, reloadFacets } = useFacets();
+  const { facets, facetsError, reloadFacets } = useFacets();
   const failure = visibleFailure(registryFailure, viewFailure);
   const elapsedSeconds = useElapsed(loading);
 
-  const load = useCallback(() => {
-    const abort = new AbortController();
-    const request = ++sequence.current;
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      abort.abort();
-    }, REQUEST_TIMEOUT_MS);
-    setLoading(true);
-    setFailure("");
-    const url = requestUrl(location, filters);
-    if (!url) {
-      clearTimeout(timer);
-      setLoading(false);
-      return () => abort.abort();
-    }
-    getJson(url, abort.signal)
-      .then((body) => {
-        if (location.kind === "view" && !isViewResponse(body))
-          throw new Error("The view response is malformed.");
-        if (request === sequence.current) {
-          setResponse(body as AppResponse);
-          markViewReady();
-        }
-      })
-      .catch((error: Error) => {
-        if (request !== sequence.current) return;
-        if (timedOut) setFailure(TIMEOUT_MESSAGE);
-        else if (!isAbort(error)) setFailure(error.message);
-      })
-      .finally(() => {
+  const load = useCallback(
+    (bustCache = false) => {
+      const abort = new AbortController();
+      const request = ++sequence.current;
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        abort.abort();
+      }, REQUEST_TIMEOUT_MS);
+      const shouldBust = bustCache || pendingCacheBust.current;
+      pendingCacheBust.current = false;
+      setLoading(true);
+      setFailure("");
+      const url = requestUrl(location, filters, shouldBust);
+      if (!url) {
         clearTimeout(timer);
-        if (request === sequence.current) setLoading(false);
-      });
-    return () => abort.abort();
-  }, [filters, location]);
+        setLoading(false);
+        return () => abort.abort();
+      }
+      getJson(url, abort.signal)
+        .then((body) => {
+          if (location.kind === "view" && !isViewResponse(body))
+            throw new Error("The view response is malformed.");
+          if (request === sequence.current) {
+            setResponse(body as AppResponse);
+            markViewReady();
+          }
+        })
+        .catch((error: Error) => {
+          if (request !== sequence.current) return;
+          if (timedOut) setFailure(TIMEOUT_MESSAGE);
+          else if (!isAbort(error)) setFailure(error.message);
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          if (request === sequence.current) setLoading(false);
+        });
+      return () => abort.abort();
+    },
+    [filters, location],
+  );
   useEffect(() => load(), [load]);
 
   const viewResponse = matchingView(location, response, filters);
   const sessionResponse = matchingSession(location, response);
-  const lastGoodView =
-    failure &&
-    !viewResponse &&
-    location.kind === "view" &&
-    response &&
-    "view" in response &&
-    response.view === location.view.id
-      ? response
-      : null;
+  const lastGoodView = fallbackView(location, response, filters, failure);
   const awaiting = loading && !viewResponse && !sessionResponse && !failure;
+  const armCacheBust = useCallback(() => {
+    pendingCacheBust.current = true;
+  }, []);
   const refresh = useCallback(() => {
     reloadRegistry();
     reloadFacets();
-    return load();
+    return load(true);
   }, [reloadRegistry, reloadFacets, load]);
   return {
     registry,
     facets,
+    facetsError,
     loading,
     elapsedSeconds,
     failure,
     refresh,
+    armCacheBust,
     reloadRegistry,
     reloadFacets,
     viewResponse,

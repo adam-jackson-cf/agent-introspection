@@ -119,8 +119,10 @@ CREATE TABLE IF NOT EXISTS introspection.probe_runs
     model_steps UInt32,
     read_edit_ratio Nullable(Float64),
     details_json String,
-    loaded_at DateTime64(3, 'UTC') DEFAULT now64(3)
+    loaded_at DateTime64(3, 'UTC') DEFAULT now64(3),
+    execution_status LowCardinality(String) DEFAULT ''
 )
 ENGINE = ReplacingMergeTree(loaded_at)
 PARTITION BY toYYYYMM(ts)
 ORDER BY (suite_version, probe_id, harness, model, run_id);
+ALTER TABLE introspection.probe_runs ADD COLUMN IF NOT EXISTS execution_status LowCardinality(String) DEFAULT '';

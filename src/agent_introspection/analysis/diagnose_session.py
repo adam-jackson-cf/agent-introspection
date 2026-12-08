@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_introspection import facts
@@ -59,6 +61,102 @@ def _tool_error_entry(call: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _unassigned_call_entry(call: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "ts": str(call.get("ts", "")),
+        "task_id": str(call.get("task_id", "")),
+        "outcome": str(call.get("outcome", "")),
+        **_tool_error_entry(call),
+    }
+
+
+def _parse_ts_seconds(raw: Any) -> float | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    normalized = f"{text[:-1]}+00:00" if text.endswith(("Z", "z")) else text
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).timestamp()
+
+
+@dataclass(frozen=True, slots=True)
+class _TaskWindow:
+    task_id: str
+    start_s: float
+    end_s: float | None
+    next_start_s: float | None
+
+
+def _build_task_windows(task_rows: Sequence[Mapping[str, Any]]) -> list[_TaskWindow]:
+    starts = [_parse_ts_seconds(task.get("start_ts")) for task in task_rows]
+    windows: list[_TaskWindow] = []
+    for idx, task in enumerate(task_rows):
+        start_s = starts[idx]
+        tid = str(task.get("task_id") or "")
+        if not tid or start_s is None:
+            continue
+        end_s = _parse_ts_seconds(task.get("end_ts"))
+        if end_s is None:
+            dur = _sql.as_opt_float(task.get("duration_seconds"))
+            if dur is not None and dur >= 0.0:
+                end_s = start_s + dur
+        next_start_s = next((s for s in starts[idx + 1 :] if s is not None), None)
+        windows.append(
+            _TaskWindow(task_id=tid, start_s=start_s, end_s=end_s, next_start_s=next_start_s)
+        )
+    return windows
+
+
+_FALLBACK_GRACE_SECONDS = 60.0
+
+
+def _match_call_window(call_s: float, windows: Sequence[_TaskWindow]) -> str | None:
+    enclosed = [
+        win for win in windows if win.end_s is not None and win.start_s <= call_s <= win.end_s
+    ]
+    if enclosed:
+        return enclosed[-1].task_id
+    for win in windows:
+        if call_s < win.start_s:
+            continue
+        if win.next_start_s is not None and call_s >= win.next_start_s:
+            continue
+        bound_s = win.end_s if win.end_s is not None else win.start_s
+        if call_s <= bound_s + _FALLBACK_GRACE_SECONDS:
+            return win.task_id
+    return None
+
+
+def _attribute_session_calls(
+    task_rows: Sequence[Mapping[str, Any]],
+    call_rows: Sequence[dict[str, Any]],
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    known_ids = {str(task["task_id"]) for task in task_rows if task.get("task_id")}
+    windows = _build_task_windows(task_rows)
+    calls_by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    unassigned: list[dict[str, Any]] = []
+    for call in call_rows:
+        tid = str(call.get("task_id") or "")
+        if tid in known_ids:
+            calls_by_task[tid].append(call)
+            continue
+        if not tid:
+            call_s = _parse_ts_seconds(call.get("ts"))
+            matched = _match_call_window(call_s, windows) if call_s is not None else None
+            if matched is not None:
+                calls_by_task[matched].append(call)
+                continue
+        unassigned.append(call)
+    return calls_by_task, unassigned
+
+
 def _session_tool_calls(
     run: facts.SqlRunner,
     db: str,
@@ -76,6 +174,7 @@ def _session_tool_calls(
         run,
         f"""
 SELECT
+    toString(ts) AS ts,
     task_id,
     tool,
     tool_family,
@@ -160,6 +259,7 @@ SELECT
     task_id,
     turn_index,
     start_ts,
+    end_ts,
     model,
     effort,
     repo_key,
@@ -192,13 +292,14 @@ FORMAT JSONEachRow
 """,
     )
     call_rows = _session_tool_calls(run, db, h_lit, s_lit, task_rows)
-
-    calls_by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for call in call_rows:
-        calls_by_task[str(call.get("task_id", ""))].append(call)
+    calls_by_task, unassigned_calls = _attribute_session_calls(task_rows, call_rows)
 
     annotated = [
         _session_task_entry(task, calls_by_task.get(str(task["task_id"]), [])) for task in task_rows
+    ]
+    unassigned_phases, unassigned_runs = _compress_phases(unassigned_calls)
+    unassigned_errors = [
+        _tool_error_entry(c) for c in unassigned_calls if str(c.get("outcome")) == "failed"
     ]
     total_dur = sum((t["duration_seconds"] or 0.0) for t in annotated)
     total_wasted = sum((t["post_first_error_s"] or 0.0) for t in annotated)
@@ -217,6 +318,15 @@ FORMAT JSONEachRow
             "frustrated_tasks": sum(1 for t in annotated if t["frustrated"]),
             "cache_cliff_tasks": sum(1 for t in annotated if t["cache_cliff"]),
             "blind_edit_tasks": sum(1 for t in annotated if t["blind_edited_files"] > 0),
+            "unassigned_tool_calls": len(unassigned_calls),
+            "unassigned_tool_errors": len(unassigned_errors),
         },
         "tasks": annotated,
+        "unassigned_tool_calls": {
+            "count": len(unassigned_calls),
+            "phases": unassigned_phases,
+            "phase_runs": unassigned_runs,
+            "tool_errors": unassigned_errors,
+            "calls": [_unassigned_call_entry(c) for c in unassigned_calls],
+        },
     }

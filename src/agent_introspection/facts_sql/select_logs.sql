@@ -73,7 +73,7 @@ WITH
     substringUTF8(resources_string['service.version'], 1, 64) AS service_version,
     substringUTF8(resources_string['host.name'], 1, 128) AS host_name
 SELECT
-    if(resource.`service.name`::String = 'Codex Desktop', 'codex-app-server', resource.`service.name`::String) AS harness,
+    {canonical_log_service} AS harness,
     fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC') AS ts,
     id AS log_id,
     trace_id,

@@ -317,6 +317,7 @@ def test_drift_classifies_all_five_statuses_and_supports_by_effort() -> None:
         {
             "model": "m-step",
             "harness": "claude-code",
+            "effort": "high",
             "window": "baseline",
             "calls": 200,
             "failed_calls": 2,
@@ -326,6 +327,7 @@ def test_drift_classifies_all_five_statuses_and_supports_by_effort() -> None:
         {
             "model": "m-step",
             "harness": "claude-code",
+            "effort": "high",
             "window": "recent",
             "calls": 100,
             "failed_calls": 4,
@@ -389,12 +391,12 @@ def test_drift_classifies_all_five_statuses_and_supports_by_effort() -> None:
         seen_sql.append(sql)
         if "AS task_type," in sql:
             return _jsonl(strata_rows)
-        if "AS day," in sql and "task_diagnostics_snapshot" in sql:
-            return _jsonl(daily_task_rows)
         if "AS day," in sql and "model_calls_snapshot" in sql:
             return ""
         if "model_calls_snapshot" in sql:
             return _jsonl(call_rows)
+        if "AS day," in sql and "task_diagnostics_snapshot" in sql:
+            return _jsonl(daily_task_rows)
         return ""
 
     res = diagnose.drift(
@@ -409,13 +411,16 @@ def test_drift_classifies_all_five_statuses_and_supports_by_effort() -> None:
     assert res["filters"]["bucket"] == "acme-core"
     assert res["filters"]["bucket_class"] == "code_repo"
     task_sqls = [q for q in seen_sql if "task_diagnostics_snapshot" in q]
-    assert len(task_sqls) == 3
+    assert len(task_sqls) == 5
     for query in task_sqls:
         assert "is_structural_clean = 1" in query
         assert "clean_completion" not in query
         assert "project_bucket = 'acme-core'" in query
         assert "bucket_class = 'code_repo'" in query
         assert "NOT IN ('', child_session_id)" not in query
+    call_sqls = [q for q in seen_sql if "model_calls_snapshot" in q]
+    assert len(call_sqls) == 2
+    assert all("ASOF INNER JOIN scoped_tasks" in q and "t.effort AS effort" in q for q in call_sqls)
     mv_sql = next(q for q in task_sqls if "window_total" in q)
     assert "is_subagent = 0" in mv_sql
     assert "codex_spawn_sessions" not in mv_sql
@@ -3669,3 +3674,301 @@ def test_cli_bucket_class_categories_and_include_unattributed(tmp_path: Path) ->
     assert any(
         "bucket_class IN ('eval_sandbox', 'scratch_tmp', 'automated_bot')" in q for q in seen
     )
+
+
+def test_summary_deduplicates_sessions_via_session_ids_with_legacy_fallback() -> None:
+    seen: list[str] = []
+
+    def capture(sql: str) -> str:
+        seen.append(sql)
+        return ""
+
+    diagnose.summary(capture, days=30)
+    rollup_sqls = [q for q in seen if "daily_anchor_rollups" in q and "AS sessions" in q]
+    assert len(rollup_sqls) == 3
+    for query in rollup_sqls:
+        assert "uniqExactArray(" in query
+        assert "session_ids)" in query
+        assert "sumIf(" in query
+        assert "empty(" in query
+        assert "sum(sessions)" not in query
+        assert "sum(r.sessions)" not in query
+
+
+def test_drift_scopes_model_calls_by_bucket_and_effort_without_pooling() -> None:
+    strata_rows = [
+        _stratum("m-one", "claude-code", "baseline", effort="high", tasks=40),
+        _stratum("m-one", "claude-code", "recent", effort="high", tasks=30),
+        _stratum("m-one", "claude-code", "baseline", effort="low", tasks=40),
+        _stratum("m-one", "claude-code", "recent", effort="low", tasks=30),
+    ]
+    call_rows = [
+        {
+            "model": "m-one",
+            "harness": "claude-code",
+            "effort": "high",
+            "window": "baseline",
+            "calls": 100,
+            "failed_calls": 1,
+            "ttft_p50": 0.4,
+            "output_rate": 60.0,
+        },
+        {
+            "model": "m-one",
+            "harness": "claude-code",
+            "effort": "high",
+            "window": "recent",
+            "calls": 100,
+            "failed_calls": 5,
+            "ttft_p50": 1.2,
+            "output_rate": 40.0,
+        },
+        {
+            "model": "m-one",
+            "harness": "claude-code",
+            "effort": "low",
+            "window": "baseline",
+            "calls": 100,
+            "failed_calls": 1,
+            "ttft_p50": 0.3,
+            "output_rate": 80.0,
+        },
+        {
+            "model": "m-one",
+            "harness": "claude-code",
+            "effort": "low",
+            "window": "recent",
+            "calls": 100,
+            "failed_calls": 1,
+            "ttft_p50": 0.3,
+            "output_rate": 80.0,
+        },
+    ]
+    seen: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        seen.append(sql)
+        if "AS task_type," in sql:
+            return _jsonl(strata_rows)
+        if "model_calls_snapshot" in sql and "AS day," not in sql:
+            return _jsonl(call_rows)
+        return ""
+
+    res = diagnose.drift(fake_run, bucket="repo-a", by_effort=True)
+    call_sqls = [q for q in seen if "model_calls_snapshot" in q]
+    assert len(call_sqls) == 2
+    for query in call_sqls:
+        assert "WITH scoped_tasks AS" in query
+        assert "project_bucket = 'repo-a'" in query
+        assert "is_structural_clean = 1" in query
+        assert "ASOF INNER JOIN scoped_tasks AS t" in query
+        assert "t.effort AS effort" in query
+
+    by_effort = {entry["effort"]: entry for entry in res["models"]}
+    assert by_effort["high"]["metrics"]["operational"]["ttft_p50"]["delta"] == pytest.approx(0.8)
+    assert by_effort["low"]["metrics"]["operational"]["ttft_p50"]["delta"] == pytest.approx(0.0)
+
+
+def test_session_attributes_empty_task_id_codex_calls_and_surfaces_unassigned() -> None:
+    tasks = [
+        {
+            "task_id": "turn-1",
+            "turn_index": 1,
+            "start_ts": "2026-11-10 09:00:00",
+            "end_ts": "2026-11-10 09:01:00",
+            "model": "gpt-5.4",
+            "effort": "high",
+            "duration_seconds": 60.0,
+            "cost_usd": 0.1,
+            "edited_code": 1,
+            "verified_after_last_edit": 1,
+        },
+        {
+            "task_id": "turn-2",
+            "turn_index": 2,
+            "start_ts": "2026-11-10 09:05:00",
+            "end_ts": "2026-11-10 09:06:00",
+            "model": "gpt-5.4",
+            "effort": "high",
+            "duration_seconds": 60.0,
+            "cost_usd": 0.2,
+            "edited_code": 0,
+        },
+    ]
+    calls: list[dict[str, Any]] = [
+        # Before first task -> remains unassigned!
+        {
+            "ts": "2026-11-10 08:59:30",
+            "task_id": "",
+            "tool": "shell",
+            "action_kind": "verify",
+            "outcome": "failed",
+            "command_head": "pytest",
+            "error_category": "test_or_lint",
+            "exit_code": 1,
+        },
+        # Empty task_id inside turn-1 [09:00:00, 09:01:00] -> attributed to turn-1
+        {
+            "ts": "2026-11-10 09:00:30",
+            "task_id": "",
+            "tool": "shell",
+            "action_kind": "mutate_edit",
+            "outcome": "succeeded",
+        },
+        # Empty task_id between turn-1 end and turn-2 start -> matches Dashboard window
+        {
+            "ts": "2026-11-10 09:02:00",
+            "task_id": "",
+            "tool": "shell",
+            "action_kind": "verify",
+            "outcome": "failed",
+            "command_head": "ruff",
+            "error_category": "test_or_lint",
+            "exit_code": 1,
+        },
+        # Empty task_id during turn-2 -> attributed to turn-2
+        {
+            "ts": "2026-11-10 09:05:20",
+            "task_id": "",
+            "tool": "shell",
+            "action_kind": "explore_read",
+            "outcome": "succeeded",
+        },
+        # Empty task_id hours after final turn ended -> must stay unassigned (not attached!)
+        {
+            "ts": "2026-11-10 12:30:00",
+            "task_id": "",
+            "tool": "shell",
+            "action_kind": "verify",
+            "outcome": "failed",
+            "command_head": "mypy",
+            "error_category": "build_compile",
+            "exit_code": 1,
+        },
+        # Empty task_id >60s after turn-1 ended (before turn-2) -> stays unassigned
+        {
+            "ts": "2026-11-10 09:03:30",
+            "task_id": "",
+            "tool": "shell",
+            "action_kind": "explore_read",
+            "outcome": "succeeded",
+        },
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "task_diagnostics_snapshot" in sql:
+            return _jsonl(tasks)
+        if "tool_calls_snapshot" in sql:
+            return _jsonl(calls)
+        return ""
+
+    out = diagnose.session(fake_run, harness="codex-app-server", session_id="codex-sess-1")
+    assert out["tasks"][0]["phases"] == "edit(1) -> verify:fail(1)"
+    assert len(out["tasks"][0]["tool_errors"]) == 1
+    assert out["tasks"][0]["tool_errors"][0]["command_head"] == "ruff"
+    assert out["tasks"][1]["phases"] == "explore(1)"
+    assert out["summary"]["unassigned_tool_calls"] == 3
+    assert out["summary"]["unassigned_tool_errors"] == 2
+    assert out["unassigned_tool_calls"]["count"] == 3
+    assert [e["command_head"] for e in out["unassigned_tool_calls"]["tool_errors"]] == [
+        "pytest",
+        "mypy",
+    ]
+
+
+def test_extract_canonicalizes_date_only_bounds_identically_for_git_and_telemetry(
+    tmp_path: Path,
+) -> None:
+    repo_dir = tmp_path / "bounds-repo"
+    repo_dir.mkdir()
+    captured_git: dict[str, str | None] = {}
+    captured_ae18: dict[str, str | None] = {}
+    captured_sql: list[str] = []
+
+    def fake_git(  # noqa: PLR0913
+        repo_path: Path,
+        project_bucket: str,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        session_windows: Any = (),
+        max_commits: int = 200,
+    ) -> dict[str, Any]:
+        del repo_path, session_windows, max_commits
+        captured_git["since"] = since
+        captured_git["until"] = until
+        return {
+            "project_bucket": project_bucket,
+            "commit_count": 0,
+            "cochange_edges": 0,
+            "commits": [],
+            "symbol_deltas": [],
+            "test_deltas": [],
+        }
+
+    def fake_ae18(
+        repo_path: Path,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        project_bucket: str = "",
+    ) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+        del repo_path, project_bucket
+        captured_ae18["since"] = since
+        captured_ae18["until"] = until
+        return ((), ())
+
+    def fake_ch(sql: str) -> str:
+        captured_sql.append(sql)
+        return ""
+
+    out = study.extract(
+        repo_dir,
+        bucket="bounds-repo",
+        since="2026-03-01",
+        until="2026-03-31",
+        run=fake_ch,
+        deps=study.ExtractDeps(git_extractor=fake_git, ae18_extractor=fake_ae18, home_dir=tmp_path),
+    )
+    assert out["window"]["since"] == "2026-03-01T00:00:00Z"
+    assert out["window"]["until"] == "2026-03-31T23:59:59Z"
+    assert out["fault_linkage"]["observation_cutoff"] == "2026-03-31T23:59:59Z"
+    assert captured_git == {"since": "2026-03-01T00:00:00Z", "until": "2026-03-31T23:59:59Z"}
+    assert captured_ae18 == {"since": "2026-03-01T00:00:00Z", "until": "2026-03-31T23:59:59Z"}
+    assert any("2026-03-01T00:00:00Z" in q and "2026-03-31T23:59:59Z" in q for q in captured_sql)
+
+    with pytest.raises(ValueError, match="ISO-8601"):
+        study.extract(repo_dir, since="yesterday")
+    with pytest.raises(ValueError, match="less than or equal"):
+        study.extract(repo_dir, since="2026-03-31", until="2026-03-01")
+
+
+def test_git_extract_and_scope_pass_canonical_utc_bounds_to_git_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from agent_introspection.analysis import git_extract, scope_ae18
+
+    git_calls: list[list[str]] = []
+
+    def fake_run_git(_repo: Path, args: Any) -> Any:
+        git_calls.append(list(args))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(git_extract, "_run_git", fake_run_git)
+    monkeypatch.setattr(scope_ae18, "_run_git", fake_run_git)
+
+    git_extract._list_commit_headers(
+        tmp_path, since="2026-03-01", until="2026-03-31", max_commits=50
+    )
+    assert "--since=2026-03-01T00:00:00Z" in git_calls[-1]
+    assert "--until=2026-03-31T23:59:59Z" in git_calls[-1]
+
+    git_calls.clear()
+    scope_ae18.extract_ae18_timeline(tmp_path, since="2026-03-01", until="2026-03-31")
+    assert any(
+        "--since=2026-03-01T00:00:00Z" in call and "--until=2026-03-31T23:59:59Z" in call
+        for call in git_calls
+    )
+    assert any("--until=2026-03-31T23:59:59Z" in call and "-1" in call for call in git_calls)

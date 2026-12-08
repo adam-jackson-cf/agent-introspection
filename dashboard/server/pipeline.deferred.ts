@@ -275,7 +275,7 @@ beforeAll(async () => {
   ]
     .map(
       ([session, when, input]) =>
-        `('codex_exec', '${session}', toDateTime64('${when}', 9, 'UTC'), ${input}, 0, 0, 1)`,
+        `('codex_exec', '${session}', 'm', toDateTime64('${when}', 9, 'UTC'), ${input}, 0, 0, 1)`,
     )
     .join(", ");
   const spawnedFromAlphaTask = [
@@ -291,7 +291,7 @@ beforeAll(async () => {
     `CREATE DATABASE ${DB}`,
     `CREATE TABLE ${DB}.harnesses ENGINE = Memory AS SELECT 'codex_exec' AS harness, toUInt8(1) AS enabled`,
     `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64), input_tokens UInt64, output_tokens Nullable(Float64), cached_input UInt64, is_clean_interactive UInt8', ${diagnostics})`,
-    `CREATE TABLE ${DB}.usage_events_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, ts DateTime64(9, \\'UTC\\'), input_tokens UInt64, cached_input UInt64, cache_creation_input Nullable(UInt64), output_tokens UInt64', ${usage})`,
+    `CREATE TABLE ${DB}.usage_events_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, model String, ts DateTime64(9, \\'UTC\\'), input_tokens UInt64, cached_input UInt64, cache_creation_input Nullable(UInt64), output_tokens UInt64', ${usage})`,
     `CREATE TABLE ${DB}.codex_spawn_sessions ENGINE = Memory AS SELECT * FROM values('harness String, child_session_id String, parent_session_id String, spawn_ts DateTime64(9, \\'UTC\\')', ${spawnedFromAlphaTask})`,
   ])
     await clickhouse(sql);

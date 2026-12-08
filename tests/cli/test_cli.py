@@ -187,3 +187,29 @@ def test_facts_refresh_refreshes_one_named_refresher(
         main(["--config", config, "facts", "refresh", "nope"], machine=machine)
     assert unknown.value.code == EXIT_VALIDATION
     assert len(ran) == 2
+
+
+def test_facts_backfill_counts_only_requested_window() -> None:
+    from datetime import UTC, datetime
+
+    count_queries: list[str] = []
+
+    def run(sql: str) -> str:
+        if sql.startswith("SELECT count() FROM introspection."):
+            count_queries.append(sql)
+            return "0\n"
+        return ""
+
+    result = facts.backfill(run, days=2, now=datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC))
+    assert result["rows"] == {"spans": 0, "logs": 0, "hook_events": 0}
+    assert len(count_queries) == 3
+    for query in count_queries:
+        assert "2026-12-06 00:00:00" in query
+        assert "2026-12-08 12:00:00" in query
+    assert "ts >= toDateTime64('2026-12-06 00:00:00', 9, 'UTC')" in count_queries[0]
+    assert "ts >= toDateTime64('2026-12-06 00:00:00', 9, 'UTC')" in count_queries[1]
+    assert (
+        "observed_timestamp >= toUInt64(toUnixTimestamp64Nano("
+        "toDateTime64('2026-12-06 00:00:00', 9, 'UTC')))"
+    ) in count_queries[2]
+    assert "WHERE occurred_at >=" not in count_queries[2]

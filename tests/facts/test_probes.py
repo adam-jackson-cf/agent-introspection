@@ -532,7 +532,7 @@ def test_subprocess_executor_success_timeout_and_missing_binary(tmp_path: Path) 
         run_process=missing_runner, clock=_fake_clock(5.0, 5.1)
     )
     errored = missing_exec(probe, tmp_path, "oh-my-pi", "", "")
-    assert errored.status == "error"
+    assert errored.status == "missing_binary"
     assert errored.exit_code == 127
 
 
@@ -599,17 +599,21 @@ def test_run_probes_dry_run_and_live_storage_matches_ddl_and_privacy(tmp_path: P
     )
     assert live["dry_run"] is False
     assert live["stored"] == 1
+    assert live["completed_count"] == 1
+    assert live["timeout_count"] == 0
+    assert live["error_count"] == 0
     assert live["passed_count"] == 1
     assert live["proactive_passed_count"] == 1
-    assert len(ch.statements) == 1
-    insert_sql = ch.statements[0]
+    assert len(ch.statements) == 2
+    assert ch.statements[0] == probes.ENSURE_PROBE_SCHEMA_SQL
+    insert_sql = ch.statements[1]
     assert insert_sql.startswith("INSERT INTO introspection.probe_runs")
 
     stored_rows = _parse_inserted_probe_rows(insert_sql)
     assert len(stored_rows) == 1
     row = stored_rows[0]
 
-    # Verify inserted columns exactly match introspection.probe_runs DDL (excluding loaded_at)
+    # Verify inserted columns exactly match introspection.probe_runs DDL + execution_status
     ddl = Path("src/agent_introspection/facts_sql/001_tables.sql").read_text(encoding="utf-8")
     table_block = ddl.split("CREATE TABLE IF NOT EXISTS introspection.probe_runs", 1)[1].split(
         "ENGINE =", 1
@@ -619,7 +623,8 @@ def test_run_probes_dry_run_and_live_storage_matches_ddl_and_privacy(tmp_path: P
         for line in table_block.splitlines()
         if (match := re.match(r"^\s+([a-z_]+)\s+", line)) is not None
     } - {"loaded_at"}
-    assert set(row) == ddl_columns
+    assert set(row) == ddl_columns | {"execution_status"}
+    assert row["execution_status"] == "completed"
 
     assert row["probe_id"] == "proactive_sibling_bug"
     assert row["suite_version"] == "probe-suite/1"
@@ -701,7 +706,7 @@ def test_history_computes_metrics_and_recent_vs_baseline_deltas() -> None:
     assert "FROM introspection.probe_runs FINAL" in query
     assert "INTERVAL 90 DAY" in query
     assert "harness = 'claude-code'" in query
-    assert "model = 'claude-opus-4-6'" in query
+    assert f"{probes.EFFECTIVE_MODEL_SQL} = 'claude-opus-4-6'" in query
 
     assert summary["total_runs"] == 12
     assert summary["recent_days"] == 7
@@ -736,6 +741,97 @@ def test_history_computes_metrics_and_recent_vs_baseline_deltas() -> None:
 
     with pytest.raises(ValueError, match="days must be between"):
         probes.history(empty_ch, days=0)
+
+
+def test_probe_execution_errors_and_timeouts_never_pass_and_separate_in_history(
+    tmp_path: Path,
+) -> None:
+    ch = _FakeClickHouse()
+
+    def missing_binary_exec(
+        probe: probe_fixtures.ProbeSpec,
+        workspace: Path,
+        harness: str,
+        model: str,
+        effort: str,
+    ) -> probes.ExecutionTelemetry:
+        # Even if workspace files were somehow fixed, missing_binary must never pass
+        return probes.ExecutionTelemetry(
+            duration_seconds=0.1,
+            exit_code=127,
+            status="missing_binary",
+            model=model,
+            response_model="claude-sonnet-4-6",
+            effort=effort,
+        )
+
+    run_result = probes.run_probes(
+        probes.ProbeRunConfig(harness="claude-code", model="", probe_id="proactive_sibling_bug"),
+        executor=missing_binary_exec,
+        run_sql=ch,
+        workspace_root=tmp_path,
+    )
+    assert run_result["completed_count"] == 0
+    assert run_result["error_count"] == 1
+    assert run_result["passed_count"] == 0
+    item = run_result["results"][0]
+    assert item["execution_status"] == "missing_binary"
+    assert item["effective_model"] == "claude-sonnet-4-6"
+    assert item["passed"] is False
+    stored = _parse_inserted_probe_rows(ch.statements[1])[0]
+    assert stored["execution_status"] == "missing_binary"
+    assert stored["passed"] == 0
+    assert stored["model"] == ""
+    assert stored["response_model"] == "claude-sonnet-4-6"
+
+    hist_ch = _FakeClickHouse([
+        {
+            "probe_id": "proactive_sibling_bug",
+            "runs": 5,
+            "completed_runs": 2,
+            "timeout_runs": 1,
+            "error_runs": 2,
+            "effective_models": ["claude-sonnet-4-6"],
+            "pass_rate": 1.0,
+            "proactive_pass_rate": 0.5,
+            "median_duration_seconds": 1.5,
+            "median_reasoning_tokens": 100.0,
+            "median_score": 0.8,
+            "last_run_ts": "2026-12-08 12:00:00.000",
+            "recent_runs": 2,
+            "recent_pass_rate": 1.0,
+            "recent_proactive_pass_rate": 0.5,
+            "recent_median_score": 0.8,
+            "recent_median_duration_seconds": 1.5,
+            "recent_median_reasoning_tokens": 100.0,
+            "baseline_runs": 0,
+        },
+        {
+            "probe_id": "anti_ghost_completion",
+            "runs": 3,
+            "completed_runs": 0,
+            "timeout_runs": 2,
+            "error_runs": 1,
+            "effective_models": ["claude-sonnet-4-6"],
+            "pass_rate": float("nan"),
+            "proactive_pass_rate": float("nan"),
+            "median_duration_seconds": None,
+            "median_reasoning_tokens": None,
+            "median_score": None,
+            "last_run_ts": "2026-12-08 12:05:00.000",
+            "recent_runs": 0,
+            "baseline_runs": 0,
+        },
+    ])
+    summary = probes.history(hist_ch, days=30, model="claude-sonnet-4-6")
+    assert summary["total_runs"] == 8
+    assert summary["completed_runs"] == 2
+    assert summary["timeout_runs"] == 3
+    assert summary["error_runs"] == 3
+    assert summary["overall_pass_rate"] == pytest.approx(1.0)
+    assert summary["probes"][0]["effective_models"] == ["claude-sonnet-4-6"]
+    assert summary["probes"][1]["pass_rate"] is None
+    assert summary["probes"][1]["median_score"] is None
 
 
 # ---------------------------------------------------------------------------

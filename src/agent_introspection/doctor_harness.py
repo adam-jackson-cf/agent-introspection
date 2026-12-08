@@ -17,6 +17,11 @@ from urllib.parse import urlsplit
 
 from agent_introspection import config_writers, facts, preflight, profiles
 from agent_introspection.config import AppConfig, default_config_path
+from agent_introspection.facts_registry import (
+    canonical_service_name,
+    canonical_service_sql,
+    service_names_with_aliases,
+)
 from agent_introspection.json_types import JsonMapping
 
 STATUSES: Final = ("pass", "warn", "fail", "off", "info")
@@ -69,10 +74,10 @@ _SHOWN_CHARACTERS = 60
 _TELEMETRY_SQL = (
     "SELECT source, service, countIf(ts > now() - INTERVAL 1 DAY) AS rows_24h, "
     "toUnixTimestamp(max(ts)) AS last_seen FROM ("
-    "SELECT 'spans' AS source, serviceName AS service, toDateTime(timestamp) AS ts "
+    "SELECT 'spans' AS source, {span_service} AS service, toDateTime(timestamp) AS ts "
     "FROM {spans} WHERE serviceName IN ({services}) "
     "AND timestamp > now() - INTERVAL {days} DAY "
-    "UNION ALL SELECT 'logs' AS source, resource.`service.name`::String AS service, "
+    "UNION ALL SELECT 'logs' AS source, {log_service} AS service, "
     "toDateTime(intDiv(timestamp, 1000000000)) AS ts "
     "FROM {logs} WHERE resource.`service.name`::String IN ({services}) "
     "AND timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL {days} DAY)) * 1000000000"
@@ -110,7 +115,7 @@ _DIVERGENCE_SQL = (
     "FORMAT JSONEachRow"
 )
 _HOST_RESOURCE_SQL = (
-    "SELECT serviceName AS service, count() AS total_spans, "
+    "SELECT {span_service} AS service, count() AS total_spans, "
     "countIf(resources_string['host.name'] != '') AS with_host "
     "FROM {spans} WHERE serviceName IN ({services}) "
     "AND timestamp > now() - INTERVAL 1 DAY "
@@ -264,7 +269,9 @@ def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def binary_check(profile: profiles.Profile, probes: HarnessProbes) -> Check:
+def binary_check(
+    profile: profiles.Profile, probes: HarnessProbes, config_path: Path | None = None
+) -> Check:
     found = probes.which(profile.binary)
     if found is None:
         return check(
@@ -294,8 +301,8 @@ def binary_check(profile: profiles.Profile, probes: HarnessProbes) -> Check:
             "binary",
             "info",
             f"{profile.binary} {version} is newer than the verified {verified}",
-            "run `agent-introspection doctor --drift` to check its telemetry still matches "
-            "the saved fingerprints",
+            f"run `{cli_command('doctor --drift', config_path)}` to check its telemetry still "
+            "matches the saved fingerprints",
             version=version,
         )
     return check(
@@ -339,7 +346,10 @@ def load_files(profile: profiles.Profile, context: HarnessContext) -> list[Loade
 
 
 def files_check(
-    profile: profiles.Profile, files: Sequence[LoadedFile], probes: HarnessProbes
+    profile: profiles.Profile,
+    files: Sequence[LoadedFile],
+    probes: HarnessProbes,
+    config_path: Path | None = None,
 ) -> Check:
     found = [shown_path(item.path, probes.home) for item in files if not item.error]
     broken = [
@@ -368,7 +378,7 @@ def files_check(
             "config_files",
             "fail",
             f"no file {'; '.join(absent)}",
-            f"agent-introspection harness configure {profile.key}",
+            cli_command(f"harness configure {profile.key}", config_path),
             files=found,
         )
     return check("config_files", "pass", f"read {', '.join(found)}", files=found)
@@ -413,11 +423,16 @@ def _settings_detail(results: Sequence[Mapping[str, str]]) -> str:
     return "; ".join(parts) or "no managed export settings"
 
 
-def _configure_fix(profile: profiles.Profile, item: LoadedFile, probes: HarnessProbes) -> str:
+def _configure_fix(
+    profile: profiles.Profile,
+    item: LoadedFile,
+    probes: HarnessProbes,
+    config_path: Path | None = None,
+) -> str:
     root = (
         f" --root {shell_path(item.path.parent, probes.home)}" if item.spec.roots == "each" else ""
     )
-    return f"agent-introspection harness configure {profile.key}{root}"
+    return cli_command(f"harness configure {profile.key}{root}", config_path)
 
 
 def export_check(profile: profiles.Profile, item: LoadedFile, context: HarnessContext) -> Check:
@@ -434,7 +449,9 @@ def export_check(profile: profiles.Profile, item: LoadedFile, context: HarnessCo
         "export_settings",
         status,
         where + _settings_detail(results),
-        "" if status == "pass" else _configure_fix(profile, item, context.probes),
+        ""
+        if status == "pass"
+        else _configure_fix(profile, item, context.probes, context.config_path),
         path=path,
         settings=results,
     )
@@ -510,14 +527,32 @@ def _prompt_state(prompt_files: Sequence[_PromptFile]) -> str:
 
 
 def _prompt_configure(
-    profile: profiles.Profile, prompt_files: Sequence[_PromptFile], home: Path
+    profile: profiles.Profile,
+    prompt_files: Sequence[_PromptFile],
+    home: Path,
+    config_path: Path | None = None,
 ) -> str:
     roots = "".join(
         f" --root {shell_path(prompt_file.item.path.parent, home)}"
         for prompt_file in prompt_files
         if prompt_file.differing and prompt_file.item.spec.roots == "each"
     )
-    return f"`agent-introspection harness configure {profile.key} --prompt-export{roots}`"
+    return (
+        f"`{cli_command(f'harness configure {profile.key} --prompt-export{roots}', config_path)}`"
+    )
+
+
+def _prompt_export_enabled(
+    profile: profiles.Profile, files: Sequence[LoadedFile], context: HarnessContext
+) -> bool:
+    rendering = profiles.export_context(profile, context.config.collector_endpoint)
+    prompt_files = _prompt_files(profile, files, rendering)
+    if prompt_files and _prompt_state(prompt_files) != "off":
+        return True
+    return (
+        profile.hook_adapter == "omp"
+        and context.probes.environ.get("AGENT_INTROSPECTION_OMP_PROMPT_EXPORT") == "1"
+    )
 
 
 def prompt_check(
@@ -533,7 +568,7 @@ def prompt_check(
     home = context.probes.home
     differing = [row for prompt_file in prompt_files for row in prompt_file.differing]
     detail = "; ".join(row.describe(home) for row in differing)
-    configure = _prompt_configure(profile, prompt_files, home)
+    configure = _prompt_configure(profile, prompt_files, home, context.config_path)
     writes = ", ".join(
         dict.fromkeys(f"{row.setting.key} to {shown_value(row.wanted)}" for row in differing)
     )
@@ -594,8 +629,10 @@ def _runs_shim(entries: object, matcher: str | None, command: str) -> bool:
     )
 
 
-def claude_hooks_check(files: Sequence[LoadedFile], home: Path) -> Check:
-    fix = "`agent-introspection harness configure claude-code` (with --dry-run first)"
+def claude_hooks_check(
+    files: Sequence[LoadedFile], home: Path, config_path: Path | None = None
+) -> Check:
+    fix = f"`{cli_command('harness configure claude-code', config_path)}` (with --dry-run first)"
     settings = next((item for item in files if item.spec.format == "json" and not item.error), None)
     if settings is None:
         return check("activity_hooks", "fail", "no readable settings.json to hold the hooks", fix)
@@ -620,9 +657,10 @@ def claude_hooks_check(files: Sequence[LoadedFile], home: Path) -> Check:
     )
 
 
-def omp_plugin_check(home: Path) -> Check:
+def omp_plugin_check(home: Path, config_path: Path | None = None) -> Check:
     managed = home / MANAGED_RUNTIME / "omp"
-    fix = "`agent-introspection harness configure omp` (with --dry-run first)"
+    cmd = cli_command("harness configure omp", config_path)
+    fix = f"`{cmd}` (with --dry-run first)"
     link = home / OMP_PLUGIN_LINK
     if not link.exists():
         problem = "is a broken link" if link.is_symlink() else "does not exist"
@@ -648,7 +686,7 @@ def omp_plugin_check(home: Path) -> Check:
             "activity_hooks",
             "warn",
             f"the plugin is out of date: {', '.join(stale)} differ from what this CLI ships",
-            "`agent-introspection harness configure omp` updates it",
+            f"`{cmd}` updates it",
         )
     return check("activity_hooks", "pass", f"the omp plugin links {shown_path(managed, home)}")
 
@@ -660,6 +698,16 @@ def pointed_config(config_path: Path | None) -> str | None:
     return None if selected == default_config_path().resolve(strict=False) else str(selected)
 
 
+def cli_command(subcommand: str, config_path: Path | None = None) -> str:
+    selected = pointed_config(config_path)
+    prefix = (
+        f"agent-introspection --config {shlex.quote(selected)}"
+        if selected
+        else "agent-introspection"
+    )
+    return f"{prefix} {subcommand}"
+
+
 def pointer_check(home: Path, profile_key: str, config_path: Path | None) -> Check:
     pointer = home / MANAGED_RUNTIME / CONFIG_POINTER
     read = pointer.read_text("utf-8").strip() if pointer.is_file() else None
@@ -667,18 +715,18 @@ def pointer_check(home: Path, profile_key: str, config_path: Path | None) -> Che
     if read == expected:
         shown = read or f"the default {shown_path(default_config_path(), home)}"
         return check("hook_config", "pass", f"the hooks read {shown}")
-    selected = f" --config {expected}" if expected else ""
     return check(
         "hook_config",
         "warn",
         f"the hooks read {read or 'the default config'}, not the one doctor checked",
-        f"`agent-introspection{selected} harness configure {profile_key}` points them at it",
+        f"`{cli_command(f'harness configure {profile_key}', config_path)}` points them at it",
     )
 
 
-def shim_check(home: Path, profile_key: str) -> Check:
+def shim_check(home: Path, profile_key: str, config_path: Path | None = None) -> Check:
     shim = home / MANAGED_RUNTIME / SHIM
-    fix = f"`agent-introspection harness configure {profile_key}` installs it"
+    cmd = cli_command(f"harness configure {profile_key}", config_path)
+    fix = f"`{cmd}` installs it"
     if not shim.is_file():
         return check("activity_shim", "fail", f"{shown_path(shim, home)} does not exist", fix)
     if not os.access(shim, os.X_OK):
@@ -689,7 +737,7 @@ def shim_check(home: Path, profile_key: str) -> Check:
             "activity_shim",
             "warn",
             f"{shown_path(shim, home)} differs from the shim this CLI ships",
-            f"`agent-introspection harness configure {profile_key}` updates it",
+            f"`{cmd}` updates it",
         )
     return check("activity_shim", "pass", f"{shown_path(shim, home)} is executable and current")
 
@@ -788,15 +836,15 @@ def hook_checks(
     config_path: Path | None = None,
 ) -> list[Check]:
     adapters: dict[str | None, Callable[[], Check]] = {
-        "claude-code": partial(claude_hooks_check, files, home),
-        "omp": partial(omp_plugin_check, home),
+        "claude-code": partial(claude_hooks_check, files, home, config_path),
+        "omp": partial(omp_plugin_check, home, config_path),
     }
     hooks = adapters.get(profile.hook_adapter)
     if hooks is None:
         return []
     return [
         *guarded("activity_hooks", hooks),
-        *guarded("activity_shim", partial(shim_check, home, profile.key)),
+        *guarded("activity_shim", partial(shim_check, home, profile.key, config_path)),
         *guarded("hook_config", partial(pointer_check, home, profile.key, config_path)),
     ]
 
@@ -805,18 +853,22 @@ def telemetry_counts(run: facts.SqlRunner, services: Sequence[str]) -> dict[str,
     counts = {service: {"spans": 0, "logs": 0, "last_seen": 0} for service in services}
     if not services:
         return counts
+    raw_services = service_names_with_aliases(services)
     output = run(
         _TELEMETRY_SQL.format(
             spans=".".join(preflight.SPAN_TABLE),
             logs=".".join(preflight.LOG_TABLE),
-            services=", ".join(map(facts.sql_string, services)),
+            span_service=canonical_service_sql("serviceName"),
+            log_service=canonical_service_sql("resource.`service.name`::String"),
+            services=", ".join(map(facts.sql_string, raw_services)),
             days=LAST_SEEN_DAYS,
         )
     )
     for row in map(json.loads, filter(None, output.splitlines())):
-        entry = counts.get(str(row["service"]))
+        canonical = canonical_service_name(str(row["service"]))
+        entry = counts.get(canonical)
         if entry is not None and row["source"] in ("spans", "logs"):
-            entry[str(row["source"])] = int(row["rows_24h"])
+            entry[str(row["source"])] += int(row["rows_24h"])
             entry["last_seen"] = max(entry["last_seen"], int(row["last_seen"]))
     return counts
 
@@ -886,21 +938,29 @@ def host_resource_counts(
     counts = {service: {"total_spans": 0, "with_host": 0} for service in services}
     if not services:
         return counts
+    raw_services = service_names_with_aliases(services)
     output = run(
         _HOST_RESOURCE_SQL.format(
             spans=".".join(preflight.SPAN_TABLE),
-            services=", ".join(map(facts.sql_string, services)),
+            span_service=canonical_service_sql("serviceName"),
+            services=", ".join(map(facts.sql_string, raw_services)),
         )
     )
     for row in map(json.loads, filter(None, output.splitlines())):
-        entry = counts.get(str(row.get("service", "")))
+        canonical = canonical_service_name(str(row.get("service", "")))
+        entry = counts.get(canonical)
         if entry is not None:
-            entry["total_spans"] = int(row.get("total_spans", 0))
-            entry["with_host"] = int(row.get("with_host", 0))
+            entry["total_spans"] += int(row.get("total_spans", 0))
+            entry["with_host"] += int(row.get("with_host", 0))
     return counts
 
 
-def _omp_divergence_check(div: Mapping[str, int]) -> Check:
+def _omp_divergence_check(
+    div: Mapping[str, int],
+    *,
+    prompt_export_enabled: bool = True,
+    config_path: Path | None = None,
+) -> Check:
     spans = div.get("omp_spans", 0)
     hooks_n = div.get("omp_hooks", 0)
     prompts = div.get("omp_prompts", 0)
@@ -910,11 +970,17 @@ def _omp_divergence_check(div: Mapping[str, int]) -> Check:
             "warn",
             f"oh-my-pi emitted {spans} spans in 24 h but 0 hook events",
             "check the omp activity plugin link and rerun "
-            "`agent-introspection harness configure omp`",
+            f"`{cli_command('harness configure omp', config_path)}`",
             spans_24h=spans,
             hooks_24h=hooks_n,
         )
     if spans > 0 and prompts == 0:
+        if not prompt_export_enabled:
+            return check(
+                "hook_otel_parity",
+                "pass",
+                f"24 h: {spans} spans, {hooks_n} hooks (prompt export off)",
+            )
         return check(
             "hook_otel_parity",
             "warn",
@@ -932,7 +998,7 @@ def _omp_divergence_check(div: Mapping[str, int]) -> Check:
     )
 
 
-def _claude_divergence_check(div: Mapping[str, int]) -> Check:
+def _claude_divergence_check(div: Mapping[str, int], *, config_path: Path | None = None) -> Check:
     spans = div.get("cc_spans", 0)
     hooks_n = div.get("cc_hooks", 0)
     hook_only = div.get("cc_hook_only_sessions", 0)
@@ -949,14 +1015,19 @@ def _claude_divergence_check(div: Mapping[str, int]) -> Check:
             "hook_otel_parity",
             "warn",
             f"claude-code emitted {spans} spans in 24 h but 0 hook events",
-            "run `agent-introspection harness configure claude-code`",
+            f"run `{cli_command('harness configure claude-code', config_path)}`",
             spans_24h=spans,
             hooks_24h=hooks_n,
         )
     return check("hook_otel_parity", "pass", f"24 h: {spans} spans, {hooks_n} hooks")
 
 
-def hook_divergence_check(profile: profiles.Profile, context: HarnessContext) -> list[Check]:
+def hook_divergence_check(
+    profile: profiles.Profile,
+    context: HarnessContext,
+    *,
+    prompt_export_enabled: bool = True,
+) -> list[Check]:
     if profile.hook_adapter not in ("omp", "claude-code"):
         return []
     telemetry = context.telemetry
@@ -970,13 +1041,19 @@ def hook_divergence_check(profile: profiles.Profile, context: HarnessContext) ->
                 "hook_otel_parity",
                 "warn",
                 f"not checked: telemetry query failed ({telemetry.divergence_error})",
-                "run `agent-introspection facts install` or check ClickHouse health, "
-                "then rerun doctor",
+                f"run `{cli_command('facts install', context.config_path)}` or check ClickHouse "
+                "health, then rerun doctor",
             )
         ]
     if profile.hook_adapter == "omp":
-        return [_omp_divergence_check(telemetry.divergence)]
-    return [_claude_divergence_check(telemetry.divergence)]
+        return [
+            _omp_divergence_check(
+                telemetry.divergence,
+                prompt_export_enabled=prompt_export_enabled,
+                config_path=context.config_path,
+            )
+        ]
+    return [_claude_divergence_check(telemetry.divergence, config_path=context.config_path)]
 
 
 def otel_host_resource_check(profile: profiles.Profile, context: HarnessContext) -> Check:
@@ -1016,11 +1093,15 @@ def harness_checks(profile: profiles.Profile, context: HarnessContext) -> list[C
 
     def config_files() -> Check:
         files.extend(load_files(profile, context))
-        return files_check(profile, files, context.probes)
+        return files_check(profile, files, context.probes, context.config_path)
 
     home = context.probes.home
     return [
-        *guarded("binary", lambda: binary_check(profile, context.probes), harness=profile.key),
+        *guarded(
+            "binary",
+            lambda: binary_check(profile, context.probes, context.config_path),
+            harness=profile.key,
+        ),
         *guarded("config_files", config_files, harness=profile.key),
         *guarded(
             "export_settings", lambda: export_checks(profile, files, context), harness=profile.key
@@ -1042,7 +1123,11 @@ def harness_checks(profile: profiles.Profile, context: HarnessContext) -> list[C
         *guarded("telemetry", lambda: telemetry_check(profile, context), harness=profile.key),
         *guarded(
             "hook_otel_parity",
-            lambda: hook_divergence_check(profile, context),
+            lambda: hook_divergence_check(
+                profile,
+                context,
+                prompt_export_enabled=_prompt_export_enabled(profile, files, context),
+            ),
             harness=profile.key,
         ),
         *guarded(

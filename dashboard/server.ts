@@ -14,6 +14,7 @@ import {
   type BucketClassFacet,
   type BucketClassFilter,
   type BucketFacet,
+  type DatasetStatus,
   type FacetsResponse,
   type Filters,
   type Registry,
@@ -50,12 +51,14 @@ import {
   type Unrouted,
 } from "./server/pipeline";
 import {
+  applyAe19ToViewData,
   buildOverviewVerdict,
   buildThemeVerdict,
   FACET_QUERIES,
   MIN_RATE_N,
   SESSION_CALLS_PAGE_QUERIES,
   SESSION_PAGE_SIZE,
+  SESSION_PREDATES_SNAPSHOT_QUERY,
   SESSION_QUERIES,
   SESSION_SIGNALS_PAGE_QUERIES,
   viewQueriesFor,
@@ -248,21 +251,31 @@ function maxRangeDaysFor(
     : RAW_MAX_RANGE_DAYS;
 }
 
+function validateUtcBounds(start: string, end: string): Response | null {
+  if (!UTC.test(start) || !UTC.test(end))
+    return badRequest("start and end must be RFC 3339 UTC timestamps");
+  const rawStartMs = Date.parse(start);
+  const rawEndMs = Date.parse(end);
+  if (!Number.isFinite(rawStartMs) || !Number.isFinite(rawEndMs))
+    return badRequest("start and end must be valid UTC timestamps");
+  if (!(rawEndMs > rawStartMs)) return badRequest("start must be before end");
+  return null;
+}
+
 function parseWindowRange(
   url: URL,
   options?: { maxRangeDays?: number },
 ): { start: string; end: string } | Response {
   const start = url.searchParams.get("start") ?? "";
   const end = url.searchParams.get("end") ?? "";
-  if (!UTC.test(start) || !UTC.test(end))
-    return badRequest("start and end must be RFC 3339 UTC timestamps");
+  const invalid = validateUtcBounds(start, end);
+  if (invalid) return invalid;
   const window = LONG_RANGE_VIEWS.has(
     (url.searchParams.get("view") ?? "") as ViewId,
   )
     ? snapToUtcDays({ start, end })
     : { start, end };
   const span = Date.parse(window.end) - Date.parse(window.start);
-  if (!(span > 0)) return badRequest("start must be before end");
   const maxDays = maxRangeDaysFor(url, options);
   if (span > maxDays * DAY_MS)
     return badRequest(`the selected range exceeds ${maxDays} days`);
@@ -489,7 +502,9 @@ async function loadFacets(
   query: Query,
   queriedAt: string,
 ): Promise<FacetsResponse> {
-  const { data } = await batchSettled(query, FACET_QUERIES);
+  const { data, errors } = await batchSettled(query, FACET_QUERIES);
+  const failed = Object.values(errors)[0];
+  if (failed !== undefined) throw new Error(failed);
   return {
     queriedAt,
     buckets: (data["buckets"] ?? [])
@@ -506,8 +521,11 @@ function queriesFor(
   return viewQueriesFor(id, filters.window_mode ?? "calendar");
 }
 
-const tenMinutes = (bound: Record<string, string>) =>
-  `${bound["start"]!.slice(0, 15)}|${bound["end"]!.slice(0, 15)}`;
+const routeCountKey = (bound: Record<string, string>) =>
+  `${bound["start"]}|${bound["end"]}`;
+
+const unroutedKey = (bound: Record<string, string>) =>
+  `unrouted|${bound["start"]}|${bound["end"]}|${bound["harness"] ?? ""}`;
 
 const TASK_DIAGNOSTICS_REF = /\bintrospection\.task_diagnostics_snapshot\b/;
 const SNAPSHOT_TABLE_REF = /\bintrospection\.\w+_snapshot\b/;
@@ -522,19 +540,10 @@ function snapshotDatasets(
     .map(([name]) => name);
 }
 
-const isUnfilteredBucketScope = (filters: Filters): boolean =>
-  !filters.project_bucket &&
-  (!filters.bucket_class || filters.bucket_class === "all") &&
-  Boolean(filters.include_unattributed);
-
 const coverageReasonFor = (
   id: Exclude<ViewId, "pipeline">,
-  filters: Filters,
-): SnapshotCoverage["reason"] => {
-  if (id === "verification") return "verification";
-  if (!isUnfilteredBucketScope(filters)) return "bucket_filter";
-  return "snapshot_horizon";
-};
+): SnapshotCoverage["reason"] =>
+  id === "verification" ? "verification" : "snapshot_horizon";
 
 function snapshotCoverageFor(
   id: Exclude<ViewId, "pipeline">,
@@ -559,11 +568,55 @@ function snapshotCoverageFor(
     horizonStart,
     coveredStart: state === "unavailable" ? filters.end : horizonStart,
     state,
-    reason: coverageReasonFor(id, filters),
+    reason: coverageReasonFor(id),
     scope:
       datasets.length === Object.keys(queries).length ? "view" : "datasets",
     datasets,
+    canRestoreByClearingFilters: false,
   };
+}
+
+function standardDatasetStatus(
+  data: Record<string, Row[]>,
+  errors: Record<string, string>,
+  coverage: SnapshotCoverage | undefined,
+): Record<string, DatasetStatus> {
+  const skipped = new Set(
+    coverage?.state === "unavailable" ? coverage.datasets : [],
+  );
+  const status: Record<string, DatasetStatus> = {};
+  for (const name of Object.keys(data)) {
+    if (name in errors) status[name] = "error";
+    else if (skipped.has(name)) status[name] = "skipped_historical";
+    else status[name] = "available";
+  }
+  return status;
+}
+
+const PIPELINE_DATASET_SOURCES: Record<string, readonly string[]> = {
+  coverage: ["coverage"],
+  coverage_summary: ["coverage"],
+  coverage_states: ["coverage"],
+  coverage_by_view: ["coverage"],
+  unrouted: ["unrouted"],
+  unrouted_summary: ["unrouted"],
+  loader_exceptions: ["loaders"],
+  freshness_exceptions: ["freshness"],
+  spool_status: ["spool_status", "spool_delivery", "spool_facts_delivery"],
+  spool_exceptions: ["spool_status", "spool_delivery", "spool_facts_delivery"],
+  spool_summary: ["spool_status", "spool_delivery", "spool_facts_delivery"],
+};
+
+function pipelineDatasetStatus(
+  data: Record<string, Row[]>,
+  errors: Record<string, string>,
+): Record<string, DatasetStatus> {
+  const status: Record<string, DatasetStatus> = {};
+  for (const name of Object.keys(data)) {
+    const sources = PIPELINE_DATASET_SOURCES[name] ?? [name];
+    status[name] = sources.some((key) => key in errors) ? "error" : "available";
+  }
+  return status;
 }
 
 function runnableQueries(
@@ -640,6 +693,82 @@ const pageTotal = (result: Record<string, Row[]>): number =>
 const isUnfilteredSessionPage = (page: SessionPageParams): boolean =>
   page.idParam === "" && page.outcome === "" && page.signalType === "";
 
+async function sessionPredatesSnapshot(
+  query: Query,
+  harness: string,
+  session: string,
+): Promise<boolean> {
+  const rows = await query(SESSION_PREDATES_SNAPSHOT_QUERY, {
+    harness,
+    session,
+  });
+  return Number(rows[0]?.["predates"] ?? 0) === 1;
+}
+
+async function resolveSessionData(
+  query: Query,
+  harness: string,
+  session: string,
+): Promise<{
+  data: Record<string, Row[]>;
+  source: "snapshot" | "live";
+  predatesSnapshot: boolean;
+}> {
+  const bound = { harness, session };
+  if (await sessionPredatesSnapshot(query, harness, session)) {
+    return {
+      data: await batch(query, live(SESSION_QUERIES), bound),
+      source: "live",
+      predatesSnapshot: true,
+    };
+  }
+  const snap = await batch(query, SESSION_QUERIES, bound);
+  if (hasSessionSnapshotRows(snap))
+    return { data: snap, source: "snapshot", predatesSnapshot: false };
+  return {
+    data: await batch(query, live(SESSION_QUERIES), bound),
+    source: "live",
+    predatesSnapshot: false,
+  };
+}
+
+async function resolveSessionPageData(
+  query: Query,
+  kind: "calls" | "signals",
+  identity: { harness: string; session: string },
+  page: SessionPageParams,
+): Promise<Record<string, Row[]>> {
+  const queries =
+    kind === "calls"
+      ? SESSION_CALLS_PAGE_QUERIES
+      : SESSION_SIGNALS_PAGE_QUERIES;
+  const bound = buildSessionPageBound(
+    kind,
+    identity.harness,
+    identity.session,
+    page,
+  );
+  if (await sessionPredatesSnapshot(query, identity.harness, identity.session))
+    return batch(query, live(queries), bound);
+  const snap = await batch(query, queries, bound);
+  const inSnapshot =
+    pageTotal(snap) > 0 ||
+    (!isUnfilteredSessionPage(page) &&
+      pageTotal(
+        await batch(
+          query,
+          { total: queries.total },
+          buildSessionPageBound(kind, identity.harness, identity.session, {
+            ...page,
+            idParam: "",
+            outcome: "",
+            signalType: "",
+          }),
+        ),
+      ) > 0);
+  return inSnapshot ? snap : batch(query, live(queries), bound);
+}
+
 export function createApp(
   overrides: Partial<Dependencies> = {},
 ): (request: Request) => Promise<Response> {
@@ -674,8 +803,11 @@ export function createApp(
   const unroutedCache = ttlCache<Unrouted>(SHARED_TTL_MS, CACHE_ENTRIES, clock);
 
   const refreshersCache = ttlCache<Row[]>(SHARED_TTL_MS, 1, clock);
-  const factsAsOf = (scope: string[] | null): Promise<ViewResponse["asOf"]> =>
-    refreshersCache("facts", () => query(REFRESHERS))
+  const factsAsOf = (
+    scope: string[] | null,
+    force = false,
+  ): Promise<ViewResponse["asOf"]> =>
+    refreshersCache("facts", () => query(REFRESHERS), force)
       .then((rows) => asOfFor(rows, scope))
       .catch(() => null);
 
@@ -683,9 +815,11 @@ export function createApp(
     id: Exclude<ViewId, "pipeline">,
     requested: Filters,
     withinSnapshots: boolean,
+    refresh: boolean,
   ): Promise<{
     data: Record<string, Row[]>;
     errors: Record<string, string>;
+    datasetStatus: Record<string, DatasetStatus>;
     asOf: Promise<ViewResponse["asOf"]>;
     verdict?: ViewVerdict;
     coverage?: SnapshotCoverage;
@@ -702,37 +836,57 @@ export function createApp(
     );
     const executed = runnableQueries(queries, useSnapshots, coverage);
     const bound = params(filters, executed);
-    const asOf = factsAsOf(refresherScopeFor(executed, useSnapshots, coverage));
+    const asOf = factsAsOf(
+      refresherScopeFor(executed, useSnapshots, coverage),
+      refresh,
+    );
     const settled = await batchSettled(query, executed, bound);
     const names = Object.keys(executed);
     if (names.length > 0 && Object.keys(settled.errors).length === names.length)
       throw new Error(Object.values(settled.errors)[0]);
-    const data: Record<string, Row[]> = {
+    const rawData: Record<string, Row[]> = {
       ...emptyDataFor(queries),
       ...settled.data,
     };
+    const classified = applyAe19ToViewData(
+      id,
+      rawData,
+      filters.window_mode ?? "calendar",
+      filters.end,
+    );
     const attached = attachViewVerdict(
       id,
-      data,
+      classified,
       settled.errors,
       filters.window_mode,
     );
     return {
       ...attached,
       errors: settled.errors,
+      datasetStatus: standardDatasetStatus(
+        attached.data,
+        settled.errors,
+        coverage,
+      ),
       asOf,
       ...(coverage ? { coverage } : {}),
     };
   }
 
-  async function view(id: ViewId, filters: Filters): Promise<ViewResponse> {
+  async function view(
+    id: ViewId,
+    filters: Filters,
+    refresh = false,
+  ): Promise<ViewResponse> {
     const started = performance.now();
-    const reg = await registry();
+    const reg = await registry(refresh);
     const registryDone = performance.now();
     const countsMs = { value: 0 };
     const countParams = routeCountBound(filters);
-    const counts = routeCountCache(tenMinutes(countParams), () =>
-      routeCounts(query, reg, countParams),
+    const counts = routeCountCache(
+      routeCountKey(countParams),
+      () => routeCounts(query, reg, countParams),
+      refresh,
     );
     counts.then(
       () => {
@@ -747,19 +901,29 @@ export function createApp(
       id === "pipeline"
         ? await (async () => {
             const bound = params(viewScope(id, filters));
-            const asOf = factsAsOf(null);
+            const asOf = factsAsOf(null, refresh);
             const res = await pipelineData(query, reg, bound, withinSnapshots, {
               counts,
-              sanitization: checkCache("sanitization", () =>
-                sanitizationRows(query),
+              sanitization: checkCache(
+                "sanitization",
+                () => sanitizationRows(query),
+                refresh,
               ),
-              unrouted: unroutedCache(`unrouted|${tenMinutes(bound)}`, () =>
-                unroutedRows(query, reg, bound),
+              unrouted: unroutedCache(
+                unroutedKey(bound),
+                () => unroutedRows(query, reg, bound),
+                refresh,
               ),
             });
-            return { ...res, asOf, verdict: undefined, coverage: undefined };
+            return {
+              ...res,
+              datasetStatus: pipelineDatasetStatus(res.data, res.errors),
+              asOf,
+              verdict: undefined,
+              coverage: undefined,
+            };
           })()
-        : await loadStandardView(id, filters, withinSnapshots);
+        : await loadStandardView(id, filters, withinSnapshots, refresh);
     const sqlDone = performance.now();
     const totals = await counts.catch((error: unknown) => {
       loaded.errors["route_counts"] = shortMessage(error);
@@ -779,6 +943,7 @@ export function createApp(
       asOf: await loaded.asOf,
       data: loaded.data,
       errors: loaded.errors,
+      datasetStatus: loaded.datasetStatus,
       thresholds: { minRateN: MIN_RATE_N },
       contributions: contributed,
       ...(loaded.verdict ? { verdict: loaded.verdict } : {}),
@@ -791,12 +956,13 @@ export function createApp(
     if (!isViewId(id)) return badRequest("view must be a known view");
     const filters = parseFilters(url);
     if (filters instanceof Response) return filters;
+    const refresh = url.searchParams.get("refresh") === "1";
     if (
       filters.harness !== "" &&
-      !enabledHarnesses(await registry()).includes(filters.harness)
+      !enabledHarnesses(await registry(refresh)).includes(filters.harness)
     )
       return badRequest("harness is not enabled on this machine");
-    return json(await view(id, filters));
+    return json(await view(id, filters, refresh));
   }
 
   async function sessionResponse(url: URL): Promise<Response> {
@@ -806,15 +972,18 @@ export function createApp(
       return badRequest("harness and session are required");
     if (!enabledHarnesses(await registry()).includes(harness))
       return badRequest("harness is not enabled on this machine");
-    const bound = { harness, session };
-    const snap = await batch(query, SESSION_QUERIES, bound);
-    const data = hasSessionSnapshotRows(snap)
-      ? snap
-      : await batch(query, live(SESSION_QUERIES), bound);
+    const { data, source, predatesSnapshot } = await resolveSessionData(
+      query,
+      harness,
+      session,
+    );
     const response: SessionResponse = {
       harness,
       session,
       queriedAt: dependencies.now().toISOString(),
+      source,
+      ...(predatesSnapshot ? { predatesSnapshot: true } : {}),
+      diagnosticsHorizonDays: SNAPSHOT_DAYS,
       data,
     };
     return json(response);
@@ -830,28 +999,12 @@ export function createApp(
       return badRequest("harness is not enabled on this machine");
     const page = parseSessionPageParams(url, kind);
     if (page instanceof Response) return page;
-    const queries =
-      kind === "calls"
-        ? SESSION_CALLS_PAGE_QUERIES
-        : SESSION_SIGNALS_PAGE_QUERIES;
-    const bound = buildSessionPageBound(kind, id.harness, id.session, page);
-    const snap = await batch(query, queries, bound);
-    const inSnapshot =
-      pageTotal(snap) > 0 ||
-      (!isUnfilteredSessionPage(page) &&
-        pageTotal(
-          await batch(
-            query,
-            { total: queries.total },
-            buildSessionPageBound(kind, id.harness, id.session, {
-              ...page,
-              idParam: "",
-              outcome: "",
-              signalType: "",
-            }),
-          ),
-        ) > 0);
-    const result = inSnapshot ? snap : await batch(query, live(queries), bound);
+    const result = await resolveSessionPageData(
+      query,
+      kind,
+      { harness: id.harness, session: id.session },
+      page,
+    );
     const body: SessionPageResponse = {
       harness: id.harness as SessionPageResponse["harness"],
       session: id.session,

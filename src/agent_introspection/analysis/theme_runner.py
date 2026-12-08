@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_introspection import facts, project_buckets
-from agent_introspection.analysis import _sql, themes
+from agent_introspection.analysis import _sql, extract_bridges, themes
 from agent_introspection.analysis.theme_audits import (
     _audit_hook_otel_parity as _audit_hook_otel_parity,
     _audit_tool_completeness as _audit_tool_completeness,
@@ -47,6 +47,7 @@ from agent_introspection.analysis.theme_rollups import (
     _MIN_TREND_LOOKBACK_DAYS,
     _aggregate_rollups_by_day as _aggregate_rollups_by_day,
     _daily_series_from_rollups as _daily_series_from_rollups,
+    _filter_rollups_to_requested_window,
     _merge_regime_markers,
     _range_exceeds_snapshot_window,
     _row_assistant_corrections as _row_assistant_corrections,
@@ -57,26 +58,64 @@ from agent_introspection.analysis.theme_rollups import (
 )
 
 
-def _observation_date(as_of: dt.date | str | None, until: str | None) -> dt.date:
+def _as_of_cutoff(as_of: dt.date | str | None) -> tuple[dt.date, str] | None:
     if isinstance(as_of, dt.datetime):
-        return as_of.astimezone(dt.UTC).date() if as_of.tzinfo is not None else as_of.date()
+        utc_dt = (
+            as_of.astimezone(dt.UTC) if as_of.tzinfo is not None else as_of.replace(tzinfo=dt.UTC)
+        )
+        return utc_dt.date(), utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     if isinstance(as_of, dt.date):
-        return as_of
+        return as_of, f"{as_of.isoformat()}T23:59:59Z"
     if isinstance(as_of, str) and as_of.strip():
         text = as_of.strip()
         try:
-            return dt.date.fromisoformat(text)
+            parsed_date = dt.date.fromisoformat(text)
+            return parsed_date, f"{parsed_date.isoformat()}T23:59:59Z"
         except ValueError:
             epoch = themes.parse_iso_utc(text)
             if epoch is None:
                 raise ValueError(f"invalid as_of date: {as_of!r}") from None
-            return dt.datetime.fromtimestamp(epoch, dt.UTC).date()
-    if not until:
-        return dt.datetime.now(dt.UTC).date()
-    epoch = themes.parse_iso_utc(until)
-    if epoch is None:
-        raise ValueError(f"invalid until timestamp: {until!r}")
-    return dt.datetime.fromtimestamp(epoch, dt.UTC).date()
+            utc_dt = dt.datetime.fromtimestamp(epoch, dt.UTC)
+            return utc_dt.date(), utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None
+
+
+def _resolve_observation_window(
+    as_of: dt.date | str | None,
+    since: str | None,
+    until: str | None,
+) -> tuple[dt.date, str | None, str | None]:
+    canon_since = (
+        extract_bridges.canonicalize_iso_bound(since, end_of_day=False, field_name="since")
+        if since
+        else None
+    )
+    canon_until = (
+        extract_bridges.canonicalize_iso_bound(until, end_of_day=True, field_name="until")
+        if until
+        else None
+    )
+    as_of_pair = _as_of_cutoff(as_of)
+    if as_of_pair is not None and canon_until is not None:
+        as_of_date, as_of_iso = as_of_pair
+        as_of_epoch = themes.parse_iso_utc(as_of_iso)
+        until_epoch = themes.parse_iso_utc(canon_until)
+        if as_of_epoch is not None and until_epoch is not None and as_of_epoch < until_epoch:
+            return as_of_date, canon_since, as_of_iso
+        until_date = dt.datetime.fromtimestamp(until_epoch or 0.0, dt.UTC).date()
+        return min(as_of_date, until_date), canon_since, canon_until
+    if as_of_pair is not None:
+        return as_of_pair[0], canon_since, as_of_pair[1]
+    if canon_until is not None:
+        until_epoch = themes.parse_iso_utc(canon_until)
+        assert until_epoch is not None
+        return dt.datetime.fromtimestamp(until_epoch, dt.UTC).date(), canon_since, canon_until
+    return dt.datetime.now(dt.UTC).date(), canon_since, None
+
+
+def _observation_date(as_of: dt.date | str | None, until: str | None) -> dt.date:
+    obs_date, _, _ = _resolve_observation_window(as_of, None, until)
+    return obs_date
 
 
 @dataclass(frozen=True)
@@ -92,6 +131,9 @@ class _ThemeBuildContext:
     )
     probe_rows: Sequence[Mapping[str, Any]] = ()
     rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
+    window_rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(
+        default_factory=dict
+    )
     label_markers_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
 
 
@@ -116,7 +158,10 @@ def _build_bucket_data(
         jev_cands,
         telemetry_available,
         extract_caveats,
-    ) = _extract_fields_for_bucket(ctx.extracts_by_bucket.get(name))
+    ) = _extract_fields_for_bucket(
+        ctx.extracts_by_bucket.get(name),
+        observation_date=ctx.observation_date,
+    )
     telemetry_markers = _telemetry_share_regime_markers(task_rows, rollup_rows)
     label_markers = ctx.label_markers_by_bucket.get(name, ())
     markers = _merge_regime_markers(git_markers, telemetry_markers, label_markers)
@@ -138,12 +183,15 @@ def _build_bucket_data(
         fault_linkages=faults,
         fault_observation_cutoff=fault_cutoff,
         fault_telemetry_available=telemetry_available,
-        hook_events=_collect_hook_events(ctx.all_extracts, name),
+        hook_events=_collect_hook_events(
+            ctx.all_extracts, name, observation_date=ctx.observation_date
+        ),
         error_clusters=ctx.error_clusters_by_bucket.get(name, ()),
         drift_status=drift_status,
         sidecar_judges=judge_rows,
         telemetry_audit=dict(ctx.telemetry_audits.get(name, {})),
         daily_series=_daily_series_from_rollups(name, rollup_rows),
+        rollup_rows=ctx.window_rollups_by_bucket.get(name, ()),
         jev_candidates=jev_cands,
         extra_caveats=[*ctx.extra_caveats, *extract_caveats],
     )
@@ -154,6 +202,37 @@ def _group_rows_by_bucket(rows: Sequence[dict[str, Any]]) -> dict[str, list[dict
     for row in rows:
         grouped[str(row.get("project_bucket") or "unattributed")].append(row)
     return grouped
+
+
+def _resolve_bucket_class(
+    name: str,
+    tasks_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
+    rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
+    extracts_by_bucket: Mapping[str, Mapping[str, Any]],
+) -> str:
+    for row in tasks_by_bucket.get(name, ()):
+        if row.get("bucket_class"):
+            return str(row["bucket_class"])
+    for row in rollups_by_bucket.get(name, ()):
+        if row.get("bucket_class"):
+            return str(row["bucket_class"])
+    payload = extracts_by_bucket.get(name)
+    if isinstance(payload, Mapping) and payload.get("bucket_class"):
+        return str(payload["bucket_class"])
+    return project_buckets.bucket_class_for(name)
+
+
+def _bucket_matches_class_filter(
+    name: str,
+    allowed_classes: set[str],
+    tasks_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
+    rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
+    extracts_by_bucket: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    if not allowed_classes:
+        return True
+    bclass = _resolve_bucket_class(name, tasks_by_bucket, rollups_by_bucket, extracts_by_bucket)
+    return bclass in allowed_classes
 
 
 def _explicit_extract_buckets(
@@ -230,26 +309,30 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     _sql.validate_positive("prior_days", prior_days)
     if window_mode not in {"calendar", "active_days"}:
         raise ValueError("window_mode must be 'calendar' or 'active_days'")
-    project_buckets.expand_bucket_class_filter(
-        bucket_class, include_unattributed=include_unattributed
+    allowed_classes = set(
+        project_buckets.expand_bucket_class_filter(
+            bucket_class, include_unattributed=include_unattributed
+        )
     )
     selected_themes = list(theme_ids) if theme_ids else list(themes.THEME_REGISTRY)
     unknown = [tid for tid in selected_themes if tid not in themes.THEME_REGISTRY]
     if unknown:
         raise ValueError(f"unknown theme_id(s): {', '.join(unknown)}")
 
+    observation_date, effective_since, effective_until = _resolve_observation_window(
+        as_of, since, until
+    )
     spec = _ThemeFilterSpec(
         days=days,
         database=db,
         harness=harness,
-        since=since,
-        until=until,
+        since=effective_since,
+        until=effective_until,
         hygiene=hygiene,
         bucket_class=bucket_class,
         include_unattributed=include_unattributed,
     )
     _hygiene_clause(spec)
-    observation_date = _observation_date(as_of, until)
     tasks_by_bucket = _group_rows_by_bucket(
         _attach_task_tool_outcomes(
             run,
@@ -275,6 +358,13 @@ def theme_packets(  # noqa: PLR0913, PLR0914
             run, spec, bucket, lookback_days=max(days, trend_lookback)
         )
 
+    window_rollups_by_bucket: dict[str, list[Mapping[str, Any]]] = {}
+    if exceeds_snapshot and rollups_by_bucket:
+        for bname, rrows in rollups_by_bucket.items():
+            filtered_rrows = _filter_rollups_to_requested_window(rrows, spec, observation_date)
+            if filtered_rrows:
+                window_rollups_by_bucket[bname] = filtered_rrows
+
     extracts_by_bucket, all_extracts = _index_extract_inputs(extract_data, extract_by_bucket)
     explicit_buckets = _explicit_extract_buckets(bucket, extracts_by_bucket, all_extracts)
     if bucket:
@@ -294,12 +384,21 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     bucket_names = {
         name
         for name in raw_bucket_names
-        if name in explicit_buckets
-        or _bucket_has_tasks(
+        if _bucket_matches_class_filter(
             name,
+            allowed_classes,
             tasks_by_bucket,
             rollups_by_bucket,
-            allow_rollup_only=exceeds_snapshot,
+            extracts_by_bucket,
+        )
+        and (
+            name in explicit_buckets
+            or _bucket_has_tasks(
+                name,
+                tasks_by_bucket,
+                rollups_by_bucket,
+                allow_rollup_only=exceeds_snapshot,
+            )
         )
     }
     ctx = _ThemeBuildContext(
@@ -319,6 +418,7 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         error_clusters_by_bucket=clusters_by_bucket,
         probe_rows=probe_rows,
         rollups_by_bucket=rollups_by_bucket,
+        window_rollups_by_bucket=window_rollups_by_bucket,
         label_markers_by_bucket=label_markers,
     )
     bucket_models = [

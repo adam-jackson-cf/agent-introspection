@@ -980,4 +980,221 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     expect(html).toContain("Critical (&lt; 50%)");
     expect(html).toContain("state-chip serious");
   });
+
+  test("Session live fallback shows historical horizon notice, Models isolates skipped provider_errors & cancelled latency, and Pipeline handles unrouted/spool/hook-otel honesty", () => {
+    const historicalSession: SessionResponse = {
+      harness: "claude-code",
+      session: "hist-1",
+      queriedAt: "2026-12-08T00:00:00Z",
+      source: "live",
+      predatesSnapshot: true,
+      diagnosticsHorizonDays: 90,
+      data: { tasks: [], calls: [], signals: [] },
+    };
+    const sessionHtml = renderWith(<Session response={historicalSession} />);
+    expect(sessionHtml).toContain("Historical session beyond 90 days");
+    expect(sessionHtml).not.toContain("usage without a task boundary");
+
+    const recentLiveEmptySession: SessionResponse = {
+      harness: "claude-code",
+      session: "recent-empty-1",
+      queriedAt: "2026-12-08T00:00:00Z",
+      source: "live",
+      diagnosticsHorizonDays: 90,
+      data: { tasks: [], calls: [], signals: [] },
+    };
+    const recentEmptyHtml = renderWith(
+      <Session response={recentLiveEmptySession} />,
+    );
+    expect(recentEmptyHtml).not.toContain("Historical session beyond 90 days");
+    expect(recentEmptyHtml).toContain("No tasks in this session");
+
+    const modelsHtml = renderWith(
+      <Models
+        data={{
+          by_model_effort: [
+            {
+              harness: "claude-code",
+              model: "claude-opus-4",
+              effort: "high",
+              service_tier: "standard",
+              tasks: 25,
+              structural_clean_rate: 90,
+              errored_rate: 4,
+              duration_per_task: 40,
+              total_tokens: 1_000_000,
+              tokens_per_task: 40_000,
+              reasoning_tokens: 10_000,
+              model_steps: 100,
+            },
+          ],
+          provider_latency: [
+            {
+              model: "cancelled-only-model",
+              calls: 5,
+              rated_calls: 0,
+              failed: 0,
+              error_rate: null,
+              ttft_p50: 2.0,
+              ttft_p95: 18.4,
+              enough_calls: 0,
+            },
+          ],
+          provider_errors: [],
+          delegation_summary: [
+            {
+              harness: "oh-my-pi",
+              project_bucket: "repo-a",
+              bucket_class: "code_repo",
+              sessions: 3,
+              delegation_calls: 6,
+              max_depth: 2,
+              child_sessions: 4,
+            },
+          ],
+          probe_summary: [
+            {
+              harness: "claude-code",
+              model: "claude-opus-4",
+              runs: 10,
+              completed_runs: 8,
+              exec_errors: 2,
+              pass_rate: 75,
+              avg_score: 0.8,
+              proactive_pass_rate: 62.5,
+              last_run_at: "2026-12-07T00:00:00Z",
+            },
+          ],
+        }}
+      />,
+      {
+        datasetStatus: { provider_errors: "skipped_historical" },
+        filters: { ...viewContext.filters, harness: "" },
+      },
+    );
+    expect(modelsHtml).toContain("claude-opus-4");
+    expect(modelsHtml).toContain("repo-a");
+    expect(modelsHtml).toContain("Unavailable (&gt;90d)");
+    expect(modelsHtml).toContain("0..19 s");
+    expect(modelsHtml).toContain("Unavailable (n=0)");
+    expect(modelsHtml).not.toContain("0 / 5");
+    expect(modelsHtml).toContain("8 / 10 (2 exec errors)");
+
+    const pipelineHtml = renderWith(
+      <Pipeline
+        data={{
+          unrouted: [],
+          unrouted_summary: [{ names: 3, rows: 140 }],
+          spool_status: [
+            {
+              host: "host-missing",
+              state: "reporting",
+              hooks_received: null,
+              hooks_sent: null,
+              delivery_gap: 0,
+              age_seconds: 30,
+            },
+            {
+              host: "host-lag",
+              state: "reporting",
+              hooks_received: 100,
+              hooks_sent: 100,
+              hooks_loaded: 60,
+              delivery_gap: 0,
+              age_seconds: 30,
+            },
+          ],
+          hook_otel_parity: [
+            {
+              harness: "codex_exec",
+              hook_sessions: 0,
+              otel_sessions: 12,
+              matched_sessions: 0,
+              parity_rate: null,
+              not_applicable: 1,
+            },
+          ],
+        }}
+      />,
+      { filters: { ...viewContext.filters, harness: "" } },
+    );
+    expect(pipelineHtml).toContain("140 unrouted rows across 3 event names");
+    expect(pipelineHtml).not.toContain("Every row is claimed");
+    expect(pipelineHtml).toContain("Unknown");
+    expect(pipelineHtml).toContain("Behind in facts store");
+    expect(pipelineHtml).toContain("60 loaded");
+    expect(pipelineHtml).toContain(">N/A<");
+  });
+
+  test("Round-2 Pipeline fixes: unrouted error guard, spool gap stage labels, unknown facts check, and Eligible column in Hook-OTel parity", () => {
+    const pipelineR2Html = renderWith(
+      <Pipeline
+        data={{
+          unrouted: [],
+          unrouted_summary: [{ names: 0, rows: 0 }],
+          spool_status: [
+            {
+              host: "h-facts",
+              state: "reporting",
+              hooks_received: 100,
+              hooks_sent: 100,
+              hooks_loaded: 50,
+              delivery_gap: 1,
+              delivery_gap_stage: "facts_store",
+              age_seconds: 10,
+            },
+            {
+              host: "h-signoz",
+              state: "reporting",
+              hooks_received: 50,
+              hooks_sent: 100,
+              hooks_loaded: 50,
+              delivery_gap: 1,
+              delivery_gap_stage: "signoz",
+              age_seconds: 10,
+            },
+            {
+              host: "h-both",
+              state: "reporting",
+              hooks_received: 50,
+              hooks_sent: 100,
+              hooks_loaded: 20,
+              delivery_gap: 1,
+              delivery_gap_stage: "signoz_and_facts",
+              age_seconds: 10,
+            },
+            {
+              host: "h-unavail",
+              state: "reporting",
+              hooks_received: 100,
+              hooks_sent: 100,
+              hooks_loaded: null,
+              delivery_gap: 0,
+              delivery_gap_stage: "",
+              age_seconds: 10,
+            },
+          ],
+          hook_otel_parity: [
+            {
+              harness: "",
+              hook_sessions: 10,
+              otel_sessions: 25,
+              eligible_sessions: 10,
+              matched_sessions: 10,
+              parity_rate: 100,
+              parity_applicability: "applicable",
+            },
+          ],
+        }}
+      />,
+      { errors: { unrouted: "query timeout" } },
+    );
+    expect(pipelineR2Html).toContain("Unrouted telemetry could not be loaded.");
+    expect(pipelineR2Html).not.toContain("Every row is claimed");
+    expect(pipelineR2Html).toContain("Facts store load gap");
+    expect(pipelineR2Html).toContain("Records lost after send");
+    expect(pipelineR2Html).toContain("Lost after send &amp; facts gap");
+    expect(pipelineR2Html).toContain("Unknown (facts check unavailable)");
+    expect(pipelineR2Html).toContain(">Eligible<");
+  });
 });

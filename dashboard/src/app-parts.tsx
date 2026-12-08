@@ -562,14 +562,33 @@ function WindowModeSelect(props: {
   );
 }
 
-const isFilterBarDirty = (filters: Filters, custom: boolean): boolean =>
-  filters.harness !== "" ||
+export const viewCapabilities = (viewId: ViewId) => ({
+  supportsWindowMode: viewId !== "pipeline",
+  supportsBuckets: !UNBUCKETED_VIEWS.has(viewId),
+});
+
+const isBucketScopeDirty = (filters: Filters): boolean =>
   Boolean(filters.project_bucket) ||
   Boolean(filters.include_unattributed) ||
-  (filters.bucket_class ?? DEFAULT_BUCKET_CLASS) !== DEFAULT_BUCKET_CLASS ||
-  custom ||
-  filters.range !== DEFAULT_DAYS ||
-  (filters.window_mode ?? "calendar") !== "calendar";
+  (filters.bucket_class ?? DEFAULT_BUCKET_CLASS) !== DEFAULT_BUCKET_CLASS;
+
+const isFilterBarDirty = (
+  filters: Filters,
+  custom: boolean,
+  viewId: ViewId,
+): boolean => {
+  const caps = viewCapabilities(viewId);
+  const modeDirty =
+    caps.supportsWindowMode &&
+    (filters.window_mode ?? "calendar") !== "calendar";
+  return (
+    filters.harness !== "" ||
+    custom ||
+    filters.range !== DEFAULT_DAYS ||
+    modeDirty ||
+    (caps.supportsBuckets && isBucketScopeDirty(filters))
+  );
+};
 
 const bucketStillVisible = (
   facets: FacetsResponse,
@@ -618,11 +637,54 @@ function BucketFilters(props: {
   );
 }
 
+function FilterActions(props: {
+  isDirty: boolean;
+  unbucketed: boolean;
+  facetsError: string;
+  harness: Filters["harness"];
+  onClear: () => void;
+}) {
+  return (
+    <div className="filter-actions">
+      <button
+        type="button"
+        className="filter-clear"
+        disabled={!props.isDirty}
+        onClick={props.onClear}
+      >
+        Clear
+      </button>
+      {props.unbucketed && (
+        <p className="scope" data-scope="unbucketed">
+          All projects: this view is not filtered by bucket
+        </p>
+      )}
+      {!props.unbucketed && props.facetsError && (
+        <p className="scope" role="status" data-facets-error="1">
+          {props.facetsError}
+        </p>
+      )}
+      <InfoPopover label="About time range and harness filters">
+        <p className="scope">
+          Rolling N-day presets span N+1 inclusive UTC calendar dates including
+          today (for example, Last 14 days covers 14d + today = 15 UTC dates).
+        </p>
+        <p className="scope">
+          {props.harness === ""
+            ? "All = the union of each enabled harness's rows for the same signal"
+            : "One harness: signals not applicable to it say so, never zero"}
+        </p>
+      </InfoPopover>
+    </div>
+  );
+}
+
 export function FilterBar(props: {
   viewId?: ViewId;
   filters: Filters;
   harnesses: readonly Harness[];
   facets: FacetsResponse;
+  facetsError?: string;
   custom: boolean;
   setCustom: (custom: boolean) => void;
   setRange: (days: number) => void;
@@ -633,12 +695,14 @@ export function FilterBar(props: {
     filters,
     harnesses,
     facets,
+    facetsError = "",
     custom,
     setCustom,
     setRange,
     change,
   } = props;
   const presets = presetsForView(viewId);
+  const caps = viewCapabilities(viewId);
   const bucketClass = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
   const includeUnattributed = Boolean(filters.include_unattributed);
   const projectBucket = filters.project_bucket ?? "";
@@ -670,8 +734,8 @@ export function FilterBar(props: {
     });
   };
   const windowMode = filters.window_mode ?? "calendar";
-  const unbucketed = UNBUCKETED_VIEWS.has(viewId);
-  const isDirty = isFilterBarDirty(filters, custom);
+  const unbucketed = !caps.supportsBuckets;
+  const isDirty = isFilterBarDirty(filters, custom, viewId);
   const rangeLabel = custom ? "Custom range" : presetFor(filters, presets);
   const handleClear = () => {
     setCustom(false);
@@ -706,10 +770,12 @@ export function FilterBar(props: {
           <CustomRange filters={filters} change={change} />
         )}
       </div>
-      <WindowModeSelect
-        value={windowMode}
-        onChange={(nextMode) => change({ ...filters, window_mode: nextMode })}
-      />
+      {caps.supportsWindowMode && (
+        <WindowModeSelect
+          value={windowMode}
+          onChange={(nextMode) => change({ ...filters, window_mode: nextMode })}
+        />
+      )}
       <HarnessSelector
         value={filters.harness}
         harnesses={harnesses}
@@ -728,33 +794,13 @@ export function FilterBar(props: {
           }
         />
       )}
-      <div className="filter-actions">
-        <button
-          type="button"
-          className="filter-clear"
-          disabled={!isDirty}
-          onClick={handleClear}
-        >
-          Clear
-        </button>
-        {unbucketed && (
-          <p className="scope" data-scope="unbucketed">
-            All projects: this view is not filtered by bucket
-          </p>
-        )}
-        <InfoPopover label="About time range and harness filters">
-          <p className="scope">
-            Rolling N-day presets span N+1 inclusive UTC calendar dates
-            including today (for example, Last 14 days covers 14d + today = 15
-            UTC dates).
-          </p>
-          <p className="scope">
-            {filters.harness === ""
-              ? "All = the union of each enabled harness's rows for the same signal"
-              : "One harness: signals not applicable to it say so, never zero"}
-          </p>
-        </InfoPopover>
-      </div>
+      <FilterActions
+        isDirty={isDirty}
+        unbucketed={unbucketed}
+        facetsError={facetsError}
+        harness={filters.harness}
+        onClear={handleClear}
+      />
     </div>
   );
 }
@@ -789,22 +835,32 @@ export function Notices(props: {
   );
 }
 
+const canClearFiltersToRestore = (coverage: SnapshotCoverage): boolean =>
+  coverage.canRestoreByClearingFilters === true ||
+  (coverage.reason === "bucket_filter" &&
+    coverage.canRestoreByClearingFilters !== false);
+
 function coverageMessage(coverage: SnapshotCoverage): string {
   const since = coverage.horizonStart.slice(0, 10);
   const days = coverage.horizonDays;
   if (coverage.reason === "verification")
     return coverage.state === "unavailable"
-      ? `Verification diagnostics use the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics are unavailable; policy denials remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
+      ? coverage.datasets.includes("policy_denials")
+        ? `Verification diagnostics use the ${days}-day snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics and policy denials are unavailable; rollup KPIs and daily trends remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
+        : `Verification diagnostics use the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics are unavailable; policy denials remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
       : `Verification diagnostics cover ${since} onward only (${days}-day task_diagnostics_snapshot horizon); tasks earlier in the selected range are excluded.`;
   if (coverage.reason === "snapshot_horizon")
     return coverage.state === "unavailable"
       ? `Detailed tables (${coverage.datasets.join(", ")}) use the ${days}-day snapshot (from ${since}) and are unavailable for ranges ending before that horizon; rollup KPIs and daily trends remain available.`
       : `Detailed tables (${coverage.datasets.join(", ")}) cover ${since} onward only (${days}-day snapshot horizon); rollup KPIs and daily trends cover the full selected range.`;
+  const restoreHint = canClearFiltersToRestore(coverage)
+    ? " Clear the project or class filter for unfiltered history, or open Overview or Cost for bucket-scoped history."
+    : "";
   if (coverage.state === "partial")
-    return `Project-bucket filtering on this view covers ${since} onward only (${days}-day task_diagnostics_snapshot horizon); earlier activity in the selected range is excluded. Clear the project or class filter for unfiltered history, or open Overview or Cost for full bucket-scoped history.`;
+    return `Snapshot-backed data on this view covers ${since} onward only (${days}-day task_diagnostics_snapshot horizon); earlier activity in the selected range is excluded.${restoreHint}`;
   if (coverage.scope === "datasets")
-    return `Project-bucket filtering for ${coverage.datasets.join(", ")} uses the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so those panels are unavailable; other panels remain available.`;
-  return `Project-bucket filtering on this view uses the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so bucket-filtered metrics are unavailable. Clear the project or class filter for unfiltered history, or open Overview or Cost for bucket-scoped history beyond ${days} days.`;
+    return `Snapshot-backed datasets (${coverage.datasets.join(", ")}) use the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so those panels are unavailable; other panels remain available.${restoreHint}`;
+  return `Snapshot-backed data on this view uses the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so those metrics are unavailable.${restoreHint}`;
 }
 
 export function CoverageNotice({
@@ -866,6 +922,21 @@ export function LoadingSkeleton() {
   );
 }
 
+const resolveResponseFilters = (
+  viewResponse: ViewResponse,
+  filters: Filters,
+): Filters => {
+  const sameWindow =
+    viewResponse.filters.start === filters.start &&
+    viewResponse.filters.end === filters.end;
+  return {
+    ...viewResponse.filters,
+    ...(sameWindow && filters.range !== undefined
+      ? { range: filters.range }
+      : {}),
+  };
+};
+
 export function PageBody(props: {
   location: Location;
   registry: Registry | null;
@@ -880,22 +951,24 @@ export function PageBody(props: {
   const { viewHref, navigate } = props;
   const { viewResponse, sessionResponse } = props;
   if (!registry) return null;
-  if (location.kind === "view" && viewResponse)
+  if (location.kind === "view" && viewResponse) {
+    const responseFilters = resolveResponseFilters(viewResponse, filters);
     return (
       <ViewContext.Provider
         value={{
           registry,
           contributions: viewResponse.contributions,
           errors: viewResponse.errors,
-          filters,
+          filters: responseFilters,
           sessionHref,
           minRateN: viewResponse.thresholds.minRateN,
           viewHref,
           navigate,
           coverage: viewResponse.coverage,
+          datasetStatus: viewResponse.datasetStatus,
         }}
       >
-        <DayRangeContext.Provider value={filters}>
+        <DayRangeContext.Provider value={responseFilters}>
           {location.detail ? (
             <location.detail.component data={viewResponse.data} />
           ) : (
@@ -904,6 +977,7 @@ export function PageBody(props: {
         </DayRangeContext.Provider>
       </ViewContext.Provider>
     );
+  }
   if (location.kind === "glossary") return <Glossary registry={registry} />;
   if (location.kind === "session" && sessionResponse)
     return (

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, Protocol
 
 from agent_introspection import project_buckets
@@ -280,6 +280,7 @@ def _coerce_bucket(raw: BucketData | Mapping[str, Any]) -> BucketData:
             sidecar_judges=raw.get("sidecar_judges", ()),
             telemetry_audit=raw.get("telemetry_audit", {}),
             daily_series=raw.get("daily_series", {}),
+            rollup_rows=raw.get("rollup_rows", ()),
             jev_slices=raw.get("jev_slices", {}),
             jev_candidates=raw.get("jev_candidates", {}),
             extra_caveats=raw.get("extra_caveats", ()),
@@ -288,29 +289,7 @@ def _coerce_bucket(raw: BucketData | Mapping[str, Any]) -> BucketData:
     tier = bucket.tier or _TIER_BY_CLASS.get(bclass, "excluded")
     if bclass == bucket.bucket_class and tier == bucket.tier:
         return bucket
-    return BucketData(
-        project_bucket=bucket.project_bucket,
-        bucket_class=bclass,
-        tier=tier,
-        windows=bucket.windows,
-        ae18_baseline=bucket.ae18_baseline,
-        regime_markers=bucket.regime_markers,
-        tasks=bucket.tasks,
-        tool_calls=bucket.tool_calls,
-        ast_snapshots=bucket.ast_snapshots,
-        fault_linkages=bucket.fault_linkages,
-        fault_observation_cutoff=bucket.fault_observation_cutoff,
-        fault_telemetry_available=bucket.fault_telemetry_available,
-        hook_events=bucket.hook_events,
-        error_clusters=bucket.error_clusters,
-        drift_status=bucket.drift_status,
-        sidecar_judges=bucket.sidecar_judges,
-        telemetry_audit=bucket.telemetry_audit,
-        daily_series=bucket.daily_series,
-        jev_slices=bucket.jev_slices,
-        jev_candidates=bucket.jev_candidates,
-        extra_caveats=bucket.extra_caveats,
-    )
+    return replace(bucket, bucket_class=bclass, tier=tier)
 
 
 def _task_day(row: Mapping[str, Any]) -> str:
@@ -392,10 +371,16 @@ def _th02_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
 
 
 def _th03_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
-    measured_calls = _int(task.get("tool_calls")) - _int(task.get("unknown_outcome_calls"))
+    failed = max(0, _int(task.get("failed_tool_calls")))
+    if task.get("explicit_outcome_calls") is not None:
+        measured_calls = max(0, _int(task.get("explicit_outcome_calls")))
+    else:
+        measured_calls = max(
+            0, _int(task.get("tool_calls")) - _int(task.get("unknown_outcome_calls"))
+        )
     if measured_calls <= 0:
         return (0.0, 0.0)
-    return (float(_int(task.get("failed_tool_calls"))), float(measured_calls))
+    return (float(min(failed, measured_calls)), float(measured_calls))
 
 
 def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:

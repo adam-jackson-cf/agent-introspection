@@ -3,12 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ALL_TIME_DAYS, filterQuery, lastDays } from "./app-state";
 import { DailyChart, PanelContext, seriesAreHarnesses } from "./charts";
 import {
+  comparatorWindowLabels,
   Contributors,
   failedSources,
+  FoldSection,
   InfoNote,
   isMutedRate,
   Panel,
   panelContribution,
+  VerdictBanner,
   ViewContext,
   ViewLink,
   type ViewContextValue,
@@ -379,5 +382,86 @@ describe("ViewLink", () => {
       'href="/cost?range=180&amp;harness=oh-my-pi"',
     );
     expect(link(allTime, "overview")).toContain('href="/overview?range=all"');
+  });
+});
+
+describe("FoldSection dataset status and VerdictBanner comparator labels", () => {
+  test("FoldSection shows historical horizon notice and error instead of 0 rows when dataset is skipped or failed", () => {
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...view,
+          datasetStatus: { policy_denials: "skipped_historical" },
+          errors: { hook_executions: "Query timeout" },
+          coverage: {
+            source: "task_diagnostics_snapshot",
+            horizonDays: 90,
+            horizonStart: "2026-09-08T00:00:00.000Z",
+            coveredStart: "2026-09-08T00:00:00.000Z",
+            state: "partial",
+            reason: "snapshot_horizon",
+            scope: "datasets",
+            datasets: ["policy_denials"],
+          },
+        }}
+      >
+        <FoldSection
+          summary="Policy refusals"
+          source="policy_denials"
+          count={0}
+        >
+          <p>No policy-blocked tool calls</p>
+        </FoldSection>
+        <FoldSection
+          summary="Lifecycle hooks"
+          source="hook_executions"
+          count={0}
+        >
+          <p>No hooks</p>
+        </FoldSection>
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("Unavailable (&gt;90d)");
+    expect(html).toContain(
+      "Detail unavailable beyond the 90-day snapshot horizon",
+    );
+    expect(html).not.toContain("No policy-blocked tool calls");
+    expect(html).toContain("Query timeout");
+    expect(html).not.toContain("No hooks");
+  });
+
+  test("comparatorWindowLabels and VerdictBanner render active-days labels when active mode is selected", () => {
+    const activeLabels = comparatorWindowLabels({
+      window_mode: "active",
+      comparator_unit: "active_days",
+      comparator_recent_days: 14,
+      comparator_prior_days: 42,
+    });
+    expect(activeLabels.comparison).toBe(
+      "14 active days vs. prior 42 active days",
+    );
+    expect(activeLabels.pairCompact).toBe("14+42 active days");
+
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{ ...view, filters: { ...view.filters, window_mode: "active" } }}
+      >
+        <VerdictBanner
+          verdict={{
+            tone: "flat",
+            window_mode: "active",
+            comparator_unit: "active_days",
+            comparator_active_days: 31,
+            headline: "Steady rate across active days.",
+            tasks: 210,
+            recent_tasks: 75,
+            active_days: 19,
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("Comparator tasks (14+42 active days)");
+    expect(html).toContain(">31<");
+    expect(html).not.toContain("14d+42d");
   });
 });

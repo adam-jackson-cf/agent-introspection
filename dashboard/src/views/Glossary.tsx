@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
 import { DataTable, sortRows, type Column, type Sort } from "../charts";
 import {
+  ACTIVITY_CATEGORIES,
+  ACTIVITY_CATEGORY_CLASSES,
+  DEFAULT_BUCKET_CLASS,
   VIEW_IDS,
   type Registry,
   type Row,
@@ -8,7 +11,14 @@ import {
   type SignalSupport,
 } from "../contracts";
 import { HeadContext, InfoPopover, KeyStrip } from "../components";
-import { fmtCount, maybe, plain, plural, sentenceCase } from "../format";
+import {
+  bucketClassLabel,
+  fmtCount,
+  maybe,
+  plain,
+  plural,
+  sentenceCase,
+} from "../format";
 import { VIEWS } from "../routes";
 
 type ConceptTerm = {
@@ -17,6 +27,17 @@ type ConceptTerm = {
   shortSummary: string;
   summary: string;
   detail: string;
+};
+
+const describeActivityCategories = (): string => {
+  const categories = ACTIVITY_CATEGORIES.map((category) => {
+    const members = ACTIVITY_CATEGORY_CLASSES[category]
+      .map((cls) => bucketClassLabel(cls))
+      .join(", ");
+    const defaultTag = category === DEFAULT_BUCKET_CLASS ? " (default)" : "";
+    return `${bucketClassLabel(category)}${defaultTag}: ${members}`;
+  }).join("; ");
+  return `Activity categories group attributed work classes — ${categories}. Use ${bucketClassLabel("all")} to include every attributed category, and toggle Unattributed → Included for the full unfiltered scope including Unattributed work.`;
 };
 
 const CORE_CONCEPTS: readonly ConceptTerm[] = [
@@ -40,12 +61,10 @@ const CORE_CONCEPTS: readonly ConceptTerm[] = [
   },
   {
     id: "term-bucket-class",
-    title: "Bucket class",
-    shortSummary: "Interactive vs. noise work tiers",
-    summary:
-      "Nine-tier classification separating interactive engineering work from noise and background activity.",
-    detail:
-      "Classes: Code repository (default filter), Config and tooling, Docs and planning, Evaluation sandbox, Scratch and temp, Automated bot, Personal chat, System memory, and Unattributed. Use All attributed to include every attributed class except Unattributed, or All classes for the full unfiltered scope.",
+    title: "Bucket class & activity categories",
+    shortSummary: "Activity categories and work-tier filters",
+    summary: `Three activity categories (${ACTIVITY_CATEGORIES.map((category) => bucketClassLabel(category)).join(", ")}; default: ${bucketClassLabel(DEFAULT_BUCKET_CLASS)}) built over nine bucket classes.`,
+    detail: describeActivityCategories(),
   },
   {
     id: "term-verify-depth",

@@ -88,9 +88,16 @@ def _render_rollup_select(
     source_view: str,
     where_clause: str,
     rollup_date_filter: str,
+    tombstone_missing: bool = True,
 ) -> str:
+    template = _sql(ROLLUP_SELECT_FILE).strip()
+    if not tombstone_missing:
+        marker = "\nUNION ALL\n"
+        if marker not in template:
+            raise FactsError(f"{ROLLUP_SELECT_FILE} missing expected tombstone UNION ALL")
+        template = template.split(marker, 1)[0]
     return command_shape.fill(
-        _sql(ROLLUP_SELECT_FILE).strip(),
+        template,
         {
             "source_view": source_view,
             "where_clause": where_clause,
@@ -259,12 +266,15 @@ def _rollup_archive_drop_day_statements(day: date) -> list[str]:
     ]
 
 
-def _rollup_archive_insert_day_statement(day: date, ctx_filters: str) -> str:
+def _rollup_archive_insert_day_statement(
+    day: date, ctx_filters: str, *, tombstone_missing: bool = True
+) -> str:
     day_str = day.isoformat()
     select = _render_rollup_select(
         source_view=f"{DATABASE}.{ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW}(hygiene_end = '{day_str}')",
         where_clause=f"WHERE toDate(start_ts, 'UTC') = toDate('{day_str}')",
         rollup_date_filter=f"date = toDate('{day_str}')",
+        tombstone_missing=tombstone_missing,
     )
     return (
         f"INSERT INTO {DATABASE}.{ROLLUP_TABLE}\n{select}\n"
@@ -276,6 +286,8 @@ def rollup_archive_day_statements(
     day: date,
     context_dates: Sequence[date],
     loaded_days: Collection[date] = (),
+    *,
+    tombstone_missing: bool = True,
 ) -> list[str]:
     ctx_start, ctx_end = rollup_archive_context_window(day)
     next_day = ctx_end + timedelta(days=1)
@@ -300,29 +312,42 @@ def rollup_archive_day_statements(
         statements.extend(_rollup_archive_load_day_statements(load_day))
     if load_next_day:
         statements.extend(_rollup_archive_load_day_statements(next_day))
-    statements.append(_rollup_archive_insert_day_statement(day, ctx_filters))
+    statements.append(
+        _rollup_archive_insert_day_statement(day, ctx_filters, tombstone_missing=tombstone_missing)
+    )
     if load_next_day:
         statements.extend(_rollup_archive_drop_day_statements(next_day))
     return statements
 
 
-def rollup_active_dates_statement(start_date: date, end_date: date) -> str:
+def rollup_active_dates_statement(
+    start_date: date,
+    end_date: date,
+    *,
+    include_rollup_dates: bool = True,
+) -> str:
     start_ts = f"{start_date.isoformat()} 00:00:00"
     end_excl = f"{(end_date + timedelta(days=1)).isoformat()} 00:00:00"
+    branches = [
+        (
+            f"SELECT toDate(ts, 'UTC') AS d FROM {DATABASE}.spans "
+            f"WHERE ts >= toDateTime64('{start_ts}', 9, 'UTC') "
+            f"AND ts < toDateTime64('{end_excl}', 9, 'UTC')"
+        ),
+        (
+            f"SELECT toDate(ts, 'UTC') AS d FROM {DATABASE}.logs "
+            f"WHERE ts >= toDateTime64('{start_ts}', 9, 'UTC') "
+            f"AND ts < toDateTime64('{end_excl}', 9, 'UTC')"
+        ),
+    ]
+    if include_rollup_dates:
+        branches.append(
+            f"SELECT date AS d FROM {DATABASE}.{ROLLUP_TABLE} FINAL "
+            f"WHERE date >= toDate('{start_date.isoformat()}') "
+            f"AND date <= toDate('{end_date.isoformat()}') AND {ROLLUP_NON_EMPTY_PREDICATE}"
+        )
     return (
-        "SELECT DISTINCT toString(d) AS day FROM ("
-        f"SELECT toDate(ts, 'UTC') AS d FROM {DATABASE}.spans "
-        f"WHERE ts >= toDateTime64('{start_ts}', 9, 'UTC') "
-        f"AND ts < toDateTime64('{end_excl}', 9, 'UTC') "
-        "UNION DISTINCT "
-        f"SELECT toDate(ts, 'UTC') AS d FROM {DATABASE}.logs "
-        f"WHERE ts >= toDateTime64('{start_ts}', 9, 'UTC') "
-        f"AND ts < toDateTime64('{end_excl}', 9, 'UTC') "
-        "UNION DISTINCT "
-        f"SELECT date AS d FROM {DATABASE}.{ROLLUP_TABLE} FINAL "
-        f"WHERE date >= toDate('{start_date.isoformat()}') "
-        f"AND date <= toDate('{end_date.isoformat()}') AND {ROLLUP_NON_EMPTY_PREDICATE}"
-        ") ORDER BY d "
+        f"SELECT DISTINCT toString(d) AS day FROM ({' UNION DISTINCT '.join(branches)}) ORDER BY d "
         f"SETTINGS {REFRESH_SETTINGS} FORMAT JSONEachRow"
     )
 
@@ -352,8 +377,18 @@ def _resolve_rollup_dates(
     return resolved_start, resolved_end
 
 
-def _fetch_active_dates(run: SqlRunner, start_date: date, end_date: date) -> list[date]:
-    output = run(rollup_active_dates_statement(start_date, end_date))
+def _fetch_active_dates(
+    run: SqlRunner,
+    start_date: date,
+    end_date: date,
+    *,
+    include_rollup_dates: bool = True,
+) -> list[date]:
+    output = run(
+        rollup_active_dates_statement(
+            start_date, end_date, include_rollup_dates=include_rollup_dates
+        )
+    )
     return [
         date.fromisoformat(json.loads(line)["day"]) for line in output.splitlines() if line.strip()
     ]
@@ -364,9 +399,13 @@ def _run_rollup_archive_day(
     day: date,
     context_dates: Sequence[date],
     loaded_days: set[date],
+    *,
+    tombstone_missing: bool = True,
 ) -> None:
     ctx_start, ctx_end = rollup_archive_context_window(day)
-    for statement in rollup_archive_day_statements(day, context_dates, loaded_days):
+    for statement in rollup_archive_day_statements(
+        day, context_dates, loaded_days, tombstone_missing=tombstone_missing
+    ):
         try:
             run(statement)
         except FactsError as exc:
@@ -386,13 +425,15 @@ def _teardown_rollup_archive(run: SqlRunner, *, suppress_errors: bool) -> None:
                 raise
 
 
-def backfill_daily_rollups(
+def backfill_daily_rollups(  # noqa: PLR0913
     run: SqlRunner,
     *,
     days: int | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     progress: Callable[[str], None] | None = None,
+    include_rollup_dates: bool = True,
+    tombstone_missing: bool = True,
 ) -> dict[str, Any]:
     resolved_start, resolved_end = _resolve_rollup_dates(days, start_date, end_date)
     horizon_dates = sorted(
@@ -401,6 +442,7 @@ def backfill_daily_rollups(
                 run,
                 rollup_archive_context_window(resolved_start)[0],
                 resolved_end + timedelta(days=1),
+                include_rollup_dates=include_rollup_dates,
             )
         )
     )
@@ -418,7 +460,9 @@ def backfill_daily_rollups(
         for statement in rollup_archive_setup_statements():
             run(statement)
         for index, day in enumerate(active_dates, 1):
-            _run_rollup_archive_day(run, day, horizon_dates, loaded_days)
+            _run_rollup_archive_day(
+                run, day, horizon_dates, loaded_days, tombstone_missing=tombstone_missing
+            )
             if progress is not None:
                 progress(
                     f"facts rollup backfill: {day.isoformat()} (day {index}/{len(active_dates)})"
@@ -476,4 +520,6 @@ def backfill_migrated_rollup_history(
         start_date=date.fromisoformat(rows[0]["day"]),
         end_date=archive_end,
         progress=progress,
+        include_rollup_dates=False,
+        tombstone_missing=False,
     )

@@ -15,6 +15,7 @@ import {
   type TrendState,
 } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HarnessName,
   HeadContext,
@@ -484,6 +485,15 @@ const DELEGATION_COLUMNS: Column[] = [
   },
 ];
 
+function fmtProbeRuns(row: Row): string {
+  const runs = num(row["runs"]);
+  const execErrors = num(row["exec_errors"]);
+  if (execErrors <= 0) return fmtCount(runs);
+  const completed =
+    maybe(row["completed_runs"]) ?? Math.max(0, runs - execErrors);
+  return `${fmtCount(completed)} / ${fmtCount(runs)} (${plural(execErrors, "exec error")})`;
+}
+
 const PROBE_COLUMNS: Column[] = [
   {
     key: "harness",
@@ -495,14 +505,17 @@ const PROBE_COLUMNS: Column[] = [
     key: "runs",
     label: "Runs",
     numeric: true,
-    render: (row) => fmtCount(num(row["runs"])),
+    render: (row) => fmtProbeRuns(row),
   },
   {
     key: "pass_rate",
     label: "Pass rate",
     numeric: true,
     render: (row) => (
-      <RateValue pct={maybe(row["pass_rate"])} n={num(row["runs"])} />
+      <RateValue
+        pct={maybe(row["pass_rate"])}
+        n={maybe(row["completed_runs"]) ?? num(row["runs"])}
+      />
     ),
   },
   {
@@ -533,6 +546,8 @@ function ModelsDeltas({
   trend: Row;
   scopeLabel: string;
 }) {
+  const { filters } = useView();
+  const comparator = comparatorWindowLabels(trend, filters.window_mode);
   const tasks = num(all["tasks"]);
   const delegatedTasks = num(all["delegated_tasks"]);
   const rootTrendState = toTrendState(trend["trend_state"]);
@@ -582,7 +597,7 @@ function ModelsDeltas({
         span={1}
         infoExtra={
           <div>
-            <strong>Trailing 14d vs. prior 42d gate</strong>
+            <strong>{comparator.comparison} gate</strong>
             <p>
               Recent: {fmtPct(rootRecentRate)} ({fmtCount(rootRecentTasks)}{" "}
               tasks) · Prior: {fmtPct(rootPriorRate)} (
@@ -607,7 +622,7 @@ function ModelsDeltas({
         span={1}
         infoExtra={
           <div>
-            <strong>Trailing 14d vs. prior 42d delegated gate</strong>
+            <strong>{comparator.comparison} delegated gate</strong>
             <p>
               Recent: {fmtPct(delRecentRate)} · Prior: {fmtPct(delPriorRate)}.
             </p>
@@ -762,6 +777,7 @@ function fmtCallErrors(
   ratedCalls: number,
   errorRate: number | null,
 ): string {
+  if (ratedCalls <= 0) return "Unavailable (n=0)";
   const digits = errorRateDigits(errorRate);
   if (failed === null) return fmtPct(errorRate, digits);
   if (failed === 0) return `0 / ${fmtCount(ratedCalls)}`;
@@ -772,14 +788,16 @@ function fmtCallErrorFraction(
   failed: number | null,
   ratedCalls: number,
 ): string {
-  if (failed === null) return "—";
+  if (ratedCalls <= 0 || failed === null) return "—";
   return `${fmtCount(failed)} / ${fmtCount(ratedCalls)}`;
 }
 
 const computeTtftScale = (rows: Row[]): number => {
   const maxObservedTtft = Math.max(
     0,
-    ...rows.map((row) => maybe(row["ttft_p50"]) ?? 0),
+    ...rows.map((row) =>
+      Math.max(maybe(row["ttft_p50"]) ?? 0, maybe(row["ttft_p95"]) ?? 0),
+    ),
   );
   return Math.max(10, Math.ceil(maxObservedTtft));
 };
@@ -855,9 +873,9 @@ function buildLatencyBarRows(
   return visibleLatency.map((row, index) => {
     const model = orDash(row["model"]);
     const calls = num(row["calls"]);
-    const ratedCalls = num(row["rated_calls"]) || calls;
+    const ratedCalls = num(row["rated_calls"]);
     const failed = maybe(row["failed"]);
-    const errorRate = maybe(row["error_rate"]);
+    const errorRate = ratedCalls > 0 ? maybe(row["error_rate"]) : null;
     const ttftP50 = maybe(row["ttft_p50"]);
     const ttftP95 = maybe(row["ttft_p95"]);
     const throughput =
@@ -1212,12 +1230,6 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
 
         <Panel
           title="Model detail tables"
-          source={[
-            "by_model_effort",
-            "provider_errors",
-            "delegation_summary",
-            "probe_summary",
-          ]}
           subtitle="Full sortable cohort, provider error, delegation depth, and canary probe tables"
           signals={[
             "task.count",
@@ -1232,6 +1244,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
         >
           <FoldSection
             summary="Model and effort table"
+            source="by_model_effort"
             count={byModelEffort.length}
             dataQ="Q14"
           >
@@ -1245,6 +1258,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
 
           <FoldSection
             summary="Provider errors"
+            source="provider_errors"
             count={providerErrors.length}
             dataQ="Q14"
           >
@@ -1258,6 +1272,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
 
           <FoldSection
             summary="Delegation topology"
+            source="delegation_summary"
             count={delegationSummary.length}
             dataQ="Q15"
           >
@@ -1271,6 +1286,7 @@ export function Models({ data }: { data: Record<string, Row[]> }) {
 
           <FoldSection
             summary="Canary probes"
+            source="probe_summary"
             count={probeSummary.length}
             dataQ="Q15"
           >

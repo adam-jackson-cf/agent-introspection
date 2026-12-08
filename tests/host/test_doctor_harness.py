@@ -60,7 +60,9 @@ def test_a_grpc_port_with_an_http_protocol_does_not_reach_the_collector(
         "fail",
         "is 'http://localhost:4317', expected 'http://127.0.0.1:4318'",
     )
-    assert item["fix"] == "agent-introspection harness configure claude-code"
+    assert item["fix"] == doctor_harness.cli_command(
+        "harness configure claude-code", machine.config
+    )
     assert result["passed"] is False
 
 
@@ -90,6 +92,8 @@ def test_a_missing_telemetry_switch_fails_and_a_missing_service_name_only_warns(
     assert " --root ~/" in orca["fix"]
     assert shlex.split(orca["fix"]) == [
         "agent-introspection",
+        "--config",
+        str(machine.config.resolve()),
         "harness",
         "configure",
         "codex",
@@ -129,8 +133,11 @@ def test_prompt_export_is_reported_on_or_off_and_never_fails(machine: Machine) -
     assert partly["detail"] == (
         "partly on: OTEL_LOG_ASSISTANT_RESPONSES in ~/.claude/settings.json not set"
     )
+    cmd = doctor_harness.cli_command(
+        "harness configure claude-code --prompt-export", machine.config
+    )
     assert partly["fix"] == (
-        "`agent-introspection harness configure claude-code --prompt-export` sets "
+        f"`{cmd}` sets "
         "OTEL_LOG_ASSISTANT_RESPONSES to '0'; or remove OTEL_LOG_USER_PROMPTS from "
         "~/.claude/settings.json to keep prompt export off"
     )
@@ -194,13 +201,19 @@ def test_codex_prompt_export_names_every_home_that_exports_or_differs(
     names = {
         "orca": doctor_harness.shown_path(orca_config, machine.home),
         "orca_root": doctor_harness.shell_path(machine.orca, machine.home),
+        "prefix": doctor_harness.cli_command(
+            "harness configure codex --prompt-export", machine.config
+        ),
     }
 
     result = machine.report()
 
     item = one(result, "prompt_export", "codex")
     assert (item["status"], item["detail"], item["fix"]) == tuple(
-        text.format(**names) for text in expected
+        text.replace(
+            "agent-introspection harness configure codex --prompt-export", "{prefix}"
+        ).format(**names)
+        for text in expected
     )
     assert result["passed"] is True
 
@@ -223,9 +236,11 @@ def test_a_prompt_export_value_set_by_hand_is_reported_as_it_is_never_as_unset(
         f"'{responses}', where the profile writes '0'"
     )
     assert "not set" not in item["detail"]
+    cmd = doctor_harness.cli_command(
+        "harness configure claude-code --prompt-export", machine.config
+    )
     assert item["fix"] == (
-        "keep a value you set on purpose; `agent-introspection harness configure "
-        "claude-code --prompt-export` would set OTEL_LOG_ASSISTANT_RESPONSES to '0'"
+        f"keep a value you set on purpose; `{cmd}` would set OTEL_LOG_ASSISTANT_RESPONSES to '0'"
     )
     assert result["passed"] is True
 
@@ -268,9 +283,10 @@ def test_prompt_export_is_off_while_its_switch_is_off_whatever_its_partner_holds
 
     item = one(result, "prompt_export", "claude-code")
     assert (item["status"], item["detail"]) == ("off", detail)
-    assert item["fix"].startswith(
-        "optional: `agent-introspection harness configure claude-code --prompt-export` "
+    cmd = doctor_harness.cli_command(
+        "harness configure claude-code --prompt-export", machine.config
     )
+    assert item["fix"].startswith(f"optional: `{cmd}` ")
     assert result["passed"] is True
 
 
@@ -287,7 +303,7 @@ def test_unreadable_config_files_fail_and_skip_their_settings(machine: Machine) 
     assert one(result, "activity_hooks", "claude-code")["status"] == "fail"
     omp = one(result, "config_files", "omp")
     assert omp["detail"] == "no file at ~/.omp/.env"
-    assert omp["fix"] == "agent-introspection harness configure omp"
+    assert omp["fix"] == doctor_harness.cli_command("harness configure omp", machine.config)
 
 
 def test_missing_hooks_a_bare_shim_and_a_foreign_plugin_link_fail(machine: Machine) -> None:
@@ -306,14 +322,17 @@ def test_missing_hooks_a_bare_shim_and_a_foreign_plugin_link_fail(machine: Machi
     claude = one(result, "activity_hooks", "claude-code")
     assert claude["status"] == "fail"
     assert claude["detail"].endswith("events do not run the managed shim: PreToolUse, Stop")
-    assert (
-        claude["fix"]
-        == "`agent-introspection harness configure claude-code` (with --dry-run first)"
+    assert claude["fix"] == (
+        f"`{doctor_harness.cli_command('harness configure claude-code', machine.config)}` "
+        "(with --dry-run first)"
     )
     assert one(result, "activity_shim", "omp")["detail"].endswith("is not executable")
     omp = one(result, "activity_hooks", "omp")
     assert "does not resolve to ~/.local/lib/agent-introspection" in omp["detail"]
-    assert omp["fix"] == "`agent-introspection harness configure omp` (with --dry-run first)"
+    assert omp["fix"] == (
+        f"`{doctor_harness.cli_command('harness configure omp', machine.config)}` "
+        "(with --dry-run first)"
+    )
 
 
 @pytest.mark.parametrize(
@@ -654,3 +673,67 @@ def test_doctor_warns_when_divergence_or_host_resource_queries_fail(machine: Mac
     omp_host = one(result, "otel_host_resource", "omp")
     assert omp_host["status"] == "warn"
     assert "telemetry query failed" in omp_host["detail"]
+
+
+def test_codex_desktop_alias_counts_under_codex_app_server_in_telemetry() -> None:
+    executed: list[str] = []
+
+    def run(sql: str) -> str:
+        executed.append(sql)
+        return "\n".join([
+            json.dumps({
+                "source": "logs",
+                "service": "Codex Desktop",
+                "rows_24h": "7",
+                "last_seen": "2000",
+            }),
+            json.dumps({
+                "source": "logs",
+                "service": "codex-app-server",
+                "rows_24h": "3",
+                "last_seen": "1500",
+            }),
+        ])
+
+    counts = doctor_harness.telemetry_counts(run, ["codex-app-server"])
+    assert "'Codex Desktop'" in executed[0]
+    assert counts["codex-app-server"] == {"spans": 0, "logs": 10, "last_seen": 2000}
+
+
+def test_omp_prompt_export_off_suppresses_false_parity_warning(machine: Machine) -> None:
+    omp_env = machine.home / ".omp/.env"
+    omp_env.write_text(omp_env.read_text().replace("AGENT_INTROSPECTION_OMP_PROMPT_EXPORT=1\n", ""))
+    base_run = machine.run_sql()
+
+    def zero_prompt_run(sql: str) -> str:
+        if "'omp_spans' AS metric" in sql:
+            return "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        {"metric": "omp_spans", "n": "15"},
+                        {"metric": "omp_hooks", "n": "20"},
+                        {"metric": "omp_prompts", "n": "0"},
+                    ],
+                )
+            )
+        return base_run(sql)
+
+    result = machine.report(replace(machine.probes, connect=lambda _cfg: zero_prompt_run))
+    assert one(result, "prompt_export", "omp")["status"] == "off"
+    parity = one(result, "hook_otel_parity", "omp")
+    assert parity["status"] == "pass"
+    assert "prompt export off" in parity["detail"]
+
+
+def test_cli_command_quotes_non_default_config_paths_with_spaces(tmp_path: Path) -> None:
+    spaced = tmp_path / "my configs/prod config.toml"
+    cmd = doctor_harness.cli_command("facts install", spaced)
+    assert shlex.split(cmd) == [
+        "agent-introspection",
+        "--config",
+        str(spaced.resolve()),
+        "facts",
+        "install",
+    ]
+    assert doctor_harness.cli_command("facts install", None) == "agent-introspection facts install"

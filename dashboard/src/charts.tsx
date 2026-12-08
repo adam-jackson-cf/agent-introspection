@@ -33,18 +33,22 @@ type Format = (value: number | null) => string;
 const DEFAULT_HEIGHT = 220;
 const PAD = { top: 10, right: 8, bottom: 22, left: 64 };
 
-export function useWidth(ref: RefObject<HTMLElement | null>): number {
+export function useWidth(
+  ref: RefObject<HTMLElement | null>,
+  reattach?: unknown,
+): number {
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
     setWidth(Math.floor(element.getBoundingClientRect().width));
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) =>
       setWidth(Math.floor(entry!.contentRect.width)),
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [ref, reattach]);
   return width;
 }
 
@@ -669,11 +673,11 @@ export function DailyChart({
   hideLegend?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const measuredWidth = useWidth(ref);
+  const rows = continuousDays(sparse, useContext(DayRangeContext));
+  const measuredWidth = useWidth(ref, rows.length > 0);
   const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
   const [hover, setHover] = useState<number | null>(null);
-  const rows = continuousDays(sparse, useContext(DayRangeContext));
   const resolvedKind = resolveChartKind(seriesKind, kind);
   const { active, handlers } = useDayFocus(rows.length, () => setHover(null));
   const plot = makePlot(
@@ -698,7 +702,7 @@ export function DailyChart({
   useReportSeries(series);
   if (rows.length === 0)
     return (
-      <div className="chart">
+      <div className="chart" ref={ref}>
         <p className="empty">No rows for the selected range.</p>
       </div>
     );

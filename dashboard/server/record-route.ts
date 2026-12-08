@@ -72,6 +72,7 @@ export const SENT_FROM_TOTALS = (totals: string): string =>
 export const PRODUCER_PRUNE = "4 DAY";
 
 export const LOGS_TABLE = "signoz_logs.distributed_logs_v2";
+export const HOOK_EVENTS_TABLE = "introspection.hook_events";
 
 export const deliveryBeats = (source: string): string => `beats AS (
     SELECT host, family,
@@ -95,7 +96,7 @@ export const deliveryArrived = (source: string): string => `arrived AS (
         'hook-event' AS family,
         observed_timestamp AS observed_ns
     FROM ${source}
-    WHERE timestamp > ${NS_AGO(PRODUCER_PRUNE)} AND observed_timestamp > ${NS_AGO("25 HOUR")}
+    WHERE observed_timestamp > ${NS_AGO("25 HOUR")}
         AND ${rawFamily("hooks")}
 )`;
 
@@ -113,31 +114,95 @@ ORDER BY host, family`;
 
 export const SPOOL_DELIVERY = spoolDelivery(LOGS_TABLE);
 
+export const spoolFactsDelivery = (
+  source: string,
+  factsTable = HOOK_EVENTS_TABLE,
+): string => `WITH ${deliveryBeats(source)},
+arrived_ids AS (
+    SELECT resources_string['host.name'] AS host,
+        'hook-event' AS family,
+        observed_timestamp AS observed_ns,
+        JSONExtractString(body, 'event_id') AS event_id
+    FROM ${source}
+    WHERE observed_timestamp > ${NS_AGO("25 HOUR")}
+        AND ${rawFamily("hooks")}
+),
+loaded_ids AS (
+    SELECT DISTINCT event_id
+    FROM ${factsTable} FINAL
+    WHERE event_id != '' AND event_id IN (SELECT event_id FROM arrived_ids WHERE event_id != '')
+)
+SELECT b.host AS host, b.family AS family,
+    countIf(a.observed_ns > b.first_ns AND a.observed_ns <= b.last_ns AND a.event_id != '' AND l.event_id != '') AS facts_loaded
+FROM beats AS b
+LEFT JOIN arrived_ids AS a ON a.host = b.host AND a.family = b.family
+LEFT JOIN loaded_ids AS l ON l.event_id = a.event_id
+GROUP BY b.host, b.family, b.first_ns, b.last_ns
+ORDER BY host, family`;
+
+export const SPOOL_FACTS_DELIVERY = spoolFactsDelivery(
+  LOGS_TABLE,
+  HOOK_EVENTS_TABLE,
+);
+
 const GAP_FLOOR = 2;
 const GAP_FRACTION = 0.02;
 
 const DELIVERY_COLUMNS = {
-  "hook-event": ["hooks_sent", "hooks_received"],
+  "hook-event": ["hooks_sent", "hooks_received", "hooks_loaded"],
 } as const;
 
-const hasGap = (entry: Row | undefined): boolean =>
-  entry !== undefined &&
-  Number(entry["sent"]) - Number(entry["received"]) >
-    Math.max(GAP_FLOOR, Math.ceil(Number(entry["sent"]) * GAP_FRACTION));
+const hasCountGap = (expected: number | null, actual: number | null): boolean =>
+  expected !== null &&
+  actual !== null &&
+  expected - actual > Math.max(GAP_FLOOR, Math.ceil(expected * GAP_FRACTION));
 
-export const withDelivery = (status: Row[], delivery: Row[]): Row[] =>
-  status.map((row) => hostDelivery(row, delivery));
+const gapStage = (signozGap: boolean, factsGap: boolean): string => {
+  if (signozGap && factsGap) return "signoz_and_facts";
+  if (signozGap) return "signoz";
+  if (factsGap) return "facts_store";
+  return "";
+};
 
-const hostDelivery = (row: Row, delivery: Row[]): Row => {
-  const merged: Row = { ...row, delivery_gap: 0 };
+const toNullableCount = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+export const withDelivery = (
+  status: Row[],
+  delivery: Row[],
+  factsDelivery: Row[] = [],
+): Row[] => status.map((row) => hostDelivery(row, delivery, factsDelivery));
+
+const hostDelivery = (row: Row, delivery: Row[], factsDelivery: Row[]): Row => {
+  const merged: Row = { ...row, delivery_gap: 0, delivery_gap_stage: "" };
   const mine = delivery.filter((entry) => entry["host"] === row["host"]);
-  const entries: [readonly string[], Row | undefined][] = [];
-  for (const [family, keys] of Object.entries(DELIVERY_COLUMNS))
-    entries.push([keys, mine.find((entry) => entry["family"] === family)]);
-  for (const [[sentKey, receivedKey], entry] of entries) {
-    merged[sentKey!] = entry ? Number(entry["sent"]) : null;
-    merged[receivedKey!] = entry ? Number(entry["received"]) : null;
-    if (hasGap(entry)) merged["delivery_gap"] = 1;
+  const myFacts = factsDelivery.filter(
+    (entry) => entry["host"] === row["host"],
+  );
+  let signozGap = false;
+  let factsGap = false;
+  for (const [family, [sentKey, receivedKey, loadedKey]] of Object.entries(
+    DELIVERY_COLUMNS,
+  )) {
+    const entry = mine.find((item) => item["family"] === family);
+    const factsEntry = myFacts.find((item) => item["family"] === family);
+    const sent = entry ? toNullableCount(entry["sent"]) : null;
+    const received = entry ? toNullableCount(entry["received"]) : null;
+    const loaded = factsEntry
+      ? toNullableCount(factsEntry["facts_loaded"])
+      : entry
+        ? toNullableCount(entry["facts_loaded"])
+        : null;
+    merged[sentKey] = sent;
+    merged[receivedKey] = received;
+    merged[loadedKey] = loaded;
+    if (hasCountGap(sent, received)) signozGap = true;
+    if (hasCountGap(received, loaded)) factsGap = true;
   }
+  if (signozGap || factsGap) merged["delivery_gap"] = 1;
+  merged["delivery_gap_stage"] = gapStage(signozGap, factsGap);
   return merged;
 };

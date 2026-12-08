@@ -33,11 +33,14 @@ from agent_introspection.facts_registry import (
     ENABLED_HARNESSES as ENABLED_HARNESSES,
     REACHES as REACHES,
     REGISTRY_FILE as REGISTRY_FILE,
+    SERVICE_ALIASES as SERVICE_ALIASES,
     SOURCE_TABLES as SOURCE_TABLES,
     Registry as Registry,
     RegistryError as RegistryError,
     Row as Row,
     _sql as _sql,
+    canonical_service_name as canonical_service_name,
+    canonical_service_sql as canonical_service_sql,
     enabled_filter as enabled_filter,
     enabled_harnesses as enabled_harnesses,
     harness_rows as harness_rows,
@@ -47,6 +50,7 @@ from agent_introspection.facts_registry import (
     registry_harnesses as registry_harnesses,
     registry_statements as registry_statements,
     route_check_statements as route_check_statements,
+    service_names_with_aliases as service_names_with_aliases,
 )
 from agent_introspection.facts_rollups import (
     ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW as ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW,
@@ -79,6 +83,7 @@ from agent_introspection.facts_rollups import (
     rollup_statements as rollup_statements,
 )
 from agent_introspection.facts_schema import (
+    _BACKFILL_WINDOWS,
     _SELECT_FILES,
     BACKFILL_WINDOW as BACKFILL_WINDOW,
     BOUNDARY_DAYS as BOUNDARY_DAYS,
@@ -408,6 +413,29 @@ def install(
     }
 
 
+_BACKFILL_TIME_COLUMNS: dict[str, tuple[str, int]] = {
+    "spans": ("ts", 9),
+    "logs": ("ts", 9),
+}
+
+
+def _backfill_count_statement(target: str, start_sql: str, end_sql: str) -> str:
+    if target == "hook_events":
+        window = _BACKFILL_WINDOWS[target].format(start=start_sql, end=end_sql)
+        source = render_select(_SELECT_FILES[target], window).rstrip()
+        return (
+            f"SELECT count() FROM {DATABASE}.{target} FINAL "
+            f"WHERE event_id IN (SELECT DISTINCT event_id FROM ({source})) "
+            f"SETTINGS {REFRESH_SETTINGS}"
+        )
+    time_col, precision = _BACKFILL_TIME_COLUMNS[target]
+    return (
+        f"SELECT count() FROM {DATABASE}.{target} FINAL "
+        f"WHERE {time_col} >= toDateTime64('{start_sql}', {precision}, 'UTC') "
+        f"AND {time_col} < toDateTime64('{end_sql}', {precision}, 'UTC')"
+    )
+
+
 def backfill(
     run: SqlRunner,
     *,
@@ -417,6 +445,8 @@ def backfill(
 ) -> dict[str, Any]:
     end = now or datetime.now(UTC)
     start = (end - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    start_sql = start.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    end_sql = end.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
     windows = backfill_windows(start, end)
     counts = {}
     for table, target in enumerate(_SELECT_FILES, 1):
@@ -435,7 +465,7 @@ def backfill(
                     f"facts backfill: {target} (table {table} of {len(_SELECT_FILES)}): "
                     f"{done * 100 // len(windows)}%"
                 )
-        counts[target] = int(run(f"SELECT count() FROM {DATABASE}.{target} FINAL").strip())
+        counts[target] = int(run(_backfill_count_statement(target, start_sql, end_sql)).strip())
     archive_end = (end - timedelta(days=ROLLUP_HISTORY_DAYS + 1)).date()
     if start.date() <= archive_end:
         backfill_daily_rollups(
@@ -443,6 +473,8 @@ def backfill(
             start_date=start.date(),
             end_date=archive_end,
             progress=progress,
+            include_rollup_dates=False,
+            tombstone_missing=False,
         )
     refresh_snapshots(run)
     return {"start": start.isoformat(), "end": end.isoformat(), "rows": counts}

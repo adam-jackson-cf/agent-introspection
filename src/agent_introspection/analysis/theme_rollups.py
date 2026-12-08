@@ -87,30 +87,65 @@ def _rollup_date_clauses(
 
 _ROLLUP_SUM_COLUMNS = (
     "tasks",
+    "edited_source_tasks",
+    "verified_tasks",
     "abandoned_red_verify_tasks",
+    "ended_on_failed_tool_tasks",
+    "post_edit_vcs_diff_tasks",
+    "error_burst_tasks",
+    "edit_ping_pong_tasks",
     "ignored_instruction_tasks",
+    "missed_context_tasks",
+    "labelled_tasks",
     "corrected_next_tasks",
     "corrected_next_den",
     "assistant_friction_next_tasks",
+    "env_friction_next_tasks",
+    "proactive_gap_next_tasks",
+    "proactive_gap_next_den",
     "assistant_correction_next_tasks",
     "v2_labelled_tasks",
+    "v2_followup_labelled_tasks",
+    "v2_assistant_correction_next_tasks",
     "tool_calls",
     "failed_tool_calls",
+    "explicit_outcome_calls",
+    "verify_calls",
+    "zero_edit_verify_flakes",
+    "duplicate_exact_rereads",
+    "compaction_count",
+    "inferred_compaction_count",
+    "sidecar_judge_calls",
+    "sidecar_judge_seconds",
+    "sidecar_judge_cost_usd",
+    "sidecar_judge_fired",
     "errored_tasks",
+    "interrupted_tasks",
+    "steered_tasks",
+    "interrupt_observed_tasks",
+    "steer_observed_tasks",
     "cache_cliff_tasks",
     "delegated_tasks",
     "delegated_errored_tasks",
+    "delegations",
     "cost_usd",
     "subagent_cost_usd",
     "errored_cost_usd",
+    "failure_recovery_seconds",
+    "failure_recovery_tokens",
+    "cache_creation_5m_tokens",
+    "cache_creation_1h_tokens",
     "input_tokens",
     "output_tokens",
     "subagent_tokens",
     "errored_tokens",
     "structural_clean_tokens",
     "verified_edit_tokens",
+    "gate_bypasses",
     "gate_bypass_tasks",
+    "env_failure_calls",
     "env_failure_tasks",
+    "duration_seconds",
 )
 
 _ROLLUP_SUPPORTED_HYGIENE_MODES = frozenset({"clean_only", "clean_interactive"})
@@ -143,10 +178,11 @@ SELECT
     toString(r.harness) AS harness,
     toString(r.model) AS model,
     toString(r.effort) AS effort,
+    toString(r.service_tier) AS service_tier,
 {sums}
 FROM {spec.database}.daily_anchor_rollups AS r FINAL
 WHERE {where}
-GROUP BY date, project_bucket, harness, model, effort
+GROUP BY date, project_bucket, harness, model, effort, service_tier
 ORDER BY project_bucket ASC, date ASC
 FORMAT JSONEachRow
 """
@@ -190,6 +226,8 @@ def _theme_rollup_rows(
 
 
 def _row_assistant_corrections(row: Mapping[str, Any]) -> float:
+    if max(0, _sql.as_int(row.get("v2_followup_labelled_tasks"))) > 0:
+        return float(max(0, _sql.as_int(row.get("v2_assistant_correction_next_tasks"))))
     raw_ac = row.get("assistant_correction_next_tasks")
     v2_n = max(0, _sql.as_int(row.get("v2_labelled_tasks")))
     corr_n = max(0, _sql.as_int(row.get("corrected_next_tasks")))
@@ -203,6 +241,32 @@ def _row_assistant_corrections(row: Mapping[str, Any]) -> float:
     return float(ac_n)
 
 
+def _row_explicit_outcome_calls(row: Mapping[str, Any]) -> float:
+    explicit = max(0, _sql.as_int(row.get("explicit_outcome_calls")))
+    if explicit > 0:
+        return float(explicit)
+    tool_calls = max(0, _sql.as_int(row.get("tool_calls")))
+    return float(tool_calls) if tool_calls > 0 else 0.0
+
+
+def _filter_rollups_to_requested_window(
+    rollup_rows: Sequence[Mapping[str, Any]],
+    spec: _ThemeFilterSpec,
+    observation_date: dt.date,
+) -> list[Mapping[str, Any]]:
+    if not rollup_rows:
+        return []
+    end_date = _parse_iso_date(spec.until) or observation_date
+    start_date = _parse_iso_date(spec.since) or (end_date - dt.timedelta(days=spec.days))
+    start_iso = start_date.isoformat()
+    end_iso = end_date.isoformat()
+    return [
+        row
+        for row in rollup_rows
+        if len(day := str(row.get("date") or "")[:10]) == 10 and start_iso <= day <= end_iso
+    ]
+
+
 def _aggregate_rollups_by_day(
     rollup_rows: Sequence[Mapping[str, Any]],
 ) -> dict[str, dict[str, float]]:
@@ -214,6 +278,8 @@ def _aggregate_rollups_by_day(
         "corrected_next_den",
         "assistant_friction_next_tasks",
         "v2_labelled_tasks",
+        "v2_followup_labelled_tasks",
+        "v2_assistant_correction_next_tasks",
         "tool_calls",
         "failed_tool_calls",
         "errored_tasks",
@@ -241,6 +307,7 @@ def _aggregate_rollups_by_day(
                 **dict.fromkeys(int_fields, 0.0),
                 **dict.fromkeys(float_fields, 0.0),
                 "assistant_correction_next_tasks": 0.0,
+                "explicit_outcome_calls": 0.0,
             },
         )
         for field_name in int_fields:
@@ -248,6 +315,7 @@ def _aggregate_rollups_by_day(
         for field_name in float_fields:
             acc[field_name] += max(0.0, _sql.as_float(row.get(field_name)))
         acc["assistant_correction_next_tasks"] += _row_assistant_corrections(row)
+        acc["explicit_outcome_calls"] += _row_explicit_outcome_calls(row)
     return by_day
 
 
@@ -283,16 +351,22 @@ def _daily_series_from_rollups(
         tasks_n = round(d["tasks"])
         corr_den = round(d["corrected_next_den"])
         del_n = round(d["delegated_tasks"])
-        th07_num = d["assistant_correction_next_tasks"]
+        if d["v2_followup_labelled_tasks"] > 0.0:
+            th07_num = d["v2_assistant_correction_next_tasks"]
+            th07_den = d["v2_followup_labelled_tasks"]
+        else:
+            th07_num = d["assistant_correction_next_tasks"]
+            th07_den = d["corrected_next_den"]
+        th07_tasks = round(th07_den)
         unattr_num = d["tasks"] if bucket_name == "unattributed" else 0.0
         specs: tuple[tuple[str, tuple[float, float, int, bool]], ...] = (
             ("TH-01", (d["abandoned_red_verify_tasks"], d["tasks"], tasks_n, False)),
             ("TH-02", (d["ignored_instruction_tasks"], d["corrected_next_den"], corr_den, False)),
-            ("TH-03", (d["failed_tool_calls"], d["tool_calls"], tasks_n, False)),
+            ("TH-03", (d["failed_tool_calls"], d["explicit_outcome_calls"], tasks_n, False)),
             ("TH-04", (d["errored_tasks"], d["tasks"], tasks_n, False)),
             ("TH-05", (d["cache_cliff_tasks"], d["tasks"], tasks_n, False)),
             ("TH-06", (d["delegated_errored_tasks"], d["delegated_tasks"], del_n, False)),
-            ("TH-07", (th07_num, d["corrected_next_den"], corr_den, False)),
+            ("TH-07", (th07_num, th07_den, th07_tasks, False)),
             ("TH-09", (d["errored_cost_usd"], d["cost_usd"], tasks_n, True)),
             ("TH-10", (d["gate_bypass_tasks"], d["tasks"], tasks_n, False)),
             ("TH-11", (d["env_failure_tasks"], d["tasks"], tasks_n, False)),

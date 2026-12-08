@@ -133,3 +133,42 @@ def test_verification_kinds_separate_t2_integration_from_t3_e2e(
 ) -> None:
     shape = command_shape.command_shape(command)
     assert shape.verification_kinds == expected_kinds
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_kinds"),
+    [
+        ("bash checks/run.sh --tier ci", ("full_gate_suite",)),
+        ("sh checks/run.sh --tier commit", ("full_gate_suite",)),
+        ("./checks/run.sh --tier ci --skip-audit", ("full_gate_suite",)),
+        ("checks/run.sh --tier=commit", ("full_gate_suite",)),
+        ("bash checks/run.sh hook", ("full_gate_suite",)),
+        ("./checks/run.sh hook", ("full_gate_suite",)),
+    ],
+)
+def test_documented_quality_gate_entrypoints_are_classified_as_gate_runs(
+    command: str, expected_kinds: tuple[str, ...]
+) -> None:
+    shape = command_shape.command_shape(command)
+    assert shape.gate_run == 1
+    assert shape.verification_kinds == expected_kinds
+    assert command_shape.is_substantive_verification(shape) is True
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_kinds"),
+    [
+        ("bash checks/run.sh t1", ("unit_test",)),
+        ("checks/run.sh t1", ("unit_test",)),
+        ("bash checks/run.sh static", ("lint_format", "typecheck")),
+        ("./checks/run.sh static", ("lint_format", "typecheck")),
+    ],
+)
+def test_partial_check_entrypoints_are_not_classified_as_full_gate_runs(
+    command: str, expected_kinds: tuple[str, ...]
+) -> None:
+    shape = command_shape.command_shape(command)
+    assert shape.gate_run == 0
+    assert shape.verification_kinds == expected_kinds
+    assert "full_gate_suite" not in shape.verification_kinds
+    assert command_shape.is_substantive_verification(shape) is True

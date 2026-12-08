@@ -212,7 +212,7 @@ describe("snapshot horizon", () => {
     );
   });
 
-  test("live-preset loads in one 10-minute slot share the route count queries; the next slot counts again", async () => {
+  test("exact-key routeCountCache shares identical windows within TTL, separates changed windows, and invalidates on refresh=1", async () => {
     let now = new Date("2026-09-30T12:00:10.000Z");
     const seen: string[] = [];
     const query: Query = async (sql) => {
@@ -220,11 +220,10 @@ describe("snapshot horizon", () => {
       return registryRows(registry(), sql);
     };
     const app = createApp({ query, now: () => now });
-    const load = async (end: Date) => {
-      const start = new Date(end.getTime() - 7 * 86_400_000);
+    const load = async (start: string, end: string, extra = "") => {
       const response = await app(
         new Request(
-          `http://127.0.0.1:4173/api/view?view=pipeline&start=${start.toISOString()}&end=${end.toISOString()}&harness=`,
+          `http://127.0.0.1:4173/api/view?view=pipeline&start=${start}&end=${end}&harness=${extra}`,
           { headers: HOST },
         ),
       );
@@ -235,15 +234,24 @@ describe("snapshot horizon", () => {
         sql.includes("AND ts < {end:DateTime64(3, 'UTC')} GROUP BY harness"),
       ).length;
 
-    await load(now);
-    const perSlot = countQueries();
-    expect(perSlot).toBeGreaterThan(0);
-    now = new Date("2026-09-30T12:09:50.000Z");
-    await load(now);
-    expect(countQueries()).toBe(perSlot);
-    now = new Date("2026-09-30T12:10:05.000Z");
-    await load(now);
-    expect(countQueries()).toBe(2 * perSlot);
+    const startA = "2026-09-23T12:00:10.000Z";
+    const endA = "2026-09-30T12:00:10.000Z";
+    await load(startA, endA);
+    const perCall = countQueries();
+    expect(perCall).toBeGreaterThan(0);
+
+    // Same exact window within 10-minute TTL reuses routeCountCache
+    now = new Date("2026-09-30T12:05:00.000Z");
+    await load(startA, endA);
+    expect(countQueries()).toBe(perCall);
+
+    // Changed exact window inside the same 10-minute slot does NOT hit stale cache
+    await load("2026-09-23T12:03:00.000Z", "2026-09-30T12:03:00.000Z");
+    expect(countQueries()).toBe(2 * perCall);
+
+    // Explicit refresh=1 bypasses routeCountCache even for identical window
+    await load(startA, endA, "&refresh=1");
+    expect(countQueries()).toBe(3 * perCall);
   });
 
   test("a view reports its timings and the facts' freshness, loaded once per 10 minutes", async () => {
@@ -285,7 +293,7 @@ describe("snapshot horizon", () => {
     expect(refreshes).toBe(1);
   });
 
-  test("pipeline's whole-history checks are shared for 10 minutes and a failed check is retried", async () => {
+  test("pipeline caches share identical keys within TTL, separate harness keys, retry failures, and invalidate on refresh=1", async () => {
     let now = new Date("2026-09-30T12:00:10.000Z");
     let fail = true;
     const seen: string[] = [];
@@ -298,11 +306,12 @@ describe("snapshot horizon", () => {
       return registryRows(registry(), sql);
     };
     const app = createApp({ query, now: () => now });
-    const load = async () => {
-      const start = new Date(now.getTime() - 7 * 86_400_000);
+    const startFixed = "2026-09-23T12:00:10.000Z";
+    const endFixed = "2026-09-30T12:00:10.000Z";
+    const load = async (harness = "", extra = "") => {
       const response = await app(
         new Request(
-          `http://127.0.0.1:4173/api/view?view=pipeline&start=${start.toISOString()}&end=${now.toISOString()}&harness=`,
+          `http://127.0.0.1:4173/api/view?view=pipeline&start=${startFixed}&end=${endFixed}&harness=${harness}${extra}`,
           { headers: HOST },
         ),
       );
@@ -321,10 +330,21 @@ describe("snapshot horizon", () => {
     expect(await load()).toEqual({ status: 200, failed: [] });
     expect(runs(SANITIZATION)).toBe(2);
     expect(runs(UNROUTED)).toBe(1);
-    now = new Date("2026-09-30T12:13:30.000Z");
-    expect((await load()).status).toBe(200);
-    expect(runs(SANITIZATION)).toBe(3);
+
+    // Selecting a specific harness uses a distinct unrouted cache entry
+    expect(await load("oh-my-pi")).toEqual({ status: 200, failed: [] });
     expect(runs(UNROUTED)).toBe(2);
+
+    // Explicit refresh=1 invalidates sanitization, unrouted, and refreshers caches
+    expect(await load("", "&refresh=1")).toEqual({ status: 200, failed: [] });
+    expect(runs(SANITIZATION)).toBe(3);
+    expect(runs(UNROUTED)).toBe(3);
+
+    // After 10-minute TTL expires, caches reload again
+    now = new Date("2026-09-30T12:25:00.000Z");
+    expect((await load()).status).toBe(200);
+    expect(runs(SANITIZATION)).toBe(4);
+    expect(runs(UNROUTED)).toBe(4);
   });
 });
 
@@ -870,6 +890,18 @@ describe("dashboard v2 filters, facets, and views", () => {
         "view=overview&start=2026-09-01T00:00:00.000Z&end=2026-09-15T00:00:00.000Z&bucket_class=invalid_class",
       ),
     ).toBeInstanceOf(Response);
+
+    // Reversed same-day custom range must be rejected BEFORE UTC day snapping
+    expect(
+      parse(
+        "view=overview&start=2026-09-21T18:00:00.000Z&end=2026-09-21T09:00:00.000Z",
+      ),
+    ).toBeInstanceOf(Response);
+    expect(
+      parse(
+        "view=tools&start=2026-09-21T12:00:00.000Z&end=2026-09-21T12:00:00.000Z",
+      ),
+    ).toBeInstanceOf(Response);
   });
 
   test("GET /api/facets serves cached bucket metadata and falls back cleanly on empty or failed rollups", async () => {
@@ -938,20 +970,44 @@ describe("dashboard v2 filters, facets, and views", () => {
     );
     expect(facetLoads).toBe(2);
 
-    // Graceful fallback when daily_anchor_rollups errors
+    // Failing facets returns HTTP 503 and is NOT cached so recovery succeeds on retry
+    let shouldFail = true;
     const degraded = createApp({
-      query: async () => {
-        throw new Error("Code: 60. DB::Exception: Table does not exist");
+      now: () => now,
+      query: async (sql) => {
+        if (shouldFail)
+          throw new Error("Code: 60. DB::Exception: Table does not exist");
+        if (sql.includes("GROUP BY r.project_bucket, r.bucket_class"))
+          return [
+            {
+              project_bucket: "recovered-repo",
+              bucket_class: "code_repo",
+              tasks: 5,
+              active_days: 2,
+              total_tokens: 1000,
+            },
+          ];
+        return [];
       },
     });
-    const fallbackRes = await degraded(
+    const failedRes = await degraded(
       new Request("http://127.0.0.1:4173/api/facets", { headers: HOST }),
     );
-    expect(fallbackRes.status).toBe(200);
-    expect((await fallbackRes.json()) as FacetsResponse).toMatchObject({
-      buckets: [],
-      bucket_classes: [],
-    });
+    expect(failedRes.status).toBe(503);
+    shouldFail = false;
+    const recoveredRes = await degraded(
+      new Request("http://127.0.0.1:4173/api/facets", { headers: HOST }),
+    );
+    expect(recoveredRes.status).toBe(200);
+    expect(((await recoveredRes.json()) as FacetsResponse).buckets).toEqual([
+      {
+        project_bucket: "recovered-repo",
+        bucket_class: "code_repo",
+        tasks: 5,
+        active_days: 2,
+        total_tokens: 1000,
+      },
+    ]);
   });
 
   test("discloses 90-day task_diagnostics_snapshot coverage on older verification and bucket-filtered ranges", async () => {
@@ -1014,7 +1070,13 @@ describe("dashboard v2 filters, facets, and views", () => {
         "policy_denials",
         "decisions",
       ],
+      canRestoreByClearingFilters: false,
     });
+    expect(verOld.body.datasetStatus?.["verify_depth"]).toBe(
+      "skipped_historical",
+    );
+    expect(verOld.body.datasetStatus?.["kpi"]).toBe("available");
+    expect(verOld.body.datasetStatus?.["daily"]).toBe("available");
     expect(
       verOld.seen.some((sql) => sql.includes("introspection.task_diagnostics")),
     ).toBe(false);
@@ -1034,6 +1096,7 @@ describe("dashboard v2 filters, facets, and views", () => {
       reason: "verification",
       horizonStart: horizon,
       coveredStart: horizon,
+      canRestoreByClearingFilters: false,
     });
     expect(
       verPartial.seen.some((sql) =>
@@ -1047,16 +1110,21 @@ describe("dashboard v2 filters, facets, and views", () => {
     ).toBe(false);
     expect(verPartial.body.asOf?.at).toBe("2026-12-07T11:45:00Z");
 
-    // 3. Bucket-filtered context fully before horizon: skips uncached_sessions snapshot, still runs rollup queries
+    // 3. Context fully before horizon: snapshot-only uncached_sessions is unavailable due to snapshot_horizon (clearing filters cannot restore it)
     const contextBucketOld = await run(
       `view=context&start=${oldStart}&end=${oldEnd}&harness=&project_bucket=agent-introspection`,
     );
     expect(contextBucketOld.body.coverage).toMatchObject({
       state: "unavailable",
-      reason: "bucket_filter",
+      reason: "snapshot_horizon",
       scope: "datasets",
       datasets: ["uncached_sessions"],
+      canRestoreByClearingFilters: false,
     });
+    expect(contextBucketOld.body.datasetStatus?.["uncached_sessions"]).toBe(
+      "skipped_historical",
+    );
+    expect(contextBucketOld.body.datasetStatus?.["kpi"]).toBe("available");
     expect(
       contextBucketOld.seen.some((sql) =>
         sql.includes("introspection.usage_events"),
@@ -1068,8 +1136,7 @@ describe("dashboard v2 filters, facets, and views", () => {
       ),
     ).toBe(true);
 
-    // 4. Instruction fully before horizon: loads_by_kind and top_targets scope via task_diagnostics_snapshot.
-    // Fully unfiltered (bucket_class=all + include_unattributed=1) reports snapshot_horizon; excluding unattributed reports bucket_filter.
+    // 4. Instruction fully before horizon: loads_by_kind and top_targets are snapshot-only regardless of bucket filters
     const instrOld = await run(
       `view=instruction&start=${oldStart}&end=${oldEnd}&harness=&include_unattributed=1`,
     );
@@ -1080,13 +1147,15 @@ describe("dashboard v2 filters, facets, and views", () => {
       reason: "snapshot_horizon",
       scope: "datasets",
       datasets: ["loads_by_kind", "top_targets"],
+      canRestoreByClearingFilters: false,
     });
     const instrFiltered = await run(
       `view=instruction&start=${oldStart}&end=${oldEnd}&harness=&bucket_class=all`,
     );
     expect(instrFiltered.body.coverage).toMatchObject({
       state: "unavailable",
-      reason: "bucket_filter",
+      reason: "snapshot_horizon",
+      canRestoreByClearingFilters: false,
     });
     expect(
       instrOld.seen.some((sql) =>
@@ -1248,5 +1317,179 @@ describe("dashboard v2 filters, facets, and views", () => {
       ),
     );
     expect(await snapRes.json()).toMatchObject({ total: 0, rows: [] });
+  });
+
+  test("straddling sessions that predate the 90d snapshot horizon route /api/session and /api/session/{calls,signals} to retained live views", async () => {
+    const seen: string[] = [];
+    const app = createApp({
+      query: async (sql) => {
+        seen.push(sql);
+        if (sql.includes("AS predates")) return [{ predates: 1 }];
+        if (sql.includes("count() AS total")) return [{ total: 42 }];
+        if (sql.includes("FROM introspection.tool_calls "))
+          return [
+            { at: "2026-01-01 00:00:00", tool: "bash", outcome: "failed" },
+          ];
+        if (sql.includes("FROM introspection.user_signals "))
+          return [
+            { at: "2026-01-01 00:00:05", signal: "steer", detail: "fix" },
+          ];
+        if (sql.includes("FROM introspection.usage_events "))
+          return [
+            { model: "claude-sonnet-4-6", effort: "high", operations: 8 },
+          ];
+        return registryRows(registry(), sql);
+      },
+    });
+
+    const sessionRes = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session?harness=claude-code&session=straddle-1",
+        { headers: HOST },
+      ),
+    );
+    expect(sessionRes.status).toBe(200);
+    const sessionBody = (await sessionRes.json()) as Record<string, unknown>;
+    expect(sessionBody["source"]).toBe("live");
+    expect(sessionBody["predatesSnapshot"]).toBe(true);
+    expect(sessionBody["diagnosticsHorizonDays"]).toBe(SNAPSHOT_DAYS);
+    expect(
+      seen.some((sql) => sql.includes("FROM introspection.usage_events ")),
+    ).toBe(true);
+    expect(seen.some((sql) => sql.includes("usage_events_snapshot"))).toBe(
+      false,
+    );
+
+    seen.length = 0;
+    const callsRes = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session/calls?harness=claude-code&session=straddle-1",
+        { headers: HOST },
+      ),
+    );
+    expect(callsRes.status).toBe(200);
+    expect(await callsRes.json()).toMatchObject({ total: 42 });
+    expect(seen.some((sql) => sql.includes("tool_calls_snapshot"))).toBe(false);
+    expect(
+      seen.some((sql) => sql.includes("FROM introspection.tool_calls")),
+    ).toBe(true);
+
+    seen.length = 0;
+    const signalsRes = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session/signals?harness=claude-code&session=straddle-1",
+        { headers: HOST },
+      ),
+    );
+    expect(signalsRes.status).toBe(200);
+    expect(await signalsRes.json()).toMatchObject({ total: 42 });
+    expect(seen.some((sql) => sql.includes("user_signals_snapshot"))).toBe(
+      false,
+    );
+    expect(
+      seen.some((sql) => sql.includes("FROM introspection.user_signals")),
+    ).toBe(true);
+  });
+
+  test("recent non-straddling sessions read snapshots and report source=snapshot with diagnosticsHorizonDays", async () => {
+    const app = createApp({
+      query: async (sql) => {
+        if (sql.includes("AS predates")) return [{ predates: 0 }];
+        if (sql.includes("FROM introspection.usage_events_snapshot"))
+          return [
+            { model: "claude-sonnet-4-6", effort: "high", operations: 3 },
+          ];
+        return registryRows(registry(), sql);
+      },
+    });
+    const res = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session?harness=claude-code&session=recent-1",
+        { headers: HOST },
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      source: "snapshot",
+      diagnosticsHorizonDays: SNAPSHOT_DAYS,
+    });
+
+    // R2-T4-K3: brand-new empty snapshot falling back to live must NOT set predatesSnapshot=true
+    const liveFallbackApp = createApp({
+      query: async (sql) => {
+        if (sql.includes("AS predates")) return [{ predates: 0 }];
+        return registryRows(registry(), sql);
+      },
+    });
+    const fallbackRes = await liveFallbackApp(
+      new Request(
+        "http://127.0.0.1:4173/api/session?harness=claude-code&session=brand-new-1",
+        { headers: HOST },
+      ),
+    );
+    expect(fallbackRes.status).toBe(200);
+    const fallbackBody = (await fallbackRes.json()) as Record<string, unknown>;
+    expect(fallbackBody["source"]).toBe("live");
+    expect(fallbackBody["predatesSnapshot"]).toBeUndefined();
+  });
+
+  test("AE-19 end-to-end: /api/view classifies Track 05 K1 daily arrays in TS via Mann-Kendall parity", async () => {
+    const originMs = Date.parse("2026-08-01T00:00:00.000Z");
+    const dates = Array.from({ length: 56 }, (_, i) =>
+      new Date(originMs + i * 86_400_000).toISOString().slice(0, 10),
+    );
+    const tasks = Array.from({ length: 56 }, () => 50);
+    const nums = Array.from({ length: 56 }, (_, i) => (i < 42 ? 5 : 6));
+    const dens = Array.from({ length: 56 }, () => 50);
+    const app = createApp({
+      now: () => new Date("2026-09-26T00:00:00.000Z"),
+      query: async (sql) => {
+        if (sql.includes("AS _ae19_dates") && sql.includes("'tools' AS view")) {
+          return [
+            {
+              view: "tools",
+              theme_id: "TH-03",
+              metric: "tool_failure_rate",
+              window_mode: "calendar",
+              active_days: 56,
+              recent_active_days: 14,
+              prior_active_days: 42,
+              tasks: 2800,
+              recent_tasks: 700,
+              prior_tasks: 2100,
+              recent_rate: 12.0,
+              prior_rate: 10.0,
+              rate_ratio: 1.2,
+              trend_state: "insufficient_history",
+              _ae19_dates: dates,
+              _ae19_tasks: tasks,
+              _ae19_num: nums,
+              _ae19_den: dens,
+            },
+          ];
+        }
+        return registryRows(registry(), sql);
+      },
+    });
+    const res = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/view?view=tools&start=2026-08-01T00:00:00.000Z&end=2026-09-26T00:00:00.000Z&harness=",
+        { headers: HOST },
+      ),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ViewResponse;
+    expect(body.data["trend"]?.[0]?.["trend_state"]).toBe("worsening_emerging");
+    expect(body.data["trend"]?.[0]).not.toHaveProperty("_ae19_dates");
+    expect(body.verdict).toMatchObject({
+      tone: "worsening",
+      trend_state: "worsening_emerging",
+      active_days: 56,
+      comparator_active_days: 56,
+      comparator_recent_days: 14,
+      comparator_prior_days: 42,
+      comparator_unit: "calendar_days",
+    });
+    expect(body.datasetStatus?.["trend"]).toBe("available");
   });
 });

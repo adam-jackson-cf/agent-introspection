@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ from agent_introspection.analysis import _sql, ast_metrics, bridges, fault_linka
 
 _HOME_PREFIX_RE = re.compile(r"^(?:/private)?/(?:Users|home)/[^/]+(?=/|$)|^/root(?=/|$)")
 _DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:/")
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,54 @@ def validate_iso_timestamp(value: str, *, field_name: str = "until") -> float:
         raise ValueError(f"{field_name} must be a valid ISO-8601 timestamp: {value!r}") from exc
 
 
+def canonicalize_iso_bound(
+    value: str,
+    *,
+    end_of_day: bool = False,
+    field_name: str = "timestamp",
+) -> str:
+    """Validate and canonicalize an ISO-8601 date or timestamp into UTC ``YYYY-MM-DDTHH:MM:SSZ``."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty ISO-8601 timestamp")
+    text = value.strip()
+    if _DATE_ONLY_RE.fullmatch(text):
+        try:
+            date.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError(f"{field_name} must be a valid ISO-8601 timestamp: {value!r}") from exc
+        suffix = "T23:59:59Z" if end_of_day else "T00:00:00Z"
+        return f"{text}{suffix}"
+    epoch = validate_iso_timestamp(text, field_name=field_name)
+    return fault_linkage.format_timestamp_utc(epoch)
+
+
+def resolve_time_bounds(
+    since: str | None,
+    until: str | None,
+) -> tuple[str | None, str | None]:
+    """Parse and validate optional ``since`` / ``until`` once into canonical UTC ISO-8601."""
+    canon_since = (
+        canonicalize_iso_bound(since, end_of_day=False, field_name="since")
+        if since is not None
+        else None
+    )
+    canon_until = (
+        canonicalize_iso_bound(until, end_of_day=True, field_name="until")
+        if until is not None
+        else None
+    )
+    if (
+        canon_since is not None
+        and canon_until is not None
+        and fault_linkage.parse_timestamp_utc(canon_since)
+        > fault_linkage.parse_timestamp_utc(canon_until)
+    ):
+        raise ValueError(
+            f"since ({canon_since}) must be less than or equal to until ({canon_until})"
+        )
+    return canon_since, canon_until
+
+
 def resolve_observation_cutoff(
     until: str | None,
     *,
@@ -47,8 +96,7 @@ def resolve_observation_cutoff(
 ) -> str:
     """Resolve canonical UTC ISO observation cutoff from explicit ``until`` or current time."""
     if until is not None:
-        epoch = validate_iso_timestamp(until, field_name="until")
-        return fault_linkage.format_timestamp_utc(epoch)
+        return canonicalize_iso_bound(until, end_of_day=True, field_name="until")
     epoch = now_epoch if now_epoch is not None else datetime.now(UTC).timestamp()
     return fault_linkage.format_timestamp_utc(epoch)
 

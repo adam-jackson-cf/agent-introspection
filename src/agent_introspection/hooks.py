@@ -98,6 +98,26 @@ REDACTIONS: tuple[tuple[str, str], ...] = (
     (r"⟦[^⟧]*⟧", "[REDACTED]"),
 )
 _REDACTORS = tuple((re.compile(pattern), repl) for pattern, repl in REDACTIONS)
+_QUOTED_LITERAL = re.compile(
+    r"(?<![A-Za-z0-9_])'((?:[^'\\]|\\.)*)'(?![A-Za-z0-9_])"
+    r"|\"((?:[^\"\\]|\\.)*)\""
+    r"|`((?:[^`\\]|\\.)*)`"
+)
+_TRIVIAL_QUOTED = re.compile(r"^[a-z][a-z0-9_.-]{0,11}$")
+_ASSERTION_LINE = re.compile(
+    r"(?i)(?:assertion|\bassert\b|\bexpected\b|\breceived\b|\bactual\b)|==|!="
+)
+_STRUCTURED_TOKEN_SCRUBBERS = (
+    re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]{6,})?\b"),
+    re.compile(
+        r"(?<![/\w~])(?:[A-Za-z0-9+/]{16,}={1,2}|[A-Za-z0-9+/=_-]*\+[A-Za-z0-9+/=_-]{15,})(?![/\w])"
+    ),
+)
+_OPAQUE_TOKEN_SCRUBBER = re.compile(
+    r"(?<![/\w~])(?!0x[0-9a-fA-F]+\b)"
+    r"(?=[A-Za-z0-9+/=_-]*[A-Z])(?=[A-Za-z0-9+/=_-]*[a-z])(?=[A-Za-z0-9+/=_-]*[0-9])"
+    r"[A-Za-z0-9+/=_-]{16,}(?![/\w])"
+)
 _PATH_KEYS = ("path", "file_path", "notebook_path")
 _LATENCY_MS_KEYS = (
     "latency_ms",
@@ -186,13 +206,32 @@ def _error_line(output: str) -> str:
     return diagnostic[0] if diagnostic else ""
 
 
+def _scrub_signature_literals(line: str) -> str:
+    is_assertion = _ASSERTION_LINE.search(line) is not None
+
+    def _replace_quoted(match: re.Match[str]) -> str:
+        quote = match.group(0)[0]
+        inner = next(group for group in match.groups() if group is not None)
+        if not is_assertion and _TRIVIAL_QUOTED.match(inner):
+            return match.group(0)
+        return f"{quote}...{quote}"
+
+    line = _QUOTED_LITERAL.sub(_replace_quoted, line)
+    return _OPAQUE_TOKEN_SCRUBBER.sub("<token>", line)
+
+
 def normalized_failure_line(output: str) -> str:
     line = _error_line(output)
     if not _DIAGNOSTIC.search(line[:SIGNATURE_CHARS]):
         tail = _DIAGNOSTIC_TAIL.search(line)
         line = tail.group(1) if tail else ""
-    for pattern, repl in _REDACTORS:
+    for pattern, repl in _REDACTORS[:4]:
         line = pattern.sub(repl, line)
+    for token_pattern in _STRUCTURED_TOKEN_SCRUBBERS:
+        line = token_pattern.sub("<token>", line)
+    for pattern, repl in _REDACTORS[4:]:
+        line = pattern.sub(repl, line)
+    line = _scrub_signature_literals(line)
     return _DIGITS.sub("N", _HOME_ANYWHERE.sub("~", line))
 
 

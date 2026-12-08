@@ -557,10 +557,10 @@ scope = "system"
 [[signal]]
 id = "pipeline.jev_decisions"
 view = "pipeline"
-title = "Jev v2 classification decisions"
-question = "What share of tasks have v2 prompt labels, and how often do corrections remain unclassified?"
-unit = "tasks"
-formula = "From `prompt_labels` and `daily_anchor_rollups`: v2-labelled task coverage (`v2_labelled_tasks / labelled_tasks`), `unclassified_correction_tasks`, and label decision distributions."
+title = "Jev prompt classification"
+question = "How reliably and quickly is Jev labelling user prompts, and what is the v2 rubric mix?"
+unit = "prompts"
+formula = "From `introspection.prompt_labels` (one row per classified prompt): total calls, attempts, retry rate (`attempts > 1`), labelled vs failed counts, v2 vs v1 rubric row mix (`classifier_version >= 2`), p50/p95 latency, cost, and per-judgment decision distributions."
 scope = "system"
 
 [[signal]]
@@ -581,9 +581,9 @@ antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI has no
 id = "pipeline.host_parity"
 view = "pipeline"
 title = "Multi-host telemetry parity"
-question = "Are spans, logs, and activity hooks arriving cleanly with host attribution across every machine?"
-unit = "rows"
-formula = "Per `host_name` (`x.host_name` on spans/logs and `host` on `hook_events`): row counts, latest timestamp, and unattributed-host share across telemetry sources."
+question = "What share of tool calls carry host attribution per harness across every machine?"
+unit = "calls"
+formula = "From `introspection.tool_calls_snapshot` grouped by `harness` (with `ROLLUP(harness)` total): tool-call count, calls with non-empty `host_name` (`x.host_name` on spans/logs or `host` on `hook_events`), host fill rate (`100 * with_host / calls`), and distinct hosts."
 scope = "system"
 
 [[signal]]

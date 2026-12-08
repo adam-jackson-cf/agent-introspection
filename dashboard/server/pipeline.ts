@@ -21,7 +21,12 @@ import {
   shortMessage,
   type Query,
 } from "./clickhouse";
-import { ENABLED_HARNESSES, HARNESS_FILTER, inWindow } from "./views";
+import {
+  ENABLED_HARNESSES,
+  HARNESS_FILTER,
+  inWindow,
+  probeExecError,
+} from "./views";
 import {
   AFTER_CUTOFF,
   HOME_PATH,
@@ -29,6 +34,7 @@ import {
   NS_AGO,
   RAW_ANY_FAMILY,
   SPOOL_DELIVERY,
+  SPOOL_FACTS_DELIVERY,
   SPOOL_STATUS,
   rawFamily,
   spoolExceptions,
@@ -364,6 +370,8 @@ export function coverageGrid(registry: Registry, counts: RouteCounts): Row[] {
   return rows;
 }
 
+const SELECTED = "({harness:String} = '' OR harness = {harness:String})";
+
 const unroutedParts = (registry: Registry) =>
   SOURCES.map((source) => {
     const claimed = registry.routes
@@ -371,7 +379,7 @@ const unroutedParts = (registry: Registry) =>
       .map((route) => `(harness = '${route.harness}' AND (${route.match}))`);
     return `SELECT '${source}' AS source, harness, toString(${NAME_COLUMN[source]}) AS name, count() AS n
 FROM ${SOURCE_RELATION[source]}
-WHERE ${WINDOW} AND NOT (${claimed.join(" OR ") || "0"}) AND NOT (${strayCondition(registry, source)})
+WHERE ${WINDOW} AND ${SELECTED} AND NOT (${claimed.join(" OR ") || "0"}) AND NOT (${strayCondition(registry, source)})
 GROUP BY harness, name`;
   }).join(" UNION ALL ");
 
@@ -385,7 +393,6 @@ export const unroutedTotalsQuery = (registry: Registry): string =>
 
 const LOADER_STALE =
   "exception != '' OR now() > next_refresh_time + INTERVAL 2 MINUTE";
-const SELECTED = "({harness:String} = '' OR harness = {harness:String})";
 
 export const LOADERS = `SELECT view, toString(status) AS status, toString(last_success_time) AS last_success,
     dateDiff('second', last_success_time, now()) AS age_seconds,
@@ -988,7 +995,7 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
 
 const REQUIRED_CHECK_QUERIES: ReadonlyArray<[string, readonly string[]]> = [
   ["loader", ["loaders", "loader_summary"]],
-  ["hook spool", ["spool_status", "spool_delivery"]],
+  ["hook spool", ["spool_status", "spool_delivery", "spool_facts_delivery"]],
   ["freshness lag", ["freshness"]],
   ["source parity", ["parity"]],
   ["host parity", ["host_parity"]],
@@ -1055,7 +1062,7 @@ const JEV_DECISIONS = `SELECT
     countIf(pl.classifier_version < 2) AS v1_rows,
     uniqExactIf(pl.question_version, pl.question_version != '') AS question_versions
 FROM introspection.prompt_labels AS pl FINAL
-WHERE ${WINDOW} AND ${HARNESS_FILTER}`;
+WHERE ${WINDOW} AND ${HARNESS_FILTER} AND pl.status != 'relabel_failed' AND position(pl.prompt_key, '#attempt:') = 0`;
 
 type JevJudgmentSpec = {
   judgment: string;
@@ -1201,7 +1208,7 @@ export const JEV_JUDGMENTS = `WITH stats AS (
 SELECT
 ${JEV_JUDGMENT_SPECS.map(jevJudgmentMetrics).join(",\n")}
 FROM introspection.prompt_labels FINAL
-WHERE ${WINDOW} AND ${HARNESS_FILTER}
+WHERE ${WINDOW} AND ${HARNESS_FILTER} AND status != 'relabel_failed' AND position(prompt_key, '#attempt:') = 0
 )
 ${JEV_JUDGMENT_SPECS.map(jevJudgmentProjection).join("\nUNION ALL\n")}`;
 
@@ -1229,16 +1236,18 @@ GROUP BY judge_kind
 ORDER BY calls DESC, judge_kind`;
 
 const PROBE_RUNS = `SELECT
-    harness,
-    model,
+    p.harness AS harness,
+    if(p.model != '', p.model, p.response_model) AS model,
     count() AS runs,
-    toUInt64(sum(passed)) AS passed,
-    if(runs > 0, 100 * passed / runs, NULL) AS pass_rate,
-    round(avg(score), 4) AS avg_score,
-    toString(max(ts)) AS last_run_at
-FROM introspection.probe_runs FINAL
-WHERE ${WINDOW} AND ${SELECTED}
-GROUP BY harness, model
+    toUInt64(countIf(NOT ${probeExecError("p")})) AS completed_runs,
+    toUInt64(countIf(${probeExecError("p")})) AS exec_errors,
+    toUInt64(countIf(NOT ${probeExecError("p")} AND p.passed = 1)) AS passed,
+    if(completed_runs > 0, 100 * passed / completed_runs, NULL) AS pass_rate,
+    if(completed_runs > 0, round(avgIf(p.score, NOT ${probeExecError("p")}), 4), NULL) AS avg_score,
+    toString(max(p.ts)) AS last_run_at
+FROM introspection.probe_runs AS p FINAL
+WHERE ${inWindow("p.ts")} AND ({harness:String} = '' OR p.harness = {harness:String})
+GROUP BY p.harness, model
 ORDER BY last_run_at DESC, harness, model`;
 
 const HOST_PARITY = `SELECT
@@ -1252,7 +1261,18 @@ WHERE ${inWindow("ts")}
 GROUP BY ROLLUP(harness)
 ORDER BY harness`;
 
-const HOOK_OTEL_PARITY = `WITH
+export const hookEligibleHarnesses = (registry: Registry): Harness[] => {
+  const eligible = new Set<Harness>();
+  for (const route of registry.routes)
+    if (route.source === "hooks") eligible.add(route.harness);
+  return [...eligible].toSorted();
+};
+
+export function hookOtelParityQuery(registry: Registry): string {
+  const eligible = hookEligibleHarnesses(registry);
+  const eligibleSql =
+    eligible.length > 0 ? eligible.map((h) => `'${h}'`).join(", ") : "''";
+  return `WITH
     otel AS (
         SELECT DISTINCT harness, session_id
         FROM introspection.task_diagnostics_snapshot
@@ -1267,7 +1287,8 @@ const HOOK_OTEL_PARITY = `WITH
         SELECT
             if(o.harness != '', o.harness, h.harness) AS harness,
             toUInt8(o.session_id != '') AS has_otel,
-            toUInt8(h.session_id != '') AS has_hook
+            toUInt8(h.session_id != '') AS has_hook,
+            toUInt8(if(o.harness != '', o.harness, h.harness) IN (${eligibleSql})) AS hook_eligible
         FROM otel AS o
         FULL OUTER JOIN hooks AS h
             ON o.harness = h.harness AND o.session_id = h.session_id
@@ -1277,10 +1298,21 @@ SELECT
     countIf(has_hook = 1) AS hook_sessions,
     countIf(has_otel = 1) AS otel_sessions,
     countIf(has_hook = 1 AND has_otel = 1) AS matched_sessions,
-    if(count() > 0, 100 * countIf(has_hook = 1 AND has_otel = 1) / count(), NULL) AS parity_rate
+    countIf(hook_eligible = 1) AS eligible_sessions,
+    if(
+        countIf(hook_eligible = 1) > 0,
+        100 * countIf(hook_eligible = 1 AND has_hook = 1 AND has_otel = 1) / countIf(hook_eligible = 1),
+        NULL
+    ) AS parity_rate,
+    if(
+        harness != '' AND countIf(hook_eligible = 1) = 0,
+        'not_applicable',
+        if(countIf(hook_eligible = 1) = 0, 'empty', 'applicable')
+    ) AS parity_applicability
 FROM combined
 GROUP BY ROLLUP(harness)
 ORDER BY harness`;
+}
 
 const OUTPUT_LENGTH_PARITY = `SELECT
     harness,
@@ -1354,6 +1386,7 @@ function assemblePipelineData(args: {
   const spool = withDelivery(
     results["spool_status"]!,
     results["spool_delivery"]!,
+    results["spool_facts_delivery"] ?? [],
   );
   const loaders = decorateLoaders(results["loaders"]!);
   const freshness = decorateFreshness(results["freshness"]!);
@@ -1429,10 +1462,11 @@ export async function pipelineData(
     sidecar_judges: SIDECAR_JUDGES,
     probe_runs: PROBE_RUNS,
     host_parity: HOST_PARITY,
-    hook_otel_parity: HOOK_OTEL_PARITY,
+    hook_otel_parity: hookOtelParityQuery(registry),
     output_length_parity: OUTPUT_LENGTH_PARITY,
     spool_status: SPOOL_STATUS,
     spool_delivery: SPOOL_DELIVERY,
+    spool_facts_delivery: SPOOL_FACTS_DELIVERY,
     ...recombinationQueries(),
   };
   const failed: Record<string, string> = {};

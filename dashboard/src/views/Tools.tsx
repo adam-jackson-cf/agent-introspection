@@ -14,6 +14,7 @@ import {
   type Row,
 } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HarnessName,
   HeadContext,
@@ -206,22 +207,65 @@ function buildFailingToolRows(rows: Row[], maxFailed: number): TrackedBarRow[] {
   });
 }
 
+function buildMcpDetailRows(args: {
+  row: Row;
+  serverLabel: string;
+  toolLabel: string;
+  distinctTools: number | null;
+  harness: string;
+}): { label: string; value: string }[] {
+  const { row, serverLabel, toolLabel, distinctTools, harness } = args;
+  const failed = num(row["failed"]);
+  const explicit = num(row["explicit"]);
+  const breakdown = String(row["tool_breakdown"] ?? "").trim();
+  return [
+    { label: "MCP server", value: serverLabel },
+    ...(distinctTools !== null
+      ? [{ label: "Distinct tools", value: fmtCount(distinctTools) }]
+      : []),
+    ...(toolLabel
+      ? [
+          {
+            label: distinctTools !== null ? "Top failing tool" : "Tool",
+            value: toolLabel,
+          },
+        ]
+      : []),
+    ...(breakdown ? [{ label: "Per-tool detail", value: breakdown }] : []),
+    { label: "Harness", value: harness },
+    {
+      label: "Failed / explicit calls",
+      value: `${fmtCount(failed)} / ${fmtCount(explicit)}`,
+    },
+    { label: "Total calls", value: fmtCount(num(row["calls"])) },
+    {
+      label: "Failed tasks",
+      value: plural(num(row["failed_tasks"]), "task"),
+    },
+  ];
+}
+
+const mcpTitleAttr = (serverName: string, rawTool: string): string =>
+  rawTool && rawTool !== serverName
+    ? `${serverName} (${rawTool})`
+    : serverName || rawTool;
+
 function buildMcpServerRows(rows: Row[], maxFailed: number): TrackedBarRow[] {
   return rows.slice(0, 12).map((row) => {
     const serverName = String(row["mcp_server_name"] ?? "");
-    const rawTool = String(row["tool"] ?? "");
-    const serverLabel = toolNameLabel(serverName);
-    const toolLabel = toolNameLabel(rawTool);
+    const rawTool = String(row["top_tool"] ?? row["tool"] ?? "");
+    const distinctTools = maybe(row["distinct_tools"] ?? row["tools"]);
+    const serverLabel = toolNameLabel(serverName || rawTool);
+    const toolLabel = rawTool ? toolNameLabel(rawTool) : "";
     const harness = harnessLabel(row["harness"]);
     const failed = num(row["failed"]);
     const explicit = num(row["explicit"]);
-    const rate = maybe(row["failure_rate"]);
-    const rateText = fmtTinyPct(rate, failed);
+    const rateText = fmtTinyPct(maybe(row["failure_rate"]), failed);
     return {
       key: `${String(row["harness"] ?? "")}-${serverName}-${rawTool}`,
       ariaLabel: `${serverLabel} (${harness})`,
       label: (
-        <span title={`${serverName} (${rawTool})`}>
+        <span title={mcpTitleAttr(serverName, rawTool)}>
           {serverLabel} ({harness})
         </span>
       ),
@@ -235,20 +279,13 @@ function buildMcpServerRows(rows: Row[], maxFailed: number): TrackedBarRow[] {
         },
       ],
       columns: [rateText, fmtMs(maybe(row["p95_duration_ms"]))],
-      detail: [
-        { label: "MCP server", value: serverLabel },
-        { label: "Tool", value: toolLabel },
-        { label: "Harness", value: harness },
-        {
-          label: "Failed / explicit calls",
-          value: `${fmtCount(failed)} / ${fmtCount(explicit)}`,
-        },
-        { label: "Total calls", value: fmtCount(num(row["calls"])) },
-        {
-          label: "Failed tasks",
-          value: plural(num(row["failed_tasks"]), "task"),
-        },
-      ],
+      detail: buildMcpDetailRows({
+        row,
+        serverLabel,
+        toolLabel,
+        distinctTools,
+        harness,
+      }),
     };
   });
 }
@@ -442,18 +479,20 @@ const ENV_BY_HOST_COLUMNS: Column[] = [
 ];
 
 function TrendGateInfo({ trend }: { trend: Row | undefined }) {
+  const { filters } = useView();
   const recent = maybe(trend?.["recent_rate"]);
   const prior = maybe(trend?.["prior_rate"]);
   const state = toTrendState(trend?.["trend_state"]);
+  const labels = comparatorWindowLabels(trend, filters.window_mode);
   return (
     <>
       <div>
-        <strong>{TREND_STATE_LABELS[state]}</strong> (trailing 14d vs. prior
-        42d)
+        <strong>{TREND_STATE_LABELS[state]}</strong> (
+        {labels.comparison.toLowerCase()})
       </div>
       <div>
-        Recent 14d: {fmtPct(recent)} · Prior 42d: {fmtPct(prior)} · Ratio:{" "}
-        {fmtRatio(maybe(trend?.["rate_ratio"]))}
+        {labels.recentLabel}: {fmtPct(recent)} · {labels.priorLabel}:{" "}
+        {fmtPct(prior)} · Ratio: {fmtRatio(maybe(trend?.["rate_ratio"]))}
       </div>
       <div>
         Window base: {fmtCount(num(trend?.["recent_tasks"]))} recent /{" "}
@@ -486,6 +525,7 @@ function ToolsFolds({ data }: { data: Record<string, Row[]> }) {
     >
       <FoldSection
         summary="Recurring signatures"
+        source="signatures"
         count={signatures.length}
         defaultOpen={false}
         dataQ="Q11"
@@ -498,20 +538,26 @@ function ToolsFolds({ data }: { data: Record<string, Row[]> }) {
         />
       </FoldSection>
       <FoldSection
-        summary="Repeated call loops"
+        summary="Repeated call loops (consecutive run ≥ 2)"
+        source="repeated_calls"
         count={repeatedCalls.length}
         defaultOpen={false}
         dataQ="Q11"
       >
+        <p className="scope">
+          Identical tool calls executed consecutively (longest run ≥ 2) within
+          the same task.
+        </p>
         <DataTable
           columns={REPEATED_COLUMNS}
           rows={repeatedCalls}
           label="Repeated call loops"
-          empty="No repeated tool calls in the selected range."
+          empty="No consecutive repeated tool call loops (longest run ≥ 2) in the selected range."
         />
       </FoldSection>
       <FoldSection
         summary="MCP connections"
+        source="mcp_connections"
         count={mcpConnections.length}
         defaultOpen={false}
         dataQ="Q11"
@@ -525,6 +571,7 @@ function ToolsFolds({ data }: { data: Record<string, Row[]> }) {
       </FoldSection>
       <FoldSection
         summary="Environment failures by host"
+        source="env_by_host"
         count={envByHost.length}
         defaultOpen={false}
         dataQ="Q12"
@@ -667,7 +714,7 @@ function ToolsBreakdown({ data }: { data: Record<string, Row[]> }) {
       <Panel
         title="Top failing MCP servers"
         source={["by_mcp_tool", "by_tool"]}
-        subtitle="MCP-routed calls ranked by failed calls; rate uses explicit outcomes"
+        subtitle="MCP servers ranked by failed calls; rate uses explicit outcomes, expand ▸ for tool detail"
         signals={["tools.failure_rate", "tools.calls"]}
         span={12}
         zone="breakdown"
@@ -706,9 +753,12 @@ export default function Tools({ data }: { data: Record<string, Row[]> }) {
   const trend = data["trend"]?.[0];
   const tasks = num(kpi["tasks"]);
   const toolCalls = num(kpi["tool_calls"]);
+  const explicitOutcomeCalls =
+    maybe(kpi["explicit_outcome_calls"]) ?? toolCalls;
   const dailyRates = (data["daily"] ?? []).map((row) => ({
     ...row,
-    failure_rate_n: num(row["tool_calls"]),
+    failure_rate_n:
+      maybe(row["explicit_outcome_calls"]) ?? num(row["tool_calls"]),
     env_failure_rate_n: num(row["tool_calls"]),
   }));
   const trendRecent = maybe(trend?.["recent_rate"]);
@@ -812,7 +862,7 @@ export default function Tools({ data }: { data: Record<string, Row[]> }) {
           dataQ="Q10"
           value={fmtPct(maybe(kpi["failure_rate"]))}
           detail={plural(num(kpi["failed_tool_calls"]), "failed root call")}
-          n={toolCalls}
+          n={explicitOutcomeCalls}
           signals={["tools.failure_rate"]}
         />
         <Kpi

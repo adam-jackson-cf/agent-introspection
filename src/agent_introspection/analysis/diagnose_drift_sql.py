@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from agent_introspection import project_buckets
+from agent_introspection import facts, project_buckets
 from agent_introspection.analysis import _sql
 from agent_introspection.analysis.diagnose_filters import (
     _DriftSpec,
     _FilterSpec,
-    _model_call_where,
     _spawned_child_sessions_exclusion,
     _task_where,
 )
@@ -77,25 +76,69 @@ FORMAT JSONEachRow
 """
 
 
-def _drift_calls_sql(cfg: _DriftSpec) -> str:
-    where = _model_call_where(
-        cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
+def _drift_call_group_cols(by_effort: bool) -> tuple[str, str]:
+    if by_effort:
+        return (
+            "mc.model AS model, mc.harness AS harness, t.effort AS effort",
+            "mc.model, mc.harness, t.effort",
+        )
+    return ("mc.model AS model, mc.harness AS harness, '' AS effort", "mc.model, mc.harness")
+
+
+def _drift_call_where(cfg: _DriftSpec, *, alias: str = "mc.") -> str:
+    clauses = [
+        f"{alias}ts >= now() - INTERVAL {cfg.total_days} DAY",
+        _sql.harness_clause(cfg.harness, cfg.database, alias),
+        f"NOT match({alias}session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
+        f"{alias}session_id != ''",
+        f"{alias}model != ''",
+    ]
+    if cfg.model:
+        clauses.append(f"{alias}model = {facts.sql_string(cfg.model)}")
+    return " AND ".join(clauses)
+
+
+def _drift_scoped_tasks_cte(cfg: _DriftSpec) -> str:
+    task_where = (
+        _task_where(_drift_filter_spec(cfg), structural_clean=True)
+        + " AND model != '' AND session_id != ''"
     )
+    return f"""WITH scoped_tasks AS (
+    SELECT
+        harness,
+        session_id,
+        model,
+        effort,
+        start_ts,
+        end_ts
+    FROM {cfg.database}.task_diagnostics_snapshot
+    WHERE {task_where}
+)"""
+
+
+def _drift_calls_sql(cfg: _DriftSpec) -> str:
+    select_cols, group_cols = _drift_call_group_cols(cfg.by_effort)
+    where = _drift_call_where(cfg, alias="mc.")
     return f"""
+{_drift_scoped_tasks_cte(cfg)}
 SELECT
-    model,
-    harness,
-    if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    {select_cols},
+    if(mc.ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
     count() AS calls,
-    countIf(outcome = 'failed') AS failed_calls,
-    quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL) AS ttft_p50,
+    countIf(mc.outcome = 'failed') AS failed_calls,
+    quantileExactIf(0.5)(mc.ttft_seconds, mc.ttft_seconds IS NOT NULL) AS ttft_p50,
     quantileExactIf(0.5)(
-        output_tokens / duration_seconds,
-        duration_seconds > 0 AND output_tokens > 0
+        mc.output_tokens / mc.duration_seconds,
+        mc.duration_seconds > 0 AND mc.output_tokens > 0
     ) AS output_rate
-FROM {cfg.database}.model_calls_snapshot
-WHERE {where}
-GROUP BY model, harness, window
+FROM {cfg.database}.model_calls_snapshot AS mc
+ASOF INNER JOIN scoped_tasks AS t
+    ON t.harness = mc.harness
+    AND t.session_id = mc.session_id
+    AND t.model = mc.model
+    AND mc.ts >= t.start_ts
+WHERE {where} AND mc.ts <= t.end_ts
+GROUP BY {group_cols}, window
 FORMAT JSONEachRow
 """
 
@@ -132,23 +175,27 @@ FORMAT JSONEachRow
 
 
 def _drift_daily_calls_sql(cfg: _DriftSpec) -> str:
-    where = _model_call_where(
-        cfg.total_days, harness=cfg.harness, model=cfg.model, database=cfg.database
-    )
+    select_cols, group_cols = _drift_call_group_cols(cfg.by_effort)
+    where = _drift_call_where(cfg, alias="mc.")
     return f"""
+{_drift_scoped_tasks_cte(cfg)}
 SELECT
-    toString(toDate(ts)) AS day,
-    model,
-    harness,
-    if(ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
-    quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL) AS ttft_p50,
+    toString(toDate(mc.ts)) AS day,
+    {select_cols},
+    if(mc.ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
+    quantileExactIf(0.5)(mc.ttft_seconds, mc.ttft_seconds IS NOT NULL) AS ttft_p50,
     quantileExactIf(0.5)(
-        output_tokens / duration_seconds,
-        duration_seconds > 0 AND output_tokens > 0
+        mc.output_tokens / mc.duration_seconds,
+        mc.duration_seconds > 0 AND mc.output_tokens > 0
     ) AS output_rate
-FROM {cfg.database}.model_calls_snapshot
-WHERE {where}
-GROUP BY day, model, harness, window
+FROM {cfg.database}.model_calls_snapshot AS mc
+ASOF INNER JOIN scoped_tasks AS t
+    ON t.harness = mc.harness
+    AND t.session_id = mc.session_id
+    AND t.model = mc.model
+    AND mc.ts >= t.start_ts
+WHERE {where} AND mc.ts <= t.end_ts
+GROUP BY day, {group_cols}, window
 ORDER BY day ASC
 FORMAT JSONEachRow
 """

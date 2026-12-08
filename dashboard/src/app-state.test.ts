@@ -6,11 +6,14 @@ import type {
 } from "./contracts";
 import {
   EMPTY_FACETS,
+  fallbackView,
   fetchFacets,
   fetchRegistry,
+  loadFacets,
   matchingSession,
   matchingView,
   registryUrl,
+  requestUrl,
   visibleFailure,
 } from "./app-data";
 import {
@@ -22,9 +25,11 @@ import {
   clampFiltersForView,
   filterQuery,
   lastDays,
+  parseReturnViewPath,
   presetFor,
   presetsForView,
   readFilters,
+  readReturnViewPath,
   sessionQuery,
   supportsLongRange,
 } from "./app-state";
@@ -569,5 +574,109 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
 
     const glossary = readLocation("/glossary", "");
     expect(stageOfLocation(glossary).id).toBe("overview");
+  });
+
+  test("preserves >90d analytical ranges across Glossary and Session while clamping Pipeline and Coverage", () => {
+    const long180 = { ...lastDays(180), harness: "" as const, range: 180 };
+    const allTime = {
+      ...lastDays(ALL_TIME_DAYS),
+      harness: "" as const,
+      range: ALL_TIME_DAYS,
+    };
+    expect(clampFiltersForView(long180, "glossary").range).toBe(180);
+    expect(clampFiltersForView(allTime, "glossary").range).toBe(ALL_TIME_DAYS);
+    expect(clampFiltersForView(long180, "session").range).toBe(180);
+    expect(clampFiltersForView(allTime, "session").range).toBe(ALL_TIME_DAYS);
+    expect(readFilters("?range=180", "/glossary").range).toBe(180);
+    expect(
+      readFilters("?range=all&harness=claude-code&session=s1", "/session")
+        .range,
+    ).toBe(ALL_TIME_DAYS);
+    expect(clampFiltersForView(long180, "pipeline").range).toBe(
+      MAX_STANDARD_RANGE_DAYS,
+    );
+    expect(clampFiltersForView(allTime, "pipeline/coverage").range).toBe(
+      MAX_STANDARD_RANGE_DAYS,
+    );
+  });
+
+  test("sessionQuery carries validated internal return paths and rejects external or unsafe values", () => {
+    const query = sessionQuery(
+      { ...WEEK, range: 180, harness: "oh-my-pi", project_bucket: "repo-a" },
+      "claude-code",
+      "s1",
+      "cost",
+    );
+    expect(query.get("from")).toBe("/cost");
+    expect(query.get("filter_harness")).toBe("oh-my-pi");
+    expect(query.get("range")).toBe("180");
+    expect(readReturnViewPath(`?${query}`)).toBe("cost");
+    expect(parseReturnViewPath("/pipeline/coverage")).toBe("pipeline/coverage");
+    expect(parseReturnViewPath("/verification")).toBe("verification");
+    expect(parseReturnViewPath("https://evil.example/cost")).toBeNull();
+    expect(parseReturnViewPath("//evil.example/cost")).toBeNull();
+    expect(parseReturnViewPath("/cost?inject=1")).toBeNull();
+    expect(parseReturnViewPath("/unknown-view")).toBeNull();
+  });
+
+  test("loadFacets preserves last successful facets and reports error on transient failure", async () => {
+    const previous: FacetsResponse = {
+      queriedAt: "2026-10-01T00:00:00Z",
+      buckets: [
+        {
+          project_bucket: "agent-introspection",
+          bucket_class: "code_repo",
+          tasks: 42,
+          active_days: 10,
+          total_tokens: 1_250_000,
+        },
+      ],
+      bucket_classes: [
+        {
+          bucket_class: "code_repo",
+          buckets: 1,
+          tasks: 42,
+          total_tokens: 1_250_000,
+        },
+      ],
+    };
+    const result = await loadFacets(
+      1,
+      new AbortController().signal,
+      previous,
+      async () => {
+        throw new Error("timeout");
+      },
+    );
+    expect(result.facets).toEqual(previous);
+    expect(result.error).toContain("Project options could not be refreshed");
+  });
+
+  test("requestUrl appends refresh=1 on explicit refresh and fallbackView stays strictly scope-locked", () => {
+    const pipeLoc = readLocation("/pipeline", "");
+    expect(requestUrl(pipeLoc, WEEK, false)).not.toContain("refresh=1");
+    expect(requestUrl(pipeLoc, WEEK, true)).toContain("refresh=1");
+
+    const response = {
+      view: "pipeline",
+      filters: WEEK,
+      queriedAt: "2026-10-01T00:00:00Z",
+      elapsedMs: 10,
+      timings: { registryMs: 1, routeCountsMs: 1, sqlMs: 8 },
+      asOf: null,
+      data: {},
+      errors: {},
+      thresholds: { minRateN: 20 },
+      contributions: {},
+    } as ViewResponse;
+    expect(fallbackView(pipeLoc, response, WEEK, "timeout")).toBe(response);
+    expect(
+      fallbackView(
+        pipeLoc,
+        response,
+        { ...WEEK, harness: "claude-code" },
+        "timeout",
+      ),
+    ).toBeNull();
   });
 });

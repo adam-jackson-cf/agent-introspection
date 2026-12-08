@@ -437,3 +437,33 @@ def test_omp_chat_and_sidecar_judge_routes_are_disjoint_across_harnesses() -> No
     assert "execute_tool advise" not in routes["omp.sidecar_judge"]
 
     assert routes["claude.sidecar_judge"] == "name = 'execute_tool advise'"
+
+
+def test_canonical_service_helpers_and_health_glossary_alignment() -> None:
+    from agent_introspection import facts_registry
+
+    assert facts_registry.SERVICE_ALIASES == {"Codex Desktop": "codex-app-server"}
+    assert facts_registry.canonical_service_name("Codex Desktop") == "codex-app-server"
+    assert facts_registry.canonical_service_name("claude-code") == "claude-code"
+    sql_expr = facts_registry.canonical_service_sql("resource.`service.name`::String")
+    assert "'Codex Desktop'" in sql_expr
+    assert "'codex-app-server'" in sql_expr
+    assert facts_registry.service_names_with_aliases(["codex-app-server", "claude-code"]) == (
+        "codex-app-server",
+        "claude-code",
+        "Codex Desktop",
+    )
+    assert facts_registry.service_names_with_aliases(["claude-code", "claude-code"]) == (
+        "claude-code",
+    )
+
+    registry = facts.load_registry()
+    by_id = {str(row["signal"]): row for row in registry.signals}
+    jev = by_id["pipeline.jev_decisions"]
+    assert jev["unit"] == "prompts"
+    assert "prompt_labels" in str(jev["formula"])
+    assert "daily_anchor_rollups" not in str(jev["formula"])
+
+    host = by_id["pipeline.host_parity"]
+    assert host["unit"] == "calls"
+    assert "tool_calls_snapshot" in str(host["formula"])

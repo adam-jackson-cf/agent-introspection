@@ -246,6 +246,7 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
     fact_views = set(re.findall(r"CREATE OR REPLACE VIEW introspection\.(\w+)\b", views))
     helpers = {
         "codex_spawn_sessions",
+        "delegation_events",
         "delegation_topology",
         "hook_executions",
         "hook_rows",
@@ -932,12 +933,28 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
     attempts = _view_sql("003_views.sql", "model_call_attempts")
     assert "AS session_id" in attempts
     assert "codex_trace_sessions" in attempts
+    assert "codex_try_attempts" in attempts
+    assert "WHERE attempt_number > 1\n" in attempts
+    assert "OR is_failed" not in attempts
+    assert "sampling_attempt_failed" not in attempts
+    assert "'sampling_retry' AS kind" in attempts
+    assert "AND s.name = 'try_run_sampling_request'" in attempts
+    assert "s.name IN ('run_sampling_request', 'try_run_sampling_request')" not in attempts
+    assert "producer = 'omp'" in attempts
+    assert "event_type = 'retry'" in attempts
+    assert "attrs_string['phase'] = 'start'" in attempts
+    assert "attrs_string['phase'] = 'end'" in attempts
     assert "attrs_string['conversation.id']" in attempts
     assert "attrs_string['thread.id']" in attempts
     assert "attrs_string['session.id']" in attempts
     assert "attrs_number['duration_ms']" in hooks_v
     assert "toFloat64OrNull(attrs_string['total_duration_ms'])" in hooks_v
     assert "toFloat64OrNull(attrs_string['duration_ms'])" in hooks_v
+
+    signals = _view_sql("003_views.sql", "user_signals")
+    assert "omp_turn_windows" in signals
+    assert "omp_steer_hooks" in signals
+    assert "WHERE producer = 'omp' AND event_type = 'steer'" in signals
 
     deleg = _view_sql("003_views.sql", "delegation_topology")
     for col in (
@@ -955,6 +972,30 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
     assert "name LIKE 'handoff %'" in deleg
     assert "event_type = 'subagent_start'" in deleg
     assert "FROM claude_hook_del_agg" in deleg
+
+    deleg_events = _view_sql("003_views.sql", "delegation_events")
+    for col in (
+        "harness",
+        "root_session_id",
+        "child_id",
+        "ts",
+        "depth",
+        "project_bucket",
+        "bucket_class",
+    ):
+        assert f"AS {col}" in deleg_events
+    assert "introspection.codex_spawn_sessions" in deleg_events
+    assert "event_type = 'subagent_start'" in deleg_events
+    assert "LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.root_session_id" in (
+        deleg_events
+    )
+
+    table_ddl = facts.install_statements()[0]
+    assert "execution_status LowCardinality(String) DEFAULT ''" in table_ddl
+    assert (
+        "ALTER TABLE introspection.probe_runs ADD COLUMN IF NOT EXISTS "
+        "execution_status LowCardinality(String) DEFAULT ''"
+    ) in table_ddl
 
 
 def test_task_outcomes_restricts_root_model_effort_and_service_tier_to_non_subagents() -> None:

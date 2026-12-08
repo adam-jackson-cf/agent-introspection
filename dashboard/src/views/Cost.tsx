@@ -10,6 +10,7 @@ import {
 } from "../charts";
 import { toTrendState, type Filters, type Row } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HarnessName,
   HeadContext,
@@ -432,6 +433,8 @@ function formatTailThresholds(tail: Row): {
 }
 
 function CostDeltas({ kpi, trend }: { kpi: Row; trend: Row }) {
+  const { filters } = useView();
+  const comparator = comparatorWindowLabels(trend, filters.window_mode);
   const erroredTrendState = toTrendState(trend["trend_state"]);
   const erroredRecentRate = maybe(trend["recent_rate"]);
   const erroredPriorRate = maybe(trend["prior_rate"]);
@@ -469,7 +472,7 @@ function CostDeltas({ kpi, trend }: { kpi: Row; trend: Row }) {
         span={1}
         infoExtra={
           <div>
-            <strong>Trailing 14d vs. prior 42d gate</strong>
+            <strong>{comparator.comparison} gate</strong>
             <p>
               Recent: {fmtPct(erroredRecentRate)} · Prior:{" "}
               {fmtPct(erroredPriorRate)}.
@@ -716,11 +719,25 @@ function buildTierBarRows(byTier: Row[], tokenScale: number): TrackedBarRow[] {
   });
 }
 
-function describeTailSummary(
-  tail: Row,
-  tailFailed: boolean,
-  thresholds: ReturnType<typeof formatTailThresholds>,
-) {
+function rangeExceedsHorizon(filters: Filters, horizonDays: number): boolean {
+  if (filters.range !== undefined) return filters.range > horizonDays;
+  const startMs = Date.parse(filters.start);
+  const endMs = Date.parse(filters.end);
+  return (
+    Number.isFinite(startMs) &&
+    Number.isFinite(endMs) &&
+    endMs - startMs > horizonDays * DAY_MS
+  );
+}
+
+function describeTailSummary(args: {
+  tail: Row;
+  tailFailed: boolean;
+  thresholds: ReturnType<typeof formatTailThresholds>;
+  snapshotBounded: boolean;
+  horizonDays: number;
+}) {
+  const { tail, tailFailed, thresholds, snapshotBounded, horizonDays } = args;
   const tailUnavailable = num(tail["tail_unavailable"]) === 1;
   const tailPartial = num(tail["tail_partial"]) === 1;
   const partialSuffix = tailPartial
@@ -731,10 +748,14 @@ function describeTailSummary(
     : tailUnavailable
       ? "Unavailable: selected range ends before the snapshot horizon"
       : `${fmtCount(num(tail["tail_sessions"]))} of ${fmtCount(num(tail["sessions"]))} sessions${partialSuffix}`;
+  const shareScope =
+    tailPartial || snapshotBounded
+      ? `of snapshot-covered tokens (last ${horizonDays}d)`
+      : "of selected tokens";
   const tailShareValue =
     tailFailed || tailUnavailable
       ? "—"
-      : `${fmtPct(maybe(tail["tail_token_share_rate"]))} of selected tokens`;
+      : `${fmtPct(maybe(tail["tail_token_share_rate"]))} ${shareScope}`;
   const tailEmpty = tailUnavailable
     ? "Tail sessions unavailable: selected range ends before the snapshot horizon."
     : `No long-tail sessions (${thresholds.thresholdText.toLowerCase()}) in the selected range.`;
@@ -742,7 +763,7 @@ function describeTailSummary(
 }
 
 export default function Cost({ data }: { data: Record<string, Row[]> }) {
-  const { filters, errors, minRateN } = useView();
+  const { filters, errors, minRateN, coverage } = useView();
   const kpi = firstRow(data, "kpi");
   const trend = firstRow(data, "trend");
   const daily = rowsOf(data, "daily");
@@ -790,11 +811,16 @@ export default function Cost({ data }: { data: Record<string, Row[]> }) {
   const tail = firstRow(data, "tail_summary");
   const tailSessions = rowsOf(data, "tail_sessions");
   const thresholds = formatTailThresholds(tail);
-  const { tailSessionsValue, tailShareValue, tailEmpty } = describeTailSummary(
+  const horizonDays = coverage?.horizonDays ?? 90;
+  const snapshotBounded =
+    coverage !== undefined || rangeExceedsHorizon(filters, horizonDays);
+  const { tailSessionsValue, tailShareValue, tailEmpty } = describeTailSummary({
     tail,
-    "tail_summary" in errors,
+    tailFailed: "tail_summary" in errors,
     thresholds,
-  );
+    snapshotBounded,
+    horizonDays,
+  });
 
   return (
     <>

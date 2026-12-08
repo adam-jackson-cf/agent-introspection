@@ -208,9 +208,17 @@ def _dashboard(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
         return {"skipped": "--no-dashboard"}
     signoz = config.signoz
     if signoz.clickhouse_password_command is not None or signoz.clickhouse_password_env:
+        directory, bun = dashboard_service.prepare_build(config, options.repo, options.bun)
+        cmd = dashboard_service.manual_start_command(config, directory, options.config_path)
+        skipped = f"a ClickHouse password: run the dashboard by hand (`{cmd}`)"
+        if options.dry_run:
+            return {"planned": f"dashboard build ({directory})", "skipped": skipped, "command": cmd}
+        dashboard_service.build(directory, bun, options.bun)
         return {
-            "skipped": "a ClickHouse password: run the dashboard by hand "
-            "(`bun run --cwd dashboard start`) with INTROSPECTION_CLICKHOUSE_PASSWORD set"
+            "built": True,
+            "directory": str(directory),
+            "skipped": skipped,
+            "command": cmd,
         }
     _scheduler, directory, _bun = dashboard_service.check(
         config, options.repo, options.scheduler, options.bun
@@ -218,7 +226,12 @@ def _dashboard(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
     if options.dry_run:
         return {"planned": f"dashboard install --repo {directory.parent}"}
     return dashboard_service.install(
-        config, options.repo, options.config_path, options.scheduler, options.bun
+        config,
+        options.repo,
+        options.config_path,
+        options.scheduler,
+        options.bun,
+        http_get=partial(doctor.http_get, network=options.machine.network),
     )
 
 

@@ -16,6 +16,7 @@ import {
   type Row,
 } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HarnessName,
   HeadContext,
@@ -494,18 +495,20 @@ const ABANDONED_COLUMNS: Column[] = [
 ];
 
 function TrendGateInfo({ trend }: { trend: Row | undefined }) {
+  const { filters } = useView();
   const recent = maybe(trend?.["recent_rate"]);
   const prior = maybe(trend?.["prior_rate"]);
   const state = toTrendState(trend?.["trend_state"]);
+  const labels = comparatorWindowLabels(trend, filters.window_mode);
   return (
     <>
       <div>
-        <strong>{TREND_STATE_LABELS[state]}</strong> (trailing 14d vs. prior
-        42d)
+        <strong>{TREND_STATE_LABELS[state]}</strong> (
+        {labels.comparison.toLowerCase()})
       </div>
       <div>
-        Recent 14d: {fmtPct(recent)} · Prior 42d: {fmtPct(prior)} · Ratio:{" "}
-        {fmtRatio(maybe(trend?.["rate_ratio"]))}
+        {labels.recentLabel}: {fmtPct(recent)} · {labels.priorLabel}:{" "}
+        {fmtPct(prior)} · Ratio: {fmtRatio(maybe(trend?.["rate_ratio"]))}
       </div>
       <div>
         Window base: {fmtCount(num(trend?.["recent_tasks"]))} recent /{" "}
@@ -529,6 +532,7 @@ function VerificationFolds({ data }: { data: Record<string, Row[]> }) {
     <div style={{ gridColumn: "1 / -1" }} data-zone="breakdown" data-q="Q5 Q6">
       <FoldSection
         summary="Lifecycle hooks"
+        source="hook_executions"
         count={hooks.length}
         defaultOpen={false}
         dataQ="Q6"
@@ -542,6 +546,7 @@ function VerificationFolds({ data }: { data: Record<string, Row[]> }) {
       </FoldSection>
       <FoldSection
         summary="Policy refusals (all tool calls incl. subagent/unattributed)"
+        source="policy_denials"
         count={denials.length}
         defaultOpen={false}
         dataQ="Q6"
@@ -559,6 +564,7 @@ function VerificationFolds({ data }: { data: Record<string, Row[]> }) {
       </FoldSection>
       <FoldSection
         summary="Approval decisions"
+        source="decisions"
         count={decisions.length}
         defaultOpen={false}
         dataQ="Q6"
@@ -572,6 +578,7 @@ function VerificationFolds({ data }: { data: Record<string, Row[]> }) {
       </FoldSection>
       <FoldSection
         summary="Gate bypasses (all tool calls incl. subagent)"
+        source="bypass_calls"
         count={bypasses.length}
         defaultOpen={false}
         dataQ="Q6"
@@ -585,6 +592,7 @@ function VerificationFolds({ data }: { data: Record<string, Row[]> }) {
       </FoldSection>
       <FoldSection
         summary="Verification kinds"
+        source="verification_kinds"
         count={kinds.length}
         defaultOpen={false}
         dataQ="Q5"
@@ -598,6 +606,7 @@ function VerificationFolds({ data }: { data: Record<string, Row[]> }) {
       </FoldSection>
       <FoldSection
         summary="Abandoned red sessions"
+        source="abandoned_tasks"
         count={abandoned.length}
         defaultOpen={false}
         dataQ="Q5"
@@ -661,10 +670,11 @@ function VerificationBreakdown({
               cells stay blank when a tier has zero labelled follow-ups.
             </div>
             <div>
-              Snapshot cohort totals (<code>verify_depth</code>) can differ
-              slightly from daily rollups (<code>daily_anchor_rollups</code> in
-              the KPI strip) when in-flight tasks cross refresh or UTC day
-              boundaries.
+              Both the KPI summary (<code>daily_anchor_rollups</code>) and{" "}
+              <code>verify_depth</code> share the same root-task (
+              <code>is_subagent = 0</code>) cohort; any small count difference
+              comes only from refresh cadence or in-flight tasks crossing UTC
+              day boundaries.
             </div>
           </>
         }
@@ -711,9 +721,11 @@ function VerificationBreakdown({
               exist).
             </div>
             <div>
-              Snapshot totals (<code>vcs_diff</code>) can differ slightly from
-              daily rollups (<code>daily_anchor_rollups</code>) due to in-flight
-              tasks at refresh boundaries.
+              Both the KPI summary (<code>daily_anchor_rollups</code>) and{" "}
+              <code>vcs_diff</code> share the same root-task (
+              <code>is_subagent = 0</code>) cohort; any small count difference
+              comes only from refresh cadence or in-flight tasks crossing UTC
+              day boundaries.
             </div>
           </>
         }

@@ -716,11 +716,11 @@ def _cluster_with_totals(
     *,
     similarity_threshold: float,
     min_cluster_count: int,
-) -> tuple[list[ErrorCluster], int]:
+) -> tuple[list[ErrorCluster], int, int, int, int]:
     _validate_clustering_params(similarity_threshold, min_cluster_count)
     signatures, total_events = _aggregate_unique_signatures(records)
     if not signatures:
-        return ([], 0)
+        return ([], 0, 0, 0, 0)
 
     vectors = _build_tfidf_vectors(signatures)
     hash_cache: dict[str, int] = {}
@@ -730,6 +730,10 @@ def _cluster_with_totals(
     built = [
         _build_error_cluster(member_indices, signatures, vectors) for member_indices in raw_clusters
     ]
+    singleton_events = sum(cluster.total_count for cluster in built if cluster.total_count == 1)
+    below_threshold = [cluster for cluster in built if 1 < cluster.total_count < min_cluster_count]
+    below_threshold_events = sum(cluster.total_count for cluster in below_threshold)
+    below_threshold_clusters = len(below_threshold)
     filtered = [cluster for cluster in built if cluster.total_count >= min_cluster_count]
     filtered.sort(
         key=lambda cluster: (
@@ -739,7 +743,13 @@ def _cluster_with_totals(
             cluster.cluster_id,
         )
     )
-    return (filtered, total_events)
+    return (
+        filtered,
+        total_events,
+        singleton_events,
+        below_threshold_events,
+        below_threshold_clusters,
+    )
 
 
 def summarize_error_clusters(
@@ -752,18 +762,25 @@ def summarize_error_clusters(
     """Build a JSON-serializable summary of recurring error clusters and coverage."""
     if max_clusters < 1:
         raise ValueError("max_clusters must be >= 1")
-    clusters, total_events = _cluster_with_totals(
+    (
+        clusters,
+        total_events,
+        singleton_events,
+        below_threshold_events,
+        below_threshold_clusters,
+    ) = _cluster_with_totals(
         records,
         similarity_threshold=similarity_threshold,
         min_cluster_count=min_cluster_count,
     )
     clustered_events = sum(cluster.total_count for cluster in clusters)
-    singleton_events = total_events - clustered_events
     coverage_ratio = round(clustered_events / total_events, 4) if total_events > 0 else 0.0
     return {
         "total_events": total_events,
         "clustered_events": clustered_events,
         "singleton_events": singleton_events,
+        "below_threshold_events": below_threshold_events,
+        "below_threshold_clusters": below_threshold_clusters,
         "coverage_ratio": coverage_ratio,
         "clusters": [cluster.to_dict() for cluster in clusters[:max_clusters]],
     }

@@ -10,7 +10,15 @@ from typing import Any
 import pytest
 
 from agent_introspection import facts
-from agent_introspection.analysis import _sql, extract, scope, study, theme_rollups, theme_runner
+from agent_introspection.analysis import (
+    _sql,
+    extract,
+    scope,
+    study,
+    theme_extracts,
+    theme_rollups,
+    theme_runner,
+)
 
 
 def _jsonl(rows: Sequence[Mapping[str, Any]]) -> str:
@@ -936,3 +944,540 @@ def test_themes_30d_fetches_56d_rollups_filters_zero_task_buckets_and_applies_ca
 
     task_sql = next(q for q in captured if "FROM introspection.task_diagnostics_snapshot" in q)
     assert "bucket_class IN ('code_repo', 'config_tooling', 'unattributed')" in task_sql
+
+
+def test_themes_active_days_as_of_bounds_sql_and_prevents_future_leakage() -> None:
+    origin = dt.date(2026, 10, 1)
+    # 30 calm days (Oct 1..Oct 30) + 14 post-cutoff regression days (Oct 31..Nov 13).
+    rows = [
+        _task_row(
+            "alpha",
+            (origin + dt.timedelta(days=offset)).isoformat(),
+            slot,
+            errored=1 if offset >= 30 else 0,
+            duration_seconds=300.0 if offset >= 30 else 10.0,
+        )
+        for offset in range(44)
+        for slot in range(2)
+    ]
+    captured: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            # Return all rows (including future ones) to verify in-memory gating too.
+            return _jsonl(rows)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        bucket="alpha",
+        theme_ids=("TH-04",),
+        window_mode="active_days",
+        recent_days=14,
+        prior_days=16,
+        as_of="2026-10-30",
+    )
+    task_sql = next(
+        q for q in captured if "FROM introspection.task_diagnostics_snapshot" in q and "LIMIT" in q
+    )
+    assert "start_ts <= parseDateTime64BestEffort('2026-10-30T23:59:59Z', 6, 'UTC')" in task_sql
+    th04 = out["packets"]["alpha"][0]
+    assert th04["ae19_gate"]["active_days"] == 30
+    assert th04["ae19_gate"]["trend_state"] == "persistent_flat"
+    drift_stratum = th04["deterministic_tables"]["drift_status"]["strata"][0]
+    assert drift_stratum["alert"] is False
+    assert drift_stratum["observed_days"] == 14
+    assert drift_stratum["baseline_days"] == 16
+
+
+def test_historical_theme_tables_populate_from_rollups_and_mark_snapshot_details_unavailable() -> (
+    None
+):
+    origin = dt.date(2026, 1, 1)
+    rollup_rows = [
+        {
+            "date": (origin + dt.timedelta(days=offset)).isoformat(),
+            "project_bucket": "hist-repo",
+            "bucket_class": "code_repo",
+            "harness": "claude-code",
+            "model": "claude-sonnet-4-6",
+            "effort": "high",
+            "service_tier": "standard",
+            "tasks": 5,
+            "edited_source_tasks": 4,
+            "verified_tasks": 3,
+            "abandoned_red_verify_tasks": 1,
+            "ended_on_failed_tool_tasks": 1,
+            "post_edit_vcs_diff_tasks": 2,
+            "error_burst_tasks": 1,
+            "edit_ping_pong_tasks": 1,
+            "ignored_instruction_tasks": 1,
+            "missed_context_tasks": 1,
+            "labelled_tasks": 4,
+            "corrected_next_tasks": 1,
+            "corrected_next_den": 4,
+            "assistant_friction_next_tasks": 1,
+            "env_friction_next_tasks": 1,
+            "proactive_gap_next_tasks": 1,
+            "proactive_gap_next_den": 4,
+            "assistant_correction_next_tasks": 1,
+            "v2_labelled_tasks": 3,
+            "tool_calls": 20,
+            "explicit_outcome_calls": 16,
+            "failed_tool_calls": 4,
+            "zero_edit_verify_flakes": 1,
+            "duplicate_exact_rereads": 2,
+            "compaction_count": 2,
+            "inferred_compaction_count": 1,
+            "sidecar_judge_calls": 2,
+            "sidecar_judge_seconds": 3.5,
+            "sidecar_judge_cost_usd": 0.05,
+            "sidecar_judge_fired": 1,
+            "errored_tasks": 1,
+            "interrupted_tasks": 1,
+            "steered_tasks": 1,
+            "interrupt_observed_tasks": 5,
+            "steer_observed_tasks": 5,
+            "cache_cliff_tasks": 1,
+            "delegated_tasks": 2,
+            "delegated_errored_tasks": 1,
+            "delegations": 3,
+            "cost_usd": 10.0,
+            "subagent_cost_usd": 2.5,
+            "errored_cost_usd": 2.0,
+            "failure_recovery_seconds": 30.0,
+            "failure_recovery_tokens": 1500.0,
+            "cache_creation_5m_tokens": 1000.0,
+            "cache_creation_1h_tokens": 3000.0,
+            "input_tokens": 10000,
+            "output_tokens": 2000,
+            "gate_bypasses": 1,
+            "gate_bypass_tasks": 1,
+            "env_failure_calls": 2,
+            "env_failure_tasks": 1,
+        }
+        for offset in range(20)
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.daily_anchor_rollups AS r FINAL" in sql:
+            return _jsonl(rollup_rows)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        bucket="hist-repo",
+        theme_ids=(
+            "TH-01",
+            "TH-03",
+            "TH-04",
+            "TH-05",
+            "TH-06",
+            "TH-07",
+            "TH-09",
+            "TH-10",
+            "TH-11",
+            "TH-12",
+        ),
+        since="2026-01-01",
+        until="2026-01-20",
+        as_of="2026-01-20",
+    )
+    by_id = {p["theme_id"]: p for p in out["packets"]["hist-repo"]}
+
+    th09 = by_id["TH-09"]["deterministic_tables"]
+    assert th09["data_coverage"] == "rollup_only"
+    assert th09["spend_concentration"]["tasks"] == 100
+    assert th09["spend_concentration"]["total_cost_usd"] == pytest.approx(200.0)
+    assert th09["spend_concentration"]["total_tokens"] == 240_000
+    assert th09["spend_concentration"]["mean_cost_usd"] == pytest.approx(2.0)
+    assert th09["spend_concentration"]["errored_spend_usd"] == pytest.approx(40.0)
+    assert th09["spend_concentration"]["median_cost_usd"] is None
+    assert th09["spend_concentration"]["p95_cost_usd"] is None
+    assert th09["spend_concentration"]["gini_coefficient"] is None
+    assert th09["spend_concentration"]["top_10pct_spend_share"] is None
+    assert th09["subagent_share"]["subagent_cost_usd"] == pytest.approx(50.0)
+    assert th09["service_tier_breakdown"][0]["service_tier"] == "standard"
+    assert th09["service_tier_breakdown"][0]["total_cost_usd"] == pytest.approx(200.0)
+    assert any(c["code"] == "historical_rollup_backed" for c in by_id["TH-09"]["data_caveats"])
+
+    th01 = by_id["TH-01"]["deterministic_tables"]
+    assert th01["flakes_and_abandoned"]["total_tasks"] == 100
+    assert th01["flakes_and_abandoned"]["verified_edit_rate"] == pytest.approx(0.75)
+
+    th03 = by_id["TH-03"]["deterministic_tables"]
+    assert th03["retry_and_burst_metrics"]["total_tool_calls"] == 400
+    assert th03["retry_and_burst_metrics"]["explicit_outcome_calls"] == 320
+    assert th03["retry_and_burst_metrics"]["tool_failure_rate"] == pytest.approx(0.25)
+    assert th03["retry_and_burst_metrics"]["mcp_errors"] is None
+    assert th03["unknown_outcome_calls"] is None
+
+
+def test_themes_extract_buckets_respect_bucket_class_and_include_unattributed() -> None:
+    code_extract = {
+        "project_bucket": "my-code-repo",
+        "ae18": {"latest_baseline": {"gates": {"agents_md": True}}, "changepoints": []},
+        "bridges": {
+            "jev_guard": {
+                "events": [{"project_bucket": "unattributed", "policy": "p1", "decision": "block"}]
+            }
+        },
+    }
+    docs_extract = {
+        "project_bucket": "docs:planning",
+        "ae18": {"latest_baseline": {"gates": {"agents_md": False}}, "changepoints": []},
+    }
+
+    prose_only = study.theme_packets(
+        lambda _sql: "",
+        bucket_class="prose_generation",
+        theme_ids=("TH-02",),
+        extract_by_bucket={"my-code-repo": code_extract, "docs:planning": docs_extract},
+    )
+    assert list(prose_only["packets"]) == ["docs:planning"]
+
+    code_no_unattr = study.theme_packets(
+        lambda _sql: "",
+        bucket_class="code_generation",
+        include_unattributed=False,
+        theme_ids=("TH-02",),
+        extract_data=code_extract,
+    )
+    assert list(code_no_unattr["packets"]) == ["my-code-repo"]
+
+    code_with_unattr = study.theme_packets(
+        lambda _sql: "",
+        bucket_class="code_generation",
+        include_unattributed=True,
+        theme_ids=("TH-02",),
+        extract_data=code_extract,
+    )
+    assert sorted(code_with_unattr["packets"]) == ["my-code-repo", "unattributed"]
+
+
+def test_th03_explicit_outcome_denominator_aligned_between_snapshot_and_rollups() -> None:
+    from agent_introspection.analysis import themes
+
+    # 10 total tool calls: 6 succeeded, 2 failed, 1 policy_blocked, 1 unknown => 8 explicit outcomes
+    snap_task = {
+        "date": "2026-10-01",
+        "tool_calls": 10,
+        "explicit_outcome_calls": 8,
+        "failed_tool_calls": 2,
+        "unknown_outcome_calls": 1,
+    }
+    snap_points = themes._derive_daily_points(
+        themes.THEME_REGISTRY["TH-03"],
+        themes.BucketData(project_bucket="demo", tasks=[snap_task]),
+    )
+    rollup_points = theme_runner._daily_series_from_rollups(
+        "demo",
+        [
+            {
+                "date": "2026-10-01",
+                "tasks": 1,
+                "tool_calls": 10,
+                "explicit_outcome_calls": 8,
+                "failed_tool_calls": 2,
+            }
+        ],
+    )["TH-03"]
+    assert snap_points[0]["numerator"] == pytest.approx(2.0)
+    assert rollup_points[0]["numerator"] == pytest.approx(2.0)
+    assert snap_points[0]["denominator"] == pytest.approx(8.0)
+    assert rollup_points[0]["denominator"] == pytest.approx(8.0)
+
+    # Pre-migration rollup row (explicit_outcome_calls=0, tool_calls>0) falls back to tool_calls.
+    legacy_points = theme_runner._daily_series_from_rollups(
+        "demo",
+        [
+            {
+                "date": "2026-09-01",
+                "tasks": 1,
+                "tool_calls": 10,
+                "explicit_outcome_calls": 0,
+                "failed_tool_calls": 2,
+            }
+        ],
+    )["TH-03"]
+    assert legacy_points[0]["denominator"] == pytest.approx(10.0)
+
+    # Migrated snapshot task with 0 explicit outcomes (all unknown/policy_blocked) is excluded.
+    zero_explicit = {
+        "date": "2026-10-02",
+        "tool_calls": 5,
+        "explicit_outcome_calls": 0,
+        "failed_tool_calls": 0,
+    }
+    assert themes._th03_metric_pair(zero_explicit) == (0.0, 0.0)
+
+
+def test_th07_rollup_series_prefers_v2_followup_labelled_columns_for_dashboard_parity() -> None:
+    v2_row = {
+        "date": "2026-10-10",
+        "tasks": 20,
+        "corrected_next_tasks": 10,
+        "corrected_next_den": 20,
+        "v2_labelled_tasks": 12,
+        "assistant_correction_next_tasks": 6,
+        "v2_followup_labelled_tasks": 8,
+        "v2_assistant_correction_next_tasks": 2,
+    }
+    assert theme_runner._row_assistant_corrections(v2_row) == pytest.approx(2.0)
+    th07_v2 = theme_runner._daily_series_from_rollups("demo", [v2_row])["TH-07"][0]
+    assert th07_v2["numerator"] == pytest.approx(2.0)
+    assert th07_v2["denominator"] == pytest.approx(8.0)
+    assert th07_v2["tasks"] == 8
+
+    legacy_row = {
+        "date": "2026-09-10",
+        "tasks": 20,
+        "corrected_next_tasks": 5,
+        "corrected_next_den": 15,
+        "v2_labelled_tasks": 10,
+        "assistant_correction_next_tasks": 3,
+        "v2_followup_labelled_tasks": 0,
+        "v2_assistant_correction_next_tasks": 0,
+    }
+    th07_legacy = theme_runner._daily_series_from_rollups("demo", [legacy_row])["TH-07"][0]
+    assert th07_legacy["numerator"] == pytest.approx(3.0)
+    assert th07_legacy["denominator"] == pytest.approx(15.0)
+    assert th07_legacy["tasks"] == 15
+
+
+def test_th04_probe_query_and_summary_align_effective_model_and_completed_runs_only() -> None:
+    from agent_introspection.analysis import theme_drift
+
+    spec = theme_runner._ThemeFilterSpec(days=90, database="introspection", until="2026-10-04")
+    sql = theme_runner._probe_runs_sql(spec, recent_days=14)
+    assert "coalesce(nullIf(model, ''), response_model) AS model" in sql
+    assert "exec_status = 'completed'" in sql
+    assert "JSONExtractString(details_json, 'status')" in sql
+    assert "avgIf(passed_f, exec_status = 'completed') AS pass_rate" in sql
+
+    root_tasks = [
+        {"harness": "claude-code", "model": "claude-sonnet-4-5", "is_subagent": 0},
+    ]
+    # Recent runs all timed out (recent_runs=0 completed) -> must NOT trigger probe_regression
+    probe_rows = [
+        {
+            "harness": "claude-code",
+            "model": "",
+            "response_model": "claude-sonnet-4-5",
+            "effort": "high",
+            "probe_id": "verify-after-edit",
+            "runs": 8,
+            "completed_runs": 4,
+            "timeout_runs": 4,
+            "error_runs": 0,
+            "pass_rate": 1.0,
+            "proactive_pass_rate": 1.0,
+            "recent_runs": 0,
+            "recent_pass_rate": None,
+            "baseline_runs": 4,
+            "baseline_pass_rate": 1.0,
+            "last_run_ts": "2026-10-04 12:00:00",
+        }
+    ]
+    summary = theme_drift._summarize_bucket_probes(root_tasks, probe_rows)
+    assert summary["available"] is True
+    assert summary["total_runs"] == 8
+    assert summary["completed_runs"] == 4
+    assert summary["pass_rate"] == pytest.approx(1.0)
+    assert summary["probes"][0]["model"] == "claude-sonnet-4-5"
+    assert summary["probes"][0]["pass_rate_delta"] is None
+    assert theme_drift._resolve_drift_overall_status([], summary) == "probe_only"
+
+    # When zero runs completed at all, probe summary is unavailable (no false regression)
+    all_timeout = [
+        {
+            "harness": "claude-code",
+            "model": "claude-sonnet-4-5",
+            "effort": "high",
+            "probe_id": "verify-after-edit",
+            "runs": 4,
+            "completed_runs": 0,
+            "timeout_runs": 4,
+            "error_runs": 0,
+            "pass_rate": 0.0,
+            "recent_runs": 0,
+            "recent_pass_rate": None,
+            "baseline_runs": 0,
+            "baseline_pass_rate": None,
+            "last_run_ts": "2026-10-04 12:00:00",
+        }
+    ]
+    timeout_summary = theme_drift._summarize_bucket_probes(root_tasks, all_timeout)
+    assert timeout_summary["available"] is False
+    assert timeout_summary["pass_rate"] is None
+    assert timeout_summary["probes"][0]["pass_rate"] is None
+    assert theme_drift._resolve_drift_overall_status([], timeout_summary) == "insufficient_data"
+
+
+def test_retrospective_as_of_filters_future_extract_baselines_faults_and_jev_candidates() -> None:
+    extract_payload: dict[str, Any] = {
+        "project_bucket": "alpha",
+        "bucket_class": "code_repo",
+        "window": {"since": "2026-09-01", "until": "2026-11-30"},
+        "ae18": {
+            "latest_baseline": {
+                "commit_sha": "future00000001",
+                "commit_ts": "2026-11-20T12:00:00Z",
+                "gates": {"agents_md": True, "ci": True, "pre_commit": True},
+                "governance_files": {"AGENTS.md": 500, "CLAUDE.md": 200},
+                "total_governance_bytes": 700,
+            },
+            "baseline_history": [
+                {
+                    "commit_sha": "past0000000001",
+                    "commit_ts": "2026-10-01T12:00:00Z",
+                    "gates": {"agents_md": False, "ci": True, "pre_commit": False},
+                    "governance_files": {"CLAUDE.md": 200},
+                    "total_governance_bytes": 200,
+                },
+                {
+                    "commit_sha": "future00000001",
+                    "commit_ts": "2026-11-20T12:00:00Z",
+                    "gates": {"agents_md": True, "ci": True, "pre_commit": True},
+                    "governance_files": {"AGENTS.md": 500, "CLAUDE.md": 200},
+                    "total_governance_bytes": 700,
+                },
+            ],
+            "changepoints": [
+                {
+                    "commit_sha": "past0000000001",
+                    "commit_ts": "2026-10-01T12:00:00Z",
+                    "categories": ["governance"],
+                    "subject": "add CLAUDE.md",
+                },
+                {
+                    "commit_sha": "future00000001",
+                    "commit_ts": "2026-11-20T12:00:00Z",
+                    "categories": ["governance"],
+                    "subject": "add AGENTS.md later",
+                },
+            ],
+        },
+        "git": {
+            "commits": [
+                {
+                    "commit_sha": "past0000000001",
+                    "commit_ts": "2026-10-05T10:00:00Z",
+                    "comments_added": {"why": 1},
+                },
+                {
+                    "commit_sha": "future00000002",
+                    "commit_ts": "2026-11-25T10:00:00Z",
+                    "comments_added": {"todo": 2},
+                },
+            ],
+            "test_deltas": [
+                {
+                    "commit_sha": "past0000000001",
+                    "commit_ts": "2026-10-05T10:00:00Z",
+                    "file_path": "tests/test_a.py",
+                    "language": "python",
+                    "delta_assertion_count": -1,
+                    "after": {"assertion_count": 3},
+                },
+                {
+                    "commit_sha": "future00000002",
+                    "commit_ts": "2026-11-25T10:00:00Z",
+                    "file_path": "tests/test_b.py",
+                    "language": "python",
+                    "delta_assertion_count": -4,
+                    "after": {"assertion_count": 1},
+                },
+            ],
+            "symbol_deltas": [],
+        },
+        "fault_linkage": {
+            "observation_cutoff": "2026-11-30T23:59:59Z",
+            "records": [
+                {
+                    "commit_sha": "past0000000001",
+                    "commit_ts": "2026-10-05T10:00:00Z",
+                    "file_path": "src/a.py",
+                    "qualified_name": "a.run",
+                    "windows": {"7d": {"tool_failures": 1}, "30d": {"tool_failures": 1}},
+                },
+                {
+                    "commit_sha": "future00000002",
+                    "commit_ts": "2026-11-25T10:00:00Z",
+                    "file_path": "src/b.py",
+                    "qualified_name": "b.run",
+                    "windows": {"7d": {"tool_failures": 3}, "30d": {"tool_failures": 3}},
+                },
+            ],
+        },
+        "bridges": {
+            "agent_rails": {
+                "events": [
+                    {
+                        "ts": "2026-10-06T09:00:00Z",
+                        "project_bucket": "alpha",
+                        "rule_id": "past-rule",
+                        "decision": "block",
+                    },
+                    {
+                        "ts": "2026-11-26T09:00:00Z",
+                        "project_bucket": "alpha",
+                        "rule_id": "future-rule",
+                        "decision": "block",
+                    },
+                ]
+            }
+        },
+        "jev_candidates": {
+            "test_assertion_weakened": [
+                {"item_id": "past0000000001:tests/test_a.py", "diff_summary": "past"},
+                {"item_id": "future00000002:tests/test_b.py", "diff_summary": "future"},
+            ],
+            "rule_mechanizable": [
+                {"item_id": "CLAUDE.md:L1", "rule_text": "Keep unit tests deterministic"},
+                {"item_id": "AGENTS.md:L1", "rule_text": "Added after cutoff"},
+            ],
+            "comment_value": [
+                {
+                    "item_id": "past00000000:src/a.py:0",
+                    "commit_ts": "2026-10-05T10:00:00Z",
+                    "comment_excerpt": "Past comment",
+                },
+                {
+                    "item_id": "future000000:src/b.py:0",
+                    "commit_ts": "2026-11-25T10:00:00Z",
+                    "comment_excerpt": "Future comment",
+                },
+            ],
+        },
+    }
+    as_of = dt.date(2026, 10, 31)
+    (
+        ae18_base,
+        markers,
+        ast_snaps,
+        faults,
+        fault_cutoff,
+        jev_cands,
+        _telemetry_ok,
+        _caveats,
+    ) = theme_extracts._extract_fields_for_bucket(extract_payload, observation_date=as_of)
+
+    assert ae18_base["has_agents_md"] is False
+    assert ae18_base["has_claude_md"] is True
+    assert ae18_base["total_instruction_bytes"] == 200
+    assert [m["date"] for m in markers] == ["2026-10-01"]
+    assert [s.get("file_path") for s in ast_snaps if s.get("is_test_file")] == ["tests/test_a.py"]
+    assert [f["commit_sha"] for f in faults] == ["past0000000001"]
+    assert fault_cutoff == "2026-10-31T23:59:59Z"
+    assert [i["item_id"] for i in jev_cands["test_assertion_weakened"]] == [
+        "past0000000001:tests/test_a.py"
+    ]
+    assert [i["item_id"] for i in jev_cands["rule_mechanizable"]] == ["CLAUDE.md:L1"]
+    assert [i["item_id"] for i in jev_cands["comment_value"]] == ["past00000000:src/a.py:0"]
+
+    hook_events = theme_extracts._collect_hook_events(
+        [("alpha", extract_payload)], "alpha", observation_date=as_of
+    )
+    assert [e["source"] for e in hook_events] == ["agent_rails:past-rule"]

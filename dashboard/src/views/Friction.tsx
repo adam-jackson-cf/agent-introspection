@@ -10,6 +10,7 @@ import {
 } from "../charts";
 import { toTrendState, type Filters, type Row } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HarnessName,
   HeadContext,
@@ -343,9 +344,21 @@ function fmtTrendDetail(
   return fmtDeltaPp(recent, prior, labelledDen, "labelled");
 }
 
+const assistantCorrectionDen = (row: Row): number => {
+  const explicit = maybe(row["assistant_correction_den"]);
+  if (explicit !== null) return explicit;
+  const v2 = maybe(row["v2_followup_labelled_tasks"]);
+  if (v2 !== null && v2 > 0) return v2;
+  return num(row["corrected_next_den"]);
+};
+
 function FrictionDeltas({ all, trend }: { all: Row; trend: Row }) {
+  const { filters } = useView();
+  const comparator = comparatorWindowLabels(trend, filters.window_mode);
   const tasks = num(all["tasks"]);
-  const labelledDen = num(all["corrected_next_den"]);
+  const interruptObserved = maybe(all["interrupt_observed_tasks"]) ?? tasks;
+  const steerObserved = maybe(all["steer_observed_tasks"]) ?? tasks;
+  const corrDen = assistantCorrectionDen(all);
   const corrTrendState = toTrendState(trend["trend_state"]);
   const corrRecentRate = maybe(trend["recent_rate"]);
   const corrPriorRate = maybe(trend["prior_rate"]);
@@ -364,18 +377,13 @@ function FrictionDeltas({ all, trend }: { all: Row; trend: Row }) {
         dataQ="Q19"
         trendState={corrTrendState}
         value={fmtPct(corrRecentRate)}
-        detail={fmtTrendDetail(
-          trend,
-          corrRecentRate,
-          corrPriorRate,
-          labelledDen,
-        )}
-        n={labelledDen}
+        detail={fmtTrendDetail(trend, corrRecentRate, corrPriorRate, corrDen)}
+        n={corrDen}
         signals={["intent.corrected", "intent.friction_target"]}
         span={1}
         infoExtra={
           <div>
-            <strong>Trailing 14d vs. prior 42d gate</strong>
+            <strong>{comparator.comparison} gate</strong>
             <p>
               Recent: {fmtPct(corrRecentRate)} · Prior: {fmtPct(corrPriorRate)}.
             </p>
@@ -388,7 +396,7 @@ function FrictionDeltas({ all, trend }: { all: Row; trend: Row }) {
                     all["assistant_friction_next_tasks"],
                 ),
               )}{" "}
-              of {fmtCount(labelledDen)} labelled follow-up tasks).
+              of {fmtCount(corrDen)} labelled follow-up tasks).
             </p>
           </div>
         }
@@ -398,8 +406,8 @@ function FrictionDeltas({ all, trend }: { all: Row; trend: Row }) {
         source="kpi"
         dataQ="Q19"
         value={fmtPct(maybe(all["interrupted_rate"]))}
-        detail={`${fmtCount(num(all["interrupted_tasks"]))} of ${fmtCount(tasks)} tasks`}
-        n={tasks}
+        detail={`${fmtCount(num(all["interrupted_tasks"]))} of ${fmtCount(interruptObserved)} ${interruptObserved !== tasks ? "observed " : ""}tasks`}
+        n={interruptObserved}
         signals={["friction.interrupt"]}
         span={1}
         infoExtra={
@@ -414,9 +422,9 @@ function FrictionDeltas({ all, trend }: { all: Row; trend: Row }) {
         source="kpi"
         dataQ="Q19"
         value={fmtPct(maybe(all["steered_rate"]))}
-        detail={`${fmtCount(num(all["steered_tasks"]))} of ${fmtCount(tasks)} tasks`}
-        n={tasks}
-        signals={["friction.interrupt", "friction.steer"]}
+        detail={`${fmtCount(num(all["steered_tasks"]))} of ${fmtCount(steerObserved)} ${steerObserved !== tasks ? "observed " : ""}tasks`}
+        n={steerObserved}
+        signals={["friction.steer"]}
         span={1}
         infoExtra={
           <p>
@@ -456,13 +464,13 @@ function buildTargetBarRows(frictionTargets: Row[]): {
           max: 100,
           color: CHART_SERIES[0],
           label: share !== null ? fmtPct(share) : "—",
-          title: `${label}: ${fmtPct(share)} (${fmtCount(count)} of ${fmtCount(total)} labelled follow-up tasks)`,
+          title: `${label}: ${fmtPct(share)} (${fmtCount(count)} of ${fmtCount(total)} v2 target-attributed follow-ups)`,
         },
       ],
       columns: [fmtCount(count)],
       detail: [
         { label: "Share", value: fmtPct(share) },
-        { label: "Labelled follow-up tasks", value: fmtCount(count) },
+        { label: "v2 target-attributed follow-ups", value: fmtCount(count) },
         { label: "Corrected", value: fmtCount(num(row["corrected_n"])) },
         { label: "Frustrated", value: fmtCount(num(row["frustrated_n"])) },
       ],
@@ -553,11 +561,17 @@ export function Friction({ data }: { data: Record<string, Row[]> }) {
   const daily = rowsOf(data, "daily");
   const tasks = num(all["tasks"]);
   const labelledDen = num(all["corrected_next_den"]);
+  const v2FollowupDen = maybe(all["v2_followup_labelled_tasks"]);
 
-  const dailyRates = daily.map((row) => ({
-    ...row,
-    assistant_correction_rate_n: num(row["corrected_next_den"]),
-  }));
+  const dailyRates = daily.map((row) => {
+    const dayTasks = num(row["tasks"]);
+    return {
+      ...row,
+      assistant_correction_rate_n: assistantCorrectionDen(row),
+      interrupted_rate_n: maybe(row["interrupt_observed_tasks"]) ?? dayTasks,
+      steered_rate_n: maybe(row["steer_observed_tasks"]) ?? dayTasks,
+    };
+  });
 
   const frictionTargets = rowsOf(data, "friction_targets");
   const { total: targetTotal, rows: targetBarRows } =
@@ -584,23 +598,34 @@ export function Friction({ data }: { data: Record<string, Row[]> }) {
   );
   const frictionTasks = rowsOf(data, "tasks");
 
+  const targetAttributedCount = targetTotal > 0 ? targetTotal : v2FollowupDen;
+  const headRows = [
+    { label: "Range", value: formatUtcRange(filters) },
+    {
+      label: "Tasks",
+      value: `${plural(tasks, "root task")} ${taskScopeLabel(filters)}`,
+    },
+    {
+      label: "Labelled follow-ups",
+      value: formatLabelledCoverage(labelledDen, tasks),
+    },
+    ...(targetAttributedCount !== null
+      ? [
+          {
+            label: "v2 target-attributed follow-ups",
+            value:
+              labelledDen > 0
+                ? `${fmtCount(targetAttributedCount)} of ${fmtCount(labelledDen)} labelled follow-ups · friction target denominator`
+                : `${plural(targetAttributedCount, "v2 target-attributed follow-up")} · friction target denominator`,
+          },
+        ]
+      : []),
+  ];
+
   return (
     <>
       <VerdictBanner verdict={verdictFromData(data)} dataQ="Q19" />
-      <HeadContext
-        dataQ="Q19"
-        rows={[
-          { label: "Range", value: formatUtcRange(filters) },
-          {
-            label: "Tasks",
-            value: `${plural(tasks, "root task")} ${taskScopeLabel(filters)}`,
-          },
-          {
-            label: "Labelled follow-ups",
-            value: formatLabelledCoverage(labelledDen, tasks),
-          },
-        ]}
-      />
+      <HeadContext dataQ="Q19" rows={headRows} />
 
       <Section
         title="Assistant corrections, interrupts and steers"
@@ -681,17 +706,25 @@ export function Friction({ data }: { data: Record<string, Row[]> }) {
         <Panel
           title="Friction targets"
           source="friction_targets"
-          subtitle="Share of labelled follow-up tasks by friction attribution"
+          subtitle="Share of v2 target-attributed follow-up tasks by friction attribution (excludes legacy v1 labels without target attribution)"
           signals={["intent.friction_target", "intent.frustration"]}
           span={12}
           zone="breakdown"
           dataQ="Q20"
           hideContributors
+          infoExtra={
+            <p>
+              Counts only follow-up tasks evaluated with v2 friction-target
+              attribution ({fmtCount(targetTotal)} tasks), which can be smaller
+              than total labelled follow-ups ({fmtCount(labelledDen)}) when
+              legacy v1 correction labels are present.
+            </p>
+          }
         >
           <TrackedBarList
             labelHeader="Target"
             barHeaders={[
-              `Share of ${fmtCount(targetTotal)} labelled follow-up tasks (0..100%)`,
+              `Share of ${fmtCount(targetTotal)} v2 target-attributed follow-ups (0..100%)`,
             ]}
             columnHeaders={["Tasks"]}
             rows={targetBarRows}

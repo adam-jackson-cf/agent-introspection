@@ -79,7 +79,15 @@ CREATE TABLE IF NOT EXISTS introspection.daily_anchor_rollups
     subagent_tokens UInt64 DEFAULT 0,
     errored_tokens UInt64 DEFAULT 0,
     structural_clean_tokens UInt64 DEFAULT 0,
-    verified_edit_tokens UInt64 DEFAULT 0
+    verified_edit_tokens UInt64 DEFAULT 0,
+    explicit_outcome_calls UInt64 DEFAULT 0,
+    steer_observed_tasks UInt64 DEFAULT 0,
+    interrupt_observed_tasks UInt64 DEFAULT 0,
+    cache_write_observed_tasks UInt64 DEFAULT 0,
+    v2_followup_labelled_tasks UInt64 DEFAULT 0,
+    v2_followup_corrected_tasks UInt64 DEFAULT 0,
+    v2_assistant_correction_next_tasks UInt64 DEFAULT 0,
+    session_ids Array(String) DEFAULT []
 )
 ENGINE = ReplacingMergeTree(refreshed_at)
 PARTITION BY toYYYYMM(date)
@@ -130,3 +138,11 @@ ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS subagent
 ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS errored_tokens UInt64 DEFAULT 0;
 ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS structural_clean_tokens UInt64 DEFAULT 0;
 ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS verified_edit_tokens UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS explicit_outcome_calls UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS steer_observed_tasks UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS interrupt_observed_tasks UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS cache_write_observed_tasks UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS v2_followup_labelled_tasks UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS v2_followup_corrected_tasks UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS v2_assistant_correction_next_tasks UInt64 DEFAULT 0;
+ALTER TABLE introspection.daily_anchor_rollups ADD COLUMN IF NOT EXISTS session_ids Array(String) DEFAULT [];

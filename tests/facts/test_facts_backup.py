@@ -103,19 +103,27 @@ def _fake_export_runner(
     return queries, run
 
 
-def _fake_bounds_runner(bounds: dict[str, tuple[int, datetime]]) -> facts.SqlRunner:
+def _fake_bounds_runner(
+    bounds: dict[str, tuple[int, datetime]],
+    protected_counts: dict[str, int] | None = None,
+) -> facts.SqlRunner:
     def run(sql: str) -> str:
-        if "oldest_ts" not in sql:
-            return ""
-        lines = [
-            json.dumps({
-                "table": table,
-                "rows": str(rows),
-                "oldest_ts": str(int(oldest.timestamp())),
-            })
-            for table, (rows, oldest) in bounds.items()
-        ]
-        return "\n".join(lines)
+        if "oldest_ts" in sql:
+            lines = [
+                json.dumps({
+                    "table": table,
+                    "rows": str(rows),
+                    "oldest_ts": str(int(oldest.timestamp())),
+                })
+                for table, (rows, oldest) in bounds.items()
+            ]
+            return "\n".join(lines)
+        if protected_counts is not None and "SELECT table, rows FROM" in sql:
+            return "\n".join(
+                json.dumps({"table": table, "rows": str(rows)})
+                for table, rows in protected_counts.items()
+            )
+        return ""
 
     return run
 
@@ -516,7 +524,8 @@ def test_doctor_warns_when_history_exceeds_90_days_without_recent_backup(
     warn_check = run_doctor(old_row)
     assert warn_check["status"] == "warn"
     assert "hook_events" in warn_check["detail"]
-    assert "agent-introspection facts backup" in warn_check["fix"]
+    assert "facts backup" in warn_check["fix"]
+    assert f"--config {machine.config.resolve()}" in warn_check["fix"]
 
     _, export_run = _fake_export_runner(_sample_rows())
     facts_backup.backup(export_run, backup_dir, now=now - timedelta(days=45))
@@ -529,6 +538,105 @@ def test_doctor_warns_when_history_exceeds_90_days_without_recent_backup(
 
     missing_check = run_doctor(facts.FactsError("Database introspection does not exist"))
     assert missing_check["status"] == "info"
+
+
+def test_backup_status_flags_stale_when_backfill_adds_rows_in_protected_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup_dir = tmp_path / "backups"
+    _, export_run = _fake_export_runner(_sample_rows())
+    facts_backup.backup(export_run, backup_dir, older_than_days=90, now=FIXED_NOW)
+
+    old_ts = FIXED_NOW - timedelta(days=120)
+    bounds = {"spans": (2, old_ts), "logs": (1, old_ts), "hook_events": (1, old_ts)}
+
+    matching = facts_backup.backup_status(
+        _fake_bounds_runner(bounds, protected_counts={"spans": 2, "logs": 1, "hook_events": 1}),
+        backup_dir,
+        now=FIXED_NOW,
+    )
+    assert matching["has_recent_backup"] is True
+    assert matching["incomplete_tables"] == {}
+
+    after_backfill = facts_backup.backup_status(
+        _fake_bounds_runner(bounds, protected_counts={"spans": 50, "logs": 1, "hook_events": 1}),
+        backup_dir,
+        now=FIXED_NOW,
+    )
+    assert after_backfill["has_recent_backup"] is False
+    assert after_backfill["latest_backup_is_recent"] is True
+    assert after_backfill["incomplete_tables"] == {"spans": {"live_rows": 50, "backup_rows": 2}}
+
+    machine = build_machine(tmp_path, monkeypatch)
+    now = datetime.now(UTC)
+    doctor_backup_dir = tmp_path / "doctor-gap-backups"
+    facts_backup.backup(export_run, doctor_backup_dir, now=now - timedelta(days=1))
+    base_run = machine.run_sql()
+
+    def gap_run(sql: str) -> str:
+        if "oldest_ts" in sql:
+            return json.dumps({
+                "table": "spans",
+                "rows": "50",
+                "oldest_ts": str(int((now - timedelta(days=120)).timestamp())),
+            })
+        if "SELECT table, rows FROM" in sql:
+            return json.dumps({"table": "spans", "rows": "50"})
+        return base_run(sql)
+
+    options = doctor.Options(
+        config_path=machine.config, inbox=machine.inbox, backup_dir=doctor_backup_dir
+    )
+    check_result = one(
+        doctor.report(options, replace(machine.probes, connect=lambda _cfg: gap_run)),
+        "facts_backup",
+    )
+    assert check_result["status"] == "warn"
+    assert "incomplete for spans" in check_result["detail"]
+    assert check_result["incomplete_tables"] == {"spans": {"live_rows": 50, "backup_rows": 2}}
+
+
+def test_backup_status_invalidates_when_rows_age_past_retention_after_backup(
+    tmp_path: Path,
+) -> None:
+    backup_dir = tmp_path / "aged-backups"
+    _, export_run = _fake_export_runner(_sample_rows())
+    backup_time = FIXED_NOW - timedelta(days=7)
+    facts_backup.backup(export_run, backup_dir, older_than_days=90, now=backup_time)
+
+    # Current retention cutoff is 7 days newer than the backup's cutoff_utc.
+    expected_current_cutoff = (FIXED_NOW - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
+    old_ts = FIXED_NOW - timedelta(days=120)
+    seen_queries: list[str] = []
+
+    def aged_run(sql: str) -> str:
+        seen_queries.append(sql)
+        if "oldest_ts" in sql:
+            return "\n".join(
+                json.dumps({
+                    "table": table,
+                    "rows": str(rows),
+                    "oldest_ts": str(int(old_ts.timestamp())),
+                })
+                for table, rows in (("spans", 5), ("logs", 1), ("hook_events", 1))
+            )
+        if "SELECT table, rows FROM" in sql:
+            # Rows aged past retention after last week's backup: 5 live rows at current cutoff,
+            # whereas only 2 existed at the older manifest cutoff.
+            spans_count = 5 if expected_current_cutoff in sql else 2
+            return "\n".join(
+                json.dumps({"table": table, "rows": str(rows)})
+                for table, rows in (("spans", spans_count), ("logs", 1), ("hook_events", 1))
+            )
+        return ""
+
+    result = facts_backup.backup_status(aged_run, backup_dir, retention_days=90, now=FIXED_NOW)
+    assert result["has_recent_backup"] is False
+    assert result["latest_backup_is_recent"] is True
+    assert result["incomplete_tables"] == {"spans": {"live_rows": 5, "backup_rows": 2}}
+    count_queries = [q for q in seen_queries if "SELECT table, rows FROM" in q]
+    assert count_queries
+    assert all(expected_current_cutoff in q for q in count_queries)
 
 
 def _clickhouse_container() -> str:

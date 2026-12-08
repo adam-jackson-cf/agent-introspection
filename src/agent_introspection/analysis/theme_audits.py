@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from typing import Any
 
-from agent_introspection import facts, project_buckets
+from agent_introspection import facts, probes, project_buckets
 from agent_introspection.analysis import _sql, themes
 from agent_introspection.analysis.theme_queries import (
     _harness_clause,
@@ -226,24 +226,50 @@ def _probe_runs_sql(spec: _ThemeFilterSpec, recent_days: int) -> str:
     else:
         recent_cond = f"ts >= now64(3) - INTERVAL {recent_days} DAY"
     baseline_cond = f"NOT ({recent_cond})"
+    completed_cond = "exec_status = 'completed'"
+    recent_completed = f"({recent_cond}) AND {completed_cond}"
+    baseline_completed = f"({baseline_cond}) AND {completed_cond}"
     where = " AND ".join(clauses)
     return f"""
+WITH filtered AS (
+    SELECT
+        harness,
+        {probes.EFFECTIVE_MODEL_SQL} AS model,
+        effort,
+        probe_id,
+        ts,
+        multiIf(
+            execution_status != '', execution_status,
+            JSONExtractString(details_json, 'status') = 'error',
+                if(JSONExtractInt(details_json, 'exit_code') = 127, 'missing_binary', 'exec_error'),
+            JSONExtractString(details_json, 'status') != '',
+                JSONExtractString(details_json, 'status'),
+            'completed'
+        ) AS exec_status,
+        toFloat64(passed) AS passed_f,
+        toFloat64(proactive_passed) AS proactive_f,
+        toFloat64(score) AS score_f
+    FROM {spec.database}.probe_runs FINAL
+    WHERE {where}
+)
 SELECT
     harness,
     model,
     effort,
     probe_id,
     count() AS runs,
-    avg(toFloat64(passed)) AS pass_rate,
-    avg(toFloat64(proactive_passed)) AS proactive_pass_rate,
-    avg(toFloat64(score)) AS mean_score,
-    countIf({recent_cond}) AS recent_runs,
-    avgIf(toFloat64(passed), {recent_cond}) AS recent_pass_rate,
-    countIf({baseline_cond}) AS baseline_runs,
-    avgIf(toFloat64(passed), {baseline_cond}) AS baseline_pass_rate,
+    countIf({completed_cond}) AS completed_runs,
+    countIf(exec_status = 'timeout') AS timeout_runs,
+    countIf(exec_status NOT IN ('completed', 'timeout')) AS error_runs,
+    avgIf(passed_f, {completed_cond}) AS pass_rate,
+    avgIf(proactive_f, {completed_cond}) AS proactive_pass_rate,
+    avgIf(score_f, {completed_cond}) AS mean_score,
+    countIf({recent_completed}) AS recent_runs,
+    avgIf(passed_f, {recent_completed}) AS recent_pass_rate,
+    countIf({baseline_completed}) AS baseline_runs,
+    avgIf(passed_f, {baseline_completed}) AS baseline_pass_rate,
     toString(max(ts)) AS last_run_ts
-FROM {spec.database}.probe_runs FINAL
-WHERE {where}
+FROM filtered
 GROUP BY harness, model, effort, probe_id
 ORDER BY harness ASC, model ASC, effort ASC, probe_id ASC
 FORMAT JSONEachRow

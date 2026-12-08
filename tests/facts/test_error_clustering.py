@@ -806,6 +806,8 @@ def test_edge_cases_empty_whitespace_singletons_and_duplicates() -> None:
         "total_events": 0,
         "clustered_events": 0,
         "singleton_events": 0,
+        "below_threshold_events": 0,
+        "below_threshold_clusters": 0,
         "coverage_ratio": 0.0,
         "clusters": [],
     }
@@ -948,3 +950,26 @@ def test_facts_cluster_errors_cli_redacts_json_escaped_argv_secrets() -> None:
     assert len(summary["clusters"]) == 1
     serialized = json.dumps(summary)
     assert "hunter_secret" not in serialized
+
+
+def test_min_count_separates_true_singletons_from_below_threshold_recurring_clusters() -> None:
+    records = [
+        ErrorRecord(signature="EADDRINUSE: address already in use 127.0.0.1:4173", count=6),
+        ErrorRecord(signature="sqlite3.OperationalError: database is locked", count=3),
+        ErrorRecord(signature="ModuleNotFoundError: No module named 'foo_bar_baz'", count=2),
+        ErrorRecord(signature="UniqueSyntaxError: unexpected token alpha", count=1),
+        ErrorRecord(signature="DistinctKeyError: missing gamma", count=1),
+    ]
+    summary = summarize_error_clusters(records, min_cluster_count=5)
+    assert summary["total_events"] == 13
+    assert summary["clustered_events"] == 6
+    assert summary["below_threshold_events"] == 5
+    assert summary["below_threshold_clusters"] == 2
+    assert summary["singleton_events"] == 2
+    assert (
+        summary["clustered_events"]
+        + summary["below_threshold_events"]
+        + summary["singleton_events"]
+        == summary["total_events"]
+    )
+    assert len(summary["clusters"]) == 1
