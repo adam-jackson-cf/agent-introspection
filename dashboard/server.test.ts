@@ -477,6 +477,17 @@ describe("registry", () => {
   });
 });
 
+const retainedOnlyRows = (
+  sql: string,
+  params: Record<string, string> | undefined,
+) => {
+  const total = sql.includes("count() AS total");
+  if (sql.includes("_snapshot")) return total ? [{ total: 0 }] : [];
+  if (!total) return [{ at: "2026-01-01 00:00:00", outcome: "failed" }];
+  const filtered = Boolean(params?.["outcome"] || params?.["signal_type"]);
+  return [{ total: filtered ? 7 : 150 }];
+};
+
 describe("dashboard v2 filters, facets, and views", () => {
   test("validates project_bucket, bucket_class, and window_mode strictly", () => {
     expect(
@@ -1194,5 +1205,48 @@ describe("dashboard v2 filters, facets, and views", () => {
       ),
     );
     expect(badSignal.status).toBe(400);
+  });
+
+  test("session pages for aged-out sessions stay on retained facts when filtered", async () => {
+    const app = createApp({
+      query: async (sql, params) =>
+        /FROM introspection\.(?:tool_calls|user_signals)/.test(sql)
+          ? retainedOnlyRows(sql, params)
+          : registryRows(registry(), sql),
+    });
+
+    for (const [path, filter] of [
+      ["calls", "outcome=failed"],
+      ["signals", "signal=steer"],
+    ] as const) {
+      const res = await app(
+        new Request(
+          `http://127.0.0.1:4173/api/session/${path}?harness=claude-code&session=old&${filter}`,
+          { headers: HOST },
+        ),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        total: 7,
+        rows: [{ at: "2026-01-01 00:00:00", outcome: "failed" }],
+      });
+    }
+
+    const snapApp = createApp({
+      query: async (sql, params) => {
+        if (!sql.includes("FROM introspection.tool_calls"))
+          return registryRows(registry(), sql);
+        expect(sql).toContain("tool_calls_snapshot");
+        if (!sql.includes("count() AS total")) return [];
+        return [{ total: (params?.["outcome"] ?? "") === "" ? 40 : 0 }];
+      },
+    });
+    const snapRes = await snapApp(
+      new Request(
+        "http://127.0.0.1:4173/api/session/calls?harness=claude-code&session=s1&outcome=failed",
+        { headers: HOST },
+      ),
+    );
+    expect(await snapRes.json()).toMatchObject({ total: 0, rows: [] });
   });
 });

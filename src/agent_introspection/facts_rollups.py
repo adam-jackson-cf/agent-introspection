@@ -53,7 +53,14 @@ ROLLUP_TODAY_OFFSET_MINUTES = 39
 ROLLUP_HISTORY_OFFSET_MINUTES = HISTORY_FIRST_OFFSET_MINUTES + HISTORY_OFFSET_STEP_MINUTES * len(
     SNAPSHOTS
 )
-ROLLUP_NON_EMPTY_PREDICATE = "(tasks > 0 OR cost_usd > 0 OR input_tokens > 0 OR output_tokens > 0)"
+
+
+def rollup_non_empty_predicate(alias: str = "") -> str:
+    columns = ("tasks", "cost_usd", "input_tokens", "output_tokens")
+    return "(" + " OR ".join(f"{alias}{column} > 0" for column in columns) + ")"
+
+
+ROLLUP_NON_EMPTY_PREDICATE = rollup_non_empty_predicate()
 ROLLUP_REFRESHERS = (
     RollupRefresher(
         name=ROLLUP_HISTORY_REFRESHER,

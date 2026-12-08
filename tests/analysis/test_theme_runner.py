@@ -386,7 +386,7 @@ def test_longitudinal_rollups_used_when_days_exceeds_90() -> None:
 
     def fake_run(sql: str) -> str:
         captured.append(sql)
-        if "FROM introspection.daily_anchor_rollups FINAL" in sql:
+        if "FROM introspection.daily_anchor_rollups AS r FINAL" in sql:
             return _jsonl(rollup_rows)
         return ""
 
@@ -400,7 +400,7 @@ def test_longitudinal_rollups_used_when_days_exceeds_90() -> None:
         window_mode="calendar",
         as_of="2026-09-07",
     )
-    assert any("FROM introspection.daily_anchor_rollups FINAL" in q for q in captured)
+    assert any("FROM introspection.daily_anchor_rollups AS r FINAL" in q for q in captured)
     by_id = {p["theme_id"]: p for p in out["packets"]["long-repo"]}
     assert by_id["TH-04"]["ae19_gate"]["active_days"] == 134
     assert by_id["TH-04"]["ae19_gate"]["trend_state"] == "improving_resolved"
@@ -687,13 +687,22 @@ def test_shared_sql_helpers_and_regression_fixes() -> None:
 
     # theme_runner rollup SQL uses valid toDate(now(), 'UTC') and filters is_clean_interactive = 1
     rollup_sql = theme_runner._theme_rollup_rows_sql(
-        theme_runner._ThemeFilterSpec(days=180, hygiene="structural_clean"),
+        theme_runner._ThemeFilterSpec(days=180, hygiene="clean_interactive"),
         "demo",
     )
     assert "toDate(now(), 'UTC')" in rollup_sql
     assert "now('UTC')" not in rollup_sql
-    assert "is_clean_interactive = 1" in rollup_sql
+    assert "r.is_clean_interactive = 1" in rollup_sql
     assert "structural_clean_tasks > 0" not in rollup_sql
+
+    def _no_query(_sql_text: str) -> str:
+        raise AssertionError("structural_clean must not query daily_anchor_rollups")
+
+    by_bucket, caveats = theme_rollups._theme_rollup_rows(
+        _no_query, theme_runner._ThemeFilterSpec(days=180, hygiene="structural_clean"), "demo"
+    )
+    assert by_bucket == {}
+    assert [c["code"] for c in caveats] == ["daily_anchor_rollups_hygiene_unsupported"]
 
     # task tool outcomes SQL aligns with canonical 4 env failure categories
     outcome_sql = theme_runner._theme_task_tool_outcomes_sql(
@@ -721,8 +730,8 @@ def test_rollup_query_and_daily_series_support_assistant_corrections_and_tokens(
         "structural_clean_tokens",
         "verified_edit_tokens",
     ):
-        assert f"sum({col}) AS {col}" in sql
-    assert facts.ROLLUP_NON_EMPTY_PREDICATE in sql
+        assert f"sum(r.{col}) AS {col}" in sql
+    assert facts.rollup_non_empty_predicate("r.") in sql
 
     # Mixed legacy + v2 rows on same day, plus pre-upgrade legacy fallback & subagent-only row
     rows = [
@@ -896,7 +905,7 @@ def test_themes_30d_fetches_56d_rollups_filters_zero_task_buckets_and_applies_ca
 
     def fake_run(sql: str) -> str:
         captured.append(sql)
-        if "FROM introspection.daily_anchor_rollups FINAL" in sql:
+        if "FROM introspection.daily_anchor_rollups AS r FINAL" in sql:
             return _jsonl(rollup_rows)
         if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
             return _jsonl([active_task, subagent_only_task])
@@ -918,9 +927,11 @@ def test_themes_30d_fetches_56d_rollups_filters_zero_task_buckets_and_applies_ca
     assert out["filters"]["include_unattributed"] is True
 
     # Rollup SQL fetched 56 days so AE-19 classified active-repo instead of insufficient_history.
-    rollup_sql = next(q for q in captured if "FROM introspection.daily_anchor_rollups FINAL" in q)
+    rollup_sql = next(
+        q for q in captured if "FROM introspection.daily_anchor_rollups AS r FINAL" in q
+    )
     assert "INTERVAL 56 DAY" in rollup_sql
-    assert "bucket_class IN ('code_repo', 'config_tooling', 'unattributed')" in rollup_sql
+    assert "r.bucket_class IN ('code_repo', 'config_tooling', 'unattributed')" in rollup_sql
     assert out["packets"]["active-repo"][0]["ae19_gate"]["trend_state"] == "improving_resolved"
 
     task_sql = next(q for q in captured if "FROM introspection.task_diagnostics_snapshot" in q)

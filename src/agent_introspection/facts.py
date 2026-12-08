@@ -74,6 +74,7 @@ from agent_introspection.facts_rollups import (
     rollup_archive_setup_statements as rollup_archive_setup_statements,
     rollup_archive_source_view_sql as rollup_archive_source_view_sql,
     rollup_archive_teardown_statements as rollup_archive_teardown_statements,
+    rollup_non_empty_predicate as rollup_non_empty_predicate,
     rollup_refresher_ddl as rollup_refresher_ddl,
     rollup_statements as rollup_statements,
 )

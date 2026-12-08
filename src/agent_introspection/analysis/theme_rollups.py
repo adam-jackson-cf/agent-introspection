@@ -65,23 +65,55 @@ def _rollup_date_clauses(
     spec: _ThemeFilterSpec,
     *,
     lookback_days: int | None = None,
+    column: str = "date",
 ) -> list[str]:
     span = max(spec.days, lookback_days) if lookback_days is not None else spec.days
     if spec.since or spec.until:
         clauses: list[str] = []
         if spec.since:
             lit = facts.sql_string(spec.since)
-            clauses.append(f"date >= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))")
+            clauses.append(f"{column} >= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))")
         if spec.until:
             lit = facts.sql_string(spec.until)
-            clauses.append(f"date <= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))")
+            clauses.append(f"{column} <= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))")
             if not spec.since:
                 clauses.append(
-                    f"date >= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))"
+                    f"{column} >= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))"
                     f" - INTERVAL {span} DAY"
                 )
         return clauses
-    return [f"date >= toDate(now(), 'UTC') - INTERVAL {span} DAY"]
+    return [f"{column} >= toDate(now(), 'UTC') - INTERVAL {span} DAY"]
+
+
+_ROLLUP_SUM_COLUMNS = (
+    "tasks",
+    "abandoned_red_verify_tasks",
+    "ignored_instruction_tasks",
+    "corrected_next_tasks",
+    "corrected_next_den",
+    "assistant_friction_next_tasks",
+    "assistant_correction_next_tasks",
+    "v2_labelled_tasks",
+    "tool_calls",
+    "failed_tool_calls",
+    "errored_tasks",
+    "cache_cliff_tasks",
+    "delegated_tasks",
+    "delegated_errored_tasks",
+    "cost_usd",
+    "subagent_cost_usd",
+    "errored_cost_usd",
+    "input_tokens",
+    "output_tokens",
+    "subagent_tokens",
+    "errored_tokens",
+    "structural_clean_tokens",
+    "verified_edit_tokens",
+    "gate_bypass_tasks",
+    "env_failure_tasks",
+)
+
+_ROLLUP_SUPPORTED_HYGIENE_MODES = frozenset({"clean_only", "clean_interactive"})
 
 
 def _theme_rollup_rows_sql(
@@ -91,53 +123,28 @@ def _theme_rollup_rows_sql(
     lookback_days: int | None = None,
 ) -> str:
     clauses = [
-        *_rollup_date_clauses(spec, lookback_days=lookback_days),
-        _harness_clause(spec),
-        facts.ROLLUP_NON_EMPTY_PREDICATE,
+        *_rollup_date_clauses(spec, lookback_days=lookback_days, column="r.date"),
+        _harness_clause(spec, "r."),
+        facts.rollup_non_empty_predicate("r."),
     ]
     if bucket:
-        clauses.append(f"project_bucket = {facts.sql_string(bucket)}")
-    if bclass_clause := _bucket_class_clause(spec):
+        clauses.append(f"r.project_bucket = {facts.sql_string(bucket)}")
+    if bclass_clause := _bucket_class_clause(spec, "r.bucket_class"):
         clauses.append(bclass_clause)
-    # daily_anchor_rollups partitions by is_clean_interactive (a subset of is_structural_clean);
-    # filtering is_clean_interactive = 1 avoids mixing dirty tasks from is_clean_interactive = 0.
-    if spec.hygiene in {"clean_only", "clean_interactive", "structural_clean"}:
-        clauses.append("is_clean_interactive = 1")
+    if spec.hygiene in _ROLLUP_SUPPORTED_HYGIENE_MODES:
+        clauses.append("r.is_clean_interactive = 1")
     where = " AND ".join(clauses)
+    sums = ",\n".join(f"    sum(r.{col}) AS {col}" for col in _ROLLUP_SUM_COLUMNS)
     return f"""
 SELECT
-    toString(date) AS date,
-    if(project_bucket != '', toString(project_bucket), 'unattributed') AS project_bucket,
-    anyIf(toString(bucket_class), bucket_class != '') AS bucket_class,
-    toString(harness) AS harness,
-    toString(model) AS model,
-    toString(effort) AS effort,
-    sum(tasks) AS tasks,
-    sum(abandoned_red_verify_tasks) AS abandoned_red_verify_tasks,
-    sum(ignored_instruction_tasks) AS ignored_instruction_tasks,
-    sum(corrected_next_tasks) AS corrected_next_tasks,
-    sum(corrected_next_den) AS corrected_next_den,
-    sum(assistant_friction_next_tasks) AS assistant_friction_next_tasks,
-    sum(assistant_correction_next_tasks) AS assistant_correction_next_tasks,
-    sum(v2_labelled_tasks) AS v2_labelled_tasks,
-    sum(tool_calls) AS tool_calls,
-    sum(failed_tool_calls) AS failed_tool_calls,
-    sum(errored_tasks) AS errored_tasks,
-    sum(cache_cliff_tasks) AS cache_cliff_tasks,
-    sum(delegated_tasks) AS delegated_tasks,
-    sum(delegated_errored_tasks) AS delegated_errored_tasks,
-    sum(cost_usd) AS cost_usd,
-    sum(subagent_cost_usd) AS subagent_cost_usd,
-    sum(errored_cost_usd) AS errored_cost_usd,
-    sum(input_tokens) AS input_tokens,
-    sum(output_tokens) AS output_tokens,
-    sum(subagent_tokens) AS subagent_tokens,
-    sum(errored_tokens) AS errored_tokens,
-    sum(structural_clean_tokens) AS structural_clean_tokens,
-    sum(verified_edit_tokens) AS verified_edit_tokens,
-    sum(gate_bypass_tasks) AS gate_bypass_tasks,
-    sum(env_failure_tasks) AS env_failure_tasks
-FROM {spec.database}.daily_anchor_rollups FINAL
+    toString(r.date) AS date,
+    if(r.project_bucket != '', toString(r.project_bucket), 'unattributed') AS project_bucket,
+    anyIf(toString(r.bucket_class), r.bucket_class != '') AS bucket_class,
+    toString(r.harness) AS harness,
+    toString(r.model) AS model,
+    toString(r.effort) AS effort,
+{sums}
+FROM {spec.database}.daily_anchor_rollups AS r FINAL
 WHERE {where}
 GROUP BY date, project_bucket, harness, model, effort
 ORDER BY project_bucket ASC, date ASC
@@ -152,6 +159,16 @@ def _theme_rollup_rows(
     *,
     lookback_days: int | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+    if spec.hygiene and spec.hygiene not in _ROLLUP_SUPPORTED_HYGIENE_MODES:
+        caveat = {
+            "code": "daily_anchor_rollups_hygiene_unsupported",
+            "severity": "warning",
+            "message": themes.sanitize_text(
+                f"Daily rollups cannot apply hygiene={spec.hygiene}; longitudinal trends use "
+                f"only the {facts.SNAPSHOT_DAYS}-day snapshot tasks."
+            ),
+        }
+        return {}, [caveat]
     try:
         rows = _sql.query_rows(
             run, _theme_rollup_rows_sql(spec, bucket, lookback_days=lookback_days)
