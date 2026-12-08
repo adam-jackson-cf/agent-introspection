@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,15 +9,13 @@ from typing import Any
 from agent_introspection import (
     classify,
     error_clustering,
-    evaluation,
     facts,
     facts_backup,
-    findings,
     schedule,
     spool,
 )
-from agent_introspection.cli.common import app_config, diagnostic, open_store
-from agent_introspection.config import AppConfig, ConfigurationError, load_config
+from agent_introspection.cli.common import app_config, diagnostic
+from agent_introspection.config import AppConfig, load_config
 
 
 def _schedule_command(args: argparse.Namespace) -> dict[str, Any]:
@@ -42,10 +39,9 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
         "verify": lambda: (
             facts.compare(run) if args.compare else facts.verify(run, config.harnesses_enabled)
         ),
-        "install": lambda: _install(args, config, run),
+        "install": lambda: facts.install(run, config.harnesses_enabled),
         "refresh": lambda: facts.refresh_named(run, args.refresher),
         "backfill": lambda: facts.backfill(run, days=args.days, progress=diagnostic),
-        "findings": lambda: _findings(args, run),
         "sync": lambda: _sync(args, run),
         "classify": lambda: _labels(
             run, config, args.openrouter, options=(args.days, args.limit, args.relabel)
@@ -60,27 +56,6 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
         "cluster-errors": lambda: _cluster_errors(args, run),
     }
     return handlers[args.facts_command]()
-
-
-def _install(args: argparse.Namespace, config: AppConfig, run: facts.SqlRunner) -> dict[str, Any]:
-    try:
-        result = facts.install(run, config.harnesses_enabled)
-    except Exception:
-        try:
-            open_store(args).close()
-        except (ConfigurationError, sqlite3.Error, OSError) as store_error:
-            diagnostic(f"workflow store setup also failed: {store_error}")
-        raise
-    open_store(args).close()
-    return result
-
-
-def _findings(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
-    connection = open_store(args)
-    try:
-        return findings.refresh(run, connection)
-    finally:
-        connection.close()
 
 
 def _cluster_errors(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
@@ -154,17 +129,9 @@ def _sync(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
     shipped = spool.sync(config, access=args.machine.spool)
     _load_spooled(run)
     labels = _labels(run, config, args.openrouter)
-    connection = open_store(args)
-    try:
-        refreshed = findings.refresh(run, connection)
-        evaluated = evaluation.evaluate_due(run, connection)
-    finally:
-        connection.close()
     return {
         "spool": shipped,
         "labels": labels,
-        "findings": refreshed,
-        "evaluations": evaluated,
     }
 
 
@@ -188,7 +155,6 @@ def add_facts_parser(commands: Any) -> None:
     backfill = facts_parser.add_parser("backfill")
     backfill.add_argument("--days", type=int, default=90)
     facts_parser.add_parser("status")
-    facts_parser.add_parser("findings")
     sync = facts_parser.add_parser("sync")
     sync.add_argument(
         "--log",

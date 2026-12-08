@@ -313,6 +313,6 @@ def test_impact_of_codex_over_claude_code_reports_the_registry_reason() -> None:
     assert hidden["usage.cache_creation"]["missing"] == ["model_usage"]
     assert "cache_write_token_count" in hidden["usage.cache_creation"]["note"]
     assert (
-        capabilities.project(codex, registry, "codex_cli_rs")["tools.sidecar_judges"]
+        capabilities.project(codex, registry, "codex_cli_rs")["pipeline.sidecar_judges"]
         == capabilities.NOT_APPLICABLE
     )

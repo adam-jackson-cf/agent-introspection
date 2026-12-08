@@ -4,7 +4,6 @@ import {
   WINDOW_MODES,
   type BucketClass,
   type FacetsResponse,
-  type Features,
   type Filters,
   type Harness,
   type Registry,
@@ -37,8 +36,8 @@ import {
   VIEWS,
   type Location,
 } from "./routes";
-import Glossary from "./views/Glossary";
-import Session from "./views/Session";
+import { Glossary } from "./views/Glossary";
+import { Session } from "./views/Session";
 
 export type Navigate = (path: string, next: Filters) => void;
 
@@ -203,14 +202,9 @@ export function Topbar(props: {
   );
 }
 
-const headingQuestion = (location: Location, features?: Features) => {
-  if (location.kind === "view") {
-    if (location.detail) return location.detail.question;
-    const gated = location.view.questionWithout;
-    return gated && features && !features[gated.feature]
-      ? gated.question
-      : location.view.question;
-  }
+const headingQuestion = (location: Location) => {
+  if (location.kind === "view")
+    return location.detail?.question ?? location.view.question;
   if (location.kind === "glossary")
     return "What each signal asks, how it is computed, and how each harness produces it.";
   if (location.kind === "session")
@@ -262,7 +256,6 @@ export function PageHead(props: {
   failure: string;
   viewResponse: ViewResponse | null;
   sessionResponse: SessionResponse | null;
-  registry: Registry | null;
 }) {
   const { location, title, heading, loading, failure, viewResponse } = props;
   return (
@@ -278,7 +271,7 @@ export function PageHead(props: {
         <h1 ref={heading} tabIndex={-1}>
           {title}
         </h1>
-        <p>{headingQuestion(location, props.registry?.features)}</p>
+        <p>{headingQuestion(location)}</p>
       </div>
       <div className="live">
         <span aria-live="polite">
@@ -554,6 +547,10 @@ function coverageMessage(coverage: SnapshotCoverage): string {
     return coverage.state === "unavailable"
       ? `Verification diagnostics use the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics are unavailable; policy denials remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
       : `Verification diagnostics cover ${since} onward only (${days}-day task_diagnostics_snapshot horizon); tasks earlier in the selected range are excluded.`;
+  if (coverage.reason === "snapshot_horizon")
+    return coverage.state === "unavailable"
+      ? `Detailed tables (${coverage.datasets.join(", ")}) use the ${days}-day snapshot (from ${since}) and are unavailable for ranges ending before that horizon; rollup KPIs and daily trends remain available.`
+      : `Detailed tables (${coverage.datasets.join(", ")}) cover ${since} onward only (${days}-day snapshot horizon); rollup KPIs and daily trends cover the full selected range.`;
   if (coverage.state === "partial")
     return `Project-bucket filtering on this view covers ${since} onward only (${days}-day task_diagnostics_snapshot horizon); earlier activity in the selected range is excluded. Clear the project or class filter for unfiltered history, or open Overview or Cost for full bucket-scoped history.`;
   if (coverage.scope === "datasets")

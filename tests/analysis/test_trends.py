@@ -405,3 +405,27 @@ def test_classify_trend_preserves_fractional_usd_spend_shares() -> None:
     assert ci_usd[0] == pytest.approx(ci_cents[0])
     assert ci_usd[1] == pytest.approx(ci_cents[1])
     assert trends.weighted_ratio_interval([(0.10, 0.40)]) == (None, None)
+
+
+def test_canonical_trend_states_and_priority_routes_contract() -> None:
+    assert tuple(trends.PRIORITY_ROUTES) == trends.TREND_STATES
+    assert set(trends.PRIORITY_ROUTES.values()) == {
+        "replicate_lever",
+        "monitor_rollout",
+        "active_gap",
+        "incident_guard",
+        "hold_low_n",
+    }
+    assert trends.NOT_APPLICABLE_ROUTE == "not_applicable"
+    assert set(trends.VALID_PRIORITY_ROUTES) == {
+        "replicate_lever",
+        "monitor_rollout",
+        "active_gap",
+        "incident_guard",
+        "hold_low_n",
+        "not_applicable",
+    }
+    assert trends.MIN_TREND_TASKS == 20
+    assert trends.MIN_TREND_ACTIVE_DAYS == 14
+    assert trends.DEFAULT_RECENT_DAYS == 14
+    assert trends.DEFAULT_PRIOR_DAYS == 42

@@ -1,7 +1,13 @@
 import { DataTable } from "../charts";
-import { HARNESSES, type Harness, type Row } from "../contracts";
+import { HARNESSES, VIEW_IDS, type Harness, type Row } from "../contracts";
 import { HarnessName, Panel, Section, useView, ViewLink } from "../components";
 import { fmtCount, num } from "../format";
+import { VIEWS } from "../routes";
+
+const viewRank = (view: string): number => {
+  const index = (VIEW_IDS as readonly string[]).indexOf(view);
+  return index === -1 ? VIEW_IDS.length : index;
+};
 
 export const STATE_MARK: Record<string, { mark: string; tone: string }> = {
   healthy: { mark: "✓", tone: "good" },
@@ -56,13 +62,19 @@ function CoverageRow(props: {
 }
 
 function CoverageGrid({ rows }: { rows: Row[] }) {
-  const { filters } = useView();
+  const { filters, registry } = useView();
   const harnesses: readonly Harness[] =
     filters.harness === "" ? HARNESSES : [filters.harness];
   const signals = [
     ...new Map(rows.map((row) => [row["signal"], row])).values(),
   ];
-  const views = [...new Set(signals.map((row) => String(row["view"])))];
+  const views = [
+    ...new Set(signals.map((row) => String(row["view"]))),
+  ].toSorted((a, b) => viewRank(a) - viewRank(b) || a.localeCompare(b));
+  const titleFor = (view: string): string =>
+    registry.signals.find((entry) => entry.view === view)?.view_title ??
+    VIEWS.find((entry) => entry.id === view)?.title ??
+    view;
   const cell: CoverageCell = (signal, harness) =>
     rows.find((row) => row["signal"] === signal && row["harness"] === harness);
   return (
@@ -81,7 +93,7 @@ function CoverageGrid({ rows }: { rows: Row[] }) {
         {views.map((view) => (
           <tbody key={view}>
             <tr className="group">
-              <th colSpan={harnesses.length + 1}>{view}</th>
+              <th colSpan={harnesses.length + 1}>{titleFor(view)}</th>
             </tr>
             {signals
               .filter((row) => row["view"] === view)
@@ -169,17 +181,13 @@ export function CoverageSummary(props: {
   );
 }
 
-export default function PipelineCoverage({
-  data,
-}: {
-  data: Record<string, Row[]>;
-}) {
+export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
   return (
     <>
-      <Section title="Coverage summary">
+      <Section title="Coverage summary" zone="primary">
         <CoverageSummary data={data} span={12} linked={false} />
       </Section>
-      <Section title="Every cell">
+      <Section title="Every cell" zone="detail">
         <Panel
           title="Coverage grid"
           subtitle="Registry versus data for the selected window; open a cell for its counts"
@@ -202,3 +210,5 @@ export default function PipelineCoverage({
     </>
   );
 }
+
+export default PipelineCoverage;

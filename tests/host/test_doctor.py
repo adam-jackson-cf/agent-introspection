@@ -36,7 +36,13 @@ from tests.support.doctor_machine import (
 from tests.support.host_probes import fake_machine_access
 from tests.support.producer_clickhouse import FakeClickHouse, FakeService
 
-_LEFT_TO_THE_HOST = ("signoz", "schedule", "prompt_labels", "dashboard")
+_LEFT_TO_THE_HOST = (
+    "signoz",
+    "schedule",
+    "prompt_labels",
+    "dashboard",
+    "daily_anchor_rollups",
+)
 _NO_CLICKHOUSE = "an additional machine has no ClickHouse; run doctor on the host"
 _HOST_LOGS = f"http://{HOST}:4318/v1/logs"
 _HOOKS_FIX = (
@@ -689,6 +695,7 @@ def test_an_additional_machine_checks_the_host_collector_and_leaves_signoz_to_th
         "schedule_linger",
         "prompt_labels",
         "dashboard",
+        "daily_anchor_rollups",
         "drift",
     ]
     for name in _LEFT_TO_THE_HOST:
@@ -802,3 +809,199 @@ def test_the_spool_sync_timer_stands_in_for_the_hosts_schedule(
     assert found["spool_sync"]["fix"].startswith(fix)
     assert one(result, "schedule")["status"] == "info"
     assert find(result, "schedule_legacy") == []
+
+
+def _rollup_doctor(
+    machine: Machine,
+    *,
+    rollup: dict[str, Any] | Exception | None,
+    snapshot: dict[str, Any] | Exception | None,
+    refreshers: Sequence[dict[str, Any]] | Exception = (),
+) -> dict[str, Any]:
+    base_run = machine.run_sql()
+
+    def run(sql: str) -> str:
+        if "FROM introspection.daily_anchor_rollups FINAL" in sql:
+            if isinstance(rollup, Exception):
+                raise rollup
+            return json.dumps(rollup) if rollup is not None else ""
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            if isinstance(snapshot, Exception):
+                raise snapshot
+            return json.dumps(snapshot) if snapshot is not None else ""
+        if "FROM system.view_refreshes" in sql:
+            if isinstance(refreshers, Exception):
+                raise refreshers
+            return "\n".join(json.dumps(row) for row in refreshers)
+        return base_run(sql)
+
+    return one(
+        machine.report(replace(machine.probes, connect=lambda _cfg: run)),
+        "daily_anchor_rollups",
+    )
+
+
+def _scheduled_rollup_refreshers() -> list[dict[str, str]]:
+    return [
+        {
+            "view": facts.ROLLUP_TODAY_REFRESHER,
+            "status": "Scheduled",
+            "last_success_time": "2026-12-07 20:39:00",
+            "last_refresh_time": "2026-12-07 20:39:00",
+            "exception": "",
+        },
+        {
+            "view": facts.ROLLUP_HISTORY_REFRESHER,
+            "status": "Scheduled",
+            "last_success_time": "2026-12-07 01:00:00",
+            "last_refresh_time": "2026-12-07 01:00:00",
+            "exception": "",
+        },
+    ]
+
+
+def test_doctor_daily_anchor_rollups_passes_when_fresh_or_idle(machine: Machine) -> None:
+    fresh = _rollup_doctor(
+        machine,
+        rollup={
+            "rows": "120",
+            "active_days": "45",
+            "min_date": "2026-09-01",
+            "max_date": "2026-12-07",
+        },
+        snapshot={"rows": "500", "max_date": "2026-12-07"},
+        refreshers=_scheduled_rollup_refreshers(),
+    )
+    assert fresh["status"] == "pass"
+    assert fresh["rows"] == 120
+    assert fresh["active_days"] == 45
+    assert fresh["min_date"] == "2026-09-01"
+    assert fresh["max_date"] == "2026-12-07"
+    assert "120 rows across 45 active days" in fresh["detail"]
+
+    # Idle host: last task was 10 days ago, but rollups match snapshot max_date.
+    idle = _rollup_doctor(
+        machine,
+        rollup={
+            "rows": "80",
+            "active_days": "30",
+            "min_date": "2026-09-01",
+            "max_date": "2026-11-27",
+        },
+        snapshot={"rows": "200", "max_date": "2026-11-27"},
+        refreshers=_scheduled_rollup_refreshers(),
+    )
+    assert idle["status"] == "pass"
+
+
+def test_doctor_daily_anchor_rollups_warns_when_stale_or_refresher_failing(
+    machine: Machine,
+) -> None:
+    stale = _rollup_doctor(
+        machine,
+        rollup={
+            "rows": "100",
+            "active_days": "40",
+            "min_date": "2026-09-01",
+            "max_date": "2026-12-03",
+        },
+        snapshot={"rows": "500", "max_date": "2026-12-07"},
+        refreshers=_scheduled_rollup_refreshers(),
+    )
+    assert stale["status"] == "warn"
+    assert "lags task_diagnostics_snapshot (2026-12-07) by 4 day(s)" in stale["detail"]
+    assert "refresh_daily_anchor_rollups_today" in stale["fix"]
+
+    failing_refreshers = _scheduled_rollup_refreshers()
+    failing_refreshers[0]["exception"] = f"MEMORY_LIMIT_EXCEEDED token={SECRET}"
+    failing = _rollup_doctor(
+        machine,
+        rollup={
+            "rows": "120",
+            "active_days": "45",
+            "min_date": "2026-09-01",
+            "max_date": "2026-12-07",
+        },
+        snapshot={"rows": "500", "max_date": "2026-12-07"},
+        refreshers=failing_refreshers,
+    )
+    assert failing["status"] == "warn"
+    assert f"{facts.ROLLUP_TODAY_REFRESHER} reported a refresh error" in failing["detail"]
+    assert SECRET not in json.dumps(failing)
+
+    disabled_refreshers = _scheduled_rollup_refreshers()
+    disabled_refreshers[1]["status"] = "Disabled"
+    disabled = _rollup_doctor(
+        machine,
+        rollup={
+            "rows": "120",
+            "active_days": "45",
+            "min_date": "2026-09-01",
+            "max_date": "2026-12-07",
+        },
+        snapshot={"rows": "500", "max_date": "2026-12-07"},
+        refreshers=disabled_refreshers,
+    )
+    assert disabled["status"] == "warn"
+    assert f"{facts.ROLLUP_HISTORY_REFRESHER} is Disabled" in disabled["detail"]
+
+    missing_refresher = _rollup_doctor(
+        machine,
+        rollup={
+            "rows": "120",
+            "active_days": "45",
+            "min_date": "2026-09-01",
+            "max_date": "2026-12-07",
+        },
+        snapshot={"rows": "500", "max_date": "2026-12-07"},
+        refreshers=[_scheduled_rollup_refreshers()[0]],
+    )
+    assert missing_refresher["status"] == "warn"
+    assert f"{facts.ROLLUP_HISTORY_REFRESHER} missing" in missing_refresher["detail"]
+
+
+def test_doctor_daily_anchor_rollups_fails_when_empty_or_missing_with_snapshot_rows(
+    machine: Machine,
+) -> None:
+    empty = _rollup_doctor(
+        machine,
+        rollup={"rows": "0", "active_days": "0", "min_date": "", "max_date": ""},
+        snapshot={"rows": "250", "max_date": "2026-12-07"},
+        refreshers=_scheduled_rollup_refreshers(),
+    )
+    assert empty["status"] == "fail"
+    assert (
+        "daily_anchor_rollups is empty while task_diagnostics_snapshot has 250 rows"
+        in empty["detail"]
+    )
+    assert "refresh_daily_anchor_rollups_history" in empty["fix"]
+
+    missing = _rollup_doctor(
+        machine,
+        rollup=facts.FactsError("UNKNOWN_TABLE"),
+        snapshot={"rows": "250", "max_date": "2026-12-07"},
+    )
+    assert missing["status"] == "fail"
+    assert "introspection.daily_anchor_rollups is missing or unreadable" in missing["detail"]
+    assert "agent-introspection facts install" in missing["fix"]
+
+    not_installed = _rollup_doctor(
+        machine,
+        rollup=facts.FactsError("Database introspection does not exist"),
+        snapshot=facts.FactsError("Database introspection does not exist"),
+    )
+    assert not_installed["status"] == "info"
+    assert not_installed["detail"] == "not checked: FactsError"
+
+    unreachable = one(
+        machine.report(
+            replace(
+                machine.probes,
+                connect=_unreachable,
+                detect=lambda: {"signoz_present": False},
+            )
+        ),
+        "daily_anchor_rollups",
+    )
+    assert unreachable["status"] == "info"
+    assert "ClickHouse is unreachable" in unreachable["detail"]

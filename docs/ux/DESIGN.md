@@ -2,7 +2,7 @@
 version: alpha
 name: Instrument Panel
 description: >
-  The visual standard for the Agent Introspection dashboard. UX rules live in docs/ux/principles.md; this file owns how things look.
+  The visual standard for the Agent Introspection dashboard. UX rules live in docs/ux/AGENTS.md; this file owns how things look.
 colors:
   primary: "#8b5cf6"
   ink: "#090a0d"
@@ -440,14 +440,14 @@ sentence-case label (never colour alone). Every token passes 4.5:1 on `surface` 
   beside `cat-2` and the stray (unexplained) status, so a harness series always keeps its legend entry or chip
   label. `HARNESS_COLOR` in `dashboard/src/format.ts` assigns the slots by index and is passed to charts as
   `Series.color`. Colour follows the harness, never its rank.
-- **Parts of a total, categorical `cat-6`…`cat-8`**: series that aren't harnesses, such as uncached, cached
-  and output tokens (`dashboard/src/views/Cache.tsx`), interrupt and steer (`dashboard/src/views/Friction.tsx`),
-  and the baseline trends (`BASELINE_SERIES` in `dashboard/src/views/Interventions.tsx`).
+- **Parts of a total, categorical `cat-6`…`cat-8`**: series that aren't harnesses, such as cached,
+  cache-creation and fresh uncached input tokens (`dashboard/src/views/Context.tsx`), interrupt and steer
+  (`dashboard/src/views/Friction.tsx`), and verification rates (`dashboard/src/views/Verification.tsx`).
   They are pale so they never read as a harness. These series take `cat-6`…`cat-8` through `SERIES`
   (`dashboard/src/format.ts`, built from `PART_TOKENS`), and a test (`dashboard/src/components.test.tsx`) keeps
   them off the harness slots.
 - **Reasoning effort, ordinal `seq-effort-1`…`seq-effort-4`**: low, medium, high, xhigh, a multi-hue ramp from
-  violet through sky blue and aqua to pale lime, rising in lightness (`EFFORT_COLOR`, `dashboard/src/format.ts`).
+  violet through sky blue and aqua to pale lime, rising in lightness.
   Neighbouring steps differ in hue as well as lightness so they read apart in a stack (minimum OKLab ΔE 0.157),
   and every step passes 4:1 on `surface` and `raised`. **effort-mixed** (salmon, a warm hue off the cool ramp)
   marks tasks with more than one effort level. Effort series still carry a legend entry, and bars are ordered
@@ -498,8 +498,8 @@ sentence with colour or italics.
 The reference window is **1440 × 900** (standard desktop viewport). The layout must render with zero
 horizontal overflow across **1024**, **1440**, and **1920** widths.
 
-- **Two-level shell.** A compact top navigation bar (`<= 64px` high) holds the 4 diagnostic stages
-  (`Overview | Themes | Actions | Reference`) and global filter controls. A left sidebar (`200–220px`) holds
+- **Two-level shell.** A compact top navigation bar (`<= 64px` high) holds the 3 diagnostic stages
+  (`Overview | Themes | Reference`) and global filter controls. A left sidebar (`200–220px`) holds
   the themes or sub-views for the active stage.
 - **Left-anchored content.** The content column starts immediately right of the left sidebar, separated only
   by the `.content` padding. It is never centred: any width beyond `content-max` (`1440px`) stays open on the
@@ -532,7 +532,7 @@ and nav items, `lg` for panels, and `pill` for chips.
 
 - **Page.** `ink` background, `text` colour and `body-md` type. The header holds the view title in
   `page-title`, its question in `body-md` `text-2`, and the server-supplied closed-template `verdict-bar`.
-- **Top navigation (`top-nav`).** `<= 64px` high, housing the 4 stage tabs (`Overview`, `Themes`, `Actions`,
+- **Top navigation (`top-nav`).** `<= 64px` high, housing the 3 stage tabs (`Overview`, `Themes`,
   `Reference`) with a 2px `primary` active underline and compact URL-persisted filter controls.
 - **Bands.** Each band opens with its sub-question in `band-title`, over a 1px `rule`. When at least one panel
   in the band has the same contributing-harness chips as the band as a whole, the chip row sits once under the

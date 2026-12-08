@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_introspection.analysis import scope
+from agent_introspection.analysis import _sql, scope
 
 
 def _sanitized_git_env(commit_date: str) -> dict[str, str]:
@@ -567,3 +567,7 @@ def test_ae18_empty_git_repo_handled_gracefully(tmp_path: Path) -> None:
         )
         assert manifest.buckets[0].tier == "A"
         assert manifest.buckets[0].latest_baseline is None
+
+
+def test_excluded_class_reasons_align_with_non_interactive_bucket_classes() -> None:
+    assert set(scope._EXCLUDED_CLASS_REASONS) == set(_sql.NON_INTERACTIVE_BUCKET_CLASSES)

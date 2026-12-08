@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import datetime as dt
 import http.client
+import json
 import os
 import shutil
 import socket
@@ -52,7 +54,15 @@ _LEFT_TO_THE_HOST: Final = {
     "schedule": "the host's scheduled `facts sync` loads every machine's records",
     "prompt_labels": "the host's `facts sync` labels prompts with its own key",
     "dashboard": "the dashboard reads the host's ClickHouse",
+    "daily_anchor_rollups": "the host's ClickHouse maintains daily_anchor_rollups",
 }
+ROLLUP_STALE_LAG_DAYS: Final = 1
+_ROLLUP_REFRESHERS: Final = (facts.ROLLUP_TODAY_REFRESHER, facts.ROLLUP_HISTORY_REFRESHER)
+_ROLLUP_REFRESH_FIX: Final = (
+    "run `agent-introspection facts refresh refresh_daily_anchor_rollups_history` and "
+    "`agent-introspection facts refresh refresh_daily_anchor_rollups_today` "
+    "(or `agent-introspection facts install`)"
+)
 _SCHEDULE_FIX: Final = "agent-introspection facts schedule install"
 _SPOOL_SYNC_UNITS: Final = (
     "install the onboarding skill's agent-introspection-spool-sync units, as its "
@@ -239,6 +249,88 @@ def _not_on_this_machine(name: str) -> Check:
     return check(name, "info", f"not checked on an additional machine: {reason}", _ON_THE_HOST)
 
 
+def _parse_json_rows(raw: str) -> list[dict[str, Any]]:
+    return [cast(dict[str, Any], json.loads(line)) for line in raw.splitlines() if line.strip()]
+
+
+def _parse_iso_date(raw: Any) -> dt.date | None:
+    if not isinstance(raw, str) or len(raw) < 10:
+        return None
+    try:
+        return dt.date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def _query_rollup_summary(run: facts.SqlRunner) -> dict[str, Any]:
+    raw = run(
+        "SELECT count() AS rows, uniqExact(date) AS active_days, "
+        "if(count() > 0, toString(min(date)), '') AS min_date, "
+        "if(count() > 0, toString(max(date)), '') AS max_date "
+        f"FROM {facts.DATABASE}.{facts.ROLLUP_TABLE} FINAL "
+        "WHERE tasks > 0 FORMAT JSONEachRow"
+    )
+    rows = _parse_json_rows(raw)
+    return rows[0] if rows else {"rows": 0, "active_days": 0, "min_date": "", "max_date": ""}
+
+
+def _query_snapshot_summary(run: facts.SqlRunner) -> dict[str, Any]:
+    raw = run(
+        "SELECT count() AS rows, "
+        "if(count() > 0, toString(toDate(max(start_ts), 'UTC')), '') AS max_date "
+        f"FROM {facts.DATABASE}.task_diagnostics_snapshot FORMAT JSONEachRow"
+    )
+    rows = _parse_json_rows(raw)
+    return rows[0] if rows else {"rows": 0, "max_date": ""}
+
+
+def _query_rollup_refreshers(run: facts.SqlRunner) -> list[dict[str, Any]]:
+    names = ", ".join(facts.sql_string(name) for name in _ROLLUP_REFRESHERS)
+    raw = run(
+        "SELECT view, status, last_success_time, last_refresh_time, exception "
+        "FROM system.view_refreshes "
+        f"WHERE database = '{facts.DATABASE}' AND view IN ({names}) "
+        "ORDER BY view FORMAT JSONEachRow"
+    )
+    return _parse_json_rows(raw)
+
+
+def _rollup_refresher_issues(
+    refreshers: Sequence[Mapping[str, Any]], *, require_present: bool
+) -> list[str]:
+    by_view = {str(row.get("view", "")): row for row in refreshers if row.get("view")}
+    issues: list[str] = []
+    for name in _ROLLUP_REFRESHERS:
+        row = by_view.get(name)
+        if row is None:
+            if require_present:
+                issues.append(f"{name} missing from system.view_refreshes")
+            continue
+        if str(row.get("exception") or "").strip():
+            issues.append(f"{name} reported a refresh error")
+        elif str(row.get("status") or "").strip() == "Disabled":
+            issues.append(f"{name} is Disabled")
+    return issues
+
+
+def _rollup_staleness_issue(
+    rollup_max: str, snapshot_max: str, snapshot_rows: int, today: dt.date
+) -> str | None:
+    if snapshot_rows <= 0:
+        return None
+    r_day = _parse_iso_date(rollup_max)
+    s_day = _parse_iso_date(snapshot_max)
+    if r_day is None or s_day is None:
+        return None
+    lag = (s_day - r_day).days
+    if lag > ROLLUP_STALE_LAG_DAYS or (lag >= 1 and s_day < today):
+        return (
+            f"latest rollup date {rollup_max} lags task_diagnostics_snapshot "
+            f"({snapshot_max}) by {lag} day(s)"
+        )
+    return None
+
+
 class _Doctor:
     def __init__(self, options: Options, probes: Probes) -> None:
         self.options = options
@@ -275,6 +367,7 @@ class _Doctor:
                 ("dashboard", self.dashboard_check),
                 ("dashboard_service", self.dashboard_service_check),
                 ("facts_backup", self.facts_backup_check),
+                ("daily_anchor_rollups", self.daily_anchor_rollups_check),
             )
         return (
             ("signoz", partial(_not_on_this_machine, "signoz")),
@@ -284,6 +377,7 @@ class _Doctor:
             ("schedule", self.spool_sync_checks),
             ("prompt_labels", partial(_not_on_this_machine, "prompt_labels")),
             ("dashboard", partial(_not_on_this_machine, "dashboard")),
+            ("daily_anchor_rollups", partial(_not_on_this_machine, "daily_anchor_rollups")),
         )
 
     def _collector_base(self) -> str:
@@ -521,7 +615,7 @@ class _Doctor:
             "disabled_harnesses",
             "warn",
             f"{', '.join(sending)} sent rows in the last {doctor_harness.LAST_SEEN_DAYS} days "
-            "but is not enabled, so the dashboard and findings leave it out",
+            "but is not enabled, so the dashboard and diagnostics leave it out",
             "add it to [harnesses] enabled (preview with `agent-introspection harness impact "
             "<key>`) and rerun `agent-introspection facts install`, or stop its export",
             harnesses=sending,
@@ -801,6 +895,138 @@ class _Doctor:
             tables_past_retention=status["tables_past_retention"],
             oldest_ts=status["oldest_ts"],
             latest_backup_at=latest,
+        )
+
+    def daily_anchor_rollups_check(self) -> Check:
+        if self.run is None:
+            return check("daily_anchor_rollups", "info", f"not checked: {self.no_run}")
+        try:
+            rollup = _query_rollup_summary(self.run)
+        except (facts.FactsError, ValueError, KeyError) as exc:
+            return self._missing_rollups_check(exc)
+
+        try:
+            snapshot = _query_snapshot_summary(self.run)
+        except (facts.FactsError, ValueError, KeyError):
+            snapshot = {"rows": 0, "max_date": ""}
+        try:
+            refreshers = _query_rollup_refreshers(self.run)
+        except (facts.FactsError, ValueError, KeyError):
+            refreshers = []
+
+        rows = int(rollup.get("rows") or 0)
+        active_days = int(rollup.get("active_days") or 0)
+        min_date = str(rollup.get("min_date") or "")
+        max_date = str(rollup.get("max_date") or "")
+        snap_rows = int(snapshot.get("rows") or 0)
+        snap_max = str(snapshot.get("max_date") or "")
+
+        if rows == 0:
+            return self._empty_rollups_check(snap_rows, snap_max, refreshers)
+
+        issues = _rollup_refresher_issues(refreshers, require_present=True)
+        today = dt.datetime.now(dt.UTC).date()
+        stale = _rollup_staleness_issue(max_date, snap_max, snap_rows, today)
+        if stale:
+            issues.append(stale)
+        span = f" ({min_date} to {max_date})" if min_date and max_date else ""
+        summary_text = f"{rows} rows across {active_days} active days{span}"
+        if issues:
+            return check(
+                "daily_anchor_rollups",
+                "warn",
+                f"{summary_text}; {'; '.join(issues)}",
+                _ROLLUP_REFRESH_FIX,
+                rows=rows,
+                active_days=active_days,
+                min_date=min_date,
+                max_date=max_date,
+                snapshot_rows=snap_rows,
+                snapshot_max_date=snap_max,
+            )
+        return check(
+            "daily_anchor_rollups",
+            "pass",
+            f"{summary_text}; refreshers scheduled",
+            rows=rows,
+            active_days=active_days,
+            min_date=min_date,
+            max_date=max_date,
+            snapshot_rows=snap_rows,
+            snapshot_max_date=snap_max,
+        )
+
+    def _missing_rollups_check(self, exc: Exception) -> Check:
+        assert self.run is not None
+        try:
+            snapshot = _query_snapshot_summary(self.run)
+        except (facts.FactsError, ValueError, KeyError):
+            return check(
+                "daily_anchor_rollups",
+                "info",
+                f"not checked: {type(exc).__name__}",
+                "run `agent-introspection facts install` if the facts store is not set up yet",
+            )
+        snap_rows = int(snapshot.get("rows") or 0)
+        if snap_rows > 0:
+            return check(
+                "daily_anchor_rollups",
+                "fail",
+                f"introspection.{facts.ROLLUP_TABLE} is missing or unreadable "
+                f"({type(exc).__name__}) while task_diagnostics_snapshot has {snap_rows} rows",
+                "run `agent-introspection facts install` to create and populate "
+                "daily_anchor_rollups",
+                snapshot_rows=snap_rows,
+            )
+        return check(
+            "daily_anchor_rollups",
+            "warn",
+            f"introspection.{facts.ROLLUP_TABLE} is missing or unreadable ({type(exc).__name__})",
+            "run `agent-introspection facts install` to create daily_anchor_rollups",
+            snapshot_rows=0,
+        )
+
+    @staticmethod
+    def _empty_rollups_check(
+        snap_rows: int, snap_max: str, refreshers: Sequence[Mapping[str, Any]]
+    ) -> Check:
+        if snap_rows > 0:
+            suffix = f" (latest {snap_max})" if snap_max else ""
+            return check(
+                "daily_anchor_rollups",
+                "fail",
+                f"daily_anchor_rollups is empty while task_diagnostics_snapshot has "
+                f"{snap_rows} rows{suffix}",
+                _ROLLUP_REFRESH_FIX,
+                rows=0,
+                active_days=0,
+                min_date="",
+                max_date="",
+                snapshot_rows=snap_rows,
+                snapshot_max_date=snap_max,
+            )
+        issues = _rollup_refresher_issues(refreshers, require_present=False)
+        if issues:
+            return check(
+                "daily_anchor_rollups",
+                "warn",
+                f"daily_anchor_rollups has 0 rows (no tasks yet); {'; '.join(issues)}",
+                _ROLLUP_REFRESH_FIX,
+                rows=0,
+                active_days=0,
+                min_date="",
+                max_date="",
+                snapshot_rows=0,
+            )
+        return check(
+            "daily_anchor_rollups",
+            "pass",
+            "no tasks in task_diagnostics_snapshot yet; daily_anchor_rollups has 0 rows",
+            rows=0,
+            active_days=0,
+            min_date="",
+            max_date="",
+            snapshot_rows=0,
         )
 
     def drift_checks(self) -> list[Check]:

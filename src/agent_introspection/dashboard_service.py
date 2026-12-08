@@ -85,7 +85,6 @@ def build(directory: Path, bun: Path, program: BunProgram) -> None:
 def _environment(settings: AppConfig, bun: Path, config: Path | None) -> dict[str, str]:
     environment = {
         "PATH": ":".join(dict.fromkeys((str(bun.parent), *schedule.SYSTEM_PATH))),
-        "INTROSPECTION_WORKFLOW_DB": str(settings.database.path.expanduser()),
     }
     if settings.signoz.clickhouse_user != "default":
         environment["INTROSPECTION_CLICKHOUSE_USER"] = settings.signoz.clickhouse_user

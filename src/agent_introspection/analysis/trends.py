@@ -5,14 +5,43 @@ import math
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Final
 
 from agent_introspection.diagnose_stats import wilson_interval as wilson_interval
 
-MIN_TREND_TASKS = 20
-MIN_TREND_ACTIVE_DAYS = 14
+MIN_TREND_TASKS: Final[int] = 20
+MIN_TREND_ACTIVE_DAYS: Final[int] = 14
+DEFAULT_RECENT_DAYS: Final[int] = 14
+DEFAULT_PRIOR_DAYS: Final[int] = 42
 
-PRIORITY_ROUTES: dict[str, str] = {
+MK_ALPHA: Final[float] = 0.05
+RATE_MIN_REL_CHANGE: Final[float] = 0.30
+RATE_MIN_ABS_CHANGE: Final[float] = 0.05
+RATE_RESOLVED_REDUCTION: Final[float] = 0.70
+RATE_RESOLVED_NEAR_ZERO_REDUCTION: Final[float] = 0.50
+RATE_RESOLVED_NEAR_ZERO_MAX: Final[float] = 0.05
+CONTINUOUS_WORSEN_REL: Final[float] = 0.25
+CONTINUOUS_IMPROVE_REL: Final[float] = 0.20
+CONTINUOUS_RESOLVED_REL: Final[float] = 0.50
+SPIKE_MAX_FRACTION: Final[float] = 0.15
+SPIKE_MIN_MAX_DAYS: Final[int] = 3
+SPIKE_RATE_MULT: Final[float] = 3.0
+SPIKE_RATE_ADD: Final[float] = 0.25
+SPIKE_RATE_MEDIAN_DRIFT_MAX: Final[float] = 0.08
+SPIKE_MAD_SIGMA_MULT: Final[float] = 3.5
+
+TREND_STATES: Final[tuple[str, ...]] = (
+    "improving_resolved",
+    "improving_partial",
+    "persistent_flat",
+    "worsening_emerging",
+    "episodic_spike",
+    "insufficient_history",
+)
+
+NOT_APPLICABLE_ROUTE: Final[str] = "not_applicable"
+
+PRIORITY_ROUTES: Final[dict[str, str]] = {
     "improving_resolved": "replicate_lever",
     "improving_partial": "monitor_rollout",
     "persistent_flat": "active_gap",
@@ -20,6 +49,11 @@ PRIORITY_ROUTES: dict[str, str] = {
     "episodic_spike": "incident_guard",
     "insufficient_history": "hold_low_n",
 }
+
+VALID_PRIORITY_ROUTES: Final[frozenset[str]] = frozenset((
+    *PRIORITY_ROUTES.values(),
+    NOT_APPLICABLE_ROUTE,
+))
 
 
 def mann_kendall_test(values: Sequence[float]) -> dict[str, float]:
@@ -127,8 +161,8 @@ def _point_date(point: Mapping[str, Any]) -> str:
 def select_active_day_windows(
     daily_points: Sequence[Mapping[str, Any]],
     *,
-    recent_days: int = 14,
-    prior_days: int = 42,
+    recent_days: int = DEFAULT_RECENT_DAYS,
+    prior_days: int = DEFAULT_PRIOR_DAYS,
 ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     """Select recent and prior windows from active days (`tasks > 0`) only."""
     if recent_days < 1 or prior_days < 1:
@@ -364,16 +398,19 @@ def _is_episodic_spike(
     base_med = statistics.median(all_bad)
     recent_med = statistics.median(recent_bad)
     prior_med = statistics.median(prior_bad)
-    max_spike_days = max(3, int(0.15 * active_days))
+    max_spike_days = max(SPIKE_MIN_MAX_DAYS, int(SPIKE_MAX_FRACTION * active_days))
 
     if metric_kind == "rate":
-        spike_thresh = max(base_med * 3.0, base_med + 0.25)
+        spike_thresh = max(base_med * SPIKE_RATE_MULT, base_med + SPIKE_RATE_ADD)
         spike_days = sum(1 for val in all_bad if val >= spike_thresh)
-        return 1 <= spike_days <= max_spike_days and abs(recent_med - prior_med) <= 0.08
+        return (
+            1 <= spike_days <= max_spike_days
+            and abs(recent_med - prior_med) <= SPIKE_RATE_MEDIAN_DRIFT_MAX
+        )
 
     mad = statistics.median([abs(val - base_med) for val in all_bad])
     mad_sigma = max(1.4826 * mad, abs(base_med) * 0.15, 1e-6)
-    spike_thresh = base_med + 3.5 * mad_sigma
+    spike_thresh = base_med + SPIKE_MAD_SIGMA_MULT * mad_sigma
     spike_days = sum(1 for val in all_bad if val >= spike_thresh)
     return 1 <= spike_days <= max_spike_days and abs(recent_med - prior_med) <= mad_sigma
 
@@ -387,16 +424,31 @@ def _classify_rate_state(
 ) -> str:
     delta = recent_bad - prior_bad
     ci_sep = wilson_overlap is False
-    mk_worsen = mk_p < 0.05 and oriented_mk_z < 0.0
-    mk_improve = mk_p < 0.05 and oriented_mk_z > 0.0
+    mk_worsen = mk_p < MK_ALPHA and oriented_mk_z < 0.0
+    mk_improve = mk_p < MK_ALPHA and oriented_mk_z > 0.0
     if delta > 0.0:
-        rel_worse = (delta / prior_bad) if prior_bad > 0.0 else (1.0 if recent_bad >= 0.05 else 0.0)
-        if ci_sep or mk_worsen or (rel_worse >= 0.30 and delta >= 0.05):
+        rel_worse = (
+            (delta / prior_bad)
+            if prior_bad > 0.0
+            else (1.0 if recent_bad >= RATE_MIN_ABS_CHANGE else 0.0)
+        )
+        if (
+            ci_sep
+            or mk_worsen
+            or (rel_worse >= RATE_MIN_REL_CHANGE and delta >= RATE_MIN_ABS_CHANGE)
+        ):
             return "worsening_emerging"
     elif delta < 0.0:
         reduction = (-delta / prior_bad) if prior_bad > 0.0 else 0.0
-        if ci_sep or mk_improve or (reduction >= 0.30 and -delta >= 0.05):
-            if reduction >= 0.70 or (reduction >= 0.50 and recent_bad <= 0.05):
+        if (
+            ci_sep
+            or mk_improve
+            or (reduction >= RATE_MIN_REL_CHANGE and -delta >= RATE_MIN_ABS_CHANGE)
+        ):
+            if reduction >= RATE_RESOLVED_REDUCTION or (
+                reduction >= RATE_RESOLVED_NEAR_ZERO_REDUCTION
+                and recent_bad <= RATE_RESOLVED_NEAR_ZERO_MAX
+            ):
                 return "improving_resolved"
             return "improving_partial"
     return "persistent_flat"
@@ -412,10 +464,10 @@ def _classify_continuous_state(
     delta = recent_bad - prior_bad
     scale = abs(prior_raw) if abs(prior_raw) > 1e-9 else 1.0
     rel = abs(delta) / scale
-    if delta > 0.0 and ((mk_p < 0.05 and oriented_mk_z < 0.0) or rel >= 0.25):
+    if delta > 0.0 and ((mk_p < MK_ALPHA and oriented_mk_z < 0.0) or rel >= CONTINUOUS_WORSEN_REL):
         return "worsening_emerging"
-    if delta < 0.0 and ((mk_p < 0.05 and oriented_mk_z > 0.0) or rel >= 0.20):
-        return "improving_resolved" if rel >= 0.50 else "improving_partial"
+    if delta < 0.0 and ((mk_p < MK_ALPHA and oriented_mk_z > 0.0) or rel >= CONTINUOUS_IMPROVE_REL):
+        return "improving_resolved" if rel >= CONTINUOUS_RESOLVED_REL else "improving_partial"
     return "persistent_flat"
 
 
@@ -470,8 +522,8 @@ def classify_trend(  # noqa: PLR0913
     weight_kind: str = "auto",
     lower_is_better: bool = True,
     window_mode: str = "calendar",
-    recent_days: int = 14,
-    prior_days: int = 42,
+    recent_days: int = DEFAULT_RECENT_DAYS,
+    prior_days: int = DEFAULT_PRIOR_DAYS,
     regime_markers: Sequence[Mapping[str, Any]] = (),
     as_of: dt.date | None = None,
 ) -> dict[str, Any]:

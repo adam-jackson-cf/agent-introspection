@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -11,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_introspection.analysis import ast_metrics, bridges, fault_linkage
+from agent_introspection.analysis import _sql, ast_metrics, bridges, fault_linkage
 
 _HOME_PREFIX_RE = re.compile(r"^(?:/private)?/(?:Users|home)/[^/]+(?=/|$)|^/root(?=/|$)")
 _DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:/")
@@ -29,18 +28,6 @@ class ExtractBridgeConfig:
     include_gh: bool
     gh_repo: str | None
     gh_runner: bridges.CommandRunner | None
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    if value is None or value == "":
-        return default
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(numeric):
-        return default
-    return round(numeric)
 
 
 def validate_iso_timestamp(value: str, *, field_name: str = "until") -> float:
@@ -197,7 +184,7 @@ def _task_provenance(
         "harness": str(task.get("harness") or ""),
         "model": str(task.get("model") or ""),
         "effort": str(task.get("effort") or ""),
-        "post_compaction": any(_as_int(t.get("compactions")) > 0 for _, t in started),
+        "post_compaction": any(_sql.as_int(t.get("compactions")) > 0 for _, t in started),
     }
 
 
@@ -253,8 +240,8 @@ def split_measured_test_deltas(
 def _to_entity_changes(symbol_deltas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     entities: list[dict[str, Any]] = []
     for delta in symbol_deltas:
-        sloc_delta = _as_int(delta.get("delta_sloc", delta.get("sloc_delta")))
-        cog_delta = _as_int(delta.get("delta_cognitive", delta.get("cognitive_delta")))
+        sloc_delta = _sql.as_int(delta.get("delta_sloc", delta.get("sloc_delta")))
+        cog_delta = _sql.as_int(delta.get("delta_cognitive", delta.get("cognitive_delta")))
         entities.append({
             "project_bucket": str(delta.get("project_bucket", "")),
             "commit_sha": str(delta.get("commit_sha", "")),
@@ -285,13 +272,15 @@ def _to_followup_commits(commits: Sequence[Mapping[str, Any]]) -> list[dict[str,
             raw_file_churn if isinstance(raw_file_churn, Mapping) else None
         )
         fallback_churn = (
-            _as_int(commit.get("lines_added")) + _as_int(commit.get("lines_removed"))
+            _sql.as_int(commit.get("lines_added")) + _sql.as_int(commit.get("lines_removed"))
             if len(touched) == 1
             else 0
         )
         for file_path in touched:
             churn = (
-                _as_int(file_churn.get(file_path, 0)) if file_churn is not None else fallback_churn
+                _sql.as_int(file_churn.get(file_path, 0))
+                if file_churn is not None
+                else fallback_churn
             )
             followups.append({
                 "project_bucket": str(commit.get("project_bucket", "")),

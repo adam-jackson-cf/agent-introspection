@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from agent_introspection.analysis import jev_actions
+from agent_introspection.analysis._sql import ENV_FAILURE_CATEGORIES as ENV_FAILURE_CATEGORIES
 
 MAX_FLAGGED_EXAMPLES: Final[int] = 10
 
@@ -29,14 +30,6 @@ _FORBIDDEN_RAW_KEYS: Final[frozenset[str]] = frozenset({
 })
 
 _CODE_ELIGIBLE_CLASSES: Final[frozenset[str]] = frozenset({"code_repo", "config_tooling"})
-
-_ENV_CATEGORIES: Final[tuple[str, ...]] = (
-    "permission_sandbox",
-    "env_missing",
-    "path_not_found",
-    "build_compile",
-)
-ENV_FAILURE_CATEGORIES: Final[tuple[str, ...]] = (*_ENV_CATEGORIES, "runtime_or_syntax")
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,10 +414,15 @@ def _build_th03(
     clusters = [
         {
             "cluster_id": str(c.get("cluster_id", "")),
-            "count": _int(c.get("count")),
-            "representative": jev_actions.sanitize_text(str(c.get("representative", ""))),
+            "count": _int(c.get("count", c.get("total_count"))),
+            "representative": jev_actions.sanitize_text(
+                str(c.get("representative") or c.get("exemplar") or c.get("normalized_pattern", ""))
+            ),
         }
-        for c in sorted(bucket.error_clusters, key=lambda x: -_int(x.get("count")))[:10]
+        for c in sorted(
+            bucket.error_clusters,
+            key=lambda x: -_int(x.get("count", x.get("total_count"))),
+        )[:10]
     ]
     tables = {
         "error_category_pareto": pareto,
@@ -1055,11 +1053,7 @@ def _build_th10(
 
 
 def _normalize_env_category(raw: str) -> str | None:
-    if raw in _ENV_CATEGORIES:
-        return raw
-    if raw == "runtime_or_syntax":
-        return "build_compile"
-    return None
+    return raw if raw in ENV_FAILURE_CATEGORIES else None
 
 
 def env_failure_calls(task: Mapping[str, Any]) -> int:
@@ -1095,7 +1089,7 @@ def _build_th11(
     tables = {
         "env_error_breakdown": [
             {"category": cat, "count": counts[cat], "rate_per_tool_call": _rate(counts[cat], denom)}
-            for cat in _ENV_CATEGORIES
+            for cat in ENV_FAILURE_CATEGORIES
         ],
         "env_friction_impact": {
             "tasks_with_env_errors": len(env_tasks),
@@ -1127,6 +1121,29 @@ def _resolve_v2_labelled(
     if any(t.get("classifier_version") is not None for t in tasks):
         return sum(1 for t in tasks if _int(t.get("classifier_version")) >= 2)
     return None
+
+
+def _opt_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    parsed = _opt_num(value)
+    return round(parsed) if parsed is not None else None
+
+
+def _attribution_integrity_table(
+    audit: Mapping[str, Any], unattr: int, total_tasks: int
+) -> dict[str, Any]:
+    return {
+        "unattributed_tasks": unattr,
+        "unattributed_rate": _rate(unattr, total_tasks),
+        "host_name_fill_rate": audit.get("host_name_fill_rate"),
+        "hook_sessions": _opt_int(audit.get("hook_sessions")),
+        "otel_sessions": _opt_int(audit.get("otel_sessions")),
+        "hook_otel_matched_sessions": _opt_int(audit.get("hook_otel_matched_sessions")),
+        "hook_otel_parity_rate": audit.get("hook_otel_parity_rate"),
+        "output_length_null_rate": audit.get("output_length_null_rate"),
+        "output_length_truncation_rate": audit.get("output_length_truncation_rate"),
+    }
 
 
 def _build_th12(
@@ -1173,11 +1190,7 @@ def _build_th12(
                 _rate(_int(ft_tasks), total_tasks) if ft_tasks is not None else None
             ),
         },
-        "attribution_integrity": {
-            "unattributed_tasks": unattr,
-            "unattributed_rate": _rate(unattr, total_tasks),
-            "host_name_fill_rate": audit.get("host_name_fill_rate"),
-        },
+        "attribution_integrity": _attribution_integrity_table(audit, unattr, total_tasks),
         "sidecar_judges": {
             "calls": sj_calls,
             "total_seconds": round(sj_secs, 2),

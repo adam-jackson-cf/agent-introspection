@@ -1,20 +1,39 @@
 import type { ViewSpec } from "./routes";
-import Cache from "./views/Cache";
+import { Context } from "./views/Context";
 import Cost from "./views/Cost";
-import Effort from "./views/Effort";
-import Friction from "./views/Friction";
+import { Models } from "./views/Models";
 import Overview from "./views/Overview";
-import Pipeline from "./views/Pipeline";
-import PipelineCoverage from "./views/PipelineCoverage";
-import Tools from "./views/Tools";
+import { Pipeline } from "./views/Pipeline";
+import { PipelineCoverage } from "./views/PipelineCoverage";
 
 export const HEALTH_VIEWS: ViewSpec[] = [
   {
     id: "overview",
     title: "Overview",
     question:
-      "Which project buckets and themes are improving, steady, or worsening?",
+      "Which diagnostic themes and project buckets are improving, steady, or worsening?",
     component: Overview,
+  },
+  {
+    id: "models",
+    title: "Models",
+    question:
+      "How are models, reasoning efforts, provider latency, and subagent delegations performing?",
+    component: Models,
+  },
+  {
+    id: "context",
+    title: "Context",
+    question:
+      "How efficiently is prompt caching working, and where do cache cliffs, compactions, and duplicate rereads occur?",
+    component: Context,
+  },
+  {
+    id: "cost",
+    title: "Cost",
+    question:
+      "Where is agent spend going across project buckets, errored tasks, subagents, billing tiers, and long-tail sessions?",
+    component: Cost,
   },
   {
     id: "pipeline",
@@ -30,39 +49,5 @@ export const HEALTH_VIEWS: ViewSpec[] = [
         component: PipelineCoverage,
       },
     ],
-  },
-  {
-    id: "cache",
-    title: "Cache efficiency",
-    question:
-      "Where are tokens consumed, and how much input is served from cache?",
-    component: Cache,
-  },
-  {
-    id: "cost",
-    title: "Cost",
-    question:
-      "Where is agent spend going across project buckets, subagents, and long-tail sessions?",
-    component: Cost,
-  },
-  {
-    id: "effort",
-    title: "Reasoning effort",
-    question: "Does heavier reasoning effort earn its cost?",
-    component: Effort,
-  },
-  {
-    id: "tools",
-    title: "Tool failures",
-    question:
-      "Which tools fail, how often, in which tasks, and do they repeat or loop?",
-    component: Tools,
-  },
-  {
-    id: "friction",
-    title: "Friction",
-    question:
-      "How often do users interrupt, steer, or follow up quickly, and do tasks finish cleanly?",
-    component: Friction,
   },
 ];

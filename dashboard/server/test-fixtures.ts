@@ -51,8 +51,8 @@ export const registry = (): Registry =>
     signals: [
       {
         signal: "usage.input_tokens",
-        view: "cache",
-        view_title: "Cache efficiency",
+        view: "context",
+        view_title: "Context & caching",
         title: "Input tokens",
         question: "q",
         unit: "tokens",
@@ -135,11 +135,11 @@ export const registry = (): Registry =>
     ],
     exclusions: [
       {
-        signal: "intervene.rule_adherence",
-        view: "interventions",
-        title: "Rule adherence",
+        signal: "friction.feedback_survey",
+        view: "friction",
+        title: "Feedback survey noise",
         missing: "omp, Codex app-server, Codex CLI, Codex exec, Claude Code",
-        reason: "no producer emits rule triggers",
+        reason: "sparse survey popups confound longitudinal friction trends",
       },
     ],
     harnesses: HARNESSES.map((harness) => ({
@@ -148,7 +148,6 @@ export const registry = (): Registry =>
       enabled: 1,
     })),
     hidden: [],
-    features: { intervention_outcomes: false },
   }) as Registry;
 
 export const withThroughput = (): Registry => {
@@ -160,7 +159,7 @@ export const withThroughput = (): Registry => {
       {
         ...base.signals[0]!,
         signal: "provider.throughput",
-        view: "provider",
+        view: "models",
         title: "Output throughput",
       },
     ],
@@ -220,7 +219,7 @@ export const withHookRoute = (): Registry => {
       {
         ...base.signals[0]!,
         signal: "effort.reasoning_tokens",
-        view: "effort",
+        view: "models",
       },
     ],
     support: [

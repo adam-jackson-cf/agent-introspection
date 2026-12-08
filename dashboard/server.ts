@@ -1,28 +1,26 @@
 import {
-  BUCKET_CLASSES,
   DETAIL_PATHS,
-  HARNESSES,
+  isBucketClass,
+  isHarness,
+  isProjectBucket,
+  isViewId,
+  isWindowMode,
   LONG_RANGE_VIEWS,
   PAGE_PATHS,
-  VIEW_IDS,
-  UNBUCKETED_VIEWS,
-  WINDOW_MODES,
-  isProjectBucket,
   snapToUtcDays,
+  UNBUCKETED_VIEWS,
   type BucketClass,
   type BucketClassFacet,
   type BucketFacet,
   type FacetsResponse,
-  type Features,
   type Filters,
-  type Harness,
-  type OverviewVerdict,
   type Registry,
   type Row,
   type SessionResponse,
   type SnapshotCoverage,
   type ViewId,
   type ViewResponse,
+  type ViewVerdict,
   type WindowMode,
 } from "./src/contracts";
 import {
@@ -38,7 +36,6 @@ import {
   type Query,
 } from "./server/clickhouse";
 import { asOfFor, REFRESHERS, refreshersFor } from "./server/refreshers";
-import { experimentalFeatures, gatedSignals } from "./server/features";
 import { enabledHarnesses, hiddenSignals } from "./src/harness-scope";
 import {
   contributions,
@@ -49,17 +46,15 @@ import {
   type RouteCounts,
   type Unrouted,
 } from "./server/pipeline";
-import { interventionsData } from "./server/interventions";
 import {
   buildOverviewVerdict,
+  buildThemeVerdict,
   FACET_QUERIES,
   MIN_RATE_N,
-  overviewQueries,
   SESSION_QUERIES,
-  VIEW_QUERIES,
+  viewQueriesFor,
   type ViewQueries,
 } from "./server/views";
-import { sqliteWorkflow, type WorkflowReader } from "./server/workflow";
 import { loadAssets } from "./server/assets";
 
 const ADDRESS = "127.0.0.1";
@@ -81,10 +76,8 @@ const securityHeaders = {
 
 type Dependencies = {
   query: Query;
-  workflow: WorkflowReader;
   assets: Map<string, Response>;
   now: () => Date;
-  features: Features;
   port: number;
 };
 
@@ -109,15 +102,6 @@ function isTrustedRequest(request: Request, port: number): boolean {
   const origin = request.headers.get("origin");
   return origin === null || origin === `http://${expectedHost}`;
 }
-
-const isHarness = (value: string): value is Harness =>
-  (HARNESSES as readonly string[]).includes(value);
-
-const isBucketClass = (value: string): value is BucketClass =>
-  (BUCKET_CLASSES as readonly string[]).includes(value);
-
-const isWindowMode = (value: string): value is WindowMode =>
-  (WINDOW_MODES as readonly string[]).includes(value);
 
 function maxRangeDaysFor(
   url: URL,
@@ -253,14 +237,16 @@ export function ttlCache<T>(
   ttlMs: number,
   maxEntries: number,
   now: () => number,
-): (key: string, load: () => Promise<T>) => Promise<T> {
+): (key: string, load: () => Promise<T>, force?: boolean) => Promise<T> {
   const entries = new Map<string, { at: number; value: Promise<T> }>();
-  return (key, load) => {
+  return (key, load, force = false) => {
     const at = now();
     for (const [entry, { at: stored }] of entries)
       if (at - stored > ttlMs) entries.delete(entry);
-    const hit = entries.get(key);
-    if (hit) return hit.value;
+    if (!force) {
+      const hit = entries.get(key);
+      if (hit) return hit.value;
+    }
     const value = load();
     entries.set(key, { at, value });
     value.catch(() => {
@@ -271,10 +257,7 @@ export function ttlCache<T>(
   };
 }
 
-async function loadRegistry(
-  query: Query,
-  features: Features,
-): Promise<Registry> {
+async function loadRegistry(query: Query): Promise<Registry> {
   const { signals, support, routes, strays, exclusions, harnesses } =
     await batch(query, {
       signals:
@@ -292,18 +275,17 @@ async function loadRegistry(
     });
   if (!signals || signals.length === 0)
     throw new Error("signal support registry is empty; run facts install");
-  const gated = gatedSignals(features);
   const registry = {
-    signals: signals.filter((row) => !gated.has(String(row["signal"]))),
-    support: support?.filter((row) => !gated.has(String(row["signal"]))),
+    signals,
+    support,
     routes,
     strays,
     exclusions,
     harnesses,
-  } as unknown as Omit<Registry, "hidden" | "features">;
+  } as unknown as Omit<Registry, "hidden">;
   if (enabledHarnesses(registry).length === 0)
     throw new Error("no harness is enabled; run facts install");
-  return { ...registry, hidden: hiddenSignals(registry), features };
+  return { ...registry, hidden: hiddenSignals(registry) };
 }
 
 const toBucketFacet = (row: Row): BucketFacet => ({
@@ -342,33 +324,34 @@ async function loadFacets(
 function queriesFor(
   id: Exclude<ViewId, "pipeline">,
   filters: Filters,
-  features: Features,
 ): ViewQueries {
-  if (id === "overview")
-    return overviewQueries(filters.window_mode ?? "calendar");
-  if (id === "interventions" && !features.intervention_outcomes) return {};
-  return VIEW_QUERIES[id];
+  return viewQueriesFor(id, filters.window_mode ?? "calendar");
 }
 
 const tenMinutes = (bound: Record<string, string>) =>
   `${bound["start"]!.slice(0, 15)}|${bound["end"]!.slice(0, 15)}`;
 
 const TASK_DIAGNOSTICS_REF = /\bintrospection\.task_diagnostics_snapshot\b/;
+const SNAPSHOT_TABLE_REF = /\bintrospection\.\w+_snapshot\b/;
 
-function diagnosticsDatasets(
+function snapshotDatasets(
   id: Exclude<ViewId, "pipeline">,
   queries: ViewQueries,
-  filters: Filters,
 ): string[] {
-  if (id === "cost") return [];
-  const hasBucketFilter = Boolean(
-    filters.project_bucket || filters.bucket_class,
-  );
-  if (id !== "verification" && !hasBucketFilter) return [];
+  if (id === "cost" || id === "overview") return [];
   return Object.entries(queries)
-    .filter(([, sql]) => TASK_DIAGNOSTICS_REF.test(sql))
+    .filter(([, sql]) => SNAPSHOT_TABLE_REF.test(sql))
     .map(([name]) => name);
 }
+
+const coverageReasonFor = (
+  id: Exclude<ViewId, "pipeline">,
+  filters: Filters,
+): SnapshotCoverage["reason"] => {
+  if (id === "verification") return "verification";
+  if (filters.project_bucket || filters.bucket_class) return "bucket_filter";
+  return "snapshot_horizon";
+};
 
 function snapshotCoverageFor(
   id: Exclude<ViewId, "pipeline">,
@@ -377,20 +360,23 @@ function snapshotCoverageFor(
   withinSnapshots: boolean,
   nowMs: number,
 ): SnapshotCoverage | undefined {
-  const datasets = diagnosticsDatasets(id, queries, filters);
+  const datasets = snapshotDatasets(id, queries);
   if (datasets.length === 0) return undefined;
   const horizonMs = nowMs - SNAPSHOT_DAYS * DAY_MS;
   const endMs = Date.parse(filters.end);
   if (withinSnapshots && endMs > horizonMs) return undefined;
   const horizonStart = new Date(horizonMs).toISOString();
   const state = endMs <= horizonMs ? "unavailable" : "partial";
+  const usesDiagnostics = datasets.some((name) =>
+    TASK_DIAGNOSTICS_REF.test(queries[name]!),
+  );
   return {
-    source: "task_diagnostics_snapshot",
+    source: usesDiagnostics ? "task_diagnostics_snapshot" : "fact_snapshots",
     horizonDays: SNAPSHOT_DAYS,
     horizonStart,
     coveredStart: state === "unavailable" ? filters.end : horizonStart,
     state,
-    reason: id === "verification" ? "verification" : "bucket_filter",
+    reason: coverageReasonFor(id, filters),
     scope:
       datasets.length === Object.keys(queries).length ? "view" : "datasets",
     datasets,
@@ -433,17 +419,28 @@ function refresherScopeFor(
   ];
 }
 
-function attachOverviewVerdict(
+function attachViewVerdict(
   id: Exclude<ViewId, "pipeline">,
   data: Record<string, Row[]>,
   errors: Record<string, string>,
   windowMode: Filters["window_mode"],
-): { data: Record<string, Row[]>; verdict?: OverviewVerdict } {
-  if (id !== "overview" || "trends" in errors) return { data };
-  const verdict = buildOverviewVerdict(
-    data["trends"] ?? [],
+): { data: Record<string, Row[]>; verdict?: ViewVerdict } {
+  const mode = windowMode ?? "calendar";
+  if (id === "overview") {
+    if ("trends" in errors) return { data };
+    const verdict = buildOverviewVerdict(
+      data["trends"] ?? [],
+      data["daily"] ?? [],
+      mode,
+    );
+    return { data: { ...data, verdict: [verdict] }, verdict };
+  }
+  if ("trend" in errors) return { data };
+  const verdict = buildThemeVerdict(
+    id,
+    data["trend"] ?? [],
     data["daily"] ?? [],
-    windowMode ?? "calendar",
+    mode,
   );
   return { data: { ...data, verdict: [verdict] }, verdict };
 }
@@ -455,42 +452,24 @@ export function createApp(
     query:
       overrides.query ??
       clickhouse(clickhouseUrl(), fetch, credentialsFromEnv()),
-    workflow: sqliteWorkflow(),
     assets: new Map(),
     now: () => new Date(),
-    features: overrides.features ?? experimentalFeatures(),
     port: overrides.port ?? dashboardPort(),
     ...overrides,
   };
-  const { query, features } = dependencies;
-  let cached: { at: number; registry: Promise<Registry> } | null = null;
-  const registry = (force = false): Promise<Registry> => {
-    const now = dependencies.now().getTime();
-    if (force || !cached || now - cached.at > REGISTRY_TTL_MS) {
-      const pending = loadRegistry(query, features);
-      cached = { at: now, registry: pending };
-      pending.catch(() => {
-        if (cached?.registry === pending) cached = null;
-      });
-    }
-    return cached.registry;
-  };
-
-  let cachedFacets: { at: number; value: Promise<FacetsResponse> } | null =
-    null;
-  const facets = (force = false): Promise<FacetsResponse> => {
-    const now = dependencies.now().getTime();
-    if (force || !cachedFacets || now - cachedFacets.at > REGISTRY_TTL_MS) {
-      const pending = loadFacets(query, dependencies.now().toISOString());
-      cachedFacets = { at: now, value: pending };
-      pending.catch(() => {
-        if (cachedFacets?.value === pending) cachedFacets = null;
-      });
-    }
-    return cachedFacets.value;
-  };
-
+  const { query } = dependencies;
   const clock = () => dependencies.now().getTime();
+  const registryCache = ttlCache<Registry>(REGISTRY_TTL_MS, 1, clock);
+  const facetsCache = ttlCache<FacetsResponse>(REGISTRY_TTL_MS, 1, clock);
+  const registry = (force = false): Promise<Registry> =>
+    registryCache("registry", () => loadRegistry(query), force);
+  const facets = (force = false): Promise<FacetsResponse> =>
+    facetsCache(
+      "facets",
+      () => loadFacets(query, dependencies.now().toISOString()),
+      force,
+    );
+
   const routeCountCache = ttlCache<RouteCounts>(
     SHARED_TTL_MS,
     CACHE_ENTRIES,
@@ -513,11 +492,11 @@ export function createApp(
     data: Record<string, Row[]>;
     errors: Record<string, string>;
     asOf: Promise<ViewResponse["asOf"]>;
-    verdict?: OverviewVerdict;
+    verdict?: ViewVerdict;
     coverage?: SnapshotCoverage;
   }> {
     const filters = viewScope(id, requested);
-    const queries = queriesFor(id, filters, features);
+    const queries = queriesFor(id, filters);
     const useSnapshots = withinSnapshots || LONG_RANGE_VIEWS.has(id);
     const coverage = snapshotCoverageFor(
       id,
@@ -533,18 +512,11 @@ export function createApp(
     const names = Object.keys(executed);
     if (names.length > 0 && Object.keys(settled.errors).length === names.length)
       throw new Error(Object.values(settled.errors)[0]);
-    let data: Record<string, Row[]> = {
+    const data: Record<string, Row[]> = {
       ...emptyDataFor(queries),
       ...settled.data,
     };
-    if (id === "interventions")
-      data = interventionsData(
-        data,
-        dependencies.workflow(),
-        filters,
-        features.intervention_outcomes,
-      );
-    const attached = attachOverviewVerdict(
+    const attached = attachViewVerdict(
       id,
       data,
       settled.errors,
@@ -621,8 +593,7 @@ export function createApp(
 
   async function viewResponse(url: URL): Promise<Response> {
     const id = url.searchParams.get("view") ?? "";
-    if (!(VIEW_IDS as readonly string[]).includes(id))
-      return badRequest("view must be a known view");
+    if (!isViewId(id)) return badRequest("view must be a known view");
     const filters = parseFilters(url);
     if (filters instanceof Response) return filters;
     if (
@@ -630,7 +601,7 @@ export function createApp(
       !enabledHarnesses(await registry()).includes(filters.harness)
     )
       return badRequest("harness is not enabled on this machine");
-    return json(await view(id as ViewId, filters));
+    return json(await view(id, filters));
   }
 
   async function sessionResponse(url: URL): Promise<Response> {
@@ -673,7 +644,7 @@ export function createApp(
     const assetPath =
       route === "" ||
       route === "session" ||
-      (VIEW_IDS as readonly string[]).includes(route) ||
+      isViewId(route) ||
       (DETAIL_PATHS as readonly string[]).includes(route) ||
       (PAGE_PATHS as readonly string[]).includes(route)
         ? "/index.html"

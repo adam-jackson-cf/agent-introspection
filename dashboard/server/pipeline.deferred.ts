@@ -295,13 +295,13 @@ describe("bucket attribution against a ClickHouse server", () => {
   test("session rows count only toward the bucket of the task interval that contains them, including spawned Codex children", async () => {
     const window = [day, day + DAY_MS] as const;
     const inputFor = async (bucket: string): Promise<number> => {
-      const kpi = await viewRows(
-        VIEW_QUERIES.cache["kpi"]!,
+      const sessions = await viewRows(
+        VIEW_QUERIES.context["uncached_sessions"]!,
         scope(...window, bucket),
       );
-      return Number(
-        kpi.find((row) => row["harness"] === "codex_exec")?.["input"] ?? 0,
-      );
+      return sessions
+        .filter((row) => row["harness"] === "codex_exec")
+        .reduce((total, row) => total + Number(row["input"] ?? 0), 0);
     };
     expect(await inputFor("alpha")).toBe(112);
     expect(await inputFor("beta")).toBe(1000);

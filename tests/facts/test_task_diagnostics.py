@@ -163,8 +163,6 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "interrupted",
     "steered",
     "errored",
-    "quick_follow_up",
-    "clean_completion",
     "labelled",
     "prompt_length",
     "task_type",
@@ -180,12 +178,11 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "prompt_specificity",
     "complexity",
     "rework_severity_next",
-    # Hygiene & zero-leak decomposition + legacy archetype
+    # Hygiene & zero-leak decomposition
     "is_structural_clean",
     "is_clean_interactive",
     "behavioral_regime",
     "outcome_state",
-    "archetype",
     # Facts v2 project buckets, trace USD rollup, TTL, and deterministic anchors
     "project_bucket",
     "bucket_class",
@@ -210,12 +207,25 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "sidecar_judge_cost_usd",
     "friction_target",
     "friction_target_next",
+    "build_compile_errors",
+    "runtime_errors",
+    "policy_blocked_calls",
+    "instruction_load_calls",
+    "sidecar_judge_fired",
+    "is_subagent",
+    "next_seconds",
+    "v2_labelled",
+    "unclassified_correction_next",
+    "input_tokens",
+    "cached_input",
+    "cache_creation_input",
 )
 
 
 def test_task_diagnostics_snapshot_registration_and_schedule() -> None:
+    assert "004_labels.sql" not in facts.VIEW_FILES
     assert "005_diagnostics.sql" in facts.VIEW_FILES
-    assert facts.VIEW_FILES.index("004_labels.sql") < facts.VIEW_FILES.index("005_diagnostics.sql")
+    assert facts.VIEW_FILES.index("003_views.sql") < facts.VIEW_FILES.index("005_diagnostics.sql")
 
     snap = next(s for s in facts.SNAPSHOTS if s.view == "task_diagnostics")
     assert snap.order_by == "(harness, start_ts)"
@@ -226,11 +236,10 @@ def test_task_diagnostics_snapshot_registration_and_schedule() -> None:
         "task_outcomes",
         "tool_calls",
         "model_calls",
-        "task_labels",
     )
     assert facts.RECENT_OFFSET_MINUTES["task_diagnostics"] == 4
     assert facts.recent_schedule(snap) == "EVERY 20 MINUTE OFFSET 4 MINUTE"
-    assert facts.history_schedule(snap) == "EVERY 1 DAY OFFSET 105 MINUTE"
+    assert facts.history_schedule(snap) == "EVERY 1 DAY OFFSET 95 MINUTE"
 
 
 def test_task_diagnostics_snapshot_ddl_and_memory_settings() -> None:
@@ -251,8 +260,9 @@ def test_task_diagnostics_snapshot_ddl_and_memory_settings() -> None:
         "DEPENDS ON introspection.load_spans, introspection.load_logs, "
         "introspection.load_hook_events, introspection.refresh_usage_events_history, "
         "introspection.refresh_task_outcomes_history, introspection.refresh_tool_calls_history, "
-        "introspection.refresh_model_calls_history, introspection.refresh_task_labels_history"
+        "introspection.refresh_model_calls_history"
     ) in history
+    assert "refresh_task_labels_history" not in history
     assert f"SETTINGS {facts.REFRESH_SETTINGS}, {facts.SNAPSHOT_FILTERS}" in history
 
     assert "introspection.refresh_task_diagnostics_recent" in recent
@@ -260,8 +270,9 @@ def test_task_diagnostics_snapshot_ddl_and_memory_settings() -> None:
         "DEPENDS ON introspection.load_spans, introspection.load_logs, "
         "introspection.load_hook_events, introspection.refresh_usage_events_recent, "
         "introspection.refresh_task_outcomes_recent, introspection.refresh_tool_calls_recent, "
-        "introspection.refresh_model_calls_recent, introspection.refresh_task_labels_recent"
+        "introspection.refresh_model_calls_recent"
     ) in recent
+    assert "refresh_task_labels_recent" not in recent
     assert f"SETTINGS {facts.REFRESH_SETTINGS}, {facts.RECENT_FILTERS}" in recent
 
 
@@ -269,14 +280,12 @@ def test_task_diagnostics_refresh_plan_and_upstream_skip_chain() -> None:
     plan = facts.refresh_plan()
     names = [name for name, _ in plan]
     for suffix in ("history", "recent"):
+        assert f"refresh_task_labels_{suffix}" not in names
         assert names.index(f"refresh_task_outcomes_{suffix}") < names.index(
-            f"refresh_task_labels_{suffix}"
-        )
-        assert names.index(f"refresh_task_labels_{suffix}") < names.index(
             f"refresh_task_diagnostics_{suffix}"
         )
     # Composite task_diagnostics reads *_snapshot views so it waits for both parts of upstreams.
-    assert names.index("refresh_task_labels_recent") < names.index(
+    assert names.index("refresh_task_outcomes_recent") < names.index(
         "refresh_task_diagnostics_history"
     )
 
@@ -290,13 +299,11 @@ def test_task_diagnostics_refresh_plan_and_upstream_skip_chain() -> None:
         "refresh_tool_calls_recent",
         "refresh_model_calls_history",
         "refresh_model_calls_recent",
-        "refresh_task_labels_history",
-        "refresh_task_labels_recent",
     )
     assert plan_map["refresh_task_diagnostics_history"] == expected_deps
     assert plan_map["refresh_task_diagnostics_recent"] == expected_deps
 
-    # When task_outcomes_recent fails, task_labels_recent and both task_diagnostics parts skip.
+    # When task_outcomes_recent fails, both task_diagnostics parts skip.
     ran: list[str] = []
 
     def failing_run(sql: str) -> str:
@@ -309,7 +316,6 @@ def test_task_diagnostics_refresh_plan_and_upstream_skip_chain() -> None:
         facts.refresh_snapshots(failing_run, sleep=lambda _s: None)
 
     message = str(raised.value)
-    assert "refresh of refresh_task_labels_recent skipped" in message
     assert "refresh of refresh_task_diagnostics_history skipped" in message
     assert "refresh of refresh_task_diagnostics_recent skipped" in message
     assert "SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_history" not in ran
@@ -373,22 +379,11 @@ def test_task_diagnostics_uses_memory_bounded_joins_and_frames() -> None:
     assert "ASOF LEFT JOIN labels AS n" in sql
 
 
-def test_task_diagnostics_archetypes_appear_in_exact_priority_order() -> None:
+def test_task_diagnostics_retired_archetype_removed() -> None:
     sql = _view_sql("005_diagnostics.sql", "task_diagnostics")
-    archetype_block = sql[sql.rindex("multiIf(") :]
-    ordered = (
-        "'ghost_completion'",
-        "'premature_edit'",
-        "'verification_thrash'",
-        "'context_rot'",
-        "'passive_punt'",
-        "'env_tool_friction'",
-        "'clean_autonomous'",
-        "'other_friction'",
-    )
-    positions = [archetype_block.index(label) for label in ordered]
-    assert positions == sorted(positions)
-    assert "AS archetype" in archetype_block
+    assert "AS archetype" not in sql
+    assert "AS behavioral_regime" in sql
+    assert "AS outcome_state" in sql
 
 
 def test_task_outcomes_and_hook_tool_calls_add_response_model_and_lengths() -> None:
@@ -544,57 +539,21 @@ def test_task_diagnostics_test_file_edited_regex(target: str, expected: bool) ->
     assert bool(re.search(pattern, target)) is expected
 
 
-def test_task_labels_view_preserves_legacy_columns_and_adds_v2_fields() -> None:
-    sql = _view_sql("004_labels.sql", "task_labels")
-    columns = _extract_outer_select_columns(sql)
+def test_task_outcomes_and_diagnostics_retire_legacy_proxy_columns_and_task_labels() -> None:
+    outcomes = _view_sql("003_views.sql", "task_outcomes")
+    diag = _view_sql("005_diagnostics.sql", "task_diagnostics")
 
-    legacy = (
-        "harness",
-        "session_id",
-        "task_id",
-        "start_ts",
-        "effort",
-        "clean_completion",
-        "task_type",
-        "task_type_confidence",
-        "sentiment",
-        "labelled",
-        "corrected_next",
-        "correction_kind_next",
-        "sentiment_next",
-    )
-    assert tuple(columns[: len(legacy)]) == legacy
-
-    added = {
-        "provider",
-        "model",
-        "response_model",
-        "duration_seconds",
-        "model_steps",
-        "delegations",
-        "output_tokens",
-        "reasoning_tokens",
-        "interrupted",
-        "steered",
-        "errored",
-        "quick_follow_up",
-        "prompt_length",
-        "next_task_type",
-        "next_seconds",
-        "followed_by_continue",
-        "proactive_gap_next",
-        "handoff_intent_next",
-        "prompt_specificity",
-        "complexity",
-        "rework_severity_next",
-    }
-    assert added <= set(columns)
-    assert "t.harness = 'codex_exec'" in sql
-    assert "n.classifier_version >= 2" in sql
-    assert "dateDiff('second', t.end_ts, n.label_ts)" in sql
-    assert "least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before" in sql
-    assert "INTERVAL 60 MINUTE" in sql
-    assert "INTERVAL 10 MINUTE" not in sql
+    for forbidden in ("clean_completion", "quick_follow_up", "friction_observed"):
+        assert forbidden not in outcomes
+        assert forbidden not in diag
+    assert "004_labels.sql" not in facts.VIEW_FILES
+    assert "task_labels" not in {s.view for s in facts.SNAPSHOTS}
+    assert "t.harness = 'codex_exec'" in diag
+    assert "n.classifier_version >= 2" in diag
+    assert "dateDiff('second', t.end_ts, n.label_ts)" in diag
+    assert "least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before" in diag
+    assert "INTERVAL 60 MINUTE" in diag
+    assert "INTERVAL 10 MINUTE" not in diag
 
 
 def test_p1_views_and_diagnostics_sql_invariants() -> None:
@@ -673,6 +632,56 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
         "clean_completion",
     ):
         assert leaked not in regime_block
+    # is_clean_interactive must be completely decoupled from clean_completion / sess_clean_rate.
+    clean_interactive_block = diag.split("AS is_clean_interactive")[0].rsplit("toUInt8(", 1)[1]
+    for forbidden in ("clean_completion", "sess_clean_rate", "quick_follow_up"):
+        assert forbidden not in clean_interactive_block
+    assert "is_structural_clean = 1" in clean_interactive_block
+    assert "b.harness != 'codex_exec'" not in clean_interactive_block
+    assert "b.bucket_class NOT IN (" in clean_interactive_block
+    assert "'unattributed'" in clean_interactive_block
+    # outcome_state must be completely decoupled from clean_completion / quick_follow_up.
+    outcome_state_block = diag.split("AS outcome_state")[0].rsplit("toLowCardinality(", 1)[1]
+    for forbidden in ("clean_completion", "quick_follow_up"):
+        assert forbidden not in outcome_state_block
+    for signal in (
+        "errored",
+        "interrupted",
+        "ended_on_failed_tool",
+        "abandoned_red_verify",
+        "corrected_next",
+        "steered",
+        "friction_target_next",
+    ):
+        assert signal in outcome_state_block
+    # Hygiene sess_repo_empty_rate uses project_bucket = 'unattributed', not legacy repo_key = ''.
+    assert "avg(b.project_bucket = 'unattributed') AS sess_repo_empty_rate" in diag
+    assert "avg(b.repo_key = '') AS sess_repo_empty_rate" not in diag
+    # env_errors counts all four AE-13 categories.
+    assert (
+        "error_category IN ('env_missing', 'permission_sandbox', 'path_not_found', 'timeout_oom')"
+        in diag
+    )
+    # prompt_specificity, complexity, rework_severity_next, and friction_target are guarded by
+    # classifier_version >= 2, and score levels use Nullable(UInt8) so Level-0 stays distinct from
+    # unlabelled NULL rows.
+    for col in ("prompt_specificity", "complexity"):
+        assert re.search(
+            rf"o\.label_ts >= t\.start_ts - INTERVAL 5 SECOND AND o\.classifier_version >= 2,\s*"
+            rf"toNullable\(toUInt8\(o\.{col}\)\),\s*CAST\(NULL, 'Nullable\(UInt8\)'\)",
+            diag,
+        )
+    assert re.search(
+        r"n\.classifier_version >= 2 AND n\.correction >= 0\.5,\s*"
+        r"toNullable\(toUInt8\(n\.rework_severity\)\),\s*"
+        r"CAST\(NULL, 'Nullable\(UInt8\)'\)",
+        diag,
+    )
+    assert re.search(
+        r"o\.label_ts >= t\.start_ts - INTERVAL 5 SECOND AND o\.classifier_version >= 2,\s*"
+        r"toString\(o\.friction_target\)",
+        diag,
+    )
 
 
 _UNIT_VERIFY_KINDS = frozenset({
@@ -2032,7 +2041,8 @@ def _assert_snapshot_rows(run: facts.SqlRunner) -> None:
         for row in (
             json.loads(line)
             for line in run(
-                "SELECT task_id, response_model, archetype, cache_cliff, peak_input_tokens, "
+                "SELECT task_id, response_model, behavioral_regime, outcome_state, "
+                "cache_cliff, peak_input_tokens, "
                 "blind_edited_files, edit_mismatch_errors, ask_user_calls, "
                 "followed_by_continue, test_file_edited, correction_chain_len "
                 "FROM introspection.task_diagnostics_snapshot FORMAT JSONEachRow"
@@ -2041,20 +2051,20 @@ def _assert_snapshot_rows(run: facts.SqlRunner) -> None:
         )
     }
     assert diag_rows["cc-base-clean-1"]["response_model"] == "claude-opus-4-6-20260201"
-    assert diag_rows["cc-base-clean-1"]["archetype"] == "clean_autonomous"
-    assert diag_rows["cc-rec-ghost"]["archetype"] == "ghost_completion"
-    assert diag_rows["cc-rec-premature"]["archetype"] == "premature_edit"
+    assert diag_rows["cc-base-clean-1"]["behavioral_regime"] == "verified_clean_edit"
+    assert diag_rows["cc-rec-ghost"]["behavioral_regime"] == "unverified_edit"
+    assert diag_rows["cc-rec-premature"]["behavioral_regime"] == "blind_unverified_edit"
     assert int(diag_rows["cc-rec-premature"]["blind_edited_files"]) == 1
     assert int(diag_rows["cc-rec-premature"]["edit_mismatch_errors"]) == 1
     assert int(diag_rows["cc-rec-premature"]["correction_chain_len"]) == 2
-    assert diag_rows["cc-rec-cache-rot"]["archetype"] == "context_rot"
+    assert diag_rows["cc-rec-cache-rot"]["behavioral_regime"] == "high_context_or_cliff"
     assert int(diag_rows["cc-rec-cache-rot"]["cache_cliff"]) == 1
     assert float(diag_rows["cc-rec-cache-rot"]["peak_input_tokens"]) == pytest.approx(120000.0)
-    assert diag_rows["cc-rec-punt"]["archetype"] == "passive_punt"
+    assert diag_rows["cc-rec-punt"]["behavioral_regime"] == "clarification_turn"
     assert int(diag_rows["cc-rec-punt"]["ask_user_calls"]) == 1
     assert int(diag_rows["cc-rec-punt"]["followed_by_continue"]) == 1
-    assert diag_rows["cx-rec-mcp-err"]["archetype"] == "env_tool_friction"
-    assert diag_rows["cx-rec-clean-1"]["archetype"] == "clean_autonomous"
+    assert diag_rows["cx-rec-mcp-err"]["behavioral_regime"] == "env_tool_friction"
+    assert diag_rows["cx-rec-clean-1"]["behavioral_regime"] == "verified_clean_edit"
     assert int(diag_rows["cx-rec-clean-1"]["test_file_edited"]) == 1
 
 
@@ -2062,20 +2072,16 @@ def _assert_summary_and_drift(run: facts.SqlRunner) -> None:
     summary_out = diagnose.summary(run, days=60)
     assert summary_out["overview"]["tasks"] == 9
     assert summary_out["overview"]["labelled_tasks"] == 9
-    summary_archetypes = {row["archetype"]: row["tasks"] for row in summary_out["archetypes"]}
-    assert summary_archetypes == {
-        "clean_autonomous": 4,
-        "ghost_completion": 1,
-        "premature_edit": 1,
-        "context_rot": 1,
-        "passive_punt": 1,
-        "env_tool_friction": 1,
+    assert {row["project_bucket"] for row in summary_out["top_buckets"]} == {
+        "demo-app",
+        "demo-api",
     }
     error_cats = {row["error_category"] for row in summary_out["top_error_categories"]}
     assert {"edit_mismatch", "mcp_or_web"} <= error_cats
     assert isinstance(summary_out["highlights"], list)
 
     drift_out = diagnose.drift(run, baseline_days=60, recent_days=14)
+    assert drift_out["primary_detector"] == "pca_q_mewma"
     models_by_key = {(m["model"], m["harness"]): m for m in drift_out["models"]}
     assert ("claude-opus-4-6", "claude-code") in models_by_key
     assert ("gpt-5.4", "codex-app-server") in models_by_key
@@ -2089,6 +2095,7 @@ def _assert_summary_and_drift(run: facts.SqlRunner) -> None:
         "watch",
         "gradual_erosion",
         "step_regression",
+        "multivariate_drift",
         "insufficient_data",
     }
     assert cc_drift["metrics"]["outcome_fidelity"]["corrected_rate"]["recent_rate"] is not None
@@ -2099,42 +2106,7 @@ def _assert_summary_and_drift(run: facts.SqlRunner) -> None:
     assert {m["effort"] for m in effort_drift["models"]} >= {"high", "medium"}
 
 
-def _assert_friction_workflows_session(run: facts.SqlRunner) -> None:
-    friction_out = diagnose.friction(run, days=60)
-    assert len(friction_out["archetypes"]) == 6
-    assert {"context_bucket", "discipline", "repo"} <= set(friction_out["root_cause_lifts"])
-    corr_kinds = {row["correction_kind"] for row in friction_out["correction_kinds"]}
-    assert {"incomplete", "wrong_approach", "ignored_instruction"} <= corr_kinds
-    assert any(
-        row["session_id"] == "sess-cc-recent-1" and row["max_chain_len"] >= 2
-        for row in friction_out["correction_chains"]
-    )
-    assert any(
-        row["task_id"] == "cc-rec-premature" and (row["post_first_error_s"] or 0.0) > 0.0
-        for row in friction_out["top_wasted_burn_tasks"]
-    )
-
-    filtered_friction = diagnose.friction(
-        run, days=60, harness="claude-code", repo="demo-app", model="claude-opus-4-6"
-    )
-    assert filtered_friction["correction_chains"]
-
-    wf_out = diagnose.workflows(run, days=60)
-    assert wf_out["effort_payoff"]["matrix"]
-    assert wf_out["time_split"]["tasks"] == 9
-    assert wf_out["time_split"]["total_model_time_s"] > 0.0
-    assert wf_out["time_split"]["total_tool_time_s"] > 0.0
-    assert {row["tool"] for row in wf_out["tool_scorecard"]} >= {"Bash", "Read", "Edit"}
-    mcp_by_name = {row["mcp_server_name"]: row for row in wf_out["mcp_scorecard"]}
-    assert mcp_by_name["github"]["calls"] == 2
-    assert mcp_by_name["github"]["failed_calls"] == 1
-    expected_trigram = ["explore_read:git status", "verify:pytest", "verify:ruff check"]
-    assert any(
-        row["sequence"] == expected_trigram and row["sessions"] >= 4
-        for row in wf_out["ngrams"]["trigrams"]
-    )
-    assert {row["repo_key"] for row in wf_out["repo_scorecard"]} == {"demo-app", "demo-api"}
-
+def _assert_session_trajectory(run: facts.SqlRunner) -> None:
     sess_out = diagnose.session(run, harness="claude-code", session_id="sess-cc-recent-1")
     assert sess_out["task_count"] == 3
     assert [t["task_id"] for t in sess_out["tasks"]] == [
@@ -2142,11 +2114,12 @@ def _assert_friction_workflows_session(run: facts.SqlRunner) -> None:
         "cc-rec-premature",
         "cc-rec-punt",
     ]
-    assert [t["archetype"] for t in sess_out["tasks"]] == [
-        "ghost_completion",
-        "premature_edit",
-        "passive_punt",
+    assert [t["behavioral_regime"] for t in sess_out["tasks"]] == [
+        "unverified_edit",
+        "blind_unverified_edit",
+        "clarification_turn",
     ]
+    assert all("archetype" not in t and "clean_completion" not in t for t in sess_out["tasks"])
     assert sess_out["tasks"][0]["phases"] == "explore(1) -> edit(1)"
     assert sess_out["tasks"][1]["phases"] == "edit:fail(1)"
     assert sess_out["tasks"][1]["tool_errors"][0]["error_category"] == "edit_mismatch"
@@ -2195,7 +2168,7 @@ def test_clickhouse_end_to_end_diagnostics_and_probes() -> None:
 
         _assert_snapshot_rows(run)
         _assert_summary_and_drift(run)
-        _assert_friction_workflows_session(run)
+        _assert_session_trajectory(run)
         _assert_probe_round_trip(run, anchor)
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")
@@ -2213,7 +2186,9 @@ def test_facts_v2_anchor_sql_invariants() -> None:
     # Full trace_id USD rollup avoids multi-turn double-counting via HAVING count() = 1.
     assert "HAVING count() = 1" in diag
     assert "logged_cost_usd > 0.0" in diag
-    assert "codex.agent_communication" in diag
+    assert "FROM introspection.codex_spawn_sessions" in diag
+    assert "codex.agent_communication" not in diag
+    assert "codex.agent_communication" in _view_sql("003_views.sql", "codex_spawn_sessions")
     # Sidecar judge view & friction_target passthrough.
     assert "FROM introspection.sidecar_judges" in diag
     assert "AS friction_target" in diag
@@ -2465,6 +2440,47 @@ def _seed_v2_claude_scenario(ds: _SyntheticDataset, t_cc: datetime) -> None:
             attrs_number={"cost_usd": 0.05},
         )
     )
+    ds.add_hook(
+        _HookRow(
+            producer="claude-code",
+            session_id="sess-v2-cc",
+            event_type="subagent_start",
+            occurred_at=t_cc + timedelta(seconds=128),
+            attrs_string={
+                "prompt_id": "p-v2-cc-1",
+                "agent_id": "sub-agent-1",
+                "agent_type": "Explore",
+            },
+        )
+    )
+    ds.add_log(
+        _LogRow(
+            harness="claude-code",
+            ts=t_cc + timedelta(seconds=7),
+            trace_id=tr_cc,
+            event_name="hook_execution_complete",
+            attrs_string={
+                "session.id": "sess-v2-cc",
+                "hook_name": "guard-total",
+                "hook_event": "PreToolUse",
+            },
+            attrs_number={"total_duration_ms": 145.5},
+        )
+    )
+    ds.add_log(
+        _LogRow(
+            harness="claude-code",
+            ts=t_cc + timedelta(seconds=9),
+            trace_id=tr_cc,
+            event_name="hook_execution_complete",
+            attrs_string={
+                "session.id": "sess-v2-cc",
+                "hook_name": "guard-str",
+                "hook_event": "PostToolUse",
+                "duration_ms": "32.5",
+            },
+        )
+    )
     _seed_v2_claude_tools_and_labels(ds, t_cc, tr_cc)
 
 
@@ -2476,6 +2492,19 @@ def _seed_v2_claude_tools_and_labels(ds: _SyntheticDataset, t_cc: datetime, tr_c
         ("t-r1", 3, "Read", True, "", "", ["src/a.py"], "hash-read-a", [], "", 0),
         ("t-r2", 4, "Read", True, "", "", ["src/a.py"], "hash-read-a", [], "", 0),
         ("t-r3", 5, "Read", True, "", "", ["src/a.py"], "hash-read-a", [], "", 0),
+        (
+            "t-r4",
+            6,
+            "Read",
+            True,
+            "",
+            "",
+            ["skills/demo/references/guide.md"],
+            "hash-read-ref",
+            [],
+            "",
+            0,
+        ),
         ("t-f1", 10, "Bash", False, "tsc", "", [], "hash-tsc", [], "error TS2345: bad type", 2),
         (
             "t-f2",
@@ -2559,6 +2588,8 @@ def _seed_v2_claude_tools_and_labels(ds: _SyntheticDataset, t_cc: datetime, tr_c
             session_id="sess-v2-cc",
             ts=t_cc,
             task_type="implement",
+            prompt_specificity=0,
+            complexity=0,
             friction_target="none",
             friction_target_confidence=0.95,
         )
@@ -2710,6 +2741,21 @@ def _seed_v2_omp_scenario(ds: _SyntheticDataset, t_omp: datetime) -> None:
                 "gen_ai.tool.call.id": "omp-call-1",
                 "gen_ai.tool.name": "bash",
                 "pi.gen_ai.tool.status": "error",
+            },
+        )
+    )
+    ds.add_span(
+        _SpanRow(
+            harness="oh-my-pi",
+            ts=t_omp + timedelta(seconds=15),
+            trace_id=tr_omp,
+            span_id="v2-omp-skill-1",
+            parent_span_id="v2-omp-root",
+            name="skill_load",
+            duration_s=0.1,
+            attrs_string={
+                "gen_ai.conversation.id": "sess-v2-omp",
+                "skill": "test-guidance",
             },
         )
     )
@@ -2874,8 +2920,15 @@ def _assert_v2_claude_and_omp(diag: dict[str, dict[str, Any]]) -> None:
     assert float(cc["sidecar_judge_seconds"]) == pytest.approx(2.5)
     assert float(cc["sidecar_judge_cost_usd"]) == pytest.approx(0.05)
     assert (cc["friction_target"], cc["friction_target_next"]) == ("none", "assistant")
+    assert (cc["prompt_specificity"], cc["complexity"], cc["rework_severity_next"]) == (0, 0, 0)
+    assert int(cc["instruction_load_calls"]) == 1
 
     omp = diag["v2-omp-root"]
+    assert (omp["prompt_specificity"], omp["complexity"], omp["rework_severity_next"]) == (
+        None,
+        None,
+        None,
+    )
     assert (omp["project_bucket"], omp["bucket_class"]) == ("oh-my-pi-config", "config_tooling")
     assert (omp["model"], omp["response_model"], omp["effort"], omp["service_tier"]) == (
         "gpt-5.4",
@@ -3001,6 +3054,49 @@ def _assert_v2_codex_judges_and_tools(
     assert tool_cats["t-f2"] == ("test_or_lint", "raidar", "code_repo")
     assert tool_cats["t-f3"] == ("runtime_or_syntax", "raidar", "code_repo")
     assert tool_cats["cx-call-n-ts"] == ("build_compile", "agent-introspection", "code_repo")
+
+    hook_execs = {
+        r["hook_name"]: float(r["duration_ms"])
+        for r in (
+            json.loads(line)
+            for line in run(
+                "SELECT hook_name, duration_ms FROM introspection.hook_executions "
+                "FORMAT JSONEachRow"
+            ).splitlines()
+            if line.strip()
+        )
+    }
+    assert hook_execs == {"guard-total": pytest.approx(145.5), "guard-str": pytest.approx(32.5)}
+
+    instr_loads = {
+        (r["harness"], r["load_kind"], r["target_name"])
+        for r in (
+            json.loads(line)
+            for line in run(
+                "SELECT harness, load_kind, target_name FROM introspection.instruction_loads "
+                "FORMAT JSONEachRow"
+            ).splitlines()
+            if line.strip()
+        )
+    }
+    assert ("oh-my-pi", "skill", "test-guidance") in instr_loads
+    assert ("claude-code", "reference_doc", "skills/demo/references/guide.md") in instr_loads
+
+    deleg_rows = {
+        (r["harness"], r["session_id"]): r
+        for r in (
+            json.loads(line)
+            for line in run(
+                "SELECT harness, session_id, delegation_calls, spawned_child_sessions, "
+                "subagent_cost_usd FROM introspection.delegation_topology FORMAT JSONEachRow"
+            ).splitlines()
+            if line.strip()
+        )
+    }
+    cc_deleg = deleg_rows["claude-code", "sess-v2-cc"]
+    assert int(cc_deleg["delegation_calls"]) == 1
+    assert int(cc_deleg["spawned_child_sessions"]) == 1
+    assert float(cc_deleg["subagent_cost_usd"]) == pytest.approx(0.40, abs=1e-6)
 
 
 @pytest.mark.boundary

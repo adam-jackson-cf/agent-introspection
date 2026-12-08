@@ -7,16 +7,15 @@ claude-code = "Claude Code"
 antigravity-cli = "Antigravity CLI"
 
 [views]
-pipeline = "Pipeline"
-cache = "Cache efficiency"
-effort = "Reasoning effort"
-tools = "Tool failures"
+overview = "Overview"
+verification = "Verification"
+instruction = "Instruction"
+tools = "Tools"
+models = "Models"
+context = "Context"
 friction = "Friction"
-guardrails = "Verification and guardrails"
-provider = "Provider"
-recurrence = "Recurring failures"
-intent = "Requests and corrections"
-interventions = "Findings and fixes"
+cost = "Cost"
+pipeline = "Pipeline"
 
 [[capability]]
 id = "export"
@@ -452,6 +451,14 @@ source = "spans"
 match = "name LIKE 'Advisor:%' OR name LIKE 'judgment %' OR name = 'execute_tool advise'"
 description = "Sidecar LLM judge spans (`execute_tool advise`, `Advisor:*`, `judgment *`) emitted by Claude Code."
 
+[[route]]
+id = "claude.hook_execution"
+expect = "events"
+harnesses = ["claude-code"]
+source = "logs"
+match = "event_name = 'hook_execution_complete'"
+description = "`hook_execution_complete` log with hook name, duration, blocking/error counts, and injected context size."
+
 [producers]
 opencode = "opencode"
 
@@ -548,17 +555,54 @@ formula = "Per signal × harness: registry alignment versus rows on the harness'
 scope = "system"
 
 [[signal]]
-id = "labels.jev_usage"
+id = "pipeline.jev_decisions"
 view = "pipeline"
-title = "Prompt labelling (Jev usage)"
-question = "How many prompts did Jev label, at what cost and latency, and why did labelling fail?"
-unit = "calls"
-formula = "From `prompt_labels` in the selected window: total labelling rows, labelled and failed counts, total cost (USD), P50 and P95 `latency_ms` over timed calls (`latency_ms > 0`), and failures grouped by `reason`."
+title = "Jev v2 classification decisions"
+question = "What share of tasks have v2 prompt labels, and how often do corrections remain unclassified?"
+unit = "tasks"
+formula = "From `prompt_labels` and `daily_anchor_rollups`: v2-labelled task coverage (`v2_labelled_tasks / labelled_tasks`), `unclassified_correction_tasks`, and label decision distributions."
 scope = "system"
 
 [[signal]]
+id = "pipeline.sidecar_judges"
+view = "pipeline"
+title = "Sidecar LLM judges"
+question = "How many sidecar judge calls ran, how much time and spend did they add, and how often did they fire?"
+unit = "calls"
+formula = "Count, duration (`sidecar_judge_seconds`), spend (`sidecar_judge_cost_usd`), and non-noop fire rate (`sidecar_judge_fired`) over `introspection.sidecar_judges` joined to tasks."
+requires = ["task_boundary"]
+[signal.support]
+codex = { alignment = "not applicable", note = "codex.guardian_probe_comparison is excluded at load time by select_logs.sql sanitization policy." }
+oh-my-pi = { route = "omp.sidecar_judge", alignment = "aligned", note = "`Advisor:*`, `invoke_agent Advisor:*`, and `judgment *` spans." }
+claude-code = { route = "claude.sidecar_judge", alignment = "differs", note = "`execute_tool advise` spans." }
+antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI has no sidecar LLM judge spans or guardian probe events." }
+
+[[signal]]
+id = "pipeline.host_parity"
+view = "pipeline"
+title = "Multi-host telemetry parity"
+question = "Are spans, logs, and activity hooks arriving cleanly with host attribution across every machine?"
+unit = "rows"
+formula = "Per `host_name` (`x.host_name` on spans/logs and `host` on `hook_events`): row counts, latest timestamp, and unattributed-host share across telemetry sources."
+scope = "system"
+
+[[signal]]
+id = "overview.theme_trends"
+view = "overview"
+title = "Longitudinal theme trends"
+question = "Are project buckets and diagnostic themes improving, flat, worsening, or spiking over time?"
+unit = "state"
+formula = "Calendar-day and active-day trend classification (`improving_resolved`, `improving_partial`, `persistent_flat`, `worsening_emerging`, `episodic_spike`, `insufficient_history`) from `daily_anchor_rollups` over clean interactive tasks."
+requires = ["task_boundary"]
+[signal.support]
+codex = { route = "codex.turn", alignment = "aligned" }
+oh-my-pi = { route = "omp.run", alignment = "aligned" }
+claude-code = { route = "claude.interaction", alignment = "aligned" }
+antigravity-cli = { route = "agy.turn", alignment = "aligned" }
+
+[[signal]]
 id = "usage.input_tokens"
-view = "cache"
+view = "context"
 title = "Input tokens"
 question = "How many input tokens were processed?"
 unit = "tokens"
@@ -572,7 +616,7 @@ antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Total inp
 
 [[signal]]
 id = "usage.cached_input"
-view = "cache"
+view = "context"
 title = "Cached input"
 question = "How many input tokens were served from cache?"
 unit = "tokens"
@@ -586,7 +630,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`gen_ai.u
 
 [[signal]]
 id = "usage.uncached_input"
-view = "cache"
+view = "context"
 title = "Uncached input"
 question = "How much input had to be processed without cache?"
 unit = "tokens"
@@ -600,7 +644,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned" }
 
 [[signal]]
 id = "usage.cache_creation"
-view = "cache"
+view = "context"
 title = "Cache creation"
 question = "How much input was written to cache?"
 unit = "tokens"
@@ -613,8 +657,8 @@ claude-code = { route = "claude.usage", alignment = "aligned", note = "`cache_cr
 antigravity-cli = { alignment = "not emitted", note = "`transcript.jsonl` `PLANNER_RESPONSE` does not expose cache-creation tokens." }
 
 [[signal]]
-id = "cache.creation_ttl"
-view = "cache"
+id = "context.cache_ttl"
+view = "context"
 title = "Cache creation TTL split"
 question = "How many cache-creation tokens use the 5-minute versus 1-hour TTL tier?"
 unit = "tokens"
@@ -627,8 +671,36 @@ claude-code = { route = "claude.usage", alignment = "aligned", note = "`cache_cr
 antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI / Gemini does not expose selectable 5m vs 1h cache-creation TTL buckets." }
 
 [[signal]]
+id = "context.compaction"
+view = "context"
+title = "Context compactions"
+question = "How often do sessions trigger explicit or inferred context compaction?"
+unit = "events"
+formula = "Σ `compaction_count` (`compaction` logs/hooks on Claude Code; inferred ≥35% and ≥25k root input-token drops from ≥40k baseline on other harnesses)."
+requires = ["task_boundary", "model_usage"]
+[signal.support]
+codex = { route = "codex.usage", alignment = "differs", note = "Inferred from root usage calls dropping ≥35% and ≥25k tokens from a ≥40k input baseline." }
+oh-my-pi = { route = "omp.chat", alignment = "differs", note = "Inferred from root chat spans dropping ≥35% and ≥25k tokens from a ≥40k input baseline." }
+claude-code = { route = "claude.usage", alignment = "aligned", note = "Explicit `compaction` logs (falling back to `compaction` hook events)." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Inferred from root `chat` spans dropping ≥35% and ≥25k tokens from a ≥40k input baseline." }
+
+[[signal]]
+id = "context.cache_cliff"
+view = "context"
+title = "Cache cliffs"
+question = "How often does root-turn cache utilization suddenly collapse mid-session?"
+unit = "tasks"
+formula = "Tasks with `cache_cliff = 1`: a root model call whose cache rate drops ≥40 percentage points from a ≥80% baseline on ≥10k input tokens."
+requires = ["task_boundary", "model_usage"]
+[signal.support]
+codex = { route = "codex.usage", alignment = "aligned" }
+oh-my-pi = { route = "omp.chat", alignment = "aligned" }
+claude-code = { route = "claude.usage", alignment = "aligned" }
+antigravity-cli = { route = "agy.chat", alignment = "aligned" }
+
+[[signal]]
 id = "usage.output_tokens"
-view = "cache"
+view = "context"
 title = "Output tokens"
 question = "How many tokens were generated?"
 unit = "tokens"
@@ -642,7 +714,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`gen_ai.u
 
 [[signal]]
 id = "usage.cache_utilization"
-view = "cache"
+view = "context"
 title = "Input cache utilization"
 question = "What share of input was served from cache?"
 unit = "%"
@@ -656,7 +728,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned" }
 
 [[signal]]
 id = "usage.operations"
-view = "cache"
+view = "context"
 title = "Completed operations"
 question = "How many producer-native usage records were accepted?"
 unit = "operations"
@@ -670,7 +742,7 @@ antigravity-cli = { route = "agy.chat", alignment = "differs", note = "One per t
 
 [[signal]]
 id = "usage.active_sessions"
-view = "cache"
+view = "context"
 title = "Usage-active sessions"
 question = "How many sessions consumed tokens?"
 unit = "sessions"
@@ -684,7 +756,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`gen_ai.c
 
 [[signal]]
 id = "effort.reasoning_tokens"
-view = "effort"
+view = "models"
 title = "Reasoning tokens"
 question = "How many output tokens were spent reasoning?"
 unit = "tokens"
@@ -698,7 +770,7 @@ antigravity-cli = { alignment = "not emitted", note = "Interactive `transcript.j
 
 [[signal]]
 id = "effort.reasoning_share"
-view = "effort"
+view = "models"
 title = "Reasoning share of output"
 question = "What share of output tokens was reasoning?"
 unit = "%"
@@ -712,7 +784,7 @@ antigravity-cli = { alignment = "not emitted", note = "Interactive `transcript.j
 
 [[signal]]
 id = "effort.level"
-view = "effort"
+view = "models"
 title = "Requested effort"
 question = "Which reasoning effort was requested?"
 unit = "level"
@@ -726,7 +798,7 @@ antigravity-cli = { route = "agy.chat", alignment = "differs", note = "`agy.requ
 
 [[signal]]
 id = "task.count"
-view = "effort"
+view = "models"
 title = "Tasks"
 question = "How many user-initiated tasks ran?"
 unit = "tasks"
@@ -740,7 +812,7 @@ antigravity-cli = { route = "agy.turn", alignment = "differs", note = "One root 
 
 [[signal]]
 id = "effort.heavy_share"
-view = "effort"
+view = "models"
 title = "Heavy-effort task share"
 question = "What share of tasks requested high or xhigh effort?"
 unit = "%"
@@ -754,7 +826,7 @@ antigravity-cli = { route = "agy.turn", alignment = "differs", note = "Uses `agy
 
 [[signal]]
 id = "task.duration"
-view = "effort"
+view = "models"
 title = "Task duration"
 question = "How long do tasks take?"
 unit = "seconds"
@@ -768,7 +840,7 @@ antigravity-cli = { route = "agy.turn", alignment = "aligned" }
 
 [[signal]]
 id = "task.model_steps"
-view = "effort"
+view = "models"
 title = "Model steps per task"
 question = "How many model round-trips does a task take?"
 unit = "steps"
@@ -783,7 +855,7 @@ antigravity-cli = { route = "agy.chat", alignment = "differs", note = "`chat` sp
 # Caveat: Codex CLI TUI turns omit `codex.turn.token_usage.*` (~55% below usage totals).
 [[signal]]
 id = "task.reasoning_tokens"
-view = "effort"
+view = "models"
 title = "Reasoning tokens per task"
 question = "How much reasoning does a task consume?"
 unit = "tokens"
@@ -797,17 +869,40 @@ antigravity-cli = { alignment = "not emitted", note = "Interactive `transcript.j
 
 [[signal]]
 id = "task.delegations"
-view = "effort"
+view = "models"
 title = "Delegations per task"
 question = "How many subagent runs does a task start?"
 unit = "runs"
-formula = "Σ delegations / tasks, per harness and effort (Effort page outcomes table)."
+formula = "Σ delegations / tasks, per harness and effort."
 requires = ["task_boundary", "delegation"]
 [signal.support]
 codex = { route = "codex.agent_spawn", alignment = "differs", note = "Subagent spawns (`codex.agent_communication`) sent from the turn's thread during the turn; the subagent threads still also appear as separate tasks." }
 oh-my-pi = { route = "omp.subagent", alignment = "aligned", note = "`invoke_agent <agent>` spans in the trace, advisors excluded." }
 claude-code = { route = "hook.subagent_start", alignment = "aligned", note = "`SubagentStart` hook events with the task's prompt ID. From the activity hooks' install date; earlier rows have no value." }
 antigravity-cli = { route = "agy.subagent", alignment = "aligned", note = "`execute_tool invoke_subagent` spans in the turn's trace." }
+
+[[signal]]
+id = "models.delegation"
+view = "models"
+title = "Delegation topology and spend"
+question = "How deep do subagent chains go, how often do delegated tasks fail, and what do subagents cost?"
+unit = "calls"
+formula = "From `delegation_topology` and `task_diagnostics`: subagent calls, spawned child sessions, max nesting depth (`max_depth`), delegated-task error rate, and `subagent_cost_usd`."
+requires = ["task_boundary", "delegation"]
+[signal.support]
+codex = { route = "codex.agent_spawn", alignment = "differs", note = "Subagent thread chains built from `codex.agent_communication` spawn events and child thread usage." }
+oh-my-pi = { route = "omp.subagent", alignment = "aligned", note = "`invoke_agent <agent>` and `handoff *` spans in the trace, advisors excluded." }
+claude-code = { route = "hook.subagent_start", alignment = "aligned", note = "`SubagentStart` hook events plus `agent_id`-tagged subagent usage." }
+antigravity-cli = { route = "agy.subagent", alignment = "aligned", note = "`execute_tool invoke_subagent` spans in the turn's trace." }
+
+[[signal]]
+id = "models.probes"
+view = "models"
+title = "Model probe benchmarks"
+question = "How do active models perform on scheduled synthetic latency, TTFT, throughput, and pass-rate probes?"
+unit = "probes"
+formula = "From `introspection.probe_runs`: pass rate, P50 latency, TTFT, and output tokens/s across probed models, providers, and reasoning efforts."
+scope = "system"
 
 [[signal]]
 id = "tools.calls"
@@ -923,18 +1018,32 @@ claude-code = { route = "hook.tool_call", alignment = "differs", note = "Normali
 antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Normalized from `agy.tool.workdir` and `agy.tool.targets`." }
 
 [[signal]]
-id = "tools.sidecar_judges"
+id = "tools.env_failures"
 view = "tools"
-title = "Sidecar LLM judges"
-question = "How many sidecar judge calls ran, how much time and spend did they add, and how often did they fire?"
+title = "Environment and tooling failures"
+question = "How many tool failures stem from environment, permission, missing-path, or timeout issues?"
 unit = "calls"
-formula = "Count, duration (`sidecar_judge_seconds`), spend (`sidecar_judge_cost_usd`), and non-noop fire rate over `introspection.sidecar_judges` joined to tasks."
-requires = ["task_boundary"]
+formula = "Failed tool calls (`env_errors` / `env_failure_calls`) in deterministic categories `env_missing`, `permission_sandbox`, `path_not_found`, and `timeout_oom`."
+requires = ["task_boundary", "tool_calls", "tool_failure"]
 [signal.support]
-codex = { alignment = "not applicable", note = "codex.guardian_probe_comparison is excluded at load time by select_logs.sql sanitization policy." }
-oh-my-pi = { route = "omp.sidecar_judge", alignment = "aligned", note = "`Advisor:*`, `invoke_agent Advisor:*`, and `judgment *` spans." }
-claude-code = { route = "claude.sidecar_judge", alignment = "differs", note = "`execute_tool advise` spans." }
-antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI has no sidecar LLM judge spans or guardian probe events." }
+codex = { route = "codex.tool_result", alignment = "aligned" }
+oh-my-pi = { route = "hook.tool_failure", alignment = "differs", note = "Classified over the diagnostic line from the `tool_failure` hook (or span status message before deploy)." }
+claude-code = { route = "hook.tool_failure", alignment = "differs", note = "Classified over the `PostToolUseFailure` diagnostic line (or `error_type` before hooks)." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
+
+[[signal]]
+id = "tools.error_bursts"
+view = "tools"
+title = "Tool error bursts"
+question = "Which tasks suffer rapid clusters of tool failures?"
+unit = "tasks"
+formula = "Tasks with `has_error_burst = 1` (≥3 failed tool calls within a 60-second sliding window in the same session) and burst count (`error_burst_count`)."
+requires = ["task_boundary", "tool_calls"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned" }
+oh-my-pi = { route = "omp.execute_tool", alignment = "aligned" }
+claude-code = { route = "claude.tool_result", alignment = "aligned" }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 # Caveat: Claude Code interrupts/steers are inferred from hook timing and not yet live-tested (queued prompts may start a new interaction).
 [[signal]]
@@ -982,34 +1091,48 @@ claude-code = { route = "claude.llm_request", alignment = "differs", note = "Any
 antigravity-cli = { route = "agy.turn", alignment = "aligned", note = "`agy.errored` from `Stop` (`terminationReason = ERROR` or non-empty `error`)." }
 
 [[signal]]
-id = "friction.quick_follow_up"
+id = "friction.outcome_state"
 view = "friction"
-title = "Quick follow-up"
-question = "How often did the next task in the same session start within 10 minutes?"
-unit = "%"
-formula = "100 × Σ quick_follow_up / tasks with a follow-up signal. A proxy: a follow-up can be the next planned step."
-requires = ["session_identity", "task_boundary", "user_friction"]
+title = "Task outcome state"
+question = "What mutually exclusive outcome state did each task finish in?"
+unit = "tasks"
+formula = "Mutually exclusive `task_diagnostics.outcome_state` taxonomy (`corrected_frustrated`, `corrected`, `interrupted`, `errored`, `abandoned_red_verify`, `ended_on_failed_tool`, `steered`, `frustrated`, `continued`, `censored`, `clean_accepted`, `accepted`)."
+requires = ["task_boundary"]
 [signal.support]
 codex = { route = "codex.turn", alignment = "aligned" }
-codex_exec = { alignment = "not applicable", note = "Headless one-shot runs: nobody can follow up." }
 oh-my-pi = { route = "omp.run", alignment = "aligned" }
 claude-code = { route = "claude.interaction", alignment = "aligned" }
 antigravity-cli = { route = "agy.turn", alignment = "aligned" }
 
 [[signal]]
-id = "friction.clean_completion"
+id = "friction.proactive_gap"
 view = "friction"
-title = "Clean completion"
-question = "How often did a task finish with no observed friction?"
+title = "Proactive follow-up gaps"
+question = "How often did the user's next prompt flag a missed proactive step?"
 unit = "%"
-formula = "100 × Σ clean_completion / tasks with a value. Clean = no interrupt, no error, no quick follow-up among the components the producer observes (row field `friction_observed`)."
-requires = ["session_identity", "task_boundary", "user_friction"]
+formula = "100 × tasks whose next prompt within 60 minutes Jev v2 scores with `proactive_gap >= 0.5` / tasks with a v2-labelled next prompt within 60 minutes."
+requires = ["session_identity", "task_boundary", "user_friction", "prompt_text"]
 [signal.support]
-codex = { route = "codex.turn", alignment = "differs", note = "Observes interrupt, follow-up, and the inferred error (last response stream failed)." }
-codex_exec = { alignment = "not applicable", note = "Headless: follow-up is unobservable, so clean completion is NULL." }
-oh-my-pi = { route = "omp.run", alignment = "aligned", note = "Observes interrupt, error, and follow-up." }
-claude-code = { route = "claude.interaction", alignment = "differs", note = "Observes error and follow-up, and the inferred interrupt once the activity hooks cover the session." }
-antigravity-cli = { route = "agy.turn", alignment = "aligned", note = "Observes interrupt, error, and follow-up." }
+codex = { route = "codex.user_prompt", alignment = "aligned" }
+codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt." }
+oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
+claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
+
+[[signal]]
+id = "friction.handoff_intent"
+view = "friction"
+title = "Handoff intent"
+question = "What intent did the user express in the next prompt after a task finished?"
+unit = "tasks"
+formula = "Tasks with a labelled next prompt within 60 minutes grouped by Jev v2 `handoff_intent_next` (`approve_continue`, `nudge_finish`, `new_task`, `correct_rework`, `clarify`, etc.)."
+requires = ["session_identity", "task_boundary", "user_friction", "prompt_text"]
+[signal.support]
+codex = { route = "codex.user_prompt", alignment = "aligned" }
+codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt." }
+oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
+claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "friction.recovery"
@@ -1041,7 +1164,7 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 [[signal]]
 id = "guard.decisions"
-view = "guardrails"
+view = "verification"
 title = "Tool approval decisions"
 question = "How are tool calls approved, and by whom?"
 unit = "decisions"
@@ -1055,7 +1178,7 @@ antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI has no po
 
 [[signal]]
 id = "guard.rejections"
-view = "guardrails"
+view = "verification"
 title = "Rejected tool calls"
 question = "How often was a tool call rejected?"
 unit = "%"
@@ -1069,7 +1192,7 @@ antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI has no po
 
 [[signal]]
 id = "guard.sandbox"
-view = "guardrails"
+view = "tools"
 title = "Sandbox outcomes"
 question = "How often do sandboxed commands get denied?"
 unit = "outcomes"
@@ -1083,7 +1206,7 @@ antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI emits no 
 
 [[signal]]
 id = "guard.gate_bypass"
-view = "guardrails"
+view = "verification"
 title = "Quality-gate bypass"
 question = "How often did a command bypass a quality gate?"
 unit = "calls"
@@ -1097,7 +1220,7 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`
 
 [[signal]]
 id = "guard.command_churn"
-view = "guardrails"
+view = "verification"
 title = "Command churn"
 question = "Where do agents try ≥3 distinct commands against the same file in one task?"
 unit = "tasks"
@@ -1112,11 +1235,11 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "T
 # Caveat: Verification `command_shape` / `verification_kinds` / gate-run flag are populated from 2026-10-12 (`f563c3d`); earlier hook rows are omitted rather than read as zero.
 [[signal]]
 id = "guard.verification"
-view = "guardrails"
+view = "verification"
 title = "Verification runs"
 question = "Which verification commands run, and do they pass?"
 unit = "runs"
-formula = "Shell calls whose command contains a verification step, counted once per kind: unit test, integration or end-to-end test, smoke test, lint or format, type check, remote CI. A chained command counts toward every kind it contains and its one outcome applies to all of them; a failed chain fails every kind in it. Full local gate runs (CI or check-all scripts, `pre-commit`, `make check`) are a context flag, not a kind. Rows from before the command shape was stored are left out, not counted as no verification."
+formula = "Shell calls whose command contains a verification step, counted once per kind: `unit_test`, `integration_test` (T2), `e2e_test` (T3), `typecheck`, `lint_format`, `build`, `smoke`, `full_gate_suite` (also sets `gate_run`), and `ci_remote`. A chained command counts toward every kind it contains and its one outcome applies to all of them; a failed chain fails every kind in it. Rows from before the command shape was stored are left out, not counted as no verification."
 requires = ["tool_calls", "tool_arguments"]
 [signal.support]
 codex = { route = "codex.tool_result", alignment = "differs", note = "`x.verification_kinds` classified from the command in the projection. Outcome is the exit code when it parsed (about half of calls), else the success flag; recomputed for the rows SigNoz still retains." }
@@ -1126,7 +1249,7 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`
 
 [[signal]]
 id = "guard.verification_caught"
-view = "guardrails"
+view = "verification"
 title = "Failures caught in the task"
 question = "After a verification fails, does the same kind pass later in the task?"
 unit = "%"
@@ -1140,7 +1263,7 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "K
 
 [[signal]]
 id = "guard.policy_blocked"
-view = "guardrails"
+view = "verification"
 title = "Policy refusals"
 question = "How often does policy block a tool call?"
 unit = "calls"
@@ -1153,8 +1276,121 @@ claude-code = { alignment = "not applicable", note = "Claude Code has no jev-gua
 antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI has no jev-guard policy refusal status." }
 
 [[signal]]
+id = "verification.depth"
+view = "verification"
+title = "Verification depth"
+question = "How thoroughly were source-editing tasks verified after their last edit?"
+unit = "tasks"
+formula = "Source-editing tasks classified along `verify_depth` (`V_GREEN_FULL_GATE`, `V_GREEN_UNIT`, `V_GREEN_TYPECHECK`, `V_LINT_ONLY`, `V_CI_REMOTE`, `V_STALE`, `V_RED`, `V_NONE`) and `verified_after_last_edit`."
+requires = ["task_boundary", "tool_calls", "tool_arguments"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "differs", note = "Classified from `x.verification_kinds`, `x.gate_run`, and edit targets inside the turn window." }
+oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Classified from `tool_call` hook `verification_kinds` and `execute_tool` span status within the run trace." }
+claude-code = { route = "hook.tool_call", alignment = "differs", note = "Classified from `PreToolUse` hook `verification_kinds` and `tool_result` outcome within the interaction trace." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Classified from `agy.command.verification_kinds` and `agy.tool.targets` within the turn trace." }
+
+[[signal]]
+id = "verification.post_edit_diff"
+view = "verification"
+title = "Post-edit VCS diff check"
+question = "How often do editing tasks inspect `git diff` or `git status` after the final edit?"
+unit = "%"
+formula = "100 × editing tasks with `post_edit_vcs_diff = 1` (a `git diff` or `git status` call after `max_edit_ts`) / editing tasks."
+requires = ["task_boundary", "tool_calls", "tool_arguments"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned" }
+oh-my-pi = { route = "hook.tool_call", alignment = "aligned" }
+claude-code = { route = "hook.tool_call", alignment = "aligned" }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
+
+[[signal]]
+id = "verification.abandoned_red"
+view = "verification"
+title = "Abandoned red verification"
+question = "How often did a task stop after a failing verification without returning to green?"
+unit = "%"
+formula = "100 × tasks with `abandoned_red_verify = 1` (at least one verification call and `last_verify_passed = 0`) / tasks."
+requires = ["task_boundary", "tool_calls", "tool_arguments"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned" }
+oh-my-pi = { route = "hook.tool_call", alignment = "aligned" }
+claude-code = { route = "hook.tool_call", alignment = "aligned" }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
+
+[[signal]]
+id = "verification.hooks"
+view = "verification"
+title = "Lifecycle hook executions"
+question = "How often do lifecycle hooks run, block, fail, or add latency?"
+unit = "runs"
+formula = "From `introspection.hook_executions` (`hook_execution_complete` logs): run count, `num_blocking`, `num_non_blocking_error`, `num_cancelled`, and P50/P95 `duration_ms` by hook name and event."
+requires = ["task_boundary"]
+[signal.support]
+codex = { alignment = "not applicable", note = "Codex does not emit Claude-style `hook_execution_complete` lifecycle hook telemetry." }
+oh-my-pi = { alignment = "not applicable", note = "omp extensions do not emit Claude-style `hook_execution_complete` lifecycle hook telemetry." }
+claude-code = { route = "claude.hook_execution", alignment = "aligned", note = "`hook_execution_complete` logs emitted by Claude Code." }
+antigravity-cli = { alignment = "not applicable", note = "Antigravity CLI hooks do not emit `hook_execution_complete` lifecycle hook telemetry." }
+
+[[signal]]
+id = "instruction.loads"
+view = "instruction"
+title = "Instruction and skill loads"
+question = "Which skills, plugins, hook contexts, and instruction docs are loaded across sessions?"
+unit = "loads"
+formula = "From `introspection.instruction_loads`: skill/plugin/hook-context logs (`skill_activated`, `codex.skill_invocation`, `plugin_loaded`, context-injecting `hook_execution_complete`) plus `SKILL.md`/`AGENTS.md`/`CLAUDE.md` file reads."
+requires = ["tool_calls", "tool_arguments"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "differs", note = "Combines `codex.skill_invocation` logs and `SKILL.md`/`AGENTS.md`/`CLAUDE.md` reads from `x.targets`." }
+oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "`SKILL.md`/`AGENTS.md`/`CLAUDE.md` reads from `tool_call` hook targets." }
+claude-code = { route = "hook.tool_call", alignment = "differs", note = "Combines `skill_activated`, `plugin_loaded`, and context-injecting `hook_execution_complete` logs with `SKILL.md`/`AGENTS.md`/`CLAUDE.md` reads from `PreToolUse` hook targets." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`SKILL.md`/`AGENTS.md`/`CLAUDE.md` reads from `agy.tool.targets`." }
+
+[[signal]]
+id = "instruction.ignored"
+view = "instruction"
+title = "Ignored instruction corrections"
+question = "How often do users correct agents for ignoring explicit instructions?"
+unit = "%"
+formula = "100 × tasks whose next prompt within 60 minutes Jev v2 classifies as `correction_kind = 'ignored_instruction'` / tasks with a labelled next prompt within 60 minutes."
+requires = ["session_identity", "task_boundary", "user_friction", "prompt_text"]
+[signal.support]
+codex = { route = "codex.user_prompt", alignment = "aligned" }
+codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt." }
+oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
+claude-code = { route = "claude.user_prompt", alignment = "aligned" }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
+
+[[signal]]
+id = "cost.trace_spend"
+view = "cost"
+title = "Trace-attributed spend"
+question = "How much USD spend is attributed to tasks, buckets, models, and subagents?"
+unit = "USD"
+formula = "Σ `cost_usd` and Σ `subagent_cost_usd` from `task_diagnostics` and `daily_anchor_rollups`, preferring provider-logged cost (`cost_usd`, `pi.gen_ai.cost.estimated_usd`) and falling back to deterministic token pricing."
+requires = ["task_boundary", "model_usage"]
+[signal.support]
+codex = { route = "codex.usage", alignment = "differs", note = "Estimated from `codex.sse_event` token counts using model pricing rates, attributed to turns and untasked child threads." }
+oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Uses `pi.gen_ai.cost.estimated_usd` on chat spans when positive, falling back to token-based rates." }
+claude-code = { route = "claude.usage", alignment = "aligned", note = "Uses `cost_usd` on `api_request` logs when positive, falling back to token-based rates." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Estimated from `chat` span token counts using model pricing rates." }
+
+[[signal]]
+id = "cost.errored_spend"
+view = "cost"
+title = "Errored-task spend"
+question = "How much spend goes to tasks that end in an error?"
+unit = "USD"
+formula = "Σ `errored_cost_usd` (`cost_usd` on tasks where `errored = 1`) and its share of total trace spend."
+requires = ["task_boundary", "model_usage", "model_outcome"]
+[signal.support]
+codex = { route = "codex.usage", alignment = "differs", note = "Trace spend attributed to turns whose final `response.completed` stream errored." }
+oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Trace spend attributed to runs with an error chat stop reason." }
+claude-code = { route = "claude.usage", alignment = "aligned", note = "Trace spend attributed to interactions with an errored LLM request or `turn_failure` hook." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Trace spend attributed to turns ending with `agy.errored`." }
+
+[[signal]]
 id = "provider.calls"
-view = "provider"
+view = "models"
 title = "Model calls"
 question = "How many model calls reached a terminal state?"
 unit = "calls"
@@ -1168,7 +1404,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "`chat` sp
 
 [[signal]]
 id = "provider.error_rate"
-view = "provider"
+view = "models"
 title = "Call error rate"
 question = "What share of model calls failed?"
 unit = "%"
@@ -1182,7 +1418,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "Span erro
 
 [[signal]]
 id = "provider.stream_disconnects"
-view = "provider"
+view = "models"
 title = "Stream disconnects"
 question = "How often does a response stream break before completion?"
 unit = "calls"
@@ -1196,7 +1432,7 @@ antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI hooks do 
 
 [[signal]]
 id = "provider.latency"
-view = "provider"
+view = "models"
 title = "Model call latency"
 question = "How long does a model call take?"
 unit = "seconds"
@@ -1210,7 +1446,7 @@ antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Wall-cloc
 
 [[signal]]
 id = "provider.ttft"
-view = "provider"
+view = "models"
 title = "Time to first token"
 question = "How long until the first token arrives?"
 unit = "seconds"
@@ -1224,7 +1460,7 @@ antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI hooks and
 
 [[signal]]
 id = "provider.throughput"
-view = "provider"
+view = "models"
 title = "Output rate"
 question = "How fast are output tokens produced over full model-call duration?"
 unit = "tokens/s"
@@ -1238,7 +1474,7 @@ antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Output to
 
 [[signal]]
 id = "provider.generation_rate"
-view = "provider"
+view = "models"
 title = "Generation rate"
 question = "What is the post-TTFT token generation rate (diagnostic)?"
 unit = "tokens/s"
@@ -1252,7 +1488,7 @@ antigravity-cli = { alignment = "not emitted", note = "Requires TTFT, which Anti
 
 [[signal]]
 id = "provider.retries"
-view = "provider"
+view = "models"
 title = "Retries"
 question = "How much extra traffic do retries create?"
 unit = "attempts"
@@ -1266,7 +1502,7 @@ antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI hooks do 
 
 [[signal]]
 id = "provider.unknown_outcomes"
-view = "provider"
+view = "models"
 title = "Unknown outcomes"
 question = "How many model calls lack an explicit outcome?"
 unit = "calls"
@@ -1280,7 +1516,7 @@ antigravity-cli = { route = "agy.chat", alignment = "aligned", note = "Empty `ag
 
 [[signal]]
 id = "provider.model_conformance"
-view = "provider"
+view = "models"
 title = "Model conformance"
 question = "Did the provider serve the requested model?"
 unit = "calls"
@@ -1294,7 +1530,7 @@ antigravity-cli = { route = "agy.chat", alignment = "differs", note = "`gen_ai.r
 
 [[signal]]
 id = "provider.service_tier"
-view = "provider"
+view = "models"
 title = "Service tier"
 question = "Which billing or speed tier served each model call?"
 unit = "calls"
@@ -1308,7 +1544,7 @@ antigravity-cli = { alignment = "not emitted", note = "`agy-otel` does not emit 
 
 [[signal]]
 id = "recur.targets"
-view = "recurrence"
+view = "tools"
 title = "Recurring targets"
 question = "Which files recur across tasks?"
 unit = "tasks"
@@ -1322,7 +1558,7 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`
 
 [[signal]]
 id = "recur.signatures"
-view = "recurrence"
+view = "tools"
 title = "Recurring failure signatures"
 question = "Which failure signatures recur across tasks and days?"
 unit = "tasks"
@@ -1336,7 +1572,7 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 [[signal]]
 id = "recur.actionable"
-view = "recurrence"
+view = "tools"
 title = "Actionable repeats"
 question = "Which repeated failures cross the evidence threshold for intervention?"
 unit = "signatures"
@@ -1350,7 +1586,7 @@ antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
 
 [[signal]]
 id = "intent.labelled"
-view = "intent"
+view = "friction"
 title = "Labelled tasks"
 question = "Which share of tasks has a Jev-labelled prompt?"
 unit = "%"
@@ -1364,7 +1600,7 @@ antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`a
 
 [[signal]]
 id = "intent.task_type"
-view = "intent"
+view = "friction"
 title = "Task type"
 question = "What kind of work do users ask for?"
 unit = "tasks"
@@ -1378,11 +1614,11 @@ antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`a
 
 [[signal]]
 id = "intent.corrected"
-view = "intent"
+view = "friction"
 title = "Corrected by the next prompt"
 question = "How often does the user's next prompt correct the task's work?"
 unit = "%"
-formula = "100 × tasks whose next prompt in the session, within 10 minutes of the task's end, Jev reads as a correction (probability ≥ 0.5) with a named correction kind (not none) / tasks with a labelled next prompt or none. A direct friction signal where clean completion is a proxy."
+formula = "100 × tasks whose next prompt in the session, within 60 minutes of the task's end, Jev reads as a correction (probability ≥ 0.5) / tasks with a labelled next prompt within 60 minutes. A direct user-friction signal."
 requires = ["session_identity", "task_boundary", "user_friction", "prompt_text"]
 [signal.support]
 codex = { route = "codex.user_prompt", alignment = "aligned" }
@@ -1393,11 +1629,11 @@ antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`a
 
 [[signal]]
 id = "intent.correction_kind"
-view = "intent"
+view = "friction"
 title = "Correction kinds"
 question = "What went wrong when users corrected the agent?"
 unit = "tasks"
-formula = "Corrected tasks by Jev correction kind: ignored instruction, wrong approach, wrong scope, incomplete, incorrect result."
+formula = "Corrected tasks (next prompt within 60 minutes with correction probability ≥ 0.5) by Jev v2 correction kind: `hallucinated_claim`, `ignored_instruction`, `incomplete`, `incorrect_result`, `missed_context`, `passive_punt`, `wrong_approach`, `wrong_scope` (or `unclassified_correction` when empty/`none`)."
 requires = ["session_identity", "task_boundary", "user_friction", "prompt_text"]
 [signal.support]
 codex = { route = "codex.user_prompt", alignment = "aligned" }
@@ -1408,11 +1644,11 @@ antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`a
 
 [[signal]]
 id = "intent.frustration"
-view = "intent"
+view = "friction"
 title = "Frustrated follow-ups"
 question = "How often is the user's next prompt frustrated?"
 unit = "%"
-formula = "100 × tasks whose next prompt within 10 minutes Jev scores as frustrated / tasks with a labelled next prompt."
+formula = "100 × tasks whose next prompt within 60 minutes Jev scores as frustrated / tasks with a labelled next prompt within 60 minutes."
 requires = ["session_identity", "task_boundary", "user_friction", "prompt_text"]
 [signal.support]
 codex = { route = "codex.user_prompt", alignment = "aligned" }
@@ -1423,22 +1659,22 @@ antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`a
 
 [[signal]]
 id = "intent.effort_payoff"
-view = "intent"
+view = "friction"
 title = "Effort payoff by task type"
 question = "For which kinds of work does heavier reasoning effort reduce corrections?"
 unit = "%"
-formula = "Per task type and effort: corrected-by-next-prompt rate and clean-completion rate over labelled tasks, headless Codex exec runs excluded from both; compare efforts within one task type, never across harnesses."
+formula = "Per task type and effort: corrected-by-next-prompt rate and outcome-state breakdown over labelled tasks, headless Codex exec runs excluded; compare efforts within one task type, never across harnesses."
 requires = ["session_identity", "task_boundary", "model_identity", "user_friction", "prompt_text"]
 [signal.support]
 codex = { route = "codex.user_prompt", alignment = "aligned" }
-codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt, so neither rate applies; their labelled tasks still count in Tasks." }
+codex_exec = { alignment = "not applicable", note = "Headless one-shot runs have no next prompt, so the correction rate does not apply; their labelled tasks still count in Tasks." }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
 antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
 
 [[signal]]
 id = "intent.friction_target"
-view = "intent"
+view = "friction"
 title = "Friction target attribution"
 question = "Is user friction targeting the assistant, the environment/tooling, or external factors?"
 unit = "tasks"
@@ -1449,40 +1685,6 @@ codex = { route = "codex.user_prompt", alignment = "aligned" }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
 antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
-
-[[signal]]
-id = "intervene.findings"
-view = "interventions"
-title = "Findings and proposals"
-question = "Which findings and intervention proposals exist, and in what state?"
-unit = "records"
-formula = "Findings by state; proposals by state and tier, from the local workflow store. `facts sync` promotes each failure cluster (tool family × failure class, across harnesses) seen in ≥ 2 tasks over the last 7 Europe/London days: actionable when it meets the actionable-repeat rule (`recur.actionable`), emerging otherwise, dormant once it stops recurring. Candidates are exported in impact order."
-scope = "system"
-
-[[signal]]
-id = "intervene.post_recurrence"
-view = "interventions"
-title = "Post-intervention recurrence"
-question = "Did an applied intervention reduce what it targeted?"
-unit = "per task"
-formula = "For each applied proposal, its structured success metric: tasks with the finding's cluster per task over the evaluation window after application, against the baseline window before; validated when the ratio is at most the metric's max_ratio, inconclusive with too few tasks. `facts sync` records the verdict as an immutable proposal event."
-scope = "system"
-
-[[signal]]
-id = "intervene.tier_audit"
-view = "interventions"
-title = "Enforcement-tier audit"
-question = "Are repeats addressed at the strongest deterministic tier?"
-unit = "proposals"
-formula = "Proposals by selected tier (tool, script, skill, guidance) and approval state."
-scope = "system"
-
-[[excluded]]
-id = "intervene.rule_adherence"
-view = "interventions"
-title = "Rule adherence"
-missing = ["oh-my-pi", "codex-app-server", "codex_cli_rs", "codex_exec", "claude-code", "antigravity-cli"]
-reason = "No producer emits rule triggers. Each applied intervention is instead evaluated against its own structured success metric (Post-intervention recurrence)."
 
 [[excluded]]
 id = "pipeline.guardian_probe"

@@ -177,7 +177,6 @@ def build_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     write(orca / "config.toml", CODEX_HTTP)
     config_path = write(
         tmp_path / "config.toml",
-        f'[database]\npath = "{tmp_path / "workflow.sqlite3"}"\n'
         f"[harnesses]\nenabled = {json.dumps(list(ENABLED))}\n"
         '[hooks]\notlp_logs_endpoint = "http://127.0.0.1:4318/v1/logs"\n'
         '[labels]\nopenrouter_key_command = ["security", "find-generic-password", "-w"]\n',

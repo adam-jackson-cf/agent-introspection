@@ -88,7 +88,11 @@ def test_install_drops_the_removed_attribution_objects_after_the_refreshers() ->
 
     assert drops == sorted(drops)
     assert drops[0] == last_loader_drop + 1
-    assert facts.RETIRED_OBJECTS[-1] == "DROP TABLE IF EXISTS introspection.session_projects"
+    assert "DROP TABLE IF EXISTS introspection.session_projects" in facts.RETIRED_OBJECTS
+    assert "DROP VIEW IF EXISTS introspection.task_labels" in facts.RETIRED_OBJECTS
+    assert facts.RETIRED_OBJECTS.index(
+        "DROP VIEW IF EXISTS introspection.refresh_task_labels_recent"
+    ) < facts.RETIRED_OBJECTS.index("DROP VIEW IF EXISTS introspection.task_labels")
     assert not any("session_project" in loader.target for loader in facts.LOADERS)
 
 
@@ -155,9 +159,6 @@ def test_install_orders_tables_loaders_views_snapshots_then_registry_rows() -> N
         "DROP VIEW IF EXISTS introspection.load_spans"
     )
     assert first("CREATE VIEW introspection.task_outcomes_snapshot") < first(
-        "CREATE OR REPLACE VIEW introspection.task_labels"
-    )
-    assert first("CREATE VIEW introspection.task_labels_snapshot") < first(
         "CREATE OR REPLACE VIEW introspection.task_diagnostics"
     )
     assert statements[-1].startswith("INSERT INTO introspection.signal_exclusions")
@@ -196,7 +197,7 @@ def test_install_stops_before_the_live_store_when_a_statement_is_rejected() -> N
 
     def run(sql: str) -> str:
         ran.append(sql)
-        if re.search(r"VIEW introspection_verify_\d+_\d+\.task_labels", sql):
+        if re.search(r"VIEW introspection_verify_\d+_\d+\.task_diagnostics", sql):
             raise facts.FactsError("Unknown table expression identifier")
         return ""
 
@@ -234,20 +235,22 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
             assert int(settings["max_bytes_before_external_group_by"]) <= ceiling // 2
             assert int(settings["max_bytes_before_external_sort"]) <= ceiling // 2
             assert "grace_hash" in settings["join_algorithm"]
-    labels = next(s for s in facts.SNAPSHOTS if s.view == "task_labels")
-    waits = [s for s in facts.snapshot_statements(labels) if "DEPENDS ON" in s]
-    assert "introspection.refresh_task_outcomes_history" in waits[0]
-    assert "introspection.refresh_task_outcomes_recent" in waits[1]
+    assert "task_labels" not in {s.view for s in facts.SNAPSHOTS}
     diagnostics = next(s for s in facts.SNAPSHOTS if s.view == "task_diagnostics")
     diag_waits = [s for s in facts.snapshot_statements(diagnostics) if "DEPENDS ON" in s]
-    assert "introspection.refresh_task_labels_history" in diag_waits[0]
-    assert "introspection.refresh_task_labels_recent" in diag_waits[1]
+    assert "introspection.refresh_task_outcomes_history" in diag_waits[0]
+    assert "introspection.refresh_task_outcomes_recent" in diag_waits[1]
+    assert "introspection.refresh_task_labels_history" not in diag_waits[0]
+    assert "introspection.refresh_task_labels_recent" not in diag_waits[1]
     views = "".join(facts.view_file_statements(name)[0] for name in facts.VIEW_FILES)
     fact_views = set(re.findall(r"CREATE OR REPLACE VIEW introspection\.(\w+)\b", views))
     helpers = {
         "codex_spawn_sessions",
+        "delegation_topology",
+        "hook_executions",
         "hook_rows",
         "hook_tool_calls",
+        "instruction_loads",
         "session_buckets",
         "sidecar_judges",
     }
@@ -273,9 +276,6 @@ def test_compare_rebuilds_sources_first_and_fails_on_any_mismatch() -> None:
     assert [v for v, r in result["snapshots"].items() if not r["match"]] == ["tool_calls"]
     refreshed = [s for s in ran if s.startswith("SYSTEM REFRESH VIEW")]
     assert refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_outcomes_recent") < (
-        refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_labels_recent")
-    )
-    assert refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_labels_recent") < (
         refreshed.index("SYSTEM REFRESH VIEW introspection.refresh_task_diagnostics_recent")
     )
 
@@ -736,13 +736,6 @@ def test_projection_redacts_credentials_before_normalizing_diagnostics(template:
     assert select.find("'/(?:Users|home)/[^/ ]+|/root($|[/ ])'", position) > position
 
 
-def test_task_labels_view_reads_live_task_outcomes_for_sessions_older_than_snapshot() -> None:
-    sql = facts.view_file_statements("004_labels.sql")[0]
-
-    assert re.search(r"\bFROM\s+introspection\.task_outcomes\b", sql)
-    assert "task_outcomes_snapshot" not in sql
-
-
 def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncation() -> None:
     select = facts.render_select("select_logs.sql", "1")
     allowlist_match = re.search(r"AND event IN \((.*?)\)", select, flags=re.DOTALL)
@@ -755,6 +748,9 @@ def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncati
         "codex.sandbox_outcome",
         "codex.agent_communication",
         "codex.user_prompt",
+        "codex.skill_invocation",
+        "codex.turn_ttft",
+        "codex.startup_phase",
         "api_request",
         "tool_result",
         "tool_decision",
@@ -762,9 +758,18 @@ def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncati
         "api_retries_exhausted",
         "user_prompt",
         "compaction",
+        "skill_activated",
+        "plugin_loaded",
+        "hook_execution_start",
+        "hook_execution_complete",
+        "hook_registered",
+        "mcp_server_connection",
+        "internal_error",
         "omp.user_prompt",
         "agy.user_prompt",
     } <= allowed
+    assert "resources_string['host.name']" in select
+    assert "'x.host_name'" in select
     for excluded in (
         "",
         "api_request_body",
@@ -810,6 +815,8 @@ def test_select_spans_redacts_cwd_and_excludes_buildkit_strays() -> None:
     assert "NOT mapContains(attributes_string, 'dockerfile')" in select
     assert "NOT mapContains(attributes_string, 'buildkit.vertex')" in select
     assert "NOT startsWith(lowerUTF8(distributed_signoz_index_v3.name), 'buildkit')" in select
+    assert "resource.`host.name`" in select
+    assert "'x.host_name'" in select
 
 
 def test_usage_events_projects_ttl_service_tier_and_logged_cost_columns() -> None:
@@ -867,6 +874,80 @@ def test_sidecar_judges_and_session_buckets_views_cover_required_sources() -> No
     # direct_votes must be referenced only once (via sid_peers propagation), not twice.
     assert buckets.count("FROM direct_votes") == 1
     assert "JOIN direct_votes" not in buckets
+
+
+def test_host_name_and_v2_helper_views_in_003_views() -> None:
+    for view_name in ("usage_events", "model_calls", "tool_calls", "user_signals"):
+        view = _view_sql("003_views.sql", view_name)
+        assert "AS host_name" in view or "host_name" in view
+        assert "attrs_string['x.host_name']" in view
+    assert "toLowCardinality(host)" in _view_sql("003_views.sql", "user_signals")
+    assert "anyIf(host, host != '') AS hc_host" in _view_sql("003_views.sql", "hook_tool_calls")
+
+    instr = _view_sql("003_views.sql", "instruction_loads")
+    for col in (
+        "harness",
+        "session_id",
+        "trace_id",
+        "ts",
+        "project_bucket",
+        "bucket_class",
+        "load_kind",
+        "target_name",
+        "context_chars",
+    ):
+        assert f"AS {col}" in instr
+    for token in (
+        "'skill_activated'",
+        "'codex.skill_invocation'",
+        "'plugin_loaded'",
+        "'hook_execution_complete'",
+        "SKILL|AGENTS|CLAUDE",
+        "attrs_string['skill']",
+        "references/.*\\\\.md$",
+        "'reference_doc'",
+    ):
+        assert token in instr
+
+    hooks_v = _view_sql("003_views.sql", "hook_executions")
+    for col in (
+        "harness",
+        "session_id",
+        "trace_id",
+        "ts",
+        "project_bucket",
+        "bucket_class",
+        "hook_name",
+        "hook_event",
+        "duration_ms",
+        "num_blocking",
+        "num_non_blocking_error",
+        "num_cancelled",
+        "additional_context_chars",
+        "system_message_chars",
+    ):
+        assert f"AS {col}" in hooks_v
+    assert "attrs_number['total_duration_ms']" in hooks_v
+    assert "attrs_number['duration_ms']" in hooks_v
+    assert "toFloat64OrNull(attrs_string['total_duration_ms'])" in hooks_v
+    assert "toFloat64OrNull(attrs_string['duration_ms'])" in hooks_v
+
+    deleg = _view_sql("003_views.sql", "delegation_topology")
+    for col in (
+        "harness",
+        "session_id",
+        "project_bucket",
+        "bucket_class",
+        "delegation_calls",
+        "spawned_child_sessions",
+        "max_depth",
+        "subagent_cost_usd",
+    ):
+        assert f"AS {col}" in deleg
+    assert "introspection.codex_spawn_sessions" in deleg
+    assert "name LIKE 'handoff %'" in deleg
+    assert "event_type = 'subagent_start'" in deleg
+    assert "FROM claude_hook_del_agg" in deleg
 
 
 def test_task_outcomes_restricts_root_model_effort_and_service_tier_to_non_subagents() -> None:
@@ -1493,11 +1574,14 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
         result = classify.run(scoped_run, key=lambda: "k", post=fake_post)
         assert (result["pending"], result["labelled"], result["failed"]) == (2, 2, 0)
 
+        for view in ("usage_events", "task_outcomes", "tool_calls", "model_calls"):
+            run(f"INSERT INTO {db}.{view}_recent SELECT * FROM {db}.{view}")
+
         labels = _json_rows(
             run,
             f"SELECT harness, session_id, task_id, task_type, labelled, corrected_next, "
             f"correction_kind_next, friction_target, friction_target_next "
-            f"FROM {db}.task_labels ORDER BY start_ts",
+            f"FROM {db}.task_diagnostics ORDER BY start_ts",
         )
         assert labels == [
             {

@@ -1,9 +1,7 @@
 import type { ViewSpec } from "./routes";
-import Guardrails from "./views/Guardrails";
-import Intent from "./views/Intent";
-import Interventions from "./views/Interventions";
-import Provider from "./views/Provider";
-import Recurrence from "./views/Recurrence";
+import { Friction } from "./views/Friction";
+import Instruction from "./views/Instruction";
+import Tools from "./views/Tools";
 import Verification from "./views/Verification";
 
 export const OUTCOME_VIEWS: ViewSpec[] = [
@@ -11,46 +9,28 @@ export const OUTCOME_VIEWS: ViewSpec[] = [
     id: "verification",
     title: "Verification",
     question:
-      "How often do source-editing tasks verify before finishing, check diffs, or abandon red checks?",
+      "How often do source-editing tasks verify before finishing, check diffs, trigger guardrails, or abandon red checks?",
     component: Verification,
   },
   {
-    id: "guardrails",
-    title: "Verification and guardrails",
+    id: "instruction",
+    title: "Instruction",
     question:
-      "How often do approvals block tool calls, and how often are quality gates bypassed?",
-    component: Guardrails,
+      "Which skills, hooks, and instruction files are loaded, and how often do agents ignore instructions or miss context?",
+    component: Instruction,
   },
   {
-    id: "provider",
-    title: "Provider",
-    question: "Are model calls failing, slow, or retried?",
-    component: Provider,
+    id: "tools",
+    title: "Tools",
+    question:
+      "Which tools, error categories, repeated calls, and workspace environments drive failures and recovery overhead?",
+    component: Tools,
   },
   {
-    id: "recurrence",
-    title: "Recurring failures",
+    id: "friction",
+    title: "Friction",
     question:
-      "Which files and failures recur across tasks, and which cross the threshold for intervention?",
-    component: Recurrence,
-  },
-  {
-    id: "intent",
-    title: "Requests and corrections",
-    question:
-      "What kind of work do users ask for, and how often does their next prompt correct the agent?",
-    component: Intent,
-  },
-  {
-    id: "interventions",
-    title: "Findings and fixes",
-    question:
-      "Which findings became interventions, and did applied interventions reduce what they targeted?",
-    questionWithout: {
-      feature: "intervention_outcomes",
-      question:
-        "Which findings became interventions, and in what state are they?",
-    },
-    component: Interventions,
+      "How often do users correct, interrupt, steer, or express frustration with tasks, and what handoff intents follow?",
+    component: Friction,
   },
 ];

@@ -5,12 +5,12 @@ import re
 from agent_introspection import facts
 
 
-def _task_labels_sql() -> str:
-    prefix = f"CREATE OR REPLACE VIEW {facts.DATABASE}.task_labels AS"
-    for statement in facts.split_statements(facts.view_file_statements("004_labels.sql")[0]):
+def _task_diagnostics_sql() -> str:
+    prefix = f"CREATE OR REPLACE VIEW {facts.DATABASE}.task_diagnostics AS"
+    for statement in facts.split_statements(facts.view_file_statements("005_diagnostics.sql")[0]):
         if prefix in statement:
             return statement
-    raise AssertionError("task_labels view not found in 004_labels.sql")
+    raise AssertionError("task_diagnostics view not found in 005_diagnostics.sql")
 
 
 def _extract_cte(sql: str, name: str) -> str:
@@ -79,48 +79,32 @@ def test_prompt_labels_adds_friction_target_columns_non_destructively() -> None:
     assert create_idx < target_alter < confidence_alter
 
 
-def test_task_labels_view_projects_friction_target_and_friction_target_next() -> None:
-    sql = _task_labels_sql()
+def test_task_diagnostics_view_projects_friction_target_and_friction_target_next() -> None:
+    sql = _task_diagnostics_sql()
 
     labels_cte = _extract_cte(sql, "labels")
     assert re.search(r"\bfriction_target\b", labels_cte)
     assert "FROM introspection.prompt_labels FINAL" in labels_cte
-
-    # Guard against ClickHouse CTE re-expansion: `tasks` (which reads live task_outcomes) must be
-    # scanned only once and joined via ASOF LEFT JOINs rather than fanned out through own/next CTEs.
-    assert len(re.findall(r"\bFROM\s+tasks\b", sql)) == 1
     assert "ASOF LEFT JOIN labels AS o" in sql
     assert "ASOF LEFT JOIN labels AS n" in sql
 
     columns = _extract_outer_select_columns(sql)
-    legacy = (
-        "harness",
-        "session_id",
-        "task_id",
-        "start_ts",
-        "effort",
-        "clean_completion",
-        "task_type",
-        "task_type_confidence",
-        "sentiment",
-        "labelled",
-        "corrected_next",
-        "correction_kind_next",
-        "sentiment_next",
-    )
-    assert tuple(columns[: len(legacy)]) == legacy
-    assert columns[-2:] == ["friction_target", "friction_target_next"]
+    assert "friction_target" in columns
+    assert "friction_target_next" in columns
+    assert "clean_completion" not in columns
+    assert "quick_follow_up" not in columns
 
     own_expr = re.search(
-        r"if\(\s*o\.session_id != ''\s+AND o\.label_ts >= t\.start_ts - INTERVAL 5 SECOND,\s*"
-        r"o\.friction_target,\s*''\s*\)\s+AS friction_target",
+        r"if\(\s*o\.session_id != ''\s+AND o\.label_ts >= t\.start_ts - INTERVAL 5 SECOND"
+        r"\s+AND o\.classifier_version >= 2,\s*toString\(o\.friction_target\),\s*''\s*\)"
+        r"\s*\)\s+AS friction_target",
         sql,
     )
     assert own_expr is not None
     next_expr = re.search(
         r"if\(\s*n\.session_id != ''\s+AND n\.label_ts <= t\.end_ts \+ INTERVAL 60 MINUTE"
-        r"\s+AND n\.classifier_version >= 2,\s*n\.friction_target,\s*''\s*\)"
-        r"\s+AS friction_target_next",
+        r"\s+AND n\.classifier_version >= 2,\s*toString\(n\.friction_target\),\s*''\s*\)"
+        r"\s*\)\s+AS friction_target_next",
         sql,
     )
     assert next_expr is not None

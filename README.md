@@ -10,11 +10,11 @@ from one CLI, and find where they fail and where you lose time.**
 ![Platform](https://img.shields.io/badge/platform-local%20self--hosted%20SigNoz-purple.svg?style=flat-square)
 
 Everything runs on your own desktop: your agents send telemetry to a SigNoz on the same
-machine, and Agent Introspection turns it into sanitized facts. The
-`agent-introspection` CLI returns every dashboard view as JSON, so you or an agent can
-find recurring failures and user friction without a browser. A local dashboard shows
-the same views. A fix cycle that drafts and evaluates improvement proposals also
-exists, but it is not the focus, and it never applies a proposal for you.
+machine, and Agent Introspection turns it into sanitized Facts v2 views and daily anchor
+rollups. The `agent-introspection` CLI returns every diagnostic view and longitudinal
+theme report as JSON (`diagnose`), so you or an agent can pinpoint recurring failures,
+verification gaps, and user friction without a browser. A local 9-view dashboard shows
+the same views interactively.
 
 ## Quick Install
 
@@ -70,22 +70,23 @@ It collects the same signals from every agent harness on the machine, so one per
 compare model usage and agent process across them and find what goes wrong.
 
 ```text
-harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──> CLI (JSON) and dashboard
-(Claude Code,       (local)          (sanitized,   │
- Codex, omp)                          ClickHouse)  └──> findings (recurring failures)
+harnesses ──OTLP──> SigNoz ──sync──> facts store (Facts v2) ──┬──> 9-view dashboard
+(Claude Code,       (local)          (sanitized ClickHouse     │
+ Codex, omp,                          snapshots & rollups)     └──> diagnose CLI (JSON)
+ Antigravity)
 ```
 
-- `src/agent_introspection/`: the `agent-introspection` CLI, the ClickHouse fact views
-  and signal registry (`facts_sql/`), and one profile per producer
-  (`harness_profiles/`).
-- `dashboard/`: a Bun + React app of question-led views over the facts, from KPIs down
-  to single sessions.
-- Workflow store: a SQLite file of findings, proposals, and their immutable history.
+- `src/agent_introspection/`: the `agent-introspection` CLI, ClickHouse Facts v2 views,
+  daily anchor rollups, and signal registry (`facts_sql/`), Diagnosis v2 theme extractors
+  (`analysis/`), and one profile per producer (`harness_profiles/`).
+- `dashboard/`: a Bun + React 9-view dashboard (`Overview`, `Verification`,
+  `Instruction`, `Tools`, `Models`, `Context`, `Friction`, `Cost`, `Pipeline`, plus
+  `Glossary` and `Session` drill-downs) over the Facts v2 snapshots and rollups.
 - `.agents/skills/`: skills that let a coding agent run the system:
   - [`introspection-onboarding`](.agents/skills/introspection-onboarding/SKILL.md):
     install, connect harnesses, assess new producers, add machines.
   - [`introspection-health`](.agents/skills/introspection-health/SKILL.md): check
-    health before changes and before trusting findings or figures.
+    health before changes and before trusting diagnostic reports or dashboard figures.
 
 ## Core Concepts
 
@@ -101,12 +102,14 @@ harnesses ──OTLP──> SigNoz ──sync──> facts store ──┬──
   capabilities it has.
 - **Parity rule**: a signal is shown only if every enabled harness reaches it.
 - **Activity hooks**: small hooks that record what a harness's own telemetry misses.
-- **Prompt labels**: per-prompt task type, correction kind, and sentiment, classified
-  by Jev; only the labels are stored.
-- **Finding**: a recurring problem the facts prove, such as one failure class across
-  several tasks.
-- **Proposal**: in the fix cycle, one intervention for a finding. You approve or reject
-  it, and it is evaluated after you apply it.
+- **Prompt labels (Jev v2)**: per-prompt structured judgments (task type, correction kind,
+  friction target, proactive gap, handoff intent, and 0–2 specificity, complexity, and
+  rework severity scores) classified by Jev; only the labels are stored.
+- **Project bucket & bucket class**: canonical repository/workspace key and nine-tier
+  activity class separating clean interactive engineering work from automated or noisy
+  traffic.
+- **Diagnosis v2 (`diagnose`)**: longitudinal theme analysis comparing recent 14-day
+  windows against prior 42-day baselines across telemetry and repository quality themes.
 
 ## Go Deeper
 

@@ -259,7 +259,12 @@ describe("Panel error state", () => {
 describe("ViewLink", () => {
   const link = (
     filters: Filters,
-    destination: "tools" | "verification" | "cost" | "overview" = "tools",
+    destination:
+      | "tools"
+      | "verification"
+      | "cost"
+      | "overview"
+      | "pipeline" = "tools",
   ) =>
     renderToStaticMarkup(
       <ViewContext.Provider
@@ -281,7 +286,7 @@ describe("ViewLink", () => {
     expect(html).toContain("Open tools");
   });
 
-  test("clamps long-range presets to 90d when linking to non-rollup views while keeping them on cost and overview", () => {
+  test("clamps long-range presets to 90d when linking to pipeline while keeping them on analytical views", () => {
     const long180 = {
       ...lastDays(180),
       range: 180,
@@ -292,11 +297,15 @@ describe("ViewLink", () => {
       range: ALL_TIME_DAYS,
       harness: "" as const,
     };
+    expect(link(long180, "pipeline")).toContain(
+      'href="/pipeline?range=90&amp;harness=oh-my-pi"',
+    );
+    expect(link(allTime, "pipeline")).toContain('href="/pipeline?range=90"');
     expect(link(long180, "tools")).toContain(
-      'href="/tools?range=90&amp;harness=oh-my-pi"',
+      'href="/tools?range=180&amp;harness=oh-my-pi"',
     );
     expect(link(allTime, "verification")).toContain(
-      'href="/verification?range=90"',
+      'href="/verification?range=all"',
     );
     expect(link(long180, "cost")).toContain(
       'href="/cost?range=180&amp;harness=oh-my-pi"',

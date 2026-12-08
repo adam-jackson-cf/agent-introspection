@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
@@ -16,7 +15,6 @@ DEFAULT_OTLP_ENDPOINT: Final = f"http://127.0.0.1:{OTLP_HTTP_PORT}"
 DEFAULT_CLICKHOUSE_URL: Final = "http://127.0.0.1:8123"
 DEFAULT_HARNESSES: Final = ("claude-code", "codex")
 DEFAULT_DASHBOARD_PORT: Final = 4173
-DEFAULT_DRAFTING_MODEL: Final = "gpt-5.4"
 MAX_PORT: Final = 65_535
 
 
@@ -24,18 +22,8 @@ class ConfigurationError(ValueError):
     pass
 
 
-def default_database_path() -> Path:
-    return Path("~/.local/share/agent-introspection/introspection.sqlite3").expanduser()
-
-
 def default_config_path() -> Path:
     return Path("~/.config/agent-introspection/config.toml").expanduser()
-
-
-@dataclass(frozen=True, slots=True)
-class DatabaseConfig:
-    path: Path = field(default_factory=default_database_path)
-    busy_timeout_ms: int = 5_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,11 +38,6 @@ class SigNozConfig:
 @dataclass(frozen=True, slots=True)
 class DashboardConfig:
     port: int = DEFAULT_DASHBOARD_PORT
-
-
-@dataclass(frozen=True, slots=True)
-class DraftingConfig:
-    model: str = DEFAULT_DRAFTING_MODEL
 
 
 class MachineRole(StrEnum):
@@ -74,15 +57,12 @@ class MachineConfig:
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:
-    database: DatabaseConfig = field(default_factory=DatabaseConfig)
     signoz: SigNozConfig = SigNozConfig()
     machine: MachineConfig = MachineConfig()
     dashboard: DashboardConfig = DashboardConfig()
-    drafting: DraftingConfig = DraftingConfig()
     harnesses_enabled: tuple[str, ...] = DEFAULT_HARNESSES
     hooks_otlp_logs_endpoint: str | None = None
     labels_openrouter_key_command: tuple[str, ...] | None = None
-    experimental_intervention_outcomes: bool = False
 
     @property
     def collector_endpoint(self) -> str | None:
@@ -98,24 +78,19 @@ class AppConfig:
 
 
 _ROOT_KEYS = frozenset({
-    "database",
     "signoz",
     "harnesses",
     "hooks",
     "labels",
     "machine",
     "dashboard",
-    "drafting",
-    "experimental",
 })
-_EXPERIMENTAL_KEYS = frozenset({"intervention_outcomes"})
+_IGNORED_RETIRED_TABLES = frozenset({"database", "drafting", "experimental"})
 _MACHINE_KEYS = frozenset({"role", "export_endpoint"})
 _DASHBOARD_KEYS = frozenset({"port"})
-_DRAFTING_KEYS = frozenset({"model"})
 _HOOKS_KEYS = frozenset({"otlp_logs_endpoint"})
 _LABELS_KEYS = frozenset({"openrouter_key_command"})
 _HARNESSES_KEYS = frozenset({"enabled"})
-_DATABASE_KEYS = frozenset({"path", "busy_timeout_ms"})
 _SIGNOZ_KEYS = frozenset({
     "clickhouse_url",
     "clickhouse_user",
@@ -143,19 +118,6 @@ _RETIRED_KEYS = {
 }
 
 
-def _expand_path(value: object, *, field: str) -> Path:
-    if not isinstance(value, str) or not value.strip():
-        raise ConfigurationError(f"{field} must be a non-empty string")
-    expanded = os.path.expandvars(os.path.expanduser(value))
-    return Path(expanded).resolve(strict=False)
-
-
-def _positive_int(value: object, *, field: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ConfigurationError(f"{field} must be a positive integer")
-    return value
-
-
 def _port(value: object, *, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_PORT:
         raise ConfigurationError(f"{field} must be a TCP port from 1 to {MAX_PORT}")
@@ -165,27 +127,6 @@ def _port(value: object, *, field: str) -> int:
 def _non_empty_string(value: object, *, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigurationError(f"{field} must be a non-empty string")
-    return value
-
-
-def is_valid_model_name(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(value)
-        and not any(char.isspace() for char in value)
-        and not value.startswith("-")
-    )
-
-
-def _model_name(value: object, *, field: str) -> str:
-    if not isinstance(value, str) or not is_valid_model_name(value):
-        raise ConfigurationError(f"{field} must be a valid model name without whitespace")
-    return value
-
-
-def _bool(value: object, *, field: str) -> bool:
-    if not isinstance(value, bool):
-        raise ConfigurationError(f"{field} must be true or false")
     return value
 
 
@@ -364,11 +305,9 @@ def _reject_unknown(actual: set[str], allowed: frozenset[str], *, location: str)
 
 
 def parse_config(data: dict[str, Any]) -> AppConfig:
-    _reject_unknown(set(data), _ROOT_KEYS, location="configuration")
-    database = _table(data, "database")
+    _reject_unknown(set(data), _ROOT_KEYS | _IGNORED_RETIRED_TABLES, location="configuration")
     signoz = _table(data, "signoz")
     harnesses = _table(data, "harnesses")
-    _reject_unknown(set(database), _DATABASE_KEYS, location="database")
     _reject_unknown(set(signoz), _SIGNOZ_KEYS, location="signoz")
     _reject_unknown(set(harnesses), _HARNESSES_KEYS, location="harnesses")
     hooks = _table(data, "hooks")
@@ -379,24 +318,8 @@ def parse_config(data: dict[str, Any]) -> AppConfig:
     _reject_unknown(set(machine), _MACHINE_KEYS, location="machine")
     dashboard = _table(data, "dashboard")
     _reject_unknown(set(dashboard), _DASHBOARD_KEYS, location="dashboard")
-    drafting = _table(data, "drafting")
-    _reject_unknown(set(drafting), _DRAFTING_KEYS, location="drafting")
-    experimental = _table(data, "experimental")
-    _reject_unknown(set(experimental), _EXPERIMENTAL_KEYS, location="experimental")
     defaults = AppConfig()
     return AppConfig(
-        database=DatabaseConfig(
-            path=(
-                _expand_path(database["path"], field="database.path")
-                if "path" in database
-                else defaults.database.path
-            ),
-            busy_timeout_ms=(
-                _positive_int(database["busy_timeout_ms"], field="database.busy_timeout_ms")
-                if "busy_timeout_ms" in database
-                else defaults.database.busy_timeout_ms
-            ),
-        ),
         signoz=_signoz(signoz),
         machine=_machine(machine),
         dashboard=DashboardConfig(
@@ -404,13 +327,6 @@ def parse_config(data: dict[str, Any]) -> AppConfig:
                 _port(dashboard["port"], field="dashboard.port")
                 if "port" in dashboard
                 else defaults.dashboard.port
-            )
-        ),
-        drafting=DraftingConfig(
-            model=(
-                _model_name(drafting["model"], field="drafting.model")
-                if "model" in drafting
-                else defaults.drafting.model
             )
         ),
         harnesses_enabled=_enabled_harnesses(harnesses),
@@ -423,14 +339,6 @@ def parse_config(data: dict[str, Any]) -> AppConfig:
             _argv(labels["openrouter_key_command"], field="labels.openrouter_key_command")
             if "openrouter_key_command" in labels
             else None
-        ),
-        experimental_intervention_outcomes=(
-            _bool(
-                experimental["intervention_outcomes"],
-                field="experimental.intervention_outcomes",
-            )
-            if "intervention_outcomes" in experimental
-            else False
         ),
     )
 

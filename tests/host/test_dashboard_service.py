@@ -13,7 +13,6 @@ from agent_introspection.config import (
     AppConfig,
     ConfigurationError,
     DashboardConfig,
-    DatabaseConfig,
     MachineConfig,
     MachineRole,
     SigNozConfig,
@@ -75,7 +74,6 @@ def test_install_builds_in_the_checkout_then_starts_a_kept_alive_launchd_agent(
     assert agent["KeepAlive"] is True
     assert agent["EnvironmentVariables"] == {
         "PATH": "/opt/bun/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        "INTROSPECTION_WORKFLOW_DB": str(AppConfig().database.path),
         "AGENT_INTROSPECTION_CONFIG": str(config),
     }
     assert recorder.scheduler == [
@@ -103,7 +101,6 @@ def test_install_reports_the_configured_port(recorder: Recorder) -> None:
 def test_install_restarts_a_systemd_user_service(recorder: Recorder) -> None:
     settings = AppConfig(
         signoz=SigNozConfig(clickhouse_user="reader"),
-        database=DatabaseConfig(path=Path("/srv/ai/workflow.sqlite3")),
     )
 
     dashboard_service.install(
@@ -112,7 +109,7 @@ def test_install_restarts_a_systemd_user_service(recorder: Recorder) -> None:
 
     unit = dashboard_service.service_file().read_text()
     assert f"WorkingDirectory={REPO / 'dashboard'}\n" in unit
-    assert 'Environment="INTROSPECTION_WORKFLOW_DB=/srv/ai/workflow.sqlite3"\n' in unit
+    assert "INTROSPECTION_WORKFLOW_DB" not in unit
     assert 'Environment="INTROSPECTION_CLICKHOUSE_USER=reader"\n' in unit
     assert f'ExecStart="{BUN}" server.ts\n' in unit
     assert "Restart=on-failure\n" in unit

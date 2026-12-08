@@ -20,47 +20,60 @@ describe("refreshers feeding a view", () => {
       stale: 0,
     },
     {
-      view: "refresh_task_outcomes_history",
+      view: "refresh_model_calls_history",
       as_of: "2026-09-29 03:00:00",
       stale: 1,
     },
   ];
 
   test("a failed history refresher marks only the views that read its snapshot", () => {
-    expect(viewScope("cache")).toContain("refresh_usage_events_recent");
-    expect(viewScope("cache")).toContain("refresh_task_diagnostics_history");
-    expect(viewScope("cache")).not.toContain("refresh_task_outcomes_history");
-    expect(asOfFor(rows, viewScope("cache"))).toMatchObject({
+    expect(viewScope("context")).toContain("refresh_usage_events_recent");
+    expect(viewScope("context")).toContain("refresh_task_diagnostics_history");
+    expect(viewScope("context")).not.toContain("refresh_model_calls_history");
+    expect(asOfFor(rows, viewScope("context"))).toMatchObject({
       stale: false,
       historyStale: false,
       failing: [],
     });
-    expect(viewScope("guardrails")).toContain("refresh_tool_calls_history");
-    expect(viewScope("guardrails")).toContain("refresh_tool_calls_recent");
+    expect(viewScope("verification")).toContain("refresh_tool_calls_history");
+    expect(viewScope("verification")).toContain("refresh_tool_calls_recent");
     expect(viewScope("friction")).toEqual(
       expect.arrayContaining([
-        "refresh_task_labels_history",
-        "refresh_tool_calls_history",
+        "refresh_daily_anchor_rollups_today",
+        "refresh_daily_anchor_rollups_history",
+        "refresh_task_diagnostics_history",
       ]),
     );
-    expect(viewScope("effort")).toContain("refresh_task_outcomes_history");
-    expect(asOfFor(rows, viewScope("effort"))).toMatchObject({
+    expect(viewScope("friction")).not.toContain("refresh_task_labels_history");
+    expect(viewScope("models")).toContain("refresh_model_calls_history");
+    expect(asOfFor(rows, viewScope("models"))).toMatchObject({
       stale: false,
       historyStale: true,
-      failing: ["refresh_task_outcomes_history"],
+      failing: ["refresh_model_calls_history"],
     });
     expect(asOfFor(rows, null)).toMatchObject({
       historyStale: true,
-      failing: ["refresh_task_outcomes_history"],
+      failing: ["refresh_model_calls_history"],
     });
   });
 
-  test("windows past the snapshot horizon depend on the minute loaders only", () => {
-    expect(refreshersFor(VIEW_QUERIES.effort!, false)).toEqual([
+  test("models tracks model_call_attempts snapshot refreshers for provider retries", () => {
+    expect(viewScope("models")).toEqual(
+      expect.arrayContaining([
+        "refresh_model_call_attempts_recent",
+        "refresh_model_call_attempts_history",
+      ]),
+    );
+  });
+
+  test("windows past the snapshot horizon depend on the minute and rollup loaders only", () => {
+    expect(refreshersFor(VIEW_QUERIES.models, false)).toEqual([
       "load_spans",
       "sweep_spans",
       "load_logs",
       "sweep_logs",
+      "refresh_daily_anchor_rollups_today",
+      "refresh_daily_anchor_rollups_history",
     ]);
   });
 
@@ -118,17 +131,26 @@ describe("refreshers feeding a view", () => {
     expect(asOfFor(withSweeps, ["sweep_spans"])).toBeNull();
   });
 
-  test("rollup and diagnostics v2 views track their rollup and task_diagnostics refreshers", () => {
-    expect(viewScope("overview")).toEqual(
-      expect.arrayContaining([
-        "refresh_daily_anchor_rollups_today",
-        "refresh_daily_anchor_rollups_history",
-      ]),
-    );
+  test("all analytical rollup views track their rollup and snapshot refreshers", () => {
+    for (const view of [
+      "overview",
+      "verification",
+      "instruction",
+      "tools",
+      "models",
+      "context",
+      "friction",
+      "cost",
+    ] as const) {
+      expect(viewScope(view)).toEqual(
+        expect.arrayContaining([
+          "refresh_daily_anchor_rollups_today",
+          "refresh_daily_anchor_rollups_history",
+        ]),
+      );
+    }
     expect(viewScope("cost")).toEqual(
       expect.arrayContaining([
-        "refresh_daily_anchor_rollups_today",
-        "refresh_daily_anchor_rollups_history",
         "refresh_task_diagnostics_recent",
         "refresh_task_diagnostics_history",
       ]),
@@ -139,6 +161,8 @@ describe("refreshers feeding a view", () => {
         "refresh_task_diagnostics_history",
         "refresh_tool_calls_recent",
         "refresh_tool_calls_history",
+        "refresh_user_signals_recent",
+        "refresh_user_signals_history",
       ]),
     );
   });

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-import math
 import re
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -11,13 +9,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from agent_introspection import facts, project_buckets
+from agent_introspection.analysis import _sql
 from agent_introspection.analysis.git_extract import _run_git
 
 MANIFEST_VERSION: Final = 1
 PRIMARY_WINDOW: Final = "recent_14d_vs_prior_42d"
 SENSITIVITY_WINDOW: Final = "recent_30d_vs_prior_60d"
 _COMMIT_MARKER: Final = "@@AE18_COMMIT@@"
-_DB_IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SKIP_SEARCH_DIRS: Final[frozenset[str]] = frozenset({
     ".git",
     ".mypy_cache",
@@ -48,13 +46,17 @@ GATE_NAMES: Final[tuple[str, ...]] = (
     "tests",
 )
 
-_EXCLUDED_CLASS_REASONS: Final[dict[str, str]] = {
+_EXCLUDED_CLASS_REASON_TEXT: Final[dict[str, str]] = {
     "eval_sandbox": "synthetic evaluation sandbox",
     "automated_bot": "automated or scheduled bot workload",
     "scratch_tmp": "ephemeral scratch or tmp workspace",
     "personal_chat": "non-engineering personal chat or maintenance",
     "system_memory": "automated system memory consolidation",
     "unattributed": "unattributed tasks with no repository path",
+}
+_EXCLUDED_CLASS_REASONS: Final[dict[str, str]] = {
+    cls: _EXCLUDED_CLASS_REASON_TEXT.get(cls, f"excluded bucket class: {cls}")
+    for cls in _sql.NON_INTERACTIVE_BUCKET_CLASSES
 }
 
 _LANGUAGE_BY_SUFFIX: Final[dict[str, str]] = {
@@ -690,32 +692,6 @@ def extract_ae18_timeline(
     return (snapshots, _extract_changepoints(records))
 
 
-def _validate_db(database: str) -> str:
-    if not _DB_IDENTIFIER.fullmatch(database):
-        raise ValueError(f"invalid database identifier: {database!r}")
-    return database
-
-
-def _as_int(value: Any) -> int:
-    if value is None or value == "":
-        return 0
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return 0
-    return round(numeric) if math.isfinite(numeric) else 0
-
-
-def _as_float(value: Any) -> float:
-    if value is None or value == "":
-        return 0.0
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return 0.0
-    return round(numeric, 4) if math.isfinite(numeric) else 0.0
-
-
 def _normalize_inventory_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     bucket = str(raw.get("project_bucket") or "").strip() or "unattributed"
     raw_class = str(raw.get("bucket_class") or "").strip()
@@ -729,10 +705,10 @@ def _normalize_inventory_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "project_bucket": bucket,
         "bucket_class": bucket_class,
-        "tasks": _as_int(raw.get("tasks")),
-        "source_edit_tasks": _as_int(raw.get("source_edit_tasks")),
-        "verify_calls": _as_int(raw.get("verify_calls")),
-        "cost_usd": _as_float(raw.get("cost_usd")),
+        "tasks": _sql.as_int(raw.get("tasks")),
+        "source_edit_tasks": _sql.as_int(raw.get("source_edit_tasks")),
+        "verify_calls": _sql.as_int(raw.get("verify_calls")),
+        "cost_usd": round(_sql.as_float(raw.get("cost_usd")), 4),
         "harnesses": harnesses,
         "min_date": str(raw.get("min_date") or ""),
         "max_date": str(raw.get("max_date") or ""),
@@ -745,9 +721,9 @@ def query_bucket_inventory(
     days: int | None = None,
     database: str = facts.DATABASE,
 ) -> list[dict[str, Any]]:
-    db = _validate_db(database)
-    if days is not None and days < 1:
-        raise ValueError(f"days must be >= 1, got {days}")
+    db = _sql.validate_db(database)
+    if days is not None:
+        _sql.validate_positive("days", days)
     where_clause = f"WHERE start_ts >= now64(9) - INTERVAL {days} DAY\n" if days is not None else ""
     sql = (
         "SELECT\n"
@@ -766,12 +742,7 @@ def query_bucket_inventory(
         "ORDER BY tasks DESC, project_bucket ASC\n"
         "FORMAT JSONEachRow"
     )
-    raw_output = run(sql)
-    rows = [
-        _normalize_inventory_row(json.loads(line))
-        for line in raw_output.splitlines()
-        if line.strip()
-    ]
+    rows = [_normalize_inventory_row(raw) for raw in _sql.query_rows(run, sql)]
     rows.sort(key=lambda row: (-int(row["tasks"]), str(row["project_bucket"])))
     return rows
 

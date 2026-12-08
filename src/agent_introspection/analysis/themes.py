@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import statistics
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -27,21 +26,18 @@ from agent_introspection.analysis.theme_builders import (
     sanitize_text,
     sanitize_value as _sanitize_value,
 )
+from agent_introspection.analysis.trends import (
+    DEFAULT_PRIOR_DAYS as DEFAULT_BASELINE_DAYS,
+    DEFAULT_RECENT_DAYS as DEFAULT_RECENT_DAYS,
+    MIN_TREND_ACTIVE_DAYS as MIN_ACTIVE_DAYS,
+    MIN_TREND_TASKS as MIN_TOTAL_TASKS,
+    NOT_APPLICABLE_ROUTE,
+    PRIORITY_ROUTES as PRIORITY_ROUTES,
+    TREND_STATES as TREND_STATES,
+)
 
 THEME_PACKET_SCHEMA_VERSION: Final[str] = "1.0"
-MIN_ACTIVE_DAYS: Final[int] = 14
-MIN_TOTAL_TASKS: Final[int] = 20
-DEFAULT_RECENT_DAYS: Final[int] = 14
-DEFAULT_BASELINE_DAYS: Final[int] = 42
-
-TREND_PRIORITY_ROUTES: Final[dict[str, str]] = {
-    "improving_resolved": "replicate_lever_no_fix",
-    "improving_partial": "verify_rollout_or_plateau",
-    "persistent_flat": "active_intervention_target",
-    "worsening_emerging": "urgent_active_regression",
-    "episodic_spike": "incident_regression_guard",
-    "insufficient_history": "monitor_collect_history",
-}
+TREND_PRIORITY_ROUTES: Final[dict[str, str]] = PRIORITY_ROUTES
 
 _TIER_BY_CLASS: Final[dict[str, str]] = {
     "code_repo": "A",
@@ -288,9 +284,7 @@ def _coerce_bucket(raw: BucketData | Mapping[str, Any]) -> BucketData:
             jev_candidates=raw.get("jev_candidates", {}),
             extra_caveats=raw.get("extra_caveats", ()),
         )
-    bclass = bucket.bucket_class or project_buckets.KNOWN_BUCKET_CLASSES.get(
-        bucket.project_bucket, "code_repo"
-    )
+    bclass = bucket.bucket_class or project_buckets.bucket_class_for(bucket.project_bucket)
     tier = bucket.tier or _TIER_BY_CLASS.get(bclass, "excluded")
     if bclass == bucket.bucket_class and tier == bucket.tier:
         return bucket
@@ -330,66 +324,6 @@ def _task_day(row: Mapping[str, Any]) -> str:
 # --- Built-in AE-19 Trend Gate ---
 
 
-def _theil_sen_slope(rates: Sequence[float]) -> float | None:
-    n = len(rates)
-    if n < 2:
-        return None
-    slopes = [(rates[j] - rates[i]) / (j - i) for i in range(n) for j in range(i + 1, n)]
-    return round(statistics.median(slopes), 6) if slopes else None
-
-
-def _is_episodic_spike(points: Sequence[tuple[float, float]]) -> bool:
-    total_num = sum(num for num, _ in points)
-    if total_num <= 0 or len(points) < 6:
-        return False
-    top_two = sum(sorted((num for num, _ in points), reverse=True)[:2])
-    rates = [num / den for num, den in points if den > 0]
-    med_rate = statistics.median(rates) if rates else 0.0
-    return (top_two / total_num) >= 0.65 and med_rate <= 0.02
-
-
-def _wilson_overlap(
-    recent_num: float, recent_den: float, base_num: float, base_den: float
-) -> bool | None:
-    if recent_den <= 0 or base_den <= 0:
-        return None
-    scale = 100.0 if (recent_den < 1.0 or base_den < 1.0) else 1.0
-    r_lo, r_hi = trends.wilson_interval(round(recent_num * scale), round(recent_den * scale))
-    b_lo, b_hi = trends.wilson_interval(round(base_num * scale), round(base_den * scale))
-    if r_lo is None or r_hi is None or b_lo is None or b_hi is None:
-        return None
-    return not (r_lo > b_hi or b_lo > r_hi)
-
-
-def _classify_trend_state(
-    recent_rate: float,
-    base_rate: float,
-    rate_ratio: float | None,
-    overlap: bool | None,
-    lower_is_better: bool,
-) -> str:
-    improved = recent_rate < base_rate if lower_is_better else recent_rate > base_rate
-    worsened = recent_rate > base_rate if lower_is_better else recent_rate < base_rate
-    separated = overlap is False
-    if improved and separated:
-        resolved = (
-            recent_rate <= 0.02 or (rate_ratio is not None and rate_ratio <= 0.35)
-            if lower_is_better
-            else recent_rate >= 0.90
-        )
-        return "improving_resolved" if resolved else "improving_partial"
-    if worsened and (separated or (base_rate <= 0.0 and recent_rate > 0.0)):
-        return "worsening_emerging"
-    return "persistent_flat"
-
-
-def _window_totals(points: Sequence[Mapping[str, Any]]) -> tuple[float, float, float]:
-    num = sum(_num(p.get("numerator", 0.0)) for p in points)
-    den = sum(_num(p.get("denominator", p.get("tasks", 0))) for p in points)
-    rate = num / den if den > 0 else 0.0
-    return (num, den, rate)
-
-
 def _sanitize_markers(markers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     cleaned: list[dict[str, Any]] = []
     for marker in markers:
@@ -400,45 +334,6 @@ def _sanitize_markers(markers: Sequence[Mapping[str, Any]]) -> list[dict[str, An
     return cleaned
 
 
-def _is_continuous_points(points: Sequence[Mapping[str, Any]]) -> bool:
-    for point in points:
-        if str(point.get("weight_kind") or "") == "continuous":
-            return True
-        for key in ("numerator", "denominator"):
-            val = point.get(key)
-            if isinstance(val, bool) or val is None:
-                continue
-            num = _num(val)
-            if abs(num - round(num)) > 1e-9:
-                return True
-    return False
-
-
-def _window_overlap(
-    recent_pts: Sequence[Mapping[str, Any]],
-    base_pts: Sequence[Mapping[str, Any]],
-    *,
-    continuous: bool,
-) -> bool | None:
-    if continuous:
-        r_pairs = [
-            (_num(p.get("numerator", 0.0)), _num(p.get("denominator", p.get("tasks", 0))))
-            for p in recent_pts
-        ]
-        b_pairs = [
-            (_num(p.get("numerator", 0.0)), _num(p.get("denominator", p.get("tasks", 0))))
-            for p in base_pts
-        ]
-        r_lo, r_hi = trends.weighted_ratio_interval(r_pairs)
-        b_lo, b_hi = trends.weighted_ratio_interval(b_pairs)
-        if r_lo is None or r_hi is None or b_lo is None or b_hi is None:
-            return None
-        return not (r_lo > b_hi or b_lo > r_hi)
-    r_num, r_den, _ = _window_totals(recent_pts)
-    b_num, b_den, _ = _window_totals(base_pts)
-    return _wilson_overlap(r_num, r_den, b_num, b_den)
-
-
 def default_trend_gate(
     daily_points: Sequence[Mapping[str, Any]],
     *,
@@ -447,58 +342,14 @@ def default_trend_gate(
     recent_days: int = DEFAULT_RECENT_DAYS,
     baseline_days: int = DEFAULT_BASELINE_DAYS,
 ) -> dict[str, Any]:
-    """Deterministic fallback AE-19 trend gate over daily points and regime markers."""
-    active = sorted(
-        (
-            p
-            for p in daily_points
-            if _num(p.get("denominator", p.get("tasks", 0))) > 0 or _int(p.get("tasks", 0)) > 0
-        ),
-        key=lambda p: str(p.get("date", "")),
+    """Canonical AE-19 trend gate delegating directly to ``analysis.trends.classify_trend``."""
+    return make_trend_gate("active_days")(
+        daily_points,
+        lower_is_better=lower_is_better,
+        regime_markers=regime_markers,
+        recent_days=recent_days,
+        baseline_days=baseline_days,
     )
-    active_days = len(active)
-    total_tasks = sum(
-        _int(p["tasks"]) if p.get("tasks") is not None else _int(p.get("denominator", 0))
-        for p in active
-    )
-    markers = _sanitize_markers(regime_markers)
-    if active_days < MIN_ACTIVE_DAYS or total_tasks < MIN_TOTAL_TASKS:
-        return {
-            "trend_state": "insufficient_history",
-            "priority_route": TREND_PRIORITY_ROUTES["insufficient_history"],
-            "slope": None,
-            "rate_ratio": None,
-            "wilson_overlap": None,
-            "regime_markers": markers,
-            "active_days": active_days,
-            "total_tasks": total_tasks,
-        }
-    split = min(recent_days, max(4, active_days // 3))
-    recent_pts = active[-split:]
-    base_pts = active[max(0, active_days - split - baseline_days) : active_days - split]
-    _, _, r_rate = _window_totals(recent_pts)
-    _, _, b_rate = _window_totals(base_pts)
-    pairs = [
-        (_num(p.get("numerator", 0.0)), _num(p.get("denominator", p.get("tasks", 0))))
-        for p in active
-    ]
-    rate_ratio = round(r_rate / b_rate, 4) if b_rate > 0 else (1.0 if r_rate <= 0.0 else None)
-    overlap = _window_overlap(recent_pts, base_pts, continuous=_is_continuous_points(active))
-    state = (
-        "episodic_spike"
-        if _is_episodic_spike(pairs)
-        else _classify_trend_state(r_rate, b_rate, rate_ratio, overlap, lower_is_better)
-    )
-    return {
-        "trend_state": state,
-        "priority_route": TREND_PRIORITY_ROUTES.get(state, "monitor_collect_history"),
-        "slope": _theil_sen_slope([num / den for num, den in pairs if den > 0]),
-        "rate_ratio": rate_ratio,
-        "wilson_overlap": overlap,
-        "regime_markers": markers,
-        "active_days": active_days,
-        "total_tasks": total_tasks,
-    }
 
 
 def _normalize_ae19_gate(
@@ -507,7 +358,8 @@ def _normalize_ae19_gate(
 ) -> dict[str, Any]:
     state = str(raw.get("trend_state", "insufficient_history"))
     route = str(
-        raw.get("priority_route") or TREND_PRIORITY_ROUTES.get(state, "monitor_collect_history")
+        raw.get("priority_route")
+        or PRIORITY_ROUTES.get(state, PRIORITY_ROUTES["insufficient_history"])
     )
     raw_markers = raw.get("regime_markers", markers)
     cleaned_markers = (
@@ -704,7 +556,7 @@ def build_theme_packet(
     tables, flagged, theme_caveats = theme_builders.THEME_BUILDERS[theme_id](bucket)
     not_applicable = spec.requires_code_repo and _is_non_code_bucket(bucket)
     if not_applicable:
-        ae19_gate["priority_route"] = "not_applicable"
+        ae19_gate["priority_route"] = NOT_APPLICABLE_ROUTE
         tables = {"applicable": False, **tables}
     else:
         tables = {"applicable": True, **tables}
@@ -776,9 +628,12 @@ __all__ = [
     "MAX_FLAGGED_EXAMPLES",
     "MIN_ACTIVE_DAYS",
     "MIN_TOTAL_TASKS",
+    "NOT_APPLICABLE_ROUTE",
+    "PRIORITY_ROUTES",
     "THEME_PACKET_SCHEMA_VERSION",
     "THEME_REGISTRY",
     "TREND_PRIORITY_ROUTES",
+    "TREND_STATES",
     "BucketData",
     "JevSliceRunner",
     "ThemePacket",

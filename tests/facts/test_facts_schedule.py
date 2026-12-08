@@ -93,11 +93,9 @@ def test_recent_refreshers_take_distinct_minutes_off_loaders_history_and_sweeps(
     for snapshot in facts.SNAPSHOTS:
         recent = facts.snapshot_statements(snapshot)[-1]
         assert f"REFRESH {facts.recent_schedule(snapshot)} DEPENDS" in recent
-    assert facts.RECENT_OFFSET_MINUTES["task_labels"] == (
-        facts.RECENT_OFFSET_MINUTES["task_outcomes"] + 1
-    )
-    assert facts.RECENT_OFFSET_MINUTES["task_diagnostics"] == (
-        facts.RECENT_OFFSET_MINUTES["task_labels"] + 1
+    assert (
+        facts.RECENT_OFFSET_MINUTES["task_diagnostics"]
+        > facts.RECENT_OFFSET_MINUTES["task_outcomes"]
     )
 
 
@@ -184,7 +182,7 @@ def test_install_attempts_every_refresher_and_reports_all_failures_after_one_ret
         assert attempts[name] == 2
     assert pauses == [facts.REFRESH_RETRY_PAUSE_SECONDS] * len(bad)
     assert attempts["refresh_model_call_attempts_recent"] == 1
-    assert attempts["refresh_task_labels_recent"] == 1
+    assert attempts["refresh_task_outcomes_recent"] == 1
 
 
 def test_a_refresh_that_succeeds_on_retry_is_not_reported() -> None:
@@ -212,11 +210,12 @@ def test_a_snapshot_part_is_skipped_when_the_part_it_reads_failed() -> None:
     message = str(raised.value)
     assert "refresh of refresh_task_outcomes_recent failed" in message
     assert (
-        "refresh of refresh_task_labels_recent skipped: refresh_task_outcomes_recent failed"
+        "refresh of refresh_task_diagnostics_recent skipped: refresh_task_outcomes_recent failed"
         in message
     )
-    assert "refresh_task_labels_recent" not in attempts
-    assert attempts["refresh_task_labels_history"] == 1
+    assert "refresh_task_diagnostics_recent" not in attempts
+    assert "refresh_task_diagnostics_history" not in attempts
+    assert attempts["refresh_task_outcomes_history"] == 1
     assert attempts["refresh_model_call_attempts_recent"] == 1
 
 

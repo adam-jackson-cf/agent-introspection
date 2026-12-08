@@ -201,7 +201,7 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
     registry = facts.load_registry()
     baseline_hidden = {
         "usage.cache_creation",
-        "cache.creation_ttl",
+        "context.cache_ttl",
         "guard.sandbox",
         "provider.stream_disconnects",
         "provider.model_conformance",
@@ -219,8 +219,18 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
         "provider.service_tier",
     }
 
+    assert list(registry.views) == [
+        "overview",
+        "verification",
+        "instruction",
+        "tools",
+        "models",
+        "context",
+        "friction",
+        "cost",
+        "pipeline",
+    ]
     assert [row["signal"] for row in registry.excluded] == [
-        "intervene.rule_adherence",
         "pipeline.guardian_probe",
         "friction.feedback_survey",
     ]
@@ -242,26 +252,53 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
         assert support["provider.throughput", harness]["alignment"] == "aligned"
         assert support["provider.throughput", harness]["route"] == "codex.handle_responses"
         assert support["provider.generation_rate", harness]["alignment"] == "differs"
-        assert support["cache.creation_ttl", harness]["alignment"] == "not applicable"
+        assert support["context.cache_ttl", harness]["alignment"] == "not applicable"
         assert support["provider.service_tier", harness]["alignment"] == "aligned"
-        assert support["tools.sidecar_judges", harness]["alignment"] == "not applicable"
-        assert support["tools.sidecar_judges", harness]["route"] == ""
+        assert support["pipeline.sidecar_judges", harness]["alignment"] == "not applicable"
+        assert support["pipeline.sidecar_judges", harness]["route"] == ""
     assert "codex.sidecar_judge" not in {str(row["route"]) for row in registry.routes}
-    assert support["cache.creation_ttl", "claude-code"]["alignment"] == "aligned"
-    assert support["cache.creation_ttl", "oh-my-pi"]["alignment"] == "not emitted"
-    assert support["tools.sidecar_judges", "antigravity-cli"]["alignment"] == "not applicable"
+    assert support["context.cache_ttl", "claude-code"]["alignment"] == "aligned"
+    assert support["context.cache_ttl", "oh-my-pi"]["alignment"] == "not emitted"
+    assert support["pipeline.sidecar_judges", "antigravity-cli"]["alignment"] == "not applicable"
+    signal_ids = {str(row["signal"]) for row in registry.signals}
+    assert "friction.clean_completion" not in signal_ids
+    assert "friction.quick_follow_up" not in signal_ids
     v2_signals = {
-        "intent.friction_target",
-        "cache.creation_ttl",
-        "provider.service_tier",
+        "overview.theme_trends",
+        "verification.depth",
+        "verification.post_edit_diff",
+        "verification.abandoned_red",
+        "verification.hooks",
+        "instruction.loads",
+        "instruction.ignored",
+        "tools.env_failures",
+        "tools.error_bursts",
         "tools.error_category",
         "tools.project_bucket",
-        "tools.sidecar_judges",
+        "models.delegation",
+        "models.probes",
+        "context.cache_ttl",
+        "context.compaction",
+        "context.cache_cliff",
+        "friction.outcome_state",
+        "friction.proactive_gap",
+        "friction.handoff_intent",
         "friction.ended_on_failed_tool",
+        "intent.friction_target",
+        "cost.trace_spend",
+        "cost.errored_spend",
+        "provider.service_tier",
+        "pipeline.jev_decisions",
+        "pipeline.sidecar_judges",
+        "pipeline.host_parity",
     }
-    assert v2_signals <= {str(row["signal"]) for row in registry.signals}
-    jev = next(row for row in registry.signals if row["signal"] == "labels.jev_usage")
+    assert v2_signals <= signal_ids
+    assert "labels.jev_usage" not in signal_ids
+    jev = next(row for row in registry.signals if row["signal"] == "pipeline.jev_decisions")
     assert (jev["scope"], jev["view"]) == ("system", "pipeline")
+    probes_sig = next(row for row in registry.signals if row["signal"] == "models.probes")
+    assert "introspection.probe_runs" in str(probes_sig["formula"])
+    assert "introspection.model_probes" not in str(probes_sig["formula"])
 
 
 def test_install_loads_this_machines_harnesses_before_the_registry_rows() -> None:
@@ -340,3 +377,44 @@ def test_opencode_is_a_known_producer_and_not_a_harness() -> None:
     }
     with pytest.raises(facts.RegistryError, match="unknown harness"):
         facts.parse_registry(with_unknown)
+
+
+def test_repo_registry_formulas_match_v2_labels_and_verification_kinds() -> None:
+    registry = facts.load_registry()
+    by_id = {str(row["signal"]): str(row["formula"]) for row in registry.signals}
+
+    corrected = by_id["intent.corrected"]
+    assert "within 60 minutes" in corrected
+    assert "within 10 minutes" not in corrected
+    assert "named correction kind" not in corrected
+
+    frustration = by_id["intent.frustration"]
+    assert "within 60 minutes" in frustration
+    assert "within 10 minutes" not in frustration
+
+    correction_kind = by_id["intent.correction_kind"]
+    for kind in (
+        "hallucinated_claim",
+        "ignored_instruction",
+        "incomplete",
+        "incorrect_result",
+        "missed_context",
+        "passive_punt",
+        "wrong_approach",
+        "wrong_scope",
+    ):
+        assert kind in correction_kind
+
+    verification = by_id["guard.verification"]
+    for kind in (
+        "unit_test",
+        "integration_test",
+        "e2e_test",
+        "typecheck",
+        "lint_format",
+        "build",
+        "smoke",
+        "full_gate_suite",
+        "ci_remote",
+    ):
+        assert kind in verification

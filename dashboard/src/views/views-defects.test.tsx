@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ViewContext, type ViewContextValue } from "../components";
 import type { Registry, SessionResponse } from "../contracts";
-import Guardrails from "./Guardrails";
-import Pipeline from "./Pipeline";
-import Provider from "./Provider";
-import Session from "./Session";
+import { Models } from "./Models";
+import { Pipeline } from "./Pipeline";
+import { Session } from "./Session";
+import Verification from "./Verification";
 
 const registry = {
   signals: [
@@ -26,18 +26,38 @@ const registry = {
       formula: "all = sum(harnesses)",
     },
     {
-      signal: "labels.jev_usage",
+      signal: "pipeline.jev_decisions",
       scope: "system",
-      title: "Prompt labelling (Jev usage)",
+      title: "Jev decisions",
       question: "How many prompts did Jev label, at what cost and latency?",
-      formula: "prompt_labels usage and failures by reason",
+      formula: "prompt_labels decisions, 11 judgments, and failures",
+    },
+    {
+      signal: "pipeline.sidecar_judges",
+      scope: "system",
+      title: "Sidecar LLM judges",
+      question: "How often do sidecar judges fire?",
+      formula: "sidecar_judges calls and fire rate",
+    },
+    {
+      signal: "pipeline.host_parity",
+      scope: "system",
+      title: "Host attribution parity",
+      question: "What share of tool calls carry host attribution?",
+      formula: "with_host / calls",
+    },
+    {
+      signal: "models.probes",
+      scope: "harness",
+      title: "Canary probes",
+      question: "How do scheduled synthetic probes score?",
+      formula: "passed / runs",
     },
   ],
   harnesses: [{ harness: "claude-code", label: "Claude Code", enabled: 1 }],
   support: [],
   routes: [],
   hidden: [],
-  features: { intervention_outcomes: false },
 } as unknown as Registry;
 
 const viewContext: ViewContextValue = {
@@ -50,34 +70,68 @@ const viewContext: ViewContextValue = {
     range: 7,
   },
   minRateN: 20,
-  sessionHref: () => "",
-  viewHref: () => "",
+  sessionHref: (harness, session) =>
+    `/session?harness=${harness}&session=${session}`,
+  viewHref: (id) => `/${id}`,
   navigate: () => {},
   errors: {},
 };
 
+const renderWith = (
+  node: React.ReactNode,
+  overrides: Partial<ViewContextValue> = {},
+) =>
+  renderToStaticMarkup(
+    <ViewContext.Provider value={{ ...viewContext, ...overrides }}>
+      {node}
+    </ViewContext.Provider>,
+  );
+
 describe("Session view", () => {
-  test("tool-call timestamps keep the full date and time for multi-day sessions", () => {
+  test("renders Facts v2 task columns, multi-day timestamps, and zero clean_completion", () => {
     const response: SessionResponse = {
       harness: "claude-code",
       session: "s1",
       queriedAt: "2026-09-30T12:00:00Z",
       data: {
-        head_counts: [{ tasks: 1, calls: 2, failed: 0, signals: 0 }],
+        head_counts: [{ tasks: 1, calls: 2, failed: 1, signals: 0 }],
+        tasks: [
+          {
+            started: "2026-09-29 23:58:00.000",
+            project_bucket: "agent-introspection",
+            bucket_class: "code_repo",
+            model: "claude-opus-4",
+            effort: "high",
+            task_type: "bugfix",
+            duration_seconds: 95,
+            verify_depth: "V_GREEN_FULL_GATE",
+            behavioral_regime: "verified_clean_edit",
+            outcome_state: "clean_accepted",
+            is_structural_clean: 1,
+            friction_target_next: "assistant",
+            proactive_gap_next: 0,
+            corrected_next: 1,
+            correction_kind: "ignored_instruction",
+            cost_usd: 1.25,
+            subagent_cost_usd: 0.4,
+          },
+        ],
         calls: [
           {
             at: "2026-09-29 23:59:58.123",
             tool: "bash",
-            outcome: "succeeded",
-            command: "ls",
-            exit_code: 0,
-            failure_signature: "",
-            targets: "",
+            outcome: "failed",
+            error_category: "test_or_lint",
+            command: "pytest",
+            exit_code: 1,
+            failure_signature: "AssertionError",
+            targets: "tests/test_app.py",
           },
           {
             at: "2026-09-30 00:01:02.456",
             tool: "bash",
             outcome: "succeeded",
+            error_category: "",
             command: "pwd",
             exit_code: 0,
             failure_signature: "",
@@ -86,22 +140,39 @@ describe("Session view", () => {
         ],
       },
     };
-    const html = renderToStaticMarkup(
-      <ViewContext.Provider value={viewContext}>
-        <Session response={response} />
-      </ViewContext.Provider>,
-    );
+    const html = renderWith(<Session response={response} />);
     expect(html).toContain("2026-09-29 23:59:58");
     expect(html).toContain("2026-09-30 00:01:02");
+    expect(html).toContain("agent-introspection");
+    expect(html).toContain("Code repository");
+    expect(html).toContain("Full gate green");
+    expect(html).toContain("Verified clean edit");
+    expect(html).toContain("Clean accepted");
+    expect(html).toContain("Structural clean");
+    expect(html).toContain("Assistant");
+    expect(html).toContain("Yes (Ignored instruction)");
+    expect(html).toContain("Test or lint");
+    expect(html).toContain("$1.25");
+    expect(html).toContain("$0.40");
+    expect(html).not.toContain("clean_completion");
+    expect(html).not.toContain("quick_follow_up");
+    expect(html).not.toContain(">verified_clean_edit<");
+    expect(html).not.toContain(">clean_accepted<");
+    expect(html).not.toContain(">test_or_lint<");
   });
 });
 
 describe("Pipeline view", () => {
-  test("loader errors show a compact disclosure and keep identifying cells", () => {
-    const row = {
+  test("server-decorated loader status and errors show a compact disclosure without leaking raw exceptions", () => {
+    const failingRow = {
       view: "sweep_logs",
       status: "Scheduled",
+      status_label: "Memory limit exceeded",
+      error_category: "memory_limit_exceeded",
+      error_summary: "Memory limit exceeded",
       last_success: "2026-12-04 14:19:03",
+      age_seconds: 1800,
+      written_rows: 1200,
       stale: 1,
       refresh_error: 1,
       error_code: "241",
@@ -111,52 +182,107 @@ describe("Pipeline view", () => {
       next_attempt: "2026-12-04 18:19:03",
       exception: "private fixture ".repeat(30_000),
     };
-    const html = renderToStaticMarkup(
-      <ViewContext.Provider value={viewContext}>
-        <Pipeline data={{ loaders: [row], loader_exceptions: [row] }} />
-      </ViewContext.Provider>,
+    const okRow = {
+      view: "sweep_spans",
+      status: "Scheduled",
+      status_label: "OK",
+      error_category: "ok",
+      error_summary: "—",
+      last_success: "2026-12-04 17:15:00",
+      age_seconds: 240,
+      written_rows: 4500,
+      stale: 0,
+      refresh_error: 0,
+    };
+    const html = renderWith(
+      <Pipeline
+        data={{
+          loaders: [failingRow, okRow],
+          loader_exceptions: [failingRow],
+          loader_summary: [{ ok: 1, total: 2, failing: 1 }],
+        }}
+      />,
     );
     expect(html).toContain(
       '<details class="loader-error"><summary>Memory limit exceeded</summary>',
     );
     for (const value of [
-      row.view,
-      row.status,
-      row.last_success,
-      row.last_attempt,
-      row.next_attempt,
-      row.error_code,
-      row.memory_limit,
-      row.memory_request,
+      failingRow.view,
+      failingRow.status,
+      failingRow.last_success,
+      failingRow.last_attempt,
+      failingRow.next_attempt,
+      failingRow.error_code,
+      failingRow.memory_limit,
+      failingRow.memory_request,
+      "sweep_spans",
+      ">OK<",
     ]) {
       expect(html).toContain(value);
     }
     expect(html).not.toContain("private fixture");
   });
 
+  test("daily_rows renders server-decorated harness_label for unresolved hook rows", () => {
+    const html = renderWith(
+      <Pipeline
+        data={{
+          daily_rows: [
+            {
+              day: "2026-09-27",
+              harness: "claude-code",
+              harness_key: "claude-code",
+              harness_label: "Claude Code",
+              n: 42,
+            },
+            {
+              day: "2026-09-27",
+              harness: "",
+              harness_key: "unresolved",
+              harness_label: "unresolved (Codex hook)",
+              n: 7,
+            },
+          ],
+        }}
+      />,
+      { filters: { ...viewContext.filters, harness: "" } },
+    );
+    expect(html).toContain("Fact rows per day");
+    expect(html).toContain("Claude Code");
+    expect(html).toContain("unresolved (Codex hook)");
+    expect(html).toContain("42");
+    expect(html).toContain("7");
+  });
+
   test("source parity shows cached and output token columns and recombination explains its scope", () => {
-    const html = renderToStaticMarkup(
-      <ViewContext.Provider value={viewContext}>
-        <Pipeline
-          data={{
-            parity: [
-              {
-                harness: "claude-code",
-                raw_operations: 10,
-                fact_operations: 10,
-                raw_input: 1000,
-                fact_input: 1000,
-                raw_cached: 400,
-                fact_cached: 350,
-                raw_output: 200,
-                fact_output: 200,
-                ok: 0,
-              },
-            ],
-            recombination: [],
-          }}
-        />
-      </ViewContext.Provider>,
+    const html = renderWith(
+      <Pipeline
+        data={{
+          parity: [
+            {
+              harness: "claude-code",
+              raw_operations: 10,
+              fact_operations: 10,
+              raw_input: 1000,
+              fact_input: 1000,
+              raw_cached: 400,
+              fact_cached: 350,
+              raw_output: 200,
+              fact_output: 200,
+              ok: 0,
+            },
+          ],
+          recombination: [
+            {
+              check: "rollups",
+              measure: "tasks",
+              all: 50,
+              sum_of_harnesses: 50,
+              ok: true,
+            },
+          ],
+        }}
+      />,
     );
     for (const heading of [
       "Raw cached",
@@ -169,316 +295,477 @@ describe("Pipeline view", () => {
     expect(html).toContain("400");
     expect(html).toContain("350");
     expect(html).toContain("200");
+    expect(html).toContain("Daily anchor rollups");
     expect(html).toContain("ignores the harness filter");
   });
 
-  test("prompt labelling panel renders volume, cost, latency, and failures by reason code", () => {
-    const html = renderToStaticMarkup(
-      <ViewContext.Provider value={viewContext}>
-        <Pipeline
-          data={{
-            prompt_labels_usage: [
-              {
-                calls: 25,
-                labelled: 21,
-                failed: 4,
-                cost_usd: 0.0152,
-                timed: 25,
-                p50_latency_ms: 380,
-                p95_latency_ms: 1250,
-              },
-            ],
-            prompt_labels_failures: [
-              {
-                reason: "request_failed",
-                failures: 3,
-                attempts: 9,
-                last_seen: "2026-09-27 11:45:00",
-              },
-              {
-                reason: "unexpected_answers",
-                failures: 1,
-                attempts: 2,
-                last_seen: "2026-09-27 11:50:00",
-              },
-            ],
-          }}
-        />
-      </ViewContext.Provider>,
+  test("jev_decisions, all 11 jev_judgments, and jev_failures render cleanly without snake_case leaks", () => {
+    const judgments = [
+      ["task_type", "choice", "Task type"],
+      ["sentiment", "choice", "Sentiment"],
+      ["correction", "noul", "Correction"],
+      ["correction_kind", "choice", "Correction kind"],
+      ["proactive_gap", "noul", "Proactive gap"],
+      ["handoff_any_fits", "noul", "Handoff fits"],
+      ["handoff_intent", "choice", "Handoff intent"],
+      ["prompt_specificity", "score", "Prompt specificity"],
+      ["complexity", "score", "Complexity"],
+      ["rework_severity", "score", "Rework severity"],
+      ["friction_target", "choice", "Friction target"],
+    ] as const;
+    const html = renderWith(
+      <Pipeline
+        data={{
+          jev_decisions: [
+            {
+              calls: 25,
+              attempts: 29,
+              retries: 4,
+              retry_rate: 16.0,
+              labelled: 21,
+              failed: 4,
+              cost_usd: 0.0152,
+              timed: 25,
+              p50_latency_ms: 380,
+              p95_latency_ms: 1250,
+              v2_rows: 20,
+              v1_rows: 5,
+              question_versions: 2,
+            },
+          ],
+          jev_judgments: judgments.map(([judgment, primitive]) => ({
+            judgment,
+            primitive,
+            cases: 21,
+            attempts: 24,
+            triggered_or_populated: 7,
+            trigger_rate: 33.3,
+            avg_confidence_or_score: 0.88,
+            v2_cases: 20,
+            failed_cases: 1,
+          })),
+          jev_failures: [
+            {
+              reason: "request_failed",
+              status: "failed",
+              failures: 3,
+              attempts: 9,
+              last_seen: "2026-09-27 11:45:00",
+            },
+            {
+              reason: "unexpected_answers",
+              status: "failed",
+              failures: 1,
+              attempts: 2,
+              last_seen: "2026-09-27 11:50:00",
+            },
+          ],
+        }}
+      />,
     );
-    expect(html).toContain("Prompt labelling (Jev usage)");
-    expect(html).toContain("25 calls (21 labelled, 4 failed)");
-    expect(html).toContain("$0.0152");
-    expect(html).toContain("P50 380 ms");
+    expect(html).toContain("Jev decisions");
+    expect(html).toContain("21 labelled · 4 failed");
+    expect(html).toContain("16.0% retry rate · 4 retried");
+    expect(html).toContain("$0.02");
+    expect(html).toContain("380 ms");
     expect(html).toContain("P95 1.25 s");
-    expect(html).toContain("request_failed");
-    expect(html).toContain("unexpected_answers");
+    expect(html).toContain("20 v2");
+    expect(html).toContain("5 v1 rows");
+    expect(html).toContain("Choice");
+    expect(html).toContain("Binary (noul)");
+    expect(html).toContain("Score");
+    expect(html).toContain("Request failed");
+    expect(html).toContain("Unexpected answers");
+    for (const [rawKey, , label] of judgments) {
+      expect(html).toContain(label);
+      expect(html).not.toContain(`>${rawKey}<`);
+    }
+    expect(html).not.toContain(">request_failed<");
+    expect(html).not.toContain(">unexpected_answers<");
+  });
+
+  test("sidecar_judges, probe_runs, and host_parity render in Pipeline", () => {
+    const html = renderWith(
+      <Pipeline
+        data={{
+          sidecar_judges: [
+            {
+              judge_kind: "policy_guard",
+              calls: 40,
+              fired: 6,
+              fire_rate: 15.0,
+              total_seconds: 18.4,
+              cost_usd: 0.0825,
+            },
+          ],
+          probe_runs: [
+            {
+              harness: "claude-code",
+              model: "claude-opus-4",
+              runs: 24,
+              passed: 22,
+              pass_rate: 91.7,
+              avg_score: 0.94,
+              last_run_at: "2026-09-27 12:00:00",
+            },
+          ],
+          host_parity: [
+            {
+              harness: "",
+              calls: 120,
+              with_host: 114,
+              fill_rate: 95.0,
+              distinct_hosts: 2,
+            },
+            {
+              harness: "claude-code",
+              calls: 120,
+              with_host: 114,
+              fill_rate: 95.0,
+              distinct_hosts: 2,
+            },
+          ],
+          hook_otel_parity: [
+            {
+              harness: "",
+              hook_sessions: 10,
+              otel_sessions: 12,
+              matched_sessions: 9,
+              parity_rate: 69.2,
+            },
+          ],
+          output_length_parity: [
+            {
+              harness: "",
+              calls: 120,
+              populated_calls: 96,
+              null_calls: 24,
+              null_rate: 20.0,
+              truncated_calls: 6,
+              truncation_rate: 6.25,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain("Sidecar LLM judges");
+    expect(html).toContain("Policy guard");
+    expect(html).toContain("15.0%");
+    expect(html).toContain("18 s");
+    expect(html).toContain("$0.08");
+    expect(html).toContain("Canary probes");
+    expect(html).toContain("claude-opus-4");
+    expect(html).toContain("91.7%");
+    expect(html).toContain("0.94");
+    expect(html).toContain("Host attribution parity");
+    expect(html).toContain("Hook vs. OTel session parity");
+    expect(html).toContain("69.2%");
+    expect(html).toContain("Tool output length parity");
+    expect(html).toContain("20.0%");
+    expect(html).toContain("All harnesses");
+    expect(html).toContain("114 / 120 calls · 2 hosts");
+    expect(html).toContain("95.0%");
+    expect(html).not.toContain(">policy_guard<");
   });
 });
 
-describe("Provider view", () => {
-  test("renders output-rate KPIs, by-model rate columns, and dash for buckets under 5 calls", () => {
-    const providerRegistry = {
-      ...registry,
-      signals: [
-        ...registry.signals,
-        {
-          signal: "provider.throughput",
-          scope: "harness",
-          view: "provider",
-          title: "Output rate",
-          question: "How fast are output tokens produced?",
-          formula: "sum(output_tokens) / sum(duration_seconds)",
-        },
-        {
-          signal: "provider.generation_rate",
-          scope: "harness",
-          view: "provider",
-          title: "Generation rate",
-          question: "Post-TTFT rate",
-          formula: "output_tokens / (duration - ttft)",
-        },
-      ],
-      harnesses: [
-        { harness: "codex-app-server", label: "Codex app-server", enabled: 1 },
-        { harness: "claude-code", label: "Claude Code", enabled: 1 },
-      ],
-    } as unknown as Registry;
-    const html = renderToStaticMarkup(
-      <ViewContext.Provider
-        value={{
-          ...viewContext,
-          registry: providerRegistry,
-          filters: { ...viewContext.filters, harness: "" },
+describe("Models view", () => {
+  test("provider_latency respects server enough_* flags independently and dashes unqualified rates", () => {
+    const html = renderWith(
+      <Models
+        data={{
+          provider_latency: [
+            {
+              model: "gpt-5.4",
+              calls: 80,
+              rated_calls: 80,
+              error_rate: 1.25,
+              disconnects: 1,
+              mismatched_response_model: 2,
+              p50: 4.2,
+              p95: 14.1,
+              ttft_p50: 1.1,
+              ttft_p95: 2.8,
+              output_rate: 47,
+              output_rate_p50: 45,
+              output_rate_p10: 22,
+              tps_p50: 70,
+              enough_calls: 1,
+              enough_rate_calls: 1,
+              enough_gen_calls: 1,
+            },
+            {
+              model: "small-bucket",
+              calls: 3,
+              rated_calls: 3,
+              error_rate: 0,
+              disconnects: 0,
+              mismatched_response_model: 0,
+              p50: 2.0,
+              p95: 3.0,
+              ttft_p50: 0.5,
+              ttft_p95: 0.9,
+              output_rate: 99,
+              output_rate_p50: 98,
+              output_rate_p10: 97,
+              tps_p50: 120,
+              enough_calls: 0,
+              enough_rate_calls: 0,
+              enough_gen_calls: 0,
+            },
+            {
+              model: "partial-qualified",
+              calls: 10,
+              rated_calls: 10,
+              error_rate: 0,
+              disconnects: 0,
+              mismatched_response_model: 0,
+              p50: 3.1,
+              p95: 6.4,
+              ttft_p50: 0.8,
+              ttft_p95: 1.5,
+              output_rate: 51,
+              output_rate_p50: 52,
+              output_rate_p10: 25,
+              tps_p50: 88,
+              enough_calls: 1,
+              enough_rate_calls: 0,
+              enough_gen_calls: 1,
+            },
+          ],
         }}
-      >
-        <Provider
-          data={{
-            kpi: [
-              {
-                harness: "",
-                calls: 120,
-                rated_calls: 120,
-                failed: 0,
-                error_rate: 0,
-                cancelled: 0,
-                unknown: 0,
-              },
-            ],
-            throughput_kpi: [
-              {
-                calls: 100,
-                rate_calls: 80,
-                output_rate: 47.4,
-                output_rate_p50: 44.2,
-                output_rate_p10: 21.8,
-                hour_calls: 3,
-                hour_rate_calls: 2,
-                hour_output_rate: 55,
-                hour_output_rate_p50: 50,
-                hour_output_rate_p10: 40,
-                hour_label: "13:00–14:00 UTC",
-              },
-            ],
-            throughput_daily: [
-              {
-                day: "2026-09-27",
-                model: "gpt-5.4",
-                calls: 50,
-                rate_calls: 40,
-                output_rate: 48,
-              },
-            ],
-            latency: [
-              {
-                model: "gpt-5.4",
-                calls: 80,
-                p50: 4.2,
-                p95: 14.1,
-                ttft_p50: 1.1,
-                ttft_p95: 2.8,
-                timed_calls: 80,
-                rate_calls: 60,
-                output_rate: 47,
-                output_rate_p50: 45,
-                output_rate_p10: 22,
-                gen_calls: 60,
-                tps_p50: 70,
-              },
-              {
-                model: "small-bucket",
-                calls: 3,
-                p50: 2.0,
-                p95: 3.0,
-                ttft_p50: 0.5,
-                ttft_p95: 0.9,
-                timed_calls: 3,
-                rate_calls: 3,
-                output_rate: 99,
-                output_rate_p50: 99,
-                output_rate_p10: 99,
-                gen_calls: 3,
-                tps_p50: 120,
-              },
-            ],
-          }}
-        />
-      </ViewContext.Provider>,
+      />,
+      { filters: { ...viewContext.filters, harness: "" } },
     );
-    expect(html).toContain("Output rate (window)");
-    expect(html).toContain("47 tok/s");
-    expect(html).toContain("Output rate (last hour)");
-    expect(html).toContain("Daily output rate by model");
-    expect(html).toContain("Output rate (tok/s)");
-    expect(html).toContain("Gen rate P50");
     expect(html).toContain("gpt-5.4");
+    expect(html).toContain(">47<");
+    expect(html).toContain(">45<");
+    expect(html).toContain(">22<");
+    expect(html).toContain(">70<");
+    expect(html).toContain("1.25%");
     expect(html).toContain("small-bucket");
     expect(html).not.toContain(">99<");
+    expect(html).not.toContain(">98<");
+    expect(html).not.toContain(">97<");
+    expect(html).not.toContain(">120<");
+    expect(html).toContain("partial-qualified");
+    expect(html).toContain(">51<");
+    expect(html).toContain(">88<");
+    expect(html).not.toContain(">52<");
+    expect(html).not.toContain(">25<");
   });
 
-  test("bucket-filtered retries show unattributable measurements as unavailable, not zero", () => {
-    const html = renderToStaticMarkup(
-      <ViewContext.Provider
-        value={{
-          ...viewContext,
-          filters: {
-            ...viewContext.filters,
-            harness: "",
-            project_bucket: "agent-introspection",
-          },
+  test("renders delegation_summary and probe_summary tables with human bucket class labels", () => {
+    const html = renderWith(
+      <Models
+        data={{
+          delegation_summary: [
+            {
+              harness: "oh-my-pi",
+              project_bucket: "agent-introspection",
+              bucket_class: "code_repo",
+              sessions: 9,
+              delegation_calls: 27,
+              max_depth: 3,
+              child_sessions: 14,
+              subagent_cost_usd: 19.75,
+            },
+          ],
+          probe_summary: [
+            {
+              harness: "claude-code",
+              model: "claude-opus-4",
+              runs: 30,
+              pass_rate: 93.3,
+              avg_score: 0.91,
+              proactive_pass_rate: 83.3,
+              last_run_at: "2026-09-27T14:00:00Z",
+            },
+          ],
         }}
-      >
-        <Provider
-          data={{
-            retries: [
-              {
-                harness: "codex",
-                extra: null,
-                steps: null,
-                attempts: null,
-                failed_attempts: 0,
-                exhausted: 0,
-              },
-              {
-                harness: "claude-code",
-                extra: 7,
-                steps: 0,
-                attempts: 0,
-                failed_attempts: null,
-                exhausted: null,
-              },
-              {
-                harness: "",
-                extra: null,
-                steps: null,
-                attempts: null,
-                failed_attempts: null,
-                exhausted: null,
-              },
-            ],
-          }}
-        />
-      </ViewContext.Provider>,
+      />,
+      { filters: { ...viewContext.filters, harness: "" } },
     );
-    expect(html).toContain(
-      "sampling attempts not attributable to project buckets",
-    );
-    expect(html).toContain(
-      "failed and exhausted attempts not attributable to project buckets",
-    );
-    expect(html).not.toContain("0 failed attempts");
-    expect(html).not.toContain("0 sampling attempts");
-    expect(html).toContain(">7<");
+    expect(html).toContain("Orchestration and delegation");
+    expect(html).toContain("agent-introspection");
+    expect(html).toContain("Code repository");
+    expect(html).toContain("$19.75");
+    expect(html).toContain("Canary probes");
+    expect(html).toContain("93.3%");
+    expect(html).toContain("0.91");
+    expect(html).toContain("83.3%");
+    expect(html).not.toContain(">code_repo<");
   });
 });
 
-describe("Guardrails view", () => {
-  test("policy refusals show omp counts when omp is enabled and stay visible as not applicable for Codex and Claude Code", () => {
-    const guardRegistry = {
-      ...registry,
-      signals: [
-        {
-          signal: "guard.policy_blocked",
-          scope: "harness",
-          view: "guardrails",
-          title: "Policy refusals",
-          question: "How often does policy block a tool call?",
-          formula: "policy_blocked count",
-        },
-      ],
-      harnesses: [
-        { harness: "oh-my-pi", label: "omp", enabled: 1 },
-        { harness: "codex_cli_rs", label: "Codex CLI", enabled: 1 },
-        { harness: "claude-code", label: "Claude Code", enabled: 1 },
-      ],
-      support: [
-        {
-          signal: "guard.policy_blocked",
-          harness: "oh-my-pi",
-          harness_label: "omp",
-          route: "omp.execute_tool",
-          alignment: "aligned",
-          note: "jev-guard",
-        },
-        {
-          signal: "guard.policy_blocked",
-          harness: "codex_cli_rs",
-          harness_label: "Codex CLI",
-          route: "",
-          alignment: "not applicable",
-          note: "Codex has no jev-guard policy refusal status.",
-        },
-        {
-          signal: "guard.policy_blocked",
-          harness: "claude-code",
-          harness_label: "Claude Code",
-          route: "",
-          alignment: "not applicable",
-          note: "Claude Code has no jev-guard policy refusal status.",
-        },
-      ],
-    } as unknown as Registry;
+describe("Verification view", () => {
+  const guardRegistry = {
+    ...registry,
+    signals: [
+      {
+        signal: "guard.policy_blocked",
+        scope: "harness",
+        view: "verification",
+        title: "Policy refusals",
+        question: "How often does policy block a tool call?",
+        formula: "policy_blocked count",
+      },
+      {
+        signal: "verification.hooks",
+        scope: "harness",
+        view: "verification",
+        title: "Hook executions",
+        question: "How often do lifecycle hooks block or fail?",
+        formula: "hook_executions",
+      },
+      {
+        signal: "guard.decisions",
+        scope: "harness",
+        view: "verification",
+        title: "Approval decisions",
+        question: "How often are tool calls approved or rejected?",
+        formula: "decisions",
+      },
+    ],
+    harnesses: [
+      { harness: "oh-my-pi", label: "omp", enabled: 1 },
+      { harness: "codex_cli_rs", label: "Codex CLI", enabled: 1 },
+      { harness: "claude-code", label: "Claude Code", enabled: 1 },
+    ],
+    support: [
+      {
+        signal: "guard.policy_blocked",
+        harness: "oh-my-pi",
+        harness_label: "omp",
+        route: "omp.execute_tool",
+        alignment: "aligned",
+        note: "jev-guard",
+      },
+      {
+        signal: "guard.policy_blocked",
+        harness: "codex_cli_rs",
+        harness_label: "Codex CLI",
+        route: "",
+        alignment: "not applicable",
+        note: "Codex has no jev-guard policy refusal status.",
+      },
+      {
+        signal: "guard.policy_blocked",
+        harness: "claude-code",
+        harness_label: "Claude Code",
+        route: "",
+        alignment: "not applicable",
+        note: "Claude Code has no jev-guard policy refusal status.",
+      },
+    ],
+  } as unknown as Registry;
 
-    const ompHtml = renderToStaticMarkup(
-      <ViewContext.Provider
-        value={{
-          ...viewContext,
-          registry: guardRegistry,
-          filters: { ...viewContext.filters, harness: "" },
+  test("renders guardrails hooks, policy denials, decisions, bypasses, kinds, and verify depth", () => {
+    const html = renderWith(
+      <Verification
+        data={{
+          verify_depth: [
+            {
+              verify_depth: "V_GREEN_FULL_GATE",
+              edited_source_tasks: 18,
+              share_rate: 75.0,
+              corrected_den: 18,
+              corrected_rate: 5.6,
+              abandoned_red_verify: 0,
+            },
+            {
+              verify_depth: "V_STALE",
+              edited_source_tasks: 6,
+              share_rate: 25.0,
+              corrected_den: 6,
+              corrected_rate: 33.3,
+              abandoned_red_verify: 1,
+            },
+          ],
+          verification_kinds: [
+            {
+              kind: "unit_test",
+              harness: "claude-code",
+              runs: 30,
+              failed: 3,
+              explicit: 30,
+              failed_rate: 10.0,
+              caught: 2,
+              tasks: 20,
+              last_seen: "2026-09-27 10:00:00",
+            },
+          ],
+          hook_executions: [
+            {
+              harness: "oh-my-pi",
+              hook_name: "jev-guard",
+              hook_event: "PreToolUse",
+              calls: 85,
+              p50_duration_ms: 14,
+              p95_duration_ms: 62,
+              blocks: 4,
+              errors: 1,
+              cancels: 0,
+              context_chars: 2400,
+            },
+          ],
+          policy_denials: [
+            {
+              harness: "oh-my-pi",
+              tool: "bash",
+              project_bucket: "agent-introspection",
+              bucket_class: "code_repo",
+              denied: 7,
+              tasks: 4,
+              last_seen: "2026-09-27 10:00:00",
+              total_rows: 1,
+            },
+          ],
+          decisions: [
+            {
+              harness: "claude-code",
+              decision: "user_denied",
+              source: "interactive_prompt",
+              n: 5,
+            },
+          ],
+          bypass_calls: [
+            {
+              at: "2026-09-27 09:30:00",
+              harness: "claude-code",
+              session_id: "bypass-98765432",
+              project_bucket: "agent-introspection",
+              command: "git commit --no-verify",
+              outcome: "succeeded",
+            },
+          ],
         }}
-      >
-        <Guardrails
-          data={{
-            policy_refusals_kpi: [
-              { harness: "", refused: 7, calls: 140, refused_rate: 5 },
-            ],
-            policy_refusals_daily: [
-              {
-                day: "2026-09-27",
-                harness: "oh-my-pi",
-                refused: 7,
-                calls: 140,
-              },
-            ],
-            policy_refusals_by_tool: [
-              {
-                harness: "oh-my-pi",
-                tool: "bash",
-                refused: 7,
-                tasks: 4,
-                last_seen: "2026-09-27 10:00:00",
-                total_rows: 1,
-              },
-            ],
-          }}
-        />
-      </ViewContext.Provider>,
+      />,
+      {
+        registry: guardRegistry,
+        filters: { ...viewContext.filters, harness: "" },
+      },
     );
-    expect(ompHtml).toContain("Policy refusals");
-    expect(ompHtml).toContain("Policy-blocked tool calls");
-    expect(ompHtml).toContain("5.00% of 140 omp tool calls");
-    expect(ompHtml).toContain("bash");
+    expect(html).toContain("Full gate green");
+    expect(html).toContain("Stale verification");
+    expect(html).toContain("Unit tests");
+    expect(html).toContain("Hook executions");
+    expect(html).toContain("jev-guard");
+    expect(html).toContain("Pre tool use");
+    expect(html).toContain("Policy denials");
+    expect(html).toContain("bash");
+    expect(html).toContain("Approval decisions");
+    expect(html).toContain("User denied");
+    expect(html).toContain("Interactive prompt");
+    expect(html).toContain("bypass-9");
+    expect(html).not.toContain("V_GREEN_FULL_GATE");
+    expect(html).not.toContain("V_STALE");
+    expect(html).not.toContain(">unit_test<");
+    expect(html).not.toContain(">user_denied<");
+    expect(html).not.toContain(">interactive_prompt<");
+  });
 
+  test("policy denials stay visible as not applicable when only Codex and Claude Code are enabled", () => {
     const codexClaudeRegistry = {
       ...guardRegistry,
       harnesses: [
@@ -487,39 +774,35 @@ describe("Guardrails view", () => {
         { harness: "claude-code", label: "Claude Code", enabled: 1 },
       ],
     } as unknown as Registry;
-    const ccHtml = renderToStaticMarkup(
-      <ViewContext.Provider
-        value={{
-          ...viewContext,
-          registry: codexClaudeRegistry,
-          filters: { ...viewContext.filters, harness: "" },
-        }}
-      >
-        <Guardrails data={{}} />
-      </ViewContext.Provider>,
-    );
-    expect(ccHtml).toContain("Policy refusals");
-    expect(ccHtml).toContain("Not applicable");
+    const html = renderWith(<Verification data={{}} />, {
+      registry: codexClaudeRegistry,
+      filters: { ...viewContext.filters, harness: "" },
+    });
+    expect(html).toContain("Policy denials");
+    expect(html).toContain("Not applicable");
   });
 });
 
 describe("Daily chart subtitles", () => {
-  test("every DailyChart panel across all views declares UTC days", async () => {
+  test("every DailyChart panel across all 9 views declares UTC days", async () => {
     const files = (await readdir(import.meta.dir)).filter(
       (name) => name.endsWith(".tsx") && !name.includes(".test."),
     );
     const panelWithDaily = /<Panel\b([\s\S]*?)<\/Panel>/g;
     let checked = 0;
+    const viewsWithDaily = new Set<string>();
     for (const file of files) {
       const source = await Bun.file(join(import.meta.dir, file)).text();
       for (const match of source.matchAll(panelWithDaily)) {
         const body = match[1]!;
         if (!body.includes("<DailyChart")) continue;
         checked += 1;
+        viewsWithDaily.add(file);
         expect(body).toContain("(UTC days)");
         expect(body).not.toContain("Europe/London");
       }
     }
-    expect(checked).toBe(21);
+    expect(viewsWithDaily.size).toBe(9);
+    expect(checked).toBe(16);
   });
 });

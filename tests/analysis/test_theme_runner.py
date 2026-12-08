@@ -1,0 +1,709 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_introspection import facts
+from agent_introspection.analysis import _sql, extract, scope, study, theme_runner
+
+
+def _jsonl(rows: Sequence[Mapping[str, Any]]) -> str:
+    return "\n".join(json.dumps(row) for row in rows)
+
+
+def _task_row(
+    bucket: str,
+    day: str,
+    idx: int,
+    **overrides: Any,
+) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "harness": "claude-code",
+        "session_id": f"sess-{day}-{idx}",
+        "task_id": f"task-{day}-{idx}",
+        "start_ts": f"{day} 10:{idx:02d}:00",
+        "model": "claude-sonnet-4-5",
+        "effort": "high",
+        "service_tier": "standard",
+        "project_bucket": bucket,
+        "bucket_class": "code_repo",
+        "task_type": "bugfix",
+        "duration_seconds": 30.0 + (idx % 3) * 2.0,
+        "cost_usd": 0.40 + (idx % 2) * 0.05,
+        "subagent_cost_usd": 0.0,
+        "peak_input_tokens": 25_000.0 + idx * 500.0,
+        "min_cache_rate": 0.90,
+        "cache_cliff": 0,
+        "cache_creation_5m_tokens": 1000.0,
+        "cache_creation_1h_tokens": 0.0,
+        "delegations": 0,
+        "tool_calls": 8,
+        "failed_tool_calls": 0,
+        "edit_mismatch_errors": 0,
+        "env_errors": 0,
+        "mcp_errors": 0,
+        "verify_calls": 1,
+        "verify_depth": "V_GREEN_UNIT",
+        "edited_code": 1,
+        "edited_source_code": 1,
+        "verified_after_last_edit": 1,
+        "abandoned_red_verify": 0,
+        "gate_bypasses": 0,
+        "has_repeat": 0,
+        "has_loop": 0,
+        "has_error_burst": 0,
+        "error_burst_count": 0,
+        "duplicate_exact_rereads": 0,
+        "edit_ping_pong_count": 0,
+        "has_edit_ping_pong": 0,
+        "zero_edit_verify_flakes": 0,
+        "post_edit_vcs_diff": 1,
+        "ended_on_failed_tool": 0,
+        "failure_recovery_seconds": 0.0,
+        "failure_recovery_tokens": 0.0,
+        "dominant_error_category": "",
+        "interrupted": 0,
+        "steered": 0,
+        "errored": 0,
+        "labelled": 1,
+        "corrected_next": 0,
+        "correction_kind_next": "",
+        "proactive_gap_next": 0.1,
+        "handoff_intent_next": "approve_continue",
+        "prompt_specificity": 2,
+        "rework_severity_next": 0,
+        "friction_target": "none",
+        "friction_target_next": "none",
+        "compaction_count": 0,
+        "inferred_compaction_count": 0,
+        "sidecar_judge_calls": 0,
+        "sidecar_judge_seconds": 0.0,
+        "sidecar_judge_cost_usd": 0.0,
+        "is_structural_clean": 1,
+        "is_clean_interactive": 1,
+        "behavioral_regime": "verified_clean_edit",
+        "outcome_state": "clean_accepted",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_th03_wires_error_clusters_per_bucket_and_sanitizes() -> None:
+    tasks = [_task_row("alpha", "2026-11-10", 0, failed_tool_calls=3)]
+    sig_rows = [
+        {
+            "project_bucket": "alpha",
+            "failure_signature": (
+                "PermissionError: [Errno 13] Permission denied: '/Users/alice/app/a.py' "
+                "token=sk-1234567890abcdef"
+            ),
+            "command_head": "pytest",
+            "error_category": "permission_sandbox",
+            "harness": "claude-code",
+            "calls": 4,
+        },
+        {
+            "project_bucket": "alpha",
+            "failure_signature": (
+                "PermissionError: [Errno 13] Permission denied: '/Users/alice/app/b.py' "
+                "token=sk-fedcba0987654321"
+            ),
+            "command_head": "pytest",
+            "error_category": "permission_sandbox",
+            "harness": "claude-code",
+            "calls": 3,
+        },
+        {
+            "project_bucket": "alpha",
+            "failure_signature": "one-off singleton failure",
+            "command_head": "ls",
+            "error_category": "other_error",
+            "harness": "claude-code",
+            "calls": 1,
+        },
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "tc.failure_signature AS failure_signature" in sql:
+            return _jsonl(sig_rows)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(tasks)
+        return ""
+
+    out = study.theme_packets(fake_run, bucket="alpha", theme_ids=("TH-03",))
+    th03 = out["packets"]["alpha"][0]["deterministic_tables"]
+    clustering = th03["error_clustering"]
+    assert clustering["cluster_count"] == 1
+    top = clustering["top_clusters"][0]
+    assert top["count"] == 7
+    assert top["cluster_id"].startswith("err_")
+    assert "/Users/alice" not in top["representative"]
+    assert "sk-1234567890abcdef" not in top["representative"]
+
+
+def test_th04_wires_pca_mewma_drift_and_probe_runs() -> None:
+    origin = dt.date(2026, 9, 1)
+    tasks: list[dict[str, Any]] = []
+    # 20 baseline days with stable low cost/duration + 14 recent days with strong shift
+    for day_idx in range(34):
+        day = (origin + dt.timedelta(days=day_idx)).isoformat()
+        shifted = day_idx >= 20
+        tasks.append(
+            _task_row(
+                "alpha",
+                day,
+                0,
+                duration_seconds=220.0 + day_idx if shifted else 30.0 + (day_idx % 4) * 3.0,
+                tool_calls=45 if shifted else 8 + (day_idx % 3),
+                failed_tool_calls=12 if shifted else (day_idx % 2),
+                errored=1 if shifted else (1 if day_idx % 7 == 0 else 0),
+                cost_usd=3.50 if shifted else 0.35 + (day_idx % 3) * 0.05,
+                peak_input_tokens=160_000.0 if shifted else 28_000.0 + (day_idx % 5) * 1_000.0,
+                min_cache_rate=0.20 if shifted else 0.90 - (day_idx % 3) * 0.02,
+            )
+        )
+
+    probe_rows = [
+        {
+            "harness": "claude-code",
+            "model": "claude-sonnet-4-5",
+            "effort": "high",
+            "probe_id": "verify-after-edit",
+            "runs": 10,
+            "pass_rate": 0.7,
+            "proactive_pass_rate": 0.6,
+            "mean_score": 0.72,
+            "recent_runs": 4,
+            "recent_pass_rate": 0.5,
+            "baseline_runs": 6,
+            "baseline_pass_rate": 0.8333,
+            "last_run_ts": "2026-10-04 12:00:00",
+        },
+        {
+            "harness": "codex-app-server",
+            "model": "gpt-5",
+            "effort": "medium",
+            "probe_id": "unrelated",
+            "runs": 5,
+            "pass_rate": 1.0,
+            "recent_runs": 5,
+            "recent_pass_rate": 1.0,
+            "baseline_runs": 0,
+            "baseline_pass_rate": None,
+            "last_run_ts": "2026-10-04 12:00:00",
+        },
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.probe_runs" in sql:
+            return _jsonl(probe_rows)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(tasks)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        bucket="alpha",
+        theme_ids=("TH-04",),
+        window_mode="active_days",
+        recent_days=14,
+        prior_days=20,
+        as_of="2026-10-04",
+    )
+    th04 = out["packets"]["alpha"][0]
+    drift = th04["deterministic_tables"]["drift_status"]
+    assert drift["status"] == "drift_detected"
+    assert len(drift["strata"]) == 1
+    stratum = drift["strata"][0]
+    assert stratum["status"] == "ok"
+    assert stratum["alert"] is True
+    assert stratum["first_alert_day"] is not None
+    assert stratum["dominant_features"]
+    assert drift["probe_runs"]["available"] is True
+    assert drift["probe_runs"]["total_runs"] == 10
+    assert len(drift["probe_runs"]["probes"]) == 1
+    assert drift["probe_runs"]["probes"][0]["probe_id"] == "verify-after-edit"
+    assert drift["probe_runs"]["probes"][0]["pass_rate_delta"] == pytest.approx(-0.3333)
+    assert not any(c["code"] == "missing_drift_status" for c in th04["data_caveats"])
+
+    # Empty bucket gracefully emits insufficient_data (never not_evaluated)
+    empty = study.theme_packets(lambda _sql: "", bucket="empty-repo", theme_ids=("TH-04",))
+    empty_drift = empty["packets"]["empty-repo"][0]["deterministic_tables"]["drift_status"]
+    assert empty_drift["status"] == "insufficient_data"
+    assert empty_drift["strata"] == []
+    assert empty_drift["probe_runs"]["available"] is False
+
+
+def test_th12_telemetry_audit_populates_host_fill_parity_and_output_length() -> None:
+    tasks = [_task_row("alpha", "2026-11-10", 0)]
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(tasks)
+        if "AS v2_labelled_tasks" in sql:
+            return _jsonl([
+                {
+                    "project_bucket": "alpha",
+                    "total_tasks": 10,
+                    "labelled_tasks": 10,
+                    "v2_labelled_tasks": 8,
+                    "question_version_tasks": 8,
+                    "friction_target_tasks": 6,
+                    "unattributed_tasks": 0,
+                }
+            ])
+        if "AS host_name_filled_rows" in sql:
+            return _jsonl([
+                {
+                    "project_bucket": "alpha",
+                    "tool_call_rows": 20,
+                    "host_name_filled_rows": 15,
+                    "output_length_null_rows": 10,
+                    "output_length_truncated_rows": 3,
+                }
+            ])
+        if "AS hook_otel_matched_sessions" in sql:
+            return _jsonl([
+                {
+                    "project_bucket": "alpha",
+                    "hook_sessions": 8,
+                    "otel_sessions": 10,
+                    "hook_otel_matched_sessions": 6,
+                }
+            ])
+        return ""
+
+    out = study.theme_packets(fake_run, bucket="alpha", theme_ids=("TH-12",))
+    integ = out["packets"]["alpha"][0]["deterministic_tables"]["attribution_integrity"]
+    assert integ["host_name_fill_rate"] == pytest.approx(0.75)
+    assert integ["output_length_null_rate"] == pytest.approx(0.5)
+    assert integ["output_length_truncation_rate"] == pytest.approx(0.3)
+    assert integ["hook_sessions"] == 8
+    assert integ["otel_sessions"] == 10
+    assert integ["hook_otel_matched_sessions"] == 6
+    # Jaccard parity = 6 / (8 + 10 - 6) = 6 / 12 = 0.5
+    assert integ["hook_otel_parity_rate"] == pytest.approx(0.5)
+
+
+def test_telemetry_side_regime_markers_emitted_without_extract_json() -> None:
+    origin = dt.date(2026, 10, 1)
+    tasks: list[dict[str, Any]] = []
+    for day_idx in range(20):
+        day = (origin + dt.timedelta(days=day_idx)).isoformat()
+        # Days 0..9: claude-code / sonnet / medium; Days 10..19: codex-app-server / gpt-5 / high
+        switched = day_idx >= 10
+        tasks.append(
+            _task_row(
+                "alpha",
+                day,
+                0,
+                harness="codex-app-server" if switched else "claude-code",
+                model="gpt-5" if switched else "claude-sonnet-4-5",
+                effort="high" if switched else "medium",
+            )
+        )
+    label_rows = [
+        {
+            "project_bucket": "alpha",
+            "day": "2026-10-05",
+            "classifier_version": 1,
+            "question_version": "q-v1",
+            "label_rows": 5,
+        },
+        {
+            "project_bucket": "alpha",
+            "day": "2026-10-14",
+            "classifier_version": 2,
+            "question_version": "q-v2",
+            "label_rows": 6,
+        },
+    ]
+
+    def fake_run(sql: str) -> str:
+        if "AS label_rows" in sql:
+            return _jsonl(label_rows)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(tasks)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        bucket="alpha",
+        theme_ids=("TH-04",),
+        window_mode="active_days",
+        recent_days=10,
+        prior_days=10,
+    )
+    markers = out["packets"]["alpha"][0]["ae19_gate"]["regime_markers"]
+    kinds_by_date = {(m["date"], m["kind"]): m["label"] for m in markers}
+    assert ("2026-10-11", "model_shift") in kinds_by_date
+    assert ("2026-10-11", "harness_shift") in kinds_by_date
+    assert ("2026-10-11", "effort_shift") in kinds_by_date
+    assert ("2026-10-14", "classifier_version_shift") in kinds_by_date
+    assert ("2026-10-14", "question_version_shift") in kinds_by_date
+
+
+def test_longitudinal_rollups_used_when_days_exceeds_90() -> None:
+    origin = dt.date(2026, 4, 1)
+    rollup_rows: list[dict[str, Any]] = []
+    # 160 active days: days 0..145 high errored rate (40%), days 146..159 resolved (0%)
+    for day_idx in range(160):
+        day = (origin + dt.timedelta(days=day_idx)).isoformat()
+        recent = day_idx >= 146
+        rollup_rows.append({
+            "date": day,
+            "project_bucket": "long-repo",
+            "bucket_class": "code_repo",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "tasks": 10,
+            "abandoned_red_verify_tasks": 0 if recent else 4,
+            "ignored_instruction_tasks": 0 if recent else 3,
+            "corrected_next_tasks": 0 if recent else 5,
+            "corrected_next_den": 10,
+            "assistant_friction_next_tasks": 0 if recent else 4,
+            "v2_labelled_tasks": 10,
+            "tool_calls": 50,
+            "failed_tool_calls": 1 if recent else 15,
+            "errored_tasks": 0 if recent else 4,
+            "cache_cliff_tasks": 0 if recent else 3,
+            "delegated_tasks": 4,
+            "delegated_errored_tasks": 0 if recent else 2,
+            "cost_usd": 10.0,
+            "errored_cost_usd": 0.0 if recent else 4.0,
+            "gate_bypass_tasks": 0 if recent else 2,
+            "env_failure_tasks": 0 if recent else 3,
+        })
+
+    captured: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "FROM introspection.daily_anchor_rollups FINAL" in sql:
+            return _jsonl(rollup_rows)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        bucket="long-repo",
+        theme_ids=("TH-01", "TH-04", "TH-06", "TH-07", "TH-09", "TH-10", "TH-11"),
+        days=180,
+        recent_days=14,
+        prior_days=120,
+        window_mode="calendar",
+        as_of="2026-09-07",
+    )
+    assert any("FROM introspection.daily_anchor_rollups FINAL" in q for q in captured)
+    by_id = {p["theme_id"]: p for p in out["packets"]["long-repo"]}
+    assert by_id["TH-04"]["ae19_gate"]["active_days"] == 134
+    assert by_id["TH-04"]["ae19_gate"]["trend_state"] == "improving_resolved"
+    assert by_id["TH-09"]["ae19_gate"]["trend_state"] == "improving_resolved"
+    assert by_id["TH-06"]["ae19_gate"]["trend_state"] == "improving_resolved"
+    assert by_id["TH-11"]["ae19_gate"]["trend_state"] == "improving_resolved"
+
+    # Default days=90 does NOT query daily_anchor_rollups FINAL
+    captured_90: list[str] = []
+
+    def capture_90(sql: str) -> str:
+        captured_90.append(sql)
+        return ""
+
+    study.theme_packets(
+        capture_90,
+        bucket="long-repo",
+        theme_ids=("TH-04",),
+        days=90,
+    )
+    assert not any("daily_anchor_rollups" in q for q in captured_90)
+
+
+def test_task_tool_outcomes_sql_filters_by_project_bucket() -> None:
+    spec = theme_runner._ThemeFilterSpec(days=30)
+    scoped = theme_runner._theme_task_tool_outcomes_sql(spec, "acme-app")
+    assert "project_bucket = 'acme-app'" in scoped
+    unscoped = theme_runner._theme_task_tool_outcomes_sql(spec, "")
+    assert "project_bucket =" not in unscoped
+
+    captured: list[str] = []
+
+    def capture_outcomes(sql: str) -> str:
+        captured.append(sql)
+        return ""
+
+    study.theme_packets(
+        capture_outcomes,
+        bucket="acme-app",
+        theme_ids=("TH-11",),
+    )
+    outcome_sql = next(q for q in captured if "AS env_failure_calls" in q)
+    assert "project_bucket = 'acme-app'" in outcome_sql
+
+
+def test_all_three_w3_jev_actions_extracted_and_wired_with_p5_safety(tmp_path: Path) -> None:
+    repo = tmp_path / "demo-repo"
+    repo.mkdir()
+    (repo / "AGENTS.md").write_text(
+        "\n".join([
+            "# Rules",
+            "- Never run pip directly; always use uv run for Python commands.",
+            "- Short",
+            "```bash",
+            "- This bullet inside a fenced block must be ignored.",
+            "```",
+            "1. Keep secrets out of /Users/alice/config token=sk-secret99999999.",
+        ]),
+        encoding="utf-8",
+    )
+
+    def fake_git(  # noqa: PLR0913
+        repo_path: Path,
+        project_bucket: str,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        session_windows: Sequence[Mapping[str, Any]] = (),
+        max_commits: int = 200,
+    ) -> dict[str, Any]:
+        del repo_path, since, until, session_windows, max_commits
+        return {
+            "project_bucket": project_bucket,
+            "commit_count": 1,
+            "cochange_edges": 0,
+            "commits": [
+                {
+                    "commit_sha": "abc123456789",
+                    "commit_ts": "2026-11-10T10:00:00Z",
+                    "comments_added": {
+                        "doc_or_explanatory": 1,
+                        "todo_fixme_hack": 0,
+                        "suppression_bypass": 0,
+                        "narration_boilerplate": 1,
+                    },
+                    "comment_excerpts": [
+                        {
+                            "item_id": "abc123456789:src/app.py:0",
+                            "comment_excerpt": "increment counter for /Users/alice/app",
+                        }
+                    ],
+                }
+            ],
+            "symbol_deltas": [],
+            "test_deltas": [
+                {
+                    "commit_sha": "abc123456789",
+                    "file_path": "tests/test_app.py",
+                    "language": "python",
+                    "delta_assertion_count": -2,
+                    "delta_skip_xfail_count": 1,
+                    "delta_mock_count": 0,
+                    "after": {"assertion_count": 1},
+                }
+            ],
+        }
+
+    baseline = scope.RepoBaselineSnapshot(
+        project_bucket="demo-repo",
+        commit_sha="abc123456789",
+        commit_ts="2026-11-10T10:00:00Z",
+        languages={"python": 100},
+        gates={"agents_md": True},
+        governance_files={"AGENTS.md": 200},
+        total_governance_bytes=200,
+    )
+    extracted = extract.extract(
+        repo,
+        bucket="demo-repo",
+        until="2026-11-15T00:00:00Z",
+        deps=study.ExtractDeps(
+            git_extractor=fake_git,
+            ae18_extractor=lambda *_a, **_kw: ((baseline,), ()),
+            home_dir=tmp_path,
+        ),
+    )
+    cands = extracted["jev_candidates"]
+    assert set(cands) == {"test_assertion_weakened", "rule_mechanizable", "comment_value"}
+    assert len(cands["rule_mechanizable"]) == 2
+    assert all("/Users/alice" not in r["rule_text"] for r in cands["rule_mechanizable"])
+    assert all("sk-secret99999999" not in r["rule_text"] for r in cands["rule_mechanizable"])
+    assert "fenced block" not in json.dumps(cands["rule_mechanizable"])
+    assert "/Users/alice" not in cands["comment_value"][0]["comment_excerpt"]
+
+    # Also verify pure diff-line comment extraction helper directly
+    diff_comments = extract._extract_comment_candidates_from_diff(
+        "deadbeef12345678",
+        {
+            "src/mod.py": SimpleNamespace(
+                added=("# Keep keys sorted for ClickHouse merge", "x = 1")
+            ),
+            "src/web.ts": SimpleNamespace(added=("// TODO: remove fallback",)),
+        },
+        limit=10,
+    )
+    assert len(diff_comments) == 2
+    assert diff_comments[0]["comment_excerpt"] == "Keep keys sorted for ClickHouse merge"
+    assert diff_comments[1]["comment_excerpt"] == "TODO: remove fallback"
+
+    # Wire through theme_packets with jev_runner and confirm all 3 actions execute & P5-strip
+    seen_actions: list[str] = []
+
+    def fake_jev_runner(action_id: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        seen_actions.append(action_id)
+        return {
+            "action_id": action_id,
+            "evaluated": len(items),
+            "rule_text": "RAW MUST BE STRIPPED",
+            "comment_excerpt": "RAW MUST BE STRIPPED",
+            "diff_summary": "RAW MUST BE STRIPPED",
+        }
+
+    themed = study.theme_packets(
+        lambda _sql: "",
+        bucket="demo-repo",
+        theme_ids=("TH-01", "TH-02", "TH-08"),
+        extract_data=extracted,
+        jev_runner=fake_jev_runner,
+    )
+    assert seen_actions == ["test_assertion_weakened", "rule_mechanizable", "comment_value"]
+    serialized = json.dumps(themed)
+    assert "RAW MUST BE STRIPPED" not in serialized
+
+
+def test_study_theme_packets_loads_extract_json_and_extract_jsons_files_and_dirs(
+    tmp_path: Path,
+) -> None:
+    single_file = tmp_path / "alpha.json"
+    single_file.write_text(
+        json.dumps({
+            "project_bucket": "alpha",
+            "ae18": {
+                "latest_baseline": {
+                    "gates": {"agents_md": True, "pre_commit": True, "ci": True},
+                    "governance_files": {"AGENTS.md": 500},
+                    "total_governance_bytes": 500,
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    extract_dir = tmp_path / "extracts"
+    extract_dir.mkdir()
+    (extract_dir / "beta.json").write_text(
+        json.dumps({
+            "project_bucket": "beta",
+            "ae18": {
+                "latest_baseline": {
+                    "gates": {"agents_md": False, "pre_commit": False, "ci": True},
+                    "governance_files": {"CLAUDE.md": 300},
+                    "total_governance_bytes": 300,
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    (extract_dir / "ignored.txt").write_text("not json", encoding="utf-8")
+
+    captured: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        theme_ids=("TH-02",),
+        extract_json=single_file,
+        extract_jsons=[extract_dir],
+        harness="claude-code",
+        hygiene="clean_only",
+        as_of="2026-11-20",
+    )
+    assert out["windows"]["as_of"] == "2026-11-20"
+    assert out["filters"]["harness"] == "claude-code"
+    assert out["filters"]["hygiene"] == "clean_only"
+    assert set(out["packets"]) == {"alpha", "beta"}
+    alpha_gov = out["packets"]["alpha"][0]["deterministic_tables"]["governance_footprint"]
+    beta_gov = out["packets"]["beta"][0]["deterministic_tables"]["governance_footprint"]
+    assert alpha_gov["has_agents_md"] is True
+    assert beta_gov["has_claude_md"] is True
+    assert any("harness = 'claude-code'" in q and "is_clean_interactive = 1" in q for q in captured)
+
+    # Validation errors on missing path / invalid as_of
+    with pytest.raises(ValueError, match="does not exist"):
+        study.theme_packets(fake_run, extract_json=tmp_path / "missing.json")
+    with pytest.raises(ValueError, match="invalid as_of"):
+        study.theme_packets(fake_run, as_of="not-a-date")
+
+
+def test_longitudinal_rollups_error_emits_caveat() -> None:
+    def failing_run(sql: str) -> str:
+        if "daily_anchor_rollups" in sql:
+            raise facts.FactsError("table missing")
+        return ""
+
+    out = study.theme_packets(
+        failing_run,
+        bucket="alpha",
+        theme_ids=("TH-04",),
+        days=180,
+    )
+    caveats = out["packets"]["alpha"][0]["data_caveats"]
+    assert any(c["code"] == "daily_anchor_rollups_unavailable" for c in caveats)
+
+
+def test_shared_sql_helpers_and_regression_fixes() -> None:
+    assert _sql.validate_db("introspection_v2") == "introspection_v2"
+    with pytest.raises(ValueError, match="invalid database identifier"):
+        _sql.validate_db("bad-db;")
+    assert _sql.validate_positive("days", 1) == 1
+    with pytest.raises(ValueError, match="days must be >= 1"):
+        _sql.validate_positive("days", 0)
+    assert _sql.as_int("3.6") == 4
+    assert _sql.as_int("nan", default=7) == 7
+    assert _sql.as_float("1.5") == pytest.approx(1.5)
+    assert _sql.as_float(None, default=2.5) == pytest.approx(2.5)
+    assert _sql.as_opt_float("") is None
+    assert _sql.harness_clause("codex", "introspection", "t.") == (
+        "t.harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')"
+    )
+    assert _sql.harness_clause("claude-code", "introspection") == "harness = 'claude-code'"
+    assert _sql.ENV_FAILURE_CATEGORIES == (
+        "env_missing",
+        "permission_sandbox",
+        "path_not_found",
+        "timeout_oom",
+    )
+
+    # extract._task_provenance_sql must not double-count inferred_compaction_count
+    prov_sql = extract._task_provenance_sql("introspection", "'demo'", None, None, ())
+    assert "t.compaction_count AS compactions" in prov_sql
+    assert "inferred_compaction_count" not in prov_sql
+
+    # theme_runner rollup SQL uses valid toDate(now(), 'UTC') and filters is_clean_interactive = 1
+    rollup_sql = theme_runner._theme_rollup_rows_sql(
+        theme_runner._ThemeFilterSpec(days=180, hygiene="structural_clean"),
+        "demo",
+    )
+    assert "toDate(now(), 'UTC')" in rollup_sql
+    assert "now('UTC')" not in rollup_sql
+    assert "is_clean_interactive = 1" in rollup_sql
+    assert "structural_clean_tasks > 0" not in rollup_sql
+
+    # task tool outcomes SQL aligns with canonical 4 env failure categories
+    outcome_sql = theme_runner._theme_task_tool_outcomes_sql(
+        theme_runner._ThemeFilterSpec(days=30), "demo"
+    )
+    for cat in ("env_missing", "permission_sandbox", "path_not_found", "timeout_oom"):
+        assert f"'{cat}'" in outcome_sql
+    assert "'build_compile'" not in outcome_sql
+    assert "'runtime_or_syntax'" not in outcome_sql
+
+    # _theme_tasks_sql selects is_subagent directly
+    tasks_sql = theme_runner._theme_tasks_sql(theme_runner._ThemeFilterSpec(days=30), "demo", 100)
+    assert "is_subagent," in tasks_sql

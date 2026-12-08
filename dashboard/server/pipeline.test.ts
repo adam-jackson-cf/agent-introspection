@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { HARNESSES, type Row } from "../src/contracts";
 import { type Query } from "./clickhouse";
 import {
+  classifyLoaderStatus,
   contributions,
   coverageGrid,
+  JEV_JUDGMENTS,
   pipelineData,
   recombine,
   recombinationQueries,
@@ -194,7 +196,7 @@ describe("coverage grid", () => {
     expect(everywhere.hidden).toEqual([
       {
         signal: "provider.throughput",
-        view: "provider",
+        view: "models",
         title: "Output throughput",
         missing: "Codex app-server, Codex CLI, Codex exec",
         note: "no per-call duration",
@@ -232,7 +234,7 @@ describe("coverage grid", () => {
 });
 
 describe("recombination", () => {
-  test("compares the direct All aggregate with the sum of per-harness aggregates", () => {
+  test("compares the direct All aggregate with the sum of per-harness aggregates across diagnostics and rollups", () => {
     const perHarness: Row[] = [
       {
         harness: "a",
@@ -242,10 +244,13 @@ describe("recombination", () => {
         output: 1,
         sessions: 1,
         tasks: 1,
-        clean_n: 1,
-        clean_den: 1,
-        interrupted_n: 0,
-        interrupted_den: 1,
+        structural_clean_tasks: 1,
+        edited_source_tasks: 1,
+        verified_tasks: 1,
+        errored_tasks: 0,
+        interrupted_tasks: 0,
+        tool_calls: 4,
+        failed_tool_calls: 1,
         calls: 1,
         failed: 0,
         explicit: 1,
@@ -258,10 +263,13 @@ describe("recombination", () => {
         output: 1,
         sessions: 2,
         tasks: 1,
-        clean_n: 0,
-        clean_den: 1,
-        interrupted_n: 1,
-        interrupted_den: 1,
+        structural_clean_tasks: 0,
+        edited_source_tasks: 1,
+        verified_tasks: 0,
+        errored_tasks: 1,
+        interrupted_tasks: 1,
+        tool_calls: 6,
+        failed_tool_calls: 2,
         calls: 1,
         failed: 1,
         explicit: 1,
@@ -275,20 +283,25 @@ describe("recombination", () => {
         output: 2,
         sessions: 4,
         tasks: 2,
-        clean_n: 1,
-        clean_den: 2,
-        interrupted_n: 1,
-        interrupted_den: 2,
+        structural_clean_tasks: 1,
+        edited_source_tasks: 2,
+        verified_tasks: 1,
+        errored_tasks: 1,
+        interrupted_tasks: 1,
+        tool_calls: 10,
+        failed_tool_calls: 3,
         calls: 2,
         failed: 1,
         explicit: 2,
       },
     ];
     const results = Object.fromEntries(
-      ["usage", "tasks", "tools", "provider"].flatMap((check) => [
-        [`${check}:all`, all],
-        [`${check}:harness`, perHarness],
-      ]),
+      ["usage", "diagnostics", "rollups", "tools", "provider"].flatMap(
+        (check) => [
+          [`${check}:all`, all],
+          [`${check}:harness`, perHarness],
+        ],
+      ),
     );
     const rows = recombine(results);
     expect(rows.find((row) => row["measure"] === "sessions")).toMatchObject({
@@ -303,15 +316,35 @@ describe("recombination", () => {
     ).toBe(true);
   });
 
-  test("recombination queries scope to enabled harnesses and ignore the single-harness filter", () => {
+  test("recombination queries validate task_diagnostics_snapshot and daily_anchor_rollups without clean_completion or task_labels", () => {
     const queries = recombinationQueries();
-    expect(Object.keys(queries).length).toBeGreaterThan(0);
+    expect(Object.keys(queries).toSorted()).toEqual([
+      "diagnostics:all",
+      "diagnostics:harness",
+      "provider:all",
+      "provider:harness",
+      "rollups:all",
+      "rollups:harness",
+      "tools:all",
+      "tools:harness",
+      "usage:all",
+      "usage:harness",
+    ]);
     for (const sql of Object.values(queries)) {
       expect(sql).toContain(
         "harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
       );
       expect(sql).not.toContain("{harness:String}");
+      expect(sql).not.toContain("clean_completion");
+      expect(sql).not.toContain("task_labels");
+      expect(sql).not.toContain("task_outcomes");
     }
+    expect(queries["diagnostics:all"]).toContain(
+      "FROM introspection.task_diagnostics_snapshot",
+    );
+    expect(queries["rollups:all"]).toContain(
+      "FROM introspection.daily_anchor_rollups FINAL",
+    );
   });
 });
 
@@ -639,32 +672,141 @@ describe("pipeline calculations come from the server", () => {
     expect(sent[0]).toContain("k != 'x.targets' AND lengthUTF8(v) > 512");
   });
 
-  test("freshness includes receiving_stream and pipeline queries prompt_labels usage and failures at system scope", async () => {
+  test("pipeline queries Jev decisions/judgments/failures, sidecar judges, probe runs, host parity, and decorates loaders/daily_rows", async () => {
     const sent: string[] = [];
-    const query: Query = async (sql) => {
-      sent.push(sql);
-      if (sql.includes("AS p50_latency_ms"))
-        return [
+    const routes: [string, Row[]][] = [
+      [
+        "error_code",
+        [
+          { view: "load_spans", stale: 0, refresh_error: 0, error_code: "" },
+          { view: "sweep_logs", stale: 1, refresh_error: 1, error_code: "241" },
+          { view: "load_logs", stale: 1, refresh_error: 0, error_code: "" },
+        ],
+      ],
+      [
+        "GROUP BY day, harness ORDER BY day, harness",
+        [
+          { day: "2026-09-27", harness: "", n: 5 },
+          { day: "2026-09-27", harness: "oh-my-pi", n: 10 },
+        ],
+      ],
+      [
+        "AS p50_latency_ms",
+        [
           {
             calls: 12,
+            attempts: 15,
+            retries: 3,
+            retry_rate: 25,
             labelled: 9,
             failed: 3,
             cost_usd: 0.0123,
             timed: 12,
             p50_latency_ms: 420,
             p95_latency_ms: 1450,
+            v2_rows: 10,
+            v1_rows: 2,
+            question_versions: 1,
           },
-        ];
-      if (sql.includes("GROUP BY reason"))
-        return [
+        ],
+      ],
+      [
+        "AS triggered_or_populated",
+        [
+          {
+            judgment: "task_type",
+            primitive: "choice",
+            cases: 9,
+            attempts: 10,
+            triggered_or_populated: 9,
+            trigger_rate: 100,
+            avg_confidence_or_score: 0.92,
+            v2_cases: 9,
+            failed_cases: 3,
+          },
+        ],
+      ],
+      [
+        "GROUP BY reason, status",
+        [
           {
             reason: "request_failed",
+            status: "failed",
             failures: 3,
             attempts: 6,
             last_seen: "2026-09-27 12:00:00",
           },
-        ];
-      return [];
+        ],
+      ],
+      [
+        "FROM introspection.sidecar_judges",
+        [
+          {
+            judge_kind: "advise",
+            calls: 4,
+            fired: 1,
+            fire_rate: 25,
+            total_seconds: 8.5,
+            cost_usd: 0.02,
+          },
+        ],
+      ],
+      [
+        "FROM introspection.probe_runs",
+        [
+          {
+            harness: "claude-code",
+            model: "claude-sonnet-4-6",
+            runs: 3,
+            passed: 3,
+            pass_rate: 100,
+            avg_score: 0.95,
+            last_run_at: "2026-09-27 10:00:00",
+          },
+        ],
+      ],
+      [
+        "AS with_host",
+        [
+          {
+            harness: "",
+            calls: 100,
+            with_host: 95,
+            fill_rate: 95,
+            distinct_hosts: 2,
+          },
+        ],
+      ],
+      [
+        "AS matched_sessions",
+        [
+          {
+            harness: "",
+            hook_sessions: 10,
+            otel_sessions: 12,
+            matched_sessions: 9,
+            parity_rate: 69.2,
+          },
+        ],
+      ],
+      [
+        "AS truncation_rate",
+        [
+          {
+            harness: "",
+            calls: 100,
+            populated_calls: 80,
+            null_calls: 20,
+            null_rate: 20,
+            truncated_calls: 4,
+            truncation_rate: 5,
+          },
+        ],
+      ],
+    ];
+    const query: Query = async (sql) => {
+      sent.push(sql);
+      return routes.find(([needle]) => sql.includes(needle))?.[1] ?? [];
     };
     const { data } = await pipelineData(
       query,
@@ -681,19 +823,103 @@ describe("pipeline calculations come from the server", () => {
       sql.includes("FROM signoz_traces.distributed_signoz_index_v3"),
     )!;
     expect(freshnessSql).toContain("'receiving_stream'");
-    const usageSql = sent.find((sql) => sql.includes("AS p50_latency_ms"))!;
-    expect(usageSql).toContain("FROM introspection.prompt_labels FINAL");
-    expect(usageSql).not.toContain("{harness:String}");
-    const failuresSql = sent.find((sql) => sql.includes("GROUP BY reason"))!;
-    expect(failuresSql).toContain("FROM introspection.prompt_labels FINAL");
-    expect(failuresSql).not.toContain("{harness:String}");
-    expect(data["prompt_labels_usage"]).toHaveLength(1);
-    expect(data["prompt_labels_failures"]).toEqual([
+    const decisionsSql = sent.find((sql) => sql.includes("AS p50_latency_ms"))!;
+    expect(decisionsSql).toContain("FROM introspection.prompt_labels FINAL");
+    expect(decisionsSql).toContain("{harness:String}");
+    expect(decisionsSql).toContain("v2_rows");
+    expect(decisionsSql).toContain("question_versions");
+
+    const failuresSql = sent.find((sql) =>
+      sql.includes("GROUP BY reason, status"),
+    )!;
+    expect(failuresSql).toContain("{harness:String}");
+
+    const probeSql = sent.find((sql) =>
+      sql.includes("FROM introspection.probe_runs"),
+    )!;
+    expect(probeSql).toContain("FROM introspection.probe_runs FINAL");
+
+    expect(JEV_JUDGMENTS).toContain("{harness:String}");
+    expect(JEV_JUDGMENTS).toContain(
+      "avgIf(prompt_specificity_score, status = 'labelled' AND classifier_version >= 2)",
+    );
+    expect(JEV_JUDGMENTS).toContain(
+      "avgIf(complexity_score, status = 'labelled' AND classifier_version >= 2)",
+    );
+    expect(JEV_JUDGMENTS).toContain(
+      "avgIf(rework_severity_score, status = 'labelled' AND classifier_version >= 2 AND correction >= 0.5)",
+    );
+
+    for (const judgment of [
+      "task_type",
+      "sentiment",
+      "correction",
+      "correction_kind",
+      "proactive_gap",
+      "handoff_any_fits",
+      "handoff_intent",
+      "prompt_specificity",
+      "complexity",
+      "rework_severity",
+      "friction_target",
+    ])
+      expect(JEV_JUDGMENTS).toContain(`'${judgment}' AS judgment`);
+
+    expect(data["jev_decisions"]).toHaveLength(1);
+    expect(data["jev_judgments"]).toHaveLength(1);
+    expect(data["jev_failures"]).toEqual([
       {
         reason: "request_failed",
+        status: "failed",
         failures: 3,
         attempts: 6,
         last_seen: "2026-09-27 12:00:00",
+      },
+    ]);
+    expect(data["sidecar_judges"]).toHaveLength(1);
+    expect(data["probe_runs"]).toHaveLength(1);
+    expect(data["host_parity"]).toHaveLength(1);
+    expect(data["hook_otel_parity"]).toHaveLength(1);
+    expect(data["output_length_parity"]).toHaveLength(1);
+
+    // Server-side loader & daily row decoration
+    expect(data["loaders"]![0]).toMatchObject({
+      status_label: "OK",
+      error_category: "ok",
+      error_summary: "—",
+    });
+    expect(data["loaders"]![1]).toMatchObject({
+      status_label: "Memory limit exceeded",
+      error_category: "memory_limit_exceeded",
+      error_summary: "Memory limit exceeded",
+    });
+    expect(data["loaders"]![2]).toMatchObject({
+      status_label: "Overdue",
+      error_category: "overdue",
+      error_summary: "Overdue",
+    });
+    expect(data["loader_exceptions"]).toHaveLength(2);
+    expect(
+      classifyLoaderStatus({ refresh_error: 1, error_code: "62", stale: 1 }),
+    ).toEqual({
+      status_label: "Refresh failed",
+      error_category: "clickhouse_error",
+      error_summary: "Refresh failed",
+    });
+    expect(data["daily_rows"]).toEqual([
+      {
+        day: "2026-09-27",
+        harness: "",
+        n: 5,
+        harness_key: "unresolved",
+        harness_label: "unresolved (Codex hook)",
+      },
+      {
+        day: "2026-09-27",
+        harness: "oh-my-pi",
+        n: 10,
+        harness_key: "oh-my-pi",
+        harness_label: "omp",
       },
     ]);
   });

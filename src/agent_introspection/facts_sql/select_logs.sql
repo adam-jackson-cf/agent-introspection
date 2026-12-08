@@ -70,7 +70,8 @@ WITH
     is_codex_tool_result AND (
         attributes_string['success'] = 'false' OR (exit_code IS NOT NULL AND exit_code != '0')
     ) AS failed,
-    substringUTF8(resources_string['service.version'], 1, 64) AS service_version
+    substringUTF8(resources_string['service.version'], 1, 64) AS service_version,
+    substringUTF8(resources_string['host.name'], 1, 128) AS host_name
 SELECT
     if(resource.`service.name`::String = 'Codex Desktop', 'codex-app-server', resource.`service.name`::String) AS harness,
     fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC') AS ts,
@@ -164,8 +165,8 @@ SELECT
                 )
             ),
             mapFilter(
-                (k, v) -> service_version != '',
-                map('x.service_version', service_version)
+                (k, v) -> v != '',
+                map('x.service_version', service_version, 'x.host_name', host_name)
             )
         ),
         'Map(LowCardinality(String), String)'
@@ -191,8 +192,12 @@ WHERE harness IN ({services})
     AND event IN (
         'codex.sse_event', 'codex.tool_result', 'codex.tool_decision',
         'codex.sandbox_outcome', 'codex.agent_communication', 'codex.user_prompt',
+        'codex.skill_invocation', 'codex.turn_ttft', 'codex.startup_phase',
         'api_request', 'tool_result', 'tool_decision',
         'api_error', 'api_retries_exhausted', 'user_prompt', 'compaction',
+        'skill_activated', 'plugin_loaded',
+        'hook_execution_start', 'hook_execution_complete', 'hook_registered',
+        'mcp_server_connection', 'internal_error',
         'omp.user_prompt', 'agy.user_prompt'
     )
     AND ({window})
