@@ -196,9 +196,9 @@ def _build_jev_runner(
     if not args.run_jev:
         return None, [], []
     config = app_config(args)
-    access = getattr(args, "openrouter", classify.SYSTEM_OPENROUTER)
+    access = getattr(args, "typesafe", classify.SYSTEM_TYPESAFE)
     try:
-        key = classify.api_key(config.labels_openrouter_key_command, access=access)
+        key = classify.api_key(config.labels_typesafe_key_command, access=access)
     except classify.JevUnavailableError as exc:
         return None, [_jev_unavailable_caveat(str(exc))], []
 

@@ -51,9 +51,9 @@ def add_setup_parser(commands: Any) -> None:
         help="also export prompt text for labels (SigNoz keeps it for its retention)",
     )
     parser.add_argument(
-        "--openrouter-key-command",
+        "--typesafe-key-command",
         type=_argv,
-        help="[labels] openrouter_key_command, as one quoted command that prints the key",
+        help="[labels] typesafe_key_command, as one quoted command that prints the key",
     )
     parser.add_argument(
         "--backfill-days", type=int, default=setup_flow.DEFAULT_BACKFILL_DAYS, metavar="N"
@@ -81,7 +81,7 @@ def setup_command(args: argparse.Namespace) -> dict[str, Any]:
         otlp_endpoint=args.otlp_endpoint,
         harnesses=tuple(args.harness) if args.harness else None,
         prompt_export=args.prompt_export,
-        openrouter_key_command=args.openrouter_key_command,
+        typesafe_key_command=args.typesafe_key_command,
         backfill_days=args.backfill_days,
         dashboard=not args.no_dashboard,
         dashboard_port=args.dashboard_port,

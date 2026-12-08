@@ -4,13 +4,13 @@ This document records the framing, written policies, terms and boundary pairs, Q
 
 ## Model Pin and Versioning
 
-- **Pinned model**: `typesafe/jev-1.13-20260917` (never an alias; mismatched response models raise `JevUnavailableError`).
+- **Pinned model**: `jev-1.14.0` via direct TypeSafe AI API (`https://api.typesafe.ai/v1/systemone`, never an alias; mismatched response models raise `JevUnavailableError`).
 - **Classifier version**: `CLASSIFIER_VERSION = 2`.
 - **Question version key**: `QUESTION_VERSION` is the first 16 hex characters of `SHA-256` over canonical JSON (`sort_keys=True`, `separators=(",", ":")`, `ensure_ascii=True`) of:
 
 ```json
 {
-  "model": "typesafe/jev-1.13-20260917",
+  "model": "jev-1.14.0",
   "state_keys": ["harness", "message"],
   "questions": "<QUESTIONS>"
 }
@@ -89,12 +89,12 @@ Checks Q1–Q5 were verified on both `instructions` and every criterion of all 1
 | Q19   | Pass        | `PENDING_QUERY` and `RELABEL_QUERY` skip empty prompts and `REDACTED` placeholders so Jev is never asked on missing evidence.                                                                                                                                                                                                |
 | Q20   | Not checked | All Choice option maps are sorted alphabetically by key in code for deterministic presentation order; live order-flip verification on `dev` is pending case collection.                                                                                                                                                      |
 
-## Pinned Model Jaggedness Mitigations (`typesafe/jev-1.13-20260917`)
+## Pinned Model Jaggedness Mitigations (`jev-1.14.0`)
 
 - **Literal reading and negation**: Instructions ask direct positive questions with zero negations, `unless`, or `except` clauses. Boundary cases and near-misses sit explicitly inside `criteria`.
 - **No math, counting, or date comparisons**: Prompt lengths, latencies, turn counts, and time windows are computed deterministically in Python (`hooks.py`, `classify.py`) and ClickHouse SQL.
 - **Presentation order**: Choice criteria keys in `TASK_TYPES`, `CORRECTION_KINDS`, `HANDOFF_INTENTS`, and `FRICTION_TARGETS` are sorted deterministically by key rather than by frequency or importance.
-- **Compact state**: Each request sends only `harness` and `clip(redact(prompt))` (capped at `PROMPT_CHAR_LIMIT = 12_000` with head + tail preserved), avoiding extraneous context that degrades `jev-1.13` accuracy.
+- **Compact state**: Each request sends only `harness` and `clip(redact(prompt))` (capped at `PROMPT_CHAR_LIMIT = 12_000` with head + tail preserved), avoiding extraneous context that degrades `jev-1.14` accuracy.
 - **Strict response validation**: `_answers_match` validates types, option membership, Noul bounds (`0 <= noul <= 1`), and Score bounds/probabilities before `label()` accepts an answer; invalid responses fail closed as `unexpected_answers`.
 - **No gating on `confidence`**: `handoff_intent` is gated exclusively on `handoff_any_fits >= HANDOFF_FIT_THRESHOLD`, never on Choice `confidence`.
 

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import classify
-from agent_introspection.classify import OpenRouterAccess
+from agent_introspection.classify import TypeSafeAccess
 from agent_introspection.cli import main
 from tests.support.cli_config import clickhouse_machine, config_file
 from tests.support.http_response import CannedResponse
@@ -295,7 +295,7 @@ def test_http_poster_closes_the_error_response_and_withholds_its_body(
         raise urllib.error.HTTPError("http://jev", status, "err", Message(), body)
 
     with pytest.raises(error, match=str(status)) as raised:
-        classify.http_poster(b"{}", "key", OpenRouterAccess(urlopen=failing))
+        classify.http_poster(b"{}", "key", TypeSafeAccess(urlopen=failing))
     assert "echoed" not in str(raised.value)
     assert body.closed
 
@@ -321,9 +321,9 @@ def test_the_key_comes_only_from_the_configured_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     commands = KeyCommands(security=printed("command-key\n"))
-    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "env-key")
 
-    access = OpenRouterAccess(run_key_command=commands)
+    access = TypeSafeAccess(run_key_command=commands)
     assert classify.api_key(("security", "-w"), access) == "command-key"
     assert commands.ran == [("security", "-w")]
 
@@ -341,10 +341,10 @@ def test_a_failing_key_command_is_an_error_without_its_output(
     monkeypatch: pytest.MonkeyPatch, outcome: subprocess.CompletedProcess[str] | Exception
 ) -> None:
     commands = KeyCommands(security=outcome)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
 
-    with pytest.raises(classify.JevUnavailableError, match="openrouter_key_command") as raised:
-        classify.api_key(("security", "-w"), OpenRouterAccess(run_key_command=commands))
+    with pytest.raises(classify.JevUnavailableError, match="typesafe_key_command") as raised:
+        classify.api_key(("security", "-w"), TypeSafeAccess(run_key_command=commands))
     assert "leaked" not in str(raised.value)
     assert "stderr" not in str(raised.value)
     assert commands.ran == [("security", "-w")]
@@ -354,10 +354,10 @@ def test_no_key_command_names_the_setting_even_with_a_key_in_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     commands = KeyCommands()
-    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "env-key")
 
-    with pytest.raises(classify.JevUnavailableError, match=r"\[labels\] openrouter_key_command"):
-        classify.api_key(None, OpenRouterAccess(run_key_command=commands))
+    with pytest.raises(classify.JevUnavailableError, match=r"\[labels\] typesafe_key_command"):
+        classify.api_key(None, TypeSafeAccess(run_key_command=commands))
     assert commands.ran == []
 
 
@@ -365,28 +365,60 @@ def test_labels_resolve_the_key_with_the_configured_command(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     commands = KeyCommands(security=printed("k\n"))
-    sent: list[tuple[str | None, float]] = []
+    sent: list[tuple[str | None, str, float]] = []
 
     def post(request: Any, timeout: float) -> CannedResponse:
-        sent.append((request.get_header("Authorization"), timeout))
+        sent.append((request.get_header("Authorization"), request.full_url, timeout))
         return CannedResponse(json.dumps(jev_response()).encode())
 
     ch = FakeClickHouse(pending("a"))
     config = config_file(tmp_path)
-    config.write_text(
-        config.read_text() + '[labels]\nopenrouter_key_command = ["security", "-w"]\n'
-    )
+    config.write_text(config.read_text() + '[labels]\ntypesafe_key_command = ["security", "-w"]\n')
 
     argv = ["--config", str(config), "facts", "classify", "--days", "5", "--limit", "7"]
-    access = OpenRouterAccess(run_key_command=commands, urlopen=post)
+    access = TypeSafeAccess(run_key_command=commands, urlopen=post)
 
-    assert main(argv, openrouter=access, machine=clickhouse_machine(ch)) == 0
+    assert main(argv, typesafe=access, machine=clickhouse_machine(ch)) == 0
 
     assert json.loads(capsys.readouterr().out)["labelled"] == 1
     assert "INTERVAL 5 DAY" in ch.statements[0]
     assert "LIMIT 7\n" in ch.statements[0]
     assert commands.ran == [("security", "-w")]
-    assert sent == [("Bearer k", classify.TIMEOUT_SECONDS)]
+    assert sent == [("Bearer k", classify.JEV_ENDPOINT, classify.TIMEOUT_SECONDS)]
+
+
+def test_usage_cost_supports_direct_typesafe_tokens_and_rejects_invalid_values() -> None:
+    assert classify.JEV_PINNED_MODEL == "jev-1.14.0"
+    assert classify.JEV_ENDPOINT == "https://api.typesafe.ai/v1/systemone"
+    assert classify.usage_cost(None) == pytest.approx(0.0)
+    assert classify.usage_cost({}) == pytest.approx(0.0)
+    assert classify.usage_cost({"cost": 0.0012}) == pytest.approx(0.0012)
+    assert classify.usage_cost({"input_tokens": 1_000_000, "output_tokens": 50}) == pytest.approx(
+        classify.JEV_INPUT_USD_PER_MTOK
+    )
+    assert classify.usage_cost({"input_tokens": 295, "output_tokens": 23}) == pytest.approx(
+        295 * classify.JEV_INPUT_USD_PER_MTOK / 1_000_000
+    )
+    for bad in (
+        "invalid",
+        {"cost": -0.01},
+        {"cost": float("nan")},
+        {"cost": float("inf")},
+        {"cost": True},
+        {"input_tokens": -10},
+        {"input_tokens": float("nan")},
+        {"input_tokens": "295"},
+    ):
+        with pytest.raises(ValueError, match="usage"):
+            classify.usage_cost(bad)
+
+    direct_resp = {
+        "model": classify.JEV_PINNED_MODEL,
+        "answers": jev_response()["answers"],
+        "usage": {"input_tokens": 500, "output_tokens": 20},
+    }
+    labelled = classify.decide("claude-code", "fix the test", "k", lambda _b, _k: direct_resp)
+    assert labelled["cost_usd"] == pytest.approx(500 * classify.JEV_INPUT_USD_PER_MTOK / 1_000_000)
 
 
 def test_labels_are_off_without_a_key_command(
@@ -532,12 +564,10 @@ def test_cli_classify_relabel_flag_and_inbox_schema_parity(tmp_path: Path) -> No
     commands = KeyCommands(security=printed("k\n"))
     ch = FakeClickHouse()
     config = config_file(tmp_path)
-    config.write_text(
-        config.read_text() + '[labels]\nopenrouter_key_command = ["security", "-w"]\n'
-    )
+    config.write_text(config.read_text() + '[labels]\ntypesafe_key_command = ["security", "-w"]\n')
     argv = ["--config", str(config), "facts", "classify", "--days", "7", "--relabel"]
-    access = OpenRouterAccess(run_key_command=commands)
-    assert main(argv, openrouter=access, machine=clickhouse_machine(ch)) == 0
+    access = TypeSafeAccess(run_key_command=commands)
+    assert main(argv, typesafe=access, machine=clickhouse_machine(ch)) == 0
     assert f"question_version = '{classify.QUESTION_VERSION}'" in ch.statements[0]
     assert f"classifier_version >= {classify.CLASSIFIER_VERSION}" in ch.statements[0]
 
@@ -672,14 +702,12 @@ def test_retry_failed_bypasses_and_resets_exhausted_request_failed_attempts(
     commands = KeyCommands(security=printed("k\n"))
     cli_ch = FakeClickHouse()
     config = config_file(tmp_path)
-    config.write_text(
-        config.read_text() + '[labels]\nopenrouter_key_command = ["security", "-w"]\n'
-    )
+    config.write_text(config.read_text() + '[labels]\ntypesafe_key_command = ["security", "-w"]\n')
     argv = ["--config", str(config), "facts", "classify", "--days", "7", "--retry-failed"]
     assert (
         main(
             argv,
-            openrouter=OpenRouterAccess(run_key_command=commands),
+            typesafe=TypeSafeAccess(run_key_command=commands),
             machine=clickhouse_machine(cli_ch),
         )
         == 0

@@ -834,15 +834,15 @@ class _Doctor:
         )
 
     def labels_check(self) -> Check:
-        if self.config.labels_openrouter_key_command is not None:
+        if self.config.labels_typesafe_key_command is not None:
             return check(
-                "prompt_labels", "pass", "[labels] openrouter_key_command is set (not run here)"
+                "prompt_labels", "pass", "[labels] typesafe_key_command is set (not run here)"
             )
         return check(
             "prompt_labels",
             "off",
-            "no OpenRouter key: prompt labels are optional and off",
-            "to label prompts, set [labels] openrouter_key_command (a command that prints "
+            "no TypeSafe API key: prompt labels are optional and off",
+            "to label prompts, set [labels] typesafe_key_command (a command that prints "
             "the key, such as a Keychain lookup)",
         )
 

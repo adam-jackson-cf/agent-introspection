@@ -322,11 +322,10 @@ def evaluate_jev_action(
         spec.framing.cost_rule_threshold,
         latency_ms,
     )
-    raw_usage = response.get("usage", {})
-    raw_cost = raw_usage.get("cost", 0.0) if isinstance(raw_usage, Mapping) else 0.0
-    if not _is_finite_number(raw_cost) or raw_cost < 0:
-        raise classify.DecisionError("unexpected_answers", latency_ms)
-    cost = float(raw_cost)
+    try:
+        cost = classify.usage_cost(response.get("usage"))
+    except ValueError as exc:
+        raise classify.DecisionError("unexpected_answers", latency_ms) from exc
     return {
         "action_id": spec.action_id,
         "theme_id": spec.theme_id,

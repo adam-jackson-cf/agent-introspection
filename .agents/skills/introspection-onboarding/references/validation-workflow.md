@@ -33,7 +33,7 @@ Non-obvious check semantics:
   or `log_user_prompt`). Off while the switch is off; warns if on without its companion
   guard (`OTEL_LOG_ASSISTANT_RESPONSES=0`) or if Codex homes disagree; reports `info`
   for a companion value set intentionally by hand (leave it if the user chose it).
-- **`prompt_labels`:** reads only `[labels] openrouter_key_command`, never shell or omp
+- **`prompt_labels`:** reads only `[labels] typesafe_key_command`, never shell or omp
   credentials.
 - **`disabled_harnesses`:** warns when a registry harness excluded from
   `[harnesses] enabled` still sent rows this week.

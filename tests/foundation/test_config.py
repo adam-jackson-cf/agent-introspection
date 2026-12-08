@@ -87,15 +87,20 @@ def test_example_configuration_is_valid_and_the_defaults() -> None:
     assert load_config(EXAMPLE) == parse_config({})
 
 
-def test_the_openrouter_key_command_is_an_argv_list_and_never_the_key() -> None:
-    assert parse_config({}).labels_openrouter_key_command is None
-    config = parse_config({"labels": {"openrouter_key_command": ["security", "-w"]}})
-    assert config.labels_openrouter_key_command == ("security", "-w")
-    for bad in ("sk-or-v1-0000", [], ["security", ""], [1]):
-        with pytest.raises(ConfigurationError, match="openrouter_key_command must be a non-empty"):
-            parse_config({"labels": {"openrouter_key_command": bad}})
-    with pytest.raises(ConfigurationError, match="unsupported keys in labels: openrouter_api_key"):
-        parse_config({"labels": {"openrouter_api_key": "sk-or-v1-0000"}})
+def test_the_typesafe_key_command_is_an_argv_list_and_never_the_key() -> None:
+    assert parse_config({}).labels_typesafe_key_command is None
+    config = parse_config({"labels": {"typesafe_key_command": ["security", "-w"]}})
+    assert config.labels_typesafe_key_command == ("security", "-w")
+    for bad in ("ts-key-0000", [], ["security", ""], [1]):
+        with pytest.raises(ConfigurationError, match="typesafe_key_command must be a non-empty"):
+            parse_config({"labels": {"typesafe_key_command": bad}})
+    with pytest.raises(ConfigurationError, match="unsupported keys in labels: typesafe_api_key"):
+        parse_config({"labels": {"typesafe_api_key": "ts-key-0000"}})
+    with pytest.raises(
+        ConfigurationError,
+        match=r"labels\.openrouter_key_command was replaced by labels\.typesafe_key_command",
+    ):
+        parse_config({"labels": {"openrouter_key_command": ["security", "-w"]}})
     with pytest.raises(ConfigurationError, match="labels must be a TOML table"):
         parse_config({"labels": "security"})
 

@@ -35,7 +35,7 @@ def test_facts_sync_ships_the_spool_then_runs_the_loaders_before_labels(
 
     machine = MachineAccess(clickhouse=clickhouse_access(run), spool=SpoolAccess(urlopen=post))
     config = config_file(tmp_path)
-    config.write_text(config.read_text() + '[labels]\nopenrouter_key_command = ["security"]\n')
+    config.write_text(config.read_text() + '[labels]\ntypesafe_key_command = ["security"]\n')
 
     assert main(["--config", str(config), "facts", "sync"], machine=machine) == 0
 
@@ -143,7 +143,7 @@ def test_facts_sync_retry_failed_forwards_flag_to_classify(
         spool=SpoolAccess(urlopen=lambda _req, _timeout: CannedResponse(b"{}")),
     )
     config = config_file(tmp_path)
-    config.write_text(config.read_text() + '[labels]\nopenrouter_key_command = ["security"]\n')
+    config.write_text(config.read_text() + '[labels]\ntypesafe_key_command = ["security"]\n')
 
     assert main(["--config", str(config), "facts", "sync", "--retry-failed"], machine=machine) == 0
     label_queries = [sql for sql in seen_sql if "FROM signoz_logs.distributed_logs_v2" in sql]

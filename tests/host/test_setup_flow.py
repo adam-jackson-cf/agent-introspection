@@ -117,7 +117,7 @@ def test_setup_writes_only_the_given_settings_and_runs_every_step_in_order(
     result = setup_flow.run(
         host.options(
             harnesses=("claude-code", "codex", "oh-my-pi"),
-            openrouter_key_command=("security", "-w"),
+            typesafe_key_command=("security", "-w"),
             prompt_export=True,
             backfill_days=30,
             omp=host.omp.program,
@@ -127,7 +127,7 @@ def test_setup_writes_only_the_given_settings_and_runs_every_step_in_order(
     assert result["passed"] is True, result.get("doctor", result)
     config = load_config(tmp_path / "config.toml")
     assert config.harnesses_enabled == ("claude-code", "codex", "oh-my-pi")
-    assert config.labels_openrouter_key_command == ("security", "-w")
+    assert config.labels_typesafe_key_command == ("security", "-w")
     assert config == load_config(tmp_path / "config.toml")
     assert "[signoz]" not in (tmp_path / "config.toml").read_text()
     assert list(result["steps"]) == [
@@ -367,8 +367,8 @@ def test_the_command_passes_its_options_and_exits_non_zero_when_a_step_fails(
         "setup",
         "--harness",
         "claude-code",
-        "--openrouter-key-command",
-        "security find-generic-password -s openrouter -w",
+        "--typesafe-key-command",
+        "security find-generic-password -s typesafe -w",
         "--no-dashboard",
         "--backfill-days",
         "1",
@@ -378,11 +378,11 @@ def test_the_command_passes_its_options_and_exits_non_zero_when_a_step_fails(
     printed = capsys.readouterr()
     assert json.loads(printed.out)["passed"] is True
     assert "setup: doctor: done in " in printed.err
-    assert load_config(config).labels_openrouter_key_command == (
+    assert load_config(config).labels_typesafe_key_command == (
         "security",
         "find-generic-password",
         "-s",
-        "openrouter",
+        "typesafe",
         "-w",
     )
 

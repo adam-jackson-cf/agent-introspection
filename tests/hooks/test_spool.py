@@ -412,7 +412,7 @@ def test_prompt_labels_insert_includes_latency_ms_in_structure() -> None:
         "correction_kind": "none",
         "sentiment": "neutral",
         "sentiment_confidence": 0.8,
-        "classifier_model": "typesafe/jev-1.13-20260917",
+        "classifier_model": "jev-1.14.0",
         "classifier_version": 1,
         "cost_usd": 0.000035,
         "latency_ms": 245,
