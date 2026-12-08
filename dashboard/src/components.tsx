@@ -16,6 +16,7 @@ import {
   TREND_STATE_LABELS,
   type Contribution,
   type Contributions,
+  type DatasetStatus,
   type Filters,
   type Harness,
   type OverviewVerdict,
@@ -26,6 +27,7 @@ import {
   type VerdictTone,
   type ViewPath,
   type ViewVerdict,
+  type WindowMode,
 } from "./contracts";
 import {
   fmtCount,
@@ -43,6 +45,8 @@ import { PanelContext, type Column, type Series } from "./charts";
 import { clampFiltersForView } from "./app-state";
 import { enabledHarnesses, isHidden } from "./harness-scope";
 
+export type { DatasetStatus };
+
 export type ViewContextValue = {
   registry: Registry;
   minRateN: number;
@@ -53,6 +57,7 @@ export type ViewContextValue = {
   navigate: (path: string, next: Filters) => void;
   errors: Record<string, string>;
   coverage?: SnapshotCoverage | undefined;
+  datasetStatus?: Record<string, DatasetStatus> | undefined;
 };
 export const ViewContext = createContext<ViewContextValue | null>(null);
 export const useView = (): ViewContextValue => {
@@ -401,26 +406,55 @@ function usePartSeries(band: Band | null): [boolean, (parts: boolean) => void] {
   return [parts, report];
 }
 
-function unavailableCoverage(
+type HistoricalUnavailable = {
+  horizonDays: number;
+  horizonStart?: string | null | undefined;
+};
+
+const isKeySkippedHistorical = (
+  status: Record<string, DatasetStatus> | undefined,
+  keys: string[],
+): boolean => keys.some((key) => status?.[key] === "skipped_historical");
+
+const isKeyCoveredUnavailable = (
   coverage: SnapshotCoverage | undefined,
+  keys: string[],
+): boolean =>
+  coverage?.state === "unavailable" &&
+  keys.some((key) => coverage.datasets.includes(key));
+
+export function unavailableDataset(
+  context: Pick<ViewContextValue, "coverage" | "datasetStatus">,
   source: string | string[] = [],
-): SnapshotCoverage | null {
-  if (coverage?.state !== "unavailable") return null;
+): HistoricalUnavailable | null {
   const keys = [source].flat();
-  return keys.some((key) => coverage.datasets.includes(key)) ? coverage : null;
+  if (keys.length === 0) return null;
+  if (
+    !isKeySkippedHistorical(context.datasetStatus, keys) &&
+    !isKeyCoveredUnavailable(context.coverage, keys)
+  ) {
+    return null;
+  }
+  return {
+    horizonDays: context.coverage?.horizonDays ?? 90,
+    horizonStart: context.coverage?.horizonStart ?? null,
+  };
 }
 
-function UnavailableCoverageNotice({
-  coverage,
+export function UnavailableCoverageNotice({
+  unavailable,
 }: {
-  coverage: SnapshotCoverage;
+  unavailable: HistoricalUnavailable;
 }) {
+  const since = unavailable.horizonStart
+    ? ` (from ${unavailable.horizonStart.slice(0, 10)})`
+    : "";
   return (
     <div className="not-applicable" role="status">
-      <b>Unavailable beyond {coverage.horizonDays} days</b>
+      <b>Unavailable beyond {unavailable.horizonDays} days</b>
       <p>
-        Backed by the {coverage.horizonDays}-day diagnostics snapshot (from{" "}
-        {coverage.horizonStart.slice(0, 10)}).
+        Detail unavailable beyond the {unavailable.horizonDays}-day snapshot
+        horizon{since}.
       </p>
     </div>
   );
@@ -429,13 +463,13 @@ function UnavailableCoverageNotice({
 function PanelBody(props: {
   missing: SignalSupport[] | null;
   failed: string[];
-  unavailable: SnapshotCoverage | null;
+  unavailable: HistoricalUnavailable | null;
   children: ReactNode;
 }) {
   if (props.missing) return <NotApplicableNotice entries={props.missing} />;
   if (props.failed.length > 0) return <PanelError messages={props.failed} />;
   if (props.unavailable)
-    return <UnavailableCoverageNotice coverage={props.unavailable} />;
+    return <UnavailableCoverageNotice unavailable={props.unavailable} />;
   return props.children;
 }
 
@@ -520,7 +554,7 @@ export function Panel({
   const chipSignals = shown.length > 0 ? shown : supported;
   const chips = panelChips(context, chipSignals);
   const failed = failedSources(context.errors, source);
-  const unavailable = unavailableCoverage(context.coverage, source);
+  const unavailable = unavailableDataset(context, source);
   const ownRow = showOwnContributorRow(band, chips, parts, hideContributors);
   const hasKeyStrip = hasKeyStripChild(children);
   return (
@@ -834,28 +868,51 @@ export function KeyStrip({ items }: { items: readonly KeyStripItem[] }) {
   );
 }
 
+function foldBadgeText(
+  count: number | undefined,
+  failed: string[],
+  unavailable: HistoricalUnavailable | null,
+): string | null {
+  if (failed.length > 0) return "Error";
+  if (unavailable) return `Unavailable (>${unavailable.horizonDays}d)`;
+  return count !== undefined ? `${fmtCount(count)} rows` : null;
+}
+
 export function FoldSection({
   summary,
   count,
+  source,
   defaultOpen = false,
   dataQ,
   children,
 }: {
   summary: string;
   count?: number;
+  source?: string | string[] | undefined;
   defaultOpen?: boolean;
   dataQ?: string;
   children: ReactNode;
 }) {
+  const context = useContext(ViewContext);
+  const failed = context && source ? failedSources(context.errors, source) : [];
+  const unavailable =
+    context && source ? unavailableDataset(context, source) : null;
+  const badge = foldBadgeText(count, failed, unavailable);
+  const body =
+    failed.length > 0 ? (
+      <PanelError messages={failed} />
+    ) : unavailable ? (
+      <UnavailableCoverageNotice unavailable={unavailable} />
+    ) : (
+      children
+    );
   return (
     <details className="l2-fold" open={defaultOpen || undefined} data-q={dataQ}>
       <summary>
         <span>{summary}</span>
-        {count !== undefined && (
-          <span className="fold-count">{fmtCount(count)} rows</span>
-        )}
+        {badge !== null && <span className="fold-count">{badge}</span>}
       </summary>
-      <div className="l2-fold-body">{children}</div>
+      <div className="l2-fold-body">{body}</div>
     </details>
   );
 }
@@ -909,15 +966,21 @@ export function SessionLink({
   showCopy?: boolean;
   children?: ReactNode;
 }) {
-  const { sessionHref } = useView();
+  const { sessionHref, navigate, filters } = useView();
   const id = String(session ?? "");
   if (id === "") return <span>—</span>;
+  const href = sessionHref(String(harness), id);
   return (
     <span className="session-link-wrap" data-kind="id">
       <a
         className="session-link"
-        href={sessionHref(String(harness), id)}
+        href={href}
         title={`Inspect session ${id}`}
+        onClick={(event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          navigate(href, filters);
+        }}
       >
         {children ?? `Inspect ${shortUuid7(id)}`}
       </a>
@@ -988,15 +1051,85 @@ const toVerdictTone = (value: unknown): VerdictTone => {
 export const verdictFromData = (data: Record<string, Row[]>): Row | undefined =>
   data["verdict"]?.[0];
 
+export type ComparatorLabels = {
+  mode: WindowMode;
+  recentDays: number;
+  priorDays: number;
+  pairCompact: string;
+  comparison: string;
+  recentLabel: string;
+  priorLabel: string;
+  barFillLegend: string;
+  tickLegend: string;
+};
+
+type ComparatorSource =
+  | ViewVerdict
+  | OverviewVerdict
+  | Row
+  | Record<string, unknown>
+  | null
+  | undefined;
+
+const fieldOf = (source: ComparatorSource, key: string): unknown =>
+  source ? (source as Record<string, unknown>)[key] : undefined;
+
+const resolveComparatorMode = (
+  source: ComparatorSource,
+  fallbackMode?: WindowMode,
+): WindowMode => {
+  const unit = fieldOf(source, "comparator_unit");
+  if (unit === "active_days") return "active";
+  if (unit === "calendar_days") return "calendar";
+  const rawMode = fieldOf(source, "window_mode");
+  if (rawMode === "active" || rawMode === "calendar") return rawMode;
+  return fallbackMode ?? "calendar";
+};
+
+export function comparatorWindowLabels(
+  source: ComparatorSource,
+  fallbackMode?: WindowMode,
+): ComparatorLabels {
+  const mode = resolveComparatorMode(source, fallbackMode);
+  const recentDays = maybe(fieldOf(source, "comparator_recent_days")) ?? 14;
+  const priorDays = maybe(fieldOf(source, "comparator_prior_days")) ?? 42;
+  if (mode === "active") {
+    return {
+      mode,
+      recentDays,
+      priorDays,
+      pairCompact: `${recentDays}+${priorDays} active days`,
+      comparison: `${recentDays} active days vs. prior ${priorDays} active days`,
+      recentLabel: `Recent ${recentDays} active days`,
+      priorLabel: `Prior ${priorDays} active days`,
+      barFillLegend: `Bar fill: recent ${recentDays} active-day rate`,
+      tickLegend: `Tick: prior ${priorDays} active-day rate`,
+    };
+  }
+  return {
+    mode,
+    recentDays,
+    priorDays,
+    pairCompact: `${recentDays}d+${priorDays}d`,
+    comparison: `Trailing ${recentDays}d vs. prior ${priorDays}d`,
+    recentLabel: `Recent ${recentDays}d`,
+    priorLabel: `Prior ${priorDays}d`,
+    barFillLegend: `Bar fill: recent ${recentDays}d rate`,
+    tickLegend: `Tick: prior ${priorDays}d rate`,
+  };
+}
+
 function verdictFacts(
   verdict: ViewVerdict | OverviewVerdict | Row,
   tone: VerdictTone,
+  fallbackMode?: WindowMode,
 ): { label: string; value: string }[] {
   const facts: { label: string; value: string }[] = [];
-  const buckets = maybe(verdict["buckets_total"]);
-  const ratio = maybe(verdict["rate_ratio"]);
+  const record = verdict as Record<string, unknown>;
+  const buckets = maybe(record["buckets_total"]);
+  const ratio = maybe(record["rate_ratio"]);
   const isSteady =
-    verdict["trend_state"] === "persistent_flat" || tone === "flat";
+    record["trend_state"] === "persistent_flat" || tone === "flat";
   if (buckets !== null) {
     facts.push({ label: "Buckets", value: fmtCount(buckets) });
   } else if (ratio !== null) {
@@ -1008,14 +1141,17 @@ function verdictFacts(
         : fmtRatio(ratio),
     });
   }
+  const labels = comparatorWindowLabels(record, fallbackMode);
+  const activeDays =
+    maybe(record["comparator_active_days"]) ?? num(record["active_days"]);
   facts.push(
     {
-      label: "Comparator tasks (14d+42d)",
-      value: fmtCount(num(verdict["tasks"])),
+      label: `Comparator tasks (${labels.pairCompact})`,
+      value: fmtCount(num(record["tasks"])),
     },
     {
       label: "Comparator active days",
-      value: fmtCount(num(verdict["active_days"])),
+      value: fmtCount(activeDays),
     },
   );
   return facts;
@@ -1030,11 +1166,12 @@ export function VerdictBanner({
   dataQ?: string;
   infoExtra?: ReactNode;
 }) {
+  const view = useContext(ViewContext);
   const headline = String(verdict?.["headline"] ?? "").trim();
   if (!verdict || headline === "") return null;
   const tone = toVerdictTone(verdict["tone"]);
   const badge = VERDICT_TONE_BADGE[tone];
-  const facts = verdictFacts(verdict, tone);
+  const facts = verdictFacts(verdict, tone, view?.filters.window_mode);
   return (
     <div
       className={`verdict-banner verdict-${tone}`}

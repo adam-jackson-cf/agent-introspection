@@ -1,6 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DataTable, TrackedBarList, type TrackedBarRow } from "../charts";
-import { HARNESSES, VIEW_IDS, type Harness, type Row } from "../contracts";
+import {
+  HARNESSES,
+  VIEW_IDS,
+  type Filters,
+  type Harness,
+  type Row,
+  type ViewPath,
+} from "../contracts";
 import {
   HarnessName,
   HeadContext,
@@ -121,14 +128,36 @@ export function StateChip({ state }: { state: string }) {
   );
 }
 
+const VALID_STATE_FILTERS = new Set([
+  "healthy",
+  "no events",
+  "not applicable",
+  "unexplained",
+  "explained",
+]);
+
+export const readCoverageStateFilter = (search: string): string => {
+  const param = new URLSearchParams(search).get("state") ?? "";
+  return VALID_STATE_FILTERS.has(param) ? param : "";
+};
+
 const initialStateFilter = (): string => {
   if (typeof window === "undefined") return "";
-  const param = new URLSearchParams(window.location.search).get("state") ?? "";
-  return ["healthy", "no events", "not applicable", "unexplained"].includes(
-    param,
-  )
-    ? param
-    : "";
+  return readCoverageStateFilter(window.location.search);
+};
+
+export const coverageHref = (
+  viewHref: (id: ViewPath, next?: Filters) => string,
+  nextFilters: Filters,
+  state: string,
+): string => {
+  const base = viewHref("pipeline/coverage", nextFilters);
+  const [pathname, rawQuery = ""] = base.split("?", 2);
+  const params = new URLSearchParams(rawQuery);
+  if (state) params.set("state", state);
+  else params.delete("state");
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname!;
 };
 
 const reasonForCell = (rawState: string): string => {
@@ -204,7 +233,7 @@ export function CoverageSummary(props: {
       title="Coverage by view"
       subtitle="Signal × harness cells for the selected window"
       signals={["pipeline.coverage"]}
-      source="coverage"
+      source={["coverage", "route_counts"]}
       span={span}
       zone="summary"
       dataQ="Q28"
@@ -465,10 +494,34 @@ function buildHealthyBarRows(stats: HarnessCoverageStats[]): TrackedBarRow[] {
 function CoverageVerdictBanner({
   unexplainedTotal,
   totalCells,
+  unavailable = false,
 }: {
   unexplainedTotal: number;
   totalCells: number;
+  unavailable?: boolean;
 }) {
+  if (unavailable) {
+    return (
+      <div
+        className="verdict-banner verdict-insufficient"
+        data-zone="head"
+        data-q="Q28"
+        data-state="insufficient"
+        role="status"
+      >
+        <div className="verdict-main">
+          <span className="verdict-badge" data-state="insufficient">
+            <b aria-hidden="true">!</b>
+            Unavailable
+          </span>
+          <p className="verdict-headline">
+            Route counts could not be loaded; coverage health cannot be
+            verified.
+          </p>
+        </div>
+      </div>
+    );
+  }
   const hasUnexplained = unexplainedTotal > 0;
   return (
     <div
@@ -672,7 +725,7 @@ function InvestigateUnexplainedPanel({
       title="Investigate unexplained cells"
       subtitle="Filter the coverage matrix to cells needing route investigation"
       signals={["pipeline.coverage"]}
-      source="coverage"
+      source={["coverage", "route_counts"]}
       span={6}
       zone="next"
       dataQ="Q28"
@@ -687,7 +740,7 @@ function InvestigateUnexplainedPanel({
           <div>
             <a
               className="view-link"
-              href="#coverage-matrix"
+              href={coverageHref(viewHref, filters, "unexplained")}
               onClick={(event) => {
                 event.preventDefault();
                 focusUnexplained();
@@ -706,10 +759,14 @@ function InvestigateUnexplainedPanel({
                   <li key={stat.harness}>
                     <a
                       className="view-link"
-                      href={viewHref("pipeline/coverage", {
-                        ...filters,
-                        harness: stat.harness,
-                      })}
+                      href={coverageHref(
+                        viewHref,
+                        {
+                          ...filters,
+                          harness: stat.harness,
+                        },
+                        "unexplained",
+                      )}
                       onClick={(event) => {
                         event.preventDefault();
                         focusUnexplained(stat.harness);
@@ -730,10 +787,25 @@ function InvestigateUnexplainedPanel({
 }
 
 export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
-  const { filters, registry, viewHref, navigate } = useView();
+  const { filters, registry, viewHref, navigate, errors } = useView();
   const [viewFilter, setViewFilter] = useState<string>("");
   const [stateFilter, setStateFilter] = useState<string>(initialStateFilter);
   const [search, setSearch] = useState<string>("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncState = () =>
+      setStateFilter(readCoverageStateFilter(window.location.search));
+    window.addEventListener("popstate", syncState);
+    return () => window.removeEventListener("popstate", syncState);
+  }, []);
+
+  const updateStateFilter = (nextState: string) => {
+    setStateFilter(nextState);
+    if (typeof window !== "undefined") {
+      navigate(coverageHref(viewHref, filters, nextState), filters);
+    }
+  };
 
   const allRows = data["coverage"] ?? [];
   const harnesses: readonly Harness[] =
@@ -817,15 +889,17 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
     setViewFilter("");
     setSearch("");
     setStateFilter("unexplained");
-    if (harness !== undefined && filters.harness !== harness) {
-      const next = { ...filters, harness };
-      navigate(viewHref("pipeline/coverage", next), next);
-    }
+    const next =
+      harness !== undefined && filters.harness !== harness
+        ? { ...filters, harness }
+        : filters;
+    navigate(coverageHref(viewHref, next, "unexplained"), next);
     document
       .getElementById("coverage-matrix")
       ?.scrollIntoView({ behavior: "smooth" });
   };
 
+  const coverageUnavailable = "route_counts" in errors || "coverage" in errors;
   const rangeLabel = formatUtcRange(filters);
 
   return (
@@ -833,6 +907,7 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
       <CoverageVerdictBanner
         unexplainedTotal={unexplainedTotal}
         totalCells={totalCells}
+        unavailable={coverageUnavailable}
       />
 
       <HeadContext
@@ -878,7 +953,7 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
           title="Signal by harness coverage matrix"
           subtitle="Own rows on expected routes vs. unexplained foreign rows; expand any cell for route counts"
           signals={["pipeline.coverage"]}
-          source="coverage"
+          source={["coverage", "route_counts"]}
           span={12}
           zone="map"
           dataQ="Q28"
@@ -919,7 +994,7 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
             <select
               aria-label="Filter by state"
               value={stateFilter}
-              onChange={(event) => setStateFilter(event.target.value)}
+              onChange={(event) => updateStateFilter(event.target.value)}
             >
               <option value="">All states</option>
               <option value="healthy">Healthy</option>
@@ -940,8 +1015,8 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
                 className="refresh"
                 onClick={() => {
                   setViewFilter("");
-                  setStateFilter("");
                   setSearch("");
+                  updateStateFilter("");
                 }}
               >
                 Clear
@@ -972,7 +1047,7 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
           title="Healthy share of applicable cells by harness"
           subtitle="Share of applicable cells healthy per harness (ignores matrix-only filters)"
           signals={["pipeline.coverage"]}
-          source="coverage"
+          source={["coverage", "route_counts"]}
           span={6}
           zone="summary"
           dataQ="Q28"

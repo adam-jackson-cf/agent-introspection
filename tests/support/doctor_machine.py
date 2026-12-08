@@ -96,11 +96,21 @@ class Machine:
     def run_sql(self, grants: Mapping[str, str] | None = None) -> facts.SqlRunner:
         executed, answer = fake_clickhouse(grants=dict(grants or {}))
         self.executed = executed
+        installed_objects = "\n".join(
+            json.dumps({"name": name})
+            for name in (
+                *doctor._REQUIRED_FACTS_TABLES,
+                *doctor._REQUIRED_FACTS_REFRESHERS,
+            )
+        )
 
         def run(sql: str) -> str:
             if "rows_24h" in sql:
                 executed.append(sql)
                 return telemetry_rows(self.telemetry, int(time.time()) - 60)
+            if "FROM system.tables WHERE database = 'introspection'" in sql:
+                executed.append(sql)
+                return installed_objects
             preflight_answer: str = answer(sql)
             return preflight_answer
 
@@ -120,11 +130,16 @@ def fake_probes(machine: Machine) -> doctor.Probes:
         machine.posted.append((url, body))
         return 200
 
+    def http_get(url: str) -> tuple[int, bytes]:
+        if "/api/registry" in url:
+            return 200, b'{"signals":[],"harnesses":[]}'
+        return 200, b"Ok.\n"
+
     return doctor.Probes(
         connect=lambda _config: machine.run_sql(),
         tcp_open=lambda _host, _port: True,
         post_json=post,
-        http_get=lambda _url: (200, b"Ok.\n"),
+        http_get=http_get,
         schedule_status=lambda: {
             "scheduler": "launchd",
             "label": "dev.agent-introspection.sync",

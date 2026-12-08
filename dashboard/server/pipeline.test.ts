@@ -8,6 +8,8 @@ import {
   classifyLoaderStatus,
   contributions,
   coverageGrid,
+  hookEligibleHarnesses,
+  hookOtelParityQuery,
   JEV_JUDGMENTS,
   pipelineData,
   recombine,
@@ -18,11 +20,14 @@ import {
   unroutedTotalsQuery,
 } from "./pipeline";
 import {
+  deliveryArrived,
   HOME_PATH_CUTOFF,
+  LOGS_TABLE,
   NS_AGO,
   ORDERED_TOTALS,
   PRODUCER_PRUNE,
   SENT_FROM_TOTALS,
+  SPOOL_FACTS_DELIVERY,
   SPOOL_STATUS,
   SPOOL_DELIVERY,
   spoolExceptions,
@@ -531,10 +536,18 @@ describe("spool delivery: sent counters against records received", () => {
     });
   });
 
-  test("the query orders heartbeats by their producer timestamp and windows them by collector arrival", () => {
+  test("the query orders heartbeats by their producer timestamp, windows arrivals without the 4d producer prune cutoff, and reconciles facts-store loads", () => {
     expect(SPOOL_DELIVERY).toContain("observed_timestamp AS observed_ns");
     expect(SPOOL_DELIVERY).toContain("timestamp AS produced_ns");
     expect(SPOOL_DELIVERY).toContain(`timestamp > ${NS_AGO(PRODUCER_PRUNE)}`);
+    expect(deliveryArrived(LOGS_TABLE)).not.toContain(PRODUCER_PRUNE);
+    expect(deliveryArrived(LOGS_TABLE)).toContain(
+      `observed_timestamp > ${NS_AGO("25 HOUR")}`,
+    );
+    expect(SPOOL_FACTS_DELIVERY).toContain(
+      "FROM introspection.hook_events FINAL",
+    );
+    expect(SPOOL_FACTS_DELIVERY).toContain("AS facts_loaded");
     expect(SPOOL_DELIVERY).toContain(ORDERED_TOTALS);
     expect(SPOOL_DELIVERY).toContain(SENT_FROM_TOTALS("b.totals"));
     expect(SPOOL_DELIVERY).toContain(
@@ -547,6 +560,33 @@ describe("spool delivery: sent counters against records received", () => {
       "JSONExtractInt(body, 'sent_total', family)",
     );
     expect(SPOOL_DELIVERY).not.toMatch(/timestamp AS ts\b/);
+
+    // Stage-aware delivery gap flagging: Signoz receipt gap vs facts-store loader gap
+    const reconciled = withDelivery(
+      status.slice(0, 2),
+      [
+        { host: "mac", family: "hook-event", sent: 500, received: 500 },
+        { host: "nuc", family: "hook-event", sent: 500, received: 450 },
+      ],
+      [
+        { host: "mac", family: "hook-event", facts_loaded: 460 },
+        { host: "nuc", family: "hook-event", facts_loaded: 450 },
+      ],
+    );
+    expect(reconciled[0]).toMatchObject({
+      hooks_sent: 500,
+      hooks_received: 500,
+      hooks_loaded: 460,
+      delivery_gap: 1,
+      delivery_gap_stage: "facts_store",
+    });
+    expect(reconciled[1]).toMatchObject({
+      hooks_sent: 500,
+      hooks_received: 450,
+      hooks_loaded: 450,
+      delivery_gap: 1,
+      delivery_gap_stage: "signoz",
+    });
   });
 
   test("the status query selects and ages the latest heartbeat by collector arrival", () => {
@@ -642,9 +682,26 @@ describe("pipeline calculations come from the server", () => {
     ]);
   });
 
-  test("the unrouted totals query has no limit and the list stays capped", () => {
-    expect(unroutedTotalsQuery(registry())).not.toContain("LIMIT");
-    expect(unroutedQuery(registry())).toContain("LIMIT 40");
+  test("the unrouted totals query has no limit, the list stays capped, and harness filter applies BEFORE LIMIT 40", () => {
+    const listSql = unroutedQuery(registry());
+    const totalsSql = unroutedTotalsQuery(registry());
+    expect(totalsSql).not.toContain("LIMIT");
+    expect(listSql).toContain("LIMIT 40");
+    const harnessFilterPos = listSql.indexOf(
+      "({harness:String} = '' OR harness = {harness:String})",
+    );
+    const limitPos = listSql.indexOf("LIMIT 40");
+    expect(harnessFilterPos).toBeGreaterThan(-1);
+    expect(harnessFilterPos).toBeLessThan(limitPos);
+  });
+
+  test("hookOtelParityQuery restricts parity denominator to harnesses declaring hook routes", () => {
+    const reg = withHookRoute();
+    expect(hookEligibleHarnesses(reg)).toEqual(["claude-code"]);
+    const sql = hookOtelParityQuery(reg);
+    expect(sql).toContain("IN ('claude-code')) AS hook_eligible");
+    expect(sql).toContain("AS parity_applicability");
+    expect(sql).toContain("'not_applicable'");
   });
 
   test("SQL carries the KPI totals, rates, daily sums and harness filter", async () => {
@@ -846,6 +903,8 @@ describe("pipeline calculations come from the server", () => {
       "FROM introspection.prompt_labels AS pl FINAL",
     );
     expect(decisionsSql).toContain("{harness:String}");
+    expect(decisionsSql).toContain("pl.status != 'relabel_failed'");
+    expect(decisionsSql).toContain("position(pl.prompt_key, '#attempt:') = 0");
     expect(decisionsSql).toContain("v2_rows");
     expect(decisionsSql).toContain("question_versions");
 
@@ -853,13 +912,22 @@ describe("pipeline calculations come from the server", () => {
       sql.includes("GROUP BY reason, status"),
     )!;
     expect(failuresSql).toContain("{harness:String}");
+    expect(failuresSql).not.toContain("relabel_failed");
 
     const probeSql = sent.find((sql) =>
       sql.includes("FROM introspection.probe_runs"),
     )!;
-    expect(probeSql).toContain("FROM introspection.probe_runs FINAL");
+    expect(probeSql).toContain("FROM introspection.probe_runs AS p FINAL");
+    expect(probeSql).toContain(
+      "if(p.model != '', p.model, p.response_model) AS model",
+    );
+    expect(probeSql).toContain("p.passed = 1");
+    expect(probeSql).toContain("AS completed_runs");
+    expect(probeSql).toContain("AS exec_errors");
 
     expect(JEV_JUDGMENTS).toContain("{harness:String}");
+    expect(JEV_JUDGMENTS).toContain("status != 'relabel_failed'");
+    expect(JEV_JUDGMENTS).toContain("position(prompt_key, '#attempt:') = 0");
     expect(JEV_JUDGMENTS).toContain(
       "avgIf(prompt_specificity_score, status = 'labelled' AND classifier_version >= 2)",
     );

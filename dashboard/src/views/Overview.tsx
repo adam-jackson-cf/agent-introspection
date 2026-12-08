@@ -15,6 +15,7 @@ import {
   type TrendState,
 } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HeadContext,
   KeyStrip,
@@ -27,6 +28,7 @@ import {
   VerdictBanner,
   verdictFromData,
   ViewLink,
+  type ComparatorLabels,
 } from "../components";
 import {
   bucketClassLabel,
@@ -106,18 +108,20 @@ const DAILY_TOKEN_SERIES = [
 
 const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-function comparatorLabel(filters: Filters): string {
-  if (filters.window_mode === "active") {
-    return "Trailing 14 active days vs. prior 42 active days";
+function comparatorLabel(filters: Filters, labels: ComparatorLabels): string {
+  if (labels.mode === "active") {
+    return labels.comparison;
   }
   const endMs = Date.parse(filters.end);
-  if (!Number.isFinite(endMs)) return "Trailing 14d vs. prior 42d";
+  if (!Number.isFinite(endMs)) return labels.comparison;
   const refMs = Math.floor((endMs - 1000) / DAY_MS) * DAY_MS;
-  const recentStart = isoDay(refMs - 13 * DAY_MS);
+  const recentStart = isoDay(refMs - (labels.recentDays - 1) * DAY_MS);
   const recentEnd = isoDay(refMs).slice(5);
-  const priorStart = isoDay(refMs - 55 * DAY_MS);
-  const priorEnd = isoDay(refMs - 14 * DAY_MS).slice(5);
-  return `Trailing 14d (${recentStart}..${recentEnd}) vs. prior 42d (${priorStart}..${priorEnd})`;
+  const priorStart = isoDay(
+    refMs - (labels.recentDays + labels.priorDays - 1) * DAY_MS,
+  );
+  const priorEnd = isoDay(refMs - labels.recentDays * DAY_MS).slice(5);
+  return `Trailing ${labels.recentDays}d (${recentStart}..${recentEnd}) vs. prior ${labels.priorDays}d (${priorStart}..${priorEnd})`;
 }
 
 function presentTrendStates(rows: Row[]): TrendState[] {
@@ -173,7 +177,11 @@ function formatThemeFraction(
   return `${fmtCount(numerator)} / ${fmtCount(denominator)} ${unit}`;
 }
 
-function buildThemeRows(rows: Row[], rateMax: number): TrackedBarRow[] {
+function buildThemeRows(
+  rows: Row[],
+  rateMax: number,
+  labels: ComparatorLabels,
+): TrackedBarRow[] {
   return rows.map((row) => {
     const themeId = String(row["theme_id"] ?? "");
     const themeLabel = orDash(row["theme_label"]);
@@ -202,7 +210,7 @@ function buildThemeRows(rows: Row[], rateMax: number): TrackedBarRow[] {
           color: CHART_SERIES[0],
           tick: priorRate,
           label: fmtPct(recentRate),
-          title: `Recent 14d: ${fmtPct(recentRate)} (${formatThemeFraction(recentNum, recentDen, unit)}) · Prior 42d: ${fmtPct(priorRate)}`,
+          title: `${labels.recentLabel}: ${fmtPct(recentRate)} (${formatThemeFraction(recentNum, recentDen, unit)}) · ${labels.priorLabel}: ${fmtPct(priorRate)}`,
         },
       ],
       columns: [formatDenValue(recentDen, unit)],
@@ -212,11 +220,11 @@ function buildThemeRows(rows: Row[], rateMax: number): TrackedBarRow[] {
           value: themeId ? `${themeId} · ${themeLabel}` : themeLabel,
         },
         {
-          label: "Recent 14d",
+          label: labels.recentLabel,
           value: `${fmtPct(recentRate)} (${formatThemeFraction(recentNum, recentDen, unit)})`,
         },
         {
-          label: "Prior 42d",
+          label: labels.priorLabel,
           value: `${fmtPct(priorRate)} (${formatThemeFraction(priorNum, priorDen, unit)})`,
         },
         { label: "Rate ratio", value: fmtRatio(maybe(row["rate_ratio"])) },
@@ -229,7 +237,11 @@ function buildThemeRows(rows: Row[], rateMax: number): TrackedBarRow[] {
   });
 }
 
-function buildBucketRows(rows: Row[], rateMax: number): TrackedBarRow[] {
+function buildBucketRows(
+  rows: Row[],
+  rateMax: number,
+  labels: ComparatorLabels,
+): TrackedBarRow[] {
   return rows.map((row) => {
     const bucket = String(row["project_bucket"] ?? "");
     const recentRate = maybe(row["recent_failure_rate"]);
@@ -254,7 +266,7 @@ function buildBucketRows(rows: Row[], rateMax: number): TrackedBarRow[] {
           color: CHART_SERIES[0],
           tick: priorRate,
           label: fmtPct(recentRate),
-          title: `Recent tool failure: ${fmtPct(recentRate)} · Prior 42d: ${fmtPct(priorRate)}`,
+          title: `Recent tool failure: ${fmtPct(recentRate)} · ${labels.priorLabel}: ${fmtPct(priorRate)}`,
         },
       ],
       columns: [fmtCount(num(row["tasks"])), fmtCount(num(row["active_days"]))],
@@ -344,7 +356,10 @@ const TREND_LOOKUP_COLUMNS: Column[] = [
     render: (row) => (
       <RateValue
         pct={maybe(row["recent_failure_rate"])}
-        n={num(row["recent_tool_calls"] ?? row["recent_tasks"])}
+        n={
+          maybe(row["recent_explicit_outcome_calls"]) ??
+          num(row["recent_tool_calls"] ?? row["recent_tasks"])
+        }
       />
     ),
   },
@@ -402,7 +417,10 @@ const TIER_COLUMNS: Column[] = [
     label: "Failure rate",
     numeric: true,
     render: (row) => (
-      <RateValue pct={maybe(row["failure_rate"])} n={num(row["tool_calls"])} />
+      <RateValue
+        pct={maybe(row["failure_rate"])}
+        n={maybe(row["explicit_outcome_calls"]) ?? num(row["tool_calls"])}
+      />
     ),
   },
   {
@@ -501,7 +519,8 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
 
   const dailyRates = daily.map((row) => ({
     ...row,
-    failure_rate_n: num(row["tool_calls"]),
+    failure_rate_n:
+      maybe(row["explicit_outcome_calls"]) ?? num(row["tool_calls"]),
     verify_rate_n: num(row["edited_source_tasks"]),
     correction_rate_n: num(row["corrected_next_den"]),
   }));
@@ -521,6 +540,9 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
     5,
   );
 
+  const verdict = verdictFromData(data);
+  const comparator = comparatorWindowLabels(verdict, filters.window_mode);
+
   const themeKeyItems = [
     ...presentTrendStates(themeHealth).map((state) => ({
       glyph: TREND_STATE_MARKS[state],
@@ -528,11 +550,11 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
       label: OVERVIEW_KEY_LABELS[state],
       state,
     })),
-    { swatch: CHART_SERIES[0], label: "Bar fill: recent 14d rate" },
+    { swatch: CHART_SERIES[0], label: comparator.barFillLegend },
     {
       glyph: "|",
       swatch: "var(--color-text-2)",
-      label: "Tick: prior 42d rate",
+      label: comparator.tickLegend,
     },
     { swatch: "var(--color-raised)", label: `Track: 0..${themeScale}% scale` },
   ];
@@ -544,16 +566,14 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
       label: OVERVIEW_KEY_LABELS[state],
       state,
     })),
-    { swatch: CHART_SERIES[0], label: "Bar fill: recent 14d rate" },
+    { swatch: CHART_SERIES[0], label: comparator.barFillLegend },
     {
       glyph: "|",
       swatch: "var(--color-text-2)",
-      label: "Tick: prior 42d rate",
+      label: comparator.tickLegend,
     },
     { swatch: "var(--color-raised)", label: `Track: 0..${bucketScale}% scale` },
   ];
-
-  const verdict = verdictFromData(data);
 
   return (
     <>
@@ -578,7 +598,7 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
           },
           {
             label: "Trend comparison (map & buckets)",
-            value: comparatorLabel(filters),
+            value: comparatorLabel(filters, comparator),
           },
         ]}
       />
@@ -596,7 +616,7 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
           infoExtra={
             <>
               <div>
-                Compares trailing 14d against the prior 42d baseline.
+                Compares {comparator.comparison.toLowerCase()} baseline.
                 Classification requires at least 20 tasks, 14 active days across
                 the combined window, and a minimum effect-size shift; smaller
                 shifts remain Steady (Persistent flat).
@@ -615,7 +635,7 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
             labelHeader="Metric (Theme)"
             barHeaders={[`Recent rate vs. prior (0..${themeScale}%)`]}
             columnHeaders={["Recent denominator"]}
-            rows={buildThemeRows(themeHealth, themeScale)}
+            rows={buildThemeRows(themeHealth, themeScale, comparator)}
             empty="No theme health rollup rows in the selected scope."
           />
         </Panel>
@@ -649,7 +669,7 @@ export default function Overview({ data }: { data: Record<string, Row[]> }) {
             labelHeader="Bucket"
             barHeaders={[`Rate vs. prior (0..${bucketScale}%)`]}
             columnHeaders={["Tasks", "Days"]}
-            rows={buildBucketRows(eligibleBuckets, bucketScale)}
+            rows={buildBucketRows(eligibleBuckets, bucketScale, comparator)}
             empty="No project buckets with sufficient history in scope."
           />
           <p className="scope">

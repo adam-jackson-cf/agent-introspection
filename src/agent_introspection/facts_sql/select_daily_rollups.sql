@@ -113,7 +113,22 @@ WITH new_groups AS (
         toUInt64(sumIf(
             d.input_tokens + toUInt64(greatest(0.0, toFloat64(coalesce(d.output_tokens, 0)))),
             is_subagent = 0 AND edited_source_code = 1 AND verified_after_last_edit = 1
-        )) AS verified_edit_tokens
+        )) AS verified_edit_tokens,
+        toUInt64(sumIf(explicit_outcome_calls, is_subagent = 0)) AS explicit_outcome_calls,
+        toUInt64(countIf(is_subagent = 0 AND steered IS NOT NULL)) AS steer_observed_tasks,
+        toUInt64(countIf(is_subagent = 0 AND interrupted IS NOT NULL)) AS interrupt_observed_tasks,
+        toUInt64(countIf(cache_write_observed = 1)) AS cache_write_observed_tasks,
+        toUInt64(countIf(is_subagent = 0 AND v2_followup_labelled = 1)) AS v2_followup_labelled_tasks,
+        toUInt64(countIf(
+            is_subagent = 0 AND coalesce(corrected_next, 0) = 1 AND v2_followup_labelled = 1
+        )) AS v2_followup_corrected_tasks,
+        toUInt64(countIf(
+            is_subagent = 0
+            AND coalesce(corrected_next, 0) = 1
+            AND v2_followup_labelled = 1
+            AND friction_target_next NOT IN ('environment_or_tooling', 'external_or_user')
+        )) AS v2_assistant_correction_next_tasks,
+        groupUniqArrayIf(session_id, is_subagent = 0) AS session_ids
     FROM {source_view} AS d
     {where_clause}
     GROUP BY
@@ -206,7 +221,15 @@ SELECT
     toUInt64(0) AS subagent_tokens,
     toUInt64(0) AS errored_tokens,
     toUInt64(0) AS structural_clean_tokens,
-    toUInt64(0) AS verified_edit_tokens
+    toUInt64(0) AS verified_edit_tokens,
+    toUInt64(0) AS explicit_outcome_calls,
+    toUInt64(0) AS steer_observed_tasks,
+    toUInt64(0) AS interrupt_observed_tasks,
+    toUInt64(0) AS cache_write_observed_tasks,
+    toUInt64(0) AS v2_followup_labelled_tasks,
+    toUInt64(0) AS v2_followup_corrected_tasks,
+    toUInt64(0) AS v2_assistant_correction_next_tasks,
+    emptyArrayString() AS session_ids
 FROM (
     SELECT
         date,

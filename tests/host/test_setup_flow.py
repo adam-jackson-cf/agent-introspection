@@ -58,8 +58,24 @@ class Host:
         self.statements.append(sql)
         version = "25.5.6.14" if self.preflight_passed else "23.8.1.1"
         _executed, preflight = fake_clickhouse(version=version, grants={})
-        if sql.startswith("SELECT count() FROM introspection.") and sql.endswith(" FINAL"):
+        if sql.startswith("SELECT count() FROM introspection."):
             return "0\n"
+        if "FROM system.tables WHERE database = 'introspection'" in sql:
+            return "\n".join(
+                json.dumps({"name": name})
+                for name in (
+                    "spans",
+                    "logs",
+                    "hook_events",
+                    "prompt_labels",
+                    "daily_anchor_rollups",
+                    "load_spans",
+                    "load_logs",
+                    "load_hook_events",
+                    "refresh_daily_anchor_rollups_today",
+                    "refresh_daily_anchor_rollups_history",
+                )
+            )
         if "system.databases WHERE name LIKE" in sql or "rows_24h" in sql:
             return ""
         answer: str = preflight(sql)
@@ -276,11 +292,26 @@ def test_a_clickhouse_password_skips_the_dashboard_service(
     host: Host, tmp_path: Path, dry_run: bool
 ) -> None:
     result = setup_flow.run(
-        host.options(dry_run=dry_run, clickhouse_password_command=("sh", "-c", "echo pw"))
+        host.options(
+            dry_run=dry_run,
+            clickhouse_user="analyst",
+            clickhouse_password_command=("sh", "-c", "echo pw"),
+        )
     )
 
-    assert result["steps"]["dashboard"]["skipped"].startswith("a ClickHouse password")
-    assert host.bun == []
+    dashboard_step = result["steps"]["dashboard"]
+    assert dashboard_step["skipped"].startswith("a ClickHouse password")
+    assert "INTROSPECTION_CLICKHOUSE_USER=analyst" in dashboard_step["command"]
+    assert f"AGENT_INTROSPECTION_CONFIG={host.config_path.resolve()}" in dashboard_step["command"]
+    assert "INTROSPECTION_CLICKHOUSE_PASSWORD=" in dashboard_step["command"]
+    if dry_run:
+        assert host.bun == []
+    else:
+        assert dashboard_step["built"] is True
+        assert host.bun == [
+            ["/fake/bin/bun", "install", "--frozen-lockfile"],
+            ["/fake/bin/bun", "run", "build"],
+        ]
 
 
 def test_no_dashboard_skips_the_service(host: Host, tmp_path: Path) -> None:

@@ -379,6 +379,10 @@ export type ViewVerdict = {
   tasks: number;
   recent_tasks: number;
   active_days: number;
+  comparator_recent_days?: number | undefined;
+  comparator_prior_days?: number | undefined;
+  comparator_unit?: "calendar_days" | "active_days" | undefined;
+  comparator_active_days?: number | undefined;
   buckets_total?: number | undefined;
   worsening_emerging?: number | undefined;
   episodic_spike?: number | undefined;
@@ -414,6 +418,8 @@ export type Contributions = Record<
   Partial<Record<Harness, Contribution>>
 >;
 
+export type DatasetStatus = "available" | "skipped_historical" | "error";
+
 export type SnapshotCoverage = {
   source: "task_diagnostics_snapshot" | "fact_snapshots";
   horizonDays: number;
@@ -423,6 +429,7 @@ export type SnapshotCoverage = {
   reason: "verification" | "bucket_filter" | "snapshot_horizon";
   scope: "view" | "datasets";
   datasets: string[];
+  canRestoreByClearingFilters?: boolean | undefined;
 };
 
 export type ViewResponse = {
@@ -439,6 +446,7 @@ export type ViewResponse = {
   } | null;
   data: Record<string, Row[]>;
   errors: Record<string, string>;
+  datasetStatus?: Record<string, DatasetStatus> | undefined;
   thresholds: { minRateN: number };
   contributions: Contributions;
   verdict?: ViewVerdict | undefined;
@@ -449,6 +457,9 @@ export type SessionResponse = {
   harness: Harness;
   session: string;
   queriedAt: string;
+  source?: "snapshot" | "live" | undefined;
+  predatesSnapshot?: boolean | undefined;
+  diagnosticsHorizonDays?: number | undefined;
   data: Record<string, Row[]>;
 };
 

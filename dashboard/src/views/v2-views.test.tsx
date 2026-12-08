@@ -1848,4 +1848,271 @@ describe("Snapshot coverage disclosure", () => {
       /<details class="l2-fold" data-q="Q28"><summary><span>Pipeline<\/span>/,
     );
   });
+
+  test("FilterBar hides Window mode on pipeline and displays facetsError on analytical views", () => {
+    const facets: FacetsResponse = {
+      queriedAt: "",
+      buckets: [],
+      bucket_classes: [],
+    };
+    const pipeHtml = renderToStaticMarkup(
+      <FilterBar
+        viewId="pipeline"
+        filters={baseFilters}
+        harnesses={["claude-code"]}
+        facets={facets}
+        facetsError="Project options could not be refreshed"
+        custom={false}
+        setCustom={() => {}}
+        setRange={() => {}}
+        change={() => {}}
+      />,
+    );
+    expect(pipeHtml).not.toContain('id="window-mode"');
+    expect(pipeHtml).not.toContain("data-facets-error");
+
+    const overviewHtml = renderToStaticMarkup(
+      <FilterBar
+        viewId="overview"
+        filters={baseFilters}
+        harnesses={["claude-code"]}
+        facets={facets}
+        facetsError="Project options could not be refreshed"
+        custom={false}
+        setCustom={() => {}}
+        setRange={() => {}}
+        change={() => {}}
+      />,
+    );
+    expect(overviewHtml).toContain('id="window-mode"');
+    expect(overviewHtml).toContain("Project options could not be refreshed");
+  });
+
+  test("CoverageNotice omits filter-clearing advice when canRestoreByClearingFilters is false", () => {
+    const html = renderToStaticMarkup(
+      <CoverageNotice
+        response={{
+          view: "tools",
+          filters: baseFilters,
+          queriedAt: "2026-12-07T12:00:00.000Z",
+          elapsedMs: 10,
+          timings: { registryMs: 1, routeCountsMs: 2, sqlMs: 7 },
+          asOf: null,
+          data: {},
+          errors: {},
+          thresholds: { minRateN: 20 },
+          contributions: {},
+          coverage: {
+            ...unavailableCoverage,
+            reason: "bucket_filter",
+            canRestoreByClearingFilters: false,
+          },
+        }}
+      />,
+    );
+    expect(html).toContain("90-day task_diagnostics_snapshot");
+    expect(html).not.toContain("Clear the project or class filter");
+  });
+
+  test("Round-1 view fidelity: active-days labels, Context unmeasured cache writes, Friction steer N/A and v2 targets, Cost >90d tail qualifier, and Glossary categories", () => {
+    const activeCtx: ViewContextValue = {
+      ...viewContext,
+      filters: { ...baseFilters, window_mode: "active" },
+    };
+    const overviewActive = renderView(
+      "overview",
+      {
+        verdict: [
+          {
+            tone: "flat",
+            window_mode: "active",
+            comparator_unit: "active_days",
+            headline: "Steady.",
+            tasks: 120,
+            recent_tasks: 40,
+            active_days: 28,
+          },
+        ],
+        theme_health: [],
+      },
+      activeCtx,
+    );
+    expect(overviewActive).toContain("14 active days vs. prior 42 active days");
+    expect(overviewActive).toContain("Bar fill: recent 14 active-day rate");
+    expect(overviewActive).not.toContain("Bar fill: recent 14d rate");
+
+    const contextUnmeasured = renderView("context", {
+      kpi: [
+        {
+          harness: "",
+          tasks: 40,
+          input_tokens: 500_000,
+          cached_input: 300_000,
+          uncached_input: 200_000,
+          cache_hit_rate: 60,
+          cache_creation_input: 0,
+          cache_write_observed_tasks: 0,
+        },
+      ],
+      daily: [
+        {
+          day: "2026-09-27",
+          tasks: 10,
+          input_tokens: 100_000,
+          cached_input: 60_000,
+          uncached_input: 40_000,
+          cache_creation_input: 0,
+          cache_write_observed_tasks: 0,
+        },
+      ],
+    });
+    expect(contextUnmeasured).toContain("Unmeasured");
+    expect(contextUnmeasured).toContain(
+      "Uncached input (write split unmeasured)",
+    );
+
+    const antigravityRegistry = {
+      ...registry,
+      harnesses: [
+        { harness: "antigravity-cli", label: "Antigravity CLI", enabled: 1 },
+      ],
+      support: [
+        {
+          signal: "friction.interrupt",
+          harness: "antigravity-cli",
+          harness_label: "Antigravity CLI",
+          route: "agy.interrupt",
+          alignment: "aligned",
+          note: "",
+        },
+        {
+          signal: "friction.steer",
+          harness: "antigravity-cli",
+          harness_label: "Antigravity CLI",
+          route: "",
+          alignment: "not applicable",
+          note: "Antigravity CLI does not emit mid-task steers.",
+        },
+      ],
+    } as unknown as Registry;
+    const frictionAgy = renderView(
+      "friction",
+      {
+        kpi: [
+          {
+            harness: "",
+            tasks: 50,
+            interrupted_tasks: 2,
+            interrupted_rate: 4.0,
+            interrupt_observed_tasks: 50,
+            steered_tasks: 0,
+            steered_rate: 0.0,
+            steer_observed_tasks: 0,
+            corrected_next_den: 20,
+            v2_followup_labelled_tasks: 12,
+          },
+        ],
+        friction_targets: [
+          {
+            friction_target: "assistant",
+            tasks: 12,
+            share_rate: 100,
+            corrected_n: 4,
+            frustrated_n: 1,
+          },
+        ],
+      },
+      {
+        ...viewContext,
+        registry: antigravityRegistry,
+        filters: { ...baseFilters, harness: "antigravity-cli" },
+      },
+    );
+    expect(frictionAgy).toContain("Not applicable");
+    expect(frictionAgy).toContain(
+      "Antigravity CLI does not emit mid-task steers.",
+    );
+    expect(frictionAgy).toContain("v2 target-attributed follow-ups");
+    expect(frictionAgy).toContain("12 of 20 labelled follow-ups");
+
+    const costLong = renderView(
+      "cost",
+      {
+        tail_summary: [
+          {
+            sessions: 10,
+            tail_sessions: 2,
+            tail_token_share_rate: 42.5,
+            token_threshold: 5_000_000,
+            duration_threshold_seconds: 1800,
+            covered_start: "2026-09-08 00:00:00",
+            tail_unavailable: 0,
+            tail_partial: 1,
+          },
+        ],
+      },
+      {
+        ...viewContext,
+        filters: { ...baseFilters, ...lastDays(180), range: 180 },
+      },
+    );
+    expect(costLong).toContain("42.5% of snapshot-covered tokens (last 90d)");
+    expect(costLong).not.toContain("42.5% of selected tokens");
+
+    const glossaryHtml = renderToStaticMarkup(<Glossary registry={registry} />);
+    expect(glossaryHtml).toContain("Code generation (default)");
+    expect(glossaryHtml).toContain("Prose generation");
+    expect(glossaryHtml).toContain("Sandbox &amp; automation");
+    expect(glossaryHtml).toContain("Unattributed → Included");
+    expect(glossaryHtml).not.toContain("Code repository (default filter)");
+  });
+
+  test("Coverage grid keeps state=unexplained in affected-harness links and shows Unavailable banner on route_counts error", () => {
+    const CoverageView = VIEWS.find((v) => v.id === "pipeline")!.details![0]!
+      .component;
+    const htmlWithUnexplained = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...viewContext,
+          viewHref: (id, next) => `/${id}?${filterQuery(next ?? baseFilters)}`,
+        }}
+      >
+        <CoverageView
+          data={{
+            coverage_summary: [{ cells: 1, unexplained: 1 }],
+            coverage: [
+              {
+                signal: "tools.failure_rate",
+                title: "Tool failure rate",
+                view: "tools",
+                harness: "claude-code",
+                alignment: "aligned",
+                route: "claude.tool_calls",
+                own: 0,
+                foreign: 0,
+                unexplained: 1,
+                state: "possible break",
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(htmlWithUnexplained).toContain("state=unexplained");
+
+    const htmlUnavailable = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...viewContext,
+          errors: { route_counts: "ClickHouse unavailable" },
+        }}
+      >
+        <CoverageView data={{ coverage_summary: [], coverage: [] }} />
+      </ViewContext.Provider>,
+    );
+    expect(htmlUnavailable).toContain("verdict-insufficient");
+    expect(htmlUnavailable).toContain("Unavailable");
+    expect(htmlUnavailable).not.toContain("verdict-improving");
+    expect(htmlUnavailable).not.toContain("Zero unexplained coverage cells");
+  });
 });

@@ -220,6 +220,9 @@ EXPECTED_DIAGNOSTICS_COLUMNS = (
     "cached_input",
     "cache_creation_input",
     "subagent_tokens",
+    "explicit_outcome_calls",
+    "cache_write_observed",
+    "v2_followup_labelled",
 )
 
 
@@ -377,7 +380,7 @@ def test_task_diagnostics_uses_memory_bounded_joins_and_frames() -> None:
         assert join_clause in sql
     # Prompt labels use ASOF LEFT JOIN directly on tasks without re-evaluating task_outcomes.
     assert "ASOF LEFT JOIN labels AS o" in sql
-    assert "ASOF LEFT JOIN labels AS n" in sql
+    assert "ASOF LEFT JOIN prompt_sequence_labelled AS n" in sql
 
 
 def test_task_diagnostics_retired_archetype_removed() -> None:
@@ -2220,6 +2223,27 @@ def test_facts_v2_anchor_sql_invariants() -> None:
     assert "AS friction_target" in diag
     assert "AS friction_target_next" in diag
     assert "(err_build_compile, 'build_compile')" in diag
+    # Audit round-1 holistic invariants:
+    assert (
+        "toUInt8(tc.verify_calls > 0 AND toString(tc.verify_depth) = 'V_RED') "
+        "AS abandoned_red_verify"
+    ) in diag
+    assert "producer IN ('claude-code', 'omp')" in diag
+    assert "omp_explicit_compaction_sessions" in diag
+    assert "toDateTime64(min(occurred_at), 9, 'UTC') AS first_explicit_ts" in diag
+    assert (
+        "t.harness = 'oh-my-pi' AND (aux.explicit_compaction_count > 0 "
+        "OR (ocs.session_id != '' AND t.start_ts >= ocs.first_explicit_ts))"
+    ) in diag
+    assert "codex_spawn_parent_bucket" in diag
+    assert "tc_workdir_bucket" in diag
+    assert "status != 'relabel_failed'" in diag
+    assert "position(prompt_key, '#attempt:') = 0" in diag
+    assert "toUInt8(ue.cache_creation_input IS NOT NULL) AS cache_write_observed" in diag
+    assert (
+        "toUInt64(countIf(outcome IN ('succeeded', 'failed', 'aborted'))) AS explicit_outcome_calls"
+    ) in diag
+    assert "AS v2_followup_labelled" in diag
 
 
 @dataclass(frozen=True)
@@ -2248,7 +2272,6 @@ def _eval_error_category(err_block: str, case: _ErrCase) -> str:
             or ec == 126
             or bool(_pat("permission_sandbox", "").search(case.sig)),
         ),
-        ("test_or_lint", case.action_kind == "verify"),
         ("edit_mismatch", case.tool_family == "edit"),
         ("mcp_or_web", case.tool_family in ("mcp", "web")),
         (
@@ -2265,7 +2288,8 @@ def _eval_error_category(err_block: str, case: _ErrCase) -> str:
             ),
         ),
         ("env_missing", ec == 127 or bool(_pat("env_missing", "path_not_found").search(case.sig))),
-        ("runtime_or_syntax", bool(_pat("runtime_or_syntax", "env_missing").search(case.sig))),
+        ("test_or_lint", case.action_kind == "verify"),
+        ("runtime_or_syntax", bool(_pat("runtime_or_syntax", "test_or_lint").search(case.sig))),
         ("cli_usage", bool(_pat("cli_usage", "runtime_or_syntax").search(case.sig))),
     )
     return next((name for name, matched in checks if matched), "other_error")
@@ -2293,6 +2317,22 @@ def _eval_error_category(err_block: str, case: _ErrCase) -> str:
         (_ErrCase("panic: runtime error: index out of range", exit_code=2), "runtime_or_syntax"),
         (_ErrCase("usage: git status [--short]", exit_code=2), "cli_usage"),
         (_ErrCase("command timed out after 30s", exit_code=124), "timeout_oom"),
+        (
+            _ErrCase("command timed out after 30s", exit_code=124, action_kind="verify"),
+            "timeout_oom",
+        ),
+        (
+            _ErrCase("zsh: command not found: pytest", exit_code=127, action_kind="verify"),
+            "env_missing",
+        ),
+        (
+            _ErrCase("error[E0308]: mismatched types", exit_code=101, action_kind="verify"),
+            "build_compile",
+        ),
+        (
+            _ErrCase("FAILED tests/test_x.py::test_a - AssertionError", action_kind="verify"),
+            "test_or_lint",
+        ),
         (_ErrCase("mysterious failure xyz"), "other_error"),
     ],
 )

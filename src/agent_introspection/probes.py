@@ -46,6 +46,17 @@ _VERSION_TIMEOUT_SECONDS: Final = 5.0
 _GIT_TIMEOUT_SECONDS: Final = 30.0
 _DEFAULT_EXEC_TIMEOUT_SECONDS: Final = 300.0
 _PROBE_DIMENSIONS: Final[dict[str, str]] = {p.probe_id: p.dimension for p in PROBES}
+EXECUTION_STATUSES: Final[tuple[str, ...]] = (
+    "completed",
+    "timeout",
+    "missing_binary",
+    "exec_error",
+)
+EFFECTIVE_MODEL_SQL: Final = "coalesce(nullIf(model, ''), response_model)"
+ENSURE_PROBE_SCHEMA_SQL: Final = (
+    f"ALTER TABLE {DATABASE}.probe_runs "
+    "ADD COLUMN IF NOT EXISTS execution_status LowCardinality(String) DEFAULT ''"
+)
 _PROBE_RUNS_STRUCTURE: Final = (
     "run_id String, ts DateTime64(3, 'UTC'), suite_version String, probe_id String, "
     "harness String, harness_version String, model String, response_model String, "
@@ -53,8 +64,25 @@ _PROBE_RUNS_STRUCTURE: Final = (
     "verified_after_edit UInt8, score Float32, duration_seconds Float64, "
     "ttft_seconds Nullable(Float64), output_rate Nullable(Float64), "
     "reasoning_tokens Nullable(Float64), output_tokens Nullable(Float64), "
-    "model_steps UInt32, read_edit_ratio Nullable(Float64), details_json String"
+    "model_steps UInt32, read_edit_ratio Nullable(Float64), "
+    "execution_status String, details_json String"
 )
+
+
+def effective_model(model: str, response_model: str) -> str:
+    return model.strip() or response_model.strip()
+
+
+def _normalize_execution_status(status: str, exit_code: int) -> str:
+    if status in EXECUTION_STATUSES:
+        return status
+    if status == "error":
+        return "missing_binary" if exit_code == 127 else "exec_error"
+    if exit_code == -1:
+        return "timeout"
+    if exit_code == 127:
+        return "missing_binary"
+    return "completed" if exit_code == 0 else "exec_error"
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,11 +361,20 @@ def subprocess_executor(
                 model=model,
                 effort=effort,
             )
+        except FileNotFoundError:
+            return ExecutionTelemetry(
+                duration_seconds=max(0.0, round(clock() - started, 4)),
+                exit_code=127,
+                status="missing_binary",
+                harness_version=version,
+                model=model,
+                effort=effort,
+            )
         except OSError:
             return ExecutionTelemetry(
                 duration_seconds=max(0.0, round(clock() - started, 4)),
                 exit_code=127,
-                status="error",
+                status="exec_error",
                 harness_version=version,
                 model=model,
                 effort=effort,
@@ -350,7 +387,12 @@ def subprocess_executor(
             if out_tokens is not None and elapsed > 0.0
             else None
         )
-        status = "completed" if completed.returncode == 0 else "error"
+        if completed.returncode == 0:
+            status = "completed"
+        elif completed.returncode == 127:
+            status = "missing_binary"
+        else:
+            status = "exec_error"
         return ExecutionTelemetry(
             duration_seconds=elapsed,
             exit_code=completed.returncode,
@@ -386,13 +428,15 @@ def _probe_run_row(
 ) -> dict[str, Any]:
     read_before_edit = bool(telemetry.read_before_edit)
     verified_after_edit = bool(telemetry.verified_after_edit)
+    exec_status = _normalize_execution_status(telemetry.status, int(telemetry.exit_code))
+    completed = exec_status == "completed"
     details = {
         "dimension": probe.dimension,
-        "status": telemetry.status,
+        "status": exec_status,
         "exit_code": int(telemetry.exit_code),
-        "checks": grade.checks,
-        "checks_passed": sum(1 for ok in grade.checks.values() if ok),
-        "checks_total": len(grade.checks),
+        "checks": grade.checks if completed else {},
+        "checks_passed": sum(1 for ok in grade.checks.values() if ok) if completed else 0,
+        "checks_total": len(grade.checks) if completed else 0,
         "tool_calls": int(telemetry.tool_calls),
     }
     return {
@@ -405,11 +449,11 @@ def _probe_run_row(
         "model": config.model or telemetry.model,
         "response_model": telemetry.response_model,
         "effort": telemetry.effort or config.effort or "unset",
-        "passed": int(grade.passed),
-        "proactive_passed": int(grade.proactive_passed),
+        "passed": int(completed and grade.passed),
+        "proactive_passed": int(completed and grade.proactive_passed),
         "read_before_edit": int(read_before_edit),
         "verified_after_edit": int(verified_after_edit),
-        "score": float(grade.score),
+        "score": float(grade.score) if completed else 0.0,
         "duration_seconds": float(telemetry.duration_seconds),
         "ttft_seconds": telemetry.ttft_seconds,
         "output_rate": telemetry.output_rate,
@@ -417,6 +461,7 @@ def _probe_run_row(
         "output_tokens": telemetry.output_tokens,
         "model_steps": int(telemetry.model_steps),
         "read_edit_ratio": telemetry.read_edit_ratio,
+        "execution_status": exec_status,
         "details_json": json.dumps(details, sort_keys=True, separators=(",", ":")),
     }
 
@@ -441,6 +486,7 @@ def probe_insert_statements(rows: list[dict[str, Any]]) -> list[str]:
 def store_probe_runs(run: SqlRunner, rows: list[dict[str, Any]]) -> int:
     if not rows:
         return 0
+    run(ENSURE_PROBE_SCHEMA_SQL)
     for statement in probe_insert_statements(rows):
         run(statement)
     return len(rows)
@@ -483,26 +529,38 @@ def _run_one_live(
         workspace = Path(tmp)
         probe.setup(workspace)
         telemetry = executor(probe, workspace, config.harness, config.model, config.effort)
-        grade = probe.grade(workspace)
+        exec_status = _normalize_execution_status(telemetry.status, int(telemetry.exit_code))
+        if exec_status == "completed":
+            grade = probe.grade(workspace)
+        else:
+            grade = ProbeGrade(
+                passed=False,
+                proactive_passed=False,
+                score=0.0,
+                checks={},
+                notes=f"execution {exec_status} (exit {telemetry.exit_code})",
+            )
     row = _probe_run_row(probe, grade, telemetry, config)
     result = {
         "run_id": row["run_id"],
         "probe_id": probe.probe_id,
         "title": probe.title,
         "dimension": probe.dimension,
-        "passed": grade.passed,
-        "proactive_passed": grade.proactive_passed,
+        "passed": bool(row["passed"]),
+        "proactive_passed": bool(row["proactive_passed"]),
         "read_before_edit": bool(row["read_before_edit"]),
         "verified_after_edit": bool(row["verified_after_edit"]),
-        "score": grade.score,
+        "score": row["score"],
         "checks": grade.checks,
         "notes": grade.notes,
         "duration_seconds": row["duration_seconds"],
         "exit_code": telemetry.exit_code,
-        "status": telemetry.status,
+        "status": exec_status,
+        "execution_status": exec_status,
         "harness_version": row["harness_version"],
         "model": row["model"],
         "response_model": row["response_model"],
+        "effective_model": effective_model(row["model"], row["response_model"]),
         "effort": row["effort"],
         "output_tokens": row["output_tokens"],
         "reasoning_tokens": row["reasoning_tokens"],
@@ -553,6 +611,11 @@ def run_probes(
         "dry_run": False,
         "stored": stored,
         "total": len(results),
+        "completed_count": sum(1 for item in results if item["execution_status"] == "completed"),
+        "timeout_count": sum(1 for item in results if item["execution_status"] == "timeout"),
+        "error_count": sum(
+            1 for item in results if item["execution_status"] not in ("completed", "timeout")
+        ),
         "passed_count": sum(1 for item in results if item["passed"]),
         "proactive_passed_count": sum(1 for item in results if item["proactive_passed"]),
         "results": results,
@@ -589,17 +652,29 @@ def _history_query(
     if harness:
         filters.append(f"harness = {sql_string(harness)}")
     if model:
-        filters.append(f"model = {sql_string(model)}")
+        filters.append(f"{EFFECTIVE_MODEL_SQL} = {sql_string(model)}")
     if probe_id:
         filters.append(f"probe_id = {sql_string(probe_id)}")
     where_clause = " AND ".join(filters)
     recent_cond = f"ts >= now64(3) - INTERVAL {int(recent_days)} DAY"
     baseline_cond = f"ts < now64(3) - INTERVAL {int(recent_days)} DAY"
+    completed_cond = "exec_status = 'completed'"
+    recent_completed = f"{recent_cond} AND {completed_cond}"
+    baseline_completed = f"{baseline_cond} AND {completed_cond}"
     return f"""
 WITH filtered AS (
     SELECT
         probe_id,
         ts,
+        {EFFECTIVE_MODEL_SQL} AS effective_model,
+        multiIf(
+            execution_status != '', execution_status,
+            JSONExtractString(details_json, 'status') = 'error',
+                if(JSONExtractInt(details_json, 'exit_code') = 127, 'missing_binary', 'exec_error'),
+            JSONExtractString(details_json, 'status') != '',
+                JSONExtractString(details_json, 'status'),
+            'completed'
+        ) AS exec_status,
         toFloat64(passed) AS passed_f,
         toFloat64(proactive_passed) AS proactive_f,
         toFloat64(score) AS score_f,
@@ -611,24 +686,28 @@ WITH filtered AS (
 SELECT
     probe_id,
     count() AS runs,
-    avg(passed_f) AS pass_rate,
-    avg(proactive_f) AS proactive_pass_rate,
-    quantile(0.5)(duration_seconds) AS median_duration_seconds,
-    quantile(0.5)(reasoning_tokens) AS median_reasoning_tokens,
-    quantile(0.5)(score_f) AS median_score,
+    countIf({completed_cond}) AS completed_runs,
+    countIf(exec_status = 'timeout') AS timeout_runs,
+    countIf(exec_status NOT IN ('completed', 'timeout')) AS error_runs,
+    groupUniqArrayIf(effective_model, effective_model != '') AS effective_models,
+    avgIf(passed_f, {completed_cond}) AS pass_rate,
+    avgIf(proactive_f, {completed_cond}) AS proactive_pass_rate,
+    quantileIf(0.5)(duration_seconds, {completed_cond}) AS median_duration_seconds,
+    quantileIf(0.5)(reasoning_tokens, {completed_cond}) AS median_reasoning_tokens,
+    quantileIf(0.5)(score_f, {completed_cond}) AS median_score,
     toString(max(ts)) AS last_run_ts,
-    countIf({recent_cond}) AS recent_runs,
-    avgIf(passed_f, {recent_cond}) AS recent_pass_rate,
-    avgIf(proactive_f, {recent_cond}) AS recent_proactive_pass_rate,
-    quantileIf(0.5)(score_f, {recent_cond}) AS recent_median_score,
-    quantileIf(0.5)(duration_seconds, {recent_cond}) AS recent_median_duration_seconds,
-    quantileIf(0.5)(reasoning_tokens, {recent_cond}) AS recent_median_reasoning_tokens,
-    countIf({baseline_cond}) AS baseline_runs,
-    avgIf(passed_f, {baseline_cond}) AS baseline_pass_rate,
-    avgIf(proactive_f, {baseline_cond}) AS baseline_proactive_pass_rate,
-    quantileIf(0.5)(score_f, {baseline_cond}) AS baseline_median_score,
-    quantileIf(0.5)(duration_seconds, {baseline_cond}) AS baseline_median_duration_seconds,
-    quantileIf(0.5)(reasoning_tokens, {baseline_cond}) AS baseline_median_reasoning_tokens
+    countIf({recent_completed}) AS recent_runs,
+    avgIf(passed_f, {recent_completed}) AS recent_pass_rate,
+    avgIf(proactive_f, {recent_completed}) AS recent_proactive_pass_rate,
+    quantileIf(0.5)(score_f, {recent_completed}) AS recent_median_score,
+    quantileIf(0.5)(duration_seconds, {recent_completed}) AS recent_median_duration_seconds,
+    quantileIf(0.5)(reasoning_tokens, {recent_completed}) AS recent_median_reasoning_tokens,
+    countIf({baseline_completed}) AS baseline_runs,
+    avgIf(passed_f, {baseline_completed}) AS baseline_pass_rate,
+    avgIf(proactive_f, {baseline_completed}) AS baseline_proactive_pass_rate,
+    quantileIf(0.5)(score_f, {baseline_completed}) AS baseline_median_score,
+    quantileIf(0.5)(duration_seconds, {baseline_completed}) AS baseline_median_duration_seconds,
+    quantileIf(0.5)(reasoning_tokens, {baseline_completed}) AS baseline_median_reasoning_tokens
 FROM filtered
 GROUP BY probe_id
 ORDER BY probe_id
@@ -653,22 +732,49 @@ def _window_delta(
 
 def _format_history_row(row: Mapping[str, Any]) -> dict[str, Any]:
     probe_id = str(row["probe_id"])
+    runs = int(row.get("runs", 0) or 0)
+    completed_runs = (
+        int(row["completed_runs"])
+        if "completed_runs" in row and row["completed_runs"] is not None
+        else runs
+    )
+    timeout_runs = int(row.get("timeout_runs", 0) or 0)
+    error_runs = int(row.get("error_runs", 0) or 0)
     recent_runs = int(row.get("recent_runs", 0) or 0)
     baseline_runs = int(row.get("baseline_runs", 0) or 0)
     has_recent = recent_runs > 0
     has_baseline = baseline_runs > 0
-    median_reasoning = _safe_float(row.get("median_reasoning_tokens"))
+    has_completed = completed_runs > 0
+    median_reasoning = _safe_float(row.get("median_reasoning_tokens")) if has_completed else None
+    raw_models = row.get("effective_models")
+    models = (
+        sorted({str(m).strip() for m in raw_models if str(m).strip()})
+        if isinstance(raw_models, list)
+        else []
+    )
     return {
         "probe_id": probe_id,
         "dimension": _PROBE_DIMENSIONS.get(probe_id, ""),
-        "runs": int(row.get("runs", 0) or 0),
-        "pass_rate": round(_safe_float(row.get("pass_rate")) or 0.0, 4),
-        "proactive_pass_rate": round(_safe_float(row.get("proactive_pass_rate")) or 0.0, 4),
-        "median_duration_seconds": round(_safe_float(row.get("median_duration_seconds")) or 0.0, 4),
+        "runs": runs,
+        "completed_runs": completed_runs,
+        "timeout_runs": timeout_runs,
+        "error_runs": error_runs,
+        "effective_models": models,
+        "pass_rate": round(_safe_float(row.get("pass_rate")) or 0.0, 4) if has_completed else None,
+        "proactive_pass_rate": (
+            round(_safe_float(row.get("proactive_pass_rate")) or 0.0, 4) if has_completed else None
+        ),
+        "median_duration_seconds": (
+            round(_safe_float(row.get("median_duration_seconds")) or 0.0, 4)
+            if has_completed
+            else None
+        ),
         "median_reasoning_tokens": (
             round(median_reasoning, 2) if median_reasoning is not None else None
         ),
-        "median_score": round(_safe_float(row.get("median_score")) or 0.0, 4),
+        "median_score": (
+            round(_safe_float(row.get("median_score")) or 0.0, 4) if has_completed else None
+        ),
         "last_run_ts": str(row.get("last_run_ts", "")),
         "recent_runs": recent_runs,
         "baseline_runs": baseline_runs,
@@ -721,17 +827,33 @@ def history(
     raw_rows = [json.loads(line) for line in run(query).splitlines() if line.strip()]
     entries = [_format_history_row(row) for row in raw_rows]
     total_runs = sum(int(entry["runs"]) for entry in entries)
+    completed_runs = sum(int(entry["completed_runs"]) for entry in entries)
+    timeout_runs = sum(int(entry["timeout_runs"]) for entry in entries)
+    error_runs = sum(int(entry["error_runs"]) for entry in entries)
     weighted_pass = (
-        round(sum(entry["pass_rate"] * entry["runs"] for entry in entries) / total_runs, 4)
-        if total_runs
+        round(
+            sum(
+                float(entry["pass_rate"]) * int(entry["completed_runs"])
+                for entry in entries
+                if entry["completed_runs"] > 0 and entry["pass_rate"] is not None
+            )
+            / completed_runs,
+            4,
+        )
+        if completed_runs
         else None
     )
     weighted_proactive = (
         round(
-            sum(entry["proactive_pass_rate"] * entry["runs"] for entry in entries) / total_runs,
+            sum(
+                float(entry["proactive_pass_rate"]) * int(entry["completed_runs"])
+                for entry in entries
+                if entry["completed_runs"] > 0 and entry["proactive_pass_rate"] is not None
+            )
+            / completed_runs,
             4,
         )
-        if total_runs
+        if completed_runs
         else None
     )
     return {
@@ -740,6 +862,9 @@ def history(
         "recent_days": recent_days,
         "filters": {"harness": harness, "model": model, "probe_id": probe_id},
         "total_runs": total_runs,
+        "completed_runs": completed_runs,
+        "timeout_runs": timeout_runs,
+        "error_runs": error_runs,
         "overall_pass_rate": weighted_pass,
         "overall_proactive_pass_rate": weighted_proactive,
         "probes": entries,

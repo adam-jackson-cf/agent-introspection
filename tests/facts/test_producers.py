@@ -486,3 +486,22 @@ def test_an_unreadable_baseline_is_reported_not_raised(tmp_path: Path) -> None:
     assert statuses[1][0] == "invalid_baseline"
     assert "unreadable" in statuses[1][1]
     assert report["drifted"] is False
+
+
+def test_discover_recognizes_aliased_codex_desktop_as_registered() -> None:
+    run = FakeClickHouse({
+        "Codex Desktop": FakeService(log_rows=42),
+        "toolbox": tool_producer(),
+    })
+
+    result = producers.discover(run, facts.load_registry(), ["codex"], 7)
+
+    by_service = {entry["service"]: entry for entry in result["services"]}
+    desktop = by_service["Codex Desktop"]
+    assert desktop["class"] == "registered"
+    assert desktop["enabled"] is True
+    assert desktop["profile"] == "codex"
+    assert desktop["canonical_service"] == "codex-app-server"
+    assert "codex-app-server" not in result["enabled_not_seen"]
+    assert "codex_cli_rs" in result["enabled_not_seen"]
+    assert producers.service_class("Codex Desktop", facts.load_registry()) == "registered"

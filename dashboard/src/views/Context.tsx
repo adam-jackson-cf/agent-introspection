@@ -10,6 +10,7 @@ import {
 } from "../charts";
 import { toTrendState, type Filters, type Row } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HarnessName,
   HeadContext,
@@ -22,6 +23,7 @@ import {
   useView,
   VerdictBanner,
   verdictFromData,
+  type ViewContextValue,
 } from "../components";
 import {
   allRow,
@@ -138,7 +140,45 @@ const DAILY_INPUT_KEY = [
   },
 ] as const;
 
-const DAILY_TOKEN_COLUMNS: Column[] = [
+const CACHE_WRITE_SIGNALS = ["context.cache_writes", "usage.cache_creation"];
+
+function isCacheWritesUnsupportedByRegistry(
+  context: Pick<ViewContextValue, "registry" | "filters">,
+): boolean {
+  const harnesses =
+    context.filters.harness === ""
+      ? context.registry.harnesses
+          .filter((entry) => entry.enabled === 1)
+          .map((entry) => entry.harness)
+      : [context.filters.harness];
+  if (harnesses.length === 0) return false;
+  return CACHE_WRITE_SIGNALS.some((sig) => {
+    const entries = harnesses.map((harness) =>
+      context.registry.support.find(
+        (entry) => entry.signal === sig && entry.harness === harness,
+      ),
+    );
+    return (
+      entries.some((entry) => entry !== undefined) &&
+      entries.every(
+        (entry) =>
+          entry?.alignment === "not applicable" ||
+          entry?.alignment === "not emitted",
+      )
+    );
+  });
+}
+
+function isRowCacheWritesObserved(
+  row: Row,
+  registryUnsupported: boolean,
+): boolean {
+  const observedTasks = maybe(row["cache_write_observed_tasks"]);
+  if (observedTasks !== null) return observedTasks > 0;
+  return !registryUnsupported;
+}
+
+const buildDailyTokenColumns = (cacheWritesObserved: boolean): Column[] => [
   { key: "day", label: "Day", render: (row) => orDash(row["day"]) },
   {
     key: "cached_input",
@@ -150,13 +190,28 @@ const DAILY_TOKEN_COLUMNS: Column[] = [
     key: "cache_creation_input",
     label: "Cache writes",
     numeric: true,
-    render: (row) => fmtCount(num(row["cache_creation_input"])),
+    render: (row) => {
+      const value = maybe(row["cache_creation_input"]);
+      return value === null ? "—" : fmtCount(value);
+    },
   },
   {
     key: "fresh_uncached",
-    label: "Fresh uncached",
+    label: cacheWritesObserved
+      ? "Fresh uncached"
+      : "Uncached input (write split unmeasured)",
     numeric: true,
-    render: (row) => fmtCount(num(row["fresh_uncached"])),
+    render: (row) => {
+      const value = fmtCount(num(row["fresh_uncached"]));
+      if (
+        cacheWritesObserved &&
+        (num(row["cache_write_split_measured"]) === 0 ||
+          maybe(row["cache_write_observed_tasks"]) === 0)
+      ) {
+        return `${value} (unmeasured)`;
+      }
+      return value;
+    },
   },
   {
     key: "input_tokens",
@@ -180,7 +235,10 @@ const WRITES_COMPACTIONS_COLUMNS: Column[] = [
     key: "cache_creation_input",
     label: "Total write tokens",
     numeric: true,
-    render: (row) => fmtCount(num(row["cache_creation_input"])),
+    render: (row) => {
+      const value = maybe(row["cache_creation_input"]);
+      return value === null ? "—" : fmtCount(value);
+    },
   },
   {
     key: "cache_creation_5m_tokens",
@@ -263,7 +321,17 @@ const UNCACHED_SESSION_COLUMNS: Column[] = [
   },
 ];
 
-function ContextDeltas({ all, trend }: { all: Row; trend: Row }) {
+function ContextDeltas({
+  all,
+  trend,
+  cacheWritesObserved,
+}: {
+  all: Row;
+  trend: Row;
+  cacheWritesObserved: boolean;
+}) {
+  const { filters } = useView();
+  const comparator = comparatorWindowLabels(trend, filters.window_mode);
   const tasks = num(all["tasks"]);
   const cliffTrendState = toTrendState(trend["trend_state"]);
   const cliffRecentRate = maybe(trend["recent_rate"]);
@@ -293,7 +361,7 @@ function ContextDeltas({ all, trend }: { all: Row; trend: Row }) {
         span={1}
         infoExtra={
           <div>
-            <strong>Trailing 14d vs. prior 42d gate</strong>
+            <strong>{comparator.comparison} gate</strong>
             <p>
               Recent: {fmtPct(cliffRecentRate)} ({fmtCount(cliffRecentTasks)}{" "}
               tasks) · Prior: {fmtPct(cliffPriorRate)} (
@@ -328,26 +396,38 @@ function ContextDeltas({ all, trend }: { all: Row; trend: Row }) {
         title="Cache writes"
         source="kpi"
         dataQ="Q16"
-        value={fmtCount(num(all["cache_creation_input"]))}
-        detail="Cache creation tokens"
-        signals={[
-          "usage.cache_utilization",
-          "usage.cache_creation",
-          "context.cache_ttl",
-        ]}
+        value={
+          cacheWritesObserved
+            ? fmtCount(num(all["cache_creation_input"]))
+            : "Unmeasured"
+        }
+        detail={
+          cacheWritesObserved
+            ? "Cache creation tokens"
+            : "Not emitted by selected harness"
+        }
+        signals={["usage.cache_creation", "context.cache_ttl"]}
         span={1}
         infoExtra={
-          <div>
-            <strong>Cache write TTL split</strong>
+          cacheWritesObserved ? (
+            <div>
+              <strong>Cache write TTL split</strong>
+              <p>
+                5-minute cache writes:{" "}
+                {fmtCount(num(all["cache_creation_5m_tokens"]))} tokens
+              </p>
+              <p>
+                1-hour cache writes:{" "}
+                {fmtCount(num(all["cache_creation_1h_tokens"]))} tokens
+              </p>
+            </div>
+          ) : (
             <p>
-              5-minute cache writes:{" "}
-              {fmtCount(num(all["cache_creation_5m_tokens"]))} tokens
+              Cache creation tokens are not observed for the selected harness or
+              cohort, so cache write volume and fresh-uncached split are
+              unmeasured.
             </p>
-            <p>
-              1-hour cache writes:{" "}
-              {fmtCount(num(all["cache_creation_1h_tokens"]))} tokens
-            </p>
-          </div>
+          )
         }
       />
       <Kpi
@@ -392,9 +472,65 @@ function fmtTtlWrites(writes5m: number, writes1h: number): string {
   return `${fmtCount(writes5m)} (5m) / ${fmtCount(writes1h)} (1h)`;
 }
 
+function buildModelRowDetail(args: {
+  row: Row;
+  hitRate: number | null;
+  cliffRate: number | null;
+  inputTokens: number;
+  rowTasks: number;
+  observedWrites: boolean;
+}) {
+  const { row, hitRate, cliffRate, inputTokens, rowTasks, observedWrites } =
+    args;
+  const writes5m = num(row["cache_creation_5m_tokens"]);
+  const writes1h = num(row["cache_creation_1h_tokens"]);
+  const explicitComp = num(row["explicit_compactions"]);
+  const inferredComp = num(row["inferred_compactions"]);
+  const cacheWrites = num(row["cache_creation_input"]);
+  return [
+    {
+      label: "Cache hit rate",
+      value: hitRate !== null ? fmtPct(hitRate) : "Unmeasured",
+    },
+    {
+      label: "Cached input tokens",
+      value: fmtCount(num(row["cached_input"])),
+    },
+    { label: "Total input tokens", value: fmtCount(inputTokens) },
+    {
+      label: "Uncached input tokens",
+      value: fmtCount(num(row["uncached_input"])),
+    },
+    {
+      label: "Cache writes (total)",
+      value: observedWrites ? `${fmtCount(cacheWrites)} tokens` : "Unmeasured",
+    },
+    {
+      label: "Cache writes (5m / 1h TTL)",
+      value: fmtTtlWrites(writes5m, writes1h),
+    },
+    {
+      label: "Cache cliff rate",
+      value:
+        cliffRate !== null
+          ? `${fmtPct(cliffRate)} (${fmtCount(num(row["cache_cliff_tasks"]))} / ${fmtCount(rowTasks)} tasks)`
+          : "Unmeasured",
+    },
+    {
+      label: "Compactions (explicit / inferred)",
+      value: `${fmtCount(explicitComp)} explicit · ${fmtCount(inferredComp)} inferred`,
+    },
+    {
+      label: "Duplicate re-reads",
+      value: fmtCount(num(row["duplicate_exact_rereads"])),
+    },
+  ];
+}
+
 function buildModelBarRows(
   byModel: Row[],
   cliffScale: number,
+  registryUnsupported: boolean,
 ): TrackedBarRow[] {
   return byModel.slice(0, 10).map((row, idx) => {
     const harness = String(row["harness"] ?? "");
@@ -404,10 +540,9 @@ function buildModelBarRows(
     const rowTasks = num(row["tasks"]);
     const hitRate = inputTokens > 0 ? maybe(row["cache_hit_rate"]) : null;
     const cliffRate = rowTasks > 0 ? maybe(row["cache_cliff_rate"]) : null;
-    const writes5m = num(row["cache_creation_5m_tokens"]);
-    const writes1h = num(row["cache_creation_1h_tokens"]);
     const explicitComp = num(row["explicit_compactions"]);
     const inferredComp = num(row["inferred_compactions"]);
+    const observedWrites = isRowCacheWritesObserved(row, registryUnsupported);
     const cacheWrites = num(row["cache_creation_input"]);
     return {
       key: `${harness}-${model}-${idx}`,
@@ -436,60 +571,33 @@ function buildModelBarRows(
       ],
       columns: [
         fmtCount(rowTasks),
-        fmtCount(cacheWrites),
+        observedWrites ? fmtCount(cacheWrites) : "—",
         `${fmtCount(explicitComp)} / ${fmtCount(inferredComp)}`,
       ],
-      detail: [
-        {
-          label: "Cache hit rate",
-          value: hitRate !== null ? fmtPct(hitRate) : "Unmeasured",
-        },
-        {
-          label: "Cached input tokens",
-          value: fmtCount(num(row["cached_input"])),
-        },
-        {
-          label: "Total input tokens",
-          value: fmtCount(inputTokens),
-        },
-        {
-          label: "Uncached input tokens",
-          value: fmtCount(num(row["uncached_input"])),
-        },
-        {
-          label: "Cache writes (total)",
-          value: `${fmtCount(cacheWrites)} tokens`,
-        },
-        {
-          label: "Cache writes (5m / 1h TTL)",
-          value: fmtTtlWrites(writes5m, writes1h),
-        },
-        {
-          label: "Cache cliff rate",
-          value:
-            cliffRate !== null
-              ? `${fmtPct(cliffRate)} (${fmtCount(num(row["cache_cliff_tasks"]))} / ${fmtCount(rowTasks)} tasks)`
-              : "Unmeasured",
-        },
-        {
-          label: "Compactions (explicit / inferred)",
-          value: `${fmtCount(explicitComp)} explicit · ${fmtCount(inferredComp)} inferred`,
-        },
-        {
-          label: "Duplicate re-reads",
-          value: fmtCount(num(row["duplicate_exact_rereads"])),
-        },
-      ],
+      detail: buildModelRowDetail({
+        row,
+        hitRate,
+        cliffRate,
+        inputTokens,
+        rowTasks,
+        observedWrites,
+      }),
     };
   });
 }
 
 export function Context({ data }: { data: Record<string, Row[]> }) {
-  const { filters, minRateN } = useView();
+  const view = useView();
+  const { filters, minRateN } = view;
   const all = allRow(data["kpi"]);
   const trend = data["trend"]?.[0] ?? {};
   const daily = data["daily"] ?? [];
   const tasks = num(all["tasks"]);
+  const registryUnsupported = isCacheWritesUnsupportedByRegistry(view);
+  const cacheWritesObserved = isRowCacheWritesObserved(
+    all,
+    registryUnsupported,
+  );
 
   const dailyRates = daily.map((row) => {
     const hitRate = maybe(row["cache_hit_rate"]);
@@ -503,30 +611,42 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
   });
 
   const dailyTokens = daily.map((row) => {
+    const dayObserved =
+      cacheWritesObserved && isRowCacheWritesObserved(row, registryUnsupported);
     const creation = num(row["cache_creation_input"]);
     const uncached = num(row["uncached_input"]);
     return {
       ...row,
       cached_input: num(row["cached_input"]),
-      cache_creation_input: creation,
-      fresh_uncached: Math.max(0, uncached - creation),
+      cache_creation_input: dayObserved ? creation : null,
+      cache_write_split_measured: dayObserved ? 1 : 0,
+      fresh_uncached: dayObserved ? Math.max(0, uncached - creation) : uncached,
     };
   });
+  const dailyTokenColumns = buildDailyTokenColumns(cacheWritesObserved);
 
   const byModel = data["by_model"] ?? [];
   const cliffScale = niceRateMax(
     byModel.map((row) => num(row["cache_cliff_rate"])),
     25,
   );
-  const modelBarRows = buildModelBarRows(byModel, cliffScale);
+  const modelBarRows = buildModelBarRows(
+    byModel,
+    cliffScale,
+    registryUnsupported,
+  );
 
   const lookupRows: Row[] = byModel.map((row) => {
     const writes5m = num(row["cache_creation_5m_tokens"]);
     const writes1h = num(row["cache_creation_1h_tokens"]);
-    const ttlUnreported = writes5m === 0 && writes1h === 0;
+    const observedWrites = isRowCacheWritesObserved(row, registryUnsupported);
+    const ttlUnreported = !observedWrites || (writes5m === 0 && writes1h === 0);
     return {
       ...row,
       cohort_label: `${harnessLabel(row["harness"])} · ${orDash(row["model"])}`,
+      cache_creation_input: observedWrites
+        ? num(row["cache_creation_input"])
+        : null,
       cache_creation_5m_tokens: ttlUnreported ? null : writes5m,
       cache_creation_1h_tokens: ttlUnreported ? null : writes1h,
     };
@@ -617,11 +737,15 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
             height={160}
             format={fmtCount}
           />
-          <TableView columns={DAILY_TOKEN_COLUMNS} rows={dailyTokens} />
+          <TableView columns={dailyTokenColumns} rows={dailyTokens} />
         </Panel>
       </Section>
 
-      <ContextDeltas all={all} trend={trend} />
+      <ContextDeltas
+        all={all}
+        trend={trend}
+        cacheWritesObserved={cacheWritesObserved}
+      />
 
       <Section
         title="Cache efficiency and uncached sessions"

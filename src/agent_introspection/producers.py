@@ -9,7 +9,15 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, TypedDict
 
-from agent_introspection import capabilities, facts, hooks, preflight, profiles, spool
+from agent_introspection import (
+    capabilities,
+    facts,
+    facts_registry,
+    hooks,
+    preflight,
+    profiles,
+    spool,
+)
 from agent_introspection.capabilities import Capability, CapabilityClaim
 
 SPAN_TABLE = ".".join(preflight.SPAN_TABLE)
@@ -217,20 +225,23 @@ def _activity(run: facts.SqlRunner, days: int, service: str | None = None) -> li
 
 
 def service_class(service: str, registry: facts.Registry) -> str:
-    if service in registry.harnesses:
+    canonical = facts_registry.canonical_service_name(service)
+    if canonical in registry.harnesses:
         return "registered"
-    if service in registry.producers:
+    if canonical in registry.producers:
         return "known_producer"
-    if service == spool.SERVICE_NAME:
+    if canonical == spool.SERVICE_NAME:
         return "internal"
     return "unregistered"
 
 
 def _profile_key(service: str, known: Sequence[profiles.Profile]) -> str | None:
-    try:
-        return profiles.resolve(service, known).key
-    except profiles.ProfileError:
-        return None
+    for candidate in (service, facts_registry.canonical_service_name(service)):
+        try:
+            return profiles.resolve(candidate, known).key
+        except profiles.ProfileError:
+            continue
+    return None
 
 
 def _empty_service(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -263,27 +274,32 @@ def discover(
     known = profiles.load_profiles(registry)
     services = []
     blank = []
+    seen_canonical: set[str] = set()
     for entry in _activity(run, days):
         service = entry["service"]
         if not service.strip():
             blank.append(entry)
             continue
+        canonical = facts_registry.canonical_service_name(service)
+        seen_canonical.add(canonical)
         kind = service_class(service, registry)
-        services.append({
+        item: dict[str, Any] = {
             **entry,
             "service": hooks.redact_home(service),
             "class": kind,
-            "enabled": service in harnesses if kind == "registered" else None,
+            "enabled": canonical in harnesses if kind == "registered" else None,
             "profile": _profile_key(service, known),
-        })
+        }
+        if canonical != service:
+            item["canonical_service"] = canonical
+        services.append(item)
     if blank:
         services.append(_empty_service(blank))
     services.sort(key=_volume_order)
-    seen = {entry["service"] for entry in services}
     return {
         "days": days,
         "services": services,
-        "enabled_not_seen": [harness for harness in harnesses if harness not in seen],
+        "enabled_not_seen": [harness for harness in harnesses if harness not in seen_canonical],
     }
 
 

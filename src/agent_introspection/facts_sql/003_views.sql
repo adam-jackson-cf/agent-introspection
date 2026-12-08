@@ -37,7 +37,15 @@ SELECT
     if(attrs_string['model_reasoning_effort'] = '', 'unset', attrs_string['model_reasoning_effort']) AS effort,
     if(mapContains(attrs_number, 'input_token_count'), attrs_number['input_token_count'], toFloat64OrZero(attrs_string['input_token_count'])) AS input_tokens,
     if(mapContains(attrs_number, 'cached_token_count'), attrs_number['cached_token_count'], toFloat64OrZero(attrs_string['cached_token_count'])) AS cached_input,
-    toNullable(if(mapContains(attrs_number, 'cache_write_token_count'), attrs_number['cache_write_token_count'], toFloat64OrZero(attrs_string['cache_write_token_count']))) AS cache_creation_input,
+    if(
+        mapContains(attrs_number, 'cache_write_token_count') AND attrs_number['cache_write_token_count'] > 0,
+        toNullable(attrs_number['cache_write_token_count']),
+        if(
+            toFloat64OrZero(attrs_string['cache_write_token_count']) > 0,
+            toNullable(toFloat64OrZero(attrs_string['cache_write_token_count'])),
+            CAST(NULL, 'Nullable(Float64)')
+        )
+    ) AS cache_creation_input,
     if(mapContains(attrs_number, 'output_token_count'), attrs_number['output_token_count'], toFloat64OrZero(attrs_string['output_token_count'])) AS output_tokens,
     toNullable(if(mapContains(attrs_number, 'reasoning_token_count'), attrs_number['reasoning_token_count'], toFloat64OrZero(attrs_string['reasoning_token_count']))) AS reasoning_tokens,
     log_id AS source_id,
@@ -103,7 +111,7 @@ SELECT
     if(s.attrs_string['pi.gen_ai.request.reasoning.effort'] = '', 'unset', s.attrs_string['pi.gen_ai.request.reasoning.effort']),
     s.attrs_number['gen_ai.usage.input_tokens'],
     if(mapContains(s.attrs_number, 'gen_ai.usage.cache_read.input_tokens'), s.attrs_number['gen_ai.usage.cache_read.input_tokens'], 0),
-    toNullable(if(mapContains(s.attrs_number, 'gen_ai.usage.cache_creation.input_tokens'), s.attrs_number['gen_ai.usage.cache_creation.input_tokens'], 0)),
+    if(mapContains(s.attrs_number, 'gen_ai.usage.cache_creation.input_tokens'), toNullable(s.attrs_number['gen_ai.usage.cache_creation.input_tokens']), CAST(NULL, 'Nullable(Float64)')),
     s.attrs_number['gen_ai.usage.output_tokens'],
     toNullable(if(mapContains(s.attrs_number, 'gen_ai.usage.reasoning.output_tokens'), s.attrs_number['gen_ai.usage.reasoning.output_tokens'], 0)),
     s.span_id,
@@ -1120,24 +1128,76 @@ WITH
             )
             AND (attrs_string['conversation.id'] != '' OR attrs_string['thread.id'] != '')
         GROUP BY harness, trace_id
+    ),
+    codex_run_models AS (
+        SELECT
+            harness,
+            trace_id,
+            span_id,
+            anyIf(attrs_string['model'], attrs_string['model'] != '') AS model
+        FROM introspection.spans FINAL
+        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND name = 'run_sampling_request'
+            AND attrs_string['model'] != ''
+        GROUP BY harness, trace_id, span_id
+    ),
+    codex_try_attempts AS (
+        SELECT
+            s.ts AS ts,
+            s.harness AS harness,
+            coalesce(
+                nullIf(s.attrs_string['conversation.id'], ''),
+                nullIf(s.attrs_string['thread.id'], ''),
+                tsess.session_id,
+                ''
+            ) AS session_id,
+            coalesce(nullIf(s.attrs_string['model'], ''), rm.model, '') AS model,
+            s.duration_ns AS duration_ns,
+            s.span_id AS source_id,
+            row_number() OVER (
+                PARTITION BY s.harness, s.trace_id, s.parent_span_id
+                ORDER BY s.ts, s.span_id
+            ) AS attempt_number
+        FROM introspection.spans AS s FINAL
+        LEFT JOIN codex_trace_sessions AS tsess
+            ON tsess.harness = s.harness AND tsess.trace_id = s.trace_id
+        LEFT JOIN codex_run_models AS rm
+            ON rm.harness = s.harness AND rm.trace_id = s.trace_id AND rm.span_id = s.parent_span_id
+        WHERE s.harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND s.name = 'try_run_sampling_request'
+    ),
+    omp_retry_starts AS (
+        SELECT
+            toDateTime64(occurred_at, 9, 'UTC') AS ts,
+            session_id,
+            attrs_number['attempt'] AS attempt,
+            event_id AS source_id
+        FROM introspection.hook_events FINAL
+        WHERE producer = 'omp'
+            AND event_type = 'retry'
+            AND attrs_string['phase'] = 'start'
+    ),
+    omp_retry_ends AS (
+        SELECT
+            toDateTime64(occurred_at, 9, 'UTC') AS end_ts,
+            session_id,
+            attrs_number['attempt'] AS attempt,
+            attrs_number['success'] AS success
+        FROM introspection.hook_events FINAL
+        WHERE producer = 'omp'
+            AND event_type = 'retry'
+            AND attrs_string['phase'] = 'end'
     )
 SELECT
-    s.ts AS ts,
-    s.harness AS harness,
-    coalesce(
-        nullIf(s.attrs_string['conversation.id'], ''),
-        nullIf(s.attrs_string['thread.id'], ''),
-        tsess.session_id,
-        ''
-    ) AS session_id,
-    s.attrs_string['model'] AS model,
-    s.name AS kind,
-    toNullable(s.duration_ns / 1e9) AS duration_seconds,
-    s.span_id AS source_id
-FROM introspection.spans AS s FINAL
-LEFT JOIN codex_trace_sessions AS tsess
-    ON tsess.harness = s.harness AND tsess.trace_id = s.trace_id
-WHERE s.harness LIKE 'codex%' AND s.name IN ('run_sampling_request', 'try_run_sampling_request')
+    ts,
+    harness,
+    session_id,
+    model,
+    'sampling_retry' AS kind,
+    toNullable(duration_ns / 1e9) AS duration_seconds,
+    source_id
+FROM codex_try_attempts
+WHERE attempt_number > 1
 UNION ALL
 SELECT
     ts,
@@ -1148,7 +1208,27 @@ SELECT
     CAST(NULL, 'Nullable(Float64)'),
     log_id
 FROM introspection.logs FINAL
-WHERE harness = 'claude-code' AND event_name IN ('api_error', 'api_retries_exhausted');
+WHERE harness = 'claude-code' AND event_name IN ('api_error', 'api_retries_exhausted')
+UNION ALL
+SELECT
+    st.ts AS ts,
+    toLowCardinality('oh-my-pi') AS harness,
+    st.session_id AS session_id,
+    '' AS model,
+    multiIf(
+        en.session_id != '' AND dateDiff('second', st.ts, en.end_ts) <= 900 AND en.success = 1, 'auto_retry_succeeded',
+        en.session_id != '' AND dateDiff('second', st.ts, en.end_ts) <= 900 AND en.success = 0, 'auto_retry_failed',
+        'auto_retry'
+    ) AS kind,
+    if(
+        en.session_id != '' AND dateDiff('second', st.ts, en.end_ts) <= 900,
+        toNullable(greatest(0.0, (toInt64(toUnixTimestamp64Nano(en.end_ts)) - toInt64(toUnixTimestamp64Nano(st.ts))) / 1e9)),
+        CAST(NULL, 'Nullable(Float64)')
+    ) AS duration_seconds,
+    st.source_id AS source_id
+FROM omp_retry_starts AS st
+ASOF LEFT JOIN omp_retry_ends AS en
+    ON en.session_id = st.session_id AND en.attempt = st.attempt AND en.end_ts >= st.ts;
 
 CREATE OR REPLACE VIEW introspection.hook_tool_calls AS
 SELECT
@@ -1260,12 +1340,11 @@ SELECT
             outcome = 'policy_blocked'
                 OR coalesce(exit_code, -1) = 126
                 OR match(failure_signature, '(?i)(permission denied|not permitted|eperm|eacces|sandbox|operation not permitted|refusing to run|read-only file system|access denied)'), 'permission_sandbox',
-            action_kind = 'verify', 'test_or_lint',
             tool_family = 'edit', 'edit_mismatch',
             tool_family IN ('mcp', 'web'), 'mcp_or_web',
             coalesce(exit_code, -1) IN (124, 137)
                 OR match(failure_signature, '(?i)(timed out|timeout|deadline exceeded|killed|out of memory|oom|sigkill|sigterm)'), 'timeout_oom',
-            match(failure_signature, '(?i)(error ts([0-9]{4}|n)|ts([0-9]{4}|n):|error\\[e([0-9]{4}|n)\\]|cannot compile|failed to compile|compilation failed|build failed|eaddrinuse|address already in use|syntaxerror|alembic|migration failed|unresolved import|cannot resolve)')
+            match(failure_signature, '(?i)(error ts([0-9]{4}|n)|ts([0-9]{4}|n):|error\\[e([0-9]{4}|n)\\]|cannot compile|could not compile|failed to compile|compilation failed|build failed|eaddrinuse|address already in use|syntaxerror|alembic|migration failed|unresolved import|cannot resolve)')
                 OR (
                     command_head IN ('tsc', 'vite', 'bun', 'cargo', 'go', 'alembic', 'webpack', 'esbuild', 'rollup', 'docker')
                     AND match(failure_signature, '(?i)(build|compile|type error|typecheck|bundle|syntax|cannot find name|property .* does not exist)')
@@ -1274,6 +1353,7 @@ SELECT
                 OR (tool_family IN ('read', 'search') AND match(failure_signature, '(?i)(not found)')), 'path_not_found',
             coalesce(exit_code, -1) = 127
                 OR match(failure_signature, '(?i)(command not found|modulenotfounderror|no module named|cannot find module|cannot find package|connection refused|econnrefused|worktree|lockfile|not installed|executable file not found|missing api key|environment variable)'), 'env_missing',
+            action_kind = 'verify', 'test_or_lint',
             match(failure_signature, '(?i)(traceback|typeerror|keyerror|attributeerror|jsondecodeerror|assertionerror|referenceerror|valueerror|nameerror|importerror|runtimeerror|indexerror|zerodivisionerror|panic:|invalid tool arguments|malformed json|schema validation|unexpected token|unhandled rejection)'), 'runtime_or_syntax',
             match(failure_signature, '(?i)(unrecognized arguments|unknown flag|invalid option|unknown option|usage:|unknown command|unknown subcommand|missing required argument|too few arguments)'), 'cli_usage',
             'other_error'
@@ -1539,12 +1619,34 @@ LEFT JOIN (
 ) AS sb ON sb.sb_session_id = tc.session_id;
 
 CREATE OR REPLACE VIEW introspection.user_signals AS
-WITH codex_turn_sessions AS (
-    SELECT attrs_string['turn.id'] AS turn_id, any(attrs_string['thread.id']) AS session_id
-    FROM introspection.spans FINAL
-    WHERE name = 'session_task.turn' AND attrs_string['turn.id'] != ''
-    GROUP BY turn_id
-)
+WITH
+    codex_turn_sessions AS (
+        SELECT attrs_string['turn.id'] AS turn_id, any(attrs_string['thread.id']) AS session_id
+        FROM introspection.spans FINAL
+        WHERE name = 'session_task.turn' AND attrs_string['turn.id'] != ''
+        GROUP BY turn_id
+    ),
+    omp_turn_windows AS (
+        SELECT
+            attrs_string['gen_ai.conversation.id'] AS session_id,
+            span_id AS turn_id,
+            ts AS turn_start,
+            ts + toIntervalNanosecond(duration_ns) AS turn_end
+        FROM introspection.spans FINAL
+        WHERE harness = 'oh-my-pi'
+            AND name = 'invoke_agent'
+            AND parent_span_id = ''
+            AND attrs_string['gen_ai.conversation.id'] != ''
+    ),
+    omp_steer_hooks AS (
+        SELECT
+            toDateTime64(occurred_at, 9, 'UTC') AS ts,
+            session_id,
+            if(mapContains(attrs_number, 'prompt_length'), toString(toUInt64(attrs_number['prompt_length'])), '') AS detail,
+            toLowCardinality(host) AS host_name
+        FROM introspection.hook_events FINAL
+        WHERE producer = 'omp' AND event_type = 'steer'
+    )
 SELECT
     r.ts AS ts,
     r.harness AS harness,
@@ -1608,6 +1710,20 @@ SELECT
     toLowCardinality(host)
 FROM introspection.hook_events FINAL
 WHERE producer = 'omp' AND event_type = 'approval'
+UNION ALL
+SELECT
+    h.ts AS ts,
+    toLowCardinality('oh-my-pi') AS harness,
+    h.session_id AS session_id,
+    if(w.turn_id != '' AND h.ts <= w.turn_end, w.turn_id, '') AS turn_id,
+    'steer' AS signal,
+    h.detail AS detail,
+    'user' AS source,
+    '' AS tool,
+    h.host_name AS host_name
+FROM omp_steer_hooks AS h
+ASOF LEFT JOIN omp_turn_windows AS w
+    ON w.session_id = h.session_id AND h.ts >= w.turn_start
 UNION ALL
 SELECT
     ts,
@@ -2142,3 +2258,126 @@ SELECT
     c.subagent_cost_usd AS subagent_cost_usd
 FROM combined AS c
 LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = c.session_id;
+
+CREATE OR REPLACE VIEW introspection.delegation_events AS
+WITH
+    span_del_raw AS (
+        SELECT
+            harness,
+            coalesce(
+                nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                nullIf(attrs_string['session.id'], ''),
+                attrs_string['conversation.id']
+            ) AS root_session_id,
+            trace_id,
+            span_id,
+            parent_span_id,
+            ts,
+            coalesce(
+                nullIf(attrs_string['child_session_id'], ''),
+                nullIf(attrs_string['subagent_session_id'], ''),
+                nullIf(attrs_string['agent_id'], ''),
+                span_id
+            ) AS child_id
+        FROM introspection.spans FINAL
+        WHERE (
+            (name LIKE 'invoke_agent %' AND name NOT LIKE 'invoke_agent Advisor:%')
+            OR name LIKE 'handoff %'
+            OR name = 'execute_tool invoke_subagent'
+        )
+            AND coalesce(
+                nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                nullIf(attrs_string['session.id'], ''),
+                attrs_string['conversation.id']
+            ) != ''
+    ),
+    span_del_edges AS (
+        SELECT
+            harness,
+            trace_id,
+            span_id,
+            parent_span_id
+        FROM span_del_raw
+    ),
+    span_del_events AS (
+        SELECT
+            s1.harness AS harness,
+            s1.root_session_id AS root_session_id,
+            s1.child_id AS child_id,
+            s1.ts AS ts,
+            multiIf(
+                s4.span_id != '', toUInt8(4),
+                s3.span_id != '', toUInt8(3),
+                s2.span_id != '', toUInt8(2),
+                toUInt8(1)
+            ) AS depth
+        FROM span_del_raw AS s1
+        LEFT JOIN span_del_edges AS s2
+            ON s2.harness = s1.harness AND s2.trace_id = s1.trace_id AND s2.span_id = s1.parent_span_id
+        LEFT JOIN span_del_edges AS s3
+            ON s3.harness = s2.harness AND s3.trace_id = s2.trace_id AND s3.span_id = s2.parent_span_id
+        LEFT JOIN span_del_edges AS s4
+            ON s4.harness = s3.harness AND s4.trace_id = s3.trace_id AND s4.span_id = s3.parent_span_id
+    ),
+    codex_edges AS (
+        SELECT
+            harness,
+            child_session_id,
+            parent_session_id,
+            spawn_ts
+        FROM introspection.codex_spawn_sessions
+    ),
+    codex_del_events AS (
+        SELECT
+            e1.harness AS harness,
+            coalesce(
+                nullIf(e4.parent_session_id, ''),
+                nullIf(e3.parent_session_id, ''),
+                nullIf(e2.parent_session_id, ''),
+                e1.parent_session_id
+            ) AS root_session_id,
+            e1.child_session_id AS child_id,
+            e1.spawn_ts AS ts,
+            multiIf(
+                e4.parent_session_id != '', toUInt8(4),
+                e3.parent_session_id != '', toUInt8(3),
+                e2.parent_session_id != '', toUInt8(2),
+                toUInt8(1)
+            ) AS depth
+        FROM codex_edges AS e1
+        LEFT JOIN codex_edges AS e2
+            ON e2.harness = e1.harness AND e2.child_session_id = e1.parent_session_id
+        LEFT JOIN codex_edges AS e3
+            ON e3.harness = e2.harness AND e3.child_session_id = e2.parent_session_id
+        LEFT JOIN codex_edges AS e4
+            ON e4.harness = e3.harness AND e4.child_session_id = e3.parent_session_id
+    ),
+    claude_hook_del_events AS (
+        SELECT
+            toLowCardinality('claude-code') AS harness,
+            session_id AS root_session_id,
+            if(attrs_string['agent_id'] != '', attrs_string['agent_id'], event_id) AS child_id,
+            toDateTime64(occurred_at, 9, 'UTC') AS ts,
+            toUInt8(1) AS depth
+        FROM introspection.hook_events FINAL
+        WHERE producer = 'claude-code'
+            AND event_type = 'subagent_start'
+            AND session_id != ''
+    ),
+    all_events AS (
+        SELECT harness, root_session_id, child_id, ts, depth FROM span_del_events
+        UNION ALL
+        SELECT harness, root_session_id, child_id, ts, depth FROM codex_del_events
+        UNION ALL
+        SELECT harness, root_session_id, child_id, ts, depth FROM claude_hook_del_events
+    )
+SELECT
+    e.harness AS harness,
+    e.root_session_id AS root_session_id,
+    e.child_id AS child_id,
+    e.ts AS ts,
+    e.depth AS depth,
+    toLowCardinality(if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')) AS project_bucket,
+    toLowCardinality(if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')) AS bucket_class
+FROM all_events AS e
+LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.root_session_id;

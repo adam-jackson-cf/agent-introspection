@@ -125,4 +125,28 @@ def test_spool_status_counts_pending_and_quarantined_records(
     assert main(["--config", str(config_file(tmp_path)), "spool", "status"]) == 0
 
     result = json.loads(capsys.readouterr().out)
-    assert (result["pending"], result["rejected"]) == (2, 1)
+    assert result["pending"] == 2
+    assert result["rejected"] == 1
+
+
+def test_facts_sync_retry_failed_forwards_flag_to_classify(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    seen_sql: list[str] = []
+
+    def run(statement: str) -> str:
+        seen_sql.append(statement)
+        return ""
+
+    machine = MachineAccess(
+        clickhouse=clickhouse_access(run),
+        spool=SpoolAccess(urlopen=lambda _req, _timeout: CannedResponse(b"{}")),
+    )
+    config = config_file(tmp_path)
+    config.write_text(config.read_text() + '[labels]\nopenrouter_key_command = ["security"]\n')
+
+    assert main(["--config", str(config), "facts", "sync", "--retry-failed"], machine=machine) == 0
+    label_queries = [sql for sql in seen_sql if "FROM signoz_logs.distributed_logs_v2" in sql]
+    assert len(label_queries) == 1
+    assert "coalesce(l.last_request_failed, 0) = 1" in label_queries[0]
+    assert json.loads(capsys.readouterr().out)["labels"]["pending"] == 0

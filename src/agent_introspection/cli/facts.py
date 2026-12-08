@@ -44,7 +44,11 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
         "backfill": lambda: facts.backfill(run, days=args.days, progress=diagnostic),
         "sync": lambda: _sync(args, run),
         "classify": lambda: _labels(
-            run, config, args.openrouter, options=(args.days, args.limit, args.relabel)
+            run,
+            config,
+            args.openrouter,
+            options=(args.days, args.limit, args.relabel),
+            retry_failed=bool(args.retry_failed),
         ),
         "status": lambda: facts.status(run),
         "backup": lambda: facts_backup.backup(
@@ -97,6 +101,7 @@ def _labels(
     access: classify.OpenRouterAccess,
     *,
     options: tuple[int, int, bool] = (2, 60, False),
+    retry_failed: bool = False,
 ) -> dict[str, Any]:
     days, limit, relabel = options
     command = config.labels_openrouter_key_command
@@ -110,6 +115,7 @@ def _labels(
             key=lambda: classify.api_key(command, access),
             post=lambda body, key: classify.http_poster(body, key, access),
             relabel=relabel,
+            retry_failed=retry_failed,
         )
     except classify.JevUnavailableError as exc:
         diagnostic(f"prompt labels skipped: {exc}")
@@ -128,7 +134,9 @@ def _sync(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
     config = app_config(args)
     shipped = spool.sync(config, access=args.machine.spool)
     _load_spooled(run)
-    labels = _labels(run, config, args.openrouter)
+    labels = _labels(
+        run, config, args.openrouter, retry_failed=bool(getattr(args, "retry_failed", False))
+    )
     return {
         "spool": shipped,
         "labels": labels,
@@ -161,6 +169,11 @@ def add_facts_parser(commands: Any) -> None:
         action="store_true",
         help="log the summary and errors to the rotated, timestamped sync log (scheduled job)",
     )
+    sync.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="retry prompts exhausted with request_failed at the current rubric version",
+    )
     classify_parser = facts_parser.add_parser("classify", help="label exported prompts now")
     classify_parser.add_argument("--days", type=int, default=2)
     classify_parser.add_argument("--limit", type=int, default=60)
@@ -168,6 +181,11 @@ def add_facts_parser(commands: Any) -> None:
         "--relabel",
         action="store_true",
         help="relabel prompts classified under older classifier or question versions",
+    )
+    classify_parser.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="retry prompts exhausted with request_failed at the current rubric version",
     )
     schedule = facts_parser.add_parser("schedule").add_subparsers(
         dest="schedule_command", required=True

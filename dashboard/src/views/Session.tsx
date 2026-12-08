@@ -374,18 +374,47 @@ const matchesSignalFilters = (
   return matchesSelectedTurn(sig, "turn_id", tasks, selectedTurn);
 };
 
+const resolveHistoricalHorizon = (
+  response: SessionResponse,
+  taskCount: number,
+): number | null =>
+  response.predatesSnapshot === true && taskCount === 0
+    ? (response.diagnosticsHorizonDays ?? 90)
+    : null;
+
+const turnDiagnosticsEmptyText = (
+  historicalHorizonDays: number | null,
+): string =>
+  historicalHorizonDays !== null
+    ? `Historical session beyond the ${historicalHorizonDays}-day diagnostics snapshot horizon — per-turn task diagnostics are unavailable.`
+    : "No diagnostic turns in this session.";
+
 function TurnTrajectoryStrip({
   tasks,
   multiDay,
   selectedTurn,
   onSelectTurn,
+  historicalHorizonDays = null,
 }: {
   tasks: Row[];
   multiDay: boolean;
   selectedTurn: number | null;
   onSelectTurn: (turn: number | null) => void;
+  historicalHorizonDays?: number | null;
 }) {
   if (tasks.length === 0) {
+    if (historicalHorizonDays !== null) {
+      return (
+        <div className="not-applicable" role="status">
+          <b>Historical session beyond {historicalHorizonDays} days</b>
+          <p>
+            Per-turn task diagnostics are unavailable beyond the{" "}
+            {historicalHorizonDays}-day diagnostics snapshot horizon; raw usage,
+            model calls, tool calls, and signals remain available below.
+          </p>
+        </div>
+      );
+    }
     return (
       <p className="empty">
         No tasks in this session (usage without a task boundary, or a slash
@@ -823,6 +852,10 @@ export function Session({ response }: { response: SessionResponse }) {
     clientFiltered: filteredSignals,
   });
 
+  const historicalHorizonDays = resolveHistoricalHorizon(
+    response,
+    tasks.length,
+  );
   const firstStarted = formatFirstStarted(tasks);
   const turnSelectValue = selectedTurn === null ? "" : String(selectedTurn);
   const handleTurnSelect = (value: string) =>
@@ -896,6 +929,7 @@ export function Session({ response }: { response: SessionResponse }) {
             multiDay={multiDay}
             selectedTurn={selectedTurn}
             onSelectTurn={setSelectedTurn}
+            historicalHorizonDays={historicalHorizonDays}
           />
           {selectedTurn !== null && (
             <div className="inline-controls">
@@ -957,7 +991,7 @@ export function Session({ response }: { response: SessionResponse }) {
           <DataTable
             columns={TURN_DIAGNOSTICS_COLUMNS}
             rows={filteredDiagnostics}
-            empty="No diagnostic turns in this session."
+            empty={turnDiagnosticsEmptyText(historicalHorizonDays)}
             label="Turn diagnostics"
           />
         </Panel>

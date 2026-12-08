@@ -1,16 +1,20 @@
 import {
   DEFAULT_BUCKET_CLASS,
+  DETAIL_PATHS,
   isBucketClassFilter,
   isHarness,
   isProjectBucket,
   isWindowMode,
   LONG_RANGE_VIEWS,
+  PAGE_PATHS,
   snapToUtcDays,
+  VIEW_IDS,
   type BucketClassFilter,
   type FacetsResponse,
   type Filters,
   type Registry,
   type ViewId,
+  type ViewPath,
   type ViewResponse,
   type WindowMode,
 } from "./contracts";
@@ -37,6 +41,13 @@ export const PRESETS: Record<string, number> = {
   "All time": ALL_TIME_DAYS,
 };
 
+const STANDARD_RANGE_VIEWS: ReadonlySet<string> = new Set(["pipeline"]);
+const VALID_RETURN_PATHS: ReadonlySet<ViewPath> = new Set([
+  ...VIEW_IDS,
+  ...DETAIL_PATHS,
+  ...PAGE_PATHS,
+]);
+
 const viewIdFromPath = (path: string): string => {
   const clean = path.split("?")[0]!.replace(/^\//, "");
   return (clean || "overview").split("/")[0]!;
@@ -44,6 +55,34 @@ const viewIdFromPath = (path: string): string => {
 
 export const supportsLongRange = (pathOrView: string): boolean =>
   LONG_RANGE_VIEWS.has(viewIdFromPath(pathOrView) as ViewId);
+
+export const enforcesStandardRange = (pathOrView: string): boolean =>
+  STANDARD_RANGE_VIEWS.has(viewIdFromPath(pathOrView));
+
+export const parseReturnViewPath = (
+  raw: string | null | undefined,
+): ViewPath | null => {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (
+    trimmed === "" ||
+    trimmed.includes("://") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("?") ||
+    trimmed.includes("#")
+  ) {
+    return null;
+  }
+  const normalized = trimmed.replace(/^\/+/, "");
+  return VALID_RETURN_PATHS.has(normalized as ViewPath)
+    ? (normalized as ViewPath)
+    : null;
+};
+
+export const readReturnViewPath = (
+  search: string = window.location.search,
+): ViewPath | null =>
+  parseReturnViewPath(new URLSearchParams(search).get("from"));
 
 export const presetsForView = (pathOrView: string): Record<string, number> =>
   supportsLongRange(pathOrView) ? PRESETS : STANDARD_PRESETS;
@@ -68,6 +107,7 @@ export const clampFiltersForView = (
   pathOrView: string,
 ): Filters => {
   if (supportsLongRange(pathOrView)) return snapToUtcDays(filters);
+  if (!enforcesStandardRange(pathOrView)) return filters;
   if (filters.range !== undefined) {
     return filters.range > MAX_STANDARD_RANGE_DAYS
       ? {
@@ -188,6 +228,7 @@ export const sessionQuery = (
   filters: Filters,
   harness: string,
   session: string,
+  from?: ViewPath | string,
 ) => {
   const query = filterQuery(filters);
   const filterHarness = query.get("harness");
@@ -195,6 +236,8 @@ export const sessionQuery = (
   if (filterHarness) query.set("filter_harness", filterHarness);
   query.set("harness", harness);
   query.set("session", session);
+  const returnView = parseReturnViewPath(from);
+  if (returnView) query.set("from", `/${returnView}`);
   return query;
 };
 

@@ -144,6 +144,7 @@ SELECT
     delegations,
     tool_calls,
     failed_tool_calls,
+    explicit_outcome_calls,
     edit_mismatch_errors,
     env_errors,
     mcp_errors,

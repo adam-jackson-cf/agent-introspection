@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -78,6 +78,17 @@ def history_bounds_query() -> str:
         for table in BACKUP_TABLES
     ]
     return f"SELECT table, rows, oldest_ts FROM ({' UNION ALL '.join(branches)}) FORMAT JSONEachRow"
+
+
+def protected_counts_query(cutoff: datetime) -> str:
+    cutoff_sql = cutoff.astimezone(UTC).strftime(_CH_DATETIME)
+    branches = [
+        f"SELECT '{table.name}' AS table, count() AS rows "
+        f"FROM {facts.DATABASE}.{table.name} FINAL "
+        f"WHERE {table.time_column} < toDateTime64('{cutoff_sql}', {table.precision}, 'UTC')"
+        for table in BACKUP_TABLES
+    ]
+    return f"SELECT table, rows FROM ({' UNION ALL '.join(branches)}) FORMAT JSONEachRow"
 
 
 def _validate_non_negative_int(value: object, *, field: str) -> int:
@@ -323,12 +334,37 @@ def _manifest_candidates(backup_dir: Path) -> list[Path]:
     return candidates
 
 
+def _live_protected_counts(run: facts.SqlRunner, cutoff: datetime) -> dict[str, int]:
+    output = run(protected_counts_query(cutoff))
+    counts: dict[str, int] = {}
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        table = str(row.get("table", ""))
+        if table in _KNOWN_TABLES:
+            counts[table] = int(row.get("rows", 0))
+    return counts
+
+
+def _incomplete_tables(
+    manifest: _LoadedManifest, live_counts: Mapping[str, int]
+) -> dict[str, dict[str, int]]:
+    manifest_rows = {entry.name: entry.rows for entry in manifest.tables}
+    return {
+        table: {"live_rows": live_rows, "backup_rows": manifest_rows.get(table, 0)}
+        for table, live_rows in sorted(live_counts.items())
+        if live_rows > manifest_rows.get(table, 0)
+    }
+
+
 def _manifest_covers_retention(
     manifest: _LoadedManifest,
     *,
     retention_days: int,
     past_retention: Sequence[str],
     oldest_ts: datetime | None,
+    live_counts: Mapping[str, int] | None = None,
 ) -> bool:
     if manifest.cutoff_utc < manifest.created_at - timedelta(days=retention_days):
         return False
@@ -337,7 +373,9 @@ def _manifest_covers_retention(
     manifest_tables = {entry.name for entry in manifest.tables}
     if not set(past_retention).issubset(manifest_tables):
         return False
-    return oldest_ts is None or manifest.cutoff_utc > oldest_ts
+    if oldest_ts is not None and manifest.cutoff_utc <= oldest_ts:
+        return False
+    return not (live_counts and _incomplete_tables(manifest, live_counts))
 
 
 def _valid_manifests(backup_dir: Path) -> list[tuple[Path, _LoadedManifest]]:
@@ -359,30 +397,58 @@ def _newest_manifest(
     return max(manifests, key=lambda item: item[1].created_at, default=None)
 
 
+@dataclass(frozen=True, slots=True)
+class _RetentionScope:
+    min_created_at: datetime
+    retention_days: int
+    retention_cutoff: datetime
+    past_retention: tuple[str, ...]
+    oldest_ts: datetime | None
+
+
 def _select_backup_manifest(
     backup_dir: Path,
-    *,
-    min_created_at: datetime,
-    retention_days: int,
-    past_retention: Sequence[str],
-    oldest_ts: datetime | None,
-) -> tuple[tuple[Path, _LoadedManifest] | None, bool, bool]:
+    scope: _RetentionScope,
+    live_counts_for_cutoff: Callable[[datetime], dict[str, int]] | None = None,
+) -> tuple[tuple[Path, _LoadedManifest] | None, bool, bool, dict[str, dict[str, int]]]:
     valid = _valid_manifests(backup_dir)
-    qualifying = [
-        item
-        for item in valid
-        if item[1].created_at >= min_created_at
-        and _manifest_covers_retention(
-            item[1],
-            retention_days=retention_days,
-            past_retention=past_retention,
-            oldest_ts=oldest_ts,
-        )
-    ]
+    counts_cache: dict[datetime, dict[str, int]] = {}
+
+    def counts_for(cutoff: datetime) -> dict[str, int]:
+        if live_counts_for_cutoff is None:
+            return {}
+        if cutoff not in counts_cache:
+            counts_cache[cutoff] = live_counts_for_cutoff(cutoff)
+        return counts_cache[cutoff]
+
+    qualifying: list[tuple[Path, _LoadedManifest]] = []
+    incomplete_by_manifest: dict[Path, dict[str, dict[str, int]]] = {}
+    for candidate, manifest in valid:
+        if manifest.created_at < scope.min_created_at:
+            continue
+        if not _manifest_covers_retention(
+            manifest,
+            retention_days=scope.retention_days,
+            past_retention=scope.past_retention,
+            oldest_ts=scope.oldest_ts,
+        ):
+            continue
+        live_cutoff = max(manifest.cutoff_utc, scope.retention_cutoff)
+        live_counts = counts_for(live_cutoff) if scope.past_retention else {}
+        incomplete = _incomplete_tables(manifest, live_counts) if live_counts else {}
+        if incomplete:
+            incomplete_by_manifest[candidate] = incomplete
+            continue
+        qualifying.append((candidate, manifest))
     latest_qualifying = _newest_manifest(qualifying)
     latest = latest_qualifying if latest_qualifying is not None else _newest_manifest(valid)
-    is_recent = latest is not None and latest[1].created_at >= min_created_at
-    return latest, latest_qualifying is not None, is_recent
+    is_recent = latest is not None and latest[1].created_at >= scope.min_created_at
+    incomplete = (
+        {}
+        if latest_qualifying is not None or latest is None
+        else incomplete_by_manifest.get(latest[0], {})
+    )
+    return latest, latest_qualifying is not None, is_recent, incomplete
 
 
 def backup_status(
@@ -403,17 +469,25 @@ def backup_status(
     )
     oldest_ts = min(oldest_by_table.values(), default=None)
     resolved_dir = backup_dir.expanduser().resolve(strict=False)
-    latest, has_qualifying, latest_is_recent = _select_backup_manifest(
-        resolved_dir,
+    scope = _RetentionScope(
         min_created_at=moment - timedelta(days=max_age),
         retention_days=retention,
-        past_retention=past_retention,
+        retention_cutoff=retention_cutoff,
+        past_retention=tuple(past_retention),
         oldest_ts=oldest_ts,
+    )
+    latest, has_qualifying, latest_is_recent, incomplete = _select_backup_manifest(
+        resolved_dir,
+        scope,
+        live_counts_for_cutoff=(
+            (lambda cutoff: _live_protected_counts(run, cutoff)) if past_retention else None
+        ),
     )
     return {
         "needs_backup": bool(past_retention),
         "has_recent_backup": has_qualifying,
         "latest_backup_is_recent": latest_is_recent,
+        "incomplete_tables": incomplete,
         "retention_days": retention,
         "max_age_days": max_age,
         "oldest_ts": _format_utc(oldest_ts) if oldest_ts is not None else None,

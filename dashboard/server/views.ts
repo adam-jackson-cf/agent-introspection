@@ -25,6 +25,13 @@ import {
 } from "../src/contracts";
 import { SNAPSHOT_DAYS } from "./clickhouse";
 import { EFFORT_ORDER, VERIFICATION_KINDS } from "../src/format";
+import {
+  classifyTrend,
+  DEFAULT_PRIOR_DAYS,
+  DEFAULT_RECENT_DAYS,
+  selectActiveDayWindows,
+  type Ae19DailyPoint,
+} from "./ae19";
 
 export type ViewQueries = Record<string, string>;
 
@@ -36,9 +43,14 @@ const MODEL_CALL_ATTEMPTS_TABLE = "introspection.model_call_attempts_snapshot";
 const TASK_DIAGNOSTICS_TABLE = "introspection.task_diagnostics_snapshot";
 const DAILY_ANCHOR_ROLLUPS_TABLE = "introspection.daily_anchor_rollups";
 const HOOK_EXECUTIONS_TABLE = "introspection.hook_executions";
-const DELEGATION_TOPOLOGY_TABLE = "introspection.delegation_topology";
+const DELEGATION_EVENTS_TABLE = "introspection.delegation_events";
 const PROBE_RUNS_TABLE = "introspection.probe_runs";
 const CODEX_SPAWN_SESSIONS_TABLE = "introspection.codex_spawn_sessions";
+
+export const probeExecError = (alias = ""): string => {
+  const p = alias ? `${alias}.` : "";
+  return `(${p}execution_status IN ('timeout', 'missing_binary', 'exec_error') OR (${p}execution_status = '' AND (JSONExtractString(${p}details_json, 'status') IN ('error', 'timeout', 'missing_binary', 'exec_error') OR JSONExtract(${p}details_json, 'exit_code', 'Nullable(Int64)') IN (-1, 127))))`;
+};
 
 export const MIN_RATE_N = 20;
 
@@ -219,8 +231,20 @@ type ThemeTrendSpec = {
   secondaries?: readonly SecondaryMetricSpec[];
 };
 
-const ASSISTANT_CORRECTION_NUM =
-  "toFloat64(sum(if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks)))";
+const EXPLICIT_OUTCOME_DEN =
+  "sum(if(r.explicit_outcome_calls > 0, r.explicit_outcome_calls, r.tool_calls))";
+const EXPLICIT_OUTCOME_DEN_F64 = `toFloat64(${EXPLICIT_OUTCOME_DEN})`;
+const INTERRUPT_OBSERVED_DEN =
+  "sum(if(r.interrupt_observed_tasks > 0, r.interrupt_observed_tasks, if(r.interrupted_tasks > 0, r.tasks, toUInt64(0))))";
+const STEER_OBSERVED_DEN =
+  "sum(if(r.steer_observed_tasks > 0, r.steer_observed_tasks, if(r.steered_tasks > 0, r.tasks, toUInt64(0))))";
+const LEGACY_ASSISTANT_CORRECTION_NUM =
+  "sum(if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks))";
+const ASSISTANT_CORRECTION_NUM_INT = `if(sum(r.v2_followup_labelled_tasks) > 0, sum(r.v2_assistant_correction_next_tasks), ${LEGACY_ASSISTANT_CORRECTION_NUM})`;
+const ASSISTANT_CORRECTION_DEN_INT =
+  "if(sum(r.v2_followup_labelled_tasks) > 0, sum(r.v2_followup_labelled_tasks), sum(r.corrected_next_den))";
+const ASSISTANT_CORRECTION_NUM = `toFloat64(${ASSISTANT_CORRECTION_NUM_INT})`;
+const ASSISTANT_CORRECTION_DEN = `toFloat64(${ASSISTANT_CORRECTION_DEN_INT})`;
 
 export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
   verification: {
@@ -267,7 +291,7 @@ export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
     metric: "tool_failure_rate",
     metricLabel: "Tool failure rate",
     numExpr: "toFloat64(sum(r.failed_tool_calls))",
-    denExpr: "toFloat64(sum(r.tool_calls))",
+    denExpr: EXPLICIT_OUTCOME_DEN_F64,
     secondaries: [
       {
         alias: "env_failure_rate",
@@ -315,7 +339,7 @@ export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
     metric: "assistant_correction_rate",
     metricLabel: "Assistant correction rate",
     numExpr: ASSISTANT_CORRECTION_NUM,
-    denExpr: "toFloat64(sum(r.corrected_next_den))",
+    denExpr: ASSISTANT_CORRECTION_DEN,
     secondaries: [
       {
         alias: "proactive_gap_rate",
@@ -414,65 +438,6 @@ const OVERVIEW_THEME_IDS: readonly string[] = OVERVIEW_THEME_HEALTH_SPECS.map(
   (spec) => spec.themeId,
 );
 
-type Ae19Columns = {
-  recentRate: string;
-  priorRate: string;
-  maxDayRate: string;
-  baselineMedianRate: string;
-  recentMedianRate: string;
-  priorMedianRate: string;
-  spikeDayShare: string;
-};
-
-const ae19TrendStateExpr = (alias: string, cols: Ae19Columns): string => {
-  const p = alias ? `${alias}.` : "";
-  const recent = `${p}${cols.recentRate}`;
-  const prior = `${p}${cols.priorRate}`;
-  const ratio = `${p}rate_ratio`;
-  const deltaThreshold = `least(0.05, greatest(0.01, coalesce(${prior}, 0.0) * 0.30))`;
-  return `toLowCardinality(
-        multiIf(
-            ${p}tasks < 20
-                OR ${p}active_days < 14
-                OR ${p}recent_tasks = 0
-                OR ${p}prior_tasks = 0
-                OR isNull(${recent})
-                OR isNull(${prior}), 'insufficient_history',
-            ${p}${cols.maxDayRate} >= greatest(${p}${cols.baselineMedianRate} * 3.0, ${p}${cols.baselineMedianRate} + 0.25)
-                AND ${p}${cols.spikeDayShare} >= 0.30
-                AND abs(${p}${cols.recentMedianRate} - ${p}${cols.priorMedianRate}) <= 0.08
-                AND coalesce(${recent}, 0.0) >= 0.02
-                AND (coalesce(${prior}, 0.0) = 0.0 OR coalesce(${recent}, 0.0) >= coalesce(${prior}, 0.0) * 0.50), 'episodic_spike',
-            (coalesce(${prior}, 0.0) = 0.0 AND coalesce(${recent}, 0.0) >= 0.05)
-                OR (
-                    coalesce(${prior}, 0.0) > 0.0
-                    AND coalesce(${ratio}, 0.0) >= 1.30
-                    AND (coalesce(${recent}, 0.0) - coalesce(${prior}, 0.0)) >= ${deltaThreshold}
-                ), 'worsening_emerging',
-            coalesce(${prior}, 0.0) > 0.0
-                AND (coalesce(${prior}, 0.0) - coalesce(${recent}, 0.0)) >= ${deltaThreshold}
-                AND (
-                    (1.0 - coalesce(${ratio}, 1.0)) >= 0.70
-                    OR ((1.0 - coalesce(${ratio}, 1.0)) >= 0.50 AND coalesce(${recent}, 0.0) <= 0.05)
-                ), 'improving_resolved',
-            coalesce(${prior}, 0.0) > 0.0
-                AND coalesce(${ratio}, 1.0) <= 0.70
-                AND (coalesce(${prior}, 0.0) - coalesce(${recent}, 0.0)) >= ${deltaThreshold}, 'improving_partial',
-            'persistent_flat'
-        )
-    )`;
-};
-
-const DEFAULT_AE19_COLS: Ae19Columns = {
-  recentRate: "recent_rate",
-  priorRate: "prior_rate",
-  maxDayRate: "max_day_rate",
-  baselineMedianRate: "baseline_median_rate",
-  recentMedianRate: "recent_median_rate",
-  priorMedianRate: "prior_median_rate",
-  spikeDayShare: "window_spike_day_share",
-};
-
 const ae19WindowCte = (windowMode: WindowMode, partitionBy?: string): string =>
   windowMode === "active"
     ? `    ranked AS (
@@ -537,17 +502,13 @@ export const overviewTrendsQuery = (windowMode: WindowMode): string => `WITH
             r.date AS date,
             toUInt64(sum(r.tasks)) AS day_tasks,
             toUInt64(sum(r.tool_calls)) AS day_tool_calls,
+            toUInt64(${EXPLICIT_OUTCOME_DEN}) AS day_explicit_outcome_calls,
             toUInt64(sum(r.failed_tool_calls)) AS day_failed_tool_calls,
             toUInt64(sum(r.edited_source_tasks)) AS day_edited_source_tasks,
             toUInt64(sum(r.verified_tasks)) AS day_verified_tasks,
             toUInt64(sum(r.corrected_next_tasks)) AS day_corrected_next_tasks,
             toUInt64(sum(r.corrected_next_den)) AS day_corrected_next_den,
-            toUInt64(sum(r.input_tokens + r.output_tokens)) AS day_total_tokens,
-            if(
-                sum(r.tool_calls) > 0,
-                toFloat64(sum(r.failed_tool_calls)) / toFloat64(sum(r.tool_calls)),
-                0.0
-            ) AS day_failure_rate
+            toUInt64(sum(r.input_tokens + r.output_tokens)) AS day_total_tokens
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
         WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
             AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
@@ -567,7 +528,8 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class")},
             toUInt64(sumIf(w.day_tasks, w.window_bucket = 'recent')) AS recent_tasks,
             toUInt64(sumIf(w.day_tasks, w.window_bucket = 'prior')) AS prior_tasks,
             toUInt64(sumIf(w.day_tool_calls, w.window_bucket = 'recent')) AS recent_tool_calls,
-            toUInt64(sumIf(w.day_tool_calls, w.window_bucket = 'prior')) AS prior_tool_calls,
+            toUInt64(sumIf(w.day_explicit_outcome_calls, w.window_bucket = 'recent')) AS recent_explicit_outcome_calls,
+            toUInt64(sumIf(w.day_explicit_outcome_calls, w.window_bucket = 'prior')) AS prior_explicit_outcome_calls,
             toUInt64(sumIf(w.day_failed_tool_calls, w.window_bucket = 'recent')) AS recent_failed_tool_calls,
             toUInt64(sumIf(w.day_failed_tool_calls, w.window_bucket = 'prior')) AS prior_failed_tool_calls,
             toUInt64(sumIf(w.day_edited_source_tasks, w.window_bucket = 'recent')) AS recent_edited_source_tasks,
@@ -581,28 +543,10 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class")},
             toUInt64(sum(w.day_total_tokens)) AS total_tokens,
             toUInt64(sumIf(w.day_total_tokens, w.window_bucket = 'recent')) AS recent_total_tokens,
             toUInt64(sumIf(w.day_total_tokens, w.window_bucket = 'prior')) AS prior_total_tokens,
-            toUInt64(sum(w.day_failed_tool_calls)) AS total_failed_tool_calls,
-            toUInt64(max(w.day_failed_tool_calls)) AS max_day_failed,
-            if(
-                countIf(w.day_tool_calls > 0) > 0,
-                toFloat64(maxIf(w.day_failure_rate, w.day_tool_calls > 0)),
-                0.0
-            ) AS max_day_failure_rate,
-            if(
-                countIf(w.day_tool_calls > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.day_failure_rate, w.day_tool_calls > 0)),
-                0.0
-            ) AS baseline_median_failure_rate,
-            if(
-                countIf(w.window_bucket = 'recent' AND w.day_tool_calls > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.day_failure_rate, w.window_bucket = 'recent' AND w.day_tool_calls > 0)),
-                0.0
-            ) AS recent_median_failure_rate,
-            if(
-                countIf(w.window_bucket = 'prior' AND w.day_tool_calls > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.day_failure_rate, w.window_bucket = 'prior' AND w.day_tool_calls > 0)),
-                0.0
-            ) AS prior_median_failure_rate
+            groupArray(toString(w.date)) AS _ae19_dates,
+            groupArray(toUInt64(w.day_tasks)) AS _ae19_tasks,
+            groupArray(toFloat64(w.day_failed_tool_calls)) AS _ae19_num,
+            groupArray(toFloat64(w.day_explicit_outcome_calls)) AS _ae19_den
         FROM windowed AS w
         GROUP BY w.project_bucket, w.bucket_class
     ),
@@ -617,14 +561,15 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class")},
             a.recent_tasks AS recent_tasks,
             a.prior_tasks AS prior_tasks,
             a.recent_tool_calls AS recent_tool_calls,
+            a.recent_explicit_outcome_calls AS recent_explicit_outcome_calls,
             if(
-                a.recent_tool_calls > 0,
-                toNullable(toFloat64(a.recent_failed_tool_calls) / toFloat64(a.recent_tool_calls)),
+                a.recent_explicit_outcome_calls > 0,
+                toNullable(toFloat64(a.recent_failed_tool_calls) / toFloat64(a.recent_explicit_outcome_calls)),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS recent_failure_rate,
             if(
-                a.prior_tool_calls > 0,
-                toNullable(toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_tool_calls)),
+                a.prior_explicit_outcome_calls > 0,
+                toNullable(toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_explicit_outcome_calls)),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS prior_failure_rate,
             if(
@@ -660,22 +605,17 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class")},
                 CAST(NULL, 'Nullable(Float64)')
             ) AS prior_tokens_per_task,
             if(
-                a.recent_tool_calls > 0 AND a.prior_tool_calls > 0 AND a.prior_failed_tool_calls > 0,
+                a.recent_explicit_outcome_calls > 0 AND a.prior_explicit_outcome_calls > 0 AND a.prior_failed_tool_calls > 0,
                 toNullable(
-                    (toFloat64(a.recent_failed_tool_calls) / toFloat64(a.recent_tool_calls))
-                    / (toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_tool_calls))
+                    (toFloat64(a.recent_failed_tool_calls) / toFloat64(a.recent_explicit_outcome_calls))
+                    / (toFloat64(a.prior_failed_tool_calls) / toFloat64(a.prior_explicit_outcome_calls))
                 ),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS rate_ratio,
-            a.max_day_failure_rate AS max_day_failure_rate,
-            a.baseline_median_failure_rate AS baseline_median_failure_rate,
-            a.recent_median_failure_rate AS recent_median_failure_rate,
-            a.prior_median_failure_rate AS prior_median_failure_rate,
-            if(
-                a.total_failed_tool_calls > 0,
-                toFloat64(a.max_day_failed) / toFloat64(a.total_failed_tool_calls),
-                0.0
-            ) AS window_spike_day_share
+            a._ae19_dates AS _ae19_dates,
+            a._ae19_tasks AS _ae19_tasks,
+            a._ae19_num AS _ae19_num,
+            a._ae19_den AS _ae19_den
         FROM agg AS a
     )
 SELECT
@@ -689,6 +629,7 @@ SELECT
     s.recent_tasks AS recent_tasks,
     s.prior_tasks AS prior_tasks,
     s.recent_tool_calls AS recent_tool_calls,
+    s.recent_explicit_outcome_calls AS recent_explicit_outcome_calls,
     s.recent_failure_rate * 100.0 AS recent_failure_rate,
     s.prior_failure_rate * 100.0 AS prior_failure_rate,
     s.recent_verify_rate * 100.0 AS recent_verify_rate,
@@ -700,17 +641,13 @@ SELECT
     s.recent_tokens_per_task AS recent_tokens_per_task,
     s.prior_tokens_per_task AS prior_tokens_per_task,
     s.rate_ratio AS rate_ratio,
-    ${ae19TrendStateExpr("s", {
-      recentRate: "recent_failure_rate",
-      priorRate: "prior_failure_rate",
-      maxDayRate: "max_day_failure_rate",
-      baselineMedianRate: "baseline_median_failure_rate",
-      recentMedianRate: "recent_median_failure_rate",
-      priorMedianRate: "prior_median_failure_rate",
-      spikeDayShare: "window_spike_day_share",
-    })} AS trend_state
+    toLowCardinality('insufficient_history') AS trend_state,
+    s._ae19_dates AS _ae19_dates,
+    s._ae19_tasks AS _ae19_tasks,
+    s._ae19_num AS _ae19_num,
+    s._ae19_den AS _ae19_den
 FROM scored AS s
-ORDER BY ${orderRank(TREND_ORDER, "trend_state")}, s.tasks DESC, s.project_bucket ASC`;
+ORDER BY s.tasks DESC, s.project_bucket ASC`;
 
 const themeDenUnit = (denExpr: string): string => {
   if (denExpr.includes("tool_calls")) return "tool calls";
@@ -742,28 +679,10 @@ const themeHealthBranch = (
             toFloat64(sumIf(w.${denCol}, w.window_bucket = 'recent')) AS recent_den,
             toFloat64(sumIf(w.${numCol}, w.window_bucket = 'prior')) AS prior_num,
             toFloat64(sumIf(w.${denCol}, w.window_bucket = 'prior')) AS prior_den,
-            toFloat64(sum(w.${numCol})) AS total_num,
-            toFloat64(max(w.${numCol})) AS max_day_num,
-            if(
-                countIf(w.${denCol} > 0) > 0,
-                toFloat64(maxIf(w.${numCol} / nullIf(w.${denCol}, 0), w.${denCol} > 0)),
-                0.0
-            ) AS max_day_rate,
-            if(
-                countIf(w.${denCol} > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.${numCol} / nullIf(w.${denCol}, 0), w.${denCol} > 0)),
-                0.0
-            ) AS baseline_median_rate,
-            if(
-                countIf(w.window_bucket = 'recent' AND w.${denCol} > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.${numCol} / nullIf(w.${denCol}, 0), w.window_bucket = 'recent' AND w.${denCol} > 0)),
-                0.0
-            ) AS recent_median_rate,
-            if(
-                countIf(w.window_bucket = 'prior' AND w.${denCol} > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.${numCol} / nullIf(w.${denCol}, 0), w.window_bucket = 'prior' AND w.${denCol} > 0)),
-                0.0
-            ) AS prior_median_rate
+            groupArray(toString(w.date)) AS _ae19_dates,
+            groupArray(toUInt64(w.day_tasks)) AS _ae19_tasks,
+            groupArray(toFloat64(w.${numCol})) AS _ae19_num,
+            groupArray(toFloat64(w.${denCol})) AS _ae19_den
         FROM windowed AS w`;
 
 const themeAlias = (themeId: string): string =>
@@ -820,11 +739,10 @@ ${ae19WindowCte(windowMode)},
                 toNullable((a.recent_num / a.recent_den) / (a.prior_num / a.prior_den)),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS rate_ratio,
-            a.max_day_rate AS max_day_rate,
-            a.baseline_median_rate AS baseline_median_rate,
-            a.recent_median_rate AS recent_median_rate,
-            a.prior_median_rate AS prior_median_rate,
-            if(a.total_num > 0, a.max_day_num / a.total_num, 0.0) AS window_spike_day_share
+            a._ae19_dates AS _ae19_dates,
+            a._ae19_tasks AS _ae19_tasks,
+            a._ae19_num AS _ae19_num,
+            a._ae19_den AS _ae19_den
         FROM agg AS a
     )
 SELECT
@@ -848,7 +766,11 @@ SELECT
     s.recent_rate * 100.0 AS recent_rate,
     s.prior_rate * 100.0 AS prior_rate,
     s.rate_ratio AS rate_ratio,
-    ${ae19TrendStateExpr("s", DEFAULT_AE19_COLS)} AS trend_state
+    toLowCardinality('insufficient_history') AS trend_state,
+    s._ae19_dates AS _ae19_dates,
+    s._ae19_tasks AS _ae19_tasks,
+    s._ae19_num AS _ae19_num,
+    s._ae19_den AS _ae19_den
 FROM scored AS s
 ORDER BY ${orderRank(OVERVIEW_THEME_IDS, "theme_id")}`;
 };
@@ -911,28 +833,10 @@ ${ae19WindowCte(windowMode)},
             toFloat64(sumIf(w.day_den, w.window_bucket = 'recent')) AS recent_den,
             toFloat64(sumIf(w.day_num, w.window_bucket = 'prior')) AS prior_num,
             toFloat64(sumIf(w.day_den, w.window_bucket = 'prior')) AS prior_den,
-            toFloat64(sum(w.day_num)) AS total_num,
-            toFloat64(max(w.day_num)) AS max_day_num,
-            if(
-                countIf(w.day_den > 0) > 0,
-                toFloat64(maxIf(w.day_num / nullIf(w.day_den, 0), w.day_den > 0)),
-                0.0
-            ) AS max_day_rate,
-            if(
-                countIf(w.day_den > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.day_num / nullIf(w.day_den, 0), w.day_den > 0)),
-                0.0
-            ) AS baseline_median_rate,
-            if(
-                countIf(w.window_bucket = 'recent' AND w.day_den > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.day_num / nullIf(w.day_den, 0), w.window_bucket = 'recent' AND w.day_den > 0)),
-                0.0
-            ) AS recent_median_rate,
-            if(
-                countIf(w.window_bucket = 'prior' AND w.day_den > 0) > 0,
-                toFloat64(quantileExactIf(0.5)(w.day_num / nullIf(w.day_den, 0), w.window_bucket = 'prior' AND w.day_den > 0)),
-                0.0
-            ) AS prior_median_rate${secAgg ? `,\n${secAgg}` : ""}
+            groupArray(toString(w.date)) AS _ae19_dates,
+            groupArray(toUInt64(w.day_tasks)) AS _ae19_tasks,
+            groupArray(toFloat64(w.day_num)) AS _ae19_num,
+            groupArray(toFloat64(w.day_den)) AS _ae19_den${secAgg ? `,\n${secAgg}` : ""}
         FROM windowed AS w
     ),
     scored AS (
@@ -952,11 +856,10 @@ ${ae19WindowCte(windowMode)},
                 toNullable((a.recent_num / a.recent_den) / (a.prior_num / a.prior_den)),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS rate_ratio,
-            a.max_day_rate AS max_day_rate,
-            a.baseline_median_rate AS baseline_median_rate,
-            a.recent_median_rate AS recent_median_rate,
-            a.prior_median_rate AS prior_median_rate,
-            if(a.total_num > 0, a.max_day_num / a.total_num, 0.0) AS window_spike_day_share${secScored ? `,\n${secScored}` : ""}
+            a._ae19_dates AS _ae19_dates,
+            a._ae19_tasks AS _ae19_tasks,
+            a._ae19_num AS _ae19_num,
+            a._ae19_den AS _ae19_den${secScored ? `,\n${secScored}` : ""}
         FROM agg AS a
     )
 SELECT
@@ -977,13 +880,18 @@ SELECT
     s.recent_rate * 100.0 AS recent_rate,
     s.prior_rate * 100.0 AS prior_rate,
     s.rate_ratio AS rate_ratio,
-    ${ae19TrendStateExpr("s", DEFAULT_AE19_COLS)} AS trend_state${secOut ? `,\n${secOut}` : ""}
+    toLowCardinality('insufficient_history') AS trend_state,
+    s._ae19_dates AS _ae19_dates,
+    s._ae19_tasks AS _ae19_tasks,
+    s._ae19_num AS _ae19_num,
+    s._ae19_den AS _ae19_den${secOut ? `,\n${secOut}` : ""}
 FROM scored AS s`;
 };
 
 const OVERVIEW_DAILY = `SELECT toString(r.date) AS day,
     toUInt64(sum(r.tasks)) AS tasks,
     toUInt64(sum(r.tool_calls)) AS tool_calls,
+    toUInt64(${EXPLICIT_OUTCOME_DEN}) AS explicit_outcome_calls,
     toUInt64(sum(r.failed_tool_calls)) AS failed_tool_calls,
     toUInt64(sum(r.edited_source_tasks)) AS edited_source_tasks,
     toUInt64(sum(r.verified_tasks)) AS verified_tasks,
@@ -992,7 +900,7 @@ const OVERVIEW_DAILY = `SELECT toString(r.date) AS day,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
     toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
     toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
-    ${rateOf("sum(r.failed_tool_calls)", "sum(r.tool_calls)")} AS failure_rate,
+    ${rateOf("sum(r.failed_tool_calls)", EXPLICIT_OUTCOME_DEN)} AS failure_rate,
     ${rateOf("sum(r.verified_tasks)", "sum(r.edited_source_tasks)")} AS verify_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
@@ -1009,13 +917,14 @@ const OVERVIEW_TIER_SUMMARY = `SELECT r.bucket_class AS bucket_class,
     toUInt64(sum(r.verified_tasks)) AS verified_tasks,
     toUInt64(sum(r.abandoned_red_verify_tasks)) AS abandoned_red_verify_tasks,
     toUInt64(sum(r.tool_calls)) AS tool_calls,
+    toUInt64(${EXPLICIT_OUTCOME_DEN}) AS explicit_outcome_calls,
     toUInt64(sum(r.failed_tool_calls)) AS failed_tool_calls,
     toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
     toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
     toUInt64(sum(r.subagent_tokens)) AS subagent_tokens,
     if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task,
-    ${rateOf("sum(r.failed_tool_calls)", "sum(r.tool_calls)")} AS failure_rate,
+    ${rateOf("sum(r.failed_tool_calls)", EXPLICIT_OUTCOME_DEN)} AS failure_rate,
     ${rateOf("sum(r.verified_tasks)", "sum(r.edited_source_tasks)")} AS verify_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
@@ -1056,24 +965,81 @@ const COMPACTION_ROLLUP_COLS = `toUInt64(sum(r.compaction_count)) AS total_compa
     toUInt64(greatest(0, toInt64(sum(r.compaction_count)) - toInt64(sum(r.inferred_compaction_count)))) AS explicit_compactions,
     toUInt64(sum(r.inferred_compaction_count)) AS inferred_compactions`;
 
-const INSTRUCTION_LOADS_CTE = `instruction_session_buckets AS (
-    SELECT td.harness AS harness, td.session_id AS session_id,
-        argMax(td.project_bucket, td.start_ts) AS project_bucket,
-        argMax(td.bucket_class, td.start_ts) AS bucket_class
+const INSTRUCTION_LOADS_CTE = `instruction_task_windows AS (
+    SELECT
+        td.harness AS harness,
+        td.session_id AS session_id,
+        td.task_id AS task_id,
+        toDateTime64(td.start_ts, 9, 'UTC') AS start_at,
+        toDateTime64(td.end_ts, 9, 'UTC') AS end_at,
+        td.project_bucket AS project_bucket,
+        td.bucket_class AS bucket_class
     FROM ${TASK_DIAGNOSTICS_TABLE} AS td
-    WHERE td.start_ts >= ${START} - INTERVAL 1 DAY AND td.start_ts < ${END} + INTERVAL 1 DAY
-        AND td.session_id != '' AND td.project_bucket != ''
-    GROUP BY td.harness, td.session_id
+    WHERE td.start_ts >= ${START} - INTERVAL 1 DAY
+        AND td.start_ts < ${END} + INTERVAL 1 DAY
+        AND ${harnessFilter("td.harness")}
+        AND td.session_id != ''
+        AND td.project_bucket != ''
+),
+instruction_trace_map AS (
+    SELECT
+        harness,
+        trace_id,
+        if(name = 'session_task.turn', attrs_string['turn.id'], span_id) AS task_id
+    FROM introspection.spans FINAL
+    WHERE ts >= ${START} - INTERVAL 1 DAY
+        AND ts < ${END} + INTERVAL 1 DAY
+        AND ${HARNESS_FILTER}
+        AND trace_id != ''
+        AND (
+            (name = 'session_task.turn' AND attrs_string['turn.id'] != '')
+            OR name = 'claude_code.interaction'
+            OR (name = 'invoke_agent' AND parent_span_id = '')
+        )
+    GROUP BY harness, trace_id, task_id
+),
+instruction_task_by_trace AS (
+    SELECT
+        m.harness AS harness,
+        m.trace_id AS trace_id,
+        any(w.project_bucket) AS project_bucket,
+        any(w.bucket_class) AS bucket_class
+    FROM instruction_trace_map AS m
+    INNER JOIN instruction_task_windows AS w
+        ON w.harness = m.harness AND w.task_id = m.task_id
+    WHERE m.task_id != ''
+    GROUP BY m.harness, m.trace_id
+    HAVING uniqExact(w.project_bucket) = 1 AND uniqExact(w.bucket_class) = 1
 ),
 instruction_events AS (
     SELECT l.harness AS harness, l.session_id AS session_id, l.ts AS ts,
-        toLowCardinality(if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')) AS project_bucket,
-        toLowCardinality(if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')) AS bucket_class,
+        toLowCardinality(multiIf(
+            l.trace_id != '' AND tm.project_bucket != '', toString(tm.project_bucket),
+            wp.project_bucket != '' AND l.at <= wp.end_at, toString(wp.project_bucket),
+            wp.project_bucket != '' AND wn.project_bucket != ''
+                AND dateDiff('millisecond', wp.end_at, l.at) <= dateDiff('millisecond', l.at, wn.start_at), toString(wp.project_bucket),
+            wn.project_bucket != '' AND wp.project_bucket != '', toString(wn.project_bucket),
+            wp.project_bucket != '', toString(wp.project_bucket),
+            wn.project_bucket != '', toString(wn.project_bucket),
+            'unattributed'
+        )) AS project_bucket,
+        toLowCardinality(multiIf(
+            l.trace_id != '' AND tm.project_bucket != '', toString(tm.bucket_class),
+            wp.project_bucket != '' AND l.at <= wp.end_at, toString(wp.bucket_class),
+            wp.project_bucket != '' AND wn.project_bucket != ''
+                AND dateDiff('millisecond', wp.end_at, l.at) <= dateDiff('millisecond', l.at, wn.start_at), toString(wp.bucket_class),
+            wn.project_bucket != '' AND wp.project_bucket != '', toString(wn.bucket_class),
+            wp.project_bucket != '', toString(wp.bucket_class),
+            wn.project_bucket != '', toString(wn.bucket_class),
+            'unattributed'
+        )) AS bucket_class,
         l.load_kind AS load_kind, l.target_name AS target_name, l.context_chars AS context_chars
     FROM (
         SELECT harness,
+            trace_id,
             coalesce(nullIf(attrs_string['session.id'], ''), nullIf(attrs_string['conversation.id'], ''), nullIf(attrs_string['gen_ai.conversation.id'], ''), attrs_string['thread.id']) AS session_id,
             ts,
+            toDateTime64(ts, 9, 'UTC') AS at,
             toLowCardinality(multiIf(
                 event_name IN ('skill_activated', 'codex.skill_invocation'), 'skill',
                 event_name = 'plugin_loaded', 'plugin',
@@ -1099,8 +1065,10 @@ instruction_events AS (
             )
         UNION ALL
         SELECT harness,
+            trace_id,
             coalesce(nullIf(attrs_string['gen_ai.conversation.id'], ''), nullIf(attrs_string['session.id'], ''), attrs_string['conversation.id']) AS session_id,
             ts,
+            toDateTime64(ts, 9, 'UTC') AS at,
             toLowCardinality('skill') AS load_kind,
             attrs_string['skill'] AS target_name,
             toUInt64(greatest(0.0, if(mapContains(attrs_number, 'context_chars'), attrs_number['context_chars'], toFloat64OrZero(attrs_string['context_chars'])))) AS context_chars
@@ -1108,7 +1076,12 @@ instruction_events AS (
         WHERE ts >= ${START} AND ts < ${END} AND ${HARNESS_FILTER}
             AND harness = 'oh-my-pi' AND attrs_string['skill'] != ''
     ) AS l
-    LEFT JOIN instruction_session_buckets AS sb ON sb.harness = l.harness AND sb.session_id = l.session_id
+    LEFT JOIN instruction_task_by_trace AS tm
+        ON tm.harness = l.harness AND tm.trace_id = l.trace_id
+    ASOF LEFT JOIN instruction_task_windows AS wp
+        ON wp.harness = l.harness AND wp.session_id = l.session_id AND l.at >= wp.start_at
+    ASOF LEFT JOIN instruction_task_windows AS wn
+        ON wn.harness = l.harness AND wn.session_id = l.session_id AND l.at <= wn.start_at
     UNION ALL
     SELECT tc.harness AS harness, tc.session_id AS session_id, tc.ts AS ts,
         tc.project_bucket AS project_bucket, tc.bucket_class AS bucket_class,
@@ -1176,7 +1149,7 @@ ORDER BY r.date ASC`,
     ${rateOf(`countIf(${NEXT_PROMPT} AND edited_source_code = 1 AND corrected_next = 1)`, `countIf(${NEXT_PROMPT} AND edited_source_code = 1 AND corrected_next IS NOT NULL)`)} AS corrected_rate,
     countIf(abandoned_red_verify = 1) AS abandoned_red_verify
 FROM ${TASK_DIAGNOSTICS_TABLE}
-WHERE ${inBucketWindow("start_ts")} AND ${cleanInteractiveScope()} AND edited_source_code = 1
+WHERE ${inBucketWindow("start_ts")} AND ${cleanInteractiveScope()} AND is_subagent = 0 AND edited_source_code = 1
 GROUP BY verify_depth
 ORDER BY ${orderRank(VERIFY_DEPTHS, "verify_depth")}, verify_depth`,
     verification_kinds: `WITH ops AS (
@@ -1212,14 +1185,14 @@ ORDER BY ${orderRank(VERIFICATION_KINDS, "r.kind")}, ${harnessRank("r.harness")}
     ${rateOf(`countIf(${NEXT_PROMPT} AND corrected_next = 1)`, `countIf(${NEXT_PROMPT} AND corrected_next IS NOT NULL)`)} AS corrected_rate,
     countIf(abandoned_red_verify = 1) AS abandoned_red_verify
 FROM ${TASK_DIAGNOSTICS_TABLE}
-WHERE ${inBucketWindow("start_ts")} AND ${cleanInteractiveScope()} AND edited_source_code = 1
+WHERE ${inBucketWindow("start_ts")} AND ${cleanInteractiveScope()} AND is_subagent = 0 AND edited_source_code = 1
 GROUP BY post_edit_vcs_diff
 ORDER BY post_edit_vcs_diff DESC`,
     abandoned_tasks: `SELECT harness, session_id, task_id, project_bucket, bucket_class,
     toString(start_ts) AS started, verify_depth, edit_calls, verify_calls,
     failed_tool_calls, count() OVER () AS total_rows
 FROM ${TASK_DIAGNOSTICS_TABLE}
-WHERE ${inBucketWindow("start_ts")} AND ${cleanInteractiveScope()} AND abandoned_red_verify = 1
+WHERE ${inBucketWindow("start_ts")} AND ${cleanInteractiveScope()} AND is_subagent = 0 AND abandoned_red_verify = 1
 ORDER BY start_ts DESC
 LIMIT 30`,
     bypass_calls: `SELECT substring(toString(ts), 1, 16) AS at, harness, session_id, task_id,
@@ -1338,8 +1311,9 @@ LIMIT 30`,
     kpi: `SELECT r.harness AS harness,
     toUInt64(sum(r.tasks)) AS tasks,
     toUInt64(sum(r.tool_calls)) AS tool_calls,
+    toUInt64(${EXPLICIT_OUTCOME_DEN}) AS explicit_outcome_calls,
     toUInt64(sum(r.failed_tool_calls)) AS failed_tool_calls,
-    ${rateOf("sum(r.failed_tool_calls)", "sum(r.tool_calls)")} AS failure_rate,
+    ${rateOf("sum(r.failed_tool_calls)", EXPLICIT_OUTCOME_DEN)} AS failure_rate,
     toUInt64(sum(r.error_burst_tasks)) AS error_burst_tasks,
     ${rateOf("sum(r.error_burst_tasks)", "sum(r.tasks)")} AS error_burst_rate,
     toUInt64(sum(r.edit_ping_pong_tasks)) AS edit_ping_pong_tasks,
@@ -1358,10 +1332,11 @@ ORDER BY harness`,
     daily: `SELECT toString(r.date) AS day,
     toUInt64(sum(r.tasks)) AS tasks,
     toUInt64(sum(r.tool_calls)) AS tool_calls,
+    toUInt64(${EXPLICIT_OUTCOME_DEN}) AS explicit_outcome_calls,
     toUInt64(sum(r.failed_tool_calls)) AS failed_tool_calls,
     toUInt64(sum(r.env_failure_calls)) AS env_failure_calls,
     toUInt64(sum(r.build_compile_errors)) AS build_compile_errors,
-    ${rateOf("sum(r.failed_tool_calls)", "sum(r.tool_calls)")} AS failure_rate,
+    ${rateOf("sum(r.failed_tool_calls)", EXPLICIT_OUTCOME_DEN)} AS failure_rate,
     ${rateOf("sum(r.env_failure_calls)", "sum(r.tool_calls)")} AS env_failure_rate
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE ${inCleanRollupWindow("r")}
@@ -1390,19 +1365,71 @@ WHERE ${inBucketWindow("ts")} AND NOT (mcp_server_name != '' OR startsWith(tool,
 GROUP BY harness, tool, mcp_server_name
 ORDER BY failed DESC, calls DESC
 LIMIT 30`,
-    by_mcp_tool: `SELECT tc.harness AS harness, tc.tool AS tool,
-    if(tc.mcp_server_name != '', toString(tc.mcp_server_name), if(startsWith(tc.tool, 'mcp:'), arrayElement(splitByChar(':', tc.tool), 2), tc.tool)) AS mcp_server_name,
-    count() AS calls, countIf(tc.outcome IN ('succeeded', 'failed', 'aborted')) AS explicit,
-    countIf(tc.outcome = 'failed') AS failed,
+    by_mcp_tool: `WITH
+    mcp_raw AS (
+        SELECT
+            tc.harness AS harness,
+            multiIf(
+                tc.mcp_server_name != '', toString(tc.mcp_server_name),
+                startsWith(tc.tool, 'mcp__'), arrayElement(splitByString('__', tc.tool), 2),
+                startsWith(tc.tool, 'mcp:'), arrayElement(splitByChar(':', tc.tool), 2),
+                tc.tool
+            ) AS mcp_server_name,
+            tc.tool AS tool,
+            tc.outcome AS outcome,
+            tc.task_id AS task_id,
+            tc.duration_ms AS duration_ms
+        FROM ${TOOL_CALLS_TABLE} AS tc
+        WHERE tc.ts >= ${START} AND tc.ts < ${END} AND ${harnessFilter("tc.harness")} AND ${bucketScope("tc")}
+            AND (tc.mcp_server_name != '' OR startsWith(tc.tool, 'mcp__') OR startsWith(tc.tool, 'mcp:'))
+    ),
+    per_tool AS (
+        SELECT
+            harness,
+            mcp_server_name,
+            tool,
+            count() AS tool_calls,
+            countIf(outcome = 'failed') AS tool_failed
+        FROM mcp_raw
+        GROUP BY harness, mcp_server_name, tool
+    ),
+    top_tools AS (
+        SELECT
+            harness,
+            mcp_server_name,
+            argMax(tool, (tool_failed, tool_calls, tool)) AS top_tool,
+            uniqExact(tool) AS distinct_tools,
+            arrayStringConcat(
+                arraySlice(
+                    arrayMap(
+                        x -> concat(x.3, ' (', toString(x.1), '/', toString(x.2), ')'),
+                        arrayReverseSort(groupArray((tool_failed, tool_calls, tool)))
+                    ),
+                    1,
+                    5
+                ),
+                ', '
+            ) AS tool_breakdown
+        FROM per_tool
+        GROUP BY harness, mcp_server_name
+    )
+SELECT
+    r.harness AS harness,
+    r.mcp_server_name AS mcp_server_name,
+    coalesce(t.top_tool, '') AS tool,
+    coalesce(t.distinct_tools, toUInt64(0)) AS distinct_tools,
+    coalesce(t.tool_breakdown, '') AS tool_breakdown,
+    count() AS calls,
+    countIf(r.outcome IN ('succeeded', 'failed', 'aborted')) AS explicit,
+    countIf(r.outcome = 'failed') AS failed,
     ${rateOf("failed", "explicit")} AS failure_rate,
-    uniqExactIf(tc.task_id, tc.task_id != '' AND tc.outcome = 'failed') AS failed_tasks,
-    quantileExactIf(0.95)(tc.duration_ms, tc.duration_ms IS NOT NULL) AS p95_duration_ms,
+    uniqExactIf(r.task_id, r.task_id != '' AND r.outcome = 'failed') AS failed_tasks,
+    quantileExactIf(0.95)(r.duration_ms, r.duration_ms IS NOT NULL) AS p95_duration_ms,
     count() OVER () AS total_rows
-FROM ${TOOL_CALLS_TABLE} AS tc
-WHERE tc.ts >= ${START} AND tc.ts < ${END} AND ${harnessFilter("tc.harness")} AND ${bucketScope("tc")}
-    AND (tc.mcp_server_name != '' OR startsWith(tc.tool, 'mcp__') OR startsWith(tc.tool, 'mcp:'))
-GROUP BY tc.harness, tc.tool, mcp_server_name
-ORDER BY failed DESC, calls DESC
+FROM mcp_raw AS r
+LEFT JOIN top_tools AS t ON t.harness = r.harness AND t.mcp_server_name = r.mcp_server_name
+GROUP BY r.harness, r.mcp_server_name, t.top_tool, t.distinct_tools, t.tool_breakdown
+ORDER BY failed DESC, calls DESC, r.mcp_server_name ASC
 LIMIT 30`,
     signatures: `SELECT harness, tool,
     argMax(error_category, (ts, session_id)) AS error_category,
@@ -1420,20 +1447,22 @@ LIMIT 30`,
     repeated_calls: `WITH
     ordered AS (
         SELECT harness, session_id, task_id, ts, tool, command_head, command_sub, arguments_hash, outcome,
-            concat(tool, char(0), arguments_hash) AS call_key,
+            if(arguments_hash != '', concat(tool, char(0), arguments_hash), '') AS call_key,
             lagInFrame(call_key, 1, '') OVER (
                 PARTITION BY harness, task_id ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
             ) AS previous
-        FROM ${TOOL_CALLS_TABLE} WHERE ${inBucketWindow("ts")} AND task_id != '' AND arguments_hash != '' AND ${NOT_POLLING}
+        FROM ${TOOL_CALLS_TABLE} WHERE ${inBucketWindow("ts")} AND task_id != '' AND ${NOT_POLLING}
     ),
     runs AS (
-        SELECT *, sum(toUInt32(call_key != previous)) OVER (
+        SELECT *, sum(toUInt32(call_key = '' OR call_key != previous)) OVER (
             PARTITION BY harness, task_id ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
         ) AS run
         FROM ordered
     ),
     sized AS (
-        SELECT *, count() OVER (PARTITION BY harness, task_id, run) AS run_length FROM runs
+        SELECT *, count() OVER (PARTITION BY harness, task_id, run) AS run_length
+        FROM runs
+        WHERE arguments_hash != ''
     )
 SELECT g.harness AS harness, g.example_session AS example_session, g.tool AS tool,
     g.command AS command, g.attempts AS attempts, g.longest_run AS longest_run, g.failed AS failed,
@@ -1444,7 +1473,7 @@ FROM (
         any(trimBoth(concat(command_head, ' ', command_sub))) AS command,
         argMax(session_id, ts) AS example_session, toString(min(ts)) AS started,
         count() OVER () AS total_rows
-    FROM sized GROUP BY harness, task_id, tool, arguments_hash HAVING attempts >= 2
+    FROM sized GROUP BY harness, task_id, tool, arguments_hash HAVING longest_run >= 2
     ORDER BY failed DESC, longest_run DESC, attempts DESC LIMIT 25
 ) AS g
 ORDER BY failed DESC, longest_run DESC, attempts DESC`,
@@ -1670,27 +1699,30 @@ GROUP BY harness, model, kind
 ORDER BY events DESC, harness, model, kind
 LIMIT 30`,
     delegation_summary: `SELECT harness, project_bucket, bucket_class,
-    count() AS sessions,
-    toUInt64(sum(delegation_calls)) AS delegation_calls,
-    toUInt8(max(max_depth)) AS max_depth,
-    toUInt64(sum(spawned_child_sessions)) AS child_sessions,
+    uniqExact(root_session_id) AS sessions,
+    toUInt64(count()) AS delegation_calls,
+    toUInt8(max(depth)) AS max_depth,
+    uniqExactIf(child_id, child_id != '') AS child_sessions,
     count() OVER () AS total_rows
-FROM ${DELEGATION_TOPOLOGY_TABLE}
-WHERE first_ts >= ${START} AND first_ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}
+FROM ${DELEGATION_EVENTS_TABLE}
+WHERE ts >= ${START} AND ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}
 GROUP BY harness, project_bucket, bucket_class
 ORDER BY delegation_calls DESC, child_sessions DESC
 LIMIT 30`,
-    probe_summary: `SELECT p.harness AS harness, p.model AS model,
+    probe_summary: `SELECT p.harness AS harness,
+    if(p.model != '', p.model, p.response_model) AS model,
     count() AS runs,
-    toUInt64(sum(p.passed)) AS passed,
-    toUInt64(countIf(p.passed = 0)) AS failed,
-    ${rateOf("toUInt64(sum(p.passed))", "count()")} AS pass_rate,
-    round(avg(p.score), 4) AS avg_score,
-    ${rateOf("sum(p.proactive_passed)", "count()")} AS proactive_pass_rate,
+    toUInt64(countIf(NOT ${probeExecError("p")})) AS completed_runs,
+    toUInt64(countIf(${probeExecError("p")})) AS exec_errors,
+    toUInt64(countIf(NOT ${probeExecError("p")} AND p.passed = 1)) AS passed,
+    toUInt64(countIf(NOT ${probeExecError("p")} AND p.passed = 0)) AS failed,
+    ${rateOf(`countIf(NOT ${probeExecError("p")} AND p.passed = 1)`, `countIf(NOT ${probeExecError("p")})`)} AS pass_rate,
+    if(countIf(NOT ${probeExecError("p")}) > 0, round(avgIf(p.score, NOT ${probeExecError("p")}), 4), NULL) AS avg_score,
+    ${rateOf(`countIf(NOT ${probeExecError("p")} AND p.proactive_passed = 1)`, `countIf(NOT ${probeExecError("p")})`)} AS proactive_pass_rate,
     toString(max(p.ts)) AS last_run_at
 FROM ${PROBE_RUNS_TABLE} AS p FINAL
 WHERE p.ts >= ${START} AND p.ts < ${END} AND ${harnessFilter("p.harness")}
-GROUP BY p.harness, p.model
+GROUP BY p.harness, model
 ORDER BY last_run_at DESC, harness, model
 LIMIT 30`,
   },
@@ -1701,6 +1733,7 @@ LIMIT 30`,
     toUInt64(sum(r.cached_input)) AS cached_input,
     toUInt64(greatest(0, toInt64(sum(r.input_tokens)) - toInt64(sum(r.cached_input)))) AS uncached_input,
     toUInt64(sum(r.cache_creation_input)) AS cache_creation_input,
+    toUInt64(sum(r.cache_write_observed_tasks)) AS cache_write_observed_tasks,
     ${rateOf("sum(r.cached_input)", "sum(r.input_tokens)")} AS cache_hit_rate,
     toUInt64(sum(r.cache_cliff_tasks)) AS cache_cliff_tasks,
     ${rateOf("sum(r.cache_cliff_tasks)", "sum(r.tasks)")} AS cache_cliff_rate,
@@ -1718,6 +1751,7 @@ ORDER BY harness`,
     toUInt64(sum(r.cached_input)) AS cached_input,
     toUInt64(greatest(0, toInt64(sum(r.input_tokens)) - toInt64(sum(r.cached_input)))) AS uncached_input,
     toUInt64(sum(r.cache_creation_input)) AS cache_creation_input,
+    toUInt64(sum(r.cache_write_observed_tasks)) AS cache_write_observed_tasks,
     round(sum(r.cache_creation_5m_tokens), 1) AS cache_creation_5m_tokens,
     round(sum(r.cache_creation_1h_tokens), 1) AS cache_creation_1h_tokens,
     ${rateOf("sum(r.cached_input)", "sum(r.input_tokens)")} AS cache_hit_rate,
@@ -1737,6 +1771,7 @@ ORDER BY r.date ASC`,
     toUInt64(greatest(0, toInt64(sum(r.input_tokens)) - toInt64(sum(r.cached_input)))) AS uncached_input,
     ${rateOf("sum(r.cached_input)", "sum(r.input_tokens)")} AS cache_hit_rate,
     toUInt64(sum(r.cache_creation_input)) AS cache_creation_input,
+    toUInt64(sum(r.cache_write_observed_tasks)) AS cache_write_observed_tasks,
     round(sum(r.cache_creation_5m_tokens), 1) AS cache_creation_5m_tokens,
     round(sum(r.cache_creation_1h_tokens), 1) AS cache_creation_1h_tokens,
     toUInt64(sum(r.cache_cliff_tasks)) AS cache_cliff_tasks,
@@ -1768,19 +1803,24 @@ LIMIT 20`,
     toUInt64(sum(r.structural_clean_tasks)) AS structural_clean_tasks,
     ${rateOf("sum(r.structural_clean_tasks)", "sum(r.tasks)")} AS structural_clean_rate,
     toUInt64(sum(r.interrupted_tasks)) AS interrupted_tasks,
-    ${rateOf("sum(r.interrupted_tasks)", "sum(r.tasks)")} AS interrupted_rate,
+    toUInt64(${INTERRUPT_OBSERVED_DEN}) AS interrupt_observed_tasks,
+    ${rateOf("sum(r.interrupted_tasks)", INTERRUPT_OBSERVED_DEN)} AS interrupted_rate,
     toUInt64(sum(r.steered_tasks)) AS steered_tasks,
-    ${rateOf("sum(r.steered_tasks)", "sum(r.tasks)")} AS steered_rate,
+    toUInt64(${STEER_OBSERVED_DEN}) AS steer_observed_tasks,
+    ${rateOf("sum(r.steered_tasks)", STEER_OBSERVED_DEN)} AS steered_rate,
     toUInt64(sum(r.ended_on_failed_tool_tasks)) AS ended_on_failed_tool_tasks,
     ${rateOf("sum(r.ended_on_failed_tool_tasks)", "sum(r.tasks)")} AS ended_on_failed_tool_rate,
     toUInt64(sum(r.labelled_tasks)) AS labelled_tasks,
     toUInt64(sum(r.v2_labelled_tasks)) AS v2_labelled_tasks,
+    toUInt64(sum(r.v2_followup_labelled_tasks)) AS v2_followup_labelled_tasks,
+    toUInt64(sum(r.v2_followup_corrected_tasks)) AS v2_followup_corrected_tasks,
     toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate,
     toUInt64(sum(r.assistant_friction_next_tasks)) AS assistant_friction_next_tasks,
-    toUInt64(sum(if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks))) AS assistant_correction_next_tasks,
-    ${rateOf(ASSISTANT_CORRECTION_NUM, "sum(r.corrected_next_den)")} AS assistant_correction_rate,
+    toUInt64(${ASSISTANT_CORRECTION_NUM_INT}) AS assistant_correction_next_tasks,
+    toUInt64(${ASSISTANT_CORRECTION_DEN_INT}) AS assistant_correction_den,
+    ${rateOf(ASSISTANT_CORRECTION_NUM, ASSISTANT_CORRECTION_DEN)} AS assistant_correction_rate,
     toUInt64(sum(r.env_friction_next_tasks)) AS env_friction_next_tasks,
     ${rateOf("sum(r.env_friction_next_tasks)", "sum(r.corrected_next_den)")} AS env_friction_rate,
     toUInt64(sum(r.proactive_gap_next_tasks)) AS proactive_gap_next_tasks,
@@ -1796,12 +1836,17 @@ ORDER BY harness`,
     toUInt64(sum(r.tasks)) AS tasks,
     toUInt64(sum(r.corrected_next_tasks)) AS corrected_next_tasks,
     toUInt64(sum(r.corrected_next_den)) AS corrected_next_den,
+    toUInt64(sum(r.v2_followup_labelled_tasks)) AS v2_followup_labelled_tasks,
+    toUInt64(sum(r.v2_followup_corrected_tasks)) AS v2_followup_corrected_tasks,
     toUInt64(sum(r.assistant_friction_next_tasks)) AS assistant_friction_next_tasks,
-    toUInt64(sum(if(r.v2_labelled_tasks > 0, r.assistant_correction_next_tasks, r.corrected_next_tasks))) AS assistant_correction_next_tasks,
-    ${rateOf(ASSISTANT_CORRECTION_NUM, "sum(r.corrected_next_den)")} AS assistant_correction_rate,
+    toUInt64(${ASSISTANT_CORRECTION_NUM_INT}) AS assistant_correction_next_tasks,
+    toUInt64(${ASSISTANT_CORRECTION_DEN_INT}) AS assistant_correction_den,
+    ${rateOf(ASSISTANT_CORRECTION_NUM, ASSISTANT_CORRECTION_DEN)} AS assistant_correction_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate,
     toUInt64(sum(r.interrupted_tasks)) AS interrupted_tasks,
+    toUInt64(${INTERRUPT_OBSERVED_DEN}) AS interrupt_observed_tasks,
     toUInt64(sum(r.steered_tasks)) AS steered_tasks,
+    toUInt64(${STEER_OBSERVED_DEN}) AS steer_observed_tasks,
     toUInt64(sum(r.ended_on_failed_tool_tasks)) AS ended_on_failed_tool_tasks,
     toUInt64(sum(r.frustrated_next_tasks)) AS frustrated_next_tasks
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
@@ -2145,13 +2190,227 @@ function themeSummaryForVerdict(
   };
 }
 
+const AE19_INTERNAL_KEYS = new Set([
+  "_ae19_dates",
+  "_ae19_tasks",
+  "_ae19_num",
+  "_ae19_den",
+]);
+
+const AE19_DAY_MS = 86_400_000;
+const NON_TASK_DEN_UNITS = new Set(["tool calls", "tokens"]);
+const NON_TASK_DEN_METRICS = new Set([
+  "tool_failure_rate",
+  "env_failure_rate",
+  "errored_token_share",
+]);
+const NON_TASK_DEN_THEMES = new Set(["TH-03", "TH-09", "TH-11"]);
+
+function isTaskSubsetDenominated(
+  viewId: AnalyticalViewId,
+  dataset: "trends" | "theme_health" | "trend",
+  row: Row,
+): boolean {
+  if (dataset === "trends") return false;
+  if (dataset === "trend") return viewId !== "tools" && viewId !== "cost";
+  const denUnit = String(row["den_unit"] ?? "");
+  if (denUnit !== "") return !NON_TASK_DEN_UNITS.has(denUnit);
+  const metric = String(row["metric"] ?? "");
+  if (metric !== "") return !NON_TASK_DEN_METRICS.has(metric);
+  const themeId = String(row["theme_id"] ?? "");
+  if (themeId !== "") return !NON_TASK_DEN_THEMES.has(themeId);
+  return true;
+}
+
+const positiveNumber = (value: unknown): number => {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
+const arrayColumn = (row: Row, key: string): unknown[] => {
+  const value = row[key];
+  return Array.isArray(value) ? value : [];
+};
+
+function extractAe19Points(
+  row: Row,
+  clampTasksToDen: boolean,
+): Ae19DailyPoint[] | null {
+  const dates = row["_ae19_dates"];
+  if (!Array.isArray(dates)) return null;
+  const tasks = arrayColumn(row, "_ae19_tasks");
+  const nums = arrayColumn(row, "_ae19_num");
+  const dens = arrayColumn(row, "_ae19_den");
+  const points: Ae19DailyPoint[] = [];
+  for (let i = 0; i < dates.length; i += 1) {
+    const den = positiveNumber(dens[i]);
+    if (den <= 0) continue;
+    const dayTasks = positiveNumber(tasks[i]);
+    points.push({
+      date: String(dates[i] ?? ""),
+      tasks: clampTasksToDen ? Math.min(dayTasks, den) : dayTasks,
+      numerator: Number(nums[i] ?? 0),
+      denominator: den,
+    });
+  }
+  return points;
+}
+
+const sumAe19Tasks = (pts: readonly Ae19DailyPoint[]): number =>
+  pts.reduce(
+    (sum, pt) => sum + Math.max(0, Math.trunc(Number(pt.tasks ?? 0))),
+    0,
+  );
+
+function splitAe19Windows(
+  points: readonly Ae19DailyPoint[],
+  windowMode: WindowMode,
+  asOf: string | undefined,
+): [Ae19DailyPoint[], Ae19DailyPoint[]] {
+  if (windowMode === "active") return selectActiveDayWindows(points);
+  const dated = points
+    .map((pt): [string, Ae19DailyPoint] => [
+      typeof pt.date === "string" && pt.date.length >= 10
+        ? pt.date.slice(0, 10)
+        : "",
+      pt,
+    ])
+    .filter(([day, pt]) => day !== "" && Number(pt.tasks ?? 0) > 0)
+    .toSorted((a, b) => a[0].localeCompare(b[0]));
+  if (dated.length === 0) return [[], []];
+  const endDay = asOf ?? dated[dated.length - 1]![0];
+  const endMs = Date.parse(`${endDay.slice(0, 10)}T00:00:00.000Z`);
+  const recentStartMs = endMs - (DEFAULT_RECENT_DAYS - 1) * AE19_DAY_MS;
+  const priorEndMs = recentStartMs - AE19_DAY_MS;
+  const priorStartMs = priorEndMs - (DEFAULT_PRIOR_DAYS - 1) * AE19_DAY_MS;
+  const recent: Ae19DailyPoint[] = [];
+  const prior: Ae19DailyPoint[] = [];
+  for (const [day, pt] of dated) {
+    const dayMs = Date.parse(`${day}T00:00:00.000Z`);
+    if (dayMs >= recentStartMs && dayMs <= endMs) recent.push(pt);
+    else if (dayMs >= priorStartMs && dayMs <= priorEndMs) prior.push(pt);
+  }
+  return [recent, prior];
+}
+
+function stripAe19Internal(row: Row): Row {
+  const clean: Row = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (!AE19_INTERNAL_KEYS.has(key)) clean[key] = value;
+  }
+  return clean;
+}
+
+function classifyAe19Row(
+  row: Row,
+  windowMode: WindowMode,
+  asOf: string | undefined,
+  clampTasksToDen: boolean,
+): Row {
+  const points = extractAe19Points(row, clampTasksToDen);
+  if (points === null) return row;
+  const result = classifyTrend(points, {
+    metricKind: "rate",
+    weightKind: "auto",
+    lowerIsBetter: true,
+    windowMode: windowMode === "active" ? "active_days" : "calendar",
+    asOf,
+  });
+  const [recentWin, priorWin] = splitAe19Windows(points, windowMode, asOf);
+  const clean = stripAe19Internal(row);
+  const updates: Row = { trend_state: result.trend_state };
+  if ("active_days" in clean) updates["active_days"] = result.active_days;
+  if ("recent_active_days" in clean)
+    updates["recent_active_days"] = recentWin.length;
+  if ("prior_active_days" in clean)
+    updates["prior_active_days"] = priorWin.length;
+  if (clampTasksToDen) {
+    if ("tasks" in clean) updates["tasks"] = result.total_tasks;
+    if ("recent_tasks" in clean)
+      updates["recent_tasks"] = sumAe19Tasks(recentWin);
+    if ("prior_tasks" in clean) updates["prior_tasks"] = sumAe19Tasks(priorWin);
+  }
+  return { ...clean, ...updates };
+}
+
+const trendStateRank = (row: Row): number => {
+  const idx = TREND_ORDER.indexOf(toTrendState(row["trend_state"]));
+  return idx < 0 ? TREND_ORDER.length : idx;
+};
+
+function sortOverviewTrends(rows: Row[]): Row[] {
+  return rows.toSorted((a, b) => {
+    const rankDiff = trendStateRank(a) - trendStateRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    const taskDiff = Number(b["tasks"] ?? 0) - Number(a["tasks"] ?? 0);
+    if (taskDiff !== 0) return taskDiff;
+    return String(a["project_bucket"] ?? "").localeCompare(
+      String(b["project_bucket"] ?? ""),
+    );
+  });
+}
+
+const asOfFromEndIso = (endIso: string): string | undefined => {
+  const ms = Date.parse(endIso);
+  return Number.isFinite(ms)
+    ? new Date(ms - 1000).toISOString().slice(0, 10)
+    : undefined;
+};
+
+export function applyAe19ToViewData(
+  id: AnalyticalViewId,
+  data: Record<string, Row[]>,
+  windowMode: WindowMode,
+  endIso: string,
+): Record<string, Row[]> {
+  const asOf = asOfFromEndIso(endIso);
+  if (id === "overview") {
+    const trends = sortOverviewTrends(
+      (data["trends"] ?? []).map((row) =>
+        classifyAe19Row(
+          row,
+          windowMode,
+          asOf,
+          isTaskSubsetDenominated(id, "trends", row),
+        ),
+      ),
+    );
+    const themeHealth = (data["theme_health"] ?? []).map((row) =>
+      classifyAe19Row(
+        row,
+        windowMode,
+        asOf,
+        isTaskSubsetDenominated(id, "theme_health", row),
+      ),
+    );
+    return { ...data, trends, theme_health: themeHealth };
+  }
+  const trend = (data["trend"] ?? []).map((row) =>
+    classifyAe19Row(
+      row,
+      windowMode,
+      asOf,
+      isTaskSubsetDenominated(id, "trend", row),
+    ),
+  );
+  return { ...data, trend };
+}
+
+const comparatorUnitFor = (
+  windowMode: WindowMode,
+): "calendar_days" | "active_days" =>
+  windowMode === "active" ? "active_days" : "calendar_days";
+
 export function buildOverviewVerdict(
   trends: Row[],
-  daily: Row[],
+  _daily: Row[],
   windowMode: WindowMode,
   themeHealth: Row[] = [],
 ): OverviewVerdict {
   const { counts, tasks, recentTasks, maxActiveDays } = countTrends(trends);
+  const themeActiveDays = countTrends(themeHealth).maxActiveDays;
+  const comparatorActiveDays =
+    maxActiveDays > 0 ? maxActiveDays : themeActiveDays;
   const windowLabel = windowLabelFor(windowMode);
   const bucketVerdict = verdictSummary(counts, trends.length, windowLabel);
   const themeVerdict = themeSummaryForVerdict(themeHealth, windowLabel);
@@ -2169,7 +2428,11 @@ export function buildOverviewVerdict(
     ...counts,
     tasks,
     recent_tasks: recentTasks,
-    active_days: Math.max(daily.length, maxActiveDays),
+    active_days: comparatorActiveDays,
+    comparator_active_days: comparatorActiveDays,
+    comparator_recent_days: DEFAULT_RECENT_DAYS,
+    comparator_prior_days: DEFAULT_PRIOR_DAYS,
+    comparator_unit: comparatorUnitFor(windowMode),
   };
 }
 
@@ -2205,12 +2468,13 @@ const THEME_STATE_PHRASE: Record<
 export function buildThemeVerdict(
   view: ThemeViewId,
   trendRows: Row[],
-  dailyRows: Row[],
+  _dailyRows: Row[],
   windowMode: WindowMode,
 ): ViewVerdict {
   const spec = THEME_TREND_SPECS[view];
   const row = trendRows[0];
   const windowLabel = windowLabelFor(windowMode);
+  const comparatorUnit = comparatorUnitFor(windowMode);
   if (!row) {
     return {
       tone: "insufficient",
@@ -2224,22 +2488,23 @@ export function buildThemeVerdict(
       headline: `Insufficient history for ${spec.metricLabel} (0 active days in ${windowLabel}).`,
       tasks: 0,
       recent_tasks: 0,
-      active_days: dailyRows.length,
+      active_days: 0,
+      comparator_active_days: 0,
+      comparator_recent_days: DEFAULT_RECENT_DAYS,
+      comparator_prior_days: DEFAULT_PRIOR_DAYS,
+      comparator_unit: comparatorUnit,
     };
   }
   const state = toTrendState(row["trend_state"]);
   const tasks = Number(row["tasks"] ?? 0);
   const recentTasks = Number(row["recent_tasks"] ?? 0);
-  const activeDays = Math.max(
-    dailyRows.length,
-    Number(row["active_days"] ?? 0),
-  );
+  const comparatorActiveDays = Number(row["active_days"] ?? 0);
   const recentRate = toNullableNumber(row["recent_rate"]);
   const priorRate = toNullableNumber(row["prior_rate"]);
   const rateRatio = toNullableNumber(row["rate_ratio"]);
   const headline =
     state === "insufficient_history"
-      ? `Insufficient history for ${spec.metricLabel} (${tasks} ${plural(tasks, "task")} across ${Number(row["active_days"] ?? 0)} active ${plural(Number(row["active_days"] ?? 0), "day")}; requires >=20 tasks and >=14 active days in ${windowLabel}).`
+      ? `Insufficient history for ${spec.metricLabel} (${tasks} ${plural(tasks, "task")} across ${comparatorActiveDays} active ${plural(comparatorActiveDays, "day")}; requires >=20 tasks and >=14 active days in ${windowLabel}).`
       : `${spec.metricLabel} ${THEME_STATE_PHRASE[state]} (${fmtVerdictPct(recentRate)} vs. ${fmtVerdictPct(priorRate)} prior in ${windowLabel}).`;
   return {
     tone: STATE_TONE[state],
@@ -2253,9 +2518,47 @@ export function buildThemeVerdict(
     headline,
     tasks,
     recent_tasks: recentTasks,
-    active_days: activeDays,
+    active_days: comparatorActiveDays,
+    comparator_active_days: comparatorActiveDays,
+    comparator_recent_days: DEFAULT_RECENT_DAYS,
+    comparator_prior_days: DEFAULT_PRIOR_DAYS,
+    comparator_unit: comparatorUnit,
   };
 }
+
+export const SESSION_PREDATES_SNAPSHOT_QUERY = `SELECT toUInt8(
+    exists(
+        SELECT 1 FROM introspection.spans
+        WHERE harness = {harness:String}
+            AND ts < now64(9) - INTERVAL ${SNAPSHOT_DAYS - 1} DAY
+            AND (
+                attrs_string['gen_ai.conversation.id'] = {session:String}
+                OR attrs_string['session.id'] = {session:String}
+                OR attrs_string['conversation.id'] = {session:String}
+                OR attrs_string['thread.id'] = {session:String}
+            )
+        LIMIT 1
+    )
+    OR exists(
+        SELECT 1 FROM introspection.logs
+        WHERE harness = {harness:String}
+            AND ts < now64(9) - INTERVAL ${SNAPSHOT_DAYS - 1} DAY
+            AND (
+                attrs_string['session.id'] = {session:String}
+                OR attrs_string['conversation.id'] = {session:String}
+                OR attrs_string['gen_ai.conversation.id'] = {session:String}
+                OR attrs_string['thread.id'] = {session:String}
+            )
+        LIMIT 1
+    )
+    OR exists(
+        SELECT 1 FROM introspection.hook_rows
+        WHERE harness = {harness:String}
+            AND ts < now64(6) - INTERVAL ${SNAPSHOT_DAYS - 1} DAY
+            AND session_id = {session:String}
+        LIMIT 1
+    )
+) AS predates`;
 
 export const SESSION_PAGE_SIZE = 100;
 

@@ -14,6 +14,7 @@ import {
   type Row,
 } from "../contracts";
 import {
+  comparatorWindowLabels,
   FoldSection,
   HarnessName,
   HeadContext,
@@ -415,18 +416,20 @@ const BY_BUCKET_COLUMNS: Column[] = [
 ];
 
 function TrendGateInfo({ trend }: { trend: Row | undefined }) {
+  const { filters } = useView();
   const recent = maybe(trend?.["recent_rate"]);
   const prior = maybe(trend?.["prior_rate"]);
   const state = toTrendState(trend?.["trend_state"]);
+  const labels = comparatorWindowLabels(trend, filters.window_mode);
   return (
     <>
       <div>
-        <strong>{TREND_STATE_LABELS[state]}</strong> (trailing 14d vs. prior
-        42d)
+        <strong>{TREND_STATE_LABELS[state]}</strong> (
+        {labels.comparison.toLowerCase()})
       </div>
       <div>
-        Recent 14d: {fmtPct(recent)} · Prior 42d: {fmtPct(prior)} · Ratio:{" "}
-        {fmtRatio(maybe(trend?.["rate_ratio"]))}
+        {labels.recentLabel}: {fmtPct(recent)} · {labels.priorLabel}:{" "}
+        {fmtPct(prior)} · Ratio: {fmtRatio(maybe(trend?.["rate_ratio"]))}
       </div>
       <div>
         Window base: {fmtCount(num(trend?.["recent_tasks"]))} recent /{" "}
@@ -598,6 +601,7 @@ function InstructionBreakdown({
       >
         <FoldSection
           summary="Full target list"
+          source="top_targets"
           count={topTargets.length}
           defaultOpen={false}
           dataQ="Q8"
@@ -611,6 +615,7 @@ function InstructionBreakdown({
         </FoldSection>
         <FoldSection
           summary="Loads by kind"
+          source="loads_by_kind"
           count={loadsByKind.length}
           defaultOpen={false}
           dataQ="Q8"
@@ -624,6 +629,7 @@ function InstructionBreakdown({
         </FoldSection>
         <FoldSection
           summary="Compliance by bucket"
+          source="by_bucket"
           count={byBucket.length}
           defaultOpen={false}
           dataQ="Q9"

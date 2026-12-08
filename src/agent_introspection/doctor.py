@@ -58,19 +58,22 @@ _LEFT_TO_THE_HOST: Final = {
 }
 ROLLUP_STALE_LAG_DAYS: Final = 1
 _ROLLUP_REFRESHERS: Final = (facts.ROLLUP_TODAY_REFRESHER, facts.ROLLUP_HISTORY_REFRESHER)
-_ROLLUP_REFRESH_FIX: Final = (
-    "run `agent-introspection facts refresh refresh_daily_anchor_rollups_history` and "
-    "`agent-introspection facts refresh refresh_daily_anchor_rollups_today` "
-    "(or `agent-introspection facts install`)"
+_REQUIRED_FACTS_TABLES: Final = (
+    "spans",
+    "logs",
+    "hook_events",
+    "prompt_labels",
+    facts.ROLLUP_TABLE,
 )
-_SCHEDULE_FIX: Final = "agent-introspection facts schedule install"
+_REQUIRED_FACTS_REFRESHERS: Final = (
+    "load_spans",
+    "load_logs",
+    "load_hook_events",
+    *_ROLLUP_REFRESHERS,
+)
 _SPOOL_SYNC_UNITS: Final = (
     "install the onboarding skill's agent-introspection-spool-sync units, as its "
     "additional-machines workflow describes"
-)
-_LEGACY_FIX: Final = (
-    "reinstall the CLI (`uv tool install --force --reinstall .` in the repo), then "
-    "`agent-introspection facts schedule install` retires the legacy job"
 )
 _CLICKHOUSE_HTTP_FIX: Final = (
     "point [signoz] clickhouse_url at ClickHouse's HTTP interface on this machine: "
@@ -173,7 +176,9 @@ def default_probes(
         http_get=partial(http_get, network=machine.network),
         schedule_status=lambda: schedule.schedule_status(scheduler),
         spool_sync_status=lambda: schedule.spool_sync_status(scheduler),
-        dashboard_status=lambda: dashboard_service.status(scheduler),
+        dashboard_status=lambda: dashboard_service.status(
+            scheduler, http_get=partial(http_get, network=machine.network)
+        ),
         detect=partial(signoz_detect.detect, access=machine.signoz),
         drift_report=_drift_report,
         harness=doctor_harness.HarnessProbes(
@@ -208,10 +213,14 @@ def post_json(url: str, body: bytes, network: Network = SYSTEM_NETWORK) -> int:
 def http_get(url: str, network: Network = SYSTEM_NETWORK) -> tuple[int, bytes]:
     try:
         with network.open_local(url) as response:
-            return int(response.status), response.read(64)
+            return int(response.status), response.read(dashboard_service.READINESS_MAX_BYTES)
     except urllib.error.HTTPError as exc:
         with exc:
-            return exc.code, b""
+            is_json = (
+                exc.headers is not None and exc.headers.get_content_type() == "application/json"
+            )
+            body = exc.read(4096) if is_json and exc.fp is not None else b""
+            return exc.code, body
 
 
 def _service_name(item: object) -> str:
@@ -359,6 +368,7 @@ class _Doctor:
         if not self.config.machine.additional:
             return (
                 ("signoz", self.signoz_check),
+                ("facts_store", self.facts_store_check),
                 ("collector", self.collector_checks),
                 ("harnesses", self.harness_checks),
                 ("spool", self.spool_check),
@@ -380,6 +390,21 @@ class _Doctor:
             ("daily_anchor_rollups", partial(_not_on_this_machine, "daily_anchor_rollups")),
         )
 
+    def _cmd(self, subcommand: str) -> str:
+        return doctor_harness.cli_command(subcommand, self.options.config_path)
+
+    def _rollup_refresh_fix(self) -> str:
+        history_cmd = self._cmd(f"facts refresh {facts.ROLLUP_HISTORY_REFRESHER}")
+        today_cmd = self._cmd(f"facts refresh {facts.ROLLUP_TODAY_REFRESHER}")
+        install_cmd = self._cmd("facts install")
+        return f"run `{history_cmd}` and `{today_cmd}` (or `{install_cmd}`)"
+
+    def _legacy_fix(self) -> str:
+        return (
+            "reinstall the CLI (`uv tool install --force --reinstall .` in the repo), then "
+            f"`{self._cmd('facts schedule install')}` retires the legacy job"
+        )
+
     def _collector_base(self) -> str:
         return (self.config.collector_endpoint or DEFAULT_OTLP_ENDPOINT).rstrip("/")
 
@@ -395,7 +420,7 @@ class _Doctor:
                 "config",
                 "fail",
                 f"{exc}; the checks below use the defaults",
-                "fix the key the error names, or rerun `agent-introspection setup`",
+                f"fix the key the error names, or rerun `{self._cmd('setup')}`",
                 path=str(shown),
             )
         if not shown.is_file():
@@ -403,7 +428,7 @@ class _Doctor:
                 "config",
                 "info",
                 f"no file at {shown}: the defaults are in use",
-                "run `agent-introspection setup` to choose harnesses and endpoints",
+                f"run `{self._cmd('setup')}` to choose harnesses and endpoints",
                 path=str(shown),
             )
         return check("config", "pass", f"loaded {shown}", path=str(shown))
@@ -470,14 +495,56 @@ class _Doctor:
             "and export_endpoint"
         )
 
+    def facts_store_check(self) -> Check:
+        if self.run is None:
+            return check("facts_store", "info", f"not checked: {self.no_run}")
+        install_fix = f"run `{self._cmd('facts install')}`"
+        try:
+            raw = self.run(
+                f"SELECT name FROM system.tables WHERE database = '{facts.DATABASE}' "
+                "FORMAT JSONEachRow"
+            )
+            present = {
+                str(row["name"])
+                for row in _parse_json_rows(raw)
+                if isinstance(row.get("name"), str)
+            }
+        except (facts.FactsError, ValueError, KeyError) as exc:
+            return check(
+                "facts_store",
+                "fail",
+                f"could not inspect {facts.DATABASE} schema ({type(exc).__name__})",
+                install_fix,
+            )
+        missing_tables = [name for name in _REQUIRED_FACTS_TABLES if name not in present]
+        missing_refreshers = [name for name in _REQUIRED_FACTS_REFRESHERS if name not in present]
+        if missing_tables or missing_refreshers:
+            parts: list[str] = []
+            if missing_tables:
+                parts.append(f"missing tables: {', '.join(missing_tables)}")
+            if missing_refreshers:
+                parts.append(f"missing refreshers: {', '.join(missing_refreshers)}")
+            return check(
+                "facts_store",
+                "fail",
+                f"{facts.DATABASE} schema incomplete ({'; '.join(parts)})",
+                install_fix,
+                missing_tables=missing_tables,
+                missing_refreshers=missing_refreshers,
+            )
+        return check(
+            "facts_store",
+            "pass",
+            f"{facts.DATABASE} tables and core refreshers are installed",
+        )
+
     def collector_checks(self) -> list[Check]:
         base = self._collector_base()
         if self.config.machine.additional:
             checks = [self._host_collector_check(base)]
         else:
-            parts = urlsplit(base)
-            host = parts.hostname or "127.0.0.1"
-            port = parts.port or HTTP_PORT
+            parsed_host, port = _address(base)
+            host = parsed_host or "127.0.0.1"
             checks = [
                 self._port_check("collector_http", host, port),
                 self._port_check("collector_grpc", host, GRPC_PORT),
@@ -616,8 +683,8 @@ class _Doctor:
             "warn",
             f"{', '.join(sending)} sent rows in the last {doctor_harness.LAST_SEEN_DAYS} days "
             "but is not enabled, so the dashboard and diagnostics leave it out",
-            "add it to [harnesses] enabled (preview with `agent-introspection harness impact "
-            "<key>`) and rerun `agent-introspection facts install`, or stop its export",
+            f"add it to [harnesses] enabled (preview with `{self._cmd('harness impact <key>')}`) "
+            f"and rerun `{self._cmd('facts install')}`, or stop its export",
             harnesses=sending,
         )
 
@@ -689,7 +756,7 @@ class _Doctor:
                     "schedule_legacy",
                     "warn",
                     f"the legacy job {legacy['label']} is still installed or loaded",
-                    _LEGACY_FIX,
+                    self._legacy_fix(),
                 )
             )
         if status.get("scheduler") == "systemd":
@@ -714,26 +781,28 @@ class _Doctor:
                 "schedule",
                 "warn",
                 f"{job} is not running; the legacy job {legacy['label']} still runs the sync",
-                _LEGACY_FIX,
+                self._legacy_fix(),
             )
+        schedule_fix = self._cmd("facts schedule install")
         if status.get("installed"):
-            return check("schedule", "fail", f"{job} is installed but not loaded", _SCHEDULE_FIX)
+            return check("schedule", "fail", f"{job} is installed but not loaded", schedule_fix)
         return check(
-            "schedule", "fail", f"{job} is not installed on this SigNoz host", _SCHEDULE_FIX
+            "schedule", "fail", f"{job} is not installed on this SigNoz host", schedule_fix
         )
 
     def spool_sync_checks(self) -> list[Check]:
         skipped = _not_on_this_machine("schedule")
         status = self.probes.spool_sync_status()
         if status.get("scheduler") != "systemd":
+            spool_cmd = self._cmd("spool sync")
             return [
                 skipped,
                 check(
                     "spool_sync",
                     "info",
                     f"no spool-sync job is bundled for {status.get('platform')}: hook and "
-                    "spool-status records wait until `agent-introspection spool sync` runs",
-                    "run `agent-introspection spool sync` every minute from a scheduler you "
+                    f"spool-status records wait until `{spool_cmd}` runs",
+                    f"run `{spool_cmd}` every minute from a scheduler you "
                     "set up (launchd on macOS)",
                 ),
             ]
@@ -786,7 +855,7 @@ class _Doctor:
 
     def dashboard_service_check(self) -> Check:
         install = (
-            "`agent-introspection dashboard install --repo <checkout>` builds it and "
+            f"`{self._cmd('dashboard install --repo <checkout>')}` builds it and "
             "(re)starts the service"
         )
         status = self.probes.dashboard_status()
@@ -805,16 +874,17 @@ class _Doctor:
                 install,
             )
         port = self.config.dashboard.port
-        if not self.probes.tcp_open("127.0.0.1", port):
+        readiness = dashboard_service.check_http_readiness(port, self.probes.http_get)
+        if not readiness["ready"]:
             return check(
                 "dashboard_service",
                 "warn",
-                f"the dashboard service runs, but nothing answers on 127.0.0.1:{port}",
+                readiness["detail"],
                 f"read {dashboard_service.log_file()}, then {install}",
+                readiness_state=readiness["state"],
+                status_code=readiness["status_code"],
             )
-        return check(
-            "dashboard_service", "pass", f"the dashboard answers on http://127.0.0.1:{port}"
-        )
+        return check("dashboard_service", "pass", readiness["detail"])
 
     def dashboard_check(self) -> Check:
         url, source = self._dashboard_url()
@@ -854,7 +924,7 @@ class _Doctor:
                 "facts_backup",
                 "info",
                 f"not checked: {type(exc).__name__}",
-                "run `agent-introspection facts install` if the facts store is not set up yet",
+                f"run `{self._cmd('facts install')}` if the facts store is not set up yet",
             )
         if not status["needs_backup"]:
             oldest = status["oldest_ts"]
@@ -874,12 +944,19 @@ class _Doctor:
             )
         tables = ", ".join(status["tables_past_retention"])
         latest = status["latest_backup_at"]
+        incomplete = status.get("incomplete_tables") or {}
         prefix = (
             f"{tables} hold history older than {status['retention_days']} days "
             f"(oldest {status['oldest_ts']})"
         )
         if latest is None:
             detail = f"{prefix} and no backup exists"
+        elif incomplete:
+            stale_tables = ", ".join(sorted(incomplete))
+            detail = (
+                f"{prefix}; latest backup {latest} is incomplete for {stale_tables} "
+                "(live rows exceed backed-up rows)"
+            )
         elif status.get("latest_backup_is_recent", False):
             detail = (
                 f"{prefix}; latest backup {latest} does not cover the "
@@ -887,14 +964,19 @@ class _Doctor:
             )
         else:
             detail = f"{prefix}; latest backup {latest} is older than {status['max_age_days']} days"
+        extra: dict[str, object] = {
+            "tables_past_retention": status["tables_past_retention"],
+            "oldest_ts": status["oldest_ts"],
+            "latest_backup_at": latest,
+        }
+        if incomplete:
+            extra["incomplete_tables"] = incomplete
         return check(
             "facts_backup",
             "warn",
             detail,
-            "run `agent-introspection facts backup` before any SigNoz upgrade or stack recreation",
-            tables_past_retention=status["tables_past_retention"],
-            oldest_ts=status["oldest_ts"],
-            latest_backup_at=latest,
+            f"run `{self._cmd('facts backup')}` before any SigNoz upgrade or stack recreation",
+            **extra,
         )
 
     def daily_anchor_rollups_check(self) -> Check:
@@ -936,7 +1018,7 @@ class _Doctor:
                 "daily_anchor_rollups",
                 "warn",
                 f"{summary_text}; {'; '.join(issues)}",
-                _ROLLUP_REFRESH_FIX,
+                self._rollup_refresh_fix(),
                 rows=rows,
                 active_days=active_days,
                 min_date=min_date,
@@ -958,6 +1040,7 @@ class _Doctor:
 
     def _missing_rollups_check(self, exc: Exception) -> Check:
         assert self.run is not None
+        install_cmd = self._cmd("facts install")
         try:
             snapshot = _query_snapshot_summary(self.run)
         except (facts.FactsError, ValueError, KeyError):
@@ -965,7 +1048,7 @@ class _Doctor:
                 "daily_anchor_rollups",
                 "info",
                 f"not checked: {type(exc).__name__}",
-                "run `agent-introspection facts install` if the facts store is not set up yet",
+                f"run `{install_cmd}` if the facts store is not set up yet",
             )
         snap_rows = int(snapshot.get("rows") or 0)
         if snap_rows > 0:
@@ -974,21 +1057,19 @@ class _Doctor:
                 "fail",
                 f"introspection.{facts.ROLLUP_TABLE} is missing or unreadable "
                 f"({type(exc).__name__}) while task_diagnostics_snapshot has {snap_rows} rows",
-                "run `agent-introspection facts install` to create and populate "
-                "daily_anchor_rollups",
+                f"run `{install_cmd}` to create and populate daily_anchor_rollups",
                 snapshot_rows=snap_rows,
             )
         return check(
             "daily_anchor_rollups",
             "warn",
             f"introspection.{facts.ROLLUP_TABLE} is missing or unreadable ({type(exc).__name__})",
-            "run `agent-introspection facts install` to create daily_anchor_rollups",
+            f"run `{install_cmd}` to create daily_anchor_rollups",
             snapshot_rows=0,
         )
 
-    @staticmethod
     def _empty_rollups_check(
-        snap_rows: int, snap_max: str, refreshers: Sequence[Mapping[str, Any]]
+        self, snap_rows: int, snap_max: str, refreshers: Sequence[Mapping[str, Any]]
     ) -> Check:
         if snap_rows > 0:
             suffix = f" (latest {snap_max})" if snap_max else ""
@@ -997,7 +1078,7 @@ class _Doctor:
                 "fail",
                 f"daily_anchor_rollups is empty while task_diagnostics_snapshot has "
                 f"{snap_rows} rows{suffix}",
-                _ROLLUP_REFRESH_FIX,
+                self._rollup_refresh_fix(),
                 rows=0,
                 active_days=0,
                 min_date="",
@@ -1011,7 +1092,7 @@ class _Doctor:
                 "daily_anchor_rollups",
                 "warn",
                 f"daily_anchor_rollups has 0 rows (no tasks yet); {'; '.join(issues)}",
-                _ROLLUP_REFRESH_FIX,
+                self._rollup_refresh_fix(),
                 rows=0,
                 active_days=0,
                 min_date="",
@@ -1040,7 +1121,7 @@ class _Doctor:
                     "drift",
                     "info",
                     "no baseline: no fingerprint is saved",
-                    "run `agent-introspection producers fingerprint --save`",
+                    f"run `{self._cmd('producers fingerprint --save')}`",
                 )
             ]
         else:
@@ -1050,7 +1131,7 @@ class _Doctor:
                 "drift",
                 "warn",
                 f"{name} sends telemetry but is not a registered harness",
-                f"explore it with `agent-introspection producers profile {name}`",
+                f"explore it with `{self._cmd(f'producers profile {name}')}`",
                 service=name,
             )
             for name in map(_service_name, found.get("unregistered", []))
@@ -1063,7 +1144,7 @@ class _Doctor:
                     "info",
                     f"{unnamed} rows have an empty service.name, so no harness or producer "
                     "can claim them",
-                    "find when they arrive with `agent-introspection producers discover` (its "
+                    f"find when they arrive with `{self._cmd('producers discover')}` (its "
                     "`(empty)` entry), then set OTEL_SERVICE_NAME on the producer that sends "
                     "them",
                     unnamed_rows=unnamed,
@@ -1071,11 +1152,10 @@ class _Doctor:
             )
         return checks
 
-    @staticmethod
-    def _drift_check(entry: Mapping[str, Any]) -> Check:
+    def _drift_check(self, entry: Mapping[str, Any]) -> Check:
         service = _service_name(entry)
         status = entry.get("status")
-        save = f"`agent-introspection producers fingerprint --save {service}`"
+        save = f"`{self._cmd(f'producers fingerprint --save {service}')}`"
         if status == "drifted":
             added = sum(map(len, cast(Mapping[str, list[str]], entry.get("added", {})).values()))
             removed = sum(
@@ -1086,7 +1166,7 @@ class _Doctor:
                 "warn",
                 f"{service} gained {added} and lost {removed} span, event, or attribute names "
                 "since its saved fingerprint",
-                f"see what changed with `agent-introspection producers profile {service}`, "
+                f"see what changed with `{self._cmd(f'producers profile {service}')}`, "
                 f"then save a new baseline with {save}",
                 service=service,
             )

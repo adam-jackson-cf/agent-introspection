@@ -242,6 +242,62 @@ const FRESHNESS_COLUMNS: Column[] = [
   },
 ];
 
+const spoolDeliveryCounts = (row: Row): string => {
+  const base = delivery(row["hooks_received"], row["hooks_sent"]);
+  if (base === "—") return base;
+  return row["hooks_loaded"] == null
+    ? base
+    : `${base} (${fmtCount(num(row["hooks_loaded"]))} loaded)`;
+};
+
+const hasSpoolLoadLag = (row: Row): boolean =>
+  row["hooks_loaded"] != null &&
+  row["hooks_received"] != null &&
+  num(row["hooks_received"]) > 0 &&
+  num(row["hooks_loaded"]) < num(row["hooks_received"]);
+
+const missingSpoolEvidence = (row: Row): boolean =>
+  row["state"] === "unknown" ||
+  row["hooks_received"] == null ||
+  row["hooks_sent"] == null;
+
+const SPOOL_GAP_STAGE_LABELS: Record<string, string> = {
+  facts_store: "Facts store load gap",
+  signoz: "Records lost after send",
+  signoz_and_facts: "Lost after send & facts gap",
+};
+
+const spoolGapStatus = (row: Row): string | null => {
+  const stage = String(row["delivery_gap_stage"] ?? "").trim();
+  const stagedLabel = SPOOL_GAP_STAGE_LABELS[stage];
+  if (stagedLabel) return stagedLabel;
+  if (num(row["delivery_gap"]) === 1) return "Records lost after send";
+  if (num(row["load_gap"]) === 1 || num(row["facts_gap"]) === 1) {
+    return "Missing in facts store";
+  }
+  return hasSpoolLoadLag(row) ? "Behind in facts store" : null;
+};
+
+const spoolDeliveryStatus = (row: Row): string => {
+  const explicit = String(row["delivery_status"] ?? "").trim();
+  if (explicit !== "") return sentenceCase(explicit);
+  const gap = spoolGapStatus(row);
+  if (gap !== null) return gap;
+  if (missingSpoolEvidence(row)) return "Unknown";
+  return row["hooks_loaded"] == null
+    ? "Unknown (facts check unavailable)"
+    : "OK";
+};
+
+const fmtProbeRuns = (row: Row): string => {
+  const runs = num(row["runs"]);
+  const execErrors = num(row["exec_errors"]);
+  if (execErrors <= 0) return fmtCount(runs);
+  const completed =
+    maybe(row["completed_runs"]) ?? Math.max(0, runs - execErrors);
+  return `${fmtCount(completed)} / ${fmtCount(runs)} (${plural(execErrors, "exec error")})`;
+};
+
 const SPOOL_COLUMNS: Column[] = [
   { key: "host", label: "Host" },
   {
@@ -271,13 +327,12 @@ const SPOOL_COLUMNS: Column[] = [
     key: "hooks_received",
     label: "Hooks received / sent (24h)",
     numeric: true,
-    render: (row) => delivery(row["hooks_received"], row["hooks_sent"]),
+    render: (row) => spoolDeliveryCounts(row),
   },
   {
     key: "delivery_gap",
     label: "Delivery",
-    render: (row) =>
-      num(row["delivery_gap"]) === 1 ? "Records lost after send" : "OK",
+    render: (row) => spoolDeliveryStatus(row),
   },
   {
     key: "last_error_class",
@@ -374,14 +429,17 @@ const PROBE_RUN_COLUMNS: Column[] = [
     key: "runs",
     label: "Runs",
     numeric: true,
-    render: (row) => fmtCount(num(row["runs"])),
+    render: (row) => fmtProbeRuns(row),
   },
   {
     key: "pass_rate",
     label: "Pass rate",
     numeric: true,
     render: (row) => (
-      <RateValue pct={maybe(row["pass_rate"])} n={num(row["runs"])} />
+      <RateValue
+        pct={maybe(row["pass_rate"])}
+        n={maybe(row["completed_runs"]) ?? num(row["runs"])}
+      />
     ),
   },
   {
@@ -450,6 +508,15 @@ const HOOK_OTEL_PARITY_COLUMNS: Column[] = [
     render: (row) => fmtCount(num(row["otel_sessions"])),
   },
   {
+    key: "eligible_sessions",
+    label: "Eligible",
+    numeric: true,
+    render: (row) =>
+      row["eligible_sessions"] == null
+        ? "—"
+        : fmtCount(num(row["eligible_sessions"])),
+  },
+  {
     key: "matched_sessions",
     label: "Matched",
     numeric: true,
@@ -459,7 +526,13 @@ const HOOK_OTEL_PARITY_COLUMNS: Column[] = [
     key: "parity_rate",
     label: "Parity",
     numeric: true,
-    render: (row) => fmtPct(maybe(row["parity_rate"])),
+    render: (row) =>
+      num(row["not_applicable"]) === 1 ||
+      row["status"] === "not_applicable" ||
+      row["parity_applicability"] === "not_applicable" ||
+      maybe(row["parity_rate"]) === null
+        ? "N/A"
+        : fmtPct(maybe(row["parity_rate"])),
   },
 ];
 
@@ -1730,19 +1803,30 @@ function LookupFold({
 }
 
 function RegistryExceptionsFold({ data }: { data: Data }) {
+  const { errors } = useView();
   const sanitizationRows = rowsOf(data, "sanitization").filter(
     (row) => row["source"] !== "",
   );
   const strayRows = rowsOf(data, "strays");
   const unroutedRows = rowsOf(data, "unrouted");
+  const unroutedSummary = firstRow(data, "unrouted_summary");
+  const unroutedNames = num(unroutedSummary["names"]);
+  const unroutedTotalRows = num(unroutedSummary["rows"]);
   const exclusionRows = rowsOf(data, "exclusions");
   const hiddenRows = rowsOf(data, "hidden");
   const totalCount =
     sanitizationRows.length +
     strayRows.length +
-    unroutedRows.length +
+    Math.max(unroutedRows.length, unroutedNames) +
     exclusionRows.length +
     hiddenRows.length;
+  const unroutedErrored = "unrouted" in errors;
+  const hasUnroutedTotal = unroutedTotalRows > 0 || unroutedNames > 0;
+  const unroutedEmpty = unroutedErrored
+    ? "Unrouted telemetry could not be loaded."
+    : hasUnroutedTotal
+      ? `${fmtCount(unroutedTotalRows)} unrouted rows across ${plural(unroutedNames, "event name")} in summary (no detail rows in current view).`
+      : "Every row is claimed by a route or a registered stray.";
   return (
     <LookupFold
       summary="Registry exceptions"
@@ -1763,12 +1847,17 @@ function RegistryExceptionsFold({ data }: { data: Data }) {
         empty="No registered strays."
         label="Registered strays"
       />
-      <p className="scope">Unrouted rows</p>
+      <p className="scope">
+        Unrouted rows
+        {unroutedTotalRows > 0
+          ? ` (${fmtCount(unroutedTotalRows)} rows across ${plural(unroutedNames, "event name")})`
+          : ""}
+      </p>
       <DataTable
         columns={UNROUTED_COLUMNS}
         rows={unroutedRows}
-        total={num(firstRow(data, "unrouted_summary")["names"])}
-        empty="Every row is claimed by a route or a registered stray."
+        total={unroutedNames}
+        empty={unroutedEmpty}
         label="Unrouted rows"
       />
       <p className="scope">Excluded signals</p>

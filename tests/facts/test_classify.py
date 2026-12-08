@@ -620,7 +620,72 @@ def test_failed_relabel_does_not_overwrite_existing_label() -> None:
         relabel=True,
     )
     assert result == {"pending": 1, "labelled": 0, "failed": 1, "cost_usd": 0.0}
-    assert len(statements) == 1, "failed relabel must not INSERT a failed row over existing labels"
+    assert len(statements) == 2
+    (row,) = inserted_rows(statements[-1])
+    assert row["prompt_key"] == classify.attempt_prompt_key("pk-1")
+    assert row["prompt_key"] != "pk-1", "failed relabel must not overwrite existing good label key"
+    assert (row["status"], row["reason"], row["attempts"]) == (
+        "relabel_failed",
+        "request_failed",
+        2,
+    )
+    assert row["classifier_version"] == classify.CLASSIFIER_VERSION
+    assert row["question_version"] == classify.QUESTION_VERSION
+
+
+def test_codex_desktop_alias_is_matched_and_normalized_in_queries_and_rows() -> None:
+    for query in (
+        classify._pending_query(7, 50, None, relabel=False),
+        classify._pending_query(7, 50, None, relabel=True),
+    ):
+        assert "'Codex Desktop'" in query
+        assert "'codex-app-server'" in query
+        assert "AS harness" in query
+
+    ch = FakeClickHouse(pending("codex-1") | {"harness": "Codex Desktop"})
+    result = classify.run(ch, key=lambda: "k", post=lambda _b, _k: jev_response())
+    assert result["labelled"] == 1
+    (row,) = inserted_rows(ch.statements[-1])
+    assert row["harness"] == "codex-app-server"
+
+
+def test_retry_failed_bypasses_and_resets_exhausted_request_failed_attempts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    default_q = classify._pending_query(7, 50, None, relabel=False, retry_failed=False)
+    retry_q = classify._pending_query(7, 50, None, relabel=False, retry_failed=True)
+    relabel_retry_q = classify._pending_query(7, 50, None, relabel=True, retry_failed=True)
+
+    assert "coalesce(l.last_request_failed, 0) = 1" not in default_q
+    assert "coalesce(l.last_request_failed, 0) = 1" in retry_q
+    assert "coalesce(l.last_request_failed, 0) = 1" in relabel_retry_q
+    assert "splitByString('#attempt:', prompt_key)[1]" in default_q
+
+    ch = FakeClickHouse(pending("exhausted", attempts=classify.MAX_ATTEMPTS))
+    result = classify.run(
+        ch, key=lambda: "k", post=lambda _b, _k: jev_response(), retry_failed=True
+    )
+    assert result["labelled"] == 1
+    (row,) = inserted_rows(ch.statements[-1])
+    assert (row["status"], row["attempts"]) == ("labelled", 1)
+
+    commands = KeyCommands(security=printed("k\n"))
+    cli_ch = FakeClickHouse()
+    config = config_file(tmp_path)
+    config.write_text(
+        config.read_text() + '[labels]\nopenrouter_key_command = ["security", "-w"]\n'
+    )
+    argv = ["--config", str(config), "facts", "classify", "--days", "7", "--retry-failed"]
+    assert (
+        main(
+            argv,
+            openrouter=OpenRouterAccess(run_key_command=commands),
+            machine=clickhouse_machine(cli_ch),
+        )
+        == 0
+    )
+    assert "coalesce(l.last_request_failed, 0) = 1" in cli_ch.statements[0]
+    assert json.loads(capsys.readouterr().out)["pending"] == 0
 
 
 @pytest.mark.parametrize(

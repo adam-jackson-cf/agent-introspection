@@ -329,6 +329,7 @@ def _install_launchd(
 ) -> dict[str, Any]:
     job = plist_file()
     job.parent.mkdir(parents=True, exist_ok=True)
+    launchd_log_file().parent.mkdir(parents=True, exist_ok=True)
     previous = job.read_bytes() if job.exists() else None
     domain = launchd_domain()
     retired = _retire_legacy_job(domain, host)

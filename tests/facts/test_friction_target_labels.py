@@ -86,11 +86,12 @@ def test_task_diagnostics_view_projects_friction_target_and_friction_target_next
     assert re.search(r"\bfriction_target\b", labels_cte)
     assert "FROM introspection.prompt_labels FINAL" in labels_cte
     assert "ASOF LEFT JOIN labels AS o" in sql
-    assert "ASOF LEFT JOIN labels AS n" in sql
+    assert "ASOF LEFT JOIN prompt_sequence_labelled AS n" in sql
 
     columns = _extract_outer_select_columns(sql)
     assert "friction_target" in columns
     assert "friction_target_next" in columns
+    assert "v2_followup_labelled" in columns
     assert "clean_completion" not in columns
     assert "quick_follow_up" not in columns
 
@@ -102,7 +103,8 @@ def test_task_diagnostics_view_projects_friction_target_and_friction_target_next
     )
     assert own_expr is not None
     next_expr = re.search(
-        r"if\(\s*n\.session_id != ''\s+AND n\.label_ts <= t\.end_ts \+ INTERVAL 60 MINUTE"
+        r"if\(\s*n\.has_label = 1\s+AND n\.session_id != ''"
+        r"\s+AND n\.label_ts <= t\.end_ts \+ INTERVAL 60 MINUTE"
         r"\s+AND n\.classifier_version >= 2,\s*toString\(n\.friction_target\),\s*''\s*\)"
         r"\s*\)\s+AS friction_target_next",
         sql,

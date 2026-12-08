@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from importlib.resources import files
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from agent_introspection.config import ConfigurationError
 from agent_introspection.facts_http import sql_string
@@ -17,9 +17,44 @@ _ALIGNMENTS = ("aligned", "differs", "not applicable", "not emitted")
 REACHES = frozenset({"aligned", "differs", "not applicable"})
 _ROUTELESS = frozenset({"not applicable", "not emitted"})
 _HARNESS_GROUPS = {"codex": ("codex-app-server", "codex_cli_rs", "codex_exec")}
+SERVICE_ALIASES: Final[dict[str, str]] = {"Codex Desktop": "codex-app-server"}
 ENABLED_HARNESSES = f"(SELECT harness FROM {DATABASE}.harnesses WHERE enabled = 1)"
 SOURCE_TABLES = {"spans": "spans", "logs": "logs", "hooks": "hook_rows"}
 _SOURCES = tuple(SOURCE_TABLES)
+
+
+def canonical_service_name(service_name: str) -> str:
+    return SERVICE_ALIASES.get(service_name, service_name)
+
+
+def canonical_service_sql(expr: str) -> str:
+    if not SERVICE_ALIASES:
+        return expr
+    if len(SERVICE_ALIASES) == 1:
+        raw, canonical = next(iter(SERVICE_ALIASES.items()))
+        return f"if(({expr}) = {sql_string(raw)}, {sql_string(canonical)}, ({expr}))"
+    arms = ", ".join(
+        f"({expr}) = {sql_string(raw)}, {sql_string(canonical)}"
+        for raw, canonical in SERVICE_ALIASES.items()
+    )
+    return f"multiIf({arms}, ({expr}))"
+
+
+def service_names_with_aliases(canonical_names: Iterable[str]) -> tuple[str, ...]:
+    names = list(canonical_names)
+    canonical_set = set(names)
+    result: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        if name not in seen:
+            seen.add(name)
+            result.append(name)
+    for raw, canonical in SERVICE_ALIASES.items():
+        if canonical in canonical_set and raw not in seen:
+            seen.add(raw)
+            result.append(raw)
+    return tuple(result)
+
 
 type Row = dict[str, str | int]
 

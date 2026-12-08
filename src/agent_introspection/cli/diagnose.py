@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_introspection import classify, diagnose, facts, project_buckets
-from agent_introspection.analysis import _sql, jev_actions, study, themes
+from agent_introspection.analysis import _sql, extract_bridges, jev_actions, study, themes
 from agent_introspection.cli.common import app_config
 
 _HYGIENE_CHOICES: tuple[str, ...] = ("structural_clean", "clean_interactive")
@@ -119,20 +119,41 @@ def _merge_window_bound(
     *,
     pick_max: bool,
 ) -> str | None:
+    end_of_day = name == "until"
     if cli_value is not None:
-        cli_epoch = themes.parse_iso_utc(cli_value)
-        if cli_epoch is None:
-            raise ValueError(f"--{name} must be an ISO-8601 timestamp: {cli_value!r}")
+        try:
+            canon_cli = extract_bridges.canonicalize_iso_bound(
+                cli_value, end_of_day=end_of_day, field_name=f"--{name}"
+            )
+        except ValueError as exc:
+            raise ValueError(f"--{name} must be an ISO-8601 timestamp: {cli_value!r}") from exc
+        cli_epoch = themes.parse_iso_utc(canon_cli)
         for extract_value in extract_values:
-            if themes.parse_iso_utc(extract_value) != cli_epoch:
+            try:
+                canon_ext = extract_bridges.canonicalize_iso_bound(
+                    extract_value, end_of_day=end_of_day, field_name=name
+                )
+                ext_epoch = themes.parse_iso_utc(canon_ext)
+            except ValueError:
+                ext_epoch = themes.parse_iso_utc(extract_value)
+            if ext_epoch != cli_epoch:
                 raise ValueError(
                     f"--{name} {cli_value!r} does not match --extract-json window "
                     f"{name} {extract_value!r}"
                 )
-        return cli_value
-    parsed = [
-        (epoch, val) for val in extract_values if (epoch := themes.parse_iso_utc(val)) is not None
-    ]
+        return canon_cli
+    parsed = []
+    for val in extract_values:
+        try:
+            canon = extract_bridges.canonicalize_iso_bound(
+                val, end_of_day=end_of_day, field_name=name
+            )
+            epoch = themes.parse_iso_utc(canon)
+        except ValueError:
+            epoch = themes.parse_iso_utc(val)
+            canon = val
+        if epoch is not None:
+            parsed.append((epoch, canon))
     if not parsed:
         return extract_values[0] if extract_values else None
     chosen = max(parsed, key=lambda item: item[0]) if pick_max else min(parsed, key=lambda i: i[0])

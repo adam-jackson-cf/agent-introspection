@@ -264,9 +264,9 @@ def _drift_status(
 @dataclass(frozen=True)
 class _DriftIndex:
     cohorts: dict[tuple[str, str, str], dict[str, dict[str, dict[str, Any]]]]
-    calls_by_mh: dict[tuple[str, str], dict[str, dict[str, Any]]]
+    calls_by_cohort: dict[tuple[str, str, str], dict[str, dict[str, Any]]]
     daily_tasks: dict[tuple[str, str, str], list[dict[str, Any]]]
-    daily_calls: dict[tuple[str, str], list[dict[str, Any]]]
+    daily_calls: dict[tuple[str, str, str], list[dict[str, Any]]]
 
 
 def _index_drift_rows(
@@ -281,19 +281,21 @@ def _index_drift_rows(
     for row in task_rows:
         key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
         cohorts[key][str(row["task_type"])][str(row["window"])] = row
-    calls_by_mh: dict[tuple[str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
+    calls_by_cohort: dict[tuple[str, str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
     for row in call_rows:
-        calls_by_mh[str(row["model"]), str(row["harness"])][str(row["window"])] = row
+        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
+        calls_by_cohort[key][str(row["window"])] = row
     daily_tasks: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in daily_task_rows:
         key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
         daily_tasks[key].append(row)
-    daily_calls: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    daily_calls: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in daily_call_rows:
-        daily_calls[str(row["model"]), str(row["harness"])].append(row)
+        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
+        daily_calls[key].append(row)
     return _DriftIndex(
         cohorts=cohorts,
-        calls_by_mh=calls_by_mh,
+        calls_by_cohort=calls_by_cohort,
         daily_tasks=daily_tasks,
         daily_calls=daily_calls,
     )
@@ -333,12 +335,12 @@ def _build_drift_entry(
 ) -> dict[str, Any]:
     m_name, h_name, effort_val = key
     by_type = index.cohorts[key]
-    call_windows = index.calls_by_mh.get((m_name, h_name), {})
+    call_windows = index.calls_by_cohort.get(key, {})
     base_tasks = sum(_sql.as_int(w.get("baseline", {}).get("tasks")) for w in by_type.values())
     rec_tasks = sum(_sql.as_int(w.get("recent", {}).get("tasks")) for w in by_type.values())
     metrics, watch_hits = _drift_metrics_bundle(by_type, call_windows)
     charts, cusum_hits, ewma_hits = _drift_control_charts(
-        index.daily_tasks.get(key, []), index.daily_calls.get((m_name, h_name), [])
+        index.daily_tasks.get(key, []), index.daily_calls.get(key, [])
     )
     status, triggered = _drift_status(
         base_tasks,

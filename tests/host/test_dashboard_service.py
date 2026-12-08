@@ -27,15 +27,25 @@ BUN = Path("/opt/bun/bin/bun")
 
 
 class Recorder:
-    def __init__(self, code: int = 0) -> None:
+    def __init__(
+        self,
+        code: int = 0,
+        http_response: tuple[int, bytes] = (200, b'{"signals":[],"harnesses":[]}'),
+    ) -> None:
         self.code = code
         self.loaded = False
+        self.http_response = http_response
+        self.http_urls: list[str] = []
         self.bun: list[tuple[tuple[str, ...], Path]] = []
         self.scheduler: list[tuple[str, ...]] = []
 
     def run_bun(self, command: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         self.bun.append((tuple(command), cwd))
         return subprocess.CompletedProcess(list(command), self.code, "", "bun: lockfile changed")
+
+    def http_get(self, url: str) -> tuple[int, bytes]:
+        self.http_urls.append(url)
+        return self.http_response
 
     def control(self, *args: str) -> subprocess.CompletedProcess[str]:
         self.scheduler.append(args)
@@ -60,7 +70,13 @@ def test_install_builds_in_the_checkout_then_starts_a_kept_alive_launchd_agent(
     config = Path("/etc/ai.toml")
 
     result = dashboard_service.install(
-        AppConfig(), REPO, config, recorder.host("darwin"), recorder.program()
+        AppConfig(),
+        REPO,
+        config,
+        recorder.host("darwin"),
+        recorder.program(),
+        http_get=recorder.http_get,
+        ready_timeout=0.0,
     )
 
     directory = REPO / "dashboard"
@@ -80,8 +96,10 @@ def test_install_builds_in_the_checkout_then_starts_a_kept_alive_launchd_agent(
         ("list", dashboard_service.LABEL),
         ("bootstrap", f"gui/{os.getuid()}", str(dashboard_service.plist_file())),
     ]
+    assert recorder.http_urls == ["http://127.0.0.1:4173/api/registry"]
     assert result == {
         "installed": True,
+        "ready": True,
         "scheduler": "launchd",
         "directory": str(directory),
         "url": "http://127.0.0.1:4173",
@@ -92,10 +110,16 @@ def test_install_reports_the_configured_port(recorder: Recorder) -> None:
     settings = AppConfig(dashboard=DashboardConfig(port=5174))
 
     result = dashboard_service.install(
-        settings, REPO, host=recorder.host("darwin"), program=recorder.program()
+        settings,
+        REPO,
+        host=recorder.host("darwin"),
+        program=recorder.program(),
+        http_get=recorder.http_get,
+        ready_timeout=0.0,
     )
 
     assert result["url"] == "http://127.0.0.1:5174"
+    assert recorder.http_urls == ["http://127.0.0.1:5174/api/registry"]
 
 
 def test_install_restarts_a_systemd_user_service(recorder: Recorder) -> None:
@@ -104,7 +128,12 @@ def test_install_restarts_a_systemd_user_service(recorder: Recorder) -> None:
     )
 
     dashboard_service.install(
-        settings, REPO, host=recorder.host("linux"), program=recorder.program()
+        settings,
+        REPO,
+        host=recorder.host("linux"),
+        program=recorder.program(),
+        http_get=recorder.http_get,
+        ready_timeout=0.0,
     )
 
     unit = dashboard_service.service_file().read_text()
@@ -201,3 +230,119 @@ def test_the_systemd_unit_escapes_an_awkward_checkout_path(tmp_path: Path) -> No
     lines = dict(line.split("=", 1) for line in unit.splitlines() if "=" in line)
     assert lines["WorkingDirectory"] == str(directory).replace("%", "%%")
     assert lines["ExecStart"] == f'"{str(bun).replace("$", "$$")}" server.ts'
+
+
+def test_http_readiness_distinguishes_ready_503_non_dashboard_and_unreachable(
+    recorder: Recorder,
+) -> None:
+    ready = dashboard_service.check_http_readiness(
+        4173, lambda _url: (200, b'{"signals":[],"harnesses":[]}')
+    )
+    assert ready["ready"] is True
+    assert ready["state"] == "ready"
+
+    backend_err = dashboard_service.check_http_readiness(
+        4173, lambda _url: (503, b'{"error":"ClickHouse connection refused"}')
+    )
+    assert backend_err["ready"] is False
+    assert backend_err["state"] == "backend_error"
+    assert "HTTP 503" in backend_err["detail"]
+    assert "ClickHouse connection refused" in backend_err["detail"]
+
+    html_listener = dashboard_service.check_http_readiness(
+        4173, lambda _url: (200, b"<html>other app</html>")
+    )
+    assert html_listener["ready"] is False
+    assert html_listener["state"] == "non_dashboard"
+
+    def refused(_url: str) -> tuple[int, bytes]:
+        raise ConnectionRefusedError
+
+    unreachable = dashboard_service.check_http_readiness(4173, refused)
+    assert unreachable["ready"] is False
+    assert unreachable["state"] == "unreachable"
+
+    failing = Recorder(http_response=(503, b'{"error":"missing table"}'))
+    with pytest.raises(RuntimeError, match="HTTP 503"):
+        dashboard_service.install(
+            AppConfig(),
+            REPO,
+            host=failing.host("darwin"),
+            program=failing.program(),
+            http_get=failing.http_get,
+            ready_timeout=0.0,
+        )
+
+    dashboard_service.plist_file().parent.mkdir(parents=True, exist_ok=True)
+    dashboard_service.plist_file().write_bytes(b"plist")
+    failing.loaded = True
+    st = dashboard_service.status(failing.host("darwin"), port=4173, http_get=failing.http_get)
+    assert st["installed"] is True
+    assert st["loaded"] is True
+    assert st["ready"] is False
+    assert st["readiness"]["state"] == "backend_error"
+
+
+def test_dashboard_status_uses_custom_config_port(
+    recorder: Recorder,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import json
+
+    from agent_introspection import cli
+
+    custom_cfg = tmp_path / "custom.toml"
+    custom_cfg.write_text("[dashboard]\nport = 5199\n", encoding="utf-8")
+    dashboard_service.plist_file().parent.mkdir(parents=True, exist_ok=True)
+    dashboard_service.plist_file().write_bytes(b"plist")
+    recorder.loaded = True
+
+    st = dashboard_service.status(
+        recorder.host("darwin"), config_path=custom_cfg, http_get=recorder.http_get
+    )
+    assert st["ready"] is True
+    assert recorder.http_urls == ["http://127.0.0.1:5199/api/registry"]
+
+    probed_urls: list[str] = []
+
+    def fake_local_get(url: str) -> tuple[int, bytes]:
+        probed_urls.append(url)
+        return (200, b'{"signals":[],"harnesses":[]}')
+
+    monkeypatch.setattr(dashboard_service, "_local_http_get", fake_local_get)
+    code = cli.main(
+        ["--config", str(custom_cfg), "dashboard", "status"],
+        scheduler=recorder.host("darwin"),
+    )
+    assert code == 0
+    cli_out = json.loads(capsys.readouterr().out)
+    assert cli_out["ready"] is True
+    assert probed_urls == ["http://127.0.0.1:5199/api/registry"]
+
+
+def test_launchd_install_creates_log_directory_before_bootstrap(recorder: Recorder) -> None:
+    log_dir = dashboard_service.log_file().parent
+    assert not log_dir.exists()
+    seen_exists: list[bool] = []
+    base_host = recorder.host("darwin")
+
+    def checked_launchctl(*args: str) -> subprocess.CompletedProcess[str]:
+        if args and args[0] == "bootstrap":
+            seen_exists.append(log_dir.is_dir())
+        return base_host.launchctl(*args)
+
+    host = SchedulerHost(
+        platform=base_host.platform,
+        launchctl=checked_launchctl,
+        systemctl=base_host.systemctl,
+    )
+    dashboard_service.install(
+        AppConfig(),
+        REPO,
+        host=host,
+        program=recorder.program(),
+        http_get=recorder.http_get,
+    )
+    assert seen_exists == [True]

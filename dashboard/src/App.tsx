@@ -23,10 +23,12 @@ import {
   presetFor,
   presetsForView,
   readFilters,
+  readReturnViewPath,
   sessionQuery,
 } from "./app-state";
 import { enabledHarnesses } from "./harness-scope";
 import { locationPath, stageOfLocation, VIEWS, type Location } from "./routes";
+import { readCoverageStateFilter } from "./views/PipelineCoverage";
 
 const locationTitle = (location: Location) => {
   if (location.kind === "view")
@@ -66,6 +68,15 @@ const topbarTitle = (location: Location, fallback: string): string =>
   location.kind === "view" && !location.detail
     ? (location.view.navTitle ?? location.view.title)
     : fallback;
+
+const currentReturnPath = (location: Location): ViewPath | undefined => {
+  if (location.kind === "view") return locationPath(location);
+  if (location.kind === "glossary") return "glossary";
+  if (location.kind === "session") {
+    return readReturnViewPath() ?? undefined;
+  }
+  return undefined;
+};
 
 const topbarParent = (
   location: Location,
@@ -134,13 +145,16 @@ const pageTitleAction = (
     return linkTo("pipeline", "Open Health →");
   }
   if (location.kind === "session") {
-    const next = clampFiltersForView(activeFilters, "overview");
-    const href = viewHref("overview", next);
+    const returnView = readReturnViewPath();
+    const target: ViewPath = returnView ?? "overview";
+    const next = clampFiltersForView(activeFilters, target);
+    const href = viewHref(target, next);
     return (
       <HeadActionLink
         href={href}
         onOpen={() => {
           if (
+            !returnView &&
             window.history.length > 1 &&
             document.referrer.startsWith(window.location.origin)
           ) {
@@ -157,6 +171,25 @@ const pageTitleAction = (
   return undefined;
 };
 
+export function buildViewHref(
+  id: ViewPath,
+  filters: Filters,
+  currentLocation?: Location,
+  currentSearch?: string,
+): string {
+  const query = filterQuery(clampFiltersForView(filters, id));
+  const preservedState =
+    id === "pipeline/coverage" &&
+    currentLocation?.kind === "view" &&
+    locationPath(currentLocation) === "pipeline/coverage" &&
+    currentSearch !== undefined
+      ? readCoverageStateFilter(currentSearch)
+      : "";
+  if (!preservedState) return `/${id}?${query}`;
+  const separator = query ? "&" : "";
+  return `/${id}?${query}${separator}state=${encodeURIComponent(preservedState)}`;
+}
+
 export default function App() {
   const { location, filters, navigate } = useRouting();
   const activeFilters = effectiveViewFilters(location, filters);
@@ -170,9 +203,14 @@ export default function App() {
   const heading = useRef<HTMLHeadingElement>(null);
 
   const viewHref = (id: ViewPath, next?: Filters) =>
-    `/${id}?${filterQuery(clampFiltersForView(next ?? activeFilters, id))}`;
+    buildViewHref(
+      id,
+      next ?? activeFilters,
+      location,
+      typeof window === "undefined" ? "" : window.location.search,
+    );
   const sessionHref = (harness: string, session: string) =>
-    `/session?${sessionQuery(activeFilters, harness, session)}`;
+    `/session?${sessionQuery(activeFilters, harness, session, currentReturnPath(location))}`;
 
   const title = locationTitle(location);
   useEffect(() => {
@@ -193,10 +231,19 @@ export default function App() {
       data.refresh();
       return;
     }
-    const next = { ...activeFilters, ...lastDays(activeFilters.range) };
+    const target = locationPath(location);
+    const next = clampFiltersForView(
+      { ...activeFilters, ...lastDays(activeFilters.range) },
+      target,
+    );
+    if (next.start === activeFilters.start && next.end === activeFilters.end) {
+      data.refresh();
+      return;
+    }
     data.reloadRegistry();
     data.reloadFacets();
-    navigate(viewHref(locationPath(location), next), next, true);
+    data.armCacheBust();
+    navigate(viewHref(target, next), next, true);
   };
   const harnesses = data.registry ? enabledHarnesses(data.registry) : [];
   const stale = isStaleHarness(data.registry, activeFilters.harness, harnesses);
@@ -279,6 +326,7 @@ export default function App() {
               filters={activeFilters}
               harnesses={harnesses}
               facets={data.facets}
+              facetsError={data.facetsError}
               custom={custom}
               setCustom={setCustom}
               setRange={setRange}

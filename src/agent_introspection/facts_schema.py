@@ -5,7 +5,12 @@ from datetime import datetime, timedelta
 
 from agent_introspection import command_shape, project_buckets
 from agent_introspection.facts_http import sql_string
-from agent_introspection.facts_registry import DATABASE, _sql, registry_harnesses
+from agent_introspection.facts_registry import (
+    DATABASE,
+    _sql,
+    canonical_service_sql,
+    registry_harnesses,
+)
 
 
 @dataclass(frozen=True)
@@ -247,7 +252,12 @@ def render_select(select_file: str, window: str) -> str:
     if "{" + "command_shape}" in select:
         select = command_shape.fill(select, {"command_shape": command_shape_sql().rstrip("\n")})
     services = ", ".join(map(sql_string, registry_harnesses()))
-    return command_shape.fill(select, {"services": services, "window": window})
+    values = {
+        "services": services,
+        "window": window,
+        "canonical_log_service": canonical_service_sql("resource.`service.name`::String"),
+    }
+    return command_shape.fill(select, values)
 
 
 def loader_ddl(loader: Loader) -> str:
@@ -318,7 +328,11 @@ def snapshot_statements(snapshot: Snapshot) -> list[str]:
 
 
 def render_view_sql(views_file: str) -> str:
-    return command_shape.fill(_sql(views_file), project_buckets.sql_parts())
+    values = {
+        **project_buckets.sql_parts(),
+        "canonical_prompt_harness": canonical_service_sql("harness"),
+    }
+    return command_shape.fill(_sql(views_file), values)
 
 
 def view_file_statements(views_file: str) -> list[str]:

@@ -36,10 +36,15 @@ def fake_machine_access(
         posted.append((request.full_url, cast(bytes, request.data)))
         return CannedResponse(b"{}")
 
+    def open_local(url: str) -> CannedResponse:
+        if "/api/registry" in url:
+            return CannedResponse(b'{"signals":[],"harnesses":[]}')
+        return CannedResponse(b"Ok.\n")
+
     network = doctor.Network(
         connect=lambda _host, _port: contextlib.nullcontext(),
         urlopen=urlopen,
-        open_local=lambda _url: CannedResponse(b"Ok.\n"),
+        open_local=open_local,
     )
     machine = MachineAccess(
         network=network,

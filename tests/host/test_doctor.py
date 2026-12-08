@@ -643,28 +643,59 @@ def test_the_command_wires_the_probes_that_touch_this_machine(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize(
-    ("status", "port_open", "expected"),
+    ("status", "http_response", "expected", "expected_state"),
     [
-        ({"installed": False, "loaded": False}, False, "off"),
-        ({"installed": True, "loaded": False}, False, "warn"),
-        ({"installed": True, "loaded": True}, False, "warn"),
-        ({"installed": True, "loaded": True}, True, "pass"),
+        ({"installed": False, "loaded": False}, (200, b""), "off", None),
+        ({"installed": True, "loaded": False}, (200, b""), "warn", None),
+        ({"installed": True, "loaded": True}, None, "warn", "unreachable"),
+        (
+            {"installed": True, "loaded": True},
+            (503, b'{"error":"ClickHouse down"}'),
+            "warn",
+            "backend_error",
+        ),
+        (
+            {"installed": True, "loaded": True},
+            (200, b"<html>not dashboard</html>"),
+            "warn",
+            "non_dashboard",
+        ),
+        (
+            {"installed": True, "loaded": True},
+            (200, b'{"signals":[],"harnesses":[]}'),
+            "pass",
+            None,
+        ),
     ],
 )
 def test_doctor_checks_the_dashboard_service_and_its_port(
-    machine: Machine, status: dict[str, bool], port_open: bool, expected: str
+    machine: Machine,
+    status: dict[str, bool],
+    http_response: tuple[int, bytes] | None,
+    expected: str,
+    expected_state: str | None,
 ) -> None:
+    def http_get(url: str) -> tuple[int, bytes]:
+        if "/api/registry" in url:
+            if http_response is None:
+                raise ConnectionRefusedError
+            return http_response
+        return 200, b"Ok.\n"
+
     probes = replace(
         machine.probes,
         dashboard_status=lambda: status,
-        tcp_open=lambda _host, port: port_open or port != 4173,
+        http_get=http_get,
     )
 
     service = one(machine.report(probes), "dashboard_service")
 
     assert service["status"] == expected
+    if expected_state is not None:
+        assert service["readiness_state"] == expected_state
     if expected != "pass":
-        assert "agent-introspection dashboard install --repo <checkout>" in service["fix"]
+        assert "dashboard install --repo <checkout>" in service["fix"]
+        assert f"--config {machine.config.resolve()}" in service["fix"]
 
 
 def test_an_additional_machine_checks_the_host_collector_and_leaves_signoz_to_the_host(
@@ -791,7 +822,7 @@ def test_without_a_hooks_endpoint_records_go_to_the_hosts_logs_url(
         (
             {"scheduler": None, "platform": "darwin"},
             {"spool_sync": "info"},
-            "run `agent-introspection spool sync` every minute",
+            "run `agent-introspection --config ",
         ),
     ],
 )
@@ -983,7 +1014,8 @@ def test_doctor_daily_anchor_rollups_fails_when_empty_or_missing_with_snapshot_r
     )
     assert missing["status"] == "fail"
     assert "introspection.daily_anchor_rollups is missing or unreadable" in missing["detail"]
-    assert "agent-introspection facts install" in missing["fix"]
+    assert "facts install" in missing["fix"]
+    assert f"--config {machine.config.resolve()}" in missing["fix"]
 
     not_installed = _rollup_doctor(
         machine,
@@ -1005,3 +1037,36 @@ def test_doctor_daily_anchor_rollups_fails_when_empty_or_missing_with_snapshot_r
     )
     assert unreachable["status"] == "info"
     assert "ClickHouse is unreachable" in unreachable["detail"]
+
+
+def test_doctor_fails_when_facts_store_tables_or_refreshers_are_missing(machine: Machine) -> None:
+    base_run = machine.run_sql()
+
+    def empty_facts_store(sql: str) -> str:
+        if "FROM system.tables WHERE database = 'introspection'" in sql:
+            return ""
+        return base_run(sql)
+
+    report = machine.report(replace(machine.probes, connect=lambda _cfg: empty_facts_store))
+    assert report["passed"] is False
+    fs = one(report, "facts_store")
+    assert fs["status"] == "fail"
+    assert "spans" in fs["missing_tables"]
+    assert "load_hook_events" in fs["missing_refreshers"]
+    assert f"--config {machine.config.resolve()}" in fs["fix"]
+    assert "facts install" in fs["fix"]
+
+
+def test_host_collector_http_uses_scheme_default_ports(machine: Machine) -> None:
+    machine.config.write_text(
+        machine.config.read_text() + '[signoz]\notlp_endpoint = "https://localhost"\n'
+    )
+    dialled: list[tuple[str, int]] = []
+
+    def tcp_open(host: str, port: int) -> bool:
+        dialled.append((host, port))
+        return True
+
+    result = machine.report(replace(machine.probes, tcp_open=tcp_open))
+    assert ("localhost", 443) in dialled
+    assert one(result, "collector_http")["detail"] == "OTLP/HTTP localhost:443 accepts connections"

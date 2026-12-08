@@ -116,6 +116,7 @@ _SMOKE_FLAG = rf"^(?:{_TEST_PROGRAMS})(?: |.* )--smoke(?: |$)"
 _GATE_NAMES = r"(?:run-)?(?:ci|gates?|quality-gates?|check-all)(?:\.\w+)?"
 GATE_PATTERNS = (
     rf"^{_GATE_NAMES}(?: |$)",
+    r"^run\.sh (?:--[a-z0-9-]+ )*(?:--tier[ =](?:ci|commit)|hook)(?: |$)",
     r"^(?:pre-commit|lefthook|husky)(?: |$)",
     rf"^python[0-9.]* (?:\S*/)?{_GATE_NAMES}(?: |$)",
     r"^(?:(?:npm|bun|pnpm) run|yarn(?: run)?) "
@@ -131,6 +132,7 @@ KIND_RULES: tuple[Rule, ...] = (
             rf"^(?:{_TEST_PROGRAMS})(?: |$)",
             r"^(?:bun|cargo|go|dotnet|swift|mix) test(?: |$)",
             _alias(r"test|tests|unit|test:unit|test:\S*unit\S*"),
+            r"^run\.sh t1(?: |$)",
         ),
         rf"{_PYTEST_INTEGRATION}|{_PYTEST_E2E}|{_SMOKE_FLAG}",
     ),
@@ -176,6 +178,7 @@ KIND_RULES: tuple[Rule, ...] = (
             r"^cargo (?:clippy|fmt)(?: |$)",
             r"^go vet(?: |$)",
             _alias(r"lint|format|fmt|lint:\S+|format:\S+|style"),
+            r"^run\.sh static(?: |$)",
         ),
         "",
     ),
@@ -185,6 +188,7 @@ KIND_RULES: tuple[Rule, ...] = (
             r"^(?:tsc|mypy|pyright|basedpyright|flow)(?: |$)",
             r"^cargo check(?: |$)",
             _alias(r"typecheck|types|check-types|tsc"),
+            r"^run\.sh static(?: |$)",
         ),
         "",
     ),

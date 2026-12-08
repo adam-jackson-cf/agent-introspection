@@ -14,6 +14,11 @@ from datetime import UTC, datetime
 from typing import Any, Final, TypeGuard
 
 from agent_introspection import facts
+from agent_introspection.facts_registry import (
+    canonical_service_name,
+    canonical_service_sql,
+    service_names_with_aliases,
+)
 
 JEV_PINNED_MODEL = "typesafe/jev-1.13-20260917"
 JEV_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
@@ -560,13 +565,35 @@ def decide(
         raise DecisionError("unexpected_answers", latency_ms) from exc
 
 
-PENDING_QUERY = """
-SELECT p.harness AS harness, p.prompt_key AS prompt_key, p.session_id AS session_id,
-    p.prompt_id AS prompt_id, p.ts AS ts, p.prompt AS prompt,
-    toUInt32(coalesce(l.attempts, 0)) AS attempts
-FROM (
-    SELECT
-        resource.`service.name`::String AS harness,
+_ATTEMPT_KEY_SEP: Final = "#attempt:"
+_RAW_LOG_SERVICE_EXPR: Final = "resource.`service.name`::String"
+
+
+def attempt_prompt_key(
+    prompt_key: str,
+    classifier_version: int = CLASSIFIER_VERSION,
+    question_version: str = QUESTION_VERSION,
+) -> str:
+    return f"{prompt_key}{_ATTEMPT_KEY_SEP}v{classifier_version}:{question_version}"
+
+
+def _service_match_sql(expr: str, canonical_names: Sequence[str]) -> str:
+    names = service_names_with_aliases(canonical_names)
+    if len(names) == 1:
+        return f"{expr} = {facts.sql_string(names[0])}"
+    return f"{expr} IN ({', '.join(map(facts.sql_string, names))})"
+
+
+def _prompt_source_sql() -> str:
+    canonical_harness = canonical_service_sql(_RAW_LOG_SERVICE_EXPR)
+    claude_match = _service_match_sql(_RAW_LOG_SERVICE_EXPR, ("claude-code",))
+    codex_match = _service_match_sql(
+        _RAW_LOG_SERVICE_EXPR, ("codex-app-server", "codex_cli_rs", "codex_exec")
+    )
+    omp_match = _service_match_sql(_RAW_LOG_SERVICE_EXPR, ("oh-my-pi",))
+    agy_match = _service_match_sql(_RAW_LOG_SERVICE_EXPR, ("antigravity-cli",))
+    return f"""    SELECT
+        {canonical_harness} AS harness,
         id AS prompt_key,
         multiIf(
             startsWith(harness, 'codex'), attributes_string['conversation.id'],
@@ -577,83 +604,67 @@ FROM (
         toString(fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC')) AS ts,
         attributes_string['prompt'] AS prompt
     FROM signoz_logs.distributed_logs_v2
-    WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL {days} DAY)) * 1000000000
+    WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL {{days}} DAY)) * 1000000000
         AND (
-            (resource.`service.name`::String = 'claude-code'
+            ({claude_match}
                 AND attributes_string['event.name'] = 'user_prompt')
-            OR (resource.`service.name`::String
-                    IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
+            OR ({codex_match}
                 AND attributes_string['event.name'] = 'codex.user_prompt')
-            OR (resource.`service.name`::String = 'oh-my-pi'
+            OR ({omp_match}
                 AND attributes_string['event.name'] = 'omp.user_prompt')
-            OR (resource.`service.name`::String = 'antigravity-cli'
+            OR ({agy_match}
                 AND attributes_string['event.name'] = 'agy.user_prompt')
         )
         AND attributes_string['prompt'] != ''
-        AND NOT match(attributes_string['prompt'], '^[\\[<]?REDACTED[\\]>]?$')
-) AS p
-LEFT JOIN (
-    SELECT prompt_key, max(attempts) AS attempts, max(status = 'labelled') AS done
-    FROM {database}.prompt_labels FINAL GROUP BY prompt_key
-) AS l ON l.prompt_key = p.prompt_key
-WHERE coalesce(l.done, 0) = 0 AND coalesce(l.attempts, 0) < {max_attempts}
-ORDER BY p.ts DESC
-LIMIT {limit}
-FORMAT JSONEachRow
-"""
+        AND NOT match(attributes_string['prompt'], '^[\\[<]?REDACTED[\\]>]?$')"""
 
 
-RELABEL_QUERY = """
+def _build_query_template(*, relabel: bool, retry_failed: bool = False) -> str:
+    source_sql = _prompt_source_sql()
+    attempt_sep = facts.sql_string(_ATTEMPT_KEY_SEP)
+    if relabel:
+        rubric_pred = "classifier_version >= {min_version} AND question_version = {current_qv}"
+        done_expr = f"max(status = 'labelled' AND {rubric_pred})"
+    else:
+        rubric_pred = (
+            f"classifier_version = {CLASSIFIER_VERSION} "
+            f"AND question_version = {facts.sql_string(QUESTION_VERSION)}"
+        )
+        done_expr = "max(status = 'labelled')"
+    attempt_filter = (
+        "(coalesce(l.attempts, 0) < {max_attempts} OR coalesce(l.last_request_failed, 0) = 1)"
+        if retry_failed
+        else "coalesce(l.attempts, 0) < {max_attempts}"
+    )
+    return f"""
 SELECT p.harness AS harness, p.prompt_key AS prompt_key, p.session_id AS session_id,
     p.prompt_id AS prompt_id, p.ts AS ts, p.prompt AS prompt,
     toUInt32(coalesce(l.attempts, 0)) AS attempts
 FROM (
-    SELECT
-        resource.`service.name`::String AS harness,
-        id AS prompt_key,
-        multiIf(
-            startsWith(harness, 'codex'), attributes_string['conversation.id'],
-            harness = 'antigravity-cli', attributes_string['gen_ai.conversation.id'],
-            attributes_string['session.id']
-        ) AS session_id,
-        attributes_string['prompt.id'] AS prompt_id,
-        toString(fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC')) AS ts,
-        attributes_string['prompt'] AS prompt
-    FROM signoz_logs.distributed_logs_v2
-    WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL {days} DAY)) * 1000000000
-        AND (
-            (resource.`service.name`::String = 'claude-code'
-                AND attributes_string['event.name'] = 'user_prompt')
-            OR (resource.`service.name`::String
-                    IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
-                AND attributes_string['event.name'] = 'codex.user_prompt')
-            OR (resource.`service.name`::String = 'oh-my-pi'
-                AND attributes_string['event.name'] = 'omp.user_prompt')
-            OR (resource.`service.name`::String = 'antigravity-cli'
-                AND attributes_string['event.name'] = 'agy.user_prompt')
-        )
-        AND attributes_string['prompt'] != ''
-        AND NOT match(attributes_string['prompt'], '^[\\[<]?REDACTED[\\]>]?$')
+{source_sql}
 ) AS p
 LEFT JOIN (
     SELECT
-        prompt_key,
-        maxIf(
-            attempts,
-            classifier_version >= {min_version} AND question_version = {current_qv}
-        ) AS attempts,
-        max(
-            status = 'labelled'
-            AND classifier_version >= {min_version}
-            AND question_version = {current_qv}
-        ) AS done
-    FROM {database}.prompt_labels FINAL GROUP BY prompt_key
-) AS l ON l.prompt_key = p.prompt_key
-WHERE coalesce(l.done, 0) = 0 AND coalesce(l.attempts, 0) < {max_attempts}
+        splitByString({attempt_sep}, prompt_key)[1] AS base_prompt_key,
+        maxIf(attempts, {rubric_pred}) AS attempts,
+        {done_expr} AS done,
+        argMaxIf(
+            reason,
+            classified_at,
+            status != 'labelled' AND {rubric_pred}
+        ) = 'request_failed' AS last_request_failed
+    FROM {{database}}.prompt_labels FINAL
+    GROUP BY base_prompt_key
+) AS l ON l.base_prompt_key = p.prompt_key
+WHERE coalesce(l.done, 0) = 0 AND {attempt_filter}
 ORDER BY p.ts DESC
-LIMIT {limit}
+LIMIT {{limit}}
 FORMAT JSONEachRow
 """
+
+
+PENDING_QUERY = _build_query_template(relabel=False)
+RELABEL_QUERY = _build_query_template(relabel=True)
 
 _PROMPT_LABELS_STRUCTURE: Final = (
     "harness String, session_id String, prompt_key String, prompt_id String, "
@@ -710,16 +721,23 @@ def _insert_prompt_labels(rows: list[dict[str, Any]]) -> list[str]:
 
 
 def _pending_query(
-    days: int, limit: int, relabel_below_version: int | None, *, relabel: bool = False
+    days: int,
+    limit: int,
+    relabel_below_version: int | None,
+    *,
+    relabel: bool = False,
+    retry_failed: bool = False,
 ) -> str:
-    if not relabel and relabel_below_version is None:
-        return PENDING_QUERY.format(
+    is_relabel = relabel or relabel_below_version is not None
+    template = _build_query_template(relabel=is_relabel, retry_failed=retry_failed)
+    if not is_relabel:
+        return template.format(
             days=int(days), limit=int(limit), database=facts.DATABASE, max_attempts=MAX_ATTEMPTS
         )
     min_version = (
         CLASSIFIER_VERSION if relabel_below_version is None else int(relabel_below_version)
     )
-    return RELABEL_QUERY.format(
+    return template.format(
         days=int(days),
         limit=int(limit),
         database=facts.DATABASE,
@@ -729,29 +747,40 @@ def _pending_query(
     )
 
 
-def _row(
+def _row(  # noqa: PLR0913
     prompt: dict[str, Any],
     key: str,
     post: Poster,
     *,
     clock: Clock = time.monotonic,
+    is_relabel: bool = False,
+    retry_failed: bool = False,
 ) -> dict[str, Any]:
+    harness = canonical_service_name(str(prompt["harness"]))
+    prior_attempts = int(prompt["attempts"])
+    attempts = (
+        1 if (retry_failed and prior_attempts >= MAX_ATTEMPTS) else min(255, prior_attempts + 1)
+    )
     base = {
-        "harness": prompt["harness"],
+        "harness": harness,
         "session_id": prompt["session_id"],
         "prompt_key": prompt["prompt_key"],
         "prompt_id": prompt["prompt_id"],
         "ts": prompt["ts"],
         "prompt_length": len(prompt["prompt"]),
-        "attempts": int(prompt["attempts"]) + 1,
+        "attempts": attempts,
         "classified_at": datetime.now(UTC).isoformat(),
     }
     try:
-        labels = decide(prompt["harness"], prompt["prompt"], key, post, clock=clock)
+        labels = decide(harness, prompt["prompt"], key, post, clock=clock)
     except DecisionError as exc:
+        failed_key = (
+            attempt_prompt_key(prompt["prompt_key"]) if is_relabel else prompt["prompt_key"]
+        )
+        failed_status = "relabel_failed" if is_relabel else "failed"
         return (
             base
-            | {"status": "failed", "reason": exc.reason}
+            | {"prompt_key": failed_key, "status": failed_status, "reason": exc.reason}
             | UNLABELLED
             | {"latency_ms": exc.latency_ms}
         )
@@ -767,19 +796,28 @@ def run(  # noqa: PLR0913
     post: Poster = http_poster,
     relabel_below_version: int | None = None,
     relabel: bool = False,
+    retry_failed: bool = False,
 ) -> dict[str, Any]:
-    query = _pending_query(days, limit, relabel_below_version, relabel=relabel)
+    is_relabel = relabel or relabel_below_version is not None
+    query = _pending_query(
+        days, limit, relabel_below_version, relabel=relabel, retry_failed=retry_failed
+    )
     prompts = [json.loads(line) for line in run_sql(query).splitlines() if line]
     if not prompts:
         return {"pending": 0, "labelled": 0, "failed": 0, "cost_usd": 0.0}
     secret = key()
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        rows = list(pool.map(lambda prompt: _row(prompt, secret, post), prompts))
+        rows = list(
+            pool.map(
+                lambda prompt: _row(
+                    prompt, secret, post, is_relabel=is_relabel, retry_failed=retry_failed
+                ),
+                prompts,
+            )
+        )
     labelled = [row for row in rows if row["status"] == "labelled"]
-    is_relabel = relabel or relabel_below_version is not None
-    to_insert = labelled if is_relabel else rows
-    if to_insert:
-        run_sql(";\n".join(_insert_prompt_labels(to_insert)))
+    if rows:
+        run_sql(";\n".join(_insert_prompt_labels(rows)))
     return {
         "pending": len(prompts),
         "labelled": len(labelled),

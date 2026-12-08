@@ -452,3 +452,33 @@ def test_prior_window_historical_spike_does_not_override_resolved_recent_window(
     res_recent = trends.classify_trend(pts_recent)
     assert res_recent["trend_state"] == "episodic_spike"
     assert res_recent["priority_route"] == "incident_guard"
+
+
+def test_active_days_window_respects_as_of_cutoff_without_future_leakage() -> None:
+    # 30 calm days (0.05) from Oct 1..Oct 30, followed by 14 bad days (0.80) from Oct 31..Nov 13.
+    rates = [0.05] * 30 + [0.80] * 14
+    pts = _make_daily_series("2026-10-01", rates, tasks_per_day=20)
+
+    # Retrospective evaluation as_of=2026-10-30 MUST NOT see Oct 31..Nov 13.
+    recent_win, prior_win = trends.select_active_day_windows(
+        pts, recent_days=14, prior_days=42, as_of=dt.date(2026, 10, 30)
+    )
+    assert max(str(p["date"]) for p in recent_win) == "2026-10-30"
+    assert len(recent_win) == 14
+    assert len(prior_win) == 16
+
+    retro = trends.classify_trend(
+        pts,
+        window_mode="active_days",
+        recent_days=14,
+        prior_days=42,
+        as_of=dt.date(2026, 10, 30),
+    )
+    assert retro["trend_state"] == "persistent_flat"
+    assert retro["recent_rate"] == pytest.approx(0.05)
+    assert retro["active_days"] == 30
+
+    # Without as_of, the post-Oct-30 regression IS detected.
+    current = trends.classify_trend(pts, window_mode="active_days", recent_days=14, prior_days=42)
+    assert current["trend_state"] == "worsening_emerging"
+    assert current["recent_rate"] == pytest.approx(0.80)
