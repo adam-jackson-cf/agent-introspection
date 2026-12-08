@@ -36,8 +36,8 @@ import {
   maybe,
   num,
   plain,
+  shortUuid7,
   TREND_STATE_MARKS,
-  windowModeLabel,
 } from "./format";
 import { PanelContext, type Column, type Series } from "./charts";
 import { clampFiltersForView } from "./app-state";
@@ -426,6 +426,50 @@ function PanelBody(props: {
   return props.children;
 }
 
+function showOwnContributorRow(
+  band: Band | null,
+  chips: ReturnType<typeof panelChips>,
+  parts: boolean,
+  hideContributors: boolean,
+): boolean {
+  const sharedRow =
+    band !== null && sameChips(chips, band.chips) && parts === band.neutral;
+  return !hideContributors && chips.length > 0 && !sharedRow;
+}
+
+function PanelHead({
+  title,
+  subtitle,
+  infoExtra,
+  shown,
+}: {
+  title: string;
+  subtitle?: string | undefined;
+  infoExtra?: ReactNode;
+  shown: string[];
+}) {
+  return (
+    <header className="panel-head">
+      <div>
+        <h3>{title}</h3>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      <InfoPopover label={`Definition of ${title}`}>
+        {infoExtra && <div className="info-extra">{infoExtra}</div>}
+        <InfoNote signals={shown} />
+      </InfoPopover>
+    </header>
+  );
+}
+
+const hasKeyStripChild = (children: ReactNode): boolean =>
+  Children.toArray(children).some((child) => {
+    if (!isValidElement<{ children?: ReactNode }>(child)) return false;
+    if (child.type === KeyStrip) return true;
+    if (child.type === Fragment) return hasKeyStripChild(child.props.children);
+    return false;
+  });
+
 export function Panel({
   title,
   subtitle,
@@ -433,14 +477,22 @@ export function Panel({
   source,
   span = 6,
   id,
+  zone,
+  dataQ,
+  hideContributors = false,
+  infoExtra,
   children,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   signals: string[];
   source?: string | string[] | undefined;
   span?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 12;
-  id?: string;
+  id?: string | undefined;
+  zone?: string | undefined;
+  dataQ?: string | undefined;
+  hideContributors?: boolean;
+  infoExtra?: ReactNode;
   children: ReactNode;
 }) {
   const context = useView();
@@ -452,26 +504,29 @@ export function Panel({
   const chips = panelChips(context, shown);
   const failed = failedSources(context.errors, source);
   const unavailable = unavailableCoverage(context.coverage, source);
-  const sharedRow =
-    band !== null && sameChips(chips, band.chips) && parts === band.neutral;
-  const ownRow = chips.length > 0 && !sharedRow;
+  const ownRow = showOwnContributorRow(band, chips, parts, hideContributors);
+  const hasKeyStrip = hasKeyStripChild(children);
   return (
-    <article className="panel" data-span={span} id={id}>
-      <header className="panel-head">
-        <div>
-          <h3>{title}</h3>
-          {subtitle && <p>{subtitle}</p>}
-        </div>
-        <InfoPopover label={`Definition of ${title}`}>
-          <InfoNote signals={shown} />
-        </InfoPopover>
-      </header>
+    <article
+      className="panel"
+      data-span={span}
+      data-zone={zone}
+      data-q={dataQ}
+      id={id}
+    >
+      <PanelHead
+        title={title}
+        subtitle={subtitle}
+        infoExtra={infoExtra}
+        shown={shown}
+      />
       {ownRow && <Contributors signals={shown} neutral={parts} />}
       <div className="panel-body">
         <PanelContext.Provider
           value={{
             label: title,
             harnessChips: chips.length > 0 && !parts,
+            hasKeyStrip,
             reportSeries,
           }}
         >
@@ -490,6 +545,43 @@ export function Panel({
   );
 }
 
+function KpiBody({
+  value,
+  detail,
+  muted,
+  resolvedTrend,
+  children,
+}: {
+  value: string;
+  detail?: string | undefined;
+  muted: boolean;
+  resolvedTrend: ReturnType<typeof toTrendState> | null;
+  children?: ReactNode;
+}) {
+  const hasValue = value !== "" || resolvedTrend !== null;
+  if (!hasValue && !detail && !children) return null;
+  return (
+    <div className="kpi">
+      {hasValue && (
+        <strong className={muted ? "muted-rate" : undefined}>
+          {resolvedTrend && (
+            <span
+              className={`kpi-trend-dot trend-${resolvedTrend}`}
+              data-state={resolvedTrend}
+              aria-hidden="true"
+            >
+              {TREND_STATE_MARKS[resolvedTrend]}
+            </span>
+          )}
+          {value}
+        </strong>
+      )}
+      {detail && <span className="kpi-detail">{detail}</span>}
+      {children}
+    </div>
+  );
+}
+
 export function Kpi({
   title,
   value,
@@ -498,6 +590,9 @@ export function Kpi({
   source,
   n,
   span = 3,
+  dataQ,
+  infoExtra,
+  trendState,
   children,
 }: {
   title: string;
@@ -507,17 +602,32 @@ export function Kpi({
   source?: string | string[];
   n?: number;
   span?: 1 | 2 | 3 | 4;
+  dataQ?: string;
+  infoExtra?: ReactNode;
+  trendState?: string;
   children?: ReactNode;
 }) {
   const { minRateN } = useView();
   const muted = n !== undefined && isMutedRate(n, minRateN);
+  const resolvedTrend = trendState ? toTrendState(trendState) : null;
   return (
-    <Panel title={title} signals={signals} source={source} span={span}>
-      <div className="kpi">
-        <strong className={muted ? "muted-rate" : undefined}>{value}</strong>
-        {detail && <span>{detail}</span>}
+    <Panel
+      title={title}
+      signals={signals}
+      source={source}
+      span={span}
+      dataQ={dataQ}
+      hideContributors
+      infoExtra={infoExtra}
+    >
+      <KpiBody
+        value={value}
+        detail={detail}
+        muted={muted}
+        resolvedTrend={resolvedTrend}
+      >
         {children}
-      </div>
+      </KpiBody>
     </Panel>
   );
 }
@@ -537,17 +647,39 @@ const bandSignals = (
       : [];
   });
 
+function SectionHead({
+  title,
+  keySlot,
+}: {
+  title?: string | undefined;
+  keySlot?: ReactNode;
+}) {
+  if (!title && !keySlot) return null;
+  return (
+    <div className="section-head">
+      {title && <h2>{title}</h2>}
+      {keySlot}
+    </div>
+  );
+}
+
 export function Section({
   title,
   columns,
   zone,
+  dataQ,
   strip = false,
+  hideContributors = false,
+  keySlot,
   children,
 }: {
-  title: string;
-  columns?: 4 | 5 | 6;
-  zone?: "primary" | "detail";
+  title?: string;
+  columns?: 3 | 4 | 5 | 6;
+  zone?: string;
+  dataQ?: string;
   strip?: boolean;
+  hideContributors?: boolean;
+  keySlot?: ReactNode;
   children: ReactNode;
 }) {
   const context = useView();
@@ -557,6 +689,8 @@ export function Section({
   const union = [...new Set(panels.flat())];
   const chips = panelChips(context, union);
   const shared =
+    !strip &&
+    !hideContributors &&
     chips.length > 0 &&
     panels.some((signals) => sameChips(panelChips(context, signals), chips));
   const [partPanels, setPartPanels] = useState<ReadonlySet<string>>(new Set());
@@ -571,20 +705,141 @@ export function Section({
   }, []);
   const neutral = partPanels.size > 0;
   return (
-    <section className="view-section" data-zone={zone} data-q={title}>
-      <h2>{title}</h2>
+    <section className="view-section" data-zone={zone} data-q={dataQ ?? title}>
+      <SectionHead title={title} keySlot={keySlot} />
       {shared && <Contributors signals={union} neutral={neutral} />}
       <BandContext.Provider
         value={shared ? { chips, neutral, reportParts } : null}
       >
         <div
-          className={strip ? "grid grid-strip" : "grid"}
+          className={strip ? "grid grid-strip strip-grid" : "grid"}
           data-columns={columns}
         >
           {children}
         </div>
       </BandContext.Provider>
     </section>
+  );
+}
+
+export function CopyIdButton({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="copy-id"
+      aria-label={`Copy full identifier ${value}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        navigator.clipboard?.writeText(value).catch(() => undefined);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+export function HeadContext({
+  rows,
+  dataQ,
+}: {
+  rows: readonly { label: string; value: ReactNode }[];
+  dataQ?: string;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <dl className="head-context" data-zone="head" data-q={dataQ}>
+      {rows.map((row) => (
+        <div key={row.label} className="head-context-row">
+          <dt>{row.label}</dt>
+          <dd>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+type KeyStripItem = {
+  glyph?: string;
+  swatch?: string;
+  dashed?: boolean;
+  hollow?: boolean;
+  label: string;
+  state?: string;
+};
+
+function KeyStripSymbol({ item }: { item: KeyStripItem }) {
+  if (item.glyph) {
+    return (
+      <b
+        className="key-glyph"
+        style={item.swatch ? { color: item.swatch } : undefined}
+        aria-hidden="true"
+      >
+        {item.glyph}
+      </b>
+    );
+  }
+  if (item.hollow) {
+    return (
+      <i
+        className="key-hollow-dot"
+        style={item.swatch ? { borderColor: item.swatch } : undefined}
+        aria-hidden="true"
+      />
+    );
+  }
+  if (!item.swatch) return null;
+  return (
+    <i
+      className={item.dashed ? "key-swatch dashed" : "key-swatch"}
+      style={
+        item.dashed ? { borderColor: item.swatch } : { background: item.swatch }
+      }
+      aria-hidden="true"
+    />
+  );
+}
+
+export function KeyStrip({ items }: { items: readonly KeyStripItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="panel-key" aria-label="Visual key">
+      {items.map((item) => (
+        <li key={item.label} data-state={item.state}>
+          <KeyStripSymbol item={item} />
+          <span>{item.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function FoldSection({
+  summary,
+  count,
+  defaultOpen = false,
+  dataQ,
+  children,
+}: {
+  summary: string;
+  count?: number;
+  defaultOpen?: boolean;
+  dataQ?: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className="l2-fold" open={defaultOpen || undefined} data-q={dataQ}>
+      <summary>
+        <span>{summary}</span>
+        {count !== undefined && (
+          <span className="fold-count">{fmtCount(count)} rows</span>
+        )}
+      </summary>
+      <div className="l2-fold-body">{children}</div>
+    </details>
   );
 }
 
@@ -629,19 +884,28 @@ export function HarnessName({ value }: { value: unknown }) {
 export function SessionLink({
   harness,
   session,
+  showCopy = false,
   children,
 }: {
   harness: unknown;
   session: unknown;
+  showCopy?: boolean;
   children?: ReactNode;
 }) {
   const { sessionHref } = useView();
   const id = String(session ?? "");
   if (id === "") return <span>—</span>;
   return (
-    <a className="session-link" href={sessionHref(String(harness), id)}>
-      {children ?? `${id.slice(0, 8)}…`}
-    </a>
+    <span className="session-link-wrap" data-kind="id">
+      <a
+        className="session-link"
+        href={sessionHref(String(harness), id)}
+        title={`Inspect session ${id}`}
+      >
+        {children ?? `Inspect ${shortUuid7(id)}`}
+      </a>
+      {showCopy && <CopyIdButton value={id} />}
+    </span>
   );
 }
 
@@ -682,17 +946,17 @@ export function ViewLink({
 
 const VERDICT_TONE_BADGE: Record<VerdictTone, { mark: string; label: string }> =
   {
-    worsening: { mark: "↑", label: "Worsening" },
+    worsening: { mark: "▼", label: "Worsening" },
     episodic: { mark: "▲", label: "Episodic spike" },
-    improving: { mark: "✓", label: "Improving" },
-    flat: { mark: "→", label: "Steady" },
+    improving: { mark: "↑", label: "Improving" },
+    flat: { mark: "=", label: "Persistent (flat)" },
     insufficient: { mark: "○", label: "Insufficient history" },
   };
 
 export function TrendBadge({ state }: { state: unknown }) {
   const resolved = toTrendState(state);
   return (
-    <span className={`trend-chip trend-${resolved}`}>
+    <span className={`trend-chip trend-${resolved}`} data-state={resolved}>
       <b aria-hidden="true">{TREND_STATE_MARKS[resolved]}</b>
       {TREND_STATE_LABELS[resolved]}
     </span>
@@ -707,47 +971,89 @@ const toVerdictTone = (value: unknown): VerdictTone => {
 export const verdictFromData = (data: Record<string, Row[]>): Row | undefined =>
   data["verdict"]?.[0];
 
-function verdictMetaParts(
+function verdictFacts(
   verdict: ViewVerdict | OverviewVerdict | Row,
-): string[] {
-  const parts: string[] = [];
+  tone: VerdictTone,
+): { label: string; value: string }[] {
+  const facts: { label: string; value: string }[] = [];
   const buckets = maybe(verdict["buckets_total"]);
   const ratio = maybe(verdict["rate_ratio"]);
-  if (buckets !== null) parts.push(`${fmtCount(buckets)} buckets`);
-  else if (ratio !== null) parts.push(fmtRatio(ratio));
-  parts.push(
-    `${fmtCount(num(verdict["tasks"]))} tasks`,
-    `${fmtCount(num(verdict["active_days"]))} active days`,
-    windowModeLabel(verdict["window_mode"] ?? "calendar"),
+  const isSteady =
+    verdict["trend_state"] === "persistent_flat" || tone === "flat";
+  if (buckets !== null) {
+    facts.push({ label: "Buckets", value: fmtCount(buckets) });
+  } else if (ratio !== null) {
+    const belowGate = isSteady && (ratio >= 1.25 || ratio <= 0.8);
+    facts.push({
+      label: "Ratio",
+      value: belowGate
+        ? `${fmtRatio(ratio)} (below gate threshold)`
+        : fmtRatio(ratio),
+    });
+  }
+  facts.push(
+    {
+      label: "Comparator tasks (14d+42d)",
+      value: fmtCount(num(verdict["tasks"])),
+    },
+    {
+      label: "Comparator active days",
+      value: fmtCount(num(verdict["active_days"])),
+    },
   );
-  return parts;
+  return facts;
 }
 
 export function VerdictBanner({
   verdict,
+  dataQ,
+  infoExtra,
 }: {
   verdict: ViewVerdict | OverviewVerdict | Row | null | undefined;
+  dataQ?: string;
+  infoExtra?: ReactNode;
 }) {
   const headline = String(verdict?.["headline"] ?? "").trim();
   if (!verdict || headline === "") return null;
   const tone = toVerdictTone(verdict["tone"]);
   const badge = VERDICT_TONE_BADGE[tone];
+  const facts = verdictFacts(verdict, tone);
   return (
     <div
       className={`verdict-banner verdict-${tone}`}
-      data-zone="primary"
+      data-zone="head"
+      data-q={dataQ}
+      data-state={tone}
       role="status"
     >
       <div className="verdict-main">
-        <span className="verdict-badge">
+        <span className="verdict-badge" data-state={tone}>
           <b aria-hidden="true">{badge.mark}</b>
           {badge.label}
         </span>
         <p className="verdict-headline">{headline}</p>
       </div>
-      <span className="verdict-meta">
-        {verdictMetaParts(verdict).join(" · ")}
-      </span>
+      <div className="verdict-aside">
+        <dl className="verdict-facts">
+          {facts.map((fact) => (
+            <div key={fact.label} className="verdict-fact">
+              <dt>{fact.label}</dt>
+              <dd>{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+        <InfoPopover label="How trend verdicts are gated">
+          <div className="verdict-gate-note">
+            <p>
+              Trend verdicts require an active-day history floor and a minimum
+              effect-size shift between the recent and prior halves of the
+              window before classifying as Improving or Worsening; otherwise
+              they report Persistent (flat) or Insufficient history.
+            </p>
+            {infoExtra}
+          </div>
+        </InfoPopover>
+      </div>
     </div>
   );
 }

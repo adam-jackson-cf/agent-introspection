@@ -824,7 +824,9 @@ describe("pipeline calculations come from the server", () => {
     )!;
     expect(freshnessSql).toContain("'receiving_stream'");
     const decisionsSql = sent.find((sql) => sql.includes("AS p50_latency_ms"))!;
-    expect(decisionsSql).toContain("FROM introspection.prompt_labels FINAL");
+    expect(decisionsSql).toContain(
+      "FROM introspection.prompt_labels AS pl FINAL",
+    );
     expect(decisionsSql).toContain("{harness:String}");
     expect(decisionsSql).toContain("v2_rows");
     expect(decisionsSql).toContain("question_versions");

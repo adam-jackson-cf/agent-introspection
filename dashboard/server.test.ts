@@ -1016,16 +1016,26 @@ describe("dashboard v2 filters, facets, and views", () => {
       ),
     ).toBe(true);
 
-    // 4. Instruction fully before horizon: no snapshot datasets, so no coverage notice
+    // 4. Instruction fully before horizon: loads_by_kind and top_targets scope via task_diagnostics_snapshot,
+    // so coverage reports unavailable snapshot_horizon for those two datasets while rollups still run
     const instrOld = await run(
       `view=instruction&start=${oldStart}&end=${oldEnd}&harness=`,
     );
-    expect(instrOld.body.coverage).toBeUndefined();
+    expect(instrOld.body.coverage).toMatchObject({
+      source: "task_diagnostics_snapshot",
+      horizonDays: 90,
+      state: "unavailable",
+      reason: "snapshot_horizon",
+      scope: "datasets",
+      datasets: ["loads_by_kind", "top_targets"],
+    });
     expect(
       instrOld.seen.some((sql) =>
         sql.includes("FROM introspection.daily_anchor_rollups AS r FINAL"),
       ),
     ).toBe(true);
+    expect(instrOld.body.data["loads_by_kind"]).toEqual([]);
+    expect(instrOld.body.data["top_targets"]).toEqual([]);
 
     // 5. Friction straddling the 90d horizon: snapshot_horizon partial coverage for task_diagnostics_snapshot datasets
     const frictionPartial = await run(

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Filters, ViewPath } from "./contracts";
 import { useAppData, useRouting } from "./app-data";
+import { isPlainClick } from "./components";
 import {
   CoverageNotice,
   FilterBar,
@@ -45,6 +46,106 @@ const isCustomRange = (location: Location, filters: Filters): boolean =>
     location.kind === "view" ? presetsForView(location.view.id) : undefined,
   ) === "Custom range";
 
+const isStaleHarness = (
+  registry: ReturnType<typeof useAppData>["registry"],
+  harness: Filters["harness"],
+  harnesses: string[],
+): boolean =>
+  registry !== null && harness !== "" && !harnesses.includes(harness);
+
+const stageHasSidebar = (stage: ReturnType<typeof stageOfLocation>): boolean =>
+  stage.views.length + (stage.includesGlossary ? 1 : 0) > 1;
+
+const topbarParent = (
+  location: Location,
+  activeFilters: Filters,
+  viewHref: (id: ViewPath, next?: Filters) => string,
+  navigate: (url: string, next: Filters, replace?: boolean) => void,
+) => {
+  if (location.kind !== "view" || !location.detail) return undefined;
+  return {
+    title: location.view.title,
+    href: viewHref(location.view.id),
+    onOpen: () => {
+      const next = clampFiltersForView(activeFilters, location.view.id);
+      navigate(viewHref(location.view.id, next), next);
+    },
+  };
+};
+
+function HeadActionLink(props: {
+  href: string;
+  onOpen: () => void;
+  children: string;
+}) {
+  return (
+    <a
+      className="head-action-link"
+      href={props.href}
+      onClick={(event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        props.onOpen();
+      }}
+    >
+      {props.children}
+    </a>
+  );
+}
+
+const pageTitleAction = (
+  location: Location,
+  stage: ReturnType<typeof stageOfLocation>,
+  activeFilters: Filters,
+  viewHref: (id: ViewPath, next?: Filters) => string,
+  navigate: (url: string, next: Filters, replace?: boolean) => void,
+): ReactNode => {
+  const linkTo = (target: ViewPath, label: string) => {
+    const next = clampFiltersForView(activeFilters, target);
+    const href = viewHref(target, next);
+    return (
+      <HeadActionLink href={href} onOpen={() => navigate(href, next)}>
+        {label}
+      </HeadActionLink>
+    );
+  };
+  if (location.kind === "view") {
+    if (location.view.id === "overview")
+      return linkTo("pipeline", "Open Pipeline →");
+    if (stage.id === "themes") return linkTo("glossary", "Open Glossary →");
+    if (location.view.id === "pipeline") {
+      return location.detail
+        ? linkTo("pipeline", "Back to Pipeline →")
+        : linkTo("pipeline/coverage", "Open Coverage grid →");
+    }
+  }
+  if (location.kind === "glossary") {
+    return linkTo("pipeline", "Open Pipeline →");
+  }
+  if (location.kind === "session") {
+    const next = clampFiltersForView(activeFilters, "overview");
+    const href = viewHref("overview", next);
+    return (
+      <HeadActionLink
+        href={href}
+        onOpen={() => {
+          if (
+            window.history.length > 1 &&
+            document.referrer.startsWith(window.location.origin)
+          ) {
+            window.history.back();
+            return;
+          }
+          navigate(href, next);
+        }}
+      >
+        Back →
+      </HeadActionLink>
+    );
+  }
+  return undefined;
+};
+
 export default function App() {
   const { location, filters, navigate } = useRouting();
   const activeFilters = effectiveViewFilters(location, filters);
@@ -87,10 +188,7 @@ export default function App() {
     navigate(viewHref(locationPath(location), next), next, true);
   };
   const harnesses = data.registry ? enabledHarnesses(data.registry) : [];
-  const stale =
-    data.registry !== null &&
-    activeFilters.harness !== "" &&
-    !harnesses.includes(activeFilters.harness);
+  const stale = isStaleHarness(data.registry, activeFilters.harness, harnesses);
   useEffect(() => {
     if (location.kind !== "view") return;
     if (activeFilters !== filters) {
@@ -124,33 +222,30 @@ export default function App() {
     />
   );
   const stage = stageOfLocation(location);
+  const showSidebar = stageHasSidebar(stage);
   const { viewResponse, sessionResponse } = data;
+  const parent = topbarParent(location, activeFilters, viewHref, navigate);
+  const titleAction = pageTitleAction(
+    location,
+    stage,
+    activeFilters,
+    viewHref,
+    navigate,
+  );
 
   return (
-    <div className="app">
+    <div className={showSidebar ? "app" : "app no-sidebar"}>
       <a className="skip" href="#content">
         Skip to content
       </a>
-      <Sidebar nav={nav} />
+      {showSidebar && <Sidebar nav={nav} />}
       <main className="main">
         <Topbar
           stageTitle={stage.title}
           title={title}
-          parent={
-            location.kind === "view" && location.detail
-              ? {
-                  title: location.view.title,
-                  href: viewHref(location.view.id),
-                  onOpen: () => {
-                    const next = clampFiltersForView(
-                      activeFilters,
-                      location.view.id,
-                    );
-                    navigate(viewHref(location.view.id, next), next);
-                  },
-                }
-              : undefined
-          }
+          showBrand={!showSidebar}
+          showMobileNav={showSidebar}
+          parent={parent}
           stages={stages}
           nav={nav}
           onRefresh={refresh}
@@ -165,6 +260,7 @@ export default function App() {
             failure={data.failure}
             viewResponse={viewResponse}
             sessionResponse={sessionResponse}
+            titleAction={titleAction}
           />
           {location.kind === "view" && (
             <FilterBar

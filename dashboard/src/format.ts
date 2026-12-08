@@ -5,6 +5,7 @@ import {
   type BucketClass,
   type CorrectionKind,
   type ErrorCategory,
+  type Filters,
   type FrictionTarget,
   type HandoffIntent,
   type OutcomeState,
@@ -22,6 +23,13 @@ export const HARNESS_COLOR = Object.fromEntries(
   HARNESSES.map((harness, index) => [harness, HARNESS_TOKENS[index]]),
 ) as Record<Harness, string>;
 export const SERIES = [...PART_TOKENS];
+
+/** Categorical data-series tokens (blue, teal, violet) separated from semantic states (G14/D09). */
+export const CHART_SERIES = [
+  "var(--color-cat-1)",
+  "var(--color-cat-3)",
+  "var(--color-cat-10)",
+] as const;
 
 export const EFFORT_ORDER = [
   "low",
@@ -124,12 +132,79 @@ export const lookupLabel = (
 };
 
 export const TREND_STATE_MARKS: Record<TrendState, string> = {
-  improving_resolved: "✓",
-  improving_partial: "↓",
-  persistent_flat: "→",
-  worsening_emerging: "↑",
+  improving_resolved: "↑",
+  improving_partial: "↗",
+  persistent_flat: "=",
+  worsening_emerging: "▼",
   episodic_spike: "▲",
   insufficient_history: "○",
+};
+
+export const TOOL_NAME_LABELS: Record<string, string> = {
+  exec_command: "Shell command",
+  write_stdin: "Terminal input",
+  bash: "Shell bash",
+  edit: "File edit",
+  edit_file: "File edit",
+  read: "File read",
+  read_file: "File read",
+  write: "File write",
+  write_file: "File write",
+  grep: "Content search",
+  grep_search: "Content search",
+  find: "File find",
+  find_by_name: "File find",
+  glob: "File glob",
+  apply_patch: "Patch apply",
+  update_plan: "Plan update",
+  call_mcp_tool: "MCP tool call",
+  run_command: "Shell command",
+  command_status: "Command status",
+  send_command_input: "Terminal input",
+  js: "JS REPL",
+  web_search: "Web search",
+  search_web: "Web search",
+  fetch: "Web fetch",
+  view_image: "Image inspect",
+  list_dir: "List directory",
+  delete_file: "File delete",
+  multi_tool_use: "Parallel tools",
+  task: "Subagent task",
+  agent: "Subagent task",
+  invoke_subagent: "Subagent task",
+  todo_write: "Todo update",
+  ask_question: "User question",
+  cua_repl: "Computer-use REPL",
+  node_repl: "Node.js REPL",
+  "agent-rails_agent-rails": "Agent Rails",
+  agent_rails_agent_rails: "Agent Rails",
+};
+
+const formatMcpPart = (part: string): string => {
+  if (part in TOOL_NAME_LABELS) return TOOL_NAME_LABELS[part]!;
+  const normalized = part.replaceAll("-", "_");
+  if (normalized in TOOL_NAME_LABELS) return TOOL_NAME_LABELS[normalized]!;
+  return sentenceCase(part.replaceAll("-", " "));
+};
+
+export const toolNameLabel = (value: unknown): string => {
+  const raw = String(value ?? "").trim();
+  if (raw === "") return "—";
+  if (raw in TOOL_NAME_LABELS) return TOOL_NAME_LABELS[raw]!;
+  const normalized = raw.replaceAll("-", "_");
+  if (normalized in TOOL_NAME_LABELS) return TOOL_NAME_LABELS[normalized]!;
+  if (raw.startsWith("mcp__")) {
+    const parts = raw.slice(5).split("__").filter(Boolean);
+    return parts.map(formatMcpPart).join(" · ");
+  }
+  return sentenceCase(raw.replaceAll("-", " "));
+};
+
+export const shortUuid7 = (value: unknown): string => {
+  const raw = String(value ?? "").trim();
+  if (raw === "") return "—";
+  if (raw.length <= 10) return raw;
+  return `${raw.slice(0, 4)}…${raw.slice(-4)}`;
 };
 
 export const BUCKET_CLASS_LABELS: Record<BucketClass, string> = {
@@ -173,7 +248,7 @@ export const ERROR_CATEGORY_LABELS: Record<ErrorCategory, string> = {
   permission_sandbox: "Permission or sandbox",
   env_missing: "Missing environment",
   path_not_found: "Path not found",
-  timeout_oom: "Timeout or OOM",
+  timeout_oom: "Timeout or out of memory",
   mcp_or_web: "MCP or web",
   runtime_or_syntax: "Runtime or syntax",
   cli_usage: "CLI usage",
@@ -303,7 +378,7 @@ export const jevJudgmentLabel = (value: unknown): string =>
 export const JEV_PRIMITIVE_LABELS: Record<"choice" | "noul" | "score", string> =
   {
     choice: "Choice",
-    noul: "Binary (noul)",
+    noul: "Binary",
     score: "Score",
   };
 export const jevPrimitiveLabel = (value: unknown): string =>
@@ -386,3 +461,42 @@ export const shortTime = (value: unknown) =>
   typeof value === "string" ? value.slice(0, 16).replace("T", " ") : "—";
 
 export const plain = (text: string): string => text.replaceAll("`", "");
+
+export const plural = (
+  n: number,
+  singular: string,
+  pluralForm = `${singular}s`,
+): string => `${fmtCount(n)} ${Math.abs(n) === 1 ? singular : pluralForm}`;
+
+const RANGE_DAY_MS = 86_400_000;
+
+export function formatUtcRange(
+  filters: Pick<Filters, "start" | "end" | "range">,
+): string {
+  const startMs = Date.parse(filters.start);
+  const endMs = Date.parse(filters.end);
+  if (
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(endMs) ||
+    endMs <= startMs
+  ) {
+    return `${filters.start.slice(0, 10)}..${filters.end.slice(0, 10)} UTC`;
+  }
+  const startDayMs = Math.floor(startMs / RANGE_DAY_MS) * RANGE_DAY_MS;
+  const endDayMs =
+    Math.floor(Math.max(startMs, endMs - 1) / RANGE_DAY_MS) * RANGE_DAY_MS;
+  const startDay = new Date(startDayMs).toISOString().slice(0, 10);
+  const endDay = new Date(endDayMs).toISOString().slice(0, 10);
+  const utcDays = Math.max(
+    1,
+    Math.round((endDayMs - startDayMs) / RANGE_DAY_MS) + 1,
+  );
+  if (
+    filters.range !== undefined &&
+    filters.range > 0 &&
+    utcDays === filters.range + 1
+  ) {
+    return `${startDay}..${endDay} UTC (${filters.range}d + today = ${utcDays} UTC dates)`;
+  }
+  return `${startDay}..${endDay} UTC (${plural(utcDays, "UTC date")})`;
+}

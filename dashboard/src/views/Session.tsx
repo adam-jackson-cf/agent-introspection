@@ -1,47 +1,128 @@
+import { useMemo, useState } from "react";
 import { DataTable, type Column } from "../charts";
 import type { Row, SessionResponse } from "../contracts";
-import { HarnessName, Section, ViewLink } from "../components";
+import {
+  CopyIdButton,
+  HarnessName,
+  HeadContext,
+  KeyStrip,
+  Panel,
+  Section,
+  ViewLink,
+} from "../components";
 import {
   bucketClassLabel,
-  correctionKindLabel,
   effortLabel,
   errorCategoryLabel,
   fmtCount,
   fmtFlag,
-  fmtProbabilityFlag,
   fmtSeconds,
   fmtUsd,
   frictionTargetLabel,
+  humanLabel,
   maybe,
   num,
   orDash,
   outcomeLabel,
   regimeLabel,
   sentenceCase,
+  shortTime,
+  shortUuid7,
   taskTypeLabel,
+  toolNameLabel,
   verifyDepthLabel,
 } from "../format";
 
-const correctedCell = (row: Row): string =>
-  num(row["corrected_next"]) === 1 && row["correction_kind"]
-    ? `Yes (${correctionKindLabel(row["correction_kind"])})`
-    : fmtFlag(row["corrected_next"]);
+const sessionRows = (data: SessionResponse["data"], key: string): Row[] =>
+  data[key] ?? [];
+
+const headOrRowCount = (
+  head: Row | undefined,
+  key: string,
+  rows: Row[],
+): number => num(head?.[key]) || rows.length;
 
 const headCounts = (data: SessionResponse["data"]) => {
-  const head = data["head_counts"]?.[0];
+  const head = sessionRows(data, "head_counts")[0];
   return {
-    taskTotal: num(head?.["tasks"]),
-    callTotal: num(head?.["calls"]),
-    signalTotal: num(head?.["signals"]),
+    taskTotal: headOrRowCount(head, "tasks", sessionRows(data, "tasks")),
+    callTotal: headOrRowCount(head, "calls", sessionRows(data, "calls")),
+    signalTotal: headOrRowCount(head, "signals", sessionRows(data, "signals")),
     failed: num(head?.["failed"]),
   };
 };
 
-const TASK_COLUMNS: Column[] = [
+type OutcomeVisual = {
+  glyph: string;
+  swatch: string;
+};
+
+const CRITICAL_OUTCOMES = new Set([
+  "abandoned_red_verify",
+  "errored",
+  "ended_on_failed_tool",
+  "corrected_frustrated",
+  "interrupted",
+]);
+
+const AMBER_OUTCOMES = new Set(["steered", "corrected", "frustrated"]);
+
+const HEALTHY_OUTCOMES = new Set(["clean_accepted", "accepted"]);
+
+const OUTCOME_KEY_GLOSS: Record<string, string> = {
+  clean_accepted: "ended accepted without rework",
+  accepted: "ended accepted",
+  steered: "user redirected mid-turn",
+  corrected: "follow-up prompt corrected output",
+  corrected_frustrated: "follow-up correction with frustration",
+  abandoned_red_verify: "ended after failed verification",
+  ended_on_failed_tool: "ended on a failed tool call",
+  errored: "aborted on error",
+  interrupted: "stopped by user",
+  frustrated: "user signaled frustration",
+  continued: "follow-up continued task",
+  censored: "session ended before follow-up",
+};
+
+const outcomeVisual = (rawOutcome: unknown): OutcomeVisual => {
+  const key = String(rawOutcome ?? "");
+  if (CRITICAL_OUTCOMES.has(key)) {
+    return {
+      glyph: "■",
+      swatch: "var(--color-status-stray-unexplained)",
+    };
+  }
+  if (AMBER_OUTCOMES.has(key)) {
+    return {
+      glyph: "◐",
+      swatch: "var(--color-status-stray-explained)",
+    };
+  }
+  if (HEALTHY_OUTCOMES.has(key)) {
+    return {
+      glyph: "●",
+      swatch: "var(--color-status-healthy)",
+    };
+  }
+  return {
+    glyph: "○",
+    swatch: "var(--color-muted)",
+  };
+};
+
+const formatTurnStarted = (value: unknown, multiDay: boolean): string => {
+  const raw = String(value ?? "");
+  if (raw === "") return "—";
+  if (multiDay) return `${raw.slice(0, 19).replace("T", " ")} UTC`;
+  return `${raw.slice(11, 19)} UTC`;
+};
+
+const TURN_DIAGNOSTICS_COLUMNS: Column[] = [
   {
-    key: "started",
-    label: "Started (UTC)",
-    render: (row) => String(row["started"]).slice(0, 19),
+    key: "turn_number",
+    label: "Turn",
+    numeric: true,
+    render: (row) => fmtCount(num(row["turn_number"])),
   },
   {
     key: "project_bucket",
@@ -67,57 +148,28 @@ const TASK_COLUMNS: Column[] = [
     render: (row) => taskTypeLabel(row["task_type"]),
   },
   {
-    key: "duration_seconds",
-    label: "Duration",
-    numeric: true,
-    render: (row) => fmtSeconds(maybe(row["duration_seconds"])),
-  },
-  {
-    key: "verify_depth",
-    label: "Verify depth",
-    render: (row) => verifyDepthLabel(row["verify_depth"]),
-  },
-  {
     key: "behavioral_regime",
     label: "Regime",
+    title:
+      "Mutually exclusive workflow pattern for the turn (e.g. Verified clean edit, Cache cliff, Abandoned red verify)",
     render: (row) => regimeLabel(row["behavioral_regime"]),
-  },
-  {
-    key: "outcome_state",
-    label: "Outcome",
-    render: (row) => outcomeLabel(row["outcome_state"]),
-  },
-  {
-    key: "is_structural_clean",
-    label: "Structural clean",
-    render: (row) => fmtFlag(row["is_structural_clean"]),
   },
   {
     key: "friction_target_next",
     label: "Friction target",
-    render: (row) => frictionTargetLabel(row["friction_target_next"]),
+    title:
+      "Follow-up friction attribution: Assistant, Environment/tooling, External/user, None, or blank when no follow-up label applies",
+    render: (row) => {
+      const raw = String(row["friction_target_next"] ?? "").trim();
+      return raw === "" ? "" : frictionTargetLabel(raw);
+    },
   },
   {
-    key: "proactive_gap_next",
-    label: "Proactive gap",
-    render: (row) => fmtProbabilityFlag(row["proactive_gap_next"]),
-  },
-  {
-    key: "corrected_next",
-    label: "Corrected next",
-    render: (row) => correctedCell(row),
-  },
-  {
-    key: "cost_usd",
-    label: "Spend",
-    numeric: true,
-    render: (row) => fmtUsd(maybe(row["cost_usd"])),
-  },
-  {
-    key: "subagent_cost_usd",
-    label: "Subagent spend",
-    numeric: true,
-    render: (row) => fmtUsd(maybe(row["subagent_cost_usd"])),
+    key: "is_structural_clean",
+    label: "Structural clean",
+    title:
+      "Outcome-free provenance and timing hygiene check (Yes = genuine interactive turn; ignores tool errors and verification outcomes)",
+    render: (row) => fmtFlag(row["is_structural_clean"]),
   },
 ];
 
@@ -128,28 +180,33 @@ const USAGE_COLUMNS: Column[] = [
     label: "Effort",
     render: (row) => effortLabel(row["effort"]),
   },
-  { key: "operations", label: "Operations", numeric: true },
+  {
+    key: "operations",
+    label: "Usage events",
+    numeric: true,
+    render: (row) => fmtCount(num(row["operations"])),
+  },
   {
     key: "input",
-    label: "Input",
+    label: "Input tokens",
     numeric: true,
     render: (row) => fmtCount(num(row["input"])),
   },
   {
     key: "cached",
-    label: "Cached",
+    label: "Cached input",
     numeric: true,
     render: (row) => fmtCount(num(row["cached"])),
   },
   {
     key: "output",
-    label: "Output",
+    label: "Output tokens",
     numeric: true,
     render: (row) => fmtCount(num(row["output"])),
   },
   {
     key: "reasoning",
-    label: "Reasoning",
+    label: "Reasoning tokens",
     numeric: true,
     render: (row) => fmtCount(maybe(row["reasoning"])),
   },
@@ -166,12 +223,23 @@ const MODEL_CALL_COLUMNS: Column[] = [
     label: "Error",
     render: (row) => sentenceCase(String(row["error_class"] ?? "")),
   },
-  { key: "n", label: "Calls", numeric: true },
+  {
+    key: "n",
+    label: "Calls",
+    numeric: true,
+    render: (row) => fmtCount(num(row["n"])),
+  },
   {
     key: "ttft_p50",
-    label: "TTFT P50",
+    label: "Median time to first token",
     numeric: true,
     render: (row) => fmtSeconds(maybe(row["ttft_p50"])),
+  },
+  {
+    key: "p50",
+    label: "Median call duration",
+    numeric: true,
+    render: (row) => fmtSeconds(maybe(row["p50"])),
   },
 ];
 
@@ -179,9 +247,13 @@ const TOOL_CALL_COLUMNS: Column[] = [
   {
     key: "at",
     label: "At (UTC)",
-    render: (row) => String(row["at"]).slice(0, 19),
+    render: (row) => String(row["at"] ?? "").slice(0, 19),
   },
-  { key: "tool", label: "Tool" },
+  {
+    key: "tool",
+    label: "Tool",
+    render: (row) => toolNameLabel(row["tool"]),
+  },
   {
     key: "outcome",
     label: "Outcome",
@@ -214,95 +286,507 @@ const SIGNAL_COLUMNS: Column[] = [
   {
     key: "at",
     label: "At (UTC)",
-    render: (row) => String(row["at"]).slice(0, 19),
+    render: (row) => String(row["at"] ?? "").slice(0, 19),
   },
   {
     key: "signal",
     label: "Signal",
-    render: (row) => sentenceCase(String(row["signal"] ?? "")),
+    render: (row) => humanLabel(row["signal"]),
   },
   {
     key: "detail",
     label: "Detail",
-    render: (row) => sentenceCase(String(row["detail"] ?? "")),
+    render: (row) => humanLabel(row["detail"]),
   },
   {
     key: "source",
     label: "Source",
     render: (row) => sentenceCase(String(row["source"] ?? "")),
   },
-  { key: "tool", label: "Tool", render: (row) => orDash(row["tool"]) },
+  {
+    key: "tool",
+    label: "Tool",
+    render: (row) => (row["tool"] ? toolNameLabel(row["tool"]) : "—"),
+  },
 ];
+
+const rowInTurnWindow = (
+  timestamp: unknown,
+  tasks: Row[],
+  turnIndex: number,
+): boolean => {
+  const ts = String(timestamp ?? "").slice(0, 19);
+  const start = String(tasks[turnIndex]?.["started"] ?? "").slice(0, 19);
+  if (!ts || !start) return false;
+  const nextStart = String(tasks[turnIndex + 1]?.["started"] ?? "").slice(
+    0,
+    19,
+  );
+  return ts >= start && (!nextStart || ts < nextStart);
+};
+
+const matchesSelectedTurn = (
+  row: Row,
+  idKey: "task_id" | "turn_id",
+  tasks: Row[],
+  selectedTurn: number | null,
+): boolean => {
+  if (selectedTurn === null) return true;
+  const task = tasks[selectedTurn];
+  if (!task) return true;
+  const selectedTaskId = String(task["task_id"] ?? "");
+  const rowTaskId = String(row[idKey] ?? "");
+  if (selectedTaskId && rowTaskId) return rowTaskId === selectedTaskId;
+  return rowInTurnWindow(row["at"], tasks, selectedTurn);
+};
+
+const matchesCallFilters = (
+  call: Row,
+  outcomeFilter: string,
+  tasks: Row[],
+  selectedTurn: number | null,
+): boolean => {
+  if (outcomeFilter && String(call["outcome"] ?? "") !== outcomeFilter) {
+    return false;
+  }
+  return matchesSelectedTurn(call, "task_id", tasks, selectedTurn);
+};
+
+function TurnTrajectoryStrip({
+  tasks,
+  multiDay,
+  selectedTurn,
+  onSelectTurn,
+}: {
+  tasks: Row[];
+  multiDay: boolean;
+  selectedTurn: number | null;
+  onSelectTurn: (turn: number | null) => void;
+}) {
+  if (tasks.length === 0) {
+    return (
+      <p className="empty">
+        No tasks in this session (usage without a task boundary, or a slash
+        command).
+      </p>
+    );
+  }
+  return (
+    <div className="turn-strip" role="group" aria-label="Ordered session turns">
+      {tasks.map((task, idx) => {
+        const vis = outcomeVisual(task["outcome_state"]);
+        const isSelected = selectedTurn === idx;
+        return (
+          <div key={String(task["task_id"] ?? idx)} className="turn-node-wrap">
+            <button
+              type="button"
+              className={`turn-node${isSelected ? " selected" : ""}`}
+              aria-pressed={isSelected}
+              onClick={() => onSelectTurn(isSelected ? null : idx)}
+            >
+              <span
+                className="turn-node-title"
+                style={{
+                  paddingBottom: "4px",
+                  borderBottom: "1px solid var(--color-rule)",
+                }}
+              >
+                Turn {idx + 1}
+              </span>
+              <dl className="turn-node-dl">
+                <dt>Started</dt>
+                <dd>{formatTurnStarted(task["started"], multiDay)}</dd>
+                <dt>Duration</dt>
+                <dd>{fmtSeconds(maybe(task["duration_seconds"]))}</dd>
+                <dt>Outcome</dt>
+                <dd>
+                  <span style={{ color: vis.swatch }} aria-hidden="true">
+                    {vis.glyph}
+                  </span>{" "}
+                  {outcomeLabel(task["outcome_state"])}
+                </dd>
+                <dt>Verification</dt>
+                <dd>{verifyDepthLabel(task["verify_depth"])}</dd>
+                <dt>Tool calls</dt>
+                <dd>{fmtCount(num(task["tool_calls"]))}</dd>
+                <dt>Failed tool calls</dt>
+                <dd>{fmtCount(num(task["failed_tool_calls"]))}</dd>
+                <dt>Spend</dt>
+                <dd>{fmtUsd(maybe(task["cost_usd"]))} USD</dd>
+              </dl>
+            </button>
+            {idx < tasks.length - 1 && (
+              <span className="turn-arrow" aria-hidden="true">
+                →
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const formatFirstStarted = (tasks: Row[]): string =>
+  tasks[0]?.["started"] ? `${shortTime(tasks[0]["started"])} UTC` : "—";
 
 export function Session({ response }: { response: SessionResponse }) {
   const { data } = response;
-  const tasks = data["tasks"] ?? [];
-  const calls = data["calls"] ?? [];
+  const tasks = sessionRows(data, "tasks");
+  const calls = sessionRows(data, "calls");
+  const signals = sessionRows(data, "signals");
   const { taskTotal, callTotal, signalTotal, failed } = headCounts(data);
+
+  const [selectedTurn, setSelectedTurn] = useState<number | null>(null);
+  const [callOutcomeFilter, setCallOutcomeFilter] = useState<string>("");
+
+  const multiDay = useMemo(() => {
+    const days = new Set(
+      tasks
+        .map((task) => String(task["started"] ?? "").slice(0, 10))
+        .filter(Boolean),
+    );
+    return days.size > 1;
+  }, [tasks]);
+
+  const outcomeKeyItems = useMemo(() => {
+    const seen = new Map<
+      string,
+      { glyph: string; swatch: string; label: string }
+    >();
+    for (const task of tasks) {
+      const raw = String(task["outcome_state"] ?? "");
+      if (!raw || seen.has(raw)) continue;
+      const vis = outcomeVisual(raw);
+      const gloss = OUTCOME_KEY_GLOSS[raw];
+      const base = outcomeLabel(raw);
+      seen.set(raw, {
+        glyph: vis.glyph,
+        swatch: vis.swatch,
+        label: gloss ? `${base} (${gloss})` : base,
+      });
+    }
+    return [...seen.values()];
+  }, [tasks]);
+
+  const diagnosticRows = useMemo(
+    () =>
+      tasks.map((task, idx) => ({
+        ...task,
+        turn_number: idx + 1,
+      })),
+    [tasks],
+  );
+
+  const filteredDiagnostics = useMemo(
+    () =>
+      selectedTurn === null
+        ? diagnosticRows
+        : diagnosticRows.filter((_, idx) => idx === selectedTurn),
+    [diagnosticRows, selectedTurn],
+  );
+
+  const callOutcomes = useMemo(
+    () =>
+      [
+        ...new Set(
+          calls
+            .map((row) => String(row["outcome"] ?? ""))
+            .filter((val) => val !== ""),
+        ),
+      ].toSorted(),
+    [calls],
+  );
+
+  const filteredCalls = useMemo(
+    () =>
+      calls.filter((call) =>
+        matchesCallFilters(call, callOutcomeFilter, tasks, selectedTurn),
+      ),
+    [calls, callOutcomeFilter, selectedTurn, tasks],
+  );
+
+  const filteredSignals = useMemo(
+    () =>
+      signals.filter((sig) =>
+        matchesSelectedTurn(sig, "turn_id", tasks, selectedTurn),
+      ),
+    [signals, selectedTurn, tasks],
+  );
+
+  const firstStarted = formatFirstStarted(tasks);
+  const turnSelectValue = selectedTurn === null ? "" : String(selectedTurn);
+  const handleTurnSelect = (value: string) =>
+    setSelectedTurn(value === "" ? null : Number(value));
+
+  const toolCallsCountLabel =
+    callTotal > calls.length
+      ? `First ${fmtCount(calls.length)} of ${fmtCount(callTotal)} loaded (turn filter covers loaded calls)`
+      : null;
+  const signalsCountLabel =
+    signalTotal > signals.length
+      ? `First ${fmtCount(signals.length)} of ${fmtCount(signalTotal)} loaded (turn filter covers loaded signals)`
+      : null;
+
   return (
     <>
-      <div className="session-head">
-        <HarnessName value={response.harness} />
-        <code>{response.session}</code>
-        <span>
-          {taskTotal} tasks · {callTotal} tool calls · {failed} failed
-        </span>
-      </div>
-      <Section title="Tasks">
-        <article className="panel" data-span={12}>
-          <div className="panel-body">
-            <DataTable
-              columns={TASK_COLUMNS}
-              rows={tasks}
-              empty="No tasks in this session (usage without a task boundary, or a slash command)."
-            />
-          </div>
-        </article>
+      <HeadContext
+        dataQ="Q29"
+        rows={[
+          { label: "Harness", value: <HarnessName value={response.harness} /> },
+          {
+            label: "Session",
+            value: (
+              <span className="session-link-wrap" data-kind="id">
+                <code>{shortUuid7(response.session)}</code>
+                <CopyIdButton value={response.session} />
+              </span>
+            ),
+          },
+          { label: "Started", value: firstStarted },
+          { label: "Turns", value: fmtCount(taskTotal) },
+          { label: "Tool calls", value: fmtCount(callTotal) },
+          { label: "Failed tool calls", value: fmtCount(failed) },
+          { label: "User signals", value: fmtCount(signalTotal) },
+        ]}
+      />
+
+      <Section zone="lineage" dataQ="Q29" hideContributors>
+        <Panel
+          title="Turn trajectory"
+          subtitle="Select any turn to filter details below · Verification shows highest check tier after final edit (independent of Outcome)"
+          signals={[]}
+          span={12}
+          zone="lineage"
+          dataQ="Q29"
+          hideContributors
+          infoExtra={
+            <>
+              <p>
+                <strong>Outcome</strong> classifies how the user-prompt turn
+                ended across user signals, tool states, and prompt labels.
+              </p>
+              <p>
+                <strong>Verification</strong> shows the highest check tier
+                reached after the final source edit (independent of terminal
+                outcome, so a non-editing turn can be Clean accepted with No
+                verification).
+              </p>
+              <p>
+                <strong>Spend</strong> is attributed model token cost for the
+                turn in USD. <strong>User signals</strong> count interrupts,
+                steers, approvals, and sandbox events linked to turns.
+              </p>
+            </>
+          }
+        >
+          <KeyStrip items={outcomeKeyItems} />
+          <TurnTrajectoryStrip
+            tasks={tasks}
+            multiDay={multiDay}
+            selectedTurn={selectedTurn}
+            onSelectTurn={setSelectedTurn}
+          />
+          {selectedTurn !== null && (
+            <div className="inline-controls">
+              <span className="scope">
+                Filtering diagnostics, tool calls, and signals to Turn{" "}
+                {selectedTurn + 1}
+              </span>
+              <button
+                type="button"
+                className="refresh"
+                onClick={() => setSelectedTurn(null)}
+              >
+                Show all turns
+              </button>
+            </div>
+          )}
+        </Panel>
       </Section>
-      <Section title="Model usage and calls">
-        <article className="panel" data-span={7}>
-          <div className="panel-body">
-            <DataTable
-              columns={USAGE_COLUMNS}
-              rows={data["usage"] ?? []}
-              empty="No model usage in this session."
-            />
-          </div>
-        </article>
-        <article className="panel" data-span={5}>
-          <div className="panel-body">
-            <DataTable
-              columns={MODEL_CALL_COLUMNS}
-              rows={data["model_calls"] ?? []}
-              empty="No model calls in this session."
-            />
-          </div>
-        </article>
-      </Section>
-      <Section title="Tool calls">
-        <article className="panel" data-span={12}>
-          <div className="panel-body">
-            <DataTable
-              columns={TOOL_CALL_COLUMNS}
-              rows={calls}
-              total={callTotal}
-              empty="No tool calls in this session."
-            />
-            <ViewLink view="tools">Open Tools</ViewLink>
-          </div>
-        </article>
-      </Section>
-      <Section title="User and policy signals">
-        <article className="panel" data-span={12}>
-          <div className="panel-body">
-            <DataTable
-              columns={SIGNAL_COLUMNS}
-              rows={data["signals"] ?? []}
-              total={signalTotal}
-              empty="No interrupts, steers, approvals, or sandbox outcomes in this session."
-            />
-          </div>
-        </article>
+
+      <Section
+        title="Turn and call details"
+        zone="lookup"
+        dataQ="Q29"
+        hideContributors
+      >
+        <Panel
+          title="Turn diagnostics"
+          subtitle="Workflow pattern (Regime), follow-up friction attribution (blank if unlabelled), and outcome-free hygiene (Structural clean); Outcome and Verification are scored independently"
+          signals={[]}
+          span={12}
+          zone="lookup"
+          dataQ="Q29"
+          hideContributors
+          infoExtra={
+            <>
+              <p>
+                <strong>Outcome vs. Regime</strong>: Outcome records how a turn
+                ended (so a non-editing turn can be Clean accepted with No
+                verification), while <strong>Regime</strong> classifies its
+                mutually exclusive workflow pattern (such as Clean execution,
+                Verified clean edit, High context or cache cliff, or Abandoned
+                red verify).
+              </p>
+              <p>
+                <strong>Friction target</strong> attributes follow-up friction
+                (Assistant, Environment or tooling, External or user, None when
+                explicitly evaluated with no friction, or blank when no
+                follow-up label applies).
+              </p>
+              <p>
+                <strong>Structural clean</strong> is an outcome-free provenance
+                and timing hygiene check (Yes = genuine interactive turn rather
+                than synthetic or automated noise; it intentionally ignores tool
+                errors and verification outcomes).
+              </p>
+            </>
+          }
+        >
+          <DataTable
+            columns={TURN_DIAGNOSTICS_COLUMNS}
+            rows={filteredDiagnostics}
+            empty="No diagnostic turns in this session."
+            label="Turn diagnostics"
+          />
+        </Panel>
+
+        <Panel
+          title="Session-level summaries"
+          subtitle="Aggregated across the full session (not split by turn)"
+          signals={[]}
+          span={12}
+          zone="lookup"
+          dataQ="Q29"
+          hideContributors
+          infoExtra={
+            <>
+              <p>
+                <strong>Usage tokens</strong>: Cached input is a subset of Input
+                tokens; Reasoning tokens is a subset of Output tokens. Default
+                effort means no explicit reasoning-effort tier was reported.
+              </p>
+              <p>
+                <strong>Model call latencies</strong>: Median time to first
+                token and Median call duration are 50th-percentile (P50) values
+                across successful or errored model calls in each outcome row.
+              </p>
+            </>
+          }
+        >
+          <p className="scope">
+            Usage by model and effort (usage-event grain, separate from model
+            calls)
+          </p>
+          <DataTable
+            columns={USAGE_COLUMNS}
+            rows={sessionRows(data, "usage")}
+            empty="No model usage in this session."
+            label="Usage by model and effort"
+          />
+          <p className="scope">
+            Model calls by outcome (model-call grain; latencies are medians per
+            outcome row)
+          </p>
+          <DataTable
+            columns={MODEL_CALL_COLUMNS}
+            rows={sessionRows(data, "model_calls")}
+            empty="No model calls in this session."
+            label="Model calls by outcome"
+          />
+        </Panel>
+
+        <div style={{ gridColumn: "span 12" }} data-zone="lookup" data-q="Q29">
+          <details className="l2-fold" data-q="Q29">
+            <summary>
+              <span>Tool calls</span>
+              {toolCallsCountLabel && (
+                <span className="fold-count">{toolCallsCountLabel}</span>
+              )}
+            </summary>
+            <div className="l2-fold-body">
+              {callTotal > calls.length && (
+                <p className="scope">
+                  Showing first {fmtCount(calls.length)} of{" "}
+                  {fmtCount(callTotal)} tool calls (turn and outcome filters
+                  cover only the first {fmtCount(calls.length)} loaded calls).
+                </p>
+              )}
+              <div className="inline-controls">
+                <select
+                  aria-label="Filter tool calls by turn"
+                  value={turnSelectValue}
+                  onChange={(event) => handleTurnSelect(event.target.value)}
+                >
+                  <option value="">All turns</option>
+                  {tasks.map((_, idx) => (
+                    <option key={idx} value={String(idx)}>
+                      Turn {idx + 1}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Filter tool calls by outcome"
+                  value={callOutcomeFilter}
+                  onChange={(event) => setCallOutcomeFilter(event.target.value)}
+                >
+                  <option value="">All outcomes</option>
+                  {callOutcomes.map((outcome) => (
+                    <option key={outcome} value={outcome}>
+                      {sentenceCase(outcome)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <DataTable
+                columns={TOOL_CALL_COLUMNS}
+                rows={filteredCalls}
+                empty="No tool calls match the selected turn or outcome."
+                label="Tool calls"
+              />
+              <ViewLink view="tools">Open Tools</ViewLink>
+            </div>
+          </details>
+
+          <details className="l2-fold" data-q="Q29">
+            <summary>
+              <span>User signals</span>
+              {signalsCountLabel && (
+                <span className="fold-count">{signalsCountLabel}</span>
+              )}
+            </summary>
+            <div className="l2-fold-body">
+              {signalTotal > signals.length && (
+                <p className="scope">
+                  Showing first {fmtCount(signals.length)} of{" "}
+                  {fmtCount(signalTotal)} user signals (capped at{" "}
+                  {fmtCount(signals.length)}).
+                </p>
+              )}
+              <div className="inline-controls">
+                <select
+                  aria-label="Filter user signals by turn"
+                  value={turnSelectValue}
+                  onChange={(event) => handleTurnSelect(event.target.value)}
+                >
+                  <option value="">All turns</option>
+                  {tasks.map((_, idx) => (
+                    <option key={idx} value={String(idx)}>
+                      Turn {idx + 1}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <DataTable
+                columns={SIGNAL_COLUMNS}
+                rows={filteredSignals}
+                empty="No interrupts, steers, approvals, or sandbox outcomes match the selected turn."
+                label="User signals"
+              />
+            </div>
+          </details>
+        </div>
       </Section>
     </>
   );

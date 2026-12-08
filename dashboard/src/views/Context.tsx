@@ -1,16 +1,21 @@
 import {
   DailyChart,
   DataTable,
+  idleBridges,
   TableView,
+  TrackedBarList,
   type Column,
   type Series,
+  type TrackedBarRow,
 } from "../charts";
-import { type Row } from "../contracts";
+import { toTrendState, type Filters, type Row } from "../contracts";
 import {
+  FoldSection,
   HarnessName,
+  HeadContext,
+  KeyStrip,
   Kpi,
   Panel,
-  RateValue,
   rateSeriesColumns,
   Section,
   SessionLink,
@@ -20,25 +25,96 @@ import {
 } from "../components";
 import {
   allRow,
+  bucketClassLabel,
+  CHART_SERIES,
   fmtCount,
   fmtPct,
+  formatUtcRange,
+  harnessLabel,
   maybe,
   num,
   orDash,
-  SERIES,
-  shortTime,
+  plural,
 } from "../format";
 
+const DAY_MS = 86_400_000;
+
+function taskScopeLabel(filters: Filters): string {
+  if (filters.project_bucket) return `in ${filters.project_bucket}`;
+  if (filters.bucket_class) {
+    return `in ${bucketClassLabel(filters.bucket_class)}`;
+  }
+  return "(All classes)";
+}
+
+function fmtDeltaPp(
+  recent: number | null,
+  prior: number | null,
+  base?: number,
+): string {
+  if (recent === null || prior === null) return "Insufficient history";
+  const delta = recent - prior;
+  const sign = delta > 0 ? "+" : "";
+  const baseText =
+    base !== undefined && base > 0 ? ` · ${plural(base, "task")}` : "";
+  return `${sign}${delta.toFixed(1)} pp${baseText}`;
+}
+
 const DAILY_RATE_SERIES: Series[] = [
-  { key: "cache_hit_rate", label: "Cache hit rate", color: SERIES[0]! },
-  { key: "cache_cliff_rate", label: "Cache cliff rate", color: SERIES[1]! },
+  { key: "cache_hit_rate", label: "Cache hit", color: CHART_SERIES[0] },
+  { key: "cache_cliff_rate", label: "Cache cliff", color: CHART_SERIES[2] },
 ];
 
-const DAILY_TOKEN_SERIES: Series[] = [
-  { key: "cached_input", label: "Cached input", color: SERIES[0]! },
-  { key: "cache_creation_input", label: "Cache creation", color: SERIES[1]! },
-  { key: "fresh_uncached", label: "Fresh uncached", color: SERIES[2]! },
+function hasRateIdleGaps(rows: Row[], series: readonly Series[]): boolean {
+  if (rows.length < 2) return false;
+  const dayNums = rows
+    .map((row) => Date.parse(`${String(row["day"] ?? "")}T00:00:00Z`))
+    .filter((ms) => Number.isFinite(ms))
+    .toSorted((a, b) => a - b);
+  for (let i = 1; i < dayNums.length; i += 1) {
+    if (dayNums[i]! - dayNums[i - 1]! > DAY_MS) return true;
+  }
+  return series.some((entry) => {
+    const pts = rows.map((row, idx) => [idx, maybe(row[entry.key])] as const);
+    return idleBridges(pts).length > 0;
+  });
+}
+
+const dailyRateKey = (minRateN: number, hasIdleGaps: boolean) => [
+  {
+    swatch: CHART_SERIES[0],
+    label: "Cache hit (share of input tokens, higher is better)",
+  },
+  {
+    swatch: CHART_SERIES[2],
+    label: "Cache cliff (share of tasks, lower is better)",
+  },
+  {
+    swatch: CHART_SERIES[1],
+    hollow: true,
+    label: `Hollow point: low daily volume (< ${minRateN} tasks)`,
+  },
+  ...(hasIdleGaps
+    ? [
+        {
+          swatch: "var(--color-axis)",
+          dashed: true,
+          label: "Idle bridge (spans idle days with no observation)",
+        },
+      ]
+    : []),
 ];
+
+const DAILY_INPUT_SERIES: Series[] = [
+  { key: "input_tokens", label: "Input tokens", color: CHART_SERIES[0] },
+];
+
+const DAILY_INPUT_KEY = [
+  {
+    swatch: CHART_SERIES[0],
+    label: "Daily input tokens (calendar bars; empty gap on idle days)",
+  },
+] as const;
 
 const DAILY_TOKEN_COLUMNS: Column[] = [
   { key: "day", label: "Day", render: (row) => orDash(row["day"]) },
@@ -50,7 +126,7 @@ const DAILY_TOKEN_COLUMNS: Column[] = [
   },
   {
     key: "cache_creation_input",
-    label: "Cache creation",
+    label: "Cache writes",
     numeric: true,
     render: (row) => fmtCount(num(row["cache_creation_input"])),
   },
@@ -62,69 +138,57 @@ const DAILY_TOKEN_COLUMNS: Column[] = [
   },
   {
     key: "input_tokens",
-    label: "Total input",
+    label: "Total input tokens",
     numeric: true,
     render: (row) => fmtCount(num(row["input_tokens"])),
   },
 ];
 
-const BY_MODEL_COLUMNS: Column[] = [
+const WRITES_COMPACTIONS_COLUMNS: Column[] = [
   {
-    key: "harness",
-    label: "Harness",
-    render: (row) => <HarnessName value={row["harness"]} />,
-  },
-  { key: "model", label: "Model", render: (row) => orDash(row["model"]) },
-  {
-    key: "tasks",
-    label: "Tasks",
-    numeric: true,
-    render: (row) => fmtCount(num(row["tasks"])),
-  },
-  {
-    key: "input_tokens",
-    label: "Input tokens",
-    numeric: true,
-    render: (row) => fmtCount(num(row["input_tokens"])),
-  },
-  {
-    key: "cache_hit_rate",
-    label: "Cache hit",
-    numeric: true,
-    render: (row) => fmtPct(maybe(row["cache_hit_rate"])),
-  },
-  {
-    key: "uncached_input",
-    label: "Uncached",
-    numeric: true,
-    render: (row) => fmtCount(num(row["uncached_input"])),
-  },
-  {
-    key: "cache_creation_5m_tokens",
-    label: "5m writes",
-    numeric: true,
-    render: (row) => fmtCount(num(row["cache_creation_5m_tokens"])),
-  },
-  {
-    key: "cache_creation_1h_tokens",
-    label: "1h writes",
-    numeric: true,
-    render: (row) => fmtCount(num(row["cache_creation_1h_tokens"])),
-  },
-  {
-    key: "cache_cliff_rate",
-    label: "Cache cliff",
-    numeric: true,
+    key: "cohort_label",
+    label: "Harness · Model",
     render: (row) => (
-      <RateValue pct={maybe(row["cache_cliff_rate"])} n={num(row["tasks"])} />
+      <span>
+        <HarnessName value={row["harness"]} /> · {orDash(row["model"])}
+      </span>
     ),
   },
   {
-    key: "total_compactions",
-    label: "Compactions",
+    key: "cache_creation_input",
+    label: "Total write tokens",
     numeric: true,
-    render: (row) =>
-      `${fmtCount(num(row["total_compactions"]))} (${fmtCount(num(row["explicit_compactions"]))} explicit · ${fmtCount(num(row["inferred_compactions"]))} inferred)`,
+    render: (row) => fmtCount(num(row["cache_creation_input"])),
+  },
+  {
+    key: "cache_creation_5m_tokens",
+    label: "5m tokens",
+    numeric: true,
+    render: (row) => {
+      const value = maybe(row["cache_creation_5m_tokens"]);
+      return value === null ? "" : fmtCount(value);
+    },
+  },
+  {
+    key: "cache_creation_1h_tokens",
+    label: "1h tokens",
+    numeric: true,
+    render: (row) => {
+      const value = maybe(row["cache_creation_1h_tokens"]);
+      return value === null ? "" : fmtCount(value);
+    },
+  },
+  {
+    key: "explicit_compactions",
+    label: "Explicit",
+    numeric: true,
+    render: (row) => fmtCount(num(row["explicit_compactions"])),
+  },
+  {
+    key: "inferred_compactions",
+    label: "Inferred",
+    numeric: true,
+    render: (row) => fmtCount(num(row["inferred_compactions"])),
   },
   {
     key: "duplicate_exact_rereads",
@@ -136,23 +200,32 @@ const BY_MODEL_COLUMNS: Column[] = [
 
 const UNCACHED_SESSION_COLUMNS: Column[] = [
   {
+    key: "session_id",
+    label: "Session",
+    render: (row) => (
+      <SessionLink
+        harness={row["harness"]}
+        session={row["session_id"]}
+        showCopy
+      />
+    ),
+  },
+  {
     key: "harness",
     label: "Harness",
     render: (row) => <HarnessName value={row["harness"]} />,
   },
   {
-    key: "session_id",
-    label: "Session",
-    render: (row) => (
-      <SessionLink harness={row["harness"]} session={row["session_id"]} />
-    ),
-  },
-  { key: "models", label: "Models", render: (row) => orDash(row["models"]) },
-  {
     key: "uncached",
-    label: "Uncached",
+    label: "Uncached input tokens",
     numeric: true,
     render: (row) => fmtCount(num(row["uncached"])),
+  },
+  {
+    key: "input",
+    label: "Total input tokens",
+    numeric: true,
+    render: (row) => fmtCount(num(row["input"])),
   },
   {
     key: "cache_rate",
@@ -161,89 +234,244 @@ const UNCACHED_SESSION_COLUMNS: Column[] = [
     render: (row) => fmtPct(maybe(row["cache_rate"])),
   },
   {
-    key: "creation",
-    label: "Cache writes",
-    numeric: true,
-    render: (row) => fmtCount(num(row["creation"])),
-  },
-  {
-    key: "output",
-    label: "Output",
-    numeric: true,
-    render: (row) => fmtCount(num(row["output"])),
-  },
-  {
     key: "operations",
-    label: "Operations",
+    label: "Usage events",
     numeric: true,
     render: (row) => fmtCount(num(row["operations"])),
   },
-  {
-    key: "last_seen",
-    label: "Last seen (UTC)",
-    render: (row) => shortTime(row["last_seen"]),
-  },
 ];
 
-function ContextGlance({ all }: { all: Row }) {
+function ContextDeltas({ all, trend }: { all: Row; trend: Row }) {
   const tasks = num(all["tasks"]);
+  const cliffTrendState = toTrendState(trend["trend_state"]);
+  const cliffRecentRate = maybe(trend["recent_rate"]);
+  const cliffPriorRate = maybe(trend["prior_rate"]);
+  const cliffRecentTasks = num(trend["recent_tasks"]);
+  const explicitCompactions = num(all["explicit_compactions"]);
+  const inferredCompactions = num(all["inferred_compactions"]);
+  const duplicateRereads = num(all["duplicate_exact_rereads"]);
+
   return (
-    <Section title="At a glance" zone="primary" strip columns={5}>
+    <Section
+      title="Context efficiency summary"
+      zone="deltas"
+      dataQ="Q16"
+      strip
+      columns={5}
+    >
       <Kpi
-        title="Input tokens"
-        source="kpi"
-        value={fmtCount(num(all["input_tokens"]))}
-        detail={`${fmtCount(num(all["uncached_input"]))} uncached · ${fmtCount(num(all["cached_input"]))} cached`}
-        signals={["usage.input_tokens", "usage.uncached_input"]}
+        title="Trend gate: Cache cliffs"
+        source={["trend", "kpi"]}
+        dataQ="Q16"
+        trendState={cliffTrendState}
+        value={fmtPct(cliffRecentRate)}
+        detail={fmtDeltaPp(cliffRecentRate, cliffPriorRate, cliffRecentTasks)}
+        n={cliffRecentTasks}
+        signals={["context.cache_cliff"]}
         span={1}
+        infoExtra={
+          <div>
+            <strong>Trailing 14d vs. prior 42d gate</strong>
+            <p>
+              Recent: {fmtPct(cliffRecentRate)} ({fmtCount(cliffRecentTasks)}{" "}
+              tasks) · Prior: {fmtPct(cliffPriorRate)} (
+              {fmtCount(num(trend["prior_tasks"]))} tasks).
+            </p>
+            <p>
+              Selected range: {fmtPct(maybe(all["cache_cliff_rate"]))} (
+              {fmtCount(num(all["cache_cliff_tasks"]))} of {fmtCount(tasks)}{" "}
+              tasks).
+            </p>
+          </div>
+        }
       />
       <Kpi
         title="Cache hit rate"
         source="kpi"
+        dataQ="Q16"
         value={fmtPct(maybe(all["cache_hit_rate"]))}
-        detail={`${fmtCount(num(all["cached_input"]))} of ${fmtCount(num(all["input_tokens"]))} input tokens`}
+        detail={`${fmtCount(num(all["cached_input"]))} / ${fmtCount(num(all["input_tokens"]))} input`}
         n={tasks}
         signals={["usage.cache_utilization"]}
         span={1}
+        infoExtra={
+          <p>
+            Share of total prompt input tokens served from prompt cache across
+            the selected range. Uncached input:{" "}
+            {fmtCount(num(all["uncached_input"]))} tokens.
+          </p>
+        }
       />
       <Kpi
-        title="Cache cliff rate"
+        title="Cache writes"
         source="kpi"
-        value={fmtPct(maybe(all["cache_cliff_rate"]))}
-        detail={`${fmtCount(num(all["cache_cliff_tasks"]))} of ${fmtCount(tasks)} tasks`}
-        n={tasks}
-        signals={["context.cache_cliff"]}
-        span={1}
-      />
-      <Kpi
-        title="Cache writes (5m / 1h)"
-        source="kpi"
+        dataQ="Q16"
         value={fmtCount(num(all["cache_creation_input"]))}
-        detail={`${fmtCount(num(all["cache_creation_5m_tokens"]))} 5m · ${fmtCount(num(all["cache_creation_1h_tokens"]))} 1h`}
-        signals={["context.cache_ttl", "usage.cache_creation"]}
+        detail="Cache creation tokens"
+        signals={[
+          "usage.cache_utilization",
+          "usage.cache_creation",
+          "context.cache_ttl",
+        ]}
         span={1}
+        infoExtra={
+          <div>
+            <strong>Cache write TTL split</strong>
+            <p>
+              5-minute cache writes:{" "}
+              {fmtCount(num(all["cache_creation_5m_tokens"]))} tokens
+            </p>
+            <p>
+              1-hour cache writes:{" "}
+              {fmtCount(num(all["cache_creation_1h_tokens"]))} tokens
+            </p>
+          </div>
+        }
       />
       <Kpi
-        title="Compactions & re-reads"
+        title="Compactions"
         source="kpi"
+        dataQ="Q16"
         value={fmtCount(num(all["total_compactions"]))}
-        detail={`${fmtCount(num(all["explicit_compactions"]))} explicit · ${fmtCount(num(all["inferred_compactions"]))} inferred · ${fmtCount(num(all["duplicate_exact_rereads"]))} duplicate re-reads`}
+        detail={`${fmtCount(explicitCompactions)} explicit · ${fmtCount(inferredCompactions)} inferred`}
         signals={["context.compaction"]}
         span={1}
+        infoExtra={
+          <div>
+            <strong>Compaction breakdown</strong>
+            <p>Explicit harness compactions: {fmtCount(explicitCompactions)}</p>
+            <p>
+              Inferred context-drop compactions: {fmtCount(inferredCompactions)}
+            </p>
+          </div>
+        }
+      />
+      <Kpi
+        title="Duplicate re-reads"
+        source="kpi"
+        dataQ="Q16"
+        value={fmtCount(duplicateRereads)}
+        detail="across selected tasks"
+        signals={["context.compaction"]}
+        span={1}
+        infoExtra={
+          <p>
+            Count of repeated identical file reads within the same task in the
+            selected range.
+          </p>
+        }
       />
     </Section>
   );
 }
 
+function fmtTtlWrites(writes5m: number, writes1h: number): string {
+  if (writes5m === 0 && writes1h === 0) return "Not reported by harness";
+  return `${fmtCount(writes5m)} (5m) / ${fmtCount(writes1h)} (1h)`;
+}
+
+function buildModelBarRows(byModel: Row[]): TrackedBarRow[] {
+  return byModel.slice(0, 10).map((row, idx) => {
+    const harness = String(row["harness"] ?? "");
+    const model = orDash(row["model"]);
+    const label = `${harnessLabel(harness)} · ${model}`;
+    const inputTokens = num(row["input_tokens"]);
+    const rowTasks = num(row["tasks"]);
+    const hitRate = inputTokens > 0 ? maybe(row["cache_hit_rate"]) : null;
+    const cliffRate = rowTasks > 0 ? maybe(row["cache_cliff_rate"]) : null;
+    const writes5m = num(row["cache_creation_5m_tokens"]);
+    const writes1h = num(row["cache_creation_1h_tokens"]);
+    const explicitComp = num(row["explicit_compactions"]);
+    const inferredComp = num(row["inferred_compactions"]);
+    const cacheWrites = num(row["cache_creation_input"]);
+    return {
+      key: `${harness}-${model}-${idx}`,
+      label,
+      bars: [
+        {
+          value: hitRate,
+          max: 100,
+          color: CHART_SERIES[0],
+          label: hitRate !== null ? fmtPct(hitRate) : "—",
+          title:
+            hitRate !== null
+              ? `Cache hit: ${fmtPct(hitRate)} (${fmtCount(num(row["cached_input"]))} of ${fmtCount(inputTokens)} input tokens)`
+              : "Cache hit rate is unmeasured (0 input tokens)",
+        },
+        {
+          value: cliffRate,
+          max: 25,
+          color: CHART_SERIES[2],
+          label: cliffRate !== null ? fmtPct(cliffRate) : "—",
+          title:
+            cliffRate !== null
+              ? `Cache cliff: ${fmtPct(cliffRate)} (${fmtCount(num(row["cache_cliff_tasks"]))} of ${fmtCount(rowTasks)} tasks)`
+              : "Cache cliff rate is unmeasured",
+        },
+      ],
+      columns: [
+        fmtCount(rowTasks),
+        fmtCount(cacheWrites),
+        `${fmtCount(explicitComp)} / ${fmtCount(inferredComp)}`,
+      ],
+      detail: [
+        {
+          label: "Cache hit rate",
+          value: hitRate !== null ? fmtPct(hitRate) : "Unmeasured",
+        },
+        {
+          label: "Cached input tokens",
+          value: fmtCount(num(row["cached_input"])),
+        },
+        {
+          label: "Total input tokens",
+          value: fmtCount(inputTokens),
+        },
+        {
+          label: "Uncached input tokens",
+          value: fmtCount(num(row["uncached_input"])),
+        },
+        {
+          label: "Cache writes (total)",
+          value: `${fmtCount(cacheWrites)} tokens`,
+        },
+        {
+          label: "Cache writes (5m / 1h TTL)",
+          value: fmtTtlWrites(writes5m, writes1h),
+        },
+        {
+          label: "Cache cliff rate",
+          value:
+            cliffRate !== null
+              ? `${fmtPct(cliffRate)} (${fmtCount(num(row["cache_cliff_tasks"]))} / ${fmtCount(rowTasks)} tasks)`
+              : "Unmeasured",
+        },
+        {
+          label: "Compactions (explicit / inferred)",
+          value: `${fmtCount(explicitComp)} explicit · ${fmtCount(inferredComp)} inferred`,
+        },
+        {
+          label: "Duplicate re-reads",
+          value: fmtCount(num(row["duplicate_exact_rereads"])),
+        },
+      ],
+    };
+  });
+}
+
 export function Context({ data }: { data: Record<string, Row[]> }) {
-  const { minRateN } = useView();
+  const { filters, minRateN } = useView();
   const all = allRow(data["kpi"]);
+  const trend = data["trend"]?.[0] ?? {};
   const daily = data["daily"] ?? [];
+  const tasks = num(all["tasks"]);
+
   const dailyRates = daily.map((row) => ({
     ...row,
     cache_hit_rate_n: num(row["tasks"]),
     cache_cliff_rate_n: num(row["tasks"]),
   }));
+
   const dailyTokens = daily.map((row) => {
     const creation = num(row["cache_creation_input"]);
     const uncached = num(row["uncached_input"]);
@@ -255,23 +483,69 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
     };
   });
 
+  const byModel = data["by_model"] ?? [];
+  const modelBarRows = buildModelBarRows(byModel);
+
+  const lookupRows: Row[] = byModel.map((row) => {
+    const writes5m = num(row["cache_creation_5m_tokens"]);
+    const writes1h = num(row["cache_creation_1h_tokens"]);
+    const ttlUnreported = writes5m === 0 && writes1h === 0;
+    return {
+      ...row,
+      cohort_label: `${harnessLabel(row["harness"])} · ${orDash(row["model"])}`,
+      cache_creation_5m_tokens: ttlUnreported ? null : writes5m,
+      cache_creation_1h_tokens: ttlUnreported ? null : writes1h,
+    };
+  });
+
+  const uncachedSessions = data["uncached_sessions"] ?? [];
+
   return (
     <>
-      <VerdictBanner verdict={verdictFromData(data)} />
-      <ContextGlance all={all} />
-      <Section title="Daily trend" zone="primary">
+      <VerdictBanner verdict={verdictFromData(data)} dataQ="Q16" />
+      <HeadContext
+        dataQ="Q16"
+        rows={[
+          { label: "Range", value: formatUtcRange(filters) },
+          {
+            label: "Tasks",
+            value: `${plural(tasks, "root task")} ${taskScopeLabel(filters)}`,
+          },
+        ]}
+      />
+
+      <Section
+        title="Cache hit, cache cliffs and daily input tokens"
+        zone="series"
+        dataQ="Q16"
+      >
         <Panel
           title="Daily cache hit and cache cliff rates"
           source="daily"
-          subtitle="Token-weighted cache hit rate and share of tasks with a mid-session cache cliff (UTC days); dashed bridges connect active days across idle gaps"
+          subtitle="Higher cache hit and lower cache cliff rates are better (UTC days)"
           signals={["usage.cache_utilization", "context.cache_cliff"]}
-          span={6}
+          span={12}
+          zone="series"
+          dataQ="Q16"
+          infoExtra={
+            <p>
+              A cache cliff marks a sharp mid-session drop in prompt cache
+              reuse. Hollow points indicate low daily volume (fewer than{" "}
+              {minRateN} tasks). Contributor note: omp is Oh My Pi.
+            </p>
+          }
         >
+          <KeyStrip
+            items={dailyRateKey(
+              minRateN,
+              hasRateIdleGaps(dailyRates, DAILY_RATE_SERIES),
+            )}
+          />
           <DailyChart
             rows={dailyRates}
             series={DAILY_RATE_SERIES}
             seriesKind="rate"
-            height={220}
+            height={180}
             max={100}
             fixed
             markers={{ minN: minRateN }}
@@ -285,59 +559,138 @@ export function Context({ data }: { data: Record<string, Row[]> }) {
             rows={dailyRates}
           />
         </Panel>
+
         <Panel
-          title="Daily token consumption"
+          title="Daily input tokens"
           source="daily"
-          subtitle="Stacked cached, cache-creation, and fresh uncached input tokens per day; stack height is total input tokens (UTC days)"
+          subtitle="Total prompt input tokens processed per day (UTC days)"
           signals={[
             "usage.input_tokens",
             "usage.uncached_input",
             "usage.cache_creation",
           ]}
-          span={6}
+          span={12}
+          zone="series"
+          dataQ="Q16"
         >
+          <KeyStrip items={DAILY_INPUT_KEY} />
           <DailyChart
-            rows={dailyTokens}
-            series={DAILY_TOKEN_SERIES}
+            rows={daily}
+            series={DAILY_INPUT_SERIES}
             seriesKind="volume"
-            height={220}
+            height={160}
             format={fmtCount}
           />
           <TableView columns={DAILY_TOKEN_COLUMNS} rows={dailyTokens} />
         </Panel>
       </Section>
-      <Section title="Cache and compaction breakdown" zone="detail">
+
+      <ContextDeltas all={all} trend={trend} />
+
+      <Section
+        title="Cache efficiency and uncached sessions"
+        zone="breakdown"
+        dataQ="Q17 Q18"
+        hideContributors
+      >
         <Panel
-          title="Cache and compaction by model"
+          title="Cache hit and cache cliff by model"
           source="by_model"
-          subtitle="Harness and model ordered by input tokens; includes 5m vs 1h cache writes, cache cliffs, compactions, and duplicate exact re-reads"
-          signals={[
-            "usage.input_tokens",
-            "usage.cache_utilization",
-            "context.cache_ttl",
-            "context.compaction",
-            "context.cache_cliff",
-          ]}
+          subtitle="Higher cache hit and lower cache cliff rates are better by model"
+          signals={["usage.cache_utilization", "context.cache_cliff"]}
           span={12}
+          zone="breakdown"
+          dataQ="Q17"
+          hideContributors
+          infoExtra={
+            <p>
+              Cache hit rate is the share of prompt input tokens served from
+              prompt cache. Cache cliff rate is the share of tasks with a sharp
+              mid-session drop in cache reuse. Unmeasured rows display — instead
+              of an empty track. Expand any row for 5m/1h cache write TTL splits
+              and explicit vs. inferred compaction counts. omp is Oh My Pi.
+            </p>
+          }
         >
-          <DataTable
-            columns={BY_MODEL_COLUMNS}
-            rows={data["by_model"] ?? []}
+          <KeyStrip
+            items={[
+              {
+                swatch: CHART_SERIES[0],
+                label: "Cache hit rate (0..100%, higher is better)",
+              },
+              {
+                swatch: CHART_SERIES[2],
+                label: "Cache cliff rate (0..25%, lower is better)",
+              },
+              {
+                swatch: "var(--color-raised)",
+                label: "Unfilled track = 0% measured; — = unmeasured",
+              },
+            ]}
+          />
+          <TrackedBarList
+            labelHeader="Harness · Model"
+            barHeaders={["Cache hit (0..100%)", "Cache cliff (0..25%)"]}
+            columnHeaders={[
+              "Tasks",
+              "Cache writes (tokens)",
+              "Compactions (exp / inf)",
+            ]}
+            rows={modelBarRows}
             empty="No context and cache rows in the selected range."
           />
         </Panel>
+
         <Panel
-          title="Sessions with most uncached input"
-          source="uncached_sessions"
-          subtitle="Top 20 sessions by uncached input tokens; open a session to inspect tasks and calls"
-          signals={["usage.uncached_input", "usage.cache_utilization"]}
+          title="Cache writes, compactions and re-reads"
+          source="by_model"
+          subtitle="Cache write tokens (5m / 1h TTL), compactions, and duplicate re-reads by model"
+          signals={[
+            "usage.cache_creation",
+            "context.cache_ttl",
+            "context.compaction",
+          ]}
           span={12}
+          zone="breakdown"
+          dataQ="Q17"
+          hideContributors
+          infoExtra={
+            <p>
+              Short-lived (5m) and long-lived (1h) write token columns are left
+              blank when a harness does not report cache lifetime splits.
+              Explicit compactions come from harness events; inferred
+              compactions reflect sharp mid-session context drops.
+            </p>
+          }
         >
           <DataTable
-            columns={UNCACHED_SESSION_COLUMNS}
-            rows={data["uncached_sessions"] ?? []}
-            empty="No usage-active sessions in the selected range."
+            columns={WRITES_COMPACTIONS_COLUMNS}
+            rows={lookupRows}
+            empty="No context and cache rows in the selected range."
           />
+        </Panel>
+
+        <Panel
+          title="Uncached sessions"
+          source="uncached_sessions"
+          subtitle="Top sessions by uncached input tokens; open a link to inspect turns"
+          signals={["usage.uncached_input", "usage.cache_utilization"]}
+          span={12}
+          zone="breakdown"
+          dataQ="Q18"
+          hideContributors
+        >
+          <FoldSection
+            summary="Top uncached sessions"
+            count={uncachedSessions.length}
+            dataQ="Q18"
+          >
+            <DataTable
+              columns={UNCACHED_SESSION_COLUMNS}
+              rows={uncachedSessions}
+              empty="No usage-active sessions in the selected range."
+            />
+          </FoldSection>
         </Panel>
       </Section>
     </>

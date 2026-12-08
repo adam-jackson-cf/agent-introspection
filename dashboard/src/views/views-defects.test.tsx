@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ViewContext, type ViewContextValue } from "../components";
 import type { Registry, SessionResponse } from "../contracts";
 import { Models } from "./Models";
-import { Pipeline } from "./Pipeline";
+import { dailyByHarness, Pipeline } from "./Pipeline";
 import { Session } from "./Session";
 import Verification from "./Verification";
 
@@ -143,17 +143,19 @@ describe("Session view", () => {
     const html = renderWith(<Session response={response} />);
     expect(html).toContain("2026-09-29 23:59:58");
     expect(html).toContain("2026-09-30 00:01:02");
+    expect(html).toContain("Turn 1");
     expect(html).toContain("agent-introspection");
     expect(html).toContain("Code repository");
+    expect(html).toContain("High");
+    expect(html).toContain("Bug fix");
     expect(html).toContain("Full gate green");
     expect(html).toContain("Verified clean edit");
     expect(html).toContain("Clean accepted");
     expect(html).toContain("Structural clean");
     expect(html).toContain("Assistant");
-    expect(html).toContain("Yes (Ignored instruction)");
+    expect(html).toContain("Shell bash");
     expect(html).toContain("Test or lint");
-    expect(html).toContain("$1.25");
-    expect(html).toContain("$0.40");
+    expect(html).toContain("$1.25 USD");
     expect(html).not.toContain("clean_completion");
     expect(html).not.toContain("quick_follow_up");
     expect(html).not.toContain(">verified_clean_edit<");
@@ -223,23 +225,42 @@ describe("Pipeline view", () => {
     expect(html).not.toContain("private fixture");
   });
 
-  test("daily_rows renders server-decorated harness_label for unresolved hook rows", () => {
+  test("dailyByHarness groups unresolved hook rows cleanly and unrouted table labels them", () => {
+    const grouped = dailyByHarness([
+      {
+        day: "2026-09-27",
+        harness: "claude-code",
+        harness_key: "claude-code",
+        harness_label: "Claude Code",
+        n: 42,
+      },
+      {
+        day: "2026-09-27",
+        harness: "",
+        harness_key: "unresolved",
+        harness_label: "unresolved (Codex hook)",
+        n: 7,
+      },
+    ]);
+    expect(grouped.get("2026-09-27")).toEqual({
+      day: "2026-09-27",
+      "claude-code": 42,
+      unresolved: 7,
+    });
     const html = renderWith(
       <Pipeline
         data={{
-          daily_rows: [
+          unrouted: [
             {
-              day: "2026-09-27",
               harness: "claude-code",
-              harness_key: "claude-code",
-              harness_label: "Claude Code",
+              source: "logs",
+              name: "tool.exec",
               n: 42,
             },
             {
-              day: "2026-09-27",
               harness: "",
-              harness_key: "unresolved",
-              harness_label: "unresolved (Codex hook)",
+              source: "hooks",
+              name: "PostToolUse",
               n: 7,
             },
           ],
@@ -247,9 +268,9 @@ describe("Pipeline view", () => {
       />,
       { filters: { ...viewContext.filters, harness: "" } },
     );
-    expect(html).toContain("Fact rows per day");
+    expect(html).toContain("Unrouted rows");
     expect(html).toContain("Claude Code");
-    expect(html).toContain("unresolved (Codex hook)");
+    expect(html).toContain("Unresolved hook");
     expect(html).toContain("42");
     expect(html).toContain("7");
   });
@@ -364,15 +385,16 @@ describe("Pipeline view", () => {
       />,
     );
     expect(html).toContain("Jev decisions");
-    expect(html).toContain("21 labelled · 4 failed");
-    expect(html).toContain("16.0% retry rate · 4 retried");
-    expect(html).toContain("$0.02");
+    expect(html).toContain("<dt>Calls</dt><dd>25</dd>");
+    expect(html).toContain("<dt>Attempts</dt><dd>29</dd>");
+    expect(html).toContain("<dt>Retry rate</dt><dd>16.0%</dd>");
+    expect(html).toContain("$0.02 USD");
     expect(html).toContain("380 ms");
     expect(html).toContain("P95 1.25 s");
-    expect(html).toContain("20 v2");
-    expect(html).toContain("5 v1 rows");
+    expect(html).toContain("4 in scope");
+    expect(html).toContain("80% modern (5 legacy)");
     expect(html).toContain("Choice");
-    expect(html).toContain("Binary (noul)");
+    expect(html).toContain("Binary");
     expect(html).toContain("Score");
     expect(html).toContain("Request failed");
     expect(html).toContain("Unexpected answers");
@@ -448,7 +470,7 @@ describe("Pipeline view", () => {
         }}
       />,
     );
-    expect(html).toContain("Sidecar LLM judges");
+    expect(html).toContain("Sidecar judges");
     expect(html).toContain("Policy guard");
     expect(html).toContain("15.0%");
     expect(html).toContain("18 s");
@@ -457,13 +479,13 @@ describe("Pipeline view", () => {
     expect(html).toContain("claude-opus-4");
     expect(html).toContain("91.7%");
     expect(html).toContain("0.94");
-    expect(html).toContain("Host attribution parity");
-    expect(html).toContain("Hook vs. OTel session parity");
+    expect(html).toContain("Host parity");
+    expect(html).toContain("Hook-OTel parity");
     expect(html).toContain("69.2%");
-    expect(html).toContain("Tool output length parity");
+    expect(html).toContain("Output length parity");
     expect(html).toContain("20.0%");
     expect(html).toContain("All harnesses");
-    expect(html).toContain("114 / 120 calls · 2 hosts");
+    expect(html).toContain("114 / 120 calls across 2 tool-call hosts");
     expect(html).toContain("95.0%");
     expect(html).not.toContain(">policy_guard<");
   });
@@ -586,7 +608,7 @@ describe("Models view", () => {
       />,
       { filters: { ...viewContext.filters, harness: "" } },
     );
-    expect(html).toContain("Orchestration and delegation");
+    expect(html).toContain("Delegation topology");
     expect(html).toContain("agent-introspection");
     expect(html).toContain("Code repository");
     expect(html).toContain("$19.75");
@@ -749,17 +771,18 @@ describe("Verification view", () => {
     expect(html).toContain("Full gate green");
     expect(html).toContain("Stale verification");
     expect(html).toContain("Unit tests");
-    expect(html).toContain("Hook executions");
+    expect(html).toContain("Lifecycle hooks");
     expect(html).toContain("jev-guard");
     expect(html).toContain("Pre tool use");
     expect(html).toContain("Policy denials");
-    expect(html).toContain("bash");
+    expect(html).toContain("Policy refusals");
+    expect(html).toContain("Shell bash");
     expect(html).toContain("Approval decisions");
     expect(html).toContain("User denied");
     expect(html).toContain("Interactive prompt");
-    expect(html).toContain("bypass-9");
-    expect(html).not.toContain("V_GREEN_FULL_GATE");
-    expect(html).not.toContain("V_STALE");
+    expect(html).toContain("Inspect bypa…5432");
+    expect(html).not.toContain(">V_GREEN_FULL_GATE<");
+    expect(html).not.toContain(">V_STALE<");
     expect(html).not.toContain(">unit_test<");
     expect(html).not.toContain(">user_denied<");
     expect(html).not.toContain(">interactive_prompt<");
@@ -802,7 +825,7 @@ describe("Daily chart subtitles", () => {
         expect(body).not.toContain("Europe/London");
       }
     }
-    expect(viewsWithDaily.size).toBe(9);
+    expect(viewsWithDaily.size).toBe(8);
     expect(checked).toBe(16);
   });
 });

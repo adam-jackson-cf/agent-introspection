@@ -16,8 +16,14 @@ export type Series = { key: string; label: string; color: string };
 export const PanelContext = createContext<{
   label: string;
   harnessChips: boolean;
+  hasKeyStrip?: boolean;
   reportSeries: (parts: boolean) => void;
-}>({ label: "", harnessChips: false, reportSeries: () => undefined });
+}>({
+  label: "",
+  harnessChips: false,
+  hasKeyStrip: false,
+  reportSeries: () => undefined,
+});
 export const DayRangeContext = createContext<{
   start: string;
   end: string;
@@ -587,6 +593,56 @@ const resolveChartKind = (
 const rowAt = (rows: Row[], index: number | null): Row | undefined =>
   index === null ? undefined : rows[index];
 
+const hasLowNSample = (
+  rows: Row[],
+  series: Series[],
+  markers: Markers | undefined,
+): boolean =>
+  markers !== undefined &&
+  rows.some((row) =>
+    series.some((entry) => {
+      if (cellValue(row, entry.key) === null) return false;
+      const n = sampleOf(row, entry.key);
+      return n !== null && n < markers.minN;
+    }),
+  );
+
+const shouldShowLegend = (
+  hideLegend: boolean | undefined,
+  hasKeyStrip: boolean | undefined,
+  legend: boolean,
+): boolean => {
+  if (hideLegend !== undefined) return !hideLegend;
+  return !hasKeyStrip && legend;
+};
+
+const shouldShowThinNote = (
+  hasKeyStrip: boolean | undefined,
+  resolvedKind: "stack" | "line",
+  rows: Row[],
+  series: Series[],
+  markers: Markers | undefined,
+): boolean =>
+  !hasKeyStrip &&
+  resolvedKind === "line" &&
+  hasLowNSample(rows, series, markers);
+
+function ThinMarkerNote({
+  show,
+  markers,
+}: {
+  show: boolean;
+  markers?: Markers | undefined;
+}) {
+  if (!show || !markers) return null;
+  return (
+    <p className="chart-marker-note">
+      <i className="key-hollow-dot" aria-hidden="true" />
+      <span>Hollow dot: low sample (n &lt; {markers.minN})</span>
+    </p>
+  );
+}
+
 export function DailyChart({
   rows: sparse,
   series,
@@ -598,6 +654,7 @@ export function DailyChart({
   max,
   fixed,
   markers,
+  hideLegend,
 }: {
   rows: Row[];
   series: Series[];
@@ -609,6 +666,7 @@ export function DailyChart({
   max?: number;
   fixed?: boolean;
   markers?: Markers;
+  hideLegend?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const measuredWidth = useWidth(ref);
@@ -629,6 +687,14 @@ export function DailyChart({
   const shownRow = rowAt(rows, shown);
   const activeRow = rowAt(rows, active);
   const { name, legend } = chartNaming(panel, series);
+  const showLegend = shouldShowLegend(hideLegend, panel.hasKeyStrip, legend);
+  const showThinNote = shouldShowThinNote(
+    panel.hasKeyStrip,
+    resolvedKind,
+    rows,
+    series,
+    markers,
+  );
   useReportSeries(series);
   if (rows.length === 0)
     return (
@@ -644,7 +710,7 @@ export function DailyChart({
       aria-label={`${name} daily chart`}
       {...handlers}
     >
-      {legend && <Legend series={series} />}
+      {showLegend && <Legend series={series} />}
       {width > 0 && (
         <DailySvg
           rows={rows}
@@ -658,6 +724,7 @@ export function DailyChart({
           setHover={setHover}
         />
       )}
+      <ThinMarkerNote show={showThinNote} markers={markers} />
       <p className="sr-only" aria-live="polite">
         {activeRow ? readout(activeRow, series, format, markers) : ""}
       </p>
@@ -678,6 +745,7 @@ export function DailyChart({
 export type Column = {
   key: string;
   label: string;
+  title?: string;
   numeric?: boolean;
   render?: (row: Row) => ReactNode;
 };
@@ -758,14 +826,18 @@ function SortHeader({
     <th
       scope="col"
       className={column.numeric ? "num" : undefined}
+      title={column.title}
       aria-sort={
-        active ? (sort.descending ? "descending" : "ascending") : undefined
+        active ? (sort.descending ? "descending" : "ascending") : "none"
       }
     >
       <button type="button" className="sort" onClick={toggle}>
         {column.label}
-        <span className="sort-mark" aria-hidden="true">
-          {active ? (sort.descending ? "▼" : "▲") : "↕"}
+        <span
+          className={active ? "sort-mark" : "sort-mark sort-mark-idle"}
+          aria-hidden="true"
+        >
+          {active ? (sort.descending ? "▼" : "▲") : "⇅"}
         </span>
       </button>
     </th>
@@ -821,6 +893,7 @@ export function DataTable({
                     key={column.key}
                     scope="col"
                     className={column.numeric ? "num" : undefined}
+                    title={column.title}
                   >
                     {column.label}
                   </th>
@@ -860,5 +933,168 @@ export function TableView({
       <summary>View as table</summary>
       <DataTable columns={columns} rows={rows} />
     </details>
+  );
+}
+
+export type BarSeriesItem = {
+  value: number | null;
+  max: number;
+  color: string;
+  tick?: number | null;
+  label?: string;
+  title?: string;
+};
+
+export type TrackedBarRow = {
+  key: string;
+  label: ReactNode;
+  ariaLabel?: string | undefined;
+  stateMark?: ReactNode;
+  bars: BarSeriesItem[];
+  columns?: ReactNode[];
+  detail?: { label: string; value: ReactNode }[];
+};
+
+const clampPct = (value: number, max: number): number =>
+  Math.max(0, Math.min(100, (value / (max > 0 ? max : 1)) * 100));
+
+function TrackedBarCell({ bar }: { bar: BarSeriesItem }) {
+  if (bar.value === null) {
+    return (
+      <span className="bar-col-track bar-col-unmeasured" title={bar.title}>
+        <span className="bar-unmeasured">{bar.label ?? "—"}</span>
+      </span>
+    );
+  }
+  const safeMax = bar.max > 0 ? bar.max : 1;
+  const fillPct = Math.max(0, Math.min(100, (bar.value / safeMax) * 100));
+  const isPositive = bar.value > 0;
+  const tickPct =
+    bar.tick === null || bar.tick === undefined
+      ? null
+      : clampPct(bar.tick, safeMax);
+  return (
+    <span className="bar-col-track" title={bar.title}>
+      <span className="bar-track" aria-hidden="true">
+        <span
+          className="bar-fill"
+          data-nonzero={isPositive ? "true" : undefined}
+          style={{
+            width: `${fillPct}%`,
+            background: bar.color,
+          }}
+        />
+        {tickPct !== null && (
+          <span
+            className="bar-tick"
+            style={{ left: `${tickPct.toFixed(1)}%` }}
+          />
+        )}
+      </span>
+      {bar.label && <span className="bar-inline-val">{bar.label}</span>}
+    </span>
+  );
+}
+
+function barListColumns(
+  barCount: number,
+  metaCount: number,
+  hasStateMark: boolean,
+): string {
+  const labelCol = hasStateMark
+    ? barCount === 1 && metaCount <= 1
+      ? "minmax(260px, 390px)"
+      : "minmax(190px, 270px)"
+    : "minmax(150px, 235px)";
+  const columns = [labelCol];
+  if (barCount > 0) columns.push(`repeat(${barCount}, minmax(160px, 1fr))`);
+  if (metaCount > 0) columns.push(`repeat(${metaCount}, minmax(95px, 145px))`);
+  return columns.join(" ");
+}
+
+export function TrackedBarList({
+  labelHeader,
+  barHeaders,
+  columnHeaders = [],
+  rows,
+  empty = "No rows for the selected range.",
+}: {
+  labelHeader: string;
+  barHeaders: string[];
+  columnHeaders?: string[];
+  rows: TrackedBarRow[];
+  empty?: string;
+}) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  if (rows.length === 0) return <p className="empty">{empty}</p>;
+  const hasStateMark = rows.some((row) => Boolean(row.stateMark));
+  const gridStyle = {
+    gridTemplateColumns: barListColumns(
+      barHeaders.length,
+      columnHeaders.length,
+      hasStateMark,
+    ),
+  };
+  return (
+    <div className="bar-list" role="list">
+      <div className="bar-list-head" style={gridStyle} aria-hidden="true">
+        <span className="bar-col-label">{labelHeader}</span>
+        {barHeaders.map((header) => (
+          <span key={header} className="bar-col-track">
+            {header}
+          </span>
+        ))}
+        {columnHeaders.map((header) => (
+          <span key={header} className="bar-col-meta">
+            {header}
+          </span>
+        ))}
+      </div>
+      {rows.map((row) => {
+        const hasDetail = Boolean(row.detail && row.detail.length > 0);
+        const isOpen = expanded === row.key;
+        return (
+          <div key={row.key} className="bar-row-wrap" role="listitem">
+            <div className="bar-row" style={gridStyle}>
+              <span className="bar-col-label">
+                {row.stateMark && (
+                  <span className="bar-state-mark">{row.stateMark}</span>
+                )}
+                <span className="bar-label-text">{row.label}</span>
+                {hasDetail && (
+                  <button
+                    type="button"
+                    className="bar-detail-toggle"
+                    aria-expanded={isOpen}
+                    aria-label={`Toggle details for ${row.ariaLabel ?? (typeof row.label === "string" ? row.label : row.key)}`}
+                    onClick={() => setExpanded(isOpen ? null : row.key)}
+                  >
+                    {isOpen ? "▾" : "▸"}
+                  </button>
+                )}
+              </span>
+              {row.bars.map((bar, index) => (
+                <TrackedBarCell key={index} bar={bar} />
+              ))}
+              {(row.columns ?? []).map((col, idx) => (
+                <span key={idx} className="bar-col-meta">
+                  {col}
+                </span>
+              ))}
+            </div>
+            {hasDetail && isOpen && (
+              <dl className="bar-detail-drawer">
+                {row.detail!.map((entry) => (
+                  <div key={entry.label} className="bar-detail-item">
+                    <dt>{entry.label}</dt>
+                    <dd>{entry.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
