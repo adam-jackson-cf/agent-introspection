@@ -404,13 +404,26 @@ describe("pipeline checks", () => {
     }
   });
 
-  test("freshness compares hook logs with their fact table", async () => {
+  test("freshness compares hook logs with their fact table and restricts raw logs to the 25 allowlisted event names", async () => {
     const { sql } = await run();
     expect(sql).toContain(
       "SELECT 'hooks', 'agent-introspection', max(occurred_at)",
     );
     expect(sql).toContain("'agent_introspection.hook_event'");
     expect(sql).not.toContain("session_project");
+    expect(sql).toContain("AND attributes_string['event.name'] IN (");
+    for (const allowed of [
+      "codex.sse_event",
+      "codex.tool_result",
+      "codex.startup_phase",
+      "api_request",
+      "mcp_server_connection",
+      "omp.user_prompt",
+      "agy.user_prompt",
+    ]) {
+      expect(sql).toContain(`'${allowed}'`);
+    }
+    expect(sql).not.toContain("'codex.api_request'");
   });
 
   test("home paths count only rows loaded after the cutoff, on both machines' paths", async () => {

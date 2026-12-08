@@ -1,4 +1,5 @@
 import {
+  ACTIVITY_CATEGORY_CLASSES,
   BEHAVIORAL_REGIMES,
   BUCKET_CLASSES,
   CORRECTION_KINDS,
@@ -11,6 +12,7 @@ import {
   OUTCOME_STATES,
   toTrendState,
   VERIFY_DEPTHS,
+  type ActivityCategory,
   type AnalyticalViewId,
   type OverviewVerdict,
   type Row,
@@ -51,10 +53,13 @@ export const HARNESS_FILTER = harnessFilter("harness");
 export const escapeClickHouseString = (value: string): string =>
   value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
+const categoryClassesSql = (category: ActivityCategory): string =>
+  ACTIVITY_CATEGORY_CLASSES[category].map((cls) => `'${cls}'`).join(", ");
+
 export const bucketFilter = (column = "project_bucket"): string =>
   `({project_bucket:String} = '' OR ${column} = {project_bucket:String})`;
 export const bucketClassFilter = (column = "bucket_class"): string =>
-  `({bucket_class:String} = '' OR {bucket_class:String} = 'all' OR ({bucket_class:String} = 'all_attributed' AND ${column} != 'unattributed' AND ${column} != '') OR ${column} = {bucket_class:String})`;
+  `(({project_bucket:String} = 'unattributed' AND (${column} = 'unattributed' OR ${column} = '')) OR ({include_unattributed:String} = '1' AND (${column} = 'unattributed' OR ${column} = '')) OR ({bucket_class:String} = 'code_generation' AND ${column} IN (${categoryClassesSql("code_generation")})) OR ({bucket_class:String} = 'prose_generation' AND ${column} IN (${categoryClassesSql("prose_generation")})) OR ({bucket_class:String} = 'sandbox_automation' AND ${column} IN (${categoryClassesSql("sandbox_automation")})) OR ({bucket_class:String} IN ('', 'all', 'all_attributed') AND ${column} != 'unattributed' AND ${column} != '') OR ${column} = {bucket_class:String})`;
 export const BUCKET_FILTER = bucketFilter("project_bucket");
 export const BUCKET_CLASS_FILTER = bucketClassFilter("bucket_class");
 
@@ -64,9 +69,9 @@ export const bucketScope = (alias = ""): string => {
 };
 
 const BUCKET_UNSET =
-  "({project_bucket:String} = '' AND ({bucket_class:String} = '' OR {bucket_class:String} = 'all'))";
+  "({project_bucket:String} = '' AND ({bucket_class:String} = '' OR {bucket_class:String} = 'all') AND {include_unattributed:String} = '1')";
 const CLEAN_DEFAULT_SCOPE =
-  "({project_bucket:String} = '' AND {bucket_class:String} = '')";
+  "({project_bucket:String} = '' AND {bucket_class:String} = '' AND {include_unattributed:String} != '1')";
 export const cleanInteractiveScope = (alias = ""): string => {
   const prefix = alias ? `${alias}.` : "";
   return `(NOT ${CLEAN_DEFAULT_SCOPE} OR ${prefix}is_clean_interactive = 1)`;
@@ -99,7 +104,21 @@ const CODEX_SPAWN_EDGES = `SELECT
         AND s.spawn_ts < ${END}`;
 
 const inSessionWindow = (table: string): string =>
-  `${inWindow("ts")} AND (${BUCKET_UNSET} OR (harness, session_id, ts) IN (
+  `${inWindow("ts")} AND (${BUCKET_UNSET} OR (harness, session_id) IN (
+        SELECT sb.harness, sb.session_id
+        FROM (
+            SELECT td.harness AS harness, td.session_id AS session_id,
+                any(td.project_bucket) AS pb,
+                any(td.bucket_class) AS bc,
+                uniqExact(td.project_bucket) AS distinct_buckets,
+                uniqExact(td.bucket_class) AS distinct_classes
+            FROM ${TASK_DIAGNOSTICS_TABLE} AS td
+            WHERE ${harnessFilter("td.harness")} AND td.session_id != '' AND td.start_ts < ${END} AND NOT ${BUCKET_UNSET}
+            GROUP BY td.harness, td.session_id
+            HAVING distinct_buckets = 1 AND distinct_classes = 1
+        ) AS sb
+        WHERE ${bucketFilter("sb.pb")} AND ${bucketClassFilter("sb.bc")}
+    ) OR (harness, session_id, ts) IN (
         SELECT x.harness, x.session_id, x.ts
         FROM (SELECT harness, session_id, ts, toDateTime64(ts, 9, 'UTC') AS at FROM ${table}
             WHERE ${inWindow("ts")} AND session_id != '' AND NOT ${BUCKET_UNSET}) AS x
@@ -410,6 +429,7 @@ const ae19TrendStateExpr = (alias: string, cols: Ae19Columns): string => {
   const recent = `${p}${cols.recentRate}`;
   const prior = `${p}${cols.priorRate}`;
   const ratio = `${p}rate_ratio`;
+  const deltaThreshold = `least(0.05, greatest(0.01, coalesce(${prior}, 0.0) * 0.30))`;
   return `toLowCardinality(
         multiIf(
             ${p}tasks < 20
@@ -420,22 +440,24 @@ const ae19TrendStateExpr = (alias: string, cols: Ae19Columns): string => {
                 OR isNull(${prior}), 'insufficient_history',
             ${p}${cols.maxDayRate} >= greatest(${p}${cols.baselineMedianRate} * 3.0, ${p}${cols.baselineMedianRate} + 0.25)
                 AND ${p}${cols.spikeDayShare} >= 0.30
-                AND abs(${p}${cols.recentMedianRate} - ${p}${cols.priorMedianRate}) <= 0.08, 'episodic_spike',
+                AND abs(${p}${cols.recentMedianRate} - ${p}${cols.priorMedianRate}) <= 0.08
+                AND coalesce(${recent}, 0.0) >= 0.02
+                AND (coalesce(${prior}, 0.0) = 0.0 OR coalesce(${recent}, 0.0) >= coalesce(${prior}, 0.0) * 0.50), 'episodic_spike',
             (coalesce(${prior}, 0.0) = 0.0 AND coalesce(${recent}, 0.0) >= 0.05)
                 OR (
                     coalesce(${prior}, 0.0) > 0.0
                     AND coalesce(${ratio}, 0.0) >= 1.30
-                    AND (coalesce(${recent}, 0.0) - coalesce(${prior}, 0.0)) >= 0.05
+                    AND (coalesce(${recent}, 0.0) - coalesce(${prior}, 0.0)) >= ${deltaThreshold}
                 ), 'worsening_emerging',
             coalesce(${prior}, 0.0) > 0.0
-                AND (coalesce(${prior}, 0.0) - coalesce(${recent}, 0.0)) >= 0.05
+                AND (coalesce(${prior}, 0.0) - coalesce(${recent}, 0.0)) >= ${deltaThreshold}
                 AND (
                     (1.0 - coalesce(${ratio}, 1.0)) >= 0.70
                     OR ((1.0 - coalesce(${ratio}, 1.0)) >= 0.50 AND coalesce(${recent}, 0.0) <= 0.05)
                 ), 'improving_resolved',
             coalesce(${prior}, 0.0) > 0.0
                 AND coalesce(${ratio}, 1.0) <= 0.70
-                AND (coalesce(${prior}, 0.0) - coalesce(${recent}, 0.0)) >= 0.05, 'improving_partial',
+                AND (coalesce(${prior}, 0.0) - coalesce(${recent}, 0.0)) >= ${deltaThreshold}, 'improving_partial',
             'persistent_flat'
         )
     )`;
@@ -527,7 +549,7 @@ export const overviewTrendsQuery = (windowMode: WindowMode): string => `WITH
                 0.0
             ) AS day_failure_rate
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE r.tasks > 0 AND ${cleanInteractiveScope("r")}
+        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
             AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
         GROUP BY r.project_bucket, r.bucket_class, r.date
@@ -763,11 +785,11 @@ export const overviewThemeHealthQuery = (windowMode: WindowMode): string => {
             toUInt64(sum(r.tasks)) AS day_tasks,
 ${dailyCols}
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE r.tasks > 0 AND ${cleanInteractiveScope("r")}
+        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
             AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
         GROUP BY r.date
-        HAVING day_tasks > 0
+        HAVING day_tasks > 0 OR th09_den > 0
     ),
 ${ae19WindowCte(windowMode)},
     agg AS (
@@ -870,11 +892,11 @@ export const themeTrendQuery = (
             ${spec.numExpr} AS day_num,
             ${spec.denExpr} AS day_den${secDaily ? `,\n${secDaily}` : ""}
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE r.tasks > 0 AND ${cleanInteractiveScope("r")}
+        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
             AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
         GROUP BY r.date
-        HAVING day_tasks > 0
+        HAVING day_tasks > 0 OR day_den > 0
     ),
 ${ae19WindowCte(windowMode)},
     agg AS (
@@ -997,7 +1019,7 @@ const OVERVIEW_TIER_SUMMARY = `SELECT r.bucket_class AS bucket_class,
     ${rateOf("sum(r.verified_tasks)", "sum(r.edited_source_tasks)")} AS verify_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-WHERE ${inRollupWindow("r")}
+WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.bucket_class
 ORDER BY ${orderRank(BUCKET_CLASSES, "bucket_class")}, tasks DESC`;
 
@@ -1230,8 +1252,8 @@ LIMIT 30`,
 FROM ${HOOK_EXECUTIONS_TABLE}
 WHERE ${inBucketWindow("ts")}
 GROUP BY harness, hook_name, hook_event
-ORDER BY calls DESC, blocks DESC, hook_name ASC
-LIMIT 30`,
+ORDER BY (blocks + errors + cancels) DESC, context_chars DESC, calls DESC, hook_name ASC
+LIMIT 50`,
     decisions: `SELECT harness, detail AS decision,
     if(source = '', 'unknown', source) AS source,
     count() AS n,
@@ -1364,8 +1386,22 @@ ORDER BY failures DESC, ${orderRank(ERROR_CATEGORIES, "error_category")}`,
     quantileExactIf(0.95)(duration_ms, duration_ms IS NOT NULL) AS p95_duration_ms,
     count() OVER () AS total_rows
 FROM ${TOOL_CALLS_TABLE}
-WHERE ${inBucketWindow("ts")}
+WHERE ${inBucketWindow("ts")} AND NOT (mcp_server_name != '' OR startsWith(tool, 'mcp__') OR startsWith(tool, 'mcp:'))
 GROUP BY harness, tool, mcp_server_name
+ORDER BY failed DESC, calls DESC
+LIMIT 30`,
+    by_mcp_tool: `SELECT tc.harness AS harness, tc.tool AS tool,
+    if(tc.mcp_server_name != '', toString(tc.mcp_server_name), if(startsWith(tc.tool, 'mcp:'), arrayElement(splitByChar(':', tc.tool), 2), tc.tool)) AS mcp_server_name,
+    count() AS calls, countIf(tc.outcome IN ('succeeded', 'failed', 'aborted')) AS explicit,
+    countIf(tc.outcome = 'failed') AS failed,
+    ${rateOf("failed", "explicit")} AS failure_rate,
+    uniqExactIf(tc.task_id, tc.task_id != '' AND tc.outcome = 'failed') AS failed_tasks,
+    quantileExactIf(0.95)(tc.duration_ms, tc.duration_ms IS NOT NULL) AS p95_duration_ms,
+    count() OVER () AS total_rows
+FROM ${TOOL_CALLS_TABLE} AS tc
+WHERE tc.ts >= ${START} AND tc.ts < ${END} AND ${harnessFilter("tc.harness")} AND ${bucketScope("tc")}
+    AND (tc.mcp_server_name != '' OR startsWith(tc.tool, 'mcp__') OR startsWith(tc.tool, 'mcp:'))
+GROUP BY tc.harness, tc.tool, mcp_server_name
 ORDER BY failed DESC, calls DESC
 LIMIT 30`,
     signatures: `SELECT harness, tool,
@@ -1431,12 +1467,24 @@ ORDER BY failed DESC, longest_run DESC, attempts DESC`,
     ),
     sandbox_by_host AS (
         SELECT
-            if(host_name = '', 'unknown', toString(host_name)) AS host_name,
+            if(u.host_name = '', 'unknown', toString(u.host_name)) AS host_name,
+            toLowCardinality(if(sb.pb != '', toString(sb.pb), 'unattributed')) AS project_bucket,
+            toLowCardinality(if(sb.pb != '', toString(sb.bc), 'unattributed')) AS bucket_class,
             count() AS sandbox_outcomes,
-            countIf(detail = 'denied') AS sandbox_denied
-        FROM ${USER_SIGNALS_TABLE}
-        WHERE ${inSessionWindow(USER_SIGNALS_TABLE)} AND signal = 'sandbox_outcome'
-        GROUP BY host_name
+            countIf(u.detail = 'denied') AS sandbox_denied
+        FROM ${USER_SIGNALS_TABLE} AS u
+        LEFT JOIN (
+            SELECT td.harness AS harness, td.session_id AS session_id,
+                argMax(td.project_bucket, td.start_ts) AS pb,
+                argMax(td.bucket_class, td.start_ts) AS bc
+            FROM ${TASK_DIAGNOSTICS_TABLE} AS td
+            WHERE ${harnessFilter("td.harness")} AND td.session_id != '' AND td.start_ts < ${END}
+            GROUP BY td.harness, td.session_id
+        ) AS sb ON sb.harness = u.harness AND sb.session_id = u.session_id
+        WHERE u.ts >= ${START} AND u.ts < ${END} AND ${harnessFilter("u.harness")}
+            AND u.signal = 'sandbox_outcome'
+        GROUP BY host_name, project_bucket, bucket_class
+        HAVING ${bucketScope()}
     )
 SELECT
     t.host_name AS host_name,
@@ -1454,7 +1502,10 @@ SELECT
     coalesce(s.sandbox_denied, 0) AS host_sandbox_denied,
     count() OVER () AS total_rows
 FROM tool_env AS t
-LEFT JOIN sandbox_by_host AS s ON s.host_name = t.host_name
+LEFT JOIN sandbox_by_host AS s
+    ON s.host_name = t.host_name
+    AND s.project_bucket = t.project_bucket
+    AND s.bucket_class = t.bucket_class
 WHERE t.env_failures > 0 OR t.build_compile > 0 OR coalesce(s.sandbox_denied, 0) > 0
 ORDER BY t.env_failures DESC, t.build_compile DESC, t.tool_calls DESC
 LIMIT 30`,
@@ -1472,7 +1523,11 @@ LIMIT 30`,
                 nullIf(attrs_string['mcp_server.name'], ''),
                 nullIf(attrs_string['server_name'], ''),
                 nullIf(attrs_string['name'], ''),
-                'unknown'
+                concat(
+                    coalesce(nullIf(attrs_string['transport_type'], ''), 'unknown'),
+                    ' / ',
+                    coalesce(nullIf(attrs_string['server_scope'], ''), 'default')
+                )
             ) AS server_name,
             coalesce(nullIf(attrs_string['transport_type'], ''), 'unknown') AS transport_type,
             coalesce(nullIf(attrs_string['server_scope'], ''), 'unknown') AS server_scope,
@@ -1548,7 +1603,7 @@ GROUP BY r.date
 HAVING tasks > 0
 ORDER BY r.date ASC`,
     by_model_effort: `SELECT r.harness AS harness, r.model AS model, r.effort AS effort,
-    if(r.service_tier = '', 'standard', toString(r.service_tier)) AS service_tier,
+    if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier,
     toUInt64(sum(r.tasks)) AS tasks,
     toUInt64(sum(r.structural_clean_tasks)) AS structural_clean_tasks,
     ${rateOf("sum(r.structural_clean_tasks)", "sum(r.tasks)")} AS structural_clean_rate,
@@ -1567,19 +1622,19 @@ HAVING tasks > 0
 ORDER BY tasks DESC, harness, model, ${EFFORT_RANK}, effort
 LIMIT 50`,
     provider_latency: `WITH
-    (duration_seconds IS NOT NULL AND duration_seconds > 0 AND output_tokens IS NOT NULL) AS timed,
-    (duration_seconds IS NOT NULL AND duration_seconds > 0 AND output_tokens IS NOT NULL AND output_tokens >= 50) AS qualified,
-    (duration_seconds IS NOT NULL AND ttft_seconds IS NOT NULL AND duration_seconds > ttft_seconds AND output_tokens IS NOT NULL AND output_tokens >= 50) AS gen_qualified
+    (duration_seconds IS NOT NULL AND duration_seconds >= 0.1 AND output_tokens IS NOT NULL) AS timed,
+    (duration_seconds IS NOT NULL AND duration_seconds >= 0.1 AND output_tokens IS NOT NULL AND output_tokens >= 50) AS qualified,
+    (duration_seconds IS NOT NULL AND duration_seconds >= 0.1 AND ttft_seconds IS NOT NULL AND (duration_seconds - ttft_seconds) >= 0.1 AND output_tokens IS NOT NULL AND output_tokens >= 50) AS gen_qualified
 SELECT model, count() AS calls,
     countIf(outcome != 'cancelled') AS rated_calls,
     countIf(outcome = 'failed') AS failed,
     ${rateOf("failed", "rated_calls")} AS error_rate,
     countIf(stream_disconnect = 1) AS disconnects,
     countIf(response_model != '' AND response_model != model) AS mismatched_response_model,
-    quantileExact(0.5)(ttft_seconds) AS ttft_p50,
-    quantileExact(0.95)(ttft_seconds) AS ttft_p95,
-    quantileExact(0.5)(duration_seconds) AS p50,
-    quantileExact(0.95)(duration_seconds) AS p95,
+    quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL AND ttft_seconds > 0) AS ttft_p50,
+    quantileExactIf(0.95)(ttft_seconds, ttft_seconds IS NOT NULL AND ttft_seconds > 0) AS ttft_p95,
+    quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p50,
+    quantileExactIf(0.95)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p95,
     countIf(timed) AS timed_calls,
     countIf(qualified) AS rate_calls,
     countIf(gen_qualified) AS gen_calls,
@@ -1610,7 +1665,7 @@ LIMIT 25`,
     toString(max(ts)) AS last_seen,
     count() OVER () AS total_rows
 FROM ${MODEL_CALL_ATTEMPTS_TABLE}
-WHERE ${inWindow("ts")} AND ${BUCKET_UNSET}
+WHERE ${inWindow("ts")}
 GROUP BY harness, model, kind
 ORDER BY events DESC, harness, model, kind
 LIMIT 30`,
@@ -1836,7 +1891,7 @@ WHERE ${inBucketWindow("start_ts")} AND ${cleanInteractiveScope()}
         outcome_state IN ('corrected_frustrated', 'corrected', 'interrupted', 'errored', 'abandoned_red_verify', 'ended_on_failed_tool', 'frustrated')
         OR coalesce(corrected_next, 0) = 1
     )
-ORDER BY start_ts DESC
+ORDER BY (coalesce(corrected_next, 0) = 1 OR friction_target_next != '') DESC, start_ts DESC
 LIMIT 25`,
   },
   cost: {
@@ -1910,7 +1965,7 @@ WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.bucket_class
 HAVING total_tokens > 0 OR tasks > 0
 ORDER BY total_tokens DESC, ${orderRank(BUCKET_CLASSES, "bucket_class")}`,
-    by_tier_ttl: `SELECT if(r.service_tier = '', 'standard', toString(r.service_tier)) AS service_tier,
+    by_tier_ttl: `SELECT if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier,
     toUInt64(sum(r.tasks)) AS tasks,
     toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
     ${shareOfTotal("sum(r.input_tokens + r.output_tokens)")} AS share_of_total_rate,
@@ -2235,7 +2290,8 @@ const SESSION_SIGNALS_FILTER = `harness = {harness:String} AND session_id = {ses
             AND substring(toString(ts), 1, 19) >= {after_ts:String}
             AND ({before_ts:String} = '' OR substring(toString(ts), 1, 19) < {before_ts:String})
         )
-    )`;
+    )
+    AND ({signal_type:String} = '' OR signal = {signal_type:String})`;
 
 export const SESSION_CALLS_PAGE_QUERIES: ViewQueries = {
   rows: `${SESSION_CALLS_SELECT} WHERE ${SESSION_CALLS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
@@ -2269,13 +2325,17 @@ ORDER BY start_ts`,
 FROM ${USAGE_EVENTS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}
 GROUP BY model, effort ORDER BY input DESC`,
   calls: `${SESSION_CALLS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
-  model_calls: `SELECT outcome, error_class, count() AS n, quantileExact(0.5)(ttft_seconds) AS ttft_p50,
-    quantileExact(0.5)(duration_seconds) AS p50
+  model_calls: `SELECT outcome, error_class, count() AS n,
+    quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL AND ttft_seconds > 0) AS ttft_p50,
+    quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p50
 FROM ${MODEL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}
 GROUP BY outcome, error_class ORDER BY n DESC`,
   call_outcomes: `SELECT outcome, count() AS n
 FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND outcome != ''
 GROUP BY outcome ORDER BY outcome`,
+  signal_types: `SELECT signal, count() AS n
+FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt' AND signal != ''
+GROUP BY signal ORDER BY n DESC, signal`,
   signals: `${SESSION_SIGNALS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
 ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
   head_counts: `SELECT

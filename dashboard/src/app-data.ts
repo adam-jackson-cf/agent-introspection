@@ -59,6 +59,7 @@ const filterKey = (filters: Filters): string =>
     filters.harness,
     filters.project_bucket ?? "",
     filters.bucket_class ?? "",
+    filters.include_unattributed ? "1" : "0",
     filters.window_mode ?? "calendar",
   ].join("\0");
 

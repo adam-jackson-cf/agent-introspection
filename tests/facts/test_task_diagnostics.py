@@ -1030,6 +1030,31 @@ def test_sidecar_judges_respects_guardian_probe_sanitization_exclusion() -> None
     assert "event_name = 'codex.guardian_probe_comparison'" not in sql
 
 
+def test_task_diagnostics_handles_omp_skill_spans_and_edge_usage_attribution() -> None:
+    sql = _view_sql("005_diagnostics.sql", "task_diagnostics")
+
+    # task_windows carries next_start_ts via leadInFrame + session_first_task CTE
+    assert "leadInFrame(" in sql
+    assert "AS next_start_ts" in sql
+    assert "session_first_task AS (" in sql
+    assert "argMin(task_id, tuple(start_ts, task_id)) AS first_task_id" in sql
+
+    # Claude Code post-end trace-less api_request attribution (<= 7200s, before next_start_ts)
+    assert "u.harness = 'claude-code'" in sql
+    assert "u.trace_id = ''" in sql
+    assert "u.ts > w.end_ts" in sql
+    assert "w.next_start_ts IS NULL" in sql
+    assert "dateDiff('second', w.end_ts, u.ts) <= 7200" in sql
+
+    # Codex pre-start SSE log attribution (<= 120s before session's first task)
+    assert "ft.first_task_id != ''" in sql
+    assert "u.ts < ft.first_start_ts" in sql
+    assert "dateDiff('second', u.ts, ft.first_start_ts) <= 120" in sql
+
+    # oh-my-pi skill-load spans counted in task_aux_events -> instruction_load_calls
+    assert "WHERE harness = 'oh-my-pi' AND attrs_string['skill'] != ''" in sql
+
+
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
 
 

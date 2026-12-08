@@ -928,6 +928,13 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
     ):
         assert f"AS {col}" in hooks_v
     assert "attrs_number['total_duration_ms']" in hooks_v
+
+    attempts = _view_sql("003_views.sql", "model_call_attempts")
+    assert "AS session_id" in attempts
+    assert "codex_trace_sessions" in attempts
+    assert "attrs_string['conversation.id']" in attempts
+    assert "attrs_string['thread.id']" in attempts
+    assert "attrs_string['session.id']" in attempts
     assert "attrs_number['duration_ms']" in hooks_v
     assert "toFloat64OrNull(attrs_string['total_duration_ms'])" in hooks_v
     assert "toFloat64OrNull(attrs_string['duration_ms'])" in hooks_v

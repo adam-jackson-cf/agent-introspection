@@ -105,7 +105,7 @@ def _shifted_mv_rows(model: str = "claude-opus-4-6") -> list[dict[str, Any]]:
 def _summary_fixture_runner(seen_sql: list[str]) -> Callable[[str], str]:
     import datetime as dt
 
-    origin = dt.date(2026, 9, 1)
+    origin = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=39)
     daily_rows = [
         {
             "day": (origin + dt.timedelta(days=day_idx)).isoformat(),
@@ -144,6 +144,10 @@ def _summary_fixture_runner(seen_sql: list[str]) -> Callable[[str], str]:
                     "interrupted_tasks": 3,
                     "assistant_friction_tasks": 18,
                     "env_friction_tasks": 6,
+                    "input_tokens": 900_000,
+                    "output_tokens": 100_000,
+                    "total_tokens": 1_000_000,
+                    "subagent_tokens": 150_000,
                     "cost_usd": 42.5,
                     "subagent_cost_usd": 5.25,
                     "total_duration_s": 1000.0,
@@ -164,6 +168,8 @@ def _summary_fixture_runner(seen_sql: list[str]) -> Callable[[str], str]:
                     "failed_tool_calls": 120,
                     "corrected_n": 24,
                     "corrected_den": 100,
+                    "total_tokens": 1_000_000,
+                    "subagent_tokens": 150_000,
                     "cost_usd": 42.5,
                     "total_duration_s": 1000.0,
                     "failure_recovery_s": 220.0,
@@ -186,6 +192,8 @@ def _summary_fixture_runner(seen_sql: list[str]) -> Callable[[str], str]:
                     "corrected_n": 24,
                     "corrected_den": 100,
                     "frustrated_n": 10,
+                    "total_tokens": 1_000_000,
+                    "subagent_tokens": 150_000,
                     "cost_usd": 42.5,
                     "total_duration_s": 1000.0,
                     "failure_recovery_s": 220.0,
@@ -218,10 +226,18 @@ def test_summary_aggregates_rollups_ae19_trends_pca_alerts_and_gates_low_n() -> 
     assert out["overview"]["unverified_edit_pct"] == pytest.approx(37.5)
     assert out["overview"]["tool_failure_rate_pct"] == pytest.approx(20.0)
     assert out["overview"]["failure_recovery_share_pct"] == pytest.approx(22.0)
+    assert out["overview"]["total_tokens"] == 1_000_000
+    assert out["overview"]["subagent_tokens"] == 150_000
+    assert out["overview"]["input_tokens"] == 900_000
+    assert out["overview"]["output_tokens"] == 100_000
     assert "archetypes" not in out
     assert "clean_completion_pct" not in out["overview"]
     assert out["harnesses"][0]["harness"] == "claude-code"
+    assert out["harnesses"][0]["total_tokens"] == 1_000_000
+    assert out["harnesses"][0]["subagent_tokens"] == 150_000
     assert out["top_buckets"][0]["project_bucket"] == "acme-core"
+    assert out["top_buckets"][0]["total_tokens"] == 1_000_000
+    assert out["top_buckets"][0]["subagent_tokens"] == 150_000
     assert out["top_buckets"][0]["trend_state"] == "worsening_emerging"
     assert out["bucket_trends"][0]["priority_route"] == "active_gap"
     assert out["top_error_categories"][0]["error_category"] == "test_or_lint"
@@ -3569,3 +3585,87 @@ def test_diagnose_themes_cli_normalizes_active_window_mode(tmp_path: Path) -> No
     ])
     result = diagnose_command(args)
     assert result["windows"]["window_mode"] == "active_days"
+
+
+def test_summary_defaults_as_of_to_today_so_stale_buckets_do_not_compare_old_windows() -> None:
+    import datetime as dt
+
+    # Bucket last active 30 days ago (well outside the recent 14-day window ending today).
+    stale_end = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=30)
+    stale_start = stale_end - dt.timedelta(days=39)
+    stale_daily = [
+        {
+            "day": (stale_start + dt.timedelta(days=idx)).isoformat(),
+            "project_bucket": "stale-repo",
+            "bucket_class": "code_repo",
+            "tasks": 3,
+            "tool_calls": 20,
+            "failed_tool_calls": 8 if idx >= 26 else 1,
+        }
+        for idx in range(40)
+    ]
+
+    def run(sql: str) -> str:
+        if "GROUP BY project_bucket, bucket_class, date" in sql:
+            return _jsonl(stale_daily)
+        return ""
+
+    default_out = diagnose.summary(run, days=60)
+    assert default_out["bucket_trends"][0]["trend_state"] == "insufficient_history"
+
+    anchored_out = diagnose.summary(run, days=60, as_of=stale_end)
+    assert anchored_out["bucket_trends"][0]["trend_state"] == "worsening_emerging"
+
+
+def test_cli_bucket_class_categories_and_include_unattributed(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def capture(sql: str) -> str:
+        seen.append(sql)
+        return ""
+
+    parser = _cli_parser(tmp_path, capture)
+
+    summary_args = parser.parse_args([
+        "diagnose",
+        "summary",
+        "--bucket-class",
+        "prose_generation",
+        "--include-unattributed",
+    ])
+    summary_res = diagnose_command(summary_args)
+    assert summary_res["filters"]["bucket_class"] == "prose_generation"
+    assert summary_res["filters"]["include_unattributed"] is True
+    assert any(
+        "bucket_class IN ('docs_planning', 'personal_chat', 'system_memory', 'unattributed')" in q
+        for q in seen
+    )
+
+    seen.clear()
+    drift_args = parser.parse_args([
+        "diagnose",
+        "drift",
+        "--bucket-class",
+        "all",
+    ])
+    drift_res = diagnose_command(drift_args)
+    assert drift_res["filters"]["bucket_class"] == "all"
+    assert drift_res["filters"]["include_unattributed"] is False
+    assert any("bucket_class IN (" in q and "'unattributed'" not in q for q in seen)
+
+    seen.clear()
+    themes_args = parser.parse_args([
+        "diagnose",
+        "themes",
+        "--bucket-class",
+        "sandbox_automation",
+        "--days",
+        "30",
+        "--theme",
+        "TH-04",
+    ])
+    themes_res = diagnose_command(themes_args)
+    assert themes_res["filters"]["bucket_class"] == "sandbox_automation"
+    assert any(
+        "bucket_class IN ('eval_sandbox', 'scratch_tmp', 'automated_bot')" in q for q in seen
+    )

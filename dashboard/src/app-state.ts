@@ -105,10 +105,14 @@ const readWindowMode = (query: URLSearchParams): WindowMode => {
 
 const readBucketClass = (query: URLSearchParams): BucketClassFilter => {
   const value = query.get("bucket_class") ?? "";
+  if (value === "all_attributed") return "all";
   return value !== "" && isBucketClassFilter(value)
     ? value
     : DEFAULT_BUCKET_CLASS;
 };
+
+const readIncludeUnattributed = (query: URLSearchParams): boolean =>
+  query.get("include_unattributed") === "1";
 
 const readProjectBucket = (query: URLSearchParams): string | undefined => {
   const value = query.get("project_bucket") ?? "";
@@ -120,7 +124,11 @@ const readScope = (
   pathname: string,
 ): Pick<
   Filters,
-  "harness" | "project_bucket" | "bucket_class" | "window_mode"
+  | "harness"
+  | "project_bucket"
+  | "bucket_class"
+  | "include_unattributed"
+  | "window_mode"
 > => {
   const projectBucket = readProjectBucket(query);
   const bucketClass = readBucketClass(query);
@@ -128,6 +136,7 @@ const readScope = (
     harness: readHarness(query, pathname),
     window_mode: readWindowMode(query),
     bucket_class: bucketClass,
+    include_unattributed: readIncludeUnattributed(query),
     ...(projectBucket ? { project_bucket: projectBucket } : {}),
   };
 };
@@ -168,6 +177,7 @@ export const filterQuery = (filters: Filters) => {
   );
   if (filters.harness !== "") query.set("harness", filters.harness);
   if (filters.bucket_class) query.set("bucket_class", filters.bucket_class);
+  if (filters.include_unattributed) query.set("include_unattributed", "1");
   if (filters.project_bucket)
     query.set("project_bucket", filters.project_bucket);
   if (filters.window_mode === "active") query.set("window_mode", "active");
@@ -197,6 +207,7 @@ export const apiQuery = (filters: Filters) => {
   if (filters.project_bucket)
     query.set("project_bucket", filters.project_bucket);
   if (filters.bucket_class) query.set("bucket_class", filters.bucket_class);
+  if (filters.include_unattributed) query.set("include_unattributed", "1");
   if (filters.window_mode) query.set("window_mode", filters.window_mode);
   return query;
 };

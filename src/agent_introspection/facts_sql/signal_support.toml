@@ -175,7 +175,7 @@ description = "`api_request` log, one per completed API request."
 id = "omp.chat"
 harnesses = ["oh-my-pi"]
 source = "spans"
-match = "attrs_string['gen_ai.operation.name'] = 'chat' AND NOT mapContains(attrs_string, 'agy.step_status')"
+match = "attrs_string['gen_ai.operation.name'] = 'chat' AND NOT mapContains(attrs_string, 'agy.step_status') AND NOT startsWith(name, 'claude_code.')"
 description = "`chat` span (`gen_ai.operation.name = 'chat'`), one per model call, including subagents and advisors."
 
 [[route]]
@@ -440,16 +440,16 @@ id = "omp.sidecar_judge"
 expect = "events"
 harnesses = ["oh-my-pi"]
 source = "spans"
-match = "name LIKE 'Advisor:%' OR name LIKE 'invoke_agent Advisor:%' OR name LIKE 'judgment %' OR name = 'execute_tool advise'"
-description = "Sidecar LLM judge spans (`Advisor:*`, `invoke_agent Advisor:*`, `judgment *`, `execute_tool advise`) emitted by omp."
+match = "name LIKE 'Advisor:%' OR name LIKE 'invoke_agent Advisor:%' OR name LIKE 'judgment %'"
+description = "Sidecar LLM judge spans (`Advisor:*`, `invoke_agent Advisor:*`, `judgment *`) emitted by omp."
 
 [[route]]
 id = "claude.sidecar_judge"
 expect = "events"
 harnesses = ["claude-code"]
 source = "spans"
-match = "name LIKE 'Advisor:%' OR name LIKE 'judgment %' OR name = 'execute_tool advise'"
-description = "Sidecar LLM judge spans (`execute_tool advise`, `Advisor:*`, `judgment *`) emitted by Claude Code."
+match = "name = 'execute_tool advise'"
+description = "Sidecar LLM judge spans (`execute_tool advise`) emitted by Claude Code."
 
 [[route]]
 id = "claude.hook_execution"

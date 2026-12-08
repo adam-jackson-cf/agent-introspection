@@ -364,6 +364,8 @@ describe("Overview view", () => {
     expect(html).toContain("Daily tasks and tokens");
     expect(html).toContain("4.5M");
     expect(html).toContain("90K");
+    expect(html).toContain("Rate vs. prior (0..25%)");
+    expect(html).toContain("Track: 0..25% scale");
     expect(html).not.toContain(">worsening_emerging<");
     expect(html).not.toContain(">improving_resolved<");
     expect(html).not.toContain(">code_repo<");
@@ -648,11 +650,33 @@ describe("Instruction view", () => {
     expect(html).toContain("Code repository");
     expect(html).toContain("Explicit compactions: 9");
     expect(html).toContain("Inferred compactions: 5");
+    expect(html).toContain("Labelled prompts");
+    expect(html).toContain("46 of 90 tasks (51.1%)");
+    expect(html).not.toContain("(low label coverage)");
     expect(html).not.toContain(">hook_context<");
     expect(html).not.toContain(">agents_doc<");
     expect(html).not.toContain(">claude_doc<");
     expect(html).not.toContain(">code_repo<");
     expectNoLegacyLabels(html);
+  });
+
+  test("marks low label coverage in Instruction HeadContext when under 20%", () => {
+    const html = renderView(
+      "instruction",
+      {
+        kpi: [{ harness: "", tasks: 100, corrected_next_den: 12 }],
+      },
+      {
+        ...viewContext,
+        filters: {
+          ...baseFilters,
+          bucket_class: "all",
+          include_unattributed: true,
+        },
+      },
+    );
+    expect(html).toContain("12 of 100 tasks (12.0%) (low label coverage)");
+    expect(html).toContain("all categories + unattributed");
   });
 });
 
@@ -807,6 +831,39 @@ describe("Tools view", () => {
     expect(html).not.toContain(">config_tooling<");
     expectNoLegacyLabels(html);
   });
+
+  test("reads by_mcp_tool directly when provided so MCP servers are not truncated by by_tool", () => {
+    const html = renderView("tools", {
+      by_tool: [
+        {
+          harness: "claude-code",
+          tool: "bash",
+          mcp_server_name: "",
+          calls: 50,
+          failed: 5,
+          explicit: 50,
+          failure_rate: 10.0,
+          failed_tasks: 4,
+          p95_duration_ms: 400,
+        },
+      ],
+      by_mcp_tool: [
+        {
+          harness: "claude-code",
+          tool: "mcp__linear__list_issues",
+          mcp_server_name: "linear",
+          calls: 15,
+          failed: 3,
+          explicit: 15,
+          failure_rate: 20.0,
+          failed_tasks: 2,
+          p95_duration_ms: 610,
+        },
+      ],
+    });
+    expect(html).toContain("Linear (Claude Code)");
+    expect(html).toContain("Shell bash (Claude Code)");
+  });
 });
 
 describe("Models view", () => {
@@ -948,7 +1005,22 @@ describe("Models view", () => {
     expect(html).not.toContain(">xhigh<");
     expect(html).not.toContain(">rate_limit<");
     expect(html).not.toContain(">code_repo<");
+    expect(html).not.toContain("Under the default Clean interactive scope");
+    expect(html).not.toContain("Under the All classes interactive scope");
     expectNoLegacyLabels(html);
+  });
+
+  test("Provider retries empty state omits stale clear-bucket-filter hint", () => {
+    const html = renderView(
+      "models",
+      { provider_retries: [] },
+      {
+        ...viewContext,
+        filters: { ...baseFilters, bucket_class: "code_generation" },
+      },
+    );
+    expect(html).toContain("Zero recorded retry attempts in scope.");
+    expect(html).not.toContain("clear the bucket filter");
   });
 });
 
@@ -1007,7 +1079,7 @@ describe("Context view", () => {
           uncached_input: 815000,
           cache_creation_5m_tokens: 410000,
           cache_creation_1h_tokens: 190000,
-          cache_cliff_rate: 7.5,
+          cache_cliff_rate: 42.5,
           total_compactions: 8,
           explicit_compactions: 5,
           inferred_compactions: 3,
@@ -1030,6 +1102,10 @@ describe("Context view", () => {
     });
     expect(html).toContain("verdict-banner verdict-episodic");
     expect(html).toContain('data-columns="5"');
+    expect(html).toContain("Daily uncached input and cache cliff rates");
+    expect(html).toContain("13.3%");
+    expect(html).toContain("86.7%");
+    expect(html).toContain("Cache cliff (0..50%)");
     expect(html).toContain("87.0%");
     expect(html).toContain("8.2%");
     expect(html).toContain("5-minute cache writes: 500K tokens");
@@ -1121,6 +1197,14 @@ describe("Friction view", () => {
       ],
       handoff_and_specificity: [
         {
+          dimension: "task_type",
+          value: "bugfix",
+          tasks: 18,
+          share_rate: 36.0,
+          corrected_den: 18,
+          corrected_rate: 22.2,
+        },
+        {
           dimension: "handoff_intent",
           value: "redirect_fix",
           tasks: 11,
@@ -1173,6 +1257,9 @@ describe("Friction view", () => {
     expect(html).toContain("Environment or tooling");
     expect(html).toContain("Ignored instruction");
     expect(html).toContain("1.50 / 2");
+    expect(html).toContain("50 of 100 tasks labelled (50.0%)");
+    expect(html).toContain("Task types");
+    expect(html).toContain("Bug fix");
     expect(html).toContain("Handoff intents");
     expect(html).toContain("Redirect or fix");
     expect(html).toContain("Prompt specificity");
@@ -1187,6 +1274,15 @@ describe("Friction view", () => {
     expect(html).not.toContain(">redirect_fix<");
     expect(html).not.toContain(">handoff_intent<");
     expectNoLegacyLabels(html);
+  });
+
+  test("flags low label coverage in Friction HeadContext when under 20%", () => {
+    const html = renderView("friction", {
+      kpi: [{ harness: "", tasks: 1353, corrected_next_den: 184 }],
+    });
+    expect(html).toContain(
+      "184 of 1,353 tasks labelled (13.6%) · correction denominator (low label coverage)",
+    );
   });
 });
 
@@ -1324,6 +1420,8 @@ describe("Cost view", () => {
     expect(html).toContain("190K");
     expect(html).toContain("235K");
     expect(html).toContain("Token spend by service tier");
+    expect(html).toContain("Tokens (0..20M)");
+    expect(html).toContain("Tokens (0..10M)");
     expect(html).toContain("Priority");
     expect(html).toContain("Long-tail sessions");
     expect(html).toContain("At least 5M tokens or 30 min duration");
@@ -1513,6 +1611,13 @@ describe("Two-level navigation and filter bar", () => {
           active_days: 10,
           total_tokens: 2_500_000,
         },
+        {
+          project_bucket: "(unattributed)",
+          bucket_class: "unattributed",
+          tasks: 12,
+          active_days: 3,
+          total_tokens: 400_000,
+        },
       ],
       bucket_classes: [
         {
@@ -1520,6 +1625,12 @@ describe("Two-level navigation and filter bar", () => {
           buckets: 1,
           tasks: 50,
           total_tokens: 2_500_000,
+        },
+        {
+          bucket_class: "unattributed",
+          buckets: 1,
+          tasks: 12,
+          total_tokens: 400_000,
         },
       ],
     };
@@ -1547,21 +1658,35 @@ describe("Two-level navigation and filter bar", () => {
       expect(html).toContain('data-zone="filters"');
       expect(html).toContain('id="window-mode"');
       expect(html).toContain('id="bucket-class"');
+      expect(html).toContain('id="include-unattributed"');
       expect(html).toContain('id="project-bucket"');
       expect(html).toContain("Last 14 days");
       expect(html).toContain("Last 180 days");
       expect(html).toContain("All time");
+      expect(html).toContain('<optgroup label="Activity categories">');
+      expect(html).toContain('<optgroup label="Specific classes">');
+      expect(html).toContain("Code generation (50)");
+      expect(html).toContain("Prose generation (0)");
+      expect(html).toContain("Sandbox &amp; automation (0)");
+      expect(html).toContain("All categories (50)");
       expect(html).toContain("Code repository (50)");
-      expect(html).toContain("All attributed (50)");
-      expect(html).toContain("All classes (50)");
-      expect(html.indexOf('value="code_repo"')).toBeLessThan(
-        html.indexOf('value="all_attributed"'),
-      );
-      expect(html.indexOf('value="all_attributed"')).toBeLessThan(
+      expect(html).not.toContain('value="all_attributed"');
+      expect(html).not.toContain('value="unattributed"');
+      expect(html.indexOf('value="code_generation"')).toBeLessThan(
         html.indexOf('value="all"'),
       );
+      expect(html.indexOf('value="all"')).toBeLessThan(
+        html.indexOf('value="code_repo"'),
+      );
       expect(html).toContain("agent-introspection");
+      expect(html).not.toContain("(unattributed)");
     }
+
+    const withUnattributedHtml = renderBar("overview", {
+      ...baseFilters,
+      include_unattributed: true,
+    });
+    expect(withUnattributedHtml).toContain("(unattributed)");
 
     const pipelineHtml = renderBar("pipeline", {
       ...baseFilters,
@@ -1571,6 +1696,7 @@ describe("Two-level navigation and filter bar", () => {
     expect(pipelineHtml).not.toContain("Last 180 days");
     expect(pipelineHtml).not.toContain("All time");
     expect(pipelineHtml).not.toContain('id="bucket-class"');
+    expect(pipelineHtml).not.toContain('id="include-unattributed"');
     expect(pipelineHtml).not.toContain('id="project-bucket"');
     expect(pipelineHtml).toContain('data-scope="unbucketed"');
 

@@ -256,6 +256,74 @@ describe("Panel error state", () => {
   });
 });
 
+describe("Panel partial signal support", () => {
+  const partialRegistry = {
+    signals: [
+      {
+        signal: "provider.retries",
+        title: "Provider retries",
+        question: "How often did model calls retry?",
+        formula: "count(retry)",
+        scope: "harness",
+      },
+    ],
+    harnesses: [
+      { harness: "claude-code", label: "Claude Code", enabled: 1 },
+      { harness: "antigravity-cli", label: "Antigravity CLI", enabled: 1 },
+    ],
+    support: [
+      {
+        signal: "provider.retries",
+        harness: "claude-code",
+        harness_label: "Claude Code",
+        route: "claude.retries",
+        alignment: "aligned",
+        note: "Mapped from retry events.",
+      },
+      {
+        signal: "provider.retries",
+        harness: "antigravity-cli",
+        harness_label: "Antigravity CLI",
+        route: "",
+        alignment: "not emitted",
+        note: "Antigravity CLI does not emit retry attempts.",
+      },
+    ],
+    routes: [],
+    hidden: [
+      {
+        signal: "provider.retries",
+        view: "models",
+        title: "Provider retries",
+        missing: "Antigravity CLI",
+        note: "Antigravity CLI does not emit retry attempts.",
+      },
+    ],
+  } as unknown as Registry;
+
+  const renderRetryPanel = (harness: Filters["harness"]) =>
+    renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...view,
+          registry: partialRegistry,
+          contributions: {},
+          filters: { ...view.filters, harness },
+        }}
+      >
+        <Panel title="Provider retries" signals={["provider.retries"]}>
+          <p>retry table</p>
+        </Panel>
+      </ViewContext.Provider>,
+    );
+
+  test("renders partially-supported panels for All and supporting harnesses, hiding only unsupported harness", () => {
+    expect(renderRetryPanel("")).toContain("retry table");
+    expect(renderRetryPanel("claude-code")).toContain("retry table");
+    expect(renderRetryPanel("antigravity-cli")).toBe("");
+  });
+});
+
 describe("ViewLink", () => {
   const link = (
     filters: Filters,

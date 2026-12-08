@@ -264,14 +264,36 @@ describe("formatters", () => {
 });
 
 describe("Dashboard v2 URL filters, facets, and routing", () => {
-  test("round-trips 14d default, 180d, all-time, bucket_class, project_bucket, and window_mode", () => {
+  test("round-trips activity categories, include_unattributed, and legacy all_attributed normalization", () => {
     const def = readFilters("", "/overview");
     expect(def.range).toBe(DEFAULT_DAYS);
     expect(def.window_mode).toBe("calendar");
-    expect(def.bucket_class).toBe("code_repo");
+    expect(def.bucket_class).toBe("code_generation");
+    expect(def.include_unattributed).toBe(false);
+    expect(filterQuery(def).has("include_unattributed")).toBe(false);
+    expect(apiQuery(def).has("include_unattributed")).toBe(false);
+
+    const prose = readFilters(
+      "?bucket_class=prose_generation&include_unattributed=1",
+      "/overview",
+    );
+    expect(prose.bucket_class).toBe("prose_generation");
+    expect(prose.include_unattributed).toBe(true);
+    expect(filterQuery(prose).get("bucket_class")).toBe("prose_generation");
+    expect(filterQuery(prose).get("include_unattributed")).toBe("1");
+    expect(apiQuery(prose).get("bucket_class")).toBe("prose_generation");
+    expect(apiQuery(prose).get("include_unattributed")).toBe("1");
+
+    const sandbox = readFilters(
+      "?bucket_class=sandbox_automation&include_unattributed=0",
+      "/overview",
+    );
+    expect(sandbox.bucket_class).toBe("sandbox_automation");
+    expect(sandbox.include_unattributed).toBe(false);
 
     const allClasses = readFilters("?bucket_class=all", "/overview");
     expect(allClasses.bucket_class).toBe("all");
+    expect(allClasses.include_unattributed).toBe(false);
     expect(filterQuery(allClasses).get("bucket_class")).toBe("all");
     expect(apiQuery(allClasses).get("bucket_class")).toBe("all");
 
@@ -279,15 +301,19 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       "?bucket_class=all_attributed",
       "/overview",
     );
-    expect(allAttributed.bucket_class).toBe("all_attributed");
-    expect(filterQuery(allAttributed).get("bucket_class")).toBe(
-      "all_attributed",
-    );
-    expect(apiQuery(allAttributed).get("bucket_class")).toBe("all_attributed");
+    expect(allAttributed.bucket_class).toBe("all");
+    expect(allAttributed.include_unattributed).toBe(false);
+    expect(filterQuery(allAttributed).get("bucket_class")).toBe("all");
+    expect(apiQuery(allAttributed).get("bucket_class")).toBe("all");
 
+    expect(bucketClassLabel("code_generation")).toBe("Code generation");
+    expect(bucketClassLabel("prose_generation")).toBe("Prose generation");
+    expect(bucketClassLabel("sandbox_automation")).toBe("Sandbox & automation");
     expect(bucketClassLabel("all_attributed")).toBe("All attributed");
-    expect(bucketClassLabel("all")).toBe("All classes");
+    expect(bucketClassLabel("all")).toBe("All categories");
+  });
 
+  test("round-trips 180d, all-time, fine-grained bucket_class, project_bucket, and window_mode", () => {
     const parsed = readFilters(
       "?range=180&harness=claude-code&bucket_class=code_repo&project_bucket=agent-introspection&window_mode=active",
       "/overview",
@@ -433,6 +459,12 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       matchingView(overviewLoc, response, {
         ...baseFilters,
         window_mode: "calendar",
+      }),
+    ).toBeNull();
+    expect(
+      matchingView(overviewLoc, response, {
+        ...baseFilters,
+        include_unattributed: true,
       }),
     ).toBeNull();
   });

@@ -78,6 +78,8 @@ def theme_packets(  # noqa: PLR0913
     run: facts.SqlRunner,
     *,
     bucket: str = "",
+    bucket_class: str = "",
+    include_unattributed: bool = False,
     theme_ids: Sequence[str] = (),
     days: int = 90,
     recent_days: int = 14,
@@ -102,6 +104,8 @@ def theme_packets(  # noqa: PLR0913
     return theme_runner.theme_packets(
         run,
         bucket=bucket,
+        bucket_class=bucket_class,
+        include_unattributed=include_unattributed,
         theme_ids=theme_ids,
         days=days,
         recent_days=recent_days,

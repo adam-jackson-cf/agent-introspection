@@ -34,8 +34,26 @@ WITH
             task_id,
             trace_id,
             start_ts,
-            end_ts
+            end_ts,
+            leadInFrame(
+                toNullable(start_ts),
+                1,
+                CAST(NULL, 'Nullable(DateTime64(9, ''UTC''))')
+            ) OVER (
+                PARTITION BY harness, session_id
+                ORDER BY start_ts, task_id
+                ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
+            ) AS next_start_ts
         FROM introspection.task_outcomes_snapshot
+    ),
+    session_first_task AS (
+        SELECT
+            harness,
+            session_id,
+            argMin(task_id, tuple(start_ts, task_id)) AS first_task_id,
+            min(start_ts) AS first_start_ts
+        FROM task_windows
+        GROUP BY harness, session_id
     ),
     task_trace_map AS (
         SELECT
@@ -346,6 +364,17 @@ WITH
                     tm.task_id != '', tm.task_id,
                     cp.parent_task_id != '', cp.parent_task_id,
                     w.task_id != '' AND u.ts <= w.end_ts, w.task_id,
+                    w.task_id != ''
+                        AND u.harness = 'claude-code'
+                        AND u.trace_id = ''
+                        AND u.ts > w.end_ts
+                        AND (w.next_start_ts IS NULL OR coalesce(u.ts < w.next_start_ts, 0) = 1)
+                        AND dateDiff('second', w.end_ts, u.ts) <= 7200, w.task_id,
+                    w.task_id = ''
+                        AND ft.first_task_id != ''
+                        AND u.harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                        AND u.ts < ft.first_start_ts
+                        AND dateDiff('second', u.ts, ft.first_start_ts) <= 120, ft.first_task_id,
                     ''
                 ) AS task_id,
                 u.ts AS ts,
@@ -358,7 +387,21 @@ WITH
                 u.cached_input AS cached_input,
                 u.cache_creation_input AS cache_creation_input,
                 u.total_tokens AS total_tokens,
-                if(tm.task_id = '' AND cp.parent_task_id != '', u.usage_output_tokens, 0.0) AS attributed_output_tokens,
+                if(
+                    (tm.task_id = '' AND cp.parent_task_id != '')
+                    OR (
+                        tm.task_id = ''
+                        AND cp.parent_task_id = ''
+                        AND w.task_id != ''
+                        AND u.harness = 'claude-code'
+                        AND u.trace_id = ''
+                        AND u.ts > w.end_ts
+                        AND (w.next_start_ts IS NULL OR coalesce(u.ts < w.next_start_ts, 0) = 1)
+                        AND dateDiff('second', w.end_ts, u.ts) <= 7200
+                    ),
+                    u.usage_output_tokens,
+                    0.0
+                ) AS attributed_output_tokens,
                 u.cache_5m_tokens AS cache_5m_tokens,
                 u.cache_1h_tokens AS cache_1h_tokens,
                 u.service_tier AS service_tier,
@@ -373,6 +416,8 @@ WITH
                 ON cp.harness = u.harness AND cp.child_session_id = u.session_id
             ASOF LEFT JOIN task_windows AS w
                 ON w.harness = u.harness AND w.session_id = u.session_id AND u.ts >= w.start_ts
+            LEFT JOIN session_first_task AS ft
+                ON ft.harness = u.harness AND ft.session_id = u.session_id
         ) AS a
         LEFT JOIN task_failure_episodes AS fe
             ON fe.harness = a.harness AND fe.task_id = a.task_id
@@ -788,6 +833,38 @@ WITH
                 ON tm.harness = j.harness AND tm.trace_id = j.trace_id
             ASOF LEFT JOIN task_windows AS w
                 ON w.harness = j.harness AND w.session_id = j.session_id AND j.ts >= w.start_ts
+            UNION ALL
+            SELECT
+                s.harness AS harness,
+                multiIf(
+                    tm.task_id != '', tm.task_id,
+                    w.task_id != '' AND s.ts <= w.end_ts, w.task_id,
+                    ''
+                ) AS task_id,
+                toUInt64(0) AS cc_log_cnt,
+                toUInt64(0) AS cc_hook_cnt,
+                toUInt64(0) AS sj_calls,
+                toUInt64(0) AS sj_fired,
+                toFloat64(0.0) AS sj_seconds,
+                toFloat64(0.0) AS sj_cost,
+                toUInt64(1) AS log_instr_loads
+            FROM (
+                SELECT
+                    harness,
+                    trace_id,
+                    coalesce(
+                        nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                        nullIf(attrs_string['session.id'], ''),
+                        attrs_string['conversation.id']
+                    ) AS session_id,
+                    ts
+                FROM introspection.spans FINAL
+                WHERE harness = 'oh-my-pi' AND attrs_string['skill'] != ''
+            ) AS s
+            LEFT JOIN task_trace_map AS tm
+                ON tm.harness = s.harness AND tm.trace_id = s.trace_id
+            ASOF LEFT JOIN task_windows AS w
+                ON w.harness = s.harness AND w.session_id = s.session_id AND s.ts >= w.start_ts
         )
         WHERE task_id != ''
         GROUP BY harness, task_id

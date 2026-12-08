@@ -424,3 +424,16 @@ def test_repo_registry_formulas_match_v2_labels_and_verification_kinds() -> None
         "ci_remote",
     ):
         assert kind in verification
+
+
+def test_omp_chat_and_sidecar_judge_routes_are_disjoint_across_harnesses() -> None:
+    registry = facts.load_registry()
+    routes = {str(row["route"]): str(row["match"]) for row in registry.routes}
+
+    assert "NOT startsWith(name, 'claude_code.')" in routes["omp.chat"]
+    assert "Advisor:%" in routes["omp.sidecar_judge"]
+    assert "invoke_agent Advisor:%" in routes["omp.sidecar_judge"]
+    assert "judgment %" in routes["omp.sidecar_judge"]
+    assert "execute_tool advise" not in routes["omp.sidecar_judge"]
+
+    assert routes["claude.sidecar_judge"] == "name = 'execute_tool advise'"

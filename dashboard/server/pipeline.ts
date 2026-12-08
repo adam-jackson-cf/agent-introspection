@@ -61,6 +61,35 @@ const LOG_HARNESS = `if(resource.\`service.name\`::String = 'Codex Desktop', 'co
 const CODEX_SPAN_NAMES =
   "'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request', 'receiving_stream', 'turn/start', 'turn/interrupt', 'turn/steer'";
 const CODEX_LOADED = `(name IN (${CODEX_SPAN_NAMES}) OR (name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')))`;
+const LOADED_LOG_EVENTS = [
+  "codex.sse_event",
+  "codex.tool_result",
+  "codex.tool_decision",
+  "codex.sandbox_outcome",
+  "codex.agent_communication",
+  "codex.user_prompt",
+  "codex.skill_invocation",
+  "codex.turn_ttft",
+  "codex.startup_phase",
+  "api_request",
+  "tool_result",
+  "tool_decision",
+  "api_error",
+  "api_retries_exhausted",
+  "user_prompt",
+  "compaction",
+  "skill_activated",
+  "plugin_loaded",
+  "hook_execution_start",
+  "hook_execution_complete",
+  "hook_registered",
+  "mcp_server_connection",
+  "internal_error",
+  "omp.user_prompt",
+  "agy.user_prompt",
+]
+  .map((event) => `'${event}'`)
+  .join(", ");
 const FORBIDDEN_KEYS =
   "['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd']";
 const SPAN_FORBIDDEN_KEYS =
@@ -397,6 +426,7 @@ const FRESHNESS_CTES = `WITH
         WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 1 DAY)) * 1000000000
             AND observed_timestamp < toUInt64(toUnixTimestamp(now() - INTERVAL 1 MINUTE)) * 1000000000
             AND ${LOG_HARNESS} IN (${HARNESS_SERVICES_SQL})
+            AND attributes_string['event.name'] IN (${LOADED_LOG_EVENTS})
         GROUP BY 2
         UNION ALL
         SELECT 'hooks', 'agent-introspection', fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC')

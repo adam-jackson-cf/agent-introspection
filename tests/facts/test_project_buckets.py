@@ -206,6 +206,61 @@ def test_all_nine_bucket_classes_are_represented_and_unattributed_is_default() -
     assert len(project_buckets.BUCKET_CLASSES) == 9
 
 
+def test_activity_categories_and_expand_bucket_class_filter() -> None:
+    assert project_buckets.ACTIVITY_CATEGORIES == {
+        "code_generation": ("code_repo", "config_tooling"),
+        "prose_generation": ("docs_planning", "personal_chat", "system_memory"),
+        "sandbox_automation": ("eval_sandbox", "scratch_tmp", "automated_bot"),
+    }
+    covered = {cls for classes in project_buckets.ACTIVITY_CATEGORIES.values() for cls in classes}
+    assert covered == set(project_buckets.BUCKET_CLASSES) - {"unattributed"}
+
+    assert project_buckets.activity_category_for("code_repo") == "code_generation"
+    assert project_buckets.activity_category_for("config_tooling") == "code_generation"
+    assert project_buckets.activity_category_for("docs_planning") == "prose_generation"
+    assert project_buckets.activity_category_for("personal_chat") == "prose_generation"
+    assert project_buckets.activity_category_for("system_memory") == "prose_generation"
+    assert project_buckets.activity_category_for("eval_sandbox") == "sandbox_automation"
+    assert project_buckets.activity_category_for("scratch_tmp") == "sandbox_automation"
+    assert project_buckets.activity_category_for("automated_bot") == "sandbox_automation"
+    assert project_buckets.activity_category_for("unattributed") == "unattributed"
+
+    assert project_buckets.expand_bucket_class_filter("") == ()
+    assert project_buckets.expand_bucket_class_filter("code_generation") == (
+        "code_repo",
+        "config_tooling",
+    )
+    assert project_buckets.expand_bucket_class_filter(
+        "code_generation", include_unattributed=True
+    ) == ("code_repo", "config_tooling", "unattributed")
+    assert project_buckets.expand_bucket_class_filter("prose_generation") == (
+        "docs_planning",
+        "personal_chat",
+        "system_memory",
+    )
+    assert project_buckets.expand_bucket_class_filter("sandbox_automation") == (
+        "eval_sandbox",
+        "scratch_tmp",
+        "automated_bot",
+    )
+    all_attributed = project_buckets.expand_bucket_class_filter("all")
+    assert "unattributed" not in all_attributed
+    assert len(all_attributed) == 8
+    all_with_unattr = project_buckets.expand_bucket_class_filter("all", include_unattributed=True)
+    assert all_with_unattr == project_buckets.BUCKET_CLASSES
+    assert project_buckets.expand_bucket_class_filter("code_repo") == ("code_repo",)
+    assert project_buckets.expand_bucket_class_filter("code_repo", include_unattributed=True) == (
+        "code_repo",
+        "unattributed",
+    )
+    assert project_buckets.expand_bucket_class_filter("unattributed") == ("unattributed",)
+    assert project_buckets.expand_bucket_class_filter(
+        "unattributed", include_unattributed=True
+    ) == ("unattributed",)
+    with pytest.raises(ValueError, match="unknown bucket_class"):
+        project_buckets.expand_bucket_class_filter("bogus_category")
+
+
 def test_canonical_constants_and_sql_parts_have_no_dead_keys() -> None:
     assert project_buckets.NON_INTERACTIVE_BUCKET_CLASSES == (
         "eval_sandbox",

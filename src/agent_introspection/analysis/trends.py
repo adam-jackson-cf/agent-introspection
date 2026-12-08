@@ -386,15 +386,15 @@ def _to_badness(value: float, metric_kind: str, lower_is_better: bool) -> float:
     return -value
 
 
-def _is_episodic_spike(
+def _spike_counts(
     prior_bad: list[float],
     recent_bad: list[float],
     metric_kind: str,
-) -> bool:
+) -> tuple[bool, int]:
     all_bad = prior_bad + recent_bad
     active_days = len(all_bad)
     if active_days < MIN_TREND_ACTIVE_DAYS or not prior_bad or not recent_bad:
-        return False
+        return (False, 0)
     base_med = statistics.median(all_bad)
     recent_med = statistics.median(recent_bad)
     prior_med = statistics.median(prior_bad)
@@ -403,16 +403,29 @@ def _is_episodic_spike(
     if metric_kind == "rate":
         spike_thresh = max(base_med * SPIKE_RATE_MULT, base_med + SPIKE_RATE_ADD)
         spike_days = sum(1 for val in all_bad if val >= spike_thresh)
-        return (
+        recent_spikes = sum(1 for val in recent_bad if val >= spike_thresh)
+        is_spike = (
             1 <= spike_days <= max_spike_days
             and abs(recent_med - prior_med) <= SPIKE_RATE_MEDIAN_DRIFT_MAX
         )
+        return (is_spike, recent_spikes)
 
     mad = statistics.median([abs(val - base_med) for val in all_bad])
     mad_sigma = max(1.4826 * mad, abs(base_med) * 0.15, 1e-6)
     spike_thresh = base_med + SPIKE_MAD_SIGMA_MULT * mad_sigma
     spike_days = sum(1 for val in all_bad if val >= spike_thresh)
-    return 1 <= spike_days <= max_spike_days and abs(recent_med - prior_med) <= mad_sigma
+    recent_spikes = sum(1 for val in recent_bad if val >= spike_thresh)
+    is_spike = 1 <= spike_days <= max_spike_days and abs(recent_med - prior_med) <= mad_sigma
+    return (is_spike, recent_spikes)
+
+
+def _is_resolved_rate(recent_bad: float, prior_bad: float) -> bool:
+    if prior_bad <= 0.0 or recent_bad >= prior_bad:
+        return False
+    reduction = (prior_bad - recent_bad) / prior_bad
+    return reduction >= RATE_RESOLVED_REDUCTION or (
+        reduction >= RATE_RESOLVED_NEAR_ZERO_REDUCTION and recent_bad <= RATE_RESOLVED_NEAR_ZERO_MAX
+    )
 
 
 def _classify_rate_state(
@@ -503,16 +516,25 @@ def _resolve_trend_state(
         _to_badness(_point_metric_value(pt, metric_kind, weight_kind), metric_kind, lower_is_better)
         for pt in recent_win
     ]
-    if _is_episodic_spike(prior_bad_series, recent_bad_series, metric_kind):
-        return "episodic_spike"
     recent_bad = _to_badness(recent_rate, metric_kind, lower_is_better)
     prior_bad = _to_badness(prior_rate, metric_kind, lower_is_better)
     oriented_z = -mk["z_score"] if lower_is_better else mk["z_score"]
-    if metric_kind == "rate":
-        return _classify_rate_state(
-            recent_bad, prior_bad, wilson_overlap, mk["p_value"], oriented_z
+    base_state = (
+        _classify_rate_state(recent_bad, prior_bad, wilson_overlap, mk["p_value"], oriented_z)
+        if metric_kind == "rate"
+        else _classify_continuous_state(
+            recent_bad, prior_bad, prior_rate, mk["p_value"], oriented_z
         )
-    return _classify_continuous_state(recent_bad, prior_bad, prior_rate, mk["p_value"], oriented_z)
+    )
+    is_spike, recent_spikes = _spike_counts(prior_bad_series, recent_bad_series, metric_kind)
+    if is_spike:
+        prior_only_resolved = recent_spikes == 0 and (
+            base_state == "improving_resolved"
+            or (metric_kind == "rate" and _is_resolved_rate(recent_bad, prior_bad))
+        )
+        if not prior_only_resolved:
+            return "episodic_spike"
+    return base_state
 
 
 def classify_trend(  # noqa: PLR0913

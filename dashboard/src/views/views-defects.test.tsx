@@ -894,6 +894,50 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     expect(html).toContain('<option value="failed">');
   });
 
+  test("Session signal type filter populates from signal_types and falls back to signals", () => {
+    const withFacet = renderWith(
+      <Session
+        response={{
+          harness: "claude-code",
+          session: "s-sig",
+          queriedAt: "2026-09-30T12:00:00Z",
+          data: {
+            head_counts: [{ tasks: 1, calls: 0, failed: 0, signals: 3 }],
+            signal_types: [
+              { signal: "interrupt", n: 2 },
+              { signal: "approval_denied", n: 1 },
+            ],
+            tasks: [],
+            calls: [],
+            signals: [],
+          },
+        }}
+      />,
+    );
+    expect(withFacet).toContain('aria-label="Filter user signals by type"');
+    expect(withFacet).toContain('<option value="interrupt">Interrupt</option>');
+    expect(withFacet).toContain(
+      '<option value="approval_denied">Approval denied</option>',
+    );
+
+    const fallback = renderWith(
+      <Session
+        response={{
+          harness: "claude-code",
+          session: "s-sig-fallback",
+          queriedAt: "2026-09-30T12:00:00Z",
+          data: {
+            head_counts: [{ tasks: 0, calls: 0, failed: 0, signals: 1 }],
+            tasks: [],
+            calls: [],
+            signals: [{ at: "2026-09-29 10:00:00", signal: "steer" }],
+          },
+        }}
+      />,
+    );
+    expect(fallback).toContain('<option value="steer">Steer</option>');
+  });
+
   test("Pipeline renders server verdict and explicit Fact lag and Host parity thresholds", () => {
     const html = renderWith(
       <Pipeline

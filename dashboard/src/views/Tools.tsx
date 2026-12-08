@@ -67,10 +67,12 @@ const DAILY_RATE_SERIES = [
 
 function taskScopeLabel(filters: Filters): string {
   if (filters.project_bucket) return `root tasks in ${filters.project_bucket}`;
-  if (filters.bucket_class && filters.bucket_class !== "all") {
-    return `root tasks (${bucketClassLabel(filters.bucket_class)})`;
-  }
-  return "root tasks (all classes)";
+  const base =
+    filters.bucket_class && filters.bucket_class !== "all"
+      ? bucketClassLabel(filters.bucket_class)
+      : "all categories";
+  const suffix = filters.include_unattributed ? " + unattributed" : "";
+  return `root tasks (${base}${suffix})`;
 }
 
 function fmtTinyPct(rate: number | null, positiveCount: number): string {
@@ -541,6 +543,9 @@ function ToolsFolds({ data }: { data: Record<string, Row[]> }) {
 function ToolsBreakdown({ data }: { data: Record<string, Row[]> }) {
   const errorCategories = data["error_categories"] ?? [];
   const byTool = data["by_tool"] ?? [];
+  const byMcpTool =
+    data["by_mcp_tool"] ??
+    byTool.filter((row) => String(row["mcp_server_name"] ?? "").trim() !== "");
   const totalCategoryFailures = errorCategories.reduce(
     (sum, row) => sum + num(row["failures"]),
     0,
@@ -548,9 +553,7 @@ function ToolsBreakdown({ data }: { data: Record<string, Row[]> }) {
   const standardTools = rankByFailures(
     byTool.filter((row) => String(row["mcp_server_name"] ?? "").trim() === ""),
   );
-  const mcpTools = rankByFailures(
-    byTool.filter((row) => String(row["mcp_server_name"] ?? "").trim() !== ""),
-  );
+  const mcpTools = rankByFailures(byMcpTool);
 
   return (
     <Section
@@ -663,7 +666,7 @@ function ToolsBreakdown({ data }: { data: Record<string, Row[]> }) {
 
       <Panel
         title="Top failing MCP servers"
-        source="by_tool"
+        source={["by_mcp_tool", "by_tool"]}
         subtitle="MCP-routed calls ranked by failed calls; rate uses explicit outcomes"
         signals={["tools.failure_rate", "tools.calls"]}
         span={12}

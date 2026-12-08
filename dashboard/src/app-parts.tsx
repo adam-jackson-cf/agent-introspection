@@ -1,9 +1,13 @@
 import { Fragment, type ReactNode } from "react";
 import {
-  BUCKET_CLASSES,
+  ACTIVITY_CATEGORIES,
+  ACTIVITY_CATEGORY_CLASSES,
+  ATTRIBUTED_BUCKET_CLASSES,
   DEFAULT_BUCKET_CLASS,
+  isActivityCategory,
   UNBUCKETED_VIEWS,
   WINDOW_MODES,
+  type ActivityCategory,
   type BucketClass,
   type BucketClassFilter,
   type FacetsResponse,
@@ -407,15 +411,28 @@ function CustomRange(props: {
 const matchesBucketClassFilter = (
   entryClass: BucketClass,
   filter: BucketClassFilter,
+  includeUnattributed: boolean,
 ): boolean => {
-  if (filter === "" || filter === "all") return true;
-  if (filter === "all_attributed") return entryClass !== "unattributed";
+  if (entryClass === "unattributed") {
+    return includeUnattributed || filter === "unattributed";
+  }
+  if (filter === "" || filter === "all" || filter === "all_attributed") {
+    return true;
+  }
+  if (isActivityCategory(filter)) {
+    return ACTIVITY_CATEGORY_CLASSES[filter].includes(entryClass);
+  }
   return entryClass === filter;
 };
 
-const OTHER_BUCKET_CLASSES = BUCKET_CLASSES.filter(
-  (cls) => cls !== DEFAULT_BUCKET_CLASS,
-);
+const categoryCount = (
+  counts: Map<BucketClass, number>,
+  category: ActivityCategory,
+): number =>
+  ACTIVITY_CATEGORY_CLASSES[category].reduce(
+    (sum, cls) => sum + (counts.get(cls) ?? 0),
+    0,
+  );
 
 function BucketClassSelect(props: {
   value: BucketClassFilter;
@@ -427,43 +444,60 @@ function BucketClassSelect(props: {
     facets.bucket_classes.map((entry) => [entry.bucket_class, entry.tasks]),
   );
   const hasCounts = facets.bucket_classes.length > 0;
-  const attributedTotal = facets.bucket_classes
-    .filter((entry) => entry.bucket_class !== "unattributed")
-    .reduce((sum, entry) => sum + entry.tasks, 0);
-  const allTotal = facets.bucket_classes.reduce(
-    (sum, entry) => sum + entry.tasks,
+  const attributedTotal = ATTRIBUTED_BUCKET_CLASSES.reduce(
+    (sum, cls) => sum + (counts.get(cls) ?? 0),
     0,
   );
-  const defaultCount = counts.get(DEFAULT_BUCKET_CLASS);
   return (
     <div className="filter">
-      <label htmlFor="bucket-class">Bucket class</label>
+      <label htmlFor="bucket-class">Category</label>
       <select
         id="bucket-class"
         value={value}
         onChange={(event) => onChange(event.target.value as BucketClassFilter)}
       >
-        <option value={DEFAULT_BUCKET_CLASS}>
-          {bucketClassLabel(DEFAULT_BUCKET_CLASS)}
-          {defaultCount !== undefined ? ` (${defaultCount})` : ""}
-        </option>
-        <option value="all_attributed">
-          {bucketClassLabel("all_attributed")}
-          {hasCounts ? ` (${attributedTotal})` : ""}
-        </option>
-        <option value="all">
-          {bucketClassLabel("all")}
-          {hasCounts ? ` (${allTotal})` : ""}
-        </option>
-        {OTHER_BUCKET_CLASSES.map((cls) => {
-          const count = counts.get(cls);
-          return (
-            <option key={cls} value={cls}>
-              {bucketClassLabel(cls)}
-              {count !== undefined ? ` (${count})` : ""}
+        <optgroup label="Activity categories">
+          {ACTIVITY_CATEGORIES.map((category) => (
+            <option key={category} value={category}>
+              {bucketClassLabel(category)}
+              {hasCounts ? ` (${categoryCount(counts, category)})` : ""}
             </option>
-          );
-        })}
+          ))}
+          <option value="all">
+            {bucketClassLabel("all")}
+            {hasCounts ? ` (${attributedTotal})` : ""}
+          </option>
+        </optgroup>
+        <optgroup label="Specific classes">
+          {ATTRIBUTED_BUCKET_CLASSES.map((cls) => {
+            const count = counts.get(cls);
+            return (
+              <option key={cls} value={cls}>
+                {bucketClassLabel(cls)}
+                {count !== undefined ? ` (${count})` : ""}
+              </option>
+            );
+          })}
+        </optgroup>
+      </select>
+    </div>
+  );
+}
+
+function UnattributedSelect(props: {
+  value: boolean;
+  onChange: (include: boolean) => void;
+}) {
+  return (
+    <div className="filter">
+      <label htmlFor="include-unattributed">Unattributed</label>
+      <select
+        id="include-unattributed"
+        value={props.value ? "1" : "0"}
+        onChange={(event) => props.onChange(event.target.value === "1")}
+      >
+        <option value="0">Excluded</option>
+        <option value="1">Included</option>
       </select>
     </div>
   );
@@ -472,12 +506,17 @@ function BucketClassSelect(props: {
 function ProjectBucketSelect(props: {
   value: string;
   bucketClass: BucketClassFilter;
+  includeUnattributed: boolean;
   facets: FacetsResponse;
   onChange: (value: string) => void;
 }) {
-  const { value, bucketClass, facets, onChange } = props;
+  const { value, bucketClass, includeUnattributed, facets, onChange } = props;
   const visible = facets.buckets.filter((entry) =>
-    matchesBucketClassFilter(entry.bucket_class, bucketClass),
+    matchesBucketClassFilter(
+      entry.bucket_class,
+      bucketClass,
+      includeUnattributed,
+    ),
   );
   const hasCurrent =
     value !== "" && visible.some((entry) => entry.project_bucket === value);
@@ -526,16 +565,35 @@ function WindowModeSelect(props: {
 const isFilterBarDirty = (filters: Filters, custom: boolean): boolean =>
   filters.harness !== "" ||
   Boolean(filters.project_bucket) ||
+  Boolean(filters.include_unattributed) ||
   (filters.bucket_class ?? DEFAULT_BUCKET_CLASS) !== DEFAULT_BUCKET_CLASS ||
   custom ||
   filters.range !== DEFAULT_DAYS ||
   (filters.window_mode ?? "calendar") !== "calendar";
 
+const bucketStillVisible = (
+  facets: FacetsResponse,
+  projectBucket: string,
+  bucketClass: BucketClassFilter,
+  includeUnattributed: boolean,
+): boolean =>
+  facets.buckets.some(
+    (entry) =>
+      entry.project_bucket === projectBucket &&
+      matchesBucketClassFilter(
+        entry.bucket_class,
+        bucketClass,
+        includeUnattributed,
+      ),
+  );
+
 function BucketFilters(props: {
   bucketClass: BucketClassFilter;
+  includeUnattributed: boolean;
   projectBucket: string;
   facets: FacetsResponse;
   onClassChange: (nextClass: BucketClassFilter) => void;
+  onUnattributedChange: (include: boolean) => void;
   onBucketChange: (value: string) => void;
 }) {
   return (
@@ -545,9 +603,14 @@ function BucketFilters(props: {
         facets={props.facets}
         onChange={props.onClassChange}
       />
+      <UnattributedSelect
+        value={props.includeUnattributed}
+        onChange={props.onUnattributedChange}
+      />
       <ProjectBucketSelect
         value={props.projectBucket}
         bucketClass={props.bucketClass}
+        includeUnattributed={props.includeUnattributed}
         facets={props.facets}
         onChange={props.onBucketChange}
       />
@@ -577,17 +640,32 @@ export function FilterBar(props: {
   } = props;
   const presets = presetsForView(viewId);
   const bucketClass = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
+  const includeUnattributed = Boolean(filters.include_unattributed);
   const projectBucket = filters.project_bucket ?? "";
   const handleClassChange = (nextClass: BucketClassFilter) => {
     const resolved = nextClass || DEFAULT_BUCKET_CLASS;
-    const keepBucket = facets.buckets.some(
-      (entry) =>
-        entry.project_bucket === projectBucket &&
-        matchesBucketClassFilter(entry.bucket_class, resolved),
+    const keepBucket = bucketStillVisible(
+      facets,
+      projectBucket,
+      resolved,
+      includeUnattributed,
     );
     change({
       ...filters,
       bucket_class: resolved,
+      project_bucket: keepBucket ? filters.project_bucket : undefined,
+    });
+  };
+  const handleUnattributedChange = (nextInclude: boolean) => {
+    const keepBucket = bucketStillVisible(
+      facets,
+      projectBucket,
+      bucketClass,
+      nextInclude,
+    );
+    change({
+      ...filters,
+      include_unattributed: nextInclude,
       project_bucket: keepBucket ? filters.project_bucket : undefined,
     });
   };
@@ -602,6 +680,7 @@ export function FilterBar(props: {
       range: DEFAULT_DAYS,
       harness: "",
       bucket_class: DEFAULT_BUCKET_CLASS,
+      include_unattributed: false,
       window_mode: "calendar",
     });
   };
@@ -639,9 +718,11 @@ export function FilterBar(props: {
       {!unbucketed && (
         <BucketFilters
           bucketClass={bucketClass}
+          includeUnattributed={includeUnattributed}
           projectBucket={projectBucket}
           facets={facets}
           onClassChange={handleClassChange}
+          onUnattributedChange={handleUnattributedChange}
           onBucketChange={(value) =>
             change({ ...filters, project_bucket: value || undefined })
           }
