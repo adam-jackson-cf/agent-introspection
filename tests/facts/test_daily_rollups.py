@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_introspection import facts, facts_rollups
+from agent_introspection.analysis import theme_queries, theme_rollups
 from tests.support.repo_paths import REPO_ROOT
 
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
@@ -1339,6 +1340,16 @@ def test_clickhouse_backfill_daily_rollups_past_90d_snapshot_horizon() -> None:
         assert float(row["cost_usd"]) == pytest.approx(3.25)
         assert float(row["cache_creation_5m_tokens"]) == pytest.approx(150.0)
         assert float(row["cache_creation_1h_tokens"]) == pytest.approx(250.0)
+
+        theme_rows, theme_caveats = theme_rollups._theme_rollup_rows(
+            run,
+            theme_queries._ThemeFilterSpec(days=155, bucket_class="code_repo"),
+            "",
+        )
+        assert theme_caveats == []
+        assert [(r["date"], r["harness"], int(r["tasks"])) for r in theme_rows["archive-repo"]] == [
+            (old_day.isoformat(), "claude-code", 1)
+        ]
 
         # Verify scratch archive tables and views are cleaned up
         leftover = _query_json_rows(

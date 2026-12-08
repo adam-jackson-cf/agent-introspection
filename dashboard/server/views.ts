@@ -2293,15 +2293,15 @@ const SESSION_SIGNALS_FILTER = `harness = {harness:String} AND session_id = {ses
     )
     AND ({signal_type:String} = '' OR signal = {signal_type:String})`;
 
-export const SESSION_CALLS_PAGE_QUERIES: ViewQueries = {
+export const SESSION_CALLS_PAGE_QUERIES = {
   rows: `${SESSION_CALLS_SELECT} WHERE ${SESSION_CALLS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
   total: `SELECT count() AS total FROM ${TOOL_CALLS_TABLE} WHERE ${SESSION_CALLS_FILTER}`,
-};
+} satisfies ViewQueries;
 
-export const SESSION_SIGNALS_PAGE_QUERIES: ViewQueries = {
+export const SESSION_SIGNALS_PAGE_QUERIES = {
   rows: `${SESSION_SIGNALS_SELECT} WHERE ${SESSION_SIGNALS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
   total: `SELECT count() AS total FROM ${USER_SIGNALS_TABLE} WHERE ${SESSION_SIGNALS_FILTER}`,
-};
+} satisfies ViewQueries;
 
 export const SESSION_QUERIES: ViewQueries = {
   tasks: `SELECT task_id, toString(start_ts) AS started, duration_seconds,

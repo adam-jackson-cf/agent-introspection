@@ -836,8 +836,22 @@ export function createApp(
         : SESSION_SIGNALS_PAGE_QUERIES;
     const bound = buildSessionPageBound(kind, id.harness, id.session, page);
     const snap = await batch(query, queries, bound);
-    const useLive = pageTotal(snap) === 0 && isUnfilteredSessionPage(page);
-    const result = useLive ? await batch(query, live(queries), bound) : snap;
+    const inSnapshot =
+      pageTotal(snap) > 0 ||
+      (!isUnfilteredSessionPage(page) &&
+        pageTotal(
+          await batch(
+            query,
+            { total: queries.total },
+            buildSessionPageBound(kind, id.harness, id.session, {
+              ...page,
+              idParam: "",
+              outcome: "",
+              signalType: "",
+            }),
+          ),
+        ) > 0);
+    const result = inSnapshot ? snap : await batch(query, live(queries), bound);
     const body: SessionPageResponse = {
       harness: id.harness as SessionPageResponse["harness"],
       session: id.session,
