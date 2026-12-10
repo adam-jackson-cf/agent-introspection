@@ -518,6 +518,118 @@ source = "logs"
 match = "event_name = 'codex.guardian_probe_comparison'"
 reason = "Historical pre-allowlist `codex.guardian_probe_comparison` rows retained in `introspection.logs`; excluded at load time by `select_logs.sql` sanitization policy."
 
+[[stray]]
+id = "claude.lifecycle_logs"
+harness = "claude-code"
+source = "logs"
+match = "event_name IN ('hook_execution_start', 'hook_registered', 'plugin_loaded', 'mcp_server_connection', 'compaction')"
+reason = "Auxiliary Claude Code lifecycle and context-compaction logs intentionally loaded by `select_logs.sql`; `compaction` feeds `context.compaction` alongside `claude.usage`, and `hook_execution_complete` is the routed hook-execution signal."
+
+[[stray]]
+id = "claude.auxiliary_hooks"
+harness = "claude-code"
+source = "hooks"
+match = "event_type IN ('turn_failure', 'compaction')"
+reason = "Auxiliary Claude Code activity hook events consumed by `task_outcomes` and `context.compaction` alongside primary routes."
+
+[[stray]]
+id = "claude.tool_lifecycle_spans"
+harness = "claude-code"
+source = "spans"
+match = "name IN ('claude_code.tool', 'claude_code.tool.blocked_on_user', 'claude_code.tool.execution')"
+reason = "Child tool-lifecycle spans under `claude_code.interaction`; tool outcomes and diagnostics are routed via `tool_result` logs and activity hooks."
+
+[[stray]]
+id = "claude.pre_allowlist_historical_logs"
+harness = "claude-code"
+source = "logs"
+match = "event_name IN ('assistant_response', 'managed_settings_resolved', 'subagent_completed', 'retention_sweep', 'feedback_survey', 'at_mention')"
+reason = "Historical pre-allowlist Claude Code logs retained in `introspection.logs`; excluded at load time by `select_logs.sql`."
+
+[[stray]]
+id = "codex_app_server.auxiliary_spans"
+harness = "codex-app-server"
+source = "spans"
+match = "name IN ('receiving_stream', 'session_task.run', 'turn/start')"
+reason = "Auxiliary Codex spans intentionally loaded by `select_spans.sql` for `handle_responses` ↔ `try_run_sampling_request` pairing and turn framing."
+
+[[stray]]
+id = "codex_exec.auxiliary_spans"
+harness = "codex_exec"
+source = "spans"
+match = "name IN ('receiving_stream', 'session_task.run', 'turn/start')"
+reason = "Auxiliary Codex spans intentionally loaded by `select_spans.sql` for `handle_responses` ↔ `try_run_sampling_request` pairing and turn framing."
+
+[[stray]]
+id = "codex_cli_rs.auxiliary_spans"
+harness = "codex_cli_rs"
+source = "spans"
+match = "name IN ('receiving_stream', 'session_task.run', 'turn/start')"
+reason = "Auxiliary Codex spans intentionally loaded by `select_spans.sql` for `handle_responses` ↔ `try_run_sampling_request` pairing and turn framing."
+
+[[stray]]
+id = "codex_app_server.auxiliary_logs"
+harness = "codex-app-server"
+source = "logs"
+match = "event_name IN ('codex.startup_phase', 'codex.turn_ttft', 'codex.skill_invocation')"
+reason = "Auxiliary Codex lifecycle logs intentionally loaded by `select_logs.sql`; not mapped to a standalone dashboard signal."
+
+[[stray]]
+id = "codex_exec.auxiliary_logs"
+harness = "codex_exec"
+source = "logs"
+match = "event_name IN ('codex.startup_phase', 'codex.turn_ttft', 'codex.skill_invocation')"
+reason = "Auxiliary Codex lifecycle logs intentionally loaded by `select_logs.sql`; not mapped to a standalone dashboard signal."
+
+[[stray]]
+id = "codex_cli_rs.auxiliary_logs"
+harness = "codex_cli_rs"
+source = "logs"
+match = "event_name IN ('codex.startup_phase', 'codex.turn_ttft', 'codex.skill_invocation')"
+reason = "Auxiliary Codex lifecycle logs intentionally loaded by `select_logs.sql`; not mapped to a standalone dashboard signal."
+
+[[stray]]
+id = "codex_app_server.pre_allowlist_historical_logs"
+harness = "codex-app-server"
+source = "logs"
+match = "event_name IN ('', 'codex.api_request', 'codex.websocket_request', 'codex.websocket_connect', 'codex.conversation_starts')"
+reason = "Historical pre-allowlist Codex transport/lifecycle logs retained in `introspection.logs`; excluded at load time by `select_logs.sql`."
+
+[[stray]]
+id = "codex_exec.pre_allowlist_historical_logs"
+harness = "codex_exec"
+source = "logs"
+match = "event_name IN ('', 'codex.api_request', 'codex.websocket_request', 'codex.websocket_connect', 'codex.conversation_starts')"
+reason = "Historical pre-allowlist Codex transport/lifecycle logs retained in `introspection.logs`; excluded at load time by `select_logs.sql`."
+
+[[stray]]
+id = "codex_cli_rs.pre_allowlist_historical_logs"
+harness = "codex_cli_rs"
+source = "logs"
+match = "event_name IN ('', 'codex.api_request', 'codex.websocket_request', 'codex.websocket_connect', 'codex.conversation_starts')"
+reason = "Historical pre-allowlist Codex transport/lifecycle logs retained in `introspection.logs`; excluded at load time by `select_logs.sql`."
+
+[[stray]]
+id = "omp.handoff_spans"
+harness = "oh-my-pi"
+source = "spans"
+match = "startsWith(name, 'handoff ')"
+reason = "Agent handoff transition spans emitted alongside `invoke_agent <agent>` subagent spans."
+
+[[stray]]
+id = "omp.nested_invoke_agent"
+harness = "oh-my-pi"
+source = "spans"
+match = "name = 'invoke_agent' AND parent_span_id != ''"
+reason = "Nested/unnamed `invoke_agent` spans spawned inside tool or task executions; excluded from root `omp.run` (`parent_span_id = ''`) to avoid double-counting user turns."
+
+[[stray]]
+id = "omp.pre_allowlist_empty_logs"
+harness = "oh-my-pi"
+source = "logs"
+match = "event_name = ''"
+reason = "Historical pre-allowlist empty-name `oh-my-pi` logs retained in `introspection.logs`; excluded at load time by `select_logs.sql`."
+
 [[signal]]
 id = "pipeline.loader_refresh"
 view = "pipeline"

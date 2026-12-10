@@ -89,7 +89,9 @@ SELECT
                             'prompt', 'arguments', 'output', 'content', 'user.email',
                             'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
                             'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath',
-                            'path', 'cwd', 'error', 'errorMessage', 'text'
+                            'path', 'cwd', 'error', 'errorMessage', 'text',
+                            'access', 'refresh', 'access_token', 'refresh_token',
+                            'id_token', 'authorization', 'api_key', 'secret', 'password'
                         ),
                         attributes_string
                     ),

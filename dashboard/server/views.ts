@@ -1193,14 +1193,14 @@ GROUP BY task_type
 HAVING tasks > 0 OR prior_tasks > 0
 ORDER BY total_tokens DESC`;
 
-const SUBAGENT_TOK_EXPR = `if(d.is_subagent = 1, ${TOK_EXPR}, toFloat64(coalesce(d.subagent_tokens, 0)))`;
+const SUBAGENT_TOK_EXPR = `toFloat64(coalesce(d.subagent_tokens, 0))`;
 
 const costDriversSelect = (recExpr: string, priExpr: string): string => `SELECT
     toUInt64(countIf(${recExpr} AND d.is_subagent = 0)) AS total_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${recExpr})) AS total_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0)) AS total_tokens,
     round(sumIf(coalesce(d.duration_seconds, 0.0), ${recExpr} AND d.is_subagent = 0), 1) AS total_duration_seconds,
     toUInt64(countIf(${priExpr} AND d.is_subagent = 0)) AS prior_total_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${priExpr})) AS prior_total_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.is_subagent = 0)) AS prior_total_tokens,
     round(sumIf(coalesce(d.duration_seconds, 0.0), ${priExpr} AND d.is_subagent = 0), 1) AS prior_total_duration_seconds,
     toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS cliff_tasks,
     toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS cliff_tokens,
@@ -1213,8 +1213,8 @@ const costDriversSelect = (recExpr: string, priExpr: string): string => `SELECT
     toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.compaction_count = 0)) AS no_compact_tasks,
     toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.compaction_count = 0)) AS no_compact_tokens,
     toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND coalesce(d.subagent_tokens, 0) > 0)) AS subagent_tasks,
-    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${recExpr})) AS subagent_tokens,
-    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${priExpr})) AS prior_subagent_tokens,
+    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${recExpr} AND d.is_subagent = 0)) AS subagent_tokens,
+    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${priExpr} AND d.is_subagent = 0)) AS prior_subagent_tokens,
     toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS instr_tasks,
     toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS instr_tokens,
     toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS prior_instr_tokens,
@@ -1227,8 +1227,8 @@ const costDriversSelect = (recExpr: string, priExpr: string): string => `SELECT
     toUInt64(sumIf(coalesce(d.failure_recovery_tokens, 0), ${priExpr} AND d.is_subagent = 0)) AS prior_recovery_tokens,
     round(sumIf(coalesce(d.failure_recovery_seconds, 0.0), ${recExpr} AND d.is_subagent = 0), 1) AS recovery_seconds,
     toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.errored = 1)) AS errored_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.errored = 1)) AS errored_tokens,
-    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.errored = 1)) AS prior_errored_tokens`;
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.errored = 1)) AS errored_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.is_subagent = 0 AND d.errored = 1)) AS prior_errored_tokens`;
 
 const OVERVIEW_COST_DRIVERS = `${costDriversSelect(REC_DIAG, PRI_DIAG)}
 FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
@@ -2004,7 +2004,7 @@ GROUP BY r.date
 HAVING structural_tasks > 0
 ORDER BY r.date ASC`,
     by_model_effort: `WITH ${cleanInteractiveScope("r")} AS in_clean_scope
-SELECT r.harness AS harness, r.model AS model, r.effort AS effort,
+SELECT r.harness AS harness, if(r.model = '', 'unknown', r.model) AS model, r.effort AS effort,
     if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier,
     toUInt64(sumIf(r.tasks, in_clean_scope)) AS tasks,
     toUInt64(sum(r.structural_clean_tasks)) AS structural_clean_tasks,
@@ -2019,8 +2019,8 @@ SELECT r.harness AS harness, r.model AS model, r.effort AS effort,
     toUInt64(sumIf(r.model_steps, in_clean_scope)) AS model_steps,
     count() OVER () AS total_rows
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-WHERE ${inRollupWindow("r")} AND r.model != ''
-GROUP BY r.harness, r.model, r.effort, service_tier
+WHERE ${inRollupWindow("r")}
+GROUP BY r.harness, model, r.effort, service_tier
 HAVING structural_tasks > 0
 ORDER BY tasks DESC, structural_tasks DESC, harness, model, ${EFFORT_RANK}, effort
 LIMIT 50`,

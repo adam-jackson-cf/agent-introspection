@@ -94,7 +94,9 @@ SELECT
                     (k, v) -> k NOT IN (
                         'gen_ai.tool.description', 'user_prompt', 'prompt', 'user.email',
                         'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
-                        'server.address', 'dockerfile', 'context', 'exception.stacktrace'
+                        'server.address', 'dockerfile', 'context', 'exception.stacktrace',
+                        'access', 'refresh', 'access_token', 'refresh_token',
+                        'id_token', 'authorization', 'api_key', 'secret', 'password'
                     ) AND NOT endsWith(k, '.tool.call.intent'),
                     mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_string)
                 )

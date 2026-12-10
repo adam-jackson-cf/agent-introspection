@@ -1247,7 +1247,7 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
       { filters: { ...viewContext.filters, harness: "" } },
     );
     const pipelineHtml = `${pipelineRegistryHtml}${pipelineSpoolHtml}${pipelineParityHtml}`;
-    expect(pipelineHtml).toContain("140 unrouted rows across 3 event names");
+    expect(pipelineHtml).toContain("140 unclaimed rows across 3 event names");
     expect(pipelineHtml).not.toContain("Every row is claimed");
     expect(pipelineHtml).toContain("Unknown");
     expect(pipelineHtml).toContain("Behind in facts store");
@@ -1376,7 +1376,9 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
       />,
     );
     const pipelineR2Html = `${pipelineR2Registry}${pipelineR2Spools}${pipelineR2Parity}`;
-    expect(pipelineR2Html).toContain("Unrouted telemetry could not be loaded.");
+    expect(pipelineR2Html).toContain(
+      "Unclaimed telemetry could not be loaded.",
+    );
     expect(pipelineR2Html).not.toContain("Every row is claimed");
     expect(pipelineR2Html).toContain("Facts store load gap");
     expect(pipelineR2Html).toContain("Records lost after send");

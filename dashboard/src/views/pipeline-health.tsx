@@ -549,6 +549,23 @@ function HookOtelDrawerBody({
               : `${fmtCount(num(hookRow["matched_sessions"]))} (${fmtPct(maybe(hookRow["parity_rate"]))})`}
           </dd>
         </div>
+        {!notApp && hookRow["hook_only_sessions"] != null && (
+          <div className="pl-drawer-dl-item">
+            <dt>Hook-only (missing OTel)</dt>
+            <dd>
+              {fmtCount(num(hookRow["hook_only_sessions"]))}
+              {num(hookRow["hook_only_events"]) > 0
+                ? ` (${fmtCount(num(hookRow["hook_only_events"]))} hook events)`
+                : ""}
+            </dd>
+          </div>
+        )}
+        {!notApp && hookRow["otel_only_sessions"] != null && (
+          <div className="pl-drawer-dl-item">
+            <dt>OTel-only (no hooks)</dt>
+            <dd>{fmtCount(num(hookRow["otel_only_sessions"]))}</dd>
+          </div>
+        )}
       </dl>
     </div>
   );

@@ -140,9 +140,11 @@ describe("coverage grid", () => {
 
   test("unrouted rows include hook events no hook route claims", () => {
     const sql = unroutedQuery(withHookRoute());
+    expect(sql).toContain("toString(event_type) AS name, count() AS n,");
     expect(sql).toContain(
-      "toString(event_type) AS name, count() AS n\nFROM introspection.hook_rows\nWHERE",
+      "toUInt8(max(ts) >= now64(3) - INTERVAL 7 DAY) AS active_7d",
     );
+    expect(sql).toContain("FROM introspection.hook_rows\nWHERE");
     expect(sql).toContain(
       "(harness = 'claude-code' AND (event_type = 'turn_stop'))",
     );
@@ -676,9 +678,11 @@ describe("pipeline calculations come from the server", () => {
     expect(byView.reduce((sum, row) => sum + Number(row["cells"]), 0)).toBe(
       grid.length,
     );
-    expect(data["unrouted_summary"]).toEqual([{ names: 3, rows: 240_000 }]);
+    expect(data["unrouted_summary"]).toEqual([
+      { names: 3, rows: 240_000, active_names: 0, active_rows: 0 },
+    ]);
     expect((await run({}, [], totals)).data["unrouted_summary"]).toEqual([
-      { names: 4, rows: 240_007 },
+      { names: 4, rows: 240_007, active_names: 0, active_rows: 0 },
     ]);
   });
 
@@ -735,6 +739,10 @@ describe("pipeline calculations come from the server", () => {
       "response",
       "sessionFile",
       "rolloutPath",
+      "access",
+      "refresh",
+      "access_token",
+      "refresh_token",
       "cwd",
       "server.address",
       "dockerfile",
@@ -1185,5 +1193,13 @@ describe("pipeline calculations come from the server", () => {
     expect(allSql).toContain("AS unlabelled_prompts");
     expect(allSql).toContain("AS label_coverage_rate");
     expect(allSql).toContain("AS task_label_coverage_rate");
+
+    // Data QA #71, #73/#74, #77, #79: directional hook-OTel, usage-to-task parity, snapshot watermark
+    expect(paritySql).toContain("AS hook_only_sessions");
+    expect(paritySql).toContain("AS otel_only_sessions");
+    expect(paritySql).toContain("AS hook_only_events");
+    expect(allSql).toContain("refresh_usage_events_recent");
+    expect(allSql).toContain("AS unlinked_tokens");
+    expect(allSql).toContain("AS unlinked_pct");
   });
 });

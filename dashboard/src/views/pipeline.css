@@ -987,6 +987,57 @@
   color: var(--color-muted);
 }
 
+.pl-lookup-desc {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  color: var(--color-text-2);
+  line-height: 1.45;
+}
+
+.pl-lookup-collapse {
+  border: 1px solid var(--color-rule);
+  border-radius: var(--rounded-sm);
+  background: var(--color-paper);
+}
+
+.pl-lookup-collapse-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-family: var(--type-panel-title-family);
+  font-size: var(--type-label-size);
+  font-weight: 600;
+  color: var(--color-text);
+  list-style: none;
+}
+
+.pl-lookup-collapse-summary::-webkit-details-marker {
+  display: none;
+}
+
+.pl-lookup-collapse-summary > span:first-child::before {
+  content: "▸ ";
+  color: var(--color-muted);
+}
+
+.pl-lookup-collapse[open] .pl-lookup-collapse-summary {
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.pl-lookup-collapse[open]
+  .pl-lookup-collapse-summary
+  > span:first-child::before {
+  content: "▾ ";
+}
+
+.pl-lookup-collapse-body {
+  padding: 10px 14px 12px;
+}
+
 /* Neutral categorical tag (Primitive, View on Coverage grid — never collides with status hues) */
 .pl-prim-tag {
   display: inline-flex;
