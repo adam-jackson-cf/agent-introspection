@@ -1414,6 +1414,22 @@ function signalCoverageNote(
   return `${def.title}: ${supportedCount}/${harnesses.length} ${noun}`;
 }
 
+function earliestFromByHarness(
+  contributions: Contributions,
+  harnesses: readonly Harness[],
+): Map<Harness, string> {
+  const earliest = new Map<Harness, string>();
+  for (const byHarness of Object.values(contributions)) {
+    for (const harness of harnesses) {
+      const from = byHarness[harness]?.from;
+      if (!from) continue;
+      const cur = earliest.get(harness);
+      if (!cur || from < cur) earliest.set(harness, from);
+    }
+  }
+  return earliest;
+}
+
 function collectCoverageCaveats(
   context: Pick<ViewContextValue, "registry" | "filters" | "contributions">,
   signals: readonly string[],
@@ -1424,13 +1440,11 @@ function collectCoverageCaveats(
   const add = (note: string | null) => {
     if (note) seen.add(note);
   };
-  for (const byHarness of Object.values(context.contributions)) {
-    for (const harness of harnesses) {
-      const chip = byHarness[harness];
-      if (chip?.from) {
-        add(`${displayHarnessLabel(harness)} data starts ${chip.from}`);
-      }
-    }
+  for (const [harness, from] of earliestFromByHarness(
+    context.contributions,
+    harnesses,
+  )) {
+    add(`${displayHarnessLabel(harness)} data starts ${from}`);
   }
   for (const signal of signals) {
     add(signalCoverageNote(context.registry, signal, harnesses));
