@@ -50,7 +50,7 @@ const HOOK_EXECUTIONS_TABLE = "introspection.hook_executions";
 const DELEGATION_EVENTS_TABLE = "introspection.delegation_events";
 const PROBE_RUNS_TABLE = "introspection.probe_runs";
 const CODEX_SPAWN_SESSIONS_TABLE = "introspection.codex_spawn_sessions";
-const SAFETY_EVENTS_TABLE = "introspection.safety_events";
+const SAFETY_EVENTS_TABLE = "introspection.safety_events_snapshot";
 
 export const probeExecError = (alias = ""): string => {
   const p = alias ? `${alias}.` : "";

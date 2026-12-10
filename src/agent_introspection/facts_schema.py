@@ -155,6 +155,7 @@ RECENT_OFFSET_MINUTES = {
     "user_signals": 7,
     "model_calls": 8,
     "model_call_attempts": 11,
+    "safety_events": 13,
 }
 HISTORY_FIRST_OFFSET_MINUTES = 35
 HISTORY_OFFSET_STEP_MINUTES = 10
@@ -228,6 +229,13 @@ SNAPSHOTS = (
         "start_ts",
         "005_diagnostics.sql",
         ("usage_events", "task_outcomes", "tool_calls", "model_calls"),
+    ),
+    Snapshot(
+        "safety_events",
+        "(harness, ts)",
+        "ts",
+        "003_views.sql",
+        ("tool_calls", "user_signals"),
     ),
 )
 assert set(RECENT_OFFSET_MINUTES) == {s.view for s in SNAPSHOTS}, "one recent minute per snapshot"
