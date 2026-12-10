@@ -798,7 +798,7 @@ function FrustrationAttributionCard({
         <div className="highlight-dl-row">
           <dt className="pocket-tag pocket-tag-only">
             <HoverTip align="right" underline={false} tip={assistantTip}>
-              <span tabIndex={0}>Explicit assistant</span>
+              <span tabIndex={0}>Assistant</span>
             </HoverTip>
           </dt>
           <dd>

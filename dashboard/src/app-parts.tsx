@@ -22,6 +22,7 @@ import {
   type WindowMode,
 } from "./contracts";
 import {
+  displayHarnessLabel,
   HarnessSelector,
   HoverTip,
   ViewContext,
@@ -446,7 +447,7 @@ function BucketClassSelect(props: {
     <div className="filter">
       <label htmlFor="bucket-class">
         <HoverTip
-          align="left"
+          align="right"
           underline
           tip="Group projects by work type (such as code generation vs docs) to keep baselines comparable."
         >
@@ -486,7 +487,7 @@ function UnattributedSelect(props: {
     <div className="filter">
       <label htmlFor="include-unattributed">
         <HoverTip
-          align="left"
+          align="right"
           underline
           tip="Include or exclude sessions that could not be matched to a specific repository or project."
         >
@@ -537,7 +538,7 @@ function ProjectBucketSelect(props: {
     <div className="filter">
       <label htmlFor="project-bucket">
         <HoverTip
-          align="left"
+          align="right"
           underline
           tip="Focus all metrics and charts on a single repository or project bucket."
         >
@@ -569,7 +570,7 @@ function WindowModeSelect(props: {
     <div className="filter">
       <label htmlFor="window-mode">
         <HoverTip
-          align="left"
+          align="right"
           underline
           tip="Compare fixed UTC calendar dates (14d vs prior 42d) or active coding days only."
         >
@@ -748,8 +749,10 @@ function buildScopeSummary(
   facets: FacetsResponse,
   caps: ReturnType<typeof viewCapabilities>,
 ): string {
+  const harnessPart =
+    filters.harness === "" ? "" : displayHarnessLabel(filters.harness);
   if (!caps.supportsBuckets) {
-    return filters.harness === "" ? "All harnesses" : filters.harness;
+    return harnessPart || "All harnesses";
   }
   const bucketClass = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
   const includeUnattributed = Boolean(filters.include_unattributed);
@@ -763,10 +766,13 @@ function buildScopeSummary(
   const projectPart = filters.project_bucket
     ? filters.project_bucket
     : matching.length > 0
-      ? `${matching.length} projects`
+      ? `${matching.length} in category`
       : "All projects";
   const parts = [bucketClassLabel(bucketClass), projectPart];
-  if (filters.harness !== "") parts.push(filters.harness);
+  if (harnessPart) parts.push(harnessPart);
+  if (caps.supportsWindowMode && filters.window_mode === "active") {
+    parts.push("Active days");
+  }
   return parts.join(" · ");
 }
 
@@ -1175,27 +1181,62 @@ const canClearFiltersToRestore = (coverage: SnapshotCoverage): boolean =>
   (coverage.reason === "bucket_filter" &&
     coverage.canRestoreByClearingFilters !== false);
 
+const DATASET_LABELS: Record<string, string> = {
+  cost_by_work_type: "Spend by work type",
+  cost_drivers: "Theme cost drivers",
+  regimes: "Behavioral regimes",
+  friction_targets: "Friction attribution",
+  correction_kinds: "Correction kinds",
+  handoff_and_specificity: "Handoff intent & specificity",
+  tasks: "Recent tasks",
+  policy_denials: "Policy denials",
+  bypass_calls: "Gate bypass calls",
+  abandoned_tasks: "Abandoned red-check tasks",
+  verify_depth: "Verification depth",
+  vcs_diff: "Post-edit VCS diff",
+  verification_kinds: "Verification kinds",
+  provider_latency: "Provider latency",
+  provider_retries: "Provider retries",
+  delegation_summary: "Subagent delegation",
+  probe_summary: "Probe summary",
+  uncached_sessions: "Uncached sessions",
+  long_tail: "Long-tail sessions",
+  by_tier_ttl: "Service tier & cache TTL",
+  repeated_calls: "Repeated tool calls",
+  error_categories: "Error categories",
+  env_by_host: "Environment failures by host",
+  mcp_servers: "MCP server reliability",
+  instruction_loads: "Instruction loads",
+};
+
+function formatDatasetList(datasets: readonly string[]): string {
+  return datasets
+    .map((key) => DATASET_LABELS[key] ?? key.replaceAll("_", " "))
+    .join(", ");
+}
+
 function coverageMessage(coverage: SnapshotCoverage): string {
   const since = coverage.horizonStart.slice(0, 10);
   const days = coverage.horizonDays;
+  const datasetNames = formatDatasetList(coverage.datasets);
   if (coverage.reason === "verification")
     return coverage.state === "unavailable"
       ? coverage.datasets.includes("policy_denials")
-        ? `Verification diagnostics use the ${days}-day snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics and policy denials are unavailable; rollup KPIs and daily trends remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
-        : `Verification diagnostics use the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics are unavailable; policy denials remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
-      : `Verification diagnostics cover ${since} onward only (${days}-day task_diagnostics_snapshot horizon); tasks earlier in the selected range are excluded.`;
+        ? `Verification diagnostics use the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics and policy denials are unavailable; rollup KPIs and daily trends remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
+        : `Verification diagnostics use the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics are unavailable; policy denials remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
+      : `Verification diagnostics cover ${since} onward only (${days}-day live snapshot horizon); tasks earlier in the selected range are excluded.`;
   if (coverage.reason === "snapshot_horizon")
     return coverage.state === "unavailable"
-      ? `Detailed tables (${coverage.datasets.join(", ")}) use the ${days}-day snapshot (from ${since}) and are unavailable for ranges ending before that horizon; rollup KPIs and daily trends remain available.`
-      : `Detailed tables (${coverage.datasets.join(", ")}) cover ${since} onward only (${days}-day snapshot horizon); rollup KPIs and daily trends cover the full selected range.`;
+      ? `Detailed tables (${datasetNames}) use the ${days}-day live snapshot (from ${since}) and are unavailable for ranges ending before that horizon; rollup KPIs and daily trends remain available.`
+      : `Detailed tables (${datasetNames}) cover ${since} onward only (${days}-day live snapshot horizon); rollup KPIs and daily trends cover the full selected range.`;
   const restoreHint = canClearFiltersToRestore(coverage)
-    ? " Clear the project or class filter for unfiltered history, or open Overview or Cost for bucket-scoped history."
+    ? " Clear the project or category filter for unfiltered history, or open Overview or Cost for project-scoped history."
     : "";
   if (coverage.state === "partial")
-    return `Snapshot-backed data on this view covers ${since} onward only (${days}-day task_diagnostics_snapshot horizon); earlier activity in the selected range is excluded.${restoreHint}`;
+    return `Snapshot-backed data on this view covers ${since} onward only (${days}-day live snapshot horizon); earlier activity in the selected range is excluded.${restoreHint}`;
   if (coverage.scope === "datasets")
-    return `Snapshot-backed datasets (${coverage.datasets.join(", ")}) use the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so those panels are unavailable; other panels remain available.${restoreHint}`;
-  return `Snapshot-backed data on this view uses the ${days}-day task_diagnostics_snapshot (from ${since}). The selected range ends before that horizon, so those metrics are unavailable.${restoreHint}`;
+    return `Snapshot-backed panels (${datasetNames}) use the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so those panels are unavailable; other panels remain available.${restoreHint}`;
+  return `Snapshot-backed data on this view uses the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so those metrics are unavailable.${restoreHint}`;
 }
 
 export function CoverageNotice({

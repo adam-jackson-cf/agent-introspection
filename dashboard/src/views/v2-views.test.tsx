@@ -1398,9 +1398,9 @@ describe("Models view", () => {
     expect(html).toContain("Model volume");
     expect(html).toContain("Daily reliability rates");
     expect(html).toContain("Daily task volume &amp; reasoning");
-    expect(html).toContain("Model &amp; effort mix");
+    expect(html).toContain("Models, effort &amp; harness");
     expect(html).toContain("Provider &amp; latency");
-    expect(html).toContain("Delegation &amp; probes");
+    expect(html).toContain("Subagents &amp; probes");
     expect(html).not.toContain("Under the default Clean interactive scope");
     expect(html).not.toContain("Under the All classes interactive scope");
     expectNoLegacyLabels(html);
@@ -2104,7 +2104,7 @@ describe("Snapshot coverage disclosure", () => {
         <RangeNotice response={baseResponse} />
       </>,
     );
-    expect(unavailableHtml).toContain("90-day task_diagnostics_snapshot");
+    expect(unavailableHtml).toContain("90-day live snapshot");
     expect(unavailableHtml).toContain("2026-09-08");
     expect(unavailableHtml).not.toContain(
       "No data for this view in the selected range or harness.",
@@ -2126,7 +2126,7 @@ describe("Snapshot coverage disclosure", () => {
       />,
     );
     expect(partialHtml).toContain("covers 2026-09-08 onward only");
-    expect(partialHtml).toContain("Clear the project or class filter");
+    expect(partialHtml).toContain("Clear the project or category filter");
   });
 
   test("Verification panels show unavailable horizon notice instead of silent zeros while keeping policy_denials", () => {
@@ -2276,8 +2276,8 @@ describe("Snapshot coverage disclosure", () => {
         }}
       />,
     );
-    expect(html).toContain("90-day task_diagnostics_snapshot");
-    expect(html).not.toContain("Clear the project or class filter");
+    expect(html).toContain("90-day live snapshot");
+    expect(html).not.toContain("Clear the project or category filter");
   });
 
   test("Round-1 view fidelity: active-days labels, Context unmeasured cache writes, Friction steer N/A and v2 targets, Cost >90d tail qualifier, and Glossary categories", () => {

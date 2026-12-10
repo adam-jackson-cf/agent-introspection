@@ -612,7 +612,7 @@ export function ToolsTabBar({
   };
   const tabs: { id: ToolsTab; label: string }[] = [
     { id: "daily", label: "Daily trends" },
-    { id: "errors", label: "Error breakdown" },
+    { id: "errors", label: "Errors & harnesses" },
     { id: "tools", label: "Tools & MCP" },
     { id: "lookup", label: "Signatures & hosts" },
   ];

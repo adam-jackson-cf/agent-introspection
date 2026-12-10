@@ -585,7 +585,31 @@ function tryPlaceLabel(
     }
     return null;
   };
-  return evaluate(true) ?? evaluate(false);
+  const fallbackPlace = (): PlacedLabel => {
+    const anchor: "start" | "end" =
+      pt.x > (bounds.x1 + bounds.x2) / 2 ? "end" : "start";
+    const rawX = anchor === "end" ? pt.x - pt.r - 12 : pt.x + pt.r + 12;
+    const lx =
+      anchor === "end"
+        ? Math.max(bounds.x1 + estWidth, Math.min(bounds.x2, rawX))
+        : Math.max(bounds.x1, Math.min(bounds.x2 - estWidth, rawX));
+    const ly = Math.max(
+      bounds.y1 + 12,
+      Math.min(bounds.y2 - 2, pt.y - pt.r - 10),
+    );
+    placed.push(labelBox(lx, ly, estWidth, anchor));
+    return {
+      id: pt.id,
+      label: pt.label,
+      x: lx,
+      y: ly,
+      anchor,
+      needsLeader: true,
+      leaderX: anchor === "end" ? lx + 3 : lx - 3,
+      leaderY: ly - 3,
+    };
+  };
+  return evaluate(true) ?? evaluate(false) ?? fallbackPlace();
 }
 
 export function layoutScatterLabels(

@@ -96,10 +96,18 @@ def test_targets_are_distinct_and_capped() -> None:
         ("git commit --no-gpg-sign", 1),
         ("git commit -m 'MYSKIP=1'", 0),
         ("git commit -m ok", 0),
+        ("grep -n '--no-verify' src/hooks.py", 0),
+        ("cat hooks.py | sed 's/--no-verify//'", 0),
+        ("bun test --no-verify", 0),
     ],
 )
 def test_gate_bypass_variants(command: str, bypass: int) -> None:
     assert tool_call("Bash", {"command": command})["gate_bypass"] == bypass
+
+
+def test_gate_bypass_ignores_non_shell_tool_arguments() -> None:
+    attrs = tool_call("Edit", {"file_path": "hooks.py", "new_string": "git commit --no-verify"})
+    assert attrs["gate_bypass"] == 0
 
 
 def test_arguments_hash_is_canonical_and_workdir_falls_back_to_cwd() -> None:

@@ -103,7 +103,13 @@ SELECT
                         'x.command_head', command_head,
                         'x.command_sub', command_sub,
                         'x.verification_kinds', toJSONString(verification_kinds),
-                        'x.gate_bypass', toString(match(args, '(--no-verify|(^|[\\s"\\x27])HUSKY=0|(^|[\\s"\\x27])SKIP=|--no-gpg-sign)')),
+                        'x.gate_bypass', toString(
+                            if(
+                                command_head IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd'),
+                                0,
+                                match(if(cmd != '', cmd, if(startsWith(args, '['), args, '')), '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)')
+                            )
+                        ),
                         'x.workdir', replaceRegexpAll(JSONExtractString(args, 'workdir'), '(?:/private)?/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])', '~\\1'),
                         'x.targets', toJSONString(targets),
                         'x.arguments_hash', toString(cityHash64(args)),

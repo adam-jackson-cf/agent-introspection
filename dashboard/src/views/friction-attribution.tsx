@@ -777,8 +777,28 @@ type RegimeItem = {
   correctedN: number;
   correctedDen: number;
   correctedRate: number | null;
-  circularOutcome: boolean;
+  circularOutcome: "always_100" | "always_0" | null;
 };
+
+const NON_CORRECTED_OUTCOMES = new Set([
+  "accepted",
+  "clean_accepted",
+  "continued",
+  "censored",
+  "frustrated",
+]);
+
+function circularOutcomeKind(
+  rawOutcome: string,
+): "always_100" | "always_0" | null {
+  if (rawOutcome === "corrected" || rawOutcome === "corrected_frustrated") {
+    return "always_100";
+  }
+  if (NON_CORRECTED_OUTCOMES.has(rawOutcome)) {
+    return "always_0";
+  }
+  return null;
+}
 
 function toRegimeItems(rows: Row[]): { items: RegimeItem[]; total: number } {
   const total = rows.reduce((s, r) => s + num(r["tasks"]), 0);
@@ -805,8 +825,7 @@ function toRegimeItems(rows: Row[]): { items: RegimeItem[]; total: number } {
       correctedN: num(row["corrected_n"]),
       correctedDen,
       correctedRate: correctedDen > 0 ? maybe(row["corrected_rate"]) : null,
-      circularOutcome:
-        rawOutcome === "corrected" || rawOutcome === "corrected_frustrated",
+      circularOutcome: circularOutcomeKind(rawOutcome),
     };
   });
   return { items, total };
@@ -821,6 +840,26 @@ function compareNullable(
   if (a === null) return 1;
   if (b === null) return -1;
   return mult * (a - b);
+}
+
+function regimeCircularInfo(item: RegimeItem): {
+  isTautological: boolean;
+  note: string;
+} {
+  if (item.correctedRate === null) return { isTautological: false, note: "" };
+  if (item.circularOutcome === "always_100") {
+    return {
+      isTautological: item.correctedRate >= 99.9,
+      note: " · 100% by outcome definition",
+    };
+  }
+  if (item.circularOutcome === "always_0" && item.correctedRate <= 0.01) {
+    return {
+      isTautological: true,
+      note: " · 0% by outcome definition (non-corrected outcome tier)",
+    };
+  }
+  return { isTautological: false, note: "" };
 }
 
 function RegimeCorrectedCell({
@@ -841,10 +880,9 @@ function RegimeCorrectedCell({
   const lowSample = item.correctedDen < minRateN;
   const width = pctWidth(item.correctedRate, 100);
   const lowNote = lowSample ? ` · low sample (< ${minRateN})` : "";
-  const circularNote = item.circularOutcome
-    ? " · 100% by outcome definition"
-    : "";
+  const { isTautological, note: circularNote } = regimeCircularInfo(item);
   const tip = `${fmtPct(item.correctedRate)} corrected (${fmtCount(item.correctedN)} / ${plural(item.correctedDen, "labelled follow-up")})${lowNote}${circularNote}`;
+  const muted = lowSample || isTautological;
   return (
     <HoverTip align="right" tip={tip}>
       <div className="fric-bar-cell" style={{ width: "100%" }} tabIndex={0}>
@@ -865,14 +903,14 @@ function RegimeCorrectedCell({
         </div>
         <span
           className={
-            lowSample
+            muted
               ? "fric-bar-val fric-bar-val-wide fric-bar-val-muted"
               : "fric-bar-val fric-bar-val-wide"
           }
         >
           {lowSample && <i className="fric-low-diamond" aria-hidden="true" />}
           {fmtPct(item.correctedRate)} ({fmtCount(item.correctedN)}/
-          {fmtCount(item.correctedDen)})
+          {fmtCount(item.correctedDen)}){isTautological ? " by def." : ""}
         </span>
       </div>
     </HoverTip>

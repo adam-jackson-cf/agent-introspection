@@ -136,42 +136,63 @@ function hasRateGap(rows: Row[], expectedDays: number): boolean {
   );
 }
 
-function aggregateRateTrack(
-  rows: Row[],
-  valKey: string,
-  getNum: (row: Row) => number,
-  getDen: (row: Row) => number,
-): {
+type PeakCandidate = { val: number; day: string };
+
+function maxPoint(
+  points: { val: number; day: string }[],
+): PeakCandidate | null {
+  let best: PeakCandidate | null = null;
+  for (const pt of points) {
+    if (!best || pt.val > best.val) best = { val: pt.val, day: pt.day };
+  }
+  return best;
+}
+
+function pickPeak(
+  points: { val: number; den: number; day: string }[],
+  minRateN: number,
+): { peakVal: number; peakDay: string; peakLowSample: boolean } {
+  const qual = maxPoint(points.filter((pt) => pt.den >= minRateN));
+  const chosen = qual ?? maxPoint(points);
+  return {
+    peakVal: chosen?.val ?? -1,
+    peakDay: chosen?.day ?? "",
+    peakLowSample: qual === null,
+  };
+}
+
+function aggregateRateTrack(opts: {
+  rows: Row[];
+  valKey: string;
+  getNum: (row: Row) => number;
+  getDen: (row: Row) => number;
+  minRateN: number;
+}): {
   avg: number;
   numTotal: number;
   denTotal: number;
   peakVal: number;
   peakDay: string;
+  peakLowSample: boolean;
 } | null {
   let numTotal = 0;
   let denTotal = 0;
-  let peakVal = -1;
-  let peakDay = "";
-  for (const row of rows) {
-    const val = maybe(row[valKey]);
-    const den = getDen(row);
+  const points: { val: number; den: number; day: string }[] = [];
+  for (const row of opts.rows) {
+    const val = maybe(row[opts.valKey]);
+    const den = opts.getDen(row);
     if (val === null || den <= 0) continue;
-    numTotal += getNum(row);
+    numTotal += opts.getNum(row);
     denTotal += den;
-    if (val > peakVal) {
-      peakVal = val;
-      peakDay = String(row["day"] ?? "");
-    }
+    points.push({ val, den, day: String(row["day"] ?? "") });
   }
-  return denTotal > 0
-    ? {
-        avg: (numTotal / denTotal) * 100,
-        numTotal,
-        denTotal,
-        peakVal,
-        peakDay,
-      }
-    : null;
+  if (denTotal <= 0) return null;
+  return {
+    avg: (numTotal / denTotal) * 100,
+    numTotal,
+    denTotal,
+    ...pickPeak(points, opts.minRateN),
+  };
 }
 
 function deltaToneClass(diff: number): string {
@@ -179,34 +200,46 @@ function deltaToneClass(diff: number): string {
   return diff < 0 ? "daily-stat-good" : "daily-stat-bad";
 }
 
-function computeRateSummary(
-  rows: Row[],
-  valKey: string,
-  getNum: (row: Row) => number,
-  getDen: (row: Row) => number,
+function renderPriorTag(
+  avg: number,
   prior: number | null,
+  overlapsPrior: boolean,
 ): ReactNode {
-  const stats = aggregateRateTrack(rows, valKey, getNum, getDen);
+  if (prior === null) return null;
+  if (overlapsPrior) {
+    return <span className="daily-stat-flat">· Prior 42d {fmtPct(prior)}</span>;
+  }
+  const diff = avg - prior;
+  return (
+    <span className={deltaToneClass(diff)}>{fmtSignedPp(diff)} vs prior</span>
+  );
+}
+
+function computeRateSummary(opts: {
+  rows: Row[];
+  valKey: string;
+  getNum: (row: Row) => number;
+  getDen: (row: Row) => number;
+  prior: number | null;
+  minRateN: number;
+  overlapsPrior: boolean;
+}): ReactNode {
+  const stats = aggregateRateTrack(opts);
   if (!stats) return null;
-  const diff = prior !== null ? stats.avg - prior : null;
+  const lowSuffix = stats.peakLowSample ? `, ◇ < ${opts.minRateN}` : "";
+  const hasPeak = stats.peakVal > 0 && stats.peakDay !== "";
   return (
     <>
       <strong className="daily-stat-val">
         {fmtPct(stats.avg)} ({fmtCount(stats.numTotal)}/
         {fmtCount(stats.denTotal)})
       </strong>
-      {diff !== null && (
-        <span className={deltaToneClass(diff)}>
-          {fmtSignedPp(diff)} vs prior
-        </span>
-      )}
-      {stats.peakVal > 0 && stats.peakDay ? (
-        <span className="daily-stat-peak">
-          · Peak {fmtPct(stats.peakVal)} ({fmtShortIsoDay(stats.peakDay)})
-        </span>
-      ) : (
-        <span className="daily-stat-peak">· 0 events in range</span>
-      )}
+      {renderPriorTag(stats.avg, opts.prior, opts.overlapsPrior)}
+      <span className="daily-stat-peak">
+        {hasPeak
+          ? `· Peak ${fmtPct(stats.peakVal)} (${fmtShortIsoDay(stats.peakDay)}${lowSuffix})`
+          : "· 0 events in range"}
+      </span>
     </>
   );
 }
@@ -511,13 +544,15 @@ export function FrictionDailyTab({
             format={fmtRateAxisTick}
             trackSwatch={FRICTION_COLORS.assistantCorrection}
             trackTitle={`Assistant corrections (0–${assistMax}%)`}
-            trackStat={computeRateSummary(
-              rateRows,
-              "assistant_correction_rate",
-              assistantCorrectionNum,
-              assistantCorrectionDen,
-              priorAssist,
-            )}
+            trackStat={computeRateSummary({
+              rows: rateRows,
+              valKey: "assistant_correction_rate",
+              getNum: assistantCorrectionNum,
+              getDen: assistantCorrectionDen,
+              prior: priorAssist,
+              minRateN,
+              overlapsPrior: expectedDays > 15,
+            })}
             polarityHint="Lower is better ↓"
             baselineRef={priorRef(priorAssist)}
           />
@@ -536,13 +571,15 @@ export function FrictionDailyTab({
             format={fmtRateAxisTick}
             trackSwatch={FRICTION_COLORS.allCorrection}
             trackTitle={`All-cause corrections (0–${allCorrMax}%)`}
-            trackStat={computeRateSummary(
-              rateRows,
-              "correction_rate",
-              (r) => num(r["corrected_next_tasks"]),
-              (r) => num(r["corrected_next_den"]),
-              null,
-            )}
+            trackStat={computeRateSummary({
+              rows: rateRows,
+              valKey: "correction_rate",
+              getNum: (r) => num(r["corrected_next_tasks"]),
+              getDen: (r) => num(r["corrected_next_den"]),
+              prior: null,
+              minRateN,
+              overlapsPrior: expectedDays > 15,
+            })}
             polarityHint="Lower is better ↓"
           />
         </div>

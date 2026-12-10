@@ -453,7 +453,7 @@ describe("Verification UX views", () => {
     expect(bypassHtml).toContain("Latest 20 of 86 gate bypass calls");
     expect(bypassHtml).toContain('aria-sort="descending"');
     expect(bypassHtml).toContain("Show the other 5 rows");
-    expect(bypassHtml).toContain('<td class="verif-cell-wrap"></td>');
+    expect(bypassHtml).toContain('<td class="verif-cell-wrap">—</td>');
 
     const kindsHtml = renderToStaticMarkup(
       <ViewContext.Provider value={makeCtx()}>

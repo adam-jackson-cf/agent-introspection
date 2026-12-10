@@ -493,7 +493,7 @@ def test_codex_commands_come_from_cmd_or_nested_exec_code_and_bypass_scans_all_a
     command = command_match.group(1)
     assert "json_cmd != ''" in command
     assert re.search(r"extract\(args,.*cmd", command, flags=re.DOTALL)
-    assert re.search(r"'x\.gate_bypass',\s*toString\(match\(args,", select)
+    assert re.search(r"'x\.gate_bypass',\s*toString\(\s*if\(", select)
     targets_match = re.search(r"AS command_paths,(.*?)AS targets,", select, flags=re.DOTALL)
     assert targets_match is not None
     targets = targets_match.group(1)
@@ -511,15 +511,25 @@ def test_codex_commands_come_from_cmd_or_nested_exec_code_and_bypass_scans_all_a
         ('{"cmd":"env FOO=1 HUSKY=0 git commit"}', True),
         ('{"cmd":"echo NOHUSKY=0"}', False),
         ('{"cmd":"git commit -m x"}', False),
+        ('{"cmd":"grep --no-verify hooks.py"}', False),
+        ('{"file_path":"hooks.py","new_string":"git commit --no-verify"}', False),
     ],
 )
 def test_gate_bypass_matches_leading_environment_assignments(args: str, bypass: bool) -> None:
     select = facts.render_select("select_logs.sql", "1")
-    match = re.search(r"'x\.gate_bypass',\s*toString\(match\(args,\s*'([^']+)'\)", select)
+    match = re.search(
+        r"'x\.gate_bypass',\s*toString\(\s*if\(.*?,\s*0,\s*match\(.*?,\s*'(\([^']+)'\)",
+        select,
+        flags=re.DOTALL,
+    )
     assert match is not None
     pattern = match.group(1).replace("\\\\", "\\").replace("\\x27", "'")
+    cmd_text = args
+    if args.startswith("{"):
+        parsed = json.loads(args)
+        cmd_text = parsed.get("cmd", "") if isinstance(parsed, dict) else ""
 
-    assert bool(re.search(pattern, args)) is bypass
+    assert bool(cmd_text and re.search(pattern, cmd_text)) is bypass
 
 
 def test_failure_signature_never_falls_back_to_an_arbitrary_output_line() -> None:

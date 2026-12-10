@@ -1,6 +1,11 @@
 import { useState, type ReactNode } from "react";
 import type { Row } from "../contracts";
-import { comparatorWindowLabels, HoverTip, useView } from "../components";
+import {
+  comparatorWindowLabels,
+  CoverageCaveatStrip,
+  HoverTip,
+  useView,
+} from "../components";
 import { CostBreakdownSection } from "./cost-breakdown";
 import { CostDailySection } from "./cost-daily";
 import { formatRangeScope, type CostTab } from "./cost-helpers";
@@ -110,6 +115,22 @@ export default function Cost({
           <CostScopeNote rangeText={rangeText} comparison={labels.comparison} />
         )}
       </div>
+
+      <CoverageCaveatStrip
+        signals={[
+          "tokens.total",
+          "cost.subagent_share",
+          "cost.errored_share",
+          "cost.service_tier",
+        ]}
+        extraNotes={
+          filters.harness === "" || filters.harness === "antigravity-cli"
+            ? [
+                "Antigravity CLI records subagent delegations without splitting subagent tokens separately from root totals",
+              ]
+            : []
+        }
+      />
 
       <ActiveCostPanel activeTab={activeTab} data={data} />
     </>

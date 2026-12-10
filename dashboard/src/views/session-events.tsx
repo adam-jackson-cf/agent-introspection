@@ -737,6 +737,179 @@ function compareSignals(
   return compareStringsEmptyLast(a[key], b[key], mult);
 }
 
+type FollowUpLabelItem = {
+  key: string;
+  turnNum: number;
+  started: string;
+  corrected: boolean;
+  target: string;
+  correctionKind: string;
+  handoffIntent: string;
+  proactiveGap: boolean;
+};
+
+const trimField = (row: Row, key: string): string =>
+  String(row[key] ?? "").trim();
+
+const labelOrDash = (value: string): string =>
+  value ? humanLabel(value) : "—";
+
+function taskToFollowUpLabel(task: Row, idx: number): FollowUpLabelItem | null {
+  const target = trimField(task, "friction_target_next");
+  const correctionKind = trimField(task, "correction_kind");
+  const handoffIntent = trimField(task, "handoff_intent_next");
+  const corrected = Number(task["corrected_next"] ?? 0) === 1;
+  const proactiveGap = Number(task["proactive_gap_next"] ?? 0) > 0;
+  const hasAny =
+    corrected ||
+    proactiveGap ||
+    Boolean(target || correctionKind || handoffIntent);
+  if (!hasAny) return null;
+  return {
+    key: `${String(task["task_id"] ?? idx)}-${idx}`,
+    turnNum: idx + 1,
+    started: String(task["started"] ?? "").slice(0, 19),
+    corrected,
+    target: labelOrDash(target),
+    correctionKind: labelOrDash(correctionKind),
+    handoffIntent: labelOrDash(handoffIntent),
+    proactiveGap,
+  };
+}
+
+function toFollowUpLabelItems(
+  tasks: Row[],
+  selectedTurn: number | null,
+): FollowUpLabelItem[] {
+  const out: FollowUpLabelItem[] = [];
+  for (let i = 0; i < tasks.length; i += 1) {
+    if (selectedTurn !== null && selectedTurn !== i) continue;
+    const item = taskToFollowUpLabel(tasks[i]!, i);
+    if (item) out.push(item);
+  }
+  return out;
+}
+
+function FollowUpPromptLabelsPanel({
+  items,
+  selectedTurnLabel,
+}: {
+  items: FollowUpLabelItem[];
+  selectedTurnLabel: string | null;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <Panel
+      title="Follow-up prompt labels"
+      titleTip="Per-turn Jev follow-up prompt classifications (corrections, friction attribution, proactive gaps, and handoff intent) recorded for this session."
+      signals={[]}
+      span={12}
+      zone="lookup"
+      dataQ="Q29"
+      hideContributors
+    >
+      {selectedTurnLabel && (
+        <p className="ses-scope-note">Scoped to {selectedTurnLabel}</p>
+      )}
+      <div className="ses-table-wrap">
+        <table
+          className="ses-table ses-table-fixed"
+          aria-label="Follow-up prompt labels"
+        >
+          <thead>
+            <tr>
+              <th>Turn</th>
+              <th>Started (UTC)</th>
+              <th>Corrected</th>
+              <th>Friction target</th>
+              <th>Correction kind</th>
+              <th>Handoff intent</th>
+              <th>Proactive gap</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={item.key} className="ses-row">
+                <td className="ses-mono">#{item.turnNum}</td>
+                <td className="ses-mono">{item.started}</td>
+                <td>{item.corrected ? "Yes" : "No"}</td>
+                <td>{item.target}</td>
+                <td>{item.correctionKind}</td>
+                <td>{item.handoffIntent}</td>
+                <td>{item.proactiveGap ? "Yes" : "No"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+function SignalsEmptyNotice({
+  hasFilter,
+  hasFollowUpLabels,
+  onClear,
+  onJumpCalls,
+}: {
+  hasFilter: boolean;
+  hasFollowUpLabels: boolean;
+  onClear: () => void;
+  onJumpCalls?: (() => void) | undefined;
+}) {
+  const unfilteredText = hasFollowUpLabels
+    ? "0 mid-turn interrupts, steers, or approval events recorded in this session — see Follow-up prompt labels below for post-turn friction signals."
+    : "No mid-turn user interrupts, steers, or approval signals recorded for this session.";
+  return (
+    <div className="ses-empty-stack">
+      <EmptyEventsNotice
+        filtered={hasFilter}
+        unfilteredText={unfilteredText}
+        filteredText="No user signals match the active turn, type, or search filter."
+        onClear={onClear}
+      />
+      {!hasFilter && onJumpCalls && (
+        <button
+          type="button"
+          className="view-link ses-empty-jump"
+          onClick={onJumpCalls}
+        >
+          Inspect tool calls →
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SignalTypeSelect({
+  showControls,
+  signalTypes,
+  value,
+  onChange,
+}: {
+  showControls: boolean;
+  signalTypes: string[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  if (!showControls || signalTypes.length === 0) return null;
+  return (
+    <select
+      className="ses-panel-select"
+      aria-label="Filter user signals by type"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">All signal types</option>
+      {signalTypes.map((sigType) => (
+        <option key={sigType} value={sigType}>
+          {humanLabel(sigType)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function SessionSignalsTab({
   signalsPage,
   signalTypes,
@@ -744,6 +917,9 @@ export function SessionSignalsTab({
   onSignalTypeChange,
   selectedTurnLabel,
   onClearTurn,
+  tasks = [],
+  selectedTurn = null,
+  onJumpCalls,
 }: {
   signalsPage: PaginatedState;
   signalTypes: string[];
@@ -751,6 +927,9 @@ export function SessionSignalsTab({
   onSignalTypeChange: (value: string) => void;
   selectedTurnLabel: string | null;
   onClearTurn: () => void;
+  tasks?: Row[];
+  selectedTurn?: number | null;
+  onJumpCalls?: () => void;
 }) {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ key: SignalSortKey; dir: SortDir } | null>(
@@ -765,6 +944,10 @@ export function SessionSignalsTab({
   const signalData = useMemo(
     () => toSignalData(signalsPage.rows),
     [signalsPage.rows],
+  );
+  const followUpLabels = useMemo(
+    () => toFollowUpLabelItems(tasks, selectedTurn),
+    [tasks, selectedTurn],
   );
   const searched = useMemo(
     () =>
@@ -787,22 +970,14 @@ export function SessionSignalsTab({
     signalTypeFilter || selectedTurnLabel || search.trim(),
   );
   const showControls = signalsPage.total > 0 || hasFilter;
-  const typeSelect =
-    showControls && signalTypes.length > 0 ? (
-      <select
-        className="ses-panel-select"
-        aria-label="Filter user signals by type"
-        value={signalTypeFilter}
-        onChange={(event) => onSignalTypeChange(event.target.value)}
-      >
-        <option value="">All signal types</option>
-        {signalTypes.map((sigType) => (
-          <option key={sigType} value={sigType}>
-            {humanLabel(sigType)}
-          </option>
-        ))}
-      </select>
-    ) : undefined;
+  const typeSelect = (
+    <SignalTypeSelect
+      showControls={showControls}
+      signalTypes={signalTypes}
+      value={signalTypeFilter}
+      onChange={onSignalTypeChange}
+    />
+  );
 
   return (
     <Section zone="lookup" dataQ="Q29" hideContributors>
@@ -839,15 +1014,15 @@ export function SessionSignalsTab({
         )}
 
         {sorted.length === 0 ? (
-          <EmptyEventsNotice
-            filtered={hasFilter}
-            unfilteredText="No user signals recorded for this session."
-            filteredText="No user signals match the active turn, type, or search filter."
+          <SignalsEmptyNotice
+            hasFilter={hasFilter}
+            hasFollowUpLabels={followUpLabels.length > 0}
             onClear={() => {
               setSearch("");
               onSignalTypeChange("");
               onClearTurn();
             }}
+            onJumpCalls={onJumpCalls}
           />
         ) : (
           <>
@@ -931,6 +1106,10 @@ export function SessionSignalsTab({
           <ViewLink view="friction">Open Friction →</ViewLink>
         </div>
       </Panel>
+      <FollowUpPromptLabelsPanel
+        items={followUpLabels}
+        selectedTurnLabel={selectedTurnLabel}
+      />
     </Section>
   );
 }

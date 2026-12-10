@@ -242,7 +242,7 @@ const BYPASS_COLUMNS: AuditColumn[] = [
     key: "command",
     label: "Command",
     wrap: true,
-    render: (row) => String(row["command"] ?? "").trim(),
+    render: (row) => orDash(String(row["command"] ?? "").trim()),
   },
   {
     key: "outcome",

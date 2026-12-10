@@ -622,6 +622,10 @@ function CoverageHighlights({
 }) {
   const { filters, registry, viewHref, navigate } = useView();
   const distinctHidden = countDistinctHiddenSignals(registry.hidden);
+  const totalRegistrySignals = registry.signals.length;
+  const systemSignals = registry.signals.filter(
+    (s) => s.scope === "system",
+  ).length;
   const glossaryHref = viewHref("glossary", filters);
   return (
     <HighlightsStrip
@@ -654,15 +658,15 @@ function CoverageHighlights({
         </div>
         <div className="highlight-hero">
           {fmtCount(signalCount)}
-          <span className="highlight-hero-unit">harness-scoped signals</span>
+          <span className="highlight-hero-unit">
+            visible (of {fmtCount(totalRegistrySignals)} in Glossary)
+          </span>
         </div>
         <dl className="highlight-meta-dl">
           <div className="highlight-dl-row">
-            <dt className="highlight-meta-dt">Not applicable</dt>
+            <dt className="highlight-meta-dt">System-wide</dt>
             <dd className="highlight-meta-dd">
-              {stats.notInUse > 0
-                ? formatExclusionSummary(stats)
-                : plural(stats.notApplicable, "cell")}
+              +{plural(systemSignals, "signal")}
             </dd>
           </div>
           <div className="highlight-dl-row">
@@ -670,13 +674,13 @@ function CoverageHighlights({
               <HoverTip
                 align="left"
                 underline
-                tip={`${fmtCount(distinctHidden)} distinct signals (${fmtCount(registry.hidden.length)} harness-specific omissions) are hidden on this host because an enabled harness does not emit them.`}
+                tip={`${fmtCount(distinctHidden)} distinct signals (${fmtCount(registry.hidden.length)} harness-specific omissions) are hidden on this host because an enabled harness does not emit them. Not applicable: ${stats.notInUse > 0 ? formatExclusionSummary(stats) : plural(stats.notApplicable, "cell")}.`}
               >
-                <span tabIndex={0}>Hidden signals</span>
+                <span tabIndex={0}>Hidden on host</span>
               </HoverTip>
             </dt>
             <dd className="highlight-meta-dd">
-              {plural(distinctHidden, "signal")}
+              +{plural(distinctHidden, "signal")}
             </dd>
           </div>
         </dl>
@@ -696,7 +700,7 @@ function CoverageHighlights({
             </dd>
           </div>
           <div className="highlight-dl-row">
-            <dt className="highlight-meta-dt">Definitions</dt>
+            <dt className="highlight-meta-dt">Full registry</dt>
             <dd className="highlight-meta-dd">
               <a
                 className="view-link pl-link"
@@ -706,7 +710,7 @@ function CoverageHighlights({
                   navigate(glossaryHref, filters);
                 }}
               >
-                Open Glossary →
+                View all {fmtCount(totalRegistrySignals)} in Glossary →
               </a>
             </dd>
           </div>

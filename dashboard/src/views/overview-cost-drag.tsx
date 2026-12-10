@@ -855,6 +855,27 @@ function WorkTypeRow({
   );
 }
 
+function workScopeSubtitle(opts: {
+  scope: WorkScope;
+  metric: WorkMetric;
+  totalTasks: number;
+  hasUnlabelled: boolean;
+  classifiedPct: number | null;
+}): string {
+  const { scope, metric, totalTasks, hasUnlabelled, classifiedPct } = opts;
+  if (scope === "all") {
+    const shareNote =
+      classifiedPct !== null && hasUnlabelled
+        ? ` · ${fmtPct(classifiedPct)} classified, ${fmtPct(100 - classifiedPct)} unlabelled / automated`
+        : "";
+    return `Root tasks (${fmtCount(totalTasks)} tasks${shareNote})`;
+  }
+  const unit = metric === "tokens" ? "tokens" : "time";
+  const shareNote =
+    classifiedPct !== null ? ` · ${fmtPct(classifiedPct)} of root ${unit}` : "";
+  return `Classified root tasks (${fmtCount(totalTasks)} tasks${shareNote})`;
+}
+
 function WorkTypeSpendView({ rows }: { rows: Row[] }) {
   const [metric, setMetric] = useState<WorkMetric>("tokens");
   const [scope, setScope] = useState<WorkScope>("all");
@@ -863,19 +884,30 @@ function WorkTypeSpendView({ rows }: { rows: Row[] }) {
   const hasUnlabelled = rows.some(
     (r) => String(r["task_type"] ?? "").trim() === "" && num(r["tasks"]) > 0,
   );
+  const metricKey = metric === "tokens" ? "total_tokens" : "duration_seconds";
+  const allMetricTotal = sumField(rows, metricKey);
+  const classifiedMetricTotal = sumField(
+    rows.filter((r) => String(r["task_type"] ?? "").trim() !== ""),
+    metricKey,
+  );
+  const classifiedPct =
+    allMetricTotal > 0 ? (classifiedMetricTotal / allMetricTotal) * 100 : null;
   if (slices.length === 0) {
     return (
       <p className="empty">No work-type spend rows in the selected scope.</p>
     );
   }
+  const subtitle = workScopeSubtitle({
+    scope,
+    metric,
+    totalTasks,
+    hasUnlabelled,
+    classifiedPct,
+  });
   return (
     <div className="aa-drag-block">
       <div className="aa-work-toolbar">
-        <span className="aa-drag-sub">
-          {scope === "all"
-            ? `100% of portfolio (${fmtCount(totalTasks)} tasks)`
-            : `Classified prompts only (${fmtCount(totalTasks)} tasks)`}
-        </span>
+        <span className="aa-drag-sub">{subtitle}</span>
         <div className="aa-work-controls">
           {hasUnlabelled && (
             <div className="aa-segmented" role="group" aria-label="Spend scope">

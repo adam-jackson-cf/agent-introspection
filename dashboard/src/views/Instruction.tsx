@@ -1,6 +1,11 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Row } from "../contracts";
-import { comparatorWindowLabels, HoverTip, useView } from "../components";
+import {
+  comparatorWindowLabels,
+  CoverageCaveatStrip,
+  HoverTip,
+  useView,
+} from "../components";
 import { allRow, formatUtcRange, num } from "../format";
 import { expectedDaysInRange } from "./instruction-helpers";
 import { InstructionHighlights } from "./instruction-highlights";
@@ -241,6 +246,17 @@ export default function Instruction({
           />
         )}
       </div>
+
+      <CoverageCaveatStrip
+        signals={[
+          "instruction.loads",
+          "instruction.ignored",
+          "instruction.compaction",
+        ]}
+        extraNotes={[
+          "Context character size on instruction loads is omitted where harnesses do not emit payload lengths",
+        ]}
+      />
 
       <InstructionActivePanel
         activeTab={activeTab}

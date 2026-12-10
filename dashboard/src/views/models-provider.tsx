@@ -403,13 +403,12 @@ function LatencyScatterPanel({
     plotted.map((item) => item.ttftP50!),
     2,
   );
-  const maxTps = niceLinearCeiling(
-    plotted.map((item) => item.outputRate!),
-    60,
-  );
+  const tpsVals = plotted.map((item) => item.outputRate!);
+  const medTps = medianOf(tpsVals) ?? 60;
+  const rawMaxTps = niceLinearCeiling(tpsVals, 60);
+  const robustCap = Math.max(200, niceLinearCeiling([medTps * 3], 100));
+  const maxTps = Math.min(rawMaxTps, robustCap);
   const medTtft = medianOf(plotted.map((item) => item.ttftP50!)) ?? maxTtft / 2;
-  const medTps =
-    medianOf(plotted.map((item) => item.outputRate!)) ?? maxTps / 2;
   const maxCalls = Math.max(1, ...plotted.map((item) => item.calls));
 
   const plotW = SCATTER_W - SCATTER_PAD.left - SCATTER_PAD.right;
@@ -1139,9 +1138,14 @@ function LatencyComparisonPanel({
     items.map((i) => Math.max(i.ttftP50 ?? 0, Math.min(i.ttftP95 ?? 0, 10))),
     5,
   );
-  const maxTps = niceLinearCeiling(
-    items.map((i) => i.outputRate ?? 0),
-    100,
+  const measuredTps = items
+    .map((i) => i.outputRate)
+    .filter((v): v is number => v !== null && v > 0);
+  const medTableTps = medianOf(measuredTps) ?? 100;
+  const rawTableTps = niceLinearCeiling(measuredTps, 100);
+  const maxTps = Math.min(
+    rawTableTps,
+    Math.max(200, niceLinearCeiling([medTableTps * 3], 100)),
   );
   const maxErr = niceRateCeiling(
     errSource.map((i) => i.errorRate ?? 0),
@@ -1151,6 +1155,7 @@ function LatencyComparisonPanel({
   const hasCapped = items.some(
     (i) =>
       (i.ttftP95 !== null && i.ttftP95 > maxTtft) ||
+      (i.outputRate !== null && i.outputRate > maxTps) ||
       (i.errorRate !== null && i.errorRate > maxErr),
   );
 

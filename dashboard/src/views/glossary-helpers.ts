@@ -202,6 +202,106 @@ export const CORE_CONCEPTS: readonly ConceptTerm[] = [
     detail:
       "Used consistently across Overview, Models, Cost, and Session instead of estimated USD spend because model pricing varies across providers, tiers, and subscriptions.",
   },
+  {
+    id: "term-harness",
+    title: "Harness",
+    theme: "overview",
+    shortSummary: "Coding-agent runtime emitting telemetry",
+    summary:
+      "An AI coding-agent client or runtime (such as Claude Code, Codex app-server, Codex CLI, Codex exec, Oh-My-Pi, or Antigravity CLI) instrumented for telemetry.",
+    detail:
+      "Each harness emits signals via OpenTelemetry logs/spans, activity hooks, or both; the Coverage grid tracks exact per-harness signal alignment.",
+  },
+  {
+    id: "term-cache-cliffs",
+    title: "Cache cliffs",
+    theme: "context",
+    shortSummary: "Sharp prompt-cache hit-rate drops mid-session",
+    summary:
+      "Tasks experiencing a sudden collapse in prompt-cache hit rate that forces large uncached input re-reads.",
+    detail:
+      "Typically triggered by prompt prefix invalidation, TTL expiry, model switching, or context compaction; tracked on Context and Overview Cost & drag.",
+  },
+  {
+    id: "term-context-compactions",
+    title: "Context compactions",
+    theme: "context",
+    shortSummary: "Conversation history summarization events",
+    summary:
+      "Explicit harness compaction calls or inferred prompt-token drops when a session compresses prior history to fit within context limits.",
+    detail:
+      "Tracked separately as explicit vs. inferred compactions without double-counting, on Context and Instruction.",
+  },
+  {
+    id: "term-replication-gap",
+    title: "Replication gap",
+    theme: "overview",
+    shortSummary: "Spread between best and worst qualifying repos",
+    summary:
+      "The percentage-point gap between the cleanest (Best) and highest-failure (Worst) qualifying projects for a theme in the recent window.",
+    detail:
+      "Highlights where practices already succeeding in one repository (such as AGENTS.md rules or pre-commit hooks) can be replicated across lagging repositories.",
+  },
+  {
+    id: "term-window-mode",
+    title: "Window mode (Active vs. Calendar)",
+    theme: "overview",
+    shortSummary: "Calendar days vs. active coding days comparator",
+    summary:
+      "Controls whether longitudinal 14d vs. prior 42d trend comparisons count consecutive UTC calendar dates or only days with qualifying activity.",
+    detail:
+      "Calendar mode reflects real wall-clock cadence; Active-day mode prevents quiet weekends or sparse repos from diluting 14-day baselines.",
+  },
+  {
+    id: "term-idle-bridge",
+    title: "Idle bridge",
+    theme: "overview",
+    shortSummary: "Dashed line spanning zero-activity calendar days",
+    summary:
+      "A dashed connector across calendar days with zero recorded tasks or prompts on daily rate charts.",
+    detail:
+      "Signals that no measurements occurred on intervening UTC dates rather than implying a 0% failure or correction rate.",
+  },
+  {
+    id: "term-subagent-delegation",
+    title: "Subagent delegation",
+    theme: "models",
+    shortSummary: "Worker sessions spawned from a root task",
+    summary:
+      "Child agent invocations spawned by a root task to parallelize research, edits, or checks.",
+    detail:
+      "Tracked on Models and Cost via delegated root tasks, raw delegation calls, and subagent token share; some harnesses record delegations without splitting subagent tokens from root totals.",
+  },
+  {
+    id: "term-gate-bypasses",
+    title: "Gate bypasses",
+    theme: "verification",
+    shortSummary: "Shell commands skipping commit or hook checks",
+    summary:
+      "Shell invocations that explicitly bypass pre-commit or git verification hooks (such as git --no-verify, --no-gpg-sign, HUSKY=0, or SKIP=).",
+    detail:
+      "Excludes non-shell file edits and benign read/search/test commands mentioning those flags as text.",
+  },
+  {
+    id: "term-policy-denials",
+    title: "Policy denials",
+    theme: "verification",
+    shortSummary: "Tool calls blocked by harness safety policies",
+    summary:
+      "Tool invocations rejected before execution by a harness policy, sandbox rule, or permission hook.",
+    detail:
+      "Availability depends on harness support (tracked in Coverage grid); absence on unsupported harnesses does not mean zero blocked attempts.",
+  },
+  {
+    id: "term-unattributed-work",
+    title: "Unattributed work",
+    theme: "overview",
+    shortSummary: "Sessions without a matched project repository",
+    summary:
+      "Telemetry from sessions whose working directory could not be mapped to a known repository or project bucket.",
+    detail:
+      "Excluded by default to keep project baselines clean; toggle Unattributed → Included in the top filter bar to audit all traffic.",
+  },
 ];
 
 export type AlignmentSpec = {
@@ -650,6 +750,57 @@ function findSignalBodyMatch(
   return null;
 }
 
+function resolveConceptMatchMeta(
+  concept: ConceptTerm,
+  themeLabel: string,
+  bodyText: string,
+  q: string,
+): {
+  rank: number;
+  matchLabel: string | null;
+  matchSnippet: string | null;
+} | null {
+  const tRank = titleMatchRank(concept.title, q);
+  if (tRank > 0)
+    return { rank: tRank + 10, matchLabel: null, matchSnippet: null };
+  if (bodyText.toLowerCase().includes(q)) {
+    return {
+      rank: 120,
+      matchLabel: "Definition",
+      matchSnippet: buildSnippet(bodyText, q),
+    };
+  }
+  const inTheme =
+    concept.theme.toLowerCase().includes(q) ||
+    themeLabel.toLowerCase().includes(q);
+  if (!inTheme) return null;
+  return {
+    rank: 105,
+    matchLabel: "Theme",
+    matchSnippet: `${themeLabel} · ${concept.shortSummary}`,
+  };
+}
+
+function toConceptSearchMatch(
+  concept: ConceptTerm,
+  q: string,
+): SearchMatchItem | null {
+  const themeLabel = viewDisplayName(concept.theme);
+  const bodyText = `${concept.shortSummary} ${concept.summary} ${concept.detail}`;
+  const meta = resolveConceptMatchMeta(concept, themeLabel, bodyText, q);
+  if (!meta) return null;
+  return {
+    id: concept.id,
+    kind: "Concept",
+    title: concept.title,
+    theme: concept.theme,
+    themeLabel,
+    summary: concept.shortSummary,
+    ...meta,
+    concept,
+  };
+}
+
 function searchConcepts(
   q: string,
   viewFilter: string,
@@ -659,22 +810,8 @@ function searchConcepts(
   const results: SearchMatchItem[] = [];
   for (const concept of CORE_CONCEPTS) {
     if (viewFilter && concept.theme !== viewFilter) continue;
-    const tRank = titleMatchRank(concept.title, q);
-    const bodyText = `${concept.summary} ${concept.detail}`;
-    const bodyMatch = bodyText.toLowerCase().includes(q);
-    if (tRank === 0 && !bodyMatch) continue;
-    results.push({
-      id: concept.id,
-      kind: "Concept",
-      title: concept.title,
-      theme: concept.theme,
-      themeLabel: viewDisplayName(concept.theme),
-      summary: concept.shortSummary,
-      rank: tRank > 0 ? tRank + 10 : 120,
-      matchLabel: tRank > 0 ? null : "Definition",
-      matchSnippet: tRank > 0 ? null : buildSnippet(bodyText, q),
-      concept,
-    });
+    const hit = toConceptSearchMatch(concept, q);
+    if (hit) results.push(hit);
   }
   return results;
 }

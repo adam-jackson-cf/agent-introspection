@@ -543,7 +543,11 @@ describe("Pipeline & Coverage view rendering (Lab Notebook exemplar)", () => {
     expect(pipelineHtml).toContain("highlights-strip highlights-strip-4");
     expect(pipelineHtml.match(/class="highlight-card"/g)?.length).toBe(4);
     expect(pipelineHtml.match(/class="theme-icon-badge"/g)?.length).toBe(4);
-    expect(pipelineHtml.match(/class="highlight-tag"/g)?.length).toBe(4);
+    expect(
+      pipelineHtml.match(/class="highlight-tag(?:\s+highlight-tag-btn)?"/g)
+        ?.length,
+    ).toBe(4);
+    expect(pipelineHtml).toContain("Data trust summary:");
     expect(pipelineHtml).toContain("Scheduled refresh");
     expect(pipelineHtml).toContain("Raw vs. facts");
     expect(pipelineHtml).toContain("Route matrix");

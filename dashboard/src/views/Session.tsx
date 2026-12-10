@@ -445,6 +445,9 @@ export function Session({
             onSignalTypeChange={setSignalTypeFilter}
             selectedTurnLabel={selectedTurnLabel}
             onClearTurn={() => selectTurn(null)}
+            tasks={tasks}
+            selectedTurn={selectedTurn}
+            onJumpCalls={() => selectTab("calls")}
           />
         )}
       </div>
