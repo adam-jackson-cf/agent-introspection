@@ -337,6 +337,49 @@ def _theme_error_clusters(
     return clustered
 
 
+def _theme_safety_events_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
+    clauses = [*_time_clauses(spec, "ts"), _harness_clause(spec)]
+    if bucket:
+        clauses.append(f"project_bucket = {facts.sql_string(bucket)}")
+    if bclass_clause := _bucket_class_clause(spec):
+        clauses.append(bclass_clause)
+    where = " AND ".join(clauses)
+    return f"""
+SELECT
+    toString(ts) AS ts,
+    toString(harness) AS harness,
+    session_id,
+    toString(event_family) AS event_family,
+    toString(kind) AS kind,
+    toString(surface) AS surface,
+    toString(tool_name) AS tool_name,
+    toString(command_head) AS command_head,
+    toString(detail) AS detail,
+    if(project_bucket != '', toString(project_bucket), 'unattributed') AS project_bucket,
+    if(bucket_class != '', toString(bucket_class), 'unattributed') AS bucket_class
+FROM {spec.database}.safety_events_snapshot
+WHERE {where}
+ORDER BY ts DESC
+LIMIT 5000
+FORMAT JSONEachRow
+"""
+
+
+def _theme_safety_events(
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    bucket: str,
+) -> dict[str, list[dict[str, Any]]]:
+    try:
+        rows = _sql.query_rows(run, _theme_safety_events_sql(spec, bucket))
+    except (facts.FactsError, OSError, RuntimeError):
+        return {}
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        grouped[str(row.get("project_bucket") or "unattributed")].append(row)
+    return dict(grouped)
+
+
 def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
     bucket_expr = "if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')"
     class_expr = "if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')"

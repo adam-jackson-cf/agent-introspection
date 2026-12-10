@@ -392,7 +392,7 @@ def _add_v2_parsers(parser: Any) -> None:
 
     themes_parser = parser.add_parser(
         "themes",
-        help="Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating",
+        help="Stage 2 deterministic TH-01..TH-13 theme packets with AE-19 trend gating",
     )
     themes_parser.add_argument("--bucket", default="")
     themes_parser.add_argument(

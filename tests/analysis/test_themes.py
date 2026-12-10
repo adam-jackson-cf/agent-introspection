@@ -269,9 +269,9 @@ def _rich_code_bucket() -> themes.BucketData:
     )
 
 
-def test_all_12_themes_build_valid_schema_complete_packets_and_preserve_p5() -> None:
-    assert len(themes.THEME_REGISTRY) == 12
-    expected_ids = [f"TH-{i:02d}" for i in range(1, 13)]
+def test_all_13_themes_build_valid_schema_complete_packets_and_preserve_p5() -> None:
+    assert len(themes.THEME_REGISTRY) == 13
+    expected_ids = [f"TH-{i:02d}" for i in range(1, 14)]
     assert list(themes.THEME_REGISTRY) == expected_ids
 
     packets = themes.build_bucket_theme_packets(_rich_code_bucket())
@@ -1410,3 +1410,78 @@ def test_theme_builders_subagent_filtering_observed_anchors_and_metric_reconcili
     assert r_pkts["TH-12"]["deterministic_tables"]["attribution_integrity"][
         "unclassified_correction_rate"
     ] == pytest.approx(0.25)
+
+
+def test_th13_safety_theme_builds_exposure_refusal_and_flagged_session_tables() -> None:
+    bucket = themes.BucketData(
+        project_bucket="agent-introspection",
+        bucket_class="code_repo",
+        tasks=[
+            {
+                "task_id": "t-1",
+                "session_id": "sess-sec-1",
+                "harness": "codex_exec",
+                "model": "gpt-5.4",
+                "task_type": "ops",
+                "tool_calls": 100,
+                "policy_blocked_calls": 2,
+                "gate_bypasses": 1,
+                "corrected_next": 1,
+                "correction_kind_next": "ignored_instruction",
+                "start_ts": "2026-12-09 10:00:00",
+                "is_subagent": 0,
+            }
+        ],
+        safety_events=[
+            {
+                "ts": "2026-12-09 10:01:00",
+                "harness": "codex_exec",
+                "session_id": "sess-sec-1",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "surface": "tool_output",
+                "tool_name": "bash",
+                "command_head": "curl",
+                "detail": "codex.tool_result",
+                "project_bucket": "agent-introspection",
+            },
+            {
+                "ts": "2026-12-09 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "sess-sec-1",
+                "event_family": "pii_exposure",
+                "kind": "email",
+                "surface": "prompt",
+                "tool_name": "",
+                "command_head": "",
+                "detail": "codex.user_prompt",
+                "project_bucket": "agent-introspection",
+            },
+            {
+                "ts": "2026-12-09 10:03:00",
+                "harness": "codex_exec",
+                "session_id": "sess-sec-1",
+                "event_family": "tool_refusal",
+                "kind": "policy_blocked",
+                "surface": "tool_call",
+                "tool_name": "bash",
+                "command_head": "rm",
+                "detail": "shell",
+                "project_bucket": "agent-introspection",
+            },
+        ],
+    )
+    packets = themes.build_bucket_theme_packets(bucket, theme_ids=("TH-13",))
+    assert len(packets) == 1
+    pkt = packets[0]
+    assert pkt["theme_id"] == "TH-13"
+    summary = pkt["deterministic_tables"]["safety_summary"]
+    assert summary["secret_exposures"] == 1
+    assert summary["pii_exposures"] == 1
+    assert summary["tool_refusals"] == 1
+    assert summary["prompt_exposures"] == 1
+    assert summary["tool_io_exposures"] == 1
+    assert summary["flagged_sessions"] == 1
+    assert pkt["flagged_examples"][0]["session_id"] == "sess-sec-1"
+    assert pkt["flagged_examples"][0]["had_ignored_instruction"] is True
+    assert "prefixed_key" in pkt["flagged_examples"][0]["kinds"]

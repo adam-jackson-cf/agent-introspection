@@ -675,3 +675,187 @@ def _build_th12(
         and _int(j.get("fire_count", 1 if _bool(j.get("fired")) else 0)) == 0
     ][:MAX_FLAGGED_EXAMPLES]
     return tables, flagged, caveats
+
+
+def _th13_session_meta(tasks: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    meta: dict[tuple[str, str], dict[str, Any]] = {}
+    for task in tasks:
+        if _bool(task.get("is_subagent")):
+            continue
+        key = (str(task.get("harness") or ""), str(task.get("session_id") or ""))
+        if not key[1]:
+            continue
+        cur = meta.setdefault(
+            key,
+            {
+                "model": "",
+                "task_type": "",
+                "had_correction": False,
+                "had_ignored_instruction": False,
+            },
+        )
+        if not cur["model"] and task.get("model"):
+            cur["model"] = str(task["model"])
+        if not cur["task_type"] and task.get("task_type"):
+            cur["task_type"] = str(task["task_type"])
+        if _bool(task.get("corrected_next")):
+            cur["had_correction"] = True
+        if str(task.get("correction_kind_next") or "") == "ignored_instruction":
+            cur["had_ignored_instruction"] = True
+    return meta
+
+
+def _th13_grouped_rows(
+    events: Sequence[Mapping[str, Any]],
+    key_fn: Any,
+    label_keys: tuple[str, ...],
+    limit: int = 15,
+) -> list[dict[str, Any]]:
+    counts: dict[tuple[str, ...], Counter[str]] = defaultdict(Counter)
+    sessions: dict[tuple[str, ...], set[str]] = defaultdict(set)
+    for ev in events:
+        key = key_fn(ev)
+        counts[key][str(ev.get("event_family") or "other")] += 1
+        counts[key]["total"] += 1
+        sid = str(ev.get("session_id") or "")
+        if sid:
+            sessions[key].add(sid)
+    ranked = sorted(counts.items(), key=lambda item: (-item[1]["total"], item[0]))[:limit]
+    return [
+        {
+            **dict(zip(label_keys, key, strict=True)),
+            "secret_exposures": ctr["secret_exposure"],
+            "pii_exposures": ctr["pii_exposure"],
+            "tool_refusals": ctr["tool_refusal"],
+            "sensitive_access": ctr["sensitive_access"],
+            "events": ctr["total"],
+            "sessions": len(sessions[key]),
+        }
+        for key, ctr in ranked
+    ]
+
+
+def _th13_flagged_sessions(
+    events: Sequence[Mapping[str, Any]],
+    session_meta: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    by_sess: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    for ev in events:
+        sid = str(ev.get("session_id") or "")
+        if sid:
+            by_sess[str(ev.get("harness") or ""), sid].append(ev)
+    rows: list[dict[str, Any]] = []
+    for (harness, sid), sess_events in by_sess.items():
+        fam = Counter(str(e.get("event_family") or "") for e in sess_events)
+        tools = Counter(
+            str(e.get("command_head") or e.get("tool_name") or e.get("surface") or "")
+            for e in sess_events
+        )
+        meta = session_meta.get((harness, sid), {})
+        rows.append({
+            "session_id": sid,
+            "harness": harness,
+            "model": str(meta.get("model") or ""),
+            "task_type": str(meta.get("task_type") or "unlabelled"),
+            "secret_exposures": fam["secret_exposure"],
+            "pii_exposures": fam["pii_exposure"],
+            "tool_refusals": fam["tool_refusal"],
+            "sensitive_access": fam["sensitive_access"],
+            "total_events": len(sess_events),
+            "kinds": sorted({str(e.get("kind") or "") for e in sess_events if e.get("kind")})[:5],
+            "surfaces": sorted({
+                str(e.get("surface") or "") for e in sess_events if e.get("surface")
+            }),
+            "top_tool": tools.most_common(1)[0][0] if tools else "",
+            "had_correction": bool(meta.get("had_correction", False)),
+            "had_ignored_instruction": bool(meta.get("had_ignored_instruction", False)),
+            "last_event_ts": max((str(e.get("ts") or "") for e in sess_events), default=""),
+        })
+    rows.sort(
+        key=lambda r: (
+            -r["secret_exposures"],
+            -r["pii_exposures"],
+            -r["tool_refusals"],
+            -r["total_events"],
+        )
+    )
+    return rows[:MAX_FLAGGED_EXAMPLES]
+
+
+def _build_th13(
+    bucket: BucketData,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    events = list(bucket.safety_events)
+    fam = Counter(str(e.get("event_family") or "") for e in events)
+    surfaces = Counter(
+        str(e.get("surface") or "")
+        for e in events
+        if str(e.get("event_family") or "") in ("secret_exposure", "pii_exposure")
+    )
+    tool_calls = sum(
+        _int(t.get("tool_calls")) for t in bucket.tasks if not _bool(t.get("is_subagent"))
+    )
+    flagged_sessions = len({str(e.get("session_id") or "") for e in events if e.get("session_id")})
+    session_meta = _th13_session_meta(bucket.tasks)
+    tables: dict[str, Any] = {
+        "safety_summary": {
+            "secret_exposures": fam["secret_exposure"],
+            "pii_exposures": fam["pii_exposure"],
+            "tool_refusals": fam["tool_refusal"],
+            "sensitive_access": fam["sensitive_access"],
+            "total_events": len(events),
+            "flagged_sessions": flagged_sessions,
+            "prompt_exposures": surfaces["prompt"],
+            "tool_io_exposures": (
+                surfaces["tool_arguments"] + surfaces["tool_output"] + surfaces["error_output"]
+            ),
+            "secret_per_1k_calls": (
+                round(1000.0 * fam["secret_exposure"] / tool_calls, 2) if tool_calls > 0 else None
+            ),
+            "refusal_rate": _rate(fam["tool_refusal"], tool_calls),
+            "tool_calls": tool_calls,
+        },
+        "by_kind_and_surface": _th13_grouped_rows(
+            events,
+            lambda e: (
+                str(e.get("event_family") or ""),
+                str(e.get("kind") or ""),
+                str(e.get("surface") or ""),
+            ),
+            ("event_family", "kind", "surface"),
+        ),
+        "by_tool": _th13_grouped_rows(
+            events,
+            lambda e: (str(e.get("tool_name") or ""), str(e.get("command_head") or "")),
+            ("tool_name", "command_head"),
+        ),
+        "by_harness": _th13_grouped_rows(
+            events,
+            lambda e: (str(e.get("harness") or ""),),
+            ("harness",),
+        ),
+        "by_task_type": _th13_grouped_rows(
+            events,
+            lambda e: (
+                str(
+                    session_meta.get(
+                        (str(e.get("harness") or ""), str(e.get("session_id") or "")), {}
+                    ).get("task_type")
+                    or "unlabelled"
+                ),
+            ),
+            ("task_type",),
+        ),
+    }
+    caveats = (
+        [
+            caveat(
+                "safety_metadata_only",
+                "Safety exposures are metadata-only tags (zero raw secret values stored); "
+                "routine home-path rewrites are excluded.",
+            )
+        ]
+        if events
+        else []
+    )
+    return tables, _th13_flagged_sessions(events, session_meta), caveats

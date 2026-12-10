@@ -452,6 +452,7 @@ _RAW_BUILDERS: Final[dict[str, ThemeBuilderFn]] = {
     "TH-10": theme_builders_ops._build_th10,
     "TH-11": theme_builders_ops._build_th11,
     "TH-12": theme_builders_ops._build_th12,
+    "TH-13": theme_builders_ops._build_th13,
 }
 
 THEME_BUILDERS: Final[dict[str, ThemeBuilderFn]] = {

@@ -246,7 +246,7 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     ("auth_header", r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}"),
     (
         "cli_basic_auth",
-        r"""(?:^|[\s"'&;|])(?:-[uU](?:[\s=]+["']?|["'])|(?i:--(?:proxy-)?user)[\s=]+["']?)[^\s:"'&;|]+:[^\s"'&;|]{4,}""",
+        r"""(?:(?i:\b(?:curl|wget|aria2c|http)\b[^;&|\n]*?[\s"']-[uU](?:[\s=]+["']?|["']))|(?i:--(?:proxy-)?user)[\s=]+["']?)[^\s:"'&;|]+:[^\s"'&;|]{4,}""",
     ),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b"),
     (

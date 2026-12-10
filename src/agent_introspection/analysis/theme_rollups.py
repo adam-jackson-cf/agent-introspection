@@ -150,6 +150,7 @@ _ROLLUP_SUM_COLUMNS = (
     "verified_edit_tokens",
     "gate_bypasses",
     "gate_bypass_tasks",
+    "policy_blocked_calls",
     "env_failure_calls",
     "env_failure_tasks",
     "duration_seconds",
@@ -313,7 +314,9 @@ def _aggregate_rollups_by_day(
         "errored_tokens",
         "structural_clean_tokens",
         "verified_edit_tokens",
+        "gate_bypasses",
         "gate_bypass_tasks",
+        "policy_blocked_calls",
         "env_failure_tasks",
     )
     float_fields = ("cost_usd", "subagent_cost_usd", "errored_cost_usd")
@@ -392,6 +395,10 @@ def _daily_series_from_rollups(
             ("TH-10", (d["gate_bypass_tasks"], d["tasks"], tasks_n, False)),
             ("TH-11", (d["env_failure_tasks"], d["tasks"], tasks_n, False)),
             ("TH-12", (unattr_num, d["tasks"], tasks_n, False)),
+            (
+                "TH-13",
+                (d["policy_blocked_calls"] + d["gate_bypasses"], d["tool_calls"], tasks_n, False),
+            ),
         )
         for theme_id, point_spec in specs:
             _append_rollup_point(series, theme_id, day, point_spec)
@@ -506,6 +513,7 @@ _PORTFOLIO_THEME_META: tuple[tuple[str, str, str, bool], ...] = (
     ("TH-10", "gate_bypass_rate", "tasks", False),
     ("TH-11", "env_friction_rate", "tasks", False),
     ("TH-12", "unclassified_correction_rate", "tasks", False),
+    ("TH-13", "safety_guard_rate", "calls", False),
 )
 _POCKET_MIN_DEN = 10
 
@@ -552,6 +560,7 @@ def _portfolio_theme_pair(d: Mapping[str, float], theme_id: str) -> tuple[float,
             d["corrected_next_tasks"],
             round(d["corrected_next_tasks"]),
         ),
+        "TH-13": (d["policy_blocked_calls"] + d["gate_bypasses"], d["tool_calls"], tasks_n),
     }
     return pairs[theme_id]
 

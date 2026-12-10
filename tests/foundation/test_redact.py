@@ -233,6 +233,8 @@ def test_detect_exposure_kinds_tags_secrets_and_emails_without_home_path_noise()
     assert "email" in kinds
     assert "home_path" not in kinds
     assert redact.detect_exposure_kinds("reading /Users/alice/projects/app.py") == ()
+    assert redact.detect_exposure_kinds("rg -u foo:barbaz src/") == ()
+    assert "cli_basic_auth" in redact.detect_exposure_kinds("curl -u admin:Pass1234 https://x.io")
 
 
 def test_select_logs_exposure_patterns_match_shared_redact_registry() -> None:
