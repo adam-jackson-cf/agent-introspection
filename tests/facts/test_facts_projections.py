@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import classify, facts, hooks
+from agent_introspection import classify, facts, hooks, redact
 from agent_introspection.config import AppConfig, ConfigurationError, parse_config
 from agent_introspection.facts import FactsError
 from tests.support.http_response import CannedResponse
@@ -132,7 +132,7 @@ def test_home_redaction_covers_users_home_and_root_everywhere() -> None:
     for name in ("select_logs.sql", "select_spans.sql"):
         select = facts.render_select(name, "1")
         assert "/Users/[" not in select
-    assert facts.render_select("select_logs.sql", "1").count("/root(") == 3
+    assert facts.render_select("select_logs.sql", "1").count("/root(") == 4
     assert facts.render_select("select_spans.sql", "1").count("/root(") == 3
 
 
@@ -762,7 +762,9 @@ def test_projection_redacts_credentials_before_normalizing_diagnostics(template:
         assert found > position, pattern
         assert sql_literal(repl) in select[found:]
         position = found
-    assert select.find("'/(?:Users|home)/[^/ ]+|/root($|[/ ])'", position) > position
+    win_pos = select.find(sql_literal(redact.SQL_HOME_WINDOWS_PATTERN), position)
+    assert win_pos > position
+    assert select.find(sql_literal(redact.SQL_HOME_POSIX_PATTERN), win_pos) > win_pos
 
 
 def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncation() -> None:
@@ -810,37 +812,53 @@ def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncati
         assert excluded not in allowed
 
     workdir_match = re.search(
-        r"'x\.workdir',\s*replaceRegexpAll\(JSONExtractString\(args,\s*'workdir'\),\s*'([^']+)'",
+        r"'x\.workdir',\s*replaceRegexpAll\(\s*replaceRegexpAll\(\s*"
+        r"JSONExtractString\(args,\s*'workdir'\),\s*'((?:[^']|'')+)',\s*'~'\s*\),\s*"
+        r"'((?:[^']|'')+)'",
         select,
+        flags=re.DOTALL,
     )
     assert workdir_match is not None
-    pattern = workdir_match.group(1).replace("\\\\", "\\")
-    assert not pattern.startswith("^")
+    win_pattern = workdir_match.group(1).replace("\\\\", "\\").replace("''", "'")
+    posix_pattern = workdir_match.group(2).replace("\\\\", "\\").replace("''", "'")
+    assert not posix_pattern.startswith("^")
     for raw, expected in (
         ("/Users/alice/repo", "~/repo"),
         ("/private/Users/alice/repo", "~/repo"),
         ("/home/bob/work", "~/work"),
         ("prefix /Users/alice/repo", "prefix ~/repo"),
         ("/root/app", "~/app"),
+        (r"C:\Users\alice\repo", r"~\repo"),
     ):
-        assert re.sub(pattern, lambda m: "~" + (m.group(1) or ""), raw) == expected
+        scrubbed = re.sub(win_pattern, "~", raw)
+        assert re.sub(posix_pattern, lambda m: "~" + (m.group(1) or ""), scrubbed) == expected
 
+    for key in ("'email'", "'extensionPath'", "'err'"):
+        assert key in select
     assert "'x.output_truncated', toFloat64(length(out) >= 2086)" in select
 
 
 def test_select_spans_redacts_cwd_and_excludes_buildkit_strays() -> None:
     select = facts.render_select("select_spans.sql", "1")
-    cwd_match = re.search(
-        r"k = 'cwd',\s*replaceRegexpAll\(v,\s*'([^']+)',\s*'~\\\\1'\)",
+    attrs_match = re.search(
+        r"k = 'agent_name',\s*v,\s*replaceRegexpAll\(\s*replaceRegexpAll\(\s*"
+        r"v,\s*'((?:[^']|'')+)',\s*'~'\s*\),\s*'((?:[^']|'')+)',\s*'~\\\\1'\s*\)",
         select,
         flags=re.DOTALL,
     )
-    assert cwd_match is not None
-    pattern = cwd_match.group(1).replace("\\\\", "\\")
-    assert re.sub(pattern, lambda m: "~" + (m.group(1) or ""), "/Users/alice/proj") == "~/proj"
-    assert re.sub(pattern, lambda m: "~" + (m.group(1) or ""), "/private/Users/alice/proj") == (
+    assert attrs_match is not None
+    win_pattern = attrs_match.group(1).replace("\\\\", "\\").replace("''", "'")
+    posix_pattern = attrs_match.group(2).replace("\\\\", "\\").replace("''", "'").replace("''", "'")
+    assert re.sub(posix_pattern, lambda m: "~" + (m.group(1) or ""), "/Users/alice/proj") == (
         "~/proj"
     )
+    assert (
+        re.sub(posix_pattern, lambda m: "~" + (m.group(1) or ""), "/private/Users/alice/proj")
+        == "~/proj"
+    )
+    assert re.sub(win_pattern, "~", r"C:\Users\alice\proj") == r"~\proj"
+    for key in ("'email'", "'extensionPath'", "'err'"):
+        assert key in select
     assert "NOT mapContains(attributes_string, 'dockerfile')" in select
     assert "NOT mapContains(attributes_string, 'buildkit.vertex')" in select
     assert "NOT startsWith(lowerUTF8(distributed_signoz_index_v3.name), 'buildkit')" in select

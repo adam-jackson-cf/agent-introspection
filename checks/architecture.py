@@ -12,6 +12,7 @@ FOUNDATION = frozenset({
     "config",
     "diagnose_stats",
     "json_types",
+    "redact",
 })
 FACTS_LAYER = frozenset({
     "facts",

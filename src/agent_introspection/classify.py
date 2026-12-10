@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 import subprocess
 import time
 import urllib.error
@@ -14,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, TypeGuard
 
-from agent_introspection import facts
+from agent_introspection import facts, redact as _redact
 from agent_introspection.facts_registry import (
     canonical_service_name,
     canonical_service_sql,
@@ -338,29 +337,6 @@ def _question_version(questions: dict[str, dict[str, Any]]) -> str:
 QUESTION_VERSION: Final = _question_version(QUESTIONS)
 
 
-_SECRETS = (
-    (
-        re.compile(
-            r"\b(?:sk-[\w-]{8,}|gh[pousr]_[\w-]{8,}|github_pat_[\w-]{8,}|AKIA[0-9A-Z]{16})\b"
-        ),
-        "[REDACTED]",
-    ),
-    (
-        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
-        "[REDACTED PRIVATE KEY]",
-    ),
-    (re.compile(r"\b(Bearer\s+)[\w~+/-]+(?:\.[\w~+/-]+)*", re.IGNORECASE), r"\1[REDACTED]"),
-    (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+\b"), "[REDACTED]"),
-    (
-        re.compile(
-            r"\b((?:[\w.-]*(?:api[_-]?key|token|secret|password|passwd|authorization))"
-            r"\s*(?:[:=]|\bis\b)\s*['\"]?)[^\s'\",;]+",
-            re.IGNORECASE,
-        ),
-        r"\1[REDACTED]",
-    ),
-)
-
 type Poster = Callable[[bytes, str], dict[str, Any]]
 type KeySource = Callable[[], str]
 type Clock = Callable[[], float]
@@ -382,9 +358,7 @@ def _elapsed_ms(start: float, clock: Clock) -> int:
 
 
 def redact(text: str) -> str:
-    for pattern, replacement in _SECRETS:
-        text = pattern.sub(replacement, text)
-    return text
+    return _redact.redact_egress(text)
 
 
 def clip(text: str, limit: int = PROMPT_CHAR_LIMIT) -> str:

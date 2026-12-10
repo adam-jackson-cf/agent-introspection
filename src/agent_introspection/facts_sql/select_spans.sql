@@ -30,7 +30,15 @@ SELECT
     toString(traceID) AS trace_id,
     spanID AS span_id,
     parentSpanID AS parent_span_id,
-    replaceRegexpAll(distributed_signoz_index_v3.name, '/(?:Users|home)/[^/ ]+|/root($|[/ ])', '~\\1') AS name,
+    replaceRegexpAll(
+        replaceRegexpAll(
+            distributed_signoz_index_v3.name,
+            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+            '~'
+        ),
+        '(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])',
+        '~\\1'
+    ) AS name,
     duration_nano AS duration_ns,
     has_error,
     status_code_string AS status_code,
@@ -45,32 +53,52 @@ SELECT
                                     replaceRegexpAll(
                                         replaceRegexpAll(
                                             replaceRegexpAll(
-                                                status_window,
-                                                '(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\\w*["'']?\\s*[=:]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:"[^"]*"|''[^'']*''|[^\\s,;"'']+)',
+                                                replaceRegexpAll(
+                                                    replaceRegexpAll(
+                                                        replaceRegexpAll(
+                                                            replaceRegexpAll(
+                                                                replaceRegexpAll(
+                                                                    status_window,
+                                                                    '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*',
+                                                                    '[REDACTED]'
+                                                                ),
+                                                                '([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]*:)[^\\s/?#@]+(@)',
+                                                                '\\1[REDACTED]\\2'
+                                                            ),
+                                                            '((?:^|[\\s"''&;|])(?:-[uU](?:[\\s=]+["'']?|["''])|(?i:--(?:proxy-)?user)[\\s=]+["'']?)[^\\s:"''&;|]*:)[^\\s"''&;|]+',
+                                                            '\\1[REDACTED]'
+                                                        ),
+                                                        '(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\\w*["'']?\\s*[=:]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:"[^"]*"|''[^'']*''|[^\\s,;"'']+)',
+                                                        '\\1[REDACTED]'
+                                                    ),
+                                                    '(?i)(\\b(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]{8,}',
+                                                    '\\1[REDACTED]'
+                                                ),
+                                                '(?i)(\\b(?:api key|access token|private key|secret|password|credential)\\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)',
                                                 '\\1[REDACTED]'
                                             ),
-                                            '(?i)(\\bbearer\\s+)[A-Za-z0-9._~+/=-]{8,}',
-                                            '\\1[REDACTED]'
+                                            '\\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{4,}',
+                                            '[REDACTED]'
                                         ),
-                                        '(?i)(\\b(?:api key|access token|private key|secret|password|credential)\\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)',
-                                        '\\1[REDACTED]'
+                                        '\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b',
+                                        '[REDACTED]'
                                     ),
-                                    '\\b(?:sk-|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|AKIA)[A-Za-z0-9_-]{4,}',
-                                    '[REDACTED]'
+                                    '\\b([A-Za-z0-9_-]{20,})\\b',
+                                    '⟦\\1⟧'
                                 ),
-                                '\\b([A-Za-z0-9_-]{20,})\\b',
-                                '⟦\\1⟧'
+                                '⟦([A-Za-z_-]*)⟧',
+                                '\\1'
                             ),
-                            '⟦([A-Za-z_-]*)⟧',
+                            '⟦([0-9_-]*)⟧',
                             '\\1'
                         ),
-                        '⟦([0-9_-]*)⟧',
-                        '\\1'
+                        '⟦[^⟧]*⟧',
+                        '[REDACTED]'
                     ),
-                    '⟦[^⟧]*⟧',
-                    '[REDACTED]'
+                    '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                    '~'
                 ),
-                '/(?:Users|home)/[^/ ]+|/root($|[/ ])',
+                '(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])',
                 '~\\1'
             ),
             '[0-9a-f]{8,}|\\d+',
@@ -85,9 +113,17 @@ SELECT
                 (k, v) -> (
                     k,
                     if(
-                        k = 'cwd',
-                        replaceRegexpAll(v, '(?:/private)?/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])', '~\\1'),
-                        v
+                        k = 'agent_name',
+                        v,
+                        replaceRegexpAll(
+                            replaceRegexpAll(
+                                v,
+                                '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                '~'
+                            ),
+                            '(?:/private)?/(?:Users|home)/[^/\\s;:,"'']+|/root($|[/\\s;:,"''])',
+                            '~\\1'
+                        )
                     )
                 ),
                 mapFilter(
@@ -95,6 +131,7 @@ SELECT
                         'gen_ai.tool.description', 'user_prompt', 'prompt', 'user.email',
                         'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
                         'server.address', 'dockerfile', 'context', 'exception.stacktrace',
+                        'email', 'extensionPath', 'err',
                         'access', 'refresh', 'access_token', 'refresh_token',
                         'id_token', 'authorization', 'api_key', 'secret', 'password'
                     ) AND NOT endsWith(k, '.tool.call.intent'),

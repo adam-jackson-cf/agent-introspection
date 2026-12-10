@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, TypeGuard
 
-from agent_introspection import classify
+from agent_introspection import classify, redact
 
 STATE_BUILDER_VERSION: Final[int] = 1
 ACTION_CHAR_LIMIT: Final[int] = 4_000
@@ -17,7 +17,6 @@ DEFAULT_COST_RULE_THRESHOLD: Final[float] = 0.5
 PRECISION_FLOOR: Final[float] = 0.75
 DEFAULT_MAX_SLICE_ITEMS: Final[int] = 25
 
-_HOME_PATH_RE: Final = re.compile(r"(?:/private)?/(?:Users|home)/[^/\s'\"]+")
 _REDACTED_ONLY_RE: Final = re.compile(r"^(?:\[REDACTED(?: PRIVATE KEY)?\]|<REDACTED>|REDACTED)$")
 
 
@@ -57,9 +56,8 @@ class JevActionSpec:
 
 
 def sanitize_text(text: str) -> str:
-    """Apply P5 redaction: strip secrets via classify.redact and mask home paths."""
-    redacted = classify.redact(text)
-    return _HOME_PATH_RE.sub("~", redacted)
+    """Apply P5 egress redaction via shared redact module (secrets, emails, home paths)."""
+    return redact.redact_egress(text)
 
 
 def compute_question_version(

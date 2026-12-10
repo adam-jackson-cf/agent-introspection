@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_introspection import redact
 from agent_introspection.command_shape import command_shape, command_tokens
 
 SCHEMA = "agent-introspection.hook-event/1"
@@ -56,7 +57,6 @@ _FILE_EXTENSION = re.compile(
 _NUMBER = re.compile(r"^[0-9.]+$")
 _TOKEN_QUOTES = (re.compile(r"^[\"']+"), re.compile(r"[\"';,)]+$"))
 _PATCH_FILE = re.compile(r"\*\*\* (?:Update|Add|Delete) File: ([^\n\\]+)")
-_HOME_ANYWHERE = re.compile(r"/(?:Users|home)/[^/ ]+|/root(?=[/ ]|$)")
 _GATE_BYPASS = re.compile(
     r"(\bgit\b[^;&|\n]*(--no-verify|--no-gpg-sign)|(^|[\s\"'&;|])HUSKY=0|(^|[\s\"'&;|])SKIP=)"
 )
@@ -110,24 +110,7 @@ _GENERIC_LINE = re.compile(
     r"|error: script \"[^\"]*\" exited|={3,}|- Status: failed)"
 )
 _DIGITS = re.compile(r"[0-9a-f]{8,}|\d+")
-REDACTIONS: tuple[tuple[str, str], ...] = (
-    (
-        r"""(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\w*["']?\s*[=:]\s*)"""
-        r"""(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;"']+)""",
-        r"\1[REDACTED]",
-    ),
-    (r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}", r"\1[REDACTED]"),
-    (
-        r"(?i)(\b(?:api key|access token|private key|secret|password|credential)\s+)"
-        r"(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)",
-        r"\1[REDACTED]",
-    ),
-    (r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|AKIA)[A-Za-z0-9_-]{4,}", "[REDACTED]"),
-    (r"\b([A-Za-z0-9_-]{20,})\b", r"⟦\1⟧"),
-    (r"⟦([A-Za-z_-]*)⟧", r"\1"),
-    (r"⟦([0-9_-]*)⟧", r"\1"),
-    (r"⟦[^⟧]*⟧", "[REDACTED]"),
-)
+REDACTIONS: tuple[tuple[str, str], ...] = redact.SQL_DIAGNOSTIC_REDACTIONS
 _REDACTORS = tuple((re.compile(pattern), repl) for pattern, repl in REDACTIONS)
 _QUOTED_LITERAL = re.compile(
     r"(?<![A-Za-z0-9_])'((?:[^'\\]|\\.)*)'(?![A-Za-z0-9_])"
@@ -164,11 +147,8 @@ _SHORT_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 _TRAILING_WRAP = " \t\r\n`'\"*_)]>~"
 
 
-_HOME_PATHS = re.compile(r"/(?:Users|home)/[^/\s;:,'\"]+|/root(?=[/\s;:,'\"]|$)")
-
-
 def redact_home(path: str) -> str:
-    return _HOME_PATHS.sub("~", path)
+    return redact.redact_home_paths(path)
 
 
 def canonical_arguments(arguments: object) -> str:
@@ -265,7 +245,8 @@ def normalized_failure_line(output: str) -> str:
     for pattern, repl in _REDACTORS[4:]:
         line = pattern.sub(repl, line)
     line = _scrub_signature_literals(line)
-    return _DIGITS.sub("N", _HOME_ANYWHERE.sub("~", line))
+    line = redact.redact_emails(line)
+    return _DIGITS.sub("N", redact.redact_home_paths(line))
 
 
 def failure_signature(output: str) -> str:

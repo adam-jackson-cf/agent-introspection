@@ -8,6 +8,13 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from agent_introspection.redact import (
+    redact_core_secrets as _redact_core_secrets,
+    redact_home_paths as _redact_home_paths,
+    redact_long_tokens as _redact_long_tokens,
+    redact_opaque_tokens as _redact_opaque_tokens,
+)
+
 DEFAULT_MAX_EXEMPLAR_LEN = 80
 DEFAULT_SIMILARITY_THRESHOLD = 0.55
 DEFAULT_MIN_CLUSTER_COUNT = 2
@@ -64,190 +71,8 @@ _STOP_WORDS: frozenset[str] = frozenset({
     "with",
 })
 
-# Privacy redaction regexes (P5)
+# Privacy redaction regexes live in agent_introspection.redact (P5)
 _WHITESPACE_RE = re.compile(r"\s+")
-_PEM_PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
-    re.DOTALL | re.IGNORECASE,
-)
-_URI_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/@:]*)(:)([^\s/?#@]+)(@|$)")
-_URI_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
-_CRED_KEYWORD_RE = (
-    r"(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|"
-    r"private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))"
-)
-_CRED_VALUE_RE = (
-    r"(?:\\\"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))*(?:\\\"|\\?$)|"
-    r"\\'(?:\\\\(?:\\'|\\\\|.)|[^'\\]|\\(?!'))*(?:\\'|\\?$)|"
-    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|"
-    r"'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$)|"
-    r"\\.[^\s\"'\\]*|"
-    r"[^\s\"'\\]+(?<![.,;)\"'}]))+)"
-)
-_KV_SECRET_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])"
-    r"(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\?[\"'])?\s*[=:])"
-    r"[A-Za-z0-9_.-]*"
-    + _CRED_KEYWORD_RE
-    + r"[A-Za-z0-9_.-]*(?:\\?[\"'])?\s*[=:]\s*)"
-    + r"(?:(?:Bearer|Basic)\s+)?"
-    + _CRED_VALUE_RE
-)
-_FLAG_SECRET_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*"
-    + _CRED_KEYWORD_RE
-    + r"[A-Za-z0-9_.-]*(?<![-_]stdin)\s+)"
-    + _CRED_VALUE_RE
-)
-_SHELL_LOGIN_RE = r"(?:docker|podman)(?:\s+[^\s;|&]+)*?\s+login"
-_SHORT_PASS_FLAG_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])(?:" + _SHELL_LOGIN_RE + r"|mysql|mariadb|redis-cli)"
-    r"\b[^\n;|&]*?\s+(?-i:-p|-a)(?:\s+|=))" + _CRED_VALUE_RE
-)
-_MYSQL_ATTACHED_PASS_RE = re.compile(
-    r"(?i)((?<![A-Za-z0-9_.-])(?:"
-    + _SHELL_LOGIN_RE
-    + r"|mysql|mariadb)\b[^\n;|&]*?\s(?-i:-p))(?=[^\s=])"
-    + _CRED_VALUE_RE
-)
-_ARGV_PLAIN_QUOTE_RE = r"[\"']"
-_ARGV_PLAIN_VALUE_RE = (
-    r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|\\?$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|\\?$))"
-)
-_ARGV_PLAIN_ELEMENT_RE = r"b?(?:\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*')"
-_ARGV_ESCAPED_QUOTE_RE = r"\\\""
-_ARGV_ESCAPED_BODY_RE = r"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))"
-_ARGV_ESCAPED_VALUE_RE = r"\\\"" + _ARGV_ESCAPED_BODY_RE + r"*(?:\\\"|\\?$)"
-_ARGV_ESCAPED_ELEMENT_RE = r"b?\\\"" + _ARGV_ESCAPED_BODY_RE + r"*\\\""
-
-
-def _argv_secret_res(
-    quote: str, value: str, element: str, attached: str
-) -> tuple[re.Pattern[str], ...]:
-    element_or_redacted = r"(?:" + element + r"|\[REDACTED\])"
-    path_prefix = r"b?" + quote + r"(?:[^\"'\s,\]]*/)?"
-    args_before_flag = quote + r"(?:\s*,\s*" + element_or_redacted + r")*?\s*,\s*"
-    login = (
-        r"(?:docker|podman)"
-        + quote
-        + r"(?:\s*,\s*"
-        + element_or_redacted
-        + r")*?\s*,\s*b?"
-        + quote
-        + r"login"
-    )
-    flag = re.compile(
-        r"(?i)(b?"
-        + quote
-        + r"--?[A-Za-z0-9_.-]*"
-        + _CRED_KEYWORD_RE
-        + r"[A-Za-z0-9_.-]*(?<![-_]stdin)"
-        + quote
-        + r"\s*,\s*b?)"
-        + value
-    )
-    short_pass = re.compile(
-        r"(?i)("
-        + path_prefix
-        + r"(?:"
-        + login
-        + r"|mysql|mariadb|redis-cli)"
-        + args_before_flag
-        + r"b?"
-        + quote
-        + r"(?-i:-p|-a)"
-        + quote
-        + r"\s*,\s*b?)"
-        + value
-    )
-    attached_pass = re.compile(
-        r"(?i)(" + path_prefix + r"(?:" + login + r"|mysql|mariadb)" + args_before_flag + attached
-    )
-    return flag, short_pass, attached_pass
-
-
-_ARGV_SECRET_RES: tuple[re.Pattern[str], ...] = (
-    *_argv_secret_res(
-        _ARGV_PLAIN_QUOTE_RE,
-        _ARGV_PLAIN_VALUE_RE,
-        _ARGV_PLAIN_ELEMENT_RE,
-        r"b?([\"'])(?-i:-p))(?!\2)(?:\\.|(?!\2)[^\\])+",
-    ),
-    *_argv_secret_res(
-        _ARGV_ESCAPED_QUOTE_RE,
-        _ARGV_ESCAPED_VALUE_RE,
-        _ARGV_ESCAPED_ELEMENT_RE,
-        r"b?\\\"(?-i:-p))(?!\\\")" + _ARGV_ESCAPED_BODY_RE + r"+",
-    ),
-)
-_BASIC_FLAG_SEP_RE = (
-    r"(?<![A-Za-z0-9_.-])(?:-[uU](?:\s+|=|(?:\\?\"|')\s*,\s*b?)?|"
-    r"(?i:--(?:proxy-)?user)(?:\s+|=|(?:\\?\"|')\s*,\s*b?))"
-)
-_SHLEX_SEG_RE = r"(?:\"[^\"\\]*(?:\\.[^\"\\]*)*(?:\"|$)|'[^'\\]*(?:\\.[^'\\]*)*(?:'|$))"
-_BASIC_USER_WRAPPED_RE = re.compile(
-    r"((?<![A-Za-z0-9_.-])b?\"(?:-[uU]|(?i:--(?:proxy-)?user)=)[^\s:\"\\]*:)"
-    r"[^\"\\]*(?:\\.[^\"\\]*)*(?:\""
-    + _SHLEX_SEG_RE
-    + r"*\"[^\"\\]*(?:\\.[^\"\\]*)*(?=\"|$)|\""
-    + _SHLEX_SEG_RE
-    + r"+|(?=\"|$))|"
-    r"((?<![A-Za-z0-9_.-])b?'(?:-[uU]|(?i:--(?:proxy-)?user)=)[^\s:'\\]*:)"
-    r"[^'\\]*(?:\\.[^'\\]*)*(?:'"
-    + _SHLEX_SEG_RE
-    + r"*'[^'\\]*(?:\\.[^'\\]*)*(?='|$)|'"
-    + _SHLEX_SEG_RE
-    + r"+|(?='|$))|"
-    r"((?<![A-Za-z0-9_.-])\\\"(?:-[uU]|(?i:--(?:proxy-)?user)=)[^\s:\"\\]*:)"
-    r"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))*(?=\\\"|$)"
-)
-_BASIC_USER_QUOTED_RE = re.compile(
-    r"(" + _BASIC_FLAG_SEP_RE + r"\"[^\s:\"\\]*:)"
-    r"[^\"\\]*(?:\\.[^\"\\]*)*(?:\""
-    + _SHLEX_SEG_RE
-    + r"*\"[^\"\\]*(?:\\.[^\"\\]*)*(?=\"|$)|\""
-    + _SHLEX_SEG_RE
-    + r"+|(?=\"|$))|"
-    r"(" + _BASIC_FLAG_SEP_RE + r"'[^\s:'\\]*:)"
-    r"[^'\\]*(?:\\.[^'\\]*)*(?:'"
-    + _SHLEX_SEG_RE
-    + r"*'[^'\\]*(?:\\.[^'\\]*)*(?='|$)|'"
-    + _SHLEX_SEG_RE
-    + r"+|(?='|$))|"
-    r"(" + _BASIC_FLAG_SEP_RE + r"\\\"[^\s:\"\\]*:)"
-    r"(?:\\\\(?:\\\"|\\\\|.)|[^\"\\]|\\(?!\"))*(?=\\\"|$)"
-)
-_BASIC_USER_UNQUOTED_RE = re.compile(
-    r"((?<![A-Za-z0-9_.'\"\\-])(?:-[uU](?:\s+|=)?|(?i:--(?:proxy-)?user)(?:\s+|=))[^\s:\"'`]*:)"
-    r"(?!\[REDACTED\])" + _CRED_VALUE_RE
-)
-_BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
-_PREFIXED_SECRET_RE = re.compile(
-    r"\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
-    r"AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{4,}"
-)
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b")
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_PADDED_BASE64_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={1,2}(?![A-Za-z0-9+/=])")
-_PLUS_BASE64_RE = re.compile(
-    r"(?<![A-Za-z0-9+/])(?=[A-Za-z0-9+/]*\+)(?=[A-Za-z0-9+/]*[A-Za-z])"
-    r"(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{20,}={0,2}(?![A-Za-z0-9+/=])"
-)
-_LONG_MIXED_TOKEN_RE = re.compile(
-    r"\b(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}\b"
-)
-_LONG_OPAQUE_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?![0-9a-fA-F]+(?![A-Za-z0-9_-]))"
-    r"(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])"
-)
-_HOME_POSIX_RE = re.compile(
-    r"(?:/private)?/(?:Users|home)/(?:[^/\r\n;:\")]+(?=/)|[^/\s;:\")]+(?<![',]))"
-)
-_HOME_ROOT_RE = re.compile(r"/root(?=$|[/\s;:'\",)])")
-_HOME_WINDOWS_RE = re.compile(
-    r"(?i)[A-Za-z]:(?:\\{1,2}Users\\{1,2}(?:[^\\/\r\n;:\")]+(?=\\)|[^\\/\s;:\")]+(?<![',]))|"
-    r"/Users/(?:[^\\/\r\n;:\")]+(?=/)|[^\\/\s;:\")]+(?<![',])))"
-)
 
 # Volatile error-field normalization regexes
 _TEMP_PATH_RE = re.compile(r"(?:/private)?/(?:tmp|var/tmp|var/folders)/[^\s'\":;,)]+")
@@ -347,64 +172,6 @@ _MINHASH_PARAMS: tuple[tuple[int, int], ...] = _build_minhash_params(MINHASH_NUM
 
 def _collapse_whitespace(text: str) -> str:
     return _WHITESPACE_RE.sub(" ", text).strip()
-
-
-def _redact_uri_userinfo(match: re.Match[str]) -> str:
-    scheme_prefix, left, colon, tail, suffix = match.groups()
-    if suffix == "@":
-        return f"{scheme_prefix}{left}{colon}[REDACTED]@"
-    if tail == "[REDACTED]":
-        return match.group(0)
-    if (
-        left
-        and tail.isdigit()
-        and 1 <= int(tail) <= 65535
-        and ("." in left or left.lower() == "localhost")
-        and _URI_HOST_RE.fullmatch(left) is not None
-    ):
-        return match.group(0)
-    return f"{scheme_prefix}{left}{colon}[REDACTED]"
-
-
-def _redact_basic_user_quoted(match: re.Match[str]) -> str:
-    prefix = match.group(1) or match.group(2) or match.group(3) or ""
-    return f"{prefix}[REDACTED]"
-
-
-def _redact_core_secrets(text: str) -> str:
-    redacted = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
-    redacted = _URI_USERINFO_RE.sub(_redact_uri_userinfo, redacted)
-    redacted = _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
-    for pattern in _ARGV_SECRET_RES:
-        redacted = pattern.sub(r"\1[REDACTED]", redacted)
-    redacted = _MYSQL_ATTACHED_PASS_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _SHORT_PASS_FLAG_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _BASIC_USER_WRAPPED_RE.sub(_redact_basic_user_quoted, redacted)
-    redacted = _BASIC_USER_QUOTED_RE.sub(_redact_basic_user_quoted, redacted)
-    redacted = _BASIC_USER_UNQUOTED_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _FLAG_SECRET_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _BEARER_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _PREFIXED_SECRET_RE.sub("[REDACTED]", redacted)
-    redacted = _JWT_RE.sub("[REDACTED]", redacted)
-    return _EMAIL_RE.sub("[REDACTED]", redacted)
-
-
-def _redact_opaque_tokens(text: str) -> str:
-    redacted = _PADDED_BASE64_RE.sub("[REDACTED]", text)
-    redacted = _PLUS_BASE64_RE.sub("[REDACTED]", redacted)
-    return _LONG_OPAQUE_TOKEN_RE.sub("[REDACTED]", redacted)
-
-
-def _redact_long_tokens(text: str) -> str:
-    redacted = _PADDED_BASE64_RE.sub("[REDACTED]", text)
-    redacted = _PLUS_BASE64_RE.sub("[REDACTED]", redacted)
-    return _LONG_MIXED_TOKEN_RE.sub("[REDACTED]", redacted)
-
-
-def _redact_home_paths(text: str) -> str:
-    redacted = _HOME_WINDOWS_RE.sub("~", text)
-    redacted = _HOME_POSIX_RE.sub("~", redacted)
-    return _HOME_ROOT_RE.sub("~", redacted)
 
 
 def _sanitize_untruncated(signature: str) -> str:

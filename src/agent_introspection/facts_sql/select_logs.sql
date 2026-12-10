@@ -23,7 +23,19 @@ WITH
     arraySlice(
         arrayDistinct(
             arrayMap(
-                p -> substring(replaceRegexpAll(trimBoth(p), '/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])', '~\\1'), 1, 300),
+                p -> substring(
+                    replaceRegexpAll(
+                        replaceRegexpAll(
+                            trimBoth(p),
+                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                            '~'
+                        ),
+                        '(?:/private)?/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])',
+                        '~\\1'
+                    ),
+                    1,
+                    300
+                ),
                 arrayConcat(
                     extractAll(args, '\\*\\*\\* (?:Update|Add|Delete) File: ([^\\n\\\\]+)'),
                     if(JSONExtractString(args, 'path') != '', [JSONExtractString(args, 'path')], []),
@@ -84,16 +96,35 @@ SELECT
         mapUpdate(
             mapUpdate(
                 CAST(
-                    mapFilter(
-                        (k, v) -> k NOT IN (
-                            'prompt', 'arguments', 'output', 'content', 'user.email',
-                            'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
-                            'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath',
-                            'path', 'cwd', 'error', 'errorMessage', 'text',
-                            'access', 'refresh', 'access_token', 'refresh_token',
-                            'id_token', 'authorization', 'api_key', 'secret', 'password'
+                    mapApply(
+                        (k, v) -> (
+                            k,
+                            if(
+                                k = 'agent_name',
+                                v,
+                                replaceRegexpAll(
+                                    replaceRegexpAll(
+                                        v,
+                                        '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                        '~'
+                                    ),
+                                    '(?:/private)?/(?:Users|home)/[^/\\s;:,"'']+|/root($|[/\\s;:,"''])',
+                                    '~\\1'
+                                )
+                            )
                         ),
-                        attributes_string
+                        mapFilter(
+                            (k, v) -> k NOT IN (
+                                'prompt', 'arguments', 'output', 'content', 'user.email',
+                                'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
+                                'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath',
+                                'path', 'cwd', 'error', 'errorMessage', 'text',
+                                'email', 'extensionPath', 'err',
+                                'access', 'refresh', 'access_token', 'refresh_token',
+                                'id_token', 'authorization', 'api_key', 'secret', 'password'
+                            ),
+                            attributes_string
+                        )
                     ),
                     'Map(String, String)'
                 ),
@@ -112,7 +143,15 @@ SELECT
                                 match(if(cmd != '', cmd, if(startsWith(args, '['), args, '')), '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)')
                             )
                         ),
-                        'x.workdir', replaceRegexpAll(JSONExtractString(args, 'workdir'), '(?:/private)?/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])', '~\\1'),
+                        'x.workdir', replaceRegexpAll(
+                            replaceRegexpAll(
+                                JSONExtractString(args, 'workdir'),
+                                '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                '~'
+                            ),
+                            '(?:/private)?/(?:Users|home)/[^/\\s;:,]+|/root($|[/\\s;:,])',
+                            '~\\1'
+                        ),
                         'x.targets', toJSONString(targets),
                         'x.arguments_hash', toString(cityHash64(args)),
                         'x.failure_signature', if(
@@ -128,32 +167,52 @@ SELECT
                                                             replaceRegexpAll(
                                                                 replaceRegexpAll(
                                                                     replaceRegexpAll(
-                                                                        error_window,
-                                                                        '(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\\w*["'']?\\s*[=:]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:"[^"]*"|''[^'']*''|[^\\s,;"'']+)',
+                                                                        replaceRegexpAll(
+                                                                            replaceRegexpAll(
+                                                                                replaceRegexpAll(
+                                                                                    replaceRegexpAll(
+                                                                                        replaceRegexpAll(
+                                                                                            error_window,
+                                                                                            '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*',
+                                                                                            '[REDACTED]'
+                                                                                        ),
+                                                                                        '([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]*:)[^\\s/?#@]+(@)',
+                                                                                        '\\1[REDACTED]\\2'
+                                                                                    ),
+                                                                                    '((?:^|[\\s"''&;|])(?:-[uU](?:[\\s=]+["'']?|["''])|(?i:--(?:proxy-)?user)[\\s=]+["'']?)[^\\s:"''&;|]*:)[^\\s"''&;|]+',
+                                                                                    '\\1[REDACTED]'
+                                                                                ),
+                                                                                '(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\\w*["'']?\\s*[=:]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:"[^"]*"|''[^'']*''|[^\\s,;"'']+)',
+                                                                                '\\1[REDACTED]'
+                                                                            ),
+                                                                            '(?i)(\\b(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]{8,}',
+                                                                            '\\1[REDACTED]'
+                                                                        ),
+                                                                        '(?i)(\\b(?:api key|access token|private key|secret|password|credential)\\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)',
                                                                         '\\1[REDACTED]'
                                                                     ),
-                                                                    '(?i)(\\bbearer\\s+)[A-Za-z0-9._~+/=-]{8,}',
-                                                                    '\\1[REDACTED]'
+                                                                    '\\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{4,}',
+                                                                    '[REDACTED]'
                                                                 ),
-                                                                '(?i)(\\b(?:api key|access token|private key|secret|password|credential)\\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)',
-                                                                '\\1[REDACTED]'
+                                                                '\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b',
+                                                                '[REDACTED]'
                                                             ),
-                                                            '\\b(?:sk-|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|AKIA)[A-Za-z0-9_-]{4,}',
-                                                            '[REDACTED]'
+                                                            '\\b([A-Za-z0-9_-]{20,})\\b',
+                                                            '⟦\\1⟧'
                                                         ),
-                                                        '\\b([A-Za-z0-9_-]{20,})\\b',
-                                                        '⟦\\1⟧'
+                                                        '⟦([A-Za-z_-]*)⟧',
+                                                        '\\1'
                                                     ),
-                                                    '⟦([A-Za-z_-]*)⟧',
+                                                    '⟦([0-9_-]*)⟧',
                                                     '\\1'
                                                 ),
-                                                '⟦([0-9_-]*)⟧',
-                                                '\\1'
+                                                '⟦[^⟧]*⟧',
+                                                '[REDACTED]'
                                             ),
-                                            '⟦[^⟧]*⟧',
-                                            '[REDACTED]'
+                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                            '~'
                                         ),
-                                        '/(?:Users|home)/[^/ ]+|/root($|[/ ])',
+                                        '(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])',
                                         '~\\1'
                                     ),
                                     '[0-9a-f]{8,}|\\d+',
