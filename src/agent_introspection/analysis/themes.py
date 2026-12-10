@@ -174,6 +174,15 @@ THEME_REGISTRY: Final[dict[str, ThemeSpec]] = {
         lower_is_better=True,
         requires_code_repo=False,
     ),
+    "TH-13": ThemeSpec(
+        theme_id="TH-13",
+        title="Session Safety & Data Exposure",
+        primary_anchors=("AE-20",),
+        supporting_anchors=("AE-01", "AE-03", "AE-06", "AE-09", "AE-12"),
+        primary_metric="safety_guard_rate",
+        lower_is_better=True,
+        requires_code_repo=False,
+    ),
 }
 
 
@@ -414,6 +423,10 @@ _TASK_METRIC_EXTRACTORS: Final[dict[str, _MetricPairFn]] = {
     "TH-10": lambda t: (1.0 if _int(t.get("gate_bypasses")) > 0 else 0.0, 1.0),
     "TH-11": lambda t: (1.0 if theme_builders.env_failure_calls(t) > 0 else 0.0, 1.0),
     "TH-12": lambda t: (1.0 if str(t.get("project_bucket", "")) == "unattributed" else 0.0, 1.0),
+    "TH-13": lambda t: (
+        float(_int(t.get("policy_blocked_calls")) + _int(t.get("gate_bypasses"))),
+        float(max(0, _int(t.get("tool_calls")))),
+    ),
 }
 
 

@@ -1567,7 +1567,8 @@ def test_themes_active_days_uses_unbounded_rollup_lookback_and_portfolio_health(
     assert th04_gate["prior_rate"] == pytest.approx(0.0)
 
     portfolio = {row["theme_id"]: row for row in out["portfolio_theme_health"]}
-    assert len(portfolio) == 11
+    assert len(portfolio) == 12
+    assert "TH-13" in portfolio
     assert portfolio["TH-04"]["best_bucket"] == "repo-good"
     assert portfolio["TH-04"]["worst_bucket"] == "repo-bad"
     assert portfolio["TH-07"]["best_bucket"] == "repo-good"

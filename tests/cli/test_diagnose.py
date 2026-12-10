@@ -4128,9 +4128,10 @@ def test_summary_explicit_calls_assistant_correction_ghost_filter_horizon_and_th
     assert out_180["top_error_categories_horizon"]["partial_horizon"] is True
     assert out_180["top_error_categories"][0]["snapshot_horizon_days"] == 90
     assert out_180["top_error_categories"][0]["partial_horizon"] is True
-    # #8: portfolio-wide 11-theme health & pockets
+    # #8: portfolio-wide 12-theme health & pockets (TH-01..TH-13 excluding AST-only TH-08)
     by_theme = {t["theme_id"]: t for t in out_180["theme_health"]}
-    assert len(by_theme) == 11
+    assert len(by_theme) == 12
+    assert "TH-13" in by_theme
     assert by_theme["TH-03"]["best_bucket"] == "repo-b"
     assert by_theme["TH-03"]["worst_bucket"] == "repo-a"
     assert by_theme["TH-04"]["best_bucket"] == "repo-b"
