@@ -88,16 +88,49 @@ function StatusBadge({
   );
 }
 
+function SessionCoverageItem({
+  historicalHorizonDays,
+  partialTurns,
+}: {
+  historicalHorizonDays: number | null;
+  partialTurns: boolean;
+}) {
+  if (historicalHorizonDays === null) return null;
+  return (
+    <div className="ses-identity-item">
+      <dt>Coverage</dt>
+      <dd>
+        <HoverTip
+          align="right"
+          tip={
+            partialTurns
+              ? `Session started before the ${historicalHorizonDays}-day diagnostics snapshot horizon. Retained turns cover the last ${historicalHorizonDays} days; usage, model calls, tool calls, and signals cover the full session.`
+              : `Session predates the ${historicalHorizonDays}-day diagnostics snapshot horizon; per-turn diagnostics are unavailable, while usage, model calls, tool calls, and signals remain available.`
+          }
+        >
+          <span className="ses-coverage-tag" tabIndex={0}>
+            {partialTurns
+              ? `Partial turn history (last ${historicalHorizonDays}d)`
+              : `Beyond ${historicalHorizonDays}d turn horizon`}
+          </span>
+        </HoverTip>
+      </dd>
+    </div>
+  );
+}
+
 export function SessionIdentityStrip({
   response,
   summary,
   historicalHorizonDays,
   partialTurns,
+  onSelectSafety,
 }: {
   response: SessionResponse;
   summary: SessionSummary;
   historicalHorizonDays: number | null;
   partialTurns: boolean;
+  onSelectSafety?: (() => void) | undefined;
 }) {
   const primaryProject = summary.projects[0];
   const extraProjects = Math.max(0, summary.projects.length - 1);
@@ -161,27 +194,25 @@ export function SessionIdentityStrip({
           <dd>{summary.firstStarted}</dd>
         </div>
       )}
-      {historicalHorizonDays !== null && (
+      {summary.safetyTotal > 0 && (
         <div className="ses-identity-item">
-          <dt>Coverage</dt>
+          <dt>Safety</dt>
           <dd>
-            <HoverTip
-              align="right"
-              tip={
-                partialTurns
-                  ? `Session started before the ${historicalHorizonDays}-day diagnostics snapshot horizon. Retained turns cover the last ${historicalHorizonDays} days; usage, model calls, tool calls, and signals cover the full session.`
-                  : `Session predates the ${historicalHorizonDays}-day diagnostics snapshot horizon; per-turn diagnostics are unavailable, while usage, model calls, tool calls, and signals remain available.`
-              }
+            <button
+              type="button"
+              className="ses-safety-tag"
+              onClick={onSelectSafety}
+              title="Open the Safety tab to inspect metadata-only exposure, refusal, and sensitive access events"
             >
-              <span className="ses-coverage-tag" tabIndex={0}>
-                {partialTurns
-                  ? `Partial turn history (last ${historicalHorizonDays}d)`
-                  : `Beyond ${historicalHorizonDays}d turn horizon`}
-              </span>
-            </HoverTip>
+              {plural(summary.safetyTotal, "safety event")}
+            </button>
           </dd>
         </div>
       )}
+      <SessionCoverageItem
+        historicalHorizonDays={historicalHorizonDays}
+        partialTurns={partialTurns}
+      />
     </dl>
   );
 }

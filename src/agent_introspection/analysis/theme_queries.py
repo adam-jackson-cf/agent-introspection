@@ -343,6 +343,9 @@ def _theme_safety_events_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
         clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
     if bclass_clause := _bucket_class_clause(spec, "s.bucket_class"):
         clauses.append(bclass_clause)
+    if _hygiene_clause(spec):
+        members = _filtered_task_members(spec, bucket, "harness, session_id")
+        clauses.append(f"(s.harness, s.session_id) IN ({members})")
     where = " AND ".join(clauses)
     return f"""
 SELECT
@@ -360,7 +363,7 @@ SELECT
 FROM {spec.database}.safety_events_snapshot AS s
 WHERE {where}
 ORDER BY s.ts DESC
-LIMIT 5000
+LIMIT 50000
 FORMAT JSONEachRow
 """
 

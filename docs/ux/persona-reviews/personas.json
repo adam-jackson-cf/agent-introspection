@@ -248,6 +248,67 @@
           "done_when": "Has tested 14d/90d/180d transitions, audited prompt-classifier coverage and rubric stability, and inspected raw session User signals and Usage & models."
         }
       ]
+    },
+    {
+      "id": "maya",
+      "name": "Maya",
+      "role": "Application Security (AppSec) Engineer — Secret Leakage Triage",
+      "knowledge_level": "High credential-hygiene, secret-scanning, and incident-response fluency (knows API keys, PEM keys, auth headers, .env exposure, and PII vs credential risk); low coding-agent internals or OTel/ClickHouse schema fluency.",
+      "blind_spots": [
+        "Does not know how this platform redacts telemetry before persistence, what codex_exec vs oh-my-pi mean, what bucket_class or 14d vs 42d mean, or why routine home paths are excluded unless explained on screen"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Investigate whether real secrets or credentials are leaking inside AI coding-agent sessions (separate from routine email/PII noise), identify which repos, tools/commands, and entry surfaces (prompts vs tool I/O) are causing the most leaks, and drill into at least one flagged session to understand what the agent was doing around the leak — without expecting raw secret values to be shown.",
+          "done_when": "Has separated real secret exposures from PII/email, identified top leaking repos, tools/commands, and entry surfaces, and inspected at least one flagged session."
+        },
+        {
+          "id": "T2",
+          "question": "Assess whether the credential-leakage rate is getting better or worse relative to overall coding-agent activity volume, and state what remediation steps you would give repo owners.",
+          "done_when": "Has evaluated leakage rates normalized against daily tool-call/task volume and drafted concrete remediation steps."
+        }
+      ]
+    },
+    {
+      "id": "ben",
+      "name": "Ben",
+      "role": "Platform Guardrails & Policy Engineer",
+      "knowledge_level": "High developer-platform, sandboxing, approval-policy, and hook-enforcement fluency; moderate coding-agent fluency; new to this dashboard.",
+      "blind_spots": [
+        "Does not know which harnesses emit policy blocks, approval rejections, or sandbox denials — or which harnesses omit them — unless the dashboard makes coverage gaps unmistakable"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Audit how often agent guardrails are firing across harnesses — policy refusals, approval rejections, sandbox denials, and sensitive target accesses (.env, SSH/PEM keys, env dumps, quality-gate bypasses) — compare harnesses head-to-head (including checking whether any harness has blind spots), and identify which specific commands or workflows are repeatedly tripping guardrails.",
+          "done_when": "Has compared guardrail activity and coverage gaps across at least 3 harnesses (including checking a harness with missing refusal telemetry) and identified top triggering commands/workflows."
+        },
+        {
+          "id": "T2",
+          "question": "Check whether guardrails are tightening or loosening over the last 14–30 days relative to total tool-call volume, and identify 2 concrete policy or hook adjustments to reduce friction without weakening protection.",
+          "done_when": "Has evaluated 14d and 30d guardrail rates against tool-call volume and proposed 2 evidence-backed policy/hook adjustments."
+        }
+      ]
+    },
+    {
+      "id": "rachel",
+      "name": "Rachel",
+      "role": "Engineering Manager & Repo Owner — Safety Hygiene Coaching",
+      "knowledge_level": "Strong engineering team management and code-review/workflow instinct; low security-engineering and AI-telemetry jargon fluency.",
+      "blind_spots": [
+        "Does not know security acronyms (PEM, JWT, CLI Basic auth -u, PII, OTel, sandbox denial) or internal harness names unless clearly explained in plain English"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Prepare for a weekly engineering hygiene review: figure out whether your teams' AI sessions are exposing sensitive data or ignoring safety rules during specific task types (like code review, bugfixes, or ops), find which repos need instruction or workflow fixes first, and decide if you can trust the numbers enough to coach engineers on concrete habits.",
+          "done_when": "Has identified risky task types and repos, checked whether ignored instructions or corrections co-occur with safety incidents, and judged clarity/trustworthiness for team coaching."
+        }
+      ]
     }
   ]
 }

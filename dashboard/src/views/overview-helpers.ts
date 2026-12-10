@@ -112,6 +112,13 @@ export const THEME_COPY: Record<
     themeTag: "Health",
     meaning: "Corrected tasks missing a classified correction reason",
   },
+  "TH-13": {
+    name: "Policy blocks & bypasses",
+    subline: "Policy refusals and quality-gate bypasses per call",
+    themeTag: "Safety",
+    meaning:
+      "Policy blocks and shell quality-gate bypasses across tool calls — open Safety for secret & PII exposures",
+  },
 };
 
 export function niceRateMax(values: number[], minCeiling: number): number {

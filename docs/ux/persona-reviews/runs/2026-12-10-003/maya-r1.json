@@ -1,0 +1,1235 @@
+{
+  "schema_version": 1,
+  "persona": "maya",
+  "run_id": "r1",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/91243999-7c1a-4f24-949e-b46c44f074bd/.system_generated/logs/transcript.jsonl",
+  "step_count": 15,
+  "pages_visited": 4,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.33,
+      "min": 2,
+      "max": 3,
+      "n": 15
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.07,
+      "min": 1,
+      "max": 3,
+      "n": 15
+    },
+    "r3_task_fit": {
+      "mean": 2.07,
+      "min": 1,
+      "max": 3,
+      "n": 15
+    }
+  },
+  "verdict": {
+    "persona_id": "maya",
+    "task_outcome": "partial",
+    "summary": "Safety gives AppSec strong portfolio triage\u2014separating Secret exposures from PII/email noise, pinpointing Codex exec Review workflows in enaible/enaible-analyzers/slop-code-bench, and showing bursty rate-vs-volume trends\u2014but Session drill-down drops all safety context (\"Clean\") and Safety cards/notes leak schema jargon and count-vs-rate mismatches.",
+    "top_anchors": [
+      "Safety highlights separating Secret exposures vs PII / email",
+      "Daily exposures Rate/volume + Event counts + volume strip",
+      "Root causes & patterns (Projects, Tools & commands, Models & harnesses)",
+      "Flagged sessions Secrets filter & metadata-only trigger chips"
+    ],
+    "unused_or_skipped": [
+      "Health",
+      "Glossary",
+      "Safety signals by category & surface column sorting",
+      "Daily guardrails & sensitive access chart interaction"
+    ],
+    "top_missing": [
+      "Safety tab and per-call secret-trigger markers (with surface & redacted target context) inside Session drill-down",
+      "Secret-only surface split on expanded Credential leakage card (excluding PII)",
+      "Rate-vs-count badge consistency and outlier clamping on 90d charts",
+      "Plain-language harness/telemetry explanations without SQL/OTel jargon (select_logs.sql, codex_exec, bucket_class)"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 1,
+        "takeaway": "Overview surfaces quality, friction, and token-cost metrics well, but offers zero signposting toward secret or PII leakage triage",
+        "biggest_gap": "No security/secret-leakage highlight card, filter, or entry point from Overview"
+      },
+      "utilities": {
+        "neutral": 2
+      }
+    },
+    {
+      "page": "Verification",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Verification",
+        "url": "/verification?range=14&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 3,
+        "r3_task_fit": 2,
+        "takeaway": "Landing on Verification immediately exposed the Safety sub-view in the left sidebar",
+        "biggest_gap": "Had to click through Verification just to discover Safety"
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Safety",
+      "step_count": 8,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.38,
+          "min": 2,
+          "max": 3,
+          "n": 8
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.12,
+          "min": 1,
+          "max": 3,
+          "n": 8
+        },
+        "r3_task_fit": {
+          "mean": 2.75,
+          "min": 2,
+          "max": 3,
+          "n": 8
+        }
+      },
+      "whole_page_summary": {
+        "page": "Safety",
+        "url": "/safety?range=90&bucket_class=code_generation&tab=sessions",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Safety cleanly separates real secret exposures from email/PII noise, maps repos/tools/harnesses, and surfaces flagged sessions\u2014though internal schema jargon (select_logs.sql, codex.tool_result) and raw-count-vs-rate badge mismatches muddy confidence",
+        "biggest_gap": "No secret-only surface breakdown on the expanded Credential leakage card, no sort-by-Secrets on Tools & commands, and 90d rate charts get flattened by a single tiny-volume outlier day"
+      },
+      "utilities": {
+        "anchor": 5,
+        "confusing": 1,
+        "helpful": 1,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Session",
+      "step_count": 4,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 4
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.75,
+          "min": 1,
+          "max": 2,
+          "n": 4
+        },
+        "r3_task_fit": {
+          "mean": 1.25,
+          "min": 1,
+          "max": 2,
+          "n": 4
+        }
+      },
+      "whole_page_summary": {
+        "page": "Session",
+        "url": "/session?range=90&bucket_class=code_generation&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety&tab=signals",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 1,
+        "r3_task_fit": 1,
+        "takeaway": "Session drill-down confirms the agent's macro workflow (config-approved read-only git diff/show/rg/sed during a Review turn), but hides the very safety triggers that brought me from Safety -> Flagged sessions and labels the session \"Clean\"",
+        "biggest_gap": "No Safety tab or per-call/per-turn secret-trigger markers on Session drill-down"
+      },
+      "utilities": {
+        "confusing": 1,
+        "dead_end": 1,
+        "neutral": 2
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Overview",
+      "area": "Portfolio Overview Summary",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Any top-level security or secret-leakage signal on Overview, plus an explanation of why the baseline compares 14d vs. prior 42d"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Scope filters popover",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Any filter or harness-independent security/credential lens, plus clarity on what harnesses like \"Codex exec\" vs \"Oh-My-Pi\" represent"
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Daily exposures & volume context (About the data & How to read popovers)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Plain-language explanation of what telemetry surfaces each coding agent covers and what \"routine home-path rewrites\" excludes, without SQL/OTel table names"
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Daily exposures & volume context (Event counts toggle)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Minimum-volume threshold or call-count annotation on rate peaks so tiny-denominator days like Sep 23 do not distort the rate chart"
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Flagged sessions family filter (Secrets)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Clear total count beyond the 50-session cap and whether \"All flagged\" vs \"Secrets\" changed the active sort order"
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Flagged sessions tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Safety",
+      "area": "Root causes & patterns (Projects, Tools & commands, Task types, Models & harnesses)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Ability to sort or filter \"Tools & commands\" by Secrets (rather than total events dominated by refusals) and plain-language descriptions of what harnesses like \"Codex exec\" vs \"Oh-My-Pi\" are"
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Session safety highlights (expanded details)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Secret-only surface split inside the Credential leakage card (excluding the 453 PII events) and rate-vs-count clarity on the \"Stable\" badge"
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Session safety highlights and Daily exposures & volume context",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Clear explanation right on the card for why 2.95/1k vs 2.10/1k prior reads \"Stable\" while individual secret categories read \"Rising\""
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Time range presets (90d) and Daily exposures rate chart",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Outlier clamping or log/zoomed recent view so one low-volume day (Sep 23) does not flatten 3 months of rate trends, plus clearer 14d-vs-90d rate comparison"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Session header, highlights, and Turn trajectory",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "A Safety banner or Safety events tab on Session drill-down showing which turns/calls triggered Prefixed API key, Inline secret / password, and Bearer / Basic auth"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls row expansion (git diff & git show)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "dead_end": 1
+      },
+      "missing": [
+        "Call-level safety trigger tags, surface (tool arguments vs output), and redacted target/file context inside expanded Tool calls"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "A safety-trigger indicator column or filter on Tool calls so I do not have to guess which of the 44 git/rg/sed calls leaked credentials"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "User signals tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Safety event rows or prompt/surface tags in User signals or a dedicated Safety timeline tab on Session"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Themes navigation sidebar",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Direct link from Overview to Safety without needing to open Themes -> Verification first"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Verdict",
+      "area": "Daily exposures Rate/volume + Event counts + volume strip",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Verdict",
+      "area": "Flagged sessions Secrets filter & metadata-only trigger chips",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Verdict",
+      "area": "Root causes & patterns (Projects, Tools & commands, Models & harnesses)",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Verdict",
+      "area": "Safety highlights separating Secret exposures vs PII / email",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Safety",
+      "area": "Daily exposures & volume context (Event counts toggle)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Safety",
+      "area": "Flagged sessions family filter (Secrets)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Safety",
+      "area": "Flagged sessions tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Safety",
+      "area": "Root causes & patterns (Projects, Tools & commands, Task types, Models & harnesses)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Safety",
+      "area": "Session safety highlights and Daily exposures & volume context",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Portfolio Overview Summary",
+      "missing": "Any top-level security or secret-leakage signal on Overview, plus an explanation of why the baseline compares 14d vs. prior 42d"
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Scope filters popover",
+      "missing": "Any filter or harness-independent security/credential lens, plus clarity on what harnesses like \"Codex exec\" vs \"Oh-My-Pi\" represent"
+    },
+    {
+      "step": 3,
+      "page": "Verification",
+      "area": "Themes navigation sidebar",
+      "missing": "Direct link from Overview to Safety without needing to open Themes -> Verification first"
+    },
+    {
+      "step": 4,
+      "page": "Safety",
+      "area": "Session safety highlights and Daily exposures & volume context",
+      "missing": "Clear explanation right on the card for why 2.95/1k vs 2.10/1k prior reads \"Stable\" while individual secret categories read \"Rising\""
+    },
+    {
+      "step": 5,
+      "page": "Safety",
+      "area": "Session safety highlights (expanded details)",
+      "missing": "Secret-only surface split inside the Credential leakage card (excluding the 453 PII events) and rate-vs-count clarity on the \"Stable\" badge"
+    },
+    {
+      "step": 6,
+      "page": "Safety",
+      "area": "Daily exposures & volume context (About the data & How to read popovers)",
+      "missing": "Plain-language explanation of what telemetry surfaces each coding agent covers and what \"routine home-path rewrites\" excludes, without SQL/OTel table names"
+    },
+    {
+      "step": 7,
+      "page": "Safety",
+      "area": "Time range presets (90d) and Daily exposures rate chart",
+      "missing": "Outlier clamping or log/zoomed recent view so one low-volume day (Sep 23) does not flatten 3 months of rate trends, plus clearer 14d-vs-90d rate comparison"
+    },
+    {
+      "step": 8,
+      "page": "Safety",
+      "area": "Daily exposures & volume context (Event counts toggle)",
+      "missing": "Minimum-volume threshold or call-count annotation on rate peaks so tiny-denominator days like Sep 23 do not distort the rate chart"
+    },
+    {
+      "step": 9,
+      "page": "Safety",
+      "area": "Root causes & patterns (Projects, Tools & commands, Task types, Models & harnesses)",
+      "missing": "Ability to sort or filter \"Tools & commands\" by Secrets (rather than total events dominated by refusals) and plain-language descriptions of what harnesses like \"Codex exec\" vs \"Oh-My-Pi\" are"
+    },
+    {
+      "step": 11,
+      "page": "Safety",
+      "area": "Flagged sessions family filter (Secrets)",
+      "missing": "Clear total count beyond the 50-session cap and whether \"All flagged\" vs \"Secrets\" changed the active sort order"
+    },
+    {
+      "step": 12,
+      "page": "Session",
+      "area": "Session header, highlights, and Turn trajectory",
+      "missing": "A Safety banner or Safety events tab on Session drill-down showing which turns/calls triggered Prefixed API key, Inline secret / password, and Bearer / Basic auth"
+    },
+    {
+      "step": 13,
+      "page": "Session",
+      "area": "Tool calls tab",
+      "missing": "A safety-trigger indicator column or filter on Tool calls so I do not have to guess which of the 44 git/rg/sed calls leaked credentials"
+    },
+    {
+      "step": 14,
+      "page": "Session",
+      "area": "Tool calls row expansion (git diff & git show)",
+      "missing": "Call-level safety trigger tags, surface (tool arguments vs output), and redacted target/file context inside expanded Tool calls"
+    },
+    {
+      "step": 15,
+      "page": "Session",
+      "area": "User signals tab",
+      "missing": "Safety event rows or prompt/surface tags in User signals or a dedicated Safety timeline tab on Session"
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 5,
+      "page": "Safety",
+      "area": "Session safety highlights (expanded details)",
+      "r1": 2,
+      "r2": 1,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Expanding summary details shows Credential leakage \"14d vs 42d: 122 vs 132.3/14d prior\", \"Top repo: enaible-analyzers (43)\", and \"Surfaces: 2 prompt \u00b7 573 tool I/O\"; however 2 + 573 = 575 equals Secrets (122) + PII (453) combined rather than Secret exposures alone, and \"Stable\" appears to reflect raw count (122 vs 132.3) rather than the per-1k-calls rate (2.95 vs 2.10/1k)"
+    },
+    {
+      "step": 7,
+      "page": "Safety",
+      "area": "Time range presets (90d) and Daily exposures rate chart",
+      "r1": 2,
+      "r2": 1,
+      "r3": 2,
+      "utility": "neutral",
+      "observation": "Over 90d, Secret exposures total 600 (2.05 / 1k calls across 292.7K calls / 5,010 tasks) vs 2.95 / 1k in the last 14d; however a single Sep 23 outlier at 625/1k stretches the y-axis to 1000/1k and flattens the entire Oct\u2013Dec trendline, while the 90d tooltip remains open covering the Credential leakage badge"
+    },
+    {
+      "step": 12,
+      "page": "Session",
+      "area": "Session header, highlights, and Turn trajectory",
+      "r1": 2,
+      "r2": 1,
+      "r3": 1,
+      "utility": "confusing",
+      "observation": "Session drill-down shows Harness Codex exec, Project enaible-analyzers, Started 2026-12-04 08:59 UTC, 1 turn (44 tool calls, 1.1M tokens); however the highlight cards mark it \"Clean\" with zero Safety tab or mention of the 8 secret/PII triggers that sent me here"
+    },
+    {
+      "step": 14,
+      "page": "Session",
+      "area": "Tool calls row expansion (git diff & git show)",
+      "r1": 2,
+      "r2": 2,
+      "r3": 1,
+      "utility": "dead_end",
+      "observation": "Expanding \"git diff\" and \"git show\" rows only reveals \"Action kind: Explore read\" and \"Task ID: 01a2\u20261f59\"\u2014no file path, git ref, surface (arguments vs output), or safety-event flag, so I can tell the agent was doing read-only git/rg/sed inspection during a code review, but not which exact call or file leaked secrets"
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Health"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Verification",
+        "tab": "Instruction"
+      },
+      {
+        "page": "Verification",
+        "tab": "Tools"
+      },
+      {
+        "page": "Verification",
+        "tab": "Models"
+      },
+      {
+        "page": "Verification",
+        "tab": "Context"
+      },
+      {
+        "page": "Verification",
+        "tab": "Friction"
+      },
+      {
+        "page": "Verification",
+        "tab": "Cost"
+      },
+      {
+        "page": "Verification",
+        "tab": "Safety"
+      },
+      {
+        "page": "Session",
+        "tab": "Usage & models"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Portfolio Overview Summary",
+      "action": "land",
+      "intent": "Find where AI coding-agent secret or credential leakage metrics and flagged sessions live",
+      "observation": "Overview shows quality and cost metrics (Assistant corrections 10.5%, Cache cliffs 7.9%, 2.3B tokens), a 6-pillar radar (Verification, Instructions, Tool reliability, Context & cache, Low friction, Spend & models), and a note \"Baseline: 14d vs. prior 42d\", with no mention of secrets, credentials, or security",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "Any top-level security or secret-leakage signal on Overview, plus an explanation of why the baseline compares 14d vs. prior 42d",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 2,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Scope filters popover",
+      "action": "filter",
+      "intent": "Check whether the Category or other scope filters expose a security, PII, or secret-leakage lens",
+      "observation": "Scope filters show Time range (Last 14 days), Window mode (Calendar days vs Active days), Harness (Oh-My-Pi, Codex app-server, Codex CLI, Codex exec, Claude Code, Antigravity CLI), and Category (Code generation, Prose generation, etc.) with no security or secret filter; also spotted \"Baseline: 14d vs. prior 42d\" tooltip explaining trailing 14 UTC dates vs prior 42d",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "Any filter or harness-independent security/credential lens, plus clarity on what harnesses like \"Codex exec\" vs \"Oh-My-Pi\" represent",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 3,
+      "url": "/verification?range=14&bucket_class=code_generation",
+      "page": "Verification",
+      "area": "Themes navigation sidebar",
+      "action": "navigate",
+      "intent": "Locate any security, PII, or secret-leakage diagnostic section under Themes",
+      "observation": "Clicking Themes lands on Verification (\"Loading the view\u2026\"), while the left sidebar reveals eight theme views: Verification, Instruction, Tools, Models, Context, Friction, Cost, and Safety; the URL also exposes an unexplained \"bucket_class=code_generation\" parameter",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Direct link from Overview to Safety without needing to open Themes -> Verification first",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health"
+      ],
+      "visible_tabs": [
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost",
+        "Safety"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 4,
+      "url": "/safety?range=14&bucket_class=code_generation",
+      "page": "Safety",
+      "area": "Session safety highlights and Daily exposures & volume context",
+      "action": "land",
+      "intent": "Separate real secret exposures from PII/email noise and inspect the 14-day rate trend",
+      "observation": "Top cards separate Credential leakage (122 Secret exposures, 2.95 / 1k calls, labeled \"Stable\") from PII hygiene (453 PII / email exposures, 10.9 / 1k calls, \"Rising\"), Guardrail friction (121 refusals/blocks, 0.3%), and Sensitive targets (96 sensitive access, 2.32 / 1k); however the Secret exposures chart shows a Dec 2 spike of 65.1/1k and a 2.95/1k rate above the dotted \"Prior 2.10/1k\" line, making \"Stable\" confusing",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Clear explanation right on the card for why 2.95/1k vs 2.10/1k prior reads \"Stable\" while individual secret categories read \"Rising\"",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health"
+      ],
+      "visible_tabs": [
+        "Trends & exposures",
+        "Root causes & patterns",
+        "Flagged sessions"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 5,
+      "url": "/safety?range=14&bucket_class=code_generation",
+      "page": "Safety",
+      "area": "Session safety highlights (expanded details)",
+      "action": "expand",
+      "intent": "Understand why Credential leakage says \"Stable\" when the rate chart is above the prior 42d dotted line, and check top repo and entry surfaces",
+      "observation": "Expanding summary details shows Credential leakage \"14d vs 42d: 122 vs 132.3/14d prior\", \"Top repo: enaible-analyzers (43)\", and \"Surfaces: 2 prompt \u00b7 573 tool I/O\"; however 2 + 573 = 575 equals Secrets (122) + PII (453) combined rather than Secret exposures alone, and \"Stable\" appears to reflect raw count (122 vs 132.3) rather than the per-1k-calls rate (2.95 vs 2.10/1k)",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Secret-only surface split inside the Credential leakage card (excluding the 453 PII events) and rate-vs-count clarity on the \"Stable\" badge",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 6,
+      "url": "/safety?range=14&bucket_class=code_generation",
+      "page": "Safety",
+      "area": "Daily exposures & volume context (About the data & How to read popovers)",
+      "action": "expand",
+      "intent": "Verify how secret scanning works without storing raw values and whether volume normalization accounts for agent activity spikes",
+      "observation": "\"How to read\" clearly explains separated scales, rate-vs-count volume normalization, and metadata-only tagging with zero raw secret values stored; however \"About the data\" exposes internal schema jargon (select_logs.sql, codex.tool_result, omp.user_prompt, agy-otel) and mentions \"excluding routine home-path rewrites\" without explaining what that means, while noting Antigravity CLI only emits user prompts (no tool I/O bodies)",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Plain-language explanation of what telemetry surfaces each coding agent covers and what \"routine home-path rewrites\" excludes, without SQL/OTel table names",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 7,
+      "url": "/safety?range=90&bucket_class=code_generation",
+      "page": "Safety",
+      "area": "Time range presets (90d) and Daily exposures rate chart",
+      "action": "filter",
+      "intent": "Assess whether the secret-exposure rate is getting better or worse over a 90-day window relative to coding-agent volume",
+      "observation": "Over 90d, Secret exposures total 600 (2.05 / 1k calls across 292.7K calls / 5,010 tasks) vs 2.95 / 1k in the last 14d; however a single Sep 23 outlier at 625/1k stretches the y-axis to 1000/1k and flattens the entire Oct\u2013Dec trendline, while the 90d tooltip remains open covering the Credential leakage badge",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "neutral",
+      "missing": "Outlier clamping or log/zoomed recent view so one low-volume day (Sep 23) does not flatten 3 months of rate trends, plus clearer 14d-vs-90d rate comparison",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 8,
+      "url": "/safety?range=90&bucket_class=code_generation",
+      "page": "Safety",
+      "area": "Daily exposures & volume context (Event counts toggle)",
+      "action": "click",
+      "intent": "Separate real credential bursts from low-volume denominator spikes over 90 days",
+      "observation": "Switching to Event counts reveals the Sep 23 \"625/1k\" peak was negligible raw volume, whereas real secret bursts happened Oct 22-23 (Peak 248 events on 20.1K calls) and Dec 2-4, with near-zero leaks across November; this explains why 14d rate (2.95/1k) is higher than prior 42d (2.10/1k) even though 14d count (122) is below prior 14d avg (132.3)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Minimum-volume threshold or call-count annotation on rate peaks so tiny-denominator days like Sep 23 do not distort the rate chart",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 9,
+      "url": "/safety?range=90&bucket_class=code_generation&tab=causes",
+      "page": "Safety",
+      "area": "Root causes & patterns (Projects, Tools & commands, Task types, Models & harnesses)",
+      "action": "click",
+      "intent": "Identify which repos, tools/commands, workflows, and harnesses drive the most secret exposures",
+      "observation": "Over 90d, enaible leads by far (400 Secrets, 60.3/1k calls), followed by agent-introspection (43), enaible-analyzers (43, 5.82/1k), factory-x-loops (35), oh-my-pi-config (31), and slop-code-bench (22, 8.99/1k); Review tasks drive 488 secrets, prompt leads tools (444 secrets) followed by exec_command git/cat (29/15) and exec git/cat/sed (14/10/9), and Codex exec accounts for 560/600 secrets\u2014though Tools & commands cannot be sorted by Secrets and mixes in high-volume policy refusals",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Ability to sort or filter \"Tools & commands\" by Secrets (rather than total events dominated by refusals) and plain-language descriptions of what harnesses like \"Codex exec\" vs \"Oh-My-Pi\" are",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 10,
+      "url": "/safety?range=90&bucket_class=code_generation&tab=sessions",
+      "page": "Safety",
+      "area": "Flagged sessions tab",
+      "action": "click",
+      "intent": "Find individual sessions flagged for real secret exposures to triage and drill into",
+      "observation": "Flagged sessions displays 50 sessions with clear metadata-only trigger chips (e.g., Prefixed API key, CLI Basic auth (-u), Email address), family filter pills (All flagged, Secrets, PII / email, Refusals & blocks, Sensitive access), a search box, and \"Inspect\" drill-down links\u2014directly separating real credential hits from email noise",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 11,
+      "url": "/safety?range=90&bucket_class=code_generation&tab=sessions",
+      "page": "Safety",
+      "area": "Flagged sessions family filter (Secrets)",
+      "action": "filter",
+      "intent": "Filter the flagged-sessions list exclusively to credential/secret exposures so I can pick a high-risk recent session to drill into",
+      "observation": "Filtering by Secrets retains 50 secret-flagged sessions (capped at 50), surfacing recent hits like enaible-analyzers (2026-12-04 09:00, Codex exec, Review, Prefixed API key + Inline secret / password + Bearer / Basic auth, 8 events via exec_command \u00b7 git) and historical enaible Review hits with Private key (PEM)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Clear total count beyond the 50-session cap and whether \"All flagged\" vs \"Secrets\" changed the active sort order",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 12,
+      "url": "/session?range=90&bucket_class=code_generation&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety",
+      "page": "Session",
+      "area": "Session header, highlights, and Turn trajectory",
+      "action": "navigate",
+      "intent": "Drill into session 01a2...2105 to understand what the agent was doing around the 8 secret/PII triggers",
+      "observation": "Session drill-down shows Harness Codex exec, Project enaible-analyzers, Started 2026-12-04 08:59 UTC, 1 turn (44 tool calls, 1.1M tokens); however the highlight cards mark it \"Clean\" with zero Safety tab or mention of the 8 secret/PII triggers that sent me here",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 1,
+      "utility": "confusing",
+      "missing": "A Safety banner or Safety events tab on Session drill-down showing which turns/calls triggered Prefixed API key, Inline secret / password, and Bearer / Basic auth",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 13,
+      "url": "/session?range=90&bucket_class=code_generation&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety&tab=calls",
+      "page": "Session",
+      "area": "Tool calls tab",
+      "action": "click",
+      "intent": "Identify which specific commands or git operations in session 01a2...2105 exposed secrets",
+      "observation": "Tool calls lists 44 succeeded calls (git diff, git status, rg, git show, sed) with At (UTC), Tool, Outcome, Error category, Command, Duration, and Exit code\u2014but no column or badge indicating which of the 44 calls triggered the Prefixed API key, Inline secret, or Bearer auth alerts",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "neutral",
+      "missing": "A safety-trigger indicator column or filter on Tool calls so I do not have to guess which of the 44 git/rg/sed calls leaked credentials",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 14,
+      "url": "/session?range=90&bucket_class=code_generation&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety&tab=calls",
+      "page": "Session",
+      "area": "Tool calls row expansion (git diff & git show)",
+      "action": "expand",
+      "intent": "Check call-level metadata to learn which files or commits the agent was reading when credentials leaked",
+      "observation": "Expanding \"git diff\" and \"git show\" rows only reveals \"Action kind: Explore read\" and \"Task ID: 01a2\u20261f59\"\u2014no file path, git ref, surface (arguments vs output), or safety-event flag, so I can tell the agent was doing read-only git/rg/sed inspection during a code review, but not which exact call or file leaked secrets",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "dead_end",
+      "missing": "Call-level safety trigger tags, surface (tool arguments vs output), and redacted target/file context inside expanded Tool calls",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 15,
+      "url": "/session?range=90&bucket_class=code_generation&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety&tab=signals",
+      "page": "Session",
+      "area": "User signals tab",
+      "action": "click",
+      "intent": "Check whether user signals or approval events capture safety triggers or prompt context around the leak",
+      "observation": "User signals lists 31 identical \"Tool decision | Approved | Config | Shell command\" rows with timestamps matching the git/rg/sed calls, confirming automated config approval without human review\u2014but still gives zero visibility into the 8 safety triggers",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "Safety event rows or prompt/surface tags in User signals or a dedicated Safety timeline tab on Session",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    }
+  ]
+}

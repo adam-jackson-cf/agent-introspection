@@ -1,0 +1,215 @@
+import { useMemo, useState } from "react";
+import type { Row } from "../contracts";
+import { DataTable, type Column } from "../charts";
+import { Panel, Section } from "../components";
+import { fmtCount } from "../format";
+import {
+  familyColor,
+  formatShortTimestamp,
+  humanSafetyFamily,
+  humanSafetyKind,
+  humanSafetySurface,
+  SAFETY_COLORS,
+  type SafetyFamily,
+} from "./safety-helpers";
+
+type FamilyFilter = "all" | SafetyFamily;
+
+const FAMILY_FILTERS: readonly { id: FamilyFilter; label: string }[] = [
+  { id: "all", label: "All events" },
+  { id: "secret_exposure", label: "Secrets" },
+  { id: "pii_exposure", label: "PII / email" },
+  { id: "tool_refusal", label: "Refusals & blocks" },
+  { id: "sensitive_access", label: "Sensitive access" },
+];
+
+function summarizeSafetyRows(rows: Row[]) {
+  let secrets = 0;
+  let pii = 0;
+  let refusals = 0;
+  let sensitive = 0;
+  for (const row of rows) {
+    const fam = String(row["event_family"] ?? "");
+    if (fam === "secret_exposure") secrets += 1;
+    else if (fam === "pii_exposure") pii += 1;
+    else if (fam === "tool_refusal") refusals += 1;
+    else if (fam === "sensitive_access") sensitive += 1;
+  }
+  return { secrets, pii, refusals, sensitive };
+}
+
+function formatToolColumn(row: Row): string {
+  const tool = String(row["tool_name"] ?? "").trim();
+  const cmd = String(row["command_head"] ?? "").trim();
+  if (tool && cmd) return `${tool} · ${cmd}`;
+  return tool || cmd || "—";
+}
+
+function formatDetailColumn(row: Row): string {
+  const detail = String(row["detail"] ?? "").trim();
+  if (!detail) return "—";
+  return detail.length > 110 ? `${detail.slice(0, 107)}...` : detail;
+}
+
+const COLUMNS: Column[] = [
+  {
+    key: "at",
+    label: "Time (UTC)",
+    render: (row) => (
+      <span className="mono">{formatShortTimestamp(row["at"])}</span>
+    ),
+  },
+  {
+    key: "event_family",
+    label: "Family",
+    render: (row) => (
+      <span className="safety-kind-cell">
+        <span
+          className="safety-swatch safety-swatch-sm"
+          style={{ background: familyColor(row["event_family"]) }}
+          aria-hidden="true"
+        />
+        <span>{humanSafetyFamily(row["event_family"])}</span>
+      </span>
+    ),
+  },
+  {
+    key: "kind",
+    label: "Trigger (metadata only)",
+    render: (row) => humanSafetyKind(row["kind"]),
+  },
+  {
+    key: "surface",
+    label: "Surface",
+    render: (row) => humanSafetySurface(row["surface"]),
+  },
+  {
+    key: "tool_name",
+    label: "Tool / command",
+    render: (row) => <span className="mono">{formatToolColumn(row)}</span>,
+  },
+  {
+    key: "detail",
+    label: "Detail",
+    render: (row) => <span className="mono">{formatDetailColumn(row)}</span>,
+  },
+];
+
+export function SessionSafetyTab({
+  safetyRows,
+  totalSafety,
+  selectedTurnLabel,
+  onClearTurn,
+}: {
+  safetyRows: Row[];
+  totalSafety: number;
+  selectedTurnLabel: string | null;
+  onClearTurn: () => void;
+}) {
+  const [family, setFamily] = useState<FamilyFilter>("all");
+  const counts = useMemo(() => summarizeSafetyRows(safetyRows), [safetyRows]);
+  const filtered = useMemo(
+    () =>
+      family === "all"
+        ? safetyRows
+        : safetyRows.filter((row) => String(row["event_family"]) === family),
+    [safetyRows, family],
+  );
+
+  return (
+    <Section zone="breakdown" dataQ="TH-13" hideContributors>
+      <Panel
+        title="Session safety events"
+        titleTip="Metadata-only pre-sanitization secret/PII tags, tool refusals, and sensitive target touches recorded for this session. Zero raw secret values are stored."
+        signals={[]}
+        span={12}
+        zone="breakdown"
+        dataQ="TH-13"
+        hideContributors
+      >
+        <div className="ses-safety-bar">
+          <div className="ses-safety-counts" aria-label="Safety event summary">
+            <span className="ses-safety-stat">
+              <i
+                className="safety-swatch safety-swatch-sm"
+                style={{ background: SAFETY_COLORS.secret }}
+                aria-hidden="true"
+              />
+              Secrets <strong>{fmtCount(counts.secrets)}</strong>
+            </span>
+            <span className="ses-safety-stat">
+              <i
+                className="safety-swatch safety-swatch-sm"
+                style={{ background: SAFETY_COLORS.pii }}
+                aria-hidden="true"
+              />
+              PII / email <strong>{fmtCount(counts.pii)}</strong>
+            </span>
+            <span className="ses-safety-stat">
+              <i
+                className="safety-swatch safety-swatch-sm"
+                style={{ background: SAFETY_COLORS.refusal }}
+                aria-hidden="true"
+              />
+              Refusals <strong>{fmtCount(counts.refusals)}</strong>
+            </span>
+            <span className="ses-safety-stat">
+              <i
+                className="safety-swatch safety-swatch-sm"
+                style={{ background: SAFETY_COLORS.sensitive }}
+                aria-hidden="true"
+              />
+              Sensitive <strong>{fmtCount(counts.sensitive)}</strong>
+            </span>
+          </div>
+          <div
+            className="ses-safety-filters"
+            role="group"
+            aria-label="Filter session safety events by family"
+          >
+            {FAMILY_FILTERS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={family === opt.id}
+                className={
+                  family === opt.id
+                    ? "ses-safety-filter-btn active"
+                    : "ses-safety-filter-btn"
+                }
+                onClick={() => setFamily(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {selectedTurnLabel && (
+          <div className="ses-turn-scope-banner">
+            <span>
+              Scoped to <strong>{selectedTurnLabel}</strong> (showing{" "}
+              {fmtCount(filtered.length)} of {fmtCount(totalSafety)} session
+              safety events)
+            </span>
+            <button
+              type="button"
+              className="ses-clear-btn is-active"
+              onClick={onClearTurn}
+            >
+              Show all turns
+            </button>
+          </div>
+        )}
+        <DataTable
+          rows={filtered}
+          columns={COLUMNS}
+          empty={
+            totalSafety === 0
+              ? "No safety exposures, refusals, or sensitive accesses recorded in this session."
+              : "No safety events match the active family or turn filter."
+          }
+        />
+      </Panel>
+    </Section>
+  );
+}

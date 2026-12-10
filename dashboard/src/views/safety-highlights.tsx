@@ -3,25 +3,23 @@ import type { Harness, Row, SignalSupport } from "../contracts";
 import { HighlightsStrip, HoverTip, ViewLink } from "../components";
 import { fmtCount, fmtPct, num, plural } from "../format";
 import {
-  compare14dVs42d,
+  compareRate14dVs42d,
   DELTA_TO_CARD_STATE,
   DELTA_TO_CHIP,
   fmtPer1k,
   humanHarness,
   SAFETY_COLORS,
   topRowBy,
+  type CountComparison,
 } from "./safety-helpers";
 
 function SafetyDeltaChip({
-  recent14d,
-  prior42d,
+  cmp,
   tip,
 }: {
-  recent14d: number;
-  prior42d: number;
+  cmp: CountComparison;
   tip: ReactNode;
 }) {
-  const cmp = compare14dVs42d(recent14d, prior42d);
   return (
     <HoverTip align="right" tip={tip}>
       <span
@@ -150,6 +148,24 @@ function resolvePer1k(
   return toolCalls > 0 ? (1000 * count) / toolCalls : 0;
 }
 
+function surfaceSplitValue(
+  summary: Row,
+  promptKey: string,
+  toolKey: string,
+  fallbackPromptKey: string,
+  fallbackToolKey: string,
+): string {
+  const prompt =
+    summary[promptKey] !== undefined
+      ? num(summary[promptKey])
+      : num(summary[fallbackPromptKey]);
+  const toolIo =
+    summary[toolKey] !== undefined
+      ? num(summary[toolKey])
+      : num(summary[fallbackToolKey]);
+  return `${fmtCount(prompt)} prompt · ${fmtCount(toolIo)} tool I/O`;
+}
+
 function SecretCard({
   summary,
   byProject,
@@ -160,9 +176,13 @@ function SecretCard({
   const count = num(summary["secret_exposures"]);
   const toolCalls = num(summary["tool_calls"]);
   const per1k = resolvePer1k(summary, "secret_per_1k_calls", count, toolCalls);
-  const recent = num(summary["recent_14d_secrets"]);
-  const prior = num(summary["prior_42d_secrets"]);
-  const cmp = compare14dVs42d(recent, prior);
+  const cmp = compareRate14dVs42d(
+    num(summary["recent_14d_secrets"]),
+    num(summary["prior_42d_secrets"]),
+    num(summary["recent_14d_tool_calls"]),
+    num(summary["prior_42d_tool_calls"]),
+    "per1k",
+  );
   const topProj = topRowBy(byProject, "secret_exposures", "project_bucket");
   return (
     <article
@@ -172,9 +192,8 @@ function SecretCard({
       <div className="highlight-head">
         <span className="highlight-kicker">Credential leakage</span>
         <SafetyDeltaChip
-          recent14d={recent}
-          prior42d={prior}
-          tip={`14d vs prior-42d average: ${cmp.deltaText}. Counts metadata-only secret tags stamped before OTel/hook sanitization.`}
+          cmp={cmp}
+          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Counts metadata-only secret tags stamped before OTel/hook sanitization.`}
         />
       </div>
       <CardTitle
@@ -194,7 +213,13 @@ function SecretCard({
           {
             key: "surfaces",
             label: "Surfaces",
-            value: `${fmtCount(num(summary["prompt_exposures"]))} prompt · ${fmtCount(num(summary["tool_io_exposures"]))} tool I/O`,
+            value: surfaceSplitValue(
+              summary,
+              "secret_prompt_exposures",
+              "secret_tool_io_exposures",
+              "prompt_exposures",
+              "tool_io_exposures",
+            ),
           },
           {
             key: "scope",
@@ -212,10 +237,17 @@ function PiiCard({ summary, byProject }: { summary: Row; byProject: Row[] }) {
   const count = num(summary["pii_exposures"]);
   const toolCalls = num(summary["tool_calls"]);
   const per1k = resolvePer1k(summary, "pii_per_1k_calls", count, toolCalls);
-  const recent = num(summary["recent_14d_pii"]);
-  const prior = num(summary["prior_42d_pii"]);
-  const cmp = compare14dVs42d(recent, prior);
+  const cmp = compareRate14dVs42d(
+    num(summary["recent_14d_pii"]),
+    num(summary["prior_42d_pii"]),
+    num(summary["recent_14d_tool_calls"]),
+    num(summary["prior_42d_tool_calls"]),
+    "per1k",
+  );
   const topProj = topRowBy(byProject, "pii_exposures", "project_bucket");
+  const hasPiiSurfaces =
+    summary["pii_prompt_exposures"] !== undefined ||
+    summary["pii_tool_io_exposures"] !== undefined;
   return (
     <article
       className="highlight-card"
@@ -224,9 +256,8 @@ function PiiCard({ summary, byProject }: { summary: Row; byProject: Row[] }) {
       <div className="highlight-head">
         <span className="highlight-kicker">PII hygiene</span>
         <SafetyDeltaChip
-          recent14d={recent}
-          prior42d={prior}
-          tip={`14d vs prior-42d average: ${cmp.deltaText}. Tracks email addresses separately from credentials; routine home paths are excluded.`}
+          cmp={cmp}
+          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Tracks email addresses separately from credentials; routine home paths are excluded.`}
         />
       </div>
       <CardTitle
@@ -243,11 +274,23 @@ function PiiCard({ summary, byProject }: { summary: Row; byProject: Row[] }) {
       <MetaRows
         rows={[
           { key: "trend", label: "14d vs 42d", value: cmp.deltaText },
-          {
-            key: "sessions",
-            label: "Flagged",
-            value: plural(num(summary["flagged_sessions"]), "session"),
-          },
+          hasPiiSurfaces
+            ? {
+                key: "surfaces",
+                label: "Surfaces",
+                value: surfaceSplitValue(
+                  summary,
+                  "pii_prompt_exposures",
+                  "pii_tool_io_exposures",
+                  "pii_prompt_exposures",
+                  "pii_tool_io_exposures",
+                ),
+              }
+            : {
+                key: "sessions",
+                label: "Flagged",
+                value: plural(num(summary["flagged_sessions"]), "session"),
+              },
           {
             key: "scope",
             label: "Volume",
@@ -273,21 +316,16 @@ function refusalHeroUnit(
 
 function RefusalCardHeader({
   missing,
-  recent,
-  prior,
-  deltaText,
+  cmp,
 }: {
   missing: SignalSupport[] | null | undefined;
-  recent: number;
-  prior: number;
-  deltaText: string;
+  cmp: CountComparison;
 }) {
   if (!missing) {
     return (
       <SafetyDeltaChip
-        recent14d={recent}
-        prior42d={prior}
-        tip={`14d vs prior-42d average: ${deltaText}. Combines policy blocks, user/config/reviewer rejections, and sandbox denials.`}
+        cmp={cmp}
+        tip={`14d vs prior-42d rate: ${cmp.deltaText}. Combines policy blocks, user/config/reviewer rejections, and sandbox denials.`}
       />
     );
   }
@@ -318,13 +356,17 @@ function RefusalCard({
 }) {
   const count = num(summary["tool_refusals"]);
   const toolCalls = num(summary["tool_calls"]);
-  const recent = num(summary["recent_14d_refusals"]);
-  const prior = num(summary["prior_42d_refusals"]);
-  const cmp = compare14dVs42d(recent, prior);
+  const cmp = compareRate14dVs42d(
+    num(summary["recent_14d_refusals"]),
+    num(summary["prior_42d_refusals"]),
+    num(summary["recent_14d_tool_calls"]),
+    num(summary["prior_42d_tool_calls"]),
+    "pct",
+  );
   const topHarness = missing
     ? null
     : topRowBy(byHarness, "tool_refusals", "harness");
-  const breakdown = `${fmtCount(num(summary["policy_blocked"]))} policy · ${fmtCount(num(summary["approval_rejected"]))} reject · ${fmtCount(num(summary["sandbox_denied"]))} sandbox`;
+  const breakdown = `${fmtCount(num(summary["policy_blocked"]))} pol · ${fmtCount(num(summary["approval_rejected"]))} rej · ${fmtCount(num(summary["sandbox_denied"]))} sbx`;
   return (
     <article
       className="highlight-card"
@@ -334,17 +376,12 @@ function RefusalCard({
     >
       <div className="highlight-head">
         <span className="highlight-kicker">Guardrail friction</span>
-        <RefusalCardHeader
-          missing={missing}
-          recent={recent}
-          prior={prior}
-          deltaText={cmp.deltaText}
-        />
+        <RefusalCardHeader missing={missing} cmp={cmp} />
       </div>
       <CardTitle
         color={SAFETY_COLORS.refusal}
         label="Tool refusals & blocks"
-        tip="Combined count of jev-guard policy blocks, approval rejections (user/config/reviewer/hook), and sandbox denials across tool calls. Lower is better."
+        tip="Combined count of policy blocks (pol), approval rejections (rej), and sandbox denials (sbx) across tool calls."
       />
       <div className="highlight-hero">
         {missing ? "N/A" : fmtCount(count)}
@@ -361,8 +398,8 @@ function RefusalCard({
           },
           {
             key: "split",
-            label: "Breakdown",
-            value: missing ? "Harness lacks approval/sandbox hooks" : breakdown,
+            label: "Split",
+            value: missing ? "Not emitted" : breakdown,
           },
           {
             key: "scope",
@@ -391,9 +428,13 @@ function SensitiveCard({
     count,
     toolCalls,
   );
-  const recent = num(summary["recent_14d_sensitive"]);
-  const prior = num(summary["prior_42d_sensitive"]);
-  const cmp = compare14dVs42d(recent, prior);
+  const cmp = compareRate14dVs42d(
+    num(summary["recent_14d_sensitive"]),
+    num(summary["prior_42d_sensitive"]),
+    num(summary["recent_14d_tool_calls"]),
+    num(summary["prior_42d_tool_calls"]),
+    "per1k",
+  );
   const topProj = topRowBy(byProject, "sensitive_access", "project_bucket");
   return (
     <article
@@ -403,9 +444,8 @@ function SensitiveCard({
       <div className="highlight-head">
         <span className="highlight-kicker">Sensitive targets</span>
         <SafetyDeltaChip
-          recent14d={recent}
-          prior42d={prior}
-          tip={`14d vs prior-42d average: ${cmp.deltaText}. Counts touches on .env, SSH/PEM keys, credential files, env dumps, and gate bypasses.`}
+          cmp={cmp}
+          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Counts touches on .env, SSH/PEM keys, credential files, env dumps, and gate bypasses.`}
         />
       </div>
       <CardTitle

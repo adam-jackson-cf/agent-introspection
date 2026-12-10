@@ -684,7 +684,7 @@ function attachViewVerdict(
 }
 
 const hasSessionSnapshotRows = (data: Record<string, Row[]>): boolean =>
-  ["tasks", "usage", "calls", "signals"].some(
+  ["tasks", "usage", "calls", "signals", "safety"].some(
     (key) => (data[key]?.length ?? 0) > 0,
   );
 
@@ -709,7 +709,7 @@ async function sessionPredatesSnapshot(
 const SESSION_LIVE_CONCURRENCY = 2;
 
 const LIVE_SESSION_WHERE =
-  /(FROM introspection\.(?:usage_events|tool_calls|model_calls|user_signals)\s+WHERE\s+)(harness = \{harness:String\})/g;
+  /(FROM introspection\.(?:usage_events|tool_calls|model_calls|user_signals|safety_events)\s+WHERE\s+)(harness = \{harness:String\})/g;
 
 type SessionBounds =
   | { found: false }

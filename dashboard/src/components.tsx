@@ -144,7 +144,7 @@ export function panelContribution(
 }
 
 const chipTitle = (harness: Harness, chip: Contribution) => {
-  const label = HARNESS_LABEL[harness];
+  const label = displayHarnessLabel(harness);
   if (chip.state !== "rows") return `${label}: ${chip.state}`;
   const since = chip.from ? `; its route starts on ${chip.from}` : "";
   return `${label}: ${fmtCount(chip.rows)} rows on its route${since}`;
@@ -243,7 +243,7 @@ function SupportRow(props: {
   const rows = context.contributions[signal]?.[harness]?.rows;
   return (
     <tr>
-      <th scope="row">{HARNESS_LABEL[harness]}</th>
+      <th scope="row">{displayHarnessLabel(harness)}</th>
       <td>
         <span className={`alignment ${support.alignment.replaceAll(" ", "-")}`}>
           {support.alignment}
@@ -1304,18 +1304,20 @@ export function HarnessName({ value }: { value: unknown }) {
 export function SessionLink({
   harness,
   session,
+  tab,
   showCopy = false,
   children,
 }: {
   harness: unknown;
   session: unknown;
+  tab?: string | undefined;
   showCopy?: boolean;
   children?: ReactNode;
 }) {
   const { sessionHref, navigate, filters } = useView();
   const id = String(session ?? "");
   if (id === "") return <span>—</span>;
-  const href = sessionHref(String(harness), id);
+  const href = appendExtraQuery(sessionHref(String(harness), id), { tab });
   return (
     <span className="session-link-wrap" data-kind="id">
       <a
@@ -1411,6 +1413,12 @@ function signalCoverageNote(
     return null;
   }
   const noun = harnesses.length === 1 ? "harness" : "harnesses";
+  if (unsupported.length <= 2) {
+    const names = unsupported
+      .map((r) => displayHarnessLabel(r.harness))
+      .join(", ");
+    return `${def.title}: ${supportedCount}/${harnesses.length} ${noun} (${names} not emitted)`;
+  }
   return `${def.title}: ${supportedCount}/${harnesses.length} ${noun}`;
 }
 

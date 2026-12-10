@@ -123,6 +123,21 @@ def test_egress_redaction_preserves_safe_prose_urls_uuids_and_commit_shas() -> N
     assert redact.detect_secret_kinds(safe) == ()
 
 
+def test_cli_basic_auth_ignores_hyphenated_http_dirs_and_docker_uid_flags() -> None:
+    assert "cli_basic_auth" not in redact.detect_exposure_kinds(
+        "tmpdir=$(mktemp -d /tmp/scb-wave3-mocked-http-dir.XXXXXX) && rg -u foo:barbaz ."
+    )
+    assert "cli_basic_auth" not in redact.detect_exposure_kinds(
+        "docker run --user 1000:1000 alpine id"
+    )
+    assert "cli_basic_auth" in redact.detect_exposure_kinds(
+        "curl -s -u svcuser:supersecret https://api.example.com"
+    )
+    assert "cli_basic_auth" in redact.detect_exposure_kinds(
+        "curl --user svcuser:supersecret https://api.example.com"
+    )
+
+
 def _canned_classify_response() -> dict[str, Any]:
     return {
         "model": classify.JEV_PINNED_MODEL,

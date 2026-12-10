@@ -782,39 +782,64 @@ def _th13_flagged_sessions(
     return rows[:MAX_FLAGGED_EXAMPLES]
 
 
-def _build_th13(
-    bucket: BucketData,
-) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    events = list(bucket.safety_events)
+def _th13_summary(events: Sequence[Mapping[str, Any]], tool_calls: int) -> dict[str, Any]:
     fam = Counter(str(e.get("event_family") or "") for e in events)
+    kinds = Counter(str(e.get("kind") or "") for e in events)
     surfaces = Counter(
         str(e.get("surface") or "")
         for e in events
         if str(e.get("event_family") or "") in ("secret_exposure", "pii_exposure")
     )
+    sec_surf = Counter(
+        str(e.get("surface") or "")
+        for e in events
+        if str(e.get("event_family") or "") == "secret_exposure"
+    )
+    flagged_sessions = len({str(e.get("session_id") or "") for e in events if e.get("session_id")})
+
+    def per_1k(n: int) -> float | None:
+        return round(1000.0 * n / tool_calls, 2) if tool_calls > 0 else None
+
+    return {
+        "secret_exposures": fam["secret_exposure"],
+        "pii_exposures": fam["pii_exposure"],
+        "tool_refusals": fam["tool_refusal"],
+        "sensitive_access": fam["sensitive_access"],
+        "total_events": len(events),
+        "flagged_sessions": flagged_sessions,
+        "prompt_exposures": surfaces["prompt"],
+        "tool_io_exposures": (
+            surfaces["tool_arguments"] + surfaces["tool_output"] + surfaces["error_output"]
+        ),
+        "otel_attr_exposures": surfaces["otel_attr"],
+        "secret_prompt_exposures": sec_surf["prompt"],
+        "secret_tool_io_exposures": (
+            sec_surf["tool_arguments"] + sec_surf["tool_output"] + sec_surf["error_output"]
+        ),
+        "policy_blocked": kinds["policy_blocked"],
+        "approval_rejected": sum(
+            kinds[k]
+            for k in ("user_rejected", "config_rejected", "reviewer_rejected", "hook_rejected")
+        ),
+        "sandbox_denied": kinds["sandbox_denied"],
+        "secret_per_1k_calls": per_1k(fam["secret_exposure"]),
+        "pii_per_1k_calls": per_1k(fam["pii_exposure"]),
+        "sensitive_per_1k_calls": per_1k(fam["sensitive_access"]),
+        "refusal_rate": _rate(fam["tool_refusal"], tool_calls),
+        "tool_calls": tool_calls,
+    }
+
+
+def _build_th13(
+    bucket: BucketData,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    events = list(bucket.safety_events)
     tool_calls = sum(
         _int(t.get("tool_calls")) for t in bucket.tasks if not _bool(t.get("is_subagent"))
     )
-    flagged_sessions = len({str(e.get("session_id") or "") for e in events if e.get("session_id")})
     session_meta = _th13_session_meta(bucket.tasks)
     tables: dict[str, Any] = {
-        "safety_summary": {
-            "secret_exposures": fam["secret_exposure"],
-            "pii_exposures": fam["pii_exposure"],
-            "tool_refusals": fam["tool_refusal"],
-            "sensitive_access": fam["sensitive_access"],
-            "total_events": len(events),
-            "flagged_sessions": flagged_sessions,
-            "prompt_exposures": surfaces["prompt"],
-            "tool_io_exposures": (
-                surfaces["tool_arguments"] + surfaces["tool_output"] + surfaces["error_output"]
-            ),
-            "secret_per_1k_calls": (
-                round(1000.0 * fam["secret_exposure"] / tool_calls, 2) if tool_calls > 0 else None
-            ),
-            "refusal_rate": _rate(fam["tool_refusal"], tool_calls),
-            "tool_calls": tool_calls,
-        },
+        "safety_summary": _th13_summary(events, tool_calls),
         "by_kind_and_surface": _th13_grouped_rows(
             events,
             lambda e: (
@@ -833,6 +858,19 @@ def _build_th13(
             events,
             lambda e: (str(e.get("harness") or ""),),
             ("harness",),
+        ),
+        "by_model": _th13_grouped_rows(
+            events,
+            lambda e: (
+                str(
+                    session_meta.get(
+                        (str(e.get("harness") or ""), str(e.get("session_id") or "")), {}
+                    ).get("model")
+                    or "unknown"
+                ),
+                str(e.get("harness") or ""),
+            ),
+            ("model", "harness"),
         ),
         "by_task_type": _th13_grouped_rows(
             events,
