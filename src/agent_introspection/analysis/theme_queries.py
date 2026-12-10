@@ -338,28 +338,28 @@ def _theme_error_clusters(
 
 
 def _theme_safety_events_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
-    clauses = [*_time_clauses(spec, "ts"), _harness_clause(spec)]
+    clauses = [*_time_clauses(spec, "s.ts"), _harness_clause(spec, "s.")]
     if bucket:
-        clauses.append(f"project_bucket = {facts.sql_string(bucket)}")
-    if bclass_clause := _bucket_class_clause(spec):
+        clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
+    if bclass_clause := _bucket_class_clause(spec, "s.bucket_class"):
         clauses.append(bclass_clause)
     where = " AND ".join(clauses)
     return f"""
 SELECT
-    toString(ts) AS ts,
-    toString(harness) AS harness,
-    session_id,
-    toString(event_family) AS event_family,
-    toString(kind) AS kind,
-    toString(surface) AS surface,
-    toString(tool_name) AS tool_name,
-    toString(command_head) AS command_head,
-    toString(detail) AS detail,
-    if(project_bucket != '', toString(project_bucket), 'unattributed') AS project_bucket,
-    if(bucket_class != '', toString(bucket_class), 'unattributed') AS bucket_class
-FROM {spec.database}.safety_events_snapshot
+    toString(s.ts) AS ts,
+    toString(s.harness) AS harness,
+    s.session_id AS session_id,
+    toString(s.event_family) AS event_family,
+    toString(s.kind) AS kind,
+    toString(s.surface) AS surface,
+    toString(s.tool_name) AS tool_name,
+    toString(s.command_head) AS command_head,
+    toString(s.detail) AS detail,
+    if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
+    if(s.bucket_class != '', toString(s.bucket_class), 'unattributed') AS bucket_class
+FROM {spec.database}.safety_events_snapshot AS s
 WHERE {where}
-ORDER BY ts DESC
+ORDER BY s.ts DESC
 LIMIT 5000
 FORMAT JSONEachRow
 """
