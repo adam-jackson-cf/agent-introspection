@@ -36,7 +36,11 @@ def _drift_filter_spec(cfg: _DriftSpec) -> _FilterSpec:
 
 def _drift_task_strata_sql(cfg: _DriftSpec) -> str:
     select_cols, group_cols = _drift_group_cols(cfg.by_effort)
-    where = _task_where(_drift_filter_spec(cfg), structural_clean=True) + " AND model != ''"
+    where = (
+        _task_where(_drift_filter_spec(cfg), structural_clean=True)
+        + " AND model != '' AND "
+        + _spawned_child_sessions_exclusion()
+    )
     return f"""
 SELECT
     {select_cols},
@@ -101,7 +105,8 @@ def _drift_call_where(cfg: _DriftSpec, *, alias: str = "mc.") -> str:
 def _drift_scoped_tasks_cte(cfg: _DriftSpec) -> str:
     task_where = (
         _task_where(_drift_filter_spec(cfg), structural_clean=True)
-        + " AND model != '' AND session_id != ''"
+        + " AND model != '' AND session_id != '' AND "
+        + _spawned_child_sessions_exclusion()
     )
     return f"""WITH scoped_tasks AS (
     SELECT
@@ -125,11 +130,17 @@ SELECT
     {select_cols},
     if(mc.ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
     count() AS calls,
+    countIf(mc.outcome != 'cancelled') AS rated_calls,
     countIf(mc.outcome = 'failed') AS failed_calls,
-    quantileExactIf(0.5)(mc.ttft_seconds, mc.ttft_seconds IS NOT NULL) AS ttft_p50,
+    quantileExactIf(0.5)(
+        mc.ttft_seconds, mc.ttft_seconds IS NOT NULL AND mc.ttft_seconds > 0
+    ) AS ttft_p50,
     quantileExactIf(0.5)(
         mc.output_tokens / mc.duration_seconds,
-        mc.duration_seconds > 0 AND mc.output_tokens > 0
+        mc.duration_seconds IS NOT NULL
+            AND mc.duration_seconds >= 0.1
+            AND mc.output_tokens IS NOT NULL
+            AND mc.output_tokens >= 50
     ) AS output_rate
 FROM {cfg.database}.model_calls_snapshot AS mc
 ASOF INNER JOIN scoped_tasks AS t
@@ -145,7 +156,11 @@ FORMAT JSONEachRow
 
 def _drift_daily_tasks_sql(cfg: _DriftSpec) -> str:
     select_cols, group_cols = _drift_group_cols(cfg.by_effort)
-    where = _task_where(_drift_filter_spec(cfg), structural_clean=True) + " AND model != ''"
+    where = (
+        _task_where(_drift_filter_spec(cfg), structural_clean=True)
+        + " AND model != '' AND "
+        + _spawned_child_sessions_exclusion()
+    )
     return f"""
 SELECT
     toString(toDate(start_ts)) AS day,
@@ -183,10 +198,15 @@ SELECT
     toString(toDate(mc.ts)) AS day,
     {select_cols},
     if(mc.ts >= now() - INTERVAL {cfg.recent_days} DAY, 'recent', 'baseline') AS window,
-    quantileExactIf(0.5)(mc.ttft_seconds, mc.ttft_seconds IS NOT NULL) AS ttft_p50,
+    quantileExactIf(0.5)(
+        mc.ttft_seconds, mc.ttft_seconds IS NOT NULL AND mc.ttft_seconds > 0
+    ) AS ttft_p50,
     quantileExactIf(0.5)(
         mc.output_tokens / mc.duration_seconds,
-        mc.duration_seconds > 0 AND mc.output_tokens > 0
+        mc.duration_seconds IS NOT NULL
+            AND mc.duration_seconds >= 0.1
+            AND mc.output_tokens IS NOT NULL
+            AND mc.output_tokens >= 50
     ) AS output_rate
 FROM {cfg.database}.model_calls_snapshot AS mc
 ASOF INNER JOIN scoped_tasks AS t

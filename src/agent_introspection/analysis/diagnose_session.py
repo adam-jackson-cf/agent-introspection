@@ -157,6 +157,81 @@ def _attribute_session_calls(
     return calls_by_task, unassigned
 
 
+def _session_pre_horizon_sql(db: str, h_lit: str, s_lit: str) -> str:
+    cutoff = facts.SNAPSHOT_DAYS - 1
+    return f"""
+SELECT toUInt8(
+    exists(
+        SELECT 1 FROM {db}.spans
+        WHERE harness = {h_lit}
+            AND ts < now64(9) - INTERVAL {cutoff} DAY
+            AND (
+                attrs_string['gen_ai.conversation.id'] = {s_lit}
+                OR attrs_string['session.id'] = {s_lit}
+                OR attrs_string['conversation.id'] = {s_lit}
+                OR attrs_string['thread.id'] = {s_lit}
+            )
+        LIMIT 1
+    )
+    OR exists(
+        SELECT 1 FROM {db}.logs
+        WHERE harness = {h_lit}
+            AND ts < now64(9) - INTERVAL {cutoff} DAY
+            AND (
+                attrs_string['session.id'] = {s_lit}
+                OR attrs_string['conversation.id'] = {s_lit}
+                OR attrs_string['gen_ai.conversation.id'] = {s_lit}
+                OR attrs_string['thread.id'] = {s_lit}
+            )
+        LIMIT 1
+    )
+    OR exists(
+        SELECT 1 FROM {db}.hook_rows
+        WHERE harness = {h_lit}
+            AND ts < now64(6) - INTERVAL {cutoff} DAY
+            AND session_id = {s_lit}
+        LIMIT 1
+    )
+) AS has_pre_horizon_data
+FORMAT JSONEachRow
+"""
+
+
+def _session_has_pre_horizon_data(
+    run: facts.SqlRunner,
+    db: str,
+    h_lit: str,
+    s_lit: str,
+) -> bool:
+    try:
+        rows = _sql.query_rows(run, _session_pre_horizon_sql(db, h_lit, s_lit))
+    except (facts.FactsError, ValueError, RuntimeError):
+        return False
+    return bool(rows and _sql.as_int(rows[0].get("has_pre_horizon_data")) > 0)
+
+
+def _session_horizon_metadata(
+    *, has_pre_horizon: bool, task_count: int
+) -> tuple[bool, bool, str | None]:
+    if not has_pre_horizon:
+        return (False, False, None)
+    if task_count == 0:
+        return (
+            True,
+            False,
+            f"Session telemetry predates the {facts.SNAPSHOT_DAYS}-day snapshot horizon; "
+            f"retained spans/logs/hooks exist beyond {facts.SNAPSHOT_DAYS} days, so "
+            "task_diagnostics_snapshot and tool_calls_snapshot contain 0 rows.",
+        )
+    return (
+        False,
+        True,
+        f"Session straddles the {facts.SNAPSHOT_DAYS}-day snapshot horizon; earlier turns "
+        f"beyond {facts.SNAPSHOT_DAYS} days are retained in raw spans/logs/hooks but excluded "
+        "from task_diagnostics_snapshot and tool_calls_snapshot.",
+    )
+
+
 def _session_tool_calls(
     run: facts.SqlRunner,
     db: str,
@@ -293,27 +368,36 @@ FORMAT JSONEachRow
     )
     call_rows = _session_tool_calls(run, db, h_lit, s_lit, task_rows)
     calls_by_task, unassigned_calls = _attribute_session_calls(task_rows, call_rows)
+    has_pre_horizon = _session_has_pre_horizon_data(run, db, h_lit, s_lit)
 
     annotated = [
         _session_task_entry(task, calls_by_task.get(str(task["task_id"]), [])) for task in task_rows
     ]
+    predates_snapshot, straddles_snapshot, horizon_note = _session_horizon_metadata(
+        has_pre_horizon=has_pre_horizon,
+        task_count=len(annotated),
+    )
     unassigned_phases, unassigned_runs = _compress_phases(unassigned_calls)
     unassigned_errors = [
         _tool_error_entry(c) for c in unassigned_calls if str(c.get("outcome")) == "failed"
     ]
-    total_dur = sum((t["duration_seconds"] or 0.0) for t in annotated)
-    total_wasted = sum((t["post_first_error_s"] or 0.0) for t in annotated)
-    total_cost = sum((t["cost_usd"] or 0.0) for t in annotated)
-    total_subagent_cost = sum((t["subagent_cost_usd"] or 0.0) for t in annotated)
     return {
         "harness": harness,
         "session_id": session_id,
+        "snapshot_horizon_days": facts.SNAPSHOT_DAYS,
+        "predates_snapshot": predates_snapshot,
+        "straddles_snapshot": straddles_snapshot,
+        "horizon_note": horizon_note,
         "task_count": len(annotated),
         "summary": {
-            "total_duration_s": round(total_dur, 2),
-            "total_wasted_post_error_s": round(total_wasted, 2),
-            "total_cost_usd": round(total_cost, 6),
-            "total_subagent_cost_usd": round(total_subagent_cost, 6),
+            "total_duration_s": round(sum((t["duration_seconds"] or 0.0) for t in annotated), 2),
+            "total_wasted_post_error_s": round(
+                sum((t["post_first_error_s"] or 0.0) for t in annotated), 2
+            ),
+            "total_cost_usd": round(sum((t["cost_usd"] or 0.0) for t in annotated), 6),
+            "total_subagent_cost_usd": round(
+                sum((t["subagent_cost_usd"] or 0.0) for t in annotated), 6
+            ),
             "corrected_tasks": sum(1 for t in annotated if t["corrected_next"] == 1),
             "frustrated_tasks": sum(1 for t in annotated if t["frustrated"]),
             "cache_cliff_tasks": sum(1 for t in annotated if t["cache_cliff"]),

@@ -143,9 +143,14 @@ describe("Session view", () => {
         ],
       },
     };
-    const html = renderWith(<Session response={response} />);
-    expect(html).toContain("2026-09-29 23:59:58");
-    expect(html).toContain("2026-09-30 00:01:02");
+    const html = renderWith(
+      <Session response={response} initialExpandedTurn={0} />,
+    );
+    const callsHtml = renderWith(
+      <Session response={response} initialTab="calls" />,
+    );
+    expect(callsHtml).toContain("2026-09-29 23:59:58");
+    expect(callsHtml).toContain("2026-09-30 00:01:02");
     expect(html).toContain("Turn 1");
     expect(html).toContain("agent-introspection");
     expect(html).toContain("Code repository");
@@ -156,8 +161,8 @@ describe("Session view", () => {
     expect(html).toContain("Clean accepted");
     expect(html).toContain("Structural clean");
     expect(html).toContain("Assistant");
-    expect(html).toContain("Shell bash");
-    expect(html).toContain("Test or lint");
+    expect(callsHtml).toContain("Shell bash");
+    expect(callsHtml).toContain("Test or lint");
     expect(html).toContain("150K");
     expect(html).not.toContain("clean_completion");
     expect(html).not.toContain("quick_follow_up");
@@ -201,6 +206,8 @@ describe("Pipeline view", () => {
     };
     const html = renderWith(
       <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="loaders"
         data={{
           loaders: [failingRow, okRow],
           loader_exceptions: [failingRow],
@@ -252,6 +259,8 @@ describe("Pipeline view", () => {
     });
     const html = renderWith(
       <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="registry"
         data={{
           unrouted: [
             {
@@ -281,6 +290,8 @@ describe("Pipeline view", () => {
   test("source parity shows cached and output token columns and recombination explains its scope", () => {
     const html = renderWith(
       <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="parity"
         data={{
           parity: [
             {
@@ -339,6 +350,7 @@ describe("Pipeline view", () => {
     ] as const;
     const html = renderWith(
       <Pipeline
+        initialTab="jev"
         data={{
           jev_decisions: [
             {
@@ -393,7 +405,7 @@ describe("Pipeline view", () => {
     expect(html).toContain("<dt>Retry rate</dt><dd>16.0%</dd>");
     expect(html).toContain("$0.02 USD");
     expect(html).toContain("380 ms");
-    expect(html).toContain("P95 1.25 s");
+    expect(html).toContain("1.25 s");
     expect(html).toContain("4 in scope");
     expect(html).toContain("80% modern (5 legacy)");
     expect(html).toContain("Choice");
@@ -410,8 +422,10 @@ describe("Pipeline view", () => {
   });
 
   test("sidecar_judges, probe_runs, and host_parity render in Pipeline", () => {
-    const html = renderWith(
+    const htmlJudges = renderWith(
       <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="judges"
         data={{
           sidecar_judges: [
             {
@@ -434,6 +448,14 @@ describe("Pipeline view", () => {
               last_run_at: "2026-09-27 12:00:00",
             },
           ],
+        }}
+      />,
+    );
+    const htmlParity = renderWith(
+      <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="parity"
+        data={{
           host_parity: [
             {
               harness: "",
@@ -473,6 +495,7 @@ describe("Pipeline view", () => {
         }}
       />,
     );
+    const html = `${htmlJudges}${htmlParity}`;
     expect(html).toContain("Sidecar judges");
     expect(html).toContain("Policy guard");
     expect(html).toContain("15.0%");
@@ -488,7 +511,8 @@ describe("Pipeline view", () => {
     expect(html).toContain("Output length parity");
     expect(html).toContain("20.0%");
     expect(html).toContain("All harnesses");
-    expect(html).toContain("114 / 120 calls across 2 tool-call hosts");
+    expect(html).toContain("114");
+    expect(html).toContain("120");
     expect(html).toContain("95.0%");
     expect(html).not.toContain(">policy_guard<");
   });
@@ -496,93 +520,114 @@ describe("Pipeline view", () => {
 
 describe("Models view", () => {
   test("provider_latency respects server enough_* flags independently and dashes unqualified rates", () => {
-    const html = renderWith(
+    const latencyData = {
+      provider_latency: [
+        {
+          model: "gpt-5.4",
+          calls: 80,
+          rated_calls: 80,
+          error_rate: 1.25,
+          disconnects: 1,
+          mismatched_response_model: 2,
+          p50: 4.2,
+          p95: 14.1,
+          ttft_p50: 1.1,
+          ttft_p95: 2.8,
+          output_rate: 47,
+          output_rate_p50: 45,
+          output_rate_p10: 22,
+          tps_p50: 70,
+          enough_calls: 1,
+          enough_rate_calls: 1,
+          enough_gen_calls: 1,
+        },
+        {
+          model: "small-bucket",
+          calls: 3,
+          rated_calls: 3,
+          error_rate: 0,
+          disconnects: 0,
+          mismatched_response_model: 0,
+          p50: 2.0,
+          p95: 3.0,
+          ttft_p50: 0.5,
+          ttft_p95: 0.9,
+          output_rate: 99,
+          output_rate_p50: 98,
+          output_rate_p10: 97,
+          tps_p50: 120,
+          enough_calls: 0,
+          enough_rate_calls: 0,
+          enough_gen_calls: 0,
+        },
+        {
+          model: "partial-qualified",
+          calls: 10,
+          rated_calls: 10,
+          error_rate: 0,
+          disconnects: 0,
+          mismatched_response_model: 0,
+          p50: 3.1,
+          p95: 6.4,
+          ttft_p50: 0.8,
+          ttft_p95: 1.5,
+          output_rate: 51,
+          output_rate_p50: 52,
+          output_rate_p10: 25,
+          tps_p50: 88,
+          enough_calls: 1,
+          enough_rate_calls: 0,
+          enough_gen_calls: 1,
+        },
+      ],
+    };
+    const ctx = { filters: { ...viewContext.filters, harness: "" as const } };
+    const fullHtml = renderWith(
       <Models
-        data={{
-          provider_latency: [
-            {
-              model: "gpt-5.4",
-              calls: 80,
-              rated_calls: 80,
-              error_rate: 1.25,
-              disconnects: 1,
-              mismatched_response_model: 2,
-              p50: 4.2,
-              p95: 14.1,
-              ttft_p50: 1.1,
-              ttft_p95: 2.8,
-              output_rate: 47,
-              output_rate_p50: 45,
-              output_rate_p10: 22,
-              tps_p50: 70,
-              enough_calls: 1,
-              enough_rate_calls: 1,
-              enough_gen_calls: 1,
-            },
-            {
-              model: "small-bucket",
-              calls: 3,
-              rated_calls: 3,
-              error_rate: 0,
-              disconnects: 0,
-              mismatched_response_model: 0,
-              p50: 2.0,
-              p95: 3.0,
-              ttft_p50: 0.5,
-              ttft_p95: 0.9,
-              output_rate: 99,
-              output_rate_p50: 98,
-              output_rate_p10: 97,
-              tps_p50: 120,
-              enough_calls: 0,
-              enough_rate_calls: 0,
-              enough_gen_calls: 0,
-            },
-            {
-              model: "partial-qualified",
-              calls: 10,
-              rated_calls: 10,
-              error_rate: 0,
-              disconnects: 0,
-              mismatched_response_model: 0,
-              p50: 3.1,
-              p95: 6.4,
-              ttft_p50: 0.8,
-              ttft_p95: 1.5,
-              output_rate: 51,
-              output_rate_p50: 52,
-              output_rate_p10: 25,
-              tps_p50: 88,
-              enough_calls: 1,
-              enough_rate_calls: 0,
-              enough_gen_calls: 1,
-            },
-          ],
-        }}
+        data={latencyData}
+        initialTab="provider"
+        initialExpandedModel="gpt-5.4"
       />,
-      { filters: { ...viewContext.filters, harness: "" } },
+      ctx,
     );
-    expect(html).toContain("gpt-5.4");
-    expect(html).toContain(">47<");
-    expect(html).toContain(">45<");
-    expect(html).toContain(">22<");
-    expect(html).toContain(">70<");
-    expect(html).toContain("1.25%");
-    expect(html).toContain("small-bucket");
-    expect(html).not.toContain(">99<");
-    expect(html).not.toContain(">98<");
-    expect(html).not.toContain(">97<");
-    expect(html).not.toContain(">120<");
-    expect(html).toContain("partial-qualified");
-    expect(html).toContain(">51<");
-    expect(html).toContain(">88<");
-    expect(html).not.toContain(">52<");
-    expect(html).not.toContain(">25<");
+    const smallHtml = renderWith(
+      <Models
+        data={latencyData}
+        initialTab="provider"
+        initialExpandedModel="small-bucket"
+      />,
+      ctx,
+    );
+    const partialHtml = renderWith(
+      <Models
+        data={latencyData}
+        initialTab="provider"
+        initialExpandedModel="partial-qualified"
+      />,
+      ctx,
+    );
+    expect(fullHtml).toContain("gpt-5.4");
+    expect(fullHtml).toContain("47 tok/s");
+    expect(fullHtml).toContain("45 tok/s");
+    expect(fullHtml).toContain("22 tok/s");
+    expect(fullHtml).toContain("70 tok/s");
+    expect(fullHtml).toContain("1.3%");
+    expect(smallHtml).toContain("small-bucket");
+    expect(smallHtml).not.toContain("99 tok/s");
+    expect(smallHtml).not.toContain("98 tok/s");
+    expect(smallHtml).not.toContain("97 tok/s");
+    expect(smallHtml).not.toContain("120 tok/s");
+    expect(partialHtml).toContain("partial-qualified");
+    expect(partialHtml).toContain("51 tok/s");
+    expect(partialHtml).toContain("88 tok/s");
+    expect(partialHtml).not.toContain("52 tok/s");
+    expect(partialHtml).not.toContain("25 tok/s");
   });
 
   test("renders delegation_summary and probe_summary tables with human bucket class labels", () => {
     const html = renderWith(
       <Models
+        initialTab="orchestration"
         data={{
           delegation_summary: [
             {
@@ -686,91 +731,138 @@ describe("Verification view", () => {
   } as unknown as Registry;
 
   test("renders guardrails hooks, policy denials, decisions, bypasses, kinds, and verify depth", () => {
-    const html = renderWith(
-      <Verification
-        data={{
-          verify_depth: [
-            {
-              verify_depth: "V_GREEN_FULL_GATE",
-              edited_source_tasks: 18,
-              share_rate: 75.0,
-              corrected_den: 18,
-              corrected_rate: 5.6,
-              abandoned_red_verify: 0,
-            },
-            {
-              verify_depth: "V_STALE",
-              edited_source_tasks: 6,
-              share_rate: 25.0,
-              corrected_den: 6,
-              corrected_rate: 33.3,
-              abandoned_red_verify: 1,
-            },
-          ],
-          verification_kinds: [
-            {
-              kind: "unit_test",
-              harness: "claude-code",
-              runs: 30,
-              failed: 3,
-              explicit: 30,
-              failed_rate: 10.0,
-              caught: 2,
-              tasks: 20,
-              last_seen: "2026-09-27 10:00:00",
-            },
-          ],
-          hook_executions: [
-            {
-              harness: "oh-my-pi",
-              hook_name: "jev-guard",
-              hook_event: "PreToolUse",
-              calls: 85,
-              p50_duration_ms: 14,
-              p95_duration_ms: 62,
-              blocks: 4,
-              errors: 1,
-              cancels: 0,
-              context_chars: 2400,
-            },
-          ],
-          policy_denials: [
-            {
-              harness: "oh-my-pi",
-              tool: "bash",
-              project_bucket: "agent-introspection",
-              bucket_class: "code_repo",
-              denied: 7,
-              tasks: 4,
-              last_seen: "2026-09-27 10:00:00",
-              total_rows: 1,
-            },
-          ],
-          decisions: [
-            {
-              harness: "claude-code",
-              decision: "user_denied",
-              source: "interactive_prompt",
-              n: 5,
-            },
-          ],
-          bypass_calls: [
-            {
-              at: "2026-09-27 09:30:00",
-              harness: "claude-code",
-              session_id: "bypass-98765432",
-              project_bucket: "agent-introspection",
-              command: "git commit --no-verify",
-              outcome: "succeeded",
-            },
-          ],
-        }}
-      />,
-      {
-        registry: guardRegistry,
-        filters: { ...viewContext.filters, harness: "" },
-      },
+    const payload = {
+      verify_depth: [
+        {
+          verify_depth: "V_GREEN_FULL_GATE",
+          edited_source_tasks: 18,
+          share_rate: 75.0,
+          corrected_den: 18,
+          corrected_rate: 5.6,
+          abandoned_red_verify: 0,
+        },
+        {
+          verify_depth: "V_STALE",
+          edited_source_tasks: 6,
+          share_rate: 25.0,
+          corrected_den: 6,
+          corrected_rate: 33.3,
+          abandoned_red_verify: 1,
+        },
+      ],
+      verification_kinds: [
+        {
+          kind: "unit_test",
+          harness: "claude-code",
+          runs: 30,
+          failed: 3,
+          explicit: 30,
+          failed_rate: 10.0,
+          caught: 2,
+          tasks: 20,
+          last_seen: "2026-09-27 10:00:00",
+        },
+      ],
+      hook_executions: [
+        {
+          harness: "oh-my-pi",
+          hook_name: "jev-guard",
+          hook_event: "PreToolUse",
+          calls: 85,
+          p50_duration_ms: 14,
+          p95_duration_ms: 62,
+          blocks: 4,
+          errors: 1,
+          cancels: 0,
+          context_chars: 2400,
+        },
+      ],
+      policy_denials: [
+        {
+          harness: "oh-my-pi",
+          tool: "bash",
+          project_bucket: "agent-introspection",
+          bucket_class: "code_repo",
+          denied: 7,
+          tasks: 4,
+          last_seen: "2026-09-27 10:00:00",
+          total_rows: 1,
+        },
+      ],
+      decisions: [
+        {
+          harness: "claude-code",
+          decision: "user_denied",
+          source: "interactive_prompt",
+          n: 5,
+        },
+      ],
+      bypass_calls: [
+        {
+          at: "2026-09-27 09:30:00",
+          harness: "claude-code",
+          session_id: "bypass-98765432",
+          project_bucket: "agent-introspection",
+          command: "git commit --no-verify",
+          outcome: "succeeded",
+        },
+      ],
+    };
+    const ctx = {
+      registry: guardRegistry,
+      filters: { ...viewContext.filters, harness: "" as const },
+    };
+    const depthHtml = renderWith(
+      <Verification data={payload} initialTab="depth" />,
+      ctx,
     );
+    const hooksHtml = renderWith(
+      <Verification
+        data={payload}
+        initialTab="guardrails"
+        initialSubTab="hooks"
+      />,
+      ctx,
+    );
+    const denialsHtml = renderWith(
+      <Verification
+        data={payload}
+        initialTab="guardrails"
+        initialSubTab="denials"
+      />,
+      ctx,
+    );
+    const decisionsHtml = renderWith(
+      <Verification
+        data={payload}
+        initialTab="guardrails"
+        initialSubTab="decisions"
+      />,
+      ctx,
+    );
+    const bypassHtml = renderWith(
+      <Verification
+        data={payload}
+        initialTab="guardrails"
+        initialSubTab="bypasses"
+      />,
+      ctx,
+    );
+    const kindsHtml = renderWith(
+      <Verification
+        data={payload}
+        initialTab="guardrails"
+        initialSubTab="kinds"
+      />,
+      ctx,
+    );
+    const html =
+      depthHtml +
+      hooksHtml +
+      denialsHtml +
+      decisionsHtml +
+      bypassHtml +
+      kindsHtml;
     expect(html).toContain("Full gate green");
     expect(html).toContain("Stale verification");
     expect(html).toContain("Unit tests");
@@ -778,7 +870,6 @@ describe("Verification view", () => {
     expect(html).toContain("jev-guard");
     expect(html).toContain("Pre tool use");
     expect(html).toContain("Policy denials");
-    expect(html).toContain("Policy refusals");
     expect(html).toContain("Shell bash");
     expect(html).toContain("Approval decisions");
     expect(html).toContain("User denied");
@@ -828,7 +919,7 @@ describe("Daily chart subtitles", () => {
         expect(body).not.toContain("Europe/London");
       }
     }
-    expect(viewsWithDaily.size).toBe(8);
+    expect(viewsWithDaily.size).toBe(9);
     expect(checked).toBe(16);
   });
 });
@@ -847,6 +938,7 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     }));
     const html = renderWith(
       <Session
+        initialTab="calls"
         response={{
           harness: "claude-code",
           session: "s-long",
@@ -874,6 +966,7 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     }));
     const html = renderWith(
       <Session
+        initialTab="calls"
         response={{
           harness: "claude-code",
           session: "s-long",
@@ -897,6 +990,7 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
   test("Session signal type filter populates from signal_types and falls back to signals", () => {
     const withFacet = renderWith(
       <Session
+        initialTab="signals"
         response={{
           harness: "claude-code",
           session: "s-sig",
@@ -922,6 +1016,7 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
 
     const fallback = renderWith(
       <Session
+        initialTab="signals"
         response={{
           harness: "claude-code",
           session: "s-sig-fallback",
@@ -978,7 +1073,7 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     expect(html).toContain("Healthy (&gt;= 95%)");
     expect(html).toContain("Degraded (50%–95%)");
     expect(html).toContain("Critical (&lt; 50%)");
-    expect(html).toContain("state-chip serious");
+    expect(html).toContain("pl-mark-warning");
   });
 
   test("Session live fallback shows historical horizon notice, Models isolates skipped provider_errors & cancelled latency, and Pipeline handles unrouted/spool/hook-otel honesty", () => {
@@ -1009,82 +1104,106 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
     expect(recentEmptyHtml).not.toContain("Historical session beyond 90 days");
     expect(recentEmptyHtml).toContain("No tasks in this session");
 
-    const modelsHtml = renderWith(
-      <Models
-        data={{
-          by_model_effort: [
-            {
-              harness: "claude-code",
-              model: "claude-opus-4",
-              effort: "high",
-              service_tier: "standard",
-              tasks: 25,
-              structural_clean_rate: 90,
-              errored_rate: 4,
-              duration_per_task: 40,
-              total_tokens: 1_000_000,
-              tokens_per_task: 40_000,
-              reasoning_tokens: 10_000,
-              model_steps: 100,
-            },
-          ],
-          provider_latency: [
-            {
-              model: "cancelled-only-model",
-              calls: 5,
-              rated_calls: 0,
-              failed: 0,
-              error_rate: null,
-              ttft_p50: 2.0,
-              ttft_p95: 18.4,
-              enough_calls: 0,
-            },
-          ],
-          provider_errors: [],
-          delegation_summary: [
-            {
-              harness: "oh-my-pi",
-              project_bucket: "repo-a",
-              bucket_class: "code_repo",
-              sessions: 3,
-              delegation_calls: 6,
-              max_depth: 2,
-              child_sessions: 4,
-            },
-          ],
-          probe_summary: [
-            {
-              harness: "claude-code",
-              model: "claude-opus-4",
-              runs: 10,
-              completed_runs: 8,
-              exec_errors: 2,
-              pass_rate: 75,
-              avg_score: 0.8,
-              proactive_pass_rate: 62.5,
-              last_run_at: "2026-12-07T00:00:00Z",
-            },
-          ],
-        }}
-      />,
-      {
-        datasetStatus: { provider_errors: "skipped_historical" },
-        filters: { ...viewContext.filters, harness: "" },
-      },
-    );
+    const modelsPayload = {
+      by_model_effort: [
+        {
+          harness: "claude-code",
+          model: "claude-opus-4",
+          effort: "high",
+          service_tier: "standard",
+          tasks: 25,
+          structural_clean_rate: 90,
+          errored_rate: 4,
+          duration_per_task: 40,
+          total_tokens: 1_000_000,
+          tokens_per_task: 40_000,
+          reasoning_tokens: 10_000,
+          model_steps: 100,
+        },
+      ],
+      provider_latency: [
+        {
+          model: "cancelled-only-model",
+          calls: 5,
+          rated_calls: 0,
+          failed: 0,
+          error_rate: null,
+          ttft_p50: 2.0,
+          ttft_p95: 18.4,
+          enough_calls: 0,
+        },
+      ],
+      provider_errors: [],
+      delegation_summary: [
+        {
+          harness: "oh-my-pi",
+          project_bucket: "repo-a",
+          bucket_class: "code_repo",
+          sessions: 3,
+          delegation_calls: 6,
+          max_depth: 2,
+          child_sessions: 4,
+        },
+      ],
+      probe_summary: [
+        {
+          harness: "claude-code",
+          model: "claude-opus-4",
+          runs: 10,
+          completed_runs: 8,
+          exec_errors: 2,
+          pass_rate: 75,
+          avg_score: 0.8,
+          proactive_pass_rate: 62.5,
+          last_run_at: "2026-12-07T00:00:00Z",
+        },
+      ],
+    };
+    const modelsCtx = {
+      datasetStatus: { provider_errors: "skipped_historical" as const },
+      filters: { ...viewContext.filters, harness: "" as const },
+    };
+    const modelsHtml =
+      renderWith(
+        <Models data={modelsPayload} initialTab="cohorts" />,
+        modelsCtx,
+      ) +
+      renderWith(
+        <Models
+          data={modelsPayload}
+          initialTab="provider"
+          initialIncidentTab="errors"
+        />,
+        modelsCtx,
+      ) +
+      renderWith(
+        <Models data={modelsPayload} initialTab="orchestration" />,
+        modelsCtx,
+      );
     expect(modelsHtml).toContain("claude-opus-4");
     expect(modelsHtml).toContain("repo-a");
-    expect(modelsHtml).toContain("Unavailable (&gt;90d)");
-    expect(modelsHtml).toContain("0..19 s");
+    expect(modelsHtml).toContain("Unavailable beyond 90 days");
+    expect(modelsHtml).toContain("2.0 s / 18 s");
     expect(modelsHtml).toContain("Unavailable (n=0)");
     expect(modelsHtml).not.toContain("0 / 5");
     expect(modelsHtml).toContain("8 / 10 (2 exec errors)");
 
-    const pipelineHtml = renderWith(
+    const pipelineRegistryHtml = renderWith(
       <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="registry"
         data={{
           unrouted: [],
           unrouted_summary: [{ names: 3, rows: 140 }],
+        }}
+      />,
+      { filters: { ...viewContext.filters, harness: "" } },
+    );
+    const pipelineSpoolHtml = renderWith(
+      <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="spools"
+        data={{
           spool_status: [
             {
               host: "host-missing",
@@ -1104,6 +1223,15 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
               age_seconds: 30,
             },
           ],
+        }}
+      />,
+      { filters: { ...viewContext.filters, harness: "" } },
+    );
+    const pipelineParityHtml = renderWith(
+      <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="parity"
+        data={{
           hook_otel_parity: [
             {
               harness: "codex_exec",
@@ -1118,6 +1246,7 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
       />,
       { filters: { ...viewContext.filters, harness: "" } },
     );
+    const pipelineHtml = `${pipelineRegistryHtml}${pipelineSpoolHtml}${pipelineParityHtml}`;
     expect(pipelineHtml).toContain("140 unrouted rows across 3 event names");
     expect(pipelineHtml).not.toContain("Every row is claimed");
     expect(pipelineHtml).toContain("Unknown");
@@ -1166,11 +1295,22 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
   });
 
   test("Round-2 Pipeline fixes: unrouted error guard, spool gap stage labels, unknown facts check, and Eligible column in Hook-OTel parity", () => {
-    const pipelineR2Html = renderWith(
+    const pipelineR2Registry = renderWith(
       <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="registry"
         data={{
           unrouted: [],
           unrouted_summary: [{ names: 0, rows: 0 }],
+        }}
+      />,
+      { errors: { unrouted: "query timeout" } },
+    );
+    const pipelineR2Spools = renderWith(
+      <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="spools"
+        data={{
           spool_status: [
             {
               host: "h-facts",
@@ -1213,6 +1353,14 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
               age_seconds: 10,
             },
           ],
+        }}
+      />,
+    );
+    const pipelineR2Parity = renderWith(
+      <Pipeline
+        initialTab="lookup"
+        initialLookupSubTab="parity"
+        data={{
           hook_otel_parity: [
             {
               harness: "",
@@ -1226,8 +1374,8 @@ describe("Session pagination, Pipeline thresholds, and Coverage auto-expand", ()
           ],
         }}
       />,
-      { errors: { unrouted: "query timeout" } },
     );
+    const pipelineR2Html = `${pipelineR2Registry}${pipelineR2Spools}${pipelineR2Parity}`;
     expect(pipelineR2Html).toContain("Unrouted telemetry could not be loaded.");
     expect(pipelineR2Html).not.toContain("Every row is claimed");
     expect(pipelineR2Html).toContain("Facts store load gap");

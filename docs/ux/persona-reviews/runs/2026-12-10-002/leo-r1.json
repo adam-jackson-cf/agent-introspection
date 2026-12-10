@@ -1,0 +1,1231 @@
+{
+  "schema_version": 1,
+  "persona": "leo",
+  "run_id": "r1",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/27e5bf34-b612-409d-872e-df3ae1a737e0/.system_generated/logs/transcript.jsonl",
+  "step_count": 16,
+  "pages_visited": 3,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.69,
+      "min": 2,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.56,
+      "min": 2,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.56,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "leo",
+    "task_outcome": "completed",
+    "summary": "Diagnosed top failing shell tools (Codex exec Shell command 705 fails/7.0% & Terminal input 186/8.4%/41s P95; Claude Code Bash 155/1.6%/34s P95; Oh-My-Pi File edit 65/18.7%), MCP failures (Agent Rails 6 fails, Node.js REPL 4 fails, and Claude.ai proxy 44.8% handshake failures with 3.4 min P95 latency), recurring signatures (ModuleNotFoundError: No module named 'pathspec', zsh heredoc temp-file sandbox error, ShellError, file does not exist) and call loops (0-fail Exec/Manage task polling vs Oh-My-Pi File edit retries), clear host-level splits (omarchy missing-env spikes on agent-rails/enaible-analyzers vs CDHVC2HW3L sandbox/build/path errors), and verified concrete failing calls in two Codex exec sessions.",
+    "top_anchors": [
+      "Tools > Tools & MCP",
+      "Tools > Signatures & hosts > Recurring signatures",
+      "Tools > Signatures & hosts > Workspace environments",
+      "Session > Tool calls"
+    ],
+    "unused_or_skipped": [
+      "Overview > Failure trends",
+      "Overview > Cost & drag",
+      "Overview > Daily trajectories",
+      "Verification",
+      "Instruction",
+      "Models",
+      "Context",
+      "Friction",
+      "Cost",
+      "Health",
+      "Glossary",
+      "Session > Usage & models",
+      "Session > User signals"
+    ],
+    "top_missing": [
+      "Global host filter and Host label on Session pages",
+      "Drill-down/expand on MCP server connections (44.8% Claude.ai proxy failure) and the 54% \"Other error\" bucket",
+      "Headline KPI numbers visible on collapsed summary cards",
+      "Subagent-only harnesses (Codex exec) represented or explained in Reliability by harness",
+      "Full untruncated signatures in Recurring signatures and server-side Failed sort across all 202 call loops"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Quickly points to \"Environment failures\" via the top summary card and shows high-level tool failure spread across projects.",
+        "biggest_gap": "Jargon like \"Replication gap\" and \"Alignment friction\" is unexplained at a glance, and there is no direct indicator of MCP or host-level errors here."
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Tools",
+      "step_count": 9,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.67,
+          "min": 2,
+          "max": 3,
+          "n": 9
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.44,
+          "min": 2,
+          "max": 3,
+          "n": 9
+        },
+        "r3_task_fit": {
+          "mean": 2.44,
+          "min": 1,
+          "max": 3,
+          "n": 9
+        }
+      },
+      "whole_page_summary": {
+        "page": "Tools",
+        "url": "/tools?range=14&bucket_class=code_generation",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Strong diagnostic hub that pinpoints failing tools (Codex exec Shell command/Terminal input, Claude Code Bash, Oh-My-Pi File edit), flaky MCP handshakes (Claude.ai proxy 44.8% fail, 3.4 min P95), concrete signatures (ModuleNotFoundError, zsh heredoc sandbox), and host-specific failures (omarchy missing env vs CDHVC2HW3L sandbox/build/path).",
+        "biggest_gap": "No global host filter, collapsed top KPIs hide headline numbers, \"Other error\" swallows 54% of failures without drill-down, Codex exec disappears from Reliability by harness (root-only), and MCP handshake rows cannot be expanded."
+      },
+      "utilities": {
+        "anchor": 5,
+        "helpful": 3,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Session",
+      "step_count": 6,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.83,
+          "min": 2,
+          "max": 3,
+          "n": 6
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.83,
+          "min": 2,
+          "max": 3,
+          "n": 6
+        },
+        "r3_task_fit": {
+          "mean": 2.83,
+          "min": 2,
+          "max": 3,
+          "n": 6
+        }
+      },
+      "whole_page_summary": {
+        "page": "Session",
+        "url": "/session",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 3,
+        "r3_task_fit": 3,
+        "takeaway": "Tool calls tab with Failed filter and row expansion cleanly exposes concrete failing commands, exit codes, and full untruncated failure signatures (e.g., zsh heredoc sandbox error and missing pathspec module).",
+        "biggest_gap": "Session header omits the Host/machine name, links from Tools land on Turn trajectory instead of Tool calls (and don't pre-filter to Failed), and expanded calls lack command flags/arguments."
+      },
+      "utilities": {
+        "anchor": 5,
+        "helpful": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Overview",
+      "area": "Summary cards and Portfolio vs themes",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No obvious MCP/host breakdown from Overview, and \"Replication gap\" label is unexplained on the card"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Header and Turn trajectory tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Host/machine name in the session metadata header; auto-focusing the Tool calls tab when arriving from Tools; concise explanation of \"Regime\""
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls row expansion (Missing environment)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Host name and Python interpreter/venv path on the failing call"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls row expansion (Permission or sandbox)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Command arguments/flags preview (beyond just \"python\") and host name for the call"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Pre-filtering to Failed outcomes when arriving from a failure signature link on Tools"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls tab (Session 01a2...0796 filtered to Failed)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Host name in session metadata to confirm omarchy vs CDHVC2HW3L"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls tab (filtered to Failed)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Inline error preview column before expanding each row"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Error breakdown tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Clickable drill-down on \"Other error\" (54% uncategorized) and an explanation or toggle for subagent-only harnesses like Codex exec missing from Reliability by harness"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Expanded summary cards",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Headline KPI numbers should be visible in the collapsed summary state rather than hidden behind an expand arrow; \"root calls\" vs \"all calls\" distinction not explained inline"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Full untruncated signature text without guessing (e.g., which module in \"No module named 'p...\") and a host column showing which machines hit each signature"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Default filter or sort prioritizing failing loops over 0-failure polling loops, plus a preview of the repeated target/command"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops (sorted by Failed)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Server-side sort or \"failed loops only\" filter across all 202 loops instead of capping client view to top 25 loaded"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Workspace environments",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Global host filter (to view signatures/tools/MCP failures for omarchy vs CDHVC2HW3L), per-host aggregate summary row, and drill-down from host-project rows into failing sessions"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Summary strip and Daily trends tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Actual metric values on the collapsed summary cards (especially Error bursts and Recovery overhead)"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Tools & MCP tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "MCP server connections rows cannot be expanded to inspect failing handshakes/hosts/sessions, and only Claude Code shows connection handshake telemetry (none for Codex or Antigravity CLI)"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Top failing tools row expansion (Shell command)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Top error signatures, host/project split, or a link to inspect failing calls/sessions for this specific tool"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Session",
+      "area": "Tool calls row expansion (Missing environment)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Workspace environments",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Tools & MCP tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls row expansion (Permission or sandbox)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls tab (Session 01a2...0796 filtered to Failed)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls tab (filtered to Failed)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Expanded summary cards",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Summary strip and Daily trends tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Summary cards and Portfolio vs themes",
+      "missing": "No obvious MCP/host breakdown from Overview, and \"Replication gap\" label is unexplained on the card"
+    },
+    {
+      "step": 2,
+      "page": "Tools",
+      "area": "Summary strip and Daily trends tab",
+      "missing": "Actual metric values on the collapsed summary cards (especially Error bursts and Recovery overhead)"
+    },
+    {
+      "step": 3,
+      "page": "Tools",
+      "area": "Expanded summary cards",
+      "missing": "Headline KPI numbers should be visible in the collapsed summary state rather than hidden behind an expand arrow; \"root calls\" vs \"all calls\" distinction not explained inline"
+    },
+    {
+      "step": 4,
+      "page": "Tools",
+      "area": "Tools & MCP tab",
+      "missing": "MCP server connections rows cannot be expanded to inspect failing handshakes/hosts/sessions, and only Claude Code shows connection handshake telemetry (none for Codex or Antigravity CLI)"
+    },
+    {
+      "step": 5,
+      "page": "Tools",
+      "area": "Top failing tools row expansion (Shell command)",
+      "missing": "Top error signatures, host/project split, or a link to inspect failing calls/sessions for this specific tool"
+    },
+    {
+      "step": 6,
+      "page": "Tools",
+      "area": "Error breakdown tab",
+      "missing": "Clickable drill-down on \"Other error\" (54% uncategorized) and an explanation or toggle for subagent-only harnesses like Codex exec missing from Reliability by harness"
+    },
+    {
+      "step": 7,
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "missing": "Full untruncated signature text without guessing (e.g., which module in \"No module named 'p...\") and a host column showing which machines hit each signature"
+    },
+    {
+      "step": 8,
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops",
+      "missing": "Default filter or sort prioritizing failing loops over 0-failure polling loops, plus a preview of the repeated target/command"
+    },
+    {
+      "step": 9,
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops (sorted by Failed)",
+      "missing": "Server-side sort or \"failed loops only\" filter across all 202 loops instead of capping client view to top 25 loaded"
+    },
+    {
+      "step": 10,
+      "page": "Tools",
+      "area": "Signatures & hosts > Workspace environments",
+      "missing": "Global host filter (to view signatures/tools/MCP failures for omarchy vs CDHVC2HW3L), per-host aggregate summary row, and drill-down from host-project rows into failing sessions"
+    },
+    {
+      "step": 11,
+      "page": "Session",
+      "area": "Header and Turn trajectory tab",
+      "missing": "Host/machine name in the session metadata header; auto-focusing the Tool calls tab when arriving from Tools; concise explanation of \"Regime\""
+    },
+    {
+      "step": 12,
+      "page": "Session",
+      "area": "Tool calls tab",
+      "missing": "Pre-filtering to Failed outcomes when arriving from a failure signature link on Tools"
+    },
+    {
+      "step": 13,
+      "page": "Session",
+      "area": "Tool calls tab (filtered to Failed)",
+      "missing": "Inline error preview column before expanding each row"
+    },
+    {
+      "step": 14,
+      "page": "Session",
+      "area": "Tool calls row expansion (Permission or sandbox)",
+      "missing": "Command arguments/flags preview (beyond just \"python\") and host name for the call"
+    },
+    {
+      "step": 15,
+      "page": "Session",
+      "area": "Tool calls tab (Session 01a2...0796 filtered to Failed)",
+      "missing": "Host name in session metadata to confirm omarchy vs CDHVC2HW3L"
+    },
+    {
+      "step": 16,
+      "page": "Session",
+      "area": "Tool calls row expansion (Missing environment)",
+      "missing": "Host name and Python interpreter/venv path on the failing call"
+    }
+  ],
+  "weak_spots": [],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Health",
+      "Glossary",
+      "Verification",
+      "Instruction",
+      "Models",
+      "Context",
+      "Friction",
+      "Cost"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Session",
+        "tab": "Usage & models"
+      },
+      {
+        "page": "Session",
+        "tab": "User signals"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Summary cards and Portfolio vs themes",
+      "action": "land",
+      "intent": "Find where flaky MCP servers, shell errors, and machine-level tool failures are tracked",
+      "observation": "Landed on Overview with top nav (Overview, Themes, Health), left nav (Summary, Glossary), 14d default range, and a Replication gap card labeled \"Environment failures\". The scatter plot shows Tool failure rate on the x-axis with raidar and omp-scratchpad on the worse side, though \"Replication gap\" and the half-filled \"agent-introspection +1\" dot are not self-explanatory.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "No obvious MCP/host breakdown from Overview, and \"Replication gap\" label is unexplained on the card",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/tools?range=14&bucket_class=code_generation",
+      "page": "Tools",
+      "area": "Summary strip and Daily trends tab",
+      "action": "navigate",
+      "intent": "Inspect tool and environment failure metrics after clicking Environment failures from Overview",
+      "observation": "Landed on Tools with clear subtitle matching my task and four highly relevant tabs (Daily trends, Error breakdown, Tools & MCP, Signatures & hosts). Daily failure trajectories show 1.5% explicit tool failure rate (peak Dec 4) and 0.6% environment failure rate, with hollow diamonds clearly flagging low-sample days. However, the four top summary cards show only conceptual labels (\"Explicit outcomes\", \"Host & sandbox\", \"Bursting tasks\", \"Post-failure total\") with no numbers until expanded.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Actual metric values on the collapsed summary cards (especially Error bursts and Recovery overhead)",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trends",
+        "Error breakdown",
+        "Tools & MCP",
+        "Signatures & hosts"
+      ],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/tools?range=14&bucket_class=code_generation",
+      "page": "Tools",
+      "area": "Expanded summary cards",
+      "action": "expand",
+      "intent": "Reveal concrete failure counts, repeat loop totals, and recovery overhead behind the collapsed summary cards",
+      "observation": "Expanding the strip exposes key headline numbers: 1.5% explicit tool failure (553/38.1K, Worst: Codex app-server 4.5% vs Best: Antigravity CLI 0.9%), 0.6% environment failures (215/38.1K across 102 root tasks), 2.1% bursting tasks with 202 repeat loops and 701 signatures (all calls), and 55.9 min / 86.9M tokens recovery overhead (top: Antigravity CLI 19.7 min). The mix of \"root calls\" vs \"(all calls)\" is slightly unclear without hovering.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Headline KPI numbers should be visible in the collapsed summary state rather than hidden behind an expand arrow; \"root calls\" vs \"all calls\" distinction not explained inline",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=tools",
+      "page": "Tools",
+      "area": "Tools & MCP tab",
+      "action": "click",
+      "intent": "Identify the specific failing shell tools and MCP servers driving failures and latency",
+      "observation": "Immediately surfaced three clear tables: Top failing tools led by Shell command (Codex exec: 705 fails, 7.0%), Terminal input (Codex exec: 186 fails, 8.4%, 41s P95), Bash (Claude Code: 155 fails, 1.6%, 34s P95), Shell command (Codex app-server: 83 fails, 6.6%), and File edit (Oh-My-Pi: 65 fails, 18.7%); Top failing MCP servers showing Agent Rails (Antigravity CLI: 6 fails, 0.8%) and Node.js REPL (Codex exec: 4 fails, 2.7%); and MCP server connections revealing a glaring 44.8% handshake failure rate (47/105 attempts, 3.4 min P95 latency) on Claude.ai proxy in Claude Code. Good footnote clarifying \"all calls incl. subagents\".",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "MCP server connections rows cannot be expanded to inspect failing handshakes/hosts/sessions, and only Claude Code shows connection handshake telemetry (none for Codex or Antigravity CLI)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=tools",
+      "page": "Tools",
+      "area": "Top failing tools row expansion (Shell command)",
+      "action": "expand",
+      "intent": "Drill into Shell command (Codex exec) to see top error messages, affected hosts, or example failing sessions",
+      "observation": "Expanding the row only reveals three metadata fields: Raw tool name (exec_command), Affected tasks (268 tasks), and Outcome coverage (100.0% / 10K explicit). There are no error samples, no host breakdown, and no drill-down links to the 268 affected tasks.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "Top error signatures, host/project split, or a link to inspect failing calls/sessions for this specific tool",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=errors",
+      "page": "Tools",
+      "area": "Error breakdown tab",
+      "action": "click",
+      "intent": "See what categories of errors dominate failures and which harnesses drive environment failures and recovery drag",
+      "observation": "Error category share shows 1,564 failures (incl. subagents), but 54.0% (844 calls) land in an opaque \"Other error\" bucket with no click-through, followed by Path not found (13.5%), Edit mismatch (9.7%), Test or lint (8.3%), Runtime or syntax (5.9%), and Missing environment (3.9%). Reliability by harness cleanly highlights Oh-My-Pi for environment failures (1.9% env fail, 19.0 min recovery), Codex app-server for burst tasks (22.2%, 4.5% tool fail), and Antigravity CLI/Oh-My-Pi/Claude Code for total recovery drag (19.7m / 19.0m / 16.3m). Confusingly, Codex exec\u2014which had 705+ failed calls on Tools & MCP\u2014is absent from Reliability by harness (apparently because this table only counts \"Root calls\").",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Clickable drill-down on \"Other error\" (54% uncategorized) and an explanation or toggle for subagent-only harnesses like Codex exec missing from Reliability by harness",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=lookup",
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "action": "click",
+      "intent": "Find recurring shell and environment error signatures and example sessions to inspect",
+      "observation": "Immediately surfaced actionable error signatures with direct Example session links: Antigravity CLI File read \"file does not exist\" (109), Claude Code Bash \"ShellError\" (40) and \"TelemetrySafeError\" (21), and Codex exec Shell command errors including \"Traceback (most recent call last):\" (21), \"ModuleNotFoundError: No module named 'p...\" (18), and sandbox/env error \"zsh:N: can't create temp file for here docum...\" (17). However, long signatures are truncated with ellipsis and have no inline expand, and generic wrappers like \"ShellError\" and \"TelemetrySafeError\" hide the actual command failure.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Full untruncated signature text without guessing (e.g., which module in \"No module named 'p...\") and a host column showing which machines hit each signature",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=lookup",
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops",
+      "action": "click",
+      "intent": "Identify repeated call loops causing tool churn and recovery drag",
+      "observation": "Default sort is Longest run descending, which fills the entire top 10 with 0-failure loops: Codex exec Exec (15 consecutive attempts, 0 failed), Antigravity CLI Manage task (11/10/9 attempts, 0 failed \u2014 looks like status polling), and Claude Code Read (119 attempts, 5 longest run, 0 failed). No command/arguments preview is shown to distinguish benign polling from stuck loops, though the Failed column is sortable.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Default filter or sort prioritizing failing loops over 0-failure polling loops, plus a preview of the repeated target/command",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=lookup",
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops (sorted by Failed)",
+      "action": "sort",
+      "intent": "Surface the highest-failure repeated call loops rather than 0-failure polling loops",
+      "observation": "Sorting by Failed surfaces exclusively Oh-My-Pi File edit retries (2 attempts, 2 longest run, 1 failed) across sessions like 01a2...55ec and 01a2...be2d\u2014matching Oh-My-Pi's 18.7% File edit failure rate seen earlier. However, the table footer says \"Showing 10 of 202 consecutive loops (top 25 loaded)\", leaving me unsure whether heavier failing loops exist in the 177 unloaded rows because sorting appears limited to the loaded slice.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Server-side sort or \"failed loops only\" filter across all 202 loops instead of capping client view to top 25 loaded",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=lookup",
+      "page": "Tools",
+      "area": "Signatures & hosts > Workspace environments",
+      "action": "click",
+      "intent": "Compare environment failure rates and failure modes across developer hosts/machines",
+      "observation": "Clear host-level split across the 2 hosts (CDHVC2HW3L vs omarchy). On the same repos, omarchy has 4\u20136x higher env failure rates driven by \"No env\": agent-rails is 1.2% env fail (18 No env) on omarchy vs 0.2% (1 No env) on CDHVC2HW3L, and enaible-analyzers is 1.5% (19 No env) on omarchy vs 0.4% (4 No env) on CDHVC2HW3L. Meanwhile CDHVC2HW3L drives nearly all Sandbox (14 on oh-my-pi-config, 6 on agent-introspection), Build (25 on oh-my-pi-config), No path (110 on agent-introspection), and Denied/checks failures. However, host names aren't clickable to filter the whole Tools page, and there is no per-host rollup row or link to host sessions.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Global host filter (to view signatures/tools/MCP failures for omarchy vs CDHVC2HW3L), per-host aggregate summary row, and drill-down from host-project rows into failing sessions",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/session?range=14&bucket_class=code_generation&harness=codex_exec&session=01a25684-e68d-75c2-a886-aaa4ef39cf48&from=%2Ftools",
+      "page": "Session",
+      "area": "Header and Turn trajectory tab",
+      "action": "navigate",
+      "intent": "Inspect concrete failing Shell command calls in Session 01a2...cf48 (Codex exec)",
+      "observation": "Landed on Session 01a2...cf48 (Codex exec, agent-introspection, started 2026-12-08 16:38 UTC), with tabs Turn trajectory, Usage & models, Tool calls, User signals. Coming from Tools > Recurring signatures, landing on Turn trajectory instead of Tool calls adds an extra click, and a 1-turn session renders a single-bar chart while Turn diagnostics at the bottom shows 114 tool calls, 8 failed, 5.1 min, 6.7M tokens, and Regime \"Environment and tool friction\" (unclear what \"Regime\" means). Crucially, the session metadata strip omits the Host/machine name, and the top KPI cards hide counts behind the expand arrow again.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Host/machine name in the session metadata header; auto-focusing the Tool calls tab when arriving from Tools; concise explanation of \"Regime\"",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/session?range=14&bucket_class=code_generation&harness=codex_exec&session=01a25684-e68d-75c2-a886-aaa4ef39cf48&from=%2Ftools&tab=calls",
+      "page": "Session",
+      "area": "Tool calls tab",
+      "action": "click",
+      "intent": "View the session's tool calls to inspect concrete failing commands and exit codes",
+      "observation": "Tool calls table cleanly lists timestamp, Tool, Outcome, Error category, Command, Duration, Exit code, and expandable rows, plus a search box and an \"All outcomes\" dropdown filter. By default it shows all 114 calls starting with 20 Succeeded rows (cat, git status, git diff, wc), so I need to filter to Failed outcomes to reach the 8 failures.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Pre-filtering to Failed outcomes when arriving from a failure signature link on Tools",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/session?range=14&bucket_class=code_generation&harness=codex_exec&session=01a25684-e68d-75c2-a886-aaa4ef39cf48&from=%2Ftools&tab=calls",
+      "page": "Session",
+      "area": "Tool calls tab (filtered to Failed)",
+      "action": "filter",
+      "intent": "Isolate the 8 failed Shell command calls in Session 01a2...cf48",
+      "observation": "Filtering to Failed immediately isolates all 8 failures cleanly: two rg calls (exit 1, Other error), git diff (exit 1, Other error), nl (exit 2, Runtime or syntax), one python call flagged Permission or sandbox (exit 1, 28 ms), and three consecutive python calls flagged Runtime or syntax (exit 1). Seeing rg exit 1 counted under \"Other error\" makes me suspect benign no-match shell exits are inflating the 54% Other error bucket.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Inline error preview column before expanding each row",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/session?range=14&bucket_class=code_generation&harness=codex_exec&session=01a25684-e68d-75c2-a886-aaa4ef39cf48&from=%2Ftools&tab=calls",
+      "page": "Session",
+      "area": "Tool calls row expansion (Permission or sandbox)",
+      "action": "expand",
+      "intent": "Inspect the concrete failure details of the Permission or sandbox python shell call",
+      "observation": "Expanding the 16:40:19 python call shows the full untruncated signature \"zsh:N: can't create temp file for here document: operation not permitted\", Action kind \"Shell other\", Target \"logs.jsonl\", and Task ID 01a2...1467. This directly explains the macOS/sandbox heredoc failure pattern, though it doesn't show the actual command arguments or host name.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Command arguments/flags preview (beyond just \"python\") and host name for the call",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/session?range=14&bucket_class=code_generation&harness=codex_exec&session=01a240c5-280d-7910-adf9-beaa02fa0796&from=%2Ftools&tab=calls",
+      "page": "Session",
+      "area": "Tool calls tab (Session 01a2...0796 filtered to Failed)",
+      "action": "navigate",
+      "intent": "Check the ModuleNotFoundError session on enaible-analyzers to tie back to the Dec 4 environment failure peak and omarchy No env spike",
+      "observation": "Session 01a2...0796 (Codex exec, enaible-analyzers, 2026-12-04 11:16 UTC \u2014 matching the Dec 4 environment failure peak) shows 3 failed Shell command calls: sed (exit 2, Other error), python (exit 1, Missing environment, 148 ms), and git diff (exit 2, Runtime or syntax). Again, the session header omits the Host name, so I cannot confirm whether this specific run was on omarchy vs CDHVC2HW3L.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Host name in session metadata to confirm omarchy vs CDHVC2HW3L",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/session?range=14&bucket_class=code_generation&harness=codex_exec&session=01a240c5-280d-7910-adf9-beaa02fa0796&from=%2Ftools&tab=calls",
+      "page": "Session",
+      "area": "Tool calls row expansion (Missing environment)",
+      "action": "expand",
+      "intent": "Read the exact untruncated ModuleNotFoundError signature for the Missing environment python call",
+      "observation": "Expanding the 11:17:43 python call reveals the full untruncated signature \"ModuleNotFoundError: No module named 'pathspec'\", Action kind \"Shell other\", Targets \"./..., @biomejs/biome, ./gradlew\", and Task ID 01a2...831d. This directly identifies the missing Python dependency driving recurring enaible-analyzers environment failures, though I still had to click through from Tools just to see the rest of the truncated \"'p...\" string.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Host name and Python interpreter/venv path on the failing call",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/leo-r1/step-16.png"
+    }
+  ]
+}

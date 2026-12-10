@@ -10,8 +10,9 @@ export const HEALTH_VIEWS: ViewSpec[] = [
   {
     id: "overview",
     title: "Overview",
+    navTitle: "Summary",
     question:
-      "Which diagnostic themes and project buckets are improving, steady, or worsening?",
+      "Which quality themes and projects are improving, stable, or worsening?",
     component: Overview,
   },
   {

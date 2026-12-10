@@ -291,7 +291,12 @@ def _build_th04(
             "errored_rate": _rate(sum(1 for r in rows if _bool(r.get("errored"))), len(rows)),
             "tool_failure_rate": _rate(
                 sum(_int(r.get("failed_tool_calls")) for r in rows),
-                sum(_int(r.get("tool_calls")) for r in rows),
+                sum(
+                    max(0, _int(r.get("explicit_outcome_calls")))
+                    if r.get("explicit_outcome_calls") is not None
+                    else max(0, _int(r.get("tool_calls")))
+                    for r in rows
+                ),
             ),
             "correction_rate": _correction_rate(rows),
             "median_duration_s": _median([_num(r.get("duration_seconds")) for r in rows]),
@@ -343,20 +348,21 @@ def _build_th04(
 def _build_th05(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    tok_5m = sum(_num(t.get("cache_creation_5m_tokens")) for t in bucket.tasks)
-    tok_1h = sum(_num(t.get("cache_creation_1h_tokens")) for t in bucket.tasks)
+    root_tasks = [t for t in bucket.tasks if not _bool(t.get("is_subagent"))]
+    tok_5m = sum(_num(t.get("cache_creation_5m_tokens")) for t in root_tasks)
+    tok_1h = sum(_num(t.get("cache_creation_1h_tokens")) for t in root_tasks)
     ttl_total = tok_5m + tok_1h
-    cliffs = sum(1 for t in bucket.tasks if _bool(t.get("cache_cliff")))
+    cliffs = sum(1 for t in root_tasks if _bool(t.get("cache_cliff")))
     min_rates = [
-        _num(t.get("min_cache_rate")) for t in bucket.tasks if t.get("min_cache_rate") is not None
+        _num(t.get("min_cache_rate")) for t in root_tasks if t.get("min_cache_rate") is not None
     ]
     peaks = [
         _num(t.get("peak_input_tokens"))
-        for t in bucket.tasks
+        for t in root_tasks
         if t.get("peak_input_tokens") is not None
     ]
     by_harness: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for task in bucket.tasks:
+    for task in root_tasks:
         by_harness[str(task.get("harness") or "unknown")].append(task)
     harness_ttl = [
         {
@@ -382,22 +388,22 @@ def _build_th05(
             "by_harness": harness_ttl,
         },
         "cache_cliffs": {
-            "tasks": len(bucket.tasks),
+            "tasks": len(root_tasks),
             "cache_cliff_count": cliffs,
-            "cache_cliff_rate": _rate(cliffs, len(bucket.tasks)),
+            "cache_cliff_rate": _rate(cliffs, len(root_tasks)),
             "median_min_cache_rate": _median(min_rates),
             "median_peak_input_tokens": _median(peaks),
         },
         "compaction_counts": {
-            "total_compactions": sum(_int(t.get("compaction_count")) for t in bucket.tasks),
+            "total_compactions": sum(_int(t.get("compaction_count")) for t in root_tasks),
             "inferred_compactions": sum(
-                _int(t.get("inferred_compaction_count")) for t in bucket.tasks
+                _int(t.get("inferred_compaction_count")) for t in root_tasks
             ),
             "tasks_with_compaction": sum(
-                1 for t in bucket.tasks if _int(t.get("compaction_count")) > 0
+                1 for t in root_tasks if _int(t.get("compaction_count")) > 0
             ),
             "duplicate_exact_rereads": sum(
-                _int(t.get("duplicate_exact_rereads")) for t in bucket.tasks
+                _int(t.get("duplicate_exact_rereads")) for t in root_tasks
             ),
         },
     }
@@ -409,7 +415,7 @@ def _build_th05(
             "compaction_count": _int(t.get("compaction_count")),
             "min_cache_rate": t.get("min_cache_rate"),
         }
-        for t in bucket.tasks
+        for t in root_tasks
         if _bool(t.get("cache_cliff")) or _int(t.get("compaction_count")) >= 2
     ][:MAX_FLAGGED_EXAMPLES]
     return tables, flagged, []

@@ -25,6 +25,7 @@ import {
   type SignalSupport,
   type SnapshotCoverage,
   type VerdictTone,
+  type ViewId,
   type ViewPath,
   type ViewVerdict,
   type WindowMode,
@@ -104,7 +105,11 @@ export function notApplicable(
     supportFor(context.registry, measured, harness),
   );
   return entries.length > 0 &&
-    entries.every((entry) => entry?.alignment === "not applicable")
+    entries.every(
+      (entry) =>
+        entry?.alignment === "not applicable" ||
+        entry?.alignment === "not emitted",
+    )
     ? (entries as SignalSupport[])
     : null;
 }
@@ -180,6 +185,9 @@ type Band = {
 };
 const BandContext = createContext<Band | null>(null);
 
+export const displayHarnessLabel = (harness: Harness): string =>
+  harness === "oh-my-pi" ? "Oh-My-Pi" : (HARNESS_LABEL[harness] ?? harness);
+
 export function Contributors({
   signals,
   neutral = false,
@@ -210,10 +218,10 @@ export function Contributors({
               aria-hidden="true"
             />
           )}
-          {HARNESS_LABEL[harness]}
+          {displayHarnessLabel(harness)}
           {chip.state !== "rows" && <small>{chip.state}</small>}
           {chip.state === "rows" && chip.from && (
-            <small>from {chip.from}</small>
+            <small>· from {chip.from}</small>
           )}
         </li>
       ))}
@@ -357,35 +365,194 @@ export function NotApplicableNotice({ entries }: { entries: SignalSupport[] }) {
   );
 }
 
+export function HoverTip({
+  tip,
+  align = "center",
+  underline = false,
+  dismissOnClick = false,
+  children,
+}: {
+  tip: ReactNode;
+  align?: "left" | "center" | "right";
+  underline?: boolean;
+  dismissOnClick?: boolean;
+  children: ReactNode;
+}) {
+  const tipId = useId();
+  const [dismissed, setDismissed] = useState(false);
+  return (
+    <span
+      className={
+        dismissed ? "hover-tip-wrap hover-tip-dismissed" : "hover-tip-wrap"
+      }
+      onMouseLeave={() => setDismissed(false)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setDismissed(false);
+        }
+      }}
+      onClick={() => {
+        if (dismissOnClick) setDismissed(true);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setDismissed(true);
+      }}
+    >
+      <span
+        className={
+          underline ? "hover-tip-trigger hover-tip-dotted" : "hover-tip-trigger"
+        }
+        aria-describedby={tipId}
+      >
+        {children}
+      </span>
+      <span
+        id={tipId}
+        role="tooltip"
+        className={`hover-tip-bubble hover-tip-${align}`}
+      >
+        {tip}
+      </span>
+    </span>
+  );
+}
+
+function ChartGuideIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.2 2.2V11.8H11.8" />
+      <path d="M4.2 9.2L6.6 6.2L8.6 7.8L11.2 4.2" />
+    </svg>
+  );
+}
+
+function DataInfoIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <ellipse cx="7" cy="3.6" rx="4.2" ry="1.6" />
+      <path d="M2.8 3.6V10.4C2.8 11.3 4.7 12 7 12C9.3 12 11.2 11.3 11.2 10.4V3.6" />
+      <path d="M2.8 7C2.8 7.9 4.7 8.6 7 8.6C9.3 8.6 11.2 7.9 11.2 7" />
+    </svg>
+  );
+}
+
+function CopyClipIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="4.6" y="4.6" width="7.2" height="7.2" rx="1.4" />
+      <path d="M9.4 4.6V3.1C9.4 2.4 8.8 1.8 8.1 1.8H3.1C2.4 1.8 1.8 2.4 1.8 3.1V8.1C1.8 8.8 2.4 9.4 3.1 9.4H4.6" />
+    </svg>
+  );
+}
+
+function CheckMarkIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.8 7.4L5.6 10.2L11.2 3.8" />
+    </svg>
+  );
+}
+
 export function InfoPopover({
   label,
+  icon = "data",
+  heading,
   children,
 }: {
   label: string;
+  icon?: "chart" | "data" | "i" | "?";
+  heading?: string;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hovered || pinned;
   const noteId = useId();
+  const isChart = icon === "chart" || icon === "?";
+  const btnClass = isChart ? "details details-guide" : "details details-data";
+  const resolvedHeading =
+    heading ?? (isChart ? "How to read this chart" : "About this data");
+  const glyph = isChart ? <ChartGuideIcon /> : <DataInfoIcon />;
   return (
     <span
       className="panel-info"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setHovered(false);
+          setPinned(false);
+        }
+      }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") setOpen(false);
+        if (event.key === "Escape") {
+          setHovered(false);
+          setPinned(false);
+        }
       }}
     >
       <button
-        className="details"
-        aria-describedby={noteId}
+        type="button"
+        className={btnClass}
+        aria-expanded={open}
+        aria-controls={noteId}
         aria-label={label}
-        onClick={() => setOpen(true)}
+        onClick={() => setPinned((prev) => !prev)}
       >
-        <span aria-hidden="true">i</span>
+        {glyph}
       </button>
-      <div id={noteId} role="tooltip" className="panel-popover" hidden={!open}>
+      <div
+        id={noteId}
+        role="region"
+        aria-label={resolvedHeading}
+        className="panel-popover"
+        hidden={!open}
+      >
+        <div className="panel-popover-head">
+          {glyph}
+          <strong>{resolvedHeading}</strong>
+        </div>
         {children}
       </div>
     </span>
@@ -460,6 +627,49 @@ export function UnavailableCoverageNotice({
   );
 }
 
+export function isSnapshotCapped(
+  coverage: SnapshotCoverage | undefined,
+  dataset: string | string[],
+): boolean {
+  if (!coverage) return false;
+  const state = coverage.state as string;
+  if (state !== "partial" && state !== "unavailable" && state !== "none") {
+    return false;
+  }
+  const keys = [dataset].flat();
+  if (coverage.scope === "view" || coverage.datasets.length === 0) return true;
+  return keys.some((key) => coverage.datasets.includes(key));
+}
+
+export function SnapshotHorizonNote({
+  dataset,
+  subject,
+}: {
+  dataset: string | string[];
+  subject?: string | undefined;
+}) {
+  const { coverage } = useView();
+  if (!coverage || !isSnapshotCapped(coverage, dataset)) return null;
+  const days = coverage.horizonDays ?? 90;
+  const since = coverage.horizonStart
+    ? ` (from ${coverage.horizonStart.slice(0, 10)})`
+    : "";
+  const prefix = subject ?? "This table";
+  const text =
+    coverage.state === "partial"
+      ? `${prefix} uses the ${days}-day live snapshot${since}; earlier activity in the selected range is excluded.`
+      : `${prefix} uses the ${days}-day live snapshot${since} and has no coverage for ranges ending before that horizon.`;
+  return (
+    <p
+      className="snapshot-horizon-note"
+      role="status"
+      data-coverage={coverage.state}
+    >
+      {text}
+    </p>
+  );
+}
+
 function PanelBody(props: {
   missing: SignalSupport[] | null;
   failed: string[];
@@ -486,25 +696,45 @@ function showOwnContributorRow(
 
 function PanelHead({
   title,
+  titleTip,
   subtitle,
+  headerAction,
+  chartGuide,
   infoExtra,
   shown,
 }: {
   title: string;
+  titleTip?: ReactNode;
   subtitle?: string | undefined;
+  headerAction?: ReactNode;
+  chartGuide?: ReactNode;
   infoExtra?: ReactNode;
   shown: string[];
 }) {
   return (
     <header className="panel-head">
       <div>
-        <h3>{title}</h3>
+        {titleTip ? (
+          <HoverTip align="left" underline tip={titleTip}>
+            <h3 tabIndex={0}>{title}</h3>
+          </HoverTip>
+        ) : (
+          <h3>{title}</h3>
+        )}
         {subtitle && <p>{subtitle}</p>}
       </div>
-      <InfoPopover label={`Definition of ${title}`}>
-        {infoExtra && <div className="info-extra">{infoExtra}</div>}
-        <InfoNote signals={shown} />
-      </InfoPopover>
+      <div className="panel-head-actions">
+        {headerAction}
+        {chartGuide && (
+          <InfoPopover icon="chart" label={`How to read ${title}`}>
+            <div className="info-extra">{chartGuide}</div>
+          </InfoPopover>
+        )}
+        <InfoPopover icon="data" label={`About the data in ${title}`}>
+          {infoExtra && <div className="info-extra">{infoExtra}</div>}
+          <InfoNote signals={shown} />
+        </InfoPopover>
+      </div>
     </header>
   );
 }
@@ -519,6 +749,7 @@ const hasKeyStripChild = (children: ReactNode): boolean =>
 
 export function Panel({
   title,
+  titleTip,
   subtitle,
   signals,
   source,
@@ -527,10 +758,13 @@ export function Panel({
   zone,
   dataQ,
   hideContributors = false,
+  headerAction,
+  chartGuide,
   infoExtra,
   children,
 }: {
   title: string;
+  titleTip?: ReactNode;
   subtitle?: string | undefined;
   signals: string[];
   source?: string | string[] | undefined;
@@ -539,6 +773,8 @@ export function Panel({
   zone?: string | undefined;
   dataQ?: string | undefined;
   hideContributors?: boolean;
+  headerAction?: ReactNode;
+  chartGuide?: ReactNode;
   infoExtra?: ReactNode;
   children: ReactNode;
 }) {
@@ -567,7 +803,10 @@ export function Panel({
     >
       <PanelHead
         title={title}
+        titleTip={titleTip}
         subtitle={subtitle}
+        headerAction={headerAction}
+        chartGuide={chartGuide}
         infoExtra={infoExtra}
         shown={supported}
       />
@@ -773,6 +1012,23 @@ export function Section({
   );
 }
 
+export function ThemeIconBadge({
+  theme,
+  label,
+}: {
+  theme: ViewId;
+  label?: string | undefined;
+}) {
+  return (
+    <span
+      className="theme-icon-badge"
+      data-theme={theme}
+      aria-label={label ? `${label} theme` : undefined}
+      aria-hidden={label ? undefined : true}
+    />
+  );
+}
+
 export function CopyIdButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -789,6 +1045,37 @@ export function CopyIdButton({ value }: { value: string }) {
     >
       {copied ? "Copied" : "Copy"}
     </button>
+  );
+}
+
+export function CopyIconButton({
+  value,
+  label,
+}: {
+  value: string;
+  label: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="copy-icon-wrap">
+      <button
+        type="button"
+        className={copied ? "copy-icon-btn copied" : "copy-icon-btn"}
+        aria-label={copied ? `Copied: ${label}` : label}
+        title={copied ? "Copied to clipboard" : label}
+        onClick={(event) => {
+          event.stopPropagation();
+          navigator.clipboard?.writeText(value).catch(() => undefined);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        }}
+      >
+        {copied ? <CheckMarkIcon /> : <CopyClipIcon />}
+      </button>
+      <span className="copy-icon-status" role="status" aria-live="polite">
+        {copied ? "Copied" : ""}
+      </span>
+    </span>
   );
 }
 
@@ -815,11 +1102,68 @@ export function HeadContext({
 type KeyStripItem = {
   glyph?: string;
   swatch?: string;
+  line?: boolean;
+  dotted?: boolean;
   dashed?: boolean;
+  shade?: boolean;
   hollow?: boolean;
+  hollowDiamond?: boolean;
+  solidDot?: boolean;
+  whisker?: boolean;
   label: string;
   state?: string;
 };
+
+function KeyStripShape({ item }: { item: KeyStripItem }) {
+  if (item.hollowDiamond) {
+    return (
+      <i
+        className="key-hollow-diamond"
+        style={item.swatch ? { borderColor: item.swatch } : undefined}
+        aria-hidden="true"
+      />
+    );
+  }
+  if (item.solidDot) {
+    return (
+      <i
+        className="key-solid-dot"
+        style={item.swatch ? { background: item.swatch } : undefined}
+        aria-hidden="true"
+      />
+    );
+  }
+  if (item.shade) return <i className="key-shade" aria-hidden="true" />;
+  if (item.whisker) return <i className="key-whisker" aria-hidden="true" />;
+  if (item.hollow) {
+    return (
+      <i
+        className="key-hollow-dot"
+        style={item.swatch ? { borderColor: item.swatch } : undefined}
+        aria-hidden="true"
+      />
+    );
+  }
+  return null;
+}
+
+function KeyStripLine({ item }: { item: KeyStripItem }) {
+  const cls = item.dotted
+    ? "key-line dotted"
+    : item.dashed
+      ? "key-line dashed"
+      : item.line
+        ? "key-line"
+        : null;
+  if (!cls) return null;
+  return (
+    <i
+      className={cls}
+      style={item.swatch ? { borderColor: item.swatch } : undefined}
+      aria-hidden="true"
+    />
+  );
+}
 
 function KeyStripSymbol({ item }: { item: KeyStripItem }) {
   if (item.glyph) {
@@ -833,22 +1177,13 @@ function KeyStripSymbol({ item }: { item: KeyStripItem }) {
       </b>
     );
   }
-  if (item.hollow) {
-    return (
-      <i
-        className="key-hollow-dot"
-        style={item.swatch ? { borderColor: item.swatch } : undefined}
-        aria-hidden="true"
-      />
-    );
-  }
+  const shape = KeyStripShape({ item }) ?? KeyStripLine({ item });
+  if (shape) return shape;
   if (!item.swatch) return null;
   return (
     <i
-      className={item.dashed ? "key-swatch dashed" : "key-swatch"}
-      style={
-        item.dashed ? { borderColor: item.swatch } : { background: item.swatch }
-      }
+      className="key-swatch"
+      style={{ background: item.swatch }}
       aria-hidden="true"
     />
   );
@@ -928,7 +1263,15 @@ export function HarnessSelector({
 }) {
   return (
     <div className="filter">
-      <label htmlFor="harness">Harness</label>
+      <label htmlFor="harness">
+        <HoverTip
+          align="left"
+          underline
+          tip="Filter metrics to one coding agent harness, or combine all enabled harnesses."
+        >
+          Harness
+        </HoverTip>
+      </label>
       <select
         id="harness"
         value={value}
@@ -937,7 +1280,7 @@ export function HarnessSelector({
         <option value="">All harnesses</option>
         {harnesses.map((harness) => (
           <option key={harness} value={harness}>
-            {HARNESS_LABEL[harness]}
+            {displayHarnessLabel(harness)}
           </option>
         ))}
       </select>
@@ -950,7 +1293,7 @@ export function HarnessName({ value }: { value: unknown }) {
   return (
     <span className="harness-name">
       <i style={{ background: HARNESS_COLOR[harness] }} aria-hidden="true" />
-      {HARNESS_LABEL[harness] ?? String(value)}
+      {displayHarnessLabel(harness)}
     </span>
   );
 }
@@ -999,10 +1342,12 @@ export const isPlainClick = (event: MouseEvent) =>
 export function ViewLink({
   view,
   filterPatch,
+  ariaLabel,
   children,
 }: {
   view: ViewPath;
-  filterPatch?: Partial<Filters>;
+  filterPatch?: Partial<Filters> | undefined;
+  ariaLabel?: string | undefined;
   children: ReactNode;
 }) {
   const { viewHref, navigate, filters } = useView();
@@ -1013,6 +1358,7 @@ export function ViewLink({
     <a
       className="view-link"
       href={href}
+      aria-label={ariaLabel}
       onClick={(event) => {
         if (!isPlainClick(event)) return;
         event.preventDefault();
@@ -1160,10 +1506,12 @@ function verdictFacts(
 export function VerdictBanner({
   verdict,
   dataQ,
+  hideFacts = false,
   infoExtra,
 }: {
   verdict: ViewVerdict | OverviewVerdict | Row | null | undefined;
   dataQ?: string;
+  hideFacts?: boolean;
   infoExtra?: ReactNode;
 }) {
   const view = useContext(ViewContext);
@@ -1171,7 +1519,9 @@ export function VerdictBanner({
   if (!verdict || headline === "") return null;
   const tone = toVerdictTone(verdict["tone"]);
   const badge = VERDICT_TONE_BADGE[tone];
-  const facts = verdictFacts(verdict, tone, view?.filters.window_mode);
+  const facts = hideFacts
+    ? []
+    : verdictFacts(verdict, tone, view?.filters.window_mode);
   return (
     <div
       className={`verdict-banner verdict-${tone}`}
@@ -1181,33 +1531,39 @@ export function VerdictBanner({
       role="status"
     >
       <div className="verdict-main">
-        <span className="verdict-badge" data-state={tone}>
-          <b aria-hidden="true">{badge.mark}</b>
-          {badge.label}
-        </span>
+        <HoverTip
+          align="left"
+          tip={
+            <div className="verdict-gate-note">
+              <p>
+                Trend verdicts require an active-day history floor and a minimum
+                effect-size shift between the recent and prior halves of the
+                window before classifying as Improving or Worsening; otherwise
+                they report Persistent (flat) or Insufficient history.
+              </p>
+              {infoExtra}
+            </div>
+          }
+        >
+          <span className="verdict-badge" data-state={tone} tabIndex={0}>
+            <b aria-hidden="true">{badge.mark}</b>
+            {badge.label}
+          </span>
+        </HoverTip>
         <p className="verdict-headline">{headline}</p>
       </div>
-      <div className="verdict-aside">
-        <dl className="verdict-facts">
-          {facts.map((fact) => (
-            <div key={fact.label} className="verdict-fact">
-              <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
-        <InfoPopover label="How trend verdicts are gated">
-          <div className="verdict-gate-note">
-            <p>
-              Trend verdicts require an active-day history floor and a minimum
-              effect-size shift between the recent and prior halves of the
-              window before classifying as Improving or Worsening; otherwise
-              they report Persistent (flat) or Insufficient history.
-            </p>
-            {infoExtra}
-          </div>
-        </InfoPopover>
-      </div>
+      {facts.length > 0 && (
+        <div className="verdict-aside">
+          <dl className="verdict-facts">
+            {facts.map((fact) => (
+              <div key={fact.label} className="verdict-fact">
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
     </div>
   );
 }
@@ -1257,3 +1613,89 @@ export const rateSeriesColumns = (series: Series[]): Column[] =>
       />
     ),
   }));
+
+function isInteractiveHighlightTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest("a, button, input, select, summary, .hover-tip-trigger") !==
+      null
+  );
+}
+
+export function HighlightsStrip({
+  className = "highlights-strip highlights-strip-4",
+  ariaLabel,
+  dataZone = "head",
+  dataQ,
+  defaultExpanded = false,
+  children,
+}: {
+  className?: string;
+  ariaLabel: string;
+  dataZone?: string;
+  dataQ?: string;
+  defaultExpanded?: boolean;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const toggleLabel = expanded
+    ? "Collapse summary details"
+    : "Expand summary details";
+  return (
+    <div
+      className={
+        expanded
+          ? "highlights-shell highlights-shell-expanded"
+          : "highlights-shell highlights-shell-compact"
+      }
+      data-expanded={expanded ? "true" : "false"}
+    >
+      <div
+        className={className}
+        data-zone={dataZone}
+        data-q={dataQ}
+        role="region"
+        aria-label={ariaLabel}
+        onClick={
+          expanded
+            ? undefined
+            : (event) => {
+                if (!isInteractiveHighlightTarget(event.target)) {
+                  setExpanded(true);
+                }
+              }
+        }
+      >
+        {children}
+      </div>
+      <button
+        type="button"
+        className="highlights-toggle-btn"
+        aria-expanded={expanded}
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <svg
+          className="highlights-toggle-chevron"
+          width="14"
+          height="14"
+          viewBox="0 0 14 14"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M3.25 5.25L7 9L10.75 5.25"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span className="highlights-toggle-text">
+          {expanded ? "Hide summary details" : "Show summary details"}
+        </span>
+      </button>
+    </div>
+  );
+}

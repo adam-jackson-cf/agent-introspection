@@ -1,0 +1,1285 @@
+{
+  "schema_version": 1,
+  "persona": "priya",
+  "run_id": "r2",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/8901421e-dfbd-46a7-a578-1ae1ecf178ac/.system_generated/logs/transcript.jsonl",
+  "step_count": 16,
+  "pages_visited": 4,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.44,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.19,
+      "min": 0,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.31,
+      "min": 0,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "priya",
+    "task_outcome": "partial",
+    "summary": "Assessed verification compliance (47.3% verified after edit, 31.6% none, 18.3% stale, only 10.8% full gate green, 1.7% gate bypasses) and identified 5 concrete non-pre-commit workflow check points backed by Verification and Tools data, but could not quantify verification/gate cost in tokens or dollars and could not verify Gate bypasses validity due to blank/unrelated commands",
+    "top_anchors": [
+      "Verification > Summary cards (expanded)",
+      "Verification > Depth & adoption",
+      "Verification > Guardrails & audits > Verification kinds",
+      "Tools > Error breakdown",
+      "Tools > Signatures & hosts > Recurring signatures"
+    ],
+    "unused_or_skipped": [
+      "Overview > Failure trends",
+      "Overview > Daily trajectories",
+      "Instruction",
+      "Models",
+      "Context",
+      "Friction",
+      "Health",
+      "Glossary"
+    ],
+    "top_missing": [
+      "Token/dollar and cumulative wall-time cost attribution for pre-commit/verification gates; full bypass command arguments and commit-attempt denominator in Gate bypasses; repo-by-repo and harness-by-harness compliance matrix on Verification; plain-English hook documentation and non-Claude hook coverage; drill-down into the 54% \"Other error\" bucket"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 1.67,
+          "min": 1,
+          "max": 2,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Good high-level portfolio view (6.1B tokens, 130.9h wall time, 55.9m failure recovery drag across 1,652 tasks in 14d), and Theme cost drivers explained Cache cliffs cleanly",
+        "biggest_gap": "Verification and pre-commit gate compliance/cost do not surface on the Overview landing fold or in Theme cost drivers"
+      },
+      "utilities": {
+        "helpful": 1,
+        "neutral": 2
+      }
+    },
+    {
+      "page": "Verification",
+      "step_count": 7,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.43,
+          "min": 1,
+          "max": 3,
+          "n": 7
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.14,
+          "min": 0,
+          "max": 3,
+          "n": 7
+        },
+        "r3_task_fit": {
+          "mean": 2.86,
+          "min": 2,
+          "max": 3,
+          "n": 7
+        }
+      },
+      "whole_page_summary": {
+        "page": "Verification",
+        "url": "/verification",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Core QA hub proving nearly half of source-editing tasks skip or stale-out verification (31.6% none + 18.3% stale) and only 10.8% reach Full gate green, while Codex exec fast checks catch bugs in 26-42% of tasks and Claude Code hooks record 0 blocks across thousands of calls",
+        "biggest_gap": "Gate bypasses table shows blank/cat/sed/grep/bun test commands without explaining why they count as bypasses, no repo/harness comparison matrix, no dollar/token cost attribution for verification, and unexplained hook names plus suspicious 0.0% failure rate across 1,812 Antigravity CLI checks"
+      },
+      "utilities": {
+        "anchor": 5,
+        "confusing": 1,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Cost",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 0.5,
+          "min": 0,
+          "max": 1,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Cost",
+        "url": "/cost",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 1,
+        "takeaway": "Clearly breaks down total token volume (6.1B) by project bucket, bucket class, and service tier, but cannot answer what verification or pre-commit gates cost",
+        "biggest_gap": "No dollar spend and no way to isolate token/time spend caused by pre-commit gates, verification retries, or gate failures"
+      },
+      "utilities": {
+        "dead_end": 1,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Tools",
+      "step_count": 4,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.75,
+          "min": 2,
+          "max": 3,
+          "n": 4
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.25,
+          "min": 1,
+          "max": 3,
+          "n": 4
+        },
+        "r3_task_fit": {
+          "mean": 2.75,
+          "min": 2,
+          "max": 3,
+          "n": 4
+        }
+      },
+      "whole_page_summary": {
+        "page": "Tools",
+        "url": "/tools",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "High-signal view for T2 workflow check points, surfacing 215 Host & sandbox env failures (102 tasks), 152 edit mismatches, 256 test/lint/syntax/build failures, 22.2% burst tasks on Codex app-server, 55.9m / 86.9M recovery overhead, and actionable signatures like ModuleNotFoundError and sandbox heredoc failures",
+        "biggest_gap": "54.0% (844 calls) fall into an opaque \"Other error\" category, truncated signatures cannot be expanded inline, and Repeated call loops defaults to showing 0-failure sequences without project or command context"
+      },
+      "utilities": {
+        "anchor": 3,
+        "confusing": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No dollar-cost conversion and no verification/gate spend attribution on the main view"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Spend breakdown",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "dead_end": 1
+      },
+      "missing": [
+        "Verification/gate token spend, dollar-cost estimate, and comparison of spend on verified vs unverified/re-run tasks"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag > Spend by work type",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No dollar cost toggle visible here and the large gray donut slice (unclassified spend) is not labeled in the visible rows"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag > Theme cost drivers",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Verification or pre-commit gate checks are absent from Theme cost drivers, and spend is only in tokens rather than dollars"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No obvious link or summary metric for verification/pre-commit gate compliance on the initial fold"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Error breakdown",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Over half of failures (54.0%, 844 calls) are lumped into an opaque \"Other error\" bucket with no drill-down click on the category row"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Truncated signature strings (e.g., \"No module named 'p...\") have no expand/tooltip to see the full error text, and \"ShellError\" / \"TelemetrySafeError\" lose the underlying exit reason"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Default filter or sort for failing loops (Failed > 0), plus Project bucket and command/error preview columns so QA can spot stuck retry loops at a glance"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Summary cards & Daily trends",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Recovery overhead card links to harness filter but does not break out verification-failure recovery vs general tool-failure recovery"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Depth & adoption",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No repo-by-repo or harness-by-harness breakdown table of verification tiers and gate bypass rates, no commit-count denominator to distinguish un-committed edits from bypassed pre-commit gates, and no cost/duration per tier"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits > Abandoned red",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Table does not show token/dollar cost or wall time wasted on these abandoned red sessions"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits > Gate bypasses",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Full command flags/arguments or bypass reason (e.g., why \"cat\" or \"bun test\" or a blank command was classified as a gate bypass)"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits > Lifecycle hooks",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Plain-English descriptions of each hook event and what hook command/script executed, explanation of \"Cancels\" vs \"Blocks\" and \"Context chars\", and visibility into whether non-Claude harnesses support hooks"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits > Verification kinds",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No total wall-time, token spend, or dollar cost column per verification kind, no pre-commit-specific row vs manual gate calls, and no warning explaining whether Antigravity CLI's 0.0% fail rate across 1,812 runs is missing exit-code instrumentation"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Summary cards & Daily trajectories",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Summary cards hide the actual KPI values behind a collapse toggle on load, forcing an extra click to read Gate bypasses and Ended on red checks"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Summary cards (expanded)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No cost/duration figure attached to verification or gate checks, and Gate bypasses denominator is all root tasks rather than commit attempts"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Tools",
+      "area": "Error breakdown",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Depth & adoption",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits > Verification kinds",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Summary cards (expanded)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Summary cards & Daily trends",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits > Abandoned red",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Summary cards & Daily trajectories",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "missing": "No obvious link or summary metric for verification/pre-commit gate compliance on the initial fold"
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Cost & drag > Spend by work type",
+      "missing": "No dollar cost toggle visible here and the large gray donut slice (unclassified spend) is not labeled in the visible rows"
+    },
+    {
+      "step": 3,
+      "page": "Overview",
+      "area": "Cost & drag > Theme cost drivers",
+      "missing": "Verification or pre-commit gate checks are absent from Theme cost drivers, and spend is only in tokens rather than dollars"
+    },
+    {
+      "step": 4,
+      "page": "Verification",
+      "area": "Summary cards & Daily trajectories",
+      "missing": "Summary cards hide the actual KPI values behind a collapse toggle on load, forcing an extra click to read Gate bypasses and Ended on red checks"
+    },
+    {
+      "step": 5,
+      "page": "Verification",
+      "area": "Summary cards (expanded)",
+      "missing": "No cost/duration figure attached to verification or gate checks, and Gate bypasses denominator is all root tasks rather than commit attempts"
+    },
+    {
+      "step": 6,
+      "page": "Verification",
+      "area": "Guardrails & audits > Abandoned red",
+      "missing": "Table does not show token/dollar cost or wall time wasted on these abandoned red sessions"
+    },
+    {
+      "step": 7,
+      "page": "Verification",
+      "area": "Guardrails & audits > Gate bypasses",
+      "missing": "Full command flags/arguments or bypass reason (e.g., why \"cat\" or \"bun test\" or a blank command was classified as a gate bypass)"
+    },
+    {
+      "step": 8,
+      "page": "Verification",
+      "area": "Guardrails & audits > Verification kinds",
+      "missing": "No total wall-time, token spend, or dollar cost column per verification kind, no pre-commit-specific row vs manual gate calls, and no warning explaining whether Antigravity CLI's 0.0% fail rate across 1,812 runs is missing exit-code instrumentation"
+    },
+    {
+      "step": 9,
+      "page": "Verification",
+      "area": "Guardrails & audits > Lifecycle hooks",
+      "missing": "Plain-English descriptions of each hook event and what hook command/script executed, explanation of \"Cancels\" vs \"Blocks\" and \"Context chars\", and visibility into whether non-Claude harnesses support hooks"
+    },
+    {
+      "step": 10,
+      "page": "Verification",
+      "area": "Depth & adoption",
+      "missing": "No repo-by-repo or harness-by-harness breakdown table of verification tiers and gate bypass rates, no commit-count denominator to distinguish un-committed edits from bypassed pre-commit gates, and no cost/duration per tier"
+    },
+    {
+      "step": 11,
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "missing": "No dollar-cost conversion and no verification/gate spend attribution on the main view"
+    },
+    {
+      "step": 12,
+      "page": "Cost",
+      "area": "Spend breakdown",
+      "missing": "Verification/gate token spend, dollar-cost estimate, and comparison of spend on verified vs unverified/re-run tasks"
+    },
+    {
+      "step": 13,
+      "page": "Tools",
+      "area": "Summary cards & Daily trends",
+      "missing": "Recovery overhead card links to harness filter but does not break out verification-failure recovery vs general tool-failure recovery"
+    },
+    {
+      "step": 14,
+      "page": "Tools",
+      "area": "Error breakdown",
+      "missing": "Over half of failures (54.0%, 844 calls) are lumped into an opaque \"Other error\" bucket with no drill-down click on the category row"
+    },
+    {
+      "step": 15,
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "missing": "Truncated signature strings (e.g., \"No module named 'p...\") have no expand/tooltip to see the full error text, and \"ShellError\" / \"TelemetrySafeError\" lose the underlying exit reason"
+    },
+    {
+      "step": 16,
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops",
+      "missing": "Default filter or sort for failing loops (Failed > 0), plus Project bucket and command/error preview columns so QA can spot stuck retry loops at a glance"
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 7,
+      "page": "Verification",
+      "area": "Guardrails & audits > Gate bypasses",
+      "r1": 1,
+      "r2": 0,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Lists 91 gate bypass calls (latest 25 shown), mostly Codex exec in agent-rails and Claude Code in oh-my-pi-config, all Succeeded; confusingly, most Command cells are blank and the visible commands are \"bun test\", \"cat\", \"sed\", and \"grep\" rather than \"--no-verify\" or hook skips, making it unclear whether these are real pre-commit gate bypasses or false positives"
+    },
+    {
+      "step": 9,
+      "page": "Verification",
+      "area": "Guardrails & audits > Lifecycle hooks",
+      "r1": 1,
+      "r2": 2,
+      "r3": 3,
+      "utility": "helpful",
+      "observation": "Top 15 of 44 lifecycle hook rows are all Claude Code hooks (PostToolBatch 10.8K, PreToolUse:Bash 9,604, PostToolUse:Bash 9,448, Stop 398 with 35 cancels and 15s P95, PostToolUse:Write 227 with 111.8K context chars, PostToolUse:Edit 224 with 8.8K context chars); remarkably, Blocks and Errors are 0 across all 15 rows; however, harness-specific hook names, \"Cancels\", and \"Context chars\" are completely unexplained on screen and it's unclear what hook scripts actually run"
+    },
+    {
+      "step": 12,
+      "page": "Cost",
+      "area": "Spend breakdown",
+      "r1": 2,
+      "r2": 2,
+      "r3": 0,
+      "utility": "dead_end",
+      "observation": "Spend breakdown slices 6.1B tokens only by Project bucket (agent-introspection 47.9%, oh-my-pi-config 21.7%, enaible-analyzers 16.7%), Bucket class (Code repo 66.8%, Config & tooling 33.2%), and Service tier (Standard 98.5%, Priority 1.5%, with unexplained \"5m writes / 1h writes / TTL split\"); confirms there is no dollar cost and no verification or pre-commit gate cost attribution anywhere on Cost"
+    },
+    {
+      "step": 16,
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops",
+      "r1": 2,
+      "r2": 1,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Lists 202 consecutive loops, but sorted by Longest run all top 10 rows show Failed = 0 (e.g., Codex exec 15 consecutive Exec calls, Antigravity CLI 11 Manage task calls, Claude Code 119 Read calls with longest run 5) and omit project bucket and command details, so distinguishing genuine failing error loops from normal multi-step shell/read sequences requires re-sorting by Failed and clicking into individual sessions"
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Themes",
+      "Health",
+      "Glossary",
+      "Instruction",
+      "Models",
+      "Context",
+      "Friction"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Cost",
+        "tab": "Long-tail sessions"
+      },
+      {
+        "page": "Tools",
+        "tab": "Tools & MCP"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "action": "land",
+      "intent": "Find where pre-commit quality gate compliance, bypass rates, and verification costs live",
+      "observation": "Landed on Overview (14d, 36 code generation projects) showing 4 theme callout cards (Assistant corrections, Cache cliffs, Environment failures) and a Portfolio map plotting Tool failure rate vs Corrections; no mention of pre-commit gates or verification on the initial fold, and \"Cache cliffs\" is unfamiliar jargon",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "No obvious link or summary metric for verification/pre-commit gate compliance on the initial fold",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview?tab=cost",
+      "page": "Overview",
+      "area": "Cost & drag > Spend by work type",
+      "action": "click",
+      "intent": "Check if verification or pre-commit gate spend is broken out under Cost & drag",
+      "observation": "Spend by work type shows 6.1B tokens across 1,652 tasks broken down by Multi-turn continue (12%), Feature build (5%), Ops & tooling (5%), Code review (5%), Bugfix & debugging (4%), with a large unlabeled gray slice; no pre-commit or verification line item here, and spend is in tokens rather than dollars, though \"Theme cost drivers\" and \"Time & rework drag\" sub-tabs look promising",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "neutral",
+      "missing": "No dollar cost toggle visible here and the large gray donut slice (unclassified spend) is not labeled in the visible rows",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/overview?tab=cost",
+      "page": "Overview",
+      "area": "Cost & drag > Theme cost drivers",
+      "action": "click",
+      "intent": "Check if verification or pre-commit checks appear among the top theme cost drivers",
+      "observation": "Shows Total spend (6.1B tokens), Total wall time (130.9h), Failure recovery drag (55.9m, 0.7% of time, 86.9M tokens), and theme drivers (Instruction & skill loads 3.5B, Cache cliffs 2.1B \u2014 explained here as mid-session prompt-cache drop, Subagent delegation 1.5B, plus Context compactions, Corrected rework, Failure recovery); verification/pre-commit gates are not broken out as a cost driver here",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Verification or pre-commit gate checks are absent from Theme cost drivers, and spend is only in tokens rather than dollars",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/verification?range=14&bucket_class=code_generation",
+      "page": "Verification",
+      "area": "Summary cards & Daily trajectories",
+      "action": "navigate",
+      "intent": "Inspect verification discipline, pre-commit gate compliance, bypasses, and red-check abandonment",
+      "observation": "Landed directly on Verification under Themes; subtitle directly matches QA goals, showing 4 summary cards (Ended on red checks, Verified after edit, Post-edit diff, Gate bypasses) though numbers are hidden until expanded; Daily verification rates show Verified after edit at 47.3% (+7.4 pp vs prior 39.9%) and Post-edit VCS diff at 8.2%",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Summary cards hide the actual KPI values behind a collapse toggle on load, forcing an extra click to read Gate bypasses and Ended on red checks",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Depth & adoption",
+        "Guardrails & audits"
+      ],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/verification?range=14&bucket_class=code_generation",
+      "page": "Verification",
+      "area": "Summary cards (expanded)",
+      "action": "expand",
+      "intent": "Read the headline rates and best/worst harnesses for verification discipline, gate bypasses, and abandoned red checks",
+      "observation": "Expanding reveals high-signal numbers: Verified after edit 47.3% (219/463 edited; Oh-My-Pi 82.6% vs Claude Code 34.0%), Gate bypasses 1.7% (28/1,634 root tasks; Claude Code worst at 7.1% vs Antigravity CLI 0.0%), Ended on red checks 0.2% (4/1,634 root tasks; Codex app-server worst at 11.1%), and Post-edit diff 8.2% (38/463 edited); notable denominator mismatch where Gate bypasses uses 1,634 root tasks instead of edited/committing tasks",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No cost/duration figure attached to verification or gate checks, and Gate bypasses denominator is all root tasks rather than commit attempts",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/verification?range=14&bucket_class=code_generation&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits > Abandoned red",
+      "action": "click",
+      "intent": "Drill into guardrails, gate bypasses, and abandoned red sessions",
+      "observation": "Guardrails & audits exposes 6 targeted sub-tabs (Abandoned red, Gate bypasses, Policy denials, Verification kinds, Lifecycle hooks, Approval decisions); Abandoned red lists 4 sessions \u2014 notably Codex app-server in agent-introspection with 14 edits, 17 verifies, and 34 failed checks before ending red, plus 2 dot-agents sessions and 1 oh-my-pi-config session, each with an Inspect link",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Table does not show token/dollar cost or wall time wasted on these abandoned red sessions",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/verification?range=14&bucket_class=code_generation&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits > Gate bypasses",
+      "action": "click",
+      "intent": "Inspect the actual commands agents ran when bypassing pre-commit quality gates",
+      "observation": "Lists 91 gate bypass calls (latest 25 shown), mostly Codex exec in agent-rails and Claude Code in oh-my-pi-config, all Succeeded; confusingly, most Command cells are blank and the visible commands are \"bun test\", \"cat\", \"sed\", and \"grep\" rather than \"--no-verify\" or hook skips, making it unclear whether these are real pre-commit gate bypasses or false positives",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Full command flags/arguments or bypass reason (e.g., why \"cat\" or \"bun test\" or a blank command was classified as a gate bypass)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/verification?range=14&bucket_class=code_generation&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits > Verification kinds",
+      "action": "click",
+      "intent": "See which verification checks (pre-commit/full gate suite, lint, tests, typecheck) are running, their catch rates, and their duration/cost",
+      "observation": "Strong breakdown across 24 verification kind groups showing runs, fail rates, P50/P95 latency, and Caught tasks; Codex exec shows high catch rates on fast checks (Lint & format 12.6% fail / 34 caught in 1.1s P50, Type check 12.5% / 14 caught, Unit tests 11.5% / 31 caught, Full gate suite 5.5% / 6 caught in 145 runs), while Claude Code P95 spikes to 1.9-2.9 min and Antigravity CLI suspiciously reports 0.0% failures across 1,812 runs (0 caught)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No total wall-time, token spend, or dollar cost column per verification kind, no pre-commit-specific row vs manual gate calls, and no warning explaining whether Antigravity CLI's 0.0% fail rate across 1,812 runs is missing exit-code instrumentation",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/verification?range=14&bucket_class=code_generation&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits > Lifecycle hooks",
+      "action": "click",
+      "intent": "Check what lifecycle hooks exist, whether any enforce quality checks, and where new checks could hook into the workflow",
+      "observation": "Top 15 of 44 lifecycle hook rows are all Claude Code hooks (PostToolBatch 10.8K, PreToolUse:Bash 9,604, PostToolUse:Bash 9,448, Stop 398 with 35 cancels and 15s P95, PostToolUse:Write 227 with 111.8K context chars, PostToolUse:Edit 224 with 8.8K context chars); remarkably, Blocks and Errors are 0 across all 15 rows; however, harness-specific hook names, \"Cancels\", and \"Context chars\" are completely unexplained on screen and it's unclear what hook scripts actually run",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Plain-English descriptions of each hook event and what hook command/script executed, explanation of \"Cancels\" vs \"Blocks\" and \"Context chars\", and visibility into whether non-Claude harnesses support hooks",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/verification?range=14&bucket_class=code_generation&tab=depth",
+      "page": "Verification",
+      "area": "Depth & adoption",
+      "action": "click",
+      "intent": "Assess how many edited tasks actually reach full pre-commit gate verification vs partial or no verification",
+      "observation": "Verification depth tiers across 465 edited tasks (note slight mismatch vs 463 on summary card) shows only 10.8% (50 tasks) reach Full gate green, while 31.6% (147) have No verification and 18.3% (85) have Stale verification (verified before final edit); Unit tests green is 21.7% (101) and Type check green 14.6% (68); Post-edit VCS diff is only 8.2% (38/465) with similar ~20% correction rates either way",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No repo-by-repo or harness-by-harness breakdown table of verification tiers and gate bypass rates, no commit-count denominator to distinguish un-committed edits from bypassed pre-commit gates, and no cost/duration per tier",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/cost?range=14&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "action": "navigate",
+      "intent": "Check if verification or pre-commit gate checks have token or dollar cost attribution on the Cost theme page",
+      "observation": "Cost tracks agent token spend (6.1B total, 407.6M/day avg, 0.0% errored token share, 24.5% subagent share) across project buckets, errored tasks, subagents, service tiers, and long-tail sessions; no dollar spend and no verification/gate cost category visible on the landing tab",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "No dollar-cost conversion and no verification/gate spend attribution on the main view",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Spend breakdown",
+        "Long-tail sessions"
+      ],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/cost?range=14&bucket_class=code_generation&tab=breakdown",
+      "page": "Cost",
+      "area": "Spend breakdown",
+      "action": "click",
+      "intent": "Verify whether pre-commit or verification checks have a spend breakdown by activity or dollars",
+      "observation": "Spend breakdown slices 6.1B tokens only by Project bucket (agent-introspection 47.9%, oh-my-pi-config 21.7%, enaible-analyzers 16.7%), Bucket class (Code repo 66.8%, Config & tooling 33.2%), and Service tier (Standard 98.5%, Priority 1.5%, with unexplained \"5m writes / 1h writes / TTL split\"); confirms there is no dollar cost and no verification or pre-commit gate cost attribution anywhere on Cost",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 0,
+      "utility": "dead_end",
+      "missing": "Verification/gate token spend, dollar-cost estimate, and comparison of spend on verified vs unverified/re-run tasks",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/tools?range=14&bucket_class=code_generation",
+      "page": "Tools",
+      "area": "Summary cards & Daily trends",
+      "action": "navigate",
+      "intent": "Identify repeated error loops, environment failures, and post-failure recovery costs to find non-pre-commit workflow check points",
+      "observation": "Expanded summary cards surface direct T2 evidence: 1.5% explicit tool failure rate (553/38.1K; Codex app-server worst at 4.5%), 0.6% Host & sandbox environment failures affecting 102 root tasks (215 calls), 2.1% bursting tasks (34 root tasks) with 202 repeat loops across 701 error signatures, and 55.9 min / 86.9M tokens in post-failure recovery overhead (Antigravity CLI top at 19.7 min)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Recovery overhead card links to harness filter but does not break out verification-failure recovery vs general tool-failure recovery",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trends",
+        "Error breakdown",
+        "Tools & MCP",
+        "Signatures & hosts"
+      ],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=errors",
+      "page": "Tools",
+      "area": "Error breakdown",
+      "action": "click",
+      "intent": "Identify the dominant tool/error categories and harness hotspots to target with workflow checks",
+      "observation": "Error category share (1,564 calls) shows Other error 54.0% (844), Path not found 13.5% (211/128 tasks), Edit mismatch 9.7% (152/67 tasks), Test or lint 8.3% (130/86 tasks), Runtime or syntax 5.9% (92/62 tasks), Missing environment 3.9% (61/44 tasks), and Build or compile 2.2% (34/20 tasks); Reliability by harness clearly exposes Codex app-server with 22.2% burst tasks (4.5% tool fail) and Oh-My-Pi with 1.9% env fail and 19.0m recovery",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Over half of failures (54.0%, 844 calls) are lumped into an opaque \"Other error\" bucket with no drill-down click on the category row",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=lookup",
+      "page": "Tools",
+      "area": "Signatures & hosts > Recurring signatures",
+      "action": "click",
+      "intent": "Uncover concrete failure signatures behind tool errors and the opaque \"Other error\" bucket",
+      "observation": "Reveals highly actionable pre-commit-adjacent failure signatures: Codex exec \"ModuleNotFoundError: No module named 'p...\" (18 calls/17 tasks, Missing environment), Codex exec \"zsh: can't create temp file for here docum...\" (17 calls/17 tasks, Permission or sandbox), Codex exec Python Tracebacks (21 calls/18 tasks), Antigravity CLI file-read \"file does not exist\" (109 calls/52 tasks) and edit mismatches (71 calls), plus Claude Code \"MaxFileReadTokenExceededError\" (13 calls/12 tasks) and opaque \"ShellError\" (40) / \"TelemetrySafeError\" (21)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Truncated signature strings (e.g., \"No module named 'p...\") have no expand/tooltip to see the full error text, and \"ShellError\" / \"TelemetrySafeError\" lose the underlying exit reason",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=lookup",
+      "page": "Tools",
+      "area": "Signatures & hosts > Repeated call loops",
+      "action": "click",
+      "intent": "Inspect repeated error loops to see whether failing retry loops warrant a circuit-breaker check",
+      "observation": "Lists 202 consecutive loops, but sorted by Longest run all top 10 rows show Failed = 0 (e.g., Codex exec 15 consecutive Exec calls, Antigravity CLI 11 Manage task calls, Claude Code 119 Read calls with longest run 5) and omit project bucket and command details, so distinguishing genuine failing error loops from normal multi-step shell/read sequences requires re-sorting by Failed and clicking into individual sessions",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Default filter or sort for failing loops (Failed > 0), plus Project bucket and command/error preview columns so QA can spot stuck retry loops at a glance",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/priya-r2/step-16.png"
+    }
+  ]
+}

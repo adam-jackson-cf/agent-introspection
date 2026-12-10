@@ -6,6 +6,7 @@ import { CoverageNotice } from "../app-parts";
 import { ViewContext, type ViewContextValue } from "../components";
 import type { Registry, Row, ViewId, ViewResponse } from "../contracts";
 import { readLocation, VIEWS } from "../routes";
+import { buildDailyRateRows } from "./overview-helpers";
 import { coverageHref } from "./PipelineCoverage";
 
 const registry: Registry = {
@@ -167,9 +168,10 @@ describe("Round-2 UI polish regressions", () => {
         },
       ],
     });
-    expect(html).toContain("6 of 30 labelled follow-up tasks");
-    expect(html).toContain("20 of 40 labelled follow-ups");
-    expect(html).toContain("Share of 20 v2 target-attributed follow-ups");
+    expect(html).toContain("6 / 30 prompts");
+    expect(html).toContain("Explicit assistant");
+    expect(html).toContain("12/20 (60.0%)");
+    expect(html).toContain("20 target-attributed follow-ups");
   });
 
   test("R2-T4-K5: Tools and Overview use explicit_outcome_calls for failure_rate_n", () => {
@@ -199,42 +201,29 @@ describe("Round-2 UI polish regressions", () => {
     expect(toolsHtml).toContain("muted-rate");
     expect(toolsHtml).not.toContain("20.0% (n=100)");
 
-    const overviewHtml = renderView("overview", {
-      daily: [
-        {
-          day: "2026-12-01",
-          tasks: 30,
-          tool_calls: 100,
-          explicit_outcome_calls: 5,
-          failure_rate: 20,
-          verify_rate: 80,
-          edited_source_tasks: 25,
-          correction_rate: 10,
-          corrected_next_den: 25,
-        },
-      ],
-      tier_summary: [
-        {
-          bucket_class: "code_repo",
-          buckets: 1,
-          active_days: 5,
-          tasks: 30,
-          tool_calls: 100,
-          explicit_outcome_calls: 5,
-          failure_rate: 20,
-          edited_source_tasks: 25,
-          verify_rate: 80,
-          corrected_next_den: 25,
-          correction_rate: 10,
-          total_tokens: 1000,
-          tokens_per_task: 33,
-        },
-      ],
-    });
-    expect(overviewHtml).toContain("n=5");
+    const dailyRows = buildDailyRateRows([
+      {
+        day: "2026-12-01",
+        tasks: 30,
+        tool_calls: 100,
+        explicit_outcome_calls: 5,
+        failure_rate: 20,
+      },
+      {
+        day: "2026-12-02",
+        tasks: 30,
+        tool_calls: 100,
+        explicit_outcome_calls: 0,
+        failure_rate: 10,
+      },
+    ]);
+    expect(dailyRows[0]?.["failure_rate_n"]).toBe(5);
+    expect(dailyRows[1]?.["failure_rate_n"]).toBe(100);
+    const overviewHtml = renderView("overview", { daily: dailyRows });
+    expect(overviewHtml).toContain("Daily trajectories");
   });
 
-  test("R2-T4-K6: Context daily table marks per-day unmeasured cache-write splits", () => {
+  test("R2-T4-K6: Context daily panel discloses per-day unmeasured cache-write splits", () => {
     const html = renderView("context", {
       kpi: [
         {
@@ -274,6 +263,8 @@ describe("Round-2 UI polish regressions", () => {
         },
       ],
     });
-    expect(html).toContain("500 (unmeasured)");
+    expect(html).toContain(
+      "1 of 2 UTC days had zero cache-write observations (uncached split unmeasured on those days).",
+    );
   });
 });

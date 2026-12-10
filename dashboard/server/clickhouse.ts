@@ -16,7 +16,42 @@ type Fetch = (
 
 export class ClickHouseError extends Error {}
 
-const QUERY_TIMEOUT_MS = 10_000;
+const QUERY_TIMEOUT_MS = 25_000;
+export const CLIENT_CONCURRENCY = 3;
+
+function createSemaphore(limit: number) {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  const release = () => {
+    active -= 1;
+    const next = queue.shift();
+    if (next) {
+      active += 1;
+      next();
+    }
+  };
+  const acquire = (signal?: AbortSignal): Promise<void> => {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (active < limit) {
+      active += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const idx = queue.indexOf(grant);
+        if (idx >= 0) queue.splice(idx, 1);
+        reject(signal!.reason);
+      };
+      const grant = () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      queue.push(grant);
+    });
+  };
+  return { acquire, release };
+}
 
 export type Credentials = { user: string; password: string };
 
@@ -85,6 +120,31 @@ type ConfigDocument = {
   dashboard?: { clickhouse_url?: unknown };
 };
 
+const isTransientSocketReset = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false;
+  const code = (error as Error & { code?: unknown }).code;
+  if (code === "ECONNRESET" || code === "EPIPE") return true;
+  return /ECONNRESET|socket connection was closed unexpectedly/i.test(
+    error.message,
+  );
+};
+
+async function fetchOnce(
+  fetchFn: Fetch,
+  url: URL,
+  headers: Record<string, string>,
+  sql: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const timeout = AbortSignal.timeout(QUERY_TIMEOUT_MS);
+  return fetchFn(url, {
+    method: "POST",
+    headers,
+    body: sql,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+}
+
 export function clickhouse(
   baseUrl: string,
   fetchFn: Fetch = fetch,
@@ -96,28 +156,41 @@ export function clickhouse(
         Authorization: `Basic ${btoa(`${credentials.user}:${credentials.password}`)}`,
       }
     : {};
+  const semaphore = createSemaphore(CLIENT_CONCURRENCY);
   return async (sql, params = {}, signal) => {
-    const url = new URL(baseUrl);
-    url.searchParams.set("readonly", "2");
-    url.searchParams.set("default_format", "JSON");
-    url.searchParams.set("output_format_json_quote_64bit_integers", "0");
-    url.searchParams.set("max_execution_time", String(QUERY_TIMEOUT_MS / 1000));
-    for (const [name, value] of Object.entries(params))
-      url.searchParams.set(`param_${name}`, value);
-    const timeout = AbortSignal.timeout(QUERY_TIMEOUT_MS);
-    const response = await fetchFn(url, {
-      method: "POST",
-      headers,
-      body: sql,
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    const text = await response.text();
-    if (!response.ok)
-      throw new ClickHouseError(
-        /Code: \d+\. DB::Exception: [^\n]*/.exec(text)?.[0] ??
-          text.slice(0, 300),
+    await semaphore.acquire(signal);
+    try {
+      const url = new URL(baseUrl);
+      url.searchParams.set("readonly", "2");
+      url.searchParams.set("default_format", "JSON");
+      url.searchParams.set("output_format_json_quote_64bit_integers", "0");
+      url.searchParams.set(
+        "max_execution_time",
+        String(QUERY_TIMEOUT_MS / 1000),
       );
-    return (JSON.parse(text) as { data: Row[] }).data;
+      url.searchParams.set("max_threads", "2");
+      url.searchParams.set("max_bytes_before_external_group_by", "1500000000");
+      url.searchParams.set("max_bytes_before_external_sort", "1500000000");
+      url.searchParams.set("optimize_aggregation_in_order", "1");
+      for (const [name, value] of Object.entries(params))
+        url.searchParams.set(`param_${name}`, value);
+      let response: Response;
+      try {
+        response = await fetchOnce(fetchFn, url, headers, sql, signal);
+      } catch (error) {
+        if (signal?.aborted || !isTransientSocketReset(error)) throw error;
+        response = await fetchOnce(fetchFn, url, headers, sql, signal);
+      }
+      const text = await response.text();
+      if (!response.ok)
+        throw new ClickHouseError(
+          /Code: \d+\. DB::Exception: [^\n]*/.exec(text)?.[0] ??
+            text.slice(0, 300),
+        );
+      return (JSON.parse(text) as { data: Row[] }).data;
+    } finally {
+      semaphore.release();
+    }
   };
 }
 
@@ -152,6 +225,7 @@ export async function batchSettled(
   named: Record<string, string>,
   params: Record<string, string> = {},
   signal?: AbortSignal,
+  concurrency = BRANCH_CONCURRENCY,
 ): Promise<Settled> {
   const names = Object.keys(named);
   const data: Record<string, Row[]> = Object.fromEntries(
@@ -170,7 +244,10 @@ export async function batchSettled(
     }
   };
   await Promise.all(
-    Array.from({ length: Math.min(BRANCH_CONCURRENCY, names.length) }, worker),
+    Array.from(
+      { length: Math.min(Math.max(1, concurrency), names.length) },
+      worker,
+    ),
   );
   return { data, errors };
 }
@@ -180,8 +257,15 @@ export async function batch(
   named: Record<string, string>,
   params: Record<string, string> = {},
   signal?: AbortSignal,
+  concurrency = BRANCH_CONCURRENCY,
 ): Promise<Record<string, Row[]>> {
-  const { data, errors } = await batchSettled(query, named, params, signal);
+  const { data, errors } = await batchSettled(
+    query,
+    named,
+    params,
+    signal,
+    concurrency,
+  );
   const failed = Object.values(errors)[0];
   if (failed !== undefined) throw new ClickHouseError(failed);
   return data;

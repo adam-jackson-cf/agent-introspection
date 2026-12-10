@@ -1091,4 +1091,99 @@ describe("pipeline calculations come from the server", () => {
     );
     expect(verdict["unavailable_count"]).toBe(1);
   });
+
+  test("Track 2 pipeline fixes: Running/WaitingForDependencies loaders, unrouted/sidecar unavailable verdict, hook_otel_parity outage verdict, spans subagent parity, windowed sanitization, and Jev coverage", async () => {
+    // #53: Running and WaitingForDependencies are distinguished from Overdue
+    expect(
+      classifyLoaderStatus({ status: "Running", refresh_error: 0, stale: 0 }),
+    ).toEqual({
+      status_label: "Running",
+      error_category: "running",
+      error_summary: "—",
+    });
+    expect(
+      classifyLoaderStatus({
+        status: "WaitingForDependencies",
+        refresh_error: 0,
+        stale: 0,
+      }),
+    ).toEqual({
+      status_label: "Waiting for dependencies",
+      error_category: "waiting",
+      error_summary: "—",
+    });
+
+    // #42: unrouted and sidecar_judges failures increment unavailable_count
+    const { data: unroutedFail } = await pipelineData(
+      async (sql) => {
+        if (sql.includes("FROM introspection.sidecar_judges"))
+          throw new Error("Code: 241");
+        return [];
+      },
+      registry(),
+      {},
+      true,
+      {
+        counts: Promise.resolve(counting([], [])),
+        sanitization: Promise.resolve([{ source: "", violations: 0 }]),
+        unrouted: Promise.reject(new Error("Code: 241")),
+      },
+    );
+    expect(unroutedFail["verdict"]![0]!["unavailable_count"]).toBe(2);
+    expect(unroutedFail["verdict"]![0]!["label"]).toBe("Unavailable");
+
+    // #54: hook_otel_parity complete outage triggers critical Inspect verdict
+    const outageVerdict = buildPipelineVerdict({
+      unexplained: 0,
+      parity: [{ harness: "oh-my-pi", ok: 1 }],
+      sanitization: [{ source: "", violations: 0 }],
+      loadersFailing: 0,
+      spoolExceptions: 0,
+      freshness: [{ lag_status: "healthy" }],
+      hostParity: [{ harness: "oh-my-pi", parity_status: "healthy" }],
+      hookOtelParity: [
+        {
+          harness: "oh-my-pi",
+          hook_sessions: 0,
+          otel_sessions: 214,
+          matched_sessions: 0,
+          eligible_sessions: 214,
+          parity_rate: 0,
+          parity_applicability: "applicable",
+        },
+      ],
+      unavailable: [],
+    });
+    expect(outageVerdict).toMatchObject({
+      tone: "worsening",
+      label: "Inspect",
+      critical_count: 1,
+    });
+    expect(String(outageVerdict["headline"])).toContain("hook outage");
+
+    // #55: hookOtelParityQuery includes spans for subagent sessions
+    const paritySql = hookOtelParityQuery(withHookRoute());
+    expect(paritySql).toContain("FROM introspection.spans");
+    expect(paritySql).toContain("attrs_string['gen_ai.conversation.id']");
+
+    // #43: windowed sanitization excludes agent_name and bounds to start..end
+    const sent: string[] = [];
+    await sanitizationRows(
+      async (sql) => {
+        sent.push(sql);
+        return [];
+      },
+      { start: "2026-11-26 00:00:00.000", end: "2026-12-10 00:00:00.000" },
+    );
+    expect(sent[0]).toContain("k != 'agent_name'");
+    expect(sent[0]).toContain("WHERE ts >= {start:DateTime64(3, 'UTC')}");
+    expect(sent[0]).toContain("/root([/[:space:];:,\"]|$)'");
+
+    // #56: JEV_DECISIONS exposes unlabelled_prompts and label_coverage_rate
+    const { sql: allSql } = await run();
+    expect(allSql).toContain("AS prompt_logs");
+    expect(allSql).toContain("AS unlabelled_prompts");
+    expect(allSql).toContain("AS label_coverage_rate");
+    expect(allSql).toContain("AS task_label_coverage_rate");
+  });
 });

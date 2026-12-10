@@ -28,6 +28,8 @@ CANONICAL_PACKET_KEYS = {
 CANONICAL_AE19_KEYS = {
     "trend_state",
     "priority_route",
+    "recent_rate",
+    "prior_rate",
     "slope",
     "rate_ratio",
     "wilson_overlap",
@@ -1253,3 +1255,158 @@ def test_bucket_class_inference_uses_canonical_prefix_and_unattributed_rules() -
         assert pkt["bucket_class"] == expected_class
         assert pkt["tier"] == expected_tier
         assert pkt["deterministic_tables"]["applicable"] is expected_applicable
+
+
+def test_theme_builders_subagent_filtering_observed_anchors_and_metric_reconciliation() -> None:
+    tasks = [
+        {
+            "task_id": "root-1",
+            "start_ts": "2026-12-01T10:00:00Z",
+            "harness": "oh-my-pi",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "task_type": "bugfix",
+            "is_subagent": 0,
+            "tool_calls": 10,
+            "explicit_outcome_calls": 5,
+            "failed_tool_calls": 1,
+            "cache_cliff": 1,
+            "corrected_next": 1,
+            "correction_kind_next": "unclassified_correction",
+            "unclassified_correction_next": 1,
+            "friction_target_next": "assistant",
+            "interrupted": 1,
+            "steered": 1,
+            "edited_code": 1,
+            "edited_source_code": 1,
+            "post_edit_vcs_diff": 1,
+            "errored": 1,
+            "cost_usd": 2.0,
+            "input_tokens": 800,
+            "output_tokens": 200,
+        },
+        {
+            "task_id": "root-2",
+            "start_ts": "2026-12-02T10:00:00Z",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "task_type": "bugfix",
+            "is_subagent": 0,
+            "tool_calls": 10,
+            "explicit_outcome_calls": 5,
+            "failed_tool_calls": 0,
+            "cache_cliff": 0,
+            "corrected_next": 1,
+            "correction_kind_next": "wrong_approach",
+            "unclassified_correction_next": 0,
+            "friction_target_next": "environment_or_tooling",
+            "interrupted": 0,
+            "steered": None,
+            "edited_code": 1,
+            "edited_source_code": 0,
+            "post_edit_vcs_diff": 0,
+            "errored": 0,
+            "cost_usd": 2.0,
+            "input_tokens": 800,
+            "output_tokens": 200,
+        },
+        {
+            "task_id": "sub-1",
+            "start_ts": "2026-12-02T11:00:00Z",
+            "harness": "codex_cli_rs",
+            "model": "gpt-5",
+            "effort": "high",
+            "task_type": "bugfix",
+            "is_subagent": 1,
+            "tool_calls": 5,
+            "explicit_outcome_calls": 5,
+            "failed_tool_calls": 5,
+            "cache_cliff": 1,
+            "corrected_next": 1,
+            "friction_target_next": "assistant",
+            "interrupted": 1,
+            "steered": 1,
+        },
+    ]
+    bucket = themes.BucketData(project_bucket="demo-repo", tasks=tasks)
+    pkts = {
+        p["theme_id"]: p
+        for p in themes.build_bucket_theme_packets(
+            bucket, theme_ids=("TH-04", "TH-05", "TH-07", "TH-09", "TH-10", "TH-12")
+        )
+    }
+    # #45: TH-04 uses explicit_outcome_calls (1 / 5 = 0.2 on oh-my-pi, not 1 / 10 = 0.1)
+    th04_strata = {
+        s["harness"]: s for s in pkts["TH-04"]["deterministic_tables"]["stratum_breakdown"]
+    }
+    assert th04_strata["oh-my-pi"]["tool_failure_rate"] == pytest.approx(0.2)
+    # #45: TH-05 excludes is_subagent=1 (2 root tasks, 1 cliff -> 0.5)
+    assert pkts["TH-05"]["deterministic_tables"]["cache_cliffs"]["tasks"] == 2
+    assert pkts["TH-05"]["deterministic_tables"]["cache_cliffs"][
+        "cache_cliff_rate"
+    ] == pytest.approx(0.5)
+    # #38 & #45: TH-07 excludes subagent, uses observed anchors, exposes assistant_correction_rate
+    th07_tables = pkts["TH-07"]["deterministic_tables"]
+    assert th07_tables["v2_label_rates"]["total_tasks"] == 2
+    assert th07_tables["v2_label_rates"]["correction_rate"] == pytest.approx(1.0)
+    assert th07_tables["v2_label_rates"]["assistant_correction_rate"] == pytest.approx(0.5)
+    assert th07_tables["interaction_anchors"]["interrupt_observed_tasks"] == 2
+    assert th07_tables["interaction_anchors"]["interrupted_rate"] == pytest.approx(0.5)
+    assert th07_tables["interaction_anchors"]["steer_observed_tasks"] == 1
+    assert th07_tables["interaction_anchors"]["steered_rate"] == pytest.approx(1.0)
+    # #23: TH-10 uses edited_source_code only (1 task -> 100% diff rate, not 1/2 = 50%)
+    th10_gd = pkts["TH-10"]["deterministic_tables"]["gate_and_diff_hygiene"]
+    assert th10_gd["edit_tasks"] == 1
+    assert th10_gd["post_edit_vcs_diff_rate"] == pytest.approx(1.0)
+    # #3: TH-09 exposes errored_token_share alongside errored_spend_share
+    th09_spend = pkts["TH-09"]["deterministic_tables"]["spend_concentration"]
+    assert th09_spend["errored_spend_share"] == pytest.approx(0.5)
+    assert th09_spend["errored_token_share"] == pytest.approx(0.5)
+    # #3: TH-12 exposes unclassified_correction_rate alongside unattributed_rate
+    th12_attr = pkts["TH-12"]["deterministic_tables"]["attribution_integrity"]
+    assert th12_attr["unattributed_rate"] == pytest.approx(0.0)
+    assert th12_attr["unclassified_correction_rate"] == pytest.approx(0.5)
+
+    # Rollup overlay exposes assistant_correction_rate, errored_token_share, unclassified_corr rate
+    rollup_bucket = themes.BucketData(
+        project_bucket="demo-repo",
+        rollup_rows=[
+            {
+                "date": "2026-08-01",
+                "tasks": 10,
+                "corrected_next_tasks": 4,
+                "corrected_next_den": 10,
+                "v2_followup_labelled_tasks": 10,
+                "v2_assistant_correction_next_tasks": 2,
+                "unclassified_correction_tasks": 1,
+                "interrupted_tasks": 1,
+                "interrupt_observed_tasks": 5,
+                "steered_tasks": 1,
+                "steer_observed_tasks": 2,
+                "cost_usd": 10.0,
+                "errored_cost_usd": 2.5,
+                "input_tokens": 8000,
+                "output_tokens": 2000,
+                "errored_tokens": 3000,
+            }
+        ],
+    )
+    r_pkts = {
+        p["theme_id"]: p
+        for p in themes.build_bucket_theme_packets(
+            rollup_bucket, theme_ids=("TH-07", "TH-09", "TH-12")
+        )
+    }
+    assert r_pkts["TH-07"]["deterministic_tables"]["v2_label_rates"][
+        "assistant_correction_rate"
+    ] == pytest.approx(0.2)
+    assert (
+        r_pkts["TH-07"]["deterministic_tables"]["interaction_anchors"]["steer_observed_tasks"] == 2
+    )
+    assert r_pkts["TH-09"]["deterministic_tables"]["spend_concentration"][
+        "errored_token_share"
+    ] == pytest.approx(0.3)
+    assert r_pkts["TH-12"]["deterministic_tables"]["attribution_integrity"][
+        "unclassified_correction_rate"
+    ] == pytest.approx(0.25)

@@ -349,6 +349,8 @@ def _normalize_ae19_gate(
     return {
         "trend_state": state,
         "priority_route": route,
+        "recent_rate": raw.get("recent_rate"),
+        "prior_rate": raw.get("prior_rate"),
         "slope": raw.get("slope"),
         "rate_ratio": raw.get("rate_ratio"),
         "wilson_overlap": raw.get("wilson_overlap"),
@@ -384,7 +386,7 @@ def _th03_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
 
 
 def _th07_metric_pair(task: Mapping[str, Any]) -> tuple[float, float]:
-    if task.get("corrected_next") is None:
+    if _bool(task.get("is_subagent")) or task.get("corrected_next") is None:
         return (0.0, 0.0)
     return (1.0 if _is_assistant_correction(task) else 0.0, 1.0)
 
@@ -403,7 +405,9 @@ _TASK_METRIC_EXTRACTORS: Final[dict[str, _MetricPairFn]] = {
     "TH-04": lambda t: (
         (0.0, 0.0) if _bool(t.get("is_subagent")) else (float(_int(t.get("errored"))), 1.0)
     ),
-    "TH-05": lambda t: (float(_int(t.get("cache_cliff"))), 1.0),
+    "TH-05": lambda t: (
+        (0.0, 0.0) if _bool(t.get("is_subagent")) else (float(_int(t.get("cache_cliff"))), 1.0)
+    ),
     "TH-06": _th06_metric_pair,
     "TH-07": _th07_metric_pair,
     "TH-09": _th09_metric_pair,

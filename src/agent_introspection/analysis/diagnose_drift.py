@@ -155,11 +155,21 @@ def _drift_metrics_bundle(
         _sql.as_opt_float(rec_calls.get("output_rate")),
         _sql.as_opt_float(base_calls.get("output_rate")),
     )
+    rec_rated = (
+        _sql.as_int(rec_calls["rated_calls"])
+        if rec_calls.get("rated_calls") is not None
+        else _sql.as_int(rec_calls.get("calls"))
+    )
+    base_rated = (
+        _sql.as_int(base_calls["rated_calls"])
+        if base_calls.get("rated_calls") is not None
+        else _sql.as_int(base_calls.get("calls"))
+    )
     sections["operational"]["call_error_rate"] = diagnose_stats.rate_comparison(
         _sql.as_int(rec_calls.get("failed_calls")),
-        _sql.as_int(rec_calls.get("calls")),
+        rec_rated,
         _sql.as_int(base_calls.get("failed_calls")),
-        _sql.as_int(base_calls.get("calls")),
+        base_rated,
     )
     watch_signals: list[dict[str, Any]] = []
     for section, metric, n_key, den_key, adverse in _DRIFT_RATE_SPECS:

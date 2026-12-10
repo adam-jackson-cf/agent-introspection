@@ -166,4 +166,33 @@ describe("refreshers feeding a view", () => {
       ]),
     );
   });
+
+  test("an active refresher that has an exception is still reported failing", () => {
+    const runningRows = [
+      {
+        view: "load_spans",
+        status: "Scheduled",
+        as_of: "2026-09-30 11:59:00",
+        stale: 0,
+      },
+      {
+        view: "refresh_usage_events_history",
+        status: "Running",
+        as_of: "2026-09-30 11:50:00",
+        stale: 1,
+      },
+      {
+        view: "refresh_tool_calls_recent",
+        status: "WaitingForDependencies",
+        as_of: "2026-09-30 11:55:00",
+        stale: 1,
+      },
+    ];
+    expect(asOfFor(runningRows, null)).toEqual({
+      at: "2026-09-30T11:55:00Z",
+      stale: true,
+      historyStale: true,
+      failing: ["refresh_tool_calls_recent", "refresh_usage_events_history"],
+    });
+  });
 });

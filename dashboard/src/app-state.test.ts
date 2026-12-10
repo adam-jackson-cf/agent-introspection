@@ -53,10 +53,12 @@ import {
   loadKindLabel,
   maybe,
   outcomeLabel,
+  ppDelta,
   regimeLabel,
   serviceTierLabel,
   taskTypeLabel,
   TREND_STATE_LABELS,
+  VERIFICATION_LABEL,
   verifyDepthLabel,
   windowModeLabel,
 } from "./format";
@@ -678,5 +680,33 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
         "timeout",
       ),
     ).toBeNull();
+  });
+
+  test("requestUrl skips /api/session for empty params or unknown harness", () => {
+    expect(requestUrl(readLocation("/session", ""), WEEK)).toBeNull();
+    expect(
+      requestUrl(readLocation("/session", "?harness=claude-code"), WEEK),
+    ).toBeNull();
+    expect(
+      requestUrl(
+        readLocation("/session", "?harness=unknown-harness&session=abc"),
+        WEEK,
+      ),
+    ).toBeNull();
+    expect(
+      requestUrl(
+        readLocation("/session", "?harness=claude-code&session=abc"),
+        WEEK,
+      ),
+    ).toBe("/api/session?harness=claude-code&session=abc");
+  });
+
+  test("ppDelta computes consistent 1-decimal percentage-point differences and VERIFICATION_LABEL covers lint/format/test", () => {
+    expect(ppDelta(16.24, 7.49)).toBeCloseTo(8.7, 5);
+    expect(ppDelta(2.06, 24.84)).toBeCloseTo(-22.7, 5);
+    expect(ppDelta(null, 5)).toBeNull();
+    expect(VERIFICATION_LABEL["lint"]).toBe("Lint");
+    expect(VERIFICATION_LABEL["format"]).toBe("Format");
+    expect(VERIFICATION_LABEL["test"]).toBe("Tests");
   });
 });

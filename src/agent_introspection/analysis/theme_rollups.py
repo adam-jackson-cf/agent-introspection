@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from agent_introspection import facts
-from agent_introspection.analysis import _sql, themes
+from agent_introspection.analysis import _sql, themes, trends
 from agent_introspection.analysis.theme_drift import _row_day
 from agent_introspection.analysis.theme_queries import (
     _bucket_class_clause,
@@ -54,9 +54,12 @@ def _uses_longitudinal_rollups(
     observation_date: dt.date,
     *,
     trend_lookback_days: int = _MIN_TREND_LOOKBACK_DAYS,
+    window_mode: str = "calendar",
     today: dt.date | None = None,
 ) -> bool:
     if _range_exceeds_snapshot_window(spec, observation_date, today=today):
+        return True
+    if window_mode == "active_days" and not spec.since:
         return True
     return not spec.since and spec.days < max(trend_lookback_days, _MIN_TREND_LOOKBACK_DAYS)
 
@@ -65,6 +68,7 @@ def _rollup_date_clauses(
     spec: _ThemeFilterSpec,
     *,
     lookback_days: int | None = None,
+    unbounded_lookback: bool = False,
     column: str = "date",
 ) -> list[str]:
     span = max(spec.days, lookback_days) if lookback_days is not None else spec.days
@@ -76,12 +80,14 @@ def _rollup_date_clauses(
         if spec.until:
             lit = facts.sql_string(spec.until)
             clauses.append(f"{column} <= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))")
-            if not spec.since:
+            if not spec.since and not unbounded_lookback:
                 clauses.append(
                     f"{column} >= toDate(parseDateTime64BestEffort({lit}, 6, 'UTC'))"
                     f" - INTERVAL {span} DAY"
                 )
         return clauses
+    if unbounded_lookback:
+        return [f"{column} <= toDate(now(), 'UTC')"]
     return [f"{column} >= toDate(now(), 'UTC') - INTERVAL {span} DAY"]
 
 
@@ -105,6 +111,7 @@ _ROLLUP_SUM_COLUMNS = (
     "proactive_gap_next_den",
     "assistant_correction_next_tasks",
     "v2_labelled_tasks",
+    "unclassified_correction_tasks",
     "v2_followup_labelled_tasks",
     "v2_assistant_correction_next_tasks",
     "tool_calls",
@@ -156,9 +163,15 @@ def _theme_rollup_rows_sql(
     bucket: str,
     *,
     lookback_days: int | None = None,
+    unbounded_lookback: bool = False,
 ) -> str:
     clauses = [
-        *_rollup_date_clauses(spec, lookback_days=lookback_days, column="r.date"),
+        *_rollup_date_clauses(
+            spec,
+            lookback_days=lookback_days,
+            unbounded_lookback=unbounded_lookback,
+            column="r.date",
+        ),
         _harness_clause(spec, "r."),
         facts.rollup_non_empty_predicate("r."),
     ]
@@ -194,6 +207,7 @@ def _theme_rollup_rows(
     bucket: str,
     *,
     lookback_days: int | None = None,
+    unbounded_lookback: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
     if spec.hygiene and spec.hygiene not in _ROLLUP_SUPPORTED_HYGIENE_MODES:
         caveat = {
@@ -207,7 +221,13 @@ def _theme_rollup_rows(
         return {}, [caveat]
     try:
         rows = _sql.query_rows(
-            run, _theme_rollup_rows_sql(spec, bucket, lookback_days=lookback_days)
+            run,
+            _theme_rollup_rows_sql(
+                spec,
+                bucket,
+                lookback_days=lookback_days,
+                unbounded_lookback=unbounded_lookback,
+            ),
         )
     except (facts.FactsError, OSError, RuntimeError) as exc:
         caveat = {
@@ -278,6 +298,7 @@ def _aggregate_rollups_by_day(
         "corrected_next_den",
         "assistant_friction_next_tasks",
         "v2_labelled_tasks",
+        "unclassified_correction_tasks",
         "v2_followup_labelled_tasks",
         "v2_assistant_correction_next_tasks",
         "tool_calls",
@@ -298,7 +319,7 @@ def _aggregate_rollups_by_day(
     float_fields = ("cost_usd", "subagent_cost_usd", "errored_cost_usd")
     by_day: dict[str, dict[str, float]] = {}
     for row in rollup_rows:
-        day = str(row.get("date") or "")[:10]
+        day = str(row.get("date") or row.get("day") or "")[:10]
         if len(day) != 10:
             continue
         acc = by_day.setdefault(
@@ -471,3 +492,264 @@ def _merge_regime_markers(
         key=lambda m: (str(m.get("date", "")), str(m.get("kind", "")), str(m.get("label", "")))
     )
     return merged
+
+
+_PORTFOLIO_THEME_META: tuple[tuple[str, str, str, bool], ...] = (
+    ("TH-01", "abandoned_red_verify_rate", "tasks", False),
+    ("TH-02", "ignored_instruction_rate", "tasks", False),
+    ("TH-03", "tool_failure_rate", "calls", False),
+    ("TH-04", "errored_task_rate", "tasks", False),
+    ("TH-05", "cache_cliff_rate", "tasks", False),
+    ("TH-06", "delegated_error_rate", "tasks", False),
+    ("TH-07", "assistant_correction_rate", "tasks", False),
+    ("TH-09", "errored_token_share", "tokens", True),
+    ("TH-10", "gate_bypass_rate", "tasks", False),
+    ("TH-11", "env_friction_rate", "tasks", False),
+    ("TH-12", "unclassified_correction_rate", "tasks", False),
+)
+_POCKET_MIN_DEN = 10
+
+
+def _th07_portfolio_pair(d: Mapping[str, float]) -> tuple[float, float, int]:
+    if d["v2_followup_labelled_tasks"] > 0.0:
+        den = d["v2_followup_labelled_tasks"]
+        return (d["v2_assistant_correction_next_tasks"], den, round(den))
+    den = d["corrected_next_den"]
+    return (d["assistant_correction_next_tasks"], den, round(den))
+
+
+def _th09_portfolio_pair(d: Mapping[str, float]) -> tuple[float, float, int]:
+    tot_tok = d["input_tokens"] + d["output_tokens"]
+    tasks_n = round(d["tasks"])
+    if tot_tok > 0.0:
+        return (d["errored_tokens"], tot_tok, tasks_n)
+    return (d["errored_cost_usd"], d["cost_usd"], tasks_n)
+
+
+def _portfolio_theme_pair(d: Mapping[str, float], theme_id: str) -> tuple[float, float, int]:
+    tasks_n = round(d["tasks"])
+    pairs: dict[str, tuple[float, float, int]] = {
+        "TH-01": (d["abandoned_red_verify_tasks"], d["tasks"], tasks_n),
+        "TH-02": (
+            d["ignored_instruction_tasks"],
+            d["corrected_next_den"],
+            round(d["corrected_next_den"]),
+        ),
+        "TH-03": (d["failed_tool_calls"], d["explicit_outcome_calls"], tasks_n),
+        "TH-04": (d["errored_tasks"], d["tasks"], tasks_n),
+        "TH-05": (d["cache_cliff_tasks"], d["tasks"], tasks_n),
+        "TH-06": (
+            d["delegated_errored_tasks"],
+            d["delegated_tasks"],
+            round(d["delegated_tasks"]),
+        ),
+        "TH-07": _th07_portfolio_pair(d),
+        "TH-09": _th09_portfolio_pair(d),
+        "TH-10": (d["gate_bypass_tasks"], d["tasks"], tasks_n),
+        "TH-11": (d["env_failure_tasks"], d["tasks"], tasks_n),
+        "TH-12": (
+            d["unclassified_correction_tasks"],
+            d["corrected_next_tasks"],
+            round(d["corrected_next_tasks"]),
+        ),
+    }
+    return pairs[theme_id]
+
+
+def _bucket_pocket_summary(
+    by_bucket: Mapping[str, Mapping[str, float]],
+    theme_id: str,
+    den_unit: str,
+    min_den: int,
+) -> dict[str, Any]:
+    qualified: list[tuple[str, float, float]] = []
+    for bucket_name, totals in by_bucket.items():
+        if not bucket_name:
+            continue
+        num, den, tasks_n = _portfolio_theme_pair(totals, theme_id)
+        if den <= 0.0:
+            continue
+        ok = (tasks_n >= min_den) if den_unit == "tokens" else (den >= min_den)
+        if ok:
+            qualified.append((bucket_name, num / den, den))
+    if not qualified:
+        return {
+            "qualifying_projects": 0,
+            "best_bucket": None,
+            "best_rate": None,
+            "worst_bucket": None,
+            "worst_rate": None,
+            "spread_pp": None,
+        }
+    best = min(qualified, key=lambda x: (x[1], -x[2], x[0]))
+    if len(qualified) == 1:
+        return {
+            "qualifying_projects": 1,
+            "best_bucket": best[0],
+            "best_rate": round(best[1], 6),
+            "worst_bucket": None,
+            "worst_rate": None,
+            "spread_pp": 0.0,
+        }
+    worst = min(qualified, key=lambda x: (-x[1], -x[2], x[0]))
+    if worst[1] <= best[1]:
+        return {
+            "qualifying_projects": len(qualified),
+            "best_bucket": best[0],
+            "best_rate": round(best[1], 6),
+            "worst_bucket": None,
+            "worst_rate": None,
+            "spread_pp": 0.0,
+        }
+    return {
+        "qualifying_projects": len(qualified),
+        "best_bucket": best[0],
+        "best_rate": round(best[1], 6),
+        "worst_bucket": worst[0],
+        "worst_rate": round(worst[1], 6),
+        "spread_pp": round(100.0 * (worst[1] - best[1]), 2),
+    }
+
+
+def _aggregate_rollups_by_bucket(
+    rollup_rows: Sequence[Mapping[str, Any]],
+    *,
+    start_iso: str,
+    end_iso: str,
+) -> dict[str, dict[str, float]]:
+    scoped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rollup_rows:
+        day = str(row.get("date") or row.get("day") or "")[:10]
+        if len(day) != 10 or not (start_iso <= day <= end_iso):
+            continue
+        bname = str(row.get("project_bucket") or "").strip()
+        if bname:
+            scoped[bname].append(row)
+    totals_by_bucket: dict[str, dict[str, float]] = {}
+    for bname, rows in scoped.items():
+        by_day = _aggregate_rollups_by_day(rows)
+        merged: dict[str, float] = defaultdict(float)
+        for day_vals in by_day.values():
+            for key, val in day_vals.items():
+                merged[key] += val
+        totals_by_bucket[bname] = dict(merged)
+    return totals_by_bucket
+
+
+def _portfolio_daily_points(
+    by_day: Mapping[str, Mapping[str, float]],
+    theme_id: str,
+    *,
+    continuous: bool,
+) -> list[dict[str, Any]]:
+    points: list[dict[str, Any]] = []
+    for day, d in sorted(by_day.items()):
+        num, den, tasks_n = _portfolio_theme_pair(d, theme_id)
+        if den <= 0.0:
+            continue
+        pt: dict[str, Any] = {
+            "date": day,
+            "numerator": num,
+            "denominator": den,
+            "tasks": tasks_n,
+        }
+        if continuous:
+            pt["weight_kind"] = "continuous"
+        points.append(pt)
+    return points
+
+
+def _attach_portfolio_extras(
+    entry: dict[str, Any],
+    theme_id: str,
+    pocket_totals: Mapping[str, float],
+) -> None:
+    if theme_id == "TH-09":
+        tot_usd = pocket_totals.get("cost_usd", 0.0)
+        entry["errored_spend_share"] = (
+            round(pocket_totals.get("errored_cost_usd", 0.0) / tot_usd, 6)
+            if tot_usd > 0.0
+            else None
+        )
+    elif theme_id == "TH-12":
+        tot_tasks = pocket_totals.get("tasks", 0.0)
+        entry["unattributed_rate"] = (
+            round(pocket_totals.get("_unattributed_tasks", 0.0) / tot_tasks, 6)
+            if tot_tasks > 0.0
+            else None
+        )
+
+
+def _portfolio_theme_entry(
+    theme_meta: tuple[str, str, str, bool],
+    by_day: Mapping[str, Mapping[str, float]],
+    by_bucket: Mapping[str, Mapping[str, float]],
+    pocket_totals: Mapping[str, float],
+    options: tuple[str, int, int, dt.date, int],
+) -> dict[str, Any]:
+    theme_id, metric, den_unit, continuous = theme_meta
+    window_mode, recent_days, prior_days, end_day, min_pocket_den = options
+    points = _portfolio_daily_points(by_day, theme_id, continuous=continuous)
+    gate = trends.classify_trend(
+        points,
+        metric_kind="rate",
+        weight_kind="continuous" if continuous else "counts",
+        lower_is_better=True,
+        window_mode=window_mode,
+        recent_days=recent_days,
+        prior_days=prior_days,
+        as_of=end_day,
+    )
+    recent_win, _ = (
+        trends.select_active_day_windows
+        if window_mode == "active_days"
+        else trends._select_calendar_windows
+    )(points, recent_days=recent_days, prior_days=prior_days, as_of=end_day)
+    entry: dict[str, Any] = {
+        "theme_id": theme_id,
+        "title": themes.THEME_REGISTRY[theme_id].title,
+        "metric": metric,
+        "den_unit": den_unit,
+        "state": gate["trend_state"],
+        "priority_route": gate["priority_route"],
+        "recent_rate": gate["recent_rate"],
+        "prior_rate": gate["prior_rate"],
+        "rate_ratio": gate["rate_ratio"],
+        "recent_tasks": sum(int(pt["tasks"]) for pt in recent_win),
+        "recent_den": round(sum(float(pt["denominator"]) for pt in recent_win), 4),
+        "active_days": gate["active_days"],
+        "total_tasks": gate["total_tasks"],
+        **_bucket_pocket_summary(by_bucket, theme_id, den_unit, min_pocket_den),
+    }
+    _attach_portfolio_extras(entry, theme_id, pocket_totals)
+    return entry
+
+
+def compute_portfolio_theme_health(  # noqa: PLR0913
+    rollup_rows: Sequence[Mapping[str, Any]],
+    *,
+    pocket_days: int = 14,
+    window_mode: str = "calendar",
+    recent_days: int = trends.DEFAULT_RECENT_DAYS,
+    prior_days: int = trends.DEFAULT_PRIOR_DAYS,
+    as_of: dt.date | None = None,
+    min_pocket_den: int = _POCKET_MIN_DEN,
+) -> list[dict[str, Any]]:
+    """Compute portfolio-wide TH-01..TH-12 health trends and Best/Worst project pockets."""
+    end_day = as_of or dt.datetime.now(dt.UTC).date()
+    by_day = _aggregate_rollups_by_day(rollup_rows)
+    pocket_start = (end_day - dt.timedelta(days=max(1, pocket_days) - 1)).isoformat()
+    by_bucket = _aggregate_rollups_by_bucket(
+        rollup_rows, start_iso=pocket_start, end_iso=end_day.isoformat()
+    )
+    pocket_totals: dict[str, float] = defaultdict(float)
+    for bname, vals in by_bucket.items():
+        if bname == "unattributed":
+            pocket_totals["_unattributed_tasks"] += vals.get("tasks", 0.0)
+        for key, val in vals.items():
+            pocket_totals[key] += val
+    options = (window_mode, recent_days, prior_days, end_day, min_pocket_den)
+    return [
+        _portfolio_theme_entry(meta, by_day, by_bucket, pocket_totals, options)
+        for meta in _PORTFOLIO_THEME_META
+    ]

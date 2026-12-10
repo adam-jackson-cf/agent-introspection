@@ -54,6 +54,10 @@ describe("ClickHouse client", () => {
       await ok("SELECT {harness:String}", { harness: "codex_exec" }),
     ).toEqual([{ n: 1 }]);
     expect(url).toContain("readonly=2");
+    expect(url).toContain("max_threads=2");
+    expect(url).toContain("max_bytes_before_external_group_by=1500000000");
+    expect(url).toContain("max_bytes_before_external_sort=1500000000");
+    expect(url).toContain("optimize_aggregation_in_order=1");
     expect(url).toContain("param_harness=codex_exec");
     const failing = clickhouse(
       "http://localhost:8123",
@@ -132,6 +136,23 @@ describe("ClickHouse credentials", () => {
     ])
       await clickhouse(local, fetchFn, credentials)("SELECT 1");
     expect(called).toBe(true);
+  });
+
+  test("retries once on transient ECONNRESET socket close and succeeds", async () => {
+    let attempts = 0;
+    const query = clickhouse("http://127.0.0.1:8123", async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        const err = new Error(
+          "ECONNRESET: The socket connection was closed unexpectedly.",
+        );
+        throw err;
+      }
+      return new Response(JSON.stringify({ data: [{ ok: 1 }] }));
+    });
+    const rows = await query("SELECT 1");
+    expect(attempts).toBe(2);
+    expect(rows).toEqual([{ ok: 1 }]);
   });
 });
 

@@ -478,4 +478,65 @@ describe("AE-19 classifyTrend parity", () => {
     );
     expect(row).not.toHaveProperty("_ae19_delegated_error_rate_num");
   });
+
+  test("#7: insufficient_history overview trends null out one-sided failure rates and TH-03 explicit calls are not task-clamped", () => {
+    const originMs = Date.parse("2026-09-12T00:00:00.000Z");
+    const dates = Array.from({ length: 5 }, (_, i) =>
+      new Date(originMs + i * DAY_MS).toISOString().slice(0, 10),
+    );
+    const out = applyAe19ToViewData(
+      "overview",
+      {
+        trends: [
+          {
+            project_bucket: "agent-rails",
+            bucket_class: "code_repo",
+            tasks: 12,
+            recent_tasks: 12,
+            prior_tasks: 0,
+            active_days: 5,
+            recent_failure_rate: 3.6,
+            prior_failure_rate: null,
+            rate_ratio: null,
+            trend_state: "insufficient_history",
+            _ae19_dates: dates,
+            _ae19_tasks: [3, 2, 3, 2, 2],
+            _ae19_num: [1, 0, 1, 0, 0],
+            _ae19_den: [10, 10, 15, 10, 10],
+          },
+        ],
+        theme_health: [
+          {
+            view: "tools",
+            theme_id: "TH-03",
+            metric: "tool_failure_rate",
+            den_unit: "explicit calls",
+            tasks: 2800,
+            active_days: 56,
+            trend_state: "insufficient_history",
+            _ae19_dates: Array.from({ length: 56 }, (_, i) =>
+              new Date(Date.parse("2026-08-01T00:00:00.000Z") + i * DAY_MS)
+                .toISOString()
+                .slice(0, 10),
+            ),
+            _ae19_tasks: Array.from({ length: 56 }, () => 50),
+            _ae19_num: Array.from({ length: 56 }, () => 1),
+            _ae19_den: Array.from({ length: 56 }, () => 5),
+          },
+        ],
+      },
+      "calendar",
+      "2026-09-26T00:00:00.000Z",
+    );
+    expect(out["trends"]?.[0]).toMatchObject({
+      trend_state: "insufficient_history",
+      recent_failure_rate: null,
+      prior_failure_rate: null,
+      rate_ratio: null,
+    });
+    expect(out["theme_health"]?.[0]).toMatchObject({
+      theme_id: "TH-03",
+      tasks: 2800,
+    });
+  });
 });

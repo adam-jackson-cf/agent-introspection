@@ -76,6 +76,14 @@ def _bucket_class_clauses(
         elif expanded:
             vals = ", ".join(facts.sql_string(cls) for cls in expanded)
             clauses.append(f"{alias}bucket_class IN ({vals})")
+    if (
+        require_clean_interactive
+        and not spec.bucket
+        and not spec.include_all_classes
+        and not spec.include_unattributed
+        and spec.bucket_class in (None, "", "code_generation", "prose_generation")
+    ):
+        clauses.append(f"{alias}is_clean_interactive = 1")
     if not spec.bucket and not spec.bucket_class and not spec.include_all_classes:
         if spec.include_unattributed:
             excluded = ", ".join(
@@ -85,8 +93,6 @@ def _bucket_class_clauses(
             )
             clauses.append(f"{alias}bucket_class NOT IN ({excluded})")
         else:
-            if require_clean_interactive:
-                clauses.append(f"{alias}is_clean_interactive = 1")
             excluded = ", ".join(
                 facts.sql_string(cls) for cls in _sql.NON_INTERACTIVE_BUCKET_CLASSES
             )

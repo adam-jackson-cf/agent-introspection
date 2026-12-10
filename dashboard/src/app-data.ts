@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  FacetsResponse,
-  Filters,
-  Registry,
-  SessionResponse,
-  ViewResponse,
+import {
+  isHarness,
+  type FacetsResponse,
+  type Filters,
+  type Registry,
+  type SessionResponse,
+  type ViewResponse,
 } from "./contracts";
 import {
   apiQuery,
@@ -53,9 +54,12 @@ export const requestUrl = (
     return `/api/view?view=${location.view.id}&${query}`;
   }
   if (location.kind === "session") {
+    const harness = location.harness.trim();
+    const session = location.session.trim();
+    if (!harness || !session || !isHarness(harness)) return null;
     const query = new URLSearchParams({
-      harness: location.harness,
-      session: location.session,
+      harness,
+      session,
     });
     if (refresh) query.set("refresh", "1");
     return `/api/session?${query}`;

@@ -1,0 +1,253 @@
+{
+  "app_name": "Agent Introspection Dashboard",
+  "base_url": "http://127.0.0.1:4175",
+  "personas": [
+    {
+      "id": "alex",
+      "name": "Alex",
+      "role": "Engineering Lead",
+      "knowledge_level": "Strong engineering delivery and team-quality instinct; low observability, ClickHouse, and AI-telemetry fluency.",
+      "blind_spots": [
+        "Does not know what harnesses, cache cliffs, compactions, AE-19, Jev, TTFT, policy denials, spool, or OTel mean unless the UI explains them clearly",
+        "Does not know how the underlying telemetry or facts store is structured"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Walk into the dashboard Monday morning: figure out which 1-2 engineering quality issues are getting worse across our repos, find a repo doing well whose practice we should consider copying, and draft a concise brief to hand to an agent for deeper CLI diagnosis.",
+          "done_when": "Has named 1-2 worsening issues, 1 exemplar repo, and drafted a concrete 2-3 bullet brief for an agent."
+        },
+        {
+          "id": "T2",
+          "question": "Understand where our AI token spend is actually going and whether anything looks wasteful or worth investigating.",
+          "done_when": "Can explain the biggest spend driver(s) in plain English and state what to investigate next."
+        }
+      ]
+    },
+    {
+      "id": "sam",
+      "name": "Sam",
+      "role": "Staff Engineer & Daily Agent Builder",
+      "knowledge_level": "High coding-agent fluency (uses Claude Code, Codex, and Antigravity daily; understands prompts, skills, tool calls, verification, and context windows); low knowledge of this dashboard's internal SQL schema or rollups.",
+      "blind_spots": [
+        "Does not know how prompt labels, 14d vs. 42d trend gates, bucket classes, or 90-day snapshot horizons work internally unless explained on screen"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Investigate what is driving user corrections or tool failures on the busiest repos, and check whether prompt caching or model/effort choices are dragging performance.",
+          "done_when": "Has identified concrete friction, tool, cache, or model bottlenecks and compared at least two repos or harnesses."
+        },
+        {
+          "id": "T2",
+          "question": "Find a real high-cost or high-friction session and inspect what actually went wrong during that session.",
+          "done_when": "Has drilled into an individual session and identified the specific turns, errors, or token spikes responsible."
+        }
+      ]
+    },
+    {
+      "id": "jordan",
+      "name": "Jordan",
+      "role": "Platform / Observability Maintainer",
+      "knowledge_level": "High telemetry and pipeline reliability fluency (understands OTel, hooks, loaders, freshness lag, and coverage matrices); new to this dashboard's exact layout.",
+      "blind_spots": [
+        "Does not know which signals are intentionally excluded or which harnesses lack specific capture routes unless the UI clarifies it"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Assess whether telemetry ingestion is healthy and complete across every agent harness, separating real gaps or mismatches from intentional exclusions, and identify where to investigate first.",
+          "done_when": "Has determined overall pipeline health, separated real gaps/mismatches from intentional N/A exclusions, and named the first maintenance action."
+        }
+      ]
+    },
+    {
+      "id": "priya",
+      "name": "Priya",
+      "role": "QA & Release Manager",
+      "knowledge_level": "High CI, testing, and pre-commit quality-gate discipline (knows all projects already ship pre-commit quality gate verifiers); low AI-telemetry and SQL fluency.",
+      "blind_spots": [
+        "Does not know what harness-specific hook events, AE-19, Jev, cache cliffs, or internal rollup schemas mean unless explained on screen"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Knowing that all our projects have pre-commit quality gate verifiers, check whether agents are actually running them or bypassing them, and find out what those verification/gate checks are costing us.",
+          "done_when": "Has assessed verification/gate compliance and bypass rates across repos/harnesses and quantified (or noted any gap in quantifying) the cost of pre-commit and verification gates."
+        },
+        {
+          "id": "T2",
+          "question": "Identify whether there are other workflow events or failure points (such as post-edit checks, lifecycle hooks, abandoned failing checks, or repeated error loops) where adding checks could work in tandem with or instead of pre-commit gates to lower failure rates.",
+          "done_when": "Has recommended concrete candidate workflow events/check points backed by observed dashboard evidence (or flagged what evidence was missing)."
+        }
+      ]
+    },
+    {
+      "id": "marcus",
+      "name": "Marcus",
+      "role": "Developer Experience (DX) & Agent-Config Maintainer",
+      "knowledge_level": "High coding-agent configuration fluency (authors AGENTS.md, skills, slash commands, and hooks); moderate observability fluency.",
+      "blind_spots": [
+        "Does not know how instruction-load attribution, context character counts, or prompt-label classification work internally unless the UI explains them"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Audit whether teams' AGENTS.md files and skills are actually being loaded and followed — or ignored while burning context — and compare which repos get the best instruction compliance per load.",
+          "done_when": "Has identified top loaded instruction/skill targets, compared compliance across repos/harnesses, and named concrete instruction or skill improvements."
+        }
+      ]
+    },
+    {
+      "id": "elena",
+      "name": "Elena",
+      "role": "FinOps / Engineering Budget Analyst",
+      "knowledge_level": "High cost-modeling, unit-economics, and budget-forecasting skill; very low AI-coding-agent and OTel fluency.",
+      "blind_spots": [
+        "Does not know what cache cliffs, compactions, subagents, harnesses, 5m/1h TTL writes, or snapshot horizons mean unless explained clearly in plain English"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Prepare a monthly AI spend review: track how total spend and unit cost per clean task evolved across 7d, 30d, 90d, and 180d, isolate the biggest cost-multiplying behaviors and outlier sessions, and recommend levers to cut spend without hurting delivery.",
+          "done_when": "Has compared trends across multiple timeframes (7d through 180d), named the top spend multipliers and outlier repos/sessions, and noted any missing cost/USD visibility."
+        }
+      ]
+    },
+    {
+      "id": "devon",
+      "name": "Devon",
+      "role": "Senior IC (Repo & Portfolio Explorer)",
+      "knowledge_level": "Moderate daily coding-agent user (uses one harness day-to-day); zero knowledge of telemetry internals or portfolio aggregation rules.",
+      "blind_spots": [
+        "Does not know what bucket classes, unattributed work, active vs. calendar window modes, or 14d vs. 42d gates mean unless the filter and Overview UI explain them clearly"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Explore the global filter controls across multiple angles on the Overview page — slicing by individual repos, project categories/classes, harnesses, and time/window modes — to build up different high-level views of your repo vs. peers and capture the main takeaways.",
+          "done_when": "Has tested at least 3 distinct filter combinations on Overview, compared one primary repo against broader portfolio slices, and listed concrete takeaways."
+        },
+        {
+          "id": "T2",
+          "question": "Pick the most compelling finding from your Overview filtering and follow it into deeper views or a real session to note what you would investigate further.",
+          "done_when": "Has followed at least one Overview finding into a deeper view/session and summarized concrete next investigation steps."
+        }
+      ]
+    },
+    {
+      "id": "tariq",
+      "name": "Tariq",
+      "role": "Security, Governance & Compliance Officer",
+      "knowledge_level": "High security, audit-trail, PII/path-leakage, and policy-governance fluency; low coding-agent internals fluency.",
+      "blind_spots": [
+        "Does not know which harnesses support sandbox policies, approval logs, or lifecycle hooks unless explicitly clarified in the UI"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Run a quarterly compliance audit: check whether sensitive paths or secrets are leaking into stored telemetry, check whether agents are bypassing gates or hitting policy/sandbox denials, and assess audit-trail completeness across harnesses.",
+          "done_when": "Has reviewed sanitization violations, gate bypasses, permission decisions, and policy denials, and identified where audit coverage is complete vs. missing."
+        }
+      ]
+    },
+    {
+      "id": "hannah",
+      "name": "Hannah",
+      "role": "AI Model & Tooling Evaluator",
+      "knowledge_level": "High LLM evaluation fluency (understands reasoning effort, TTFT, token throughput, provider retries, and multi-agent delegation); new to this dashboard.",
+      "blind_spots": [
+        "Does not know how structural clean share, delegation topology, or harness-specific timing caveats work in this app unless explained on screen"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Determine which model + reasoning-effort tier and harness deliver the best balance of reliability, latency (TTFT/duration), throughput, and token efficiency — and check whether subagent delegation or provider disconnects/retries are causing hidden drag.",
+          "done_when": "Has compared at least two models/effort tiers across reliability, latency/throughput, and delegation/retries, and stated a clear recommendation or data caveat."
+        }
+      ]
+    },
+    {
+      "id": "leo",
+      "name": "Leo",
+      "role": "Local Dev-Environment & MCP Integrator",
+      "knowledge_level": "High CLI, shell, MCP server, and local-host environment fluency; low prompt-labelling and statistical analytics fluency.",
+      "blind_spots": [
+        "Does not know how prompt labels, friction regimes, or AE-19 trend gating work unless explained on screen"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Developers report flaky MCP servers and shell errors on certain machines: diagnose which specific tools, MCP servers, recurring error signatures, repeated call loops, and hosts are driving failures and recovery drag, and spot-check failing calls in a real session.",
+          "done_when": "Has identified top failing tools/MCP servers, recurring signatures or call loops, host-level differences, and inspected concrete failing tool calls."
+        }
+      ]
+    },
+    {
+      "id": "nina",
+      "name": "Nina",
+      "role": "VP of Engineering (Cold-Start Executive)",
+      "knowledge_level": "Strong strategic software-organization leader; minimal hands-on coding-agent or observability fluency (first time ever opening this dashboard).",
+      "blind_spots": [
+        "Does not know virtually any AI-agent or telemetry jargon (harnesses, cache cliffs, compactions, OTel, Jev, TTFT, bucket classes, active vs. calendar, AE-19) unless immediately explained in plain English"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "You have 5 minutes before a leadership meeting: determine whether AI coding-agent quality is trending better or worse over the last 30 days, see how wide the gap is between top and bottom repos, and decide whether the numbers are clear and trustworthy enough to present.",
+          "done_when": "Has checked 30d quality direction and repo spread, used any available explainers/glossary to decode unfamiliar terms, and judged presentation readiness."
+        }
+      ]
+    },
+    {
+      "id": "omar",
+      "name": "Omar",
+      "role": "Cross-Harness Migration Lead",
+      "knowledge_level": "High multi-harness engineering fluency (actively evaluating Claude Code, Codex, Antigravity CLI, and Oh-My-Pi for standardization); moderate analytics fluency.",
+      "blind_spots": [
+        "Does not know which harnesses omit specific telemetry signals (e.g. exit codes, cache writes, steers, durations) or how capture coverage differs unless the UI makes it clear"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Compare Claude Code, Antigravity CLI, Codex, and Oh-My-Pi head-to-head on reliability, friction, caching, and verification — checking both calendar and active window modes so lower-volume harnesses aren't misread.",
+          "done_when": "Has compared at least 3 harnesses across multiple dimensions and checked calendar vs. active window behavior."
+        },
+        {
+          "id": "T2",
+          "question": "Assess how confident you can actually be in the data you found before making a migration recommendation — checking sample sizes, telemetry blind spots, unemitted signals, capture routes, and pipeline parity.",
+          "done_when": "Has evaluated data confidence across harnesses, separated real performance differences from measurement blind spots, and stated what caveats qualify the migration decision."
+        }
+      ]
+    },
+    {
+      "id": "chloe",
+      "name": "Chloe",
+      "role": "Data Scientist / Prompt-Classifier Auditor",
+      "knowledge_level": "High statistics, LLM-as-a-judge evaluation, and data-quality fluency (cares deeply about sample sizes, denominator shifts, rubric drift, and historical horizons); new to this dashboard.",
+      "blind_spots": [
+        "Does not know the app's exact trend-gate thresholds, 90-day snapshot cutoff, or prompt-classifier pipeline unless the UI discloses them"
+      ],
+      "start_url": "http://127.0.0.1:4175/overview",
+      "tasks": [
+        {
+          "id": "T1",
+          "question": "Audit whether the dashboard's trend badges (Spike, Improving, Stable) and prompt-classified friction metrics are statistically trustworthy across 14d, 90d, and 180d, inspect the prompt classifier's rubric consistency and coverage, and spot-check raw User signals and Usage & models inside a real session.",
+          "done_when": "Has tested 14d/90d/180d transitions, audited prompt-classifier coverage and rubric stability, and inspected raw session User signals and Usage & models."
+        }
+      ]
+    }
+  ]
+}

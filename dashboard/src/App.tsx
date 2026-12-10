@@ -5,6 +5,7 @@ import { isPlainClick } from "./components";
 import {
   CoverageNotice,
   FilterBar,
+  LiveStatus,
   LoadingSkeleton,
   Notices,
   PageBody,
@@ -66,7 +67,9 @@ const stageHasSidebar = (stage: ReturnType<typeof stageOfLocation>): boolean =>
 
 const topbarTitle = (location: Location, fallback: string): string =>
   location.kind === "view" && !location.detail
-    ? (location.view.navTitle ?? location.view.title)
+    ? location.view.id === "overview"
+      ? location.view.title
+      : (location.view.navTitle ?? location.view.title)
     : fallback;
 
 const currentReturnPath = (location: Location): ViewPath | undefined => {
@@ -190,6 +193,11 @@ export function buildViewHref(
   return `/${id}?${query}${separator}state=${encodeURIComponent(preservedState)}`;
 }
 
+const shellClasses = (showSidebar: boolean) => ({
+  app: showSidebar ? "app" : "app no-sidebar",
+  shell: showSidebar ? "app-shell has-sidebar" : "app-shell",
+});
+
 export default function App() {
   const { location, filters, navigate } = useRouting();
   const activeFilters = effectiveViewFilters(location, filters);
@@ -291,71 +299,82 @@ export default function App() {
     navigate,
   );
 
+  const filterBar =
+    location.kind === "view" ? (
+      <FilterBar
+        viewId={location.view.id}
+        filters={activeFilters}
+        harnesses={harnesses}
+        facets={data.facets}
+        facetsError={data.facetsError}
+        custom={custom}
+        setCustom={setCustom}
+        setRange={setRange}
+        change={change}
+      />
+    ) : null;
+  const liveStatus = (
+    <LiveStatus
+      loading={data.loading}
+      elapsedSeconds={data.elapsedSeconds}
+      failure={data.failure}
+      viewResponse={viewResponse}
+      sessionResponse={sessionResponse}
+    />
+  );
+
+  const cls = shellClasses(showSidebar);
   return (
-    <div className={showSidebar ? "app" : "app no-sidebar"}>
+    <div className={cls.app}>
       <a className="skip" href="#content">
         Skip to content
       </a>
-      {showSidebar && <Sidebar nav={nav} />}
-      <main className="main">
-        <Topbar
-          stageTitle={stage.title}
-          title={topbarTitle(location, title)}
-          showBrand={!showSidebar}
-          showMobileNav={showSidebar}
-          parent={parent}
-          stages={stages}
-          nav={nav}
-          onRefresh={refresh}
-        />
-        <div id="content" className="content" tabIndex={-1}>
-          <PageHead
-            location={location}
-            title={title}
-            heading={heading}
-            loading={data.loading}
-            elapsedSeconds={data.elapsedSeconds}
-            failure={data.failure}
-            viewResponse={viewResponse}
-            sessionResponse={sessionResponse}
-            titleAction={titleAction}
-          />
-          {location.kind === "view" && (
-            <FilterBar
-              viewId={location.view.id}
-              filters={activeFilters}
-              harnesses={harnesses}
-              facets={data.facets}
-              facetsError={data.facetsError}
-              custom={custom}
-              setCustom={setCustom}
-              setRange={setRange}
-              change={change}
-            />
-          )}
-          <Notices
-            location={location}
-            failure={data.failure}
-            onRetry={refresh}
-          />
-          <PartialNotice response={viewResponse} />
-          <CoverageNotice response={viewResponse} />
-          <RangeNotice response={viewResponse} />
-          <div className={data.lastGoodView ? "stale-data" : undefined}>
-            <PageBody
+      <Topbar
+        stageTitle={stage.title}
+        title={topbarTitle(location, title)}
+        showBrand
+        showMobileNav={showSidebar}
+        parent={parent}
+        stages={stages}
+        nav={nav}
+        status={liveStatus}
+        onRefresh={refresh}
+      />
+      <div className={cls.shell}>
+        {showSidebar && <Sidebar nav={nav} />}
+        <main className="main">
+          <div id="content" className="content" tabIndex={-1}>
+            <PageHead
               location={location}
-              registry={data.registry}
-              filters={activeFilters}
-              sessionHref={sessionHref}
-              viewHref={viewHref}
-              navigate={navigate}
-              viewResponse={viewResponse ?? data.lastGoodView}
-              sessionResponse={sessionResponse}
+              title={title}
+              heading={heading}
+              titleAction={titleAction}
             />
+            {filterBar}
+            <Notices
+              location={location}
+              failure={data.failure}
+              onRetry={refresh}
+            />
+            <PartialNotice response={viewResponse} />
+            <CoverageNotice response={viewResponse} />
+            <RangeNotice response={viewResponse} />
+            <div className={data.lastGoodView ? "stale-data" : undefined}>
+              <PageBody
+                location={location}
+                registry={data.registry}
+                filters={activeFilters}
+                sessionHref={sessionHref}
+                viewHref={viewHref}
+                navigate={navigate}
+                viewResponse={viewResponse ?? data.lastGoodView}
+                sessionResponse={sessionResponse}
+              />
+            </div>
+            {data.awaiting && <LoadingSkeleton />}
           </div>
-          {data.awaiting && <LoadingSkeleton />}
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

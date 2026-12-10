@@ -151,6 +151,7 @@ type Axis = {
   max?: number | undefined;
   fixed?: boolean | undefined;
   height?: number | undefined;
+  padRight?: number | undefined;
 };
 
 export type Markers = { minN: number };
@@ -158,6 +159,7 @@ export type Markers = { minN: number };
 type Plot = {
   width: number;
   height: number;
+  padRight: number;
   top: number;
   band: number;
   barWidth: number;
@@ -179,15 +181,16 @@ export function makePlot(
       : Math.max(0, ...series.map((entry) => cellValue(row, entry.key) ?? 0)),
   );
   const dataMax = niceMax(Math.max(0, ...totals));
-  const { max, fixed, height = DEFAULT_HEIGHT } = axis;
+  const { max, fixed, height = DEFAULT_HEIGHT, padRight = PAD.right } = axis;
   const top =
     max === undefined ? dataMax : fixed ? max : Math.min(max, dataMax);
-  const innerWidth = Math.max(0, width - PAD.left - PAD.right);
+  const innerWidth = Math.max(0, width - PAD.left - padRight);
   const innerHeight = Math.max(1, height - PAD.top - PAD.bottom);
   const band = rows.length > 0 ? innerWidth / rows.length : 0;
   return {
     width,
     height,
+    padRight,
     top,
     band,
     innerHeight,
@@ -221,7 +224,7 @@ function Gridlines({ plot, format }: { plot: Plot; format: Format }) {
       <line
         className={fraction === 0 ? "baseline" : "gridline"}
         x1={PAD.left}
-        x2={plot.width - PAD.right}
+        x2={plot.width - plot.padRight}
         y1={plot.y(plot.top * fraction)}
         y2={plot.y(plot.top * fraction)}
       />
@@ -240,7 +243,7 @@ function DayLabels({ rows, plot }: { rows: Row[]; plot: Plot }) {
   const labelEvery = Math.max(
     1,
     Math.ceil(
-      rows.length / Math.max(1, (plot.width - PAD.left - PAD.right) / 70),
+      rows.length / Math.max(1, (plot.width - PAD.left - plot.padRight) / 70),
     ),
   );
   return rows.map((row, index) =>
@@ -290,6 +293,12 @@ function DayColumn(props: {
   });
 }
 
+export type BaselineRef = { value: number; label: string };
+
+function diamondPoints(cx: number, cy: number, radius: number): string {
+  return `${cx},${cy - radius} ${cx + radius},${cy} ${cx},${cy + radius} ${cx - radius},${cy}`;
+}
+
 function ActivePoints(props: {
   entry: Series;
   rows: Row[];
@@ -304,14 +313,27 @@ function ActivePoints(props: {
     if (amount === null) return null;
     const n = markers ? sampleOf(rows[index]!, entry.key) : null;
     const thin = markers !== undefined && n !== null && n < markers.minN;
+    const cx = plot.x(index);
+    const cy = plot.y(amount);
+    if (thin) {
+      return (
+        <polygon
+          key={`marker-${index}`}
+          className="point point-low-sample"
+          points={diamondPoints(cx, cy, 4.5)}
+          fill="var(--color-surface)"
+          stroke={entry.color}
+        />
+      );
+    }
     return (
       <circle
         key={`marker-${index}`}
         className="point"
-        cx={plot.x(index)}
-        cy={plot.y(amount)}
-        r={markers ? 4 : 3}
-        fill={thin ? "var(--color-surface)" : entry.color}
+        cx={cx}
+        cy={cy}
+        r={markers ? 3.5 : 3}
+        fill={entry.color}
         stroke={entry.color}
       />
     );
@@ -324,15 +346,34 @@ function LineSeries(props: {
   plot: Plot;
   hover: number | null;
   markers?: Markers | undefined;
+  areaFill?: boolean | undefined;
 }) {
-  const { entry, rows, plot, hover, markers } = props;
+  const { entry, rows, plot, hover, markers, areaFill } = props;
   const points = rows.map(
     (row, index) => [index, cellValue(row, entry.key)] as const,
   );
   const bridges = idleBridges(points);
   const segments = runs(points);
+  const baseY = plot.y(0);
   return (
     <g>
+      {areaFill &&
+        segments.map((run) =>
+          run.length > 1 ? (
+            <polygon
+              key={`area-${run[0]![0]}`}
+              className="series-area"
+              fill={entry.color}
+              points={[
+                `${plot.x(run[0]![0])},${baseY}`,
+                ...run.map(
+                  ([index, amount]) => `${plot.x(index)},${plot.y(amount)}`,
+                ),
+                `${plot.x(run[run.length - 1]![0])},${baseY}`,
+              ].join(" ")}
+            />
+          ) : null,
+        )}
       {bridges.map(([[x1, y1], [x2, y2]]) => (
         <line
           key={`bridge-${x1}-${x2}`}
@@ -422,6 +463,41 @@ function IdleTicks(props: { rows: Row[]; series: Series[]; plot: Plot }) {
   ));
 }
 
+function BaselineRefLine({
+  refLine,
+  plot,
+}: {
+  refLine?: BaselineRef | undefined;
+  plot: Plot;
+}) {
+  if (!refLine || !Number.isFinite(refLine.value)) return null;
+  const clamped = Math.max(0, Math.min(plot.top, refLine.value));
+  const y = plot.y(clamped);
+  const labelY = Math.max(
+    PAD.top + 8,
+    Math.min(plot.height - PAD.bottom - 2, y + 3),
+  );
+  return (
+    <g className="chart-ref-group">
+      <line
+        className="chart-ref-line"
+        x1={PAD.left}
+        x2={plot.width - plot.padRight}
+        y1={y}
+        y2={y}
+      />
+      <text
+        className="chart-ref-label"
+        x={plot.width - plot.padRight + 6}
+        y={labelY}
+        textAnchor="start"
+      >
+        {refLine.label}
+      </text>
+    </g>
+  );
+}
+
 function DailySvg(props: {
   rows: Row[];
   series: Series[];
@@ -431,10 +507,23 @@ function DailySvg(props: {
   shown: number | null;
   active: number | null;
   markers?: Markers | undefined;
+  baselineRef?: BaselineRef | undefined;
+  areaFill?: boolean | undefined;
   setHover: (index: number | null) => void;
 }) {
-  const { rows, series, kind, format, plot, shown, active, markers, setHover } =
-    props;
+  const {
+    rows,
+    series,
+    kind,
+    format,
+    plot,
+    shown,
+    active,
+    markers,
+    baselineRef,
+    areaFill,
+    setHover,
+  } = props;
   return (
     <svg
       width={plot.width}
@@ -445,6 +534,15 @@ function DailySvg(props: {
       <Gridlines plot={plot} format={format} />
       <DayLabels rows={rows} plot={plot} />
       {kind === "line" && <IdleTicks rows={rows} series={series} plot={plot} />}
+      {shown !== null && kind === "stack" && (
+        <rect
+          className="day-focus"
+          x={PAD.left + plot.band * shown}
+          y={PAD.top}
+          width={plot.band}
+          height={plot.innerHeight}
+        />
+      )}
       {kind === "stack"
         ? rows.map((row, index) => (
             <DayColumn
@@ -463,8 +561,10 @@ function DailySvg(props: {
               plot={plot}
               hover={shown}
               markers={markers}
+              areaFill={areaFill}
             />
           ))}
+      <BaselineRefLine refLine={baselineRef} plot={plot} />
       {shown !== null && kind === "line" && (
         <line
           className="crosshair"
@@ -620,16 +720,18 @@ const shouldShowLegend = (
   return !hasKeyStrip && legend;
 };
 
-const shouldShowThinNote = (
-  hasKeyStrip: boolean | undefined,
-  resolvedKind: "stack" | "line",
-  rows: Row[],
-  series: Series[],
-  markers: Markers | undefined,
-): boolean =>
-  !hasKeyStrip &&
-  resolvedKind === "line" &&
-  hasLowNSample(rows, series, markers);
+const shouldShowThinNote = (opts: {
+  hideLegend: boolean | undefined;
+  hasKeyStrip: boolean | undefined;
+  resolvedKind: "stack" | "line";
+  rows: Row[];
+  series: Series[];
+  markers: Markers | undefined;
+}): boolean =>
+  !opts.hideLegend &&
+  !opts.hasKeyStrip &&
+  opts.resolvedKind === "line" &&
+  hasLowNSample(opts.rows, opts.series, opts.markers);
 
 function ThinMarkerNote({
   show,
@@ -641,11 +743,54 @@ function ThinMarkerNote({
   if (!show || !markers) return null;
   return (
     <p className="chart-marker-note">
-      <i className="key-hollow-dot" aria-hidden="true" />
-      <span>Hollow dot: low sample (n &lt; {markers.minN})</span>
+      <i className="key-hollow-diamond" aria-hidden="true" />
+      <span>Hollow diamond: low sample (n &lt; {markers.minN})</span>
     </p>
   );
 }
+
+function ChartTrackHeader({
+  title,
+  swatch,
+  stat,
+  hint,
+}: {
+  title?: string | undefined;
+  swatch?: string | undefined;
+  stat?: ReactNode;
+  hint?: string | undefined;
+}) {
+  if (!title && !hint && !stat) return null;
+  return (
+    <div className="chart-track-head">
+      <div className="chart-track-left">
+        {swatch && (
+          <i
+            className="chart-track-swatch"
+            style={{ background: swatch }}
+            aria-hidden="true"
+          />
+        )}
+        <span className="chart-track-title">{title ?? ""}</span>
+        {stat && <span className="chart-track-stat">{stat}</span>}
+      </div>
+      {hint && <span className="chart-track-hint">{hint}</span>}
+    </div>
+  );
+}
+
+const resolveSyncedIndex = (
+  rows: Row[],
+  localHover: number | null,
+  active: number | null,
+  syncDay: string | null | undefined,
+): number | null => {
+  if (localHover !== null) return localHover;
+  if (active !== null) return active;
+  if (!syncDay) return null;
+  const idx = rows.findIndex((r) => String(r["day"] ?? "") === syncDay);
+  return idx >= 0 ? idx : null;
+};
 
 export function DailyChart({
   rows: sparse,
@@ -658,6 +803,14 @@ export function DailyChart({
   max,
   fixed,
   markers,
+  baselineRef,
+  trackTitle,
+  trackSwatch,
+  trackStat,
+  polarityHint,
+  areaFill,
+  syncDay,
+  onHoverDay,
   hideLegend,
 }: {
   rows: Row[];
@@ -670,6 +823,14 @@ export function DailyChart({
   max?: number;
   fixed?: boolean;
   markers?: Markers;
+  baselineRef?: BaselineRef | undefined;
+  trackTitle?: string | undefined;
+  trackSwatch?: string | undefined;
+  trackStat?: ReactNode;
+  polarityHint?: string | undefined;
+  areaFill?: boolean;
+  syncDay?: string | null | undefined;
+  onHoverDay?: ((day: string | null) => void) | undefined;
   hideLegend?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -678,27 +839,38 @@ export function DailyChart({
   const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
   const [hover, setHover] = useState<number | null>(null);
+  const handleHover = (index: number | null) => {
+    setHover(index);
+    if (onHoverDay) {
+      const day = index !== null ? String(rows[index]?.["day"] ?? "") : "";
+      onHoverDay(day || null);
+    }
+  };
   const resolvedKind = resolveChartKind(seriesKind, kind);
-  const { active, handlers } = useDayFocus(rows.length, () => setHover(null));
+  const { active, handlers } = useDayFocus(rows.length, () =>
+    handleHover(null),
+  );
   const plot = makePlot(
     rows,
     series,
     resolvedKind,
-    { max, fixed, height },
+    { max, fixed, height, padRight: baselineRef ? 98 : PAD.right },
     width,
   );
-  const shown = hover ?? active;
-  const shownRow = rowAt(rows, shown);
+  const shown = resolveSyncedIndex(rows, hover, active, syncDay);
+  const localShown = hover ?? active;
+  const tooltipRow = rowAt(rows, localShown);
   const activeRow = rowAt(rows, active);
   const { name, legend } = chartNaming(panel, series);
   const showLegend = shouldShowLegend(hideLegend, panel.hasKeyStrip, legend);
-  const showThinNote = shouldShowThinNote(
-    panel.hasKeyStrip,
+  const showThinNote = shouldShowThinNote({
+    hideLegend,
+    hasKeyStrip: panel.hasKeyStrip,
     resolvedKind,
     rows,
     series,
     markers,
-  );
+  });
   useReportSeries(series);
   if (rows.length === 0)
     return (
@@ -714,6 +886,12 @@ export function DailyChart({
       aria-label={`${name} daily chart`}
       {...handlers}
     >
+      <ChartTrackHeader
+        title={trackTitle}
+        swatch={trackSwatch}
+        stat={trackStat}
+        hint={polarityHint}
+      />
       {showLegend && <Legend series={series} />}
       {width > 0 && (
         <DailySvg
@@ -725,17 +903,19 @@ export function DailyChart({
           shown={shown}
           active={active}
           markers={markers}
-          setHover={setHover}
+          baselineRef={baselineRef}
+          areaFill={areaFill}
+          setHover={handleHover}
         />
       )}
       <ThinMarkerNote show={showThinNote} markers={markers} />
       <p className="sr-only" aria-live="polite">
         {activeRow ? readout(activeRow, series, format, markers) : ""}
       </p>
-      {shownRow && (
+      {tooltipRow && (
         <DayTooltip
-          row={shownRow}
-          index={shown!}
+          row={tooltipRow}
+          index={localShown!}
           series={series}
           format={format}
           plot={plot}

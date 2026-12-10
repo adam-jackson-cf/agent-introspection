@@ -1070,3 +1070,87 @@ def test_host_collector_http_uses_scheme_default_ports(machine: Machine) -> None
     result = machine.report(replace(machine.probes, tcp_open=tcp_open))
     assert ("localhost", 443) in dialled
     assert one(result, "collector_http")["detail"] == "OTLP/HTTP localhost:443 accepts connections"
+
+
+def test_doctor_fails_when_view_refreshers_oom_wait_or_never_succeed(machine: Machine) -> None:
+    base_run = machine.run_sql()
+    oom_rows = [
+        {
+            "view": "refresh_task_outcomes_history",
+            "status": "Scheduled",
+            "last_success_time": None,
+            "last_refresh_time": "2026-12-10 01:00:00",
+            "exception": f"Code: 241. DB::Exception: MEMORY_LIMIT_EXCEEDED secret={SECRET}",
+        },
+        {
+            "view": "refresh_task_diagnostics_history",
+            "status": "WaitingForDependencies",
+            "last_success_time": None,
+            "last_refresh_time": "1970-01-01 00:00:00",
+            "exception": "",
+        },
+        {
+            "view": facts.ROLLUP_HISTORY_REFRESHER,
+            "status": "WaitingForDependencies",
+            "last_success_time": None,
+            "last_refresh_time": "1970-01-01 00:00:00",
+            "exception": "",
+        },
+        {
+            "view": facts.ROLLUP_TODAY_REFRESHER,
+            "status": "Scheduled",
+            "last_success_time": "2026-12-10 10:00:00",
+            "last_refresh_time": "2026-12-10 10:00:00",
+            "exception": "",
+        },
+    ]
+
+    def run_oom(sql: str) -> str:
+        if "FROM introspection.daily_anchor_rollups FINAL" in sql:
+            return json.dumps({
+                "rows": "120",
+                "active_days": "45",
+                "min_date": "2026-09-01",
+                "max_date": "2026-12-10",
+            })
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return json.dumps({"rows": "500", "max_date": "2026-12-10"})
+        if "FROM system.view_refreshes" in sql:
+            return "\n".join(json.dumps(r) for r in oom_rows)
+        return base_run(sql)
+
+    report = machine.report(replace(machine.probes, connect=lambda _cfg: run_oom))
+    assert report["passed"] is False
+    assert SECRET not in json.dumps(report)
+    fs = one(report, "facts_store")
+    assert fs["status"] == "fail"
+    assert fs["failed_refreshers"] == ["refresh_task_outcomes_history"]
+    assert set(fs["waiting_refreshers"]) == {
+        "refresh_task_diagnostics_history",
+        facts.ROLLUP_HISTORY_REFRESHER,
+    }
+    assert "Code: 241 MEMORY_LIMIT_EXCEEDED" in fs["detail"]
+    rollups = one(report, "daily_anchor_rollups")
+    assert rollups["status"] == "warn"
+    assert f"{facts.ROLLUP_HISTORY_REFRESHER} is WaitingForDependencies" in rollups["detail"]
+
+    never_rows = [
+        {
+            "view": "refresh_task_outcomes_history",
+            "status": "Scheduled",
+            "last_success_time": None,
+            "last_refresh_time": "1970-01-01 00:00:00",
+            "exception": "",
+        }
+    ]
+
+    def run_never(sql: str) -> str:
+        if "FROM system.view_refreshes" in sql:
+            return "\n".join(json.dumps(r) for r in never_rows)
+        return base_run(sql)
+
+    never_report = machine.report(replace(machine.probes, connect=lambda _cfg: run_never))
+    assert never_report["passed"] is False
+    fs_never = one(never_report, "facts_store")
+    assert fs_never["status"] == "fail"
+    assert fs_never["never_succeeded_refreshers"] == ["refresh_task_outcomes_history"]

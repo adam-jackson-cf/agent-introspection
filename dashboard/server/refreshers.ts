@@ -1,7 +1,14 @@
 import type { Row, ViewResponse } from "../src/contracts";
 
-export const REFRESHERS = `SELECT view, toString(last_success_time) AS as_of,
-    toUInt8(exception != '' OR now() > next_refresh_time + INTERVAL 2 MINUTE) AS stale
+export const REFRESHERS = `SELECT view, toString(status) AS status, toString(last_success_time) AS as_of,
+    toUInt8(
+        exception != ''
+        OR (
+            status NOT IN ('Running', 'WaitingForDependencies')
+            AND next_refresh_time > toDateTime('1970-01-02 00:00:00', 'UTC')
+            AND now() > next_refresh_time + INTERVAL 2 MINUTE
+        )
+    ) AS stale
 FROM system.view_refreshes WHERE database = 'introspection'`;
 
 const LOADERS = ["load_spans", "sweep_spans", "load_logs", "sweep_logs"];

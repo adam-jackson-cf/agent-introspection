@@ -1481,3 +1481,97 @@ def test_retrospective_as_of_filters_future_extract_baselines_faults_and_jev_can
         [("alpha", extract_payload)], "alpha", observation_date=as_of
     )
     assert [e["source"] for e in hook_events] == ["agent_rails:past-rule"]
+
+
+def test_themes_active_days_uses_unbounded_rollup_lookback_and_portfolio_health() -> None:
+    as_of = dt.date(2026, 12, 10)
+    # 27 active days spaced every 4 days -> spans 104 calendar days (>56 calendar days!)
+    rollup_rows: list[dict[str, Any]] = []
+    for idx in range(27):
+        day = (as_of - dt.timedelta(days=(26 - idx) * 4)).isoformat()
+        recent = idx >= 13
+        rollup_rows.append({
+            "date": day,
+            "project_bucket": "repo-good",
+            "bucket_class": "code_repo",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "tasks": 10,
+            "errored_tasks": 0,
+            "tool_calls": 20,
+            "explicit_outcome_calls": 20,
+            "failed_tool_calls": 1,
+            "corrected_next_tasks": 2,
+            "corrected_next_den": 10,
+            "v2_followup_labelled_tasks": 10,
+            "v2_assistant_correction_next_tasks": 1 if recent else 0,
+            "unclassified_correction_tasks": 0,
+            "input_tokens": 1000,
+            "output_tokens": 200,
+            "errored_tokens": 0,
+            "cost_usd": 1.0,
+            "errored_cost_usd": 0.0,
+            "env_failure_tasks": 0,
+        })
+        rollup_rows.append({
+            "date": day,
+            "project_bucket": "repo-bad",
+            "bucket_class": "code_repo",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "tasks": 10,
+            "errored_tasks": 4 if recent else 1,
+            "tool_calls": 20,
+            "explicit_outcome_calls": 20,
+            "failed_tool_calls": 6 if recent else 1,
+            "corrected_next_tasks": 5,
+            "corrected_next_den": 10,
+            "v2_followup_labelled_tasks": 10,
+            "v2_assistant_correction_next_tasks": 5 if recent else 1,
+            "unclassified_correction_tasks": 1,
+            "input_tokens": 1000,
+            "output_tokens": 200,
+            "errored_tokens": 400 if recent else 100,
+            "cost_usd": 1.0,
+            "errored_cost_usd": 0.4 if recent else 0.1,
+            "env_failure_tasks": 3 if recent else 0,
+        })
+    captured: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "FROM introspection.daily_anchor_rollups AS r FINAL" in sql:
+            return _jsonl(rollup_rows)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl([_task_row("repo-good", as_of.isoformat(), 0)])
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        days=14,
+        window_mode="active_days",
+        as_of=as_of,
+        theme_ids=("TH-04",),
+        portfolio=True,
+    )
+    rollup_sql = next(
+        q for q in captured if "FROM introspection.daily_anchor_rollups AS r FINAL" in q
+    )
+    assert "INTERVAL 56 DAY" not in rollup_sql
+    assert "INTERVAL 14 DAY" not in rollup_sql
+    th04_gate = out["packets"]["repo-good"][0]["ae19_gate"]
+    assert th04_gate["active_days"] == 27
+    assert th04_gate["recent_rate"] == pytest.approx(0.0)
+    assert th04_gate["prior_rate"] == pytest.approx(0.0)
+
+    portfolio = {row["theme_id"]: row for row in out["portfolio_theme_health"]}
+    assert len(portfolio) == 11
+    assert portfolio["TH-04"]["best_bucket"] == "repo-good"
+    assert portfolio["TH-04"]["worst_bucket"] == "repo-bad"
+    assert portfolio["TH-07"]["best_bucket"] == "repo-good"
+    assert portfolio["TH-07"]["worst_bucket"] == "repo-bad"
+    assert portfolio["TH-09"]["errored_spend_share"] is not None
+    assert portfolio["TH-11"]["metric"] == "env_friction_rate"
+    assert portfolio["TH-12"]["unattributed_rate"] == pytest.approx(0.0)

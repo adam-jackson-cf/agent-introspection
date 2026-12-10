@@ -773,26 +773,32 @@ WITH
             FROM (
                 SELECT
                     harness,
-                    trace_id,
-                    coalesce(
-                        nullIf(attrs_string['session.id'], ''),
-                        nullIf(attrs_string['conversation.id'], ''),
-                        nullIf(attrs_string['gen_ai.conversation.id'], ''),
-                        attrs_string['thread.id']
+                    argMax(trace_id, loaded_at) AS trace_id,
+                    argMax(
+                        coalesce(
+                            nullIf(attrs_string['session.id'], ''),
+                            nullIf(attrs_string['conversation.id'], ''),
+                            nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                            attrs_string['thread.id']
+                        ),
+                        loaded_at
                     ) AS session_id,
-                    ts,
-                    toUInt8(harness = 'claude-code' AND event_name = 'compaction') AS is_cc_compaction,
-                    toUInt8(
-                        event_name IN ('skill_activated', 'codex.skill_invocation', 'plugin_loaded')
-                        OR (
-                            event_name = 'hook_execution_complete'
-                            AND (
-                                if(mapContains(attrs_number, 'additional_context_chars'), attrs_number['additional_context_chars'], toFloat64OrZero(attrs_string['additional_context_chars'])) > 0
-                                OR if(mapContains(attrs_number, 'system_message_chars'), attrs_number['system_message_chars'], toFloat64OrZero(attrs_string['system_message_chars'])) > 0
+                    argMax(ts, loaded_at) AS ts,
+                    argMax(toUInt8(harness = 'claude-code' AND event_name = 'compaction'), loaded_at) AS is_cc_compaction,
+                    argMax(
+                        toUInt8(
+                            event_name IN ('skill_activated', 'codex.skill_invocation', 'plugin_loaded')
+                            OR (
+                                event_name = 'hook_execution_complete'
+                                AND (
+                                    if(mapContains(attrs_number, 'additional_context_chars'), attrs_number['additional_context_chars'], toFloat64OrZero(attrs_string['additional_context_chars'])) > 0
+                                    OR if(mapContains(attrs_number, 'system_message_chars'), attrs_number['system_message_chars'], toFloat64OrZero(attrs_string['system_message_chars'])) > 0
+                                )
                             )
-                        )
+                        ),
+                        loaded_at
                     ) AS is_instr_load
-                FROM introspection.logs FINAL
+                FROM introspection.logs
                 WHERE (harness = 'claude-code' AND event_name = 'compaction')
                     OR event_name IN ('skill_activated', 'codex.skill_invocation', 'plugin_loaded')
                     OR (
@@ -802,6 +808,7 @@ WITH
                             OR if(mapContains(attrs_number, 'system_message_chars'), attrs_number['system_message_chars'], toFloat64OrZero(attrs_string['system_message_chars'])) > 0
                         )
                     )
+                GROUP BY harness, log_id
             ) AS l
             LEFT JOIN task_trace_map AS tm
                 ON tm.harness = l.harness AND tm.trace_id = l.trace_id
@@ -833,13 +840,14 @@ WITH
                 toUInt64(0) AS log_instr_loads
             FROM (
                 SELECT
-                    toLowCardinality(if(producer = 'omp', 'oh-my-pi', producer)) AS harness,
+                    toLowCardinality(argMax(if(producer = 'omp', 'oh-my-pi', producer), loaded_at)) AS harness,
                     session_id,
-                    toDateTime64(occurred_at, 9, 'UTC') AS ts
-                FROM introspection.hook_events FINAL
+                    toDateTime64(argMax(occurred_at, loaded_at), 9, 'UTC') AS ts
+                FROM introspection.hook_events
                 WHERE producer IN ('claude-code', 'omp')
                     AND event_type = 'compaction'
                     AND session_id != ''
+                GROUP BY session_id, event_id
             ) AS h
             ASOF LEFT JOIN task_windows AS w
                 ON w.harness = h.harness AND w.session_id = h.session_id AND h.ts >= w.start_ts
@@ -884,14 +892,18 @@ WITH
                 SELECT
                     harness,
                     trace_id,
-                    coalesce(
-                        nullIf(attrs_string['gen_ai.conversation.id'], ''),
-                        nullIf(attrs_string['session.id'], ''),
-                        attrs_string['conversation.id']
+                    argMax(
+                        coalesce(
+                            nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                            nullIf(attrs_string['session.id'], ''),
+                            attrs_string['conversation.id']
+                        ),
+                        loaded_at
                     ) AS session_id,
-                    ts
-                FROM introspection.spans FINAL
+                    argMax(ts, loaded_at) AS ts
+                FROM introspection.spans
                 WHERE harness = 'oh-my-pi' AND attrs_string['skill'] != ''
+                GROUP BY harness, trace_id, span_id
             ) AS s
             LEFT JOIN task_trace_map AS tm
                 ON tm.harness = s.harness AND tm.trace_id = s.trace_id
@@ -1128,13 +1140,13 @@ WITH
                     ) AS max_green_typecheck_ts,
                     toUInt64(countIf(
                         action_kind = 'verify'
-                        AND hasAny(verification_kinds, ['lint_format', 'lint'])
+                        AND hasAny(verification_kinds, ['lint_format', 'lint', 'format'])
                         AND outcome = 'succeeded'
                     )) AS green_lint_calls,
                     maxIf(
                         ts,
                         action_kind = 'verify'
-                        AND hasAny(verification_kinds, ['lint_format', 'lint'])
+                        AND hasAny(verification_kinds, ['lint_format', 'lint', 'format'])
                         AND outcome = 'succeeded'
                     ) AS max_green_lint_ts,
                     toUInt64(countIf(
@@ -1327,7 +1339,7 @@ WITH
                 attrs_string['gen_ai.conversation.id']
             ) AS session_id,
             ts AS prompt_ts
-        FROM introspection.logs FINAL
+        FROM introspection.logs
         WHERE event_name IN ('codex.user_prompt', 'user_prompt', 'omp.user_prompt', 'agy.user_prompt')
             AND (
                 attrs_string['session.id'] != ''
@@ -1383,7 +1395,7 @@ WITH
         SELECT
             session_id,
             toDateTime64(min(occurred_at), 9, 'UTC') AS first_explicit_ts
-        FROM introspection.hook_events FINAL
+        FROM introspection.hook_events
         WHERE producer = 'omp' AND event_type = 'compaction' AND session_id != ''
         GROUP BY session_id
     ),

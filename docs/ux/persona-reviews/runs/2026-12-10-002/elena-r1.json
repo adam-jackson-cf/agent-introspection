@@ -1,0 +1,1333 @@
+{
+  "schema_version": 1,
+  "persona": "elena",
+  "run_id": "r1",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/d4b49417-c445-4eab-9a1e-aced37436346/.system_generated/logs/transcript.jsonl",
+  "step_count": 16,
+  "pages_visited": 5,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 1.69,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 1.56,
+      "min": 0,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.25,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "elena",
+    "task_outcome": "completed",
+    "summary": "Completed the 7d\u2013180d spend and unit-cost review using token proxies (7.6M -> 7.7M -> 4.8M -> 3.7M -> 2.8M tokens/clean task), isolated top multipliers (Cache cliffs 5.5x, Context compactions 5.5x, Subagent delegation 43.4% of 30d tokens from 16.8% of tasks, claude-opus-5-5 69.6% of tokens, Config & tooling 50.4% of spend) and outlier repos/sessions (oh-my-pi-config 36.9%, cda5\u2026d392 at 1.9B tokens), and identified concrete savings levers\u2014but cannot produce an actual USD budget forecast because the entire UI has zero dollar visibility and Cost's KPI headlines have a critical 14d-freeze bug across other timeframes.",
+    "top_anchors": [
+      "Overview > Cost & drag > Theme cost drivers",
+      "Cost > Expanded KPI strip",
+      "Cost > Spend breakdown",
+      "Cost > Long-tail sessions",
+      "Models > Model & effort mix"
+    ],
+    "unused_or_skipped": [
+      "Glossary",
+      "Health",
+      "Verification",
+      "Instruction",
+      "Tools",
+      "Friction",
+      "Overview > Failure trends",
+      "Overview > Portfolio map > Context vs. Spend"
+    ],
+    "top_missing": [
+      "USD spend and $/clean task across all Cost/Overview/Model views (weighted by model rate card, input/output, cache hit, TTL writes, and Priority tier); fixing Cost KPI headlines frozen on 14d when 7d/30d/90d/180d is selected; expanding top KPI cards by default; plain-English inline definitions for cache cliffs, compactions, subagents, harnesses, 5m/1h TTL writes, snapshot horizons, and \"Clean base\""
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 4,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 1.75,
+          "min": 1,
+          "max": 2,
+          "n": 4
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 4
+        },
+        "r3_task_fit": {
+          "mean": 2.25,
+          "min": 2,
+          "max": 3,
+          "n": 4
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Theme cost drivers clearly ranked the biggest token-multiplying behaviors (Cache cliffs and Context compactions at 5.5x vs clean; Instruction & skill loads at 4.4x vs clean; Subagent delegation at 24.4% share) and flagged a 61% \"Unlabelled / automated\" surge, while Daily volume revealed a sharp shift from subagent spikes to high root-task volume.",
+        "biggest_gap": "Calls raw token volume \"Spend\" everywhere with zero USD visibility, omits clean-task unit cost, and leaves core cost-driver jargon (cache cliffs, compactions, subagents, root tasks) unexplained in plain English."
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 3
+      }
+    },
+    {
+      "page": "Verification",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Verification",
+        "url": "/verification",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 1,
+        "takeaway": "Used solely as a navigation pass-through to discover the Cost page in the Themes sidebar.",
+        "biggest_gap": "Slow initial load and irrelevant default landing for a FinOps user trying to reach Cost."
+      },
+      "utilities": {
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Cost",
+      "step_count": 8,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 1.5,
+          "min": 1,
+          "max": 2,
+          "n": 8
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 0,
+          "max": 2,
+          "n": 8
+        },
+        "r3_task_fit": {
+          "mean": 2.38,
+          "min": 2,
+          "max": 3,
+          "n": 8
+        }
+      },
+      "whole_page_summary": {
+        "page": "Cost",
+        "url": "/cost",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 1,
+        "r3_task_fit": 3,
+        "takeaway": "Spend breakdown and Long-tail sessions are FinOps anchors\u2014exposing 87.6% spend concentration in 4 repos, 50.4% going to Config & tooling, extreme per-task outliers (scout 45.2M, game-system 43.6M), and single sessions burning up to 1.9B tokens\u2014while 7d\u2013180d filtering shows unit tokens/clean task dropping from 7.7M to 2.8M.",
+        "biggest_gap": "Zero USD cost visibility anywhere on the Cost page, top KPI cards are collapsed by default, Errored/Subagent KPI headlines stay frozen on 14d across all other timeframes (directly contradicting the detail rows and charts below), \"Clean base\" reports 100% clean even when 4.9% of tokens are errored, and jargon (\"5m/1h writes\", \"TTL split\", \"Harness\", \"Snapshot horizon: last 90d\") is unexplained."
+      },
+      "utilities": {
+        "anchor": 3,
+        "confusing": 3,
+        "helpful": 2
+      }
+    },
+    {
+      "page": "Context",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Context",
+        "url": "/context",
+        "r1_comprehension": 1,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Isolated Oh-My-Pi (24.8% cache cliff rate vs. 7.3% on Antigravity CLI) and Compaction spikes (Dec 1 peak = 36 events alongside the 830.9M token peak; 1,194 file re-reads) as actionable focus areas, plus 97.3% overall cache hit rate with 165M cache writes.",
+        "biggest_gap": "Heavy jargon (5m/1h TTL, No TTL split, explicit/inferred compactions, cache cliffs) with no plain-English definitions or USD pricing impact on the page."
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Models",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Models",
+        "url": "/models",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Model & effort mix delivered the single clearest non-destructive savings lever: claude-opus-5-5 drives 69.6% of tokens at 7M/task while gemini-4-neon-high handles nearly half of tasks at 2.7M/task with 0.0% error, and 16.8% of delegated tasks drive 43.4% of tokens.",
+        "biggest_gap": "No USD rate-card translation per model/cohort, and jargon like \"Structural clean\" and \"Headless\" is unexplained."
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Context",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Plain-English explanation of what cache cliffs, 5m/1h TTL writes, and compactions mean financially, USD cost weighting for cached vs. write vs. fresh tokens, and concrete recommended actions for Oh-My-Pi's 24.8% cliff rate"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Cost landing & Daily trajectories",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Headline KPI numbers visible by default without expanding a chevron, USD spend alongside token volume, and explanation for why Subagent token share abruptly flatlined to 0% after Dec 4"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (180d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Clear data-availability callout for 180d (data starts Aug 24), timeframe-accurate KPI card headlines, and USD spend tracking"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Timeframe-consistent KPI card headlines (not locked to 14d when 30d is selected) and USD cost conversion"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (7d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Consistent timeframe binding on KPI card headlines (so 7d doesn't mix 14d headline percentages with 7d denominators) and USD figures"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Timeframe-accurate KPI card headlines, reconciliation of why \"Clean base\" is 4,763 of 4,763 tasks despite 4.9% errored token share, and USD spend trends"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Expanded KPI summary strip (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Having this summary expanded by default, USD spend and $/clean task alongside tokens, and a plain-English definition of \"Clean base\" vs. \"Verified edit\""
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Long-tail sessions (30d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Estimated USD cost per session, plain-English explanation of \"Harness\" and \"Snapshot horizon: last 90d\", and root-cause driver tags (e.g., cache cliff / compaction / subagent %) directly in the table"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Spend breakdown (30d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "USD spend per project/tier, pricing premiums for Priority tier and 5m/1h cache writes, and plain-English definitions of \"5m writes\", \"1h writes\", and \"TTL split not emitted\""
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Expanded KPI strip & Daily reliability (30d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Plain-English definition of \"Structural clean\" vs. \"Headless\", and USD cost per model right on the summary card"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Model & effort mix (30d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Estimated USD spend and $/task per model cohort (incorporating model rate cards, cache hits, and input/output ratios) and plain-English explanation of \"cohorts\" / \"Structural clean\""
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag > Spend by work type",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "USD dollar toggle alongside \"By tokens | By time\", and clarification of whether \"Unlabelled / automated\" jumping from 11% to 61% is real automated spend growth or missing work-type labels distorting share trends"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag > Theme cost drivers",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "USD dollar amounts per driver, the actual baseline cost/tokens of a \"clean\" task, a \"vs clean\" multiplier for Subagent delegation/Corrected rework, and plain-English explanations of cache cliffs, context compactions, and subagent delegation"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Daily trajectories > Daily volume",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Daily USD spend line/bar, explanation of \"root tasks\" vs. \"subagent\" tokens, and explanation for why task count is 1,634 here vs. 1,644 in Cost & drag"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Landing summary strip & Portfolio map",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Top-level total spend (USD) and unit cost per clean task KPIs on landing, plus a plain-English explanation of \"Cache cliffs\""
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Themes sidebar navigation",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Direct top-level navigation to Cost/Spend without having to detour through Themes > Verification"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Cost",
+      "area": "Expanded KPI summary strip (14d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Cost",
+      "area": "Long-tail sessions (30d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Cost",
+      "area": "Spend breakdown (30d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Model & effort mix (30d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag > Theme cost drivers",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Landing summary strip & Portfolio map",
+      "missing": "Top-level total spend (USD) and unit cost per clean task KPIs on landing, plus a plain-English explanation of \"Cache cliffs\""
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Cost & drag > Spend by work type",
+      "missing": "USD dollar toggle alongside \"By tokens | By time\", and clarification of whether \"Unlabelled / automated\" jumping from 11% to 61% is real automated spend growth or missing work-type labels distorting share trends"
+    },
+    {
+      "step": 3,
+      "page": "Overview",
+      "area": "Cost & drag > Theme cost drivers",
+      "missing": "USD dollar amounts per driver, the actual baseline cost/tokens of a \"clean\" task, a \"vs clean\" multiplier for Subagent delegation/Corrected rework, and plain-English explanations of cache cliffs, context compactions, and subagent delegation"
+    },
+    {
+      "step": 4,
+      "page": "Overview",
+      "area": "Daily trajectories > Daily volume",
+      "missing": "Daily USD spend line/bar, explanation of \"root tasks\" vs. \"subagent\" tokens, and explanation for why task count is 1,634 here vs. 1,644 in Cost & drag"
+    },
+    {
+      "step": 5,
+      "page": "Verification",
+      "area": "Themes sidebar navigation",
+      "missing": "Direct top-level navigation to Cost/Spend without having to detour through Themes > Verification"
+    },
+    {
+      "step": 6,
+      "page": "Cost",
+      "area": "Cost landing & Daily trajectories",
+      "missing": "Headline KPI numbers visible by default without expanding a chevron, USD spend alongside token volume, and explanation for why Subagent token share abruptly flatlined to 0% after Dec 4"
+    },
+    {
+      "step": 7,
+      "page": "Cost",
+      "area": "Expanded KPI summary strip (14d)",
+      "missing": "Having this summary expanded by default, USD spend and $/clean task alongside tokens, and a plain-English definition of \"Clean base\" vs. \"Verified edit\""
+    },
+    {
+      "step": 8,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (7d)",
+      "missing": "Consistent timeframe binding on KPI card headlines (so 7d doesn't mix 14d headline percentages with 7d denominators) and USD figures"
+    },
+    {
+      "step": 9,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "missing": "Timeframe-consistent KPI card headlines (not locked to 14d when 30d is selected) and USD cost conversion"
+    },
+    {
+      "step": 10,
+      "page": "Cost",
+      "area": "Spend breakdown (30d)",
+      "missing": "USD spend per project/tier, pricing premiums for Priority tier and 5m/1h cache writes, and plain-English definitions of \"5m writes\", \"1h writes\", and \"TTL split not emitted\""
+    },
+    {
+      "step": 11,
+      "page": "Cost",
+      "area": "Long-tail sessions (30d)",
+      "missing": "Estimated USD cost per session, plain-English explanation of \"Harness\" and \"Snapshot horizon: last 90d\", and root-cause driver tags (e.g., cache cliff / compaction / subagent %) directly in the table"
+    },
+    {
+      "step": 12,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (90d)",
+      "missing": "Timeframe-accurate KPI card headlines, reconciliation of why \"Clean base\" is 4,763 of 4,763 tasks despite 4.9% errored token share, and USD spend trends"
+    },
+    {
+      "step": 13,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (180d)",
+      "missing": "Clear data-availability callout for 180d (data starts Aug 24), timeframe-accurate KPI card headlines, and USD spend tracking"
+    },
+    {
+      "step": 14,
+      "page": "Context",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "missing": "Plain-English explanation of what cache cliffs, 5m/1h TTL writes, and compactions mean financially, USD cost weighting for cached vs. write vs. fresh tokens, and concrete recommended actions for Oh-My-Pi's 24.8% cliff rate"
+    },
+    {
+      "step": 15,
+      "page": "Models",
+      "area": "Expanded KPI strip & Daily reliability (30d)",
+      "missing": "Plain-English definition of \"Structural clean\" vs. \"Headless\", and USD cost per model right on the summary card"
+    },
+    {
+      "step": 16,
+      "page": "Models",
+      "area": "Model & effort mix (30d)",
+      "missing": "Estimated USD spend and $/task per model cohort (incorporating model rate cards, cache hits, and input/output ratios) and plain-English explanation of \"cohorts\" / \"Structural clean\""
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Landing summary strip & Portfolio map",
+      "r1": 1,
+      "r2": 2,
+      "r3": 2,
+      "utility": "helpful",
+      "observation": "Found 7d/14d/30d/90d/180d timeframe buttons, a \"Code generation \u00b7 36 projects\" filter, a \"Cost & drag\" tab, and a \"Top cost driver: Cache cliffs\" card, but zero dollar figures or unit-cost KPIs are visible on landing and \"Cache cliffs\" is unexplained jargon (strangely listed as both \"Biggest improvement\" and \"Top cost driver\")."
+    },
+    {
+      "step": 6,
+      "page": "Cost",
+      "area": "Cost landing & Daily trajectories",
+      "r1": 2,
+      "r2": 1,
+      "r3": 2,
+      "utility": "helpful",
+      "observation": "Landed on the Cost page with three relevant tabs (Daily trajectories, Spend breakdown, Long-tail sessions) and four top KPI cards\u2014including \"Total token spend\" and \"Tokens / clean task\"\u2014but all four KPI cards are collapsed by default with zero numbers visible until clicking a tiny chevron on the right! The Daily trajectories charts confirm everything is tracked in tokens (not USD): Errored token share fell to 0.0% (-5.5 pp vs prior 5.5%) and Subagent token share fell to 24.5% (peaking at 96.0% Dec 2 before dropping flat to 0% Dec 4\u201310)."
+    },
+    {
+      "step": 8,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (7d)",
+      "r1": 1,
+      "r2": 0,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "On 7d, Total token spend is 3.3B tokens across 1,169 tasks (89.9% concentrated in agent-introspection!) and Tokens / clean task drops to 2.8M (Verified edit: 6.3M). However, caught a glaring data contradiction: the Subagent token share KPI headline still displays 24.5% (-19.3 pp) from the 14d window directly above its own detail line \"31.4M of 3.3B\" and the chart directly below reading \"1.0% (-42.9 pp vs prior)\", while the Errored card still shows \"Recent 14d: 6.1B tokens\"."
+    },
+    {
+      "step": 9,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "r1": 1,
+      "r2": 0,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "On 30d, Total token spend is 10.8B tokens across 2,257 root tasks (top project oh-my-pi-config at 36.9%) and Tokens / clean task is 4.8M (Verified edit: 16.3M; range from omp-scratchpad 2.2M/task to enaible-analyzers 10.3M/task). Confirmed the same KPI-headline bug: Errored token share and Subagent token share headlines remain frozen on 14d values (0.0% and 24.5%) even though the 30d detail rows (\"Worst: oh-my-pi-config 15M\", \"4.7B of 10.8B\") and charts below show 0.1% and 43.4%."
+    },
+    {
+      "step": 12,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (90d)",
+      "r1": 1,
+      "r2": 0,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Over 90d (71 active days, Sep 13\u2013Dec 10), Total token spend is 36.5B across 4,763 root tasks (top repo factory-x-loops 21.8%) and Tokens / clean task is 7.7M (Verified edit: 26.5M; game-system hits 46.7M/task with 84.5% subagent share). Charts show huge progress since October: Errored token share averaged 4.9% over 90d (peaking at 46.1% on Oct 5, worst repo scout 621.9M) vs 0.0% recently. However, two severe credibility issues jump out: (1) KPI card headlines are still frozen on 14d (showing 0.0% errored and 24.5% subagent right above 90d charts reading 4.9% and 32.3%), and (2) \"Clean base\" claims \"4,763 of 4,763 tasks\" (100% clean) even with 4.9% errored token share!"
+    },
+    {
+      "step": 13,
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (180d)",
+      "r1": 1,
+      "r2": 1,
+      "r3": 2,
+      "utility": "helpful",
+      "observation": "Over 180d, telemetry only begins Aug 24 (81 active days, leaving Jun 13\u2013Aug 23 blank), adding just 0.2B tokens and 48 tasks over 90d (36.7B total tokens, 4,811 root tasks, 7.6M tokens/clean task, 26.4M per verified edit, 32.1% subagent, 4.9% errored). Together with 90d/30d/14d/7d, this reveals a clear unit-cost decline (7.6M -> 7.7M -> 4.8M -> 3.7M -> 2.8M tokens/clean task), though KPI headlines remain stuck on 14d values (0.0% errored, 24.5% subagent) and \"Clean base\" still claims 4,811 of 4,811 tasks despite 4.9% errored spend."
+    },
+    {
+      "step": 14,
+      "page": "Context",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "r1": 1,
+      "r2": 2,
+      "r3": 2,
+      "utility": "helpful",
+      "observation": "Found strong operational clues\u2014Cache cliff rate is 11.7% (264/2,257 tasks) with Oh-My-Pi worst at 24.8% vs Antigravity CLI 7.3%, Cache hit rate is 97.3% (10.5B/10.8B cached; 295M uncached), and Compactions peaked on Dec 1 (36 events, matching the 830.9M daily spend spike) with 1,194 duplicate file re-reads. However, the page is dense with unexplained technical jargon (\"Cache cliff\", \"5m TTL\", \"1h TTL\", \"No TTL split\", \"Explicit vs Inferred compactions\", \"50% observed\"), gives no dollar cost impact of cached vs. uncached/write tokens, and does not translate these diagnostics into plain-English budget levers."
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Health",
+      "Glossary",
+      "Instruction",
+      "Tools",
+      "Friction"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Context",
+        "tab": "Models & cache mix"
+      },
+      {
+        "page": "Context",
+        "tab": "Uncached sessions"
+      },
+      {
+        "page": "Models",
+        "tab": "Provider & latency"
+      },
+      {
+        "page": "Models",
+        "tab": "Delegation & probes"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Landing summary strip & Portfolio map",
+      "action": "land",
+      "intent": "Orient to the dashboard and find total AI spend, unit cost per clean task, and timeframe controls (7d-180d)",
+      "observation": "Found 7d/14d/30d/90d/180d timeframe buttons, a \"Code generation \u00b7 36 projects\" filter, a \"Cost & drag\" tab, and a \"Top cost driver: Cache cliffs\" card, but zero dollar figures or unit-cost KPIs are visible on landing and \"Cache cliffs\" is unexplained jargon (strangely listed as both \"Biggest improvement\" and \"Top cost driver\").",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Top-level total spend (USD) and unit cost per clean task KPIs on landing, plus a plain-English explanation of \"Cache cliffs\"",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview?tab=cost",
+      "page": "Overview",
+      "area": "Cost & drag > Spend by work type",
+      "action": "click",
+      "intent": "Check total spend and spend breakdown across work types",
+      "observation": "The tab is labeled \"Spend by work type\" and \"All spend\", yet only shows \"By tokens\" (6.1B tokens across 1,644 tasks) and \"By time\"\u2014no USD cost option exists here. A massive 61% (3.7B tokens, up from 11% prior) is \"Unlabelled / automated\" led by agent-introspection, making almost every named work type show \"Falling\" share; among named types, Multi-turn continue (7.9M/task) and Bugfix & debugging (6.4M/task) have the highest token intensity, both led by oh-my-pi-config.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "USD dollar toggle alongside \"By tokens | By time\", and clarification of whether \"Unlabelled / automated\" jumping from 11% to 61% is real automated spend growth or missing work-type labels distorting share trends",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/overview?tab=cost",
+      "page": "Overview",
+      "area": "Cost & drag > Theme cost drivers",
+      "action": "click",
+      "intent": "Identify the biggest cost-multiplying behaviors and their impact on spend",
+      "observation": "Found a clear ranked breakdown of 6 cost drivers with \"vs clean\" multipliers: Cache cliffs (34.0% of tokens, 2.1B, 5.5x vs clean, top project agent-introspection), Context compactions (19.5%, 1.2B, 5.5x vs clean, top project oh-my-pi-config), Instruction & skill loads labeled \"Baseline\" (57.4%, 3.5B, 4.4x vs clean, agent-introspection), Subagent delegation (24.4%, 1.5B, enaible-analyzers), Corrected rework (4.5%, 274.4M), and Failure recovery (1.4%, 86.9M). Still measured solely in tokens (6.1B total, 3.7M/task) with no USD spend or clean-task baseline cost shown, and descriptions repeat jargon (\"explicit or inferred context compaction\", \"mid-session prompt-cache drop\", \"delegated subagent workers\").",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "USD dollar amounts per driver, the actual baseline cost/tokens of a \"clean\" task, a \"vs clean\" multiplier for Subagent delegation/Corrected rework, and plain-English explanations of cache cliffs, context compactions, and subagent delegation",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/overview?tab=daily",
+      "page": "Overview",
+      "area": "Daily trajectories > Daily volume",
+      "action": "click",
+      "intent": "Inspect daily spend and task volume trends over the 14d window",
+      "observation": "Found \"Daily token spend (root + subagent)\" showing 6.1B tokens (407.6M/day avg, peak 830.9M on Dec 1) split into Root tokens vs. Subagent tokens (24% subagent), plus \"Daily root tasks\" (1,634 total vs. 1,644 tasks shown on Cost & drag). Visually spotted a sharp regime shift: Nov 27\u2013Dec 2 had heavy purple Subagent token spikes, whereas Dec 6\u201310 surged in dark Root tokens alongside a 410-task spike on Dec 7. Still zero USD figures, and \"root tasks\" vs. \"subagent tokens\" are unexplained.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Daily USD spend line/bar, explanation of \"root tasks\" vs. \"subagent\" tokens, and explanation for why task count is 1,634 here vs. 1,644 in Cost & drag",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/verification?range=14&bucket_class=code_generation",
+      "page": "Verification",
+      "area": "Themes sidebar navigation",
+      "action": "navigate",
+      "intent": "Locate a dedicated Cost / Spend page under Themes",
+      "observation": "Clicking Themes lands on Verification (still loading skeletons) and reveals the left sidebar containing Verification, Instruction, Tools, Models, Context, Friction, and Cost\u2014making Cost discoverable but buried at the bottom of the Themes sub-navigation.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "Direct top-level navigation to Cost/Spend without having to detour through Themes > Verification",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/cost?range=14&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Cost landing & Daily trajectories",
+      "action": "navigate",
+      "intent": "Open the dedicated Cost page to find total USD spend, unit cost per clean task, spend breakdown, and outlier sessions",
+      "observation": "Landed on the Cost page with three relevant tabs (Daily trajectories, Spend breakdown, Long-tail sessions) and four top KPI cards\u2014including \"Total token spend\" and \"Tokens / clean task\"\u2014but all four KPI cards are collapsed by default with zero numbers visible until clicking a tiny chevron on the right! The Daily trajectories charts confirm everything is tracked in tokens (not USD): Errored token share fell to 0.0% (-5.5 pp vs prior 5.5%) and Subagent token share fell to 24.5% (peaking at 96.0% Dec 2 before dropping flat to 0% Dec 4\u201310).",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Headline KPI numbers visible by default without expanding a chevron, USD spend alongside token volume, and explanation for why Subagent token share abruptly flatlined to 0% after Dec 4",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Spend breakdown",
+        "Long-tail sessions"
+      ],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/cost?range=14&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Expanded KPI summary strip (14d)",
+      "action": "expand",
+      "intent": "Reveal the hidden headline figures for Total token spend and Tokens / clean task on the 14d window",
+      "observation": "Expanding the strip finally reveals high-value unit economics: 6.1B total tokens (99.5% Input / 0.5% Output, top repo agent-introspection at 47.9%), 3.7M tokens/clean task (Clean base: 1,634 of 1,634 tasks; Verified edit: 10.8M across 219 edits; Low: omp-scratchpad 2.2M/task, High: enaible-analyzers 9M/task), 24.5% subagent token share (enaible-analyzers 69.4% vs agent-rails 0.0%), and 0.0% errored token share. However, seeing 99.5% Input vs 0.5% Output without USD pricing or cache-read vs uncached breakdown makes it impossible to translate 6.1B tokens into dollars.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Having this summary expanded by default, USD spend and $/clean task alongside tokens, and a plain-English definition of \"Clean base\" vs. \"Verified edit\"",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/cost?range=7&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (7d)",
+      "action": "filter",
+      "intent": "Compare 7d total spend and unit cost per clean task against the 14d baseline",
+      "observation": "On 7d, Total token spend is 3.3B tokens across 1,169 tasks (89.9% concentrated in agent-introspection!) and Tokens / clean task drops to 2.8M (Verified edit: 6.3M). However, caught a glaring data contradiction: the Subagent token share KPI headline still displays 24.5% (-19.3 pp) from the 14d window directly above its own detail line \"31.4M of 3.3B\" and the chart directly below reading \"1.0% (-42.9 pp vs prior)\", while the Errored card still shows \"Recent 14d: 6.1B tokens\".",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Consistent timeframe binding on KPI card headlines (so 7d doesn't mix 14d headline percentages with 7d denominators) and USD figures",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/cost?range=30&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "action": "filter",
+      "intent": "Inspect the 30-day monthly spend baseline and unit cost per clean task",
+      "observation": "On 30d, Total token spend is 10.8B tokens across 2,257 root tasks (top project oh-my-pi-config at 36.9%) and Tokens / clean task is 4.8M (Verified edit: 16.3M; range from omp-scratchpad 2.2M/task to enaible-analyzers 10.3M/task). Confirmed the same KPI-headline bug: Errored token share and Subagent token share headlines remain frozen on 14d values (0.0% and 24.5%) even though the 30d detail rows (\"Worst: oh-my-pi-config 15M\", \"4.7B of 10.8B\") and charts below show 0.1% and 43.4%.",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Timeframe-consistent KPI card headlines (not locked to 14d when 30d is selected) and USD cost conversion",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/cost?range=30&bucket_class=code_generation&tab=breakdown",
+      "page": "Cost",
+      "area": "Spend breakdown (30d)",
+      "action": "click",
+      "intent": "Break down 30d spend by project, bucket class, and service tier to find top spend concentration and unit-cost outliers",
+      "observation": "Huge FinOps signal in Token spend by project bucket and bucket class: 4 projects drive 87.6% of 30d spend\u2014oh-my-pi-config (36.9%, 4B, 5.9M/clean), agent-introspection (27.3%, 3B, 2.8M/clean), skills (11.7%, 1.3B, 6.2M/clean), and enaible-analyzers (11.7%, 1.3B, 10.3M/clean)\u2014and two low-sample repos are extreme per-task outliers: scout (45.2M/clean, 70.8% subagent) and game-system (43.6M/clean, 98.2% subagent). Shockingly, 50.4% of spend (5.5B across 4 buckets) goes to \"Config and tooling\" rather than \"Code repository\" (49.6%). In \"Token spend by service tier\", 99.1% is Standard (97.3% cache hit, 83.1M \"5m writes\", 18.2M \"1h writes\") and 0.9% Priority, but \"5m writes\", \"1h writes\", and \"TTL split not emitted\" are unexplained jargon, and there are still zero USD spend or tier/TTL price-multiplier columns.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "USD spend per project/tier, pricing premiums for Priority tier and 5m/1h cache writes, and plain-English definitions of \"5m writes\", \"1h writes\", and \"TTL split not emitted\"",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/cost?range=30&bucket_class=code_generation&tab=tail",
+      "page": "Cost",
+      "area": "Long-tail sessions (30d)",
+      "action": "click",
+      "intent": "Isolate extreme outlier sessions driving monthly spend",
+      "observation": "Found extreme spend concentration: 123 of 313 sessions account for 97.0% of tokens, and the top 2 sessions alone burn ~2.9B tokens (~27% of the entire 30d total): cda5\u2026d392 (Claude Code, oh-my-pi-config, 208 tasks, 26.0h, 1.9B tokens) and 6adb\u2026e11c (Claude Code, enaible-analyzers, 95 tasks, 17.3h, 992M tokens), plus wild efficiency outliers like 01a1\u202664d4 (scout, just 2 tasks / 17.7h / 412.9M) and 01a1\u20260911 (game-system, 5 tasks / 3.8 min / 259.5M). However, the \"Harness\" column and footer note \"Snapshot horizon: last 90d\" are unexplained jargon, there is no USD cost column, and rows do not show which cost multiplier (subagents, cache cliffs, compactions) caused the blowup.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Estimated USD cost per session, plain-English explanation of \"Harness\" and \"Snapshot horizon: last 90d\", and root-cause driver tags (e.g., cache cliff / compaction / subagent %) directly in the table",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/cost?range=90&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (90d)",
+      "action": "filter",
+      "intent": "Compare 90d spend, unit cost per clean task, and historical error/subagent trends against 7d\u201330d",
+      "observation": "Over 90d (71 active days, Sep 13\u2013Dec 10), Total token spend is 36.5B across 4,763 root tasks (top repo factory-x-loops 21.8%) and Tokens / clean task is 7.7M (Verified edit: 26.5M; game-system hits 46.7M/task with 84.5% subagent share). Charts show huge progress since October: Errored token share averaged 4.9% over 90d (peaking at 46.1% on Oct 5, worst repo scout 621.9M) vs 0.0% recently. However, two severe credibility issues jump out: (1) KPI card headlines are still frozen on 14d (showing 0.0% errored and 24.5% subagent right above 90d charts reading 4.9% and 32.3%), and (2) \"Clean base\" claims \"4,763 of 4,763 tasks\" (100% clean) even with 4.9% errored token share!",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Timeframe-accurate KPI card headlines, reconciliation of why \"Clean base\" is 4,763 of 4,763 tasks despite 4.9% errored token share, and USD spend trends",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/cost?range=180&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Expanded KPI strip & Daily trajectories (180d)",
+      "action": "filter",
+      "intent": "Check 180d spend and unit-cost trajectory to complete the 7d\u2013180d trend review",
+      "observation": "Over 180d, telemetry only begins Aug 24 (81 active days, leaving Jun 13\u2013Aug 23 blank), adding just 0.2B tokens and 48 tasks over 90d (36.7B total tokens, 4,811 root tasks, 7.6M tokens/clean task, 26.4M per verified edit, 32.1% subagent, 4.9% errored). Together with 90d/30d/14d/7d, this reveals a clear unit-cost decline (7.6M -> 7.7M -> 4.8M -> 3.7M -> 2.8M tokens/clean task), though KPI headlines remain stuck on 14d values (0.0% errored, 24.5% subagent) and \"Clean base\" still claims 4,811 of 4,811 tasks despite 4.9% errored spend.",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Clear data-availability callout for 180d (data starts Aug 24), timeframe-accurate KPI card headlines, and USD spend tracking",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/context?range=30&bucket_class=code_generation",
+      "page": "Context",
+      "area": "Expanded KPI strip & Daily trajectories (30d)",
+      "action": "navigate",
+      "intent": "Understand \"Cache cliffs\" and \"Compactions\" (our top 5.5x cost multipliers) and identify concrete spend-reduction levers",
+      "observation": "Found strong operational clues\u2014Cache cliff rate is 11.7% (264/2,257 tasks) with Oh-My-Pi worst at 24.8% vs Antigravity CLI 7.3%, Cache hit rate is 97.3% (10.5B/10.8B cached; 295M uncached), and Compactions peaked on Dec 1 (36 events, matching the 830.9M daily spend spike) with 1,194 duplicate file re-reads. However, the page is dense with unexplained technical jargon (\"Cache cliff\", \"5m TTL\", \"1h TTL\", \"No TTL split\", \"Explicit vs Inferred compactions\", \"50% observed\"), gives no dollar cost impact of cached vs. uncached/write tokens, and does not translate these diagnostics into plain-English budget levers.",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Plain-English explanation of what cache cliffs, 5m/1h TTL writes, and compactions mean financially, USD cost weighting for cached vs. write vs. fresh tokens, and concrete recommended actions for Oh-My-Pi's 24.8% cliff rate",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Models & cache mix",
+        "Uncached sessions"
+      ],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/models?range=30&bucket_class=code_generation",
+      "page": "Models",
+      "area": "Expanded KPI strip & Daily reliability (30d)",
+      "action": "navigate",
+      "intent": "Check model mix and delegation patterns to identify model-routing cost levers and see if USD pricing exists per model",
+      "observation": "Expanded KPI strip reveals that the top model is flagship \"claude-opus-5-5\" (1,076 of 2,257 tasks), 16.8% of root tasks delegate to subagents yet drive 43.4% of total tokens (confirming subagent delegation is a ~2.6x+ spend multiplier per task!), and \"Structural clean\" is 100.0% (2,257/2,257)\u2014finally hinting at why Cost's \"Clean base\" was 100%, though \"Structural clean\" and \"Headless: 0 unscored\" are unexplained jargon. Default tab shows reliability/errors rather than model spend breakdown, so I need to click \"Model & effort mix\".",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Plain-English definition of \"Structural clean\" vs. \"Headless\", and USD cost per model right on the summary card",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily reliability",
+        "Model & effort mix",
+        "Provider & latency",
+        "Delegation & probes"
+      ],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/models?range=30&bucket_class=code_generation&tab=cohorts",
+      "page": "Models",
+      "area": "Model & effort mix (30d)",
+      "action": "click",
+      "intent": "Break down 30d token spend by model and effort cohort to identify model-routing cost levers and check for per-model USD cost",
+      "observation": "Huge FinOps payoff: claude-opus-5-5 runs 47.7% of tasks (1,076) yet drives 69.6% of all tokens (7.5B at 7M/task\u20147.7M/task on Oh-My-Pi Medium vs. 6.8M/task on Claude Code Medium), whereas gemini-4-neon-high handles nearly the same volume (45.7%, 1,030 tasks) at just 25.4% of tokens (2.7B, 2.7M/task, 0.0% root error on Antigravity CLI) and gpt-6.1-sol runs at 1.6M/task with 0.0% error. Even claude-haiku-5-5 is a low-sample anomaly at 16.1M/task (15 tasks). Still zero USD / rate-card pricing anywhere\u2014crucial because Opus tokens likely cost far more per million than Gemini/Haiku, meaning Opus is probably 80\u201390%+ of actual dollar spend.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Estimated USD spend and $/task per model cohort (incorporating model rate cards, cache hits, and input/output ratios) and plain-English explanation of \"cohorts\" / \"Structural clean\"",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/elena-r1/step-16.png"
+    }
+  ]
+}

@@ -1,104 +1,116 @@
 ---
 version: alpha
-name: Instrument Panel
+name: Scientific Lab Notebook
 description: >
-  The visual standard for the Agent Introspection dashboard. UX rules live in docs/ux/AGENTS.md; this file owns how things look.
+  The visual standard for the Agent Introspection dashboard, adapted from research-blog's Scientific Lab Notebook (`lab`) light editorial design system.
 colors:
-  primary: "#8b5cf6"
-  ink: "#090a0d"
-  surface: "#13161c"
-  raised: "#171a20"
-  rule: "#292d37"
-  text: "#f2f3f5"
-  text-2: "#c3c7d0"
-  muted: "#969cab"
-  axis: "#3a404c"
-  selection: "#211a33"
-  primary-soft: "#a78bfa"
-  status-healthy: "#0ca30c"
-  status-no-events: "#969cab"
-  status-idle: "#969cab"
-  status-not-emitted: "#969cab"
-  status-stray-explained: "#fab219"
-  status-possible-break: "#ec835a"
-  status-stray-unexplained: "#ef5350"
-  status-alignment-aligned: "#c3c7d0"
-  status-alignment-differs: "#d9a441"
-  status-alignment-not-emitted: "#969cab"
-  trend-improving-resolved: "#22c55e"
-  trend-improving-partial: "#4ade80"
-  trend-persistent-flat: "#969cab"
-  trend-worsening-emerging: "#ef5350"
-  trend-episodic-spike: "#fab219"
-  trend-insufficient-history: "#969cab"
-  cat-1: "#3987e5"
-  cat-2: "#d95926"
-  cat-3: "#199e70"
-  cat-4: "#c98500"
-  cat-5: "#d55181"
-  cat-6: "#9ce9f0"
-  cat-7: "#e8d7a5"
-  cat-8: "#dbade0"
-  cat-9: "#008300"
-  cat-10: "#9085e9"
-  cat-11: "#e66767"
-  seq-effort-1: "#9065d0"
-  seq-effort-2: "#45a9f5"
-  seq-effort-3: "#3fded6"
-  seq-effort-4: "#c8f9ad"
-  effort-mixed: "#fd8c7b"
-  other: "#6b7280"
-  shadow: "#00000073"
+  primary: "#16795f"
+  ink: "#f6f8f7"
+  ink-wash: "#edf3ef"
+  chrome: "#eff3f0"
+  surface: "#fcfdfc"
+  paper: "#f4f7f5"
+  raised: "#e8efe9"
+  rule: "#d4dfd9"
+  rule-strong: "#6c827b"
+  text: "#172623"
+  text-2: "#2d423c"
+  muted: "#516660"
+  axis: "#9eb0a8"
+  selection: "#e6f2ec"
+  primary-soft: "#126650"
+  status-healthy: "#15803d"
+  status-no-events: "#516660"
+  status-idle: "#516660"
+  status-not-emitted: "#516660"
+  status-stray-explained: "#b45309"
+  status-possible-break: "#c2410c"
+  status-stray-unexplained: "#b91c1c"
+  status-alignment-aligned: "#2d423c"
+  status-alignment-differs: "#b45309"
+  status-alignment-not-emitted: "#516660"
+  trend-improving-resolved: "#15803d"
+  trend-improving-partial: "#15803d"
+  trend-persistent-flat: "#516660"
+  trend-worsening-emerging: "#dc2626"
+  trend-episodic-spike: "#b45309"
+  trend-insufficient-history: "#516660"
+  cat-1: "#16795f"
+  cat-2: "#2563eb"
+  cat-3: "#7c3aed"
+  cat-4: "#d97706"
+  cat-5: "#0284c7"
+  cat-6: "#e11d48"
+  cat-7: "#0d9488"
+  cat-8: "#4f46e5"
+  cat-9: "#516660"
+  cat-10: "#475569"
+  cat-11: "#9333ea"
+  seq-effort-1: "#9eb0a8"
+  seq-effort-2: "#516660"
+  seq-effort-3: "#2d423c"
+  seq-effort-4: "#16795f"
+  effort-mixed: "#b45309"
+  other: "#6c827b"
+  shadow: "#1726231a"
+  theme-verification: "#2563eb"
+  theme-instruction: "#7c3aed"
+  theme-tools: "#0d9488"
+  theme-models: "#4f46e5"
+  theme-context: "#0284c7"
+  theme-friction: "#e11d48"
+  theme-cost: "#d97706"
+  theme-pipeline: "#516660"
 typography:
   page-title:
-    fontFamily: Inter
-    fontSize: 1.5rem
-    fontWeight: 700
-    lineHeight: 1.2
+    fontFamily: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
+    fontSize: 1.625rem
+    fontWeight: 500
+    lineHeight: 1.15
     letterSpacing: -0.02em
   band-title:
-    fontFamily: Inter
-    fontSize: 1.0625rem
-    fontWeight: 600
-    lineHeight: 1.3
+    fontFamily: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
+    fontSize: 1.125rem
+    fontWeight: 500
+    lineHeight: 1.25
   panel-title:
-    fontFamily: Inter
-    fontSize: 0.9375rem
-    fontWeight: 600
-    lineHeight: 1.35
+    fontFamily: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
+    fontSize: 1.0625rem
+    fontWeight: 500
+    lineHeight: 1.3
   figure-lg:
-    fontFamily: Inter
-    fontSize: 1.625rem
+    fontFamily: Geist
+    fontSize: 1.25rem
     fontWeight: 600
     lineHeight: 1.15
     letterSpacing: -0.02em
     fontFeature: '"tnum" 1, "lnum" 1'
   body-md:
-    fontFamily: Inter
+    fontFamily: Geist
     fontSize: 0.875rem
     fontWeight: 400
     lineHeight: 1.5
   label:
-    fontFamily: Inter
+    fontFamily: Geist
     fontSize: 0.8125rem
     fontWeight: 500
     lineHeight: 1.4
     fontFeature: '"tnum" 1, "lnum" 1'
   caption:
-    fontFamily: Inter
+    fontFamily: Geist
     fontSize: 0.75rem
     fontWeight: 400
     lineHeight: 1.45
     fontFeature: '"tnum" 1, "lnum" 1'
   mono:
-    fontFamily: ui-monospace
+    fontFamily: Geist Mono
     fontSize: 0.75rem
     fontWeight: 400
     lineHeight: 1.45
 rounded:
-  sm: 4px
-  md: 8px
-  lg: 10px
+  sm: 2px
+  md: 3px
+  lg: 4px
   pill: 999px
 spacing:
   unit: 4px
@@ -112,7 +124,7 @@ spacing:
   band-gap: 24px
   top-nav-max: 64px
   measure: 80ch
-  content-max: 1440px
+  content-max: 1380px
 components:
   page:
     backgroundColor: "{colors.ink}"

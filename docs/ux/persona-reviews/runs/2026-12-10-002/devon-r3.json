@@ -1,0 +1,1366 @@
+{
+  "schema_version": 1,
+  "persona": "devon",
+  "run_id": "r3",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/c3663bd2-33fc-4bc5-b255-3f6a0d370234/.system_generated/logs/transcript_full.jsonl",
+  "step_count": 16,
+  "pages_visited": 3,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.06,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.25,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.56,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "devon",
+    "task_outcome": "completed",
+    "summary": "",
+    "top_anchors": [],
+    "unused_or_skipped": [],
+    "top_missing": []
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 11,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 1.91,
+          "min": 1,
+          "max": 3,
+          "n": 11
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.09,
+          "min": 1,
+          "max": 3,
+          "n": 11
+        },
+        "r3_task_fit": {
+          "mean": 2.45,
+          "min": 1,
+          "max": 3,
+          "n": 11
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "anchor": 6,
+        "confusing": 3,
+        "helpful": 2
+      }
+    },
+    {
+      "page": "Friction",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.67,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Friction",
+        "url": "/friction?range=14&bucket_class=code_generation&project_bucket=agent-introspection",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "anchor": 2,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Session",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Session",
+        "url": "/session?range=14&bucket_class=code_generation&project_bucket=agent-introspection&harness=antigravity-cli&session=a67d0df4-4543-4750-9dbd-f5aca1c88f5e&from=%2Ffriction",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "anchor": 1,
+        "dead_end": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Friction",
+      "area": "Expanded summary cards + Attribution & regimes tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Labelling a single harness at 20.0% as \"Best\" (with Worst \"-\") is confusing; \"Mean rework (0-2)\" scale and \"Behavioral regimes\" / \"Blind unverified edit\" terms aren't defined inline; Behavioral regimes defaults to sorting by task count so all 10 visible rows show 0% corrections on a Friction page; minor confusion seeing 145 vs 155 follow-ups and 1,220 vs 1,265 tasks even with the UTC-boundary footnotes."
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Handoffs & tasks tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Repeated rows from the same session lack an inline turn/task summary or prompt snippet to tell them apart before expanding; small inconsistency seeing 149 labelled follow-ups here vs. 145 and 155 on other tabs."
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Trends & signals tab (drilled from Overview Low friction)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Top 4 summary cards hide numbers by default again; unclear why 145 prompts / 28 corrections gets a \"Low history\" badge while the chart shows \"+9.9 pp vs prior\"; tab name \"Attribution & regimes\" uses unfamiliar jargon (\"regimes\")."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Best/Worst links omit the actual percentage values inline (unlike the expanded summary cards); \"Resolved\" vs \"Improving\" and \"Idle bridge\" are unexplained; no quick way to tell where agent-introspection sits on Assistant corrections from this table alone."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends \u2014 Assistant corrections expanded chart",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "It still does not explain why the 14d vs 42d gate stays fixed when changing the top time range (like 30d), nor can you filter this chart to a single repo directly from the row without changing the global filter."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Filter combination #2 \u2014 Window mode = Active days (30d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Why active-day mode flips a project from Improving to Worsening when the visible 30d numbers don't change; what \"(Resolved)\" means (not in the scatter legend); why the filter button shows only a \"1\" badge instead of \"Active days\"; and why 30d still uses a 14d vs. prior 42d baseline."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Filter combination #3 \u2014 Category = All categories (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No explanation of why changing the project Category filter increases a single repo's (agent-introspection's) task count from 1,043 to 1,220; selected project dot loses its label in a denser scatter plot; \"Code generation\" vs other category definitions are not explained in the filter UI."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Filter combination #4 \u2014 Single project (agent-introspection) in global filter",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Single-project mode should keep comparing against the broader peer/category median (or hide the self-comparing scatter/radar) instead of showing all-zero deltas labeled \"Scope median (Code generation)\"; also explain why selecting agent-introspection changes its task count from 1,043 to 1,220 while \"Code generation\" is still displayed."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Filter combination #5 \u2014 Harness = Claude Code (14d, Code generation)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Filter button still says \"36 projects\" instead of matching the 5 visible projects and uses raw slug \"claude-code\"; radar median legend omits the active harness slice; unclear how \"35% verified\" produces a score of 7 out of 100."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Full Overview landing (Portfolio map tab)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Why the filter button says \"36 projects\" while the scatter plot says \"View all 10\"; no inline numbers on the 4 top cards; no explanation of \"Code generation\", \"Replication gap\", or \"Baseline: 14d vs. prior 42d\"."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Global filter popover",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No inline explanation inside the popover for unfamiliar options like \"Window mode\" (Calendar days), \"Category\" (Code generation), or \"Unattributed\" (Excluded) without needing to hover each label; also unclear why \"All projects (36)\" shows only 10 projects on the map behind it."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Global filter popover \u2014 Unattributed tooltip",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Overview",
+      "area": "Global filter popover \u2014 Window mode tooltip",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Right-edge viewport collision handling for filter tooltips; the tooltip for \"Window mode\" (and likely other right-column labels) gets cut off mid-sentence right where it would explain active vs. calendar days and the 42d baseline."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Time range (30d) + Expanded summary cards + Portfolio map",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Summary numbers are hidden behind an unlabeled chevron by default; \"Baseline: 14d vs. prior 42d\" does not reflect or explain how it interacts with the 30d range; scatter plot Y-axis shows \"115%\" without clarifying whether corrections are a percentage or per-task ratio; some dots on the top-right lose their text labels."
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Expanded summary cards + User signals tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "dead_end": 1
+      },
+      "missing": [
+        "\"User signals\" tab sounds like it should show user corrections/frustrations (the 30 friction turns), not be empty when there are 0 interrupts/steers; reconcile \"Friction / critical: 30 (19%)\" vs \"Assistant friction: 5 / 150 labelled\" vs the 10+ corrected rows shown on Friction for this session."
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Turn trajectory tab (session a67d\u20268f5e)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Clicking from a specific corrected row on Friction drops me at Turn 1 of 154 instead of jumping/filtering to the corrected turn; \"Back \u2192\" arrow points right and top nav loses the Themes/Friction context; terminology drifts from \"Category: Code generation\" to \"Class: Code repository\"; top cards collapse numbers by default."
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Friction",
+      "area": "Handoffs & tasks tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Trends & signals tab (drilled from Overview Low friction)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends \u2014 Assistant corrections expanded chart",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Filter combination #5 \u2014 Harness = Claude Code (14d, Code generation)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Full Overview landing (Portfolio map tab)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 2.0
+    },
+    {
+      "page": "Overview",
+      "area": "Global filter popover",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Time range (30d) + Expanded summary cards + Portfolio map",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Turn trajectory tab (session a67d\u20268f5e)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Full Overview landing (Portfolio map tab)",
+      "missing": "Why the filter button says \"36 projects\" while the scatter plot says \"View all 10\"; no inline numbers on the 4 top cards; no explanation of \"Code generation\", \"Replication gap\", or \"Baseline: 14d vs. prior 42d\"."
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Global filter popover",
+      "missing": "No inline explanation inside the popover for unfamiliar options like \"Window mode\" (Calendar days), \"Category\" (Code generation), or \"Unattributed\" (Excluded) without needing to hover each label; also unclear why \"All projects (36)\" shows only 10 projects on the map behind it."
+    },
+    {
+      "step": 3,
+      "page": "Overview",
+      "area": "Global filter popover \u2014 Window mode tooltip",
+      "missing": "Right-edge viewport collision handling for filter tooltips; the tooltip for \"Window mode\" (and likely other right-column labels) gets cut off mid-sentence right where it would explain active vs. calendar days and the 42d baseline."
+    },
+    {
+      "step": 5,
+      "page": "Overview",
+      "area": "Time range (30d) + Expanded summary cards + Portfolio map",
+      "missing": "Summary numbers are hidden behind an unlabeled chevron by default; \"Baseline: 14d vs. prior 42d\" does not reflect or explain how it interacts with the 30d range; scatter plot Y-axis shows \"115%\" without clarifying whether corrections are a percentage or per-task ratio; some dots on the top-right lose their text labels."
+    },
+    {
+      "step": 6,
+      "page": "Overview",
+      "area": "Filter combination #2 \u2014 Window mode = Active days (30d)",
+      "missing": "Why active-day mode flips a project from Improving to Worsening when the visible 30d numbers don't change; what \"(Resolved)\" means (not in the scatter legend); why the filter button shows only a \"1\" badge instead of \"Active days\"; and why 30d still uses a 14d vs. prior 42d baseline."
+    },
+    {
+      "step": 7,
+      "page": "Overview",
+      "area": "Filter combination #3 \u2014 Category = All categories (14d)",
+      "missing": "No explanation of why changing the project Category filter increases a single repo's (agent-introspection's) task count from 1,043 to 1,220; selected project dot loses its label in a denser scatter plot; \"Code generation\" vs other category definitions are not explained in the filter UI."
+    },
+    {
+      "step": 8,
+      "page": "Overview",
+      "area": "Filter combination #4 \u2014 Single project (agent-introspection) in global filter",
+      "missing": "Single-project mode should keep comparing against the broader peer/category median (or hide the self-comparing scatter/radar) instead of showing all-zero deltas labeled \"Scope median (Code generation)\"; also explain why selecting agent-introspection changes its task count from 1,043 to 1,220 while \"Code generation\" is still displayed."
+    },
+    {
+      "step": 9,
+      "page": "Overview",
+      "area": "Filter combination #5 \u2014 Harness = Claude Code (14d, Code generation)",
+      "missing": "Filter button still says \"36 projects\" instead of matching the 5 visible projects and uses raw slug \"claude-code\"; radar median legend omits the active harness slice; unclear how \"35% verified\" produces a score of 7 out of 100."
+    },
+    {
+      "step": 10,
+      "page": "Overview",
+      "area": "Failure trends tab",
+      "missing": "Best/Worst links omit the actual percentage values inline (unlike the expanded summary cards); \"Resolved\" vs \"Improving\" and \"Idle bridge\" are unexplained; no quick way to tell where agent-introspection sits on Assistant corrections from this table alone."
+    },
+    {
+      "step": 11,
+      "page": "Overview",
+      "area": "Failure trends \u2014 Assistant corrections expanded chart",
+      "missing": "It still does not explain why the 14d vs 42d gate stays fixed when changing the top time range (like 30d), nor can you filter this chart to a single repo directly from the row without changing the global filter."
+    },
+    {
+      "step": 12,
+      "page": "Friction",
+      "area": "Trends & signals tab (drilled from Overview Low friction)",
+      "missing": "Top 4 summary cards hide numbers by default again; unclear why 145 prompts / 28 corrections gets a \"Low history\" badge while the chart shows \"+9.9 pp vs prior\"; tab name \"Attribution & regimes\" uses unfamiliar jargon (\"regimes\")."
+    },
+    {
+      "step": 13,
+      "page": "Friction",
+      "area": "Expanded summary cards + Attribution & regimes tab",
+      "missing": "Labelling a single harness at 20.0% as \"Best\" (with Worst \"-\") is confusing; \"Mean rework (0-2)\" scale and \"Behavioral regimes\" / \"Blind unverified edit\" terms aren't defined inline; Behavioral regimes defaults to sorting by task count so all 10 visible rows show 0% corrections on a Friction page; minor confusion seeing 145 vs 155 follow-ups and 1,220 vs 1,265 tasks even with the UTC-boundary footnotes."
+    },
+    {
+      "step": 14,
+      "page": "Friction",
+      "area": "Handoffs & tasks tab",
+      "missing": "Repeated rows from the same session lack an inline turn/task summary or prompt snippet to tell them apart before expanding; small inconsistency seeing 149 labelled follow-ups here vs. 145 and 155 on other tabs."
+    },
+    {
+      "step": 15,
+      "page": "Session",
+      "area": "Turn trajectory tab (session a67d\u20268f5e)",
+      "missing": "Clicking from a specific corrected row on Friction drops me at Turn 1 of 154 instead of jumping/filtering to the corrected turn; \"Back \u2192\" arrow points right and top nav loses the Themes/Friction context; terminology drifts from \"Category: Code generation\" to \"Class: Code repository\"; top cards collapse numbers by default."
+    },
+    {
+      "step": 16,
+      "page": "Session",
+      "area": "Expanded summary cards + User signals tab",
+      "missing": "\"User signals\" tab sounds like it should show user corrections/frustrations (the 30 friction turns), not be empty when there are 0 interrupts/steers; reconcile \"Friction / critical: 30 (19%)\" vs \"Assistant friction: 5 / 150 labelled\" vs the 10+ corrected rows shown on Friction for this session."
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 3,
+      "page": "Overview",
+      "area": "Global filter popover \u2014 Window mode tooltip",
+      "r1": 1,
+      "r2": 1,
+      "r3": 1,
+      "utility": "confusing",
+      "observation": "A hover tooltip appears right below \"Window mode\", beginning \"Compare fixed UTC calendar da... prior 42d) or active coding da...\", but the right half of the tooltip is clipped off the right edge of the browser viewport so the explanation cannot be read completely."
+    },
+    {
+      "step": 6,
+      "page": "Overview",
+      "area": "Filter combination #2 \u2014 Window mode = Active days (30d)",
+      "r1": 1,
+      "r2": 1,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Switching to Active days changes the baseline label to \"Baseline: 14 active d vs. prior 42 active d\" and puts a generic \"1\" badge on the filter button without naming the active filter. Surprisingly, the underlying 30d metrics for agent-introspection stay identical (1,057 tasks, 1.1% fail, 19.0% corrections), yet status colors flip dramatically: raidar flips from green (Improving) to red (Worsening), and agent-introspection flips from gray (Stable) to green (Improving) on the scatter plot while its label below reads \"agent-introspection (Resolved)\"."
+    },
+    {
+      "step": 8,
+      "page": "Overview",
+      "area": "Filter combination #4 \u2014 Single project (agent-introspection) in global filter",
+      "r1": 1,
+      "r2": 1,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "The top \"Needs attention\" card switches from Assistant corrections to \"Environment failures\" (Spike) for agent-introspection, and the 3rd card cleanly becomes \"Project scope: Single project (agent-introspection)\". However, two major issues appear: (1) Both the scatter plot and \"Project vs median\" collapse into comparing agent-introspection against itself (every pillar reads \"0\" vs. median), even though the legend still misleadingly says \"Scope median (Code generation)\". (2) agent-introspection's task count unexpectedly jumps from 1,043 (when inspected under Code generation) to 1,220 (1.3% fail, 6.3% cliffs, 2.5M/task \u2014 matching All categories) even though the filter pill still displays \"Code generation \u00b7 agent-introspection\"."
+    },
+    {
+      "step": 16,
+      "page": "Session",
+      "area": "Expanded summary cards + User signals tab",
+      "r1": 2,
+      "r2": 2,
+      "r3": 2,
+      "utility": "dead_end",
+      "observation": "Expanding the top summary cards gives rich session totals: 154 turns over 6.6h active time, 30 Friction/critical turns (19%), Top regime \"High context or cache cliff\", 417.4M tokens (98.0% cache hit, 8.1M uncached input) on primary model gemini-4-neon-high, 1.8% tool fail rate (43/2,454 calls), and 44% verified edits (82/154 source-edit turns). However, clicking \"User signals\" hits an empty dead-end (\"No user signals recorded for this session \u00b7 0 user signals\" with an \"Open Friction \u2192\" link looping back), and the 4th card says \"Assistant friction: 5 / 150 labelled\" right next to \"Friction / critical: 30 (19%)\" with no explanation of why 30 drops to 5."
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Themes",
+      "Health",
+      "Glossary",
+      "Verification",
+      "Instruction",
+      "Tools",
+      "Models",
+      "Context",
+      "Cost"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Session",
+        "tab": "Usage & models"
+      },
+      {
+        "page": "Session",
+        "tab": "Tool calls"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Full Overview landing (Portfolio map tab)",
+      "action": "land",
+      "intent": "Orient myself on the Overview page to see how my main repo compares against peers and locate the global filter controls.",
+      "observation": "The Overview defaults to 14d and a filter button labeled \"Code generation \u00b7 36 projects\", showing 4 top summary cards without numbers (\"Assistant corrections\" Spike, \"Cache cliffs\" Improving/Top cost driver, \"Environment failures\" Replication gap), a \"Portfolio vs themes\" scatter plot (\"Execution vs. Friction\") with 9 plotted dots + 1 omitted (\"View all 10 in Context vs. Spend\"), and a \"Project vs median\" radar/bar breakdown for agent-introspection (1,043 tasks; Low friction is -10 vs median at 19.3% corrections). A label on the right reads \"Baseline: 14d vs. prior 42d\".",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "anchor",
+      "missing": "Why the filter button says \"36 projects\" while the scatter plot says \"View all 10\"; no inline numbers on the 4 top cards; no explanation of \"Code generation\", \"Replication gap\", or \"Baseline: 14d vs. prior 42d\".",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Global filter popover",
+      "action": "click",
+      "intent": "Open the \"Code generation \u00b7 36 projects\" filter button to discover all available filtering controls (repos, categories, harnesses, time/window modes).",
+      "observation": "Clicking the filter button opens a clean popover with 6 dropdowns (\"Time range \u00b7 UTC\", \"Window mode\" = Calendar days, \"Harness\" = All harnesses, \"Category\" = Code generation, \"Unattributed\" = Excluded, \"Project\" = All projects (36)) plus a \"Filter project dropdown...\" search input, \"Reset to default\", and \"Done\". All 6 dropdown labels have dotted underlines suggesting hover help, though no inline descriptions are visible inside the popover.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No inline explanation inside the popover for unfamiliar options like \"Window mode\" (Calendar days), \"Category\" (Code generation), or \"Unattributed\" (Excluded) without needing to hover each label; also unclear why \"All projects (36)\" shows only 10 projects on the map behind it.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Global filter popover \u2014 Window mode tooltip",
+      "action": "hover",
+      "intent": "Hover over the dotted-underlined \"Window mode\" label to understand what \"Calendar days\" means and what the alternative is.",
+      "observation": "A hover tooltip appears right below \"Window mode\", beginning \"Compare fixed UTC calendar da... prior 42d) or active coding da...\", but the right half of the tooltip is clipped off the right edge of the browser viewport so the explanation cannot be read completely.",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 1,
+      "utility": "confusing",
+      "missing": "Right-edge viewport collision handling for filter tooltips; the tooltip for \"Window mode\" (and likely other right-column labels) gets cut off mid-sentence right where it would explain active vs. calendar days and the 42d baseline.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Global filter popover \u2014 Unattributed tooltip",
+      "action": "hover",
+      "intent": "Hover over the \"Unattributed\" label in the left column of the filter popover to see if its explanation renders cleanly and clarifies what unattributed work is.",
+      "observation": "The tooltip for \"Unattributed\" renders completely inside the popover: \"Include or exclude sessions that could not be matched to a specific repository or project.\" This immediately clarifies the term, proving the tooltip design works well on the left column even though right-column tooltips clip off-screen.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": null,
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/overview?range=30&bucket_class=code_generation",
+      "page": "Overview",
+      "area": "Time range (30d) + Expanded summary cards + Portfolio map",
+      "action": "filter",
+      "intent": "Switch from 14d to 30d and expand summary details to see actual numbers, compare how portfolio health shifts over a longer window, and check how agent-introspection stands against peers.",
+      "observation": "Expanding summary details reveals concrete metrics and Best/Worst repo links (Assistant corrections 14.4%, +2.8 pp, worst dot-agents 21.2%; Cache cliffs 8.6%, -17.3 pp; Environment failures 17.4 pp range across 7 lagging projects; Top cost driver changes from Cache cliffs to Subagent delegation at 4.7B tokens / 43.2% of spend). On 30d, agent-introspection (1,057 tasks) beats the portfolio median on Verification (+13), Tool reliability (+25), Context & cache (+27), and Spend (+2), leaving Low friction (19.0% corrections, -4 vs median) as its lone red pillar. However, the label next to the tabs still says \"Baseline: 14d vs. prior 42d\" even though 30d is selected, and the scatter plot Y-axis reaches \"115%\" near game-system with no explanation of how a correction rate can exceed 100%.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Summary numbers are hidden behind an unlabeled chevron by default; \"Baseline: 14d vs. prior 42d\" does not reflect or explain how it interacts with the 30d range; scatter plot Y-axis shows \"115%\" without clarifying whether corrections are a percentage or per-task ratio; some dots on the top-right lose their text labels.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/overview?range=30&bucket_class=code_generation&window_mode=active",
+      "page": "Overview",
+      "area": "Filter combination #2 \u2014 Window mode = Active days (30d)",
+      "action": "filter",
+      "intent": "Switch Window mode from Calendar days to Active days to see how active-day windowing changes the portfolio picture and my repo's standing.",
+      "observation": "Switching to Active days changes the baseline label to \"Baseline: 14 active d vs. prior 42 active d\" and puts a generic \"1\" badge on the filter button without naming the active filter. Surprisingly, the underlying 30d metrics for agent-introspection stay identical (1,057 tasks, 1.1% fail, 19.0% corrections), yet status colors flip dramatically: raidar flips from green (Improving) to red (Worsening), and agent-introspection flips from gray (Stable) to green (Improving) on the scatter plot while its label below reads \"agent-introspection (Resolved)\".",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Why active-day mode flips a project from Improving to Worsening when the visible 30d numbers don't change; what \"(Resolved)\" means (not in the scatter legend); why the filter button shows only a \"1\" badge instead of \"Active days\"; and why 30d still uses a 14d vs. prior 42d baseline.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/overview?range=14&bucket_class=all",
+      "page": "Overview",
+      "area": "Filter combination #3 \u2014 Category = All categories (14d)",
+      "action": "filter",
+      "intent": "Broaden Category from \"Code generation\" to \"All categories\" to understand what project categories exist and how agent-introspection compares against the full 59-project portfolio.",
+      "observation": "Switching to \"All categories \u00b7 59 projects\" brings in non-coding buckets like bot:research-radar, bot:pipeline-monitor, scratch:tmp, personal:mac-maintenance, docs:planning, and resume (22 active on the map, 5 omitted). Top cost driver highlights agent-introspection as #1 for Cache cliffs (77 cliffs, 2.2B tokens portfolio-wide, 4.8x vs. clean), while Assistant corrections spikes +6.0 pp to 13.2%. Unexpectedly, agent-introspection's own 14d task count jumps from 1,043 to 1,220 (and tool fail 1.1%\u21921.3%, cliffs 6.9%\u21926.3%) even though I only changed the Category filter. On the denser scatter plot, agent-introspection's selected split-dot loses its text label entirely, and vs. the broader median agent-introspection now drops below median on Instructions (-8) and Spend (-8) in addition to Low friction (-10).",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "No explanation of why changing the project Category filter increases a single repo's (agent-introspection's) task count from 1,043 to 1,220; selected project dot loses its label in a denser scatter plot; \"Code generation\" vs other category definitions are not explained in the filter UI.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/overview?range=14&bucket_class=code_generation&project_bucket=agent-introspection",
+      "page": "Overview",
+      "area": "Filter combination #4 \u2014 Single project (agent-introspection) in global filter",
+      "action": "filter",
+      "intent": "Filter the Overview down to just my primary repo (agent-introspection) to see its isolated summary cards and trends.",
+      "observation": "The top \"Needs attention\" card switches from Assistant corrections to \"Environment failures\" (Spike) for agent-introspection, and the 3rd card cleanly becomes \"Project scope: Single project (agent-introspection)\". However, two major issues appear: (1) Both the scatter plot and \"Project vs median\" collapse into comparing agent-introspection against itself (every pillar reads \"0\" vs. median), even though the legend still misleadingly says \"Scope median (Code generation)\". (2) agent-introspection's task count unexpectedly jumps from 1,043 (when inspected under Code generation) to 1,220 (1.3% fail, 6.3% cliffs, 2.5M/task \u2014 matching All categories) even though the filter pill still displays \"Code generation \u00b7 agent-introspection\".",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Single-project mode should keep comparing against the broader peer/category median (or hide the self-comparing scatter/radar) instead of showing all-zero deltas labeled \"Scope median (Code generation)\"; also explain why selecting agent-introspection changes its task count from 1,043 to 1,220 while \"Code generation\" is still displayed.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/overview?range=14&harness=claude-code&bucket_class=code_generation",
+      "page": "Overview",
+      "area": "Filter combination #5 \u2014 Harness = Claude Code (14d, Code generation)",
+      "action": "filter",
+      "intent": "Slice the Overview by a single harness (\"Claude Code\") to see how my daily harness compares and whether my repo's friction comes from Claude Code or another harness.",
+      "observation": "Filtering to Claude Code shrinks the scatter plot to 5 projects (oh-my-pi-config becomes the largest at 157 tasks, 1.4% tool fail, 13.7% corrections, and very weak Verification at 35% / score 7, -15 vs median). Strikingly, agent-introspection jumps all the way to the top-right Exemplars corner (~0% corrections, ~0% tool fail, low history), revealing that almost all of agent-introspection's 1,043 tasks and 19.3% correction drag happen on another harness, not Claude Code. Top cost driver also shifts to Subagent delegation. Minor polish issues: the filter button shows the raw slug \"claude-code\" and still says \"36 projects\", and the radar legend says \"Scope median (Code generation)\" without mentioning the active harness filter.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Filter button still says \"36 projects\" instead of matching the 5 visible projects and uses raw slug \"claude-code\"; radar median legend omits the active harness slice; unclear how \"35% verified\" produces a score of 7 out of 100.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/overview?tab=failures",
+      "page": "Overview",
+      "area": "Failure trends tab",
+      "action": "click",
+      "intent": "Inspect the Failure trends tab to see which failure modes are spiking vs. improving across the portfolio and how agent-introspection ranks on Best/Worst.",
+      "observation": "Failure trends displays a clean, urgency-sorted table of 11 quality measures with State badges (Spike, Stable, Improving, Resolved), \"14d vs 42d\" deltas, and Best/Worst repo links. Assistant corrections is the sole Spike at 14.4% (+2.8 pp vs prior 11.6%, 430 prompts; worst dot-agents, best agent-rails), while Cache cliffs (-17.3 pp) and Environment failures (-13.7 pp) are Improving, and agent-introspection actually leads as \"Best\" on Gate bypasses, Errored tasks, Delegated errors, and Errored token share. The legend above the table mentions \"Last 14d band\", \"Prior 42d avg\", \"Low sample (< 20)\", and \"Idle bridge\" even though no charts are expanded yet.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Best/Worst links omit the actual percentage values inline (unlike the expanded summary cards); \"Resolved\" vs \"Improving\" and \"Idle bridge\" are unexplained; no quick way to tell where agent-introspection sits on Assistant corrections from this table alone.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/overview?tab=failures",
+      "page": "Overview",
+      "area": "Failure trends \u2014 Assistant corrections expanded chart",
+      "action": "expand",
+      "intent": "Expand the inline trend chart for \"Assistant corrections\" to understand the timing and severity of the Spike and finally see what \"14d vs 42d\", \"Low sample\", and \"Idle bridge\" mean visually.",
+      "observation": "Expanding the row reveals a clear daily chart (\"Daily rate (Prior 42d vs Last 14d) \u00b7 scale 0-50% \u00b7 lower is better\") from Oct 16 to Dec 10 with a shaded \"Last 14d\" band starting Nov 27, dashed idle bridges across inactive days, and hollow diamonds for low-sample (< 20) days. The chart visually makes \"Prior 42d vs Last 14d\" click for the first time, and shows that the \"Now 14.4% vs Prior 11.6%\" spike is heavily influenced by a sharp ~47% peak on a single low-sample day in early December plus elevated days around Nov 29.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "It still does not explain why the 14d vs 42d gate stays fixed when changing the top time range (like 30d), nor can you filter this chart to a single repo directly from the row without changing the global filter.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/friction?range=14&bucket_class=code_generation&project_bucket=agent-introspection",
+      "page": "Friction",
+      "area": "Trends & signals tab (drilled from Overview Low friction)",
+      "action": "navigate",
+      "intent": "Follow my biggest Overview finding (agent-introspection's 19.3% corrections / -10 vs median on Low friction) into the Friction theme page to see when and why corrections spiked.",
+      "observation": "Clicking \"Low friction\" carries the exact 14d + Code generation + agent-introspection filter cleanly into Themes / Friction. Daily correction rates immediately explain the 19.3% (28/145 prompts, +9.9 pp vs prior 9.4%): almost all labelled prompts and corrections happened in the last two days (Dec 9 peak at 25.0% and Dec 10 ~14%), with a dashed \"No labelled prompts\" gap before Dec 9. Meanwhile, interrupts/steers (1 total) and silent walk-aways (1 total) are tiny. The top 4 summary cards still hide their numbers behind a collapsed chevron, and the Correction trend card shows a \"Low history\" badge despite 145 prompts and a +9.9 pp jump.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Top 4 summary cards hide numbers by default again; unclear why 145 prompts / 28 corrections gets a \"Low history\" badge while the chart shows \"+9.9 pp vs prior\"; tab name \"Attribution & regimes\" uses unfamiliar jargon (\"regimes\").",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Trends & signals",
+        "Attribution & regimes",
+        "Handoffs & tasks"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/friction?range=14&bucket_class=code_generation&project_bucket=agent-introspection&tab=attribution",
+      "page": "Friction",
+      "area": "Expanded summary cards + Attribution & regimes tab",
+      "action": "click",
+      "intent": "Expand summary details and inspect \"Attribution & regimes\" to find out which harness, correction types, and task patterns drive agent-introspection's 28 assistant corrections.",
+      "observation": "Expanding summary details reveals Antigravity CLI is at 20.0% (awkwardly labeled \"Best\" with Worst \"-\") and only 11.9% of tasks (145/1,220) have labelled follow-ups, while Proactive gaps rose +3.8 pp to 6.9% and Frustrated follow-ups are 3.4% (5/145). \"Correction kinds & rework severity\" gives a super clear breakdown of the 28 corrections: Incorrect result (64.3%, 18 tasks), Wrong approach (21.4%, 6 tasks, 1.00/2 rework), Ignored instruction (10.7%, 3 tasks, 1.00/2 rework), and Wrong scope (3.6%, 1 task). In \"Behavioral regimes\", the top 10 rows by task volume all have 0.0% corrections (because Clean accepted dominates, notably 53.0% / 671 tasks in \"High context or cache cliff\"), so you must re-sort to find corrected regimes.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Labelling a single harness at 20.0% as \"Best\" (with Worst \"-\") is confusing; \"Mean rework (0-2)\" scale and \"Behavioral regimes\" / \"Blind unverified edit\" terms aren't defined inline; Behavioral regimes defaults to sorting by task count so all 10 visible rows show 0% corrections on a Friction page; minor confusion seeing 145 vs 155 follow-ups and 1,220 vs 1,265 tasks even with the UTC-boundary footnotes.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Trends & signals",
+        "Attribution & regimes",
+        "Handoffs & tasks"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/friction?range=14&bucket_class=code_generation&project_bucket=agent-introspection&tab=handoffs",
+      "page": "Friction",
+      "area": "Handoffs & tasks tab",
+      "action": "click",
+      "intent": "Open \"Handoffs & tasks\" to see how follow-up handoffs break down and locate specific corrected tasks/sessions to investigate.",
+      "observation": "\"Follow-up handoffs & prompt profile\" shows 149 labelled follow-ups led by Clarify specification (38.3%, 12.3% corrected), New task (36.9%, 5.5% corrected), and Redirect or fix (12.8%, 19 tasks, 89.5% corrected). Below, \"Recent friction tasks\" reveals a major concentration: all 10 visible recent corrected tasks come from one single Antigravity CLI session (\"Inspect a67d\u20268f5e\") on Dec 9\u201310, with rapid-fire 8s\u20133.6m turns hitting \"Incorrect result\" (8 rows), \"Wrong approach\" (1), and \"Wrong scope\" (1). Without expanding each row, however, there is no prompt/task summary differentiating the 10 identical-looking rows from that same session.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Repeated rows from the same session lack an inline turn/task summary or prompt snippet to tell them apart before expanding; small inconsistency seeing 149 labelled follow-ups here vs. 145 and 155 on other tabs.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Trends & signals",
+        "Attribution & regimes",
+        "Handoffs & tasks"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/session?range=14&bucket_class=code_generation&project_bucket=agent-introspection&harness=antigravity-cli&session=a67d0df4-4543-4750-9dbd-f5aca1c88f5e&from=%2Ffriction",
+      "page": "Session",
+      "area": "Turn trajectory tab (session a67d\u20268f5e)",
+      "action": "navigate",
+      "intent": "Open the real Antigravity CLI session (a67d\u20268f5e) responsible for 10+ recent corrections to see what happened across its turns.",
+      "observation": "Session a67d\u20268f5e is a massive 154-turn Antigravity CLI marathon on agent-introspection (started 2026-12-09 10:50 UTC, avg 2.7M tokens/turn, top badges Critical and Friction). The \"Turn trajectory timeline\" clearly visualizes bursts of orange/red corrected/frustrated/critical turns around T25\u2013T35, T53\u2013T60, T92\u2013T100, and T130\u2013T140 alongside huge token spikes (up to ~24M/turn). Turn diagnostics (T1\u2013T20) show early \"Verification thrash\" (T7: 146 tool calls/17.9M tok; T12: 104 tool calls/23.8M tok), \"High context or cache cliff\" (T11: Frustrated), and \"Unverified edit / Stale verification\" (T20: Corrected). Minor issues: clicking from Friction highlights \"Overview\" in the top nav (\"Overview / Session\"), the \"Back \u2192\" button arrow points right, the metadata says \"Class: Code repository\" instead of \"Category: Code generation\", and the top 4 KPI cards hide numbers by default again.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Clicking from a specific corrected row on Friction drops me at Turn 1 of 154 instead of jumping/filtering to the corrected turn; \"Back \u2192\" arrow points right and top nav loses the Themes/Friction context; terminology drifts from \"Category: Code generation\" to \"Class: Code repository\"; top cards collapse numbers by default.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/session?range=14&bucket_class=code_generation&project_bucket=agent-introspection&harness=antigravity-cli&session=a67d0df4-4543-4750-9dbd-f5aca1c88f5e&from=%2Ffriction&tab=signals",
+      "page": "Session",
+      "area": "Expanded summary cards + User signals tab",
+      "action": "click",
+      "intent": "Expand session summary details and open \"User signals\" to inspect the user corrections and frustration events inside this 154-turn session.",
+      "observation": "Expanding the top summary cards gives rich session totals: 154 turns over 6.6h active time, 30 Friction/critical turns (19%), Top regime \"High context or cache cliff\", 417.4M tokens (98.0% cache hit, 8.1M uncached input) on primary model gemini-4-neon-high, 1.8% tool fail rate (43/2,454 calls), and 44% verified edits (82/154 source-edit turns). However, clicking \"User signals\" hits an empty dead-end (\"No user signals recorded for this session \u00b7 0 user signals\" with an \"Open Friction \u2192\" link looping back), and the 4th card says \"Assistant friction: 5 / 150 labelled\" right next to \"Friction / critical: 30 (19%)\" with no explanation of why 30 drops to 5.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "dead_end",
+      "missing": "\"User signals\" tab sounds like it should show user corrections/frustrations (the 30 friction turns), not be empty when there are 0 interrupts/steers; reconcile \"Friction / critical: 30 (19%)\" vs \"Assistant friction: 5 / 150 labelled\" vs the 10+ corrected rows shown on Friction for this session.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/devon-r3/step-16.png"
+    }
+  ]
+}
