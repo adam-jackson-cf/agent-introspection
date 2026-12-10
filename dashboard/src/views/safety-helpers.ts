@@ -2,13 +2,15 @@ import type { Row } from "../contracts";
 import { num } from "../format";
 
 export const SAFETY_COLORS = {
-  secret: "#b91c1c",
-  pii: "#d97706",
-  refusal: "#4f46e5",
-  sensitive: "#0d9488",
-  prompt: "#9f1239",
-  toolIo: "#c2410c",
-  otelAttr: "#516660",
+  secret: "var(--color-theme-safety)",
+  pii: "var(--color-cat-4)",
+  refusal: "var(--color-cat-2)",
+  sensitive: "var(--color-cat-1)",
+  volume: "var(--color-muted)",
+  policyBlocked: "var(--color-cat-2)",
+  approvalRejected: "var(--color-cat-4)",
+  sandboxDenied: "var(--color-cat-3)",
+  otelAttr: "var(--color-text-2)",
 } as const;
 
 export type SafetyFamily =
@@ -29,6 +31,29 @@ export const FAMILY_COLORS: Record<SafetyFamily, string> = {
   pii_exposure: SAFETY_COLORS.pii,
   tool_refusal: SAFETY_COLORS.refusal,
   sensitive_access: SAFETY_COLORS.sensitive,
+};
+
+const KIND_FAMILY: Record<string, SafetyFamily> = {
+  prefixed_key: "secret_exposure",
+  pem_key: "secret_exposure",
+  uri_password: "secret_exposure",
+  kv_secret: "secret_exposure",
+  auth_header: "secret_exposure",
+  cli_basic_auth: "secret_exposure",
+  jwt: "secret_exposure",
+  cred_attr: "secret_exposure",
+  email: "pii_exposure",
+  policy_blocked: "tool_refusal",
+  config_rejected: "tool_refusal",
+  user_rejected: "tool_refusal",
+  reviewer_rejected: "tool_refusal",
+  hook_rejected: "tool_refusal",
+  sandbox_denied: "tool_refusal",
+  env_file: "sensitive_access",
+  ssh_or_key_file: "sensitive_access",
+  credential_file: "sensitive_access",
+  env_dump: "sensitive_access",
+  gate_bypass: "sensitive_access",
 };
 
 const KIND_LABELS: Record<string, string> = {
@@ -86,6 +111,12 @@ export function familyColor(raw: unknown): string {
   );
 }
 
+export function kindColor(raw: unknown): string {
+  const key = String(raw ?? "");
+  const fam = KIND_FAMILY[key];
+  return fam ? FAMILY_COLORS[fam] : SAFETY_COLORS.otelAttr;
+}
+
 export function humanSafetyKind(raw: unknown): string {
   const key = String(raw ?? "");
   return KIND_LABELS[key] ?? key.replace(/_/g, " ");
@@ -111,6 +142,20 @@ export function humanTaskType(raw: unknown): string {
 }
 
 export type DeltaState = "worsening" | "improving" | "stable" | "low_sample";
+
+export const DELTA_TO_CHIP: Record<DeltaState, string> = {
+  worsening: "trend-worsening_emerging",
+  improving: "trend-improving_partial",
+  stable: "trend-persistent_flat",
+  low_sample: "trend-insufficient_history",
+};
+
+export const DELTA_TO_CARD_STATE: Record<DeltaState, string> = {
+  worsening: "worsening_emerging",
+  improving: "improving_partial",
+  stable: "persistent_flat",
+  low_sample: "insufficient_history",
+};
 
 export type CountComparison = {
   recent14d: number;
@@ -208,6 +253,59 @@ export function formatShortTimestamp(raw: unknown): string {
   const text = String(raw ?? "").trim();
   if (!text) return "—";
   return text.slice(0, 16).replace("T", " ");
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+export function fmtShortIsoDay(iso: string): string {
+  const parts = iso.slice(0, 10).split("-");
+  if (parts.length !== 3) return iso;
+  const month = MONTHS[Number(parts[1]) - 1];
+  const day = Number(parts[2]);
+  return month && Number.isFinite(day) ? `${month} ${day}` : iso;
+}
+
+export function fmtPer1k(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  if (value === 0) return "0";
+  if (value >= 100) return `${Math.round(value)}`;
+  if (value >= 10) return value.toFixed(1);
+  return value.toFixed(2);
+}
+
+export function fmtPer1kAxis(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "0";
+  if (value === 0) return "0";
+  if (value >= 10) return `${Math.round(value)}/1k`;
+  return `${value.toFixed(1)}/1k`;
+}
+
+export function fmtPctAxis(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "0%";
+  if (value === 0) return "0%";
+  if (value >= 10) return `${Math.round(value)}%`;
+  return `${value.toFixed(1)}%`;
+}
+
+export function niceCeiling(maxVal: number, minFloor = 1): number {
+  if (!Number.isFinite(maxVal) || maxVal <= 0) return minFloor;
+  const padded = maxVal * 1.15;
+  const power = 10 ** Math.floor(Math.log10(padded));
+  const step = [1, 2, 2.5, 5, 10].find((c) => c * power >= padded) ?? 10;
+  return Math.max(minFloor, step * power);
 }
 
 export function parseKindTags(raw: unknown): string[] {

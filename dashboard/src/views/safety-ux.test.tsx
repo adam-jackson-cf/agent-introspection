@@ -101,10 +101,20 @@ const SAMPLE_DATA: Record<string, Row[]> = {
       pii_exposures: 51,
       tool_refusals: 90,
       sensitive_access: 19,
+      policy_blocked: 60,
+      approval_rejected: 20,
+      sandbox_denied: 10,
       prompt_exposures: 2,
       tool_io_exposures: 71,
       otel_attr_exposures: 0,
       total_events: 182,
+      tasks: 200,
+      tool_calls: 5800,
+      sessions: 52,
+      secret_per_1k_calls: 3.79,
+      pii_per_1k_calls: 8.79,
+      refusal_rate: 1.55,
+      sensitive_per_1k_calls: 3.28,
     },
     {
       day: "2026-12-09",
@@ -112,10 +122,20 @@ const SAMPLE_DATA: Record<string, Row[]> = {
       pii_exposures: 56,
       tool_refusals: 100,
       sensitive_access: 22,
+      policy_blocked: 80,
+      approval_rejected: 18,
+      sandbox_denied: 2,
       prompt_exposures: 2,
       tool_io_exposures: 80,
       otel_attr_exposures: 0,
       total_events: 204,
+      tasks: 220,
+      tool_calls: 6200,
+      sessions: 58,
+      secret_per_1k_calls: 4.19,
+      pii_per_1k_calls: 9.03,
+      refusal_rate: 1.61,
+      sensitive_per_1k_calls: 3.55,
     },
   ],
   by_kind: [
@@ -273,17 +293,36 @@ describe("Safety UX helpers", () => {
 });
 
 describe("Safety view rendering (Lab Notebook exemplar)", () => {
-  test("Tab 1 renders collapsible 4-up highlights, UTC daily charts, and category table", () => {
+  test("Tab 1 renders collapsible 4-up highlights, synced volume-contextualized tracks, and category table", () => {
     const html = renderSafety("trends");
     expect(html).toContain('data-expanded="false"');
+    expect(html).toContain("highlight-kicker");
+    expect(html).toContain("theme-label-inline");
     expect(html).toContain("Secret exposures");
     expect(html).toContain("PII / email exposures");
     expect(html).toContain("Tool refusals &amp; blocks");
     expect(html).toContain("Sensitive access");
-    expect(html).toContain("UTC days");
+    expect(html).toContain("Daily exposures &amp; volume context");
+    expect(html).toContain("Daily activity volume (tool calls denominator)");
+    expect(html).toContain("Daily guardrails &amp; sensitive access");
     expect(html).toContain("Prefixed API key");
     expect(html).toContain("Tool output");
     expect(html).not.toContain("Steady");
+  });
+
+  test("Tab 1 shows inline N/A notice for tool refusals when scoped to Antigravity CLI without hiding sensitive access", () => {
+    const agyCtx: ViewContextValue = {
+      ...CTX,
+      filters: { ...FILTERS, harness: "antigravity-cli" },
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={agyCtx}>
+        <Safety data={SAMPLE_DATA} initialTab="trends" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("safety-inline-na");
+    expect(html).toContain("Not emitted");
+    expect(html).toContain("Sensitive file &amp; cmd access");
   });
 
   test("Tab 2 renders projects, tools, task types with ignored-rule joins, and models", () => {
