@@ -2507,6 +2507,16 @@ LIMIT 30`,
             toUInt64(uniqExactArray(r.session_ids)) AS sessions
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
         WHERE ${inCleanRollupWindow("r")}
+    ),
+    prior_rollup_den AS (
+        SELECT
+            toUInt64(sum(r.tasks)) AS prior_42d_tasks,
+            toUInt64(sum(r.tool_calls)) AS prior_42d_tool_calls
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE ${cleanInteractiveScope("r")}
+            AND r.date >= toDate(${END} - INTERVAL 56 DAY)
+            AND r.date < toDate(${END} - INTERVAL 14 DAY)
+            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
     )
 SELECT
     w.secret_exposures AS secret_exposures,
@@ -2524,8 +2534,12 @@ SELECT
     d.tasks AS tasks,
     d.tool_calls AS tool_calls,
     d.sessions AS sessions,
+    p.prior_42d_tasks AS prior_42d_tasks,
+    p.prior_42d_tool_calls AS prior_42d_tool_calls,
     round(if(d.tool_calls > 0, 1000.0 * w.secret_exposures / d.tool_calls, 0.0), 2) AS secret_per_1k_calls,
+    round(if(d.tool_calls > 0, 1000.0 * w.pii_exposures / d.tool_calls, 0.0), 2) AS pii_per_1k_calls,
     round(if(d.tool_calls > 0, 100.0 * w.tool_refusals / d.tool_calls, 0.0), 2) AS refusal_rate,
+    round(if(d.tool_calls > 0, 1000.0 * w.sensitive_access / d.tool_calls, 0.0), 2) AS sensitive_per_1k_calls,
     c.recent_14d_secrets AS recent_14d_secrets,
     c.prior_42d_secrets AS prior_42d_secrets,
     c.recent_14d_pii AS recent_14d_pii,
@@ -2536,21 +2550,66 @@ SELECT
     c.prior_42d_sensitive AS prior_42d_sensitive
 FROM window_events AS w
 CROSS JOIN compare_56d AS c
-CROSS JOIN rollup_den AS d`,
-    daily: `SELECT
-    toString(toDate(ts, 'UTC')) AS day,
-    countIf(event_family = 'secret_exposure') AS secret_exposures,
-    countIf(event_family = 'pii_exposure') AS pii_exposures,
-    countIf(event_family = 'tool_refusal') AS tool_refusals,
-    countIf(event_family = 'sensitive_access') AS sensitive_access,
-    countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'prompt') AS prompt_exposures,
-    countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS tool_io_exposures,
-    countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'otel_attr') AS otel_attr_exposures,
-    count() AS total_events
-FROM ${SAFETY_EVENTS_TABLE}
-WHERE ${inBucketWindow("ts")}
-GROUP BY day
-ORDER BY day ASC`,
+CROSS JOIN rollup_den AS d
+CROSS JOIN prior_rollup_den AS p`,
+    daily: `WITH
+    ev AS (
+        SELECT
+            toDate(ts, 'UTC') AS d,
+            countIf(event_family = 'secret_exposure') AS secret_exposures,
+            countIf(event_family = 'pii_exposure') AS pii_exposures,
+            countIf(event_family = 'tool_refusal') AS tool_refusals,
+            countIf(event_family = 'sensitive_access') AS sensitive_access,
+            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'prompt') AS prompt_exposures,
+            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS tool_io_exposures,
+            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'otel_attr') AS otel_attr_exposures,
+            countIf(kind = 'policy_blocked') AS policy_blocked,
+            countIf(kind IN ('user_rejected', 'config_rejected', 'reviewer_rejected', 'hook_rejected')) AS approval_rejected,
+            countIf(kind = 'sandbox_denied') AS sandbox_denied,
+            count() AS total_events
+        FROM ${SAFETY_EVENTS_TABLE}
+        WHERE ${inBucketWindow("ts")}
+        GROUP BY d
+    ),
+    act AS (
+        SELECT
+            r.date AS d,
+            toUInt64(sum(r.tasks)) AS tasks,
+            toUInt64(sum(r.tool_calls)) AS tool_calls,
+            toUInt64(uniqExactArray(r.session_ids)) AS sessions
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE ${inCleanRollupWindow("r")}
+        GROUP BY r.date
+    ),
+    days AS (
+        SELECT d FROM act
+        UNION DISTINCT
+        SELECT d FROM ev
+    )
+SELECT
+    toString(days.d) AS day,
+    coalesce(ev.secret_exposures, 0) AS secret_exposures,
+    coalesce(ev.pii_exposures, 0) AS pii_exposures,
+    coalesce(ev.tool_refusals, 0) AS tool_refusals,
+    coalesce(ev.sensitive_access, 0) AS sensitive_access,
+    coalesce(ev.prompt_exposures, 0) AS prompt_exposures,
+    coalesce(ev.tool_io_exposures, 0) AS tool_io_exposures,
+    coalesce(ev.otel_attr_exposures, 0) AS otel_attr_exposures,
+    coalesce(ev.policy_blocked, 0) AS policy_blocked,
+    coalesce(ev.approval_rejected, 0) AS approval_rejected,
+    coalesce(ev.sandbox_denied, 0) AS sandbox_denied,
+    coalesce(ev.total_events, 0) AS total_events,
+    coalesce(act.tasks, 0) AS tasks,
+    coalesce(act.tool_calls, 0) AS tool_calls,
+    coalesce(act.sessions, 0) AS sessions,
+    if(coalesce(act.tool_calls, 0) > 0, toNullable(round(1000.0 * coalesce(ev.secret_exposures, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS secret_per_1k_calls,
+    if(coalesce(act.tool_calls, 0) > 0, toNullable(round(1000.0 * coalesce(ev.pii_exposures, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS pii_per_1k_calls,
+    if(coalesce(act.tool_calls, 0) > 0, toNullable(round(100.0 * coalesce(ev.tool_refusals, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS refusal_rate,
+    if(coalesce(act.tool_calls, 0) > 0, toNullable(round(1000.0 * coalesce(ev.sensitive_access, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS sensitive_per_1k_calls
+FROM days
+LEFT JOIN ev ON ev.d = days.d
+LEFT JOIN act ON act.d = days.d
+ORDER BY days.d ASC`,
     by_kind: `WITH
     in_win AS (
         SELECT
@@ -2625,8 +2684,8 @@ SELECT
     e.flagged_sessions AS flagged_sessions,
     coalesce(d.tasks, 0) AS tasks,
     coalesce(d.tool_calls, 0) AS tool_calls,
-    round(if(coalesce(d.tool_calls, 0) > 0, 1000.0 * e.secret_exposures / d.tool_calls, 0.0), 2) AS secret_per_1k_calls,
-    round(if(coalesce(d.tool_calls, 0) > 0, 100.0 * e.tool_refusals / d.tool_calls, 0.0), 2) AS refusal_rate
+    if(coalesce(d.tool_calls, 0) > 0, toNullable(round(1000.0 * e.secret_exposures / d.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS secret_per_1k_calls,
+    if(coalesce(d.tool_calls, 0) > 0, toNullable(round(100.0 * e.tool_refusals / d.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS refusal_rate
 FROM ev AS e
 LEFT JOIN den AS d ON d.project_bucket = e.project_bucket
 ORDER BY e.secret_exposures DESC, e.total_events DESC
@@ -2668,9 +2727,9 @@ FROM ev AS e
 LEFT JOIN den AS d ON d.harness = e.harness
 ORDER BY e.total_events DESC`,
     by_tool: `SELECT
-    if(command_head != '', concat(toString(tool_name), ' · ', toString(command_head)), if(tool_name != '', toString(tool_name), toString(surface))) AS tool_label,
+    if(command_head != '' AND NOT startsWith(toString(command_head), '-'), concat(toString(tool_name), ' · ', toString(command_head)), if(tool_name != '', toString(tool_name), toString(surface))) AS tool_label,
     toString(tool_name) AS tool_name,
-    toString(command_head) AS command_head,
+    if(NOT startsWith(toString(command_head), '-'), toString(command_head), '') AS command_head,
     countIf(event_family = 'secret_exposure') AS secret_exposures,
     countIf(event_family = 'pii_exposure') AS pii_exposures,
     countIf(event_family = 'tool_refusal') AS tool_refusals,
@@ -2764,7 +2823,7 @@ SELECT
     count() AS total_events,
     arrayStringConcat(arraySlice(groupUniqArray(toString(e.kind)), 1, 5), ', ') AS kinds,
     arrayStringConcat(arraySlice(groupUniqArray(toString(e.surface)), 1, 4), ', ') AS surfaces,
-    topK(1)(if(e.command_head != '', toString(e.command_head), toString(e.tool_name)))[1] AS top_tool,
+    topK(1)(if(e.command_head != '' AND NOT startsWith(toString(e.command_head), '-'), concat(toString(e.tool_name), ' · ', toString(e.command_head)), toString(e.tool_name)))[1] AS top_tool,
     coalesce(m.had_correction, 0) AS had_correction,
     coalesce(m.had_ignored_instruction, 0) AS had_ignored_instruction
 FROM ${SAFETY_EVENTS_TABLE} AS e
