@@ -356,7 +356,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(filterQuery(allTime).get("range")).toBe("all");
   });
 
-  test("enables 180d and all-time presets across all 8 analytical views and clamps pipeline to 90d", () => {
+  test("enables 180d and all-time presets across all 9 analytical views and clamps pipeline to 90d", () => {
     expect([...LONG_RANGE_VIEWS].toSorted()).toEqual([
       "context",
       "cost",
@@ -364,6 +364,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       "instruction",
       "models",
       "overview",
+      "safety",
       "tools",
       "verification",
     ]);
@@ -377,6 +378,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       "/context",
       "/friction",
       "/cost",
+      "/safety",
     ]) {
       expect(supportsLongRange(path)).toBe(true);
     }
@@ -514,7 +516,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(fallback).toEqual(EMPTY_FACETS);
   });
 
-  test("readLocation defaults '/' to overview and maps all 3 stages, 7 themes, and retired routes", () => {
+  test("readLocation defaults '/' to overview and maps all 3 stages, 8 themes, and retired routes", () => {
     expect(NAV_STAGES.map((stage) => stage.title)).toEqual([
       "Overview",
       "Themes",
@@ -529,6 +531,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       "context",
       "friction",
       "cost",
+      "safety",
     ]);
     const titleById = new Map(VIEWS.map((view) => [view.id, view.title]));
     expect(themeStage.views.map((id) => titleById.get(id))).toEqual([
@@ -539,6 +542,7 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
       "Context",
       "Friction",
       "Cost",
+      "Safety",
     ]);
 
     const landing = readLocation("/", "");

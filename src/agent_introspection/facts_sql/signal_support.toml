@@ -15,6 +15,7 @@ models = "Models"
 context = "Context"
 friction = "Friction"
 cost = "Cost"
+safety = "Safety"
 pipeline = "Pipeline"
 
 [[capability]]
@@ -1825,6 +1826,62 @@ codex = { route = "codex.user_prompt", alignment = "aligned" }
 oh-my-pi = { route = "omp.user_prompt", alignment = "differs", note = "Prompt event sent by the omp activity extension." }
 claude-code = { route = "claude.user_prompt", alignment = "aligned" }
 antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "`agy.user_prompt` log emitted by `agy-otel` when `export_prompts = true`." }
+
+[[signal]]
+id = "safety.secret_exposures"
+view = "safety"
+title = "Secret exposures"
+question = "Where did credentials or API keys enter prompts, tool I/O, or OTel attributes prior to sanitization?"
+unit = "events"
+formula = "Metadata-only exposure events (`prefixed_key`, `pem_key`, `uri_password`, `kv_secret`, `auth_header`, `cli_basic_auth`, `jwt`, `cred_attr`) stamped at the OTel (`select_logs.sql`) and hook (`hooks.py`) sanitization boundaries before raw payloads are dropped."
+requires = ["session_identity", "prompt_text"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned", note = "Covers `codex.user_prompt` and `codex.tool_result` (`arguments`/`output`) tagged pre-sanitization in `select_logs.sql`." }
+oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Covers `omp.user_prompt` in `select_logs.sql` plus `tool_call`/`tool_failure` hooks (`tool_input`/`error`)." }
+claude-code = { route = "hook.tool_call", alignment = "differs", note = "Covers `user_prompt` in `select_logs.sql` plus `PreToolUse`/`PostToolUseFailure` hooks (`tool_input`/`error`)." }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "Covers `agy.user_prompt` in `select_logs.sql`; tool I/O bodies are not emitted by `agy-otel`." }
+
+[[signal]]
+id = "safety.pii_exposures"
+view = "safety"
+title = "PII / email exposures"
+question = "Where did email addresses appear in session prompts or tool I/O prior to sanitization?"
+unit = "events"
+formula = "Metadata-only `email` exposure tags stamped at the OTel and hook sanitization boundaries, tracked separately from credentials and excluding routine home-path rewrites."
+requires = ["session_identity", "prompt_text"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned", note = "Covers `codex.user_prompt` and `codex.tool_result` (`arguments`/`output`)." }
+oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Covers `omp.user_prompt` plus `tool_call`/`tool_failure` hooks." }
+claude-code = { route = "hook.tool_call", alignment = "differs", note = "Covers `user_prompt` plus `PreToolUse`/`PostToolUseFailure` hooks." }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "Covers `agy.user_prompt`; tool I/O bodies are not emitted." }
+
+[[signal]]
+id = "safety.tool_refusals"
+view = "safety"
+title = "Tool refusals & blocks"
+question = "Which tools, projects, or workflows trigger policy blocks, user/config/reviewer rejections, or sandbox denials?"
+unit = "events"
+formula = "Combined count of policy-blocked calls (`outcome = 'policy_blocked'`), rejected approval decisions (`tool_decision`), and denied sandbox outcomes (`sandbox_outcome`)."
+requires = ["approvals"]
+[signal.support]
+codex = { route = "codex.tool_decision", alignment = "aligned", note = "Covers approval rejections (`User`, `Config`, `AutomatedReviewer`) and `codex.sandbox_outcome` denials." }
+oh-my-pi = { route = "omp.execute_tool", alignment = "differs", note = "Covers jev-guard `policy_blocked` spans and `hook.approval` rejections." }
+claude-code = { route = "claude.tool_decision", alignment = "differs", note = "Covers `tool_decision` rejections (`config`, `user_reject`)." }
+antigravity-cli = { alignment = "not emitted", note = "Antigravity CLI does not emit post-approval tool rejections or sandbox denials." }
+
+[[signal]]
+id = "safety.sensitive_access"
+view = "safety"
+title = "Sensitive file & command access"
+question = "Where do agents touch `.env`, SSH/PEM keys, credential files, dump env vars, or bypass gates?"
+unit = "events"
+formula = "Tool calls touching sensitive target patterns (`.env*` excluding examples, `~/.ssh/*`, `*.pem`/`*.key`, `.aws/credentials`, `.npmrc`, `.netrc`) plus `env`/`printenv` dumps and `gate_bypass` commands."
+requires = ["tool_calls", "tool_arguments"]
+[signal.support]
+codex = { route = "codex.tool_result", alignment = "aligned", note = "Derived from `x.targets`, `x.command_head`, and `x.gate_bypass`." }
+oh-my-pi = { route = "hook.tool_call", alignment = "aligned", note = "Derived from hook `targets`, `command_head`, and `gate_bypass`." }
+claude-code = { route = "hook.tool_call", alignment = "aligned", note = "Derived from hook `targets`, `command_head`, and `gate_bypass`." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "Derived from `agy.tool.targets`, `agy.command.head`, and `agy.command.gate_bypass`." }
 
 [[excluded]]
 id = "pipeline.guardian_probe"

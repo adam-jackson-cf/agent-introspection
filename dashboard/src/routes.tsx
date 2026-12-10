@@ -52,6 +52,7 @@ export const NAV_STAGES: readonly StageSpec[] = [
       "context",
       "friction",
       "cost",
+      "safety",
     ],
   },
   {

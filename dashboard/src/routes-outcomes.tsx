@@ -1,6 +1,7 @@
 import type { ViewSpec } from "./routes";
 import { Friction } from "./views/Friction";
 import Instruction from "./views/Instruction";
+import { Safety } from "./views/Safety";
 import Tools from "./views/Tools";
 import Verification from "./views/Verification";
 
@@ -32,5 +33,12 @@ export const OUTCOME_VIEWS: ViewSpec[] = [
     question:
       "How often do users correct, interrupt, steer, or express frustration with tasks, and what handoff intents follow?",
     component: Friction,
+  },
+  {
+    id: "safety",
+    title: "Safety",
+    question:
+      "Where are secrets, PII, sensitive file touches, or tool refusals occurring in agent sessions, and which workflows drive them?",
+    component: Safety,
   },
 ];

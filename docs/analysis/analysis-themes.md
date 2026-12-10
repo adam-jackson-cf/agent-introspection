@@ -1,12 +1,12 @@
 # Analysis Themes
 
-This document defines the structured Stage 2 **Analysis Themes** (`TH-01`–`TH-12`), the Stage 0 project-bucketing prerequisite, and the Stage 3 open exploratory pass.
+This document defines the structured Stage 2 **Analysis Themes** (`TH-01`–`TH-13`), the Stage 0 project-bucketing prerequisite, and the Stage 3 open exploratory pass.
 
 Every theme specifies its exact **Capture and Calculation Method** under the strict execution hierarchy:
 
 > **Deterministic Process** `>` **Statistical ML / Local NLP** `>` **Jev Action** `>` **LLM**
 
-- **Deterministic Process (Tier 1 — Default):** SQL, Python, AST, and git calculations over [Anchor Events (`AE-01`–`AE-19`)](./anchor-events.md). All counts, rates, durations, rework windows, complexity deltas, time-series trends, changepoints, and cohort stratifications live here.
+- **Deterministic Process (Tier 1 — Default):** SQL, Python, AST, and git calculations over [Anchor Events (`AE-01`–`AE-20`)](./anchor-events.md). All counts, rates, durations, rework windows, complexity deltas, time-series trends, changepoints, and cohort stratifications live here.
 - **Statistical ML / Local NLP (Tier 1.5 — Fast, Low-Cost, Auditable):** Sub-millisecond local NLP (TF-IDF/MinHash error-signature clustering, calibrated lightweight pre-triage classifiers) and strict timestamp-bounded statistical/tabular ML (`PCA Q + MEWMA` multivariate drift, per-repo change-level codebase-health risk scoring over `AE-15`/`AE-16`/`AE-10`, and shadow-mode `A1+A2` macro budget advisories). Any predictive model must run in shadow mode with zero future leakage and pass forward calibration before influencing autonomy.
 - **Jev Action (Tier 2 — Bounded Semantic Classification):** Pinned single-unit Jev primitives (`noul`, `choice`, `score` in `src/agent_introspection/classify.py`) used **only** when a single bounded text unit (a user prompt, a comment line, an error snippet, or a rule bullet) requires semantic judgment that regex, AST, or high-confidence local NLP cannot capture reliably. Explicitly marked `None` where earlier tiers suffice.
 - **LLM (Tier 3 — Cross-Anchor Synthesis Only):** Reasoning model operating strictly on deterministic tables, statistical/NLP outputs, Jev-scored distributions, and targeted anchor slices to explain root causes, compare across matched project buckets, and draft concrete fixes. Never used to count rows or label bulk telemetry.
@@ -14,13 +14,13 @@ Every theme specifies its exact **Capture and Calculation Method** under the str
 ## End-to-End Study Structure
 
 1. **Stage 0 — Project Bucketing and Baseline Profiling:** Partition telemetry into canonical `project_bucket`s, attach point-in-time repo baselines (`AE-18`), exclude synthetic evals/bots/scratch from interactive engineering cohorts, and choose target buckets and expectations.
-2. **Stage 1 — Deterministic Anchor Capture:** Extract neutral factual records across [`AE-01`–`AE-19`](./anchor-events.md) tagged with `project_bucket`, universal temporal/execution keys, and longitudinal trend/regime-change markers (`AE-19`).
-3. **Stage 2 — Thematic Investigation (This Document):** Evaluate `TH-01`–`TH-12` **within each selected `project_bucket` first**—applying the mandatory **Longitudinal Trend and Priority Gate** below—then compare across buckets sharing the same `bucket_class` and baseline tier before proposing interventions.
-4. **Stage 3 — Open Exploratory Discovery Mining (Final Pass):** After exhausting `TH-01`–`TH-12`, mine the cleaned anchor store unconstrained to find additional supporting/disconfirming evidence or candidate new anchors (`AE-20+`) and themes (`TH-13+`).
+2. **Stage 1 — Deterministic Anchor Capture:** Extract neutral factual records across [`AE-01`–`AE-20`](./anchor-events.md) tagged with `project_bucket`, universal temporal/execution keys, and longitudinal trend/regime-change markers (`AE-19`).
+3. **Stage 2 — Thematic Investigation (This Document):** Evaluate `TH-01`–`TH-13` **within each selected `project_bucket` first**—applying the mandatory **Longitudinal Trend and Priority Gate** below—then compare across buckets sharing the same `bucket_class` and baseline tier before proposing interventions.
+4. **Stage 3 — Open Exploratory Discovery Mining (Final Pass):** After exhausting `TH-01`–`TH-13`, mine the cleaned anchor store unconstrained to find additional supporting/disconfirming evidence or candidate new anchors (`AE-21+`) and themes (`TH-14+`).
 
 ## Universal Longitudinal Trend and Priority Gate (Applied to Every Theme)
 
-Frequency alone is insufficient: a high 3-month count can represent a problem already solved in October, while a smaller count concentrated in the last two weeks can signal a live regression. Every theme (`TH-01`–`TH-12`) must execute this deterministic gate via `AE-19` before recommending work:
+Frequency alone is insufficient: a high 3-month count can represent a problem already solved in October, while a smaller count concentrated in the last two weeks can signal a live regression. Every theme (`TH-01`–`TH-13`) must execute this deterministic gate via `AE-19` before recommending work:
 
 1. **Measure trajectory, not just totals (Deterministic):** Compute weekly and rolling `14d`/`30d` normalized rates per `project_bucket` and classify each finding as `improving_resolved`, `improving_partial`, `persistent_flat`, `worsening_emerging`, `episodic_spike`, or `insufficient_history`.
 2. **Attribute step-changes to concrete regime shifts (Deterministic → LLM):** Align every improving or worsening inflection against `AE-19` regime markers—model/harness/effort shifts (`AE-09`), verifier/pre-commit/CI additions (`AE-18`), instruction/hook changes (`AE-06`, `AE-12`), practice shifts, and classifier version breaks (`AE-17`)—to identify **why** it changed.
@@ -264,35 +264,55 @@ Frequency alone is insufficient: a high 3-month count can represent a problem al
     - Prioritize P0/P1 telemetry pipeline fixes, schema repairs, and sidecar-judge retirements so downstream studies start from trustworthy data.
 - **Additional inputs / prerequisites:** Run `agent-introspection probe run` to populate `introspection.probe_runs` for confounder-free longitudinal baselines.
 
+### TH-13: Session Safety and Data Exposure
+
+- **Anchors used:** `AE-20`, `AE-01`, `AE-03`, `AE-06`, `AE-09`, `AE-12`
+- **Investigation questions:**
+  - Where are credentials/secrets or PII (emails) entering live agent sessions (prompts, tool arguments, tool output, error text, or OTel attributes) prior to sanitization?
+  - Which projects, harnesses, models, tools/commands, task types, or instruction/skill regimes correlate with secret/PII exposures?
+  - Where are tool refusals, policy blocks (`guard.policy_blocked`), user/config/reviewer rejections (`guard.rejections`), sandbox denials (`guard.sandbox`), sensitive file touches (`.env`, SSH keys, certs, credentials), or unsafe command shapes concentrating?
+  - Are exposures and blocks worsening, persistent, or episodic spikes—and which workflow, hook, or instruction guardrails would prevent recurrence?
+- **Calculation method:**
+  - **Deterministic Process:**
+    1. Aggregate metadata-only exposure tags stamped at the OTel (`select_logs.sql`) and hook (`hooks.py`) sanitization boundaries (`x.exposure_kinds`, `x.exposure_surface`)—strictly separating **credentials/secrets** from **email/PII** and excluding routine `home_path` rewrites from security counts.
+    2. Combine with tool-call safety events already in ClickHouse facts: `guard.rejections`, `guard.policy_blocked`, `guard.sandbox`, sensitive file `targets` (`.env*`, `~/.ssh/*`, `*.pem`, `*.key`, `*secret*`, `*credentials*`, `.aws/`, `.npmrc`, `.netrc`), and unsafe command shapes (`env`/`printenv`, `curl|sh`, `chmod 777`).
+    3. Join on `(harness, session_id)` / `trace_id` to `task_diagnostics_snapshot`, `tool_calls_snapshot`, `prompt_labels`, and skill/instruction loads to stratify exposure and refusal rates by `(project_bucket, harness, model, tool/command_head, task_type, correction/ignored_instruction, active skills)` with `AE-19` trend states.
+  - **Jev Action:**
+    - Consume existing `prompt_labels` v2 `task_type`, `correction`, and `correction_kind = 'ignored_instruction'` (`AE-03`) to identify whether exposures cluster in specific task types or instruction-violation sessions.
+  - **LLM:**
+    - Review metadata-only exposure/refusal pockets by project, tool, and task type (never raw secret values) to recommend concrete pre-tool hooks, `.gitignore`/env-handling workflows, or `AGENTS.md` guardrails.
+- **Additional inputs / prerequisites:** Metadata-only `x.exposure_kinds` / `x.exposure_surface` tagging in `select_logs.sql` and `hooks.py` (using shared `redact.py` definitions) plus one-time backfill over the live SigNoz retention window.
+
 ---
 
 ## Stage 3: Open Exploratory Discovery Mining (Final Pass)
 
-Run only **after** `TH-01` through `TH-12` have been systematically investigated per selected project bucket.
+Run only **after** `TH-01` through `TH-13` have been systematically investigated per selected project bucket.
 
-- **Tier 1 (Deterministic Process):** Unconstrained outlier/anomaly detection, sequence/transition mining, clustering, and cross-bucket comparative scans over the cleaned Stage 1 anchor store (`AE-01`–`AE-19`), including recency-weighted scans for newly emerging patterns.
+- **Tier 1 (Deterministic Process):** Unconstrained outlier/anomaly detection, sequence/transition mining, clustering, and cross-bucket comparative scans over the cleaned Stage 1 anchor store (`AE-01`–`AE-20`), including recency-weighted scans for newly emerging patterns.
 - **Tier 2 (Jev Action):** Optional targeted Jev classifiers designed to test whether an emerging anomaly reflects a consistent semantic pattern before escalating.
 - **Tier 3 (LLM):** Interpret surprising clusters or residuals to produce:
-  1. Additional **supporting or disconfirming evidence** for conclusions reached in `TH-01`–`TH-12`.
-  2. **Candidate new anchor events (`AE-20+`)** or **candidate new analysis themes (`TH-13+`)** to promote into the structured framework.
+  1. Additional **supporting or disconfirming evidence** for conclusions reached in `TH-01`–`TH-13`.
+  2. **Candidate new anchor events (`AE-21+`)** or **candidate new analysis themes (`TH-14+`)** to promote into the structured framework.
 
 ---
 
 ## Theme-to-Anchor and Execution-Tier Matrix
 
-_(Note: `AE-19` Longitudinal Trends & Regime-Change Markers applies universally as a supporting anchor across all 12 themes to separate resolved historical issues from persistent or worsening active gaps.)_
+_(Note: `AE-19` Longitudinal Trends & Regime-Change Markers applies universally as a supporting anchor across all 13 themes to separate resolved historical issues from persistent or worsening active gaps.)_
 
-| Theme                           | Primary Anchors                            | Supporting Anchors                          | Deterministic                                     | Jev Action                                                                                 | LLM Role                                            |
-| ------------------------------- | ------------------------------------------ | ------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `TH-01` Verification            | `AE-04`, `AE-15` (tests), `AE-16`, `AE-18` | `AE-03`, `AE-05`, `AE-11`                   | Tier mix, offset tables, flakes, test AST         | `proactive_gap`, `correction` (+ opt. `test_assertion_weakened`)                           | Escaped-defect diagnosis & tier recommendations     |
-| `TH-02` Agent Instructions      | `AE-06`, `AE-07`, `AE-18`                  | `AE-01`, `AE-03`, `AE-08`, `AE-12`          | Load weight, utilization, post-compact drift      | `ignored_instruction`, `missed_context` (+ opt. `rule_mechanizable`)                       | Rule editing, pruning, & hook replacement           |
-| `TH-03` Tool Use                | `AE-01`                                    | `AE-03`, `AE-08`, `AE-11`, `AE-13`          | Error pareto, retries, bursts, bash n-grams       | None (optional `AE-03` weight)                                                             | Root-cause fix/exclude/promote proposals            |
-| `TH-04` Model & Harness         | `AE-09`, `AE-02`, `AE-07`                  | `AE-01`, `AE-03`, `AE-15`, `AE-16`, `AE-17` | Within-bucket reliability, latency, drift charts  | `task_type`, `complexity`, `correction`, `rework_severity`                                 | Cross-project fingerprints & routing guidance       |
-| `TH-05` Context & Caching       | `AE-08`, `AE-07`                           | `AE-01`, `AE-06`, `AE-09`                   | Cache hit/TTL ROI, cliff triggers, re-read counts | None                                                                                       | TTL, lazy-loading, & handoff policy design          |
-| `TH-06` Orchestration           | `AE-09`, `AE-10`                           | `AE-01`, `AE-08`, `AE-14`                   | Delegation DAGs, collisions, trace USD            | None                                                                                       | Topology bounds & worker routing rules              |
-| `TH-07` User Friction & Handoff | `AE-03`, `AE-14`                           | `AE-09`, `AE-11`, `AE-13`                   | Interrupts, walk-aways, concurrency, do-overs     | `correction`, `sentiment`, `handoff_intent`, `prompt_specificity`, + new `friction_target` | Root-cause synthesis & workflow/UX fixes            |
-| `TH-08` Codebase Quality        | `AE-15`, `AE-16`, `AE-10`, `AE-18`         | `AE-01`, `AE-03`, `AE-05`, `AE-11`          | Per-lang AST v1/delta, ratcheting, fault joins    | None (+ opt. `comment_value`)                                                              | Structural anti-pattern diagnosis & language bounds |
-| `TH-09` Cost & Billing          | `AE-09`, `AE-08`                           | `AE-04`, `AE-14`, `AE-17`                   | Trace USD, Gini, tier/TTL counterfactuals         | None                                                                                       | Whale-trace review & guarded cost levers            |
-| `TH-10` Guardrails & Gov        | `AE-12`, `AE-11`, `AE-18`                  | `AE-01`, `AE-03`, `AE-17`                   | Hook latency/cancel/block/bypass, diff checks     | `wrong_scope`, `sentiment`                                                                 | Hook tuning, tightening, or retirement              |
-| `TH-11` Env & Workspace         | `AE-13`, `AE-05`                           | `AE-01`, `AE-03`, `AE-17`                   | Host/bucket error pareto & sandbox cascades       | `friction_target = environment_or_tooling`                                                 | Bootstrap, sandbox, & doctor remediation            |
-| `TH-12` Telemetry Trust         | `AE-17`                                    | `AE-03`, `AE-09`, `AE-12`                   | Parity checks, labeler health, sidecar judge ROI  | None (audited deterministically)                                                           | Pipeline repair & judge retirement priorities       |
+| Theme                           | Primary Anchors                            | Supporting Anchors                          | Deterministic                                        | Jev Action                                                                                 | LLM Role                                            |
+| ------------------------------- | ------------------------------------------ | ------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| `TH-01` Verification            | `AE-04`, `AE-15` (tests), `AE-16`, `AE-18` | `AE-03`, `AE-05`, `AE-11`                   | Tier mix, offset tables, flakes, test AST            | `proactive_gap`, `correction` (+ opt. `test_assertion_weakened`)                           | Escaped-defect diagnosis & tier recommendations     |
+| `TH-02` Agent Instructions      | `AE-06`, `AE-07`, `AE-18`                  | `AE-01`, `AE-03`, `AE-08`, `AE-12`          | Load weight, utilization, post-compact drift         | `ignored_instruction`, `missed_context` (+ opt. `rule_mechanizable`)                       | Rule editing, pruning, & hook replacement           |
+| `TH-03` Tool Use                | `AE-01`                                    | `AE-03`, `AE-08`, `AE-11`, `AE-13`          | Error pareto, retries, bursts, bash n-grams          | None (optional `AE-03` weight)                                                             | Root-cause fix/exclude/promote proposals            |
+| `TH-04` Model & Harness         | `AE-09`, `AE-02`, `AE-07`                  | `AE-01`, `AE-03`, `AE-15`, `AE-16`, `AE-17` | Within-bucket reliability, latency, drift charts     | `task_type`, `complexity`, `correction`, `rework_severity`                                 | Cross-project fingerprints & routing guidance       |
+| `TH-05` Context & Caching       | `AE-08`, `AE-07`                           | `AE-01`, `AE-06`, `AE-09`                   | Cache hit/TTL ROI, cliff triggers, re-read counts    | None                                                                                       | TTL, lazy-loading, & handoff policy design          |
+| `TH-06` Orchestration           | `AE-09`, `AE-10`                           | `AE-01`, `AE-08`, `AE-14`                   | Delegation DAGs, collisions, trace USD               | None                                                                                       | Topology bounds & worker routing rules              |
+| `TH-07` User Friction & Handoff | `AE-03`, `AE-14`                           | `AE-09`, `AE-11`, `AE-13`                   | Interrupts, walk-aways, concurrency, do-overs        | `correction`, `sentiment`, `handoff_intent`, `prompt_specificity`, + new `friction_target` | Root-cause synthesis & workflow/UX fixes            |
+| `TH-08` Codebase Quality        | `AE-15`, `AE-16`, `AE-10`, `AE-18`         | `AE-01`, `AE-03`, `AE-05`, `AE-11`          | Per-lang AST v1/delta, ratcheting, fault joins       | None (+ opt. `comment_value`)                                                              | Structural anti-pattern diagnosis & language bounds |
+| `TH-09` Cost & Billing          | `AE-09`, `AE-08`                           | `AE-04`, `AE-14`, `AE-17`                   | Trace USD, Gini, tier/TTL counterfactuals            | None                                                                                       | Whale-trace review & guarded cost levers            |
+| `TH-10` Guardrails & Gov        | `AE-12`, `AE-11`, `AE-18`                  | `AE-01`, `AE-03`, `AE-17`                   | Hook latency/cancel/block/bypass, diff checks        | `wrong_scope`, `sentiment`                                                                 | Hook tuning, tightening, or retirement              |
+| `TH-11` Env & Workspace         | `AE-13`, `AE-05`                           | `AE-01`, `AE-03`, `AE-17`                   | Host/bucket error pareto & sandbox cascades          | `friction_target = environment_or_tooling`                                                 | Bootstrap, sandbox, & doctor remediation            |
+| `TH-12` Telemetry Trust         | `AE-17`                                    | `AE-03`, `AE-09`, `AE-12`                   | Parity checks, labeler health, sidecar judge ROI     | None (audited deterministically)                                                           | Pipeline repair & judge retirement priorities       |
+| `TH-13` Session Safety          | `AE-20`                                    | `AE-01`, `AE-03`, `AE-06`, `AE-09`, `AE-12` | Exposure tags, refusals, blocks, sensitive file hits | `task_type`, `correction`, `ignored_instruction`                                           | Workflow, hook, & instruction leak-prevention fixes |

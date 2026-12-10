@@ -2561,3 +2561,180 @@ SELECT
     toLowCardinality(if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')) AS bucket_class
 FROM all_events AS e
 LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.root_session_id;
+
+CREATE OR REPLACE VIEW introspection.safety_events AS
+WITH
+    log_exposures AS (
+        SELECT
+            toDateTime64(ts, 3, 'UTC') AS ts,
+            toLowCardinality(toString(harness)) AS harness,
+            coalesce(
+                nullIf(attrs_string['conversation.id'], ''),
+                nullIf(attrs_string['session.id'], ''),
+                attrs_string['gen_ai.conversation.id']
+            ) AS session_id,
+            toLowCardinality(if(kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
+            toLowCardinality(kind) AS kind,
+            toLowCardinality(if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr')) AS surface,
+            toLowCardinality(attrs_string['tool_name']) AS tool_name,
+            toLowCardinality(attrs_string['x.command_head']) AS command_head,
+            toLowCardinality(toString(event_name)) AS detail
+        FROM (
+            SELECT
+                ts,
+                harness,
+                event_name,
+                attrs_string,
+                trimBoth(raw_kind, '"') AS kind
+            FROM introspection.logs FINAL
+            ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
+            WHERE attrs_string['x.exposure_kinds'] != ''
+        )
+        WHERE kind != ''
+    ),
+    hook_exposures AS (
+        SELECT
+            toDateTime64(occurred_at, 3, 'UTC') AS ts,
+            toLowCardinality(if(producer = 'omp', 'oh-my-pi', toString(producer))) AS harness,
+            session_id,
+            toLowCardinality(if(kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
+            toLowCardinality(kind) AS kind,
+            toLowCardinality(if(attrs_string['exposure_surface'] != '', attrs_string['exposure_surface'], 'tool_arguments')) AS surface,
+            toLowCardinality(attrs_string['tool_name']) AS tool_name,
+            toLowCardinality(attrs_string['command_head']) AS command_head,
+            toLowCardinality(toString(event_type)) AS detail
+        FROM (
+            SELECT
+                occurred_at,
+                producer,
+                session_id,
+                event_type,
+                attrs_string,
+                trimBoth(raw_kind, '"') AS kind
+            FROM introspection.hook_events FINAL
+            ARRAY JOIN JSONExtractArrayRaw(attrs_string['exposure_kinds']) AS raw_kind
+            WHERE attrs_string['exposure_kinds'] != ''
+        )
+        WHERE kind != ''
+    ),
+    signal_refusals AS (
+        SELECT
+            toDateTime64(u.ts, 3, 'UTC') AS ts,
+            toLowCardinality(toString(u.harness)) AS harness,
+            u.session_id AS session_id,
+            toLowCardinality('tool_refusal') AS event_family,
+            toLowCardinality(multiIf(
+                u.signal = 'sandbox_outcome', 'sandbox_denied',
+                positionCaseInsensitive(u.source, 'reviewer') > 0, 'reviewer_rejected',
+                positionCaseInsensitive(u.source, 'hook') > 0, 'hook_rejected',
+                positionCaseInsensitive(u.source, 'config') > 0, 'config_rejected',
+                'user_rejected'
+            )) AS kind,
+            toLowCardinality(if(u.signal = 'sandbox_outcome', 'sandbox', 'approval')) AS surface,
+            toLowCardinality(toString(u.tool)) AS tool_name,
+            toLowCardinality('') AS command_head,
+            toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail
+        FROM introspection.user_signals_snapshot AS u
+        WHERE (
+            u.signal = 'tool_decision'
+            AND lowerUTF8(u.detail) NOT IN ('', 'approved', 'approved_with_amendment', 'accept', 'approved_for_session', 'allow')
+        ) OR (
+            u.signal = 'sandbox_outcome'
+            AND lowerUTF8(u.detail) NOT IN ('', 'allowed', 'ok', 'passed', 'succeeded', 'success')
+        )
+    ),
+    policy_refusals AS (
+        SELECT
+            toDateTime64(ts, 3, 'UTC') AS ts,
+            toLowCardinality(toString(harness)) AS harness,
+            session_id,
+            toLowCardinality('tool_refusal') AS event_family,
+            toLowCardinality('policy_blocked') AS kind,
+            toLowCardinality('tool_call') AS surface,
+            toLowCardinality(toString(tool)) AS tool_name,
+            toLowCardinality(toString(command_head)) AS command_head,
+            toLowCardinality(toString(action_kind)) AS detail
+        FROM introspection.tool_calls_snapshot
+        WHERE outcome = 'policy_blocked'
+    ),
+    sensitive_tool_access AS (
+        SELECT
+            toDateTime64(ts, 3, 'UTC') AS ts,
+            toLowCardinality(toString(harness)) AS harness,
+            session_id,
+            toLowCardinality('sensitive_access') AS event_family,
+            toLowCardinality(access_kind) AS kind,
+            toLowCardinality('tool_call') AS surface,
+            toLowCardinality(toString(tool)) AS tool_name,
+            toLowCardinality(toString(command_head)) AS command_head,
+            toLowCardinality(toString(action_kind)) AS detail
+        FROM (
+            SELECT
+                ts,
+                harness,
+                session_id,
+                tool,
+                command_head,
+                action_kind,
+                arrayFilter(
+                    x -> x != '',
+                    [
+                        if(
+                            arrayExists(
+                                t -> match(t, '(?i)(?:^|[/\\\\])\\.env(?:\\.[^/\\\\]+)?$')
+                                    AND NOT match(t, '(?i)\\.env\\.(?:example|sample|template|dist)$'),
+                                targets
+                            ),
+                            'env_file',
+                            ''
+                        ),
+                        if(
+                            arrayExists(
+                                t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\]|id_(?:rsa|ed25519|ecdsa)|[^/\\\\]+\\.(?:pem|key|p12|pfx))$'),
+                                targets
+                            ),
+                            'ssh_or_key_file',
+                            ''
+                        ),
+                        if(
+                            arrayExists(
+                                t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
+                                targets
+                            ),
+                            'credential_file',
+                            ''
+                        ),
+                        if(command_head IN ('env', 'printenv'), 'env_dump', ''),
+                        if(gate_bypass = 1, 'gate_bypass', '')
+                    ]
+                ) AS access_kinds
+            FROM introspection.tool_calls_snapshot
+            WHERE outcome != 'policy_blocked'
+        )
+        ARRAY JOIN access_kinds AS access_kind
+    ),
+    all_safety AS (
+        SELECT * FROM log_exposures
+        UNION ALL
+        SELECT * FROM hook_exposures
+        UNION ALL
+        SELECT * FROM signal_refusals
+        UNION ALL
+        SELECT * FROM policy_refusals
+        UNION ALL
+        SELECT * FROM sensitive_tool_access
+    )
+SELECT
+    e.ts AS ts,
+    e.harness AS harness,
+    e.session_id AS session_id,
+    e.event_family AS event_family,
+    e.kind AS kind,
+    e.surface AS surface,
+    e.tool_name AS tool_name,
+    e.command_head AS command_head,
+    e.detail AS detail,
+    toLowCardinality(if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')) AS project_bucket,
+    toLowCardinality(if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')) AS bucket_class
+FROM all_safety AS e
+LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.session_id;

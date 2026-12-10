@@ -221,3 +221,49 @@ def test_sql_projections_stay_aligned_with_shared_redaction_rules(template: str)
     assert sql_lit(redact.SQL_HOME_POSIX_PATTERN) in sql
     for forbidden_key in ("'email'", "'extensionPath'", "'err'"):
         assert forbidden_key in sql
+
+
+def test_detect_exposure_kinds_tags_secrets_and_emails_without_home_path_noise() -> None:
+    sample = (
+        "connect postgres://admin:PgUriSecret99@db.internal:5432/app "
+        "with email alice.smith@example.com from /Users/alice/repo"
+    )
+    kinds = redact.detect_exposure_kinds(sample)
+    assert "uri_password" in kinds
+    assert "email" in kinds
+    assert "home_path" not in kinds
+    assert redact.detect_exposure_kinds("reading /Users/alice/projects/app.py") == ()
+
+
+def test_select_logs_exposure_patterns_match_shared_redact_registry() -> None:
+    sql = facts.render_select("select_logs.sql", "1")
+
+    def sql_lit(text: str) -> str:
+        return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+
+    for kind, pattern in redact.EXPOSURE_KIND_PATTERNS:
+        assert f"'{kind}'" in sql
+        assert sql_lit(pattern) in sql
+    assert "'x.exposure_kinds'" in sql
+    assert "'x.exposure_surface'" in sql
+
+
+def test_hooks_stamp_metadata_only_exposure_tags_without_retaining_secrets() -> None:
+    secret_val = "Sup3rSecretHookVal99"
+    attrs = hooks.tool_call_attrs({
+        "tool_use_id": "tu-1",
+        "tool_name": "Bash",
+        "tool_input": {"command": f"curl -u admin:{secret_val} https://api.example.com"},
+        "cwd": "/Users/alice/repo",
+    })
+    assert "cli_basic_auth" in attrs["exposure_kinds"]
+    assert attrs["exposure_surface"] == "tool_arguments"
+    assert secret_val not in str(attrs)
+
+    clean_attrs = hooks.tool_call_attrs({
+        "tool_use_id": "tu-2",
+        "tool_name": "Bash",
+        "tool_input": {"command": "pytest tests/"},
+        "cwd": "/Users/alice/repo",
+    })
+    assert "exposure_kinds" not in clean_attrs

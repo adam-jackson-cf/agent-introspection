@@ -118,6 +118,7 @@ const VIEW_DISPLAY_NAME: Record<ViewId, string> = {
   context: "Context",
   friction: "Friction",
   cost: "Cost",
+  safety: "Safety",
   pipeline: "Health",
 };
 

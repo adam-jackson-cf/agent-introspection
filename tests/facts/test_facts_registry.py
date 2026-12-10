@@ -217,6 +217,7 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
         "provider.generation_rate",
         "provider.retries",
         "provider.service_tier",
+        "safety.tool_refusals",
     }
 
     assert list(registry.views) == [
@@ -228,6 +229,7 @@ def test_repo_registry_lists_harness_specific_gaps_as_not_emitted_signals() -> N
         "context",
         "friction",
         "cost",
+        "safety",
         "pipeline",
     ]
     assert [row["signal"] for row in registry.excluded] == [

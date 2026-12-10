@@ -232,6 +232,33 @@ SQL_DIAGNOSTIC_REDACTIONS: tuple[tuple[str, str], ...] = (
 SQL_HOME_WINDOWS_PATTERN = r"""(?i)[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)[^\\/\s;:,"']+"""
 SQL_HOME_POSIX_PATTERN = r"(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])"
 
+# High-confidence metadata-only exposure detectors shared between hooks.py and
+# select_logs.sql for AE-20 / TH-13 (Session Safety). Deliberately excludes
+# routine home paths and generic opaque tokens to keep signal precision high.
+EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
+    (
+        "prefixed_key",
+        r"\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
+        r"AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{8,}",
+    ),
+    ("pem_key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    ("uri_password", r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]+:[^\s/?#@]{4,}@"),
+    ("auth_header", r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}"),
+    (
+        "cli_basic_auth",
+        r"""(?:^|[\s"'&;|])(?:-[uU](?:[\s=]+["']?|["'])|(?i:--(?:proxy-)?user)[\s=]+["']?)[^\s:"'&;|]+:[^\s"'&;|]{4,}""",
+    ),
+    ("jwt", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b"),
+    (
+        "kv_secret",
+        r"""(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*["']?[A-Za-z0-9._~+/=-]{8,}""",
+    ),
+    ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+)
+_EXPOSURE_KIND_RES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (kind, re.compile(pattern)) for kind, pattern in EXPOSURE_KIND_PATTERNS
+)
+
 
 def _redact_uri_userinfo(match: re.Match[str]) -> str:
     scheme_prefix, left, colon, tail, suffix = match.groups()
@@ -361,3 +388,14 @@ def detect_secret_kinds(text: str) -> tuple[str, ...]:
         ("home_path", _has_home_path(text)),
     )
     return tuple(kind for kind, matched in checks if matched)
+
+
+def detect_exposure_kinds(text: str) -> tuple[str, ...]:
+    """Return high-confidence AE-20 exposure category tags (never raw values).
+
+    Uses the exact ClickHouse-RE2-compatible ``EXPOSURE_KIND_PATTERNS`` shared
+    with ``select_logs.sql`` and intentionally excludes routine home paths.
+    """
+    if not text:
+        return ()
+    return tuple(kind for kind, pattern in _EXPOSURE_KIND_RES if pattern.search(text) is not None)

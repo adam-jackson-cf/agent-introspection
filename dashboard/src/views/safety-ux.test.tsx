@@ -1,0 +1,307 @@
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ViewContext, type ViewContextValue } from "../components";
+import type { Filters, Registry, Row } from "../contracts";
+import { Safety, type SafetyTab } from "./Safety";
+import {
+  compare14dVs42d,
+  humanSafetyFamily,
+  humanSafetyKind,
+  humanSafetySurface,
+  parseKindTags,
+  topRowBy,
+} from "./safety-helpers";
+
+const FILTERS: Filters = {
+  start: "2026-11-26T00:00:00Z",
+  end: "2026-12-10T00:00:00Z",
+  harness: "",
+  range: 14,
+  bucket_class: "code_generation",
+  include_unattributed: false,
+  window_mode: "calendar",
+};
+
+const REGISTRY: Registry = {
+  signals: [],
+  routes: [],
+  support: [
+    {
+      signal: "safety.tool_refusals",
+      harness: "claude-code",
+      alignment: "differs",
+      route: "claude.tool_decision",
+      note: "",
+    },
+    {
+      signal: "safety.tool_refusals",
+      harness: "antigravity-cli",
+      alignment: "not emitted",
+      route: "",
+      note: "",
+    },
+  ],
+  exclusions: [],
+  hidden: [],
+  harnesses: [
+    { harness: "claude-code", label: "Claude Code", enabled: 1 },
+    { harness: "codex_exec", label: "Codex exec", enabled: 1 },
+    { harness: "antigravity-cli", label: "Antigravity CLI", enabled: 1 },
+  ],
+  enabled_harnesses: ["claude-code", "codex_exec", "antigravity-cli"],
+} as unknown as Registry;
+
+const CTX: ViewContextValue = {
+  registry: REGISTRY,
+  minRateN: 20,
+  contributions: {},
+  errors: {},
+  datasetStatus: {},
+  filters: FILTERS,
+  sessionHref: (harness, session) =>
+    `/session?harness=${encodeURIComponent(harness)}&session=${encodeURIComponent(session)}`,
+  viewHref: () => "/safety",
+  navigate: () => {},
+};
+
+const SAMPLE_DATA: Record<string, Row[]> = {
+  summary: [
+    {
+      secret_exposures: 48,
+      pii_exposures: 107,
+      tool_refusals: 190,
+      sensitive_access: 41,
+      total_events: 386,
+      flagged_sessions: 27,
+      prompt_exposures: 4,
+      tool_io_exposures: 151,
+      otel_attr_exposures: 0,
+      policy_blocked: 140,
+      approval_rejected: 38,
+      sandbox_denied: 12,
+      tasks: 420,
+      tool_calls: 12000,
+      sessions: 110,
+      secret_per_1k_calls: 4.0,
+      refusal_rate: 1.58,
+      recent_14d_secrets: 48,
+      prior_42d_secrets: 60,
+      recent_14d_pii: 107,
+      prior_42d_pii: 300,
+      recent_14d_refusals: 190,
+      prior_42d_refusals: 570,
+      recent_14d_sensitive: 41,
+      prior_42d_sensitive: 120,
+    },
+  ],
+  daily: [
+    {
+      day: "2026-12-08",
+      secret_exposures: 22,
+      pii_exposures: 51,
+      tool_refusals: 90,
+      sensitive_access: 19,
+      prompt_exposures: 2,
+      tool_io_exposures: 71,
+      otel_attr_exposures: 0,
+      total_events: 182,
+    },
+    {
+      day: "2026-12-09",
+      secret_exposures: 26,
+      pii_exposures: 56,
+      tool_refusals: 100,
+      sensitive_access: 22,
+      prompt_exposures: 2,
+      tool_io_exposures: 80,
+      otel_attr_exposures: 0,
+      total_events: 204,
+    },
+  ],
+  by_kind: [
+    {
+      event_family: "secret_exposure",
+      kind: "prefixed_key",
+      surface: "tool_output",
+      events: 48,
+      sessions: 9,
+      recent_14d: 48,
+      prior_42d: 60,
+      top_harness: "codex_exec",
+      top_project: "agent-introspection",
+    },
+    {
+      event_family: "tool_refusal",
+      kind: "policy_blocked",
+      surface: "tool_call",
+      events: 140,
+      sessions: 15,
+      recent_14d: 140,
+      prior_42d: 420,
+      top_harness: "oh-my-pi",
+      top_project: "agent-rails",
+    },
+  ],
+  by_project: [
+    {
+      project_bucket: "agent-introspection",
+      bucket_class: "code_repo",
+      secret_exposures: 48,
+      pii_exposures: 107,
+      tool_refusals: 50,
+      sensitive_access: 21,
+      total_events: 226,
+      flagged_sessions: 14,
+      tasks: 210,
+      tool_calls: 6000,
+      secret_per_1k_calls: 8.0,
+      refusal_rate: 0.83,
+    },
+  ],
+  by_harness: [
+    {
+      harness: "codex_exec",
+      secret_exposures: 48,
+      pii_exposures: 107,
+      tool_refusals: 12,
+      sensitive_access: 20,
+      total_events: 187,
+      flagged_sessions: 12,
+      tasks: 200,
+      tool_calls: 8000,
+    },
+  ],
+  by_tool: [
+    {
+      tool_label: "bash · curl",
+      tool_name: "bash",
+      command_head: "curl",
+      secret_exposures: 40,
+      pii_exposures: 10,
+      tool_refusals: 4,
+      sensitive_access: 2,
+      total_events: 56,
+      sessions: 8,
+      top_kind: "prefixed_key",
+    },
+  ],
+  by_task_type: [
+    {
+      task_type: "ops",
+      secret_exposures: 32,
+      pii_exposures: 40,
+      tool_refusals: 18,
+      sensitive_access: 14,
+      total_events: 104,
+      sessions: 10,
+      corrected_sessions: 3,
+      ignored_instruction_sessions: 2,
+    },
+  ],
+  by_model: [
+    {
+      model: "gpt-5.4",
+      harness: "codex_exec",
+      secret_exposures: 48,
+      pii_exposures: 107,
+      tool_refusals: 12,
+      sensitive_access: 20,
+      total_events: 187,
+      sessions: 12,
+    },
+  ],
+  sessions: [
+    {
+      ts: "2026-12-09 14:22:00",
+      harness: "codex_exec",
+      session_id: "sess-safety-1",
+      project_bucket: "agent-introspection",
+      bucket_class: "code_repo",
+      model: "gpt-5.4",
+      task_type: "ops",
+      secret_exposures: 4,
+      pii_exposures: 2,
+      tool_refusals: 1,
+      sensitive_access: 1,
+      total_events: 8,
+      kinds: "prefixed_key, email, env_file",
+      surfaces: "tool_output, tool_call",
+      top_tool: "curl",
+      had_correction: 1,
+      had_ignored_instruction: 1,
+    },
+  ],
+};
+
+function renderSafety(tab: SafetyTab): string {
+  return renderToStaticMarkup(
+    <ViewContext.Provider value={CTX}>
+      <Safety data={SAMPLE_DATA} initialTab={tab} />
+    </ViewContext.Provider>,
+  );
+}
+
+describe("Safety UX helpers", () => {
+  test("humanizes families, kinds, and surfaces without raw snake_case", () => {
+    expect(humanSafetyFamily("secret_exposure")).toBe("Secret exposure");
+    expect(humanSafetyKind("prefixed_key")).toBe("Prefixed API key");
+    expect(humanSafetyKind("policy_blocked")).toBe("Policy refusal");
+    expect(humanSafetySurface("tool_output")).toBe("Tool output");
+    expect(parseKindTags("prefixed_key, email")).toEqual([
+      "prefixed_key",
+      "email",
+    ]);
+  });
+
+  test("compare14dVs42d uses Stable (never Steady) and detects Rising / Improving / Resolved", () => {
+    expect(compare14dVs42d(20, 60).label).toBe("Stable");
+    expect(compare14dVs42d(40, 60).label).toBe("Rising");
+    expect(compare14dVs42d(5, 60).label).toBe("Improving");
+    expect(compare14dVs42d(0, 15).label).toBe("Resolved");
+    expect(compare14dVs42d(1, 2).label).toBe("Low sample");
+  });
+
+  test("topRowBy picks highest count project cleanly", () => {
+    expect(
+      topRowBy(
+        SAMPLE_DATA["by_project"]!,
+        "secret_exposures",
+        "project_bucket",
+      ),
+    ).toEqual({ name: "agent-introspection", count: 48 });
+  });
+});
+
+describe("Safety view rendering (Lab Notebook exemplar)", () => {
+  test("Tab 1 renders collapsible 4-up highlights, UTC daily charts, and category table", () => {
+    const html = renderSafety("trends");
+    expect(html).toContain('data-expanded="false"');
+    expect(html).toContain("Secret exposures");
+    expect(html).toContain("PII / email exposures");
+    expect(html).toContain("Tool refusals &amp; blocks");
+    expect(html).toContain("Sensitive access");
+    expect(html).toContain("UTC days");
+    expect(html).toContain("Prefixed API key");
+    expect(html).toContain("Tool output");
+    expect(html).not.toContain("Steady");
+  });
+
+  test("Tab 2 renders projects, tools, task types with ignored-rule joins, and models", () => {
+    const html = renderSafety("causes");
+    expect(html).toContain("Projects with exposures &amp; refusals");
+    expect(html).toContain("Tools &amp; commands driving safety events");
+    expect(html).toContain("bash · curl");
+    expect(html).toContain("Task types &amp; instruction compliance");
+    expect(html).toContain("Models &amp; harnesses");
+    expect(html).toContain("gpt-5.4");
+  });
+
+  test("Tab 3 renders flagged sessions with metadata-only trigger tags and session drill-down", () => {
+    const html = renderSafety("sessions");
+    expect(html).toContain("Flagged sessions");
+    expect(html).toContain("Prefixed API key");
+    expect(html).toContain(".env file touch");
+    expect(html).toContain("Ignored rule");
+    expect(html).toContain("sess-safety-1");
+  });
+});
