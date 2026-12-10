@@ -2634,7 +2634,7 @@ WITH
             toLowCardinality(toString(u.tool)) AS tool_name,
             toLowCardinality('') AS command_head,
             toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail
-        FROM introspection.user_signals_snapshot AS u
+        FROM introspection.user_signals AS u
         WHERE (
             u.signal = 'tool_decision'
             AND lowerUTF8(u.detail) NOT IN ('', 'approved', 'approved_with_amendment', 'accept', 'approved_for_session', 'allow')
@@ -2654,7 +2654,7 @@ WITH
             toLowCardinality(toString(tool)) AS tool_name,
             toLowCardinality(toString(command_head)) AS command_head,
             toLowCardinality(toString(action_kind)) AS detail
-        FROM introspection.tool_calls_snapshot
+        FROM introspection.tool_calls
         WHERE outcome = 'policy_blocked'
     ),
     sensitive_tool_access AS (
@@ -2708,7 +2708,7 @@ WITH
                         if(gate_bypass = 1, 'gate_bypass', '')
                     ]
                 ) AS access_kinds
-            FROM introspection.tool_calls_snapshot
+            FROM introspection.tool_calls
             WHERE outcome != 'policy_blocked'
         )
         ARRAY JOIN access_kinds AS access_kind
