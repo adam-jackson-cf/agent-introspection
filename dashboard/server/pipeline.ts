@@ -96,12 +96,11 @@ const LOADED_LOG_EVENTS = [
 ]
   .map((event) => `'${event}'`)
   .join(", ");
-const FORBIDDEN_KEYS =
-  "['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd']";
-const SPAN_FORBIDDEN_KEYS =
-  "['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'server.address', 'dockerfile', 'context', 'exception.stacktrace']";
-const HOOK_FORBIDDEN_KEYS =
-  "['prompt', 'user_prompt', 'tool_input', 'tool_response', 'arguments', 'output', 'content', 'message', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd']";
+const CREDENTIAL_FORBIDDEN_KEYS =
+  "'access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password'";
+const FORBIDDEN_KEYS = `['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd', ${CREDENTIAL_FORBIDDEN_KEYS}]`;
+const SPAN_FORBIDDEN_KEYS = `['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'server.address', 'dockerfile', 'context', 'exception.stacktrace', ${CREDENTIAL_FORBIDDEN_KEYS}]`;
+const HOOK_FORBIDDEN_KEYS = `['prompt', 'user_prompt', 'tool_input', 'tool_response', 'arguments', 'output', 'content', 'message', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd', ${CREDENTIAL_FORBIDDEN_KEYS}]`;
 
 const routePredicates = (registry: Registry, source: RouteSource) => {
   const unique = new Map<string, string>();
@@ -377,7 +376,9 @@ const unroutedParts = (registry: Registry) =>
     const claimed = registry.routes
       .filter((route) => route.source === source)
       .map((route) => `(harness = '${route.harness}' AND (${route.match}))`);
-    return `SELECT '${source}' AS source, harness, toString(${NAME_COLUMN[source]}) AS name, count() AS n
+    return `SELECT '${source}' AS source, harness, toString(${NAME_COLUMN[source]}) AS name, count() AS n,
+    toString(max(ts)) AS last_seen,
+    toUInt8(max(ts) >= now64(3) - INTERVAL 7 DAY) AS active_7d
 FROM ${SOURCE_RELATION[source]}
 WHERE ${WINDOW} AND ${SELECTED} AND NOT (${claimed.join(" OR ") || "0"}) AND NOT (${strayCondition(registry, source)})
 GROUP BY harness, name`;
@@ -386,10 +387,10 @@ GROUP BY harness, name`;
 const UNROUTED_LIMIT = 40;
 
 export const unroutedQuery = (registry: Registry): string =>
-  `SELECT * FROM (${unroutedParts(registry)}) ORDER BY n DESC LIMIT ${UNROUTED_LIMIT}`;
+  `SELECT * FROM (${unroutedParts(registry)}) ORDER BY active_7d DESC, n DESC LIMIT ${UNROUTED_LIMIT}`;
 
 export const unroutedTotalsQuery = (registry: Registry): string =>
-  `SELECT harness, count() AS names, sum(n) AS rows FROM (${unroutedParts(registry)}) GROUP BY harness`;
+  `SELECT harness, count() AS names, sum(n) AS rows, countIf(active_7d = 1) AS active_names, sumIf(n, active_7d = 1) AS active_rows FROM (${unroutedParts(registry)}) GROUP BY harness`;
 
 const LOADER_STALE =
   "exception != '' OR (status NOT IN ('Running', 'WaitingForDependencies') AND next_refresh_time > toDateTime('1970-01-02 00:00:00', 'UTC') AND now() > next_refresh_time + INTERVAL 2 MINUTE)";
@@ -461,8 +462,9 @@ SELECT count() AS sources, countIf(facts_missing = 1) AS missing_facts,
     if(count() > 0, max(ifNull(lag_seconds, 0)), NULL) AS max_lag_seconds
 FROM fresh WHERE ${SELECTED}`;
 
-const PARITY_WINDOW_END =
-  "least({end:DateTime64(3, 'UTC')}, now64(3) - INTERVAL 10 MINUTE)";
+const USAGE_SNAPSHOT_WATERMARK =
+  "coalesce((SELECT toDateTime64(last_success_time, 3, 'UTC') - INTERVAL 5 MINUTE FROM system.view_refreshes WHERE database = 'introspection' AND view = 'refresh_usage_events_recent' AND last_success_time > toDateTime('1970-01-02 00:00:00', 'UTC') LIMIT 1), now64(3) - INTERVAL 10 MINUTE)";
+const PARITY_WINDOW_END = `least({end:DateTime64(3, 'UTC')}, now64(3) - INTERVAL 10 MINUTE, ${USAGE_SNAPSHOT_WATERMARK})`;
 const PARITY_WINDOW_START = `greatest({start:DateTime64(3, 'UTC')}, ${PARITY_WINDOW_END} - INTERVAL 7 DAY)`;
 const PARITY_CTES = `WITH
     raw AS (
@@ -776,6 +778,14 @@ function coverageByView(registry: Registry, rows: Row[]): Row[] {
 const unroutedSummary = (totals: Row[]): Row => ({
   names: totals.reduce((sum, row) => sum + Number(row["names"] ?? 0), 0),
   rows: totals.reduce((sum, row) => sum + Number(row["rows"] ?? 0), 0),
+  active_names: totals.reduce(
+    (sum, row) => sum + Number(row["active_names"] ?? 0),
+    0,
+  ),
+  active_rows: totals.reduce(
+    (sum, row) => sum + Number(row["active_rows"] ?? 0),
+    0,
+  ),
 });
 
 const UNRESOLVED_HARNESS_KEY = "unresolved";
@@ -1105,6 +1115,7 @@ const REQUIRED_CHECK_QUERIES: ReadonlyArray<[string, readonly string[]]> = [
   ["hook spool", ["spool_status", "spool_delivery", "spool_facts_delivery"]],
   ["freshness lag", ["freshness", "freshness_summary"]],
   ["source parity", ["parity", "parity_summary"]],
+  ["usage-to-task parity", ["usage_to_task_parity"]],
   ["host parity", ["host_parity"]],
   ["hook-OTel parity", ["hook_otel_parity"]],
   ["output length parity", ["output_length_parity"]],
@@ -1472,15 +1483,17 @@ export function hookOtelParityQuery(registry: Registry): string {
         WHERE session_id != ''
     ),
     hooks AS (
-        SELECT DISTINCT harness, session_id
+        SELECT harness, session_id, count() AS hook_events
         FROM introspection.hook_rows
         WHERE ${inWindow("ts")} AND session_id != ''
+        GROUP BY harness, session_id
     ),
     combined AS (
         SELECT
             if(o.harness != '', o.harness, h.harness) AS harness,
             toUInt8(o.session_id != '') AS has_otel,
             toUInt8(h.session_id != '') AS has_hook,
+            ifNull(h.hook_events, 0) AS hook_events,
             toUInt8(if(o.harness != '', o.harness, h.harness) IN (${eligibleSql})) AS hook_eligible
         FROM otel AS o
         FULL OUTER JOIN hooks AS h
@@ -1491,6 +1504,9 @@ SELECT
     countIf(has_hook = 1) AS hook_sessions,
     countIf(has_otel = 1) AS otel_sessions,
     countIf(has_hook = 1 AND has_otel = 1) AS matched_sessions,
+    countIf(has_hook = 1 AND has_otel = 0) AS hook_only_sessions,
+    countIf(has_otel = 1 AND has_hook = 0) AS otel_only_sessions,
+    toUInt64(sumIf(hook_events, has_hook = 1 AND has_otel = 0)) AS hook_only_events,
     countIf(hook_eligible = 1) AS eligible_sessions,
     if(
         countIf(hook_eligible = 1) > 0,
@@ -1506,6 +1522,43 @@ FROM combined
 GROUP BY ROLLUP(harness)
 ORDER BY harness`;
 }
+
+const USAGE_TO_TASK_PARITY = `WITH
+    usage AS (
+        SELECT harness,
+            count() AS usage_calls,
+            uniqExact(session_id) AS usage_sessions,
+            toUInt64(sum(greatest(0.0, input_tokens) + greatest(0.0, output_tokens))) AS usage_tokens
+        FROM introspection.usage_events_snapshot
+        WHERE ${inWindow("ts")}
+        GROUP BY harness
+    ),
+    tasks AS (
+        SELECT harness,
+            count() AS tasks,
+            uniqExact(session_id) AS task_sessions,
+            toUInt64(sum(greatest(0.0, toFloat64(input_tokens)) + greatest(0.0, toFloat64(output_tokens)))) AS task_tokens
+        FROM introspection.task_diagnostics_snapshot FINAL
+        WHERE ${inWindow("start_ts")}
+        GROUP BY harness
+    )
+SELECT
+    if(u.harness != '', u.harness, t.harness) AS harness,
+    ifNull(u.usage_calls, 0) AS usage_calls,
+    ifNull(u.usage_sessions, 0) AS usage_sessions,
+    ifNull(u.usage_tokens, 0) AS usage_tokens,
+    ifNull(t.tasks, 0) AS tasks,
+    ifNull(t.task_sessions, 0) AS task_sessions,
+    ifNull(t.task_tokens, 0) AS task_tokens,
+    greatest(0, toInt64(ifNull(u.usage_tokens, 0)) - toInt64(ifNull(t.task_tokens, 0))) AS unlinked_tokens,
+    if(ifNull(u.usage_tokens, 0) > 0,
+        round(100.0 * greatest(0, toInt64(ifNull(u.usage_tokens, 0)) - toInt64(ifNull(t.task_tokens, 0))) / toFloat64(ifNull(u.usage_tokens, 0)), 2),
+        NULL
+    ) AS unlinked_pct
+FROM usage AS u
+FULL OUTER JOIN tasks AS t ON t.harness = u.harness
+WHERE usage_tokens > 0 OR task_tokens > 0
+ORDER BY unlinked_tokens DESC, harness`;
 
 const OUTPUT_LENGTH_PARITY = `SELECT
     harness,
@@ -1618,6 +1671,7 @@ function assemblePipelineData(args: {
     freshness_summary: results["freshness_summary"]!,
     parity: results["parity"]!,
     parity_summary: results["parity_summary"]!,
+    usage_to_task_parity: results["usage_to_task_parity"] ?? [],
     recombination: recombine(results, settledErrors),
     sanitization: sanitizationRowsOut,
     daily_rows: decorateDailyRows(results["daily_rows"]!),
@@ -1660,6 +1714,7 @@ export async function pipelineData(
     freshness_summary: FRESHNESS_SUMMARY,
     parity: PARITY,
     parity_summary: PARITY_SUMMARY,
+    usage_to_task_parity: USAGE_TO_TASK_PARITY,
     daily_rows: DAILY_ROWS,
     jev_decisions: JEV_DECISIONS,
     jev_judgments: JEV_JUDGMENTS,

@@ -16,6 +16,7 @@ import {
 } from "../contracts";
 import {
   comparatorWindowLabels,
+  CoverageCaveatStrip,
   HighlightsStrip,
   HoverTip,
   KeyStrip,
@@ -1811,6 +1812,8 @@ export default function Overview({
         verdict={verdict}
         showPockets={showPockets}
       />
+
+      <CoverageCaveatStrip signals={["cost.spend", "tools.failure_rate"]} />
 
       <div className="overview-toolbar">
         <OverviewTabBar active={activeTab} onSelect={selectTab} />

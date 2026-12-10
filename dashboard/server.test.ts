@@ -321,7 +321,7 @@ describe("snapshot horizon", () => {
     const runs = (marker: string) =>
       seen.filter((sql) => sql.includes(marker)).length;
     const SANITIZATION = "AS long_status";
-    const UNROUTED = "ORDER BY n DESC LIMIT 40";
+    const UNROUTED = "ORDER BY active_7d DESC, n DESC LIMIT 40";
 
     expect(await load()).toEqual({ status: 200, failed: ["sanitization"] });
     now = new Date("2026-09-30T12:03:00.000Z");

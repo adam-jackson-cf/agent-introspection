@@ -438,11 +438,15 @@ describe("Facts v2 9-view queries", () => {
     expect(m["trend"]).toContain("errored_task_rate");
     expect(m["trend"]).toContain("delegated_error_rate");
     expect(m["by_model_effort"]).toContain(
+      "if(r.model = '', 'unknown', r.model) AS model",
+    );
+    expect(m["by_model_effort"]).toContain(
       "if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier",
     );
     expect(m["by_model_effort"]).toContain(
-      "GROUP BY r.harness, r.model, r.effort, service_tier",
+      "GROUP BY r.harness, model, r.effort, service_tier",
     );
+    expect(m["by_model_effort"]).not.toContain("AND r.model != ''");
     expect(m["provider_latency"]).toContain(
       "toUInt8(timed_calls >= 5) AS enough_calls",
     );
@@ -947,7 +951,13 @@ describe("AE-19 verdict builders", () => {
       "AND d.is_subagent = 0",
     );
     expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
-      "if(d.is_subagent = 1,",
+      "AND d.is_subagent = 0)) AS total_tokens",
+    );
+    expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
+      "AND d.is_subagent = 0 AND d.errored = 1)) AS errored_tokens",
+    );
+    expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
+      "toFloat64(coalesce(d.subagent_tokens, 0))",
     );
     expect(VIEW_QUERIES.cost["tail_summary"]).toContain(
       "AND d.is_subagent = 0",

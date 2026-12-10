@@ -33,7 +33,7 @@ export const LOOKUP_SUBTABS: readonly { id: LookupSubTab; label: string }[] = [
   { id: "freshness", label: "Freshness" },
   { id: "parity", label: "Parity" },
   { id: "judges", label: "Judges & probes" },
-  { id: "registry", label: "Registry exceptions" },
+  { id: "registry", label: "Drift & rules" },
 ];
 
 export const UNEXPLAINED_COVERAGE_STATES = new Set([

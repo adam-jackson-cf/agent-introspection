@@ -569,6 +569,50 @@ const HOST_PARITY_COLUMNS: LookupCol[] = [
   },
 ];
 
+const USAGE_TO_TASK_PARITY_COLUMNS: LookupCol[] = [
+  {
+    key: "harness",
+    label: "Harness",
+    sortValue: (row) => displayHarnessName(row["harness"]),
+    render: (row) => displayHarnessName(row["harness"]),
+  },
+  {
+    key: "usage_tokens",
+    label: "Usage tokens",
+    numeric: true,
+    tip: "Total input + output tokens in usage_events_snapshot for the selected range.",
+    render: (row) => fmtPreciseTokens(num(row["usage_tokens"])),
+  },
+  {
+    key: "task_tokens",
+    label: "Task tokens",
+    numeric: true,
+    tip: "Total input + output tokens linked to tasks in task_diagnostics_snapshot.",
+    render: (row) => fmtPreciseTokens(num(row["task_tokens"])),
+  },
+  {
+    key: "unlinked_tokens",
+    label: "Unlinked tokens",
+    numeric: true,
+    tip: "Usage tokens from sessions or turns without a closed task-boundary span.",
+    render: (row) => fmtPreciseTokens(num(row["unlinked_tokens"])),
+  },
+  {
+    key: "unlinked_pct",
+    label: "Unlinked %",
+    numeric: true,
+    render: (row) => fmtPct(maybe(row["unlinked_pct"])),
+  },
+  {
+    key: "task_sessions",
+    label: "Sessions (task / usage)",
+    numeric: true,
+    sortValue: (row) => num(row["usage_sessions"]) - num(row["task_sessions"]),
+    render: (row) =>
+      `${fmtCount(num(row["task_sessions"]))} / ${fmtCount(num(row["usage_sessions"]))}`,
+  },
+];
+
 const HOOK_OTEL_PARITY_COLUMNS: LookupCol[] = [
   {
     key: "harness",
@@ -603,6 +647,30 @@ const HOOK_OTEL_PARITY_COLUMNS: LookupCol[] = [
     label: "Matched",
     numeric: true,
     render: (row) => fmtCount(num(row["matched_sessions"])),
+  },
+  {
+    key: "hook_only_sessions",
+    label: "Hook only",
+    numeric: true,
+    tip: "Sessions emitting activity hooks with zero OpenTelemetry telemetry — indicates missing OTel export and potential token loss.",
+    render: (row) => {
+      if (row["hook_only_sessions"] == null) return "—";
+      const sessions = num(row["hook_only_sessions"]);
+      const events = num(row["hook_only_events"]);
+      return events > 0
+        ? `${fmtCount(sessions)} (${fmtCount(events)} events)`
+        : fmtCount(sessions);
+    },
+  },
+  {
+    key: "otel_only_sessions",
+    label: "OTel only",
+    numeric: true,
+    tip: "Sessions captured by OpenTelemetry without activity hooks.",
+    render: (row) =>
+      row["otel_only_sessions"] == null
+        ? "—"
+        : fmtCount(num(row["otel_only_sessions"])),
   },
   {
     key: "parity_rate",
@@ -748,6 +816,18 @@ const STRAY_COLUMNS: LookupCol[] = [
 
 const UNROUTED_COLUMNS: LookupCol[] = [
   {
+    key: "active_7d",
+    label: "Recency",
+    tip: "Active (7d) indicates rows seen in the last 7 days (potential live producer drift or missing route); Historical indicates older rows that have stopped arriving.",
+    sortValue: (row) => num(row["active_7d"]),
+    render: (row) =>
+      num(row["active_7d"]) === 1 ? (
+        <StatusBadge tone="warning" mark="!" label="Active (7d)" />
+      ) : (
+        <StatusBadge tone="neutral" mark="·" label="Historical" />
+      ),
+  },
+  {
     key: "harness",
     label: "Harness",
     sortValue: (row) =>
@@ -764,6 +844,11 @@ const UNROUTED_COLUMNS: LookupCol[] = [
     key: "name",
     label: "Span or event",
     render: (row) => String(row["name"]) || "(no event name)",
+  },
+  {
+    key: "last_seen",
+    label: "Last seen (UTC)",
+    render: (row) => (row["last_seen"] ? shortTime(row["last_seen"]) : "—"),
   },
   { key: "n", label: "Rows", numeric: true },
 ];
@@ -809,6 +894,7 @@ const HIDDEN_COLUMNS: LookupCol[] = [
 
 function ParityTablesBlock({ data }: { data: PipelineData }) {
   const parity = rowsOf(data, "parity");
+  const usageToTask = rowsOf(data, "usage_to_task_parity");
   const recombination = rowsOf(data, "recombination");
   const hostParity = rowsOf(data, "host_parity");
   const hookOtel = rowsOf(data, "hook_otel_parity");
@@ -821,6 +907,7 @@ function ParityTablesBlock({ data }: { data: PipelineData }) {
           <h4>Source parity (raw SigNoz vs. loaded facts)</h4>
           <span className="pl-lookup-note">
             {plural(parity.length, "harness", "harnesses")} · trailing 7d window
+            capped to usage-snapshot watermark
           </span>
         </div>
         <PipelineSortTable
@@ -830,6 +917,24 @@ function ParityTablesBlock({ data }: { data: PipelineData }) {
           dense
           empty="No source parity rows in the selected range."
           label="Source parity"
+        />
+      </div>
+
+      <div className="pl-lookup-block">
+        <div className="pl-lookup-block-head">
+          <h4>Usage-to-task token attribution</h4>
+          <span className="pl-lookup-note">
+            Tokens in usage_events_snapshot linked to tasks in
+            task_diagnostics_snapshot (selected window)
+          </span>
+        </div>
+        <PipelineSortTable
+          columns={USAGE_TO_TASK_PARITY_COLUMNS}
+          rows={usageToTask}
+          defaultSort={{ key: "unlinked_tokens", desc: true }}
+          dense
+          empty="No usage-to-task attribution rows in the selected range."
+          label="Usage-to-task token attribution"
         />
       </div>
 
@@ -904,6 +1009,23 @@ function ParityTablesBlock({ data }: { data: PipelineData }) {
   );
 }
 
+function unroutedSummaryNote(
+  totalRows: number,
+  names: number,
+  activeNames: number,
+  activeRows: number,
+  shown: number,
+): string {
+  if (totalRows <= 0) {
+    return "0 unclaimed streams — every span, log, and hook matches a signal route or known benign rule.";
+  }
+  const activePart =
+    activeNames > 0
+      ? `${plural(activeNames, "active stream")} in last 7d (${fmtCount(activeRows)} rows) · `
+      : "0 active in last 7d (historical only) · ";
+  return `${activePart}${fmtCount(totalRows)} total rows across ${plural(names, "name")} (top ${fmtCount(shown)})`;
+}
+
 function RegistryExceptionsBlock({ data }: { data: PipelineData }) {
   const { errors } = useView();
   const strayRows = rowsOf(data, "strays");
@@ -911,6 +1033,8 @@ function RegistryExceptionsBlock({ data }: { data: PipelineData }) {
   const unroutedSummary = firstRow(data, "unrouted_summary");
   const unroutedNames = num(unroutedSummary["names"]);
   const unroutedTotalRows = num(unroutedSummary["rows"]);
+  const activeNames = num(unroutedSummary["active_names"]);
+  const activeRows = num(unroutedSummary["active_rows"]);
   const exclusionRows = rowsOf(data, "exclusions");
   const hiddenRows = rowsOf(data, "hidden");
   const distinctHidden = new Set(
@@ -919,46 +1043,58 @@ function RegistryExceptionsBlock({ data }: { data: PipelineData }) {
   const unroutedErrored = "unrouted" in errors;
   const hasUnroutedTotal = unroutedTotalRows > 0 || unroutedNames > 0;
   const unroutedEmpty = unroutedErrored
-    ? "Unrouted telemetry could not be loaded."
+    ? "Unclaimed telemetry could not be loaded."
     : hasUnroutedTotal
-      ? `${fmtCount(unroutedTotalRows)} unrouted rows across ${plural(unroutedNames, "event name")} in summary (no detail rows in current view).`
-      : "Every row is claimed by a route or a registered stray.";
+      ? `${fmtCount(unroutedTotalRows)} unclaimed rows across ${plural(unroutedNames, "event name")} in summary (no detail rows in current view).`
+      : "Every row is claimed by a signal route or a known benign rule.";
 
   return (
     <div className="pl-lookup-stack">
       <div className="pl-lookup-block">
         <div className="pl-lookup-block-head">
-          <h4>Unrouted rows</h4>
+          <h4>Unclaimed telemetry (potential drift)</h4>
           <span className="pl-lookup-note">
-            {unroutedTotalRows > 0
-              ? `${fmtCount(unroutedTotalRows)} rows across ${plural(unroutedNames, "event name")} (top ${fmtCount(unroutedRows.length)} by volume)`
-              : "Claimed by registered routes and stray rules"}
+            {unroutedSummaryNote(
+              unroutedTotalRows,
+              unroutedNames,
+              activeNames,
+              activeRows,
+              unroutedRows.length,
+            )}
           </span>
         </div>
+        <p className="pl-lookup-desc">
+          Spans, logs, or hook events in the facts store not matched by any
+          signal route or known benign rule. Active items (last 7d) usually
+          indicate a producer rename, new telemetry, or a missing route.
+        </p>
         <PipelineSortTable
           columns={UNROUTED_COLUMNS}
           rows={unroutedRows}
-          defaultSort={{ key: "n", desc: true }}
+          defaultSort={{ key: "active_7d", desc: true }}
           empty={unroutedEmpty}
-          label="Unrouted rows"
+          label="Unclaimed telemetry"
         />
       </div>
 
-      <div className="pl-lookup-block">
-        <div className="pl-lookup-block-head">
-          <h4>Registered strays</h4>
+      <details className="pl-lookup-collapse">
+        <summary className="pl-lookup-collapse-summary">
+          <span>Known benign &amp; historical rules</span>
           <span className="pl-lookup-note">
-            {plural(strayRows.length, "rule")}
+            {plural(strayRows.length, "rule")} · auxiliary lifecycle &amp;
+            pre-allowlist streams intentionally excluded from drift alerts
           </span>
+        </summary>
+        <div className="pl-lookup-collapse-body">
+          <PipelineSortTable
+            columns={STRAY_COLUMNS}
+            rows={strayRows}
+            defaultSort={{ key: "harness", desc: false }}
+            empty="No known benign rules registered."
+            label="Known benign and historical rules"
+          />
         </div>
-        <PipelineSortTable
-          columns={STRAY_COLUMNS}
-          rows={strayRows}
-          defaultSort={{ key: "harness", desc: false }}
-          empty="No registered strays."
-          label="Registered strays"
-        />
-      </div>
+      </details>
 
       <div className="pl-lookup-block">
         <div className="pl-lookup-block-head">
@@ -1055,6 +1191,7 @@ export function PipelineLookupTab({
           "spool_status",
           "freshness",
           "parity",
+          "usage_to_task_parity",
           "recombination",
           "host_parity",
           "hook_otel_parity",
