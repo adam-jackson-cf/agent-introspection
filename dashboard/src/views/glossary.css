@@ -894,3 +894,17 @@
     width: 100%;
   }
 }
+
+.gl-excluded-intro {
+  margin: 0 0 10px;
+  font-size: var(--type-caption-size);
+  color: var(--color-muted);
+  line-height: 1.45;
+}
+
+.gl-search-breakdown {
+  font-family: var(--type-mono-family);
+  font-size: var(--type-caption-size);
+  color: var(--color-muted);
+  margin-left: 8px;
+}

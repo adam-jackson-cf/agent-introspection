@@ -624,10 +624,12 @@ function ModelCallsPanel({ modelCalls }: { modelCalls: Row[] }) {
                         </div>
                       </td>
                       <td className="num">
-                        {r.ttftP50 !== null ? fmtSeconds(r.ttftP50) : ""}
+                        {r.ttftP50 !== null && r.ttftP50 > 0
+                          ? fmtSeconds(r.ttftP50)
+                          : "—"}
                       </td>
                       <td className="num">
-                        {r.p50 !== null ? fmtSeconds(r.p50) : ""}
+                        {r.p50 !== null && r.p50 > 0 ? fmtSeconds(r.p50) : "—"}
                       </td>
                     </tr>
                   );

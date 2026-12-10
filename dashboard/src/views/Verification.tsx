@@ -9,6 +9,7 @@ import {
 } from "../contracts";
 import {
   comparatorWindowLabels,
+  CoverageCaveatStrip,
   displayHarnessLabel,
   HighlightsStrip,
   HoverTip,
@@ -1017,6 +1018,22 @@ export default function Verification({
         onSelect={selectTab}
         scopeText={scopeDisplayText(filters)}
         scopeTip={scopeTip}
+      />
+
+      <CoverageCaveatStrip
+        signals={[
+          "verification.depth",
+          "verification.policy_denial",
+          "verification.tool_decision",
+          "verification.hook_execution",
+        ]}
+        extraNotes={
+          filters.harness === "" || filters.harness === "antigravity-cli"
+            ? [
+                "Antigravity CLI OTel tool logs omit raw shell exit codes (verification depth uses observed tool status)",
+              ]
+            : []
+        }
       />
 
       {activeTab === "daily" && (

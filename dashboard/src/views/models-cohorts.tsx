@@ -908,7 +908,9 @@ function CohortsComparisonPanel({
   const [search, setSearch] = useState("");
   const [effortFilter, setEffortFilter] = useState("");
   const [showAll, setShowAll] = useState(false);
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [sort, setSort] = useState<{ key: CohortSortKey; dir: SortDir }>({
     key: "tasks",
     dir: "desc",
@@ -1055,11 +1057,14 @@ function CohortsComparisonPanel({
                   tokensMedian={tokensMedian}
                   errorMax={errorMax}
                   minRateN={minRateN}
-                  expanded={expandedKey === item.key}
+                  expanded={expandedKeys.has(item.key)}
                   onToggle={() =>
-                    setExpandedKey((prev) =>
-                      prev === item.key ? null : item.key,
-                    )
+                    setExpandedKeys((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(item.key)) next.delete(item.key);
+                      else next.add(item.key);
+                      return next;
+                    })
                   }
                 />
               ))

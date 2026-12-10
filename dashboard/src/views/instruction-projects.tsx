@@ -644,16 +644,18 @@ export function InstructionProjectsTab({
   const unlabelledCount = items.length - labelledItems.length;
   const hasLowSample = labelledItems.some((item) => item.labelled < minRateN);
 
+  const qualifying = labelledItems.filter((item) => item.labelled >= minRateN);
+  const scalePool = qualifying.length > 0 ? qualifying : labelledItems;
   const maxLoadsPerTask = Math.max(
     5,
     Math.ceil(Math.max(0, ...items.map((item) => item.loadsPerTask ?? 0))),
   );
   const maxIgnored = niceRateCeiling(
-    items.map((item) => item.ignoredRate ?? 0),
+    scalePool.map((item) => item.ignoredRate ?? 0),
     10,
   );
   const maxMissed = niceRateCeiling(
-    items.map((item) => item.missedRate ?? 0),
+    scalePool.map((item) => item.missedRate ?? 0),
     5,
   );
   const medianLoads = medianOf(
@@ -662,7 +664,7 @@ export function InstructionProjectsTab({
       .filter((val): val is number => val !== null),
   );
   const medianIgnored = medianOf(
-    labelledItems
+    scalePool
       .map((item) => item.ignoredRate)
       .filter((val): val is number => val !== null),
   );

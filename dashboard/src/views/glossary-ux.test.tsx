@@ -202,7 +202,7 @@ describe("Glossary UX helpers and humanization", () => {
         m.notEmittedRoutes,
     ).toBe(4);
     expect(m.coverageGridCells).toBe(4);
-    expect(m.conceptCount).toBe(12);
+    expect(m.conceptCount).toBe(22);
     expect(m.excludedCount).toBe(1);
 
     const withDisabled: Registry = {

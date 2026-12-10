@@ -87,7 +87,7 @@ export const bucketScope = (alias = ""): string => {
 const BUCKET_UNSET =
   "({project_bucket:String} = '' AND ({bucket_class:String} = '' OR {bucket_class:String} = 'all') AND {include_unattributed:String} = '1')";
 const CLEAN_DEFAULT_SCOPE =
-  "({project_bucket:String} = '' AND {bucket_class:String} IN ('', 'code_generation', 'prose_generation') AND {include_unattributed:String} != '1')";
+  "({bucket_class:String} IN ('', 'code_generation', 'prose_generation') AND {include_unattributed:String} != '1')";
 export const cleanInteractiveScope = (alias = ""): string => {
   const prefix = alias ? `${alias}.` : "";
   return `(NOT ${CLEAN_DEFAULT_SCOPE} OR ${prefix}is_clean_interactive = 1)`;
@@ -1195,46 +1195,75 @@ ORDER BY total_tokens DESC`;
 
 const SUBAGENT_TOK_EXPR = `if(d.is_subagent = 1, ${TOK_EXPR}, toFloat64(coalesce(d.subagent_tokens, 0)))`;
 
-const OVERVIEW_COST_DRIVERS = `SELECT
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0)) AS total_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG})) AS total_tokens,
-    round(sumIf(coalesce(d.duration_seconds, 0.0), ${REC_DIAG} AND d.is_subagent = 0), 1) AS total_duration_seconds,
-    toUInt64(countIf(${PRI_DIAG} AND d.is_subagent = 0)) AS prior_total_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${PRI_DIAG})) AS prior_total_tokens,
-    round(sumIf(coalesce(d.duration_seconds, 0.0), ${PRI_DIAG} AND d.is_subagent = 0), 1) AS prior_total_duration_seconds,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS cliff_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS cliff_tokens,
-    toUInt64(sumIf(${TOK_EXPR}, ${PRI_DIAG} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS prior_cliff_tokens,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.cache_cliff = 0)) AS no_cliff_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.is_subagent = 0 AND d.cache_cliff = 0)) AS no_cliff_tokens,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.compaction_count > 0)) AS compacted_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.is_subagent = 0 AND d.compaction_count > 0)) AS compacted_tokens,
-    toUInt64(sumIf(${TOK_EXPR}, ${PRI_DIAG} AND d.is_subagent = 0 AND d.compaction_count > 0)) AS prior_compacted_tokens,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.compaction_count = 0)) AS no_compact_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.is_subagent = 0 AND d.compaction_count = 0)) AS no_compact_tokens,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND coalesce(d.subagent_tokens, 0) > 0)) AS subagent_tasks,
-    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${REC_DIAG})) AS subagent_tokens,
-    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${PRI_DIAG})) AS prior_subagent_tokens,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS instr_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS instr_tokens,
-    toUInt64(sumIf(${TOK_EXPR}, ${PRI_DIAG} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS prior_instr_tokens,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.instruction_load_calls = 0)) AS no_instr_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.is_subagent = 0 AND d.instruction_load_calls = 0)) AS no_instr_tokens,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.corrected_next = 1)) AS corr_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.is_subagent = 0 AND d.corrected_next = 1)) AS corr_tokens,
-    toUInt64(sumIf(${TOK_EXPR}, ${PRI_DIAG} AND d.is_subagent = 0 AND d.corrected_next = 1)) AS prior_corr_tokens,
-    toUInt64(sumIf(coalesce(d.failure_recovery_tokens, 0), ${REC_DIAG} AND d.is_subagent = 0)) AS recovery_tokens,
-    toUInt64(sumIf(coalesce(d.failure_recovery_tokens, 0), ${PRI_DIAG} AND d.is_subagent = 0)) AS prior_recovery_tokens,
-    round(sumIf(coalesce(d.failure_recovery_seconds, 0.0), ${REC_DIAG} AND d.is_subagent = 0), 1) AS recovery_seconds,
-    toUInt64(countIf(${REC_DIAG} AND d.is_subagent = 0 AND d.errored = 1)) AS errored_tasks,
-    toUInt64(sumIf(${TOK_EXPR}, ${REC_DIAG} AND d.errored = 1)) AS errored_tokens,
-    toUInt64(sumIf(${TOK_EXPR}, ${PRI_DIAG} AND d.errored = 1)) AS prior_errored_tokens
+const costDriversSelect = (recExpr: string, priExpr: string): string => `SELECT
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0)) AS total_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr})) AS total_tokens,
+    round(sumIf(coalesce(d.duration_seconds, 0.0), ${recExpr} AND d.is_subagent = 0), 1) AS total_duration_seconds,
+    toUInt64(countIf(${priExpr} AND d.is_subagent = 0)) AS prior_total_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr})) AS prior_total_tokens,
+    round(sumIf(coalesce(d.duration_seconds, 0.0), ${priExpr} AND d.is_subagent = 0), 1) AS prior_total_duration_seconds,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS cliff_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS cliff_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.is_subagent = 0 AND d.cache_cliff = 1)) AS prior_cliff_tokens,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.cache_cliff = 0)) AS no_cliff_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.cache_cliff = 0)) AS no_cliff_tokens,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.compaction_count > 0)) AS compacted_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.compaction_count > 0)) AS compacted_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.is_subagent = 0 AND d.compaction_count > 0)) AS prior_compacted_tokens,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.compaction_count = 0)) AS no_compact_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.compaction_count = 0)) AS no_compact_tokens,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND coalesce(d.subagent_tokens, 0) > 0)) AS subagent_tasks,
+    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${recExpr})) AS subagent_tokens,
+    toUInt64(sumIf(${SUBAGENT_TOK_EXPR}, ${priExpr})) AS prior_subagent_tokens,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS instr_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS instr_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.is_subagent = 0 AND d.instruction_load_calls > 0)) AS prior_instr_tokens,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.instruction_load_calls = 0)) AS no_instr_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.instruction_load_calls = 0)) AS no_instr_tokens,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.corrected_next = 1)) AS corr_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.corrected_next = 1)) AS corr_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.is_subagent = 0 AND d.corrected_next = 1)) AS prior_corr_tokens,
+    toUInt64(sumIf(coalesce(d.failure_recovery_tokens, 0), ${recExpr} AND d.is_subagent = 0)) AS recovery_tokens,
+    toUInt64(sumIf(coalesce(d.failure_recovery_tokens, 0), ${priExpr} AND d.is_subagent = 0)) AS prior_recovery_tokens,
+    round(sumIf(coalesce(d.failure_recovery_seconds, 0.0), ${recExpr} AND d.is_subagent = 0), 1) AS recovery_seconds,
+    toUInt64(countIf(${recExpr} AND d.is_subagent = 0 AND d.errored = 1)) AS errored_tasks,
+    toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.errored = 1)) AS errored_tokens,
+    toUInt64(sumIf(${TOK_EXPR}, ${priExpr} AND d.errored = 1)) AS prior_errored_tokens`;
+
+const OVERVIEW_COST_DRIVERS = `${costDriversSelect(REC_DIAG, PRI_DIAG)}
 FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
 WHERE d.start_ts >= ${COST_PRIOR_START}
     AND d.start_ts < ${END}
     AND ${cleanInteractiveScope("d")}
     AND ${harnessFilter("d.harness")}
     AND ${bucketScope("d")}`;
+
+const overviewCostDriversQuery = (windowMode: WindowMode): string => {
+  if (windowMode === "calendar") return OVERVIEW_COST_DRIVERS;
+  return `WITH ranked_days AS (
+    SELECT d_date, row_number() OVER (ORDER BY d_date DESC) AS rn
+    FROM (
+        SELECT DISTINCT toDate(d.start_ts) AS d_date
+        FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+        WHERE d.start_ts < ${END}
+            AND ${cleanInteractiveScope("d")}
+            AND ${harnessFilter("d.harness")}
+            AND ${bucketScope("d")}
+    )
+),
+windowed AS (
+    SELECT d.*, if(rd.rn <= 14, 1, 0) AS is_rec
+    FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+    INNER JOIN ranked_days AS rd ON toDate(d.start_ts) = rd.d_date
+    WHERE rd.rn <= 56
+        AND d.start_ts < ${END}
+        AND ${cleanInteractiveScope("d")}
+        AND ${harnessFilter("d.harness")}
+        AND ${bucketScope("d")}
+)
+${costDriversSelect("d.is_rec = 1", "d.is_rec = 0")}
+FROM windowed AS d`;
+};
 
 const OVERVIEW_PROJECT_PROFILES = `SELECT r.project_bucket AS project_bucket,
     argMax(r.bucket_class, r.date) AS bucket_class,
@@ -1250,14 +1279,18 @@ const OVERVIEW_PROJECT_PROFILES = `SELECT r.project_bucket AS project_bucket,
     ${rateOf("sum(r.ignored_instruction_tasks)", "sum(r.corrected_next_den)")} AS ignored_instruction_rate,
     ${rateOf("sum(r.corrected_next_tasks)", "sum(r.corrected_next_den)")} AS correction_rate,
     ${rateOf(ASSISTANT_CORRECTION_NUM_INT, ASSISTANT_CORRECTION_DEN_INT)} AS assistant_correction_rate,
+    toUInt64(${ASSISTANT_CORRECTION_DEN_INT}) AS assistant_correction_den,
     ${rateOf("sum(r.cache_cliff_tasks)", "sum(r.tasks)")} AS cache_cliff_rate,
     ${rateOf("sum(r.errored_tasks)", "sum(r.tasks)")} AS errored_task_rate,
     ${rateOf("sum(r.failure_recovery_seconds)", "sum(r.duration_seconds)")} AS recovery_share_pct
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-WHERE ${inCleanRollupWindow("r")}
+WHERE r.date >= toDate(${START}) AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
+    AND ${harnessFilter("r.harness")}
+    AND ${bucketClassFilter("r.bucket_class")}
+    AND ${cleanInteractiveScope("r")}
 GROUP BY r.project_bucket
-HAVING tasks >= 5
-ORDER BY tasks DESC
+HAVING tasks >= 5 OR r.project_bucket = {project_bucket:String}
+ORDER BY (r.project_bucket = {project_bucket:String}) DESC, tasks DESC
 LIMIT 30`;
 
 export const overviewQueries = (windowMode: WindowMode): ViewQueries => ({
@@ -1268,7 +1301,7 @@ export const overviewQueries = (windowMode: WindowMode): ViewQueries => ({
   tier_summary: OVERVIEW_TIER_SUMMARY,
   cost_drag: OVERVIEW_COST_DRAG,
   cost_by_work_type: OVERVIEW_COST_BY_WORK_TYPE,
-  cost_drivers: OVERVIEW_COST_DRIVERS,
+  cost_drivers: overviewCostDriversQuery(windowMode),
   project_profiles: OVERVIEW_PROJECT_PROFILES,
 });
 
@@ -1533,6 +1566,9 @@ LIMIT 30`,
     count() OVER () AS total_rows
 FROM ${TOOL_CALLS_TABLE}
 WHERE ${inBucketWindow("ts")} AND gate_bypass = 1
+    AND tool_family = 'shell'
+    AND trimBoth(concat(command_head, ' ', command_sub)) != ''
+    AND command_head NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd')
 ORDER BY ts DESC
 LIMIT 25`,
     policy_denials: `SELECT harness, tool, project_bucket, bucket_class,
@@ -2124,18 +2160,38 @@ GROUP BY r.harness, model
 HAVING input_tokens > 0 OR tasks > 0
 ORDER BY input_tokens DESC, tasks DESC
 LIMIT 40`,
-    uncached_sessions: `SELECT harness, session_id,
-    arrayStringConcat(arraySort(groupUniqArray(model)), ', ') AS models,
-    count() AS operations, sum(input_tokens) AS input, sum(cached_input) AS cached,
-    sum(coalesce(cache_creation_input, 0)) AS creation, sum(output_tokens) AS output,
-    input - cached AS uncached,
-    ${rateOf("cached", "input")} AS cache_rate,
-    toString(min(ts)) AS first_seen, toString(max(ts)) AS last_seen
-FROM ${USAGE_EVENTS_TABLE}
-WHERE ${inSessionWindow(USAGE_EVENTS_TABLE)}
-GROUP BY harness, session_id
-ORDER BY uncached DESC
-LIMIT 20`,
+    uncached_sessions: `WITH top_sessions AS (
+    SELECT harness, session_id,
+        arrayStringConcat(arraySort(groupUniqArray(model)), ', ') AS models,
+        count() AS operations, sum(input_tokens) AS input, sum(cached_input) AS cached,
+        sum(coalesce(cache_creation_input, 0)) AS creation, sum(output_tokens) AS output,
+        input - cached AS uncached,
+        ${rateOf("cached", "input")} AS cache_rate,
+        toString(min(ts)) AS first_seen, toString(max(ts)) AS last_seen
+    FROM ${USAGE_EVENTS_TABLE}
+    WHERE ${inSessionWindow(USAGE_EVENTS_TABLE)}
+    GROUP BY harness, session_id
+    ORDER BY uncached DESC
+    LIMIT 20
+),
+session_meta AS (
+    SELECT harness, session_id,
+        argMax(project_bucket, start_ts) AS project_bucket,
+        toUInt64(countIf(cache_cliff = 1)) AS cache_cliffs
+    FROM ${TASK_DIAGNOSTICS_TABLE} FINAL
+    WHERE ${inWindow("start_ts")} AND session_id != ''
+    GROUP BY harness, session_id
+)
+SELECT s.harness AS harness, s.session_id AS session_id,
+    coalesce(m.project_bucket, '') AS project_bucket,
+    toUInt64(coalesce(m.cache_cliffs, 0)) AS cache_cliffs,
+    s.models AS models, s.operations AS operations,
+    s.input AS input, s.cached AS cached, s.creation AS creation,
+    s.output AS output, s.uncached AS uncached, s.cache_rate AS cache_rate,
+    s.first_seen AS first_seen, s.last_seen AS last_seen
+FROM top_sessions AS s
+LEFT JOIN session_meta AS m ON m.harness = s.harness AND m.session_id = s.session_id
+ORDER BY s.uncached DESC`,
   },
   friction: {
     kpi: `SELECT r.harness AS harness,
@@ -3203,8 +3259,8 @@ FROM ${USAGE_EVENTS_TABLE} WHERE harness = {harness:String} AND ${SESSION_USAGE_
 GROUP BY model, effort ORDER BY input DESC`,
   calls: `${SESSION_CALLS_SELECT} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH} ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
   model_calls: `SELECT outcome, error_class, count() AS n,
-    quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL AND ttft_seconds > 0) AS ttft_p50,
-    quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p50
+    if(countIf(ttft_seconds IS NOT NULL AND ttft_seconds > 0) > 0, quantileExactIf(0.5)(ttft_seconds, ttft_seconds IS NOT NULL AND ttft_seconds > 0), NULL) AS ttft_p50,
+    if(countIf(duration_seconds IS NOT NULL AND duration_seconds >= 0.1) > 0, quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds >= 0.1), NULL) AS p50
 FROM ${MODEL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}
 GROUP BY outcome, error_class ORDER BY n DESC`,
   call_outcomes: `SELECT outcome, count() AS n

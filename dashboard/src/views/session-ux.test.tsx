@@ -394,7 +394,11 @@ describe("Session view Lab Notebook UX", () => {
     const emptyHtml = renderSession(emptySignalsSession, {
       initialTab: "signals",
     });
-    expect(emptyHtml).toContain("No user signals recorded for this session.");
+    expect(emptyHtml).toContain(
+      "0 mid-turn interrupts, steers, or approval events recorded in this session",
+    );
+    expect(emptyHtml).toContain("Follow-up prompt labels");
+    expect(emptyHtml).toContain("Inspect tool calls →");
   });
 
   test("SessionMissingState renders instructive empty state and unknown-harness notice", () => {

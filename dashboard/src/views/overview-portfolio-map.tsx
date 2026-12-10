@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   toTrendState,
   type Row,
@@ -188,6 +188,14 @@ function scoreVerification(
   return clamp(100 - verifyIssue * 5, 0, 100);
 }
 
+function resolveProfileCorrectionRate(row: Row): number | null {
+  const den = maybe(row["assistant_correction_den"]);
+  if (den !== null && den < 10) return null;
+  return (
+    maybe(row["assistant_correction_rate"]) ?? maybe(row["correction_rate"])
+  );
+}
+
 function toProjectProfile(
   row: Row,
   trendMap: Map<string, TrendState>,
@@ -200,7 +208,7 @@ function toProjectProfile(
   const verifyRate = maybe(row["verify_rate"]);
   const verifyIssue = num(row["verify_issue_rate"]);
   const ignoredInstr = maybe(row["ignored_instruction_rate"]);
-  const correctionRate = maybe(row["correction_rate"]);
+  const correctionRate = resolveProfileCorrectionRate(row);
   const cacheCliff = num(row["cache_cliff_rate"]);
   const erroredRate = num(row["errored_task_rate"]);
   const scores: Record<PillarId, number | null> = {
@@ -551,13 +559,15 @@ type LensConfig = {
   fmtY: (v: number) => string;
   xCeiling: number;
   yCeiling: number;
+  xMaxCap?: number;
+  yMaxCap?: number;
   extract: (p: ProjectProfile) => { x: number; y: number } | null;
 };
 
 const LENS_CONFIG: Record<CrosshairLens, LensConfig> = {
   execution: {
     xLabel: "Tool failure rate (cleaner right →)",
-    yLabel: "Corrections (cleaner up ↑)",
+    yLabel: "Assistant corrections (cleaner up ↑)",
     quadTR: "Exemplars",
     quadTL: "Tool drag",
     quadBR: "Alignment friction",
@@ -566,6 +576,8 @@ const LENS_CONFIG: Record<CrosshairLens, LensConfig> = {
     fmtY: (v) => fmtPct(v, 0),
     xCeiling: 4,
     yCeiling: 15,
+    xMaxCap: 100,
+    yMaxCap: 100,
     extract: (p) =>
       p.correctionRate !== null ? { x: p.toolFail, y: p.correctionRate } : null,
   },
@@ -580,6 +592,7 @@ const LENS_CONFIG: Record<CrosshairLens, LensConfig> = {
     fmtY: (v) => fmtTokens(v),
     xCeiling: 15,
     yCeiling: 2_000_000,
+    xMaxCap: 100,
     extract: (p) => ({ x: p.cacheCliff, y: p.tokensPerTask }),
   },
 };
@@ -594,13 +607,17 @@ function dotColorForState(state: TrendState): string {
   return "var(--color-rule-strong)";
 }
 
-function niceCeiling(maxVal: number, floor: number): number {
+function niceCeiling(maxVal: number, floor: number, maxCap?: number): number {
   const padded = Math.max(floor, maxVal * 1.15);
+  let ceiling: number;
   if (padded >= 1_000_000) {
-    return Math.ceil(padded / 1_000_000) * 1_000_000;
+    ceiling = Math.ceil(padded / 1_000_000) * 1_000_000;
+  } else if (padded >= 20) {
+    ceiling = Math.ceil(padded / 5) * 5;
+  } else {
+    ceiling = Math.ceil(padded);
   }
-  if (padded >= 20) return Math.ceil(padded / 5) * 5;
-  return Math.ceil(padded);
+  return maxCap !== undefined ? Math.min(maxCap, ceiling) : ceiling;
 }
 
 function buildScatterLayout(
@@ -617,10 +634,12 @@ function buildScatterLayout(
   const maxX = niceCeiling(
     Math.max(0, ...valid.map((v) => v.xVal)),
     cfg.xCeiling,
+    cfg.xMaxCap,
   );
   const maxY = niceCeiling(
     Math.max(0, ...valid.map((v) => v.yVal)),
     cfg.yCeiling,
+    cfg.yMaxCap,
   );
   const medX = medianOf(valid.map((v) => v.xVal));
   const medY = medianOf(valid.map((v) => v.yVal));
@@ -822,13 +841,13 @@ function ScatterFooter({
           <HoverTip
             align="left"
             underline
-            tip={`Projects without human follow-up correction prompts in this range: ${omittedNames.join(", ")}.`}
+            tip={`Projects with fewer than 10 labelled follow-up prompts in this range (excluded to match Failure trends' minimum sample floor): ${omittedNames.join(", ")}.`}
           >
             <span tabIndex={0}>
               {fmtCount(omitted)} project{omitted === 1 ? "" : "s"} omitted
             </span>
           </HoverTip>{" "}
-          (no human follow-up prompts to score corrections) ·{" "}
+          (&lt; 10 labelled follow-up prompts to score assistant corrections) ·{" "}
           <button
             type="button"
             className="pm-inline-switch"
@@ -1547,10 +1566,12 @@ function ProjectRadarBody({
 export function OverviewPortfolioMapSection({
   profileRows,
   trendRows,
+  scopedBucket = "",
   scopeLabel = "All categories",
 }: {
   profileRows: Row[];
   trendRows: Row[];
+  scopedBucket?: string;
   scopeLabel?: string;
 }) {
   const [lens, setLens] = useState<CrosshairLens>("execution");
@@ -1563,9 +1584,16 @@ export function OverviewPortfolioMapSection({
   const profiles = profileRows
     .map((r) => toProjectProfile(r, trendMap))
     .filter((p) => p.bucket !== "");
-  const [selectedKey, setSelectedKey] = useState<string>("");
+  const [selectedKey, setSelectedKey] = useState<string>(scopedBucket);
+  useEffect(() => {
+    if (scopedBucket) setSelectedKey(scopedBucket);
+  }, [scopedBucket]);
   const selected =
-    profiles.find((p) => p.bucket === selectedKey) ?? profiles[0];
+    profiles.find((p) => p.bucket === selectedKey) ??
+    (scopedBucket
+      ? profiles.find((p) => p.bucket === scopedBucket)
+      : undefined) ??
+    profiles[0];
   const medianScores = buildMedianScores(profiles);
 
   return (

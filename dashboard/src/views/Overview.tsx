@@ -579,27 +579,60 @@ const fmtShortIsoDay = (iso: string): string => {
   });
 };
 
+function pickDailyPeak(
+  points: { val: number; rawN: number; day: string }[],
+  minRateN: number,
+): { peakVal: number; peakDay: string; peakLowSample: boolean } {
+  let qualVal = -1;
+  let qualDay = "";
+  let anyVal = -1;
+  let anyDay = "";
+  for (const pt of points) {
+    if (pt.rawN >= minRateN && pt.val > qualVal) {
+      qualVal = pt.val;
+      qualDay = pt.day;
+    }
+    if (pt.val > anyVal) {
+      anyVal = pt.val;
+      anyDay = pt.day;
+    }
+  }
+  const peakLowSample = qualDay === "";
+  return {
+    peakVal: peakLowSample ? anyVal : qualVal,
+    peakDay: peakLowSample ? anyDay : qualDay,
+    peakLowSample,
+  };
+}
+
 function computeDailyRateStats(
   rows: Row[],
   valKey: string,
   nKey: string,
-): { avg: number; peakVal: number; peakDay: string } | null {
+  minRateN = 20,
+): {
+  avg: number;
+  peakVal: number;
+  peakDay: string;
+  peakLowSample: boolean;
+} | null {
   let weightedSum = 0;
   let totalN = 0;
-  let peakVal = -1;
-  let peakDay = "";
+  const points: { val: number; rawN: number; day: string }[] = [];
   for (const row of rows) {
     const val = maybe(row[valKey]);
     if (val === null) continue;
-    const weight = Math.max(1, num(row[nKey]));
+    const rawN = num(row[nKey]);
+    const weight = Math.max(1, rawN);
     weightedSum += val * weight;
     totalN += weight;
-    if (val > peakVal) {
-      peakVal = val;
-      peakDay = String(row["day"] ?? "");
-    }
+    points.push({ val, rawN, day: String(row["day"] ?? "") });
   }
-  return totalN > 0 ? { avg: weightedSum / totalN, peakVal, peakDay } : null;
+  if (totalN <= 0) return null;
+  return {
+    avg: weightedSum / totalN,
+    ...pickDailyPeak(points, minRateN),
+  };
 }
 
 const dailyDeltaClass = (diff: number, higherIsBetter: boolean): string => {
@@ -608,29 +641,54 @@ const dailyDeltaClass = (diff: number, higherIsBetter: boolean): string => {
   return good ? "daily-stat-good" : "daily-stat-bad";
 };
 
+function renderDailyPriorBadge(
+  avg: number,
+  prior: number | null,
+  overlapsPrior: boolean,
+  higherIsBetter: boolean,
+): ReactNode {
+  if (prior === null) return null;
+  if (overlapsPrior) {
+    return <span className="daily-stat-flat">· Prior 42d {fmtPct(prior)}</span>;
+  }
+  const diff = avg - prior;
+  return (
+    <span className={dailyDeltaClass(diff, higherIsBetter)}>
+      {diff > 0 ? "+" : ""}
+      {fmtPp(diff)} vs prior
+    </span>
+  );
+}
+
 function summarizeDailyRate(opts: {
   rows: Row[];
   valKey: string;
   nKey: string;
   prior: number | null;
+  minRateN: number;
+  overlapsPrior?: boolean;
   higherIsBetter?: boolean;
 }): ReactNode {
-  const { rows, valKey, nKey, prior, higherIsBetter = false } = opts;
-  const stats = computeDailyRateStats(rows, valKey, nKey);
+  const {
+    rows,
+    valKey,
+    nKey,
+    prior,
+    minRateN,
+    overlapsPrior = false,
+    higherIsBetter = false,
+  } = opts;
+  const stats = computeDailyRateStats(rows, valKey, nKey, minRateN);
   if (!stats) return null;
-  const diff = prior !== null ? stats.avg - prior : null;
+  const lowSuffix = stats.peakLowSample ? `, ◇ < ${minRateN}` : "";
   return (
     <>
       <strong className="daily-stat-val">{fmtPct(stats.avg)}</strong>
-      {diff !== null && (
-        <span className={dailyDeltaClass(diff, higherIsBetter)}>
-          {diff > 0 ? "+" : ""}
-          {fmtPp(diff)} vs prior
-        </span>
-      )}
+      {renderDailyPriorBadge(stats.avg, prior, overlapsPrior, higherIsBetter)}
       {stats.peakDay && (
         <span className="daily-stat-peak">
-          · Peak {fmtPct(stats.peakVal)} ({fmtShortIsoDay(stats.peakDay)})
+          · Peak {fmtPct(stats.peakVal)} ({fmtShortIsoDay(stats.peakDay)}
+          {lowSuffix})
         </span>
       )}
     </>
@@ -798,16 +856,24 @@ function DailyVolumeTopBar({
 const priorBaselineRef = (value: number | null) =>
   value !== null ? { value, label: `Prior ${fmtPct(value)}` } : undefined;
 
-const rateCeiling = (
-  rows: Row[],
-  key: string,
-  prior: number | null,
-  min: number,
-) =>
-  niceRateMax(
-    [...rows.map((r) => num(r[key])), ...(prior !== null ? [prior] : [])],
-    min,
+const rateCeiling = (opts: {
+  rows: Row[];
+  key: string;
+  nKey: string;
+  prior: number | null;
+  min: number;
+  minRateN: number;
+}) => {
+  const qualifying = opts.rows
+    .filter((r) => num(r[opts.nKey]) >= opts.minRateN)
+    .map((r) => num(r[opts.key]));
+  const vals =
+    qualifying.length > 0 ? qualifying : opts.rows.map((r) => num(r[opts.key]));
+  return niceRateMax(
+    [...vals, ...(opts.prior !== null ? [opts.prior] : [])],
+    opts.min,
   );
+};
 
 function DailySection({
   daily,
@@ -827,15 +893,25 @@ function DailySection({
   const [syncDay, setSyncDay] = useState<string | null>(null);
   const dailyRates: Row[] = buildDailyRateRows(daily);
   const volumeRows: Row[] = buildDailyVolumeRows(daily);
+  const overlapsPrior = expectedDays > 15;
   const hasBaseline =
     toolPrior !== null || verifyPrior !== null || corrPrior !== null;
-  const toolMax = rateCeiling(dailyRates, "failure_rate", toolPrior, 10);
-  const corrMax = rateCeiling(
-    dailyRates,
-    "assistant_correction_rate",
-    corrPrior,
-    20,
-  );
+  const toolMax = rateCeiling({
+    rows: dailyRates,
+    key: "failure_rate",
+    nKey: "failure_rate_n",
+    prior: toolPrior,
+    min: 10,
+    minRateN,
+  });
+  const corrMax = rateCeiling({
+    rows: dailyRates,
+    key: "assistant_correction_rate",
+    nKey: "assistant_correction_rate_n",
+    prior: corrPrior,
+    min: 20,
+    minRateN,
+  });
   const hasIdleSlot = hasDailyIdleSlot(daily, expectedDays);
   const syncRateRow = syncDay
     ? dailyRates.find((r) => String(r["day"] ?? "") === syncDay)
@@ -890,6 +966,8 @@ function DailySection({
               valKey: "failure_rate",
               nKey: "failure_rate_n",
               prior: toolPrior,
+              minRateN,
+              overlapsPrior,
             })}
             polarityHint="Lower is better ↓"
             baselineRef={priorBaselineRef(toolPrior)}
@@ -914,6 +992,8 @@ function DailySection({
               valKey: "verify_rate",
               nKey: "verify_rate_n",
               prior: verifyPrior,
+              minRateN,
+              overlapsPrior,
               higherIsBetter: true,
             })}
             polarityHint="Higher is better ↑"
@@ -939,6 +1019,8 @@ function DailySection({
               valKey: "assistant_correction_rate",
               nKey: "assistant_correction_rate_n",
               prior: corrPrior,
+              minRateN,
+              overlapsPrior,
             })}
             polarityHint="Lower is better ↓"
             baselineRef={priorBaselineRef(corrPrior)}
@@ -1683,7 +1765,11 @@ export default function Overview({
     syncOverviewTabUrl(tab);
     setActiveTab(tab);
   };
-  const showPockets = !filters.project_bucket;
+  const scopedBucket = filters.project_bucket ?? "";
+  const showPockets = !scopedBucket;
+  const scopeLabel = filters.bucket_class
+    ? bucketClassLabel(filters.bucket_class)
+    : "All categories";
   const model = buildOverviewModel(data);
   const verdict = verdictFromData(data);
   const comparator = comparatorWindowLabels(verdict, filters.window_mode);
@@ -1721,7 +1807,7 @@ export default function Overview({
         trends={model.trends}
         costDrivers={model.costDrivers}
         costDrag={model.costDrag}
-        scopedBucket={filters.project_bucket ?? ""}
+        scopedBucket={scopedBucket}
         verdict={verdict}
         showPockets={showPockets}
       />
@@ -1750,11 +1836,8 @@ export default function Overview({
           <OverviewPortfolioMapSection
             profileRows={model.projectProfiles}
             trendRows={model.trends}
-            scopeLabel={
-              filters.bucket_class
-                ? bucketClassLabel(filters.bucket_class)
-                : "All categories"
-            }
+            scopedBucket={scopedBucket}
+            scopeLabel={scopeLabel}
           />
         </div>
       )}

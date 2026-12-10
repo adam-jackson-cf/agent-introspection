@@ -52,11 +52,15 @@ const DELEGATION_GUIDE = (
     <li>
       <strong>Per-harness cards:</strong> show each delegating harness&apos;s
       subagent share of its own total token spend alongside subagent token
-      volume and delegated root task count.
+      volume and <strong>delegated root tasks</strong>. Harnesses that emit
+      delegations without separate child token telemetry show{" "}
+      <strong>Not split</strong>.
     </li>
     <li>
-      <strong>Calibrated volume bars:</strong> rank multi-agent delegation
-      events by project bucket and harness on a shared call-count scale.
+      <strong>Root tasks vs. raw delegation calls:</strong> one delegated root
+      task can spawn multiple sibling or nested subagent calls/child sessions,
+      so raw delegation calls in the table below naturally exceed delegated root
+      tasks in the cards above.
     </li>
     <li>
       <strong>Deep-link any project:</strong> click a project bucket name to

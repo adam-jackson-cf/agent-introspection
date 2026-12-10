@@ -368,6 +368,27 @@ function countTaskTiers(tasks: Row[]) {
   return counts;
 }
 
+const NON_ASSISTANT_TARGETS = new Set([
+  "environment_or_tooling",
+  "external_or_user",
+]);
+
+function classifyFollowUpFriction(task: Row): {
+  labelled: boolean;
+  assistant: boolean;
+} {
+  const target = String(task["friction_target_next"] ?? "").trim();
+  const corrNext = task["corrected_next"];
+  const hasCorrNext = corrNext !== null && corrNext !== undefined;
+  if (!hasCorrNext && target === "") {
+    return { labelled: false, assistant: false };
+  }
+  const assistant =
+    target === "assistant" ||
+    (hasCorrNext && num(corrNext) === 1 && !NON_ASSISTANT_TARGETS.has(target));
+  return { labelled: true, assistant };
+}
+
 function summarizeTaskQuality(tasks: Row[]) {
   let editedTurns = 0;
   let verifiedEdits = 0;
@@ -380,11 +401,9 @@ function summarizeTaskQuality(tasks: Row[]) {
       if (isTaskVerifiedGreen(task)) verifiedEdits += 1;
     }
     if (num(task["abandoned_red_verify"]) === 1) abandonedRedTurns += 1;
-    const target = String(task["friction_target_next"] ?? "").trim();
-    if (target !== "") {
-      labelledFollowUps += 1;
-      if (target === "assistant") assistantFrictionTurns += 1;
-    }
+    const followUp = classifyFollowUpFriction(task);
+    if (followUp.labelled) labelledFollowUps += 1;
+    if (followUp.assistant) assistantFrictionTurns += 1;
   }
   return {
     editedTurns,

@@ -1386,6 +1386,12 @@ function ConceptsTablePanel({
           </header>
 
           <div className="panel-body">
+            <p className="gl-excluded-intro">
+              Globally excluded signals are never collected for any harness
+              (synthetic probes or self-selected surveys). Per-harness omissions
+              (Not applicable / Not emitted) appear in Signal definitions and
+              the Coverage grid.
+            </p>
             {ordered.length === 0 ? (
               <div className="gl-empty">
                 <p>No core concepts belong to the selected view.</p>
@@ -1589,6 +1595,12 @@ function ExcludedTablePanel({
           </header>
 
           <div className="panel-body">
+            <p className="gl-excluded-intro">
+              Globally excluded signals are never collected for any harness
+              (synthetic probes or self-selected surveys). Per-harness omissions
+              (Not applicable / Not emitted) appear in Signal definitions and
+              the Coverage grid.
+            </p>
             {ordered.length === 0 ? (
               <div className="gl-empty">
                 <p>No excluded signals belong to the selected view.</p>
@@ -1859,6 +1871,10 @@ function SearchResultsPanel({
     });
   };
 
+  const signalCount = results.filter((r) => r.kind === "Signal").length;
+  const conceptCount = results.filter((r) => r.kind === "Concept").length;
+  const excludedCount = results.filter((r) => r.kind === "Excluded").length;
+
   return (
     <section className="view-section" data-zone="lookup" data-q="Q30">
       <article className="panel" data-span={12} data-zone="lookup" data-q="Q30">
@@ -1869,8 +1885,12 @@ function SearchResultsPanel({
               underline
               tip="Ranked instant matches across core concepts, active signals, and excluded signals. Exact and prefix title matches always appear ahead of body or route mentions."
             >
-              <h3 tabIndex={0}>Search results</h3>
+              <h3 tabIndex={0}>Search results ({fmtCount(results.length)})</h3>
             </HoverTip>
+            <span className="gl-search-breakdown">
+              {fmtCount(signalCount)} signals · {fmtCount(conceptCount)}{" "}
+              concepts · {fmtCount(excludedCount)} excluded
+            </span>
           </div>
           <div className="panel-head-actions">
             {alignmentFilter !== "" && (
@@ -2120,6 +2140,20 @@ export function Glossary({
     [registry.support, enabledIds],
   );
   const metrics = useMemo(() => computeSummaryMetrics(registry), [registry]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      const next = readGlossaryUrlState(initialTab);
+      setActiveTab(next.tab);
+      setSearch(next.q);
+      setViewFilter(next.view);
+      setAlignmentFilter(next.alignment);
+      setSelectedSignal(next.signal);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [initialTab]);
 
   useEffect(() => {
     syncGlossaryUrlState({

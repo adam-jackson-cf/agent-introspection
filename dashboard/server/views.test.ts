@@ -617,7 +617,7 @@ describe("Facts v2 9-view queries", () => {
       "FROM introspection.task_diagnostics_snapshot",
     );
     expect(SESSION_QUERIES["model_calls"]).toContain(
-      "quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p50",
+      "quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds >= 0.1), NULL) AS p50",
     );
     expect(SESSION_QUERIES["signal_types"]).toContain(
       "GROUP BY signal ORDER BY n DESC, signal",

@@ -309,7 +309,10 @@ export function InfoNote({ signals }: { signals: string[] }) {
           </section>
         );
       })}
-      <ViewLink view="glossary">
+      <ViewLink
+        view="glossary"
+        query={signals[0] ? { signal: signals[0] } : undefined}
+      >
         Glossary: {glossaryLabel(context.registry, signals)}
       </ViewLink>
     </div>
@@ -1339,21 +1342,40 @@ export const isPlainClick = (event: MouseEvent) =>
   !event.shiftKey &&
   !event.altKey;
 
+function appendExtraQuery(
+  href: string,
+  query?: Record<string, string | undefined>,
+): string {
+  if (!query) return href;
+  const entries = Object.entries(query).filter(
+    (entry): entry is [string, string] =>
+      typeof entry[1] === "string" && entry[1] !== "",
+  );
+  if (entries.length === 0) return href;
+  const sep = href.includes("?") ? "&" : "?";
+  const qs = entries
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+  return `${href}${sep}${qs}`;
+}
+
 export function ViewLink({
   view,
   filterPatch,
+  query,
   ariaLabel,
   children,
 }: {
   view: ViewPath;
   filterPatch?: Partial<Filters> | undefined;
+  query?: Record<string, string | undefined> | undefined;
   ariaLabel?: string | undefined;
   children: ReactNode;
 }) {
   const { viewHref, navigate, filters } = useView();
   const merged = filterPatch ? { ...filters, ...filterPatch } : filters;
   const next = clampFiltersForView(merged, view);
-  const href = viewHref(view, next);
+  const href = appendExtraQuery(viewHref(view, next), query);
   return (
     <a
       className="view-link"
@@ -1367,6 +1389,80 @@ export function ViewLink({
     >
       {children}
     </a>
+  );
+}
+
+function signalCoverageNote(
+  registry: Registry,
+  signal: string,
+  harnesses: readonly Harness[],
+): string | null {
+  const def = registry.signals.find((s) => s.signal === signal);
+  if (!def || def.scope !== "harness") return null;
+  const rows = harnesses
+    .map((h) => supportFor(registry, signal, h))
+    .filter((r): r is SignalSupport => r !== undefined);
+  if (rows.length === 0) return null;
+  const unsupported = rows.filter(
+    (r) => r.alignment === "not emitted" || r.alignment === "not applicable",
+  );
+  const supportedCount = rows.length - unsupported.length;
+  if (unsupported.length === 0 || supportedCount >= harnesses.length) {
+    return null;
+  }
+  const noun = harnesses.length === 1 ? "harness" : "harnesses";
+  return `${def.title}: ${supportedCount}/${harnesses.length} ${noun}`;
+}
+
+function collectCoverageCaveats(
+  context: Pick<ViewContextValue, "registry" | "filters" | "contributions">,
+  signals: readonly string[],
+  extraNotes: readonly string[],
+): string[] {
+  const harnesses = selectedHarnesses(context);
+  const seen = new Set<string>();
+  const add = (note: string | null) => {
+    if (note) seen.add(note);
+  };
+  for (const byHarness of Object.values(context.contributions)) {
+    for (const harness of harnesses) {
+      const chip = byHarness[harness];
+      if (chip?.from) {
+        add(`${displayHarnessLabel(harness)} data starts ${chip.from}`);
+      }
+    }
+  }
+  for (const signal of signals) {
+    add(signalCoverageNote(context.registry, signal, harnesses));
+  }
+  for (const note of extraNotes) add(note || null);
+  return [...seen];
+}
+
+export function CoverageCaveatStrip({
+  signals,
+  extraNotes = [],
+}: {
+  signals: readonly string[];
+  extraNotes?: readonly string[];
+}) {
+  const context = useView();
+  const caveats = collectCoverageCaveats(context, signals, extraNotes);
+  if (caveats.length === 0) return null;
+  return (
+    <div
+      className="coverage-caveat-strip"
+      role="note"
+      aria-label="Harness coverage caveats"
+    >
+      <span className="coverage-caveat-label">Coverage caveats</span>
+      {caveats.map((item) => (
+        <span key={item} className="coverage-caveat-item">
+          <span className="coverage-caveat-dot" aria-hidden="true" />
+          <span>{item}</span>
+        </span>
+      ))}
+    </div>
   );
 }
 

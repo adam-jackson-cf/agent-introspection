@@ -1,7 +1,13 @@
 import { useState } from "react";
+import { fmtCount, maybe, num } from "../format";
 import { PipelineHealthTab } from "./pipeline-health";
 import {
   dailyByHarness,
+  firstRow,
+  fmtLag,
+  rowsOf,
+  sanitizationSummaryRow,
+  summarizeLoaderIssues,
   type LookupSubTab,
   type PipelineData,
   type PipelineTab,
@@ -13,6 +19,43 @@ import { PipelineLookupTab } from "./pipeline-lookup";
 import "./pipeline.css";
 
 export { dailyByHarness };
+
+function buildTrustSummary(data: PipelineData): string {
+  const loaderSummary = firstRow(data, "loader_summary");
+  const ok = num(loaderSummary["ok"]);
+  const total = num(loaderSummary["total"]);
+  const failing = summarizeLoaderIssues(data).failing;
+  const freshSummary = firstRow(data, "freshness_summary");
+  const maxLag = maybe(freshSummary["max_lag_seconds"]);
+  const parityRows = rowsOf(data, "parity");
+  const mismatches = parityRows.filter((row) => num(row["ok"]) !== 1).length;
+  const violations = num(sanitizationSummaryRow(data)["violations"]);
+
+  const parts: string[] = [];
+  if (total > 0) {
+    parts.push(
+      failing > 0
+        ? `${fmtCount(ok)}/${fmtCount(total)} loaders on schedule (${fmtCount(failing)} failing)`
+        : `${fmtCount(ok)}/${fmtCount(total)} loaders on schedule`,
+    );
+  }
+  if (maxLag !== null) {
+    parts.push(`max fact lag ${fmtLag(maxLag)}`);
+  }
+  if (parityRows.length > 0) {
+    parts.push(
+      mismatches === 0
+        ? `${fmtCount(parityRows.length)}/${fmtCount(parityRows.length)} harness parity checks aligned`
+        : `${fmtCount(mismatches)} of ${fmtCount(parityRows.length)} harness parity checks mismatched`,
+    );
+  }
+  parts.push(
+    violations === 0
+      ? "0 sanitization violations in window"
+      : `${fmtCount(violations)} sanitization violations in window`,
+  );
+  return `Data trust summary: ${parts.join(" · ")}.`;
+}
 
 const VALID_TABS = new Set<PipelineTab>(["health", "jev", "ingest", "lookup"]);
 const VALID_SUBTABS = new Set<LookupSubTab>([
@@ -93,6 +136,10 @@ export function Pipeline({
 
   return (
     <>
+      <p className="pl-trust-summary" role="status">
+        {buildTrustSummary(data)}
+      </p>
+
       <PipelineHighlights
         data={data}
         onSelectTab={selectTab}

@@ -57,7 +57,38 @@ _NUMBER = re.compile(r"^[0-9.]+$")
 _TOKEN_QUOTES = (re.compile(r"^[\"']+"), re.compile(r"[\"';,)]+$"))
 _PATCH_FILE = re.compile(r"\*\*\* (?:Update|Add|Delete) File: ([^\n\\]+)")
 _HOME_ANYWHERE = re.compile(r"/(?:Users|home)/[^/ ]+|/root(?=[/ ]|$)")
-_GATE_BYPASS = re.compile(r"(--no-verify|(^|[\s\"'])HUSKY=0|(^|[\s\"'])SKIP=|--no-gpg-sign)")
+_GATE_BYPASS = re.compile(
+    r"(\bgit\b[^;&|\n]*(--no-verify|--no-gpg-sign)|(^|[\s\"'&;|])HUSKY=0|(^|[\s\"'&;|])SKIP=)"
+)
+_BENIGN_BYPASS_HEADS = frozenset({
+    "grep",
+    "rg",
+    "egrep",
+    "fgrep",
+    "cat",
+    "sed",
+    "awk",
+    "head",
+    "tail",
+    "less",
+    "more",
+    "wc",
+    "bun",
+    "pytest",
+    "uv",
+    "python",
+    "python3",
+    "node",
+    "npm",
+    "pnpm",
+    "yarn",
+    "echo",
+    "printf",
+    "jq",
+    "ls",
+    "find",
+    "fd",
+})
 _OUTPUT_NOISE = re.compile(
     r"^(Chunk ID|Wall time|Process exited|Exit code|Original token count|Output:"
     r"|Script completed|Script running)"
@@ -186,8 +217,10 @@ def targets(arguments: object, canonical: str, tokens: list[str]) -> list[str]:
     return list(distinct)[:MAX_TARGETS]
 
 
-def gate_bypass(canonical: str) -> int:
-    return int(_GATE_BYPASS.search(canonical) is not None)
+def gate_bypass(command: str, command_head: str = "") -> int:
+    if not command or command_head in _BENIGN_BYPASS_HEADS:
+        return 0
+    return int(_GATE_BYPASS.search(command) is not None)
 
 
 def arguments_hash(canonical: str) -> str:
@@ -305,7 +338,7 @@ def tool_call_attrs(envelope: Envelope) -> Attrs:
         "verification_kinds": list(shape.verification_kinds),
         "gate_run": shape.gate_run,
         "targets": targets(arguments, canonical, command_tokens(command)),
-        "gate_bypass": gate_bypass(canonical),
+        "gate_bypass": gate_bypass(command, shape.head),
         "workdir": redact_home(workdir or _text(envelope, "cwd")),
     }
 

@@ -18,10 +18,12 @@ import {
 
 type SessionSortKey =
   | "sessionId"
+  | "projectBucket"
   | "harness"
   | "uncached"
   | "input"
   | "cacheRate"
+  | "cacheCliffs"
   | "creation"
   | "operations";
 type SortDir = "asc" | "desc";
@@ -50,6 +52,8 @@ type SessionRowItem = {
   harness: Harness | "";
   harnessLabel: string;
   sessionId: string;
+  projectBucket: string;
+  cacheCliffs: number;
   models: string;
   uncached: number;
   input: number;
@@ -74,6 +78,8 @@ function toSessionItems(rows: Row[]): SessionRowItem[] {
       harness,
       harnessLabel: humanHarnessName(rawHarness),
       sessionId,
+      projectBucket: String(row["project_bucket"] ?? "").trim(),
+      cacheCliffs: num(row["cache_cliffs"]),
       models: orDash(row["models"]),
       uncached: num(row["uncached"]),
       input: num(row["input"]),
@@ -224,6 +230,10 @@ function SessionLookupRow({
           />
         </div>
 
+        <div className="ctx-hide-narrow bucket-key" role="cell">
+          {orDash(item.projectBucket)}
+        </div>
+
         <div className="ctx-hide-narrow" role="cell">
           <HarnessName value={item.harness} />
         </div>
@@ -257,6 +267,10 @@ function SessionLookupRow({
           {item.cacheRate !== null ? fmtPct(item.cacheRate) : ""}
         </div>
 
+        <div className="ctx-num-cell ctx-hide-narrow" role="cell">
+          {fmtCount(item.cacheCliffs)}
+        </div>
+
         <div
           className="ctx-num-cell ctx-hide-narrow"
           role="cell"
@@ -281,10 +295,13 @@ const SESSION_COMPARATORS: Record<
   (a: SessionRowItem, b: SessionRowItem, mult: number) => number
 > = {
   sessionId: (a, b, mult) => mult * a.sessionId.localeCompare(b.sessionId),
+  projectBucket: (a, b, mult) =>
+    mult * a.projectBucket.localeCompare(b.projectBucket),
   harness: (a, b, mult) => mult * a.harnessLabel.localeCompare(b.harnessLabel),
   uncached: (a, b, mult) => mult * (a.uncached - b.uncached),
   input: (a, b, mult) => mult * (a.input - b.input),
   cacheRate: (a, b, mult) => mult * ((a.cacheRate ?? -1) - (b.cacheRate ?? -1)),
+  cacheCliffs: (a, b, mult) => mult * (a.cacheCliffs - b.cacheCliffs),
   creation: (a, b, mult) => mult * (a.creation - b.creation),
   operations: (a, b, mult) => mult * (a.operations - b.operations),
 };
@@ -303,7 +320,7 @@ function filterAndSortSessions(
       rank: rankSearchMatch(
         trimmed,
         item.sessionId,
-        `${item.harnessLabel} ${item.models}`,
+        `${item.projectBucket} ${item.harnessLabel} ${item.models}`,
       ),
     }))
     .filter((entry) => entry.rank >= 0);
@@ -437,6 +454,15 @@ export function ContextSessionsTab({
                   }
                 />
                 <SortHeadCell
+                  label="Project"
+                  colKey="projectBucket"
+                  sort={sort}
+                  hideClass="ctx-hide-narrow"
+                  onClick={() =>
+                    setSort((s) => nextSort(s, "projectBucket", "asc"))
+                  }
+                />
+                <SortHeadCell
                   label="Harness"
                   colKey="harness"
                   sort={sort}
@@ -465,6 +491,16 @@ export function ContextSessionsTab({
                   numeric
                   onClick={() =>
                     setSort((s) => nextSort(s, "cacheRate", "desc"))
+                  }
+                />
+                <SortHeadCell
+                  label="Cliffs"
+                  colKey="cacheCliffs"
+                  sort={sort}
+                  numeric
+                  hideClass="ctx-hide-narrow"
+                  onClick={() =>
+                    setSort((s) => nextSort(s, "cacheCliffs", "desc"))
                   }
                 />
                 <SortHeadCell

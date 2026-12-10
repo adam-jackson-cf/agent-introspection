@@ -137,7 +137,17 @@ const pageTitleAction = (
   if (location.kind === "view") {
     if (location.view.id === "overview")
       return linkTo("pipeline", "Open Health →");
-    if (stage.id === "themes") return linkTo("glossary", "Open Glossary →");
+    if (stage.id === "themes") {
+      const next = clampFiltersForView(activeFilters, "glossary");
+      const base = viewHref("glossary", next);
+      const sep = base.includes("?") ? "&" : "?";
+      const href = `${base}${sep}view=${encodeURIComponent(location.view.id)}`;
+      return (
+        <HeadActionLink href={href} onOpen={() => navigate(href, next)}>
+          Open Glossary →
+        </HeadActionLink>
+      );
+    }
     if (location.view.id === "pipeline") {
       return location.detail
         ? linkTo("pipeline", "Back to Health overview →")
@@ -174,6 +184,37 @@ const pageTitleAction = (
   return undefined;
 };
 
+const isSameTargetView = (
+  id: ViewPath,
+  currentLocation: Location | undefined,
+): boolean => {
+  if (!currentLocation) return false;
+  if (currentLocation.kind === "glossary") return id === "glossary";
+  return (
+    currentLocation.kind === "view" && locationPath(currentLocation) === id
+  );
+};
+
+function readSameViewTabParams(
+  id: ViewPath,
+  currentLocation: Location | undefined,
+  currentSearch: string | undefined,
+): URLSearchParams {
+  const extra = new URLSearchParams();
+  if (currentSearch === undefined || !isSameTargetView(id, currentLocation)) {
+    return extra;
+  }
+  const params = new URLSearchParams(currentSearch);
+  const tab = params.get("tab");
+  if (tab) extra.set("tab", tab);
+  const sub = id === "pipeline" ? params.get("sub") : null;
+  if (sub) extra.set("sub", sub);
+  const state =
+    id === "pipeline/coverage" ? readCoverageStateFilter(currentSearch) : "";
+  if (state) extra.set("state", state);
+  return extra;
+}
+
 export function buildViewHref(
   id: ViewPath,
   filters: Filters,
@@ -181,16 +222,11 @@ export function buildViewHref(
   currentSearch?: string,
 ): string {
   const query = filterQuery(clampFiltersForView(filters, id));
-  const preservedState =
-    id === "pipeline/coverage" &&
-    currentLocation?.kind === "view" &&
-    locationPath(currentLocation) === "pipeline/coverage" &&
-    currentSearch !== undefined
-      ? readCoverageStateFilter(currentSearch)
-      : "";
-  if (!preservedState) return `/${id}?${query}`;
+  const extra = readSameViewTabParams(id, currentLocation, currentSearch);
+  const extraStr = extra.toString();
+  if (!extraStr) return `/${id}?${query}`;
   const separator = query ? "&" : "";
-  return `/${id}?${query}${separator}state=${encodeURIComponent(preservedState)}`;
+  return `/${id}?${query}${separator}${extraStr}`;
 }
 
 const shellClasses = (showSidebar: boolean) => ({

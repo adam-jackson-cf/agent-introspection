@@ -1,6 +1,11 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Row } from "../contracts";
-import { comparatorWindowLabels, HoverTip, useView } from "../components";
+import {
+  comparatorWindowLabels,
+  CoverageCaveatStrip,
+  HoverTip,
+  useView,
+} from "../components";
 import { allRow, formatUtcRange, num } from "../format";
 import {
   expectedDaysInRange,
@@ -82,9 +87,9 @@ function ModelsTabBar({
   };
   const tabs: { id: ModelsTab; label: string }[] = [
     { id: "daily", label: "Daily reliability" },
-    { id: "cohorts", label: "Model & effort mix" },
+    { id: "cohorts", label: "Models, effort & harness" },
     { id: "provider", label: "Provider & latency" },
-    { id: "orchestration", label: "Delegation & probes" },
+    { id: "orchestration", label: "Subagents & probes" },
   ];
   return (
     <div
@@ -299,6 +304,22 @@ export function Models({
           />
         )}
       </div>
+
+      <CoverageCaveatStrip
+        signals={[
+          "provider.ttft",
+          "provider.retries",
+          "provider.throughput",
+          "delegation.subagent",
+        ]}
+        extraNotes={
+          filters.harness === "" || filters.harness === "antigravity-cli"
+            ? [
+                "Subagent token share is Not split on Antigravity CLI; TTFT & retry events depend on harness emission",
+              ]
+            : []
+        }
+      />
 
       <ModelsActivePanel
         activeTab={activeTab}

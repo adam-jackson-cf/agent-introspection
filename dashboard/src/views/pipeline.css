@@ -1,6 +1,25 @@
 /* View-scoped styles for Pipeline (/pipeline) and Coverage grid (/pipeline/coverage)
    Scientific Lab Notebook — uses tokens.css CSS variables exclusively (G21/C4). */
 
+.pl-trust-summary {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--rounded-md);
+  background: var(--color-paper);
+  color: var(--color-text-2);
+  font-size: var(--type-label-size);
+  line-height: 1.4;
+}
+
+.pl-truncate {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Highlight strip polish (uses shared .highlights-strip.highlights-strip-4 + .highlight-card from styles.css) */
 .pl-highlights .highlight-dot-ok {
   background: var(--color-status-healthy);

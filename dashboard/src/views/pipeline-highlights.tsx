@@ -1,4 +1,5 @@
 import type { KeyboardEvent, ReactNode } from "react";
+import type { Row } from "../contracts";
 import {
   HighlightsStrip,
   HoverTip,
@@ -13,7 +14,6 @@ import {
   fmtLag,
   fmtShortIsoDay,
   PIPELINE_TABS,
-  resolveServerVerdict,
   rowsOf,
   sanitizationSummaryRow,
   summarizeDailyIngest,
@@ -57,12 +57,35 @@ export type HighlightDotTone =
 export function HighlightTag({
   dot,
   label,
+  onClick,
+  title,
 }: {
   dot: HighlightDotTone;
   label: string;
+  onClick?: (() => void) | undefined;
+  title?: string | undefined;
 }) {
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className="highlight-tag highlight-tag-btn"
+        title={title}
+        onClick={(event) => {
+          event.stopPropagation();
+          onClick();
+        }}
+      >
+        <span
+          className={`highlight-dot highlight-dot-${dot}`}
+          aria-hidden="true"
+        />
+        {label}
+      </button>
+    );
+  }
   return (
-    <span className="highlight-tag">
+    <span className="highlight-tag" title={title}>
       <span
         className={`highlight-dot highlight-dot-${dot}`}
         aria-hidden="true"
@@ -102,14 +125,6 @@ function CardRow({
   );
 }
 
-function verdictDotTone(
-  tone: "healthy" | "warning" | "critical",
-): HighlightDotTone {
-  if (tone === "critical") return "bad";
-  if (tone === "warning") return "warn";
-  return "ok";
-}
-
 function lagDisplay(missingFacts: number, maxLag: number | null) {
   if (missingFacts > 0) {
     return { text: `${fmtCount(missingFacts)} missing`, tone: "bad" as const };
@@ -121,6 +136,26 @@ function lagDisplay(missingFacts: number, maxLag: number | null) {
   };
 }
 
+function loadersFreshnessTagSpec(
+  failingLoaders: number,
+  spoolExceptions: number,
+  missingFacts: number,
+  maxLag: number | null,
+): { dot: HighlightDotTone; label: string; clickable: boolean } {
+  if (
+    failingLoaders > 0 ||
+    spoolExceptions > 0 ||
+    missingFacts > 0 ||
+    (maxLag !== null && maxLag > 21600)
+  ) {
+    return { dot: "bad", label: "Inspect", clickable: true };
+  }
+  if (maxLag !== null && maxLag > 3600) {
+    return { dot: "warn", label: "Delayed", clickable: true };
+  }
+  return { dot: "ok", label: "Healthy", clickable: false };
+}
+
 function LoadersHighlightCard({
   data,
   onOpenLookup,
@@ -128,16 +163,20 @@ function LoadersHighlightCard({
   data: PipelineData;
   onOpenLookup: (sub: LookupSubTab) => void;
 }) {
-  const verdict = resolveServerVerdict(data);
   const loaderSummary = firstRow(data, "loader_summary");
   const ok = num(loaderSummary["ok"]);
   const total = num(loaderSummary["total"]);
   const loaderIssues = summarizeLoaderIssues(data);
   const spools = summarizeSpools(data);
   const freshSummary = firstRow(data, "freshness_summary");
-  const lag = lagDisplay(
-    num(freshSummary["missing_facts"]),
-    maybe(freshSummary["max_lag_seconds"]),
+  const missingFacts = num(freshSummary["missing_facts"]);
+  const maxLag = maybe(freshSummary["max_lag_seconds"]);
+  const lag = lagDisplay(missingFacts, maxLag);
+  const tagSpec = loadersFreshnessTagSpec(
+    loaderIssues.failing,
+    spools.exceptions,
+    missingFacts,
+    maxLag,
   );
   const spoolText =
     spools.reporting > 0
@@ -147,14 +186,24 @@ function LoadersHighlightCard({
     spools.maxAge === null
       ? "—"
       : `${fmtLag(spools.maxAge)} (${fmtCount(spools.pending)} queued)`;
+  const lookupTarget: LookupSubTab =
+    loaderIssues.failing > 0 || missingFacts > 0 ? "loaders" : "spools";
 
   return (
     <article className="highlight-card">
       <div className="highlight-head">
         <span className="highlight-kicker">Loaders &amp; freshness</span>
         <HighlightTag
-          dot={verdictDotTone(verdict.tone)}
-          label={verdict.label}
+          dot={tagSpec.dot}
+          label={tagSpec.label}
+          title={
+            tagSpec.clickable
+              ? "Open Telemetry lookup to inspect loader or spool health"
+              : undefined
+          }
+          onClick={
+            tagSpec.clickable ? () => onOpenLookup(lookupTarget) : undefined
+          }
         />
       </div>
       <div className="highlight-title">
@@ -239,13 +288,25 @@ function findHookOtelGap(data: PipelineData): string | null {
   return `${displayHarnessName(worst["harness"])} ${fmtPct(maybe(worst["parity_rate"]))}`;
 }
 
-function ParityHighlightCard({
-  data,
-  onOpenLookup,
-}: {
-  data: PipelineData;
-  onOpenLookup: (sub: LookupSubTab) => void;
-}) {
+function renderMismatchSummary(mismatches: Row[]): ReactNode {
+  if (mismatches.length === 0) return "None";
+  const fullNames = mismatches
+    .map((r) => displayHarnessName(r["harness"]))
+    .join(", ");
+  const compact =
+    mismatches.length === 1
+      ? fullNames
+      : `${displayHarnessName(mismatches[0]!["harness"])} +${fmtCount(mismatches.length - 1)}`;
+  return (
+    <HoverTip align="right" underline={false} tip={fullNames}>
+      <span className="pl-truncate" tabIndex={0}>
+        {compact}
+      </span>
+    </HoverTip>
+  );
+}
+
+function summarizeParityCard(data: PipelineData) {
   const parityRows = rowsOf(data, "parity");
   const matching = parityRows.filter((row) => num(row["ok"]) === 1).length;
   const mismatches = parityRows.filter((row) => num(row["ok"]) !== 1);
@@ -254,29 +315,45 @@ function ParityHighlightCard({
   const recomb = rowsOf(data, "recombination");
   const recombOk = recomb.filter((row) => Boolean(row["ok"])).length;
   const hookGap = findHookOtelGap(data);
-  const spec = parityTagSpec(
-    parityRows.length,
-    mismatches.length,
-    hookGap !== null,
-  );
-  const mismatchNames =
-    mismatches.length === 0
-      ? "None"
-      : mismatches.map((r) => displayHarnessName(r["harness"])).join(", ");
-  const hostText =
-    hostRate === null
-      ? "—"
-      : `${fmtPct(hostRate)} (${fmtCount(num(hostAll["distinct_hosts"]))} hosts)`;
-  const recombText =
-    recomb.length > 0
-      ? `${fmtCount(recombOk)} / ${fmtCount(recomb.length)} checks`
-      : "—";
+  return {
+    parityTotal: parityRows.length,
+    matching,
+    mismatches,
+    hookGap,
+    hasParityIssue: mismatches.length > 0 || hookGap !== null,
+    spec: parityTagSpec(parityRows.length, mismatches.length, hookGap !== null),
+    hostText:
+      hostRate === null
+        ? "—"
+        : `${fmtPct(hostRate)} (${fmtCount(num(hostAll["distinct_hosts"]))} hosts)`,
+    recombText:
+      recomb.length > 0
+        ? `${fmtCount(recombOk)} / ${fmtCount(recomb.length)} checks`
+        : "—",
+    recombBad: recombOk < recomb.length,
+  };
+}
+
+function ParityHighlightCard({
+  data,
+  onOpenLookup,
+}: {
+  data: PipelineData;
+  onOpenLookup: (sub: LookupSubTab) => void;
+}) {
+  const s = summarizeParityCard(data);
+  const openParity = () => onOpenLookup("parity");
 
   return (
     <article className="highlight-card">
       <div className="highlight-head">
         <span className="highlight-kicker">Parity checks</span>
-        <HighlightTag dot={spec.dot} label={spec.label} />
+        <HighlightTag
+          dot={s.spec.dot}
+          label={s.spec.label}
+          title={s.hasParityIssue ? "Open Parity lookup tables" : undefined}
+          onClick={s.hasParityIssue ? openParity : undefined}
+        />
       </div>
       <div className="highlight-title">
         <span className="theme-label-inline">
@@ -285,50 +362,40 @@ function ParityHighlightCard({
         </span>
       </div>
       <div className="highlight-hero">
-        {parityRows.length > 0
-          ? `${fmtCount(matching)} / ${fmtCount(parityRows.length)}`
+        {s.parityTotal > 0
+          ? `${fmtCount(s.matching)} / ${fmtCount(s.parityTotal)}`
           : "—"}
         <span className="highlight-hero-unit">harnesses match</span>
       </div>
       <dl className="highlight-meta-dl">
         <CardRow
           label="Host attribution"
-          value={hostText}
+          value={s.hostText}
           tip="Share of selected-window tool calls carrying a host name (populated via logs and hooks; distinct from raw OTel span host.name checks in doctor; >= 95% healthy)."
         />
         <CardRow
           label="Recombination"
-          value={recombText}
-          tone={recombOk < recomb.length ? "bad" : undefined}
+          value={s.recombText}
+          tone={s.recombBad ? "bad" : undefined}
           tip="Verifies direct All-harness totals equal the sum of per-harness totals across 5 fact tables (ignores harness filter)."
         />
       </dl>
       <dl className="highlight-dl">
         <CardRow
           label="Source mismatch"
-          value={mismatchNames}
-          tone={mismatches.length > 0 ? "warn" : "good"}
+          value={renderMismatchSummary(s.mismatches)}
+          tone={s.mismatches.length > 0 ? "warn" : "good"}
         />
         <CardRow
-          label={hookGap ? "Hook-OTel gap" : "Lookup"}
+          label={s.hookGap ? "Hook-OTel gap" : "Lookup"}
           value={
-            hookGap ? (
-              <button
-                type="button"
-                className="view-link pl-card-action"
-                onClick={() => onOpenLookup("parity")}
-              >
-                {hookGap} →
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="view-link pl-card-action"
-                onClick={() => onOpenLookup("parity")}
-              >
-                Parity tables →
-              </button>
-            )
+            <button
+              type="button"
+              className="view-link pl-card-action"
+              onClick={openParity}
+            >
+              {s.hookGap ? `${s.hookGap} →` : "Parity tables →"}
+            </button>
           }
         />
       </dl>
@@ -492,6 +559,8 @@ function IngestHygieneHighlightCard({
         <HighlightTag
           dot={info.hasAlert ? "bad" : "ok"}
           label={info.hasAlert ? "Hygiene alert" : "Clean"}
+          title={info.hasAlert ? "Jump to sanitization audit" : undefined}
+          onClick={info.hasAlert ? inspectHygiene : undefined}
         />
       </div>
       <div className="highlight-title">
