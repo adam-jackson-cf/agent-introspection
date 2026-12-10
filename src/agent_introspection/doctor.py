@@ -4,6 +4,7 @@ import datetime as dt
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import time
@@ -293,6 +294,42 @@ def _query_snapshot_summary(run: facts.SqlRunner) -> dict[str, Any]:
     return rows[0] if rows else {"rows": 0, "max_date": ""}
 
 
+_CH_CODE_RE: Final = re.compile(r"\bCode:\s*(\d+)\b")
+_CH_ERROR_NAME_RE: Final = re.compile(r"\b([A-Z]{2,}(?:_[A-Z0-9]+)+)\b")
+
+
+def _is_empty_clickhouse_time(raw: Any) -> bool:
+    if raw is None:
+        return True
+    text = str(raw).strip()
+    return not text or text.startswith(("1970-01-01", "0000-00-00"))
+
+
+def _safe_exception_tag(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    code_match = _CH_CODE_RE.search(text)
+    name_match = _CH_ERROR_NAME_RE.search(text)
+    if code_match and name_match:
+        return f"Code: {code_match.group(1)} {name_match.group(1)}"
+    if name_match:
+        return name_match.group(1)
+    if code_match:
+        return f"Code: {code_match.group(1)}"
+    return ""
+
+
+def _query_all_view_refreshes(run: facts.SqlRunner) -> list[dict[str, Any]]:
+    raw = run(
+        "SELECT view, status, last_success_time, last_refresh_time, exception "
+        "FROM system.view_refreshes "
+        f"WHERE database = '{facts.DATABASE}' "
+        "ORDER BY view FORMAT JSONEachRow"
+    )
+    return _parse_json_rows(raw)
+
+
 def _query_rollup_refreshers(run: facts.SqlRunner) -> list[dict[str, Any]]:
     names = ", ".join(facts.sql_string(name) for name in _ROLLUP_REFRESHERS)
     raw = run(
@@ -302,6 +339,29 @@ def _query_rollup_refreshers(run: facts.SqlRunner) -> list[dict[str, Any]]:
         "ORDER BY view FORMAT JSONEachRow"
     )
     return _parse_json_rows(raw)
+
+
+def _refresher_row_issue(
+    name: str, row: Mapping[str, Any], *, any_running: bool = False
+) -> tuple[str, str] | None:
+    exc = str(row.get("exception") or row.get("last_exception") or "").strip()
+    if exc:
+        tag = _safe_exception_tag(exc)
+        suffix = f" ({tag})" if tag else ""
+        return ("failed", f"{name} reported a refresh error{suffix}")
+    status = str(row.get("status") or "").strip()
+    if status == "Disabled":
+        return ("disabled", f"{name} is Disabled")
+    never_succeeded = "last_success_time" in row and _is_empty_clickhouse_time(
+        row.get("last_success_time")
+    )
+    if status == "WaitingForDependencies":
+        if any_running and not never_succeeded:
+            return None
+        return ("waiting", f"{name} is WaitingForDependencies")
+    if status != "Running" and never_succeeded and not name.startswith("sweep_"):
+        return ("never_succeeded", f"{name} has never succeeded (last_success_time is empty)")
+    return None
 
 
 def _rollup_refresher_issues(
@@ -315,10 +375,9 @@ def _rollup_refresher_issues(
             if require_present:
                 issues.append(f"{name} missing from system.view_refreshes")
             continue
-        if str(row.get("exception") or "").strip():
-            issues.append(f"{name} reported a refresh error")
-        elif str(row.get("status") or "").strip() == "Disabled":
-            issues.append(f"{name} is Disabled")
+        found = _refresher_row_issue(name, row)
+        if found is not None:
+            issues.append(found[1])
     return issues
 
 
@@ -532,11 +591,61 @@ class _Doctor:
                 missing_tables=missing_tables,
                 missing_refreshers=missing_refreshers,
             )
+        refresher_issue = self._facts_refresher_health_check(install_fix)
+        if refresher_issue is not None:
+            return refresher_issue
         return check(
             "facts_store",
             "pass",
             f"{facts.DATABASE} tables and core refreshers are installed",
         )
+
+    def _facts_refresher_health_check(self, install_fix: str) -> Check | None:
+        assert self.run is not None
+        try:
+            refreshes = _query_all_view_refreshes(self.run)
+        except (facts.FactsError, ValueError, KeyError):
+            return None
+        by_kind: dict[str, list[str]] = {
+            "failed": [],
+            "waiting": [],
+            "never_succeeded": [],
+            "disabled": [],
+        }
+        issues: list[str] = []
+        any_running = any(str(row.get("status") or "").strip() == "Running" for row in refreshes)
+        for row in refreshes:
+            view_name = str(row.get("view") or "").strip()
+            if not view_name:
+                continue
+            found = _refresher_row_issue(view_name, row, any_running=any_running)
+            if found is not None:
+                by_kind[found[0]].append(view_name)
+                issues.append(found[1])
+        if by_kind["failed"] or by_kind["waiting"] or by_kind["never_succeeded"]:
+            refresh_fix = (
+                f"inspect `agent-introspection facts status` and rerun "
+                f"`{self._cmd('facts refresh <view>')}` or `{self._cmd('facts install')}`"
+            )
+            extra: dict[str, object] = {
+                f"{kind}_refreshers": views for kind, views in by_kind.items() if views
+            }
+            return check(
+                "facts_store",
+                "fail",
+                f"{facts.DATABASE} view refreshers unhealthy ({'; '.join(issues)})",
+                refresh_fix,
+                **extra,
+            )
+        if by_kind["disabled"]:
+            return check(
+                "facts_store",
+                "warn",
+                f"{facts.DATABASE} view refreshers disabled ({'; '.join(issues)})",
+                install_fix,
+                disabled_refreshers=by_kind["disabled"],
+            )
+        return None
 
     def collector_checks(self) -> list[Check]:
         base = self._collector_base()

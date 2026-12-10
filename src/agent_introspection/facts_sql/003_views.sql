@@ -180,27 +180,28 @@ WITH
             p.3 AS w
         FROM (
             SELECT
-                arrayDistinct(arrayFilter(x -> x != '', [
+                argMax(arrayDistinct(arrayFilter(x -> x != '', [
                     attrs_string['thread.id'],
                     attrs_string['conversation.id'],
                     attrs_string['session.id'],
                     attrs_string['gen_ai.conversation.id']
-                ])) AS sids,
-                if(attrs_string['cwd'] != '', attrs_string['cwd'], attrs_string['agy.tool.workdir']) AS span_path,
-                attrs_string['gen_ai.conversation.id'] AS agy_sid,
-                if(
+                ])), loaded_at) AS sids,
+                argMax(if(attrs_string['cwd'] != '', attrs_string['cwd'], attrs_string['agy.tool.workdir']), loaded_at) AS span_path,
+                argMax(attrs_string['gen_ai.conversation.id'], loaded_at) AS agy_sid,
+                argMax(if(
                     attrs_string['gen_ai.conversation.id'] != ''
                         AND attrs_string['agy.tool.targets'] NOT IN ('', '[]'),
                     JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)'),
                     CAST([], 'Array(String)')
-                ) AS agy_targets
-            FROM introspection.spans FINAL
+                ), loaded_at) AS agy_targets
+            FROM introspection.spans
             WHERE attrs_string['cwd'] != ''
                 OR attrs_string['agy.tool.workdir'] != ''
                 OR (
                     attrs_string['gen_ai.conversation.id'] != ''
                     AND attrs_string['agy.tool.targets'] NOT IN ('', '[]')
                 )
+            GROUP BY harness, trace_id, span_id
         )
         ARRAY JOIN arrayConcat(
             if(
@@ -217,23 +218,34 @@ WITH
             p.3 AS w
         FROM (
             SELECT
-                arrayDistinct(arrayFilter(x -> x != '', [
+                argMax(arrayDistinct(arrayFilter(x -> x != '', [
                     attrs_string['conversation.id'],
                     attrs_string['session.id']
-                ])) AS sids,
-                if(attrs_string['x.workdir'] != '', attrs_string['x.workdir'], attrs_string['cwd']) AS log_path,
-                if(
+                ])), loaded_at) AS sids,
+                argMax(if(attrs_string['x.workdir'] != '', attrs_string['x.workdir'], attrs_string['cwd']), loaded_at) AS log_path,
+                argMax(if(
                     attrs_string['x.targets'] NOT IN ('', '[]'),
                     JSONExtract(attrs_string['x.targets'], 'Array(String)'),
                     CAST([], 'Array(String)')
-                ) AS log_targets
-            FROM introspection.logs FINAL
-            WHERE (attrs_string['conversation.id'] != '' OR attrs_string['session.id'] != '')
+                ), loaded_at) AS log_targets
+            FROM introspection.logs
+            WHERE event_name NOT IN (
+                    'hook_execution_start', 'hook_execution_complete', 'hook_registered',
+                    'codex.sse_event', 'codex.tool_decision', 'codex.api_request',
+                    'codex.websocket_request', 'codex.startup_phase',
+                    'codex.guardian_probe_comparison', 'codex.turn_ttft', 'codex.user_prompt',
+                    'tool_decision', 'api_request', 'api_error', 'api_retries_exhausted',
+                    'api_request_body', 'api_response_body', 'assistant_response',
+                    'user_prompt', 'omp.user_prompt', 'agy.user_prompt',
+                    'plugin_loaded', 'skill_activated', 'compaction', 'mcp_server_connection'
+                )
+                AND (attrs_string['conversation.id'] != '' OR attrs_string['session.id'] != '')
                 AND (
                     attrs_string['x.workdir'] != ''
                     OR attrs_string['cwd'] != ''
                     OR attrs_string['x.targets'] NOT IN ('', '[]')
                 )
+            GROUP BY harness, log_id
         )
         ARRAY JOIN arrayFlatten(arrayMap(
             s -> arrayConcat(
@@ -282,7 +294,7 @@ WITH
                     attrs_string['session.id'],
                     attrs_string['gen_ai.conversation.id']
                 ])) AS sids
-            FROM introspection.spans FINAL
+            FROM introspection.spans
             WHERE trace_id != ''
                 AND (
                     attrs_string['thread.id'] != ''
@@ -292,6 +304,24 @@ WITH
                 )
         )
         ARRAY JOIN sids AS sid
+    ),
+    tid_cwd AS (
+        SELECT
+            harness,
+            trace_id,
+            raw_path,
+            toUInt64(count()) AS n
+        FROM (
+            SELECT
+                harness,
+                trace_id,
+                span_id,
+                argMax(attrs_string['cwd'], loaded_at) AS raw_path
+            FROM introspection.spans
+            WHERE trace_id != '' AND attrs_string['cwd'] != ''
+            GROUP BY harness, trace_id, span_id
+        )
+        GROUP BY harness, trace_id, raw_path
     ),
     log_trace_sids AS (
         SELECT DISTINCT
@@ -304,8 +334,10 @@ WITH
                     attrs_string['conversation.id'],
                     attrs_string['session.id']
                 ])) AS sids
-            FROM introspection.logs FINAL
-            WHERE trace_id != ''
+            FROM introspection.logs
+            WHERE harness IN (SELECT DISTINCT harness FROM tid_cwd)
+                AND trace_id != ''
+                AND trace_id IN (SELECT trace_id FROM tid_cwd)
                 AND (attrs_string['conversation.id'] != '' OR attrs_string['session.id'] != '')
         )
         ARRAY JOIN sids AS sid
@@ -317,15 +349,6 @@ WITH
             UNION ALL
             SELECT trace_id, session_id FROM log_trace_sids
         )
-    ),
-    tid_cwd AS (
-        SELECT
-            trace_id,
-            attrs_string['cwd'] AS raw_path,
-            toUInt64(count()) AS n
-        FROM introspection.spans FINAL
-        WHERE trace_id != '' AND attrs_string['cwd'] != ''
-        GROUP BY trace_id, raw_path
     ),
     all_raw_paths AS (
         SELECT session_id, raw_path, w FROM raw_direct_paths
@@ -365,9 +388,11 @@ WITH
                     groupUniqArray(session_id) AS peer_sids
                 FROM span_trace_sids
                 GROUP BY trace_id
+                HAVING length(peer_sids) > 1
             )
             ARRAY JOIN peer_sids AS src_sid
             ARRAY JOIN peer_sids AS peer_sid
+            WHERE src_sid != peer_sid
             GROUP BY src_sid, peer_sid
         )
         GROUP BY src_sid
@@ -411,22 +436,26 @@ CREATE OR REPLACE VIEW introspection.task_outcomes AS
 WITH
     codex_turn_windows AS (
         SELECT
-            attrs_string['thread.id'] AS thread_id,
-            attrs_string['turn.id'] AS turn_id,
-            ts AS turn_start,
-            ts + toIntervalNanosecond(duration_ns) AS turn_end
-        FROM introspection.spans FINAL
+            argMax(attrs_string['thread.id'], loaded_at) AS thread_id,
+            argMax(attrs_string['turn.id'], loaded_at) AS turn_id,
+            argMax(ts, loaded_at) AS turn_start,
+            argMax(ts + toIntervalNanosecond(duration_ns), loaded_at) AS turn_end
+        FROM introspection.spans
         WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
             AND name = 'session_task.turn' AND attrs_string['turn.id'] != '' AND attrs_string['thread.id'] != ''
+        GROUP BY harness, trace_id, span_id
     ),
     codex_spawns AS (
         SELECT w.turn_id AS task_id, count() AS delegations
         FROM (
-            SELECT attrs_string['sender_thread_id'] AS thread_id, ts
-            FROM introspection.logs FINAL
+            SELECT
+                argMax(attrs_string['sender_thread_id'], loaded_at) AS thread_id,
+                argMax(ts, loaded_at) AS ts
+            FROM introspection.logs
             WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
                 AND event_name = 'codex.agent_communication' AND attrs_string['kind'] = 'spawn'
                 AND attrs_string['sender_thread_id'] != ''
+            GROUP BY harness, log_id
         ) AS a
         ASOF INNER JOIN codex_turn_windows AS w ON w.thread_id = a.thread_id AND a.ts >= w.turn_start
         WHERE a.ts <= w.turn_end
@@ -439,34 +468,39 @@ WITH
             anyIf(r.service_tier, r.service_tier != '') AS service_tier
         FROM (
             SELECT
-                attrs_string['conversation.id'] AS thread_id,
-                ts,
-                toUInt8(attrs_string['error.message'] != '') AS failed,
-                attrs_string['service_tier'] AS service_tier
-            FROM introspection.logs FINAL
+                argMax(attrs_string['conversation.id'], loaded_at) AS thread_id,
+                argMax(ts, loaded_at) AS ts,
+                argMax(toUInt8(attrs_string['error.message'] != ''), loaded_at) AS failed,
+                argMax(attrs_string['service_tier'], loaded_at) AS service_tier
+            FROM introspection.logs
             WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
                 AND event_name = 'codex.sse_event' AND attrs_string['event.kind'] = 'response.completed'
+            GROUP BY harness, log_id
         ) AS r
         ASOF INNER JOIN codex_turn_windows AS w ON w.thread_id = r.thread_id AND r.ts >= w.turn_start
         WHERE r.ts <= w.turn_end
         GROUP BY task_id
     ),
     codex_steps AS (
-        SELECT attrs_string['turn_id'] AS task_id, count() AS model_steps
-        FROM introspection.spans FINAL
-        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-            AND name = 'run_sampling_request' AND attrs_string['turn_id'] != ''
+        SELECT task_id, count() AS model_steps
+        FROM (
+            SELECT argMax(attrs_string['turn_id'], loaded_at) AS task_id
+            FROM introspection.spans
+            WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                AND name = 'run_sampling_request' AND attrs_string['turn_id'] != ''
+            GROUP BY harness, trace_id, span_id
+        )
         GROUP BY task_id
     ),
     codex_interrupts AS (
         SELECT DISTINCT attrs_string['turn.id'] AS task_id
-        FROM introspection.spans FINAL
+        FROM introspection.spans
         WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
             AND name = 'turn/interrupt' AND attrs_string['turn.id'] != ''
     ),
     codex_steers AS (
         SELECT DISTINCT attrs_string['turn.id'] AS task_id
-        FROM introspection.spans FINAL
+        FROM introspection.spans
         WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
             AND name = 'turn/steer' AND attrs_string['turn.id'] != ''
     ),
@@ -475,31 +509,46 @@ WITH
             t.ts AS start_ts,
             t.ts + toIntervalNanosecond(t.duration_ns) AS end_ts,
             t.harness AS harness,
-            t.attrs_string['thread.id'] AS session_id,
-            t.attrs_string['turn.id'] AS task_id,
+            t.session_id AS session_id,
+            t.task_id AS task_id,
             'OpenAI' AS provider,
-            t.attrs_string['model'] AS model,
+            t.model AS model,
             '' AS response_model,
-            if(t.attrs_string['codex.turn.reasoning_effort'] = '', 'unset', t.attrs_string['codex.turn.reasoning_effort']) AS effort,
+            t.effort AS effort,
             t.duration_ns / 1e9 AS duration_seconds,
-            if(mapContains(t.attrs_number, 'codex.turn.token_usage.output_tokens'), toNullable(t.attrs_number['codex.turn.token_usage.output_tokens']), NULL) AS output_tokens,
-            if(mapContains(t.attrs_number, 'codex.turn.token_usage.reasoning_output_tokens'), toNullable(t.attrs_number['codex.turn.token_usage.reasoning_output_tokens']), NULL) AS reasoning_tokens,
+            t.output_tokens AS output_tokens,
+            t.reasoning_tokens AS reasoning_tokens,
             toUInt64(s.model_steps) AS model_steps,
             toUInt64(sp.delegations) AS delegations,
-            if(t.harness = 'codex_exec', NULL, toNullable(toUInt8(t.attrs_string['turn.id'] IN (SELECT task_id FROM codex_interrupts)))) AS interrupted,
+            if(t.harness = 'codex_exec', NULL, toNullable(toUInt8(t.task_id IN (SELECT task_id FROM codex_interrupts)))) AS interrupted,
             toNullable(toUInt8(lr.errored)) AS errored,
-            if(t.harness = 'codex_exec', NULL, toNullable(toUInt8(t.attrs_string['turn.id'] IN (SELECT task_id FROM codex_steers)))) AS steered,
+            if(t.harness = 'codex_exec', NULL, toNullable(toUInt8(t.task_id IN (SELECT task_id FROM codex_steers)))) AS steered,
             t.trace_id AS trace_id,
             toLowCardinality(lr.service_tier) AS raw_service_tier
-        FROM introspection.spans AS t FINAL
-        LEFT JOIN codex_steps AS s ON s.task_id = t.attrs_string['turn.id']
-        LEFT JOIN codex_spawns AS sp ON sp.task_id = t.attrs_string['turn.id']
-        LEFT JOIN codex_last_response AS lr ON lr.task_id = t.attrs_string['turn.id']
-        WHERE t.harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-            AND t.name = 'session_task.turn'
-            AND t.attrs_string['turn.id'] != ''
-            AND t.attrs_string['thread.id'] != ''
-            AND t.attrs_string['model'] NOT IN ('', 'codex-auto-review')
+        FROM (
+            SELECT
+                harness,
+                trace_id,
+                span_id,
+                argMax(ts, loaded_at) AS ts,
+                argMax(duration_ns, loaded_at) AS duration_ns,
+                argMax(attrs_string['thread.id'], loaded_at) AS session_id,
+                argMax(attrs_string['turn.id'], loaded_at) AS task_id,
+                argMax(attrs_string['model'], loaded_at) AS model,
+                argMax(if(attrs_string['codex.turn.reasoning_effort'] = '', 'unset', attrs_string['codex.turn.reasoning_effort']), loaded_at) AS effort,
+                argMax(if(mapContains(attrs_number, 'codex.turn.token_usage.output_tokens'), toNullable(attrs_number['codex.turn.token_usage.output_tokens']), NULL), loaded_at) AS output_tokens,
+                argMax(if(mapContains(attrs_number, 'codex.turn.token_usage.reasoning_output_tokens'), toNullable(attrs_number['codex.turn.token_usage.reasoning_output_tokens']), NULL), loaded_at) AS reasoning_tokens
+            FROM introspection.spans
+            WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                AND name = 'session_task.turn'
+                AND attrs_string['turn.id'] != ''
+                AND attrs_string['thread.id'] != ''
+                AND attrs_string['model'] NOT IN ('', 'codex-auto-review')
+            GROUP BY harness, trace_id, span_id
+        ) AS t
+        LEFT JOIN codex_steps AS s ON s.task_id = t.task_id
+        LEFT JOIN codex_spawns AS sp ON sp.task_id = t.task_id
+        LEFT JOIN codex_last_response AS lr ON lr.task_id = t.task_id
     ),
     omp_chats AS (
         SELECT
@@ -510,8 +559,16 @@ WITH
             attrs_string['openai.request.service_tier'] AS service_tier,
             attrs_number['gen_ai.usage.output_tokens'] AS output_tokens,
             if(mapContains(attrs_number, 'gen_ai.usage.reasoning.output_tokens'), attrs_number['gen_ai.usage.reasoning.output_tokens'], 0) AS reasoning_tokens
-        FROM introspection.spans FINAL
-        WHERE harness = 'oh-my-pi' AND attrs_string['gen_ai.operation.name'] = 'chat'
+        FROM (
+            SELECT
+                s.trace_id AS trace_id,
+                argMax(s.parent_span_id, s.loaded_at) AS parent_span_id,
+                argMax(s.attrs_string, s.loaded_at) AS attrs_string,
+                argMax(s.attrs_number, s.loaded_at) AS attrs_number
+            FROM introspection.spans AS s
+            WHERE s.harness = 'oh-my-pi' AND s.attrs_string['gen_ai.operation.name'] = 'chat'
+            GROUP BY s.harness, s.trace_id, s.span_id
+        )
     ),
     omp_trace_usage AS (
         SELECT
@@ -531,24 +588,34 @@ WITH
         FROM omp_chats GROUP BY trace_id, parent_span_id
     ),
     omp_delegations AS (
-        SELECT trace_id, count() AS delegations
-        FROM introspection.spans FINAL
+        SELECT trace_id, toUInt64(uniqExact(span_id)) AS delegations
+        FROM introspection.spans
         WHERE harness = 'oh-my-pi' AND name LIKE 'invoke_agent %' AND name NOT LIKE 'invoke_agent Advisor:%'
         GROUP BY trace_id
     ),
     omp_hook_sessions AS (
-        SELECT DISTINCT session_id FROM introspection.hook_events FINAL WHERE producer = 'omp'
+        SELECT DISTINCT session_id FROM introspection.hook_events WHERE producer = 'omp'
     ),
     omp_steer_events AS (
-        SELECT session_id, occurred_at FROM introspection.hook_events FINAL
+        SELECT session_id, argMax(occurred_at, loaded_at) AS occurred_at
+        FROM introspection.hook_events
         WHERE producer = 'omp' AND event_type = 'steer'
+        GROUP BY session_id, event_id
     ),
     omp_steers AS (
         SELECT r.span_id AS task_id, count() AS steers
-        FROM introspection.spans AS r FINAL
-        INNER JOIN omp_steer_events AS e ON e.session_id = r.attrs_string['gen_ai.conversation.id']
-        WHERE r.harness = 'oh-my-pi' AND r.name = 'invoke_agent' AND r.parent_span_id = ''
-            AND e.occurred_at >= r.ts AND e.occurred_at <= r.ts + toIntervalNanosecond(r.duration_ns)
+        FROM (
+            SELECT
+                span_id,
+                argMax(ts, loaded_at) AS ts,
+                argMax(duration_ns, loaded_at) AS duration_ns,
+                argMax(attrs_string['gen_ai.conversation.id'], loaded_at) AS conv_id
+            FROM introspection.spans
+            WHERE harness = 'oh-my-pi' AND name = 'invoke_agent' AND parent_span_id = ''
+            GROUP BY harness, trace_id, span_id
+        ) AS r
+        INNER JOIN omp_steer_events AS e ON e.session_id = r.conv_id
+        WHERE e.occurred_at >= r.ts AND e.occurred_at <= r.ts + toIntervalNanosecond(r.duration_ns)
         GROUP BY task_id
     ),
     omp_tasks AS (
@@ -580,20 +647,31 @@ WITH
             ) AS steered,
             r.trace_id AS trace_id,
             toLowCardinality(e.service_tier) AS raw_service_tier
-        FROM introspection.spans AS r FINAL
+        FROM (
+            SELECT
+                s.harness AS harness,
+                s.trace_id AS trace_id,
+                s.span_id AS span_id,
+                argMax(s.ts, s.loaded_at) AS ts,
+                argMax(s.duration_ns, s.loaded_at) AS duration_ns,
+                argMax(s.attrs_string, s.loaded_at) AS attrs_string,
+                argMax(s.attrs_number, s.loaded_at) AS attrs_number
+            FROM introspection.spans AS s
+            WHERE s.harness = 'oh-my-pi'
+                AND s.name = 'invoke_agent'
+                AND s.parent_span_id = ''
+                AND s.attrs_string['gen_ai.conversation.id'] != ''
+                AND s.attrs_string['gen_ai.request.model'] != ''
+            GROUP BY s.harness, s.trace_id, s.span_id
+        ) AS r
         LEFT JOIN omp_trace_usage AS u ON u.trace_id = r.trace_id
         LEFT JOIN omp_run_effort AS e ON e.trace_id = r.trace_id AND e.parent_span_id = r.span_id
         LEFT JOIN omp_delegations AS d ON d.trace_id = r.trace_id
         LEFT JOIN omp_steers AS st ON st.task_id = r.span_id
-        WHERE r.harness = 'oh-my-pi'
-            AND r.name = 'invoke_agent'
-            AND r.parent_span_id = ''
-            AND r.attrs_string['gen_ai.conversation.id'] != ''
-            AND r.attrs_string['gen_ai.request.model'] != ''
     ),
     claude_interactions AS (
         SELECT trace_id, any(span_id) AS interaction_span
-        FROM introspection.spans FINAL
+        FROM introspection.spans
         WHERE harness = 'claude-code' AND name = 'claude_code.interaction'
         GROUP BY trace_id
     ),
@@ -645,16 +723,27 @@ WITH
             sum(r.attrs_number['output_tokens']) AS output_tokens,
             count() AS model_steps,
             max(toUInt8(r.has_error OR r.attrs_number['status_code'] >= 400)) AS errored
-        FROM introspection.spans AS r FINAL
+        FROM (
+            SELECT
+                s.trace_id AS trace_id,
+                s.span_id AS span_id,
+                argMax(s.parent_span_id, s.loaded_at) AS parent_span_id,
+                argMax(s.ts, s.loaded_at) AS ts,
+                argMax(s.has_error, s.loaded_at) AS has_error,
+                argMax(s.attrs_string, s.loaded_at) AS attrs_string,
+                argMax(s.attrs_number, s.loaded_at) AS attrs_number
+            FROM introspection.spans AS s
+            WHERE s.harness = 'claude-code' AND s.name = 'claude_code.llm_request'
+            GROUP BY s.harness, s.trace_id, s.span_id
+        ) AS r
         LEFT JOIN claude_interactions AS ci ON ci.trace_id = r.trace_id
-        WHERE r.harness = 'claude-code' AND r.name = 'claude_code.llm_request'
         GROUP BY r.trace_id
     ),
     claude_subagent_spans AS (
         SELECT
             span_id,
             anyIf(attrs_string['agent_id'], attrs_string['agent_id'] != '') AS span_agent_id
-        FROM introspection.spans FINAL
+        FROM introspection.spans
         WHERE harness = 'claude-code'
             AND name = 'claude_code.llm_request'
             AND attrs_string['agent_id'] != ''
@@ -670,7 +759,7 @@ WITH
                     AND coalesce(cs.span_agent_id, '') = ''
                     AND l.attrs_string['speed'] != ''
             ) AS log_speed
-        FROM introspection.logs AS l FINAL
+        FROM introspection.logs AS l
         LEFT JOIN claude_subagent_spans AS cs ON cs.span_id = l.span_id
         WHERE l.harness = 'claude-code'
             AND l.event_name = 'api_request'
@@ -687,25 +776,42 @@ WITH
             sumIf(attrs_number['reasoning_tokens'], event_type = 'turn_stop') AS reasoning_tokens,
             anyIf(attrs_string['response_model'], event_type = 'turn_stop' AND attrs_string['response_model'] != '') AS response_model,
             countIf(event_type = 'subagent_start') AS subagents
-        FROM introspection.hook_events FINAL
-        WHERE producer = 'claude-code' AND attrs_string['prompt_id'] != ''
+        FROM (
+            SELECT
+                argMax(h.event_type, h.loaded_at) AS event_type,
+                argMax(h.attrs_string, h.loaded_at) AS attrs_string,
+                argMax(h.attrs_number, h.loaded_at) AS attrs_number
+            FROM introspection.hook_events AS h
+            WHERE h.producer = 'claude-code' AND h.attrs_string['prompt_id'] != ''
+            GROUP BY h.session_id, h.event_id
+        )
         GROUP BY prompt_id
     ),
     claude_steers AS (
         SELECT i.span_id AS task_id, count() AS steers
-        FROM introspection.spans AS i FINAL
+        FROM (
+            SELECT
+                trace_id,
+                span_id,
+                argMax(ts, loaded_at) AS ts,
+                argMax(duration_ns, loaded_at) AS duration_ns,
+                argMax(attrs_string['session.id'], loaded_at) AS sess_id
+            FROM introspection.spans
+            WHERE harness = 'claude-code' AND name = 'claude_code.interaction'
+            GROUP BY harness, trace_id, span_id
+        ) AS i
         LEFT JOIN claude_prompts AS cp ON cp.trace_id = i.trace_id
         INNER JOIN (
             SELECT
                 session_id,
-                occurred_at,
-                attrs_string['prompt_id'] AS prompt_id,
-                attrs_number['turn_open'] AS turn_open
-            FROM introspection.hook_events FINAL
+                argMax(occurred_at, loaded_at) AS occurred_at,
+                argMax(attrs_string['prompt_id'], loaded_at) AS prompt_id,
+                argMax(attrs_number['turn_open'], loaded_at) AS turn_open
+            FROM introspection.hook_events
             WHERE producer = 'claude-code' AND event_type = 'prompt_submitted'
-        ) AS p ON p.session_id = i.attrs_string['session.id']
-        WHERE i.harness = 'claude-code' AND i.name = 'claude_code.interaction'
-            AND p.occurred_at > i.ts + INTERVAL 2 SECOND
+            GROUP BY session_id, event_id
+        ) AS p ON p.session_id = i.sess_id
+        WHERE p.occurred_at > i.ts + INTERVAL 2 SECOND
             AND p.occurred_at < i.ts + toIntervalNanosecond(i.duration_ns)
             AND (cp.prompt_id = '' OR p.prompt_id != cp.prompt_id)
             AND (p.turn_open = 1 OR (cp.prompt_id != '' AND p.prompt_id != cp.prompt_id))
@@ -716,7 +822,7 @@ WITH
             i.ts AS start_ts,
             i.ts + toIntervalNanosecond(i.duration_ns) AS end_ts,
             i.harness AS harness,
-            i.attrs_string['session.id'] AS session_id,
+            i.session_id AS session_id,
             i.span_id AS task_id,
             'Anthropic' AS provider,
             c.model AS model,
@@ -732,24 +838,35 @@ WITH
             if(h.submitted = 1, toNullable(toUInt8(cs.steers > 0)), NULL) AS steered,
             i.trace_id AS trace_id,
             toLowCardinality(if(cp.log_speed != '', cp.log_speed, c.span_speed)) AS raw_service_tier
-        FROM introspection.spans AS i FINAL
+        FROM (
+            SELECT
+                harness,
+                trace_id,
+                span_id,
+                argMax(ts, loaded_at) AS ts,
+                argMax(duration_ns, loaded_at) AS duration_ns,
+                argMax(attrs_string['session.id'], loaded_at) AS session_id
+            FROM introspection.spans
+            WHERE harness = 'claude-code'
+                AND name = 'claude_code.interaction'
+                AND attrs_string['session.id'] != ''
+            GROUP BY harness, trace_id, span_id
+        ) AS i
         INNER JOIN claude_requests AS c ON c.trace_id = i.trace_id
         LEFT JOIN claude_prompts AS cp ON cp.trace_id = i.trace_id
         LEFT JOIN claude_hooks AS h ON h.prompt_id = cp.prompt_id
         LEFT JOIN claude_steers AS cs ON cs.task_id = i.span_id
-        WHERE i.harness = 'claude-code'
-            AND i.name = 'claude_code.interaction'
-            AND i.attrs_string['session.id'] != ''
     ),
     agy_chats AS (
         SELECT
             trace_id,
-            parent_span_id,
-            attrs_string['agy.request.reasoning.effort'] AS effort_raw,
-            attrs_string['gen_ai.response.model'] AS response_model,
-            attrs_number['gen_ai.usage.output_tokens'] AS output_tokens
-        FROM introspection.spans FINAL
+            argMax(parent_span_id, loaded_at) AS parent_span_id,
+            argMax(attrs_string['agy.request.reasoning.effort'], loaded_at) AS effort_raw,
+            argMax(attrs_string['gen_ai.response.model'], loaded_at) AS response_model,
+            argMax(attrs_number['gen_ai.usage.output_tokens'], loaded_at) AS output_tokens
+        FROM introspection.spans
         WHERE harness = 'antigravity-cli' AND attrs_string['gen_ai.operation.name'] = 'chat'
+        GROUP BY harness, trace_id, span_id
     ),
     agy_trace_usage AS (
         SELECT
@@ -769,8 +886,8 @@ WITH
         GROUP BY trace_id, parent_span_id
     ),
     agy_delegations AS (
-        SELECT trace_id, count() AS delegations
-        FROM introspection.spans FINAL
+        SELECT trace_id, toUInt64(uniqExact(span_id)) AS delegations
+        FROM introspection.spans
         WHERE harness = 'antigravity-cli' AND name = 'execute_tool invoke_subagent'
         GROUP BY trace_id
     ),
@@ -779,13 +896,13 @@ WITH
             r.ts AS start_ts,
             r.ts + toIntervalNanosecond(r.duration_ns) AS end_ts,
             r.harness AS harness,
-            r.attrs_string['gen_ai.conversation.id'] AS session_id,
+            r.session_id AS session_id,
             r.span_id AS task_id,
             'Google' AS provider,
-            coalesce(nullIf(r.attrs_string['gen_ai.request.model'], ''), ra.response_model) AS model,
+            coalesce(nullIf(r.req_model, ''), ra.response_model) AS model,
             ra.response_model AS response_model,
             multiIf(
-                r.attrs_string['agy.request.reasoning.effort'] != '', r.attrs_string['agy.request.reasoning.effort'],
+                r.req_effort != '', r.req_effort,
                 length(ra.efforts) = 0, 'unset',
                 length(ra.efforts) > 1, 'mixed',
                 ra.efforts[1]
@@ -795,19 +912,33 @@ WITH
             CAST(NULL, 'Nullable(Float64)') AS reasoning_tokens,
             toUInt64(u.model_steps) AS model_steps,
             toUInt64(d.delegations) AS delegations,
-            toNullable(toUInt8(r.attrs_bool['agy.interrupted'])) AS interrupted,
-            toNullable(toUInt8(r.has_error OR r.attrs_bool['agy.errored'])) AS errored,
+            toNullable(toUInt8(r.interrupted)) AS interrupted,
+            toNullable(toUInt8(r.errored)) AS errored,
             CAST(NULL, 'Nullable(UInt8)') AS steered,
             r.trace_id AS trace_id,
             toLowCardinality('') AS raw_service_tier
-        FROM introspection.spans AS r FINAL
+        FROM (
+            SELECT
+                harness,
+                trace_id,
+                span_id,
+                argMax(ts, loaded_at) AS ts,
+                argMax(duration_ns, loaded_at) AS duration_ns,
+                argMax(attrs_string['gen_ai.conversation.id'], loaded_at) AS session_id,
+                argMax(attrs_string['gen_ai.request.model'], loaded_at) AS req_model,
+                argMax(attrs_string['agy.request.reasoning.effort'], loaded_at) AS req_effort,
+                argMax(attrs_bool['agy.interrupted'], loaded_at) AS interrupted,
+                argMax(has_error OR attrs_bool['agy.errored'], loaded_at) AS errored
+            FROM introspection.spans
+            WHERE harness = 'antigravity-cli'
+                AND name = 'invoke_agent'
+                AND parent_span_id = ''
+                AND attrs_string['gen_ai.conversation.id'] != ''
+            GROUP BY harness, trace_id, span_id
+        ) AS r
         LEFT JOIN agy_trace_usage AS u ON u.trace_id = r.trace_id
         LEFT JOIN agy_root_attrs AS ra ON ra.trace_id = r.trace_id AND ra.parent_span_id = r.span_id
         LEFT JOIN agy_delegations AS d ON d.trace_id = r.trace_id
-        WHERE r.harness = 'antigravity-cli'
-            AND r.name = 'invoke_agent'
-            AND r.parent_span_id = ''
-            AND r.attrs_string['gen_ai.conversation.id'] != ''
     ),
     tasks AS (
         SELECT * FROM codex_tasks
@@ -1593,7 +1724,16 @@ FROM (
         attrs_string['agy.tool.mcp_server'],
         r.root_span,
         attrs_string['agy.tool.workdir'],
-        JSONExtract(if(attrs_string['agy.command.verification_kinds'] = '', '[]', attrs_string['agy.command.verification_kinds']), 'Array(String)'),
+        arrayDistinct(
+            arrayMap(
+                k -> multiIf(
+                    k IN ('lint', 'format'), 'lint_format',
+                    k = 'test', 'unit_test',
+                    k
+                ),
+                JSONExtract(if(attrs_string['agy.command.verification_kinds'] = '', '[]', attrs_string['agy.command.verification_kinds']), 'Array(String)')
+            )
+        ),
         toUInt8(attrs_bool['agy.command.gate_run']),
         toUInt8(mapContains(attrs_string, 'agy.command.verification_kinds')),
         CAST(NULL, 'Nullable(Float64)'),
@@ -1775,50 +1915,65 @@ LEFT JOIN (
 CREATE OR REPLACE VIEW introspection.sidecar_judges AS
 SELECT
     harness,
-    coalesce(
-        nullIf(attrs_string['gen_ai.conversation.id'], ''),
-        nullIf(attrs_string['session.id'], ''),
-        attrs_string['conversation.id']
+    argMax(
+        coalesce(
+            nullIf(attrs_string['gen_ai.conversation.id'], ''),
+            nullIf(attrs_string['session.id'], ''),
+            attrs_string['conversation.id']
+        ),
+        loaded_at
     ) AS session_id,
     trace_id,
     ts,
     toLowCardinality(
-        multiIf(
-            name LIKE 'Advisor:%', trimBoth(substring(name, 9)),
-            name LIKE 'invoke_agent Advisor:%', trimBoth(substring(name, 22)),
-            name LIKE 'judgment %', trimBoth(substring(name, 10)),
-            name = 'execute_tool advise', 'advise',
-            name
+        argMax(
+            multiIf(
+                name LIKE 'Advisor:%', trimBoth(substring(name, 9)),
+                name LIKE 'invoke_agent Advisor:%', trimBoth(substring(name, 22)),
+                name LIKE 'judgment %', trimBoth(substring(name, 10)),
+                name = 'execute_tool advise', 'advise',
+                name
+            ),
+            loaded_at
         )
     ) AS judge_kind,
-    greatest(0.0, duration_ns / 1e9) AS duration_seconds,
-    if(
-        mapContains(attrs_number, 'pi.gen_ai.cost.estimated_usd'),
-        greatest(0.0, attrs_number['pi.gen_ai.cost.estimated_usd']),
+    greatest(0.0, argMax(duration_ns, loaded_at) / 1e9) AS duration_seconds,
+    argMax(
         if(
-            mapContains(attrs_number, 'cost_usd'),
-            greatest(0.0, attrs_number['cost_usd']),
-            toFloat64(0.0)
-        )
+            mapContains(attrs_number, 'pi.gen_ai.cost.estimated_usd'),
+            greatest(0.0, attrs_number['pi.gen_ai.cost.estimated_usd']),
+            if(
+                mapContains(attrs_number, 'cost_usd'),
+                greatest(0.0, attrs_number['cost_usd']),
+                toFloat64(0.0)
+            )
+        ),
+        loaded_at
     ) AS cost_usd,
-    toUInt8(
-        attrs_bool['fired']
-        OR attrs_bool['intervened']
-        OR attrs_bool['blocked']
-        OR attrs_number['fired'] > 0
-        OR attrs_number['intervened'] > 0
-        OR lower(attrs_string['decision']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
-        OR lower(attrs_string['outcome']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
-        OR lower(attrs_string['verdict']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
+    argMax(
+        toUInt8(
+            attrs_bool['fired']
+            OR attrs_bool['intervened']
+            OR attrs_bool['blocked']
+            OR attrs_number['fired'] > 0
+            OR attrs_number['intervened'] > 0
+            OR lower(attrs_string['decision']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
+            OR lower(attrs_string['outcome']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
+            OR lower(attrs_string['verdict']) NOT IN ('', 'allow', 'noop', 'none', 'pass', 'ok', 'skip')
+        ),
+        loaded_at
     ) AS non_noop_fired
 -- Note: codex.guardian_probe_comparison is intentionally excluded at load time in
 -- select_logs.sql (sanitization policy, commit 4585129), so sidecar_judges only
 -- projects loaded span-level sidecar judge invocations.
-FROM introspection.spans FINAL
+-- Pre-filter and deduplicate by (harness, trace_id, span_id, ts) instead of FINAL
+-- so ClickHouse pushes ts partition pruning and name PREWHERE down before reading attrs_string.
+FROM introspection.spans
 WHERE name LIKE 'Advisor:%'
     OR name LIKE 'invoke_agent Advisor:%'
     OR name LIKE 'judgment %'
-    OR name = 'execute_tool advise';
+    OR name = 'execute_tool advise'
+GROUP BY harness, trace_id, span_id, ts;
 
 CREATE OR REPLACE VIEW introspection.codex_spawn_sessions AS
 SELECT
@@ -1835,7 +1990,7 @@ FROM (
             attrs_string['target_thread_id']
         ) AS child_thread_id,
         ts
-    FROM introspection.logs FINAL
+    FROM introspection.logs
     WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
         AND event_name = 'codex.agent_communication'
         AND attrs_string['kind'] = 'spawn'
@@ -2007,49 +2162,60 @@ WITH
     span_del_raw AS (
         SELECT
             harness,
-            coalesce(
-                nullIf(attrs_string['gen_ai.conversation.id'], ''),
-                nullIf(attrs_string['session.id'], ''),
-                attrs_string['conversation.id']
+            argMax(
+                coalesce(
+                    nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                    nullIf(attrs_string['session.id'], ''),
+                    attrs_string['conversation.id']
+                ),
+                loaded_at
             ) AS session_id,
             trace_id,
             span_id,
-            parent_span_id,
+            argMax(parent_span_id, loaded_at) AS parent_span_id,
             ts,
-            coalesce(
-                nullIf(attrs_string['child_session_id'], ''),
-                nullIf(attrs_string['subagent_session_id'], ''),
-                nullIf(attrs_string['agent_id'], ''),
-                span_id
+            argMax(
+                coalesce(
+                    nullIf(attrs_string['child_session_id'], ''),
+                    nullIf(attrs_string['subagent_session_id'], ''),
+                    nullIf(attrs_string['agent_id'], ''),
+                    span_id
+                ),
+                loaded_at
             ) AS child_ref,
-            if(
-                mapContains(attrs_number, 'pi.gen_ai.cost.estimated_usd'),
-                greatest(0.0, attrs_number['pi.gen_ai.cost.estimated_usd']),
+            argMax(
                 if(
-                    mapContains(attrs_number, 'cost_usd'),
-                    greatest(0.0, attrs_number['cost_usd']),
-                    toFloat64(0.0)
-                )
+                    mapContains(attrs_number, 'pi.gen_ai.cost.estimated_usd'),
+                    greatest(0.0, attrs_number['pi.gen_ai.cost.estimated_usd']),
+                    if(
+                        mapContains(attrs_number, 'cost_usd'),
+                        greatest(0.0, attrs_number['cost_usd']),
+                        toFloat64(0.0)
+                    )
+                ),
+                loaded_at
             ) AS span_cost_usd
-        FROM introspection.spans FINAL
+        FROM introspection.spans
         WHERE (
             (name LIKE 'invoke_agent %' AND name NOT LIKE 'invoke_agent Advisor:%')
             OR name LIKE 'handoff %'
             OR name = 'execute_tool invoke_subagent'
         )
-            AND coalesce(
-                nullIf(attrs_string['gen_ai.conversation.id'], ''),
-                nullIf(attrs_string['session.id'], ''),
-                attrs_string['conversation.id']
-            ) != ''
+        GROUP BY harness, trace_id, span_id, ts
+        HAVING session_id != ''
     ),
     span_del_edges AS (
-        SELECT
+        SELECT DISTINCT
             harness,
             trace_id,
             span_id,
             parent_span_id
-        FROM span_del_raw
+        FROM introspection.spans
+        WHERE (
+            (name LIKE 'invoke_agent %' AND name NOT LIKE 'invoke_agent Advisor:%')
+            OR name LIKE 'handoff %'
+            OR name = 'execute_tool invoke_subagent'
+        )
     ),
     span_del_agg AS (
         SELECT
@@ -2194,18 +2360,23 @@ WITH
         SELECT
             toLowCardinality('claude-code') AS harness,
             session_id,
-            min(toDateTime64(occurred_at, 9, 'UTC')) AS first_ts,
-            max(toDateTime64(occurred_at, 9, 'UTC')) AS last_ts,
+            min(ts) AS first_ts,
+            max(ts) AS last_ts,
             toUInt64(count()) AS delegation_calls,
-            toUInt64(
-                uniqExact(if(attrs_string['agent_id'] != '', attrs_string['agent_id'], event_id))
-            ) AS spawned_child_sessions,
+            toUInt64(uniqExact(child_id)) AS spawned_child_sessions,
             toUInt8(1) AS max_depth,
             toFloat64(0.0) AS span_cost_usd
-        FROM introspection.hook_events FINAL
-        WHERE producer = 'claude-code'
-            AND event_type = 'subagent_start'
-            AND session_id != ''
+        FROM (
+            SELECT
+                session_id,
+                argMax(if(attrs_string['agent_id'] != '', attrs_string['agent_id'], event_id), loaded_at) AS child_id,
+                toDateTime64(occurred_at, 9, 'UTC') AS ts
+            FROM introspection.hook_events
+            WHERE producer = 'claude-code'
+                AND event_type = 'subagent_start'
+                AND session_id != ''
+            GROUP BY session_id, event_id, occurred_at
+        )
         GROUP BY session_id
     ),
     combined AS (
@@ -2264,40 +2435,48 @@ WITH
     span_del_raw AS (
         SELECT
             harness,
-            coalesce(
-                nullIf(attrs_string['gen_ai.conversation.id'], ''),
-                nullIf(attrs_string['session.id'], ''),
-                attrs_string['conversation.id']
+            argMax(
+                coalesce(
+                    nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                    nullIf(attrs_string['session.id'], ''),
+                    attrs_string['conversation.id']
+                ),
+                loaded_at
             ) AS root_session_id,
             trace_id,
             span_id,
-            parent_span_id,
+            argMax(parent_span_id, loaded_at) AS parent_span_id,
             ts,
-            coalesce(
-                nullIf(attrs_string['child_session_id'], ''),
-                nullIf(attrs_string['subagent_session_id'], ''),
-                nullIf(attrs_string['agent_id'], ''),
-                span_id
+            argMax(
+                coalesce(
+                    nullIf(attrs_string['child_session_id'], ''),
+                    nullIf(attrs_string['subagent_session_id'], ''),
+                    nullIf(attrs_string['agent_id'], ''),
+                    span_id
+                ),
+                loaded_at
             ) AS child_id
-        FROM introspection.spans FINAL
+        FROM introspection.spans
         WHERE (
             (name LIKE 'invoke_agent %' AND name NOT LIKE 'invoke_agent Advisor:%')
             OR name LIKE 'handoff %'
             OR name = 'execute_tool invoke_subagent'
         )
-            AND coalesce(
-                nullIf(attrs_string['gen_ai.conversation.id'], ''),
-                nullIf(attrs_string['session.id'], ''),
-                attrs_string['conversation.id']
-            ) != ''
+        GROUP BY harness, trace_id, span_id, ts
+        HAVING root_session_id != ''
     ),
     span_del_edges AS (
-        SELECT
+        SELECT DISTINCT
             harness,
             trace_id,
             span_id,
             parent_span_id
-        FROM span_del_raw
+        FROM introspection.spans
+        WHERE (
+            (name LIKE 'invoke_agent %' AND name NOT LIKE 'invoke_agent Advisor:%')
+            OR name LIKE 'handoff %'
+            OR name = 'execute_tool invoke_subagent'
+        )
     ),
     span_del_events AS (
         SELECT
@@ -2356,13 +2535,14 @@ WITH
         SELECT
             toLowCardinality('claude-code') AS harness,
             session_id AS root_session_id,
-            if(attrs_string['agent_id'] != '', attrs_string['agent_id'], event_id) AS child_id,
+            argMax(if(attrs_string['agent_id'] != '', attrs_string['agent_id'], event_id), loaded_at) AS child_id,
             toDateTime64(occurred_at, 9, 'UTC') AS ts,
             toUInt8(1) AS depth
-        FROM introspection.hook_events FINAL
+        FROM introspection.hook_events
         WHERE producer = 'claude-code'
             AND event_type = 'subagent_start'
             AND session_id != ''
+        GROUP BY session_id, event_id, occurred_at
     ),
     all_events AS (
         SELECT harness, root_session_id, child_id, ts, depth FROM span_del_events

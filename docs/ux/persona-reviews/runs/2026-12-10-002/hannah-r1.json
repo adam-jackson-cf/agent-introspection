@@ -1,0 +1,1292 @@
+{
+  "schema_version": 1,
+  "persona": "hannah",
+  "run_id": "r1",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/87b7c0da-13ae-4849-a181-e829e0419e6c/.system_generated/logs/transcript.jsonl",
+  "step_count": 16,
+  "pages_visited": 5,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.5,
+      "min": 2,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.31,
+      "min": 2,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.5,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "hannah",
+    "task_outcome": "completed",
+    "summary": "Compared top model\u00d7effort\u00d7harness cohorts across reliability, latency/throughput, token efficiency, retries, and delegation; gemini-4-neon-high (High) on Antigravity CLI delivers the leanest token/duration profile (2.6M tok/task, 4.2 min, 0% error) while claude-opus-5-5 (Medium) on Claude Code delivers the best verified TTFT/throughput (1.2s TTFT, 98 tok/s) but suffers 53.3% subagent token drag, and Oh-My-Pi is the primary provider-retry hotspot (113/122 retries, P95 wait 2.1\u20134.9 min); major telemetry caveats apply (Antigravity lacks TTFT, reasoning tokens, and subagent token splits, and dollar cost / per-model cache hit are absent)",
+    "top_anchors": [
+      "Models > Model & effort mix",
+      "Models > Provider & latency",
+      "Models > Delegation & probes",
+      "Cost > Daily trajectories"
+    ],
+    "unused_or_skipped": [
+      "Verification",
+      "Instruction",
+      "Tools",
+      "Context",
+      "Friction",
+      "Health"
+    ],
+    "top_missing": [
+      "Inline harness-specific telemetry caveats (Gemini 4 vs 2,544 tok/s anomalies, unsplit Antigravity subagent tokens distorting Cost trends), multi-row cohort expand for side-by-side comparison, expanded KPI numbers by default, per-model dollar cost and cache-hit efficiency, and context-preserving Glossary links"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 1,
+        "takeaway": "Overview gives high-level project portfolio health and token spend by work type (6.1B tokens, 1,644 tasks) over 14d, but does not expose model, effort-tier, or harness comparisons",
+        "biggest_gap": "No visible signpost from Overview to model/effort/harness performance or latency views; have to hunt under Themes"
+      },
+      "utilities": {
+        "neutral": 2
+      }
+    },
+    {
+      "page": "Verification",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Verification",
+        "url": "/verification?range=14&bucket_class=code_generation",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 1,
+        "takeaway": "Used Verification only as the default entry to Themes; it immediately exposed the Models and Cost links in the left nav",
+        "biggest_gap": "Slow initial load (skeletons visible) and Models is not directly reachable without first clicking Themes"
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Models",
+      "step_count": 10,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.4,
+          "min": 2,
+          "max": 3,
+          "n": 10
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 10
+        },
+        "r3_task_fit": {
+          "mean": 2.9,
+          "min": 2,
+          "max": 3,
+          "n": 10
+        }
+      },
+      "whole_page_summary": {
+        "page": "Models",
+        "url": "/models?range=14&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Core anchor page for model/effort/harness evaluation: compares Antigravity CLI gemini-4-neon-high (High, 2.6M tok/task, 4.2 min avg, 0% error), Claude Code claude-opus-5-5 (Medium, 6.5M tok/task, 5.2 min avg, 1.2s TTFT, 98 tok/s, 53.3% subagent token share), and Oh-My-Pi claude-opus-5-5 (Medium, 4.6M tok/task, 113/122 retry events with 2.1-4.9 min P95 wait)",
+        "biggest_gap": "Collapsed KPI cards hide headline numbers; single-open accordion prevents side-by-side cohort comparison; extreme Gemini output-rate outliers (4 tok/s vs 2,544 tok/s) distort the bar scale and lack inline timing caveats; \"Structural clean\" is never defined on the page; \"Other (2)\" shows a model name in the Top harness column"
+      },
+      "utilities": {
+        "anchor": 8,
+        "helpful": 2
+      }
+    },
+    {
+      "page": "Cost",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Cost",
+        "url": "/cost?range=14&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Confirmed 0.0% errored token waste and high 97.5% cache hit on Standard tier, and revealed heavy subagent token concentration in Claude Code/Oh-My-Pi projects (up to 69.4%), plus an instrumentation drop-off after Dec 4",
+        "biggest_gap": "Subagent token share trend misleadingly reports \"Falling (-19.3 pp)\" due to Antigravity CLI not splitting subagent tokens; no model-level dollar cost or cache-hit breakdown"
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Glossary",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Glossary",
+        "url": "/glossary?range=14&bucket_class=code_generation",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Well-structured 87-signal registry with cross-harness alignment badges and search/view filters",
+        "biggest_gap": "Deep links from theme pages and \"About this data\" popovers do not pre-filter or anchor to the relevant theme/signal"
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No inline warning on Subagent token share that the 0% drop after Dec 4 is an instrumentation artifact from Antigravity CLI not splitting subagent tokens; top KPI cards again hide values behind the collapse chevron"
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Spend breakdown",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No dollar spend or per-model/per-harness cache hit rate (making raw tokens/task hard to translate into true economic efficiency); agent-introspection shows 0.0% subagent share with no caveat that Antigravity CLI does not split subagent tokens"
+      ]
+    },
+    {
+      "page": "Glossary",
+      "area": "Signal definitions registry",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Context-preserving deep links from Models/Cost (e.g., clicking \"Open Glossary \u2192\" or \"Glossary: Delegation topology and spend\" should pre-filter to Models or jump directly to that signal instead of landing on Page 1 of 87 signals)"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "About the data popover (Delegation topology)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Important coverage caveats (like Antigravity CLI only starting 2026-12-06) are hidden behind an unlabeled cylinder icon instead of surfaced inline, and the copy mixes user-facing labels with internal SQL/harness identifiers"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Call-level latency details & Failed calls",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No inline caveat explaining harness-specific timing differences (why Gemini lacks TTFT/Post-TTFT gen, why Mean output is 4 tok/s vs Median 34 tok/s, or why gemini-4-hydrogen-tiered-high reads 2,544 tok/s)"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Daily reliability",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Top KPI cards omit headline numbers while collapsed; \"Structural clean\" is not explained on screen yet"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Delegation & probes",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Unclear why Oh-My-Pi shows \"10 delegated tasks\" in the card vs 225 sessions / 549 child sessions in the table; \"Not split\" and \"0 root (unlinked)\" need visible explanation without hunting; no duration/latency drag per delegation shown (only call counts and token share)"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Model & effort mix",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Latency/TTFT and throughput aren't shown in the collapsed cohort rows (need to expand or check Provider & latency); \"Structural clean\" is still unexplained; \"Other (2)\" shows a model name in the Top harness column"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Provider & latency",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No inline explanation for the extreme 4 tok/s vs 2,544 tok/s Gemini throughput outliers (and 2,544 blows out the bar scale); claude-haiku-5-5 dot on scatter plot lacks a label; Oh-My-Pi retries show \"Unattributed model\""
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Summary KPI cards",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Headline values shouldn't be collapsed by default; still no inline definition of \"Structural clean\""
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Task-level cohorts (Antigravity CLI gemini-4-neon-high High)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Steps/task is not pre-computed (had to divide 10.9K/1,025 vs 11.6K/369 mentally) and still cannot view two expanded cohorts at once"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Task-level cohorts (expanded row)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Multi-row expand (or showing Avg duration and Reasoning tokens as sortable table columns) so two cohorts can be compared side-by-side without toggling back and forth"
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Workload composition (By harness)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Harness view only shows tokens/task and error count (not duration, TTFT, or cache/cost efficiency)"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No model, effort-tier, or harness dimensions here; still need to find where model/harness telemetry lives"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Portfolio map",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No obvious top-level entry point for Models, Harnesses, Latency, or Delegation from the Overview header or left nav"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Themes navigation",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Models is buried inside Themes rather than surfaced in top nav or Overview"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Delegation & probes",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Model & effort mix",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Provider & latency",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Call-level latency details & Failed calls",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Daily reliability",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Summary KPI cards",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Task-level cohorts (Antigravity CLI gemini-4-neon-high High)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Models",
+      "area": "Workload composition (By harness)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Portfolio map",
+      "missing": "No obvious top-level entry point for Models, Harnesses, Latency, or Delegation from the Overview header or left nav"
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Cost & drag",
+      "missing": "No model, effort-tier, or harness dimensions here; still need to find where model/harness telemetry lives"
+    },
+    {
+      "step": 3,
+      "page": "Verification",
+      "area": "Themes navigation",
+      "missing": "Models is buried inside Themes rather than surfaced in top nav or Overview"
+    },
+    {
+      "step": 4,
+      "page": "Models",
+      "area": "Daily reliability",
+      "missing": "Top KPI cards omit headline numbers while collapsed; \"Structural clean\" is not explained on screen yet"
+    },
+    {
+      "step": 5,
+      "page": "Models",
+      "area": "Summary KPI cards",
+      "missing": "Headline values shouldn't be collapsed by default; still no inline definition of \"Structural clean\""
+    },
+    {
+      "step": 6,
+      "page": "Models",
+      "area": "Model & effort mix",
+      "missing": "Latency/TTFT and throughput aren't shown in the collapsed cohort rows (need to expand or check Provider & latency); \"Structural clean\" is still unexplained; \"Other (2)\" shows a model name in the Top harness column"
+    },
+    {
+      "step": 7,
+      "page": "Models",
+      "area": "Workload composition (By harness)",
+      "missing": "Harness view only shows tokens/task and error count (not duration, TTFT, or cache/cost efficiency)"
+    },
+    {
+      "step": 8,
+      "page": "Models",
+      "area": "Task-level cohorts (expanded row)",
+      "missing": "Multi-row expand (or showing Avg duration and Reasoning tokens as sortable table columns) so two cohorts can be compared side-by-side without toggling back and forth"
+    },
+    {
+      "step": 9,
+      "page": "Models",
+      "area": "Task-level cohorts (Antigravity CLI gemini-4-neon-high High)",
+      "missing": "Steps/task is not pre-computed (had to divide 10.9K/1,025 vs 11.6K/369 mentally) and still cannot view two expanded cohorts at once"
+    },
+    {
+      "step": 10,
+      "page": "Models",
+      "area": "Provider & latency",
+      "missing": "No inline explanation for the extreme 4 tok/s vs 2,544 tok/s Gemini throughput outliers (and 2,544 blows out the bar scale); claude-haiku-5-5 dot on scatter plot lacks a label; Oh-My-Pi retries show \"Unattributed model\""
+    },
+    {
+      "step": 11,
+      "page": "Models",
+      "area": "Call-level latency details & Failed calls",
+      "missing": "No inline caveat explaining harness-specific timing differences (why Gemini lacks TTFT/Post-TTFT gen, why Mean output is 4 tok/s vs Median 34 tok/s, or why gemini-4-hydrogen-tiered-high reads 2,544 tok/s)"
+    },
+    {
+      "step": 12,
+      "page": "Models",
+      "area": "Delegation & probes",
+      "missing": "Unclear why Oh-My-Pi shows \"10 delegated tasks\" in the card vs 225 sessions / 549 child sessions in the table; \"Not split\" and \"0 root (unlinked)\" need visible explanation without hunting; no duration/latency drag per delegation shown (only call counts and token share)"
+    },
+    {
+      "step": 13,
+      "page": "Models",
+      "area": "About the data popover (Delegation topology)",
+      "missing": "Important coverage caveats (like Antigravity CLI only starting 2026-12-06) are hidden behind an unlabeled cylinder icon instead of surfaced inline, and the copy mixes user-facing labels with internal SQL/harness identifiers"
+    },
+    {
+      "step": 14,
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "missing": "No inline warning on Subagent token share that the 0% drop after Dec 4 is an instrumentation artifact from Antigravity CLI not splitting subagent tokens; top KPI cards again hide values behind the collapse chevron"
+    },
+    {
+      "step": 15,
+      "page": "Cost",
+      "area": "Spend breakdown",
+      "missing": "No dollar spend or per-model/per-harness cache hit rate (making raw tokens/task hard to translate into true economic efficiency); agent-introspection shows 0.0% subagent share with no caveat that Antigravity CLI does not split subagent tokens"
+    },
+    {
+      "step": 16,
+      "page": "Glossary",
+      "area": "Signal definitions registry",
+      "missing": "Context-preserving deep links from Models/Cost (e.g., clicking \"Open Glossary \u2192\" or \"Glossary: Delegation topology and spend\" should pre-filter to Models or jump directly to that signal instead of landing on Page 1 of 87 signals)"
+    }
+  ],
+  "weak_spots": [],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Health",
+      "Instruction",
+      "Tools",
+      "Context",
+      "Friction"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Cost",
+        "tab": "Long-tail sessions"
+      },
+      {
+        "page": "Glossary",
+        "tab": "Core concepts"
+      },
+      {
+        "page": "Glossary",
+        "tab": "Excluded signals"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Portfolio map",
+      "action": "land",
+      "intent": "Find model, reasoning-effort, harness, latency/throughput, and retry/delegation comparisons",
+      "observation": "Overview is framed around projects and quality themes (tool failures vs corrections) with no obvious top-level Models or Harnesses nav item; visible tabs include Portfolio map, Failure trends, Cost & drag, and Daily trajectories",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "No obvious top-level entry point for Models, Harnesses, Latency, or Delegation from the Overview header or left nav",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview?tab=cost",
+      "page": "Overview",
+      "area": "Cost & drag",
+      "action": "click",
+      "intent": "Check if Cost & drag breaks down model token efficiency or provider/delegation drag",
+      "observation": "Cost & drag breaks down portfolio token spend by work type (6.1B tokens, 1,644 tasks) and top project, with subtabs for Time & rework drag and Theme cost drivers, but no model, reasoning effort, or harness breakdown",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "No model, effort-tier, or harness dimensions here; still need to find where model/harness telemetry lives",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/verification?range=14&bucket_class=code_generation",
+      "page": "Verification",
+      "area": "Themes navigation",
+      "action": "navigate",
+      "intent": "Discover theme pages to locate model, reasoning-effort, harness, and retry metrics",
+      "observation": "Clicking Themes lands on Verification (still loading skeletons) and reveals the left theme sidebar containing Verification, Instruction, Tools, Models, Context, Friction, and Cost",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Models is buried inside Themes rather than surfaced in top nav or Overview",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/models?range=14&bucket_class=code_generation",
+      "page": "Models",
+      "area": "Daily reliability",
+      "action": "navigate",
+      "intent": "Inspect overall model reliability, errors, and locate model/effort, latency, and delegation breakdowns",
+      "observation": "Models page directly matches my task with 4 tabs (Daily reliability, Model & effort mix, Provider & latency, Delegation & probes); Daily reliability shows very low 14d error rates (Root task error 0.06% = 1/1,634; Delegated task error 0.0% = 0/214), though top summary cards hide their values until expanded and \"Structural clean\" is undefined here",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Top KPI cards omit headline numbers while collapsed; \"Structural clean\" is not explained on screen yet",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily reliability",
+        "Model & effort mix",
+        "Provider & latency",
+        "Delegation & probes"
+      ],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/models?range=14&bucket_class=code_generation",
+      "page": "Models",
+      "area": "Summary KPI cards",
+      "action": "expand",
+      "intent": "Reveal headline metrics, harness rankings, and see if \"Structural clean\" is defined",
+      "observation": "Expanding the cards reveals huge value that was hidden by default: Root task error 0.06% (Best Antigravity CLI 0.0%, Worst Oh-My-Pi 0.7%), Delegated error 0.0% (0/214; 13.1% of root tasks consuming 24.5% of total tokens), Structural clean 100.0% (1,634/1,634; 0 headless unscored), and Model volume 6.1B tokens across 29K steps (4.8 min/task avg, top model gemini-4-neon-high with 1,030 tasks); \"Structural clean\" still lacks an inline definition",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Headline values shouldn't be collapsed by default; still no inline definition of \"Structural clean\"",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/models?range=14&bucket_class=code_generation&tab=cohorts",
+      "page": "Models",
+      "area": "Model & effort mix",
+      "action": "click",
+      "intent": "Compare models, reasoning-effort tiers, and harnesses on task volume, token efficiency, and reliability",
+      "observation": "High-signal breakdown by model and by model\u00d7harness\u00d7effort cohort; gemini-4-neon-high (Antigravity CLI, High effort, 1,025 tasks) averages 2.6M tok/task with 0% error vs claude-opus-5-5 Medium effort at 6.5M tok/task on Claude Code (369 tasks) and 4.6M tok/task on Oh-My-Pi (121 tasks); spotted a bug where the \"Other (2)\" row lists a model name (\"gpt-6.1-sol\") in the \"Top harness\" column",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Latency/TTFT and throughput aren't shown in the collapsed cohort rows (need to expand or check Provider & latency); \"Structural clean\" is still unexplained; \"Other (2)\" shows a model name in the Top harness column",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/models?range=14&bucket_class=code_generation&tab=cohorts",
+      "page": "Models",
+      "area": "Workload composition (By harness)",
+      "action": "click",
+      "intent": "Compare harnesses directly on task share, token spend, and token efficiency per task",
+      "observation": "Clear harness comparison: Antigravity CLI handles 66.5% of tasks (1,086) at 2.7M tok/task (47.1% of tokens), Claude Code handles 23.2% (379 tasks) at 6.8M tok/task (42.2% of tokens), Oh-My-Pi handles 8.5% (139 tasks, 1 error) at 4.0M tok/task, and Codex app-server handles 1.7% (27 tasks) at 3.4M tok/task",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Harness view only shows tokens/task and error count (not duration, TTFT, or cache/cost efficiency)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/models?range=14&bucket_class=code_generation&tab=cohorts",
+      "page": "Models",
+      "area": "Task-level cohorts (expanded row)",
+      "action": "expand",
+      "intent": "Compare detailed duration, reasoning tokens, and model steps across top model\u00d7harness\u00d7effort cohorts side-by-side",
+      "observation": "Expanding Claude Code claude-opus-5-5 (Medium) reveals Total tokens 2.4B, Avg duration 5.2 min, Reasoning tokens 823.6K, Model steps 11.6K, Clean 369/369, Errored 0/369, plus a \"Filter to Claude Code \u2192\" link; however, the table uses a single-open accordion so expanding row 2 automatically collapsed row 1, preventing side-by-side cohort comparison",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Multi-row expand (or showing Avg duration and Reasoning tokens as sortable table columns) so two cohorts can be compared side-by-side without toggling back and forth",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/models?range=14&bucket_class=code_generation&tab=cohorts",
+      "page": "Models",
+      "area": "Task-level cohorts (Antigravity CLI gemini-4-neon-high High)",
+      "action": "expand",
+      "intent": "Get Avg duration, Reasoning tokens, and Model steps for the top Antigravity CLI cohort to compare against Claude Code",
+      "observation": "Antigravity CLI gemini-4-neon-high (High, 1,025 tasks) averages 2.6M tok/task, 4.2 min duration, 10.9K model steps (~10.6/task), 0/1,025 errors, and clearly labels Reasoning tokens as \"0 (not emitted)\" \u2014 a helpful telemetry caveat; by contrast Claude Code claude-opus-5-5 (Medium, 369 tasks) takes 6.5M tok/task, 5.2 min, and 11.6K steps (~31.4/task)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Steps/task is not pre-computed (had to divide 10.9K/1,025 vs 11.6K/369 mentally) and still cannot view two expanded cohorts at once",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/models?range=14&bucket_class=code_generation&tab=provider",
+      "page": "Models",
+      "area": "Provider & latency",
+      "action": "click",
+      "intent": "Compare TTFT, throughput (tok/s), call errors, and provider retries/disconnects across models and harnesses",
+      "observation": "Strong latency and retry view: claude-opus-5-5 delivers 1.2s/3.5s TTFT P50/P95 at 98 tok/s (0% errors, 13.6K calls), claude-haiku-5-5 hits 0.7s/0.9s at 131 tok/s, while gpt-6.2-sol is slower (1.7s/8.1s, 59 tok/s, 0.03% errors) and gpt-6.1-sol lags badly (3.4s/20s+, 35 tok/s); however, gemini-4-neon-high shows blank TTFT and a suspicious 4 tok/s while gemini-4-hydrogen-tiered-high shows 2,544 tok/s (which crushes every other bar on the 0-3000 tok/s scale), with no inline explanation of why; Provider retries immediately flags Oh-My-Pi as the main retry hotspot (113/122 events, unattributed model, P95 wait 2.1\u20134.9 min)",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No inline explanation for the extreme 4 tok/s vs 2,544 tok/s Gemini throughput outliers (and 2,544 blows out the bar scale); claude-haiku-5-5 dot on scatter plot lacks a label; Oh-My-Pi retries show \"Unattributed model\"",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/models?range=14&bucket_class=code_generation&tab=provider",
+      "page": "Models",
+      "area": "Call-level latency details & Failed calls",
+      "action": "expand",
+      "intent": "Investigate why gemini-4-neon-high shows 4 tok/s output rate and inspect Failed calls / stream disconnects",
+      "observation": "Expanding gemini-4-neon-high reveals End-to-end P50 14s, End-to-end P95 3.6 min, Median rate (P50) 34 tok/s, Tail rate (P10) 4 tok/s, Post-TTFT gen P50 \"\u2014\", 0 disconnects, 0 model mismatches \u2014 showing the top-level 4 tok/s \"Mean output\" is heavily distorted by unmeasured TTFT / long tail spans (and still unexplained on screen); Failed calls shows only 4 hard failures across 14d (including just 1 stream disconnect in Codex exec gpt-6.2-sol), confirming Oh-My-Pi auto-retries are the main provider drag",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No inline caveat explaining harness-specific timing differences (why Gemini lacks TTFT/Post-TTFT gen, why Mean output is 4 tok/s vs Median 34 tok/s, or why gemini-4-hydrogen-tiered-high reads 2,544 tok/s)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/models?range=14&bucket_class=code_generation&tab=orchestration",
+      "page": "Models",
+      "area": "Delegation & probes",
+      "action": "click",
+      "intent": "Check whether subagent delegation is causing hidden token/latency drag across harnesses",
+      "observation": "Major finding: Claude Code spends 53.3% of all its harness tokens (1.4B) on subagents across just 77 delegated tasks (e.g., 191 delegation calls in a single dot-agents session), explaining much of its 6.8M tok/task cost; Oh-My-Pi spends 20.9% (116.2M) across \"10 delegated tasks\" yet the table below shows 549 delegation calls across 225 sessions (confusing discrepancy!); Codex CLI shows 85.4% (4M) with \"0 root (unlinked)\", and Antigravity CLI shows \"Not split\" for subagent tokens across 127 delegated tasks; all max depth = 1; Canary probes empty in 14d",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Unclear why Oh-My-Pi shows \"10 delegated tasks\" in the card vs 225 sessions / 549 child sessions in the table; \"Not split\" and \"0 root (unlinked)\" need visible explanation without hunting; no duration/latency drag per delegation shown (only call counts and token share)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/models?range=14&bucket_class=code_generation&tab=orchestration",
+      "page": "Models",
+      "area": "About the data popover (Delegation topology)",
+      "action": "click",
+      "intent": "Understand how delegation topology counts work and why harnesses show \"Not split\" or mismatched task vs session counts",
+      "observation": "The database-icon popover clarifies raw events (1,448) vs rollup calls (693 across 214 tasks), explains per-harness token percentages, and reveals crucial coverage caveats (Antigravity CLI delegation capture only starts 2026-12-06; Codex app-server/exec have no events), though it leaks raw internal names (\"omp\", \"on its route\", \"task_diagnostics\", \"subagent_cost_usd\") and clips below the fold inside a narrow popover",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Important coverage caveats (like Antigravity CLI only starting 2026-12-06) are hidden behind an unlabeled cylinder icon instead of surfaced inline, and the copy mixes user-facing labels with internal SQL/harness identifiers",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/cost?range=14&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "action": "navigate",
+      "intent": "Check token efficiency, errored token waste, and subagent token share trends over time",
+      "observation": "Errored token share is 0.0% (-5.5 pp vs prior 5.5%); huge data caveat discovered in Subagent token share: it peaks at 96.0% on Dec 2 and then drops abruptly to 0.0% from Dec 5\u201310 even as daily spend remains ~550\u2013650M tokens/day, causing the card to label subagent share \"Falling (-19.3 pp)\" when in reality Antigravity CLI (which dominates recent volume) reports subagent tokens as \"Not split\" (lumped into root tokens)",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No inline warning on Subagent token share that the 0% drop after Dec 4 is an instrumentation artifact from Antigravity CLI not splitting subagent tokens; top KPI cards again hide values behind the collapse chevron",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Spend breakdown",
+        "Long-tail sessions"
+      ],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/cost?range=14&bucket_class=code_generation&tab=breakdown",
+      "page": "Cost",
+      "area": "Spend breakdown",
+      "action": "click",
+      "intent": "Check token efficiency, cache hit rate, and dollar spend by model, harness, and service tier",
+      "observation": "Spend breakdown shows token spend by project bucket (enaible-analyzers 69.4% subagent at 9M/clean, skills 58.1% subagent at 6.8M/clean, oh-my-pi-config 33.2% at 5M/clean, agent-introspection 0.0% subagent at 2.8M/clean despite 299 delegation calls seen on Models), by bucket class, and by service tier (Standard 98.5% / 97.5% cache hit; Priority 1.5% / 95.6% cache hit), with no dollar ($) cost and no model\u00d7harness cache-hit or uncached-token efficiency comparison",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "No dollar spend or per-model/per-harness cache hit rate (making raw tokens/task hard to translate into true economic efficiency); agent-introspection shows 0.0% subagent share with no caveat that Antigravity CLI does not split subagent tokens",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/glossary?range=14&bucket_class=code_generation",
+      "page": "Glossary",
+      "area": "Signal definitions registry",
+      "action": "navigate",
+      "intent": "Look up definitions for \"Structural clean\", delegation topology, and harness-specific timing alignment",
+      "observation": "Glossary provides an 87-signal registry with search, view filter, Core concepts tab, and a 6-harness alignment column (Aligned / Differs / Not applicable / Not emitted), which looks authoritative; however, arriving via \"Open Glossary \u2192\" from Models or Cost lands unfiltered on Page 1 of 5 (Overview/Verification) with no pre-applied view filter or deep link to the metric I came from",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Context-preserving deep links from Models/Cost (e.g., clicking \"Open Glossary \u2192\" or \"Glossary: Delegation topology and spend\" should pre-filter to Models or jump directly to that signal instead of landing on Page 1 of 87 signals)",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Signal definitions",
+        "Core concepts",
+        "Excluded signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/hannah-r1/step-16.png"
+    }
+  ]
+}

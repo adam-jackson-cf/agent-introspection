@@ -55,6 +55,7 @@ from agent_introspection.analysis.theme_rollups import (
     _theme_rollup_rows,
     _theme_rollup_rows_sql as _theme_rollup_rows_sql,
     _uses_longitudinal_rollups,
+    compute_portfolio_theme_health,
 )
 
 
@@ -301,6 +302,7 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     extra_caveats: Sequence[dict[str, str]] = (),
     database: str = facts.DATABASE,
     as_of: dt.date | str | None = None,
+    portfolio: bool = False,
 ) -> dict[str, Any]:
     """Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating."""
     db = _sql.validate_db(database)
@@ -351,11 +353,21 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     label_markers = _labeler_version_regime_markers(run, spec, bucket)
     exceeds_snapshot = _range_exceeds_snapshot_window(spec, observation_date)
     trend_lookback = max(recent_days + prior_days, _MIN_TREND_LOOKBACK_DAYS)
+    unbounded_active = window_mode == "active_days" and not spec.since
     rollups_by_bucket: dict[str, list[dict[str, Any]]] = {}
     rollup_caveats: list[dict[str, str]] = []
-    if _uses_longitudinal_rollups(spec, observation_date, trend_lookback_days=trend_lookback):
+    if portfolio or _uses_longitudinal_rollups(
+        spec,
+        observation_date,
+        trend_lookback_days=trend_lookback,
+        window_mode=window_mode,
+    ):
         rollups_by_bucket, rollup_caveats = _theme_rollup_rows(
-            run, spec, bucket, lookback_days=max(days, trend_lookback)
+            run,
+            spec,
+            bucket,
+            lookback_days=max(days, trend_lookback),
+            unbounded_lookback=unbounded_active,
         )
 
     window_rollups_by_bucket: dict[str, list[Mapping[str, Any]]] = {}
@@ -437,7 +449,7 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         trend_gate=themes.make_trend_gate(window_mode, as_of=observation_date),
         jev_runner=jev_runner,
     )
-    return {
+    result: dict[str, Any] = {
         "schema_version": themes.THEME_PACKET_SCHEMA_VERSION,
         "window_days": days,
         "windows": {
@@ -460,3 +472,25 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         "bucket_count": len(packets),
         "packets": packets,
     }
+    if portfolio:
+        all_rollup_rows = [
+            row
+            for bname, rrows in rollups_by_bucket.items()
+            if _bucket_matches_class_filter(
+                bname,
+                allowed_classes,
+                tasks_by_bucket,
+                rollups_by_bucket,
+                extracts_by_bucket,
+            )
+            for row in rrows
+        ]
+        result["portfolio_theme_health"] = compute_portfolio_theme_health(
+            all_rollup_rows,
+            pocket_days=days,
+            window_mode=window_mode,
+            recent_days=recent_days,
+            prior_days=prior_days,
+            as_of=observation_date,
+        )
+    return result

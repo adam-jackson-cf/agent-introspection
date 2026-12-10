@@ -392,7 +392,7 @@ export const unroutedTotalsQuery = (registry: Registry): string =>
   `SELECT harness, count() AS names, sum(n) AS rows FROM (${unroutedParts(registry)}) GROUP BY harness`;
 
 const LOADER_STALE =
-  "exception != '' OR now() > next_refresh_time + INTERVAL 2 MINUTE";
+  "exception != '' OR (status NOT IN ('Running', 'WaitingForDependencies') AND next_refresh_time > toDateTime('1970-01-02 00:00:00', 'UTC') AND now() > next_refresh_time + INTERVAL 2 MINUTE)";
 
 export const LOADERS = `SELECT view, toString(status) AS status, toString(last_success_time) AS last_success,
     dateDiff('second', last_success_time, now()) AS age_seconds,
@@ -662,23 +662,41 @@ export function recombine(
   );
 }
 
-const SANITIZATION_TABLES = `SELECT 'spans' AS source, count() AS rows,
+const END_PARAM = "{end:DateTime64(3, 'UTC')}";
+
+const sanitizationTables = (windowed: boolean): string => {
+  const spansWhere = windowed
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
+    : "";
+  const logsWhere = windowed
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
+    : "";
+  const hooksWhere = windowed
+    ? `WHERE occurred_at >= ${START} AND occurred_at < ${END_PARAM}`
+    : "";
+  const signozWindow = windowed
+    ? ` AND timestamp >= toUInt64(toUnixTimestamp64Nano(${START})) AND timestamp < toUInt64(toUnixTimestamp64Nano(${END_PARAM}))`
+    : "";
+  return `SELECT 'spans' AS source, count() AS rows,
     countIf(hasAny(mapKeys(attrs_string), ${SPAN_FORBIDDEN_KEYS})) AS forbidden_keys,
     countIf(lengthUTF8(status_message) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))) AS long_status,
-    countIf(${AFTER_CUTOFF} AND (match(name, ${HOME_PATH}) OR match(status_message, ${HOME_PATH}) OR arrayExists(v -> match(v, ${HOME_PATH}), mapValues(attrs_string)))) AS home_paths
+    countIf(${AFTER_CUTOFF} AND (match(name, ${HOME_PATH}) OR match(status_message, ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))) AS home_paths
 FROM introspection.spans
+${spansWhere}
 UNION ALL
 SELECT 'logs', count(), countIf(hasAny(mapKeys(attrs_string), ${FORBIDDEN_KEYS})),
     countIf(lengthUTF8(attrs_string['x.failure_signature']) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))),
     countIf(${AFTER_CUTOFF} AND (match(attrs_string['x.workdir'], ${HOME_PATH}) OR match(attrs_string['x.targets'], ${HOME_PATH})
-        OR match(attrs_string['x.failure_signature'], ${HOME_PATH}) OR arrayExists(v -> match(v, ${HOME_PATH}), mapValues(attrs_string))))
+        OR match(attrs_string['x.failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string))))
 FROM introspection.logs
+${logsWhere}
 UNION ALL
 SELECT 'hook_events', count(), countIf(hasAny(mapKeys(attrs_string), ${HOOK_FORBIDDEN_KEYS})),
     countIf(lengthUTF8(attrs_string['failure_signature']) > 160 OR arrayExists((k, v) -> k != 'targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))),
     countIf(${AFTER_CUTOFF} AND (match(attrs_string['workdir'], ${HOME_PATH}) OR match(attrs_string['targets'], ${HOME_PATH})
-        OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists(v -> match(v, ${HOME_PATH}), mapValues(attrs_string))))
+        OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string))))
 FROM introspection.hook_events
+${hooksWhere}
 UNION ALL
 -- The raw bodies SigNoz holds for the three record families, before any loader.
 SELECT 'signoz_hook_logs', count(),
@@ -686,17 +704,23 @@ SELECT 'signoz_hook_logs', count(),
     toUInt64(0),
     countIf(timestamp >= toUInt64(toUnixTimestamp(toDateTime('${HOME_PATH_CUTOFF}', 'UTC'))) * 1000000000 AND match(body, ${HOME_PATH}))
 FROM signoz_logs.distributed_logs_v2
-WHERE ${RAW_ANY_FAMILY}`;
+WHERE ${RAW_ANY_FAMILY}${signozWindow}`;
+};
 
-const SANITIZATION = `SELECT source, sum(rows) AS rows, sum(forbidden_keys) AS forbidden_keys,
+const sanitizationQuery = (
+  windowed: boolean,
+): string => `SELECT source, sum(rows) AS rows, sum(forbidden_keys) AS forbidden_keys,
     sum(long_status) AS long_status, sum(home_paths) AS home_paths, sum(violations) AS violations
 FROM (
     SELECT source, rows, forbidden_keys, long_status, home_paths,
         forbidden_keys + long_status + home_paths AS violations
-    FROM (${SANITIZATION_TABLES})
+    FROM (${sanitizationTables(windowed)})
 ) GROUP BY ROLLUP(source)
 ORDER BY indexOf(['spans', 'logs', 'hook_events', 'signoz_hook_logs'], source)
 SETTINGS max_threads = 2`;
+
+const SANITIZATION = sanitizationQuery(false);
+const SANITIZATION_WINDOWED = sanitizationQuery(true);
 
 const UNEXPLAINED: Record<string, true> = {
   "possible break": true,
@@ -757,6 +781,22 @@ const unroutedSummary = (totals: Row[]): Row => ({
 const UNRESOLVED_HARNESS_KEY = "unresolved";
 const UNRESOLVED_HARNESS_LABEL = "unresolved (Codex hook)";
 
+const NON_ERROR_LOADER_STATUS: Record<
+  string,
+  { status_label: string; error_category: string; error_summary: string }
+> = {
+  Running: {
+    status_label: "Running",
+    error_category: "running",
+    error_summary: "—",
+  },
+  WaitingForDependencies: {
+    status_label: "Waiting for dependencies",
+    error_category: "waiting",
+    error_summary: "—",
+  },
+};
+
 export function classifyLoaderStatus(row: Row): {
   status_label: string;
   error_category: string;
@@ -764,19 +804,20 @@ export function classifyLoaderStatus(row: Row): {
 } {
   if (Number(row["refresh_error"] ?? 0) === 1) {
     const code = Number(row["error_code"] ?? 0);
-    if (code === 241) {
-      return {
-        status_label: "Memory limit exceeded",
-        error_category: "memory_limit_exceeded",
-        error_summary: "Memory limit exceeded",
-      };
-    }
-    return {
-      status_label: "Refresh failed",
-      error_category: code > 0 ? "clickhouse_error" : "refresh_failed",
-      error_summary: "Refresh failed",
-    };
+    return code === 241
+      ? {
+          status_label: "Memory limit exceeded",
+          error_category: "memory_limit_exceeded",
+          error_summary: "Memory limit exceeded",
+        }
+      : {
+          status_label: "Refresh failed",
+          error_category: code > 0 ? "clickhouse_error" : "refresh_failed",
+          error_summary: "Refresh failed",
+        };
   }
+  const activeStatus = NON_ERROR_LOADER_STATUS[String(row["status"] ?? "")];
+  if (activeStatus) return activeStatus;
   if (Number(row["stale"] ?? 0) === 1) {
     return {
       status_label: "Overdue",
@@ -784,11 +825,7 @@ export function classifyLoaderStatus(row: Row): {
       error_summary: "Overdue",
     };
   }
-  return {
-    status_label: "OK",
-    error_category: "ok",
-    error_summary: "—",
-  };
+  return { status_label: "OK", error_category: "ok", error_summary: "—" };
 }
 
 const decorateLoaders = (rows: Row[]): Row[] =>
@@ -845,6 +882,7 @@ type PipelineVerdictInputs = {
   spoolExceptions: number;
   freshness: Row[];
   hostParity: Row[];
+  hookOtelParity?: Row[];
   unavailable: string[];
 };
 
@@ -906,6 +944,76 @@ function collectParityAndHostIssues(
   return parityMismatches.length;
 }
 
+const HOOK_OTEL_PARITY_CRITICAL_PCT = 50;
+const HOOK_OTEL_PARITY_WARN_PCT = 80;
+const HOOK_OTEL_MIN_OUTAGE_SESSIONS = 5;
+const HOOK_OTEL_MIN_RATE_SESSIONS = 10;
+
+const INAPPLICABLE_PARITY = new Set(["not_applicable", "empty"]);
+
+function isHookOtelApplicable(row: Row): boolean {
+  const applicability = String(row["parity_applicability"] ?? "");
+  if (INAPPLICABLE_PARITY.has(applicability)) return false;
+  if (applicability === "" && Number(row["eligible_sessions"] ?? 0) <= 0)
+    return false;
+  return Boolean(row["harness"]) && Number(row["otel_sessions"] ?? 0) > 0;
+}
+
+function classifyHookOtelRate(
+  rawRate: unknown,
+  otelSessions: number,
+): { kind: "critical" | "warning" } | null {
+  if (rawRate === null || rawRate === undefined || rawRate === "") return null;
+  const rate = Number(rawRate);
+  if (!Number.isFinite(rate) || otelSessions < HOOK_OTEL_MIN_RATE_SESSIONS)
+    return null;
+  if (rate < HOOK_OTEL_PARITY_CRITICAL_PCT) return { kind: "critical" };
+  return rate < HOOK_OTEL_PARITY_WARN_PCT ? { kind: "warning" } : null;
+}
+
+function classifyHookOtelRow(
+  row: Row,
+): { kind: "outage"; label: string } | { kind: "critical" | "warning" } | null {
+  if (!isHookOtelApplicable(row)) return null;
+  const harness = String(row["harness"]);
+  const otelSessions = Number(row["otel_sessions"]);
+  const hookSessions = Number(row["hook_sessions"] ?? 0);
+  if (hookSessions === 0 && otelSessions >= HOOK_OTEL_MIN_OUTAGE_SESSIONS) {
+    return {
+      kind: "outage",
+      label: (HARNESS_LABEL as Record<string, string>)[harness] ?? harness,
+    };
+  }
+  return classifyHookOtelRate(row["parity_rate"], otelSessions);
+}
+
+function collectHookOtelIssues(
+  hookOtelParity: Row[],
+  critical: string[],
+  warnings: string[],
+): void {
+  const outages: string[] = [];
+  let criticalDrop = 0;
+  let warningDrop = 0;
+  for (const row of hookOtelParity) {
+    const verdict = classifyHookOtelRow(row);
+    if (!verdict) continue;
+    if (verdict.kind === "outage") outages.push(verdict.label);
+    else if (verdict.kind === "critical") criticalDrop += 1;
+    else warningDrop += 1;
+  }
+  if (outages.length > 0)
+    critical.push(`${joinLabels(outages)} hook outage (0 hook sessions)`);
+  if (criticalDrop > 0)
+    critical.push(
+      `${pluralWord(criticalDrop, "harness")} with hook-OTel parity < ${HOOK_OTEL_PARITY_CRITICAL_PCT}%`,
+    );
+  if (warningDrop > 0)
+    warnings.push(
+      `${pluralWord(warningDrop, "harness")} with hook-OTel parity < ${HOOK_OTEL_PARITY_WARN_PCT}%`,
+    );
+}
+
 function collectSystemCriticalIssues(
   inputs: PipelineVerdictInputs,
   critical: string[],
@@ -918,9 +1026,7 @@ function collectSystemCriticalIssues(
     ? Number(allSanitization["violations"])
     : 0;
   if (sanitizationViolations > 0)
-    critical.push(
-      pluralWord(sanitizationViolations, "all-time sanitization violation"),
-    );
+    critical.push(pluralWord(sanitizationViolations, "sanitization violation"));
   if (inputs.loadersFailing > 0)
     critical.push(pluralWord(inputs.loadersFailing, "failing loader"));
   if (inputs.spoolExceptions > 0)
@@ -938,6 +1044,7 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
     critical,
     warnings,
   );
+  collectHookOtelIssues(inputs.hookOtelParity ?? [], critical, warnings);
   const unavailable = inputs.unavailable.map((name) => `${name} check`);
   if (critical.length > 0) {
     const failedToRun =
@@ -996,22 +1103,48 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
 const REQUIRED_CHECK_QUERIES: ReadonlyArray<[string, readonly string[]]> = [
   ["loader", ["loaders", "loader_summary"]],
   ["hook spool", ["spool_status", "spool_delivery", "spool_facts_delivery"]],
-  ["freshness lag", ["freshness"]],
-  ["source parity", ["parity"]],
+  ["freshness lag", ["freshness", "freshness_summary"]],
+  ["source parity", ["parity", "parity_summary"]],
   ["host parity", ["host_parity"]],
+  ["hook-OTel parity", ["hook_otel_parity"]],
+  ["output length parity", ["output_length_parity"]],
+  ["daily rows", ["daily_rows"]],
+  ["Jev decisions", ["jev_decisions", "jev_judgments", "jev_failures"]],
+  ["sidecar judges", ["sidecar_judges"]],
+  ["probe runs", ["probe_runs"]],
 ];
+
+function extraSettledUnavailable(
+  settledErrors: Record<string, string>,
+  covered: Set<string>,
+): string[] {
+  const errorKeys = Object.keys(settledErrors);
+  const recombRe = /:(all|harness)$/;
+  const extra = errorKeys.some((key) => recombRe.test(key))
+    ? ["recombination"]
+    : [];
+  for (const key of errorKeys) {
+    if (!covered.has(key) && !recombRe.test(key)) extra.push(key);
+  }
+  return extra;
+}
 
 function unavailableChecks(
   settledErrors: Record<string, string>,
   routes: RouteCounts | null,
   sanitization: Row[] | null,
+  unrouted: Unrouted | null,
 ): string[] {
   const unavailable: string[] = [];
   if (routes === null) unavailable.push("coverage");
   if (sanitization === null) unavailable.push("sanitization");
-  for (const [label, keys] of REQUIRED_CHECK_QUERIES)
+  if (unrouted === null) unavailable.push("unrouted");
+  const covered = new Set<string>();
+  for (const [label, keys] of REQUIRED_CHECK_QUERIES) {
+    for (const key of keys) covered.add(key);
     if (keys.some((key) => key in settledErrors)) unavailable.push(label);
-  return unavailable;
+  }
+  return [...unavailable, ...extraSettledUnavailable(settledErrors, covered)];
 }
 
 const decorateDailyRows = (rows: Row[]): Row[] =>
@@ -1047,22 +1180,61 @@ const DAILY_ROWS = `SELECT toString(toDate(ts)) AS day, harness, count() AS n FR
         AND (${HARNESS_FILTER} OR (harness = '' AND {harness:String} = ''))
 ) GROUP BY day, harness ORDER BY day, harness`;
 
-const JEV_DECISIONS = `SELECT
-    count() AS calls,
-    toUInt64(sum(pl.attempts)) AS attempts,
-    countIf(pl.attempts > 1) AS retries,
-    if(count() > 0, 100 * countIf(pl.attempts > 1) / count(), NULL) AS retry_rate,
-    countIf(pl.status = 'labelled') AS labelled,
-    countIf(pl.status != 'labelled' OR pl.reason != '') AS failed,
-    round(sum(pl.cost_usd), 6) AS cost_usd,
-    countIf(pl.latency_ms > 0) AS timed,
-    if(countIf(pl.latency_ms > 0) > 0, quantileExactIf(0.5)(pl.latency_ms, pl.latency_ms > 0), NULL) AS p50_latency_ms,
-    if(countIf(pl.latency_ms > 0) > 0, quantileExactIf(0.95)(pl.latency_ms, pl.latency_ms > 0), NULL) AS p95_latency_ms,
-    countIf(pl.classifier_version >= 2) AS v2_rows,
-    countIf(pl.classifier_version < 2) AS v1_rows,
-    uniqExactIf(pl.question_version, pl.question_version != '') AS question_versions
-FROM introspection.prompt_labels AS pl FINAL
-WHERE ${WINDOW} AND ${HARNESS_FILTER} AND pl.status != 'relabel_failed' AND position(pl.prompt_key, '#attempt:') = 0`;
+const JEV_DECISIONS = `WITH
+    decisions AS (
+        SELECT
+            count() AS calls,
+            toUInt64(sum(pl.attempts)) AS attempts,
+            countIf(pl.attempts > 1) AS retries,
+            if(count() > 0, 100 * countIf(pl.attempts > 1) / count(), NULL) AS retry_rate,
+            countIf(pl.status = 'labelled') AS labelled,
+            countIf(pl.status != 'labelled' OR pl.reason != '') AS failed,
+            round(sum(pl.cost_usd), 6) AS cost_usd,
+            countIf(pl.latency_ms > 0) AS timed,
+            if(countIf(pl.latency_ms > 0) > 0, quantileExactIf(0.5)(pl.latency_ms, pl.latency_ms > 0), NULL) AS p50_latency_ms,
+            if(countIf(pl.latency_ms > 0) > 0, quantileExactIf(0.95)(pl.latency_ms, pl.latency_ms > 0), NULL) AS p95_latency_ms,
+            countIf(pl.classifier_version >= 2) AS v2_rows,
+            countIf(pl.classifier_version < 2) AS v1_rows,
+            uniqExactIf(pl.question_version, pl.question_version != '') AS question_versions
+        FROM introspection.prompt_labels AS pl FINAL
+        WHERE ${WINDOW} AND ${HARNESS_FILTER} AND pl.status != 'relabel_failed' AND position(pl.prompt_key, '#attempt:') = 0
+    ),
+    prompts AS (
+        SELECT count() AS prompt_logs
+        FROM introspection.logs FINAL
+        WHERE ${WINDOW} AND ${HARNESS_FILTER}
+            AND event_name IN ('user_prompt', 'codex.user_prompt', 'omp.user_prompt', 'agy.user_prompt')
+    ),
+    tasks AS (
+        SELECT
+            count() AS root_tasks,
+            countIf(labelled = 1) AS labelled_tasks
+        FROM introspection.task_diagnostics_snapshot
+        WHERE ${inWindow("start_ts")} AND is_subagent = 0
+    )
+SELECT
+    d.calls AS calls,
+    d.attempts AS attempts,
+    d.retries AS retries,
+    d.retry_rate AS retry_rate,
+    d.labelled AS labelled,
+    d.failed AS failed,
+    d.cost_usd AS cost_usd,
+    d.timed AS timed,
+    d.p50_latency_ms AS p50_latency_ms,
+    d.p95_latency_ms AS p95_latency_ms,
+    d.v2_rows AS v2_rows,
+    d.v1_rows AS v1_rows,
+    d.question_versions AS question_versions,
+    p.prompt_logs AS prompt_logs,
+    toUInt64(greatest(0, toInt64(p.prompt_logs) - toInt64(d.labelled))) AS unlabelled_prompts,
+    if(p.prompt_logs > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(p.prompt_logs)), 2), NULL) AS label_coverage_rate,
+    t.root_tasks AS root_tasks,
+    t.labelled_tasks AS labelled_tasks,
+    if(t.root_tasks > 0, round(100.0 * toFloat64(t.labelled_tasks) / toFloat64(t.root_tasks), 2), NULL) AS task_label_coverage_rate
+FROM decisions AS d
+CROSS JOIN prompts AS p
+CROSS JOIN tasks AS t`;
 
 type JevJudgmentSpec = {
   judgment: string;
@@ -1275,8 +1447,29 @@ export function hookOtelParityQuery(registry: Registry): string {
   return `WITH
     otel AS (
         SELECT DISTINCT harness, session_id
-        FROM introspection.task_diagnostics_snapshot
-        WHERE ${inWindow("start_ts")} AND session_id != ''
+        FROM (
+            SELECT harness, session_id
+            FROM introspection.task_diagnostics_snapshot
+            WHERE ${inWindow("start_ts")} AND session_id != ''
+            UNION ALL
+            SELECT
+                harness,
+                coalesce(
+                    nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                    nullIf(attrs_string['session.id'], ''),
+                    nullIf(attrs_string['conversation.id'], ''),
+                    attrs_string['thread.id']
+                ) AS session_id
+            FROM introspection.spans
+            WHERE ${inWindow("ts")}
+                AND (
+                    attrs_string['gen_ai.conversation.id'] != ''
+                    OR attrs_string['session.id'] != ''
+                    OR attrs_string['conversation.id'] != ''
+                    OR attrs_string['thread.id'] != ''
+                )
+        )
+        WHERE session_id != ''
     ),
     hooks AS (
         SELECT DISTINCT harness, session_id
@@ -1327,8 +1520,16 @@ WHERE ${inWindow("ts")}
 GROUP BY ROLLUP(harness)
 ORDER BY harness`;
 
-export const sanitizationRows = (query: Query): Promise<Row[]> =>
-  query(SANITIZATION);
+export const sanitizationRows = (
+  query: Query,
+  params?: Params,
+): Promise<Row[]> =>
+  params?.["start"] && params?.["end"]
+    ? query(SANITIZATION_WINDOWED, {
+        start: params["start"],
+        end: params["end"],
+      })
+    : query(SANITIZATION);
 
 export type Unrouted = { list: Row[]; totals: Row[] };
 
@@ -1337,10 +1538,8 @@ export const unroutedRows = async (
   registry: Registry,
   params: Params,
 ): Promise<Unrouted> => {
-  const [list, totals] = await Promise.all([
-    query(unroutedQuery(registry), params),
-    query(unroutedTotalsQuery(registry), params),
-  ]);
+  const list = await query(unroutedQuery(registry), params);
+  const totals = await query(unroutedTotalsQuery(registry), params);
   return { list, totals };
 };
 
@@ -1402,7 +1601,13 @@ function assemblePipelineData(args: {
     spoolExceptions: spoolExceptionRows.length,
     freshness,
     hostParity,
-    unavailable: unavailableChecks(settledErrors, routes, sanitization),
+    hookOtelParity: results["hook_otel_parity"]!,
+    unavailable: unavailableChecks(
+      settledErrors,
+      routes,
+      sanitization,
+      unrouted,
+    ),
   });
   const missed = unrouted ?? { list: [], totals: [] };
   return {

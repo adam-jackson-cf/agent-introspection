@@ -260,6 +260,18 @@ def _overlay_th07(bucket: BucketData, tables: dict[str, Any], *, has_snapshot: b
     tasks = _rsum_int(rows, "tasks")
     corr_den = _rsum_int(rows, "corrected_next_den")
     corr_n = _rsum_int(rows, "corrected_next_tasks")
+    v2_fu_den = _rsum_int(rows, "v2_followup_labelled_tasks")
+    if v2_fu_den > 0:
+        asst_corr_n = _rsum_int(rows, "v2_assistant_correction_next_tasks")
+        asst_corr_den = v2_fu_den
+    else:
+        asst_corr_n = sum(
+            max(0, _int(r.get("assistant_correction_next_tasks")))
+            if _int(r.get("v2_labelled_tasks")) > 0
+            else max(0, _int(r.get("corrected_next_tasks")))
+            for r in rows
+        )
+        asst_corr_den = corr_den
     pg_den = _rsum_int(rows, "proactive_gap_next_den")
     pg_n = _rsum_int(rows, "proactive_gap_next_tasks")
     prev_v2 = dict(tables.get("v2_label_rates", {}))
@@ -268,6 +280,9 @@ def _overlay_th07(bucket: BucketData, tables: dict[str, Any], *, has_snapshot: b
         "correction_labelled_tasks": corr_den,
         "correction_count": corr_n,
         "correction_rate": _rate(corr_n, corr_den),
+        "assistant_correction_count": asst_corr_n,
+        "assistant_correction_labelled_tasks": asst_corr_den,
+        "assistant_correction_rate": _rate(asst_corr_n, asst_corr_den),
         "proactive_gap_labelled_tasks": pg_den,
         "proactive_gap_flagged_rate": _rate(pg_n, pg_den),
         "proactive_gap_mean": prev_v2.get("proactive_gap_mean") if has_snapshot else None,
@@ -314,7 +329,9 @@ def _overlay_th07(bucket: BucketData, tables: dict[str, Any], *, has_snapshot: b
         for r in rows
     )
     tables["interaction_anchors"] = {
+        "interrupt_observed_tasks": int_den,
         "interrupted_rate": _rate(_rsum_int(rows, "interrupted_tasks"), int_den),
+        "steer_observed_tasks": steer_den,
         "steered_rate": _rate(_rsum_int(rows, "steered_tasks"), steer_den),
         "ended_on_failed_tool_rate": _rate(_rsum_int(rows, "ended_on_failed_tool_tasks"), tasks),
     }
@@ -330,11 +347,13 @@ def _overlay_th09(bucket: BucketData, tables: dict[str, Any], *, has_snapshot: b
     tok_1h = _rsum_float(rows, "cache_creation_1h_tokens")
     in_tok = _rsum_int(rows, "input_tokens")
     out_tok = _rsum_int(rows, "output_tokens")
+    total_tok = in_tok + out_tok
+    err_tok = _rsum_int(rows, "errored_tokens")
     prev_spend = dict(tables.get("spend_concentration", {}))
     tables["spend_concentration"] = {
         "tasks": tasks,
         "total_cost_usd": round(total_usd, 4),
-        "total_tokens": in_tok + out_tok,
+        "total_tokens": total_tok,
         "mean_cost_usd": round(total_usd / tasks, 4) if tasks > 0 else None,
         "median_cost_usd": prev_spend.get("median_cost_usd") if has_snapshot else None,
         "p95_cost_usd": prev_spend.get("p95_cost_usd") if has_snapshot else None,
@@ -342,6 +361,8 @@ def _overlay_th09(bucket: BucketData, tables: dict[str, Any], *, has_snapshot: b
         "top_10pct_spend_share": prev_spend.get("top_10pct_spend_share") if has_snapshot else None,
         "errored_spend_usd": round(err_usd, 4),
         "errored_spend_share": _rate(err_usd, total_usd),
+        "errored_tokens": err_tok,
+        "errored_token_share": _rate(err_tok, total_tok),
     }
     tables["subagent_share"] = {
         "subagent_cost_usd": round(sub_usd, 4),
@@ -425,9 +446,14 @@ def _overlay_th12(bucket: BucketData, tables: dict[str, Any], *, has_snapshot: b
             prev_cov.get("friction_target_coverage_rate") if has_snapshot else None
         ),
     }
+    corr_n = _rsum_int(rows, "corrected_next_tasks")
+    unclass_n = _rsum_int(rows, "unclassified_correction_tasks")
     attr = dict(tables.get("attribution_integrity", {}))
     attr["unattributed_tasks"] = unattr
     attr["unattributed_rate"] = _rate(unattr, tasks)
+    attr["corrected_next_tasks"] = corr_n
+    attr["unclassified_correction_tasks"] = unclass_n
+    attr["unclassified_correction_rate"] = _rate(unclass_n, corr_n)
     tables["attribution_integrity"] = attr
     if not bucket.sidecar_judges:
         sj_calls = _rsum_int(rows, "sidecar_judge_calls")

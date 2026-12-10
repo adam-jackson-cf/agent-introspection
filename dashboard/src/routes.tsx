@@ -1,4 +1,4 @@
-import { type ComponentType } from "react";
+import { type ComponentType, type ReactNode } from "react";
 import { type Row, type ViewId, type ViewPath } from "./contracts";
 import { HEALTH_VIEWS } from "./routes-health";
 import { OUTCOME_VIEWS } from "./routes-outcomes";
@@ -15,7 +15,10 @@ export type ViewSpec = {
   title: string;
   navTitle?: string;
   question: string;
-  component: ComponentType<{ data: Record<string, Row[]> }>;
+  component: ComponentType<{
+    data: Record<string, Row[]>;
+    filterSlot?: ReactNode;
+  }>;
   details?: DetailSpec[];
 };
 

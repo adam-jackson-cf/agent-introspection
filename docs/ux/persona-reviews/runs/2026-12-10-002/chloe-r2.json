@@ -1,0 +1,1384 @@
+{
+  "schema_version": 1,
+  "persona": "chloe",
+  "run_id": "r2",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/b88dd3ad-141f-451d-b7c0-15529e9353be/.system_generated/logs/transcript.jsonl",
+  "step_count": 17,
+  "pages_visited": 5,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 1.88,
+      "min": 0,
+      "max": 3,
+      "n": 17
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 1.59,
+      "min": 0,
+      "max": 3,
+      "n": 17
+    },
+    "r3_task_fit": {
+      "mean": 2.24,
+      "min": 0,
+      "max": 3,
+      "n": 17
+    }
+  },
+  "verdict": {
+    "persona_id": "chloe",
+    "task_outcome": "completed",
+    "summary": "Completed full statistical audit across 14d/90d/180d, Jev classifier rubric/coverage, and raw session drill-downs; trend badges and prompt-classified friction metrics are NOT currently statistically trustworthy without caveats due to undisclosed trend thresholds, silent window mixing (a 14d Spike badge sitting over a -0.4 pp 180d rate with an overlapping Prior 42d baseline), unreconciled prompt denominators (417 vs 420 vs 433), plunging 14d labelling coverage (25.7% vs 52.2% at 180d), low-sample peak callouts, and missing raw prompt-label visibility inside sessions",
+    "top_anchors": [
+      "Overview > Failure trends",
+      "Friction > Handoffs & tasks",
+      "Pipeline > Jev classifier",
+      "Glossary > Signal definitions"
+    ],
+    "unused_or_skipped": [
+      "Overview > Cost & drag",
+      "Friction > Attribution & regimes",
+      "Pipeline > Daily ingest",
+      "Pipeline > Telemetry lookup",
+      "Session > Tool calls"
+    ],
+    "top_missing": [
+      "Quantitative Spike/Improving/Stable threshold rules",
+      "Synchronized non-overlapping baselines across 90d/180d",
+      "Eligible-vs-labelled coverage and rubric version timeline in Jev classifier",
+      "Per-turn prompt-classifier labels in Session User signals",
+      "N/A handling instead of literal 0.0 s model latency"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 7,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 1.71,
+          "min": 1,
+          "max": 2,
+          "n": 7
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.43,
+          "min": 0,
+          "max": 3,
+          "n": 7
+        },
+        "r3_task_fit": {
+          "mean": 2.14,
+          "min": 2,
+          "max": 3,
+          "n": 7
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 1,
+        "r3_task_fit": 2,
+        "takeaway": "Overview surfaces Spike/Improving/Stable badges and low-sample diamond markers, but switching to 90d and 180d silently mixes time horizons across adjacent KPI cards and leaks raw table names without disclosing statistical trend thresholds",
+        "biggest_gap": "No transparent definition of Spike/Improving/Stable thresholds or per-card horizon scope when 90d/180d is active"
+      },
+      "utilities": {
+        "anchor": 1,
+        "confusing": 2,
+        "helpful": 3,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Glossary",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Glossary",
+        "url": "/glossary?range=180&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 3,
+        "r3_task_fit": 2,
+        "takeaway": "Well-organized signal registry with per-harness alignment badges that immediately surface instrumentation gaps, though canonical formulas are high-level prose rather than quantitative definitions",
+        "biggest_gap": "Canonical formula for Longitudinal theme trends omits exact statistical thresholds and minimum sample gates"
+      },
+      "utilities": {
+        "anchor": 1,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Friction",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.33,
+          "min": 0,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 2.67,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Friction",
+        "url": "/friction",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 1,
+        "r3_task_fit": 3,
+        "takeaway": "Friction gives strong drill-down into labelled follow-ups and exposes low coverage (25.7% at 14d vs 52.2% at 180d), but 180d produces a glaring contradiction where a Spike badge sits directly above a -0.4 pp rate against an overlapping Prior 42d baseline",
+        "biggest_gap": "Unreconciled prompt denominators (417 vs 420 vs 433) and a 14d-pinned Spike badge conflicting with 180d headline deltas"
+      },
+      "utilities": {
+        "anchor": 2,
+        "confusing": 1
+      }
+    },
+    {
+      "page": "Pipeline",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Pipeline",
+        "url": "/pipeline?range=90&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Strong diagnostic hub exposing Hook-OTel gaps, source parity mismatches, and rubric version mix (2 versions, 2 legacy rows out of 14.5K), though Jev classifier mixes population vs firing rates and omits eligible-task labelling coverage",
+        "biggest_gap": "No eligible-vs-labelled coverage rate, rubric version timeline, or judge-model metadata in the Jev classifier audit"
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Session",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 1.67,
+          "min": 0,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.33,
+          "min": 0,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 1.67,
+          "min": 0,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Session",
+        "url": "/session?range=14&bucket_class=code_generation&harness=antigravity-cli&session=a324697b-277f-4e13-9f96-bfa320d1da37&from=%2Ffriction",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 1,
+        "r3_task_fit": 2,
+        "takeaway": "Turn trajectory and Token composition are clear and well-annotated, but User signals is a dead end for inspecting prompt-classifier labels on a friction-flagged session, and Usage & models renders missing model latency as 0.0 s",
+        "biggest_gap": "No per-turn prompt-classifier label inspection under User signals and unrecorded model call durations rendered as literal 0.0 s"
+      },
+      "utilities": {
+        "anchor": 1,
+        "dead_end": 1,
+        "helpful": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Friction",
+      "area": "180d horizon banner, Expanded KPI strip, and Daily correction rates",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Synchronized trend badge and non-overlapping baseline when 180d is selected, plus a warning that labelled coverage fell from 52.2% (180d) to 25.7% (14d)"
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Expanded KPI strip and Daily correction rates (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Reconciliation of 417 vs 420 vs 433 prompt denominators and a warning when a Spike badge or Peak callout rests on 25.7% coverage and low-sample days"
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Handoffs & tasks tab (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Glossary",
+      "area": "Longitudinal theme trends expanded row",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Quantitative threshold rules (minimum n, effect-size or variance gate) for Spike, Worsening, Improving, Stable, and Resolved"
+      ]
+    },
+    {
+      "page": "Glossary",
+      "area": "Signal definitions table",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Overview",
+      "area": "180d horizon banner, Summary strip, and Failure trends",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Plain-language table names instead of internal identifiers and accurate scoping labels explaining which KPI cards are capped at 90d vs pinned to 14d"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Assistant corrections daily chart and How to read popover (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Threshold formulas or confidence/significance rules defining Spike, Improving, Stable, and Resolved"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Daily trajectories (180d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "Suppression or annotation of low-sample (<20) peaks in summary headers and an explanation of actual data start date vs selected 180d window"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Expanded KPI summary strip (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Prior-period sample size, per-project n beside Best/Worst rates, and explanation of why prompt sample (417) is far smaller than task sample (1,630)"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends table (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Explicit statistical thresholds for Spike/Improving/Stable and prior-period denominators visible in the table"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Summary strip and Failure trends (90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Clear per-card window scope indicator or synchronized 90d baseline instead of silently mixing 14d and 90d cards in one strip"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Summary strip and Portfolio map (14d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Visible deltas, denominators, and statistical thresholds on the collapsed Spike/Improving cards and Low history definition"
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Expanded KPI strip and Per-harness health matrix (90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Explanation of why Scheduled refresh is flagged Inspect and plain-language label for Jev classifier (e.g. Prompt classifier)"
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Jev classifier tab (90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Eligible-vs-labelled prompt coverage percentage, rubric version IDs/cutover timestamps, judge model identity, and separation of population rate from positive firing rate"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Expanded KPI strip and Usage & models tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Distinct Not recorded/N/A state instead of literal 0.0 s median model duration and blank TTFT, plus reconciliation of 153 usage events vs 157 model calls and Friction/critical 2 vs 0/20 assistant friction"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Session header and Turn trajectory timeline",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Breadcrumb reflecting originating Friction context instead of Overview / Session"
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "User signals tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 0.0,
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "dead_end": 1
+      },
+      "missing": [
+        "Raw prompt-classifier labels (correction/sentiment/handoff intent/confidence) per turn or an explicit explanation distinguishing User signals from prompt labels"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Friction",
+      "area": "Handoffs & tasks tab (14d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Glossary",
+      "area": "Signal definitions table",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends table (14d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Jev classifier tab (90d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Expanded KPI strip and Daily correction rates (14d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 1.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Session header and Turn trajectory timeline",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Summary strip and Portfolio map (14d)",
+      "missing": "Visible deltas, denominators, and statistical thresholds on the collapsed Spike/Improving cards and Low history definition"
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Expanded KPI summary strip (14d)",
+      "missing": "Prior-period sample size, per-project n beside Best/Worst rates, and explanation of why prompt sample (417) is far smaller than task sample (1,630)"
+    },
+    {
+      "step": 3,
+      "page": "Overview",
+      "area": "Failure trends table (14d)",
+      "missing": "Explicit statistical thresholds for Spike/Improving/Stable and prior-period denominators visible in the table"
+    },
+    {
+      "step": 4,
+      "page": "Overview",
+      "area": "Assistant corrections daily chart and How to read popover (14d)",
+      "missing": "Threshold formulas or confidence/significance rules defining Spike, Improving, Stable, and Resolved"
+    },
+    {
+      "step": 5,
+      "page": "Overview",
+      "area": "Summary strip and Failure trends (90d)",
+      "missing": "Clear per-card window scope indicator or synchronized 90d baseline instead of silently mixing 14d and 90d cards in one strip"
+    },
+    {
+      "step": 6,
+      "page": "Overview",
+      "area": "180d horizon banner, Summary strip, and Failure trends",
+      "missing": "Plain-language table names instead of internal identifiers and accurate scoping labels explaining which KPI cards are capped at 90d vs pinned to 14d"
+    },
+    {
+      "step": 7,
+      "page": "Overview",
+      "area": "Daily trajectories (180d)",
+      "missing": "Suppression or annotation of low-sample (<20) peaks in summary headers and an explanation of actual data start date vs selected 180d window"
+    },
+    {
+      "step": 9,
+      "page": "Glossary",
+      "area": "Longitudinal theme trends expanded row",
+      "missing": "Quantitative threshold rules (minimum n, effect-size or variance gate) for Spike, Worsening, Improving, Stable, and Resolved"
+    },
+    {
+      "step": 10,
+      "page": "Friction",
+      "area": "Expanded KPI strip and Daily correction rates (14d)",
+      "missing": "Reconciliation of 417 vs 420 vs 433 prompt denominators and a warning when a Spike badge or Peak callout rests on 25.7% coverage and low-sample days"
+    },
+    {
+      "step": 11,
+      "page": "Friction",
+      "area": "180d horizon banner, Expanded KPI strip, and Daily correction rates",
+      "missing": "Synchronized trend badge and non-overlapping baseline when 180d is selected, plus a warning that labelled coverage fell from 52.2% (180d) to 25.7% (14d)"
+    },
+    {
+      "step": 13,
+      "page": "Pipeline",
+      "area": "Expanded KPI strip and Per-harness health matrix (90d)",
+      "missing": "Explanation of why Scheduled refresh is flagged Inspect and plain-language label for Jev classifier (e.g. Prompt classifier)"
+    },
+    {
+      "step": 14,
+      "page": "Pipeline",
+      "area": "Jev classifier tab (90d)",
+      "missing": "Eligible-vs-labelled prompt coverage percentage, rubric version IDs/cutover timestamps, judge model identity, and separation of population rate from positive firing rate"
+    },
+    {
+      "step": 15,
+      "page": "Session",
+      "area": "Session header and Turn trajectory timeline",
+      "missing": "Breadcrumb reflecting originating Friction context instead of Overview / Session"
+    },
+    {
+      "step": 16,
+      "page": "Session",
+      "area": "User signals tab",
+      "missing": "Raw prompt-classifier labels (correction/sentiment/handoff intent/confidence) per turn or an explicit explanation distinguishing User signals from prompt labels"
+    },
+    {
+      "step": 17,
+      "page": "Session",
+      "area": "Expanded KPI strip and Usage & models tab",
+      "missing": "Distinct Not recorded/N/A state instead of literal 0.0 s median model duration and blank TTFT, plus reconciliation of 153 usage events vs 157 model calls and Friction/critical 2 vs 0/20 assistant friction"
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 5,
+      "page": "Overview",
+      "area": "Summary strip and Failure trends (90d)",
+      "r1": 1,
+      "r2": 0,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Selecting 90d updated Top cost driver (2.1B -> 23.5B tokens, 142 -> 963 tasks) while Cards 1-3 (Assistant corrections 14.9%/417 prompts, Cache cliffs 8.6%/1,630 tasks, Environment failures 17.4 pp) and the entire Failure trends table remained frozen on 14d vs prior 42d with no badge warning on the cards"
+    },
+    {
+      "step": 6,
+      "page": "Overview",
+      "area": "180d horizon banner, Summary strip, and Failure trends",
+      "r1": 1,
+      "r2": 0,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "A 180d notice appears disclosing a 90-day snapshot horizon (2026-09-11 onward) using raw internal table names (cost_by_work_type, cost_drivers) while claiming rollup KPIs and daily trends cover the full selected range; however, Card 4 (Top cost driver) stayed identical to 90d (23.5B tokens, 963 tasks) and Cards 1-3 plus Failure trends stayed frozen at 14d vs prior 42d"
+    },
+    {
+      "step": 7,
+      "page": "Overview",
+      "area": "Daily trajectories (180d)",
+      "r1": 2,
+      "r2": 1,
+      "r3": 2,
+      "utility": "neutral",
+      "observation": "The x-axis spans 06-13 to 12-10, but no data exists before Aug 24 (leaving ~40% of the chart blank); header callouts highlight Peak 50.0% (Aug 24) and Peak 100.0% (Aug 28) even though both are hollow Low sample (< 20) diamonds, Verified after edit is nearly all low-sample points oscillating 0%-100%, and the reference line remains Prior 42d avg"
+    },
+    {
+      "step": 10,
+      "page": "Friction",
+      "area": "Expanded KPI strip and Daily correction rates (14d)",
+      "r1": 2,
+      "r2": 1,
+      "r3": 3,
+      "utility": "anchor",
+      "observation": "Denominators drift across views and even within one card: Overview reported 14.9% on 417 prompts, while Friction reports 14.8% (62/420) and Attribution shows 29/433 and 31/433; prompt-classifier coverage is only 25.7% (420/1,634 tasks), Proactive gaps jumped +7.7 pp (4.5% -> 12.1%), and the 14d chart's Peak 45.5% (Dec 3) is a hollow Low sample (< 20 prompts) diamond followed by a multi-day No labelled prompts gap"
+    },
+    {
+      "step": 11,
+      "page": "Friction",
+      "area": "180d horizon banner, Expanded KPI strip, and Daily correction rates",
+      "r1": 1,
+      "r2": 0,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Severe statistical contradiction: Card 1 displays a Spike badge directly over 11.2% vs Prior 42d 11.6% (-0.4 pp, 281/2,509 prompts) because the Spike badge stays pinned to 14d while the headline rate shifts to 180d and overlaps its own Prior 42d baseline; labelled data only begins ~09-30 leaving >60% of the 180d chart blank, coverage rises to 52.2% (vs 25.7% in 14d), Explicit assistant206/2,522 collides visually, and the 180d banner exposes five internal table names"
+    },
+    {
+      "step": 16,
+      "page": "Session",
+      "area": "User signals tab",
+      "r1": 0,
+      "r2": 0,
+      "r3": 0,
+      "utility": "dead_end",
+      "observation": "Despite drilling in from Recent friction tasks with a Friction badge on Turn outcomes and two Corrected/steered/frustrated turns (T19, T20) on the timeline, the User signals tab displays No user signals recorded for this session (0 user signals) with no explanation of whether prompt-classifier labels live elsewhere or why zero signals appear"
+    },
+    {
+      "step": 17,
+      "page": "Session",
+      "area": "Expanded KPI strip and Usage & models tab",
+      "r1": 2,
+      "r2": 1,
+      "r3": 2,
+      "utility": "helpful",
+      "observation": "Token composition clearly distinguishes Share of total vs Basis (97.3% of input, 153 events), but Model calls by outcome reports 157 calls with a literal 0.0 s Median duration and a blank Median TTFT cell (suggesting unrecorded latency rendered as zero); expanded summary cards also show Friction/critical 2 (10%) alongside Assistant friction 0/20 labelled and User signals 0 events without reconciling the difference"
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Themes",
+      "Verification",
+      "Instruction",
+      "Tools",
+      "Context",
+      "Cost",
+      "Coverage grid"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Glossary",
+        "tab": "Core concepts"
+      },
+      {
+        "page": "Glossary",
+        "tab": "Excluded signals"
+      },
+      {
+        "page": "Friction",
+        "tab": "Attribution & regimes"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Daily ingest"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Telemetry lookup"
+      },
+      {
+        "page": "Session",
+        "tab": "Tool calls"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Summary strip and Portfolio map (14d)",
+      "action": "land",
+      "intent": "Inspect the default 14d overview to see what trend badges, baselines, and sample-size metadata are shown upfront",
+      "observation": "Top summary cards show Spike on Assistant corrections and Improving on Cache cliffs with no numbers or sample sizes until expanded; baseline note reads 14d vs prior 42d, and most scatter points are hollow Low history circles without explaining the threshold",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Visible deltas, denominators, and statistical thresholds on the collapsed Spike/Improving cards and Low history definition",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Expanded KPI summary strip (14d)",
+      "action": "expand",
+      "intent": "Inspect underlying rates, prior comparisons, and sample sizes backing the Spike and Improving badges",
+      "observation": "Assistant corrections shows 14.9% vs 11.6% prior (+3.3 pp) on 417 prompts, while Cache cliffs shows 8.6% vs 25.9% (-17.3 pp) on 1,630 tasks; prior sample sizes, per-project denominators for Best/Worst (e.g. agent-rails 0.0%), and Spike threshold criteria are absent",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Prior-period sample size, per-project n beside Best/Worst rates, and explanation of why prompt sample (417) is far smaller than task sample (1,630)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/overview?tab=failures",
+      "page": "Overview",
+      "area": "Failure trends table (14d)",
+      "action": "click",
+      "intent": "Inspect all theme trend badges, rates, and denominators in Failure trends at 14d",
+      "observation": "Table lists Spike (Assistant corrections +3.3 pp on 417 prompts), Stable (Ignored instructions +0.2 pp on 417 prompts, Abandoned red checks -0.4 pp on 1,630 tasks), and Improving (Cache cliffs -17.3 pp, Environment failures -13.6 pp, Gate bypasses -1.7 pp on 1,630 tasks); legend notes Low sample (< 20) and dotted underlines suggest extra metadata, plus two info icons",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Explicit statistical thresholds for Spike/Improving/Stable and prior-period denominators visible in the table",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/overview?tab=failures",
+      "page": "Overview",
+      "area": "Assistant corrections daily chart and How to read popover (14d)",
+      "action": "expand",
+      "intent": "Inspect daily volatility under Assistant corrections and check whether How to read explains trend badge thresholds",
+      "observation": "The 56-day daily chart shows wide swings (0% to >35%), multiple Low sample (< 20) diamonds, and idle bridges, making a +3.3 pp shift look noisy; How to read explains the 14d vs 42d visual encoding and hover counts, but does not disclose the statistical thresholds for Spike, Improving, or Stable",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Threshold formulas or confidence/significance rules defining Spike, Improving, Stable, and Resolved",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/overview?range=90&bucket_class=code_generation",
+      "page": "Overview",
+      "area": "Summary strip and Failure trends (90d)",
+      "action": "filter",
+      "intent": "Switch from 14d to 90d to test whether trend badges, baselines, and sample sizes update across a longer horizon",
+      "observation": "Selecting 90d updated Top cost driver (2.1B -> 23.5B tokens, 142 -> 963 tasks) while Cards 1-3 (Assistant corrections 14.9%/417 prompts, Cache cliffs 8.6%/1,630 tasks, Environment failures 17.4 pp) and the entire Failure trends table remained frozen on 14d vs prior 42d with no badge warning on the cards",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Clear per-card window scope indicator or synchronized 90d baseline instead of silently mixing 14d and 90d cards in one strip",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/overview?range=180&bucket_class=code_generation",
+      "page": "Overview",
+      "area": "180d horizon banner, Summary strip, and Failure trends",
+      "action": "filter",
+      "intent": "Test the 180d transition to verify whether metrics expand cleanly past 90d or surface a horizon cutoff",
+      "observation": "A 180d notice appears disclosing a 90-day snapshot horizon (2026-09-11 onward) using raw internal table names (cost_by_work_type, cost_drivers) while claiming rollup KPIs and daily trends cover the full selected range; however, Card 4 (Top cost driver) stayed identical to 90d (23.5B tokens, 963 tasks) and Cards 1-3 plus Failure trends stayed frozen at 14d vs prior 42d",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Plain-language table names instead of internal identifiers and accurate scoping labels explaining which KPI cards are capped at 90d vs pinned to 14d",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/overview?range=180&bucket_class=code_generation&tab=daily",
+      "page": "Overview",
+      "area": "Daily trajectories (180d)",
+      "action": "click",
+      "intent": "Verify whether daily trajectories truly span 180d and inspect sample-size stability over the longer horizon",
+      "observation": "The x-axis spans 06-13 to 12-10, but no data exists before Aug 24 (leaving ~40% of the chart blank); header callouts highlight Peak 50.0% (Aug 24) and Peak 100.0% (Aug 28) even though both are hollow Low sample (< 20) diamonds, Verified after edit is nearly all low-sample points oscillating 0%-100%, and the reference line remains Prior 42d avg",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "neutral",
+      "missing": "Suppression or annotation of low-sample (<20) peaks in summary headers and an explanation of actual data start date vs selected 180d window",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/glossary?range=180&bucket_class=code_generation",
+      "page": "Glossary",
+      "area": "Signal definitions table",
+      "action": "navigate",
+      "intent": "Look up the statistical definitions for trend badges and prompt-classified friction signals",
+      "observation": "Glossary lists 87 signals with cross-harness alignment badges; the top row is Longitudinal theme trends (14d vs prior 42d trend state by theme) with an expandable details toggle, and Ignored instruction corrections shows partial alignment (3 aligned, 2 differ, 1 not emitted)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Signal definitions",
+        "Core concepts",
+        "Excluded signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/glossary?range=180&bucket_class=code_generation",
+      "page": "Glossary",
+      "area": "Longitudinal theme trends expanded row",
+      "action": "expand",
+      "intent": "Read the canonical formula for Longitudinal theme trends to find the numerical thresholds for Spike, Improving, and Stable",
+      "observation": "Canonical formula only states Calendar-day and active-day trend classification (Resolved, Improving, Stable, Worsening, Spike, Insufficient history) from daily anchor rollups over clean interactive tasks, omitting any numerical delta cutoffs, sample-size floors, or significance tests",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "Quantitative threshold rules (minimum n, effect-size or variance gate) for Spike, Worsening, Improving, Stable, and Resolved",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/friction?range=14&bucket_class=code_generation",
+      "page": "Friction",
+      "area": "Expanded KPI strip and Daily correction rates (14d)",
+      "action": "navigate",
+      "intent": "Audit prompt-classified friction metrics, denominators, coverage, and daily volatility at 14d",
+      "observation": "Denominators drift across views and even within one card: Overview reported 14.9% on 417 prompts, while Friction reports 14.8% (62/420) and Attribution shows 29/433 and 31/433; prompt-classifier coverage is only 25.7% (420/1,634 tasks), Proactive gaps jumped +7.7 pp (4.5% -> 12.1%), and the 14d chart's Peak 45.5% (Dec 3) is a hollow Low sample (< 20 prompts) diamond followed by a multi-day No labelled prompts gap",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Reconciliation of 417 vs 420 vs 433 prompt denominators and a warning when a Spike badge or Peak callout rests on 25.7% coverage and low-sample days",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Trends & signals",
+        "Attribution & regimes",
+        "Handoffs & tasks"
+      ],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/friction?range=180&bucket_class=code_generation",
+      "page": "Friction",
+      "area": "180d horizon banner, Expanded KPI strip, and Daily correction rates",
+      "action": "filter",
+      "intent": "Audit prompt-classified friction metrics and trend badges at 180d",
+      "observation": "Severe statistical contradiction: Card 1 displays a Spike badge directly over 11.2% vs Prior 42d 11.6% (-0.4 pp, 281/2,509 prompts) because the Spike badge stays pinned to 14d while the headline rate shifts to 180d and overlaps its own Prior 42d baseline; labelled data only begins ~09-30 leaving >60% of the 180d chart blank, coverage rises to 52.2% (vs 25.7% in 14d), Explicit assistant206/2,522 collides visually, and the 180d banner exposes five internal table names",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Synchronized trend badge and non-overlapping baseline when 180d is selected, plus a warning that labelled coverage fell from 52.2% (180d) to 25.7% (14d)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/friction?range=14&bucket_class=code_generation&tab=handoffs",
+      "page": "Friction",
+      "area": "Handoffs & tasks tab (14d)",
+      "action": "click",
+      "intent": "Inspect prompt-classified handoff intent breakdown and locate a recent friction session for raw spot-checking",
+      "observation": "Follow-up handoffs cleanly reconciles its denominator (404 of 420 labelled follow-ups classified by handoff intent), flags low-sample Abort or pivot (2/5) with a diamond and muted bar, and surfaces Recent friction tasks below with Inspect session links (e.g. a324697b)",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/pipeline?range=90&bucket_class=code_generation",
+      "page": "Pipeline",
+      "area": "Expanded KPI strip and Per-harness health matrix (90d)",
+      "action": "navigate",
+      "intent": "Inspect pipeline data quality and locate the prompt-classifier health and rubric audit view",
+      "observation": "Pipeline clearly discloses its 90d scope (2026-09-11..12-10 UTC) and project-unfiltered state, flagging real data-quality gaps (Antigravity CLI source parity mismatch, Claude Code 16.6% Hook-OTel parity, 387.6K sanitization alerts), though Scheduled refresh shows a red Inspect badge despite 22/22 loaders on schedule and 0 s lag; the classifier tab is labelled with unexplained jargon (Jev classifier)",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Explanation of why Scheduled refresh is flagged Inspect and plain-language label for Jev classifier (e.g. Prompt classifier)",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Health checks",
+        "Jev classifier",
+        "Daily ingest",
+        "Telemetry lookup"
+      ],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/pipeline?range=90&bucket_class=code_generation&tab=jev",
+      "page": "Pipeline",
+      "area": "Jev classifier tab (90d)",
+      "action": "click",
+      "intent": "Audit prompt-classifier coverage, judgment distributions, and rubric version stability",
+      "observation": "Jev judgment breakdown shows 11 prompt judgments across 14.5K prompts (1,435 corrections) but conflates population rates (Complexity 57.1%, Rework severity 33.8%) with binary positive firing rates (Correction 9.9%, Proactive gap 17.4%) on a single sorted bar scale; Failure and rubric audit flags 2 versions (mixed window) and 100% modern (2 legacy) with 0 failed rows, but omits version IDs, cutover dates, judge model metadata, and eligible-vs-labelled coverage rate",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Eligible-vs-labelled prompt coverage percentage, rubric version IDs/cutover timestamps, judge model identity, and separation of population rate from positive firing rate",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/session?range=14&bucket_class=code_generation&harness=antigravity-cli&session=a324697b-277f-4e13-9f96-bfa320d1da37&from=%2Ffriction",
+      "page": "Session",
+      "area": "Session header and Turn trajectory timeline",
+      "action": "navigate",
+      "intent": "Open a real friction session to locate its friction turns and tabs for raw User signals and Usage & models",
+      "observation": "Session header clearly identifies harness (Antigravity CLI), project (enaible-analyzers), and 21 turns with T19 and T20 marked as Corrected/steered/frustrated; top nav and breadcrumb highlight Overview / Session even though navigation came from Friction (though Back -> returns to Friction), and tabs expose Turn trajectory, Usage & models, Tool calls, and User signals",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Breadcrumb reflecting originating Friction context instead of Overview / Session",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/session?range=14&bucket_class=code_generation&harness=antigravity-cli&session=a324697b-277f-4e13-9f96-bfa320d1da37&from=%2Ffriction&tab=signals",
+      "page": "Session",
+      "area": "User signals tab",
+      "action": "click",
+      "intent": "Spot-check raw prompt-classifier labels and user signals behind the Friction turns (T19, T20) in this session",
+      "observation": "Despite drilling in from Recent friction tasks with a Friction badge on Turn outcomes and two Corrected/steered/frustrated turns (T19, T20) on the timeline, the User signals tab displays No user signals recorded for this session (0 user signals) with no explanation of whether prompt-classifier labels live elsewhere or why zero signals appear",
+      "r1_comprehension": 0,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 0,
+      "utility": "dead_end",
+      "missing": "Raw prompt-classifier labels (correction/sentiment/handoff intent/confidence) per turn or an explicit explanation distinguishing User signals from prompt labels",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-16.png"
+    },
+    {
+      "step": 17,
+      "url": "/session?range=14&bucket_class=code_generation&harness=antigravity-cli&session=a324697b-277f-4e13-9f96-bfa320d1da37&from=%2Ffriction&tab=usage",
+      "page": "Session",
+      "area": "Expanded KPI strip and Usage & models tab",
+      "action": "click",
+      "intent": "Spot-check raw token composition, model calls, and session-level friction counts in Usage & models",
+      "observation": "Token composition clearly distinguishes Share of total vs Basis (97.3% of input, 153 events), but Model calls by outcome reports 157 calls with a literal 0.0 s Median duration and a blank Median TTFT cell (suggesting unrecorded latency rendered as zero); expanded summary cards also show Friction/critical 2 (10%) alongside Assistant friction 0/20 labelled and User signals 0 events without reconciling the difference",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Distinct Not recorded/N/A state instead of literal 0.0 s median model duration and blank TTFT, plus reconciliation of 153 usage events vs 157 model calls and Friction/critical 2 vs 0/20 assistant friction",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/chloe-r2/step-17.png"
+    }
+  ]
+}

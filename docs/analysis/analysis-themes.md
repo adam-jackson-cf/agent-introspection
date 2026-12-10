@@ -1,6 +1,6 @@
 # Analysis Themes
 
-This document defines the structured Stage 2 **Analysis Themes** (`TH-01`–`TH-12`), the Stage 0 project-bucketing prerequisite ([Project Buckets](./project-buckets.md)), and the Stage 3 open exploratory pass.
+This document defines the structured Stage 2 **Analysis Themes** (`TH-01`–`TH-12`), the Stage 0 project-bucketing prerequisite, and the Stage 3 open exploratory pass.
 
 Every theme specifies its exact **Capture and Calculation Method** under the strict execution hierarchy:
 
@@ -8,12 +8,12 @@ Every theme specifies its exact **Capture and Calculation Method** under the str
 
 - **Deterministic Process (Tier 1 — Default):** SQL, Python, AST, and git calculations over [Anchor Events (`AE-01`–`AE-19`)](./anchor-events.md). All counts, rates, durations, rework windows, complexity deltas, time-series trends, changepoints, and cohort stratifications live here.
 - **Statistical ML / Local NLP (Tier 1.5 — Fast, Low-Cost, Auditable):** Sub-millisecond local NLP (TF-IDF/MinHash error-signature clustering, calibrated lightweight pre-triage classifiers) and strict timestamp-bounded statistical/tabular ML (`PCA Q + MEWMA` multivariate drift, per-repo change-level codebase-health risk scoring over `AE-15`/`AE-16`/`AE-10`, and shadow-mode `A1+A2` macro budget advisories). Any predictive model must run in shadow mode with zero future leakage and pass forward calibration before influencing autonomy.
-- **Jev Action (Tier 2 — Bounded Semantic Classification):** Pinned single-unit Jev primitives (`noul`, `choice`, `score` per [`docs/analysis/jev-v2-rubric.md`](./jev-v2-rubric.md)) used **only** when a single bounded text unit (a user prompt, a comment line, an error snippet, or a rule bullet) requires semantic judgment that regex, AST, or high-confidence local NLP cannot capture reliably. Explicitly marked `None` where earlier tiers suffice.
+- **Jev Action (Tier 2 — Bounded Semantic Classification):** Pinned single-unit Jev primitives (`noul`, `choice`, `score` in `src/agent_introspection/classify.py`) used **only** when a single bounded text unit (a user prompt, a comment line, an error snippet, or a rule bullet) requires semantic judgment that regex, AST, or high-confidence local NLP cannot capture reliably. Explicitly marked `None` where earlier tiers suffice.
 - **LLM (Tier 3 — Cross-Anchor Synthesis Only):** Reasoning model operating strictly on deterministic tables, statistical/NLP outputs, Jev-scored distributions, and targeted anchor slices to explain root causes, compare across matched project buckets, and draft concrete fixes. Never used to count rows or label bulk telemetry.
 
 ## End-to-End Study Structure
 
-1. **Stage 0 — Project Bucketing and Baseline Profiling:** Partition telemetry into canonical `project_bucket`s ([Project Buckets](./project-buckets.md)), attach point-in-time repo baselines (`AE-18`), exclude synthetic evals/bots/scratch from interactive engineering cohorts, and choose target buckets and expectations.
+1. **Stage 0 — Project Bucketing and Baseline Profiling:** Partition telemetry into canonical `project_bucket`s, attach point-in-time repo baselines (`AE-18`), exclude synthetic evals/bots/scratch from interactive engineering cohorts, and choose target buckets and expectations.
 2. **Stage 1 — Deterministic Anchor Capture:** Extract neutral factual records across [`AE-01`–`AE-19`](./anchor-events.md) tagged with `project_bucket`, universal temporal/execution keys, and longitudinal trend/regime-change markers (`AE-19`).
 3. **Stage 2 — Thematic Investigation (This Document):** Evaluate `TH-01`–`TH-12` **within each selected `project_bucket` first**—applying the mandatory **Longitudinal Trend and Priority Gate** below—then compare across buckets sharing the same `bucket_class` and baseline tier before proposing interventions.
 4. **Stage 3 — Open Exploratory Discovery Mining (Final Pass):** After exhausting `TH-01`–`TH-12`, mine the cleaned anchor store unconstrained to find additional supporting/disconfirming evidence or candidate new anchors (`AE-20+`) and themes (`TH-13+`).
@@ -259,7 +259,7 @@ Frequency alone is insufficient: a high 3-month count can represent a problem al
     1. Run automated parity audit queries over `AE-17`: `host.name` fill rate per harness/table, hook-events vs. OTel session anti-join, `output_length` truncation/null rates, root vs. trace USD coverage ratio (`AE-09`), and `prompt_labels` version/outage/head-disagreement checks (`AE-03`).
     2. Aggregate every sidecar LLM judge span/log (`Advisor:*`, `judgment *`, `codex.guardian_probe_comparison`) for total calls, total wall hours, total USD, and non-noop fire/advice rate.
   - **Jev Action:**
-    - `None` (meta-auditing Jev itself via deterministic disagreement/version checks and offline blinded human evals per [`jev-v2-rubric.md`](./jev-v2-rubric.md)).
+    - `None` (meta-auditing Jev itself via deterministic disagreement/version checks and offline blinded human evals over `src/agent_introspection/classify.py`).
   - **LLM:**
     - Prioritize P0/P1 telemetry pipeline fixes, schema repairs, and sidecar-judge retirements so downstream studies start from trustworthy data.
 - **Additional inputs / prerequisites:** Run `agent-introspection probe run` to populate `introspection.probe_runs` for confounder-free longitudinal baselines.

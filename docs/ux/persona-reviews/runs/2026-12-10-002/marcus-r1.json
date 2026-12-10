@@ -1,0 +1,1199 @@
+{
+  "schema_version": 1,
+  "persona": "marcus",
+  "run_id": "r1",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/382ca9c9-7698-4c50-9f73-bbf073bf6394/.system_generated/logs/transcript.jsonl",
+  "step_count": 16,
+  "pages_visited": 3,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.25,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.31,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.44,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "marcus",
+    "task_outcome": "completed",
+    "summary": "Identified top context-burning targets (AGENTS.md, UserPromptSubmit hook, testing-approach skill/reference, Oh-My-Pi skill://codegraph & git-tool references), compared 90d compliance per load across repos (agent-rails & enaible best; game-system, skills, oh-my-pi-config, raidar, scout worst) and harnesses (Claude Code 1.5% ignored at 2.2 loads/task vs Oh-My-Pi 2.1% ignored at 7.4 loads/task and 15x compaction rate; Codex exec N/A), and named concrete config improvements \u2014 though major data contradictions (oh-my-pi-config 33.0% vs 2.1% ignored; Codex exec 0 root-task loads vs 1,319 on By harness) undermine full trust",
+    "top_anchors": [
+      "Instruction > Projects tab (90d)",
+      "Instruction > Load mix & targets",
+      "Instruction > Expanded summary cards (harness-filtered)"
+    ],
+    "unused_or_skipped": [
+      "Verification",
+      "Tools",
+      "Models",
+      "Context",
+      "Friction",
+      "Cost",
+      "Health",
+      "Overview tabs (Failure trends, Cost & drag, Daily trajectories)"
+    ],
+    "top_missing": [
+      "Reconcile data contradictions (project-filtered vs Projects table; Codex exec 0 root-task loads vs 1,319 raw loads); add compliance rate per target and per harness side-by-side; show owning repo on expanded target rows; show KPI numbers on summary cards without needing to expand; exclude <20-prompt outliers from distorting chart/bar y-axes; pre-filter Glossary when opened from a theme page"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Good portfolio health landing view and surfaces Instructions as a pillar below the fold with a clickable drill-down, plus shows repo-level correction rates",
+        "biggest_gap": "Instructions/skills aren't discoverable above the fold (only generic \"Themes\" nav) and the Project vs median section only shows one repo at a time rather than letting me compare instruction compliance across repos immediately"
+      },
+      "utilities": {
+        "helpful": 1,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Instruction",
+      "step_count": 13,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.31,
+          "min": 1,
+          "max": 3,
+          "n": 13
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.31,
+          "min": 1,
+          "max": 3,
+          "n": 13
+        },
+        "r3_task_fit": {
+          "mean": 2.54,
+          "min": 1,
+          "max": 3,
+          "n": 13
+        }
+      },
+      "whole_page_summary": {
+        "page": "Instruction",
+        "url": "/instruction",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Strongest page for auditing AGENTS.md/skill loads and comparing repos and harnesses; surfaced concrete context-burn culprits (Oh-My-Pi reference docs, UserPromptSubmit hook, testing-approach skill, game-system, skills, oh-my-pi-config) and proved heavy loads correlate with higher compactions and worse compliance",
+        "biggest_gap": "Major unexplained contradiction when filtering to oh-my-pi-config (33.0% ignored / 2,188 prompts vs 2.1% / 673 prompts on Projects tab) and Codex exec (0 root-task loads vs 1,319 on By harness); no compliance column per target or per harness in tables; low-sample outliers distort bar/chart scales; KPI numbers hidden behind collapsed summary chevron by default"
+      },
+      "utilities": {
+        "anchor": 7,
+        "confusing": 2,
+        "helpful": 4
+      }
+    },
+    {
+      "page": "Glossary",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Glossary",
+        "url": "/glossary",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Transparently flags harness instrumentation alignment (e.g., all 6 harnesses differ on Instruction and skill loads, and 1 is N/A on Ignored instruction corrections) and gives terse formula summaries",
+        "biggest_gap": "Navigating from Instruction via \"Open Glossary ->\" does not pre-filter Glossary to Instruction signals, and key definitions require further clicks into row details/Lineage or Core concepts"
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Glossary",
+      "area": "Signal definitions",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Opening Glossary from the Instruction page should pre-filter to Instruction signals; top summary cards are again collapsed by default; formula summaries are very terse (one-liners) until expanded"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Compliance & activity (filtered to agent-introspection)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Top KPI cards show labels and badges without actual numbers until expanded; unclear what \"labelled prompts\" (3/135), \"root-task loads\", and \"inferred compaction\" mean without checking a tooltip or Glossary"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Expanded summary cards & Compliance & activity (all 36 projects)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Summary numbers and Best/Worst callouts are hidden behind a collapsed chevron by default; unit mismatch between \"8 / 420 prompts\" and \"420 of 1,634 tasks\"; most days in 14d are low-sample (<20 prompts) with a 3-day unlabelled gap (Dec 6-8)"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Claude Code, 90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Single low-sample day flattens the 90d trend chart y-axis; baseline caption (\"Trailing 14d vs. prior 42d\") contradicts the active 90d selector; had to navigate via popover and lose my Projects tab just to inspect one harness"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Codex exec, 90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Complete contradiction between By harness (1,319 loads, 2.3M chars for Codex exec) and the harness-filtered root-task summary (0 loads, 0 tasks) with no explanation (e.g., if Codex exec runs are subagents or unattributed); also no warning before selecting Codex exec that compliance is N/A"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Oh-My-Pi, 90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Still had to manually flip the harness filter one by one and remember numbers across tabs instead of having a side-by-side harness compliance table; baseline caption still says \"Trailing 14d vs. prior 42d\" under 90d"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Instruction load mix \u2014 By harness",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Shows load volume and context size per harness, but no compliance rate (ignored instructions % or missed context %) per harness in this table, and Antigravity CLI / Oh-My-Pi have blank context sizes (making cross-harness context-burn comparisons incomplete)"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Load mix & targets tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Unclear at a glance whether Context size (e.g. 453K) is cumulative total or per-load average, whether generic \"AGENTS.md\" aggregates across multiple repos, and no compliance/ignored-rate column tied to specific targets"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Project-filtered summary cards & Load mix & targets (oh-my-pi-config, 90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Massive unexplained data contradiction between the Projects table (2.1% ignored, 673 prompts, 1,056 tasks) and the project-filtered summary cards (33.0% ignored, 2,188 prompts, 2,892 tasks) for the same 90d window; Oh-My-Pi reference docs all lack context char sizes; \"Resolved\" badge on 33% ignored is misleading"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Projects tab (90d window) & expanded skills row",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Low-sample outlier (paperclip, 2 prompts) shouldn't dominate default sort or blow out the visual bar scale (0-75%) for all other repos; expanded project row shows raw counts and compactions plus \"Filter to skills ->\" but not top loaded targets or primary harness"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Labelled only (all 19 labelled projects, 90d)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Even in \"Labelled only\", low-sample repos (<20 prompts, like paperclip with 2 prompts) stay mixed in and distort the Ignored % bar scale; also no direct \"compliance per load\" scatter or harness column per project"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Project instruction compliance",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "In 14d the labelled prompt counts are tiny (3.7% of 27 is just 1 event), so I need a longer window (30d/90d) to verify if the pattern is real; also no column showing context chars/task or top loaded target per repo at a glance"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Scope filter popover",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No side-by-side harness compliance comparison (the By harness tab only shows load volume and context size, not ignored/missed rates); unclear what \"Unattributed: Excluded\" drops from counts"
+      ]
+    },
+    {
+      "page": "Instruction",
+      "area": "Top loaded targets \u2014 expanded target row",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Expanded row omits which project/repo(s) loaded the target (critical for generic paths like AGENTS.md or skills) and shows no compliance/ignored-instruction rate or drill-down to sessions that loaded it"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Project vs median",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Instructions pillar is buried well below the fold on 1440x900; \"2.2% ignored\" is intriguing but doesn't yet explain how \"ignored\" is measured or show portfolio-wide instruction compliance without changing the project dropdown"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No obvious top-level indicator or nav item naming Instructions or Skills; \"Replication gap\" and \"+1\" on agent-introspection are unclear without hovering"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Instruction",
+      "area": "Expanded summary cards & Compliance & activity (all 36 projects)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Instruction",
+      "area": "Load mix & targets tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Instruction",
+      "area": "Projects tab (90d window) & expanded skills row",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Instruction",
+      "area": "Compliance & activity (filtered to agent-introspection)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Oh-My-Pi, 90d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Labelled only (all 19 labelled projects, 90d)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Project instruction compliance",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "missing": "No obvious top-level indicator or nav item naming Instructions or Skills; \"Replication gap\" and \"+1\" on agent-introspection are unclear without hovering"
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Project vs median",
+      "missing": "Instructions pillar is buried well below the fold on 1440x900; \"2.2% ignored\" is intriguing but doesn't yet explain how \"ignored\" is measured or show portfolio-wide instruction compliance without changing the project dropdown"
+    },
+    {
+      "step": 3,
+      "page": "Instruction",
+      "area": "Compliance & activity (filtered to agent-introspection)",
+      "missing": "Top KPI cards show labels and badges without actual numbers until expanded; unclear what \"labelled prompts\" (3/135), \"root-task loads\", and \"inferred compaction\" mean without checking a tooltip or Glossary"
+    },
+    {
+      "step": 4,
+      "page": "Instruction",
+      "area": "Expanded summary cards & Compliance & activity (all 36 projects)",
+      "missing": "Summary numbers and Best/Worst callouts are hidden behind a collapsed chevron by default; unit mismatch between \"8 / 420 prompts\" and \"420 of 1,634 tasks\"; most days in 14d are low-sample (<20 prompts) with a 3-day unlabelled gap (Dec 6-8)"
+    },
+    {
+      "step": 5,
+      "page": "Instruction",
+      "area": "Load mix & targets tab",
+      "missing": "Unclear at a glance whether Context size (e.g. 453K) is cumulative total or per-load average, whether generic \"AGENTS.md\" aggregates across multiple repos, and no compliance/ignored-rate column tied to specific targets"
+    },
+    {
+      "step": 6,
+      "page": "Instruction",
+      "area": "Instruction load mix \u2014 By harness",
+      "missing": "Shows load volume and context size per harness, but no compliance rate (ignored instructions % or missed context %) per harness in this table, and Antigravity CLI / Oh-My-Pi have blank context sizes (making cross-harness context-burn comparisons incomplete)"
+    },
+    {
+      "step": 7,
+      "page": "Instruction",
+      "area": "Top loaded targets \u2014 expanded target row",
+      "missing": "Expanded row omits which project/repo(s) loaded the target (critical for generic paths like AGENTS.md or skills) and shows no compliance/ignored-instruction rate or drill-down to sessions that loaded it"
+    },
+    {
+      "step": 8,
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Project instruction compliance",
+      "missing": "In 14d the labelled prompt counts are tiny (3.7% of 27 is just 1 event), so I need a longer window (30d/90d) to verify if the pattern is real; also no column showing context chars/task or top loaded target per repo at a glance"
+    },
+    {
+      "step": 9,
+      "page": "Instruction",
+      "area": "Projects tab (90d window) & expanded skills row",
+      "missing": "Low-sample outlier (paperclip, 2 prompts) shouldn't dominate default sort or blow out the visual bar scale (0-75%) for all other repos; expanded project row shows raw counts and compactions plus \"Filter to skills ->\" but not top loaded targets or primary harness"
+    },
+    {
+      "step": 10,
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Labelled only (all 19 labelled projects, 90d)",
+      "missing": "Even in \"Labelled only\", low-sample repos (<20 prompts, like paperclip with 2 prompts) stay mixed in and distort the Ignored % bar scale; also no direct \"compliance per load\" scatter or harness column per project"
+    },
+    {
+      "step": 11,
+      "page": "Instruction",
+      "area": "Scope filter popover",
+      "missing": "No side-by-side harness compliance comparison (the By harness tab only shows load volume and context size, not ignored/missed rates); unclear what \"Unattributed: Excluded\" drops from counts"
+    },
+    {
+      "step": 12,
+      "page": "Instruction",
+      "area": "Project-filtered summary cards & Load mix & targets (oh-my-pi-config, 90d)",
+      "missing": "Massive unexplained data contradiction between the Projects table (2.1% ignored, 673 prompts, 1,056 tasks) and the project-filtered summary cards (33.0% ignored, 2,188 prompts, 2,892 tasks) for the same 90d window; Oh-My-Pi reference docs all lack context char sizes; \"Resolved\" badge on 33% ignored is misleading"
+    },
+    {
+      "step": 13,
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Claude Code, 90d)",
+      "missing": "Single low-sample day flattens the 90d trend chart y-axis; baseline caption (\"Trailing 14d vs. prior 42d\") contradicts the active 90d selector; had to navigate via popover and lose my Projects tab just to inspect one harness"
+    },
+    {
+      "step": 14,
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Codex exec, 90d)",
+      "missing": "Complete contradiction between By harness (1,319 loads, 2.3M chars for Codex exec) and the harness-filtered root-task summary (0 loads, 0 tasks) with no explanation (e.g., if Codex exec runs are subagents or unattributed); also no warning before selecting Codex exec that compliance is N/A"
+    },
+    {
+      "step": 15,
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Oh-My-Pi, 90d)",
+      "missing": "Still had to manually flip the harness filter one by one and remember numbers across tabs instead of having a side-by-side harness compliance table; baseline caption still says \"Trailing 14d vs. prior 42d\" under 90d"
+    },
+    {
+      "step": 16,
+      "page": "Glossary",
+      "area": "Signal definitions",
+      "missing": "Opening Glossary from the Instruction page should pre-filter to Instruction signals; top summary cards are again collapsed by default; formula summaries are very terse (one-liners) until expanded"
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 12,
+      "page": "Instruction",
+      "area": "Project-filtered summary cards & Load mix & targets (oh-my-pi-config, 90d)",
+      "r1": 1,
+      "r2": 1,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Load mix & targets clearly pinpoints the exact files: Reference docs are 65.4% (3,767 loads, led by Oh-My-Pi), top targets are AGENTS.md (199 loads, 131.9K), agent/AGENTS.md (150 loads, 114.2K), skill://codegraph/references/query-selection.md (145 loads/142 sessions) & readiness-and-bootstrap.md (143/140), UserPromptSubmit hook (141 loads, 155.8K in only 4 sessions!), and agent/skills/omp-dyna-workflows/SKILL.md (140 loads). HOWEVER, the expanded summary cards wildly contradict the 90d Projects tab I just saw: here oh-my-pi-config shows 33.0% ignored (722/2,188 prompts), 2,892 tasks, and 1.7 loads/task \u2014 whereas the 90d Projects tab showed 2.1% ignored (673 prompts), 1,056 tasks, and 4.4 loads/task! Worse, 33.0% ignored is tagged with a green \"Resolved\" badge just because it fell 3.4 pp from 36.4%."
+    },
+    {
+      "step": 14,
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Codex exec, 90d)",
+      "r1": 1,
+      "r2": 1,
+      "r3": 1,
+      "utility": "confusing",
+      "observation": "Daily compliance rates displays a very helpful notice: \"Not applicable \u2014 Headless one-shot runs have no next prompt.\" That finally clarifies that compliance is derived from follow-up user prompts! However, Instruction loads and Daily loads and compactions show \"0 loads / 0 tasks / No rows for the selected range\" \u2014 even though the By harness tab showed Codex exec had 1,319 loads and 2.3M chars across 586 sessions in just 14d!"
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Themes",
+      "Health",
+      "Verification",
+      "Tools",
+      "Models",
+      "Context",
+      "Friction",
+      "Cost"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Glossary",
+        "tab": "Core concepts"
+      },
+      {
+        "page": "Glossary",
+        "tab": "Excluded signals"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "action": "land",
+      "intent": "Find where AGENTS.md, skills, and instruction compliance are tracked across repos",
+      "observation": "Landed on Overview (14d, Code generation \u00b7 36 projects). Top cards highlight Assistant corrections (Spike), Cache cliffs (twice), and Environment failures. Below is a Portfolio map plotting repos like agent-rails, skills, and agent-introspection by Tool failure rate vs. Corrections, but no mention of instructions or skills loading above the fold.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "neutral",
+      "missing": "No obvious top-level indicator or nav item naming Instructions or Skills; \"Replication gap\" and \"+1\" on agent-introspection are unclear without hovering",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Project vs median",
+      "action": "expand",
+      "intent": "Scroll down Overview to see if there is a per-theme breakdown including instructions or skills",
+      "observation": "Below the Portfolio map sits a \"Project vs median\" radar chart and pillar table for agent-introspection (1,029 tasks). Instructions finally appears as one of 6 pillars (\"2.2% ignored\", score 91, -3 vs median) and links directly to the Instructions page. Also noticed the footnote explaining \"Split dots = overlapping projects\".",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Instructions pillar is buried well below the fold on 1440x900; \"2.2% ignored\" is intriguing but doesn't yet explain how \"ignored\" is measured or show portfolio-wide instruction compliance without changing the project dropdown",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/instruction?range=14&bucket_class=code_generation&project_bucket=agent-introspection",
+      "page": "Instruction",
+      "area": "Compliance & activity (filtered to agent-introspection)",
+      "action": "navigate",
+      "intent": "Open the Instruction theme page to audit instruction/skill loads and compliance",
+      "observation": "Subtitle directly matches my goal (\"Which skills, hooks, and instruction files are loaded, and how often do agents ignore instructions or miss context?\"). Inherited the agent-introspection project filter from Overview. Top 4 summary cards hide numbers behind a collapsed chevron, showing only badges like \"Load mix\" and \"Split events\". Charts show 2.2% ignored instructions (3/135 labelled prompts), 0.0% missed context, 67 root-task loads/day avg (peaking Dec 9 alongside ignored instructions), and 4.0 compactions/day avg.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Top KPI cards show labels and badges without actual numbers until expanded; unclear what \"labelled prompts\" (3/135), \"root-task loads\", and \"inferred compaction\" mean without checking a tooltip or Glossary",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Compliance & activity",
+        "Load mix & targets",
+        "Projects"
+      ],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/instruction?range=14&bucket_class=code_generation",
+      "page": "Instruction",
+      "area": "Expanded summary cards & Compliance & activity (all 36 projects)",
+      "action": "filter",
+      "intent": "Clear the single-project filter to audit all 36 code-generation repos and expand the collapsed summary cards",
+      "observation": "Expanding the summary cards revealed high-value KPIs: 1.9% ignored instructions (8/420 prompts; best agent-rails 0.0%, worst skills 3.7%), 0.0% missed context (25.7% coverage: 420 of 1,634 tasks), 1,414 instruction loads (0.9/task; top agent-introspection 423 loads; heaviest skills 4.6/task), and 98 compactions (top oh-my-pi-config 43 events, Dec 1 peak of 36 aligned with load peak of 291). Immediately spotted skills having both the heaviest load intensity and worst ignored rate.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Summary numbers and Best/Worst callouts are hidden behind a collapsed chevron by default; unit mismatch between \"8 / 420 prompts\" and \"420 of 1,634 tasks\"; most days in 14d are low-sample (<20 prompts) with a 3-day unlabelled gap (Dec 6-8)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/instruction?range=14&bucket_class=code_generation&tab=targets",
+      "page": "Instruction",
+      "area": "Load mix & targets tab",
+      "action": "click",
+      "intent": "Identify which AGENTS.md files, skills, hooks, and reference docs are loaded most heavily and how much context they consume",
+      "observation": "Great breakdown of 4,079 raw load events (with clear footnote explaining root-task 1,414 vs all sessions incl. subagents and blank context size). Top kinds: Reference doc (37.3%, 1.1M chars), SKILL.md read (21.0%, 1.1M chars), AGENTS.md read (19.5%, 907.7K chars), Plugin load (10.8%), Hook context (7.8%, 575.6K chars in only 8 sessions!). Top targets: AGENTS.md (366 loads, 453K), UserPromptSubmit hook (195 loads, 200.8K in just 6 sessions), .agents/skills/testing-approach/references/suite-maintenance.md (152 loads, 315K) & SKILL.md (141 loads, 260.3K), ~/.agents/skills/orca-cli/SKILL.md (85 loads, 169K), agent/AGENTS.md (76 loads, 116.3K).",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Unclear at a glance whether Context size (e.g. 453K) is cumulative total or per-load average, whether generic \"AGENTS.md\" aggregates across multiple repos, and no compliance/ignored-rate column tied to specific targets",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/instruction?range=14&bucket_class=code_generation&tab=targets",
+      "page": "Instruction",
+      "area": "Instruction load mix \u2014 By harness",
+      "action": "click",
+      "intent": "Compare instruction load volume and context cost across coding-agent harnesses",
+      "observation": "Clear breakdown across 6 harnesses: Claude Code leads loads (35.0%, 1,426 loads across 116 sessions, 575.6K chars, top kind Plugin load), Codex exec is close behind (32.3%, 1,319 loads across 586 sessions, 2.3M chars, top kind AGENTS.md read), Antigravity CLI (17.0%, 695 loads, blank chars, Reference doc), Codex app-server (10.1%, 413 loads, 815.3K chars), Oh-My-Pi (5.1%, 207 loads across 34 sessions, blank chars), Codex CLI (0.5%).",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Shows load volume and context size per harness, but no compliance rate (ignored instructions % or missed context %) per harness in this table, and Antigravity CLI / Oh-My-Pi have blank context sizes (making cross-harness context-burn comparisons incomplete)",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/instruction?range=14&bucket_class=code_generation&tab=targets",
+      "page": "Instruction",
+      "area": "Top loaded targets \u2014 expanded target row",
+      "action": "expand",
+      "intent": "Inspect details of top loaded targets to see per-load context size, owning repos, and harness breakdown",
+      "observation": "Expanding .agents/skills/testing-approach/references/suite-maintenance.md (accordion allows only one row open at a time) shows Full path, Avg size / load (2,072 chars \u2014 confirming the main Context size column 315K is cumulative total), Harnesses (Claude Code, Codex exec), and Last seen UTC (2026-12-06 16:09).",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Expanded row omits which project/repo(s) loaded the target (critical for generic paths like AGENTS.md or skills) and shows no compliance/ignored-instruction rate or drill-down to sessions that loaded it",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/instruction?range=14&bucket_class=code_generation&tab=projects",
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Project instruction compliance",
+      "action": "click",
+      "intent": "Compare instruction load intensity and compliance rates across all active repositories",
+      "observation": "Direct, scannable comparison table with inline bars and median ticks (median Loads 1.0/task, Ignored 1.4%). Top offenders in 14d are skills (4.6 loads/task, 3.7% ignored, 27 prompts), dot-agents (2.4 loads/task, 3.0% ignored, 33 prompts), and enaible-analyzers (0.7 loads/task, 3.0% ignored, 33 prompts), while agent-rails leads labelled repos at 0.0% ignored (0.6 loads/task, 22 prompts). Footnote clarifies 9 of 18 projects have zero labelled follow-up prompts.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "In 14d the labelled prompt counts are tiny (3.7% of 27 is just 1 event), so I need a longer window (30d/90d) to verify if the pattern is real; also no column showing context chars/task or top loaded target per repo at a glance",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/instruction?range=90&bucket_class=code_generation&tab=projects",
+      "page": "Instruction",
+      "area": "Projects tab (90d window) & expanded skills row",
+      "action": "filter",
+      "intent": "Switch to 90d for statistically meaningful prompt counts and expand the skills row to see what extra metrics are available",
+      "observation": "90d gives much stronger samples (median 2.3 loads/task, 1.1% ignored). Standout high-load/high-ignored repos: game-system (30.9 loads/task, 4.2% ignored, 24 prompts), skills (5.8 loads/task, 3.7% ignored, 1/27 prompts, 1,193 loads, 51 compactions), dot-agents (10.3 loads/task, 1.5% ignored, 65 prompts), oh-my-pi-config (4.4 loads/task, 2.1% ignored, 0.4% missed across 673 prompts), raidar (4.1 loads/task, 2.0% ignored, 0.7% missed across 152 prompts), factory-x-loops (2.3 loads/task, 1.5% ignored, 961 prompts). However, paperclip (1/2 prompts = 50% ignored, low sample) blows out the Ignored % bar scale to 0-75%, squashing every real repo bar into a tiny sliver.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Low-sample outlier (paperclip, 2 prompts) shouldn't dominate default sort or blow out the visual bar scale (0-75%) for all other repos; expanded project row shows raw counts and compactions plus \"Filter to skills ->\" but not top loaded targets or primary harness",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/instruction?range=90&bucket_class=code_generation&tab=projects",
+      "page": "Instruction",
+      "area": "Projects tab \u2014 Labelled only (all 19 labelled projects, 90d)",
+      "action": "filter",
+      "intent": "View all labelled projects in 90d to identify which repos achieve the best instruction compliance per load",
+      "observation": "Complete 19-repo comparison in 90d. Best compliance per load (>=20 prompts): agent-rails (0.6 loads/task, 0.0% ignored, 0.0% missed, 22 prompts), enaible (2.7 loads/task, 0.0% ignored, 1.5% missed, 68 prompts), financial-planner (2.1 loads/task, 1.1% ignored, 0.0% missed, 93 prompts), and at high scale factory-x-loops (2.3 loads/task, 1.5% ignored, 961 prompts). Worst context-burn vs compliance: game-system (30.9 loads/task, 4.2% ignored), skills (5.8 loads/task, 3.7% ignored), oh-my-pi-config (4.4 loads/task, 2.1% ignored, 0.4% missed across 673 prompts), raidar (4.1 loads/task, 2.0% ignored, 0.7% missed), dot-agents (10.3 loads/task, 1.5% ignored), and scout (15.1 loads/task, 0.0% ignored but worst missed context at 2.0%).",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Even in \"Labelled only\", low-sample repos (<20 prompts, like paperclip with 2 prompts) stay mixed in and distort the Ignored % bar scale; also no direct \"compliance per load\" scatter or harness column per project",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/instruction?range=90&bucket_class=code_generation&tab=projects",
+      "page": "Instruction",
+      "area": "Scope filter popover",
+      "action": "click",
+      "intent": "Check whether I can filter or compare instruction compliance across harnesses",
+      "observation": "Filter popover exposes Time range, Window mode, Harness (default All harnesses), Category (Code generation), Unattributed (Excluded), and Project. Good that Harness filtering exists, though comparing compliance across harnesses requires switching the filter manually one harness at a time instead of viewing a side-by-side table.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "No side-by-side harness compliance comparison (the By harness tab only shows load volume and context size, not ignored/missed rates); unclear what \"Unattributed: Excluded\" drops from counts",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/instruction?range=90&bucket_class=code_generation&project_bucket=oh-my-pi-config&tab=targets",
+      "page": "Instruction",
+      "area": "Project-filtered summary cards & Load mix & targets (oh-my-pi-config, 90d)",
+      "action": "navigate",
+      "intent": "Drill into oh-my-pi-config to see which AGENTS.md files, skills, and hooks drive its high load volume and compactions",
+      "observation": "Load mix & targets clearly pinpoints the exact files: Reference docs are 65.4% (3,767 loads, led by Oh-My-Pi), top targets are AGENTS.md (199 loads, 131.9K), agent/AGENTS.md (150 loads, 114.2K), skill://codegraph/references/query-selection.md (145 loads/142 sessions) & readiness-and-bootstrap.md (143/140), UserPromptSubmit hook (141 loads, 155.8K in only 4 sessions!), and agent/skills/omp-dyna-workflows/SKILL.md (140 loads). HOWEVER, the expanded summary cards wildly contradict the 90d Projects tab I just saw: here oh-my-pi-config shows 33.0% ignored (722/2,188 prompts), 2,892 tasks, and 1.7 loads/task \u2014 whereas the 90d Projects tab showed 2.1% ignored (673 prompts), 1,056 tasks, and 4.4 loads/task! Worse, 33.0% ignored is tagged with a green \"Resolved\" badge just because it fell 3.4 pp from 36.4%.",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Massive unexplained data contradiction between the Projects table (2.1% ignored, 673 prompts, 1,056 tasks) and the project-filtered summary cards (33.0% ignored, 2,188 prompts, 2,892 tasks) for the same 90d window; Oh-My-Pi reference docs all lack context char sizes; \"Resolved\" badge on 33% ignored is misleading",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/instruction?range=90&harness=claude-code&bucket_class=code_generation",
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Claude Code, 90d)",
+      "action": "filter",
+      "intent": "Audit Claude Code instruction compliance and compaction behavior over 90d to compare against other harnesses",
+      "observation": "Claude Code (90d) shows 1.5% ignored instructions (24/1,615 prompts; best enaible 0.0%, worst skills 3.7%), 0.4% missed context (6 prompts; 72.6% coverage across 2,226 tasks), 4,856 instruction loads (2.2/task; heaviest skills 3.1/task), and 57 compactions (100% explicit, 0 inferred). However, one low-sample outlier day (Oct 9 at 50%) stretches the Ignored instructions chart y-axis to 0-75%, flattening the rest of the 90-day series, and the tab bar still says \"Baseline: Trailing 14d vs. prior 42d\" even though 90d is selected.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Single low-sample day flattens the 90d trend chart y-axis; baseline caption (\"Trailing 14d vs. prior 42d\") contradicts the active 90d selector; had to navigate via popover and lose my Projects tab just to inspect one harness",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/instruction?range=90&harness=codex_exec&bucket_class=code_generation",
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Codex exec, 90d)",
+      "action": "filter",
+      "intent": "Compare Codex exec compliance and loads against Claude Code over 90d",
+      "observation": "Daily compliance rates displays a very helpful notice: \"Not applicable \u2014 Headless one-shot runs have no next prompt.\" That finally clarifies that compliance is derived from follow-up user prompts! However, Instruction loads and Daily loads and compactions show \"0 loads / 0 tasks / No rows for the selected range\" \u2014 even though the By harness tab showed Codex exec had 1,319 loads and 2.3M chars across 586 sessions in just 14d!",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 1,
+      "utility": "confusing",
+      "missing": "Complete contradiction between By harness (1,319 loads, 2.3M chars for Codex exec) and the harness-filtered root-task summary (0 loads, 0 tasks) with no explanation (e.g., if Codex exec runs are subagents or unattributed); also no warning before selecting Codex exec that compliance is N/A",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/instruction?range=90&harness=oh-my-pi&bucket_class=code_generation",
+      "page": "Instruction",
+      "area": "Harness-filtered summary & Compliance & activity (Oh-My-Pi, 90d)",
+      "action": "filter",
+      "intent": "Compare Oh-My-Pi compliance, load intensity, and compaction pressure against Claude Code over 90d",
+      "observation": "Huge actionable contrast vs Claude Code: Oh-My-Pi loads 7.4 instructions/task (9,911 loads across 1,339 tasks \u2014 3.4x Claude Code's 2.2/task, led by game-system at 47.3/task and oh-my-pi-config at 3,560 loads), triggers 539 compactions (100% inferred, 15x Claude Code's rate per task, with Nov 6 peaking simultaneously at 1,304 loads and 117 compactions), yet suffers worse compliance (2.1% ignored, 0.6% missed vs Claude Code's 1.5% ignored, 0.4% missed).",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Still had to manually flip the harness filter one by one and remember numbers across tabs instead of having a side-by-side harness compliance table; baseline caption still says \"Trailing 14d vs. prior 42d\" under 90d",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/glossary?range=90&bucket_class=code_generation",
+      "page": "Glossary",
+      "area": "Signal definitions",
+      "action": "navigate",
+      "intent": "Check Glossary to understand how instruction-load attribution, context character counts, and prompt-label classification work",
+      "observation": "Glossary did not pre-filter to Instruction when opened from the Instruction page (shows All views, 87 signals). Still, both Instruction signals appear on page 1: \"Ignored instruction corrections\" (\"Follow-ups citing ignored rules\", 3 aligned / 2 differs / 1 N/A) and \"Instruction and skill loads\" (\"Skill, plugin, hook, and rule loads\", all 6 harnesses marked Differs \u2014 partial or alternate source). Clarifies cross-harness instrumentation unevenness, though deeper methodology (context char calculation, prompt-label classifier, why filtered oh-my-pi-config jumped to 33% ignored) isn't visible without drilling further.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Opening Glossary from the Instruction page should pre-filter to Instruction signals; top summary cards are again collapsed by default; formula summaries are very terse (one-liners) until expanded",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Signal definitions",
+        "Core concepts",
+        "Excluded signals"
+      ],
+      "screenshot": "captures/2026-12-10-002/marcus-r1/step-16.png"
+    }
+  ]
+}

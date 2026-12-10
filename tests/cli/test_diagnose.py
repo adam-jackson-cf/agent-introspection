@@ -3972,3 +3972,276 @@ def test_git_extract_and_scope_pass_canonical_utc_bounds_to_git_log(
         for call in git_calls
     )
     assert any("--until=2026-03-31T23:59:59Z" in call and "-1" in call for call in git_calls)
+
+
+def test_summary_explicit_calls_assistant_correction_ghost_filter_horizon_and_theme_health() -> (
+    None
+):
+    import datetime as dt
+
+    as_of = dt.date(2026, 12, 10)
+    daily_rows: list[dict[str, Any]] = []
+    # Active bucket with 40 days inside the 56d window
+    for offset in range(40):
+        day = (as_of - dt.timedelta(days=39 - offset)).isoformat()
+        recent = offset >= 26
+        daily_rows.append({
+            "day": day,
+            "project_bucket": "repo-a",
+            "bucket_class": "code_repo",
+            "tasks": 2,
+            "tool_calls": 20,
+            "explicit_outcome_calls": 10,
+            "failed_tool_calls": 4 if recent else 1,
+            "errored_tasks": 1 if recent else 0,
+            "corrected_next_tasks": 1,
+            "corrected_next_den": 2,
+            "v2_followup_labelled_tasks": 2,
+            "v2_assistant_correction_next_tasks": 1 if recent else 0,
+            "unclassified_correction_tasks": 0,
+            "input_tokens": 1000,
+            "output_tokens": 500,
+            "errored_tokens": 500 if recent else 0,
+            "cost_usd": 1.0,
+            "errored_cost_usd": 0.5 if recent else 0.0,
+            "env_failure_tasks": 0,
+        })
+        daily_rows.append({
+            "day": day,
+            "project_bucket": "repo-b",
+            "bucket_class": "code_repo",
+            "tasks": 2,
+            "tool_calls": 20,
+            "explicit_outcome_calls": 10,
+            "failed_tool_calls": 0,
+            "errored_tasks": 0,
+            "corrected_next_tasks": 0,
+            "corrected_next_den": 2,
+            "v2_followup_labelled_tasks": 2,
+            "v2_assistant_correction_next_tasks": 0,
+            "unclassified_correction_tasks": 0,
+            "input_tokens": 1000,
+            "output_tokens": 500,
+            "errored_tokens": 0,
+            "cost_usd": 1.0,
+            "errored_cost_usd": 0.0,
+            "env_failure_tasks": 0,
+        })
+    # Ghost bucket older than 56d -> 0 tasks inside AE-19 window
+    daily_rows.append({
+        "day": (as_of - dt.timedelta(days=120)).isoformat(),
+        "project_bucket": "ghost-old-repo",
+        "bucket_class": "code_repo",
+        "tasks": 5,
+        "tool_calls": 10,
+        "explicit_outcome_calls": 10,
+        "failed_tool_calls": 2,
+    })
+
+    def run(sql: str) -> str:
+        if "sum(r.structural_clean_tasks)" in sql:
+            return _jsonl([
+                {
+                    "tasks": 100,
+                    "sessions": 10,
+                    "structural_clean_tasks": 95,
+                    "clean_interactive_tasks": 90,
+                    "labelled_tasks": 80,
+                    "corrected_n": 20,
+                    "corrected_den": 80,
+                    "assistant_corrected_n": 10,
+                    "assistant_corrected_den": 80,
+                    "tool_calls": 500,
+                    "explicit_outcome_calls": 400,
+                    "failed_tool_calls": 40,
+                    "interrupted_tasks": 2,
+                    "interrupt_observed_tasks": 40,
+                    "steered_tasks": 1,
+                    "steer_observed_tasks": 20,
+                    "input_tokens": 50000,
+                    "output_tokens": 10000,
+                    "total_tokens": 60000,
+                    "cost_usd": 10.0,
+                    "total_duration_s": 500.0,
+                    "failure_recovery_s": 50.0,
+                }
+            ])
+        if "GROUP BY harness" in sql:
+            return _jsonl([
+                {
+                    "harness": "oh-my-pi",
+                    "tasks": 100,
+                    "sessions": 10,
+                    "edited_source_tasks": 50,
+                    "verified_tasks": 40,
+                    "tool_calls": 500,
+                    "explicit_outcome_calls": 400,
+                    "failed_tool_calls": 40,
+                    "corrected_n": 20,
+                    "corrected_den": 80,
+                    "assistant_corrected_n": 10,
+                    "assistant_corrected_den": 80,
+                }
+            ])
+        if "GROUP BY project_bucket, bucket_class, date" in sql:
+            return _jsonl(daily_rows)
+        if "GROUP BY project_bucket, bucket_class" in sql:
+            return _jsonl([
+                {
+                    "project_bucket": "repo-a",
+                    "bucket_class": "code_repo",
+                    "tasks": 80,
+                    "sessions": 8,
+                    "tool_calls": 500,
+                    "explicit_outcome_calls": 400,
+                    "failed_tool_calls": 40,
+                    "corrected_n": 20,
+                    "corrected_den": 80,
+                    "assistant_corrected_n": 10,
+                    "assistant_corrected_den": 80,
+                }
+            ])
+        if "GROUP BY error_category" in sql:
+            return _jsonl([
+                {"error_category": "test_or_lint", "calls": 12, "tasks": 5, "sessions": 3}
+            ])
+        return ""
+
+    out_180 = diagnose.summary(run, days=180, as_of=as_of)
+    # #4: explicit_outcome_calls denominator (40 / 400 = 10%, not 40 / 500 = 8%)
+    assert out_180["overview"]["tool_failure_rate_pct"] == pytest.approx(10.0)
+    assert out_180["harnesses"][0]["tool_failure_rate_pct"] == pytest.approx(10.0)
+    assert out_180["top_buckets"][0]["tool_failure_rate_pct"] == pytest.approx(10.0)
+    # #5: assistant_correction_pct alongside corrected_pct
+    assert out_180["overview"]["corrected_pct"] == pytest.approx(25.0)
+    assert out_180["overview"]["assistant_correction_pct"] == pytest.approx(12.5)
+    assert out_180["harnesses"][0]["assistant_correction_pct"] == pytest.approx(12.5)
+    assert out_180["top_buckets"][0]["assistant_correction_pct"] == pytest.approx(12.5)
+    # #6: ghost bucket with 0 tasks in 56d window is excluded from bucket_trends
+    trend_buckets = {b["project_bucket"] for b in out_180["bucket_trends"]}
+    assert "ghost-old-repo" not in trend_buckets
+    assert trend_buckets == {"repo-a", "repo-b"}
+    repo_a_trend = next(b for b in out_180["bucket_trends"] if b["project_bucket"] == "repo-a")
+    assert repo_a_trend["recent_failure_rate"] == pytest.approx(0.4)
+    # #25: explicit horizon metadata on >90d top_error_categories
+    assert out_180["top_error_categories_horizon"]["snapshot_horizon_days"] == 90
+    assert out_180["top_error_categories_horizon"]["partial_horizon"] is True
+    assert out_180["top_error_categories"][0]["snapshot_horizon_days"] == 90
+    assert out_180["top_error_categories"][0]["partial_horizon"] is True
+    # #8: portfolio-wide 11-theme health & pockets
+    by_theme = {t["theme_id"]: t for t in out_180["theme_health"]}
+    assert len(by_theme) == 11
+    assert by_theme["TH-03"]["best_bucket"] == "repo-b"
+    assert by_theme["TH-03"]["worst_bucket"] == "repo-a"
+    assert by_theme["TH-04"]["best_bucket"] == "repo-b"
+    assert by_theme["TH-04"]["worst_bucket"] == "repo-a"
+
+    out_14 = diagnose.summary(run, days=14, as_of=as_of)
+    assert out_14["top_error_categories_horizon"]["partial_horizon"] is False
+    assert "partial_horizon" not in out_14["top_error_categories"][0]
+
+
+def test_diagnose_filters_clean_interactive_scope_alignment() -> None:
+    from agent_introspection.analysis.diagnose_filters import _FilterSpec, _rollup_where
+
+    for bclass in ("", "code_generation", "prose_generation"):
+        where = _rollup_where(_FilterSpec(days=14, bucket_class=bclass))
+        assert "is_clean_interactive = 1" in where
+    for kwargs in (
+        {"bucket": "agent-introspection", "bucket_class": "code_generation"},
+        {"bucket_class": "sandbox_automation"},
+        {"bucket_class": "code_generation", "include_unattributed": True},
+        {"bucket_class": "code_generation", "include_all_classes": True},
+    ):
+        where = _rollup_where(_FilterSpec(days=14, **kwargs))
+        assert "is_clean_interactive = 1" not in where
+
+
+def test_session_discloses_predates_and_straddles_snapshot_horizon() -> None:
+    def run_predates(sql: str) -> str:
+        if "has_pre_horizon_data" in sql:
+            return _jsonl([{"has_pre_horizon_data": 1}])
+        return ""
+
+    predates = diagnose.session(run_predates, harness="oh-my-pi", session_id="old-sess")
+    assert predates["snapshot_horizon_days"] == 90
+    assert predates["predates_snapshot"] is True
+    assert predates["straddles_snapshot"] is False
+    assert predates["horizon_note"] is not None
+    assert "90-day" in predates["horizon_note"]
+
+    def run_straddles(sql: str) -> str:
+        if "task_diagnostics_snapshot" in sql:
+            return _jsonl([{"task_id": "t-1", "turn_index": 1, "start_ts": "2026-11-04 10:00:00"}])
+        if "has_pre_horizon_data" in sql:
+            return _jsonl([{"has_pre_horizon_data": 1}])
+        return ""
+
+    straddles = diagnose.session(run_straddles, harness="oh-my-pi", session_id="straddle-sess")
+    assert straddles["predates_snapshot"] is False
+    assert straddles["straddles_snapshot"] is True
+    assert straddles["horizon_note"] is not None
+    assert "straddles" in straddles["horizon_note"]
+
+
+def test_drift_sql_and_call_error_rate_align_with_models_definitions() -> None:
+    from agent_introspection.analysis.diagnose_drift_sql import (
+        _drift_calls_sql,
+        _drift_daily_calls_sql,
+        _drift_daily_tasks_sql,
+        _drift_task_strata_sql,
+    )
+    from agent_introspection.analysis.diagnose_filters import _DriftSpec
+
+    cfg = _DriftSpec(database="introspection", baseline_days=60, recent_days=14)
+    assert "is_subagent = 0" in _drift_task_strata_sql(cfg)
+    assert "is_subagent = 0" in _drift_daily_tasks_sql(cfg)
+    calls_sql = _drift_calls_sql(cfg)
+    assert "is_subagent = 0" in calls_sql
+    assert "countIf(mc.outcome != 'cancelled') AS rated_calls" in calls_sql
+    assert "mc.ttft_seconds IS NOT NULL AND mc.ttft_seconds > 0" in calls_sql
+    assert "mc.duration_seconds >= 0.1" in calls_sql
+    assert "mc.output_tokens >= 50" in calls_sql
+    daily_calls_sql = _drift_daily_calls_sql(cfg)
+    assert "mc.ttft_seconds IS NOT NULL AND mc.ttft_seconds > 0" in daily_calls_sql
+    assert "mc.duration_seconds >= 0.1" in daily_calls_sql
+    assert "mc.output_tokens >= 50" in daily_calls_sql
+
+    # Verify call_error_rate divides failed_calls by rated_calls (excluding cancelled)
+    def run_drift(sql: str) -> str:
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "GROUP BY model" in sql:
+            return _jsonl([
+                _stratum("claude-opus-4-6", "claude-code", "baseline", tasks=30),
+                _stratum("claude-opus-4-6", "claude-code", "recent", tasks=30),
+            ])
+        if "AS rated_calls" in sql:
+            return _jsonl([
+                {
+                    "model": "claude-opus-4-6",
+                    "harness": "claude-code",
+                    "effort": "",
+                    "window": "baseline",
+                    "calls": 100,
+                    "rated_calls": 50,
+                    "failed_calls": 5,
+                    "ttft_p50": 1.2,
+                    "output_rate": 40.0,
+                },
+                {
+                    "model": "claude-opus-4-6",
+                    "harness": "claude-code",
+                    "effort": "",
+                    "window": "recent",
+                    "calls": 100,
+                    "rated_calls": 50,
+                    "failed_calls": 10,
+                    "ttft_p50": 1.3,
+                    "output_rate": 38.0,
+                },
+            ])
+        return ""
+
+    drift_out = diagnose.drift(run_drift, baseline_days=60, recent_days=14)
+    err_rate = drift_out["models"][0]["metrics"]["operational"]["call_error_rate"]
+    assert err_rate["baseline_rate"] == pytest.approx(10.0)
+    assert err_rate["recent_rate"] == pytest.approx(20.0)

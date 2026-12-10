@@ -19,7 +19,25 @@ import type {
   ViewResponse,
 } from "../contracts";
 import { readLocation, VIEWS } from "../routes";
+import Overview from "./Overview";
 import { Glossary } from "./Glossary";
+
+type ViewProps = {
+  data: Record<string, Row[]>;
+  initialTab?: string;
+  initialSubTab?: string;
+  initialLens?: string;
+  initialLookupSubTab?: string;
+};
+const Tools = VIEWS.find((v) => v.id === "tools")!.component as (
+  props: ViewProps,
+) => ReturnType<typeof Overview>;
+const Verification = VIEWS.find((v) => v.id === "verification")!.component as (
+  props: ViewProps,
+) => ReturnType<typeof Overview>;
+const Cost = VIEWS.find((v) => v.id === "cost")!.component as (
+  props: ViewProps,
+) => ReturnType<typeof Overview>;
 
 const registry = {
   signals: [
@@ -216,200 +234,488 @@ const expectNoLegacyLabels = (html: string) => {
 
 describe("Overview view", () => {
   test("renders server verdict, theme health, AE-19 human labels without snake_case leaks, and daily/tier panels", () => {
-    const html = renderView("overview", {
-      verdict: [
-        {
-          tone: "worsening",
-          window_mode: "calendar",
-          headline:
-            "1 bucket worsening (14d vs. prior 42d); 0 episodic, 0 flat, 1 improving.",
-          buckets_total: 2,
-          worsening_emerging: 1,
-          episodic_spike: 0,
-          persistent_flat: 0,
-          improving_partial: 0,
-          improving_resolved: 1,
-          insufficient_history: 0,
-          tasks: 80,
-          recent_tasks: 35,
-          active_days: 14,
-        },
-      ],
-      theme_health: [
-        {
-          view: "verification",
-          theme_id: "TH-01",
-          theme_label: "Verification",
-          metric: "abandoned_red_rate",
-          metric_label: "Abandoned red rate",
-          window_mode: "calendar",
-          active_days: 14,
-          recent_active_days: 10,
-          prior_active_days: 20,
-          tasks: 80,
-          recent_tasks: 35,
-          prior_tasks: 45,
-          recent_rate: 11.4,
-          prior_rate: 6.2,
-          rate_ratio: 1.84,
-          trend_state: "worsening_emerging",
-        },
-        {
-          view: "pipeline",
-          theme_id: "TH-12",
-          theme_label: "Telemetry Trust",
-          metric: "host_missing_rate",
-          metric_label: "Host missing rate",
-          window_mode: "calendar",
-          active_days: 14,
-          recent_active_days: 10,
-          prior_active_days: 20,
-          tasks: 80,
-          recent_tasks: 35,
-          prior_tasks: 45,
-          recent_rate: 2.0,
-          prior_rate: 4.0,
-          rate_ratio: 0.5,
-          trend_state: "improving_partial",
-        },
-      ],
-      trends: [
-        {
-          project_bucket: "agent-introspection",
-          bucket_class: "code_repo",
-          window_mode: "calendar",
-          active_days: 14,
-          recent_active_days: 10,
-          prior_active_days: 20,
-          tasks: 50,
-          recent_tasks: 25,
-          prior_tasks: 25,
-          recent_failure_rate: 18.5,
-          prior_failure_rate: 10.0,
-          recent_verify_rate: 84.0,
-          prior_verify_rate: 80.0,
-          recent_correction_rate: 12.0,
-          prior_correction_rate: 10.0,
-          total_tokens: 4_500_000,
-          recent_tokens_per_task: 90_000,
-          prior_tokens_per_task: 80_000,
-          rate_ratio: 1.85,
-          trend_state: "worsening_emerging",
-        },
-        {
-          project_bucket: "docs-site",
-          bucket_class: "docs_planning",
-          window_mode: "calendar",
-          active_days: 14,
-          recent_active_days: 8,
-          prior_active_days: 15,
-          tasks: 30,
-          recent_tasks: 10,
-          prior_tasks: 20,
-          recent_failure_rate: 2.0,
-          prior_failure_rate: 9.0,
-          recent_verify_rate: 95.0,
-          prior_verify_rate: 90.0,
-          recent_correction_rate: 5.0,
-          prior_correction_rate: 8.0,
-          total_tokens: 1_200_000,
-          recent_tokens_per_task: 40_000,
-          prior_tokens_per_task: 50_000,
-          rate_ratio: 0.22,
-          trend_state: "improving_resolved",
-        },
-      ],
-      daily: [
-        {
-          day: "2026-09-20",
-          tasks: 12,
-          failure_rate: 10.0,
-          verify_rate: 80.0,
-          total_tokens: 1_100_000,
-          subagent_tokens: 200_000,
-        },
-      ],
-      tier_summary: [
-        {
-          bucket_class: "code_repo",
-          buckets: 1,
-          active_days: 14,
-          tasks: 50,
-          tool_calls: 200,
-          edited_source_tasks: 30,
-          corrected_next_den: 25,
-          failure_rate: 12.5,
-          verify_rate: 83.3,
-          correction_rate: 8.0,
-          total_tokens: 4_500_000,
-          tokens_per_task: 90_000,
-        },
-      ],
-    });
-    expect(html).toContain("verdict-banner verdict-worsening");
-    expect(html).toContain("1 bucket worsening (14d vs. prior 42d)");
-    expect(html).toContain("Diagnostic theme health");
-    expect(html).toContain("Abandoned red rate (Verification)");
-    expect(html).toContain("Host missing rate (Telemetry Trust)");
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Overview
+          initialTab="failures"
+          data={{
+            verdict: [
+              {
+                tone: "worsening",
+                window_mode: "calendar",
+                headline:
+                  "1 bucket worsening (14d vs. prior 42d); 0 episodic, 0 flat, 1 improving.",
+                buckets_total: 2,
+                worsening_emerging: 1,
+                episodic_spike: 0,
+                persistent_flat: 0,
+                improving_partial: 0,
+                improving_resolved: 1,
+                insufficient_history: 0,
+                tasks: 80,
+                recent_tasks: 35,
+                active_days: 14,
+              },
+            ],
+            theme_health: [
+              {
+                view: "verification",
+                theme_id: "TH-01",
+                theme_label: "Verification",
+                metric: "abandoned_red_rate",
+                metric_label: "Abandoned red rate",
+                window_mode: "calendar",
+                active_days: 14,
+                recent_active_days: 10,
+                prior_active_days: 20,
+                tasks: 80,
+                recent_tasks: 35,
+                prior_tasks: 45,
+                recent_rate: 11.4,
+                prior_rate: 6.2,
+                rate_ratio: 1.84,
+                trend_state: "worsening_emerging",
+              },
+              {
+                view: "pipeline",
+                theme_id: "TH-12",
+                theme_label: "Telemetry Trust",
+                metric: "host_missing_rate",
+                metric_label: "Host missing rate",
+                window_mode: "calendar",
+                active_days: 14,
+                recent_active_days: 10,
+                prior_active_days: 20,
+                tasks: 80,
+                recent_tasks: 35,
+                prior_tasks: 45,
+                recent_rate: 2.0,
+                prior_rate: 4.0,
+                rate_ratio: 0.5,
+                trend_state: "improving_partial",
+              },
+            ],
+            theme_pockets: [
+              {
+                theme_id: "TH-01",
+                metric: "abandoned_red_rate",
+                den_unit: "tasks",
+                min_den: 10,
+                min_unit: "tasks",
+                qualifying_projects: 2,
+                projects_above_best: 1,
+                spread_pp: 16,
+                excluded_num: 0,
+                excluded_projects: 0,
+                pocket_state: "spread",
+                uniform_rate: null,
+                best_bucket: "docs-site",
+                best_rate: 0.0,
+                best_num: 0,
+                best_den: 30,
+                worst_bucket: "agent-introspection",
+                worst_rate: 16.0,
+                worst_num: 8,
+                worst_den: 50,
+              },
+            ],
+            highlights: [
+              {
+                kind: "attention",
+                target_kind: "theme",
+                theme_id: "TH-01",
+                view: "verification",
+                trend_state: "worsening_emerging",
+                recent_rate: 11.4,
+                prior_rate: 6.2,
+                den_unit: "tasks",
+                best_bucket: "docs-site",
+                best_rate: 0.0,
+                worst_bucket: "agent-introspection",
+                worst_rate: 16.0,
+              },
+              {
+                kind: "win",
+                target_kind: "theme",
+                theme_id: "TH-12",
+                view: "pipeline",
+                trend_state: "improving_partial",
+                recent_rate: 2.0,
+                prior_rate: 4.0,
+                den_unit: "corrected tasks",
+              },
+              {
+                kind: "opportunity",
+                target_kind: "theme",
+                theme_id: "TH-01",
+                view: "verification",
+                trend_state: "worsening_emerging",
+                den_unit: "tasks",
+                best_bucket: "docs-site",
+                best_rate: 0.0,
+                worst_bucket: "agent-introspection",
+                worst_rate: 16.0,
+                qualifying_projects: 2,
+                projects_above_best: 1,
+              },
+            ],
+            trends: [
+              {
+                project_bucket: "agent-introspection",
+                bucket_class: "code_repo",
+                window_mode: "calendar",
+                active_days: 14,
+                recent_active_days: 10,
+                prior_active_days: 20,
+                tasks: 50,
+                recent_tasks: 25,
+                prior_tasks: 25,
+                recent_failure_rate: 18.5,
+                prior_failure_rate: 10.0,
+                recent_verify_rate: 84.0,
+                prior_verify_rate: 80.0,
+                recent_correction_rate: 12.0,
+                prior_correction_rate: 10.0,
+                total_tokens: 4_500_000,
+                recent_tokens_per_task: 90_000,
+                prior_tokens_per_task: 80_000,
+                rate_ratio: 1.85,
+                trend_state: "worsening_emerging",
+              },
+              {
+                project_bucket: "docs-site",
+                bucket_class: "docs_planning",
+                window_mode: "calendar",
+                active_days: 14,
+                recent_active_days: 8,
+                prior_active_days: 15,
+                tasks: 30,
+                recent_tasks: 10,
+                prior_tasks: 20,
+                recent_failure_rate: 2.0,
+                prior_failure_rate: 9.0,
+                recent_verify_rate: 95.0,
+                prior_verify_rate: 90.0,
+                recent_correction_rate: 5.0,
+                prior_correction_rate: 8.0,
+                total_tokens: 1_200_000,
+                recent_tokens_per_task: 40_000,
+                prior_tokens_per_task: 50_000,
+                rate_ratio: 0.22,
+                trend_state: "improving_resolved",
+              },
+            ],
+            daily: [
+              {
+                day: "2026-09-20",
+                tasks: 12,
+                failure_rate: 10.0,
+                verify_rate: 80.0,
+                total_tokens: 1_100_000,
+                subagent_tokens: 200_000,
+              },
+            ],
+            tier_summary: [
+              {
+                bucket_class: "code_repo",
+                buckets: 1,
+                active_days: 14,
+                tasks: 50,
+                tool_calls: 200,
+                edited_source_tasks: 30,
+                corrected_next_den: 25,
+                failure_rate: 12.5,
+                verify_rate: 83.3,
+                correction_rate: 8.0,
+                total_tokens: 4_500_000,
+                tokens_per_task: 90_000,
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("highlights-strip");
+    expect(html).toContain("Needs attention");
+    expect(html).toContain("Biggest improvement");
+    expect(html).toContain("Replication gap");
+    expect(html).toContain("Portfolio map");
+    expect(html).toContain("Failure trends");
+    expect(html).toContain("Cost &amp; drag");
+    expect(html).toContain("Daily trajectories");
+    expect(html).toContain("How to read Failure trends");
+    expect(html).toContain("Abandoned red checks");
+    expect(html).toContain("Verification");
+    expect(html).toContain("Unclassified corrections");
+    expect(html).toContain("Health");
     expect(html).toContain('href="/pipeline');
-    expect(html).toContain("Codebase Quality");
-    expect(html).toContain("TH-08 runs as a CLI diagnostic");
-    expect(html).toContain("Worsening (emerging)");
-    expect(html).toContain("Improving (resolved)");
-    expect(html).toContain("Code repository");
-    expect(html).toContain("Docs and planning");
-    expect(html).toContain("18.5%");
-    expect(html).toContain("84.0%");
-    expect(html).toContain("1.85×");
-    expect(html).toContain("Daily tasks and tokens");
-    expect(html).toContain("4.5M");
-    expect(html).toContain("90K");
-    expect(html).toContain("Rate vs. prior (0..25%)");
-    expect(html).toContain("Track: 0..25% scale");
+    expect(html).toContain('href="/verification');
+    expect(html).toContain("Best");
+    expect(html).toContain("Worst");
+    expect(html).toContain("docs-site");
+    expect(html).not.toContain("Deeper code-quality analysis runs in the CLI");
+    expect(html).toContain("How to read this chart");
+    expect(html).toContain("About this data");
+    expect(html).toContain("Sort by State");
+    expect(html).not.toContain("For agent");
+    expect(html).toContain("theme-icon-badge");
+    expect(html).toContain("Toggle trend chart for");
+    expect(html).not.toContain("spark-chart-drawer");
+    expect(html).toContain("popover-bullets");
+    expect(html).not.toContain("Toggle details for");
+    expect(html).toContain("Worsening");
+    expect(html).toContain("14d vs 42d");
     expect(html).not.toContain(">worsening_emerging<");
     expect(html).not.toContain(">improving_resolved<");
     expect(html).not.toContain(">code_repo<");
     expect(html).not.toContain(">docs_planning<");
     expectNoLegacyLabels(html);
+
+    const dailyTabHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Overview
+          initialTab="daily"
+          data={{
+            daily: [
+              {
+                day: "2026-09-20",
+                tasks: 12,
+                failure_rate: 10.0,
+                verify_rate: 80.0,
+                total_tokens: 1_100_000,
+                subagent_tokens: 200_000,
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(dailyTabHtml).toContain("Daily rates");
+    expect(dailyTabHtml).toContain("Daily volume");
+    expect(dailyTabHtml).toContain("Tool failure rate");
+    expect(dailyTabHtml).toContain("Lower is better ↓");
+    expect(dailyTabHtml).toContain("Higher is better ↑");
+  });
+
+  test("renders 4-up cost driver highlight and greater-whole Cost & drag views", () => {
+    const costTabHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Overview
+          initialTab="cost"
+          data={{
+            highlights: [
+              {
+                kind: "attention",
+                target_kind: "calm",
+              },
+            ],
+            cost_by_work_type: [
+              {
+                task_type: "feature",
+                tasks: 40,
+                total_tokens: 400_000_000,
+                duration_seconds: 12_000,
+                tokens_per_task: 10_000_000,
+                seconds_per_task: 300,
+                top_project: "agent-introspection",
+                top_project_tokens: 300_000_000,
+                prior_tasks: 50,
+                prior_tokens: 200_000_000,
+                prior_duration_seconds: 9_000,
+              },
+              {
+                task_type: "",
+                tasks: 60,
+                total_tokens: 600_000_000,
+                duration_seconds: 18_000,
+                tokens_per_task: 10_000_000,
+                seconds_per_task: 300,
+                top_project: "scout",
+                top_project_tokens: 400_000_000,
+                prior_tasks: 50,
+                prior_tokens: 800_000_000,
+                prior_duration_seconds: 21_000,
+              },
+            ],
+            cost_drivers: [
+              {
+                total_tasks: 100,
+                total_tokens: 1_000_000_000,
+                total_duration_seconds: 30_000,
+                prior_total_tasks: 100,
+                prior_total_tokens: 1_000_000_000,
+                prior_total_duration_seconds: 30_000,
+                cliff_tasks: 12,
+                cliff_tokens: 380_000_000,
+                prior_cliff_tokens: 600_000_000,
+                no_cliff_tasks: 88,
+                no_cliff_tokens: 620_000_000,
+                compacted_tasks: 6,
+                compacted_tokens: 210_000_000,
+                no_compact_tasks: 94,
+                no_compact_tokens: 790_000_000,
+                subagent_tasks: 18,
+                subagent_tokens: 280_000_000,
+                instr_tasks: 30,
+                instr_tokens: 500_000_000,
+                no_instr_tasks: 70,
+                no_instr_tokens: 500_000_000,
+                corr_tasks: 10,
+                corr_tokens: 110_000_000,
+                recovery_tokens: 40_000_000,
+                recovery_seconds: 1_800,
+                errored_tasks: 2,
+                errored_tokens: 20_000_000,
+              },
+            ],
+            cost_drag: [
+              {
+                project_bucket: "agent-introspection",
+                tasks: 40,
+                total_tokens: 400_000_000,
+                duration_seconds: 12_000,
+                seconds_per_task: 300,
+                failure_recovery_seconds: 900,
+                failure_recovery_tokens: 20_000_000,
+                cache_cliff_tasks: 8,
+                compactions: 4,
+                instruction_load_calls: 25,
+                subagent_tokens: 180_000_000,
+                assistant_correction_tasks: 5,
+                errored_tokens: 10_000_000,
+                error_burst_tasks: 3,
+                edit_ping_pong_tasks: 2,
+                duplicate_rereads: 6,
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(costTabHtml).toContain("highlights-strip-4");
+    expect(costTabHtml).toContain("Top cost driver");
+    expect(costTabHtml).toContain("Cache cliffs");
+    expect(costTabHtml).toContain("Spend by work type");
+    expect(costTabHtml).toContain("Time &amp; rework drag");
+    expect(costTabHtml).toContain("Theme cost drivers");
+    expect(costTabHtml.indexOf("Time &amp; rework drag")).toBeLessThan(
+      costTabHtml.indexOf("Theme cost drivers"),
+    );
+    expect(costTabHtml).toContain("aa-donut-svg");
+    expect(costTabHtml).toContain("Feature build");
+    expect(costTabHtml).toContain("Unlabelled / automated");
+    expect(costTabHtml).not.toContain("aa-whole-strip");
+    expect(costTabHtml).toContain("Rising");
+    expect(costTabHtml).toContain("Falling");
+    expect(costTabHtml).not.toContain("For agent");
+  });
+
+  test("renders Portfolio map with 4-quadrant crosshair and 6-pillar football radar as default tab", () => {
+    const mapHtml = renderView("overview", {
+      project_profiles: [
+        {
+          project_bucket: "pr-lander",
+          bucket_class: "code_repo",
+          tasks: 30,
+          total_tokens: 60_000_000,
+          tokens_per_task: 2_000_000,
+          tool_failure_rate: 0.5,
+          verify_rate: 80.0,
+          verify_issue_rate: 0.0,
+          ignored_instruction_rate: 0.0,
+          correction_rate: 8.0,
+          cache_cliff_rate: 5.0,
+          errored_task_rate: 0.0,
+        },
+        {
+          project_bucket: "omp-scratchpad",
+          bucket_class: "code_repo",
+          tasks: 25,
+          total_tokens: 150_000_000,
+          tokens_per_task: 6_000_000,
+          tool_failure_rate: 3.4,
+          verify_rate: 45.0,
+          verify_issue_rate: 4.0,
+          ignored_instruction_rate: 6.0,
+          correction_rate: 30.0,
+          cache_cliff_rate: 15.0,
+          errored_task_rate: 1.0,
+        },
+      ],
+      trends: [
+        {
+          project_bucket: "pr-lander",
+          bucket_class: "code_repo",
+          tasks: 30,
+          active_days: 15,
+          recent_failure_rate: 0.5,
+          prior_failure_rate: 1.5,
+          trend_state: "improving_partial",
+        },
+      ],
+    });
+    expect(mapHtml).toContain("Portfolio map");
+    expect(mapHtml).toContain("pm-scatter-svg");
+    expect(mapHtml).toContain("pm-radar-svg");
+    expect(mapHtml).toContain("Exemplars");
+    expect(mapHtml).toContain("Needs intervention");
+    expect(mapHtml).toContain("Execution vs. Friction");
+    expect(mapHtml).toContain("Context vs. Spend");
+    expect(mapHtml).toContain("pr-lander");
+    expect(mapHtml).toContain("omp-scratchpad");
+    expect(mapHtml).toContain("Scope median");
+    expect(mapHtml).toContain("Inspect project");
+    expect(mapHtml).not.toContain("Compare radar baseline");
   });
 
   test("renders insufficient-history verdict and empty states cleanly", () => {
-    const html = renderView("overview", {
-      verdict: [
-        {
-          tone: "insufficient",
-          window_mode: "active",
-          headline:
-            "Insufficient history in the selected scope (0 buckets in daily rollups).",
-          buckets_total: 0,
-          tasks: 0,
-          active_days: 0,
-        },
-      ],
-      theme_health: [],
-      trends: [],
-      daily: [],
-      tier_summary: [],
-    });
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Overview
+          initialTab="failures"
+          data={{
+            verdict: [
+              {
+                tone: "insufficient",
+                window_mode: "active",
+                headline:
+                  "Insufficient history in the selected scope (0 buckets in daily rollups).",
+                buckets_total: 0,
+                tasks: 0,
+                active_days: 0,
+              },
+            ],
+            theme_health: [],
+            theme_pockets: [],
+            trends: [],
+            daily: [],
+            tier_summary: [],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
     expect(html).toContain("verdict-insufficient");
     expect(html).toContain("Insufficient history");
-    expect(html).toContain("Comparator active days");
-    expect(html).toContain("No project bucket trends in the selected scope.");
+    expect(html).toContain("14 active days vs. prior 42 active days");
+    expect(html).toContain("No failure trend rows in the selected scope.");
   });
 });
 
 describe("Verification view", () => {
-  test("renders verdict, verify_depth human labels, vcs_diff, abandoned_tasks, and policy_denials", () => {
-    const html = renderView("verification", {
-      verdict: [
+  test("renders highlight strip, verify_depth human labels, vcs_diff, abandoned_tasks, and policy_denials across tabs", () => {
+    const payload = {
+      trend: [
         {
-          tone: "improving",
+          trend_state: "improving_partial",
           window_mode: "calendar",
-          headline: "Verification rate improved from 72.0% to 80.0%.",
-          rate_ratio: 0.72,
-          tasks: 40,
+          recent_rate: 7.5,
+          prior_rate: 12.0,
           recent_tasks: 20,
           active_days: 14,
+          recent_verify_rate: 80.0,
+          prior_verify_rate: 72.0,
+          recent_gate_bypass_rate: 5.0,
+          prior_gate_bypass_rate: 5.0,
         },
       ],
       kpi: [
@@ -425,6 +731,7 @@ describe("Verification view", () => {
           vcs_diff_rate: 60.0,
           gate_bypasses: 2,
           gate_bypass_tasks: 2,
+          gate_bypass_rate: 5.0,
           zero_edit_verify_flakes: 1,
           policy_blocked_calls: 5,
           verify_calls: 64,
@@ -521,42 +828,70 @@ describe("Verification view", () => {
           abandoned_red_rate: 12.5,
         },
       ],
-    });
-    expect(html).toContain("verdict-banner verdict-improving");
-    expect(html).toContain('data-columns="3"');
-    expect(html).toContain("Post-edit diff");
-    expect(html).toContain("60.0%");
-    expect(html).toContain("62.5%");
-    expect(html).not.toContain("Blank pending");
-    expect(html).toContain("Full gate green");
-    expect(html).toContain("No verification");
-    expect(html).toContain("Failed verification");
-    expect(html).toContain("Diff checked");
-    expect(html).toContain("Inspect sess…5678");
-    expect(html).toContain("Shell bash");
-    expect(html).toContain("420 ms");
-    expect(html).toContain("2.5 s");
-    expect(html).not.toContain("undefined");
-    expect(html).not.toContain(">V_GREEN_FULL_GATE<");
-    expect(html).not.toContain(">V_NONE<");
-    expect(html).not.toContain(">V_RED<");
-    expect(html).not.toContain(">code_repo<");
-    expectNoLegacyLabels(html);
+    };
+    const renderTab = (
+      initialTab: "daily" | "depth" | "guardrails",
+      initialSubTab?: "abandoned" | "denials" | "kinds",
+    ) =>
+      renderToStaticMarkup(
+        <ViewContext.Provider value={viewContext}>
+          <Verification
+            data={payload}
+            initialTab={initialTab}
+            {...(initialSubTab ? { initialSubTab } : {})}
+          />
+        </ViewContext.Provider>,
+      );
+
+    const dailyHtml = renderTab("daily");
+    expect(dailyHtml).toContain("highlights-strip-4");
+    expect(dailyHtml).toContain("Post-edit diff");
+    expect(dailyHtml).toContain("60.0%");
+    expect(dailyHtml).toContain("62.5%");
+    expect(dailyHtml).not.toContain("Blank pending");
+
+    const depthHtml = renderTab("depth");
+    expect(depthHtml).toContain("Full gate green");
+    expect(depthHtml).toContain("No verification");
+    expect(depthHtml).toContain("Failed verification");
+    expect(depthHtml).toContain("Diff checked");
+    expect(depthHtml).not.toContain(">V_GREEN_FULL_GATE<");
+    expect(depthHtml).not.toContain(">V_NONE<");
+    expect(depthHtml).not.toContain(">V_RED<");
+
+    const abandonedHtml = renderTab("guardrails", "abandoned");
+    expect(abandonedHtml).toContain("Inspect sess…5678");
+    expect(abandonedHtml).not.toContain(">code_repo<");
+
+    const denialsHtml = renderTab("guardrails", "denials");
+    expect(denialsHtml).toContain("Shell bash");
+
+    const kindsHtml = renderTab("guardrails", "kinds");
+    expect(kindsHtml).toContain("420 ms");
+    expect(kindsHtml).toContain("2.5 s");
+
+    const combined =
+      dailyHtml + depthHtml + abandonedHtml + denialsHtml + kindsHtml;
+    expect(combined).not.toContain("undefined");
+    expectNoLegacyLabels(combined);
   });
 });
 
 describe("Instruction view", () => {
-  test("renders verdict, compact 5-KPI strip, human load kinds, targets, and bucket compliance", () => {
-    const html = renderView("instruction", {
-      verdict: [
+  test("renders 4-up highlight strip, tabbed lenses, human load kinds, targets, and bucket compliance", () => {
+    const sampleData = {
+      trend: [
         {
-          tone: "flat",
+          trend_state: "persistent_flat",
           window_mode: "calendar",
-          headline: "Ignored instruction rate steady at 6.5% vs. 6.2% prior.",
+          recent_rate: 6.5,
+          prior_rate: 6.2,
           rate_ratio: 1.05,
           tasks: 90,
           recent_tasks: 40,
+          recent_den: 46,
           active_days: 14,
+          prior_missed_context_rate: 10.5,
         },
       ],
       kpi: [
@@ -580,7 +915,9 @@ describe("Instruction view", () => {
           tasks: 12,
           corrected_next_den: 8,
           instruction_load_calls: 19,
+          ignored_instruction_tasks: 1,
           ignored_instruction_rate: 12.5,
+          missed_context_tasks: 0,
           missed_context_rate: 0.0,
           total_compactions: 3,
           explicit_compactions: 2,
@@ -633,26 +970,27 @@ describe("Instruction view", () => {
           instruction_load_calls: 90,
           loads_per_task: 1.5,
           corrected_next_den: 30,
+          ignored_instruction_tasks: 2,
           ignored_instruction_rate: 6.7,
+          missed_context_tasks: 3,
           missed_context_rate: 10.0,
           compaction_count: 6,
         },
       ],
-    });
-    expect(html).toContain("verdict-banner verdict-flat");
-    expect(html).toContain("grid-strip");
-    expect(html).toContain('data-columns="5"');
-    expect(html).toContain("Skill activation");
-    expect(html).toContain("Hook context");
-    expect(html).toContain("AGENTS.md read");
-    expect(html).toContain("CLAUDE.md read");
-    expect(html).toContain("Claude Code, omp");
-    expect(html).toContain("Code repository");
-    expect(html).toContain("Explicit compactions: 9");
-    expect(html).toContain("Inferred compactions: 5");
-    expect(html).toContain("Labelled prompts");
-    expect(html).toContain("46 of 90 tasks (51.1%)");
-    expect(html).not.toContain("(low label coverage)");
+    };
+    const html = renderView("instruction", sampleData);
+    expect(html).toContain("highlights-strip highlights-strip-4");
+    expect(html).toContain("Compliance &amp; activity");
+    expect(html).toContain("Load mix &amp; targets");
+    expect(html).toContain("Projects");
+    expect(html).toContain("3 / 46 prompts");
+    expect(html).toContain("46 of 90 tasks");
+    expect(html).toContain("51.1%");
+    expect(html).not.toContain("(low)");
+    expect(html).toContain("9 (64%)");
+    expect(html).toContain("5 (36%)");
+    expect(html).toContain("Daily compliance rates");
+    expect(html).toContain("Daily loads and compactions");
     expect(html).not.toContain(">hook_context<");
     expect(html).not.toContain(">agents_doc<");
     expect(html).not.toContain(">claude_doc<");
@@ -660,7 +998,7 @@ describe("Instruction view", () => {
     expectNoLegacyLabels(html);
   });
 
-  test("marks low label coverage in Instruction HeadContext when under 20%", () => {
+  test("marks low label coverage in Instruction highlight strip when under 20%", () => {
     const html = renderView(
       "instruction",
       {
@@ -675,23 +1013,22 @@ describe("Instruction view", () => {
         },
       },
     );
-    expect(html).toContain("12 of 100 tasks (12.0%) (low label coverage)");
-    expect(html).toContain("all categories + unattributed");
+    expect(html).toContain("12 of 100 tasks");
+    expect(html).toContain("12.0% (low)");
   });
 });
 
 describe("Tools view", () => {
-  test("renders verdict, 5-KPI strip, error categories, signatures, repeats, and host environment table", () => {
-    const html = renderView("tools", {
-      verdict: [
+  test("renders 4-up highlights, daily trajectories, error breakdown, tools/MCP ranking, and lookup tabs", () => {
+    const toolsData: Record<string, Row[]> = {
+      trend: [
         {
-          tone: "worsening",
-          window_mode: "calendar",
-          headline: "Tool failure rate rose from 5.0% to 9.2%.",
-          rate_ratio: 1.84,
-          tasks: 120,
-          recent_tasks: 55,
-          active_days: 14,
+          trend_state: "worsening_emerging",
+          recent_rate: 9.2,
+          prior_rate: 5.0,
+          recent_den: 1500,
+          prior_env_failure_rate: 1.5,
+          recent_env_failure_rate: 3.0,
         },
       ],
       kpi: [
@@ -699,6 +1036,7 @@ describe("Tools view", () => {
           harness: "",
           tasks: 120,
           tool_calls: 1500,
+          explicit_outcome_calls: 1500,
           failed_tool_calls: 138,
           failure_rate: 9.2,
           error_burst_tasks: 11,
@@ -716,7 +1054,9 @@ describe("Tools view", () => {
       daily: [
         {
           day: "2026-09-27",
+          tasks: 120,
           tool_calls: 200,
+          explicit_outcome_calls: 200,
           failed_tool_calls: 18,
           failure_rate: 9.0,
           env_failure_calls: 6,
@@ -765,6 +1105,7 @@ describe("Tools view", () => {
           tasks: 5,
           sessions: 3,
           example_session: "tool-sess-99887766",
+          total_rows: 8,
         },
       ],
       repeated_calls: [
@@ -777,6 +1118,7 @@ describe("Tools view", () => {
           longest_run: 3,
           failed: 0,
           started: "2026-09-27T13:00:00Z",
+          total_rows: 1,
         },
       ],
       env_by_host: [
@@ -794,6 +1136,7 @@ describe("Tools view", () => {
           build_compile: 2,
           host_sandbox_denied: 5,
           host_sandbox_outcomes: 18,
+          total_rows: 1,
         },
       ],
       mcp_connections: [
@@ -809,71 +1152,128 @@ describe("Tools view", () => {
           p95_duration_ms: 920,
           last_error_code: "ECONNREFUSED",
           last_seen: "2026-09-27T15:00:00Z",
+          total_rows: 1,
         },
       ],
-    });
-    expect(html).toContain("verdict-banner verdict-worsening");
-    expect(html).toContain('data-columns="5"');
-    expect(html).toContain("Permission or sandbox");
-    expect(html).toContain("Build or compile");
-    expect(html).toContain("Timeout or out of memory");
-    expect(html).toContain("Config and tooling");
-    expect(html).toContain("Path not found");
-    expect(html).toContain("MCP connections");
-    expect(html).toContain("Top failing MCP servers");
-    expect(html).toContain("ECONNREFUSED");
-    expect(html).toContain("Inspect tool…7766");
-    expect(html).toContain("Inspect repe…3344");
-    expect(html).toContain("5 / 18");
-    expect(html).not.toContain(">permission_sandbox<");
-    expect(html).not.toContain(">build_compile<");
-    expect(html).not.toContain(">timeout_oom<");
-    expect(html).not.toContain(">config_tooling<");
-    expectNoLegacyLabels(html);
+    };
+    const dailyHtml = renderView("tools", toolsData);
+    const errorsHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Tools data={toolsData} initialTab="errors" />
+      </ViewContext.Provider>,
+    );
+    const toolsTabHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Tools data={toolsData} initialTab="tools" />
+      </ViewContext.Provider>,
+    );
+    const sigHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Tools
+          data={toolsData}
+          initialTab="lookup"
+          initialLookupSubTab="signatures"
+        />
+      </ViewContext.Provider>,
+    );
+    const loopsHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Tools
+          data={toolsData}
+          initialTab="lookup"
+          initialLookupSubTab="loops"
+        />
+      </ViewContext.Provider>,
+    );
+    const hostsHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Tools
+          data={toolsData}
+          initialTab="lookup"
+          initialLookupSubTab="hosts"
+        />
+      </ViewContext.Provider>,
+    );
+    const combined = [
+      dailyHtml,
+      errorsHtml,
+      toolsTabHtml,
+      sigHtml,
+      loopsHtml,
+      hostsHtml,
+    ].join("\n");
+    expect(dailyHtml).toContain("highlights-strip-4");
+    expect(dailyHtml).toContain("Worsening");
+    expect(dailyHtml).toContain("Daily failure trajectories");
+    expect(errorsHtml).toContain("Permission or sandbox");
+    expect(errorsHtml).toContain("Build or compile");
+    expect(toolsTabHtml).toContain("MCP server connections");
+    expect(toolsTabHtml).toContain("Top failing MCP servers");
+    expect(toolsTabHtml).toContain("ECONNREFUSED");
+    expect(sigHtml).toContain("Timeout or out of memory");
+    expect(sigHtml).toContain("Session tool…7766");
+    expect(loopsHtml).toContain("Session repe…3344");
+    expect(hostsHtml).toContain("Config and tooling");
+    expect(hostsHtml).toContain("5 / 18");
+    expect(combined).not.toContain(">permission_sandbox<");
+    expect(combined).not.toContain(">build_compile<");
+    expect(combined).not.toContain(">timeout_oom<");
+    expect(combined).not.toContain(">config_tooling<");
+    expectNoLegacyLabels(combined);
   });
 
   test("reads by_mcp_tool directly when provided so MCP servers are not truncated by by_tool", () => {
-    const html = renderView("tools", {
-      by_tool: [
-        {
-          harness: "claude-code",
-          tool: "bash",
-          mcp_server_name: "",
-          calls: 50,
-          failed: 5,
-          explicit: 50,
-          failure_rate: 10.0,
-          failed_tasks: 4,
-          p95_duration_ms: 400,
-        },
-      ],
-      by_mcp_tool: [
-        {
-          harness: "claude-code",
-          tool: "mcp__linear__list_issues",
-          mcp_server_name: "linear",
-          calls: 15,
-          failed: 3,
-          explicit: 15,
-          failure_rate: 20.0,
-          failed_tasks: 2,
-          p95_duration_ms: 610,
-        },
-      ],
-    });
-    expect(html).toContain("Linear (Claude Code)");
-    expect(html).toContain("Shell bash (Claude Code)");
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Tools
+          initialTab="tools"
+          data={{
+            by_tool: [
+              {
+                harness: "claude-code",
+                tool: "bash",
+                mcp_server_name: "",
+                calls: 50,
+                failed: 5,
+                explicit: 50,
+                failure_rate: 10.0,
+                failed_tasks: 4,
+                p95_duration_ms: 400,
+              },
+            ],
+            by_mcp_tool: [
+              {
+                harness: "claude-code",
+                tool: "mcp__linear__list_issues",
+                mcp_server_name: "linear",
+                calls: 15,
+                failed: 3,
+                explicit: 15,
+                failure_rate: 20.0,
+                failed_tasks: 2,
+                p95_duration_ms: 610,
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("Linear");
+    expect(html).toContain("Shell bash");
+    expect(html).toContain("Claude Code");
   });
 });
 
 describe("Models view", () => {
-  test("renders verdict, 4-KPI strip, effort/tier labels, provider errors, delegation, and probes", () => {
-    const html = renderView("models", {
-      verdict: [
+  test("renders 4-up highlight strip, effort/tier labels, provider errors, delegation, and probes across tabs", () => {
+    const payload = {
+      trend: [
         {
-          tone: "improving",
+          trend_state: "improving_partial",
+          delegated_error_rate_trend_state: "improving_partial",
           window_mode: "calendar",
-          headline: "Errored task rate improved from 8.4% to 4.1%.",
+          recent_rate: 4.1,
+          prior_rate: 8.4,
           rate_ratio: 0.49,
           tasks: 140,
           recent_tasks: 70,
@@ -989,53 +1389,37 @@ describe("Models view", () => {
           last_run_at: "2026-09-27T12:00:00Z",
         },
       ],
-    });
-    expect(html).toContain("verdict-banner verdict-improving");
-    expect(html).toContain('data-columns="4"');
-    expect(html).toContain("Extra high");
-    expect(html).toContain("Priority");
-    expect(html).toContain("Rate limit");
-    expect(html).toContain("Provider retries");
-    expect(html).toContain("Api error");
-    expect(html).toContain("Code repository");
-    expect(html).toContain("Tokens per task");
-    expect(html).toContain("150K");
-    expect(html).toContain("95.8%");
-    expect(html).toContain("0.94");
-    expect(html).not.toContain(">xhigh<");
-    expect(html).not.toContain(">rate_limit<");
-    expect(html).not.toContain(">code_repo<");
+    };
+    const html = renderView("models", payload);
+    expect(html).toContain("highlights-strip-4");
+    expect(html).toContain("Root task error");
+    expect(html).toContain("Delegated error");
+    expect(html).toContain("Structural clean");
+    expect(html).toContain("Model volume");
+    expect(html).toContain("Daily reliability rates");
+    expect(html).toContain("Daily task volume &amp; reasoning");
+    expect(html).toContain("Model &amp; effort mix");
+    expect(html).toContain("Provider &amp; latency");
+    expect(html).toContain("Delegation &amp; probes");
     expect(html).not.toContain("Under the default Clean interactive scope");
     expect(html).not.toContain("Under the All classes interactive scope");
     expectNoLegacyLabels(html);
   });
-
-  test("Provider retries empty state omits stale clear-bucket-filter hint", () => {
-    const html = renderView(
-      "models",
-      { provider_retries: [] },
-      {
-        ...viewContext,
-        filters: { ...baseFilters, bucket_class: "code_generation" },
-      },
-    );
-    expect(html).toContain("Zero recorded retry attempts in scope.");
-    expect(html).not.toContain("clear the bucket filter");
-  });
 });
 
 describe("Context view", () => {
-  test("renders verdict, 5-KPI strip, 5m/1h cache writes, compactions, duplicate re-reads, and uncached sessions", () => {
+  test("renders 4-up highlight strip, 5m/1h cache writes, compactions, duplicate re-reads, and daily rates", () => {
     const html = renderView("context", {
-      verdict: [
+      trend: [
         {
-          tone: "episodic",
+          trend_state: "episodic_spike",
           window_mode: "calendar",
-          headline: "Cache cliff rate spiked on 2 days before recovering.",
+          recent_rate: 8.2,
+          prior_rate: 5.8,
           rate_ratio: 1.42,
-          tasks: 110,
           recent_tasks: 50,
           active_days: 14,
+          prior_cache_hit_rate: 87.0,
         },
       ],
       kpi: [
@@ -1051,6 +1435,7 @@ describe("Context view", () => {
           cache_creation_input: 750000,
           cache_creation_5m_tokens: 500000,
           cache_creation_1h_tokens: 250000,
+          cache_write_observed_tasks: 110,
           total_compactions: 16,
           explicit_compactions: 11,
           inferred_compactions: 5,
@@ -1064,9 +1449,14 @@ describe("Context view", () => {
           input_tokens: 1500000,
           cached_input: 1300000,
           cache_creation_input: 120000,
+          cache_write_observed_tasks: 22,
           uncached_input: 200000,
           cache_hit_rate: 86.7,
+          cache_cliff_tasks: 2,
           cache_cliff_rate: 9.1,
+          total_compactions: 16,
+          explicit_compactions: 11,
+          inferred_compactions: 5,
         },
       ],
       by_model: [
@@ -1100,39 +1490,38 @@ describe("Context view", () => {
         },
       ],
     });
-    expect(html).toContain("verdict-banner verdict-episodic");
-    expect(html).toContain('data-columns="5"');
-    expect(html).toContain("Daily uncached input and cache cliff rates");
+    expect(html).toContain("highlights-strip-4");
+    expect(html).toContain("Spike");
+    expect(html).toContain("Daily cache efficiency rates");
+    expect(html).toContain("Daily token volume and compactions");
     expect(html).toContain("13.3%");
     expect(html).toContain("86.7%");
-    expect(html).toContain("Cache cliff (0..50%)");
     expect(html).toContain("87.0%");
     expect(html).toContain("8.2%");
-    expect(html).toContain("5-minute cache writes: 500K tokens");
-    expect(html).toContain("1-hour cache writes: 250K tokens");
-    expect(html).toContain("Explicit harness compactions: 11");
-    expect(html).toContain("Inferred context-drop compactions: 5");
-    expect(html).toContain("<strong>23</strong>");
-    expect(html).toContain("across selected tasks");
-    expect(html).toContain("410K");
-    expect(html).toContain("190K");
-    expect(html).toContain("Inspect ctx-…4321");
+    expect(html).toContain("500K tokens");
+    expect(html).toContain("250K tokens");
+    expect(html).toContain("11 (69%)");
+    expect(html).toContain("5 (31%)");
+    expect(html).toContain("23 file reads");
     expectNoLegacyLabels(html);
   });
 });
 
 describe("Friction view", () => {
-  test("renders verdict, 3-KPI strip, regimes, friction targets, correction kinds, handoff dimensions, and tasks without snake_case leaks", () => {
+  test("renders 4-up highlight strip, tabbed lenses, and daily rates without snake_case leaks", () => {
     const html = renderView("friction", {
-      verdict: [
+      trend: [
         {
-          tone: "worsening",
+          trend_state: "worsening_emerging",
           window_mode: "calendar",
-          headline: "Assistant correction rate rose from 7.5% to 13.0%.",
-          rate_ratio: 1.73,
+          recent_rate: 14.0,
+          prior_rate: 7.5,
+          rate_ratio: 1.87,
           tasks: 100,
           recent_tasks: 45,
+          recent_den: 50,
           active_days: 14,
+          prior_proactive_gap_rate: 30.0,
         },
       ],
       kpi: [
@@ -1142,7 +1531,8 @@ describe("Friction view", () => {
           structural_clean_tasks: 86,
           structural_clean_rate: 86.0,
           corrected_next_den: 50,
-          assistant_friction_next_tasks: 7,
+          assistant_correction_next_tasks: 7,
+          assistant_correction_den: 50,
           assistant_correction_rate: 14.0,
           env_friction_rate: 4.0,
           proactive_gap_next_den: 40,
@@ -1154,28 +1544,23 @@ describe("Friction view", () => {
           steered_rate: 9.0,
           ended_on_failed_tool_tasks: 3,
           ended_on_failed_tool_rate: 3.0,
+          frustrated_next_tasks: 2,
           frustrated_rate: 4.0,
         },
       ],
       daily: [
         {
           day: "2026-09-27",
+          tasks: 25,
+          corrected_next_tasks: 3,
           corrected_next_den: 12,
+          assistant_correction_next_tasks: 2,
+          assistant_correction_den: 12,
           assistant_correction_rate: 16.7,
           correction_rate: 25.0,
           interrupted_tasks: 2,
           steered_tasks: 3,
           ended_on_failed_tool_tasks: 1,
-        },
-      ],
-      regimes: [
-        {
-          behavioral_regime: "blind_unverified_edit",
-          outcome_state: "corrected_frustrated",
-          tasks: 8,
-          share_rate: 8.0,
-          corrected_den: 8,
-          corrected_rate: 75.0,
         },
       ],
       friction_targets: [
@@ -1187,117 +1572,47 @@ describe("Friction view", () => {
           frustrated_n: 1,
         },
       ],
-      correction_kinds: [
-        {
-          correction_kind: "ignored_instruction",
-          tasks: 6,
-          share_rate: 42.9,
-          avg_rework_severity: 1.5,
-        },
-      ],
-      handoff_and_specificity: [
-        {
-          dimension: "task_type",
-          value: "bugfix",
-          tasks: 18,
-          share_rate: 36.0,
-          corrected_den: 18,
-          corrected_rate: 22.2,
-        },
-        {
-          dimension: "handoff_intent",
-          value: "redirect_fix",
-          tasks: 11,
-          share_rate: 22.0,
-          corrected_den: 11,
-          corrected_rate: 81.8,
-        },
-        {
-          dimension: "prompt_specificity",
-          value: "2",
-          tasks: 20,
-          share_rate: 40.0,
-          corrected_den: 20,
-          corrected_rate: 10.0,
-        },
-        {
-          dimension: "rework_severity",
-          value: "1",
-          tasks: 14,
-          share_rate: 28.0,
-          corrected_den: 14,
-          corrected_rate: 71.4,
-        },
-      ],
-      tasks: [
-        {
-          harness: "claude-code",
-          session_id: "fric-12345678",
-          project_bucket: "agent-introspection",
-          task_type: "bugfix",
-          outcome_state: "corrected_frustrated",
-          behavioral_regime: "blind_unverified_edit",
-          friction_target_next: "assistant",
-          correction_kind_next: "ignored_instruction",
-          proactive_gap_next: 0.72,
-          failed_tool_calls: 2,
-          duration_seconds: 145,
-          started: "2026-09-27T11:20:00Z",
-        },
-      ],
     });
-    expect(html).toContain("verdict-banner verdict-worsening");
-    expect(html).toContain('data-columns="3"');
-    expect(html).toContain("Trend gate: Assistant corrections");
-    expect(html).toContain("Interrupted tasks");
-    expect(html).toContain("Steered tasks");
-    expect(html).toContain("Daily assistant correction rate");
-    expect(html).toContain("Blind unverified edit");
-    expect(html).toContain("Corrected (frustrated)");
-    expect(html).toContain("Environment or tooling");
-    expect(html).toContain("Ignored instruction");
-    expect(html).toContain("1.50 / 2");
-    expect(html).toContain("50 of 100 tasks labelled (50.0%)");
-    expect(html).toContain("Task types");
-    expect(html).toContain("Bug fix");
-    expect(html).toContain("Handoff intents");
-    expect(html).toContain("Redirect or fix");
-    expect(html).toContain("Prompt specificity");
-    expect(html).toContain("2 / 2");
-    expect(html).toContain("Rework severity");
-    expect(html).toContain("1 / 2");
-    expect(html).toContain("Inspect fric…5678");
-    expect(html).not.toContain(">blind_unverified_edit<");
-    expect(html).not.toContain(">corrected_frustrated<");
+    expect(html).toContain("highlights-strip highlights-strip-4");
+    expect(html).toContain("Trends &amp; signals");
+    expect(html).toContain("Attribution &amp; regimes");
+    expect(html).toContain("Handoffs &amp; tasks");
+    expect(html).toContain("Assistant corrections");
+    expect(html).toContain("7 / 50 prompts");
+    expect(html).toContain("Proactive gaps");
+    expect(html).toContain("50 / 100 tasks");
+    expect(html).toContain("Interrupts &amp; steers");
+    expect(html).toContain("Daily correction rates");
+    expect(html).toContain("Daily friction signals");
     expect(html).not.toContain(">environment_or_tooling<");
-    expect(html).not.toContain(">ignored_instruction<");
-    expect(html).not.toContain(">redirect_fix<");
-    expect(html).not.toContain(">handoff_intent<");
+    expect(html).not.toContain(">worsening_emerging<");
     expectNoLegacyLabels(html);
   });
 
-  test("flags low label coverage in Friction HeadContext when under 20%", () => {
+  test("surfaces label coverage fraction in Friction highlight strip without client-side status cutoffs", () => {
     const html = renderView("friction", {
       kpi: [{ harness: "", tasks: 1353, corrected_next_den: 184 }],
     });
-    expect(html).toContain(
-      "184 of 1,353 tasks labelled (13.6%) · correction denominator (low label coverage)",
-    );
+    expect(html).toContain("184 / 1,353 tasks");
+    expect(html).toContain("13.6%");
+    expect(html).not.toContain("&lt;20% low");
   });
 });
 
 describe("Cost view", () => {
-  test("renders verdict, 5-KPI strip, bucket/class/tier breakdowns, and tail sessions with server token thresholds", () => {
-    const html = renderView("cost", {
-      verdict: [
+  test("renders 4-up highlight strip, daily shares/volume, bucket/class/tier breakdowns, and tail sessions with server token thresholds", () => {
+    const costData = {
+      trend: [
         {
-          tone: "flat",
+          trend_state: "persistent_flat",
           window_mode: "calendar",
-          headline: "Errored token share steady at 8.8% over 14 active days.",
-          rate_ratio: 1.02,
-          tasks: 100,
+          recent_rate: 8.8,
+          prior_rate: 8.6,
+          recent_den: 14_250_000,
           recent_tasks: 48,
           active_days: 12,
+          recent_subagent_token_share: 30.0,
+          prior_subagent_token_share: 32.0,
         },
       ],
       kpi: [
@@ -1410,36 +1725,62 @@ describe("Cost view", () => {
           total_rows: 1,
         },
       ],
-    });
-    expect(html).toContain("verdict-banner verdict-flat");
-    expect(html).toContain('data-columns="5"');
-    expect(html).toContain("grid-strip");
-    expect(html).toContain("14.3M");
-    expect(html).toContain("30.0%");
-    expect(html).toContain("8.8%");
-    expect(html).toContain("190K");
-    expect(html).toContain("235K");
-    expect(html).toContain("Token spend by service tier");
-    expect(html).toContain("Tokens (0..20M)");
-    expect(html).toContain("Tokens (0..10M)");
-    expect(html).toContain("Priority");
-    expect(html).toContain("Long-tail sessions");
-    expect(html).toContain("At least 5M tokens or 30 min duration");
-    expect(html).toContain("2 of 25 sessions");
-    expect(html).toContain("77.2% of selected tokens");
-    expect(html).toContain("6.4M");
-    expect(html).toContain("1.2 h");
-    expect(html).toContain("Inspect tail…ef12");
-    expect(html).toContain("Code repository");
-    expect(html).not.toContain(">code_repo<");
-    expect(html).not.toContain(">priority<");
-    expectNoLegacyLabels(html);
+    };
+    const dailyHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Cost data={costData} initialTab="daily" />
+      </ViewContext.Provider>,
+    );
+    const breakdownHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Cost data={costData} initialTab="breakdown" />
+      </ViewContext.Provider>,
+    );
+    const tailHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={viewContext}>
+        <Cost data={costData} initialTab="tail" />
+      </ViewContext.Provider>,
+    );
+    expect(dailyHtml).toContain("highlights-strip-4");
+    expect(dailyHtml).toContain("Stable");
+    expect(dailyHtml).not.toContain("Steady");
+    expect(dailyHtml).toContain("14.3M");
+    expect(dailyHtml).toContain("30.0%");
+    expect(dailyHtml).toContain("8.8%");
+    expect(dailyHtml).toContain("190K");
+    expect(dailyHtml).toContain("235K");
+    expect(dailyHtml).toContain("Daily token shares");
+    expect(dailyHtml).toContain("Daily token volume");
+
+    expect(breakdownHtml).toContain("Token spend by project bucket");
+    expect(breakdownHtml).toContain("Token spend by bucket class");
+    expect(breakdownHtml).toContain("Token spend by service tier");
+    expect(breakdownHtml).toContain("Priority");
+    expect(breakdownHtml).toContain("Code repository");
+    expect(breakdownHtml).not.toContain(">code_repo<");
+    expect(breakdownHtml).not.toContain(">priority<");
+
+    expect(tailHtml).toContain("Long-tail sessions");
+    expect(tailHtml).toContain("At least 5M tokens or 30 min duration");
+    expect(tailHtml).toContain("2 of 25 sessions");
+    expect(tailHtml).toContain("77.2% of selected tokens");
+    expect(tailHtml).toContain("6.4M");
+    expect(tailHtml).toContain("1.2 h");
+    expect(tailHtml).toContain("Inspect tail…ef12");
+    expectNoLegacyLabels(dailyHtml + breakdownHtml + tailHtml);
   });
 
   test("discloses tail coverage and server threshold copy when range precedes or crosses the snapshot horizon", () => {
-    const render = (tail: Row) =>
-      renderView("cost", { tail_summary: [tail], tail_sessions: [] });
-    const unavailable = render({
+    const renderTail = (tail: Row) =>
+      renderToStaticMarkup(
+        <ViewContext.Provider value={viewContext}>
+          <Cost
+            data={{ tail_summary: [tail], tail_sessions: [] }}
+            initialTab="tail"
+          />
+        </ViewContext.Provider>,
+      );
+    const unavailable = renderTail({
       sessions: 0,
       tail_sessions: 0,
       token_threshold: 5_000_000,
@@ -1454,7 +1795,7 @@ describe("Cost view", () => {
     expect(unavailable).toContain("At least 5M tokens or 30 min duration");
     expect(unavailable).not.toContain("No long-tail sessions");
 
-    const partial = render({
+    const partial = renderTail({
       sessions: 3,
       tail_sessions: 0,
       token_threshold: 2_500_000,
@@ -1475,21 +1816,24 @@ describe("Cost view", () => {
       ...viewContext,
       errors: { tail_summary: "Code: 241. DB::Exception: Memory limit" },
     };
-    const html = renderView(
-      "cost",
-      {
-        kpi: [
-          {
-            tasks: 10,
-            active_days: 2,
-            total_tokens: 1_500_000,
-            tokens_per_task: 150_000,
-          },
-        ],
-        tail_summary: [],
-        tail_sessions: [],
-      },
-      ctx,
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <Cost
+          initialTab="tail"
+          data={{
+            kpi: [
+              {
+                tasks: 10,
+                active_days: 2,
+                total_tokens: 1_500_000,
+                tokens_per_task: 150_000,
+              },
+            ],
+            tail_summary: [],
+            tail_sessions: [],
+          }}
+        />
+      </ViewContext.Provider>,
     );
     expect(html).toContain("1.5M");
     expect(html).toContain("Long-tail sessions");
@@ -1502,14 +1846,26 @@ describe("Cost view", () => {
 });
 
 describe("Glossary view", () => {
-  test("renders Facts v2 core concepts, view-grouped signal definitions, and exclusions without legacy terms", () => {
-    const html = renderToStaticMarkup(<Glossary registry={registry} />);
+  test("renders Facts v2 core concepts, signal definitions, and exclusions across tabs without legacy terms", () => {
+    const signalsHtml = renderToStaticMarkup(
+      <Glossary registry={registry} initialTab="signals" />,
+    );
+    expect(signalsHtml).toContain("Signal definitions");
+    expect(signalsHtml).toContain("Core concepts");
+    expect(signalsHtml).toContain("Excluded signals");
+    expect(signalsHtml).toContain("Tool failure rate");
+    expect(signalsHtml).toContain("Aligned: 1");
+    expect(signalsHtml).toContain("Lineage");
+    expect(signalsHtml).toContain(">System<");
+    expectNoLegacyLabels(signalsHtml);
+
+    const conceptsHtml = renderToStaticMarkup(
+      <Glossary registry={registry} initialTab="concepts" />,
+    );
     for (const term of [
-      "Core concepts",
-      "Core Facts concepts",
       "Longitudinal trend states",
       "Project bucket",
-      "Bucket class",
+      "Bucket class and activity categories",
       "Verification depth",
       "Behavioral regime",
       "Outcome state",
@@ -1518,18 +1874,18 @@ describe("Glossary view", () => {
       "Proactive gap",
       "Jev decisions",
       "Sidecar judges",
+      "Token spend",
     ]) {
-      expect(html).toContain(term);
+      expect(conceptsHtml).toContain(term);
     }
-    expect(html).toContain("Outcome-free provenance");
-    expect(html).toContain("choice, binary, and score primitives");
-    expect(html).toContain("Tool failure rate");
-    expect(html).toContain("Aligned: 1");
-    expect(html).toContain("Select lineage");
-    expect(html).toContain("System scope");
-    expect(html).toContain("Excluded signals");
-    expect(html).toContain("Unemitted example signal");
-    expectNoLegacyLabels(html);
+    expectNoLegacyLabels(conceptsHtml);
+
+    const excludedHtml = renderToStaticMarkup(
+      <Glossary registry={registry} initialTab="excluded" />,
+    );
+    expect(excludedHtml).toContain("Excluded signals");
+    expect(excludedHtml).toContain("Unemitted example signal");
+    expectNoLegacyLabels(excludedHtml);
   });
 });
 
@@ -1665,11 +2021,11 @@ describe("Two-level navigation and filter bar", () => {
       expect(html).toContain("All time");
       expect(html).toContain('<optgroup label="Activity categories">');
       expect(html).toContain('<optgroup label="Specific classes">');
-      expect(html).toContain("Code generation (50)");
-      expect(html).toContain("Prose generation (0)");
-      expect(html).toContain("Sandbox &amp; automation (0)");
-      expect(html).toContain("All categories (50)");
-      expect(html).toContain("Code repository (50)");
+      expect(html).toContain(">Code generation</option>");
+      expect(html).toContain(">Prose generation</option>");
+      expect(html).toContain(">Sandbox &amp; automation</option>");
+      expect(html).toContain(">All categories</option>");
+      expect(html).toContain(">Code repository</option>");
       expect(html).not.toContain('value="all_attributed"');
       expect(html).not.toContain('value="unattributed"');
       expect(html.indexOf('value="code_generation"')).toBeLessThan(
@@ -1774,36 +2130,47 @@ describe("Snapshot coverage disclosure", () => {
   });
 
   test("Verification panels show unavailable horizon notice instead of silent zeros while keeping policy_denials", () => {
-    const html = renderView(
-      "verification",
-      {
-        kpi: [],
-        verify_depth: [],
-        vcs_diff: [],
-        abandoned_tasks: [],
-        daily: [],
-        policy_denials: [
-          {
-            harness: "oh-my-pi",
-            tool: "bash",
-            project_bucket: "agent-introspection",
-            bucket_class: "code_repo",
-            denied: 4,
-            tasks: 2,
-            last_seen: "2026-08-20T10:00:00Z",
-            total_rows: 1,
-          },
-        ],
-      },
-      { ...viewContext, coverage: unavailableCoverage },
+    const payload = {
+      kpi: [],
+      verify_depth: [],
+      vcs_diff: [],
+      abandoned_tasks: [],
+      daily: [],
+      policy_denials: [
+        {
+          harness: "oh-my-pi",
+          tool: "bash",
+          project_bucket: "agent-introspection",
+          bucket_class: "code_repo",
+          denied: 4,
+          tasks: 2,
+          last_seen: "2026-08-20T10:00:00Z",
+          total_rows: 1,
+        },
+      ],
+    };
+    const dailyHtml = renderView("verification", payload, {
+      ...viewContext,
+      coverage: unavailableCoverage,
+    });
+    const denialsHtml = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{ ...viewContext, coverage: unavailableCoverage }}
+      >
+        <Verification
+          data={payload}
+          initialTab="guardrails"
+          initialSubTab="denials"
+        />
+      </ViewContext.Provider>,
     );
-    expect(html).toContain("Unavailable beyond 90 days");
-    expect(html).toContain("2026-09-08");
-    expect(html).not.toContain("0 of 0 source-editing tasks");
-    expect(html).toContain("bash");
+    expect(dailyHtml).toContain("Unavailable beyond 90 days");
+    expect(dailyHtml).toContain("2026-09-08");
+    expect(dailyHtml).not.toContain("0 of 0 source-editing tasks");
+    expect(denialsHtml).toContain("bash");
   });
 
-  test("Coverage grid auto-expands view groups with unexplained cells and leaves healthy groups collapsed", () => {
+  test("Coverage grid floats unexplained signals first above the fold in the paginated matrix", () => {
     const CoverageView = VIEWS.find((v) => v.id === "pipeline")!.details![0]!
       .component;
     const html = renderToStaticMarkup(
@@ -1812,18 +2179,6 @@ describe("Snapshot coverage disclosure", () => {
           data={{
             coverage_summary: [{ cells: 2, unexplained: 1 }],
             coverage: [
-              {
-                signal: "tools.failure_rate",
-                title: "Tool failure rate",
-                view: "tools",
-                harness: "claude-code",
-                alignment: "aligned",
-                route: "claude.tool_calls",
-                own: 0,
-                foreign: 0,
-                unexplained: 1,
-                state: "possible break",
-              },
               {
                 signal: "pipeline.jev_decisions",
                 title: "Jev decisions",
@@ -1836,16 +2191,27 @@ describe("Snapshot coverage disclosure", () => {
                 unexplained: 0,
                 state: "healthy",
               },
+              {
+                signal: "tools.failure_rate",
+                title: "Tool failure rate",
+                view: "tools",
+                harness: "claude-code",
+                alignment: "aligned",
+                route: "claude.tool_calls",
+                own: 0,
+                foreign: 0,
+                unexplained: 1,
+                state: "possible break",
+              },
             ],
           }}
         />
       </ViewContext.Provider>,
     );
-    expect(html).toMatch(
-      /<details class="l2-fold" open="" data-q="Q28"><summary><span>Tools<\/span>/,
-    );
-    expect(html).toMatch(
-      /<details class="l2-fold" data-q="Q28"><summary><span>Pipeline<\/span>/,
+    expect(html.indexOf("Tool failure rate")).toBeGreaterThan(-1);
+    expect(html.indexOf("Jev decisions")).toBeGreaterThan(-1);
+    expect(html.indexOf("Tool failure rate")).toBeLessThan(
+      html.indexOf("Jev decisions"),
     );
   });
 
@@ -1919,27 +2285,44 @@ describe("Snapshot coverage disclosure", () => {
       ...viewContext,
       filters: { ...baseFilters, window_mode: "active" },
     };
-    const overviewActive = renderView(
-      "overview",
-      {
-        verdict: [
-          {
-            tone: "flat",
-            window_mode: "active",
-            comparator_unit: "active_days",
-            headline: "Steady.",
-            tasks: 120,
-            recent_tasks: 40,
-            active_days: 28,
-          },
-        ],
-        theme_health: [],
-      },
-      activeCtx,
+    const overviewActive = renderToStaticMarkup(
+      <ViewContext.Provider value={activeCtx}>
+        <Overview
+          initialTab="failures"
+          data={{
+            verdict: [
+              {
+                tone: "flat",
+                window_mode: "active",
+                comparator_unit: "active_days",
+                headline: "Steady.",
+                tasks: 120,
+                recent_tasks: 40,
+                active_days: 28,
+              },
+            ],
+            theme_health: [
+              {
+                theme_id: "TH-03",
+                view: "tools",
+                metric_label: "Tool failures",
+                theme_label: "Tools",
+                trend_state: "persistent_flat",
+                recent_rate: 3.2,
+                prior_rate: 4.1,
+                recent_den: 400,
+                prior_den: 1200,
+              },
+            ],
+            trends: [],
+          }}
+        />
+      </ViewContext.Provider>,
     );
     expect(overviewActive).toContain("14 active days vs. prior 42 active days");
-    expect(overviewActive).toContain("Bar fill: recent 14 active-day rate");
-    expect(overviewActive).not.toContain("Bar fill: recent 14d rate");
+    expect(overviewActive).toContain("14 active d vs 42 active d");
+    expect(overviewActive).toContain("Recent 14 active days:");
+    expect(overviewActive).not.toContain("14d vs 42d");
 
     const contextUnmeasured = renderView("context", {
       kpi: [
@@ -1968,7 +2351,7 @@ describe("Snapshot coverage disclosure", () => {
     });
     expect(contextUnmeasured).toContain("Unmeasured");
     expect(contextUnmeasured).toContain(
-      "Uncached input (write split unmeasured)",
+      "Daily uncached input (write split unmeasured)",
     );
 
     const antigravityRegistry = {
@@ -2032,38 +2415,43 @@ describe("Snapshot coverage disclosure", () => {
     expect(frictionAgy).toContain(
       "Antigravity CLI does not emit mid-task steers.",
     );
-    expect(frictionAgy).toContain("v2 target-attributed follow-ups");
-    expect(frictionAgy).toContain("12 of 20 labelled follow-ups");
+    expect(frictionAgy).toContain("Explicit assistant");
+    expect(frictionAgy).toContain("12 target-attributed follow-ups");
 
-    const costLong = renderView(
-      "cost",
-      {
-        tail_summary: [
-          {
-            sessions: 10,
-            tail_sessions: 2,
-            tail_token_share_rate: 42.5,
-            token_threshold: 5_000_000,
-            duration_threshold_seconds: 1800,
-            covered_start: "2026-09-08 00:00:00",
-            tail_unavailable: 0,
-            tail_partial: 1,
-          },
-        ],
-      },
-      {
-        ...viewContext,
-        filters: { ...baseFilters, ...lastDays(180), range: 180 },
-      },
+    const costLong = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...viewContext,
+          filters: { ...baseFilters, ...lastDays(180), range: 180 },
+        }}
+      >
+        <Cost
+          initialTab="tail"
+          data={{
+            tail_summary: [
+              {
+                sessions: 10,
+                tail_sessions: 2,
+                tail_token_share_rate: 42.5,
+                token_threshold: 5_000_000,
+                duration_threshold_seconds: 1800,
+                covered_start: "2026-09-08 00:00:00",
+                tail_unavailable: 0,
+                tail_partial: 1,
+              },
+            ],
+          }}
+        />
+      </ViewContext.Provider>,
     );
     expect(costLong).toContain("42.5% of snapshot-covered tokens (last 90d)");
     expect(costLong).not.toContain("42.5% of selected tokens");
 
-    const glossaryHtml = renderToStaticMarkup(<Glossary registry={registry} />);
-    expect(glossaryHtml).toContain("Code generation (default)");
-    expect(glossaryHtml).toContain("Prose generation");
-    expect(glossaryHtml).toContain("Sandbox &amp; automation");
-    expect(glossaryHtml).toContain("Unattributed → Included");
+    const glossaryHtml = renderToStaticMarkup(
+      <Glossary registry={registry} initialTab="concepts" />,
+    );
+    expect(glossaryHtml).toContain("Bucket class and activity categories");
+    expect(glossaryHtml).toContain("Activity categories and work-tier filters");
     expect(glossaryHtml).not.toContain("Code repository (default filter)");
   });
 
@@ -2110,9 +2498,9 @@ describe("Snapshot coverage disclosure", () => {
         <CoverageView data={{ coverage_summary: [], coverage: [] }} />
       </ViewContext.Provider>,
     );
-    expect(htmlUnavailable).toContain("verdict-insufficient");
+    expect(htmlUnavailable).toContain('data-state="insufficient"');
     expect(htmlUnavailable).toContain("Unavailable");
-    expect(htmlUnavailable).not.toContain("verdict-improving");
+    expect(htmlUnavailable).not.toContain('data-state="improving"');
     expect(htmlUnavailable).not.toContain("Zero unexplained coverage cells");
   });
 });

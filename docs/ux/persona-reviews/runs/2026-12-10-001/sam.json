@@ -1,0 +1,1711 @@
+{
+  "schema_version": 1,
+  "persona": "sam",
+  "run_id": null,
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/ac7b7e51-7b44-416e-a87c-896513c56f40/.system_generated/logs/transcript.jsonl",
+  "step_count": 21,
+  "pages_visited": 7,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.62,
+      "min": 2,
+      "max": 3,
+      "n": 21
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.33,
+      "min": 1,
+      "max": 3,
+      "n": 21
+    },
+    "r3_task_fit": {
+      "mean": 2.71,
+      "min": 2,
+      "max": 3,
+      "n": 21
+    }
+  },
+  "verdict": {
+    "persona_id": "sam",
+    "task_outcome": "completed",
+    "summary": "Identified the main bottlenecks across repos and harnesses (agent-introspection's 20.7% corrections and 72 cache cliffs; Oh-My-Pi's 19.7% cache cliffs, 42 compactions, and 1.9% env fail rate vs. Claude Code's 8.4% cliffs and 0.2% env fail on the same claude-opus-5-5 model; Codex app-server's 4.5% tool fail / 22.2% bursts; claude-opus-5-5 burning 6.5M/task vs. gemini-4-neon-high's 2.6M/task) and traced the #1 992M-token enaible-analyzers session (6adb\u2026e11c) to Turn 9's 367.4M-token / 1,802-step verification-thrash and subagent fanout with 19 failed bash script/test calls.",
+    "top_anchors": [
+      "Overview > Portfolio map & Project vs median",
+      "Overview > Cost & drag (Theme cost drivers)",
+      "Context > Models & cache mix",
+      "Tools > Error breakdown (Reliability by harness)",
+      "Cost > Long-tail sessions",
+      "Session > Turn trajectory & Tool calls"
+    ],
+    "unused_or_skipped": [
+      "Verification",
+      "Instruction",
+      "Health",
+      "Glossary",
+      "Overview > Failure trends & Daily trajectories",
+      "Models > Provider & latency & Delegation & probes",
+      "Session > Usage & models & User signals"
+    ],
+    "top_missing": [
+      "Show key numbers on top summary cards without requiring expand on every page",
+      "Aggregate Behavioral regimes without splitting by outcome (avoiding tautological 0%/100% correction columns)",
+      "Add quality/latency columns (correction rate, tool fail, duration) to Models Task-level cohorts",
+      "Explain the 11%\u219261% \"Unlabelled / automated\" surge and Dec 6\u20138 labelling gap",
+      "Show Project column on Context Uncached sessions and full command snippets on Session Tool calls"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 5,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.4,
+          "min": 2,
+          "max": 3,
+          "n": 5
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.6,
+          "min": 2,
+          "max": 3,
+          "n": 5
+        },
+        "r3_task_fit": {
+          "mean": 2.8,
+          "min": 2,
+          "max": 3,
+          "n": 5
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 3,
+        "r3_task_fit": 3,
+        "takeaway": "Strong launchpad that pinpoints agent-introspection (20.7% corrections, 72 cache cliffs), oh-my-pi-config (compactions, tool recovery, multi-turn burn), omp-scratchpad (17.4% env failures), and agent-rails (18.5% cache cliffs despite clean friction/tools) as the key repos to compare.",
+        "biggest_gap": "Top summary cards hide their numbers behind a collapse chevron by default, and the sudden 11%\u219261% surge in \"Unlabelled / automated\" tasks makes most Spend by work type trends look artificially falling without clarifying why so many tasks are unlabelled."
+      },
+      "utilities": {
+        "anchor": 4,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Friction",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 2.67,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Friction",
+        "url": "/friction?range=14&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Corrections are driven mainly by Incomplete (27.7%), Wrong approach (26.5%, high rework 1.05/2), Incorrect result (25.3%), and Environment/tooling (21 of 83 corrected), though a 3-day labelling gap (Dec 6\u20138) and a low-sample Dec 3 peak mean the headline \"+3.2 pp Spike\" deserves scrutiny.",
+        "biggest_gap": "Behavioral regimes splits rows by outcome (making Follow-up corrected tautologically 0% or 100%), and Recent friction tasks lists multiple identical-looking rows from one session without turn or snippet context."
+      },
+      "utilities": {
+        "anchor": 2,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Tools",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Tools",
+        "url": "/tools?range=14&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Tool reliability is improving overall (1.5% tool fail, 0.6% env fail), with clear harness gaps\u2014Codex app-server leads tool failures and bursts (4.5% / 22.2%), while Oh-My-Pi drives environment failures (1.9%) and recovery time (19.0 min).",
+        "biggest_gap": "Over half of classified tool errors (54.0%) land in an opaque \"Other error\" bucket, and the per-call vs. per-task denominator difference from Overview isn't stated explicitly."
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Context",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.67,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Context",
+        "url": "/context?range=14&bucket_class=code_generation",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 3,
+        "r3_task_fit": 3,
+        "takeaway": "Prompt caching is healthy overall (97.5% hit, cliffs down to 8.6%), but harness differences are stark\u2014Oh-My-Pi hits 19.7% cache cliffs and 42 compactions on claude-opus-5-5 vs. Claude Code's 8.4% cliffs and 16 compactions on the same model, and individual mega-sessions reach nearly 1B input tokens.",
+        "biggest_gap": "Top uncached sessions doesn't show the project/repo or cliff count per session, and daily bar charts still label the 14d window as \"(15d)\"."
+      },
+      "utilities": {
+        "anchor": 3
+      }
+    },
+    {
+      "page": "Models",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.5,
+          "min": 1,
+          "max": 2,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Models",
+        "url": "/models?range=14&bucket_class=code_generation",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "claude-opus-5-5 (Claude Code Medium effort at 6.5M/task) burns ~2.5\u00d7 the tokens per task of gemini-4-neon-high (Antigravity CLI High effort at 2.6M/task), with a few huge low-sample outliers (claude-haiku-5-5 at 16.8M/task, gemini Default effort at 22.7M/task).",
+        "biggest_gap": "Both the default tab and the cohorts table rely heavily on Structural clean (flat 100%) and Root error (near 0%) instead of surfacing correction rate, verification rate, or latency by model and effort."
+      },
+      "utilities": {
+        "helpful": 1,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Cost",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Cost",
+        "url": "/cost?range=14&bucket_class=code_generation",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "96.5% of spend is concentrated in 94 long-tail sessions (\u22655M tokens or \u226530 min), led by a massive 992M-token / 17.3h Claude Code session on enaible-analyzers and several 400M\u2013496M sessions on oh-my-pi-config and agent-introspection.",
+        "biggest_gap": "\"Snapshot horizon: last 90d\" in the Long-tail sessions footer creates doubt about whether the active 14d date filter applies to the table."
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Session",
+      "step_count": 4,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 4
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 4
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 4
+        }
+      },
+      "whole_page_summary": {
+        "page": "Session",
+        "url": "/session?range=14&bucket_class=code_generation&harness=claude-code&session=6adb2363-7197-47fa-9fe7-3484986ee11c&from=%2Fcost",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 3,
+        "r3_task_fit": 3,
+        "takeaway": "Best drill-down in the app\u2014within three clicks it exposed Turn 9 as a 367.4M-token / 2.9h runaway verification-thrash and subagent-fanout loop (after a 2h48m pause before Askuserquestion) and isolated all 19 failing bash test/script calls.",
+        "biggest_gap": "The Tool calls Command column truncates compound bash commands to their first verb (making \"mkdir\" look like a \"Test or lint\" failure), Exit code is blank across all failed rows, and \"User signals: 4,000 events\" in the summary isn't explained inline."
+      },
+      "utilities": {
+        "anchor": 4
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Context",
+      "area": "Daily trajectories",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Context",
+      "area": "Models & cache mix",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Context",
+      "area": "Uncached sessions",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Project/repo column and cache-cliff count in the Top uncached sessions table."
+      ]
+    },
+    {
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Cost",
+      "area": "Long-tail sessions",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Clear explanation of what \"Snapshot horizon: last 90d\" means when the 14d filter is active."
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Attribution & regimes",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "A regime-level aggregation (without splitting by outcome) so you can directly compare correction rates across High context/cache cliff, Blind unverified edit, and Verification thrash."
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Handoffs & tasks",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Turn numbers or brief prompt/error previews in Recent friction tasks so repeated rows from the same session are distinguishable at a glance."
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Trends & signals",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "An inline explanation of Assistant vs. All-cause corrections, why the prompt count differs slightly from Overview (420 vs 417), and why 14d charts say \"(15d)\"."
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Daily reliability",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "An inline explanation of \"Structural clean share\" and a default view that highlights model/effort trade-offs instead of three near-flat zero-error charts."
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Model & effort mix",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Quality and speed columns (correction rate, tool fail rate, or median duration) in Task-level cohorts so you can weigh model/effort token burn against actual outcomes."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Context vs. Spend & Project vs median",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Spend by work type",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Clarification of whether the 61% \"Unlabelled / automated\" surge is genuine automated agent traffic or an unlabelled-prompt backlog distorting all the share trends."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Theme cost drivers",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Overview",
+      "area": "Expanded summary cards",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Why the prompt sample (417 prompts) is much smaller than the task count (1,630 tasks), and why these high-value numbers are hidden behind a collapse chevron by default."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Numbers on the top summary cards without expanding, and an inline explanation of the \"+1\" / half-filled bubble encoding on agent-introspection."
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Session summary & Turn 9 detail drawer",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls (Turn 9 \u2014 Failed filter)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Full chained-command snippet instead of leading verb alone (and hide or annotate blank Exit code when the harness doesn't emit it)."
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls (scoped to Turn 9)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Full command previews (not just the leading verb like \"for\" or \"cat\") and a quick one-click \"Failed only\" chip alongside the outcome dropdown."
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Turn trajectory timeline & Turn diagnostics",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": []
+    },
+    {
+      "page": "Tools",
+      "area": "Daily trends",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Explicit denominator labels (e.g., \"% of root tool calls\" vs. \"% of tasks\") so rates reconcile cleanly with Overview."
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Error breakdown & Reliability by harness",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Clickable drill-down or top raw signatures inside the 54.0% \"Other error\" bucket so it doesn't hide half of all failures."
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Context",
+      "area": "Models & cache mix",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Cost",
+      "area": "Long-tail sessions",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Context vs. Spend & Project vs median",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Theme cost drivers",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls (Turn 9 \u2014 Failed filter)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Error breakdown & Reliability by harness",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Context",
+      "area": "Daily trajectories",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Context",
+      "area": "Uncached sessions",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Attribution & regimes",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Handoffs & tasks",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Expanded summary cards",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Session summary & Turn 9 detail drawer",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls (scoped to Turn 9)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Turn trajectory timeline & Turn diagnostics",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "missing": "Numbers on the top summary cards without expanding, and an inline explanation of the \"+1\" / half-filled bubble encoding on agent-introspection."
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Expanded summary cards",
+      "missing": "Why the prompt sample (417 prompts) is much smaller than the task count (1,630 tasks), and why these high-value numbers are hidden behind a collapse chevron by default."
+    },
+    {
+      "step": 4,
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Spend by work type",
+      "missing": "Clarification of whether the 61% \"Unlabelled / automated\" surge is genuine automated agent traffic or an unlabelled-prompt backlog distorting all the share trends."
+    },
+    {
+      "step": 6,
+      "page": "Friction",
+      "area": "Trends & signals",
+      "missing": "An inline explanation of Assistant vs. All-cause corrections, why the prompt count differs slightly from Overview (420 vs 417), and why 14d charts say \"(15d)\"."
+    },
+    {
+      "step": 7,
+      "page": "Friction",
+      "area": "Attribution & regimes",
+      "missing": "A regime-level aggregation (without splitting by outcome) so you can directly compare correction rates across High context/cache cliff, Blind unverified edit, and Verification thrash."
+    },
+    {
+      "step": 8,
+      "page": "Friction",
+      "area": "Handoffs & tasks",
+      "missing": "Turn numbers or brief prompt/error previews in Recent friction tasks so repeated rows from the same session are distinguishable at a glance."
+    },
+    {
+      "step": 9,
+      "page": "Tools",
+      "area": "Daily trends",
+      "missing": "Explicit denominator labels (e.g., \"% of root tool calls\" vs. \"% of tasks\") so rates reconcile cleanly with Overview."
+    },
+    {
+      "step": 10,
+      "page": "Tools",
+      "area": "Error breakdown & Reliability by harness",
+      "missing": "Clickable drill-down or top raw signatures inside the 54.0% \"Other error\" bucket so it doesn't hide half of all failures."
+    },
+    {
+      "step": 13,
+      "page": "Context",
+      "area": "Uncached sessions",
+      "missing": "Project/repo column and cache-cliff count in the Top uncached sessions table."
+    },
+    {
+      "step": 14,
+      "page": "Models",
+      "area": "Daily reliability",
+      "missing": "An inline explanation of \"Structural clean share\" and a default view that highlights model/effort trade-offs instead of three near-flat zero-error charts."
+    },
+    {
+      "step": 15,
+      "page": "Models",
+      "area": "Model & effort mix",
+      "missing": "Quality and speed columns (correction rate, tool fail rate, or median duration) in Task-level cohorts so you can weigh model/effort token burn against actual outcomes."
+    },
+    {
+      "step": 17,
+      "page": "Cost",
+      "area": "Long-tail sessions",
+      "missing": "Clear explanation of what \"Snapshot horizon: last 90d\" means when the 14d filter is active."
+    },
+    {
+      "step": 20,
+      "page": "Session",
+      "area": "Tool calls (scoped to Turn 9)",
+      "missing": "Full command previews (not just the leading verb like \"for\" or \"cat\") and a quick one-click \"Failed only\" chip alongside the outcome dropdown."
+    },
+    {
+      "step": 21,
+      "page": "Session",
+      "area": "Tool calls (Turn 9 \u2014 Failed filter)",
+      "missing": "Full chained-command snippet instead of leading verb alone (and hide or annotate blank Exit code when the harness doesn't emit it)."
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 14,
+      "page": "Models",
+      "area": "Daily reliability",
+      "r1": 2,
+      "r2": 1,
+      "r3": 2,
+      "utility": "neutral",
+      "observation": "The default Daily reliability tab spends three full-width charts showing almost flat lines\u2014Root task error is 0.06% (1/1,634), Delegated task error is 0.0% (0/214), and \"Structural clean share\" is flat 100.0% without explaining what \"Structural clean\" means. Daily task volume & reasoning is more interesting, showing a massive Dec 7 spike (410 tasks) with zero reasoning tokens recorded on Dec 5\u20138 and Dec 10, suggesting a harness telemetry difference rather than actual zero reasoning."
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Themes",
+      "Health",
+      "Glossary",
+      "Verification",
+      "Instruction"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Tools",
+        "tab": "Tools & MCP"
+      },
+      {
+        "page": "Tools",
+        "tab": "Signatures & hosts"
+      },
+      {
+        "page": "Models",
+        "tab": "Provider & latency"
+      },
+      {
+        "page": "Models",
+        "tab": "Delegation & probes"
+      },
+      {
+        "page": "Cost",
+        "tab": "Spend breakdown"
+      },
+      {
+        "page": "Session",
+        "tab": "Usage & models"
+      },
+      {
+        "page": "Session",
+        "tab": "User signals"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "action": "land",
+      "intent": "Orient on the busiest repos and spot where user corrections, tool failures, or cache issues are concentrated",
+      "observation": "Summary cards flag Assistant corrections as a Spike and Cache cliffs as both Improving and Top cost driver but show no numbers while collapsed; Portfolio vs themes scatter clearly plots agent-introspection (1,029 tasks, 1.1% tool fail, 20.7% corrections) in Alignment friction vs. oh-my-pi-config and omp-scratchpad in Needs intervention, though the half-filled circle and \"+1\" suffix on agent-introspection plus the \"Code generation \u00b7 36 projects\" default filter aren't immediately self-explanatory.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Numbers on the top summary cards without expanding, and an inline explanation of the \"+1\" / half-filled bubble encoding on agent-introspection.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-sam/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Expanded summary cards",
+      "action": "expand",
+      "intent": "Reveal the actual metrics, deltas, and worst-offending repos behind the four top summary cards",
+      "observation": "Expanding immediately explains the apparent contradiction\u2014Cache cliffs fell from 25.9% to 8.6% (-17.3 pp) yet still account for 2.1B tokens (34.1% of spend, 5.5\u00d7 vs. clean) with agent-introspection leading at 72 cliffs; Assistant corrections rose to 14.9% (+3.3 pp, worst dot-agents 21.2%) and Environment failures span 0.0%\u201317.4% (worst omp-scratchpad 17.4%). Slightly puzzling why Assistant corrections says \"Sample 417 prompts\" while Cache cliffs says \"1,630 tasks\" and agent-introspection alone has 1,029 tasks\u2014are only a subset of prompts evaluated?",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Why the prompt sample (417 prompts) is much smaller than the task count (1,630 tasks), and why these high-value numbers are hidden behind a collapse chevron by default.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Context vs. Spend & Project vs median",
+      "action": "click",
+      "intent": "Check which repos have high cache cliff rates or token spend per task and see the full profile of the busiest repo (agent-introspection)",
+      "observation": "Switching to Context vs. Spend shows a sharp repo contrast\u2014agent-rails was an Exemplar on friction/tools yet sits in Cache drag (~18.5% cliffs), while enaible-analyzers, skills, and oh-my-pi-config sit in Cost & context sink; agent-introspection is actually better than median on cache cliffs (7.0% vs 10% med, +12) and tool reliability (1.1% fail, +9), making Low friction (20.7% corrections, -13 vs median) its standout weakness in the Project vs median breakdown. The footnote \"Split dots = overlapping projects (click to cycle)\" finally clarifies the half-filled circle, though it was cut off below the fold on initial load, and the 0\u2013100 normalized pillar score mapping (e.g., 20.7% corr. = score 48) isn't obvious without hovering.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/overview?tab=cost",
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Spend by work type",
+      "action": "click",
+      "intent": "Check what work types and repos are driving the 6.1B token spend across the portfolio",
+      "observation": "A massive 61% of spend (3.7B tokens, 1,127 of 1,634 tasks, up from 11% prior) is \"Unlabelled / automated\" led by agent-introspection, which skews nearly every labeled work-type share to \"\u2193 Falling\" unless you notice the \"Classified only\" toggle; among classified work, Multi-turn continue (7.9M/task) and Bugfix & debugging (6.4M/task), both led by oh-my-pi-config, burn the most tokens per task. The label \"Unlabelled / automated\" lumps two very different things together\u2014automated runs vs. missing labels\u2014without clarifying why it jumped from 11% to 61%.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Clarification of whether the 61% \"Unlabelled / automated\" surge is genuine automated agent traffic or an unlabelled-prompt backlog distorting all the share trends.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/overview?tab=cost",
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Theme cost drivers",
+      "action": "click",
+      "intent": "Compare how much token spend is actually driven by cache cliffs, compactions, subagents, corrections, and tool-failure recovery",
+      "observation": "Crystal-clear breakdown with plain-English definitions and an overlap note\u2014Cache cliffs are the #1 actionable cost lever at 2.1B tokens (34.1% of spend, 5.5\u00d7 vs clean, led by agent-introspection with 72 cliffs), followed by Subagent delegation (1.5B, led by enaible-analyzers) and Context compactions (1.2B, 5.5\u00d7 vs clean, led by oh-my-pi-config with 43 compactions); Corrected rework is 274.4M (4.5%, led by agent-introspection) and Failure recovery is 86.9M (55.9m recovery time, led by oh-my-pi-config). Every row links straight to its theme page and top repo.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/friction?range=14&bucket_class=code_generation",
+      "page": "Friction",
+      "area": "Trends & signals",
+      "action": "navigate",
+      "intent": "See when and how user corrections, interrupts, and walk-aways are happening across the last 14 days",
+      "observation": "Daily correction rates immediately exposes a big caveat behind the \"Spike\" headline\u2014Dec 6\u20138 has a dashed \"No labelled prompts\" gap, and the Dec 3 peak (45.5%) is marked as a low-sample diamond (< 20 prompts), while Nov 28 stands out as a real high-friction day (11 interrupts/steers and 4 silent walk-aways). Minor friction: the four summary cards start collapsed again without numbers, \"Assistant corrections\" (14.8%, 62/420) differs slightly from Overview's 14.9% (417 prompts) and isn't contrasted inline with \"All-cause corrections\" (19.8%, 83/420), and the daily bar charts say \"(15d)\" despite the 14d toggle being active.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "An inline explanation of Assistant vs. All-cause corrections, why the prompt count differs slightly from Overview (420 vs 417), and why 14d charts say \"(15d)\".",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Trends & signals",
+        "Attribution & regimes",
+        "Handoffs & tasks"
+      ],
+      "screenshot": "captures/2026-12-10-sam/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/friction?range=14&bucket_class=code_generation&tab=attribution",
+      "page": "Friction",
+      "area": "Attribution & regimes",
+      "action": "click",
+      "intent": "Find out what kinds of mistakes drive corrections and which behavioral patterns correlate with high correction rates",
+      "observation": "Friction targets finally defines Assistant vs. All-cause corrections cleanly in its footnote (62 assistant/untargeted vs. 21 environment/tooling out of 83 corrected), and Correction kinds & rework severity gives a concrete answer\u2014Incomplete (27.7%, 0.22/2 rework), Wrong approach (26.5%, 1.05/2 rework), Incorrect result (25.3%, 0.71/2 rework), and Ignored instruction (9.6%, 1.12/2 rework) are the biggest drivers. However, Behavioral regimes splits every regime by its outcome (e.g., \"High context or cache cliff / Clean accepted\" at 0.0% vs. \"... / Corrected\" at 100.0% across 52 pairs), making the Follow-up corrected column tautological and forcing mental math to compare correction rates across regimes.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "A regime-level aggregation (without splitting by outcome) so you can directly compare correction rates across High context/cache cliff, Blind unverified edit, and Verification thrash.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/friction?range=14&bucket_class=code_generation&tab=handoffs",
+      "page": "Friction",
+      "area": "Handoffs & tasks",
+      "action": "click",
+      "intent": "See what follow-up patterns accompany friction and find specific high-friction sessions to inspect",
+      "observation": "Handoff intents shows Redirect or fix (11.8%, 71.7% corrected) and Nudge to finish (10.2%, 52.5% corrected) alongside Clarify specification (26.9%, 19.0% corrected). Recent friction tasks surfaces a clear cluster of 9 corrected tasks in a single Antigravity CLI session (a67d\u20268f5e) on agent-introspection plus an \"Ended on failed tool\" task on agent-rails (dd30\u2026b0b1), with direct \"Inspect\" links to the session view; however, showing 9 nearly identical rows for one session without turn numbers or prompt snippets makes the table repetitive until you expand individual rows.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Turn numbers or brief prompt/error previews in Recent friction tasks so repeated rows from the same session are distinguishable at a glance.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/tools?range=14&bucket_class=code_generation",
+      "page": "Tools",
+      "area": "Daily trends",
+      "action": "navigate",
+      "intent": "Check overall tool failure and environment failure trajectories to see if tool reliability is a real bottleneck",
+      "observation": "Both Explicit tool failure rate (1.5%, -2.1 pp vs prior 3.5%) and Environment failure rate (0.6%, -0.7 pp vs prior 1.2%) are improving across 38.1K root tool calls, with only a low-sample Nov 26 spike (16.7%) and a small Dec 4 bump (6.7% / 1.1%). However, seeing \"Environment failure rate 0.6%\" right after Overview's \"Environment failures 17.4% worst (omp-scratchpad)\" briefly confused me until I realized Tools charts are per root tool call while Overview's gap is likely per task; also, the four top summary cards default to collapsed without numbers again.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Explicit denominator labels (e.g., \"% of root tool calls\" vs. \"% of tasks\") so rates reconcile cleanly with Overview.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trends",
+        "Error breakdown",
+        "Tools & MCP",
+        "Signatures & hosts"
+      ],
+      "screenshot": "captures/2026-12-10-sam/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/tools?range=14&bucket_class=code_generation&tab=errors",
+      "page": "Tools",
+      "area": "Error breakdown & Reliability by harness",
+      "action": "click",
+      "intent": "Identify which error categories and harnesses drive tool and environment failures",
+      "observation": "Reliability by harness cleanly contrasts all active harnesses\u2014Codex app-server has the highest tool failure rate (4.5%) and error-burst rate (22.2% burst tasks), Oh-My-Pi has by far the highest environment failure rate (1.9% vs. 0.2% for Claude Code and 0.5% for Antigravity CLI) and 19.0 min recovery overhead, while Antigravity CLI runs the most volume (1,086 tasks / 19.4K calls) at the lowest tool-fail rate (0.9%). In Error category share, Path not found (13.4%), Edit mismatch (9.7%), and Test or lint (8.3%) are concrete, but 54.0% (844/1,563) fall into an opaque \"Other error\" catch-all without inline examples or drill-down.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Clickable drill-down or top raw signatures inside the 54.0% \"Other error\" bucket so it doesn't hide half of all failures.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/context?range=14&bucket_class=code_generation",
+      "page": "Context",
+      "area": "Daily trajectories",
+      "action": "navigate",
+      "intent": "Check whether prompt caching hit rates, cache cliffs, or compactions are dragging performance",
+      "observation": "Portfolio-wide caching is actually strong and improving\u201497.5% cache hit rate (2.5% uncached, -0.5 pp vs prior) and 8.6% cache cliffs (141/1,634, -17.3 pp vs prior 25.9%)\u2014though 154M uncached tokens and 98 compactions (spiking to 36 inferred compactions on Dec 1) remain meaningful. A striking telemetry shift appears after Dec 3 where uncached tokens switch abruptly from purple \"Writes\" to solid blue \"Fresh\", explained partially by the footnote \"4 of 15 UTC days had zero cache-write observations\" and the \"32% observed\" badge, though the chart still shows \"(15d)\" under the 14d filter.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Models & cache mix",
+        "Uncached sessions"
+      ],
+      "screenshot": "captures/2026-12-10-sam/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/context?range=14&bucket_class=code_generation&tab=models",
+      "page": "Context",
+      "area": "Models & cache mix",
+      "action": "click",
+      "intent": "Compare prompt caching efficiency, cache cliffs, and compactions across models and harnesses",
+      "observation": "Standout apples-to-apples harness contrast on the exact same model (claude-opus-5-5)\u2014Oh-My-Pi suffers a 19.7% cache cliff rate and 42 compactions across just 137 tasks (96.4% cache hit), whereas Claude Code on claude-opus-5-5 runs at 8.4% cliffs and only 16 compactions across 369 tasks (98.1% cache hit), though Claude Code has 543 file re-reads. Antigravity CLI on gemini-4-neon-high handles the largest load (1,030 tasks, 2.74B input tokens) at 97.3% cache hit and 7.7% cliffs (40 compactions, 359 file re-reads), and the footnote cleanly explains blank Write tokens as \"not emitted\", resolving the Dec 4 telemetry shift from the previous tab.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/context?range=14&bucket_class=code_generation&tab=sessions",
+      "page": "Context",
+      "area": "Uncached sessions",
+      "action": "click",
+      "intent": "Identify specific high-cost or poor-caching sessions to inspect later",
+      "observation": "Immediately surfaces massive sessions\u20146adb\u2026e11c (Claude Code: 988M input tokens, 14.8M uncached, 4,961 calls), 0bb5\u20269564 (Claude Code: 92.2% cache hit, 10.1M uncached), and a67d\u20268f5e (Antigravity CLI: 398M input, 7.82M uncached, the same session that dominated Recent friction tasks). However, unlike Friction's task table, Top uncached sessions omits a Project/repo column and cache-cliff count, so you can't tell which repo each outlier belongs to without expanding or clicking through.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Project/repo column and cache-cliff count in the Top uncached sessions table.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/models?range=14&bucket_class=code_generation",
+      "page": "Models",
+      "area": "Daily reliability",
+      "action": "navigate",
+      "intent": "Check whether model errors, reasoning effort, or delegation are hurting performance",
+      "observation": "The default Daily reliability tab spends three full-width charts showing almost flat lines\u2014Root task error is 0.06% (1/1,634), Delegated task error is 0.0% (0/214), and \"Structural clean share\" is flat 100.0% without explaining what \"Structural clean\" means. Daily task volume & reasoning is more interesting, showing a massive Dec 7 spike (410 tasks) with zero reasoning tokens recorded on Dec 5\u20138 and Dec 10, suggesting a harness telemetry difference rather than actual zero reasoning.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "neutral",
+      "missing": "An inline explanation of \"Structural clean share\" and a default view that highlights model/effort trade-offs instead of three near-flat zero-error charts.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily reliability",
+        "Model & effort mix",
+        "Provider & latency",
+        "Delegation & probes"
+      ],
+      "screenshot": "captures/2026-12-10-sam/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/models?range=14&bucket_class=code_generation&tab=cohorts",
+      "page": "Models",
+      "area": "Model & effort mix",
+      "action": "click",
+      "intent": "Compare token burn, effort levels, and performance across models and harnesses",
+      "observation": "Workload composition clearly shows claude-opus-5-5 consuming 48.6% of total tokens (3B) on just 31.0% of tasks (5.9M/task\u20146.5M/task on Claude Code Medium effort vs. 4.6M/task on Oh-My-Pi Medium effort), more than double gemini-4-neon-high's 2.6M/task on Antigravity CLI High effort (63.1% of tasks, 45.0% of tokens); low-sample outliers like claude-haiku-5-5 (16.8M/task across 10 tasks) and gemini-4-neon-high Default effort (22.7M/task across 5 tasks) jump out. However, the cohort table's only quality columns\u2014Structural clean (100% on every row) and Root error (0% on 9 of 10 rows)\u2014give zero signal on whether higher-effort or pricier models reduce corrections, tool failures, or latency.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Quality and speed columns (correction rate, tool fail rate, or median duration) in Task-level cohorts so you can weigh model/effort token burn against actual outcomes.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/cost?range=14&bucket_class=code_generation",
+      "page": "Cost",
+      "area": "Daily trajectories",
+      "action": "navigate",
+      "intent": "Check daily token spend and find where high-cost sessions live",
+      "observation": "Errored token share is flat 0.0% across the window, while Subagent token share swung wildly (peaking at 96.0% on Dec 2 and dominating Nov 27) before dropping to 0% after Dec 3 as root-only daily spend surged to ~600M/day on Dec 7\u201310. Nice detail: the top-right caption \"Nov 26\u2013Dec 10 UTC (15d)\" finally clarifies why 14d charts kept saying \"(15d)\" on earlier pages (inclusive calendar days).",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": null,
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Spend breakdown",
+        "Long-tail sessions"
+      ],
+      "screenshot": "captures/2026-12-10-sam/step-16.png"
+    },
+    {
+      "step": 17,
+      "url": "/cost?range=14&bucket_class=code_generation&tab=tail",
+      "page": "Cost",
+      "area": "Long-tail sessions",
+      "action": "click",
+      "intent": "Find the highest-cost sessions across repos and pick a concrete outlier to drill into",
+      "observation": "Much stronger session table than Context's because it includes Project, Trigger, Tasks, Duration, Tokens, and Cache hit\u2014revealing that 94 of 213 sessions account for 96.5% of tokens, topped by Claude Code session 6adb\u2026e11c on enaible-analyzers (992M tokens, 17.3 h, 95 tasks) and d283\u2026916f on oh-my-pi-config (496.5M, 2.4 h), plus dot-agents session 0bb5\u20269564 with a low 91.7% cache hit. One confusing footer note: \"Snapshot horizon: last 90d\" appears while the 14d range is selected without explaining whether the table is still filtered to 14d or pulling from 90d.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Clear explanation of what \"Snapshot horizon: last 90d\" means when the 14d filter is active.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-17.png"
+    },
+    {
+      "step": 18,
+      "url": "/session?range=14&bucket_class=code_generation&harness=claude-code&session=6adb2363-7197-47fa-9fe7-3484986ee11c&from=%2Fcost",
+      "page": "Session",
+      "area": "Turn trajectory timeline & Turn diagnostics",
+      "action": "navigate",
+      "intent": "Inspect the 992M-token / 17.3h enaible-analyzers session to pinpoint which turns, errors, or token spikes drove the burn",
+      "observation": "The Turn trajectory timeline immediately exposes the culprit\u2014Turn 9 alone burned 367.4M tokens (over a third of the session) across 2.9 hours and 1,324 tool calls (19 failed, \"Verification thrash\"), with Turn 5 adding another 32.2M tokens / 228 calls (6 failed) and secondary token spikes around T52 and T57, while the outcome dot strip flags a clear friction cluster of Corrected/Interrupted turns around T29\u2013T40. Small nit: summary cards start collapsed again, and \"Class: Code repository\" uses different terminology than the filter bar's \"Code generation\".",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": "captures/2026-12-10-sam/step-18.png"
+    },
+    {
+      "step": 19,
+      "url": "/session?range=14&bucket_class=code_generation&harness=claude-code&session=6adb2363-7197-47fa-9fe7-3484986ee11c&from=%2Fcost",
+      "page": "Session",
+      "area": "Session summary & Turn 9 detail drawer",
+      "action": "expand",
+      "intent": "Inspect the full session totals and break down what caused Turn 9's 367.4M-token / 2.9h spike",
+      "observation": "Expanding Turn 9 shows an extraordinary runaway loop on claude-opus-5-5 (Medium effort)\u20141,802 model steps, 365.9M input tokens, 1.5M output tokens, 55 edit calls, and 165 verify calls inside a single turn, with direct \"Scope to Turn 9\" and \"Inspect tool calls \u2192\" buttons right inside the drawer. The expanded session summary also shows 80 failed tool calls out of 3,999 (2.0%) and 4 friction/critical turns out of 95, though \"User signals: 4,000 events\" in a 95-turn session looks puzzling at first glance without saying what counts as a user signal.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": null,
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-19.png"
+    },
+    {
+      "step": 20,
+      "url": "/session?range=14&bucket_class=code_generation&harness=claude-code&session=6adb2363-7197-47fa-9fe7-3484986ee11c&from=%2Fcost&tab=calls",
+      "page": "Session",
+      "area": "Tool calls (scoped to Turn 9)",
+      "action": "click",
+      "intent": "Inspect the actual tool calls and errors inside Turn 9's 2.9h / 367.4M-token spike",
+      "observation": "Clicking \"Inspect tool calls \u2192\" cleanly scopes the Tool calls tab to Turn 9 (1,329 calls\u20145 more than the 1,324 listed in Turn diagnostics, likely subagent calls) and immediately solves the 2.9h mystery\u2014after two quick bash commands at 14:05, there is a 2h48m gap ending in an Askuserquestion call at 16:53:19, followed by a burst of Subagent task delegations and rapid bash/file-read loops (connecting directly to enaible-analyzers' 707.1M subagent spend on Nov 27). Useful detail: the Command column only shows the first token (\"cat\", \"python3\", \"for\") instead of arguments, and you have to filter the \"All outcomes\" dropdown to surface the 19 failures out of 1,329 calls.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Full command previews (not just the leading verb like \"for\" or \"cat\") and a quick one-click \"Failed only\" chip alongside the outcome dropdown.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-20.png"
+    },
+    {
+      "step": 21,
+      "url": "/session?range=14&bucket_class=code_generation&harness=claude-code&session=6adb2363-7197-47fa-9fe7-3484986ee11c&from=%2Fcost&tab=calls",
+      "page": "Session",
+      "area": "Tool calls (Turn 9 \u2014 Failed filter)",
+      "action": "filter",
+      "intent": "Isolate the exact 19 failed tool calls in Turn 9 to see what errors drove the verification thrash",
+      "observation": "Filtering to Failed cleanly returns all 19 errors in Turn 9\u2014every one is a Shell bash failure between 16:58 and 17:32 UTC spanning Runtime or syntax (python3 scan.py twice, test_semgrep_scope.py at 18s, sed), Test or lint (test_run_folders.py, python3), and Path not found (python3 junit_counts.py, git rm, ls, mkdir). Two minor quirks: showing only the leading bash verb makes chained commands look odd (\"mkdir\" and \"cat\" classified as \"Test or lint\"), and the Exit code column is blank on all 19 failed calls.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Full chained-command snippet instead of leading verb alone (and hide or annotate blank Exit code when the harness doesn't emit it).",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-sam/step-21.png"
+    }
+  ]
+}

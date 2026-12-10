@@ -283,6 +283,7 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
         as_of=as_of,
         jev_runner=jev_runner,
         extra_caveats=caveats,
+        portfolio=bool(getattr(args, "portfolio", False)),
     )
     if jev_unavailable:
         caveat = _jev_unavailable_caveat(f"Jev stopped mid-run: {jev_unavailable[0]}")
@@ -420,6 +421,11 @@ def _add_v2_parsers(parser: Any) -> None:
     themes_parser.add_argument("--until", default=None)
     themes_parser.add_argument("--extract-json", action="append", type=Path, default=[])
     themes_parser.add_argument("--run-jev", action="store_true")
+    themes_parser.add_argument(
+        "--portfolio",
+        action="store_true",
+        help="include portfolio-wide 11-theme health trends and Best/Worst project pockets",
+    )
     themes_parser.add_argument("--output", type=Path, default=None)
 
 

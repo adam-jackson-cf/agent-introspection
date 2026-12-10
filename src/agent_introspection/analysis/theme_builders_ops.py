@@ -97,15 +97,37 @@ def _build_th06(
     return tables, flagged, caveats
 
 
+def _th07_interaction_anchors(root_tasks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    interrupt_observed = [t for t in root_tasks if t.get("interrupted") is not None]
+    steer_observed = [t for t in root_tasks if t.get("steered") is not None]
+    return {
+        "interrupt_observed_tasks": len(interrupt_observed),
+        "interrupted_rate": _rate(
+            sum(1 for t in interrupt_observed if _bool(t.get("interrupted"))),
+            len(interrupt_observed),
+        ),
+        "steer_observed_tasks": len(steer_observed),
+        "steered_rate": _rate(
+            sum(1 for t in steer_observed if _bool(t.get("steered"))),
+            len(steer_observed),
+        ),
+        "ended_on_failed_tool_rate": _rate(
+            sum(1 for t in root_tasks if _bool(t.get("ended_on_failed_tool"))),
+            len(root_tasks),
+        ),
+    }
+
+
 def _build_th07(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    root_tasks = [t for t in bucket.tasks if not _bool(t.get("is_subagent"))]
     handoff_counts: Counter[str] = Counter()
     spec_counts: Counter[str] = Counter()
     rework_counts: Counter[str] = Counter()
     target_counts: Counter[str] = Counter()
     proactive_scores: list[float] = []
-    for task in bucket.tasks:
+    for task in root_tasks:
         if hi := str(task.get("handoff_intent_next") or ""):
             handoff_counts[hi] += 1
         if task.get("prompt_specificity") is not None and _bool(task.get("labelled", True)):
@@ -114,20 +136,24 @@ def _build_th07(
             rework_counts[str(_int(task.get("rework_severity_next")))] += 1
         if ft := str(task.get("friction_target_next") or ""):
             target_counts[ft] += 1
-        pg = task.get("proactive_gap_next")
-        if pg is not None:
+        if (pg := task.get("proactive_gap_next")) is not None:
             proactive_scores.append(_num(pg))
-    assistant_cnt = target_counts["assistant"]
-    env_cnt = target_counts["environment_or_tooling"]
-    attributed_friction = assistant_cnt + env_cnt + target_counts["external_or_user"]
-    correction_known = [t for t in bucket.tasks if t.get("corrected_next") is not None]
+    attributed_friction = (
+        target_counts["assistant"]
+        + target_counts["environment_or_tooling"]
+        + target_counts["external_or_user"]
+    )
+    correction_known = [t for t in root_tasks if t.get("corrected_next") is not None]
     corrected = sum(1 for t in correction_known if _bool(t.get("corrected_next")))
+    assistant_corrected = sum(1 for t in correction_known if is_assistant_correction(t))
     tables = {
         "v2_label_rates": {
-            "total_tasks": len(bucket.tasks),
+            "total_tasks": len(root_tasks),
             "correction_labelled_tasks": len(correction_known),
             "correction_count": corrected,
             "correction_rate": _rate(corrected, len(correction_known)),
+            "assistant_correction_count": assistant_corrected,
+            "assistant_correction_rate": _rate(assistant_corrected, len(correction_known)),
             "proactive_gap_labelled_tasks": len(proactive_scores),
             "proactive_gap_flagged_rate": _rate(
                 sum(1 for s in proactive_scores if s >= 0.5), len(proactive_scores)
@@ -143,25 +169,16 @@ def _build_th07(
         },
         "friction_target_split": {
             "labelled_tasks": sum(target_counts.values()),
-            "assistant": assistant_cnt,
-            "environment_or_tooling": env_cnt,
+            "assistant": target_counts["assistant"],
+            "environment_or_tooling": target_counts["environment_or_tooling"],
             "external_or_user": target_counts["external_or_user"],
             "none": target_counts["none"],
-            "assistant_share_of_friction": _rate(assistant_cnt, attributed_friction),
-            "environment_share_of_friction": _rate(env_cnt, attributed_friction),
-        },
-        "interaction_anchors": {
-            "interrupted_rate": _rate(
-                sum(1 for t in bucket.tasks if _bool(t.get("interrupted"))), len(bucket.tasks)
-            ),
-            "steered_rate": _rate(
-                sum(1 for t in bucket.tasks if _bool(t.get("steered"))), len(bucket.tasks)
-            ),
-            "ended_on_failed_tool_rate": _rate(
-                sum(1 for t in bucket.tasks if _bool(t.get("ended_on_failed_tool"))),
-                len(bucket.tasks),
+            "assistant_share_of_friction": _rate(target_counts["assistant"], attributed_friction),
+            "environment_share_of_friction": _rate(
+                target_counts["environment_or_tooling"], attributed_friction
             ),
         },
+        "interaction_anchors": _th07_interaction_anchors(root_tasks),
     }
     flagged = [
         {
@@ -170,7 +187,7 @@ def _build_th07(
             "correction_kind_next": str(t.get("correction_kind_next", "")),
             "rework_severity_next": _int(t.get("rework_severity_next")),
         }
-        for t in bucket.tasks
+        for t in root_tasks
         if is_assistant_correction(t)
     ][:MAX_FLAGGED_EXAMPLES]
     return tables, flagged, []
@@ -343,6 +360,15 @@ def _build_th09(
     errored_usd = sum(
         max(0.0, _num(t.get("cost_usd"))) for t in bucket.tasks if _bool(t.get("errored"))
     )
+    total_tokens = sum(
+        max(0.0, _num(t.get("input_tokens"))) + max(0.0, _num(t.get("output_tokens")))
+        for t in bucket.tasks
+    )
+    errored_tokens = sum(
+        max(0.0, _num(t.get("input_tokens"))) + max(0.0, _num(t.get("output_tokens")))
+        for t in bucket.tasks
+        if _bool(t.get("errored"))
+    )
     top_k = max(1, math.ceil(len(costs) * 0.1)) if costs else 0
     top_share = _rate(sum(sorted(costs, reverse=True)[:top_k]), total_usd) if top_k else None
     by_tier: dict[str, list[float]] = defaultdict(list)
@@ -356,6 +382,7 @@ def _build_th09(
         "spend_concentration": {
             "tasks": len(costs),
             "total_cost_usd": round(total_usd, 4),
+            "total_tokens": round(total_tokens),
             "mean_cost_usd": round(statistics.fmean(costs), 4) if costs else None,
             "median_cost_usd": _median(costs),
             "p95_cost_usd": _percentile(costs, 95.0),
@@ -363,6 +390,8 @@ def _build_th09(
             "top_10pct_spend_share": top_share,
             "errored_spend_usd": round(errored_usd, 4),
             "errored_spend_share": _rate(errored_usd, total_usd),
+            "errored_tokens": round(errored_tokens),
+            "errored_token_share": _rate(errored_tokens, total_tokens),
         },
         "subagent_share": {
             "subagent_cost_usd": round(sub_usd, 4),
@@ -416,9 +445,7 @@ def _hook_latency_row(name: str, rows: Sequence[Mapping[str, Any]]) -> dict[str,
 def _build_th10(
     bucket: BucketData,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    edit_tasks = [
-        t for t in bucket.tasks if _bool(t.get("edited_code")) or _bool(t.get("edited_source_code"))
-    ]
+    edit_tasks = [t for t in bucket.tasks if _bool(t.get("edited_source_code"))]
     scope_tasks = edit_tasks if edit_tasks else list(bucket.tasks)
     bypasses = sum(_int(t.get("gate_bypasses")) for t in scope_tasks)
     with_diff = [t for t in scope_tasks if _bool(t.get("post_edit_vcs_diff"))]
@@ -521,11 +548,19 @@ def _resolve_v2_labelled(
 
 
 def _attribution_integrity_table(
-    audit: Mapping[str, Any], unattr: int, total_tasks: int
+    audit: Mapping[str, Any],
+    unattr: int,
+    total_tasks: int,
+    *,
+    unclassified_corrections: int,
+    corrected_next_tasks: int,
 ) -> dict[str, Any]:
     return {
         "unattributed_tasks": unattr,
         "unattributed_rate": _rate(unattr, total_tasks),
+        "corrected_next_tasks": corrected_next_tasks,
+        "unclassified_correction_tasks": unclassified_corrections,
+        "unclassified_correction_rate": _rate(unclassified_corrections, corrected_next_tasks),
         "host_name_fill_rate": audit.get("host_name_fill_rate"),
         "hook_sessions": _opt_int(audit.get("hook_sessions")),
         "otel_sessions": _opt_int(audit.get("otel_sessions")),
@@ -533,6 +568,30 @@ def _attribution_integrity_table(
         "hook_otel_parity_rate": audit.get("hook_otel_parity_rate"),
         "output_length_null_rate": audit.get("output_length_null_rate"),
         "output_length_truncation_rate": audit.get("output_length_truncation_rate"),
+    }
+
+
+def _th12_sidecar_table(
+    judges: Sequence[Mapping[str, Any]],
+    tasks: Sequence[Mapping[str, Any]],
+    audit: Mapping[str, Any],
+) -> dict[str, Any]:
+    if judges:
+        sj_calls = sum(_int(j.get("calls", 1)) for j in judges)
+        sj_secs = sum(_num(j.get("seconds", j.get("duration_seconds"))) for j in judges)
+        sj_usd = sum(_num(j.get("cost_usd")) for j in judges)
+        sj_fires = sum(_int(j.get("fire_count", 1 if _bool(j.get("fired")) else 0)) for j in judges)
+    else:
+        sj_calls = sum(_int(t.get("sidecar_judge_calls")) for t in tasks)
+        sj_secs = sum(_num(t.get("sidecar_judge_seconds")) for t in tasks)
+        sj_usd = sum(_num(t.get("sidecar_judge_cost_usd")) for t in tasks)
+        sj_fires = _int(audit.get("sidecar_judge_fires", 0))
+    return {
+        "calls": sj_calls,
+        "total_seconds": round(sj_secs, 2),
+        "total_cost_usd": round(sj_usd, 4),
+        "fire_count": sj_fires,
+        "fire_rate": _rate(sj_fires, sj_calls),
     }
 
 
@@ -551,19 +610,26 @@ def _build_th12(
             sum(1 for t in bucket.tasks if str(t.get("project_bucket", "")) == "unattributed"),
         )
     )
+    corrected_next_tasks = sum(
+        1
+        for t in bucket.tasks
+        if not _bool(t.get("is_subagent")) and _bool(t.get("corrected_next"))
+    )
+    unclassified_corrections = sum(
+        1
+        for t in bucket.tasks
+        if not _bool(t.get("is_subagent"))
+        and (
+            _bool(t.get("unclassified_correction_next"))
+            or (
+                _bool(t.get("corrected_next"))
+                and str(t.get("correction_kind_next") or "")
+                in ("", "none", "unclassified_correction")
+            )
+        )
+    )
     qv_tasks = audit.get("question_version_tasks")
     ft_tasks = audit.get("friction_target_tasks")
-    judges = bucket.sidecar_judges
-    if judges:
-        sj_calls = sum(_int(j.get("calls", 1)) for j in judges)
-        sj_secs = sum(_num(j.get("seconds", j.get("duration_seconds"))) for j in judges)
-        sj_usd = sum(_num(j.get("cost_usd")) for j in judges)
-        sj_fires = sum(_int(j.get("fire_count", 1 if _bool(j.get("fired")) else 0)) for j in judges)
-    else:
-        sj_calls = sum(_int(t.get("sidecar_judge_calls")) for t in bucket.tasks)
-        sj_secs = sum(_num(t.get("sidecar_judge_seconds")) for t in bucket.tasks)
-        sj_usd = sum(_num(t.get("sidecar_judge_cost_usd")) for t in bucket.tasks)
-        sj_fires = _int(audit.get("sidecar_judge_fires", 0))
     tables = {
         "labeler_v2_coverage": {
             "total_tasks": total_tasks,
@@ -580,14 +646,14 @@ def _build_th12(
                 _rate(_int(ft_tasks), total_tasks) if ft_tasks is not None else None
             ),
         },
-        "attribution_integrity": _attribution_integrity_table(audit, unattr, total_tasks),
-        "sidecar_judges": {
-            "calls": sj_calls,
-            "total_seconds": round(sj_secs, 2),
-            "total_cost_usd": round(sj_usd, 4),
-            "fire_count": sj_fires,
-            "fire_rate": _rate(sj_fires, sj_calls),
-        },
+        "attribution_integrity": _attribution_integrity_table(
+            audit,
+            unattr,
+            total_tasks,
+            unclassified_corrections=unclassified_corrections,
+            corrected_next_tasks=corrected_next_tasks,
+        ),
+        "sidecar_judges": _th12_sidecar_table(bucket.sidecar_judges, bucket.tasks, audit),
     }
     caveats: list[dict[str, Any]] = []
     if v2_labelled is None and total_tasks > 0:
@@ -604,7 +670,7 @@ def _build_th12(
             "cost_usd": round(_num(j.get("cost_usd")), 4),
             "fire_count": _int(j.get("fire_count", 1 if _bool(j.get("fired")) else 0)),
         }
-        for j in judges
+        for j in bucket.sidecar_judges
         if _int(j.get("calls", 1)) > 0
         and _int(j.get("fire_count", 1 if _bool(j.get("fired")) else 0)) == 0
     ][:MAX_FLAGGED_EXAMPLES]

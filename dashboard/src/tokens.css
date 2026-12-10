@@ -1,53 +1,65 @@
 :root {
-  --color-primary: #8b5cf6;
-  --color-ink: #090a0d;
-  --color-surface: #13161c;
-  --color-raised: #171a20;
-  --color-rule: #292d37;
-  --color-text: #f2f3f5;
-  --color-text-2: #c3c7d0;
-  --color-muted: #969cab;
-  --color-axis: #3a404c;
-  --color-selection: #211a33;
-  --color-primary-soft: #a78bfa;
-  --color-status-healthy: #0ca30c;
-  --color-status-no-events: #969cab;
-  --color-status-idle: #969cab;
-  --color-status-not-emitted: #969cab;
-  --color-status-stray-explained: #fab219;
-  --color-status-possible-break: #ec835a;
-  --color-status-stray-unexplained: #ef5350;
-  --color-status-alignment-aligned: #c3c7d0;
-  --color-status-alignment-differs: #d9a441;
-  --color-status-alignment-not-emitted: #969cab;
-  --color-trend-improving-resolved: #22c55e;
-  --color-trend-improving-partial: #4ade80;
-  --color-trend-persistent-flat: #969cab;
-  --color-trend-worsening-emerging: #ef5350;
-  --color-trend-episodic-spike: #fab219;
-  --color-trend-insufficient-history: #969cab;
-  --color-chart-idle-bridge: #3a404c;
-  --color-cat-1: #3987e5;
-  --color-cat-2: #d95926;
-  --color-cat-3: #199e70;
-  --color-cat-4: #c98500;
-  --color-cat-5: #d55181;
-  --color-cat-6: #9ce9f0;
-  --color-cat-7: #e8d7a5;
-  --color-cat-8: #dbade0;
-  --color-cat-9: #008300;
-  --color-cat-10: #9085e9;
-  --color-cat-11: #e66767;
-  --color-seq-effort-1: #9065d0;
-  --color-seq-effort-2: #45a9f5;
-  --color-seq-effort-3: #3fded6;
-  --color-seq-effort-4: #c8f9ad;
-  --color-effort-mixed: #fd8c7b;
-  --color-other: #6b7280;
-  --color-shadow: #00000073;
-  --rounded-sm: 4px;
-  --rounded-md: 8px;
-  --rounded-lg: 10px;
+  --color-primary: #16795f;
+  --color-ink: #f6f8f7;
+  --color-ink-wash: #edf3ef;
+  --color-chrome: #eff3f0;
+  --color-surface: #fcfdfc;
+  --color-paper: #f4f7f5;
+  --color-raised: #e8efe9;
+  --color-rule: #d4dfd9;
+  --color-rule-strong: #6c827b;
+  --color-text: #172623;
+  --color-text-2: #2d423c;
+  --color-muted: #516660;
+  --color-axis: #9eb0a8;
+  --color-selection: #e6f2ec;
+  --color-primary-soft: #126650;
+  --color-status-healthy: #15803d;
+  --color-status-no-events: #516660;
+  --color-status-idle: #516660;
+  --color-status-not-emitted: #516660;
+  --color-status-stray-explained: #b45309;
+  --color-status-possible-break: #c2410c;
+  --color-status-stray-unexplained: #b91c1c;
+  --color-status-alignment-aligned: #2d423c;
+  --color-status-alignment-differs: #b45309;
+  --color-status-alignment-not-emitted: #516660;
+  --color-trend-improving-resolved: #15803d;
+  --color-trend-improving-partial: #15803d;
+  --color-trend-persistent-flat: #516660;
+  --color-trend-worsening-emerging: #dc2626;
+  --color-trend-episodic-spike: #b45309;
+  --color-trend-insufficient-history: #516660;
+  --color-chart-idle-bridge: #516660;
+  --color-cat-1: #16795f;
+  --color-cat-2: #2563eb;
+  --color-cat-3: #7c3aed;
+  --color-cat-4: #d97706;
+  --color-cat-5: #0284c7;
+  --color-cat-6: #e11d48;
+  --color-cat-7: #0d9488;
+  --color-cat-8: #4f46e5;
+  --color-cat-9: #516660;
+  --color-cat-10: #475569;
+  --color-cat-11: #9333ea;
+  --color-seq-effort-1: #9eb0a8;
+  --color-seq-effort-2: #516660;
+  --color-seq-effort-3: #2d423c;
+  --color-seq-effort-4: #16795f;
+  --color-effort-mixed: #b45309;
+  --color-other: #6c827b;
+  --color-shadow: #1726231a;
+  --color-theme-verification: #2563eb;
+  --color-theme-instruction: #7c3aed;
+  --color-theme-tools: #0d9488;
+  --color-theme-models: #4f46e5;
+  --color-theme-context: #0284c7;
+  --color-theme-friction: #e11d48;
+  --color-theme-cost: #d97706;
+  --color-theme-pipeline: #516660;
+  --rounded-sm: 2px;
+  --rounded-md: 3px;
+  --rounded-lg: 4px;
   --rounded-pill: 999px;
   --spacing-unit: 4px;
   --spacing-xs: 4px;
@@ -60,55 +72,57 @@
   --spacing-band-gap: 24px;
   --spacing-top-nav-max: 64px;
   --spacing-measure: 80ch;
-  --spacing-content-max: 1440px;
+  --spacing-content-max: 1380px;
+  --type-display-family:
+    "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
   --type-page-title-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    sans-serif;
-  --type-page-title-size: 1.5rem;
-  --type-page-title-weight: 700;
-  --type-page-title-line-height: 1.2;
+    "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --type-page-title-size: 1.625rem;
+  --type-page-title-weight: 500;
+  --type-page-title-line-height: 1.15;
   --type-page-title-letter-spacing: -0.02em;
   --type-band-title-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    sans-serif;
-  --type-band-title-size: 1.0625rem;
-  --type-band-title-weight: 600;
-  --type-band-title-line-height: 1.3;
+    "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --type-band-title-size: 1.125rem;
+  --type-band-title-weight: 500;
+  --type-band-title-line-height: 1.25;
   --type-panel-title-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    sans-serif;
-  --type-panel-title-size: 0.9375rem;
-  --type-panel-title-weight: 600;
-  --type-panel-title-line-height: 1.35;
+    "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --type-panel-title-size: 1.0625rem;
+  --type-panel-title-weight: 500;
+  --type-panel-title-line-height: 1.3;
   --type-figure-lg-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica,
     sans-serif;
-  --type-figure-lg-size: 1.625rem;
+  --type-figure-lg-size: 1.25rem;
   --type-figure-lg-weight: 600;
   --type-figure-lg-line-height: 1.15;
   --type-figure-lg-letter-spacing: -0.02em;
   --type-figure-lg-feature: "tnum" 1, "lnum" 1;
+  --type-figure-md-size: 1.125rem;
+  --type-figure-sm-size: 0.9375rem;
   --type-body-md-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica,
     sans-serif;
   --type-body-md-size: 0.875rem;
   --type-body-md-weight: 400;
   --type-body-md-line-height: 1.5;
   --type-label-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica,
     sans-serif;
   --type-label-size: 0.8125rem;
   --type-label-weight: 500;
   --type-label-line-height: 1.4;
   --type-label-feature: "tnum" 1, "lnum" 1;
   --type-caption-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica,
     sans-serif;
   --type-caption-size: 0.75rem;
   --type-caption-weight: 400;
   --type-caption-line-height: 1.45;
   --type-caption-feature: "tnum" 1, "lnum" 1;
-  --type-mono-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --type-mono-family:
+    "Geist Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
   --type-mono-size: 0.75rem;
   --type-mono-weight: 400;
   --type-mono-line-height: 1.45;

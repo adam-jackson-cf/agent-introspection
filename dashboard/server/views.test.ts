@@ -81,8 +81,13 @@ describe("Facts v2 9-view queries", () => {
       [...ANALYTICAL_VIEWS].toSorted(),
     );
     expect(Object.keys(VIEW_QUERIES.overview).toSorted()).toEqual([
+      "cost_by_work_type",
+      "cost_drag",
+      "cost_drivers",
       "daily",
+      "project_profiles",
       "theme_health",
+      "theme_pockets",
       "tier_summary",
       "trends",
     ]);
@@ -443,7 +448,13 @@ describe("Facts v2 9-view queries", () => {
     );
     expect(m["provider_latency"]).toContain("duration_seconds >= 0.1");
     expect(m["provider_latency"]).toContain(
-      "quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds > 0) AS p50",
+      "quantileExactIf(0.5)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds >= 0.1) AS p50",
+    );
+    expect(m["provider_latency"]).toContain(
+      "quantileExactIf(0.95)(duration_seconds, duration_seconds IS NOT NULL AND duration_seconds >= 0.1) AS p95",
+    );
+    expect(m["provider_latency"]).toContain(
+      "if(rate_calls >= 5, sumIf(output_tokens, qualified) / nullIf(sumIf(duration_seconds, qualified), 0), NULL) AS output_rate",
     );
     expect(m["provider_latency"]).toContain("tps_p50");
     expect(m["provider_latency"]).toContain("stream_disconnect");
@@ -868,9 +879,9 @@ describe("AE-19 verdict builders", () => {
       ],
     );
     expect(combined.tone).toBe("worsening");
-    expect(combined.headline).toContain("2 themes (14d vs. prior 42d)");
-    expect(combined.headline).toContain("1 worsening");
-    expect(combined.headline).toContain("Buckets:");
+    expect(combined.headline).toContain("1 quality measure worsening");
+    expect(combined.headline).not.toContain("14d vs. prior 42d");
+    expect(combined.headline).not.toContain("Buckets:");
   });
 
   test("Round-2 SQL fixes: straddling thread.id, per-row explicit_outcome_calls, instruction trace map, legacy probe status, call-loop adjacency, and root-only abandoned_tasks", () => {
@@ -924,6 +935,115 @@ describe("AE-19 verdict builders", () => {
     // R2-T3-K8: verification abandoned_tasks is root-only
     expect(VIEW_QUERIES.verification["abandoned_tasks"]).toContain(
       "AND is_subagent = 0 AND abandoned_red_verify = 1",
+    );
+  });
+
+  test("Track 2 fixes: root-only subagent filtering, compaction non-double-count, policy_blocked exclusion, CLEAN_DEFAULT_SCOPE, TH-11, correction rates, prior_verify_rate, active-day den>0, and session child activity", () => {
+    // #1 & #30: root-only filters and subagent_tokens parity
+    expect(VIEW_QUERIES.overview["cost_by_work_type"]).toContain(
+      "AND d.is_subagent = 0",
+    );
+    expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
+      "AND d.is_subagent = 0",
+    );
+    expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
+      "if(d.is_subagent = 1,",
+    );
+    expect(VIEW_QUERIES.cost["tail_summary"]).toContain(
+      "AND d.is_subagent = 0",
+    );
+    expect(VIEW_QUERIES.cost["tail_sessions"]).toContain(
+      "AND d.is_subagent = 0",
+    );
+
+    // #45: friction detail queries filter is_subagent = 0
+    for (const key of [
+      "regimes",
+      "friction_targets",
+      "correction_kinds",
+      "handoff_and_specificity",
+      "tasks",
+    ] as const) {
+      expect(VIEW_QUERIES.friction[key]).toContain("AND is_subagent = 0");
+    }
+
+    // #37: OVERVIEW_COST_DRAG does not double-count inferred compactions
+    expect(VIEW_QUERIES.overview["cost_drag"]).toContain(
+      "sumIf(r.compaction_count,",
+    );
+    expect(VIEW_QUERIES.overview["cost_drag"]).not.toContain(
+      "r.compaction_count + r.inferred_compaction_count",
+    );
+
+    // #21: tools.error_categories and tools.env_by_host exclude policy_blocked
+    expect(VIEW_QUERIES.tools["error_categories"]).toContain(
+      "AND outcome = 'failed' AND error_category != ''",
+    );
+    expect(VIEW_QUERIES.tools["error_categories"]).not.toContain(
+      "policy_blocked",
+    );
+    expect(VIEW_QUERIES.tools["env_by_host"]).toContain(
+      "countIf(outcome = 'failed' AND error_category IN",
+    );
+
+    // #17: CLEAN_DEFAULT_SCOPE applies to code_generation and prose_generation
+    expect(VIEW_QUERIES.instruction["trend"]).toContain(
+      "{bucket_class:String} IN ('', 'code_generation', 'prose_generation')",
+    );
+
+    // #3 & #24: TH-11 uses env_failure_tasks / tasks and prior_verify_rate is TH-01 only
+    const calHealth = overviewThemeHealthQuery("calendar");
+    expect(calHealth).toContain(
+      "toFloat64(sum(r.env_failure_tasks)) AS th11_num",
+    );
+    expect(calHealth).toContain("toFloat64(sum(r.tasks)) AS th11_den");
+    expect(calHealth).toContain(
+      "if(s.theme_id = 'TH-01', vp.prior_verify_rate, CAST(NULL, 'Nullable(Float64)')) AS prior_verify_rate",
+    );
+
+    // #5: project_profiles and tier_summary expose both correction_rate (all-cause) and assistant_correction_rate
+    expect(VIEW_QUERIES.overview["project_profiles"]).toContain(
+      "sum(r.corrected_next_tasks)",
+    );
+    expect(VIEW_QUERIES.overview["project_profiles"]).toContain(
+      "AS correction_rate",
+    );
+    expect(VIEW_QUERIES.overview["project_profiles"]).toContain(
+      "AS assistant_correction_rate",
+    );
+    expect(VIEW_QUERIES.overview["tier_summary"]).toContain(
+      "AS assistant_correction_rate",
+    );
+
+    // #6 & #48: OVERVIEW_DAILY preserves zero-task token days and context.by_model keeps unattributed models
+    expect(VIEW_QUERIES.overview["daily"]).toContain(
+      "HAVING tasks > 0 OR total_tokens > 0",
+    );
+    expect(VIEW_QUERIES.context["by_model"]).toContain("'(unattributed)'");
+    expect(VIEW_QUERIES.context["by_model"]).not.toContain("AND r.model != ''");
+
+    // #26: active mode filters den > 0 before ranking active_day_rank
+    expect(themeTrendQuery("instruction", "active")).toContain(
+      "WHERE d.day_den > 0",
+    );
+    expect(overviewThemeHealthQuery("active")).toContain(
+      "WHERE d.th02_den > 0",
+    );
+
+    // #34: SESSION_QUERIES include delegated child tool_calls and usage_events
+    expect(SESSION_QUERIES["calls"]).toContain(
+      "root_session_id = {session:String}",
+    );
+    expect(SESSION_QUERIES["head_counts"]).toContain(
+      "root_session_id = {session:String}",
+    );
+    expect(SESSION_QUERIES["usage"]).toContain(
+      "root_session_id = {session:String}",
+    );
+
+    // PR #60 review: retain prior-only work types so priorTotalVal stays unshrunk
+    expect(VIEW_QUERIES.overview["cost_by_work_type"]).toContain(
+      "HAVING tasks > 0 OR prior_tasks > 0",
     );
   });
 });

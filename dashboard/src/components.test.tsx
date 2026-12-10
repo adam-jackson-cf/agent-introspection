@@ -7,10 +7,12 @@ import {
   Contributors,
   failedSources,
   FoldSection,
+  HighlightsStrip,
   InfoNote,
   isMutedRate,
   Panel,
   panelContribution,
+  SnapshotHorizonNote,
   VerdictBanner,
   ViewContext,
   ViewLink,
@@ -117,7 +119,7 @@ describe("contributor chips", () => {
   test("a chart of parts gets neutral source status with no colour swatch", () => {
     const html = chips(true);
     expect(html).toContain("Data from");
-    expect(html).toContain("omp");
+    expect(html).toContain("Oh-My-Pi");
     expect(html).toContain("no events");
     expect(html).not.toContain("<i ");
   });
@@ -463,5 +465,84 @@ describe("FoldSection dataset status and VerdictBanner comparator labels", () =>
     expect(html).toContain("Comparator tasks (14+42 active days)");
     expect(html).toContain(">31<");
     expect(html).not.toContain("14d+42d");
+  });
+
+  test("HighlightsStrip defaults to compact redux mode and supports expanded state", () => {
+    const compact = renderToStaticMarkup(
+      <HighlightsStrip ariaLabel="Summary highlights" dataQ="Q1">
+        <article className="highlight-card">
+          <div className="highlight-head">
+            <span className="highlight-kicker">Needs attention</span>
+          </div>
+          <div className="highlight-title">Assistant corrections</div>
+          <div className="highlight-hero">15.1%</div>
+        </article>
+      </HighlightsStrip>,
+    );
+    expect(compact).toContain(
+      'class="highlights-shell highlights-shell-compact"',
+    );
+    expect(compact).toContain('data-expanded="false"');
+    expect(compact).toContain('aria-expanded="false"');
+    expect(compact).toContain('aria-label="Expand summary details"');
+
+    const expanded = renderToStaticMarkup(
+      <HighlightsStrip
+        ariaLabel="Summary highlights"
+        dataQ="Q1"
+        defaultExpanded
+      >
+        <article className="highlight-card">
+          <div className="highlight-title">Assistant corrections</div>
+        </article>
+      </HighlightsStrip>,
+    );
+    expect(expanded).toContain(
+      'class="highlights-shell highlights-shell-expanded"',
+    );
+    expect(expanded).toContain('data-expanded="true"');
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain('aria-label="Collapse summary details"');
+  });
+
+  test("SnapshotHorizonNote renders disclosure when coverage is partial or unavailable for matching dataset", () => {
+    const renderNote = (coverage: ViewContextValue["coverage"]) =>
+      renderToStaticMarkup(
+        <ViewContext.Provider value={{ ...view, coverage }}>
+          <SnapshotHorizonNote
+            dataset="cost_by_work_type"
+            subject="Spend by work type"
+          />
+        </ViewContext.Provider>,
+      );
+
+    expect(renderNote(undefined)).toBe("");
+    const partialHtml = renderNote({
+      source: "task_diagnostics_snapshot",
+      horizonDays: 90,
+      horizonStart: "2026-09-11T00:00:00.000Z",
+      coveredStart: "2026-09-11T00:00:00.000Z",
+      state: "partial",
+      reason: "snapshot_horizon",
+      scope: "datasets",
+      datasets: ["cost_by_work_type"],
+    });
+    expect(partialHtml).toContain("snapshot-horizon-note");
+    expect(partialHtml).toContain(
+      "Spend by work type uses the 90-day live snapshot",
+    );
+    expect(partialHtml).toContain("2026-09-11");
+
+    const unmatchedHtml = renderNote({
+      source: "task_diagnostics_snapshot",
+      horizonDays: 90,
+      horizonStart: "2026-09-11T00:00:00.000Z",
+      coveredStart: "2026-09-11T00:00:00.000Z",
+      state: "partial",
+      reason: "snapshot_horizon",
+      scope: "datasets",
+      datasets: ["other_dataset"],
+    });
+    expect(unmatchedHtml).toBe("");
   });
 });

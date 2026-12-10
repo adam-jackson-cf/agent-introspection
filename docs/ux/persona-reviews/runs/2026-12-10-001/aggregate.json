@@ -1,0 +1,1404 @@
+{
+  "schema_version": 1,
+  "total_runs": 3,
+  "distinct_personas": 3,
+  "total_steps": 58,
+  "outcomes": {
+    "completed": 3
+  },
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.45,
+      "min": 1.0,
+      "max": 3.0,
+      "n": 58
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.31,
+      "min": 1.0,
+      "max": 3.0,
+      "n": 58
+    },
+    "r3_task_fit": {
+      "mean": 2.62,
+      "min": 1.0,
+      "max": 3.0,
+      "n": 58
+    }
+  },
+  "personas": [
+    {
+      "persona": "alex",
+      "trials": 1,
+      "total_steps": 20,
+      "outcomes": {
+        "completed": 1
+      },
+      "r1": {
+        "mean": 2.1,
+        "min": 2.1,
+        "max": 2.1,
+        "n": 1
+      },
+      "r2": {
+        "mean": 2.15,
+        "min": 2.15,
+        "max": 2.15,
+        "n": 1
+      },
+      "r3": {
+        "mean": 2.6,
+        "min": 2.6,
+        "max": 2.6,
+        "n": 1
+      }
+    },
+    {
+      "persona": "jordan",
+      "trials": 1,
+      "total_steps": 17,
+      "outcomes": {
+        "completed": 1
+      },
+      "r1": {
+        "mean": 2.65,
+        "min": 2.65,
+        "max": 2.65,
+        "n": 1
+      },
+      "r2": {
+        "mean": 2.47,
+        "min": 2.47,
+        "max": 2.47,
+        "n": 1
+      },
+      "r3": {
+        "mean": 2.53,
+        "min": 2.53,
+        "max": 2.53,
+        "n": 1
+      }
+    },
+    {
+      "persona": "sam",
+      "trials": 1,
+      "total_steps": 21,
+      "outcomes": {
+        "completed": 1
+      },
+      "r1": {
+        "mean": 2.62,
+        "min": 2.62,
+        "max": 2.62,
+        "n": 1
+      },
+      "r2": {
+        "mean": 2.33,
+        "min": 2.33,
+        "max": 2.33,
+        "n": 1
+      },
+      "r3": {
+        "mean": 2.71,
+        "min": 2.71,
+        "max": 2.71,
+        "n": 1
+      }
+    }
+  ],
+  "pages": [
+    {
+      "page": "Overview",
+      "runs_visiting": 3,
+      "steps": 15,
+      "weak_steps": 1,
+      "weak_pct": 6.7,
+      "r1": {
+        "mean": 2.4,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 15
+      },
+      "r2": {
+        "mean": 2.47,
+        "min": 1.0,
+        "max": 3.0,
+        "n": 15
+      },
+      "r3": {
+        "mean": 2.8,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 15
+      }
+    },
+    {
+      "page": "Context",
+      "runs_visiting": 2,
+      "steps": 5,
+      "weak_steps": 0,
+      "weak_pct": 0.0,
+      "r1": {
+        "mean": 2.6,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 5
+      },
+      "r2": {
+        "mean": 2.4,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 5
+      },
+      "r3": {
+        "mean": 2.6,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 5
+      }
+    },
+    {
+      "page": "Cost",
+      "runs_visiting": 2,
+      "steps": 4,
+      "weak_steps": 0,
+      "weak_pct": 0.0,
+      "r1": {
+        "mean": 2.75,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 4
+      },
+      "r2": {
+        "mean": 2.75,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 4
+      },
+      "r3": {
+        "mean": 2.75,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 4
+      }
+    },
+    {
+      "page": "Friction",
+      "runs_visiting": 2,
+      "steps": 5,
+      "weak_steps": 0,
+      "weak_pct": 0.0,
+      "r1": {
+        "mean": 2.2,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 5
+      },
+      "r2": {
+        "mean": 2.0,
+        "min": 2.0,
+        "max": 2.0,
+        "n": 5
+      },
+      "r3": {
+        "mean": 2.8,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 5
+      }
+    },
+    {
+      "page": "Pipeline",
+      "runs_visiting": 2,
+      "steps": 14,
+      "weak_steps": 3,
+      "weak_pct": 21.4,
+      "r1": {
+        "mean": 2.36,
+        "min": 1.0,
+        "max": 3.0,
+        "n": 14
+      },
+      "r2": {
+        "mean": 2.21,
+        "min": 1.0,
+        "max": 3.0,
+        "n": 14
+      },
+      "r3": {
+        "mean": 2.43,
+        "min": 1.0,
+        "max": 3.0,
+        "n": 14
+      }
+    },
+    {
+      "page": "Coverage grid",
+      "runs_visiting": 1,
+      "steps": 4,
+      "weak_steps": 0,
+      "weak_pct": 0.0,
+      "r1": {
+        "mean": 2.75,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 4
+      },
+      "r2": {
+        "mean": 2.75,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 4
+      },
+      "r3": {
+        "mean": 2.75,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 4
+      }
+    },
+    {
+      "page": "Glossary",
+      "runs_visiting": 1,
+      "steps": 3,
+      "weak_steps": 1,
+      "weak_pct": 33.3,
+      "r1": {
+        "mean": 1.67,
+        "min": 1.0,
+        "max": 2.0,
+        "n": 3
+      },
+      "r2": {
+        "mean": 1.67,
+        "min": 1.0,
+        "max": 2.0,
+        "n": 3
+      },
+      "r3": {
+        "mean": 2.0,
+        "min": 2.0,
+        "max": 2.0,
+        "n": 3
+      }
+    },
+    {
+      "page": "Models",
+      "runs_visiting": 1,
+      "steps": 2,
+      "weak_steps": 1,
+      "weak_pct": 50.0,
+      "r1": {
+        "mean": 2.5,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 2
+      },
+      "r2": {
+        "mean": 1.5,
+        "min": 1.0,
+        "max": 2.0,
+        "n": 2
+      },
+      "r3": {
+        "mean": 2.0,
+        "min": 2.0,
+        "max": 2.0,
+        "n": 2
+      }
+    },
+    {
+      "page": "Session",
+      "runs_visiting": 1,
+      "steps": 4,
+      "weak_steps": 0,
+      "weak_pct": 0.0,
+      "r1": {
+        "mean": 3.0,
+        "min": 3.0,
+        "max": 3.0,
+        "n": 4
+      },
+      "r2": {
+        "mean": 2.5,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 4
+      },
+      "r3": {
+        "mean": 3.0,
+        "min": 3.0,
+        "max": 3.0,
+        "n": 4
+      }
+    },
+    {
+      "page": "Tools",
+      "runs_visiting": 1,
+      "steps": 2,
+      "weak_steps": 0,
+      "weak_pct": 0.0,
+      "r1": {
+        "mean": 2.5,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 2
+      },
+      "r2": {
+        "mean": 2.0,
+        "min": 2.0,
+        "max": 2.0,
+        "n": 2
+      },
+      "r3": {
+        "mean": 2.5,
+        "min": 2.0,
+        "max": 3.0,
+        "n": 2
+      }
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Theme cost drivers",
+      "run_count": 2,
+      "persona_count": 2,
+      "personas": [
+        "alex",
+        "sam"
+      ],
+      "verdict_citations": 2,
+      "r1_mean": 2.5,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Context",
+      "area": "Models & cache mix",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Cost",
+      "area": "Long-tail sessions",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Cost",
+      "area": "Spend breakdown tab",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Expanded KPI strip and Harness summary tab",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Expanded summary and Attribution & regimes tab",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Context vs. Spend & Project vs median",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Project vs median (agent-rails)",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Summary strip (expanded)",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Expanded summary KPI strip",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Per-harness health matrix (Claude Code Hook-OTel parity detail)",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Telemetry lookup > Parity",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Telemetry lookup > Registry exceptions",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Tool calls (Turn 9 \u2014 Failed filter)",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Tools",
+      "area": "Error breakdown & Reliability by harness",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 1,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Context",
+      "area": "Daily trajectories",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Context",
+      "area": "Uncached sessions",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Cost",
+      "area": "Expanded summary strip and Daily trajectories",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Attribution & regimes",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Handoffs & tasks",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 3.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Friction",
+      "area": "Summary strip and Daily correction rates",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag \u2014 full Spend by work type table",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Expanded summary cards",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Portfolio map (Context vs. Spend) and Project vs median",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Summary cards & Portfolio map",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Summary strip and Portfolio vs themes map",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "alex"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Top summary cards and Per-harness health matrix",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Session summary & Turn 9 detail drawer",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Session",
+      "area": "Turn trajectory timeline & Turn diagnostics",
+      "run_count": 1,
+      "persona_count": 1,
+      "personas": [
+        "sam"
+      ],
+      "verdict_citations": 0,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "weak_hotspots": [
+    {
+      "page": "Glossary",
+      "area": "Signal definitions default view",
+      "count": 1,
+      "personas": [
+        "alex"
+      ],
+      "samples": [
+        {
+          "persona": "alex",
+          "run": "alex#2026-12-10-001/alex.json",
+          "step": 10,
+          "r1": 1,
+          "r2": 1,
+          "r3": 2,
+          "utility": "confusing",
+          "observation": "Glossary defaults to a technical Signal definitions table filled with telemetry jargon (6 harnesses, Pair alignment, Per harness, Lineage) rather than plain-English definitions, though Core concepts tab and a search bar are visible"
+        }
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Daily reliability",
+      "count": 1,
+      "personas": [
+        "sam"
+      ],
+      "samples": [
+        {
+          "persona": "sam",
+          "run": "sam#2026-12-10-001/sam.json",
+          "step": 14,
+          "r1": 2,
+          "r2": 1,
+          "r3": 2,
+          "utility": "neutral",
+          "observation": "The default Daily reliability tab spends three full-width charts showing almost flat lines\u2014Root task error is 0.06% (1/1,634), Delegated task error is 0.0% (0/214), and \"Structural clean share\" is flat 100.0% without explaining what \"Structural clean\" means. Daily task volume & reasoning is more interesting, showing a massive Dec 7 spike (410 tasks) with zero reasoning tokens recorded on Dec 5\u20138 and Dec 10, suggesting a harness telemetry difference rather than actual zero reasoning."
+        }
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Cost & drag \u2014 Spend by work type",
+      "count": 1,
+      "personas": [
+        "alex"
+      ],
+      "samples": [
+        {
+          "persona": "alex",
+          "run": "alex#2026-12-10-001/alex.json",
+          "step": 5,
+          "r1": 2,
+          "r2": 1,
+          "r3": 2,
+          "utility": "confusing",
+          "observation": "Donut shows 6.1B tokens across 1,634 tasks, but more than half the ring is an unlabeled grey slice while top visible categories (Multi-turn continue 12%, Feature build 5%, Ops & tooling 5%, Code review 5%) all show Falling shares compared to much higher priors \u2014 strongly hinting unclassified spend is masking real work-type trends"
+        }
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Expanded summary strip and Per-harness health matrix",
+      "count": 1,
+      "personas": [
+        "alex"
+      ],
+      "samples": [
+        {
+          "persona": "alex",
+          "run": "alex#2026-12-10-001/alex.json",
+          "step": 19,
+          "r1": 1,
+          "r2": 1,
+          "r3": 2,
+          "utility": "confusing",
+          "observation": "Heavy observability jargon (Hook spools, Recombination, Hook-OTel parity, SigNoz hook logs, Jev classifier) makes most checks opaque to an engineering lead, though red alerts stand out (Claude Code 22.5% Hook-OTel parity, Source mismatch on Antigravity CLI and Oh-My-Pi, 143.1K unrouted rows); also spotted overlapping text on the Parity checks card (\"Source mismatch\" collides with \"Antigravity CLI, Oh-My-Pi\")"
+        }
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Jev classifier tab",
+      "count": 1,
+      "personas": [
+        "alex"
+      ],
+      "samples": [
+        {
+          "persona": "alex",
+          "run": "alex#2026-12-10-001/alex.json",
+          "step": 20,
+          "r1": 1,
+          "r2": 2,
+          "r3": 2,
+          "utility": "helpful",
+          "observation": "Shows 0 failed rows across 1,821 classifier calls ($0.28 USD, 245 ms P50) \u2014 ruling out classifier crashes \u2014 but flags \"2 versions (mixed window)\" under Distinct rubric versions, suggesting a mid-window rubric change could partially explain the Proactive gaps and Corrections shifts; terms like Jev, Primitive, Choice/Binary/Score, and Rubric version mix remain unexplained"
+        }
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Telemetry lookup > Freshness",
+      "count": 1,
+      "personas": [
+        "jordan"
+      ],
+      "samples": [
+        {
+          "persona": "jordan",
+          "run": "jordan#2026-12-10-001/jordan.json",
+          "step": 9,
+          "r1": 2,
+          "r2": 1,
+          "r3": 2,
+          "utility": "confusing",
+          "observation": "Every active stream (Hooks, Logs, Spans across Antigravity CLI, Claude Code, Codex app-server, Codex exec, Oh-My-Pi) shows 0 s fact lag with recent activity (1.0 min to 19.6 h ago); Oh-My-Pi only lists Spans (not Logs), and Codex CLI is absent (idle in 24h), yet nothing here is lagging or red, leaving the red \"Inspect\" badge on Loaders & freshness completely unexplained"
+        }
+      ]
+    }
+  ],
+  "r4_missing_by_page": {
+    "Pipeline": [
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Expanded summary strip and Per-harness health matrix",
+        "missing": "Plain-English impact statement translating telemetry alerts into \"which dashboard charts can I trust right now?\" and fixing the overlapping text on the Parity checks card"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Jev classifier tab",
+        "missing": "Plain-English explanation of what \"Jev\" is and a clear banner warning when a mid-window rubric change affects Friction trend comparisons"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Top summary cards and Per-harness health matrix",
+        "missing": "Collapsed KPI cards hide the numbers behind status pills like \"Inspect\" and \"Hygiene alert\", and green checkmarks on partial ratios (e.g., 59/62, 52/54) need inline clarification of why missing cells are not errors"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Expanded summary KPI strip",
+        "missing": "Loaders & freshness gives no visible reason for its red \"Inspect\" status pill inside the expanded card; also odd that \"Hook spools\" lists 3 spool hosts while \"Host attribution\" shows 2 hosts with no explanation"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Per-harness health matrix (Claude Code Hook-OTel parity detail)",
+        "missing": "No breakdown by host or direct drill-down to inspect which hosts or sessions lack hook events"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Per-harness health matrix (Oh-My-Pi Hook-OTel parity detail)",
+        "missing": "Same lack of per-host breakdown or timestamp trend showing whether the hook drop is ongoing or isolated to a specific host"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Sanitization audit (all-time)",
+        "missing": "Recent-window (e.g. 24h or 14d) sanitization violation counts alongside all-time totals to distinguish active hygiene leaks from immutable historical rows"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Telemetry lookup > Loaders table",
+        "missing": "Still no obvious indicator of what triggered \"Inspect\" in Loaders & freshness; three \"Sweep\" loaders showing \"\u2014\" last success with \"0.0 s\" age looks slightly odd"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Telemetry lookup > Hook spools",
+        "missing": "Does not show 24h OTel session volume per host alongside hook volume, which would immediately confirm whether Adams-MacBook-Pro or omarchy are emitting OTel without hooks"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Telemetry lookup > Freshness",
+        "missing": "Still no explanation of what condition triggered the red \"Inspect\" status pill on Loaders & freshness across Loaders, Hook spools, or Freshness"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Telemetry lookup > Parity",
+        "missing": "Source parity lacks a settling buffer or note distinguishing transient in-flight deltas (-0.05%) from persistent mismatches, and neither Hook-OTel parity nor Output length parity states why specific harnesses are N/A or 100% Null"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Telemetry lookup > Registry exceptions",
+        "missing": "Unrouted rows table does not tag which of the 58 event names are expected/ignored vs newly appeared producer drift; also this rich registry view is tucked four clicks deep inside Telemetry lookup"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Telemetry lookup > Judges & probes",
+        "missing": "No indication of whether zero canary probe runs in 14d is expected or what triggered the Loaders & freshness \"Inspect\" badge"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Daily ingest",
+        "missing": "Breakdown toggle by signal source (spans vs logs vs hooks) to pinpoint when hook parity gaps began, and slightly stronger color contrast between Codex app-server and Antigravity CLI"
+      }
+    ],
+    "Overview": [
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Summary strip and Portfolio vs themes map",
+        "missing": "Headline cards show no numbers or plain-English meaning for Cache cliffs or Replication gap without expanding, and half-filled/+1 marker encoding on the scatter plot is not in the legend"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Summary strip (expanded)",
+        "missing": "Still need a plain-English explanation of what a Cache cliff is and whether 2.1B tokens translates to dollar spend; also unclear why these essential numbers start collapsed"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Failure trends tab",
+        "missing": "Best/Worst links omit the actual percentages inline and the chart legend (including jargon like Idle bridge) sits above a table with no charts expanded yet"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Cost & drag \u2014 Spend by work type",
+        "missing": "The dominant >50% grey slice is pushed below the fold in the table, and showing Falling trend arrows when unclassified volume changed makes the work-type trend column misleading"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Cost & drag \u2014 full Spend by work type table",
+        "missing": "Unlabelled / automated is the #1 spend bucket by a huge margin yet sits pinned at the very bottom below the fold, and there is no hint whether it reflects broken tagging or real automated/background jobs"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Cost & drag \u2014 Theme cost drivers",
+        "missing": "Still only shows token counts rather than dollar cost, and while \"mid-session prompt-cache drop\" hints at what a cache cliff is, it doesn't explain why it happens or how to fix it"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Project vs median (agent-rails)",
+        "missing": "Contradiction between 0.0% Assistant corrections on the summary card and 4.5% corrections on the portfolio/radar charts is unexplained"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Top navigation and header",
+        "missing": "No at-a-glance ingestion health status indicator next to the data freshness timestamp or Health nav item"
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Summary cards & Portfolio map",
+        "missing": "Numbers on the top summary cards without expanding, and an inline explanation of the \"+1\" / half-filled bubble encoding on agent-introspection."
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Expanded summary cards",
+        "missing": "Why the prompt sample (417 prompts) is much smaller than the task count (1,630 tasks), and why these high-value numbers are hidden behind a collapse chevron by default."
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Cost & drag \u2014 Spend by work type",
+        "missing": "Clarification of whether the 61% \"Unlabelled / automated\" surge is genuine automated agent traffic or an unlabelled-prompt backlog distorting all the share trends."
+      }
+    ],
+    "Friction": [
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Summary strip and Daily correction rates",
+        "missing": "Proactive gaps is not explained inline (and was missing from Overview's Failure trends), summary details start collapsed again, and 420 prompts here slightly differs from 417 on Overview"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Expanded summary and Attribution & regimes tab",
+        "missing": "Still no plain-English definition of \"Proactive gaps\" or \"Passive punt\", and the Behavioral regimes table pairs outcome labels like \"Corrected\" with a redundant \"100% follow-up corrected\" column"
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Trends & signals",
+        "missing": "An inline explanation of Assistant vs. All-cause corrections, why the prompt count differs slightly from Overview (420 vs 417), and why 14d charts say \"(15d)\"."
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Attribution & regimes",
+        "missing": "A regime-level aggregation (without splitting by outcome) so you can directly compare correction rates across High context/cache cliff, Blind unverified edit, and Verification thrash."
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Handoffs & tasks",
+        "missing": "Turn numbers or brief prompt/error previews in Recent friction tasks so repeated rows from the same session are distinguishable at a glance."
+      }
+    ],
+    "Context": [
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Summary strip and Daily cache efficiency rates",
+        "missing": "Default view shows daily aggregate charts without explaining what caused those 141 cache-cliff tasks or what \"Split events\" and \"32% observed\" mean"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Uncached sessions tab",
+        "missing": "No Project/repo column, no cache-cliff count column, and no explanation of why Write tokens is blank on Antigravity CLI rows"
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Uncached sessions",
+        "missing": "Project/repo column and cache-cliff count in the Top uncached sessions table."
+      }
+    ],
+    "Cost": [
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Expanded summary strip and Daily trajectories",
+        "missing": "No dollar-cost estimates (raw tokens lump cheap cached reads together with expensive uncached/output tokens), and \"project buckets\" / \"service tiers\" in the subtitle feel slightly technical"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Spend breakdown tab",
+        "missing": "Service-tier table uses unexplained jargon (\"5m writes\", \"1h writes\", \"TTL split not emitted\") and still lacks dollar equivalents"
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Long-tail sessions",
+        "missing": "Clear explanation of what \"Snapshot horizon: last 90d\" means when the 14d filter is active."
+      }
+    ],
+    "Coverage grid": [
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Signal by harness coverage matrix",
+        "missing": "Summary KPI strip starts collapsed again by default, hiding the exact cell counts unless expanded"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Signal by harness coverage matrix (Sidecar LLM judges route detail)",
+        "missing": "Clicking a specific harness cell should highlight and scroll that harness's route row into view (or filter/pin it to the top of the expanded panel)"
+      },
+      {
+        "persona": "jordan",
+        "run": "jordan#2026-12-10-001/jordan.json",
+        "area": "Signal by harness coverage matrix (Not applicable filter + Interrupted tasks expansion)",
+        "missing": "The \"Reason\" column for Not applicable cells only displays generic \"Signal not emitted\" instead of surfacing the specific rationale (such as headless execution for Codex exec or lack of hook/judge support) like Registry exceptions does for hidden signals"
+      }
+    ],
+    "Glossary": [
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Signal definitions default view",
+        "missing": "A plain-English concept glossary should be the default landing tab instead of harness alignment and lineage telemetry"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Search results for \"cache cliff\"",
+        "missing": "Still need to expand the row to see whether a plain-English cause/impact explanation exists"
+      },
+      {
+        "persona": "alex",
+        "run": "alex#2026-12-10-001/alex.json",
+        "area": "Expanded Cache cliffs definition",
+        "missing": "No plain-English explanation of why mid-session cache drops happen (e.g., TTL timeouts, prompt edits, compactions) or how an engineering team reduces them"
+      }
+    ],
+    "Models": [
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Daily reliability",
+        "missing": "An inline explanation of \"Structural clean share\" and a default view that highlights model/effort trade-offs instead of three near-flat zero-error charts."
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Model & effort mix",
+        "missing": "Quality and speed columns (correction rate, tool fail rate, or median duration) in Task-level cohorts so you can weigh model/effort token burn against actual outcomes."
+      }
+    ],
+    "Session": [
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Tool calls (scoped to Turn 9)",
+        "missing": "Full command previews (not just the leading verb like \"for\" or \"cat\") and a quick one-click \"Failed only\" chip alongside the outcome dropdown."
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Tool calls (Turn 9 \u2014 Failed filter)",
+        "missing": "Full chained-command snippet instead of leading verb alone (and hide or annotate blank Exit code when the harness doesn't emit it)."
+      }
+    ],
+    "Tools": [
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Daily trends",
+        "missing": "Explicit denominator labels (e.g., \"% of root tool calls\" vs. \"% of tasks\") so rates reconcile cleanly with Overview."
+      },
+      {
+        "persona": "sam",
+        "run": "sam#2026-12-10-001/sam.json",
+        "area": "Error breakdown & Reliability by harness",
+        "missing": "Clickable drill-down or top raw signatures inside the 54.0% \"Other error\" bucket so it doesn't hide half of all failures."
+      }
+    ]
+  },
+  "verdict_top_missing": [
+    {
+      "persona": "alex",
+      "run": "alex#2026-12-10-001/alex.json",
+      "missing": "Dollar-cost estimates alongside raw token counts"
+    },
+    {
+      "persona": "alex",
+      "run": "alex#2026-12-10-001/alex.json",
+      "missing": "Expanded-by-default summary card numbers across all pages"
+    },
+    {
+      "persona": "alex",
+      "run": "alex#2026-12-10-001/alex.json",
+      "missing": "Plain-English cause/remedy explanations for Cache cliffs, Proactive gaps, and Jev/harness jargon"
+    },
+    {
+      "persona": "alex",
+      "run": "alex#2026-12-10-001/alex.json",
+      "missing": "Putting dominant Unlabelled / automated spend at the top of the spend table with a clear cause indicator"
+    },
+    {
+      "persona": "alex",
+      "run": "alex#2026-12-10-001/alex.json",
+      "missing": "Project column on Context Uncached sessions"
+    },
+    {
+      "persona": "alex",
+      "run": "alex#2026-12-10-001/alex.json",
+      "missing": "Fixing overlapping text on Pipeline Parity checks card and explaining 0.0% vs 4.5% corrections discrepancy"
+    },
+    {
+      "persona": "jordan",
+      "run": "jordan#2026-12-10-001/jordan.json",
+      "missing": "No visible trigger explaining the red \"Inspect\" badge on Loaders & freshness"
+    },
+    {
+      "persona": "jordan",
+      "run": "jordan#2026-12-10-001/jordan.json",
+      "missing": "No recent-window sanitization violation rate to distinguish active leaks from historical all-time rows"
+    },
+    {
+      "persona": "jordan",
+      "run": "jordan#2026-12-10-001/jordan.json",
+      "missing": "No per-host or daily source breakdown (hooks vs OTel) to pinpoint where and when Claude Code's hook gap happens"
+    },
+    {
+      "persona": "jordan",
+      "run": "jordan#2026-12-10-001/jordan.json",
+      "missing": "Source parity lacks a settling buffer for live in-flight deltas (-0.05%)"
+    },
+    {
+      "persona": "sam",
+      "run": "sam#2026-12-10-001/sam.json",
+      "missing": "Show key numbers on top summary cards without requiring expand on every page"
+    },
+    {
+      "persona": "sam",
+      "run": "sam#2026-12-10-001/sam.json",
+      "missing": "Aggregate Behavioral regimes without splitting by outcome (avoiding tautological 0%/100% correction columns)"
+    },
+    {
+      "persona": "sam",
+      "run": "sam#2026-12-10-001/sam.json",
+      "missing": "Add quality/latency columns (correction rate, tool fail, duration) to Models Task-level cohorts"
+    },
+    {
+      "persona": "sam",
+      "run": "sam#2026-12-10-001/sam.json",
+      "missing": "Explain the 11%\u219261% \"Unlabelled / automated\" surge and Dec 6\u20138 labelling gap"
+    },
+    {
+      "persona": "sam",
+      "run": "sam#2026-12-10-001/sam.json",
+      "missing": "Show Project column on Context Uncached sessions and full command snippets on Session Tool calls"
+    }
+  ],
+  "r6_untouched": {
+    "nav": [
+      {
+        "label": "Verification",
+        "runs": 2
+      },
+      {
+        "label": "Instruction",
+        "runs": 2
+      },
+      {
+        "label": "Themes",
+        "runs": 2
+      },
+      {
+        "label": "Glossary",
+        "runs": 2
+      },
+      {
+        "label": "Tools",
+        "runs": 1
+      },
+      {
+        "label": "Models",
+        "runs": 1
+      },
+      {
+        "label": "Coverage grid",
+        "runs": 1
+      },
+      {
+        "label": "Health",
+        "runs": 1
+      }
+    ],
+    "tabs": [
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories",
+        "runs": 3
+      },
+      {
+        "page": "Overview",
+        "tab": "Failure trends",
+        "runs": 2
+      },
+      {
+        "page": "Glossary",
+        "tab": "Core concepts",
+        "runs": 1
+      },
+      {
+        "page": "Glossary",
+        "tab": "Excluded signals",
+        "runs": 1
+      },
+      {
+        "page": "Context",
+        "tab": "Models & cache mix",
+        "runs": 1
+      },
+      {
+        "page": "Friction",
+        "tab": "Handoffs & tasks",
+        "runs": 1
+      },
+      {
+        "page": "Cost",
+        "tab": "Long-tail sessions",
+        "runs": 1
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Daily ingest",
+        "runs": 1
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Telemetry lookup",
+        "runs": 1
+      },
+      {
+        "page": "Overview",
+        "tab": "Cost & drag",
+        "runs": 1
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Jev classifier",
+        "runs": 1
+      },
+      {
+        "page": "Tools",
+        "tab": "Tools & MCP",
+        "runs": 1
+      },
+      {
+        "page": "Tools",
+        "tab": "Signatures & hosts",
+        "runs": 1
+      },
+      {
+        "page": "Models",
+        "tab": "Provider & latency",
+        "runs": 1
+      },
+      {
+        "page": "Models",
+        "tab": "Delegation & probes",
+        "runs": 1
+      },
+      {
+        "page": "Cost",
+        "tab": "Spend breakdown",
+        "runs": 1
+      },
+      {
+        "page": "Session",
+        "tab": "Usage & models",
+        "runs": 1
+      },
+      {
+        "page": "Session",
+        "tab": "User signals",
+        "runs": 1
+      }
+    ]
+  }
+}

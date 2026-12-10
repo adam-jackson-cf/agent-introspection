@@ -1,13 +1,13 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ACTIVITY_CATEGORIES,
   ACTIVITY_CATEGORY_CLASSES,
   ATTRIBUTED_BUCKET_CLASSES,
   DEFAULT_BUCKET_CLASS,
   isActivityCategory,
+  isHarness,
   UNBUCKETED_VIEWS,
   WINDOW_MODES,
-  type ActivityCategory,
   type BucketClass,
   type BucketClassFilter,
   type FacetsResponse,
@@ -23,7 +23,7 @@ import {
 } from "./contracts";
 import {
   HarnessSelector,
-  InfoPopover,
+  HoverTip,
   ViewContext,
   isPlainClick,
 } from "./components";
@@ -46,7 +46,7 @@ import {
   type Location,
 } from "./routes";
 import { Glossary } from "./views/Glossary";
-import { Session } from "./views/Session";
+import { Session, SessionMissingState } from "./views/Session";
 
 export type Navigate = (path: string, next: Filters) => void;
 
@@ -123,7 +123,6 @@ export function ViewNav(props: {
     .filter((view): view is (typeof VIEWS)[number] => view !== undefined);
   return (
     <div className="nav-group" role="group" aria-label={activeStage.title}>
-      <div className="nav-group-title">{activeStage.title}</div>
       {stageViews.map((view) => {
         const next = clampFiltersForView(filters, view.id);
         const href = viewHref(view.id, next);
@@ -169,15 +168,10 @@ export function ViewNav(props: {
 
 export function Sidebar({ nav }: { nav: React.ReactNode }) {
   return (
-    <aside className="sidebar" data-zone="nav">
-      <div className="brand">
-        <span className="mark" />
-        Agent <span>introspection</span>
+    <aside className="sidebar">
+      <div className="sidebar-sticky">
+        <nav aria-label="Views">{nav}</nav>
       </div>
-      <nav aria-label="Views">{nav}</nav>
-      <p className="note">
-        Definitions, coverage, and ingestion health across enabled harnesses.
-      </p>
     </aside>
   );
 }
@@ -190,6 +184,7 @@ export function Topbar(props: {
   parent?: { title: string; href: string; onOpen: () => void } | undefined;
   stages: React.ReactNode;
   nav: React.ReactNode;
+  status?: ReactNode;
   onRefresh: () => void;
 }) {
   const { parent, showMobileNav = true } = props;
@@ -197,45 +192,53 @@ export function Topbar(props: {
   return (
     <>
       <header className="topbar" data-zone="nav">
-        <div className="topbar-left">
-          {props.showBrand && (
-            <span className="brand brand-inline">
+        <div className="topbar-inner">
+          <div className="topbar-left">
+            <span
+              className={
+                props.showBrand
+                  ? "brand brand-inline"
+                  : "brand brand-inline brand-mobile-only"
+              }
+            >
               <span className="mark" />
               Agent <span>introspection</span>
             </span>
-          )}
-          {props.stages}
-        </div>
-        <div className="topbar-right">
-          {showCrumb && (
-            <div className="crumb">
-              {props.stageTitle} /{" "}
-              {parent && (
-                <>
-                  <a
-                    href={parent.href}
-                    onClick={(event) => {
-                      if (!isPlainClick(event)) return;
-                      event.preventDefault();
-                      parent.onOpen();
-                    }}
-                  >
-                    {parent.title}
-                  </a>{" "}
-                  /{" "}
-                </>
-              )}
-              <b>{props.title}</b>
-            </div>
-          )}
-          <button className="refresh" onClick={props.onRefresh}>
-            ↻ Refresh
-          </button>
+            <span className="topbar-sep" aria-hidden="true" />
+            {props.stages}
+          </div>
+          <div className="topbar-right">
+            {showCrumb && (
+              <div className="crumb">
+                {props.stageTitle} /{" "}
+                {parent && (
+                  <>
+                    <a
+                      href={parent.href}
+                      onClick={(event) => {
+                        if (!isPlainClick(event)) return;
+                        event.preventDefault();
+                        parent.onOpen();
+                      }}
+                    >
+                      {parent.title}
+                    </a>{" "}
+                    /{" "}
+                  </>
+                )}
+                <b>{props.title}</b>
+              </div>
+            )}
+            {props.status}
+            <button className="refresh" onClick={props.onRefresh}>
+              ↻ Refresh
+            </button>
+          </div>
         </div>
       </header>
       {showMobileNav && (
         <nav className="mobile-nav" aria-label="Views" data-zone="nav">
-          {props.nav}
+          <div className="mobile-nav-inner">{props.nav}</div>
         </nav>
       )}
     </>
@@ -254,42 +257,62 @@ const headingQuestion = (location: Location) => {
 
 function ViewLiveStatus({ response }: { response: ViewResponse }) {
   const { timings, asOf, elapsedMs, queriedAt } = response;
+  const details = (
+    <div className="live-details">
+      <dl className="live-dl">
+        <div className="live-dl-row">
+          <dt>Total</dt>
+          <dd>{fmtMs(elapsedMs)}</dd>
+        </div>
+        <div className="live-dl-row">
+          <dt>SQL</dt>
+          <dd>{timings.sqlMs} ms</dd>
+        </div>
+        <div className="live-dl-row">
+          <dt>Registry</dt>
+          <dd>{timings.registryMs} ms</dd>
+        </div>
+        <div className="live-dl-row">
+          <dt>Route counts</dt>
+          <dd>{timings.routeCountsMs} ms</dd>
+        </div>
+        <div className="live-dl-row">
+          <dt>Queried</dt>
+          <dd>{queriedAt.slice(11, 19)} UTC</dd>
+        </div>
+      </dl>
+      {asOf?.stale && (
+        <p className="as-of-stale">
+          Freshness is older than the refresh schedule.
+        </p>
+      )}
+      {asOf?.historyStale && (
+        <p className="as-of-stale">
+          Older history has not been refreshed recently.
+        </p>
+      )}
+    </div>
+  );
   return (
-    <div className="live">
-      <div className="live-summary" aria-live="polite">
-        {asOf && (
-          <span className={asOf.stale ? "as-of-stale" : undefined}>
-            Data as of {shortTime(asOf.at)} UTC
-            {asOf.stale ? " · stale" : ""}
-            {asOf.historyStale ? " · history stale" : ""}
-          </span>
-        )}
-        <span className="live-query">Query {fmtMs(elapsedMs)}</span>
-      </div>
-      <InfoPopover label="Query timing details">
-        <div className="live-details">
-          <p>
-            Registry: {timings.registryMs} ms · Route counts:{" "}
-            {timings.routeCountsMs} ms · SQL: {timings.sqlMs} ms · Queried{" "}
-            {queriedAt.slice(11, 19)} UTC
-          </p>
-          {asOf?.stale && (
-            <p className="as-of-stale">
-              Freshness is older than the refresh schedule.
-            </p>
-          )}
-          {asOf?.historyStale && (
-            <p className="as-of-stale">
-              Older history has not been refreshed recently.
-            </p>
+    <HoverTip align="right" tip={details}>
+      <div className="live" tabIndex={0}>
+        <div className="live-summary" aria-live="polite">
+          {asOf ? (
+            <span className={asOf.stale ? "as-of-stale" : undefined}>
+              Data as of {shortTime(asOf.at)} UTC
+              {asOf.stale ? " · stale" : ""}
+              {asOf.historyStale ? " · history stale" : ""}
+            </span>
+          ) : (
+            <span>Queried {shortTime(queriedAt)} UTC</span>
           )}
         </div>
-      </InfoPopover>
-    </div>
+      </div>
+    </HoverTip>
   );
 }
 
-function LiveStatus(props: {
+export function LiveStatus(props: {
   loading: boolean;
   elapsedSeconds: number;
   failure: string;
@@ -334,24 +357,20 @@ export function PageHead(props: {
   location: Location;
   title: string;
   heading: React.RefObject<HTMLHeadingElement | null>;
-  loading: boolean;
-  elapsedSeconds: number;
-  failure: string;
-  viewResponse: ViewResponse | null;
-  sessionResponse: SessionResponse | null;
   titleAction?: ReactNode;
 }) {
-  const { location, title, heading, loading, failure, viewResponse } = props;
+  const { location, title, heading } = props;
+  const eyebrow =
+    location.kind === "view"
+      ? groupOf(location.view.id)
+      : location.kind === "glossary"
+        ? "Overview"
+        : "Drill-down";
+  const showEyebrow = eyebrow !== title;
   return (
     <div className="head" data-zone="header">
       <div className="head-main">
-        <div className="eyebrow">
-          {location.kind === "view"
-            ? groupOf(location.view.id)
-            : location.kind === "glossary"
-              ? "Overview"
-              : "Drill-down"}
-        </div>
+        {showEyebrow && <div className="eyebrow">{eyebrow}</div>}
         <div className="head-title-row">
           <h1 ref={heading} tabIndex={-1}>
             {title}
@@ -362,13 +381,6 @@ export function PageHead(props: {
         </div>
         <p>{headingQuestion(location)}</p>
       </div>
-      <LiveStatus
-        loading={loading}
-        elapsedSeconds={props.elapsedSeconds}
-        failure={failure}
-        viewResponse={viewResponse}
-        sessionResponse={props.sessionResponse}
-      />
     </div>
   );
 }
@@ -425,32 +437,22 @@ const matchesBucketClassFilter = (
   return entryClass === filter;
 };
 
-const categoryCount = (
-  counts: Map<BucketClass, number>,
-  category: ActivityCategory,
-): number =>
-  ACTIVITY_CATEGORY_CLASSES[category].reduce(
-    (sum, cls) => sum + (counts.get(cls) ?? 0),
-    0,
-  );
-
 function BucketClassSelect(props: {
   value: BucketClassFilter;
-  facets: FacetsResponse;
   onChange: (value: BucketClassFilter) => void;
 }) {
-  const { value, facets, onChange } = props;
-  const counts = new Map(
-    facets.bucket_classes.map((entry) => [entry.bucket_class, entry.tasks]),
-  );
-  const hasCounts = facets.bucket_classes.length > 0;
-  const attributedTotal = ATTRIBUTED_BUCKET_CLASSES.reduce(
-    (sum, cls) => sum + (counts.get(cls) ?? 0),
-    0,
-  );
+  const { value, onChange } = props;
   return (
     <div className="filter">
-      <label htmlFor="bucket-class">Category</label>
+      <label htmlFor="bucket-class">
+        <HoverTip
+          align="left"
+          underline
+          tip="Group projects by work type (such as code generation vs docs) to keep baselines comparable."
+        >
+          Category
+        </HoverTip>
+      </label>
       <select
         id="bucket-class"
         value={value}
@@ -460,24 +462,16 @@ function BucketClassSelect(props: {
           {ACTIVITY_CATEGORIES.map((category) => (
             <option key={category} value={category}>
               {bucketClassLabel(category)}
-              {hasCounts ? ` (${categoryCount(counts, category)})` : ""}
             </option>
           ))}
-          <option value="all">
-            {bucketClassLabel("all")}
-            {hasCounts ? ` (${attributedTotal})` : ""}
-          </option>
+          <option value="all">{bucketClassLabel("all")}</option>
         </optgroup>
         <optgroup label="Specific classes">
-          {ATTRIBUTED_BUCKET_CLASSES.map((cls) => {
-            const count = counts.get(cls);
-            return (
-              <option key={cls} value={cls}>
-                {bucketClassLabel(cls)}
-                {count !== undefined ? ` (${count})` : ""}
-              </option>
-            );
-          })}
+          {ATTRIBUTED_BUCKET_CLASSES.map((cls) => (
+            <option key={cls} value={cls}>
+              {bucketClassLabel(cls)}
+            </option>
+          ))}
         </optgroup>
       </select>
     </div>
@@ -490,7 +484,15 @@ function UnattributedSelect(props: {
 }) {
   return (
     <div className="filter">
-      <label htmlFor="include-unattributed">Unattributed</label>
+      <label htmlFor="include-unattributed">
+        <HoverTip
+          align="left"
+          underline
+          tip="Include or exclude sessions that could not be matched to a specific repository or project."
+        >
+          Unattributed
+        </HoverTip>
+      </label>
       <select
         id="include-unattributed"
         value={props.value ? "1" : "0"}
@@ -508,27 +510,46 @@ function ProjectBucketSelect(props: {
   bucketClass: BucketClassFilter;
   includeUnattributed: boolean;
   facets: FacetsResponse;
+  query?: string;
   onChange: (value: string) => void;
 }) {
-  const { value, bucketClass, includeUnattributed, facets, onChange } = props;
-  const visible = facets.buckets.filter((entry) =>
-    matchesBucketClassFilter(
-      entry.bucket_class,
-      bucketClass,
-      includeUnattributed,
-    ),
+  const {
+    value,
+    bucketClass,
+    includeUnattributed,
+    facets,
+    query = "",
+    onChange,
+  } = props;
+  const needle = query.trim().toLowerCase();
+  const visible = facets.buckets.filter(
+    (entry) =>
+      matchesBucketClassFilter(
+        entry.bucket_class,
+        bucketClass,
+        includeUnattributed,
+      ) &&
+      (needle === "" || entry.project_bucket.toLowerCase().includes(needle)),
   );
   const hasCurrent =
     value !== "" && visible.some((entry) => entry.project_bucket === value);
   return (
     <div className="filter">
-      <label htmlFor="project-bucket">Project bucket</label>
+      <label htmlFor="project-bucket">
+        <HoverTip
+          align="left"
+          underline
+          tip="Focus all metrics and charts on a single repository or project bucket."
+        >
+          Project
+        </HoverTip>
+      </label>
       <select
         id="project-bucket"
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="">All buckets</option>
+        <option value="">All projects ({visible.length})</option>
         {value !== "" && !hasCurrent && <option value={value}>{value}</option>}
         {visible.map((entry) => (
           <option key={entry.project_bucket} value={entry.project_bucket}>
@@ -546,7 +567,15 @@ function WindowModeSelect(props: {
 }) {
   return (
     <div className="filter">
-      <label htmlFor="window-mode">Window mode</label>
+      <label htmlFor="window-mode">
+        <HoverTip
+          align="left"
+          underline
+          tip="Compare fixed UTC calendar dates (14d vs prior 42d) or active coding days only."
+        >
+          Window mode
+        </HoverTip>
+      </label>
       <select
         id="window-mode"
         value={props.value}
@@ -611,6 +640,7 @@ function BucketFilters(props: {
   includeUnattributed: boolean;
   projectBucket: string;
   facets: FacetsResponse;
+  projectQuery: string;
   onClassChange: (nextClass: BucketClassFilter) => void;
   onUnattributedChange: (include: boolean) => void;
   onBucketChange: (value: string) => void;
@@ -619,7 +649,6 @@ function BucketFilters(props: {
     <>
       <BucketClassSelect
         value={props.bucketClass}
-        facets={props.facets}
         onChange={props.onClassChange}
       />
       <UnattributedSelect
@@ -631,6 +660,7 @@ function BucketFilters(props: {
         bucketClass={props.bucketClass}
         includeUnattributed={props.includeUnattributed}
         facets={props.facets}
+        query={props.projectQuery}
         onChange={props.onBucketChange}
       />
     </>
@@ -641,7 +671,6 @@ function FilterActions(props: {
   isDirty: boolean;
   unbucketed: boolean;
   facetsError: string;
-  harness: Filters["harness"];
   onClear: () => void;
 }) {
   return (
@@ -656,7 +685,7 @@ function FilterActions(props: {
       </button>
       {props.unbucketed && (
         <p className="scope" data-scope="unbucketed">
-          All projects: this view is not filtered by bucket
+          All projects: this view is not filtered by project
         </p>
       )}
       {!props.unbucketed && props.facetsError && (
@@ -664,17 +693,307 @@ function FilterActions(props: {
           {props.facetsError}
         </p>
       )}
-      <InfoPopover label="About time range and harness filters">
-        <p className="scope">
-          Rolling N-day presets span N+1 inclusive UTC calendar dates including
-          today (for example, Last 14 days covers 14d + today = 15 UTC dates).
-        </p>
-        <p className="scope">
-          {props.harness === ""
-            ? "All = the union of each enabled harness's rows for the same signal"
-            : "One harness: signals not applicable to it say so, never zero"}
-        </p>
-      </InfoPopover>
+    </div>
+  );
+}
+
+const rangeFilterTip = (harness: Filters["harness"]): string =>
+  `Rolling N-day presets span N+1 inclusive UTC calendar dates including today (e.g. Last 14 days = 15 UTC dates). ${
+    harness === ""
+      ? "All harnesses combines rows across enabled harnesses."
+      : "Filtered to one harness; unsupported signals note N/A."
+  }`;
+
+const SHORT_RANGE_LABEL: Record<string, string> = {
+  "Last 24 hours": "24h",
+  "Last 7 days": "7d",
+  "Last 14 days": "14d",
+  "Last 30 days": "30d",
+  "Last 90 days": "90d",
+  "Last 180 days": "180d",
+  "All history": "All",
+};
+
+const QUICK_RANGE_KEYS = [
+  "Last 7 days",
+  "Last 14 days",
+  "Last 30 days",
+  "Last 90 days",
+  "Last 180 days",
+  "All history",
+];
+
+function countActiveNonDefaultFilters(
+  filters: Filters,
+  caps: ReturnType<typeof viewCapabilities>,
+): number {
+  let count = 0;
+  if (filters.harness !== "") count += 1;
+  if (
+    caps.supportsWindowMode &&
+    (filters.window_mode ?? "calendar") !== "calendar"
+  )
+    count += 1;
+  if (caps.supportsBuckets) {
+    if ((filters.bucket_class ?? DEFAULT_BUCKET_CLASS) !== DEFAULT_BUCKET_CLASS)
+      count += 1;
+    if (filters.include_unattributed) count += 1;
+    if (filters.project_bucket) count += 1;
+  }
+  return count;
+}
+
+function buildScopeSummary(
+  filters: Filters,
+  facets: FacetsResponse,
+  caps: ReturnType<typeof viewCapabilities>,
+): string {
+  if (!caps.supportsBuckets) {
+    return filters.harness === "" ? "All harnesses" : filters.harness;
+  }
+  const bucketClass = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
+  const includeUnattributed = Boolean(filters.include_unattributed);
+  const matching = facets.buckets.filter((entry) =>
+    matchesBucketClassFilter(
+      entry.bucket_class,
+      bucketClass,
+      includeUnattributed,
+    ),
+  );
+  const projectPart = filters.project_bucket
+    ? filters.project_bucket
+    : matching.length > 0
+      ? `${matching.length} projects`
+      : "All projects";
+  const parts = [bucketClassLabel(bucketClass), projectPart];
+  if (filters.harness !== "") parts.push(filters.harness);
+  return parts.join(" · ");
+}
+
+function FilterIconSvg() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 3.5H13.5L9.5 8.2V12.5L6.5 11V8.2L2.5 3.5Z" />
+    </svg>
+  );
+}
+
+function QuickRangePills({
+  presets,
+  rangeLabel,
+  tip,
+  onSelect,
+}: {
+  presets: Record<string, number>;
+  rangeLabel: string;
+  tip: string;
+  onSelect: (days: number) => void;
+}) {
+  const keys = QUICK_RANGE_KEYS.filter((k) => k in presets);
+  return (
+    <div className="aa-range-group">
+      <HoverTip align="left" tip={tip}>
+        <div
+          className="aa-segmented"
+          role="group"
+          aria-label="Time range (UTC)"
+        >
+          {keys.map((label) => {
+            const active = rangeLabel === label;
+            return (
+              <button
+                key={label}
+                type="button"
+                className={active ? "aa-seg-btn active" : "aa-seg-btn"}
+                aria-pressed={active}
+                title={label}
+                onClick={() => onSelect(presets[label]!)}
+              >
+                {SHORT_RANGE_LABEL[label] ?? label}
+              </button>
+            );
+          })}
+        </div>
+      </HoverTip>
+    </div>
+  );
+}
+
+function RangePresetSelect({
+  presets,
+  rangeLabel,
+  filters,
+  setCustom,
+  setRange,
+  change,
+}: {
+  presets: Record<string, number>;
+  rangeLabel: string;
+  filters: Filters;
+  setCustom: (custom: boolean) => void;
+  setRange: (days: number) => void;
+  change: (next: Filters) => void;
+}) {
+  return (
+    <div className="filter">
+      <label htmlFor="range">
+        <HoverTip align="left" underline tip={rangeFilterTip(filters.harness)}>
+          Time range · UTC
+        </HoverTip>
+      </label>
+      <select
+        id="range"
+        title="Rolling N-day presets span N+1 inclusive UTC calendar dates including today"
+        value={rangeLabel}
+        onChange={(event) => {
+          const preset = presets[event.target.value];
+          setCustom(preset === undefined);
+          if (preset !== undefined) setRange(preset);
+        }}
+      >
+        {[...Object.keys(presets), "Custom range"].map((label) => (
+          <option key={label}>{label}</option>
+        ))}
+      </select>
+      {rangeLabel === "Custom range" && (
+        <CustomRange filters={filters} change={change} />
+      )}
+    </div>
+  );
+}
+
+function usePopoverDismiss(
+  open: boolean,
+  ref: React.RefObject<HTMLDivElement | null>,
+  onClose: () => void,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, ref, onClose]);
+}
+
+function ScopeFilterPopover(props: {
+  open: boolean;
+  onClose: () => void;
+  unbucketed: boolean;
+  supportsWindowMode: boolean;
+  isDirty: boolean;
+  presets: Record<string, number>;
+  rangeLabel: string;
+  filters: Filters;
+  harnesses: readonly Harness[];
+  facets: FacetsResponse;
+  projectQuery: string;
+  onProjectQuery: (q: string) => void;
+  setCustom: (custom: boolean) => void;
+  setRange: (days: number) => void;
+  change: (next: Filters) => void;
+  onClassChange: (nextClass: BucketClassFilter) => void;
+  onUnattributedChange: (include: boolean) => void;
+  onClear: () => void;
+}) {
+  const bucketClass = props.filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
+  const includeUnattributed = Boolean(props.filters.include_unattributed);
+  const projectBucket = props.filters.project_bucket ?? "";
+  const windowMode = props.filters.window_mode ?? "calendar";
+  return (
+    <div
+      className="aa-filter-popover"
+      role="region"
+      aria-label="Scope filters"
+      hidden={!props.open}
+    >
+      <div className="aa-filter-grid">
+        <RangePresetSelect
+          presets={props.presets}
+          rangeLabel={props.rangeLabel}
+          filters={props.filters}
+          setCustom={props.setCustom}
+          setRange={props.setRange}
+          change={props.change}
+        />
+        {props.supportsWindowMode && (
+          <WindowModeSelect
+            value={windowMode}
+            onChange={(nextMode) =>
+              props.change({ ...props.filters, window_mode: nextMode })
+            }
+          />
+        )}
+        <HarnessSelector
+          value={props.filters.harness}
+          harnesses={props.harnesses}
+          onChange={(harness) => props.change({ ...props.filters, harness })}
+        />
+        {!props.unbucketed && (
+          <BucketFilters
+            bucketClass={bucketClass}
+            includeUnattributed={includeUnattributed}
+            projectBucket={projectBucket}
+            facets={props.facets}
+            projectQuery={props.projectQuery}
+            onClassChange={props.onClassChange}
+            onUnattributedChange={props.onUnattributedChange}
+            onBucketChange={(value) =>
+              props.change({
+                ...props.filters,
+                project_bucket: value || undefined,
+              })
+            }
+          />
+        )}
+      </div>
+      {!props.unbucketed && (
+        <div className="aa-filter-search-wrap">
+          <input
+            type="search"
+            className="aa-filter-search"
+            placeholder="Filter project dropdown..."
+            aria-label="Filter projects"
+            value={props.projectQuery}
+            onChange={(event) => props.onProjectQuery(event.target.value)}
+          />
+        </div>
+      )}
+      <div className="aa-filter-foot">
+        <button
+          type="button"
+          className="aa-filter-reset"
+          disabled={!props.isDirty}
+          onClick={props.onClear}
+        >
+          Reset to default
+        </button>
+        <button
+          type="button"
+          className="aa-filter-done"
+          onClick={props.onClose}
+        >
+          Done
+        </button>
+      </div>
     </div>
   );
 }
@@ -701,6 +1020,11 @@ export function FilterBar(props: {
     setRange,
     change,
   } = props;
+  const [open, setOpen] = useState(false);
+  const [projectQuery, setProjectQuery] = useState("");
+  const popoverRef = useRef<HTMLDivElement>(null);
+  usePopoverDismiss(open, popoverRef, () => setOpen(false));
+
   const presets = presetsForView(viewId);
   const caps = viewCapabilities(viewId);
   const bucketClass = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
@@ -733,12 +1057,14 @@ export function FilterBar(props: {
       project_bucket: keepBucket ? filters.project_bucket : undefined,
     });
   };
-  const windowMode = filters.window_mode ?? "calendar";
   const unbucketed = !caps.supportsBuckets;
   const isDirty = isFilterBarDirty(filters, custom, viewId);
   const rangeLabel = custom ? "Custom range" : presetFor(filters, presets);
+  const activeCount = countActiveNonDefaultFilters(filters, caps);
+  const scopeSummary = buildScopeSummary(filters, facets, caps);
   const handleClear = () => {
     setCustom(false);
+    setProjectQuery("");
     change({
       ...lastDays(DEFAULT_DAYS),
       range: DEFAULT_DAYS,
@@ -749,58 +1075,67 @@ export function FilterBar(props: {
     });
   };
   return (
-    <div className="filters" aria-label="Filters" data-zone="filters">
-      <div className="filter">
-        <label htmlFor="range">Time range · UTC</label>
-        <select
-          id="range"
-          title="Rolling N-day presets span N+1 inclusive UTC calendar dates including today"
-          value={rangeLabel}
-          onChange={(event) => {
-            const preset = presets[event.target.value];
-            setCustom(preset === undefined);
-            if (preset !== undefined) setRange(preset);
-          }}
-        >
-          {[...Object.keys(presets), "Custom range"].map((label) => (
-            <option key={label}>{label}</option>
-          ))}
-        </select>
-        {rangeLabel === "Custom range" && (
-          <CustomRange filters={filters} change={change} />
-        )}
+    <div
+      className="filters aa-filters"
+      aria-label="Filters"
+      data-zone="filters"
+      ref={popoverRef}
+    >
+      <QuickRangePills
+        presets={presets}
+        rangeLabel={rangeLabel}
+        tip={rangeFilterTip(filters.harness)}
+        onSelect={(days) => {
+          setCustom(false);
+          setRange(days);
+        }}
+      />
+      <div className="aa-filter-right">
+        <FilterActions
+          isDirty={isDirty}
+          unbucketed={unbucketed}
+          facetsError={facetsError}
+          onClear={handleClear}
+        />
+        <div className="aa-filter-anchor">
+          <button
+            type="button"
+            className={open ? "aa-filter-trigger open" : "aa-filter-trigger"}
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            onClick={() => setOpen((v) => !v)}
+          >
+            <FilterIconSvg />
+            <span className="aa-filter-summary">{scopeSummary}</span>
+            {activeCount > 0 && (
+              <span className="aa-filter-badge">{activeCount}</span>
+            )}
+            <span className="aa-filter-caret" aria-hidden="true">
+              ▾
+            </span>
+          </button>
+          <ScopeFilterPopover
+            open={open}
+            onClose={() => setOpen(false)}
+            unbucketed={unbucketed}
+            supportsWindowMode={caps.supportsWindowMode}
+            isDirty={isDirty}
+            presets={presets}
+            rangeLabel={rangeLabel}
+            filters={filters}
+            harnesses={harnesses}
+            facets={facets}
+            projectQuery={projectQuery}
+            onProjectQuery={setProjectQuery}
+            setCustom={setCustom}
+            setRange={setRange}
+            change={change}
+            onClassChange={handleClassChange}
+            onUnattributedChange={handleUnattributedChange}
+            onClear={handleClear}
+          />
+        </div>
       </div>
-      {caps.supportsWindowMode && (
-        <WindowModeSelect
-          value={windowMode}
-          onChange={(nextMode) => change({ ...filters, window_mode: nextMode })}
-        />
-      )}
-      <HarnessSelector
-        value={filters.harness}
-        harnesses={harnesses}
-        onChange={(harness) => change({ ...filters, harness })}
-      />
-      {!unbucketed && (
-        <BucketFilters
-          bucketClass={bucketClass}
-          includeUnattributed={includeUnattributed}
-          projectBucket={projectBucket}
-          facets={facets}
-          onClassChange={handleClassChange}
-          onUnattributedChange={handleUnattributedChange}
-          onBucketChange={(value) =>
-            change({ ...filters, project_bucket: value || undefined })
-          }
-        />
-      )}
-      <FilterActions
-        isDirty={isDirty}
-        unbucketed={unbucketed}
-        facetsError={facetsError}
-        harness={filters.harness}
-        onClear={handleClear}
-      />
     </div>
   );
 }
@@ -937,6 +1272,47 @@ const resolveResponseFilters = (
   };
 };
 
+const isInvalidSessionLocation = (harness: string, session: string): boolean =>
+  !harness.trim() || !session.trim() || !isHarness(harness);
+
+function SessionPageBody(props: {
+  harness: string;
+  session: string;
+  registry: Registry;
+  filters: Filters;
+  sessionHref: (harness: string, session: string) => string;
+  viewHref: (id: ViewPath, next?: Filters) => string;
+  navigate: Navigate;
+  sessionResponse: SessionResponse | null;
+}) {
+  const invalidSession = isInvalidSessionLocation(props.harness, props.session);
+  if (!invalidSession && !props.sessionResponse) return null;
+  return (
+    <ViewContext.Provider
+      value={{
+        registry: props.registry,
+        contributions: {},
+        filters: props.filters,
+        sessionHref: props.sessionHref,
+        minRateN: 0,
+        viewHref: props.viewHref,
+        navigate: props.navigate,
+        errors: {},
+      }}
+    >
+      {invalidSession ? (
+        <SessionMissingState
+          harness={props.harness}
+          session={props.session}
+          registry={props.registry}
+        />
+      ) : (
+        <Session response={props.sessionResponse!} />
+      )}
+    </ViewContext.Provider>
+  );
+}
+
 export function PageBody(props: {
   location: Location;
   registry: Registry | null;
@@ -946,6 +1322,7 @@ export function PageBody(props: {
   navigate: Navigate;
   viewResponse: ViewResponse | null;
   sessionResponse: SessionResponse | null;
+  filterSlot?: ReactNode;
 }) {
   const { location, registry, filters, sessionHref } = props;
   const { viewHref, navigate } = props;
@@ -972,29 +1349,29 @@ export function PageBody(props: {
           {location.detail ? (
             <location.detail.component data={viewResponse.data} />
           ) : (
-            <location.view.component data={viewResponse.data} />
+            <location.view.component
+              data={viewResponse.data}
+              filterSlot={props.filterSlot}
+            />
           )}
         </DayRangeContext.Provider>
       </ViewContext.Provider>
     );
   }
   if (location.kind === "glossary") return <Glossary registry={registry} />;
-  if (location.kind === "session" && sessionResponse)
+  if (location.kind === "session") {
     return (
-      <ViewContext.Provider
-        value={{
-          registry,
-          contributions: {},
-          filters,
-          sessionHref,
-          minRateN: 0,
-          viewHref,
-          navigate,
-          errors: {},
-        }}
-      >
-        <Session response={sessionResponse} />
-      </ViewContext.Provider>
+      <SessionPageBody
+        harness={location.harness}
+        session={location.session}
+        registry={registry}
+        filters={filters}
+        sessionHref={sessionHref}
+        viewHref={viewHref}
+        navigate={navigate}
+        sessionResponse={sessionResponse}
+      />
     );
+  }
   return null;
 }

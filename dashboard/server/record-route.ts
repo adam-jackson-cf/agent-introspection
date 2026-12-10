@@ -1,7 +1,7 @@
 import type { Row } from "../src/contracts";
 
 export const HOME_PATH =
-  "'/(Users|home)/[A-Za-z0-9._-]+|/root([^A-Za-z0-9._-]|$)'";
+  "'/(Users|home)/[A-Za-z0-9._-]+|/root([/[:space:];:,\"]|$)'";
 export const HOME_PATH_CUTOFF = "2026-10-13 00:00:00";
 export const AFTER_CUTOFF = `loaded_at >= toDateTime64('${HOME_PATH_CUTOFF}', 3, 'UTC')`;
 

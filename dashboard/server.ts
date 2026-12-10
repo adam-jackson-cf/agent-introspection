@@ -56,6 +56,7 @@ import {
   buildThemeVerdict,
   FACET_QUERIES,
   MIN_RATE_N,
+  SESSION_BOUNDS_QUERY,
   SESSION_CALLS_PAGE_QUERIES,
   SESSION_PAGE_SIZE,
   SESSION_PREDATES_SNAPSHOT_QUERY,
@@ -534,7 +535,7 @@ function snapshotDatasets(
   id: Exclude<ViewId, "pipeline">,
   queries: ViewQueries,
 ): string[] {
-  if (id === "cost" || id === "overview") return [];
+  if (id === "cost") return [];
   return Object.entries(queries)
     .filter(([, sql]) => SNAPSHOT_TABLE_REF.test(sql))
     .map(([name]) => name);
@@ -705,6 +706,77 @@ async function sessionPredatesSnapshot(
   return Number(rows[0]?.["predates"] ?? 0) === 1;
 }
 
+const SESSION_LIVE_CONCURRENCY = 2;
+
+const LIVE_SESSION_WHERE =
+  /(FROM introspection\.(?:usage_events|tool_calls|model_calls|user_signals)\s+WHERE\s+)(harness = \{harness:String\})/g;
+
+type SessionBounds =
+  | { found: false }
+  | { found: true; minTs: string; maxTs: string };
+
+async function sessionBounds(
+  query: Query,
+  harness: string,
+  session: string,
+): Promise<SessionBounds | null> {
+  const rows = await query(SESSION_BOUNDS_QUERY, { harness, session });
+  const row = rows[0];
+  if (!row || row["found"] === undefined) return null;
+  if (Number(row["found"]) === 0) return { found: false };
+  const minTs = String(row["min_ts"] ?? "");
+  const maxTs = String(row["max_ts"] ?? "");
+  if (!minTs || !maxTs) return null;
+  return { found: true, minTs, maxTs };
+}
+
+function boundLiveSessionQueries(
+  queries: ViewQueries,
+  bounds: SessionBounds | null,
+): { queries: ViewQueries; extraParams: Record<string, string> } {
+  const liveQueries = live(queries);
+  if (!bounds || !bounds.found)
+    return { queries: liveQueries, extraParams: {} };
+  const tsClause =
+    "ts >= {ts_start:DateTime64(9, 'UTC')} AND ts <= {ts_end:DateTime64(9, 'UTC')} AND ";
+  return {
+    queries: Object.fromEntries(
+      Object.entries(liveQueries).map(([name, sql]) => [
+        name,
+        sql.replace(LIVE_SESSION_WHERE, `$1${tsClause}$2`),
+      ]),
+    ),
+    extraParams: { ts_start: bounds.minTs, ts_end: bounds.maxTs },
+  };
+}
+
+const emptySessionPage = (): Record<string, Row[]> => ({
+  rows: [],
+  total: [{ total: 0 }],
+});
+
+async function runLiveSessionQueries(
+  query: Query,
+  queries: ViewQueries,
+  bound: Record<string, string>,
+  identity: { harness: string; session: string },
+  emptyFallback: () => Record<string, Row[]>,
+): Promise<Record<string, Row[]>> {
+  const bounds = await sessionBounds(query, identity.harness, identity.session);
+  if (bounds && !bounds.found) return emptyFallback();
+  const { queries: bounded, extraParams } = boundLiveSessionQueries(
+    queries,
+    bounds,
+  );
+  return batch(
+    query,
+    bounded,
+    { ...bound, ...extraParams },
+    undefined,
+    SESSION_LIVE_CONCURRENCY,
+  );
+}
+
 async function resolveSessionData(
   query: Query,
   harness: string,
@@ -714,10 +786,17 @@ async function resolveSessionData(
   source: "snapshot" | "live";
   predatesSnapshot: boolean;
 }> {
+  const identity = { harness, session };
   const bound = { harness, session };
   if (await sessionPredatesSnapshot(query, harness, session)) {
     return {
-      data: await batch(query, live(SESSION_QUERIES), bound),
+      data: await runLiveSessionQueries(
+        query,
+        SESSION_QUERIES,
+        bound,
+        identity,
+        () => emptyDataFor(SESSION_QUERIES),
+      ),
       source: "live",
       predatesSnapshot: true,
     };
@@ -726,7 +805,13 @@ async function resolveSessionData(
   if (hasSessionSnapshotRows(snap))
     return { data: snap, source: "snapshot", predatesSnapshot: false };
   return {
-    data: await batch(query, live(SESSION_QUERIES), bound),
+    data: await runLiveSessionQueries(
+      query,
+      SESSION_QUERIES,
+      bound,
+      identity,
+      () => emptyDataFor(SESSION_QUERIES),
+    ),
     source: "live",
     predatesSnapshot: false,
   };
@@ -749,7 +834,13 @@ async function resolveSessionPageData(
     page,
   );
   if (await sessionPredatesSnapshot(query, identity.harness, identity.session))
-    return batch(query, live(queries), bound);
+    return runLiveSessionQueries(
+      query,
+      queries,
+      bound,
+      identity,
+      emptySessionPage,
+    );
   const snap = await batch(query, queries, bound);
   const inSnapshot =
     pageTotal(snap) > 0 ||
@@ -766,7 +857,9 @@ async function resolveSessionPageData(
           }),
         ),
       ) > 0);
-  return inSnapshot ? snap : batch(query, live(queries), bound);
+  return inSnapshot
+    ? snap
+    : runLiveSessionQueries(query, queries, bound, identity, emptySessionPage);
 }
 
 export function createApp(
@@ -905,8 +998,8 @@ export function createApp(
             const res = await pipelineData(query, reg, bound, withinSnapshots, {
               counts,
               sanitization: checkCache(
-                "sanitization",
-                () => sanitizationRows(query),
+                `sanitization|${bound["start"]}|${bound["end"]}`,
+                () => sanitizationRows(query, bound),
                 refresh,
               ),
               unrouted: unroutedCache(

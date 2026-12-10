@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from agent_introspection import diagnose_stats, facts
-from agent_introspection.analysis import _sql, trends
+from agent_introspection.analysis import _sql, theme_rollups, trends
 from agent_introspection.analysis.diagnose_drift import (
     _multivariate_drift_scan,
     drift as drift,
@@ -39,6 +39,29 @@ def _distinct_sessions_expr(alias: str = "") -> str:
     )
 
 
+def _explicit_outcome_calls_expr(alias: str = "") -> str:
+    return (
+        f"sum(if({alias}explicit_outcome_calls > 0, "
+        f"{alias}explicit_outcome_calls, {alias}tool_calls))"
+    )
+
+
+def _assistant_correction_exprs(alias: str = "") -> str:
+    legacy = (
+        f"sum(if({alias}v2_labelled_tasks > 0, "
+        f"{alias}assistant_correction_next_tasks, {alias}corrected_next_tasks))"
+    )
+    num = (
+        f"if(sum({alias}v2_followup_labelled_tasks) > 0, "
+        f"sum({alias}v2_assistant_correction_next_tasks), {legacy})"
+    )
+    den = (
+        f"if(sum({alias}v2_followup_labelled_tasks) > 0, "
+        f"sum({alias}v2_followup_labelled_tasks), sum({alias}corrected_next_den))"
+    )
+    return f"    {num} AS assistant_corrected_n,\n    {den} AS assistant_corrected_den,"
+
+
 def _summary_overview_sql(spec: _FilterSpec) -> str:
     return f"""
 SELECT
@@ -49,6 +72,7 @@ SELECT
     sum(r.labelled_tasks) AS labelled_tasks,
     sum(r.corrected_next_tasks) AS corrected_n,
     sum(r.corrected_next_den) AS corrected_den,
+{_assistant_correction_exprs("r.")}
     sum(r.frustrated_next_tasks) AS frustrated_n,
     sum(r.proactive_gap_next_tasks) AS proactive_gap_n,
     sum(r.proactive_gap_next_den) AS proactive_gap_den,
@@ -57,10 +81,16 @@ SELECT
     sum(r.abandoned_red_verify_tasks) AS abandoned_red_verify_tasks,
     sum(r.ended_on_failed_tool_tasks) AS ended_on_failed_tool_tasks,
     sum(r.tool_calls) AS tool_calls,
+    {_explicit_outcome_calls_expr("r.")} AS explicit_outcome_calls,
     sum(r.failed_tool_calls) AS failed_tool_calls,
     sum(r.cache_cliff_tasks) AS cache_cliff_tasks,
     sum(r.errored_tasks) AS errored_tasks,
     sum(r.interrupted_tasks) AS interrupted_tasks,
+    sum(if(r.interrupt_observed_tasks > 0, r.interrupt_observed_tasks,
+        if(r.interrupted_tasks > 0, r.tasks, toUInt64(0)))) AS interrupt_observed_tasks,
+    sum(r.steered_tasks) AS steered_tasks,
+    sum(if(r.steer_observed_tasks > 0, r.steer_observed_tasks,
+        if(r.steered_tasks > 0, r.tasks, toUInt64(0)))) AS steer_observed_tasks,
     sum(r.assistant_friction_next_tasks) AS assistant_friction_tasks,
     sum(r.env_friction_next_tasks) AS env_friction_tasks,
     sum(r.input_tokens) AS input_tokens,
@@ -80,22 +110,24 @@ FORMAT JSONEachRow
 def _summary_harnesses_sql(spec: _FilterSpec) -> str:
     return f"""
 SELECT
-    harness,
-    sum(tasks) AS tasks,
-    {_distinct_sessions_expr()} AS sessions,
-    sum(edited_source_tasks) AS edited_source_tasks,
-    sum(verified_tasks) AS verified_tasks,
-    sum(tool_calls) AS tool_calls,
-    sum(failed_tool_calls) AS failed_tool_calls,
-    sum(corrected_next_tasks) AS corrected_n,
-    sum(corrected_next_den) AS corrected_den,
-    sum(input_tokens) + sum(output_tokens) AS total_tokens,
-    sum(subagent_tokens) AS subagent_tokens,
-    sum(cost_usd) AS cost_usd,
-    sum(duration_seconds) AS total_duration_s,
-    sum(failure_recovery_seconds) AS failure_recovery_s
-FROM {spec.database}.daily_anchor_rollups FINAL
-WHERE {_rollup_where(spec)} AND harness != ''
+    r.harness AS harness,
+    sum(r.tasks) AS tasks,
+    {_distinct_sessions_expr("r.")} AS sessions,
+    sum(r.edited_source_tasks) AS edited_source_tasks,
+    sum(r.verified_tasks) AS verified_tasks,
+    sum(r.tool_calls) AS tool_calls,
+    {_explicit_outcome_calls_expr("r.")} AS explicit_outcome_calls,
+    sum(r.failed_tool_calls) AS failed_tool_calls,
+    sum(r.corrected_next_tasks) AS corrected_n,
+    sum(r.corrected_next_den) AS corrected_den,
+{_assistant_correction_exprs("r.")}
+    sum(r.input_tokens) + sum(r.output_tokens) AS total_tokens,
+    sum(r.subagent_tokens) AS subagent_tokens,
+    sum(r.cost_usd) AS cost_usd,
+    sum(r.duration_seconds) AS total_duration_s,
+    sum(r.failure_recovery_seconds) AS failure_recovery_s
+FROM {spec.database}.daily_anchor_rollups AS r FINAL
+WHERE {_rollup_where(spec, alias="r.")} AND r.harness != ''
 GROUP BY harness
 ORDER BY tasks DESC, harness ASC
 FORMAT JSONEachRow
@@ -105,24 +137,26 @@ FORMAT JSONEachRow
 def _summary_buckets_sql(spec: _FilterSpec) -> str:
     return f"""
 SELECT
-    project_bucket,
-    bucket_class,
-    sum(tasks) AS tasks,
-    {_distinct_sessions_expr()} AS sessions,
-    sum(edited_source_tasks) AS edited_source_tasks,
-    sum(verified_tasks) AS verified_tasks,
-    sum(tool_calls) AS tool_calls,
-    sum(failed_tool_calls) AS failed_tool_calls,
-    sum(corrected_next_tasks) AS corrected_n,
-    sum(corrected_next_den) AS corrected_den,
-    sum(frustrated_next_tasks) AS frustrated_n,
-    sum(input_tokens) + sum(output_tokens) AS total_tokens,
-    sum(subagent_tokens) AS subagent_tokens,
-    sum(cost_usd) AS cost_usd,
-    sum(duration_seconds) AS total_duration_s,
-    sum(failure_recovery_seconds) AS failure_recovery_s
-FROM {spec.database}.daily_anchor_rollups FINAL
-WHERE {_rollup_where(spec)} AND project_bucket != ''
+    r.project_bucket AS project_bucket,
+    r.bucket_class AS bucket_class,
+    sum(r.tasks) AS tasks,
+    {_distinct_sessions_expr("r.")} AS sessions,
+    sum(r.edited_source_tasks) AS edited_source_tasks,
+    sum(r.verified_tasks) AS verified_tasks,
+    sum(r.tool_calls) AS tool_calls,
+    {_explicit_outcome_calls_expr("r.")} AS explicit_outcome_calls,
+    sum(r.failed_tool_calls) AS failed_tool_calls,
+    sum(r.corrected_next_tasks) AS corrected_n,
+    sum(r.corrected_next_den) AS corrected_den,
+{_assistant_correction_exprs("r.")}
+    sum(r.frustrated_next_tasks) AS frustrated_n,
+    sum(r.input_tokens) + sum(r.output_tokens) AS total_tokens,
+    sum(r.subagent_tokens) AS subagent_tokens,
+    sum(r.cost_usd) AS cost_usd,
+    sum(r.duration_seconds) AS total_duration_s,
+    sum(r.failure_recovery_seconds) AS failure_recovery_s
+FROM {spec.database}.daily_anchor_rollups AS r FINAL
+WHERE {_rollup_where(spec, alias="r.")} AND r.project_bucket != ''
 GROUP BY project_bucket, bucket_class
 ORDER BY cost_usd DESC, tasks DESC, project_bucket ASC
 LIMIT 25
@@ -134,14 +168,36 @@ def _summary_bucket_daily_sql(spec: _FilterSpec) -> str:
     trend_days = max(spec.days, _TREND_LOOKBACK_DAYS)
     return f"""
 SELECT
-    toString(date) AS day,
-    project_bucket,
-    bucket_class,
-    sum(tasks) AS tasks,
-    sum(tool_calls) AS tool_calls,
-    sum(failed_tool_calls) AS failed_tool_calls
-FROM {spec.database}.daily_anchor_rollups FINAL
-WHERE {_rollup_where(spec, days=trend_days)} AND project_bucket != ''
+    toString(r.date) AS day,
+    r.project_bucket AS project_bucket,
+    r.bucket_class AS bucket_class,
+    sum(r.tasks) AS tasks,
+    sum(r.abandoned_red_verify_tasks) AS abandoned_red_verify_tasks,
+    sum(r.ignored_instruction_tasks) AS ignored_instruction_tasks,
+    sum(r.corrected_next_tasks) AS corrected_next_tasks,
+    sum(r.corrected_next_den) AS corrected_next_den,
+    sum(r.assistant_correction_next_tasks) AS assistant_correction_next_tasks,
+    sum(r.assistant_friction_next_tasks) AS assistant_friction_next_tasks,
+    sum(r.v2_labelled_tasks) AS v2_labelled_tasks,
+    sum(r.unclassified_correction_tasks) AS unclassified_correction_tasks,
+    sum(r.v2_followup_labelled_tasks) AS v2_followup_labelled_tasks,
+    sum(r.v2_assistant_correction_next_tasks) AS v2_assistant_correction_next_tasks,
+    sum(r.tool_calls) AS tool_calls,
+    {_explicit_outcome_calls_expr("r.")} AS explicit_outcome_calls,
+    sum(r.failed_tool_calls) AS failed_tool_calls,
+    sum(r.errored_tasks) AS errored_tasks,
+    sum(r.cache_cliff_tasks) AS cache_cliff_tasks,
+    sum(r.delegated_tasks) AS delegated_tasks,
+    sum(r.delegated_errored_tasks) AS delegated_errored_tasks,
+    sum(r.input_tokens) AS input_tokens,
+    sum(r.output_tokens) AS output_tokens,
+    sum(r.errored_tokens) AS errored_tokens,
+    sum(r.cost_usd) AS cost_usd,
+    sum(r.errored_cost_usd) AS errored_cost_usd,
+    sum(r.gate_bypass_tasks) AS gate_bypass_tasks,
+    sum(r.env_failure_tasks) AS env_failure_tasks
+FROM {spec.database}.daily_anchor_rollups AS r FINAL
+WHERE {_rollup_where(spec, days=trend_days, alias="r.")} AND r.project_bucket != ''
 GROUP BY project_bucket, bucket_class, date
 ORDER BY project_bucket ASC, date ASC
 FORMAT JSONEachRow
@@ -154,8 +210,11 @@ def _summary_overview(row: Mapping[str, Any]) -> dict[str, Any]:
     edited_source = _sql.as_int(row.get("edited_source_tasks"))
     verified = _sql.as_int(row.get("verified_tasks"))
     tool_calls = _sql.as_int(row.get("tool_calls"))
+    explicit_calls = _sql.as_int(row.get("explicit_outcome_calls")) or tool_calls
     failed_tools = _sql.as_int(row.get("failed_tool_calls"))
     corr_den = _sql.as_int(row.get("corrected_den"))
+    interrupted = _sql.as_int(row.get("interrupted_tasks"))
+    steered = _sql.as_int(row.get("steered_tasks"))
     total_dur = _sql.as_float(row.get("total_duration_s"))
     recovery_s = _sql.as_float(row.get("failure_recovery_s"))
     input_tokens = _sql.as_int(row.get("input_tokens"))
@@ -168,6 +227,10 @@ def _summary_overview(row: Mapping[str, Any]) -> dict[str, Any]:
         "labelled_tasks": labelled,
         "labelled_share_pct": _pct(labelled, tasks),
         "corrected_pct": _pct(_sql.as_int(row.get("corrected_n")), corr_den),
+        "assistant_correction_pct": _pct(
+            _sql.as_int(row.get("assistant_corrected_n")),
+            _sql.as_int(row.get("assistant_corrected_den")),
+        ),
         "frustrated_pct": _pct(_sql.as_int(row.get("frustrated_n")), corr_den or labelled),
         "proactive_gap_pct": _pct(
             _sql.as_int(row.get("proactive_gap_n")),
@@ -179,11 +242,15 @@ def _summary_overview(row: Mapping[str, Any]) -> dict[str, Any]:
         "abandoned_red_verify_tasks": _sql.as_int(row.get("abandoned_red_verify_tasks")),
         "ended_on_failed_tool_tasks": _sql.as_int(row.get("ended_on_failed_tool_tasks")),
         "tool_calls": tool_calls,
+        "explicit_outcome_calls": explicit_calls,
         "failed_tool_calls": failed_tools,
-        "tool_failure_rate_pct": _pct(failed_tools, tool_calls),
+        "tool_failure_rate_pct": _pct(failed_tools, explicit_calls),
         "cache_cliff_pct": _pct(_sql.as_int(row.get("cache_cliff_tasks")), tasks),
         "errored_tasks": _sql.as_int(row.get("errored_tasks")),
-        "interrupted_tasks": _sql.as_int(row.get("interrupted_tasks")),
+        "interrupted_tasks": interrupted,
+        "interrupted_pct": _pct(interrupted, _sql.as_int(row.get("interrupt_observed_tasks"))),
+        "steered_tasks": steered,
+        "steered_pct": _pct(steered, _sql.as_int(row.get("steer_observed_tasks"))),
         "assistant_friction_tasks": _sql.as_int(row.get("assistant_friction_tasks")),
         "environment_friction_tasks": _sql.as_int(row.get("env_friction_tasks")),
         "input_tokens": input_tokens,
@@ -211,11 +278,14 @@ def _compute_bucket_trends(
         day = str(row.get("day", ""))
         if not bucket or not day:
             continue
+        explicit_calls = _sql.as_int(row.get("explicit_outcome_calls")) or _sql.as_int(
+            row.get("tool_calls")
+        )
         grouped[bucket, bclass].append({
             "date": day,
             "tasks": _sql.as_int(row.get("tasks")),
             "numerator": _sql.as_int(row.get("failed_tool_calls")),
-            "denominator": _sql.as_int(row.get("tool_calls")),
+            "denominator": explicit_calls,
         })
     by_key: dict[tuple[str, str], dict[str, Any]] = {}
     ordered_list: list[dict[str, Any]] = []
@@ -223,6 +293,8 @@ def _compute_bucket_trends(
         gate = trends.classify_trend(
             points, metric_kind="rate", lower_is_better=True, as_of=end_day
         )
+        if _sql.as_int(gate["total_tasks"]) <= 0:
+            continue
         entry = {
             "project_bucket": bucket,
             "bucket_class": bclass,
@@ -249,15 +321,20 @@ def _compute_bucket_trends(
 def _format_harness_row(row: Mapping[str, Any]) -> dict[str, Any]:
     edited = _sql.as_int(row.get("edited_source_tasks"))
     tool_calls = _sql.as_int(row.get("tool_calls"))
+    explicit_calls = _sql.as_int(row.get("explicit_outcome_calls")) or tool_calls
     return {
         "harness": str(row["harness"]),
         "tasks": _sql.as_int(row.get("tasks")),
         "sessions": _sql.as_int(row.get("sessions")),
         "edited_source_tasks": edited,
         "verified_edit_pct": _pct(_sql.as_int(row.get("verified_tasks")), edited),
-        "tool_failure_rate_pct": _pct(_sql.as_int(row.get("failed_tool_calls")), tool_calls),
+        "tool_failure_rate_pct": _pct(_sql.as_int(row.get("failed_tool_calls")), explicit_calls),
         "corrected_pct": _pct(
             _sql.as_int(row.get("corrected_n")), _sql.as_int(row.get("corrected_den"))
+        ),
+        "assistant_correction_pct": _pct(
+            _sql.as_int(row.get("assistant_corrected_n")),
+            _sql.as_int(row.get("assistant_corrected_den")),
         ),
         "total_tokens": _sql.as_int(row.get("total_tokens")),
         "subagent_tokens": _sql.as_int(row.get("subagent_tokens")),
@@ -275,6 +352,7 @@ def _format_bucket_row(
     bclass = str(row.get("bucket_class", ""))
     edited = _sql.as_int(row.get("edited_source_tasks"))
     tool_calls = _sql.as_int(row.get("tool_calls"))
+    explicit_calls = _sql.as_int(row.get("explicit_outcome_calls")) or tool_calls
     corr_den = _sql.as_int(row.get("corrected_den"))
     trend = trends_by_key.get((bucket, bclass))
     return {
@@ -284,8 +362,12 @@ def _format_bucket_row(
         "sessions": _sql.as_int(row.get("sessions")),
         "edited_source_tasks": edited,
         "verified_edit_pct": _pct(_sql.as_int(row.get("verified_tasks")), edited),
-        "tool_failure_rate_pct": _pct(_sql.as_int(row.get("failed_tool_calls")), tool_calls),
+        "tool_failure_rate_pct": _pct(_sql.as_int(row.get("failed_tool_calls")), explicit_calls),
         "corrected_pct": _pct(_sql.as_int(row.get("corrected_n")), corr_den),
+        "assistant_correction_pct": _pct(
+            _sql.as_int(row.get("assistant_corrected_n")),
+            _sql.as_int(row.get("assistant_corrected_den")),
+        ),
         "frustrated_pct": _pct(_sql.as_int(row.get("frustrated_n")), corr_den),
         "total_tokens": _sql.as_int(row.get("total_tokens")),
         "subagent_tokens": _sql.as_int(row.get("subagent_tokens")),
@@ -342,6 +424,54 @@ def _summary_highlights(
     return highlights
 
 
+def _summary_error_categories(
+    run: facts.SqlRunner,
+    db: str,
+    spec: _FilterSpec,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    error_rows = _sql.query_rows(
+        run,
+        f"""
+SELECT
+    error_category,
+    count() AS calls,
+    uniqExactIf(task_id, task_id != '') AS tasks,
+    uniqExactIf(session_id, session_id != '') AS sessions
+FROM {db}.tool_calls_snapshot
+WHERE {_tool_where(spec)} AND outcome = 'failed' AND error_category != ''
+GROUP BY error_category
+ORDER BY calls DESC, error_category ASC
+LIMIT 15
+FORMAT JSONEachRow
+""",
+    )
+    partial = spec.days > facts.SNAPSHOT_DAYS
+    extra: dict[str, Any] = (
+        {"snapshot_horizon_days": facts.SNAPSHOT_DAYS, "partial_horizon": True} if partial else {}
+    )
+    categories = [
+        {
+            "error_category": str(r["error_category"]),
+            "calls": _sql.as_int(r.get("calls")),
+            "tasks": _sql.as_int(r.get("tasks")),
+            "sessions": _sql.as_int(r.get("sessions")),
+            **extra,
+        }
+        for r in error_rows
+    ]
+    horizon: dict[str, Any] = {
+        "snapshot_horizon_days": facts.SNAPSHOT_DAYS,
+        "requested_days": spec.days,
+        "partial_horizon": partial,
+    }
+    if partial:
+        horizon["note"] = (
+            f"top_error_categories reads tool_calls_snapshot (last {facts.SNAPSHOT_DAYS} days); "
+            f"counts are truncated to {facts.SNAPSHOT_DAYS}d for --days {spec.days}."
+        )
+    return categories, horizon
+
+
 def summary(  # noqa: PLR0913
     run: facts.SqlRunner,
     *,
@@ -370,50 +500,26 @@ def summary(  # noqa: PLR0913
     overview_rows = _sql.query_rows(run, _summary_overview_sql(spec))
     overview = _summary_overview(overview_rows[0] if overview_rows else {})
     harnesses = [_format_harness_row(r) for r in _sql.query_rows(run, _summary_harnesses_sql(spec))]
-    trends_by_key, bucket_trends = _compute_bucket_trends(
-        _sql.query_rows(run, _summary_bucket_daily_sql(spec)),
-        as_of=as_of,
-    )
+    daily_rows = _sql.query_rows(run, _summary_bucket_daily_sql(spec))
+    trends_by_key, bucket_trends = _compute_bucket_trends(daily_rows, as_of=as_of)
     top_buckets = [
         _format_bucket_row(r, trends_by_key)
         for r in _sql.query_rows(run, _summary_buckets_sql(spec))
     ]
-    error_rows = _sql.query_rows(
+    top_error_categories, top_error_categories_horizon = _summary_error_categories(run, db, spec)
+    _, drift_alerts, stop_hook_side_channel = _multivariate_drift_scan(
         run,
-        f"""
-SELECT
-    error_category,
-    count() AS calls,
-    uniqExactIf(task_id, task_id != '') AS tasks,
-    uniqExactIf(session_id, session_id != '') AS sessions
-FROM {db}.tool_calls_snapshot
-WHERE {_tool_where(spec)} AND outcome = 'failed' AND error_category != ''
-GROUP BY error_category
-ORDER BY calls DESC, error_category ASC
-LIMIT 15
-FORMAT JSONEachRow
-""",
+        _DriftSpec(
+            database=db,
+            baseline_days=45,
+            recent_days=14,
+            harness=harness,
+            bucket=bucket,
+            bucket_class=spec.bucket_class,
+            include_unattributed=include_unattributed,
+            include_all_classes=include_all_classes,
+        ),
     )
-    top_error_categories = [
-        {
-            "error_category": str(r["error_category"]),
-            "calls": _sql.as_int(r.get("calls")),
-            "tasks": _sql.as_int(r.get("tasks")),
-            "sessions": _sql.as_int(r.get("sessions")),
-        }
-        for r in error_rows
-    ]
-    drift_cfg = _DriftSpec(
-        database=db,
-        baseline_days=45,
-        recent_days=14,
-        harness=harness,
-        bucket=bucket,
-        bucket_class=spec.bucket_class,
-        include_unattributed=include_unattributed,
-        include_all_classes=include_all_classes,
-    )
-    _, drift_alerts, stop_hook_side_channel = _multivariate_drift_scan(run, drift_cfg)
     return {
         "window_days": spec.days,
         "filters": {
@@ -427,7 +533,14 @@ FORMAT JSONEachRow
         "harnesses": harnesses,
         "top_buckets": top_buckets,
         "bucket_trends": bucket_trends,
+        "theme_health": theme_rollups.compute_portfolio_theme_health(
+            daily_rows,
+            pocket_days=spec.days,
+            window_mode="calendar",
+            as_of=as_of,
+        ),
         "top_error_categories": top_error_categories,
+        "top_error_categories_horizon": top_error_categories_horizon,
         "drift_alerts": drift_alerts,
         "stop_hook_side_channel": stop_hook_side_channel,
         "highlights": _summary_highlights(

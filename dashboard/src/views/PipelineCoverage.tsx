@@ -1,122 +1,93 @@
-import { useEffect, useMemo, useState } from "react";
-import { DataTable, TrackedBarList, type TrackedBarRow } from "../charts";
 import {
-  HARNESSES,
-  VIEW_IDS,
-  type Filters,
-  type Harness,
-  type Row,
-  type ViewPath,
-} from "../contracts";
+  Fragment,
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { DataTable } from "../charts";
+import { HARNESSES, type Harness, type Row } from "../contracts";
 import {
-  HarnessName,
-  HeadContext,
-  InfoPopover,
-  KeyStrip,
+  HighlightsStrip,
+  HoverTip,
   Panel,
   Section,
+  ThemeIconBadge,
   useView,
   ViewLink,
 } from "../components";
-import {
-  fmtCount,
-  fmtPct,
-  formatUtcRange,
-  HARNESS_LABEL,
-  num,
-  plain,
-  plural,
-} from "../format";
+import { fmtCount, fmtPct, num, plural } from "../format";
 import { VIEWS } from "../routes";
+import {
+  buildCellLookup,
+  buildRouteDescriptions,
+  CANONICAL_SPEC,
+  canonicalState,
+  collectInViewStates,
+  computeHarnessStats,
+  conciseCellReason,
+  countDistinctHiddenSignals,
+  countMatchingCells,
+  COVERAGE_PAGE_SIZE,
+  COVERAGE_TABS,
+  coverageHref,
+  filterAndOrderSignals,
+  formatExclusionSummary,
+  humanizeRouteText,
+  readCoverageStateFilter,
+  STATE_MARK,
+  summarizeCoverageOverview,
+  summarizeHarnessParity,
+  viewRank,
+  type CanonicalState,
+  type CoverageOverviewStats,
+  type CoverageTab,
+  type HarnessCoverageStats,
+} from "./pipeline-coverage-helpers";
+import { displayHarnessName, fmtCompactUtcRange } from "./pipeline-helpers";
+import { HighlightTag, type HighlightDotTone } from "./pipeline-highlights";
+import "./pipeline.css";
 
-const viewRank = (view: string): number => {
-  const index = (VIEW_IDS as readonly string[]).indexOf(view);
-  return index === -1 ? VIEW_IDS.length : index;
-};
+export { coverageHref, readCoverageStateFilter, STATE_MARK };
 
-export const STATE_MARK: Record<string, { mark: string; tone: string }> = {
-  healthy: { mark: "✓", tone: "good" },
-  "no events": { mark: "○", tone: "neutral" },
-  idle: { mark: "○", tone: "neutral" },
-  "not applicable": { mark: "·", tone: "neutral" },
-  "stray (explained)": { mark: "≈", tone: "warning" },
-  "possible break": { mark: "!", tone: "serious" },
-  "stray (unexplained)": { mark: "✕", tone: "critical" },
-  "not in use": { mark: "–", tone: "neutral" },
-  "not in use, rows present": { mark: "!", tone: "warning" },
-};
+const MATRIX_GUIDE = (
+  <ul className="popover-bullets">
+    <li>
+      <strong>Urgency-first rows:</strong> signals with unexplained foreign rows
+      or zero events float to the top so issues appear immediately above the
+      fold without hunting through collapsed groups.
+    </li>
+    <li>
+      <strong>Expand any row or cell</strong> to open a recessed per-harness
+      route table showing own rows, foreign rows, unexplained counts, and plain
+      reasons.
+    </li>
+    <li>
+      <strong>Filter &amp; paginate:</strong> narrow by dashboard view, cell
+      state (synced to the URL), or signal search; click any column header to
+      sort.
+    </li>
+  </ul>
+);
 
-const UNEXPLAINED_STATES = new Set([
-  "stray (unexplained)",
-  "possible break",
-  "not in use, rows present",
-]);
-
-const NO_EVENTS_STATES = new Set(["no events", "idle"]);
-
-type CanonicalState =
-  | "healthy"
-  | "no events"
-  | "not applicable"
-  | "unexplained"
-  | "explained";
-
-const canonicalState = (rawState: string): CanonicalState => {
-  if (rawState === "healthy") return "healthy";
-  if (UNEXPLAINED_STATES.has(rawState)) return "unexplained";
-  if (NO_EVENTS_STATES.has(rawState)) return "no events";
-  if (rawState === "stray (explained)") return "explained";
-  return "not applicable";
-};
-
-const CANONICAL_SPEC: Record<
-  CanonicalState,
-  { mark: string; tone: string; swatch: string; label: string; reason: string }
-> = {
-  healthy: {
-    mark: "✓",
-    tone: "good",
-    swatch: "var(--color-status-healthy)",
-    label: "Healthy — own rows, 0 unexplained",
-    reason: "Route has own rows and zero unexplained foreign rows",
-  },
-  "no events": {
-    mark: "○",
-    tone: "neutral",
-    swatch: "var(--color-status-no-events)",
-    label: "No events — 0 rows on route",
-    reason: "Expected route has no rows in the selected window",
-  },
-  "not applicable": {
-    mark: "·",
-    tone: "neutral",
-    swatch: "var(--color-status-not-emitted)",
-    label: "Not applicable — omitted by harness",
-    reason: "Harness does not emit this signal",
-  },
-  unexplained: {
-    mark: "✕",
-    tone: "critical",
-    swatch: "var(--color-status-stray-unexplained)",
-    label: "Unexplained — foreign rows or broken route",
-    reason: "Unexplained foreign rows on another harness's route",
-  },
-  explained: {
-    mark: "≈",
-    tone: "warning",
-    swatch: "var(--color-status-stray-explained)",
-    label: "Explained stray — registered rule",
-    reason: "Foreign rows explained by a registered stray rule",
-  },
-};
-
-const CANONICAL_ORDER: readonly CanonicalState[] = [
-  "healthy",
-  "no events",
-  "not applicable",
-  "unexplained",
-  "explained",
-];
+const SUMMARY_GUIDE = (
+  <ul className="popover-bullets">
+    <li>
+      <strong>Higher is better (0–100%):</strong> each bar shows the share of
+      applicable signal routes that are healthy for that harness (excluding not
+      applicable and disabled signals).
+    </li>
+    <li>
+      <strong>Reference tick (|):</strong> marks the overall applicable healthy
+      share across all harnesses in scope.
+    </li>
+    <li>
+      <strong>Expand any harness (&gt;)</strong> to inspect its per-view
+      coverage counts, or click <strong>Matrix →</strong> to filter the matrix
+      to that harness.
+    </li>
+  </ul>
+);
 
 export function StateChip({ state }: { state: string }) {
   const spec = STATE_MARK[state] ?? { mark: "?", tone: "neutral" };
@@ -125,91 +96,6 @@ export function StateChip({ state }: { state: string }) {
       <b aria-hidden="true">{spec.mark}</b>
       {state}
     </span>
-  );
-}
-
-const VALID_STATE_FILTERS = new Set([
-  "healthy",
-  "no events",
-  "not applicable",
-  "unexplained",
-  "explained",
-]);
-
-export const readCoverageStateFilter = (search: string): string => {
-  const param = new URLSearchParams(search).get("state") ?? "";
-  return VALID_STATE_FILTERS.has(param) ? param : "";
-};
-
-const initialStateFilter = (): string => {
-  if (typeof window === "undefined") return "";
-  return readCoverageStateFilter(window.location.search);
-};
-
-export const coverageHref = (
-  viewHref: (id: ViewPath, next?: Filters) => string,
-  nextFilters: Filters,
-  state: string,
-): string => {
-  const base = viewHref("pipeline/coverage", nextFilters);
-  const [pathname, rawQuery = ""] = base.split("?", 2);
-  const params = new URLSearchParams(rawQuery);
-  if (state) params.set("state", state);
-  else params.delete("state");
-  const query = params.toString();
-  return query ? `${pathname}?${query}` : pathname!;
-};
-
-const reasonForCell = (rawState: string): string => {
-  if (rawState === "possible break")
-    return "Active harness emitted zero rows on an expected route";
-  if (rawState === "not in use, rows present")
-    return "Disabled harness has unexpected rows on its route";
-  if (rawState === "idle")
-    return "Harness produced no activity in the selected window";
-  return CANONICAL_SPEC[canonicalState(rawState)].reason;
-};
-
-function CoverageCellView(props: {
-  entry: Row | undefined;
-  signalTitle: string;
-  harness: Harness;
-  routeDescription: string;
-}) {
-  const { entry, signalTitle, harness, routeDescription } = props;
-  if (!entry) return null;
-  const rawState = String(entry["state"] ?? "");
-  const canon = canonicalState(rawState);
-  const spec = CANONICAL_SPEC[canon];
-  const routeKey = String(entry["route"] ?? "");
-  const routeLabel = routeDescription
-    ? `${routeDescription} (${routeKey})`
-    : routeKey || "No route";
-  return (
-    <details className="cell-detail">
-      <summary
-        aria-label={`${signalTitle}, ${HARNESS_LABEL[harness]}: ${canon}`}
-        title={`${HARNESS_LABEL[harness]}: ${canon}`}
-      >
-        <span className={`state-chip ${spec.tone}`}>
-          <b aria-hidden="true">{spec.mark}</b>
-        </span>
-      </summary>
-      <dl className="turn-node-dl">
-        <dt>State</dt>
-        <dd>{canon}</dd>
-        <dt>Route</dt>
-        <dd>{routeLabel}</dd>
-        <dt>Own rows</dt>
-        <dd>{fmtCount(num(entry["own"]))}</dd>
-        <dt>Foreign rows</dt>
-        <dd>{fmtCount(num(entry["foreign"]))}</dd>
-        <dt>Unexplained</dt>
-        <dd>{fmtCount(num(entry["unexplained"]))}</dd>
-        <dt>Reason</dt>
-        <dd>{reasonForCell(rawState)}</dd>
-      </dl>
-    </details>
   );
 }
 
@@ -231,12 +117,12 @@ export function CoverageSummary(props: {
   return (
     <Panel
       title="Coverage by view"
-      subtitle="Signal × harness cells for the selected window"
       signals={["pipeline.coverage"]}
       source={["coverage", "route_counts"]}
       span={span}
       zone="summary"
       dataQ="Q28"
+      hideContributors
     >
       <p className="coverage-total">
         <strong>{fmtCount(healthy)}</strong> healthy of {fmtCount(cells)} signal
@@ -284,510 +170,1708 @@ export function CoverageSummary(props: {
   );
 }
 
-interface HarnessCoverageStats {
-  harness: Harness;
-  healthy: number;
-  applicable: number;
-  unexplained: number;
-  noEvents: number;
-  share: number | null;
-}
-
-interface CoverageViewGroup {
-  view: string;
-  title: string;
-  signals: Row[];
-}
-
-function buildRouteDescriptions(
-  routes: { harness: string; route: string; description: string }[],
-): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const route of routes) {
-    map.set(`${route.harness}:${route.route}`, plain(route.description));
-  }
-  return map;
-}
-
-function buildCellLookup(rows: Row[]): Map<string, Row> {
-  const map = new Map<string, Row>();
-  for (const row of rows) {
-    map.set(`${String(row["signal"])}:${String(row["harness"])}`, row);
-  }
-  return map;
-}
-
-function filterCoverageSignals(args: {
-  allSignals: Row[];
-  viewFilter: string;
-  trimmedSearch: string;
-  stateFilter: string;
-  harnesses: readonly Harness[];
-  cellLookup: Map<string, Row>;
-}): Row[] {
-  const {
-    allSignals,
-    viewFilter,
-    trimmedSearch,
-    stateFilter,
-    harnesses,
-    cellLookup,
-  } = args;
-  return allSignals.filter((sig) => {
-    if (viewFilter && String(sig["view"]) !== viewFilter) return false;
-    if (trimmedSearch) {
-      const haystack =
-        `${String(sig["title"] ?? "")} ${String(sig["signal"] ?? "")}`.toLowerCase();
-      if (!haystack.includes(trimmedSearch)) return false;
-    }
-    if (!stateFilter) return true;
-    return harnesses.some((harness) => {
-      const entry = cellLookup.get(`${String(sig["signal"])}:${harness}`);
-      return (
-        entry !== undefined &&
-        canonicalState(String(entry["state"] ?? "")) === stateFilter
-      );
-    });
-  });
-}
-
-function summarizeCoverageTotals(
-  data: Record<string, Row[]>,
-  allRows: Row[],
-): { totalCells: number; unexplainedTotal: number } {
-  const summary = data["coverage_summary"]?.[0] ?? {};
-  const totalCells = num(summary["cells"]) || allRows.length;
-  const unexplainedTotal =
-    num(summary["unexplained"]) ||
-    allRows.filter((row) => UNEXPLAINED_STATES.has(String(row["state"] ?? "")))
-      .length;
-  return { totalCells, unexplainedTotal };
-}
-
-function groupCoverageViews(
-  filteredSignals: Row[],
-  titleFor: (view: string) => string,
-): CoverageViewGroup[] {
-  const present = [
-    ...new Set(filteredSignals.map((row) => String(row["view"]))),
-  ].toSorted((a, b) => {
-    if (a === "pipeline") return -1;
-    if (b === "pipeline") return 1;
-    return viewRank(a) - viewRank(b) || a.localeCompare(b);
-  });
-  return present.map((view) => ({
-    view,
-    title: titleFor(view),
-    signals: filteredSignals.filter((row) => String(row["view"]) === view),
-  }));
-}
-
-function collectInViewStates(
-  filteredSignals: Row[],
-  harnesses: readonly Harness[],
-  cellLookup: Map<string, Row>,
-) {
-  const seen = new Set<CanonicalState>();
-  for (const sig of filteredSignals) {
-    for (const harness of harnesses) {
-      const entry = cellLookup.get(`${String(sig["signal"])}:${harness}`);
-      if (entry) seen.add(canonicalState(String(entry["state"] ?? "")));
-    }
-  }
-  return CANONICAL_ORDER.filter((state) => seen.has(state)).map((state) => ({
-    glyph: CANONICAL_SPEC[state].mark,
-    swatch: CANONICAL_SPEC[state].swatch,
-    label: CANONICAL_SPEC[state].label,
-    state,
-  }));
-}
-
-function computeHarnessStats(
-  allRows: Row[],
-  harnesses: readonly Harness[],
-): HarnessCoverageStats[] {
-  const stats = harnesses.map((harness) => {
-    const rows = allRows.filter((row) => row["harness"] === harness);
-    let healthy = 0;
-    let applicable = 0;
-    let unexplained = 0;
-    let noEvents = 0;
-    for (const row of rows) {
-      const raw = String(row["state"] ?? "");
-      const canon = canonicalState(raw);
-      if (raw !== "not applicable" && raw !== "not in use") {
-        applicable += 1;
-      }
-      if (canon === "healthy") healthy += 1;
-      if (canon === "unexplained") unexplained += 1;
-      if (canon === "no events") noEvents += 1;
-    }
-    const share = applicable > 0 ? (100 * healthy) / applicable : null;
-    return { harness, healthy, applicable, unexplained, noEvents, share };
-  });
-  return stats.toSorted(
-    (a, b) =>
-      (b.share ?? -1) - (a.share ?? -1) ||
-      HARNESS_LABEL[a.harness].localeCompare(HARNESS_LABEL[b.harness]),
-  );
-}
-
-interface CellEligibilitySummary {
-  applicable: number;
-  notApplicable: number;
-  notInUse: number;
-  excluded: number;
-}
-
-function summarizeCellEligibility(allRows: Row[]): CellEligibilitySummary {
-  let applicable = 0;
-  let notApplicable = 0;
-  let notInUse = 0;
-  for (const row of allRows) {
-    const raw = String(row["state"] ?? "");
-    if (raw === "not applicable") notApplicable += 1;
-    else if (raw === "not in use") notInUse += 1;
-    else applicable += 1;
-  }
-  return {
-    applicable,
-    notApplicable,
-    notInUse,
-    excluded: notApplicable + notInUse,
-  };
-}
-
-function formatExclusionBreakdown(e: CellEligibilitySummary): string {
-  const parts: string[] = [];
-  if (e.notApplicable > 0) {
-    parts.push(`${fmtCount(e.notApplicable)} not applicable`);
-  }
-  if (e.notInUse > 0) parts.push(`${fmtCount(e.notInUse)} not in use`);
-  return parts.length > 0 ? parts.join(" + ") : "0 excluded";
-}
-
-function buildHealthyBarRows(stats: HarnessCoverageStats[]): TrackedBarRow[] {
-  return stats.map((stat) => ({
-    key: stat.harness,
-    label: <HarnessName value={stat.harness} />,
-    bars: [
-      {
-        value: stat.share,
-        max: 100,
-        color: "var(--color-status-healthy)",
-        label: fmtPct(stat.share),
-        title: `${fmtCount(stat.healthy)} / ${fmtCount(stat.applicable)} applicable cells healthy`,
-      },
-    ],
-    columns: [plural(stat.applicable, "cell")],
-    detail: [
-      {
-        label: "Healthy",
-        value: `${fmtCount(stat.healthy)} / ${fmtCount(stat.applicable)} (${fmtPct(stat.share)})`,
-      },
-      { label: "Unexplained", value: fmtCount(stat.unexplained) },
-      { label: "No events", value: fmtCount(stat.noEvents) },
-    ],
-  }));
-}
-
-function CoverageVerdictBanner({
-  unexplainedTotal,
-  totalCells,
-  unavailable = false,
-}: {
-  unexplainedTotal: number;
-  totalCells: number;
-  unavailable?: boolean;
-}) {
-  if (unavailable) {
-    return (
-      <div
-        className="verdict-banner verdict-insufficient"
-        data-zone="head"
-        data-q="Q28"
-        data-state="insufficient"
-        role="status"
-      >
-        <div className="verdict-main">
-          <span className="verdict-badge" data-state="insufficient">
-            <b aria-hidden="true">!</b>
-            Unavailable
-          </span>
-          <p className="verdict-headline">
-            Route counts could not be loaded; coverage health cannot be
-            verified.
-          </p>
-        </div>
-      </div>
-    );
-  }
-  const hasUnexplained = unexplainedTotal > 0;
+function CoverageMarkDisc({ state }: { state: CanonicalState }) {
+  const spec = CANONICAL_SPEC[state];
   return (
-    <div
-      className={`verdict-banner ${hasUnexplained ? "verdict-worsening" : "verdict-improving"}`}
-      data-zone="head"
-      data-q="Q28"
-      role="status"
+    <span
+      className={`pl-mark-disc pl-mark-${spec.discKind}`}
+      aria-hidden="true"
     >
-      <div className="verdict-main">
-        <span
-          className="verdict-badge"
-          data-state={hasUnexplained ? "worsening" : "improving"}
-        >
-          <b aria-hidden="true">{hasUnexplained ? "✕" : "✓"}</b>
-          {hasUnexplained ? "Needs investigation" : "Healthy"}
-        </span>
-        <p className="verdict-headline">
-          {hasUnexplained
-            ? `${fmtCount(unexplainedTotal)} of ${fmtCount(totalCells)} signal-by-harness cells have unexplained foreign rows and require investigation.`
-            : `All ${fmtCount(totalCells)} signal-by-harness cells have zero unexplained foreign rows.`}
-        </p>
-      </div>
-      <div className="verdict-aside">
-        <InfoPopover label="About coverage verdict states">
-          <div className="verdict-gate-note">
-            <p>
-              <strong>Needs investigation</strong> triggers when any cell has
-              unexplained foreign rows (rows arriving on another harness&apos;s
-              route without a registered stray rule), a possible break, or rows
-              on a disabled route.
-            </p>
-            <p>
-              <strong>Healthy</strong> means zero unexplained cells across all
-              visible signal-by-harness combinations.
-            </p>
-          </div>
-        </InfoPopover>
-      </div>
-    </div>
+      {spec.mark}
+    </span>
   );
 }
 
-function countGroupUnexplained(
-  signals: Row[],
-  harnesses: readonly Harness[],
-  cellLookup: Map<string, Row>,
-): number {
-  let count = 0;
-  for (const sig of signals) {
-    for (const harness of harnesses) {
-      const entry = cellLookup.get(`${String(sig["signal"])}:${harness}`);
-      if (
-        entry &&
-        canonicalState(String(entry["state"] ?? "")) === "unexplained"
-      ) {
-        count += 1;
-      }
-    }
-  }
-  return count;
+function ExpandIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={open ? "spark-expand-icon is-open" : "spark-expand-icon"}
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4.2 2.5L7.8 6L4.2 9.5" />
+    </svg>
+  );
 }
 
-function CoverageMatrixGroups({
-  groupedViews,
-  harnesses,
-  cellLookup,
-  routeDescriptions,
-  expandFiltered,
-  hasLocalFilter,
-  stateFilter,
-  viewFilter,
-}: {
-  groupedViews: CoverageViewGroup[];
-  harnesses: readonly Harness[];
-  cellLookup: Map<string, Row>;
-  routeDescriptions: Map<string, string>;
-  expandFiltered: boolean;
-  hasLocalFilter: boolean;
-  stateFilter: string;
-  viewFilter: string;
-}) {
-  const [sortDir, setSortDir] = useState<"ascending" | "descending">(
-    "ascending",
+function SearchIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="7" cy="7" r="4.8" />
+      <path d="M10.8 10.8L14 14" />
+    </svg>
   );
-  if (groupedViews.length === 0) {
-    return (
-      <p className="empty">
-        No coverage cells match the current view, state, or signal filter.
-      </p>
-    );
-  }
-  const toggleSort = () =>
-    setSortDir((cur) => (cur === "ascending" ? "descending" : "ascending"));
+}
+
+function HighlightedTitle({ text, query }: { text: string; query: string }) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return <>{text}</>;
+  const idx = text.toLowerCase().indexOf(needle);
+  if (idx === -1) return <>{text}</>;
   return (
     <>
-      {groupedViews.map((group) => {
-        const orderedSignals =
-          sortDir === "ascending"
-            ? group.signals
-            : [...group.signals].toReversed();
-        const groupUnexplained = countGroupUnexplained(
-          group.signals,
-          harnesses,
-          cellLookup,
-        );
-        const isDefaultOpen = expandFiltered || groupUnexplained > 0;
-        return (
-          <details
-            key={`${group.view}-${hasLocalFilter ? "f" : "d"}-${stateFilter}-${viewFilter}-${groupUnexplained > 0 ? "u" : "h"}`}
-            className="l2-fold"
-            open={isDefaultOpen || undefined}
-            data-q="Q28"
-          >
-            <summary>
-              <span>{group.title}</span>
-              <span className="fold-count session-link-wrap">
-                {groupUnexplained > 0 && (
-                  <span className="state-chip critical">
-                    <b aria-hidden="true">✕</b>
-                    {plural(groupUnexplained, "unexplained cell")}
-                  </span>
-                )}
-                <span>{plural(group.signals.length, "signal")}</span>
-              </span>
-            </summary>
-            <div className="l2-fold-body">
-              <div className="table-wrap coverage no-scroll-trap">
-                <table
-                  role="grid"
-                  aria-label={`${group.title} coverage matrix`}
-                >
-                  <thead>
-                    <tr>
-                      <th scope="col" aria-sort={sortDir}>
-                        <button
-                          type="button"
-                          className="sort-btn"
-                          onClick={toggleSort}
-                        >
-                          Signal {sortDir === "ascending" ? "▲" : "▼"}
-                        </button>
-                      </th>
-                      {harnesses.map((harness) => (
-                        <td className="matrix-row-label" key={harness}>
-                          {HARNESS_LABEL[harness]}
-                        </td>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {orderedSignals.map((sig) => (
-                      <tr key={String(sig["signal"])}>
-                        <td className="matrix-row-label">
-                          {String(sig["title"])}
-                        </td>
-                        {harnesses.map((harness) => {
-                          const entry = cellLookup.get(
-                            `${String(sig["signal"])}:${harness}`,
-                          );
-                          const routeKey = String(entry?.["route"] ?? "");
-                          return (
-                            <td key={harness}>
-                              <CoverageCellView
-                                entry={entry}
-                                signalTitle={String(sig["title"] ?? "")}
-                                harness={harness}
-                                routeDescription={
-                                  routeDescriptions.get(
-                                    `${harness}:${routeKey}`,
-                                  ) ?? ""
-                                }
-                              />
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </details>
-        );
-      })}
+      {text.slice(0, idx)}
+      <mark className="pl-match">{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
     </>
   );
 }
 
-function InvestigateUnexplainedPanel({
-  unexplainedTotal,
-  affectedHarnesses,
-  focusUnexplained,
+function integrityCardSpec(
+  unavailable: boolean,
+  hasUnexplained: boolean,
+): { dot: HighlightDotTone; label: string; dataState: string } {
+  if (unavailable) {
+    return {
+      dot: "warn",
+      label: "Unavailable",
+      dataState: "insufficient",
+    };
+  }
+  if (hasUnexplained) {
+    return {
+      dot: "bad",
+      label: "Investigate",
+      dataState: "worsening",
+    };
+  }
+  return {
+    dot: "ok",
+    label: "Healthy",
+    dataState: "improving",
+  };
+}
+
+function IntegrityCard({
+  stats,
+  harnessCount,
+  unavailable,
+  rangeLabel,
+  onFilterState,
 }: {
-  unexplainedTotal: number;
-  affectedHarnesses: HarnessCoverageStats[];
-  focusUnexplained: (harness?: Harness) => void;
+  stats: CoverageOverviewStats;
+  harnessCount: number;
+  unavailable: boolean;
+  rangeLabel: string;
+  onFilterState: (state: string) => void;
 }) {
   const { filters, viewHref } = useView();
+  const hasUnexplained = stats.unexplained > 0;
+  const spec = integrityCardSpec(unavailable, hasUnexplained);
+  return (
+    <article className="highlight-card" data-state={spec.dataState}>
+      <div className="highlight-head">
+        <span className="highlight-kicker">Route integrity</span>
+        <HighlightTag dot={spec.dot} label={spec.label} />
+      </div>
+      <div className="highlight-title">
+        <HoverTip
+          align="left"
+          tip="Cells with foreign rows not matched by a registered stray rule, active routes with zero rows, or disabled routes emitting rows."
+        >
+          <span className="theme-label-inline" tabIndex={0}>
+            <ThemeIconBadge theme="verification" />
+            <span>Unexplained cells</span>
+          </span>
+        </HoverTip>
+      </div>
+      <div className="highlight-hero">
+        {unavailable ? "—" : fmtCount(stats.unexplained)}
+        <span className="highlight-hero-unit">
+          of {fmtCount(stats.totalCells)} cells
+        </span>
+      </div>
+      <dl className="highlight-meta-dl">
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">Affected views</dt>
+          <dd
+            className={
+              stats.affectedViews > 0
+                ? "highlight-meta-dd pl-dd-bad"
+                : "highlight-meta-dd"
+            }
+          >
+            {fmtCount(stats.affectedViews)} of {fmtCount(stats.totalViews)}{" "}
+            views
+          </dd>
+        </div>
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">Affected harnesses</dt>
+          <dd
+            className={
+              stats.affectedHarnesses > 0
+                ? "highlight-meta-dd pl-dd-bad"
+                : "highlight-meta-dd"
+            }
+          >
+            {fmtCount(stats.affectedHarnesses)} of {fmtCount(harnessCount)}{" "}
+            harnesses
+          </dd>
+        </div>
+      </dl>
+      <dl className="highlight-dl">
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">Window</dt>
+          <dd className="highlight-meta-dd">{rangeLabel}</dd>
+        </div>
+        {unavailable ? (
+          <div className="highlight-dl-row">
+            <dt className="highlight-meta-dt">Status</dt>
+            <dd className="highlight-meta-dd pl-dd-warn">
+              Route counts failed
+            </dd>
+          </div>
+        ) : hasUnexplained ? (
+          <div className="highlight-dl-row">
+            <dt className="highlight-meta-dt">Action</dt>
+            <dd className="highlight-meta-dd">
+              <a
+                className="view-link pl-link"
+                href={coverageHref(viewHref, filters, "unexplained")}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onFilterState("unexplained");
+                }}
+              >
+                Filter unexplained →
+              </a>
+            </dd>
+          </div>
+        ) : (
+          <div className="highlight-dl-row">
+            <dt className="highlight-meta-dt">Applicable cells</dt>
+            <dd className="highlight-meta-dd">
+              {fmtCount(stats.applicable)} of {fmtCount(stats.totalCells)} cells
+            </dd>
+          </div>
+        )}
+      </dl>
+    </article>
+  );
+}
+
+function ApplicableCoverageCard({
+  stats,
+  onFilterState,
+}: {
+  stats: CoverageOverviewStats;
+  onFilterState: (state: string) => void;
+}) {
+  const { filters, viewHref } = useView();
+  const hasIssues = stats.unexplained > 0;
+  return (
+    <article className="highlight-card">
+      <div className="highlight-head">
+        <span className="highlight-kicker">Healthy coverage</span>
+        <HighlightTag
+          dot={hasIssues ? "warn" : "ok"}
+          label={hasIssues ? "Watch" : "Clean"}
+        />
+      </div>
+      <div className="highlight-title">
+        <span className="theme-label-inline">
+          <ThemeIconBadge theme="tools" />
+          <span>Healthy capture</span>
+        </span>
+      </div>
+      <div className="highlight-hero">
+        {fmtPct(stats.healthyShare)}
+        <span className="highlight-hero-unit">applicable (higher better)</span>
+      </div>
+      <dl className="highlight-meta-dl">
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">Healthy</dt>
+          <dd className="highlight-meta-dd">
+            {fmtCount(stats.healthy)} of {fmtCount(stats.applicable)} cells
+          </dd>
+        </div>
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">
+            <HoverTip
+              align="left"
+              underline
+              tip="Expected signal routes with zero events in the selected window (normal for rare events)."
+            >
+              <span tabIndex={0}>No events</span>
+            </HoverTip>
+          </dt>
+          <dd className="highlight-meta-dd">
+            {stats.noEvents > 0 ? (
+              <a
+                className="view-link pl-link"
+                href={coverageHref(viewHref, filters, "no events")}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onFilterState("no events");
+                }}
+              >
+                {plural(stats.noEvents, "cell")} →
+              </a>
+            ) : (
+              "0 cells"
+            )}
+          </dd>
+        </div>
+      </dl>
+      <dl className="highlight-dl">
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">
+            <HoverTip
+              align="left"
+              underline
+              tip="Foreign-route rows matched by a registered stray rule (documented cross-harness leakage)."
+            >
+              <span tabIndex={0}>Explained stray</span>
+            </HoverTip>
+          </dt>
+          <dd className="highlight-meta-dd">
+            {plural(stats.explained, "cell")}
+          </dd>
+        </div>
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">
+            <HoverTip
+              align="left"
+              underline
+              tip="Active harnesses emitting zero rows on an expected capture route."
+            >
+              <span tabIndex={0}>Possible breaks</span>
+            </HoverTip>
+          </dt>
+          <dd
+            className={
+              stats.possibleBreaks > 0
+                ? "highlight-meta-dd pl-dd-bad"
+                : "highlight-meta-dd"
+            }
+          >
+            {plural(stats.possibleBreaks, "cell")}
+          </dd>
+        </div>
+      </dl>
+    </article>
+  );
+}
+
+function HarnessFocusLink({
+  item,
+  tiedCount,
+  tiedNames,
+  stateFilter,
+  onFocus,
+}: {
+  item: HarnessCoverageStats | undefined;
+  tiedCount: number;
+  tiedNames: string;
+  stateFilter: string;
+  onFocus: (harness: Harness) => void;
+}) {
+  const { filters, viewHref } = useView();
+  if (!item) return <span className="highlight-dl-rate">—</span>;
+  const href = coverageHref(
+    viewHref,
+    { ...filters, harness: item.harness },
+    stateFilter,
+  );
+  return (
+    <>
+      <a
+        className="view-link pl-link"
+        href={href}
+        aria-label={`Filter coverage matrix to ${item.label}`}
+        title={
+          tiedCount > 1
+            ? `Tied at ${fmtPct(item.share)}: ${tiedNames}. Click to filter matrix to ${item.label}.`
+            : `Filter matrix to ${item.label}`
+        }
+        onClick={(event) => {
+          event.preventDefault();
+          onFocus(item.harness);
+        }}
+      >
+        {item.label}
+      </a>
+      {tiedCount > 1 && (
+        <span className="pl-tied-note">({tiedCount} tied)</span>
+      )}
+    </>
+  );
+}
+
+function HarnessParityCard({
+  harnessStats,
+  stateFilter,
+  onFocusHarness,
+}: {
+  harnessStats: HarnessCoverageStats[];
+  stateFilter: string;
+  onFocusHarness: (harness: Harness) => void;
+}) {
+  const info = summarizeHarnessParity(harnessStats);
+  const harnessTag =
+    info.ratedCount > 1
+      ? plural(info.ratedCount, "harness", "harnesses")
+      : "Single harness";
+  return (
+    <article className="highlight-card">
+      <div className="highlight-head">
+        <span className="highlight-kicker">Harness parity</span>
+        <HighlightTag dot="models" label={harnessTag} />
+      </div>
+      <div className="highlight-title">
+        <span className="theme-label-inline">
+          <ThemeIconBadge theme="models" />
+          <span>Harness spread</span>
+        </span>
+      </div>
+      <div className="highlight-hero">
+        {info.heroVal}
+        <span className="highlight-hero-unit">
+          {info.spread !== null ? "spread (lower better)" : "selected harness"}
+        </span>
+      </div>
+      <dl className="highlight-meta-dl">
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">At 100% healthy</dt>
+          <dd className="highlight-meta-dd">
+            {fmtCount(info.full100)} of {fmtCount(info.ratedCount)} harnesses
+          </dd>
+        </div>
+        <div className="highlight-dl-row">
+          <dt className="highlight-meta-dt">Median share</dt>
+          <dd className="highlight-meta-dd">{fmtPct(info.median)}</dd>
+        </div>
+      </dl>
+      <dl className="highlight-dl">
+        <div className="highlight-dl-row">
+          <dt className="pocket-tag pocket-tag-best">Best</dt>
+          <dd>
+            <HarnessFocusLink
+              item={info.best}
+              tiedCount={info.bestTied.length}
+              tiedNames={info.bestTied.map((h) => h.label).join(", ")}
+              stateFilter={stateFilter}
+              onFocus={onFocusHarness}
+            />
+            {info.best && (
+              <span className="highlight-dl-rate">
+                {fmtPct(info.best.share)}
+              </span>
+            )}
+          </dd>
+        </div>
+        <div className="highlight-dl-row">
+          <dt className="pocket-tag pocket-tag-worst">Worst</dt>
+          <dd>
+            <HarnessFocusLink
+              item={info.worst}
+              tiedCount={info.worstTied.length}
+              tiedNames={info.worstTied.map((h) => h.label).join(", ")}
+              stateFilter={stateFilter}
+              onFocus={onFocusHarness}
+            />
+            {info.worst && (
+              <span className="highlight-dl-rate">
+                {fmtPct(info.worst.share)}
+              </span>
+            )}
+          </dd>
+        </div>
+      </dl>
+    </article>
+  );
+}
+
+function CoverageHighlights({
+  stats,
+  harnessStats,
+  signalCount,
+  harnessCount,
+  unavailable,
+  rangeLabel,
+  stateFilter,
+  onFilterState,
+  onFocusHarness,
+}: {
+  stats: CoverageOverviewStats;
+  harnessStats: HarnessCoverageStats[];
+  signalCount: number;
+  harnessCount: number;
+  unavailable: boolean;
+  rangeLabel: string;
+  stateFilter: string;
+  onFilterState: (state: string) => void;
+  onFocusHarness: (harness: Harness) => void;
+}) {
+  const { filters, registry, viewHref, navigate } = useView();
+  const distinctHidden = countDistinctHiddenSignals(registry.hidden);
+  const glossaryHref = viewHref("glossary", filters);
+  return (
+    <HighlightsStrip
+      className="highlights-strip highlights-strip-4 pl-highlights"
+      dataZone="head"
+      dataQ="Q28"
+      ariaLabel="Coverage grid summary"
+    >
+      <IntegrityCard
+        stats={stats}
+        harnessCount={harnessCount}
+        unavailable={unavailable}
+        rangeLabel={rangeLabel}
+        onFilterState={onFilterState}
+      />
+      <ApplicableCoverageCard stats={stats} onFilterState={onFilterState} />
+      <article className="highlight-card">
+        <div className="highlight-head">
+          <span className="highlight-kicker">Registry matrix</span>
+          <HighlightTag
+            dot="context"
+            label={plural(stats.totalViews, "view")}
+          />
+        </div>
+        <div className="highlight-title">
+          <span className="theme-label-inline">
+            <ThemeIconBadge theme="context" />
+            <span>Visible signals</span>
+          </span>
+        </div>
+        <div className="highlight-hero">
+          {fmtCount(signalCount)}
+          <span className="highlight-hero-unit">harness-scoped signals</span>
+        </div>
+        <dl className="highlight-meta-dl">
+          <div className="highlight-dl-row">
+            <dt className="highlight-meta-dt">Not applicable</dt>
+            <dd className="highlight-meta-dd">
+              {stats.notInUse > 0
+                ? formatExclusionSummary(stats)
+                : plural(stats.notApplicable, "cell")}
+            </dd>
+          </div>
+          <div className="highlight-dl-row">
+            <dt className="highlight-meta-dt">
+              <HoverTip
+                align="left"
+                underline
+                tip={`${fmtCount(distinctHidden)} distinct signals (${fmtCount(registry.hidden.length)} harness-specific omissions) are hidden on this host because an enabled harness does not emit them.`}
+              >
+                <span tabIndex={0}>Hidden signals</span>
+              </HoverTip>
+            </dt>
+            <dd className="highlight-meta-dd">
+              {plural(distinctHidden, "signal")}
+            </dd>
+          </div>
+        </dl>
+        <dl className="highlight-dl">
+          <div className="highlight-dl-row">
+            <dt className="highlight-meta-dt">
+              <HoverTip
+                align="left"
+                underline
+                tip="Registry signals excluded globally because no currently supported harness produces them."
+              >
+                <span tabIndex={0}>Global exclusions</span>
+              </HoverTip>
+            </dt>
+            <dd className="highlight-meta-dd">
+              {plural(registry.exclusions.length, "signal")}
+            </dd>
+          </div>
+          <div className="highlight-dl-row">
+            <dt className="highlight-meta-dt">Definitions</dt>
+            <dd className="highlight-meta-dd">
+              <a
+                className="view-link pl-link"
+                href={glossaryHref}
+                onClick={(event) => {
+                  event.preventDefault();
+                  navigate(glossaryHref, filters);
+                }}
+              >
+                Open Glossary →
+              </a>
+            </dd>
+          </div>
+        </dl>
+      </article>
+      <HarnessParityCard
+        harnessStats={harnessStats}
+        stateFilter={stateFilter}
+        onFocusHarness={onFocusHarness}
+      />
+    </HighlightsStrip>
+  );
+}
+
+function CoverageToolbar({
+  activeTab,
+  viewFilter,
+  stateFilter,
+  search,
+  availableViews,
+  titleFor,
+  hasLocalFilter,
+  onSelectTab,
+  onViewChange,
+  onStateChange,
+  onSearchChange,
+  onClear,
+}: {
+  activeTab: CoverageTab;
+  viewFilter: string;
+  stateFilter: string;
+  search: string;
+  availableViews: string[];
+  titleFor: (view: string) => string;
+  hasLocalFilter: boolean;
+  onSelectTab: (tab: CoverageTab) => void;
+  onViewChange: (view: string) => void;
+  onStateChange: (state: string) => void;
+  onSearchChange: (q: string) => void;
+  onClear: () => void;
+}) {
+  const moveTab = (next: CoverageTab) => {
+    onSelectTab(next);
+    if (typeof document !== "undefined") {
+      document.getElementById(`coverage-tab-${next}`)?.focus();
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const idx = COVERAGE_TABS.findIndex((t) => t.id === activeTab);
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      moveTab(COVERAGE_TABS[(idx + 1) % COVERAGE_TABS.length]!.id);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      moveTab(COVERAGE_TABS[0]!.id);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      moveTab(COVERAGE_TABS[COVERAGE_TABS.length - 1]!.id);
+    }
+  };
+
+  return (
+    <div
+      className="pl-toolbar"
+      data-zone="filters"
+      data-q="Q28"
+      role="region"
+      aria-label="Coverage grid navigation and filters"
+    >
+      <div
+        className="section-tabs"
+        role="tablist"
+        aria-label="Coverage views"
+        onKeyDown={onKeyDown}
+      >
+        {COVERAGE_TABS.map((tab) => {
+          const selected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              id={`coverage-tab-${tab.id}`}
+              aria-selected={selected}
+              aria-controls={`coverage-tabpanel-${tab.id}`}
+              tabIndex={selected ? 0 : -1}
+              className={selected ? "section-tab active" : "section-tab"}
+              onClick={() => onSelectTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === "matrix" && (
+        <div className="pl-toolbar-right">
+          <select
+            className="pl-select"
+            aria-label="Filter by view"
+            value={viewFilter}
+            onChange={(event) => onViewChange(event.target.value)}
+          >
+            <option value="">All views</option>
+            {availableViews.map((view) => (
+              <option key={view} value={view}>
+                {titleFor(view)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="pl-select"
+            aria-label="Filter by state"
+            value={stateFilter}
+            onChange={(event) => onStateChange(event.target.value)}
+          >
+            <option value="">All states</option>
+            <option value="healthy">Healthy</option>
+            <option value="no events">No events</option>
+            <option value="not applicable">Not applicable</option>
+            <option value="unexplained">Unexplained</option>
+            <option value="explained">Explained stray</option>
+          </select>
+
+          <span className="pl-search-wrap">
+            <span className="pl-search-icon">
+              <SearchIcon />
+            </span>
+            <input
+              type="search"
+              className={
+                search.trim() ? "pl-search-input is-active" : "pl-search-input"
+              }
+              aria-label="Search signal name"
+              placeholder="Search signal..."
+              value={search}
+              onChange={(event) => onSearchChange(event.target.value)}
+            />
+          </span>
+
+          <button
+            type="button"
+            className={
+              hasLocalFilter ? "pl-clear-btn is-active" : "pl-clear-btn"
+            }
+            disabled={!hasLocalFilter}
+            onClick={onClear}
+          >
+            Clear
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type MatrixSortState = { key: string; desc: boolean } | null;
+
+function DrawerHarnessRow({
+  harness,
+  entry,
+  routeDescriptions,
+  highlighted,
+}: {
+  harness: Harness;
+  entry: Row | undefined;
+  routeDescriptions: Map<string, string>;
+  highlighted: boolean;
+}) {
+  const rawState = String(entry?.["state"] ?? "not applicable");
+  const canon = canonicalState(rawState);
+  const routeKey = String(entry?.["route"] ?? "");
+  const rawDesc = routeDescriptions.get(`${harness}:${routeKey}`) || routeKey;
+  const routeLabel = humanizeRouteText(rawDesc, routeKey);
+  const fmtEntry = (k: string) => (entry ? fmtCount(num(entry[k])) : "—");
+  return (
+    <tr className={highlighted ? "is-highlighted" : undefined}>
+      <th scope="row">{displayHarnessName(harness)}</th>
+      <td>
+        <span className="pl-key-item">
+          <CoverageMarkDisc state={canon} />
+          {CANONICAL_SPEC[canon].shortLabel}
+        </span>
+      </td>
+      <td>
+        <div className="pl-drawer-route" title={rawDesc || undefined}>
+          {routeLabel}
+        </div>
+      </td>
+      <td className="pl-td-num">{fmtEntry("own")}</td>
+      <td className="pl-td-num">{fmtEntry("foreign")}</td>
+      <td className="pl-td-num">{fmtEntry("unexplained")}</td>
+      <td>
+        <span className="pl-drawer-reason">{conciseCellReason(rawState)}</span>
+      </td>
+    </tr>
+  );
+}
+
+function SignalDrawerTable({
+  signal,
+  harnesses,
+  cellLookup,
+  routeDescriptions,
+  highlightedHarness,
+}: {
+  signal: string;
+  harnesses: readonly Harness[];
+  cellLookup: Map<string, Row>;
+  routeDescriptions: Map<string, string>;
+  highlightedHarness: Harness | null;
+}) {
+  return (
+    <div className="pl-drawer">
+      <table
+        className="pl-drawer-subtable"
+        aria-label={`Per-harness route counts for ${signal}`}
+      >
+        <thead>
+          <tr>
+            <th scope="col">Harness</th>
+            <th scope="col">State</th>
+            <th scope="col">Capture route</th>
+            <th scope="col" className="pl-th-num">
+              Own rows
+            </th>
+            <th scope="col" className="pl-th-num">
+              <HoverTip
+                align="right"
+                underline
+                tip="Rows arriving on another harness's registered route."
+              >
+                <span tabIndex={0}>Foreign</span>
+              </HoverTip>
+            </th>
+            <th scope="col" className="pl-th-num">
+              <HoverTip
+                align="right"
+                underline
+                tip="Foreign rows not explained by a registered stray rule (action required)."
+              >
+                <span tabIndex={0}>Unexplained</span>
+              </HoverTip>
+            </th>
+            <th scope="col">Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {harnesses.map((harness) => (
+            <DrawerHarnessRow
+              key={harness}
+              harness={harness}
+              entry={cellLookup.get(`${signal}:${harness}`)}
+              routeDescriptions={routeDescriptions}
+              highlighted={highlightedHarness === harness}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function cellStateRank(
+  signal: unknown,
+  harnessKey: string,
+  cellLookup: Map<string, Row>,
+): number {
+  const entry = cellLookup.get(`${String(signal)}:${harnessKey}`);
+  return entry
+    ? CANONICAL_SPEC[canonicalState(String(entry["state"] ?? ""))].rank
+    : 9;
+}
+
+function compareMatrixSignals(
+  a: Row,
+  b: Row,
+  sort: NonNullable<MatrixSortState>,
+  cellLookup: Map<string, Row>,
+): number {
+  const dir = sort.desc ? -1 : 1;
+  if (sort.key === "signal") {
+    return (
+      String(a["title"] ?? "").localeCompare(String(b["title"] ?? "")) * dir
+    );
+  }
+  if (sort.key === "view") {
+    const cmp =
+      viewRank(String(a["view"])) - viewRank(String(b["view"])) ||
+      String(a["title"] ?? "").localeCompare(String(b["title"] ?? ""));
+    return cmp * dir;
+  }
+  return (
+    (cellStateRank(a["signal"], sort.key, cellLookup) -
+      cellStateRank(b["signal"], sort.key, cellLookup)) *
+    dir
+  );
+}
+
+function CoverageMatrixPanel({
+  filteredSignals,
+  harnesses,
+  cellLookup,
+  routeDescriptions,
+  inViewStates,
+  titleFor,
+  stateFilter,
+  search,
+  onClearFilters,
+}: {
+  filteredSignals: Row[];
+  harnesses: readonly Harness[];
+  cellLookup: Map<string, Row>;
+  routeDescriptions: Map<string, string>;
+  inViewStates: CanonicalState[];
+  titleFor: (view: string) => string;
+  stateFilter: string;
+  search: string;
+  onClearFilters: () => void;
+}) {
+  const [sort, setSort] = useState<MatrixSortState>(null);
+  const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState<{
+    signal: string;
+    harness: Harness | null;
+  } | null>(null);
+
+  useEffect(() => {
+    setPage(0);
+    setExpanded(null);
+  }, [filteredSignals.length, search]);
+
+  const toggleSort = (key: string) =>
+    setSort((cur) => {
+      if (cur?.key !== key) return { key, desc: false };
+      return cur.desc ? null : { key, desc: true };
+    });
+
+  const sortedSignals = useMemo(
+    () =>
+      sort
+        ? filteredSignals.toSorted((a, b) =>
+            compareMatrixSignals(a, b, sort, cellLookup),
+          )
+        : filteredSignals,
+    [filteredSignals, sort, cellLookup],
+  );
+
+  const matchingCells = useMemo(
+    () =>
+      stateFilter
+        ? countMatchingCells(sortedSignals, harnesses, cellLookup, stateFilter)
+        : 0,
+    [sortedSignals, harnesses, cellLookup, stateFilter],
+  );
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(sortedSignals.length / COVERAGE_PAGE_SIZE),
+  );
+  const safePage = Math.min(page, totalPages - 1);
+  const startIdx = safePage * COVERAGE_PAGE_SIZE;
+  const pageSignals = sortedSignals.slice(
+    startIdx,
+    startIdx + COVERAGE_PAGE_SIZE,
+  );
+  const colSpan = harnesses.length + 2;
+
+  const ariaSort = (key: string): "ascending" | "descending" | "none" =>
+    sort?.key === key ? (sort.desc ? "descending" : "ascending") : "none";
+  const glyph = (key: string) =>
+    sort?.key === key ? (sort.desc ? "▼" : "▲") : "⇅";
+
+  const toggleSignal = (signal: string, harness: Harness | null) =>
+    setExpanded((cur) =>
+      cur && cur.signal === signal && cur.harness === harness
+        ? null
+        : { signal, harness },
+    );
+
+  const MATRIX_HARNESS_COL_WIDTH: Partial<Record<Harness, string>> = {
+    "oh-my-pi": "9.5%",
+    "codex-app-server": "13.5%",
+    codex_cli_rs: "9.5%",
+    codex_exec: "9.5%",
+    "claude-code": "10%",
+    "antigravity-cli": "12%",
+  };
+
+  function matrixHarnessWidth(harness: Harness, count: number): string {
+    if (count <= 1) return "24%";
+    if (count === 6 && MATRIX_HARNESS_COL_WIDTH[harness]) {
+      return MATRIX_HARNESS_COL_WIDTH[harness]!;
+    }
+    return `${(64 / count).toFixed(2)}%`;
+  }
+
   return (
     <Panel
-      title="Investigate unexplained cells"
-      subtitle="Filter the coverage matrix to cells needing route investigation"
+      id="coverage-matrix"
+      title="Signal by harness coverage matrix"
       signals={["pipeline.coverage"]}
       source={["coverage", "route_counts"]}
-      span={6}
-      zone="next"
+      span={12}
+      zone="map"
       dataQ="Q28"
       hideContributors
+      chartGuide={MATRIX_GUIDE}
+      infoExtra={
+        <ul className="popover-bullets">
+          <li>
+            <strong>Own rows:</strong> telemetry arriving on the capture route
+            registered for that harness and signal.
+          </li>
+          <li>
+            <strong>Foreign rows:</strong> rows arriving on another
+            harness&apos;s route; marked <strong>Unexplained</strong> unless a
+            registered stray rule explains them.
+          </li>
+        </ul>
+      }
     >
-      {unexplainedTotal === 0 ? (
-        <p className="empty">
-          Zero unexplained coverage cells in the selected window.
-        </p>
+      <div className="pl-key-bar">
+        <div className="pl-key-items">
+          {inViewStates.map((state) => (
+            <span className="pl-key-item" key={state}>
+              <CoverageMarkDisc state={state} />
+              {CANONICAL_SPEC[state].keyLabel}
+            </span>
+          ))}
+        </div>
+        <span className="pl-key-meta">
+          {sort
+            ? `Sorted by ${sort.key === "signal" || sort.key === "view" ? sort.key : displayHarnessName(sort.key)}`
+            : "Order: non-healthy first"}
+        </span>
+      </div>
+
+      {sortedSignals.length === 0 ? (
+        <div className="pl-action-strip">
+          <p className="empty">
+            No coverage cells match the current view, state, or signal filter.
+          </p>
+          <button
+            type="button"
+            className="pl-clear-btn is-active"
+            onClick={onClearFilters}
+          >
+            Reset matrix filters
+          </button>
+        </div>
       ) : (
         <>
-          <div>
-            <a
-              className="view-link"
-              href={coverageHref(viewHref, filters, "unexplained")}
-              onClick={(event) => {
-                event.preventDefault();
-                focusUnexplained();
-              }}
+          <div className="pl-table-wrap">
+            <table
+              className="pl-table pl-table-fixed"
+              role="grid"
+              aria-label="Signal by harness coverage matrix"
             >
-              Show all {plural(unexplainedTotal, "unexplained cell")} →
-            </a>
-          </div>
-          {affectedHarnesses.length > 0 && (
-            <>
-              <p className="scope">
-                Affected harnesses (ordered by unexplained cell count):
-              </p>
-              <ul className="coverage-states" aria-label="Affected harnesses">
-                {affectedHarnesses.map((stat) => (
-                  <li key={stat.harness}>
-                    <a
-                      className="view-link"
-                      href={coverageHref(
-                        viewHref,
-                        {
-                          ...filters,
-                          harness: stat.harness,
-                        },
-                        "unexplained",
-                      )}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        focusUnexplained(stat.harness);
-                      }}
-                    >
-                      {HARNESS_LABEL[stat.harness]} (
-                      {plural(stat.unexplained, "unexplained cell")}) →
-                    </a>
-                  </li>
+              <colgroup>
+                <col style={{ width: harnesses.length > 1 ? "26%" : "52%" }} />
+                <col style={{ width: harnesses.length > 1 ? "10%" : "24%" }} />
+                {harnesses.map((harness) => (
+                  <col
+                    key={harness}
+                    style={{
+                      width: matrixHarnessWidth(harness, harnesses.length),
+                    }}
+                  />
                 ))}
-              </ul>
-            </>
-          )}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col" aria-sort={ariaSort("signal")}>
+                    <button
+                      type="button"
+                      className="pl-sort-btn"
+                      onClick={() => toggleSort("signal")}
+                    >
+                      Signal{" "}
+                      <span className="pl-sort-mark" aria-hidden="true">
+                        {glyph("signal")}
+                      </span>
+                    </button>
+                  </th>
+                  <th scope="col" aria-sort={ariaSort("view")}>
+                    <button
+                      type="button"
+                      className="pl-sort-btn"
+                      onClick={() => toggleSort("view")}
+                    >
+                      View{" "}
+                      <span className="pl-sort-mark" aria-hidden="true">
+                        {glyph("view")}
+                      </span>
+                    </button>
+                  </th>
+                  {harnesses.map((harness) => (
+                    <th
+                      scope="col"
+                      className="pl-th-center"
+                      key={harness}
+                      aria-sort={ariaSort(harness)}
+                    >
+                      <button
+                        type="button"
+                        className="pl-sort-btn"
+                        onClick={() => toggleSort(harness)}
+                      >
+                        {displayHarnessName(harness)}{" "}
+                        <span className="pl-sort-mark" aria-hidden="true">
+                          {glyph(harness)}
+                        </span>
+                      </button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {pageSignals.map((sig) => {
+                  const sigId = String(sig["signal"]);
+                  const sigTitle = String(sig["title"] ?? sigId);
+                  const sigView = String(sig["view"] ?? "");
+                  const isOpen = expanded?.signal === sigId;
+                  return (
+                    <Fragment key={sigId}>
+                      <tr className={isOpen ? "pl-row is-expanded" : "pl-row"}>
+                        <td>
+                          <span className="pl-row-label">
+                            <button
+                              type="button"
+                              className="pl-expand-btn"
+                              aria-expanded={isOpen}
+                              aria-label={`${isOpen ? "Collapse" : "Expand"} ${sigTitle} routes`}
+                              onClick={() => toggleSignal(sigId, null)}
+                            >
+                              <ExpandIcon open={isOpen} />
+                            </button>
+                            <span
+                              className="pl-row-label-text"
+                              title={sigTitle}
+                            >
+                              <HighlightedTitle
+                                text={sigTitle}
+                                query={search}
+                              />
+                            </span>
+                          </span>
+                        </td>
+                        <td>
+                          <span className="pl-view-tag">
+                            {titleFor(sigView)}
+                          </span>
+                        </td>
+                        {harnesses.map((harness) => {
+                          const entry = cellLookup.get(`${sigId}:${harness}`);
+                          if (!entry) {
+                            return (
+                              <td className="pl-td-center" key={harness} />
+                            );
+                          }
+                          const canon = canonicalState(
+                            String(entry["state"] ?? ""),
+                          );
+                          const isCellSel =
+                            isOpen && expanded?.harness === harness;
+                          return (
+                            <td className="pl-td-center" key={harness}>
+                              <button
+                                type="button"
+                                className={
+                                  isCellSel
+                                    ? "pl-cell-btn is-selected"
+                                    : "pl-cell-btn"
+                                }
+                                aria-expanded={isCellSel}
+                                aria-label={`${sigTitle}, ${displayHarnessName(harness)}: ${CANONICAL_SPEC[canon].shortLabel}`}
+                                onClick={() => toggleSignal(sigId, harness)}
+                              >
+                                <CoverageMarkDisc state={canon} />
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {isOpen && (
+                        <tr className="pl-drawer-row">
+                          <td className="pl-drawer-cell" colSpan={colSpan}>
+                            <SignalDrawerTable
+                              signal={sigId}
+                              harnesses={harnesses}
+                              cellLookup={cellLookup}
+                              routeDescriptions={routeDescriptions}
+                              highlightedHarness={expanded?.harness ?? null}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="pl-table-foot">
+            <span>
+              Showing {fmtCount(startIdx + 1)}–
+              {fmtCount(startIdx + pageSignals.length)} of{" "}
+              {plural(sortedSignals.length, "signal")}
+              {stateFilter
+                ? ` (${plural(matchingCells, "matching cell")})`
+                : ""}
+            </span>
+            {totalPages > 1 && (
+              <div className="pl-pager">
+                <button
+                  type="button"
+                  className="pl-pager-btn"
+                  disabled={safePage === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  Previous
+                </button>
+                <span>
+                  Page {safePage + 1} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="pl-pager-btn"
+                  disabled={safePage >= totalPages - 1}
+                  onClick={() =>
+                    setPage((p) => Math.min(totalPages - 1, p + 1))
+                  }
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </div>
         </>
       )}
     </Panel>
   );
 }
 
-export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
+type HarnessSortKey =
+  | "label"
+  | "share"
+  | "applicable"
+  | "noEvents"
+  | "unexplained"
+  | "notApplicable";
+
+type ViewBreakdownCounts = {
+  healthy: number;
+  applicable: number;
+  noEvents: number;
+  unexplained: number;
+  notApplicable: number;
+};
+
+function accumulateViewState(cur: ViewBreakdownCounts, raw: string) {
+  const canon = canonicalState(raw);
+  if (raw === "not applicable" || raw === "not in use") {
+    cur.notApplicable += 1;
+  } else {
+    cur.applicable += 1;
+  }
+  if (canon === "healthy") cur.healthy += 1;
+  if (canon === "no events") cur.noEvents += 1;
+  if (canon === "unexplained") cur.unexplained += 1;
+}
+
+function buildHarnessViewBreakdown(allRows: Row[], harness: Harness) {
+  const byView = new Map<string, ViewBreakdownCounts>();
+  for (const row of allRows) {
+    if (row["harness"] !== harness) continue;
+    const view = String(row["view"] ?? "");
+    const cur = byView.get(view) ?? {
+      healthy: 0,
+      applicable: 0,
+      noEvents: 0,
+      unexplained: 0,
+      notApplicable: 0,
+    };
+    accumulateViewState(cur, String(row["state"] ?? ""));
+    byView.set(view, cur);
+  }
+  return [...byView.entries()].toSorted(
+    ([a], [b]) => viewRank(a) - viewRank(b),
+  );
+}
+
+function HarnessViewDrawer({
+  item,
+  allRows,
+  overallTickPct,
+  titleFor,
+}: {
+  item: HarnessCoverageStats;
+  allRows: Row[];
+  overallTickPct: number | null;
+  titleFor: (view: string) => string;
+}) {
+  const breakdown = buildHarnessViewBreakdown(allRows, item.harness);
+  return (
+    <div className="pl-drawer">
+      <table
+        className="pl-drawer-subtable"
+        aria-label={`${item.label} coverage by view`}
+      >
+        <thead>
+          <tr>
+            <th scope="col">View</th>
+            <th scope="col">Healthy share (0–100%)</th>
+            <th scope="col" className="pl-th-num">
+              Healthy / applicable
+            </th>
+            <th scope="col" className="pl-th-num">
+              No events
+            </th>
+            <th scope="col" className="pl-th-num">
+              Unexplained
+            </th>
+            <th scope="col" className="pl-th-num">
+              Not applicable
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {breakdown.map(([view, counts]) => {
+            const share =
+              counts.applicable > 0
+                ? (100 * counts.healthy) / counts.applicable
+                : null;
+            const barW = share === null ? 0 : Math.max(0, Math.min(100, share));
+            return (
+              <tr key={view}>
+                <th scope="row">
+                  <span className="pl-view-tag">{titleFor(view)}</span>
+                </th>
+                <td>
+                  <div className="pl-bar-cell pl-bar-cell-compact">
+                    <div className="pl-bar-track" aria-hidden="true">
+                      <div
+                        className="pl-bar-fill"
+                        style={{
+                          width: `${barW}%`,
+                          background:
+                            counts.unexplained > 0
+                              ? "var(--color-status-possible-break)"
+                              : "var(--color-status-healthy)",
+                        }}
+                      />
+                      {overallTickPct !== null && (
+                        <span
+                          className="pl-bar-tick"
+                          style={{ left: `${overallTickPct}%` }}
+                        />
+                      )}
+                    </div>
+                    <span className="pl-bar-value">{fmtPct(share)}</span>
+                  </div>
+                </td>
+                <td className="pl-td-num">
+                  {fmtCount(counts.healthy)} / {fmtCount(counts.applicable)}
+                </td>
+                <td className="pl-td-num">{fmtCount(counts.noEvents)}</td>
+                <td className="pl-td-num">{fmtCount(counts.unexplained)}</td>
+                <td className="pl-td-num">{fmtCount(counts.notApplicable)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CoverageSummaryTab({
+  harnessStats,
+  allRows,
+  stats,
+  stateFilter,
+  titleFor,
+  onFocusUnexplained,
+  onInspectHarness,
+}: {
+  harnessStats: HarnessCoverageStats[];
+  allRows: Row[];
+  stats: CoverageOverviewStats;
+  stateFilter: string;
+  titleFor: (view: string) => string;
+  onFocusUnexplained: (harness?: Harness) => void;
+  onInspectHarness: (harness: Harness) => void;
+}) {
+  const { filters, viewHref } = useView();
+  const [sort, setSort] = useState<{ key: HarnessSortKey; desc: boolean }>({
+    key: "share",
+    desc: true,
+  });
+  const [expandedHarness, setExpandedHarness] = useState<Harness | null>(null);
+
+  const toggleSort = (key: HarnessSortKey) =>
+    setSort((cur) =>
+      cur.key === key
+        ? { key, desc: !cur.desc }
+        : { key, desc: key !== "label" },
+    );
+
+  const sorted = harnessStats.toSorted((a, b) => {
+    const dir = sort.desc ? -1 : 1;
+    if (sort.key === "label") return a.label.localeCompare(b.label) * dir;
+    if (sort.key === "share") {
+      return ((a.share ?? -1) - (b.share ?? -1)) * dir;
+    }
+    return (a[sort.key] - b[sort.key]) * dir;
+  });
+
+  const ariaSort = (
+    key: HarnessSortKey,
+  ): "ascending" | "descending" | "none" =>
+    sort.key === key ? (sort.desc ? "descending" : "ascending") : "none";
+  const glyph = (key: HarnessSortKey) =>
+    sort.key === key ? (sort.desc ? "▼" : "▲") : "⇅";
+
+  const affectedHarnesses = harnessStats
+    .filter((h) => h.unexplained > 0)
+    .toSorted((a, b) => b.unexplained - a.unexplained);
+
+  const overallTickPct =
+    stats.healthyShare !== null
+      ? Math.max(0, Math.min(100, stats.healthyShare))
+      : null;
+
+  return (
+    <Section zone="summary" dataQ="Q28" hideContributors>
+      <div className="pl-panel-stack" style={{ gridColumn: "span 12" }}>
+        <Panel
+          title="Healthy share of applicable cells by harness"
+          signals={["pipeline.coverage"]}
+          source={["coverage", "route_counts"]}
+          span={12}
+          zone="summary"
+          dataQ="Q28"
+          hideContributors
+          chartGuide={SUMMARY_GUIDE}
+          infoExtra={
+            <p>
+              Applicable cells include Healthy, No events, Explained stray, and
+              Unexplained states ({fmtCount(stats.applicable)} of{" "}
+              {fmtCount(stats.totalCells)} cells). Excludes{" "}
+              {formatExclusionSummary(stats)}.
+            </p>
+          }
+        >
+          <div className="pl-key-bar">
+            <div className="pl-key-items">
+              <span className="pl-key-item">
+                <i
+                  className="pl-key-swatch"
+                  style={{ background: "var(--color-status-healthy)" }}
+                />
+                Healthy share of applicable cells (higher better)
+              </span>
+              <span className="pl-key-item">
+                <i className="pl-key-track" />
+                0–100% scale
+              </span>
+              {overallTickPct !== null && (
+                <span className="pl-key-item">
+                  <i className="pl-key-tick" />
+                  Overall {fmtPct(stats.healthyShare)}
+                </span>
+              )}
+            </div>
+            <span className="pl-key-meta">
+              {fmtCount(stats.applicable)} applicable cells across{" "}
+              {plural(harnessStats.length, "harness", "harnesses")}
+            </span>
+          </div>
+
+          {sorted.length === 0 ? (
+            <p className="empty">
+              No applicable coverage cells in the selected range.
+            </p>
+          ) : (
+            <div className="pl-table-wrap">
+              <table
+                className="pl-table"
+                aria-label="Healthy share of applicable cells by harness"
+              >
+                <thead>
+                  <tr>
+                    <th scope="col" aria-sort={ariaSort("label")}>
+                      <button
+                        type="button"
+                        className="pl-sort-btn"
+                        onClick={() => toggleSort("label")}
+                      >
+                        Harness{" "}
+                        <span className="pl-sort-mark" aria-hidden="true">
+                          {glyph("label")}
+                        </span>
+                      </button>
+                    </th>
+                    <th scope="col" aria-sort={ariaSort("share")}>
+                      <button
+                        type="button"
+                        className="pl-sort-btn"
+                        onClick={() => toggleSort("share")}
+                      >
+                        Healthy share (0–100%){" "}
+                        <span className="pl-sort-mark" aria-hidden="true">
+                          {glyph("share")}
+                        </span>
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      className="pl-th-num"
+                      aria-sort={ariaSort("applicable")}
+                    >
+                      <button
+                        type="button"
+                        className="pl-sort-btn"
+                        onClick={() => toggleSort("applicable")}
+                      >
+                        Healthy / applicable{" "}
+                        <span className="pl-sort-mark" aria-hidden="true">
+                          {glyph("applicable")}
+                        </span>
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      className="pl-th-num"
+                      aria-sort={ariaSort("noEvents")}
+                    >
+                      <button
+                        type="button"
+                        className="pl-sort-btn"
+                        onClick={() => toggleSort("noEvents")}
+                      >
+                        No events{" "}
+                        <span className="pl-sort-mark" aria-hidden="true">
+                          {glyph("noEvents")}
+                        </span>
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      className="pl-th-num"
+                      aria-sort={ariaSort("unexplained")}
+                    >
+                      <button
+                        type="button"
+                        className="pl-sort-btn"
+                        onClick={() => toggleSort("unexplained")}
+                      >
+                        Unexplained{" "}
+                        <span className="pl-sort-mark" aria-hidden="true">
+                          {glyph("unexplained")}
+                        </span>
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      className="pl-th-num"
+                      aria-sort={ariaSort("notApplicable")}
+                    >
+                      <button
+                        type="button"
+                        className="pl-sort-btn"
+                        onClick={() => toggleSort("notApplicable")}
+                      >
+                        Not applicable{" "}
+                        <span className="pl-sort-mark" aria-hidden="true">
+                          {glyph("notApplicable")}
+                        </span>
+                      </button>
+                    </th>
+                    <th scope="col" className="pl-th-num">
+                      Matrix
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.map((item) => {
+                    const isOpen = expandedHarness === item.harness;
+                    const widthPct =
+                      item.share === null
+                        ? 0
+                        : Math.max(0, Math.min(100, item.share));
+                    const matrixHref = coverageHref(
+                      viewHref,
+                      { ...filters, harness: item.harness },
+                      stateFilter,
+                    );
+                    return (
+                      <Fragment key={item.harness}>
+                        <tr
+                          className={isOpen ? "pl-row is-expanded" : "pl-row"}
+                        >
+                          <td>
+                            <span className="pl-row-label">
+                              <button
+                                type="button"
+                                className="pl-expand-btn"
+                                aria-expanded={isOpen}
+                                aria-label={`${isOpen ? "Collapse" : "Expand"} ${item.label} view breakdown`}
+                                onClick={() =>
+                                  setExpandedHarness((cur) =>
+                                    cur === item.harness ? null : item.harness,
+                                  )
+                                }
+                              >
+                                <ExpandIcon open={isOpen} />
+                              </button>
+                              <span className="pl-row-label-text">
+                                {item.label}
+                              </span>
+                            </span>
+                          </td>
+                          <td>
+                            <div className="pl-bar-cell">
+                              <div className="pl-bar-track" aria-hidden="true">
+                                <div
+                                  className="pl-bar-fill"
+                                  style={{
+                                    width: `${widthPct}%`,
+                                    background:
+                                      item.unexplained > 0
+                                        ? "var(--color-status-possible-break)"
+                                        : "var(--color-status-healthy)",
+                                  }}
+                                />
+                                {overallTickPct !== null && (
+                                  <span
+                                    className="pl-bar-tick"
+                                    style={{ left: `${overallTickPct}%` }}
+                                  />
+                                )}
+                              </div>
+                              <span className="pl-bar-value">
+                                {fmtPct(item.share)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="pl-td-num">
+                            {fmtCount(item.healthy)} /{" "}
+                            {fmtCount(item.applicable)}
+                          </td>
+                          <td className="pl-td-num">
+                            {fmtCount(item.noEvents)}
+                          </td>
+                          <td className="pl-td-num">
+                            {fmtCount(item.unexplained)}
+                          </td>
+                          <td className="pl-td-num">
+                            {fmtCount(item.notApplicable)}
+                          </td>
+                          <td className="pl-td-num">
+                            <a
+                              className="pl-link"
+                              href={matrixHref}
+                              aria-label={`Open ${item.label} in coverage matrix`}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                onInspectHarness(item.harness);
+                              }}
+                            >
+                              Matrix →
+                            </a>
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="pl-drawer-row">
+                            <td className="pl-drawer-cell" colSpan={7}>
+                              <HarnessViewDrawer
+                                item={item}
+                                allRows={allRows}
+                                overallTickPct={overallTickPct}
+                                titleFor={titleFor}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+
+        {stats.unexplained > 0 && (
+          <Panel
+            title="Investigate unexplained cells"
+            signals={["pipeline.coverage"]}
+            source={["coverage", "route_counts"]}
+            span={12}
+            zone="next"
+            dataQ="Q28"
+            hideContributors
+          >
+            <div className="pl-action-strip">
+              <a
+                className="pl-link"
+                href={coverageHref(viewHref, filters, "unexplained")}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onFocusUnexplained();
+                }}
+              >
+                Show all {plural(stats.unexplained, "unexplained cell")} →
+              </a>
+              <ul className="pl-action-links" aria-label="Affected harnesses">
+                {affectedHarnesses.map((stat) => (
+                  <li key={stat.harness}>
+                    <a
+                      className="pl-link"
+                      href={coverageHref(
+                        viewHref,
+                        { ...filters, harness: stat.harness },
+                        "unexplained",
+                      )}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        onFocusUnexplained(stat.harness);
+                      }}
+                    >
+                      {stat.label} (
+                      {plural(stat.unexplained, "unexplained cell")}) →
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Panel>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+const initialStateFilter = (): string =>
+  typeof window === "undefined"
+    ? ""
+    : readCoverageStateFilter(window.location.search);
+
+export function PipelineCoverage({
+  data,
+  initialTab,
+}: {
+  data: Record<string, Row[]>;
+  initialTab?: CoverageTab | undefined;
+}) {
   const { filters, registry, viewHref, navigate, errors } = useView();
+  const [activeTab, setActiveTab] = useState<CoverageTab>(
+    initialTab ?? "matrix",
+  );
   const [viewFilter, setViewFilter] = useState<string>("");
   const [stateFilter, setStateFilter] = useState<string>(initialStateFilter);
   const [search, setSearch] = useState<string>("");
@@ -835,9 +1919,10 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
   );
   const cellLookup = useMemo(() => buildCellLookup(allRows), [allRows]);
   const trimmedSearch = search.trim().toLowerCase();
+
   const filteredSignals = useMemo(
     () =>
-      filterCoverageSignals({
+      filterAndOrderSignals({
         allSignals,
         viewFilter,
         trimmedSearch,
@@ -847,246 +1932,121 @@ export function PipelineCoverage({ data }: { data: Record<string, Row[]> }) {
       }),
     [allSignals, viewFilter, trimmedSearch, stateFilter, harnesses, cellLookup],
   );
-
-  const groupedViews = useMemo(
-    () => groupCoverageViews(filteredSignals, titleFor),
-    [filteredSignals],
-  );
-
   const inViewStates = useMemo(
     () => collectInViewStates(filteredSignals, harnesses, cellLookup),
     [filteredSignals, harnesses, cellLookup],
   );
-
-  const { totalCells, unexplainedTotal } = summarizeCoverageTotals(
-    data,
-    allRows,
+  const overviewStats = useMemo(
+    () => summarizeCoverageOverview(data, allRows),
+    [data, allRows],
   );
-  const eligibility = useMemo(
-    () => summarizeCellEligibility(allRows),
-    [allRows],
-  );
-  const exclusionBreakdown = formatExclusionBreakdown(eligibility);
-
   const harnessStats = useMemo(
     () => computeHarnessStats(allRows, harnesses),
     [allRows, harnesses],
   );
-  const healthyBarRows = buildHealthyBarRows(harnessStats);
-  const affectedHarnesses = harnessStats
-    .filter((stat) => stat.unexplained > 0)
-    .toSorted(
-      (a, b) =>
-        b.unexplained - a.unexplained ||
-        HARNESS_LABEL[a.harness].localeCompare(HARNESS_LABEL[b.harness]),
-    );
 
   const hasLocalFilter =
     viewFilter !== "" || stateFilter !== "" || trimmedSearch !== "";
-  const expandFiltered = hasLocalFilter && filteredSignals.length <= 50;
+  const coverageUnavailable = "route_counts" in errors || "coverage" in errors;
+  const rangeLabel = fmtCompactUtcRange(filters.start, filters.end);
+
+  const clearLocalFilters = () => {
+    setViewFilter("");
+    setSearch("");
+    updateStateFilter("");
+  };
 
   const focusUnexplained = (harness?: Harness) => {
     setViewFilter("");
     setSearch("");
+    setActiveTab("matrix");
     setStateFilter("unexplained");
     const next =
       harness !== undefined && filters.harness !== harness
         ? { ...filters, harness }
         : filters;
     navigate(coverageHref(viewHref, next, "unexplained"), next);
-    document
-      .getElementById("coverage-matrix")
-      ?.scrollIntoView({ behavior: "smooth" });
   };
 
-  const coverageUnavailable = "route_counts" in errors || "coverage" in errors;
-  const rangeLabel = formatUtcRange(filters);
+  const inspectHarness = (harness: Harness) => {
+    setActiveTab("matrix");
+    const next = { ...filters, harness };
+    navigate(coverageHref(viewHref, next, stateFilter), next);
+  };
 
   return (
     <>
-      <CoverageVerdictBanner
-        unexplainedTotal={unexplainedTotal}
-        totalCells={totalCells}
+      <CoverageHighlights
+        stats={overviewStats}
+        harnessStats={harnessStats}
+        signalCount={allSignals.length}
+        harnessCount={harnesses.length}
         unavailable={coverageUnavailable}
+        rangeLabel={rangeLabel}
+        stateFilter={stateFilter}
+        onFilterState={(state) => {
+          setActiveTab("matrix");
+          updateStateFilter(state);
+        }}
+        onFocusHarness={inspectHarness}
       />
 
-      <HeadContext
-        dataQ="Q28"
-        rows={[
-          { label: "Range", value: rangeLabel },
-          {
-            label: "Signals",
-            value: (
-              <span className="session-link-wrap">
-                <span>
-                  {plural(allSignals.length, "visible harness-scoped signal")}
-                </span>
-                <InfoPopover label="About hidden registry signals">
-                  <p className="scope">
-                    {fmtCount(registry.hidden.length)} registry signals are
-                    hidden on this machine because an enabled harness does not
-                    emit them; {fmtCount(registry.exclusions.length)} additional
-                    signals are excluded across all harnesses.
-                  </p>
-                </InfoPopover>
-              </span>
-            ),
-          },
-          {
-            label: "Harnesses",
-            value: plural(harnesses.length, "harness", "harnesses"),
-          },
-          {
-            label: "Applicable cells",
-            value: `${fmtCount(eligibility.applicable)} of ${fmtCount(totalCells)}`,
-          },
-          {
-            label: "Excluded cells",
-            value: exclusionBreakdown,
-          },
-        ]}
+      <CoverageToolbar
+        activeTab={activeTab}
+        viewFilter={viewFilter}
+        stateFilter={stateFilter}
+        search={search}
+        availableViews={availableViews}
+        titleFor={titleFor}
+        hasLocalFilter={hasLocalFilter}
+        onSelectTab={setActiveTab}
+        onViewChange={(val) => {
+          setViewFilter(val);
+          if (activeTab !== "matrix") setActiveTab("matrix");
+        }}
+        onStateChange={(val) => {
+          updateStateFilter(val);
+          if (activeTab !== "matrix") setActiveTab("matrix");
+        }}
+        onSearchChange={(val) => {
+          setSearch(val);
+          if (activeTab !== "matrix") setActiveTab("matrix");
+        }}
+        onClear={clearLocalFilters}
       />
 
-      <Section zone="map" dataQ="Q28" hideContributors>
-        <Panel
-          id="coverage-matrix"
-          title="Signal by harness coverage matrix"
-          subtitle="Own rows on expected routes vs. unexplained foreign rows; expand any cell for route counts"
-          signals={["pipeline.coverage"]}
-          source={["coverage", "route_counts"]}
-          span={12}
-          zone="map"
-          dataQ="Q28"
-          hideContributors
-          infoExtra={
-            <>
-              <p>
-                <strong>Own rows</strong> are telemetry rows arriving on the
-                capture route registered for that harness and signal.
-              </p>
-              <p>
-                <strong>Foreign rows</strong> arrive on another harness&apos;s
-                route; they are marked <strong>unexplained</strong> unless a
-                registered stray rule accounts for them.
-              </p>
-            </>
-          }
-        >
-          <div
-            className="inline-controls"
-            data-zone="filters"
-            data-q="Q28"
-            role="region"
-            aria-label="Coverage matrix filters"
-          >
-            <select
-              aria-label="Filter by view"
-              value={viewFilter}
-              onChange={(event) => setViewFilter(event.target.value)}
-            >
-              <option value="">All views</option>
-              {availableViews.map((view) => (
-                <option key={view} value={view}>
-                  {titleFor(view)}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Filter by state"
-              value={stateFilter}
-              onChange={(event) => updateStateFilter(event.target.value)}
-            >
-              <option value="">All states</option>
-              <option value="healthy">Healthy</option>
-              <option value="no events">No events</option>
-              <option value="not applicable">Not applicable</option>
-              <option value="unexplained">Unexplained</option>
-            </select>
-            <input
-              type="search"
-              aria-label="Search signal name"
-              placeholder="Search signal..."
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            {hasLocalFilter && (
-              <button
-                type="button"
-                className="refresh"
-                onClick={() => {
-                  setViewFilter("");
-                  setSearch("");
-                  updateStateFilter("");
-                }}
-              >
-                Clear
-              </button>
-            )}
-          </div>
-          <KeyStrip items={inViewStates} />
-          <CoverageMatrixGroups
-            groupedViews={groupedViews}
-            harnesses={harnesses}
-            cellLookup={cellLookup}
-            routeDescriptions={routeDescriptions}
-            expandFiltered={expandFiltered}
-            hasLocalFilter={hasLocalFilter}
-            stateFilter={stateFilter}
-            viewFilter={viewFilter}
-          />
-        </Panel>
-      </Section>
-
-      <Section
-        title="Coverage summary and next steps"
-        zone="summary"
-        dataQ="Q28"
-        hideContributors
+      <div
+        id={`coverage-tabpanel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`coverage-tab-${activeTab}`}
+        className="section-tabpanel"
       >
-        <Panel
-          title="Healthy share of applicable cells by harness"
-          subtitle="Share of applicable cells healthy per harness (ignores matrix-only filters)"
-          signals={["pipeline.coverage"]}
-          source={["coverage", "route_counts"]}
-          span={6}
-          zone="summary"
-          dataQ="Q28"
-          hideContributors
-          infoExtra={
-            <p>
-              Applicable cells include Healthy, No events, Explained stray, and
-              Unexplained states ({fmtCount(eligibility.applicable)} of{" "}
-              {fmtCount(totalCells)} cells). Excludes {exclusionBreakdown}.
-            </p>
-          }
-        >
-          <KeyStrip
-            items={[
-              {
-                swatch: "var(--color-status-healthy)",
-                label: "Healthy share of applicable cells",
-              },
-              {
-                swatch: "var(--color-raised)",
-                label: "Unfilled track: 0..100% scale",
-              },
-            ]}
+        {activeTab === "matrix" ? (
+          <Section zone="map" dataQ="Q28" hideContributors>
+            <CoverageMatrixPanel
+              filteredSignals={filteredSignals}
+              harnesses={harnesses}
+              cellLookup={cellLookup}
+              routeDescriptions={routeDescriptions}
+              inViewStates={inViewStates}
+              titleFor={titleFor}
+              stateFilter={stateFilter}
+              search={search}
+              onClearFilters={clearLocalFilters}
+            />
+          </Section>
+        ) : (
+          <CoverageSummaryTab
+            harnessStats={harnessStats}
+            allRows={allRows}
+            stats={overviewStats}
+            stateFilter={stateFilter}
+            titleFor={titleFor}
+            onFocusUnexplained={focusUnexplained}
+            onInspectHarness={inspectHarness}
           />
-          <TrackedBarList
-            labelHeader="Harness"
-            barHeaders={["Healthy share"]}
-            columnHeaders={["Applicable"]}
-            rows={healthyBarRows}
-            empty="No applicable coverage cells in the selected range."
-          />
-        </Panel>
-
-        <InvestigateUnexplainedPanel
-          unexplainedTotal={unexplainedTotal}
-          affectedHarnesses={affectedHarnesses}
-          focusUnexplained={focusUnexplained}
-        />
-      </Section>
+        )}
+      </div>
     </>
   );
 }

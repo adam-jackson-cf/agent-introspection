@@ -477,6 +477,13 @@ match = "startsWith(name, 'claude_code.')"
 reason = "Spans from the same mislabelled Claude Code sessions."
 
 [[stray]]
+id = "omp.advise_tool_spans"
+harness = "oh-my-pi"
+source = "spans"
+match = "name = 'execute_tool advise'"
+reason = "Historical omp `advise` tool spans (2026-08-27 to 2026-09-28, carrying `pi.gen_ai.tool.status`) whose span name coincides with `claude.sidecar_judge`."
+
+[[stray]]
 id = "omp.docker_build"
 harness = "oh-my-pi"
 source = "spans"
@@ -489,6 +496,27 @@ harness = "antigravity-cli"
 source = "logs"
 match = "event_name IN ('agy.session_start', 'agy.model_response', 'agy.tool_result', 'agy.turn_stop')"
 reason = "Auxiliary lifecycle logs emitted by `agy-otel` alongside its primary GenAI spans (`invoke_agent`, `chat`, `execute_tool`); only `agy.user_prompt` is routed for prompt signals and labels."
+
+[[stray]]
+id = "codex_exec.guardian_probe_historical"
+harness = "codex_exec"
+source = "logs"
+match = "event_name = 'codex.guardian_probe_comparison'"
+reason = "Historical pre-allowlist `codex.guardian_probe_comparison` rows retained in `introspection.logs`; excluded at load time by `select_logs.sql` sanitization policy."
+
+[[stray]]
+id = "codex_app_server.guardian_probe_historical"
+harness = "codex-app-server"
+source = "logs"
+match = "event_name = 'codex.guardian_probe_comparison'"
+reason = "Historical pre-allowlist `codex.guardian_probe_comparison` rows retained in `introspection.logs`; excluded at load time by `select_logs.sql` sanitization policy."
+
+[[stray]]
+id = "codex_cli_rs.guardian_probe_historical"
+harness = "codex_cli_rs"
+source = "logs"
+match = "event_name = 'codex.guardian_probe_comparison'"
+reason = "Historical pre-allowlist `codex.guardian_probe_comparison` rows retained in `introspection.logs`; excluded at load time by `select_logs.sql` sanitization policy."
 
 [[signal]]
 id = "pipeline.loader_refresh"
@@ -930,7 +958,7 @@ requires = ["tool_calls"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "`success=false` or a non-zero `x.exit_code`; Codex reports success=true for non-zero exits, so the exit code wins." }
 oh-my-pi = { route = "omp.execute_tool", alignment = "aligned", note = "`pi.gen_ai.tool.status` error; aborted calls count in the denominator only. Status `blocked` (a jev-guard policy refusal) is the separate outcome `policy_blocked`: it is not a tool failure and stays out of the denominator." }
 claude-code = { route = "claude.tool_result", alignment = "aligned", note = "`success=false`." }
-antigravity-cli = { route = "agy.execute_tool", alignment = "aligned", note = "`agy.tool.status = 'error'` or span `has_error`." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`agy.tool.status = 'error'` or span `has_error`. Upstream caveat: `run_command` currently always emits `agy.tool.status = 'ok'` with no `agy.command.exit_code`, so shell and verification command failures are not surfaced." }
 
 [[signal]]
 id = "tools.failure_signature"
@@ -1245,7 +1273,7 @@ requires = ["tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "`x.verification_kinds` classified from the command in the projection. Outcome is the exit code when it parsed (about half of calls), else the success flag; recomputed for the rows SigNoz still retains." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "`verification_kinds` classified by the `tool_call` hook; the outcome is the `execute_tool` span status. From the deploy date; earlier rows have no value." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "`verification_kinds` classified by the `PreToolUse` hook; the outcome is the `tool_result` success flag. From the deploy date; earlier rows have no value." }
-antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`agy.command.verification_kinds` classified by `agy-otel` on `run_command`." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "`agy.command.verification_kinds` classified by `agy-otel` on `run_command` (normalized to canonical verification kinds). Upstream caveat: `run_command` always emits `agy.tool.status = 'ok'` without `agy.command.exit_code`, so shell verification failures currently report 0%." }
 
 [[signal]]
 id = "guard.verification_caught"
@@ -1259,7 +1287,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "Kinds and outcomes as for verification runs; calls outside a user turn are unattributed." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Kinds from the `tool_call` hook, outcome from the `execute_tool` span; call → root run of the same trace. From the deploy date." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Kinds from the `PreToolUse` hook, outcome from `tool_result`; call → interaction of the same trace. From the deploy date." }
-antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Kinds and outcome from `execute_tool` spans in the turn's trace." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Kinds and outcome from `execute_tool` spans in the turn's trace. Upstream caveat: `run_command` always emits `agy.tool.status = 'ok'` without `agy.command.exit_code`, so shell verification failures are not observed." }
 
 [[signal]]
 id = "guard.policy_blocked"
@@ -1287,7 +1315,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "differs", note = "Classified from `x.verification_kinds`, `x.gate_run`, and edit targets inside the turn window." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Classified from `tool_call` hook `verification_kinds` and `execute_tool` span status within the run trace." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Classified from `PreToolUse` hook `verification_kinds` and `tool_result` outcome within the interaction trace." }
-antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Classified from `agy.command.verification_kinds` and `agy.tool.targets` within the turn trace." }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Classified from `agy.command.verification_kinds` (normalized to canonical kinds) and `agy.tool.targets` within the turn trace. Upstream caveat: `run_command` always emits `agy.tool.status = 'ok'` without `agy.command.exit_code`, so `V_RED` is not observed for shell verifications." }
 
 [[signal]]
 id = "verification.post_edit_diff"
@@ -1315,7 +1343,7 @@ requires = ["task_boundary", "tool_calls", "tool_arguments"]
 codex = { route = "codex.tool_result", alignment = "aligned" }
 oh-my-pi = { route = "hook.tool_call", alignment = "aligned" }
 claude-code = { route = "hook.tool_call", alignment = "aligned" }
-antigravity-cli = { route = "agy.execute_tool", alignment = "aligned" }
+antigravity-cli = { route = "agy.execute_tool", alignment = "differs", note = "Upstream caveat: `run_command` always emits `agy.tool.status = 'ok'` without `agy.command.exit_code`, so shell verification failures (`abandoned_red_verify`) currently report 0%." }
 
 [[signal]]
 id = "verification.hooks"
@@ -1442,7 +1470,7 @@ requires = ["model_outcome"]
 codex = { route = "codex.handle_responses", alignment = "aligned", note = "Attempt start (`try_run_sampling_request`) to usage-bearing `handle_responses` end (via `receiving_stream`); unmatched calls yield NULL." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned", note = "Chat span duration." }
 claude-code = { route = "claude.llm_request", alignment = "aligned", note = "LLM request span duration." }
-antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Wall-clock duration from `PreInvocation` to `PLANNER_RESPONSE.created_at`." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Wall-clock duration from `PreInvocation` to `PLANNER_RESPONSE.created_at`. Upstream caveat: ~96% of `chat` spans record `0s` or `<0.1s` duration, skewing per-call P50 latency downward." }
 
 [[signal]]
 id = "provider.ttft"
@@ -1470,7 +1498,7 @@ requires = ["model_usage", "model_outcome"]
 codex = { route = "codex.handle_responses", alignment = "aligned", note = "Attempt start (`try_run_sampling_request`) to usage-bearing `handle_responses` end." }
 oh-my-pi = { route = "omp.chat", alignment = "aligned" }
 claude-code = { route = "claude.llm_request", alignment = "aligned" }
-antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Output tokens over `PreInvocation`-to-`PLANNER_RESPONSE` wall duration." }
+antigravity-cli = { route = "agy.chat", alignment = "differs", note = "Output tokens over `PreInvocation`-to-`PLANNER_RESPONSE` wall duration. Upstream caveat: ~96% of `chat` spans record `0s` or `<0.1s` duration, distorting aggregate output rate relative to timed calls." }
 
 [[signal]]
 id = "provider.generation_rate"

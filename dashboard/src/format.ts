@@ -62,6 +62,9 @@ export const VERIFICATION_LABEL: Record<string, string> = {
   full_gate_suite: "Full gate suite",
   build: "Build",
   lint_format: "Lint and format",
+  lint: "Lint",
+  format: "Format",
+  test: "Tests",
   typecheck: "Type check",
   ci_remote: "Remote CI",
 };
@@ -98,6 +101,16 @@ export const fmtCount = (value: number | null) =>
 export const fmtTokens = (value: number | null): string => fmtCount(value);
 export const fmtPct = (value: number | null, digits = 1) =>
   value === null ? "—" : `${value.toFixed(digits)}%`;
+export const fmtPp = (value: number | null, digits = 1) =>
+  value === null ? "—" : `${value.toFixed(digits)} pp`;
+export const ppDelta = (
+  recent: number | null,
+  prior: number | null,
+  digits = 1,
+): number | null => {
+  if (recent === null || prior === null) return null;
+  return Number(recent.toFixed(digits)) - Number(prior.toFixed(digits));
+};
 export const fmtDecimal = (value: number | null, digits = 2): string =>
   value === null ? "—" : value.toFixed(digits);
 export const fmtFlag = (value: unknown): string => {
@@ -134,7 +147,7 @@ export const lookupLabel = (
 };
 
 export const TREND_STATE_MARKS: Record<TrendState, string> = {
-  improving_resolved: "↑",
+  improving_resolved: "✓",
   improving_partial: "↗",
   persistent_flat: "=",
   worsening_emerging: "▼",

@@ -2,17 +2,18 @@
 
 ## Header
 
-- Run command: `AGENT_INTROSPECTION_CONFIG=/Users/adamjackson/.gemini/antigravity-cli/brain/98f6eba1-8a9d-453b-8826-f3a4b5c14924/scratch/cf2-tunnel.toml bun run --cwd dashboard server.ts` (after `bun run --cwd dashboard build`; serves `http://127.0.0.1:4174`)
+- Run command: `AGENT_INTROSPECTION_CONFIG=/Users/adamjackson/.gemini/antigravity-cli/brain/a67d0df4-4543-4750-9dbd-f5aca1c88f5e/scratch/cf2-tunnel.toml bun run --cwd dashboard server.ts` (after `bun run --cwd dashboard build`; serves `http://127.0.0.1:4174` against live `mac-cf2` ClickHouse via SSH tunnel on `127.0.0.1:18123`)
 - Routes: `/overview`, `/verification`, `/instruction`, `/tools`, `/models`, `/context`, `/friction`, `/cost`, `/pipeline`, `/pipeline/coverage`, `/glossary`, `/session`
 - ui_source: `dashboard/src`
-- Start commit: `52b9c20`
+- Start commit: `280fa1e`
 - Label catalogue: `dashboard/src/format.ts`, `dashboard/src/contracts.ts`
 - tokens: none
-- Mode / loop / pack / style / facilities: `mode: adjust` | `loop: hill-climb` | `pack: dashboard` | `style: project` (current token file: `dashboard/src/tokens.css`, mirrored from `docs/ux/DESIGN.md`) | `facilities: browser=Playwright+Chrome (bun .../capture.mjs + $DWU/scripts/snapshot.js), decider/challenger/reviewer CLIs: codex="codex exec --skip-git-repo-check -s read-only -o <out> - < <prompt>", claude="claude -p --permission-mode plan --output-format text < <prompt>"`
+- Mode / loop / rollout / pack / style / facilities: `mode: adjust` | `loop: pair-design` | `rollout: anchor-first (overview)` | `pack: dashboard` | `style: project (Scientific Lab Notebook — lab light palette from research-blog /blog/stack/)` (current token file: `dashboard/src/tokens.css`, mirrored from `docs/ux/DESIGN.md`) | `facilities: browser=Playwright+Chrome (bun .../capture.mjs + $DWU/scripts/snapshot.js), python=uv run python -B, subagents=invoke_subagent + codex/claude CLIs`
 - Post-hill-climb user updates (2026-12-08): `Reference` stage renamed to `Health` (`Overview` `/pipeline`, `Coverage grid` `/pipeline/coverage`), `Glossary` moved under `Overview` (`Overview` `/overview`, `Glossary` `/glossary`), global Cost cutover to token spend (`input_tokens + output_tokens`), default `Bucket class` set to `Code repository` (`code_repo`) with new `All attributed` option, `post_edit_vcs_diff_tasks` aligned to `edited_source_code = 1`, and legacy `docs/ux/AGENTS.md` / `docs/ux/CLAUDE.md` removed.
+- Style pivot (2026-12-09): Pivoted visual system from dark Instrument Panel to **Scientific Lab Notebook (`lab`)** light editorial theme from `research-blog` (`/blog/stack/` lab mode): warm sage-paper canvas (`#f6f8f7`), `#fcfdfc` surfaces, `#f5f7f4` chart paper, `#eff3f0` chrome, `#172623` ink, `#16795f` lab emerald accent, `Geist` + `Geist Mono` typography, crisp `1px` hairline section dividers and stat strips replacing heavy rounded dark cards.
 - Global glyph & colour registry (D09/G14 — one glyph per meaning, and strict separation of categorical chart series from semantic states; panels key only marks in view):
-  - **Categorical series tokens (used on ALL charts across ALL pages — never semantic red/amber/green state colours):** Series 1 `blue` (`--series-1`), Series 2 `teal` (`--series-2`), Series 3 `violet` (`--series-3`), Idle-day bridge `slate dashed` (`--color-axis`, spanning days with no observation). Tool failure is always `blue` (`--series-1`) on both Overview and Tools.
-  - **Trend states:** `[↑]` Improving (resolved, green), `[↗]` Improving (partial, teal), `[=]` Persistent (flat, slate), `[▲]` Episodic spike (amber), `[▼]` Worsening (emerging, red).
+  - **Categorical series tokens (used on ALL charts across ALL pages — never semantic red/amber/green state colours):** Series 1 deep slate blue (`#2b4454`), Series 2 steel blue (`#2a6d8c`), Series 3 indigo slate (`#4f5194`), Idle-day bridge cool grey dashed (`#8ba0ae`, spanning days with no observation). Tool failure is always deep slate blue on both Overview and Tools.
+  - **Trend states (all WCAG AA >= 4.5:1 on light lab surfaces):** `[✓]` Resolved (lab emerald `#147a5e`), `[↗]` Improving (emerald `#16846a`), `[=]` Steady (muted sage `#4f635e`), `[▲]` Spike (ochre `#9a6412`), `[▼]` Worsening (terracotta `#b83d25`).
   - **Pipeline & Coverage health states:** `[✓]` Healthy (green), `[○]` No events (slate), `[·]` Not applicable (slate), `[✕]` Unexplained foreign rows (red), `[!]` Parity mismatch (amber).
   - **Session turn outcomes:** `[●]` Clean accepted (green), `[◐]` Steered (amber), `[■]` Abandoned red verify (red).
 - Markup contract (G01): every panel and zone carries both `data-zone="<zone-id>"` and `data-q="<question-ids>"`.
@@ -28,72 +29,87 @@
 
 ## Overview (/overview)
 
-- Archetype: `overview-map` (held proposal #2 kept: `trend-l2` extension below `summary`/`next`)
+- Archetype: `overview-map` (zones in order: `head`, `filters` [`position: static`], `map`, `summary`, `next`, plus kept `trend-l2` extension for Q3; `summary` and `next` stack full-width per G05).
+- STOP D steering (2026-12-09):
+  - **Navigation:** Omit repeated `.nav-group-title` in left sidebar; label Overview sidebar link `Summary` (with `Glossary` below) so `Overview` is never repeated 3 times; remove generic sidebar helper blurb box.
+  - **Top-right panel icons only (Chart icon + Data icon with explicit overlay titles):** Every visual panel places a semantic **chart icon** (overlay title: **`How to read this chart`**) and a semantic **database/data icon** (overlay title: **`About this data`**) in its top-right header slot; zero inline `(i)` icons in topbar, verdict, filters, column headers, or table cells — inline explanations use subtle hover/focus tooltips (`HoverTip`).
+  - **Airy Lab Notebook spacing & unboxed non-sticky filters:** Filter bar is `position: static` with a lightweight top/bottom hairline toolbar; comparator sits as a clean hairline metadata row (`Daily charts range` shown only on the `Daily trajectories` tab).
+  - **4-column sortable `TrendSparklineList` (Q1 & Q2):** Replaces comets, duplicate `Recent / Prior` columns, and unhelpful `▸` expandable row drawers with a **56-day calendar-aligned timeline sparkline** (`Prior 42d` left + dotted 42d average line + shaded `Last 14d` band right, external `12px` y-scale rail, keyed dashed idle bridges, hover day readout) paired with ONE crisp readout (`13.5%` / `was 7.5%`, exact counts/base on hover). All 4 columns are clickable/sortable (`Quality measure`/`Project`, `State`, `Trend`, `Leading / Lagging projects`/`Activity`).
+  - **Consistent `Best` / `Worst` pockets:** Every `Quality trends` row keeps consistent **`Best`** and **`Worst`** lines — when all qualifying projects are tied (`uniform`), `Best` shows the first (highest-volume) project and `Worst` shows `—`; when only one project qualifies (`single`), `Best` shows that project and `Worst` shows `—`.
+  - **No CLI handoff panel or bulky CLI codeboxes; discreet copy-icon buttons instead:** Removed the `Deeper code-quality analysis runs in the CLI` panel and row drawers. Each Highlight card and `Quality trends`/`Project trends` row carries a quiet clipboard-icon button (no visible text box) that copies a structured agent-ready summary + diagnostic context to the clipboard.
+  - **Portfolio Highlights strip (`head`):** Balanced 3-up server-computed callout strip: **Needs attention** (top spiking/worsening theme or project, state-bound border), **Biggest improvement** (largest winning theme), and **Replication opportunity** (widest qualifying project gap, leading exemplar, and how many projects could benefit), with uniform 2-row `Leader` / `Highest` deep-link footers.
+  - **Section tabs below filters (`Quality trends` | `Project trends` | `Daily trajectories`):** Static tab labels with roving keyboard focus and `?tab=` URL sync, keeping Portfolio Highlights and Filter controls visible at the top without long vertical scrolling.
 - Blueprint:
 
 ```text
 +----------------------------------------------------------------------------------------------------------------------+
-| topbar: [Overview*] [Themes] [Reference]                                                         [Refresh]  08:08 UTC|
-+- head  Q1  data-zone=head data-q=Q1 ---------------------------------------------------------------------------------+
-| Overview                                                                                         Open Pipeline ->    |
-| Verdict: All 2 classified buckets steady (14d vs. prior 42d); 0 worsening. (i)                                       |
-| Theme comparison: Trailing 14d (2026-11-25..12-08) vs. prior 42d (2026-10-14..11-24)                                 |
-+- filters  Q1 Q2 Q3  data-zone=filters data-q="Q1 Q2 Q3" -------------------------------------------------------------+
-| [Harness: All v] [Class: Clean interactive v] [Bucket: All v] (i)  [Clear]                                      (i)  |
-+- map  Q1  data-zone=map data-q=Q1   Diagnostic theme health (lower rate is better)                 key inside zone --+
-| Key (in view): [↑] Improving resolved (green) [↗] Improving partial (teal) [=] Persistent flat (slate)               |
-| Bar fill: recent 14d rate (blue) | Tick `|`: prior 42d rate | Unfilled track (surface-2): 0..25% scale  (i) Gate     |
-| Metric (Theme link)                 | State | Recent rate bar w/ prior tick (0..25%)  | Recent denominator           |
-| Abandoned red verify (Verification) | [=]   | [|...................]                  | 1,202 tasks                  |
-| Ignored instructions (Instruction)  | [=]   | [.|##................]                  | 322 labelled prompts         |
-| Explicit tool failures (Tools)      | [=]   | [#.|.................]                  | 25,587 tool calls            |
-| Errored tasks (Models)              | [=]   | [|...................]                  | 1,202 tasks                  |
-| Cache cliffs (Context)              | [↗]   | [######.............|]                  | 1,202 tasks                  |
-| Delegated task errors (Models)      | [=]   | [.|..................]                  | 119 delegated tasks          |
-| Assistant corrections (Friction)    | [=]   | [#######|##..........]                  | 322 labelled prompts         |
-| Errored spend share (Cost)          | [↑]   | [....|...............]                  | $1,550.53 USD                |
-| Gate bypasses (Verification)        | [=]   | [##|.................]                  | 1,202 tasks                  |
-| Environment failures (Tools)        | [=]   | [.|..................]                  | 25,587 tool calls            |
-| Unclassified corrections (Pipeline) | [=]   | [....................]                  | 72 corrected tasks           |
-| Hover detail — Cache cliffs:                                                                                         |
-|   Recent 14d: 7.8% (94 / 1,202 tasks)                                                                                |
-|   Prior 42d:  25.0% (2,236 tasks)                                                                                    |
+| topbar: [Overview*] [Themes] [Health]                                                 Data as of 12:39 UTC [Refresh] |
+| sidebar: [Summary*] [Glossary]  (no repeated stage heading)                                                          |
++- head  Q1 Q2 Q3  data-zone=header + data-zone=head ------------------------------------------------------------------+
+| Overview                                                                                           Open Health ->    |
+| Which quality themes and projects are improving, steady, or worsening?                                               |
+| [Needs attention: Assistant corrections] | [Biggest improvement: Ignored instructions] | [Replication: Cache cliffs] |
+|  13.9% up from 7.5% · dot-agents highest |  2.0% down from 24.9% · 7 of 11 improving   |  0.0% -> 15.4% · 9 projects |
+| Comparator: Trailing 14 UTC dates (2026-11-26..12-09, today partial) vs. prior 42 UTC dates (10-15..11-25)           |
+| Charts range: 2026-11-25..2026-12-09 UTC (today partial)   (lightweight hairline metadata row, no card border)       |
++- filters  Q1 Q2 Q3  data-zone=filters (position: static — scrolls naturally) ----------------------------------------+
+| [Last 14 days v] [Calendar days v] [All harnesses v] [Code generation v] [Unattributed: Excluded v] [All projects v] |
++- map  Q1  data-zone=map data-q=Q1   Quality trends across themes and projects                              [?]  [i]  +
+| Are failure and friction rates improving or worsening, and which projects lead or lag? Lower is better.              |
+| Key (in view): [▲] Spike [=] Steady [↗] Improving [✓] Resolved  ·· Prior 42d avg  [shaded] Last 14d                  |
+| Quality measure                     | State      | 56-day trend (Prior 42d | Last 14d)      | Leading / Lagging      |
+| ▸ Assistant corrections (Friction)  | [▲] Spike  | [~~~prior 42d~~~|~~~/\~14d]  13.9%       | Best   agent-introspec |
+|   User corrected the agent          |            |   dotted 7.5% avg            was 7.5%    | Worst  dot-agents      |
+| ▸ Gate bypasses (Verification)      | [=] Steady | [~~~prior 42d~~~|~~~14d~~~]   2.2%       | Best   agent-introspec |
+|   Tasks skipping verification       |            |   dotted 1.7% avg            was 1.7%    | Worst  dot-agents      |
+| ... (11 rows sorted by urgency; hovering Best/Worst reveals exact rate & sample size; ▸ opens counts & CLI command)  |
 - - - - - - - - - - - - - - - - - - - - - - - - fold (reference height 900px) - - - - - - - - - - - - - - - - - - - - -
-+- summary  Q2  data-zone=summary data-q=Q2 ----------------+- next  Q1 Q2  data-zone=next data-q="Q1 Q2" -------------+
-| Project bucket priorities (recent tool-failure rate;      | Attention queue & CLI-only theme                         |
-| lower is better)                                          | Worsening or spiking buckets: none in scope              |
-| Key: [=] Persistent flat (slate) | Fill: recent 14d (blue)| Codebase Quality (TH-08) runs in Layer-2 CLI:            |
-|      `|`: prior 42d | Track (surface-2): 0..5%            |   `agent-introspection diagnose extract`                 |
-| Bucket           | State | Rate vs prior | Tasks* | Days  |   `agent-introspection diagnose themes --theme TH-08`    |
-| oh-my-pi-config  | [=]   | [########....|..]| 923 | 36    |                                                          |
-| scout            | [=]   | [...........|....]|  93 | 20   |                                                          |
-| *Tasks across both windows; Days = active days (i)        |                                                          |
-| > Insufficient history (17 buckets: <20 tasks or <14 days)|                                                          |
-+- trend-l2  Q3  data-zone=trend-l2 data-q=Q3 -------------------------------------------------------------------------+
-| Daily quality & activity   [Last 14d v] [Calendar v]   2026-11-24..2026-12-08 UTC (15 days)                          |
-| Chart A — Daily quality rates (0..100% axis; categorical palette)                                                    |
-|   Key: -- Tool failure (blue, calls, lower better) -- Verified after edit (teal, edited tasks, higher better)        |
-|        -- Corrected next (violet, labelled prompts, lower better) -- Idle bridge (slate dash, no observation)        |
-|   Tooltip — 2026-12-01:                                                                                              |
-|     Tool failure:        2.5% (104 / 4,208 calls)                                                                    |
-|     Verified after edit: 76.5% (13 / 17 edited tasks)                                                                |
-|     Corrected next:      27.8% (25 / 90 labelled prompts)                                                            |
-| Chart B — Daily activity & spend (calendar bar track: surface-2 plot area, empty gap on idle days)                   |
-|   Key: [] Daily tasks (blue, left axis 0..450 tasks) [] Daily spend (violet, right axis $0..$300 USD)                |
-|   Tooltip — 2026-12-01:                                                                                              |
-|     Tasks: 139 tasks                                                                                                 |
-|     Spend: $283.62 USD                                                                                               |
-| > Project bucket lookup (19 rows, full-width sortable table)                                                         |
++- summary  Q2  data-zone=summary data-q=Q2   Project trends                         [View all as table]     [?]  [i]  +
+| Which projects with enough history are improving or regressing on tool failure rate? Ranked by urgency, then rate.   |
+| Project (opens Tools)               | State      | 56-day tool failure trend (42d | 14d)    | Activity               |
+| ▸ scout (Code repository)           | [▼] Worsen | [~~~prior 42d~~~|~~/~~14d]    4.9%       | 898 calls · 104 tasks  |
+| ... (5 eligible projects + folded 22-row insufficient-history lookup table below)                                    |
++- next  Q1 Q2  data-zone=next data-q="Q1 Q2"   Deeper code-quality analysis runs in the CLI                      [i]  +
+| Refresh findings: `agent-introspection diagnose extract` [Copy]                                                      |
+| Codebase quality: `agent-introspection diagnose themes --theme TH-08` [Copy]                                         |
++- trend-l2  Q3  data-zone=trend-l2 data-q=Q3   Daily quality and activity --------------------------------------------+
+| Data from [omp] [Codex app-server] [Codex CLI] [Codex exec] [Claude Code] [Antigravity CLI · from 2026-12-05]        |
+| Panel A — Daily quality rates (UTC days)                                           [View as table]         [?]  [i]  |
+|   3 separated polarity-labeled SVG tracks: Tool failure (0-25%), Verified after edit (0-100%), Assistant corrections |
+| Panel B — Daily tasks and tokens (UTC days)                                        [View as table]         [?]  [i]  |
+|   2 stacked daily calendar bar tracks: Daily root tasks, Daily tokens (input + output)                               |
 +----------------------------------------------------------------------------------------------------------------------+
 ```
 
-- Deep links: `map` theme links & `summary`/`trend-l2` bucket links -> target routes (plain navigation links preserving filters).
-- Removals: Inner `340px` scroll wrapper; digit `11` from panel heading; 212px single-item sidebar; absent states from map key; joined `923/36d` cell (split into `Tasks` & `Days`).
-- Data-owner work: Deferred to user (`dashboard/server/views.ts`: closed theme verdict & `recent_tool_calls` projection).
-- Shared changes: `dashboard/src/styles.css`, `dashboard/src/components.tsx`, `dashboard/src/charts.tsx` (touches all 12 scoped views).
-- Design review: Cycles 1–6 (`claude`/`codex`): 3 -> 5 -> 8 -> 10 -> 10 -> 11/14 (`cap`; Cycle 6 items <2: S1, S3, S4 — applied: split `Tasks`/`Days`, explicit `or` eligibility note, Chart B track key, `data-q`, existing server verdict). STOP B held proposals #1 (`keep`), #2 (`keep`).
-- approved: 2026-12-08
-- stopped: 2026-12-08 cap (12/20; below 2: S1=1, S2=1, S3=1, S4=1, S5=1, S7=1, S9=0)
+- Deep links:
+  - `map` signal links -> `/verification`, `/instruction`, `/tools`, `/models`, `/context`, `/friction`, `/cost`, `/pipeline` (preserving active filters)
+  - `map` Leading/Lagging project links (Best / Worst) -> `/<theme>?project_bucket=<bucket>` (preserving range/window/harness filters; scopes directly to that exemplar or outlier project)
+  - `summary` bucket links -> `/tools?project_bucket=<bucket>`
+- Removals:
+  - Duplicate top `HeadContext` bar and separate verdict count cards (single server closed-template verdict sentence + labelled `Comparator` & `Charts range` rows)
+  - Redundant section titles repeating panel titles (`Project bucket priorities and attention`)
+  - Lopsided 2-column `summary`/`next` split (which caused C3 `38%` height ratio, `302px` empty tail, and clipped `Days` column)
+  - Uniform-blue `TrackedBarList` on Overview (replaced by polarity-encoded SVG `DirectionalCometList` with project-spread whiskers)
+  - Bottom-left `View as table` button slot (moved into panel header right slot per G10)
+  - Duplicate `Project bucket lookup (27 rows)` fold (replaced by `[View all as table]` in `summary` panel header alongside the 5 classified rows + folded 22 insufficient-history rows)
+  - Extraneous `Summary by bucket class` fold (answers no agreed Overview question)
+  - `data-zone="nav"` on `<aside className="sidebar">` so chrome is excluded from C3 panel-pair checks
+- Data-owner work (`dashboard/server/views.ts`, implemented in Step 3 alongside Overview):
+  - Add `overview.theme_pockets` query over `introspection.daily_anchor_rollups FINAL` (trailing 14d comparator window matching `theme_health`, grouped by `project_bucket` with minimum denominator guard `>= 10` units per metric, evaluated on unrounded rates):
+    - Emit distinct server states: `"spread"` (`>=2` qualifying projects with `worst_rate > best_rate`, returning `best` and `worst` with `project_bucket`, `rate`, `num`, `den`, `den_unit`), `"uniform"` (`>=2` qualifying projects tied at one `uniform_rate`, rendered as `"All N projects at X.X%"`), `"single"` (`1` qualifying project), or `"empty"` (`0` qualifying projects, rendered blank).
+    - Emit `qualifying_projects`, `excluded_num`, and `excluded_projects` so `(i)` honestly explains any event sitting in projects below the `>= 10` unit guard (e.g., `Errored tasks`: `1 errored task occurred in projects with fewer than 10 tasks`).
+  - Refine `buildOverviewVerdict` closed template to emit a clean single-sentence plain-English verdict without repeating `(14d vs. prior 42d)` twice or echoing counts shown in the `map`/`summary` rows below.
+- Shared changes:
+  - `dashboard/src/charts.tsx` (add reusable `DirectionalCometList` SVG component with project-spread whiskers; add `baselineRef` dashed line & hollow diamond `◇` low-sample marker to `DailyChart`; support panel header action slot for `TableView`)
+  - `dashboard/src/components.tsx` (add `headerAction` slot to `Panel`; refine `VerdictBanner` / `HeadContext` labelled rows)
+  - `dashboard/src/app-parts.tsx` (remove `data-zone="nav"` from `<aside className="sidebar">` and align sidebar note to active stage)
+  - `dashboard/src/tokens.css` & `docs/ux/DESIGN.md` (cut over design tokens from dark Instrument Panel to Scientific Lab Notebook `lab` light palette + `Geist` / `Geist Mono` typography; update `dashboard/index.html` `color-scheme` to `light`)
+  - `dashboard/src/styles.css` (apply Lab Notebook hairline section dividers, crisp `2px`–`4px` paper chart frames, hairline stat/verdict strips, `DirectionalCometList`, compact full-width CLI handoff band, panel header action button — replacing heavy nested dark cards)
+  - _(Before editing shared code in Step 3, capture C8 `.features.before.json` snapshots for all importing pages.)_
+- Design review:
+  - Cycle 1 (`claude`): 1/14 (`S1=0, S2=0, S3=0, S4=0, S8=1, S9=0, S10=0`) -> applied 10 findings (distinct `uniform` server state on `theme_pockets`, explicit `(56d)` vs `(14d)` column scopes, removed head restatement counts, stated comparator once, split labelled command rows, full units & bases, non-colliding `◇` low-sample glyph & light-green state label, `State (i)` gate rules, plain CLI heading, visual project-spread whiskers on comet axis).
+  - Cycle 2 (`codex`): 0/14 (`S1..S10=0`) -> applied 7 remaining findings before STOP B (four distinct `theme_pockets` states including non-zero uniform & empty blank, honest partial-day UTC wording, separate `Recent` / `Prior` labelled lines instead of `(was X)`, explicit absolute-rate axis label, Q3 series denominators & `Verified after edit` baseline ref, plain domain titles `Quality trends across themes and projects` / `Project trends`, removed head `Open next` duplication). Owner approved Overview blueprint + Scientific Lab Notebook (`lab`) light style pivot + `>= 10` unit pocket guard.
+- approved: 2026-12-09
 
 ---
 

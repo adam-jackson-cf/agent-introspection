@@ -1,0 +1,1326 @@
+{
+  "schema_version": 1,
+  "persona": "tariq",
+  "run_id": "r2",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/c6a0723c-5650-4c45-8e88-cd6c90ea7f0c/.system_generated/logs/transcript.jsonl",
+  "step_count": 16,
+  "pages_visited": 5,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.25,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.25,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.44,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "tariq",
+    "task_outcome": "partial",
+    "summary": "Audited telemetry sanitization, gate bypasses, approval decisions, policy/sandbox denials, and harness audit-trail coverage across Pipeline, Coverage grid, Verification, and Tools over 90d; uncovered severe compliance and data-integrity findings (74.6K home-path leaks in 90d, 16.6% Claude Code hook parity, 4.2% Codex CLI host attribution, 400 gate bypasses, 1,389 Oh-My-Pi policy denials) but could not fully sign off due to unconfirmed secret-scanning coverage, opaque/blank Gate bypass commands, and missing harness capability explanations for approval logs and sandbox policies",
+    "top_anchors": [
+      "Pipeline > Health checks & Sanitization audit",
+      "Coverage grid > Signal by harness coverage matrix (Not applicable filter)",
+      "Verification > Guardrails & audits (Approval decisions, Policy denials, Gate bypasses)"
+    ],
+    "unused_or_skipped": [
+      "Overview tabs (Failure trends, Cost & drag, Daily trajectories)",
+      "Pipeline tabs (Jev classifier, Daily ingest, Telemetry lookup)",
+      "Themes (Instruction, Models, Context, Friction, Cost)",
+      "Glossary"
+    ],
+    "top_missing": [
+      "Reconciliation of the misleading \"(all-time)\" Sanitization audit label with the 14d/90d selector plus secret-scanning & per-harness breakdown; non-blank commands and bypass-rule reasons in Gate bypasses; inline harness-coverage caveats on Policy denials, Approval decisions, and Lifecycle hooks (especially why Oh-My-Pi and Antigravity CLI lack approval logs and which harnesses log sandbox policies); unified governance view across All projects by default"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 1,
+        "takeaway": "Portfolio quality overview does not surface compliance, leakage, policy denials, or audit coverage; Health and Themes look like the main places to investigate",
+        "biggest_gap": "No governance or telemetry-compliance status indicator on the landing page"
+      },
+      "utilities": {
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Pipeline",
+      "step_count": 5,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.2,
+          "min": 2,
+          "max": 3,
+          "n": 5
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.2,
+          "min": 1,
+          "max": 3,
+          "n": 5
+        },
+        "r3_task_fit": {
+          "mean": 2.4,
+          "min": 1,
+          "max": 3,
+          "n": 5
+        }
+      },
+      "whole_page_summary": {
+        "page": "Pipeline",
+        "url": "/pipeline?range=90",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Strong starting anchor for telemetry hygiene and audit-trail integrity \u2014 exposed 387.6K sanitization violations in 90d (74.6K home paths, 174.8K dropped keys, 138.2K long statuses), severe host-attribution gaps (Codex CLI 4.2%, Codex app-server 48.8%), Antigravity source parity mismatch, and 16.6% Claude Code hook parity",
+        "biggest_gap": "Sanitization audit is mislabeled \"(all-time)\" despite changing with 14d/90d range, lacks per-harness breakdown or secret-scanning clarity, and Inspect hygiene provides no deeper drill-down"
+      },
+      "utilities": {
+        "anchor": 3,
+        "helpful": 1,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Coverage grid",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.67,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.67,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Coverage grid",
+        "url": "/pipeline/coverage?range=90",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Best view for mapping audit-trail completeness per harness \u2014 clearly proved Quality-gate bypass covers all 6 harnesses, Lifecycle hook executions only actively cover Claude Code, and Policy refusals only cover Oh-My-Pi",
+        "biggest_gap": "Pipeline jargon (\"Explained stray\", \"Foreign\", \"Matched by stray rule\") is opaque to a compliance officer, and there is no obvious row for permission decisions or sandbox policy logs in the N/A summary"
+      },
+      "utilities": {
+        "anchor": 2,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Verification",
+      "step_count": 6,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.17,
+          "min": 1,
+          "max": 3,
+          "n": 6
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.17,
+          "min": 1,
+          "max": 3,
+          "n": 6
+        },
+        "r3_task_fit": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 6
+        }
+      },
+      "whole_page_summary": {
+        "page": "Verification",
+        "url": "/verification?range=90",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Core governance hub housing Gate bypasses (400 incl. subagents), Policy denials (72 groups, Oh-My-Pi only), Approval decisions (10 groups, missing Oh-My-Pi & Antigravity CLI), and Lifecycle hooks (Claude Code only), plus 90d daily guardrail trajectories",
+        "biggest_gap": "Gate bypasses table has mostly blank or generic commands (\"cat\", \"bun test\") with no bypass-rule reason; Policy denials, Approval decisions, and Lifecycle hooks lack inline harness-coverage warnings; and sandbox policy denials are not explicitly surfaced here"
+      },
+      "utilities": {
+        "anchor": 3,
+        "confusing": 1,
+        "helpful": 2
+      }
+    },
+    {
+      "page": "Tools",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Tools",
+        "url": "/tools?range=90",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Confirmed that sandbox-related failures live under Tools \u2192 Environment failures (\"Host & sandbox\", 1.0% rate, peak 4.7% Nov 5) rather than in Verification's Guardrails & audits",
+        "biggest_gap": "Sandbox policy denials are conflated with host environment failures and disconnected from the guardrail/policy audit tables"
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Coverage grid",
+      "area": "Lifecycle hook executions expanded route detail",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Plain-language explanation of \"Foreign\" rows and \"Matched by stray rule\", plus reconciliation between Oh-My-Pi having 0 own Lifecycle hook executions here yet 62.7% Hook-OTel parity on Pipeline"
+      ]
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (filtered to Not applicable)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Matrix alone does not state why a harness is N/A (architectural capability vs unconfigured telemetry) or whether permission decisions and sandbox policies are tracked under another signal name"
+      ]
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (page 1 of 4)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Unclear what \"Explained stray\" means on Oh-My-Pi Lifecycle hook executions without clicking, and need to see the rest of the 65 signals (especially approvals, permissions, and sandboxes)"
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Top summary & navigation",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No obvious compliance, security, sanitization, or audit-coverage entry point on Overview; unclear whether Health or Themes holds audit/policy data"
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Expanded summary details & 90d Health checks",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Contradictory \"(all-time)\" label on Sanitization audit when numbers clearly change with the 14d vs 90d selector; no explanation of whether Dropped keys or Status > 160 chars represent secrets/PII leakage or benign truncation"
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Health checks & Sanitization audit",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Sanitization audit is all-time only with no quarterly (90d) filter, no harness breakdown, no indication of whether secrets/credentials are scanned beyond Dropped keys/Status length/Home paths, and no drill-down to violating records; unclear what Dropped keys and Hook-OTel parity mean without hovering/clicking help"
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Ingest & hygiene summary card \u2192 Sanitization audit",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No drill-down from Inspect hygiene to unrouted row details, per-harness leakage counts, or violating telemetry examples"
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2192 Claude Code Hook-OTel parity detail",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Explanation of why Codex app-server, Codex CLI, Codex exec, and Antigravity CLI are N/A for hooks and which governance signals rely on hooks vs OpenTelemetry"
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Sanitization audit help popover",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Explicit list of forbidden keys, confirmation of whether secret/credential regex scanning exists, and reconciliation of the \"all-time\" label with the selected time window"
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Daily failure trajectories & Environment failures (Host & sandbox)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Unified compliance link between Host & sandbox denials and Verification Guardrails & audits, plus per-harness sandbox policy support clarity"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Daily trajectories & Guardrail activity",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Scope defaults to \"Code generation \u00b7 36 projects\" rather than All projects (unlike Pipeline), risking missed non-code-generation violations; summary card does not show raw bypass/denial counts when collapsed"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Abandoned red",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "No count badges on the sub-tabs (e.g., Gate bypasses, Policy denials, Approval decisions) so you must click each one to see volume or whether data exists"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Approval decisions",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Coverage note explaining why Oh-My-Pi and Antigravity CLI have no approval decisions, normalized decision labels (Accept/Reject vs Approved/Denied), tool/project breakdown, and session drill-downs for Reject/Denied rows"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Gate bypasses",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "confusing": 1
+      },
+      "missing": [
+        "Bypass reason/pattern column (e.g., which gate or flag was bypassed), non-blank command context, per-harness aggregate breakdown of all 400 calls (capped at latest 25), and export/filter controls"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Lifecycle hooks",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Inline harness-coverage caveat and link back to the 16.6% Claude Code Hook-OTel parity gap; no explanation of whether \"Blocks = 0\" means hooks are running in observe-only mode or never triggered a block"
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Policy denials",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "Explicit harness-coverage caveat (that 5 of 6 harnesses do not report policy refusals), policy/sandbox rule reason column, and session drill-down links"
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (filtered to Not applicable)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Health checks & Sanitization audit",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 2.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Abandoned red",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": true,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (page 1 of 4)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Expanded summary details & 90d Health checks",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 1.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2192 Claude Code Hook-OTel parity detail",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Daily trajectories & Guardrail activity",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Approval decisions",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Top summary & navigation",
+      "missing": "No obvious compliance, security, sanitization, or audit-coverage entry point on Overview; unclear whether Health or Themes holds audit/policy data"
+    },
+    {
+      "step": 2,
+      "page": "Pipeline",
+      "area": "Health checks & Sanitization audit",
+      "missing": "Sanitization audit is all-time only with no quarterly (90d) filter, no harness breakdown, no indication of whether secrets/credentials are scanned beyond Dropped keys/Status length/Home paths, and no drill-down to violating records; unclear what Dropped keys and Hook-OTel parity mean without hovering/clicking help"
+    },
+    {
+      "step": 3,
+      "page": "Pipeline",
+      "area": "Expanded summary details & 90d Health checks",
+      "missing": "Contradictory \"(all-time)\" label on Sanitization audit when numbers clearly change with the 14d vs 90d selector; no explanation of whether Dropped keys or Status > 160 chars represent secrets/PII leakage or benign truncation"
+    },
+    {
+      "step": 4,
+      "page": "Pipeline",
+      "area": "Ingest & hygiene summary card \u2192 Sanitization audit",
+      "missing": "No drill-down from Inspect hygiene to unrouted row details, per-harness leakage counts, or violating telemetry examples"
+    },
+    {
+      "step": 5,
+      "page": "Pipeline",
+      "area": "Sanitization audit help popover",
+      "missing": "Explicit list of forbidden keys, confirmation of whether secret/credential regex scanning exists, and reconciliation of the \"all-time\" label with the selected time window"
+    },
+    {
+      "step": 6,
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2192 Claude Code Hook-OTel parity detail",
+      "missing": "Explanation of why Codex app-server, Codex CLI, Codex exec, and Antigravity CLI are N/A for hooks and which governance signals rely on hooks vs OpenTelemetry"
+    },
+    {
+      "step": 7,
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (page 1 of 4)",
+      "missing": "Unclear what \"Explained stray\" means on Oh-My-Pi Lifecycle hook executions without clicking, and need to see the rest of the 65 signals (especially approvals, permissions, and sandboxes)"
+    },
+    {
+      "step": 8,
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (filtered to Not applicable)",
+      "missing": "Matrix alone does not state why a harness is N/A (architectural capability vs unconfigured telemetry) or whether permission decisions and sandbox policies are tracked under another signal name"
+    },
+    {
+      "step": 9,
+      "page": "Coverage grid",
+      "area": "Lifecycle hook executions expanded route detail",
+      "missing": "Plain-language explanation of \"Foreign\" rows and \"Matched by stray rule\", plus reconciliation between Oh-My-Pi having 0 own Lifecycle hook executions here yet 62.7% Hook-OTel parity on Pipeline"
+    },
+    {
+      "step": 10,
+      "page": "Verification",
+      "area": "Daily trajectories & Guardrail activity",
+      "missing": "Scope defaults to \"Code generation \u00b7 36 projects\" rather than All projects (unlike Pipeline), risking missed non-code-generation violations; summary card does not show raw bypass/denial counts when collapsed"
+    },
+    {
+      "step": 11,
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Abandoned red",
+      "missing": "No count badges on the sub-tabs (e.g., Gate bypasses, Policy denials, Approval decisions) so you must click each one to see volume or whether data exists"
+    },
+    {
+      "step": 12,
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Gate bypasses",
+      "missing": "Bypass reason/pattern column (e.g., which gate or flag was bypassed), non-blank command context, per-harness aggregate breakdown of all 400 calls (capped at latest 25), and export/filter controls"
+    },
+    {
+      "step": 13,
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Policy denials",
+      "missing": "Explicit harness-coverage caveat (that 5 of 6 harnesses do not report policy refusals), policy/sandbox rule reason column, and session drill-down links"
+    },
+    {
+      "step": 14,
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Approval decisions",
+      "missing": "Coverage note explaining why Oh-My-Pi and Antigravity CLI have no approval decisions, normalized decision labels (Accept/Reject vs Approved/Denied), tool/project breakdown, and session drill-downs for Reject/Denied rows"
+    },
+    {
+      "step": 15,
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Lifecycle hooks",
+      "missing": "Inline harness-coverage caveat and link back to the 16.6% Claude Code Hook-OTel parity gap; no explanation of whether \"Blocks = 0\" means hooks are running in observe-only mode or never triggered a block"
+    },
+    {
+      "step": 16,
+      "page": "Tools",
+      "area": "Daily failure trajectories & Environment failures (Host & sandbox)",
+      "missing": "Unified compliance link between Host & sandbox denials and Verification Guardrails & audits, plus per-harness sandbox policy support clarity"
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 3,
+      "page": "Pipeline",
+      "area": "Expanded summary details & 90d Health checks",
+      "r1": 2,
+      "r2": 1,
+      "r3": 3,
+      "utility": "anchor",
+      "observation": "Switching to 90d exposed major quarterly audit gaps: Host attribution drops sharply (Codex CLI 4.2%, Codex app-server 48.8%, Claude Code 66.4%, Oh-My-Pi 76.0%, Codex exec 85.1%, only Antigravity CLI 100%), Claude Code Hook-OTel parity falls to 16.6%, and Unrouted rows reach 1.3M (108 names); critically, Sanitization audit still says \"(all-time)\" and \"All-time total\" yet jumped from 11.6K/1.5M rows (14d) to 387.6K/5.7M rows (90d) \u2014 including 57.8K Home paths in Logs and 16.8K in Spans plus 173.5K Dropped keys and 138.2K Status > 160 chars"
+    },
+    {
+      "step": 12,
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Gate bypasses",
+      "r1": 1,
+      "r2": 1,
+      "r3": 2,
+      "utility": "confusing",
+      "observation": "Table shows \"Latest 25 of 400 gate bypass calls \u00b7 all tool calls incl. subagent\" (higher than the 323 on Daily trajectories because subagents are included) with Codex exec and Claude Code rows on agent-rails and oh-my-pi-config; however, 10 of 15 visible rows have a blank Command column and the other 5 show only generic commands (\"bun test\", \"cat\", \"sed\", \"grep\") with Outcome \"Succeeded\" and no explanation of which gate or bypass pattern triggered the flag"
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Themes",
+      "Glossary",
+      "Instruction",
+      "Models",
+      "Context",
+      "Friction",
+      "Cost"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Jev classifier"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Daily ingest"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Telemetry lookup"
+      },
+      {
+        "page": "Coverage grid",
+        "tab": "Harness summary"
+      },
+      {
+        "page": "Verification",
+        "tab": "Depth & adoption"
+      },
+      {
+        "page": "Tools",
+        "tab": "Error breakdown"
+      },
+      {
+        "page": "Tools",
+        "tab": "Tools & MCP"
+      },
+      {
+        "page": "Tools",
+        "tab": "Signatures & hosts"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Top summary & navigation",
+      "action": "land",
+      "intent": "Orient myself to start a quarterly compliance audit covering telemetry sanitization, gate bypasses, policy denials, and audit-trail completeness",
+      "observation": "Overview focuses on engineering quality themes (Assistant corrections, Cache cliffs, Environment failures, Portfolio map) with a 14d default window and a Code generation project filter; there is no visible security, compliance, sanitization, or policy signal here, though top nav offers Themes and Health (plus Open Health button) and left nav has Glossary",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "No obvious compliance, security, sanitization, or audit-coverage entry point on Overview; unclear whether Health or Themes holds audit/policy data",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/pipeline?range=14",
+      "page": "Pipeline",
+      "area": "Health checks & Sanitization audit",
+      "action": "navigate",
+      "intent": "Check telemetry pipeline integrity, sanitization violations, and harness audit-trail completeness",
+      "observation": "Found a Per-harness health matrix across 6 harnesses and an all-time Sanitization audit table showing 11.6K violations across 1.5M stored rows \u2014 Logs has 1.2% violations (8,085 Dropped keys, 39 Status > 160 chars, 333 Home paths) and Spans has 0.8% (3,137 Home paths), while Hook events and SigNoz hook logs are 0.0%; also spotted Hook-OTel parity alerts (58.0% Oh-My-Pi, 22.7% Claude Code, N/A for 4 harnesses) and Antigravity CLI Source parity Differs",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Sanitization audit is all-time only with no quarterly (90d) filter, no harness breakdown, no indication of whether secrets/credentials are scanned beyond Dropped keys/Status length/Home paths, and no drill-down to violating records; unclear what Dropped keys and Hook-OTel parity mean without hovering/clicking help",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Health checks",
+        "Jev classifier",
+        "Daily ingest",
+        "Telemetry lookup"
+      ],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/pipeline?range=90",
+      "page": "Pipeline",
+      "area": "Expanded summary details & 90d Health checks",
+      "action": "filter",
+      "intent": "Switch to the 90d quarterly window and expand summary details to review quarterly sanitization, attribution, and parity metrics",
+      "observation": "Switching to 90d exposed major quarterly audit gaps: Host attribution drops sharply (Codex CLI 4.2%, Codex app-server 48.8%, Claude Code 66.4%, Oh-My-Pi 76.0%, Codex exec 85.1%, only Antigravity CLI 100%), Claude Code Hook-OTel parity falls to 16.6%, and Unrouted rows reach 1.3M (108 names); critically, Sanitization audit still says \"(all-time)\" and \"All-time total\" yet jumped from 11.6K/1.5M rows (14d) to 387.6K/5.7M rows (90d) \u2014 including 57.8K Home paths in Logs and 16.8K in Spans plus 173.5K Dropped keys and 138.2K Status > 160 chars",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Contradictory \"(all-time)\" label on Sanitization audit when numbers clearly change with the 14d vs 90d selector; no explanation of whether Dropped keys or Status > 160 chars represent secrets/PII leakage or benign truncation",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/pipeline?range=90",
+      "page": "Pipeline",
+      "area": "Ingest & hygiene summary card \u2192 Sanitization audit",
+      "action": "click",
+      "intent": "Follow the \"Inspect hygiene \u2192\" link expecting a deeper breakdown of the 387.6K hygiene violations or unrouted rows",
+      "observation": "Clicking \"Inspect hygiene \u2192\" only scrolled down to the Sanitization audit table already visible on the same Health checks tab; it revealed no additional breakdown of unrouted rows, offending harnesses, or violation samples",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "No drill-down from Inspect hygiene to unrouted row details, per-harness leakage counts, or violating telemetry examples",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/pipeline?range=90",
+      "page": "Pipeline",
+      "area": "Sanitization audit help popover",
+      "action": "click",
+      "intent": "Read the \"How to read\" help popover on Sanitization audit to understand what violation categories mean and whether secrets/credentials are audited",
+      "observation": "Popover states it audits \"all-time stored tables for dropped forbidden keys, status strings exceeding 160 characters, or unsanitized home-directory paths\"; this confirms unsanitized home-directory paths are tracked (57.8K in Logs, 16.8K in Spans in 90d) but leaves \"dropped forbidden keys\" ambiguous (which keys are forbidden? are secrets/tokens/PII scanned?) and repeats the misleading \"all-time\" wording despite values changing with the 14d vs 90d filter",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Explicit list of forbidden keys, confirmation of whether secret/credential regex scanning exists, and reconciliation of the \"all-time\" label with the selected time window",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/pipeline?range=90",
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2192 Claude Code Hook-OTel parity detail",
+      "action": "click",
+      "intent": "Inspect exact counts behind the 16.6% Claude Code Hook-OTel parity alert to assess audit-trail completeness",
+      "observation": "Inline detail panel shows Claude Code had 2,884 OpenTelemetry sessions and 2,973 eligible sessions in 90d, but only 584 Hook sessions and 495 matched (16.6% vs >=90% aligned threshold) \u2014 revealing that over 80% of Claude Code sessions lack paired hook coverage; still does not explain why 4 other harnesses show N/A or which audit events depend on hooks",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Explanation of why Codex app-server, Codex CLI, Codex exec, and Antigravity CLI are N/A for hooks and which governance signals rely on hooks vs OpenTelemetry",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/pipeline/coverage?range=90",
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (page 1 of 4)",
+      "action": "navigate",
+      "intent": "Identify which audit-relevant signals (hooks, policy refusals, permissions, sandboxes, gate bypasses) are captured vs missing across all 6 harnesses",
+      "observation": "Matrix clearly maps signals to views and harnesses: Quality-gate bypass (Verification) is Healthy across all 6 harnesses; Lifecycle hook executions (Verification) is Healthy on Claude Code, \"Explained stray\" on Oh-My-Pi, and Not applicable on all 3 Codex harnesses plus Antigravity CLI; Policy refusals (Verification) is ONLY Healthy on Oh-My-Pi and Not applicable on the other 5 harnesses; also shows 65 total signals across 4 pages with search and state filters",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Unclear what \"Explained stray\" means on Oh-My-Pi Lifecycle hook executions without clicking, and need to see the rest of the 65 signals (especially approvals, permissions, and sandboxes)",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Coverage matrix",
+        "Harness summary"
+      ],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/pipeline/coverage?range=90&bucket_class=code_generation&state=not+applicable",
+      "page": "Coverage grid",
+      "area": "Signal by harness coverage matrix (filtered to Not applicable)",
+      "action": "filter",
+      "intent": "Surface all Not applicable cells across the full 65-signal registry to map audit-trail blind spots per harness",
+      "observation": "Filtering to Not applicable isolated all 21 N/A cells across 11 signals: Policy refusals is supported ONLY on Oh-My-Pi (N/A on all 5 other harnesses); Lifecycle hook executions is Healthy on Claude Code, Explained stray on Oh-My-Pi, and N/A on Codex app-server, Codex CLI, Codex exec, and Antigravity CLI; Sidecar LLM judges is Healthy on Oh-My-Pi, No events on Claude Code, and N/A on the other 4; and 8 interactive correction/friction signals are N/A only on Codex exec \u2014 note that neither permission decisions nor sandbox denials appeared as separate N/A signals",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Matrix alone does not state why a harness is N/A (architectural capability vs unconfigured telemetry) or whether permission decisions and sandbox policies are tracked under another signal name",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/pipeline/coverage?range=90&state=not+applicable",
+      "page": "Coverage grid",
+      "area": "Lifecycle hook executions expanded route detail",
+      "action": "expand",
+      "intent": "Understand what \"Explained stray\" and \"Not applicable\" mean on Lifecycle hook executions across harnesses",
+      "observation": "Expanding the row confirms Claude Code is the only harness with an active lifecycle hook route (270.9K rows: hook name, duration, blocking/error counts, injected context size) while Codex app-server, Codex CLI, Codex exec, and Antigravity CLI state \"Signal not emitted\"; however, Oh-My-Pi shows \"0 Own rows, 45 Foreign, Matched by stray rule\", which is unexplained jargon and seems inconsistent with Pipeline's 62.7% Oh-My-Pi Hook-OTel parity",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Plain-language explanation of \"Foreign\" rows and \"Matched by stray rule\", plus reconciliation between Oh-My-Pi having 0 own Lifecycle hook executions here yet 62.7% Hook-OTel parity on Pipeline",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/verification?range=90",
+      "page": "Verification",
+      "area": "Daily trajectories & Guardrail activity",
+      "action": "navigate",
+      "intent": "Check quarterly gate bypasses, policy denials, and guardrail activity under Themes \u2192 Verification",
+      "observation": "Found a dedicated \"Guardrails & audits\" tab plus daily guardrail activity showing 323 gate bypass calls and 1,389 policy denials (1,712 total guardrail events, peaking at 435 on Nov 6) over 90d within the active \"Code generation \u00b7 36 projects\" filter; note that the Guardrails KPI card badges Gate bypasses as \"Stable\" without showing the raw 323 count unless expanded",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Scope defaults to \"Code generation \u00b7 36 projects\" rather than All projects (unlike Pipeline), risking missed non-code-generation violations; summary card does not show raw bypass/denial counts when collapsed",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Depth & adoption",
+        "Guardrails & audits"
+      ],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/verification?range=90&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Abandoned red",
+      "action": "click",
+      "intent": "Open Guardrails & audits tab to review compliance audit tables for gate bypasses, policy denials, lifecycle hooks, and approval decisions",
+      "observation": "Guardrails and audit tables reveals six directly relevant audit sub-tabs: Abandoned red (default, 18 sessions with inspectable session IDs), Gate bypasses, Policy denials, Verification kinds, Lifecycle hooks, and Approval decisions \u2014 finally surfacing the approval/permission audit area that was invisible from Overview and Coverage grid",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "No count badges on the sub-tabs (e.g., Gate bypasses, Policy denials, Approval decisions) so you must click each one to see volume or whether data exists",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/verification?range=90&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Gate bypasses",
+      "action": "click",
+      "intent": "Audit the gate bypass events to see which harnesses, projects, and commands bypassed gates",
+      "observation": "Table shows \"Latest 25 of 400 gate bypass calls \u00b7 all tool calls incl. subagent\" (higher than the 323 on Daily trajectories because subagents are included) with Codex exec and Claude Code rows on agent-rails and oh-my-pi-config; however, 10 of 15 visible rows have a blank Command column and the other 5 show only generic commands (\"bun test\", \"cat\", \"sed\", \"grep\") with Outcome \"Succeeded\" and no explanation of which gate or bypass pattern triggered the flag",
+      "r1_comprehension": 1,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 2,
+      "utility": "confusing",
+      "missing": "Bypass reason/pattern column (e.g., which gate or flag was bypassed), non-blank command context, per-harness aggregate breakdown of all 400 calls (capped at latest 25), and export/filter controls",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/verification?range=90&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Policy denials",
+      "action": "click",
+      "intent": "Audit policy and sandbox denials across harnesses, tools, and projects",
+      "observation": "Table shows \"Latest 30 of 72 policy denial groups \u00b7 all tool calls incl. subagent/unattributed\", with every visible row belonging exclusively to Oh-My-Pi (e.g., Shell bash on oh-my-pi-config: 176 denials across 97 tasks; Content search on scout: 154; game-system: 115; File write on oh-my-pi-config: 64); there is no in-table coverage caveat noting that the other 5 harnesses do not emit policy refusals, no denial reason/policy rule column, and no session drill-down links",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Explicit harness-coverage caveat (that 5 of 6 harnesses do not report policy refusals), policy/sandbox rule reason column, and session drill-down links",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/verification?range=90&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Approval decisions",
+      "action": "click",
+      "intent": "Audit permission and approval decisions across harnesses to verify human/policy oversight and identify missing approval logs",
+      "observation": "Shows 10 approval decision groups: Claude Code (102.9K Accept/Config, 116 Accept/User temporary, 112 Reject/Config, 11 Reject/User reject, 1 Reject/Hook), Codex exec (12.6K Approved/Config), Codex app-server (2,168 Approved/Config, 219 Approved/Automated reviewer, 1 Denied/Automated reviewer), and Codex CLI (2,057 Approved/Config); Oh-My-Pi and Antigravity CLI are completely absent with no explanation of whether they lack approval-decision telemetry or had zero events, and there is no tool, project, or session drill-down for the rejections/denials",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Coverage note explaining why Oh-My-Pi and Antigravity CLI have no approval decisions, normalized decision labels (Accept/Reject vs Approved/Denied), tool/project breakdown, and session drill-downs for Reject/Denied rows",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/verification?range=90&tab=guardrails",
+      "page": "Verification",
+      "area": "Guardrails & audits \u2192 Lifecycle hooks",
+      "action": "click",
+      "intent": "Inspect lifecycle hook executions, blocks, errors, and cancellations across harnesses",
+      "observation": "Shows \"Latest 50 of 82 lifecycle hooks\" exclusively from Claude Code (e.g., PreToolUse:Bash 88.9K calls / 0 blocks / 3 errors / 10 cancels; Stop 2,371 calls / 0 blocks / 2 errors / 35 cancels; PostToolUseFailure:Bash 1,787 calls); there is no inline caveat noting that 4 harnesses do not emit lifecycle hooks or warning that Claude Code only achieves 16.6% Hook-OTel session parity over 90d",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Inline harness-coverage caveat and link back to the 16.6% Claude Code Hook-OTel parity gap; no explanation of whether \"Blocks = 0\" means hooks are running in observe-only mode or never triggered a block",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/tools?range=90",
+      "page": "Tools",
+      "area": "Daily failure trajectories & Environment failures (Host & sandbox)",
+      "action": "navigate",
+      "intent": "Check whether sandbox policy denials or permission errors surface under Tools \u2192 Environment failures",
+      "observation": "Found \"Host & sandbox\" under Environment failures (1.0% rate over 90d, peaking at 4.7% on Nov 5 \u2014 right beside the Nov 6 Policy denials spike on Verification), with an Error breakdown tab available; however, sandbox denials are split off from Verification \u2192 Guardrails & audits, lumped with generic host failures, and still do not clarify which harnesses enforce or log sandbox policies",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Unified compliance link between Host & sandbox denials and Verification Guardrails & audits, plus per-harness sandbox policy support clarity",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trends",
+        "Error breakdown",
+        "Tools & MCP",
+        "Signatures & hosts"
+      ],
+      "screenshot": "captures/2026-12-10-002/tariq-r2/step-16.png"
+    }
+  ]
+}

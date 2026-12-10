@@ -1,0 +1,1567 @@
+{
+  "schema_version": 1,
+  "persona": "omar",
+  "run_id": "r3",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/1ccaa22b-35fd-47e1-8b08-770207fb2723/.system_generated/logs/transcript_full.jsonl",
+  "step_count": 16,
+  "pages_visited": 8,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.56,
+      "min": 2,
+      "max": 3,
+      "n": 16
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.31,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    },
+    "r3_task_fit": {
+      "mean": 2.5,
+      "min": 1,
+      "max": 3,
+      "n": 16
+    }
+  },
+  "verdict": {
+    "persona_id": "omar",
+    "task_outcome": "partial",
+    "summary": "Strong pipeline transparency (Health & Coverage grid) lets me separate real differences from measurement gaps, but the product lacks a native side-by-side harness comparison view and hides key migration controls and caveats across disconnected pages.",
+    "top_anchors": [],
+    "unused_or_skipped": [],
+    "top_missing": []
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 6,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.17,
+          "min": 2,
+          "max": 3,
+          "n": 6
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 6
+        },
+        "r3_task_fit": {
+          "mean": 2.33,
+          "min": 1,
+          "max": 3,
+          "n": 6
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "/overview",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "anchor": 3,
+        "helpful": 2,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Verification",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Verification",
+        "url": "/verification?range=14&bucket_class=code_generation",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Pipeline",
+      "step_count": 2,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.5,
+          "min": 2,
+          "max": 3,
+          "n": 2
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 2
+        }
+      },
+      "whole_page_summary": {
+        "page": "Pipeline",
+        "url": "/pipeline?range=14&bucket_class=code_generation",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "anchor": 2
+      }
+    },
+    {
+      "page": "Coverage grid",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Coverage grid",
+        "url": "/pipeline/coverage?range=14&bucket_class=code_generation",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "anchor": 3
+      }
+    },
+    {
+      "page": "Tools",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Tools",
+        "url": "/tools?range=14&bucket_class=code_generation",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Models",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Models",
+        "url": "/models?range=14&bucket_class=code_generation",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Context",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Context",
+        "url": "/context?range=14&bucket_class=code_generation",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "anchor": 1
+      }
+    },
+    {
+      "page": "Friction",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Friction",
+        "url": "/friction?range=14&bucket_class=code_generation",
+        "r1_comprehension": null,
+        "r2_signal_vs_confusion": null,
+        "r3_task_fit": null,
+        "takeaway": "",
+        "biggest_gap": null
+      },
+      "utilities": {
+        "helpful": 1
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Context",
+      "area": "Daily trajectories (cache efficiency, token volume, compactions)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Does not explain which specific harnesses omit cache-write telemetry or explicit compaction events (despite the sharp Dec 4 regime change matching shifts seen on Verification and Models), and still lacks a side-by-side harness comparison."
+      ]
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Coverage matrix (default non-healthy first)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Capture routes (OTel vs hooks vs local logs) aren't visible until rows are expanded, and N/A / unemitted signals are spread across 4 pages unless explicitly filtered by state."
+      ]
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Coverage matrix \u2014 filtered to \"Not applicable\" + expanded \"Interrupted tasks\" capture routes",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Capture routes don't warn inline when a route relies on hooks that currently have a Hook-OTel parity gap (I had to mentally cross-reference Claude Code's 22.8% parity from Pipeline to realize Activity hook signals under-sample Claude Code)."
+      ]
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Harness summary tab",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Does not distinguish whether \"Not applicable\" means the harness genuinely lacks that product feature (e.g., interactive interrupts in headless codex exec) vs. telemetry omission (unemitted signal like cache writes or exit codes) without drilling into individual signals."
+      ]
+    },
+    {
+      "page": "Friction",
+      "area": "Trends & signals (corrections, interrupts & steers, silent walk-aways)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No per-harness comparison on Friction, no explanation of why labelled prompts disappeared on Dec 6\u20138, and no indicator of which harnesses emit steers vs. interrupts."
+      ]
+    },
+    {
+      "page": "Models",
+      "area": "Daily reliability & task volume",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No harness-level comparison or split on Models; abrupt drop in reasoning tokens after Dec 4 lacks harness attribution context."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Antigravity CLI (14d Calendar)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Top summary cards label \"Low history\" harnesses as \"Stable \u2014 All themes stable\"; positive Verification rate (% verified) is omitted from Failure trends; still requires switching harnesses one by one instead of comparing side by side."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Active days)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Top cost driver card appears not to recompute for Active window mode (causing a visible mismatch with the updated table/cards); filter button text hides the active window mode behind a numeric badge (\"2\"); chart legend still reads \"Prior 42d avg\" instead of \"Prior 42 active d\"."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Calendar)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Still requires manual tab/filter switching and note-taking to compare 3+ harnesses; no inline warning of Oh-My-Pi's 58.0% Hook-OTel parity gap."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Filter popover (\"Code generation \u00b7 36 projects\")",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "The filter trigger label (\"Code generation \u00b7 36 projects\") hides the existence of both Harness and Window mode controls; there is still no visible side-by-side harness comparison view from Overview."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Initial landing (Portfolio map & summary strip)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 1.0,
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "neutral": 1
+      },
+      "missing": [
+        "No obvious entry point or navigation cue to compare harnesses (Claude Code, Codex, Antigravity CLI, Oh-My-Pi) or switch between calendar and active window modes."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Summary details & Portfolio map filtered to Claude Code (14d Calendar)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No harness-level summary table showing all 6 theme metrics (verification, tool failure, cache cliffs, corrections, instructions, spend) together when filtered to a single harness; also no inline reminder of Claude Code's 22.8% Hook-OTel parity gap."
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Health checks \u2014 Per-harness health matrix",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "Why partial Coverage cell counts like 59/62 and 52/54 receive green checkmarks instead of warnings, and what the 22.8% / 58.0% Hook-OTel parity gaps concretely mean for dashboard metrics before clicking in."
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2014 Claude Code Hook-OTel parity detail",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "A direct link or note naming which dashboard metrics/themes depend on hook sessions (so I immediately know what that 22.8% gap invalidates)."
+      ]
+    },
+    {
+      "page": "Tools",
+      "area": "Daily trends (aggregate across harnesses)",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No side-by-side harness comparison tab or breakdown on Tools; also unclear whether \"Explicit tool failure rate\" differs in definition/completeness across harnesses (e.g., exit code telemetry)."
+      ]
+    },
+    {
+      "page": "Verification",
+      "area": "Themes navigation & Daily trajectories",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 2,
+          "max": 2,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "helpful": 1
+      },
+      "missing": [
+        "No harness breakdown on the Verification trajectories view, and no note explaining why guardrail events disappear after Dec 3 (behavior vs. harness/telemetry gap)."
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Context",
+      "area": "Daily trajectories (cache efficiency, token volume, compactions)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Coverage matrix (default non-healthy first)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Coverage matrix \u2014 filtered to \"Not applicable\" + expanded \"Interrupted tasks\" capture routes",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Harness summary tab",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Antigravity CLI (14d Calendar)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Active days)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 1.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Calendar)",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Health checks \u2014 Per-harness health matrix",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.0,
+      "r2_mean": 2.0,
+      "r3_mean": 3.0
+    },
+    {
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2014 Claude Code Hook-OTel parity detail",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Initial landing (Portfolio map & summary strip)",
+      "missing": "No obvious entry point or navigation cue to compare harnesses (Claude Code, Codex, Antigravity CLI, Oh-My-Pi) or switch between calendar and active window modes."
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Filter popover (\"Code generation \u00b7 36 projects\")",
+      "missing": "The filter trigger label (\"Code generation \u00b7 36 projects\") hides the existence of both Harness and Window mode controls; there is still no visible side-by-side harness comparison view from Overview."
+    },
+    {
+      "step": 3,
+      "page": "Verification",
+      "area": "Themes navigation & Daily trajectories",
+      "missing": "No harness breakdown on the Verification trajectories view, and no note explaining why guardrail events disappear after Dec 3 (behavior vs. harness/telemetry gap)."
+    },
+    {
+      "step": 4,
+      "page": "Pipeline",
+      "area": "Health checks \u2014 Per-harness health matrix",
+      "missing": "Why partial Coverage cell counts like 59/62 and 52/54 receive green checkmarks instead of warnings, and what the 22.8% / 58.0% Hook-OTel parity gaps concretely mean for dashboard metrics before clicking in."
+    },
+    {
+      "step": 5,
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2014 Claude Code Hook-OTel parity detail",
+      "missing": "A direct link or note naming which dashboard metrics/themes depend on hook sessions (so I immediately know what that 22.8% gap invalidates)."
+    },
+    {
+      "step": 6,
+      "page": "Coverage grid",
+      "area": "Coverage matrix (default non-healthy first)",
+      "missing": "Capture routes (OTel vs hooks vs local logs) aren't visible until rows are expanded, and N/A / unemitted signals are spread across 4 pages unless explicitly filtered by state."
+    },
+    {
+      "step": 7,
+      "page": "Coverage grid",
+      "area": "Harness summary tab",
+      "missing": "Does not distinguish whether \"Not applicable\" means the harness genuinely lacks that product feature (e.g., interactive interrupts in headless codex exec) vs. telemetry omission (unemitted signal like cache writes or exit codes) without drilling into individual signals."
+    },
+    {
+      "step": 8,
+      "page": "Coverage grid",
+      "area": "Coverage matrix \u2014 filtered to \"Not applicable\" + expanded \"Interrupted tasks\" capture routes",
+      "missing": "Capture routes don't warn inline when a route relies on hooks that currently have a Hook-OTel parity gap (I had to mentally cross-reference Claude Code's 22.8% parity from Pipeline to realize Activity hook signals under-sample Claude Code)."
+    },
+    {
+      "step": 9,
+      "page": "Tools",
+      "area": "Daily trends (aggregate across harnesses)",
+      "missing": "No side-by-side harness comparison tab or breakdown on Tools; also unclear whether \"Explicit tool failure rate\" differs in definition/completeness across harnesses (e.g., exit code telemetry)."
+    },
+    {
+      "step": 10,
+      "page": "Models",
+      "area": "Daily reliability & task volume",
+      "missing": "No harness-level comparison or split on Models; abrupt drop in reasoning tokens after Dec 4 lacks harness attribution context."
+    },
+    {
+      "step": 11,
+      "page": "Context",
+      "area": "Daily trajectories (cache efficiency, token volume, compactions)",
+      "missing": "Does not explain which specific harnesses omit cache-write telemetry or explicit compaction events (despite the sharp Dec 4 regime change matching shifts seen on Verification and Models), and still lacks a side-by-side harness comparison."
+    },
+    {
+      "step": 12,
+      "page": "Friction",
+      "area": "Trends & signals (corrections, interrupts & steers, silent walk-aways)",
+      "missing": "No per-harness comparison on Friction, no explanation of why labelled prompts disappeared on Dec 6\u20138, and no indicator of which harnesses emit steers vs. interrupts."
+    },
+    {
+      "step": 13,
+      "page": "Overview",
+      "area": "Summary details & Portfolio map filtered to Claude Code (14d Calendar)",
+      "missing": "No harness-level summary table showing all 6 theme metrics (verification, tool failure, cache cliffs, corrections, instructions, spend) together when filtered to a single harness; also no inline reminder of Claude Code's 22.8% Hook-OTel parity gap."
+    },
+    {
+      "step": 14,
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Antigravity CLI (14d Calendar)",
+      "missing": "Top summary cards label \"Low history\" harnesses as \"Stable \u2014 All themes stable\"; positive Verification rate (% verified) is omitted from Failure trends; still requires switching harnesses one by one instead of comparing side by side."
+    },
+    {
+      "step": 15,
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Calendar)",
+      "missing": "Still requires manual tab/filter switching and note-taking to compare 3+ harnesses; no inline warning of Oh-My-Pi's 58.0% Hook-OTel parity gap."
+    },
+    {
+      "step": 16,
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Active days)",
+      "missing": "Top cost driver card appears not to recompute for Active window mode (causing a visible mismatch with the updated table/cards); filter button text hides the active window mode behind a numeric badge (\"2\"); chart legend still reads \"Prior 42d avg\" instead of \"Prior 42 active d\"."
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 16,
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Active days)",
+      "r1": 2,
+      "r2": 1,
+      "r3": 3,
+      "utility": "anchor",
+      "observation": "Switching Window mode to Active days dramatically expands Oh-My-Pi's sample: 139 \u2192 285 tasks, 4,560 \u2192 10.8K calls, 92 \u2192 143 prompts, 555.9M \u2192 1.4B tokens, 10 \u2192 65 delegated tasks. Several signals flip or narrow: Ignored instructions shifts from +0.4 pp (2.2%) to -0.9 pp (1.4%), Abandoned red checks shifts from -0.8 pp (0.7%) to +0.1 pp (1.1%), and Cache cliffs replication gap shrinks from 50.2 pp to 23.3 pp. Header updates to \"Baseline: 14 active d vs. prior 42 active d\" and column to \"14 active d vs 42 active d\". However, two bugs/caveats stand out: (1) the \"Top cost driver: Cache cliffs\" card stays frozen at 353M tokens / 27 tasks affected (identical to Calendar mode even though total tokens more than doubled to 1.4B!), and (2) the filter button only increments its count badge (\"oh-my-pi 2\") without displaying \"Active days\" in the pill label."
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Glossary",
+      "Instruction",
+      "Cost"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Verification",
+        "tab": "Depth & adoption"
+      },
+      {
+        "page": "Verification",
+        "tab": "Guardrails & audits"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Jev classifier"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Daily ingest"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Telemetry lookup"
+      },
+      {
+        "page": "Tools",
+        "tab": "Error breakdown"
+      },
+      {
+        "page": "Tools",
+        "tab": "Tools & MCP"
+      },
+      {
+        "page": "Tools",
+        "tab": "Signatures & hosts"
+      },
+      {
+        "page": "Models",
+        "tab": "Model & effort mix"
+      },
+      {
+        "page": "Models",
+        "tab": "Provider & latency"
+      },
+      {
+        "page": "Models",
+        "tab": "Delegation & probes"
+      },
+      {
+        "page": "Context",
+        "tab": "Models & cache mix"
+      },
+      {
+        "page": "Context",
+        "tab": "Uncached sessions"
+      },
+      {
+        "page": "Friction",
+        "tab": "Attribution & regimes"
+      },
+      {
+        "page": "Friction",
+        "tab": "Handoffs & tasks"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Initial landing (Portfolio map & summary strip)",
+      "action": "land",
+      "intent": "Orient myself to the dashboard and find where to compare Claude Code, Antigravity CLI, Codex, and Oh-My-Pi head-to-head and check window modes.",
+      "observation": "Overview is organized entirely around projects (\"Code generation \u00b7 36 projects\", Portfolio map scatter plot, Project vs median radar). Top nav shows Overview, Themes, Health; left nav shows Summary, Glossary; date bar shows 7d/14d/30d/90d/180d. There is no visible harness comparison view, harness breakdown, or calendar-vs-active window toggle on landing.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "No obvious entry point or navigation cue to compare harnesses (Claude Code, Codex, Antigravity CLI, Oh-My-Pi) or switch between calendar and active window modes.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-01.png"
+    },
+    {
+      "step": 2,
+      "url": "/overview",
+      "page": "Overview",
+      "area": "Filter popover (\"Code generation \u00b7 36 projects\")",
+      "action": "expand",
+      "intent": "Check whether harness filtering or calendar-vs-active window mode controls are hidden inside the filter menu.",
+      "observation": "Clicking \"Code generation \u00b7 36 projects \u25be\" opens a filter popover containing Time range (Last 14 days), Window mode (Calendar days), Harness (All harnesses), Category (Code generation), Unattributed (Excluded), and Project (All projects (36)). None of the button text indicated that Harness or Window mode lived inside this popover. Notice dotted underlines under labels like \"Window mode\" and \"Harness\" suggesting hover tooltips.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "The filter trigger label (\"Code generation \u00b7 36 projects\") hides the existence of both Harness and Window mode controls; there is still no visible side-by-side harness comparison view from Overview.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-02.png"
+    },
+    {
+      "step": 3,
+      "url": "/verification?range=14&bucket_class=code_generation",
+      "page": "Verification",
+      "area": "Themes navigation & Daily trajectories",
+      "action": "navigate",
+      "intent": "See what pages live under Themes and check if verification metrics can be compared across harnesses.",
+      "observation": "Themes sidebar lists Verification, Instruction, Tools, Models, Context, Friction, and Cost \u2014 no dedicated Harnesses comparison page here. Verification shows aggregated daily rates across all harnesses (Verified after edit 47.1%, Post-edit VCS diff 8.2%, Abandoned red checks 0.2%), with a helpful \"\u25c7 Low sample (< 20)\" marker legend. Notably, Daily guardrail events drop to zero after Dec 3 with no inline explanation of whether that reflects behavior or a telemetry change.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "No harness breakdown on the Verification trajectories view, and no note explaining why guardrail events disappear after Dec 3 (behavior vs. harness/telemetry gap).",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Depth & adoption",
+        "Guardrails & audits"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-03.png"
+    },
+    {
+      "step": 4,
+      "url": "/pipeline?range=14&bucket_class=code_generation",
+      "page": "Pipeline",
+      "area": "Health checks \u2014 Per-harness health matrix",
+      "action": "navigate",
+      "intent": "Assess pipeline health, data completeness, and telemetry parity across all harnesses.",
+      "observation": "The Per-harness health matrix lists 6 harness columns (Oh-My-Pi, Codex app-server, Codex CLI, Codex exec, Claude Code, Antigravity CLI) with Coverage cells, Source parity (7d), Fact lag (24h), Host attribution, and Hook-OTel parity. Two major red/orange flags stand out immediately: Hook-OTel parity is 22.8% for Claude Code and 58.0% for Oh-My-Pi (while Codex variants and Antigravity CLI show N/A), and Codex CLI shows Idle on 7d source parity and 24h fact lag. Also, summary cards flag \"Inspect\" on Scheduled refresh and \"Hygiene alert\" on Window ingest, while Coverage cells show green checkmarks even when not 100% (e.g. 59/62, 52/54, 63/64) without explaining why partial ratios are still green.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Why partial Coverage cell counts like 59/62 and 52/54 receive green checkmarks instead of warnings, and what the 22.8% / 58.0% Hook-OTel parity gaps concretely mean for dashboard metrics before clicking in.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Health checks",
+        "Jev classifier",
+        "Daily ingest",
+        "Telemetry lookup"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-04.png"
+    },
+    {
+      "step": 5,
+      "url": "/pipeline?range=14&bucket_class=code_generation",
+      "page": "Pipeline",
+      "area": "Per-harness health matrix \u2014 Claude Code Hook-OTel parity detail",
+      "action": "click",
+      "intent": "Understand what the 22.8% Hook-OTel parity warning for Claude Code actually means in session counts and data trustworthiness.",
+      "observation": "Clicking the !22.8% cell reveals a clean inline detail panel: \"Claude Code \u00b7 Hook vs OpenTelemetry session parity \u2014 Matched / eligible sessions (>= 90% aligned, < 90% gap).\" Hook sessions = 100, OpenTelemetry sessions = 417, Eligible sessions = 421, Matched / parity = 96 (22.8%). This tells me roughly three-quarters of Claude Code sessions lack hook capture, though it does not yet tell me which dashboard themes depend on hooks vs. OTel.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "A direct link or note naming which dashboard metrics/themes depend on hook sessions (so I immediately know what that 22.8% gap invalidates).",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Health checks",
+        "Jev classifier",
+        "Daily ingest",
+        "Telemetry lookup"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-05.png"
+    },
+    {
+      "step": 6,
+      "url": "/pipeline/coverage?range=14&bucket_class=code_generation",
+      "page": "Coverage grid",
+      "area": "Coverage matrix (default non-healthy first)",
+      "action": "navigate",
+      "intent": "Identify which telemetry signals are healthy, have zero events, or are not applicable across each harness.",
+      "observation": "The 65-signal coverage matrix immediately sorts non-healthy cells to the top and clearly distinguishes Healthy (green check), No events (dashed circle), and Not applicable (dot). Right on page 1 of 4, I see concrete cross-harness asymmetries: Codex app-server and Codex exec have no Delegation events; Codex app-server/CLI have no Interrupted tasks (N/A for Codex exec); Lifecycle hook executions only apply to Claude Code; Policy refusals only apply to Oh-My-Pi; Sidecar LLM judges only apply to Oh-My-Pi and Claude Code (no events for Claude Code). However, page 1 only shows 20 of 65 signals, and N/A signals are mixed across pages unless filtered.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Capture routes (OTel vs hooks vs local logs) aren't visible until rows are expanded, and N/A / unemitted signals are spread across 4 pages unless explicitly filtered by state.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Coverage matrix",
+        "Harness summary"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-06.png"
+    },
+    {
+      "step": 7,
+      "url": "/pipeline/coverage?range=14&bucket_class=code_generation",
+      "page": "Coverage grid",
+      "area": "Harness summary tab",
+      "action": "click",
+      "intent": "Compare overall telemetry coverage, unemitted/N/A counts, and unexplained gaps across all harnesses in one view.",
+      "observation": "Harness summary gives a crisp side-by-side table across all 6 harness variants: Oh-My-Pi (64/64, 1 N/A), Antigravity CLI (62/62, 3 N/A), Claude Code (63/64, 1 no-events, 1 N/A), Codex CLI (61/62, 1 no-events, 3 N/A), Codex exec (52/54, 2 no-events, 11 N/A), Codex app-server (59/62, 3 no-events, 3 N/A), all with 0 unexplained gaps. This finally clarifies why Pipeline showed green checkmarks on partial ratios (zero unexplained cells; the missing ones are just 0-event signals in the 14d window).",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Does not distinguish whether \"Not applicable\" means the harness genuinely lacks that product feature (e.g., interactive interrupts in headless codex exec) vs. telemetry omission (unemitted signal like cache writes or exit codes) without drilling into individual signals.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Coverage matrix",
+        "Harness summary"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-07.png"
+    },
+    {
+      "step": 8,
+      "url": "/pipeline/coverage?range=14&bucket_class=code_generation&state=not+applicable",
+      "page": "Coverage grid",
+      "area": "Coverage matrix \u2014 filtered to \"Not applicable\" + expanded \"Interrupted tasks\" capture routes",
+      "action": "filter",
+      "intent": "See every unemitted / N/A signal across harnesses and inspect the actual capture routes behind them.",
+      "observation": "Filtering by \"Not applicable\" narrows the 65 signals down to all 11 signals with N/A cells (22 cells total): Codex exec omits all 8 interactive follow-up/interruption signals (e.g., Interrupted tasks, Corrected by next prompt, Ignored instruction corrections, Frustrated follow-ups), Lifecycle hook executions only exist on Claude Code, Policy refusals only exist on Oh-My-Pi, and Sidecar LLM judges only apply to Oh-My-Pi and Claude Code (0 events on Claude Code). Expanding \"Interrupted tasks\" reveals exact capture routes and own-row counts: Oh-My-Pi (749 rows) and Antigravity CLI (1,494 rows) use OTel root agent spans, Codex app-server/CLI use turn/interrupt RPC spans (0 events), Codex exec emits nothing, and Claude Code relies on an Activity hook (4,313 rows) \u2014 which connects directly back to Pipeline's 22.8% Claude Code Hook-OTel parity gap!",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Capture routes don't warn inline when a route relies on hooks that currently have a Hook-OTel parity gap (I had to mentally cross-reference Claude Code's 22.8% parity from Pipeline to realize Activity hook signals under-sample Claude Code).",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Coverage matrix",
+        "Harness summary"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-08.png"
+    },
+    {
+      "step": 9,
+      "url": "/tools?range=14&bucket_class=code_generation",
+      "page": "Tools",
+      "area": "Daily trends (aggregate across harnesses)",
+      "action": "navigate",
+      "intent": "Check tool reliability metrics and see whether Tools offers a built-in side-by-side harness comparison.",
+      "observation": "Tools shows clean aggregated failure trajectories (Explicit tool failure rate 1.4%, -2.1 pp vs prior; Environment failure rate 0.6%; 38.3K daily root tool calls) with \u25c7 Low sample (< 20 calls) markers on Nov 26. Tabs are Daily trends, Error breakdown, Tools & MCP, and Signatures & hosts \u2014 none visibly indicates a per-harness comparison table, meaning I'd have to filter harnesses one by one via the top-right filter popover unless another view compares harnesses side by side.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "No side-by-side harness comparison tab or breakdown on Tools; also unclear whether \"Explicit tool failure rate\" differs in definition/completeness across harnesses (e.g., exit code telemetry).",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trends",
+        "Error breakdown",
+        "Tools & MCP",
+        "Signatures & hosts"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-09.png"
+    },
+    {
+      "step": 10,
+      "url": "/models?range=14&bucket_class=code_generation",
+      "page": "Models",
+      "area": "Daily reliability & task volume",
+      "action": "navigate",
+      "intent": "Check if the Models theme page provides a side-by-side harness comparison or breakdown.",
+      "observation": "Models focuses on Root task error (0.06%, 1/1,652), Delegated task error (0.0%, 0/217), Structural clean share (100.0%), and Daily root tasks / reasoning tokens. Tabs are Daily reliability, Model & effort mix, Provider & latency, and Delegation & probes \u2014 still no side-by-side harness comparison tab. Interestingly, Daily reasoning tokens drop sharply after Dec 4 even as task volume surges to 410 tasks on Dec 7, with no visual indication of whether that reflects a harness switch or telemetry difference.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "neutral",
+      "missing": "No harness-level comparison or split on Models; abrupt drop in reasoning tokens after Dec 4 lacks harness attribution context.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily reliability",
+        "Model & effort mix",
+        "Provider & latency",
+        "Delegation & probes"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-10.png"
+    },
+    {
+      "step": 11,
+      "url": "/context?range=14&bucket_class=code_generation",
+      "page": "Context",
+      "area": "Daily trajectories (cache efficiency, token volume, compactions)",
+      "action": "navigate",
+      "intent": "Evaluate caching performance (cache cliff rate, cache hit rate, cache writes, compactions) and spot any telemetry blind spots in caching signals.",
+      "observation": "Context shows Cache cliff rate 8.6% (142/1,652, -17.3 pp vs prior) and Uncached input rate 2.5% (97.5% hit). Crucially for data confidence, the summary strip flags \"Write telemetry: 31% observed (Cache writes)\" and \"Context pressure: Split events (Compactions)\". In the charts, Cache writes (purple) and Explicit compactions (red) disappear almost completely after Dec 3, replaced by unsplit Fresh tokens (blue) and Inferred compactions (orange), with a helpful footer caveat: \"4 of 15 UTC days had zero cache-write observations (uncached split unmeasured on those days).\"",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Does not explain which specific harnesses omit cache-write telemetry or explicit compaction events (despite the sharp Dec 4 regime change matching shifts seen on Verification and Models), and still lacks a side-by-side harness comparison.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Daily trajectories",
+        "Models & cache mix",
+        "Uncached sessions"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-11.png"
+    },
+    {
+      "step": 12,
+      "url": "/friction?range=14&bucket_class=code_generation",
+      "page": "Friction",
+      "area": "Trends & signals (corrections, interrupts & steers, silent walk-aways)",
+      "action": "navigate",
+      "intent": "Inspect friction metrics (assistant corrections, interrupts, steers, walk-aways) and check for coverage gaps or harness differences.",
+      "observation": "Friction reports Assistant corrections at 14.3% (62/433, +2.8 pp vs prior), All-cause corrections at 19.6% (85/433), Daily interrupts & steers at 1.9/day, and Silent walk-aways at 1.1/day. Critically, Dec 6\u20138 show a dashed \"--- No labelled prompts\" bridge right when Models showed peak task volume, and interrupts & steers drop to zero from Dec 5\u201310 with no inline explanation of whether that's a harness mix shift or unemitted steer/interrupt telemetry.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "No per-harness comparison on Friction, no explanation of why labelled prompts disappeared on Dec 6\u20138, and no indicator of which harnesses emit steers vs. interrupts.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost"
+      ],
+      "visible_tabs": [
+        "Trends & signals",
+        "Attribution & regimes",
+        "Handoffs & tasks"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-12.png"
+    },
+    {
+      "step": 13,
+      "url": "/overview?range=14&bucket_class=code_generation&harness=claude-code",
+      "page": "Overview",
+      "area": "Summary details & Portfolio map filtered to Claude Code (14d Calendar)",
+      "action": "filter",
+      "intent": "Capture Claude Code's cross-theme metrics (reliability, friction, caching, verification) and sample size under 14d Calendar mode.",
+      "observation": "Filtering Overview to claude-code (with summary details expanded) reveals 376 tasks (125 labelled prompts): Assistant corrections 16.0% (+6.0 pp vs prior 10.0%), Cache cliffs 8.2% (-18.5 pp vs prior 26.7%), Subagent delegation 1.4B tokens (53.3% of spend), and project median tool failure rate 0.9%. However, the top 4 callout cards dynamically highlight whichever themes changed most \u2014 so Verification and aggregate Tool failure rate are missing from the summary strip, and the bottom radar still forces inspecting a single project (oh-my-pi-config, 35% verified, 1.4% fail) rather than the harness aggregate.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "No harness-level summary table showing all 6 theme metrics (verification, tool failure, cache cliffs, corrections, instructions, spend) together when filtered to a single harness; also no inline reminder of Claude Code's 22.8% Hook-OTel parity gap.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-13.png"
+    },
+    {
+      "step": 14,
+      "url": "/overview?range=14&bucket_class=code_generation&harness=antigravity-cli&tab=failures",
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Antigravity CLI (14d Calendar)",
+      "action": "click",
+      "intent": "Compare Antigravity CLI across reliability, friction, caching, and verification in one place using Failure trends.",
+      "observation": "Failure trends provides the cleanest single-harness scorecard yet \u2014 all 11 measures with exact denominators! For Antigravity CLI (1,104 tasks, 19.6K tool calls, 209 prompts, 2.9B tokens): Assistant corrections 14.4%, Cache cliffs 7.2%, Environment failures 4.4%, Ignored instructions 1.4%, Tool failures 0.9%, Abandoned red checks 0.0%, Errored tasks 0.0%, Delegated errors 0.0%, Gate bypasses 0.0%. Every row is flagged \"Low history (prior \u2014)\" due to lacking 42d history, yet the top summary cards misleadingly show \"Stable \u2014 All themes stable\" rather than \"Low history\". Also, positive Verification rate (% verified after edit) is absent from Failure trends (only Abandoned red checks and Gate bypasses appear).",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Top summary cards label \"Low history\" harnesses as \"Stable \u2014 All themes stable\"; positive Verification rate (% verified) is omitted from Failure trends; still requires switching harnesses one by one instead of comparing side by side.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-14.png"
+    },
+    {
+      "step": 15,
+      "url": "/overview?range=14&bucket_class=code_generation&harness=oh-my-pi&tab=failures",
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Calendar)",
+      "action": "filter",
+      "intent": "Compare Oh-My-Pi against Claude Code and Antigravity CLI across reliability, friction, caching, and verification under 14d Calendar mode.",
+      "observation": "In 14d Calendar mode, Oh-My-Pi has a much smaller sample (139 tasks, 4,560 tool calls, 92 labelled prompts, 555.9M tokens) than Antigravity CLI (1,104 tasks) or Claude Code (376 tasks). Head-to-head, Oh-My-Pi shows lower Assistant corrections (13.0% vs 14.4% Antigravity / 16.0% Claude Code), but markedly higher Environment failures (20.9% vs 4.4% Antigravity), Cache cliffs (19.4% vs 7.2% Antigravity / 8.2% Claude Code), Tool failures (2.7% vs 0.9% Antigravity), and non-zero Abandoned red checks (0.7%), Gate bypasses (0.7%), and Errored tasks (0.7%). Notice also that Oh-My-Pi is much smaller in 14 calendar days, so I need to check Active window mode to ensure sparse calendar days aren't distorting its rates or baseline.",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Still requires manual tab/filter switching and note-taking to compare 3+ harnesses; no inline warning of Oh-My-Pi's 58.0% Hook-OTel parity gap.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-15.png"
+    },
+    {
+      "step": 16,
+      "url": "/overview?range=14&harness=oh-my-pi&bucket_class=code_generation&window_mode=active",
+      "page": "Overview",
+      "area": "Failure trends tab filtered to Oh-My-Pi (14d Active days)",
+      "action": "filter",
+      "intent": "Compare Calendar days vs. Active days window mode on a lower-volume harness (Oh-My-Pi) so sparse calendar activity doesn't skew the migration comparison.",
+      "observation": "Switching Window mode to Active days dramatically expands Oh-My-Pi's sample: 139 \u2192 285 tasks, 4,560 \u2192 10.8K calls, 92 \u2192 143 prompts, 555.9M \u2192 1.4B tokens, 10 \u2192 65 delegated tasks. Several signals flip or narrow: Ignored instructions shifts from +0.4 pp (2.2%) to -0.9 pp (1.4%), Abandoned red checks shifts from -0.8 pp (0.7%) to +0.1 pp (1.1%), and Cache cliffs replication gap shrinks from 50.2 pp to 23.3 pp. Header updates to \"Baseline: 14 active d vs. prior 42 active d\" and column to \"14 active d vs 42 active d\". However, two bugs/caveats stand out: (1) the \"Top cost driver: Cache cliffs\" card stays frozen at 353M tokens / 27 tasks affected (identical to Calendar mode even though total tokens more than doubled to 1.4B!), and (2) the filter button only increments its count badge (\"oh-my-pi 2\") without displaying \"Active days\" in the pill label.",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Top cost driver card appears not to recompute for Active window mode (causing a visible mismatch with the updated table/cards); filter button text hides the active window mode behind a numeric badge (\"2\"); chart legend still reads \"Prior 42d avg\" instead of \"Prior 42 active d\".",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health",
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": "captures/2026-12-10-002/omar-r3/step-16.png"
+    }
+  ]
+}
