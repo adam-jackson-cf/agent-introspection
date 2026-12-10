@@ -901,7 +901,7 @@ describe("Verification view", () => {
 });
 
 describe("Daily chart subtitles", () => {
-  test("every DailyChart panel across all 9 views declares UTC days", async () => {
+  test("every DailyChart panel across all 10 views declares UTC days", async () => {
     const files = (await readdir(import.meta.dir)).filter(
       (name) => name.endsWith(".tsx") && !name.includes(".test."),
     );
@@ -919,8 +919,8 @@ describe("Daily chart subtitles", () => {
         expect(body).not.toContain("Europe/London");
       }
     }
-    expect(viewsWithDaily.size).toBe(9);
-    expect(checked).toBe(16);
+    expect(viewsWithDaily.size).toBe(10);
+    expect(checked).toBe(18);
   });
 });
 

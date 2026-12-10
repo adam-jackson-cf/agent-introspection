@@ -308,7 +308,7 @@ def tool_call_attrs(envelope: Envelope) -> Attrs:
         workdir = next(
             (v for k in ("workdir", "cwd") if isinstance(v := arguments.get(k), str) and v), ""
         )
-    return {
+    attrs: Attrs = {
         "tool_use_id": _text(envelope, "tool_use_id"),
         "tool_name": _text(envelope, "tool_name"),
         "arguments_hash": arguments_hash(canonical),
@@ -322,10 +322,16 @@ def tool_call_attrs(envelope: Envelope) -> Attrs:
         "gate_bypass": gate_bypass(command, shape.head),
         "workdir": redact_home(workdir or _text(envelope, "cwd")),
     }
+    exposure_kinds = redact.detect_exposure_kinds(canonical)
+    if exposure_kinds:
+        attrs["exposure_kinds"] = list(exposure_kinds)
+        attrs["exposure_surface"] = "tool_arguments"
+    return attrs
 
 
 def tool_failure_attrs(envelope: Envelope) -> Attrs:
-    line = normalized_failure_line(_text(envelope, "error"))
+    raw_error = _text(envelope, "error")
+    line = normalized_failure_line(raw_error)
     attrs: Attrs = {
         "tool_use_id": _text(envelope, "tool_use_id"),
         "tool_name": _text(envelope, "tool_name"),
@@ -336,6 +342,10 @@ def tool_failure_attrs(envelope: Envelope) -> Attrs:
     exit_code = envelope.get("exit_code")
     if isinstance(exit_code, int | float) and not isinstance(exit_code, bool):
         attrs["exit_code"] = exit_code
+    exposure_kinds = redact.detect_exposure_kinds(raw_error)
+    if exposure_kinds:
+        attrs["exposure_kinds"] = list(exposure_kinds)
+        attrs["exposure_surface"] = "error_output"
     return attrs
 
 
@@ -371,11 +381,16 @@ def _prompt_records(
         _text(envelope, "prompt_id")
         or hashlib.sha256(f"{producer}\0{session_id}\0{occurred_at}".encode()).hexdigest()[:16]
     )
+    raw_prompt = _text(envelope, "prompt")
     attrs: Attrs = {
         "prompt_id": prompt_id,
-        "prompt_length": len(_text(envelope, "prompt")),
+        "prompt_length": len(raw_prompt),
         "turn_open": turn_open(context, producer, session_id),
     }
+    exposure_kinds = redact.detect_exposure_kinds(raw_prompt)
+    if exposure_kinds:
+        attrs["exposure_kinds"] = list(exposure_kinds)
+        attrs["exposure_surface"] = "prompt"
     open_turn(context, producer, session_id, prompt_id)
     yield record((producer, session_id, "prompt_submitted"), occurred_at, prompt_id, attrs)
 

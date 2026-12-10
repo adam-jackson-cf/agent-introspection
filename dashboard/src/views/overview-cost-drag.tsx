@@ -93,6 +93,7 @@ const THEME_BAR_COLOR: Record<ViewId, string> = {
   context: "var(--color-theme-context)",
   friction: "var(--color-theme-friction)",
   cost: "var(--color-theme-cost)",
+  safety: "var(--color-theme-safety)",
   pipeline: "var(--color-theme-pipeline)",
 };
 

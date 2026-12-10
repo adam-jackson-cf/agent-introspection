@@ -252,6 +252,7 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
         "hook_rows",
         "hook_tool_calls",
         "instruction_loads",
+        "safety_events",
         "session_buckets",
         "sidecar_judges",
     }

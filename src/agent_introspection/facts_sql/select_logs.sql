@@ -83,7 +83,36 @@ WITH
         attributes_string['success'] = 'false' OR (exit_code IS NOT NULL AND exit_code != '0')
     ) AS failed,
     substringUTF8(resources_string['service.version'], 1, 64) AS service_version,
-    substringUTF8(resources_string['host.name'], 1, 128) AS host_name
+    substringUTF8(resources_string['host.name'], 1, 128) AS host_name,
+    concat(attributes_string['prompt'], ' ', attributes_string['prompt_text']) AS raw_prompt_text,
+    concat(attributes_string['error'], ' ', attributes_string['errorMessage']) AS raw_error_text,
+    concat(raw_prompt_text, ' ', args, ' ', out, ' ', raw_error_text) AS raw_exposure_text,
+    hasAny(
+        mapKeys(attributes_string),
+        ['access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password']
+    ) AS has_cred_attr,
+    arrayFilter(
+        x -> x != '',
+        [
+            if(match(raw_exposure_text, '\\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{8,}'), 'prefixed_key', ''),
+            if(match(raw_exposure_text, '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'), 'pem_key', ''),
+            if(match(raw_exposure_text, '[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]+:[^\\s/?#@]{4,}@'), 'uri_password', ''),
+            if(match(raw_exposure_text, '(?i)\\b(?:bearer|basic)\\s+[A-Za-z0-9._~+/=-]{12,}'), 'auth_header', ''),
+            if(match(raw_exposure_text, '(?:^|[\\s"''&;|])(?:-[uU](?:[\\s=]+["'']?|["''])|(?i:--(?:proxy-)?user)[\\s=]+["'']?)[^\\s:"''&;|]+:[^\\s"''&;|]{4,}'), 'cli_basic_auth', ''),
+            if(match(raw_exposure_text, '\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{8,}\\b'), 'jwt', ''),
+            if(match(raw_exposure_text, '(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["'']?\\s*[=:]\\s*["'']?[A-Za-z0-9._~+/=-]{8,}'), 'kv_secret', ''),
+            if(match(raw_exposure_text, '\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b'), 'email', ''),
+            if(has_cred_attr, 'cred_attr', '')
+        ]
+    ) AS exposure_kinds,
+    multiIf(
+        empty(exposure_kinds), '',
+        trimBoth(raw_prompt_text) != '', 'prompt',
+        is_codex_tool_result AND match(args, '\\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{8,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]+:[^\\s/?#@]{4,}@|(?i)\\b(?:bearer|basic)\\s+[A-Za-z0-9._~+/=-]{12,}|(?:^|[\\s"''&;|])(?:-[uU](?:[\\s=]+["'']?|["''])|(?i:--(?:proxy-)?user)[\\s=]+["'']?)[^\\s:"''&;|]+:[^\\s"''&;|]{4,}|\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{8,}\\b|(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["'']?\\s*[=:]\\s*["'']?[A-Za-z0-9._~+/=-]{8,}|\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b'), 'tool_arguments',
+        is_codex_tool_result AND out != '', 'tool_output',
+        trimBoth(raw_error_text) != '', 'error_output',
+        'otel_attr'
+    ) AS exposure_surface
 SELECT
     {canonical_log_service} AS harness,
     fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC') AS ts,
@@ -233,7 +262,12 @@ SELECT
             ),
             mapFilter(
                 (k, v) -> v != '',
-                map('x.service_version', service_version, 'x.host_name', host_name)
+                map(
+                    'x.service_version', service_version,
+                    'x.host_name', host_name,
+                    'x.exposure_kinds', if(notEmpty(exposure_kinds), toJSONString(exposure_kinds), ''),
+                    'x.exposure_surface', exposure_surface
+                )
             )
         ),
         'Map(LowCardinality(String), String)'

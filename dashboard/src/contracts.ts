@@ -9,6 +9,7 @@ export const VIEW_IDS = [
   "context",
   "friction",
   "cost",
+  "safety",
   "pipeline",
 ] as const;
 export type ViewId = (typeof VIEW_IDS)[number];
@@ -21,6 +22,7 @@ export const THEME_VIEW_IDS = [
   "context",
   "friction",
   "cost",
+  "safety",
 ] as const;
 export type ThemeViewId = (typeof THEME_VIEW_IDS)[number];
 

@@ -324,6 +324,25 @@ Every captured anchor record carries three key groups:
   - Buckets with very short active calendars (e.g., `pr-lander`, `ci-gate`, `agent-rails` with only 2–3 days in the current snapshot) must be tagged `insufficient_history` rather than assigned false trends.
   - Always check `AE-17` classifier version transitions before interpreting trends on Jev-labelled friction (`AE-03`) so rubric changes (such as the Oct 13 v1 shift) are never mistaken for behavioral improvements.
 
+### AE-20: Session Safety Exposures and Guardrail Events _(Added for TH-13)_
+
+- **Capture mode:** Deterministic (ClickHouse OTel sanitization boundary + local hook boundary + existing guardrail/tool facts)
+- **Audit status:** **Available via metadata-only boundary tagging (`select_logs.sql` + `hooks.py`) and existing `user_signals`/`tool_calls` facts (zero raw secrets stored)**
+- **Events captured:**
+  - **Pre-sanitization sensitive exposures** stamped as metadata-only arrays/labels before raw fields are dropped:
+    - _Secret / credential categories:_ `prefixed_key` (`sk-`, `ghp_`, `github_pat_`, `xox*`, `AKIA`/`ASIA`, `AIza`, `glpat-`, `npm_`), `pem_key`, `uri_password`, `kv_secret`, `auth_header` (`Bearer`/`Basic`), `cli_basic_auth` (`-u`/`--user`), `jwt`, and `cred_attr` (raw OAuth/token attribute keys such as `access`/`refresh`).
+    - _PII categories (separated from credentials):_ `email` (user-provided or tool-output email addresses; routine `home_path` rewrites are intentionally excluded from `AE-20` security counts).
+    - _Exposure surface:_ `prompt`, `tool_arguments`, `tool_output`, `error_output`, `otel_attr`.
+  - **Tool refusals, blocks, and sandbox denials:** `guard.rejections` (user, config, automated reviewer), `guard.policy_blocked` (pre-tool policy/hook denials), and `guard.sandbox` (sandbox denials/escapes).
+  - **Sensitive file target touches & unsafe command shapes:** tool `targets` matching `.env*`, `~/.ssh/*`, `*.pem`, `*.key`, `*secret*`, `*credentials*`, `.aws/`, `.npmrc`, `.netrc`; unsafe command patterns (`env`/`printenv`, `curl|sh`, `chmod 777`); plus cross-link to `guard.gate_bypass`.
+- **Reliable capture method:**
+  - OTel boundary (`select_logs.sql`): evaluates high-confidence ClickHouse RE2 detectors over `prompt`, `prompt_text`, `arguments`, `output`, `error`, `errorMessage`, and raw credential attribute keys immediately before `mapFilter` drops those fields, writing only `x.exposure_kinds` (JSON array) and `x.exposure_surface` into `introspection.logs.attrs_string`.
+  - Hook boundary (`hooks.py`): runs shared `redact.detect_secret_kinds()` over `tool_input` / `tool_response` before discarding raw payloads, emitting `exposure_kinds` and `exposure_surface` on `introspection.hook_events` (covering `claude-code` and `oh-my-pi` tool I/O).
+  - Unified fact view (`introspection.safety_events`) and daily rollup metrics in `introspection.daily_anchor_rollups` joining exposures, refusals/blocks, sensitive file touches, and unsafe commands with `(project_bucket, harness, model, tool_name, command_head, task_type, correction, ignored_instruction)`.
+- **Known gaps and caveats:**
+  - Tool I/O body exposure is available on Codex (via OTel `arguments`/`output`) and Claude Code / Oh-My-Pi (via hooks `tool_input`/`tool_response`), while Antigravity CLI currently emits prompt text and tool targets (`agy.tool.targets`) without tool I/O bodies — disclosed via `signal_support.toml` coverage caveats.
+  - Historical exposure depth is bounded by SigNoz's live retention window for one-time backfill plus all new rows forward.
+
 ---
 
 ## Intentionally Excluded Signals (Previously Falsified)
