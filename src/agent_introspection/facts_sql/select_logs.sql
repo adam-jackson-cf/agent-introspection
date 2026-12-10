@@ -98,7 +98,7 @@ WITH
             if(match(raw_exposure_text, '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'), 'pem_key', ''),
             if(match(raw_exposure_text, '[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]+:[^\\s/?#@]{4,}@'), 'uri_password', ''),
             if(match(raw_exposure_text, '(?i)\\b(?:bearer|basic)\\s+[A-Za-z0-9._~+/=-]{12,}'), 'auth_header', ''),
-            if(match(raw_exposure_text, '(?:(?i:\\b(?:curl|wget|aria2c|http)\\b[^;&|\\n]*?[\\s"'']-[uU](?:[\\s=]+["'']?|["'']))|(?i:--(?:proxy-)?user)[\\s=]+["'']?)[^\\s:"''&;|]+:[^\\s"''&;|]{4,}'), 'cli_basic_auth', ''),
+            if(match(raw_exposure_text, '(?i:(?:^|[\\s;|&("''])(?:curl|wget|aria2c|http)(?:\\s+|\\s[^;&|\\n]*?[\\s"''])(?:-[uU](?:[\\s=]+["'']?|["''])|--(?:proxy-)?user[\\s=]+["'']?))[^\\s:"''&;|]+:[^\\s"''&;|]{4,}'), 'cli_basic_auth', ''),
             if(match(raw_exposure_text, '\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{8,}\\b'), 'jwt', ''),
             if(match(raw_exposure_text, '(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["'']?\\s*[=:]\\s*["'']?[A-Za-z0-9._~+/=-]{8,}'), 'kv_secret', ''),
             if(match(raw_exposure_text, '\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b'), 'email', ''),
@@ -108,7 +108,7 @@ WITH
     multiIf(
         empty(exposure_kinds), '',
         trimBoth(raw_prompt_text) != '', 'prompt',
-        is_codex_tool_result AND match(args, '\\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{8,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]+:[^\\s/?#@]{4,}@|(?i)\\b(?:bearer|basic)\\s+[A-Za-z0-9._~+/=-]{12,}|(?:(?i:\\b(?:curl|wget|aria2c|http)\\b[^;&|\\n]*?[\\s"'']-[uU](?:[\\s=]+["'']?|["'']))|(?i:--(?:proxy-)?user)[\\s=]+["'']?)[^\\s:"''&;|]+:[^\\s"''&;|]{4,}|\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{8,}\\b|(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["'']?\\s*[=:]\\s*["'']?[A-Za-z0-9._~+/=-]{8,}|\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b'), 'tool_arguments',
+        is_codex_tool_result AND match(args, '\\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{8,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]+:[^\\s/?#@]{4,}@|(?i)\\b(?:bearer|basic)\\s+[A-Za-z0-9._~+/=-]{12,}|(?i:(?:^|[\\s;|&("''])(?:curl|wget|aria2c|http)(?:\\s+|\\s[^;&|\\n]*?[\\s"''])(?:-[uU](?:[\\s=]+["'']?|["''])|--(?:proxy-)?user[\\s=]+["'']?))[^\\s:"''&;|]+:[^\\s"''&;|]{4,}|\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{8,}\\b|(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["'']?\\s*[=:]\\s*["'']?[A-Za-z0-9._~+/=-]{8,}|\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b'), 'tool_arguments',
         is_codex_tool_result AND out != '', 'tool_output',
         trimBoth(raw_error_text) != '', 'error_output',
         'otel_attr'

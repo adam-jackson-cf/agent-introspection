@@ -29,6 +29,7 @@ import { SessionHighlights, SessionIdentityStrip } from "./session-highlights";
 import { SessionTrajectoryTab } from "./session-trajectory";
 import { SessionUsageTab } from "./session-usage";
 import { SessionCallsTab, SessionSignalsTab } from "./session-events";
+import { SessionSafetyTab } from "./session-safety";
 import "./session.css";
 
 export type { SessionTab };
@@ -143,6 +144,7 @@ const TAB_LABELS: { id: SessionTab; label: string }[] = [
   { id: "usage", label: "Usage & models" },
   { id: "calls", label: "Tool calls" },
   { id: "signals", label: "User signals" },
+  { id: "safety", label: "Safety" },
 ];
 
 function SessionToolbar({
@@ -152,6 +154,7 @@ function SessionToolbar({
   turnName,
   selectedTurn,
   onSelectTurn,
+  safetyTotal,
 }: {
   activeTab: SessionTab;
   onSelectTab: (tab: SessionTab) => void;
@@ -159,6 +162,7 @@ function SessionToolbar({
   turnName: string;
   selectedTurn: number | null;
   onSelectTurn: (turn: number | null) => void;
+  safetyTotal: number;
 }) {
   const moveToTab = (next: SessionTab) => {
     onSelectTab(next);
@@ -182,7 +186,7 @@ function SessionToolbar({
       moveToTab("trajectory");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("signals");
+      moveToTab("safety");
     }
   };
 
@@ -214,7 +218,9 @@ function SessionToolbar({
               className={selected ? "section-tab active" : "section-tab"}
               onClick={() => onSelectTab(tab.id)}
             >
-              {tab.label}
+              {tab.id === "safety" && safetyTotal > 0
+                ? `${tab.label} (${safetyTotal})`
+                : tab.label}
             </button>
           );
         })}
@@ -278,6 +284,7 @@ export function Session({
   const tasks = sessionRows(data, "tasks");
   const calls = sessionRows(data, "calls");
   const signals = sessionRows(data, "signals");
+  const safetyRows = sessionRows(data, "safety");
   const usage = sessionRows(data, "usage");
   const modelCalls = sessionRows(data, "model_calls");
 
@@ -348,6 +355,17 @@ export function Session({
     [tasks, selectedTurn],
   );
 
+  const filteredSafety = useMemo(() => {
+    if (selectedTurn === null || !turnBounds.afterTs) return safetyRows;
+    return safetyRows.filter((row) => {
+      const ts = String(row["at"] ?? "").slice(0, 19);
+      if (!ts) return true;
+      if (ts < turnBounds.afterTs) return false;
+      if (turnBounds.beforeTs && ts >= turnBounds.beforeTs) return false;
+      return true;
+    });
+  }, [safetyRows, selectedTurn, turnBounds]);
+
   const callsPage = useSessionPage({
     kind: "calls",
     harness: response.harness,
@@ -384,6 +402,7 @@ export function Session({
         summary={summary}
         historicalHorizonDays={historicalHorizonDays}
         partialTurns={partialTurns}
+        onSelectSafety={() => selectTab("safety")}
       />
 
       <SessionHighlights
@@ -399,6 +418,7 @@ export function Session({
         turnName={turnName}
         selectedTurn={selectedTurn}
         onSelectTurn={selectTurn}
+        safetyTotal={summary.safetyTotal}
       />
 
       <div
@@ -448,6 +468,14 @@ export function Session({
             tasks={tasks}
             selectedTurn={selectedTurn}
             onJumpCalls={() => selectTab("calls")}
+          />
+        )}
+        {activeTab === "safety" && (
+          <SessionSafetyTab
+            safetyRows={filteredSafety}
+            totalSafety={summary.safetyTotal}
+            selectedTurnLabel={selectedTurnLabel}
+            onClearTurn={() => selectTurn(null)}
           />
         )}
       </div>

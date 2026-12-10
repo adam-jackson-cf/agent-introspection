@@ -1,0 +1,118 @@
+# Persona UX Review — maya (2026-12-10)
+
+- **Steps logged:** 16 across 9 page(s)
+- **Task outcome:** `completed` — T1 and T2 are answerable via the Safety theme: 122 real secret exposures (2.95/1k calls in 14d) are cleanly separated from 453 PII/email hits, concentrated in Tool I/O (74 output, 48 arguments, 0 prompt) during Codex exec Review/Continue tasks on enaible-analyzers, oh-my-pi-config, and slop-code-bench using git/cat/sed/python3. Relative to volume, the 14d rate (2.95/1k) is worse than both the 30d rate (1.42/1k; days 15-30 were ~0) and the prior 42d rate (2.10/1k), despite a misleading "Stable" badge. Major UX gaps remain on Overview (no security entry point), Safety (contradictory trend badges, OTel/SQL jargon, Sep 23 outlier squashing the 90d chart), and Session drilldown (no safety tags on tool calls).
+- **Overall step means (0–3):** R1 Comprehension `2.19 (1–3)` · R2 Signal/Confusion `1.94 (1–3)` · R3 Task Fit `1.88 (0–3)`
+
+## Per-Page Summary
+
+| Page                            | Steps | Step R1    | Step R2    | Step R3    | Whole-Page R1/R2/R3 | Takeaway                                                                                                                                                                                                                                                                                |
+| ------------------------------- | ----: | ---------- | ---------- | ---------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview                        |     1 | 2.00 (2–2) | 1.00 (1–1) | 0.00 (0–0) | 2/1/1               | Overview is oriented around coding-agent quality, friction, and token spend; only the Failure trends tab surfaces a "Session Safety" link ("Policy block & bypass rate"), with no explicit secret-scanning or credential-leakage metric.                                                |
+| Overview (Failure trends)       |     1 | 2.00 (2–2) | 2.00 (2–2) | 1.00 (1–1) | —                   |                                                                                                                                                                                                                                                                                         |
+| Themes (Verification)           |     1 | 2.00 (2–2) | 2.00 (2–2) | 1.00 (1–1) | 2/2/1               | Verification is about test/diff checks and guardrails, while the Themes sidebar points me toward Safety as the likely home for secret-leakage triage.                                                                                                                                   |
+| Safety                          |     5 | 2.00 (1–3) | 1.80 (1–2) | 2.20 (2–3) | 2/2/3               | Safety cleanly separates real credential leaks (122) from PII/email noise (453), identifies top leaking repos (enaible-analyzers, oh-my-pi-config, slop-code-bench) and commands (git, cat, sed, python3), and filters Flagged sessions down to 13 Secrets-flagged sessions for triage. |
+| Safety (Root causes & patterns) |     2 | 2.50 (2–3) | 2.50 (2–3) | 3.00 (3–3) | —                   |                                                                                                                                                                                                                                                                                         |
+| Safety (Flagged sessions)       |     2 | 3.00 (3–3) | 3.00 (3–3) | 3.00 (3–3) | —                   |                                                                                                                                                                                                                                                                                         |
+| Session                         |     1 | 2.00 (2–2) | 1.00 (1–1) | 1.00 (1–1) | 2/1/1               | Session shows what the agent was doing overall (a 1-turn automated Codex exec Review executing 44 Config-approved git diff/show/sed calls), but hides all Safety context behind green "Clean (healthy)" cards.                                                                          |
+| Session (Tool calls)            |     2 | 2.00 (2–2) | 1.50 (1–2) | 1.00 (1–1) | —                   |                                                                                                                                                                                                                                                                                         |
+| Session (User signals)          |     1 | 2.00 (2–2) | 2.00 (2–2) | 2.00 (2–2) | —                   |                                                                                                                                                                                                                                                                                         |
+
+## Per-Area Breakdown (No Page-Level Averaging Loss)
+
+| Page                            | Area | Visits | R1         | R2         | R3         | Utilities                        |
+| ------------------------------- | ---- | -----: | ---------- | ---------- | ---------- | -------------------------------- |
+| Overview                        | Page |      1 | 2.00 (2–2) | 1.00 (1–1) | 0.00 (0–0) | neutral:1                        |
+| Overview (Failure trends)       | Page |      1 | 2.00 (2–2) | 2.00 (2–2) | 1.00 (1–1) | helpful:1                        |
+| Safety                          | Page |      5 | 2.00 (1–3) | 1.80 (1–2) | 2.20 (2–3) | anchor:1, confusing:1, helpful:3 |
+| Safety (Flagged sessions)       | Page |      2 | 3.00 (3–3) | 3.00 (3–3) | 3.00 (3–3) | anchor:2                         |
+| Safety (Root causes & patterns) | Page |      2 | 2.50 (2–3) | 2.50 (2–3) | 3.00 (3–3) | anchor:2                         |
+| Session                         | Page |      1 | 2.00 (2–2) | 1.00 (1–1) | 1.00 (1–1) | confusing:1                      |
+| Session (Tool calls)            | Page |      2 | 2.00 (2–2) | 1.50 (1–2) | 1.00 (1–1) | confusing:1, dead_end:1          |
+| Session (User signals)          | Page |      1 | 2.00 (2–2) | 2.00 (2–2) | 2.00 (2–2) | helpful:1                        |
+| Themes (Verification)           | Page |      1 | 2.00 (2–2) | 2.00 (2–2) | 1.00 (1–1) | helpful:1                        |
+
+## R5: High-Value Anchors (Keep & Replicate)
+
+- **Verdict > Flagged sessions Secrets family filter pill** — 0 visit(s), 0 anchor tag(s), cited in verdict (R1 —, R2 —, R3 —)
+- **Verdict > Root causes & patterns (Projects, Tools & commands, Task types)** — 0 visit(s), 0 anchor tag(s), cited in verdict (R1 —, R2 —, R3 —)
+- **Verdict > Safety highlight cards separating Secrets vs PII** — 0 visit(s), 0 anchor tag(s), cited in verdict (R1 —, R2 —, R3 —)
+- **Verdict > Safety signals by category & surface table** — 0 visit(s), 0 anchor tag(s), cited in verdict (R1 —, R2 —, R3 —)
+- **Safety (Flagged sessions) > Page** — 2 visit(s), 2 anchor tag(s) (R1 3.0, R2 3.0, R3 3.0)
+- **Safety (Root causes & patterns) > Page** — 2 visit(s), 2 anchor tag(s) (R1 2.5, R2 2.5, R3 3.0)
+- **Safety > Page** — 5 visit(s), 1 anchor tag(s) (R1 2.0, R2 1.8, R3 2.2)
+
+## Weak Spots & Confusion Points
+
+- **Step 1 (Overview > Page)** [`neutral`, R1=2 R2=1 R3=0]: Overview opens on agent reliability and token cost (Assistant corrections, Cache cliffs, Verification, 6-pillar radar) with no visible security, secret, or credential signal; also unclear what "14d vs. prior 42d" baseline means or why "Code generation · 36 in category" is pre-selected.
+- **Step 6 (Safety > Page)** [`helpful`, R1=1 R2=2 R3=2]: Clarifies that secret tags are metadata-only stamped prior to sanitization (so raw secret values are never persisted) and routine home-path rewrites are excluded, plus reveals a real AppSec blind spot: Antigravity CLI does not emit tool I/O bodies and Claude Code/omp only cover tool inputs/errors via hooks; however, the table is packed with internal telemetry jargon ("select_logs.sql", "omp.user_prompt", "agy-otel", "Codex app-server" vs "Codex exec").
+- **Step 8 (Safety > Page)** [`confusing`, R1=2 R2=1 R3=2]: 90d reveals "Prior 2.10/1k" vs 14d's "2.95/1k" (meaning the current 14d leakage rate is actually higher than the prior 42d rate even though raw counts look flat), and a single low-volume Sep 23 outlier (625/1k) blows out the y-axis to 1000/1k, flattening the recent Dec 2 spike (65.1/1k) into invisibility; also, the "Rolling N-day presets" tooltip lingered over the top highlight cards after clicking 90d.
+- **Step 13 (Session > Page)** [`confusing`, R1=2 R2=1 R3=1]: Despite drilling in from Safety (where this session triggered Prefixed API key, Inline secret / password, and Bearer / Basic auth), the Session page presents all-green "Clean (healthy)" / "High cache" badges with zero mention of Safety or secret triggers in the summary cards, tabs, or Turn 1 row.
+- **Step 14 (Session (Tool calls) > Page)** [`confusing`, R1=2 R2=2 R3=1]: Lists 44 succeeded tool calls (git diff, git status, git show, sed) around 08:59-09:00 UTC, showing the agent was reviewing git diffs/commits, but there is no safety flag column or badge indicating which of these 44 tool calls actually leaked the Prefixed API key, Inline secret, or Bearer auth.
+- **Step 15 (Session (Tool calls) > Page)** [`dead_end`, R1=2 R2=1 R3=1]: Expanding the git show call only reveals "Action kind: Explore read" and "Task ID: 01a2…1f59" — no redacted command target, file path, commit ref, or safety-trigger attribution (e.g., whether this call matched Prefixed API key, Inline secret, or Bearer auth).
+
+## R4: Missing / Unreachable Capabilities
+
+- **Step 1 (Overview > Page):** Any top-level security/secret-leakage KPI or indicator on Overview showing whether credentials are leaking across coding-agent sessions.
+- **Step 2 (Overview (Failure trends) > Page):** A dedicated secret/credential exposure row or clear indication of whether "Session Safety" covers leaked keys/PII or just blocked tool policies.
+- **Step 3 (Themes (Verification) > Page):** Safety is buried last in the 8-item Themes sidebar with no hint whether it includes secret/credential scanning or only guardrails.
+- **Step 4 (Safety > Page):** Explanation for why the summary card reads "Stable" while individual secret-exposure rows read "Rising", and clearer separation of CI gate bypasses from actual sensitive file/secret access.
+- **Step 5 (Safety > Page):** Secret-only prompt vs tool I/O surface breakdown on the Credential leakage card (separate from the 453 PII emails) and rate-vs-count delta in the 14d vs 42d comparison.
+- **Step 6 (Safety > Page):** Plain-English explanation of harness coverage gaps (e.g., "Tool outputs are not scanned for Claude Code / Antigravity CLI") without exposing internal SQL filenames and OTel schema symbols.
+- **Step 7 (Safety > Page):** Baseline indicator that adapts to the selected 30d window or shows the prior-window spike clearly on the timeline without needing to switch to 90d.
+- **Step 8 (Safety > Page):** Y-axis clamping/log scale or outlier annotation so recent spikes stay readable, plus a rate-based trend badge rather than raw-count "Stable" contradicting rising secret rows.
+- **Step 9 (Safety (Root causes & patterns) > Page):** Column labels on the Tools & commands list, unified shell-command grouping across harnesses, and an explanation for why repos with 22 secrets show "—" tool calls.
+- **Step 10 (Safety (Root causes & patterns) > Page):** Unified command grouping (exec vs exec_command) and a quick breakdown of Secrets vs PII specifically for enaible-analyzers without reading both tabs.
+- **Step 11 (Safety (Flagged sessions) > Page):** Explicit note if the table is capped at 50 rows, and severity/secret-count sorting separately from total event count.
+- **Step 12 (Safety (Flagged sessions) > Page):** Option to know whether more secret-flagged sessions exist beyond the 50-session fetch cap in busy repos.
+- **Step 13 (Session > Page):** Safety/secret-exposure banner, badge, or filter on the Session page showing which turn/tool calls triggered the secret flags.
+- **Step 14 (Session (Tool calls) > Page):** Safety trigger column or row indicator in Tool calls (plus a "Safety events only" filter) so I know which exact git show / sed call exposed a secret.
+- **Step 15 (Session (Tool calls) > Page):** Per-call safety metadata (trigger type, surface: tool_output vs tool_arguments, and sanitized target path/commit ref without raw secret values).
+- **Step 16 (Session (User signals) > Page):** Safety event timeline or trigger markers alongside User signals and Tool calls.
+- **Verdict top missing:** Safety/secret summary indicator on Overview, Rate-aligned trend badge on Safety instead of raw-count "Stable" contradicting Rising secret rows, Unified shell-command grouping (exec vs exec_command) and column headers on Tools & commands, Per-call safety trigger badges and surface metadata on the Session drilldown, Plain-English harness tool-output coverage warnings without OTel/SQL file names
+
+## R6: Visible-but-Untouched Chrome (Silence Signal)
+
+- **Untouched nav items:** Health, Summary, Glossary, Instruction, Tools, Models, Context, Friction, Cost, Back →
+- **Untouched tab on Overview:** Failure trends
+- **Untouched tab on Overview:** Cost & drag
+- **Untouched tab on Overview:** Daily trajectories
+- **Untouched tab on Safety:** Root causes & patterns
+- **Untouched tab on Safety:** Flagged sessions
+- **Untouched tab on Safety (Root causes & patterns):** Trends & exposures
+- **Untouched tab on Safety (Root causes & patterns):** Root causes & patterns
+- **Untouched tab on Safety (Root causes & patterns):** Flagged sessions
+- **Untouched tab on Safety (Flagged sessions):** Trends & exposures
+- **Untouched tab on Safety (Flagged sessions):** Root causes & patterns
+- **Untouched tab on Safety (Flagged sessions):** Flagged sessions
+- **Untouched tab on Session:** Usage & models
+- **Untouched tab on Session:** Tool calls
+- **Untouched tab on Session:** User signals
+- **Untouched tab on Session (Tool calls):** Turn trajectory
+- **Untouched tab on Session (Tool calls):** Usage & models
+- **Untouched tab on Session (Tool calls):** Tool calls
+- **Untouched tab on Session (Tool calls):** User signals
+- **Untouched tab on Session (User signals):** Turn trajectory
+- **Untouched tab on Session (User signals):** Usage & models
+- **Untouched tab on Session (User signals):** Tool calls
+- **Untouched tab on Session (User signals):** User signals
+- **Self-reported skipped (verdict):** Overview Portfolio map radar, Verification/Instruction/Tools/Models/Context/Friction/Cost themes, Health, Glossary, 7d and 180d presets, Event counts toggle
+
+## Action Timeline
+
+1. **[land] Overview > Page** (`http://127.0.0.1:4175/overview`) — `R1=2 R2=1 R3=0 [neutral]` — Overview opens on agent reliability and token cost (Assistant corrections, Cache cliffs, Verification, 6-pillar radar) with no visible security, secret, or credential signal; also unclear what "14d vs. prior 42d" baseline means or why "Code generation · 36 in category" is pre-selected.
+2. **[click] Overview (Failure trends) > Page** (`http://127.0.0.1:4175/overview?tab=failures`) — `R1=2 R2=2 R3=1 [helpful]` — Failure trends lists 10 measures including "Policy block & bypass rate (Session Safety)" at 0.3% (-0.4 pp vs prior 0.7% across 41.4K calls, worst omp-scratchpad 1.9%), which is the first security-adjacent clue, though "policy block & bypass" sounds like command/permission guardrails rather than credential/secret leakage.
+3. **[navigate] Themes (Verification) > Page** (`http://127.0.0.1:4175/verification?range=14&bucket_class=code_generation`) — `R1=2 R2=2 R3=1 [helpful]` — Clicking Themes lands on Verification by default, but the left sidebar reveals a dedicated "Safety" theme at the bottom of the list alongside Cost, Friction, Tools, etc.
+4. **[land] Safety > Page** (`http://127.0.0.1:4175/safety?range=14&bucket_class=code_generation`) — `R1=3 R2=2 R3=3 [anchor]` — Immediately separates Credential leakage (122 events, 2.95/1k calls, Stable) from PII hygiene (453 events, 10.9/1k calls, Rising), plots daily secret exposures per 1k tool calls alongside daily activity volume (41.4K calls, Dec 2 peak 65.1/1k), and breaks down signals by family and surface (Tool output vs Tool arguments vs User prompt); confusingly, top Credential leakage card says "Stable" while nearly all Secret exposure rows in the table say "Rising", and "Quality-gate bypass" (86 events) dominates "Sensitive targets" (96 total).
+5. **[expand] Safety > Page** (`http://127.0.0.1:4175/safety?range=14&bucket_class=code_generation`) — `R1=2 R2=2 R3=2 [helpful]` — Reveals 14d vs 42d baseline counts (122 secret exposures vs 132.3/14d prior; 453 PII vs 93.7/14d +384%) and top repos (enaible-analyzers 43 secrets, oh-my-pi-config 139 PII / 41 sensitive), plus clickable repo/harness filter links; however, the "Surfaces: 2 prompt · 573 tool I/O" line inside the Credential leakage card actually sums Secrets + PII (122 + 453 = 575), mixing PII into the secret card.
+6. **[expand] Safety > Page** (`http://127.0.0.1:4175/safety?range=14&bucket_class=code_generation`) — `R1=1 R2=2 R3=2 [helpful]` — Clarifies that secret tags are metadata-only stamped prior to sanitization (so raw secret values are never persisted) and routine home-path rewrites are excluded, plus reveals a real AppSec blind spot: Antigravity CLI does not emit tool I/O bodies and Claude Code/omp only cover tool inputs/errors via hooks; however, the table is packed with internal telemetry jargon ("select_logs.sql", "omp.user_prompt", "agy-otel", "Codex app-server" vs "Codex exec").
+7. **[filter] Safety > Page** (`http://127.0.0.1:4175/safety?range=30&bucket_class=code_generation`) — `R1=2 R2=2 R3=2 [helpful]` — In 30d (86K tool calls across 2,504 tasks), Secret exposures stays at 122 (1.42/1k calls), showing all 122 recent secret leaks happened in the trailing 14d while days 15-30 were virtually zero—yet the badge still reads "Stable" because the baseline is fixed to "Trailing 14d vs. prior 42d" even when 30d is selected; also, the peak (65.1/1k on Dec 2) looks sharply concentrated on one day.
+8. **[filter] Safety > Page** (`http://127.0.0.1:4175/safety?range=90&bucket_class=code_generation`) — `R1=2 R2=1 R3=2 [confusing]` — 90d reveals "Prior 2.10/1k" vs 14d's "2.95/1k" (meaning the current 14d leakage rate is actually higher than the prior 42d rate even though raw counts look flat), and a single low-volume Sep 23 outlier (625/1k) blows out the y-axis to 1000/1k, flattening the recent Dec 2 spike (65.1/1k) into invisibility; also, the "Rolling N-day presets" tooltip lingered over the top highlight cards after clicking 90d.
+9. **[click] Safety (Root causes & patterns) > Page** (`http://127.0.0.1:4175/safety?range=14&bucket_class=code_generation&tab=causes`) — `R1=2 R2=2 R3=3 [anchor]` — Pinpoints the exact repos (enaible-analyzers: 43 secrets / 9.32 per 1k; oh-my-pi-config: 29 / 4.00 per 1k; slop-code-bench: 22; agent-introspection: 10; pr-lander: 3 / 15.0 per 1k), workflows (Review 44, Bugfix 28), and commands (git 26+12, cat 14+10, raw exec 12, sed 7+3); however, "Tools & commands" splits identical shell utilities across harness tool names ("exec_command · git" vs "exec · git") and omits column headers on its rows, and 3 secret-leaking repos (slop-code-bench, game-system, ci-gate) show "—" for Tool calls and Secrets/1k.
+10. **[filter] Safety (Root causes & patterns) > Page** (`http://127.0.0.1:4175/safety?range=14&bucket_class=code_generation&project_bucket=enaible-analyzers&tab=causes`) — `R1=3 R2=3 R3=3 [anchor]` — Scoping to enaible-analyzers flips Credential leakage to "Rising" (43 secrets, 9.32/1k calls) and pinpoints git (18 secrets across exec_command/exec), cat (8 secrets + 2 Credential file touches), sed (3), python3 (4), and rg (3) — led by "Prefixed API key" during Review and Continue tasks in Codex exec.
+11. **[click] Safety (Flagged sessions) > Page** (`http://127.0.0.1:4175/safety?range=14&bucket_class=code_generation&project_bucket=enaible-analyzers&tab=sessions`) — `R1=3 R2=3 R3=3 [anchor]` — Shows 50 flagged sessions for enaible-analyzers with family filter pills ("All flagged", "Secrets", "PII / email", "Refusals & blocks", "Sensitive access"), searchbox, metadata-only trigger tags (e.g., Prefixed API key, Inline secret / password, Bearer / Basic auth), top tool (exec_command · git, exec_command · cat), event count, and "Inspect `<id>`" drilldown links; "50 sessions" vs 54 flagged sessions on the previous tab suggests a 50-row display cap.
+12. **[filter] Safety (Flagged sessions) > Page** (`http://127.0.0.1:4175/safety?range=14&bucket_class=code_generation&project_bucket=enaible-analyzers&tab=sessions`) — `R1=3 R2=3 R3=3 [anchor]` — Cleanly narrows the 50 flagged sessions down to "13 of 50 sessions" with credential triggers (Prefixed API key, Inline secret / password, Bearer / Basic auth), stripping out PII-only noise; highest-risk multi-trigger sessions stand out immediately for drilldown.
+13. **[navigate] Session > Page** (`http://127.0.0.1:4175/session?range=14&bucket_class=code_generation&project_bucket=enaible-analyzers&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety`) — `R1=2 R2=1 R3=1 [confusing]` — Despite drilling in from Safety (where this session triggered Prefixed API key, Inline secret / password, and Bearer / Basic auth), the Session page presents all-green "Clean (healthy)" / "High cache" badges with zero mention of Safety or secret triggers in the summary cards, tabs, or Turn 1 row.
+14. **[click] Session (Tool calls) > Page** (`http://127.0.0.1:4175/session?range=14&bucket_class=code_generation&project_bucket=enaible-analyzers&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety&tab=calls`) — `R1=2 R2=2 R3=1 [confusing]` — Lists 44 succeeded tool calls (git diff, git status, git show, sed) around 08:59-09:00 UTC, showing the agent was reviewing git diffs/commits, but there is no safety flag column or badge indicating which of these 44 tool calls actually leaked the Prefixed API key, Inline secret, or Bearer auth.
+15. **[expand] Session (Tool calls) > Page** (`http://127.0.0.1:4175/session?range=14&bucket_class=code_generation&project_bucket=enaible-analyzers&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety&tab=calls`) — `R1=2 R2=1 R3=1 [dead_end]` — Expanding the git show call only reveals "Action kind: Explore read" and "Task ID: 01a2…1f59" — no redacted command target, file path, commit ref, or safety-trigger attribution (e.g., whether this call matched Prefixed API key, Inline secret, or Bearer auth).
+16. **[click] Session (User signals) > Page** (`http://127.0.0.1:4175/session?range=14&bucket_class=code_generation&project_bucket=enaible-analyzers&harness=codex_exec&session=01a24047-b8a1-77f1-9914-223d97c12105&from=%2Fsafety&tab=signals`) — `R1=2 R2=2 R3=2 [helpful]` — Reveals 31 "Tool decision: Approved (Config) | Shell command" entries across 08:59-09:00 UTC, confirming the Codex exec Review session ran shell reads (git show, git diff, sed) with automated Config approval—giving useful AppSec context even though safety triggers themselves still aren't shown here.

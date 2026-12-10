@@ -13,7 +13,12 @@ import {
   shortTime,
 } from "../format";
 
-export type SessionTab = "trajectory" | "usage" | "calls" | "signals";
+export type SessionTab =
+  | "trajectory"
+  | "usage"
+  | "calls"
+  | "signals"
+  | "safety";
 export type TrajectoryMetric = "tokens" | "duration" | "calls";
 export type UsageGrouping = "kind" | "model";
 export type SortDir = "asc" | "desc";
@@ -24,6 +29,7 @@ export const SESSION_TABS: readonly SessionTab[] = [
   "usage",
   "calls",
   "signals",
+  "safety",
 ];
 
 export const SESSION_PAGE_SIZE = 100;
@@ -46,6 +52,11 @@ export function headCounts(data: SessionResponse["data"]) {
     taskTotal: headOrRowCount(head, "tasks", sessionRows(data, "tasks")),
     callTotal: headOrRowCount(head, "calls", sessionRows(data, "calls")),
     signalTotal: headOrRowCount(head, "signals", sessionRows(data, "signals")),
+    safetyTotal: headOrRowCount(
+      head,
+      "safety_events",
+      sessionRows(data, "safety"),
+    ),
     failed: num(head?.["failed"]),
   };
 }
@@ -58,7 +69,8 @@ export function readInitialSessionTab(override?: SessionTab): SessionTab {
     raw === "trajectory" ||
     raw === "usage" ||
     raw === "calls" ||
-    raw === "signals"
+    raw === "signals" ||
+    raw === "safety"
   ) {
     return raw;
   }
@@ -270,6 +282,7 @@ export type SessionSummary = {
   callTotal: number;
   failedCalls: number;
   signalTotal: number;
+  safetyTotal: number;
   toolFailRate: number | null;
   cleanTurns: number;
   frictionTurns: number;
@@ -594,6 +607,7 @@ export function computeSessionSummary(
     callTotal: counts.callTotal,
     failedCalls: counts.failed,
     signalTotal: counts.signalTotal,
+    safetyTotal: counts.safetyTotal,
     toolFailRate:
       counts.callTotal > 0 ? (counts.failed / counts.callTotal) * 100 : null,
     cleanTurns: t.cleanTurns,

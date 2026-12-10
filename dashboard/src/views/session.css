@@ -85,6 +85,101 @@
   font-weight: 500;
 }
 
+.ses-safety-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 1px solid var(--color-theme-safety);
+  border-radius: var(--rounded-sm);
+  background: var(--color-paper);
+  color: var(--color-theme-safety);
+  font-family: var(--type-sans-family);
+  font-size: var(--type-caption-size);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ses-safety-tag:hover,
+.ses-safety-tag:focus-visible {
+  background: var(--color-raised);
+}
+
+.ses-safety-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+
+.ses-safety-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--type-caption-size);
+  color: var(--color-text-2);
+}
+
+.ses-safety-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ses-safety-stat strong {
+  color: var(--color-text);
+  font-family: var(--type-mono-family);
+  font-variant-numeric: tabular-nums;
+}
+
+.ses-safety-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--rounded-sm);
+  background: var(--color-raised);
+}
+
+.ses-safety-filter-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--rounded-sm);
+  background: transparent;
+  color: var(--color-text-2);
+  font-family: var(--type-label-family);
+  font-size: var(--type-caption-size);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ses-safety-filter-btn.active {
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px var(--color-shadow);
+}
+
+.ses-turn-scope-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--rounded-sm);
+  background: var(--color-paper);
+  font-size: var(--type-caption-size);
+  color: var(--color-text-2);
+}
+
 /* 4-up structured highlight strip inherits padding/margin/gap from styles.css */
 .ses-highlights .highlight-dl-row {
   min-width: 0;

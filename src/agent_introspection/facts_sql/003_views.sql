@@ -2647,13 +2647,15 @@ WITH
         SELECT
             toDateTime64(ts, 3, 'UTC') AS ts,
             toLowCardinality(toString(harness)) AS harness,
-            session_id,
+            if(root_session_id != '', root_session_id, session_id) AS session_id,
             toLowCardinality('tool_refusal') AS event_family,
             toLowCardinality('policy_blocked') AS kind,
             toLowCardinality('tool_call') AS surface,
             toLowCardinality(toString(tool)) AS tool_name,
             toLowCardinality(toString(command_head)) AS command_head,
-            toLowCardinality(toString(action_kind)) AS detail
+            toLowCardinality(toString(action_kind)) AS detail,
+            toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
+            toLowCardinality(toString(bucket_class)) AS tc_bucket_class
         FROM introspection.tool_calls
         WHERE outcome = 'policy_blocked'
     ),
@@ -2661,18 +2663,23 @@ WITH
         SELECT
             toDateTime64(ts, 3, 'UTC') AS ts,
             toLowCardinality(toString(harness)) AS harness,
-            session_id,
+            if(root_session_id != '', root_session_id, session_id) AS session_id,
             toLowCardinality('sensitive_access') AS event_family,
             toLowCardinality(access_kind) AS kind,
             toLowCardinality('tool_call') AS surface,
             toLowCardinality(toString(tool)) AS tool_name,
             toLowCardinality(toString(command_head)) AS command_head,
-            toLowCardinality(toString(action_kind)) AS detail
+            toLowCardinality(toString(action_kind)) AS detail,
+            toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
+            toLowCardinality(toString(bucket_class)) AS tc_bucket_class
         FROM (
             SELECT
                 ts,
                 harness,
                 session_id,
+                root_session_id,
+                project_bucket,
+                bucket_class,
                 tool,
                 command_head,
                 action_kind,
@@ -2705,7 +2712,13 @@ WITH
                             ''
                         ),
                         if(command_head IN ('env', 'printenv'), 'env_dump', ''),
-                        if(gate_bypass = 1, 'gate_bypass', '')
+                        if(
+                            gate_bypass = 1
+                            AND lowerUTF8(toString(tool)) IN ('bash', 'exec', 'exec_command', 'run_command', 'shell', 'shell_command')
+                            AND lowerUTF8(toString(command_head)) NOT IN ('cat', 'sed', 'grep', 'rg', 'head', 'tail', 'ls', 'find', 'echo', 'pwd'),
+                            'gate_bypass',
+                            ''
+                        )
                     ]
                 ) AS access_kinds
             FROM introspection.tool_calls
@@ -2714,11 +2727,11 @@ WITH
         ARRAY JOIN access_kinds AS access_kind
     ),
     all_safety AS (
-        SELECT * FROM log_exposures
+        SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM log_exposures
         UNION ALL
-        SELECT * FROM hook_exposures
+        SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM hook_exposures
         UNION ALL
-        SELECT * FROM signal_refusals
+        SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM signal_refusals
         UNION ALL
         SELECT * FROM policy_refusals
         UNION ALL
@@ -2734,7 +2747,15 @@ SELECT
     e.tool_name AS tool_name,
     e.command_head AS command_head,
     e.detail AS detail,
-    toLowCardinality(if(sb.project_bucket != '', toString(sb.project_bucket), 'unattributed')) AS project_bucket,
-    toLowCardinality(if(sb.project_bucket != '', toString(sb.bucket_class), 'unattributed')) AS bucket_class
+    toLowCardinality(multiIf(
+        e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
+        sb.project_bucket != '', toString(sb.project_bucket),
+        'unattributed'
+    )) AS project_bucket,
+    toLowCardinality(multiIf(
+        e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_bucket_class),
+        sb.project_bucket != '', toString(sb.bucket_class),
+        'unattributed'
+    )) AS bucket_class
 FROM all_safety AS e
 LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.session_id;

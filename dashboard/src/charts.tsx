@@ -219,7 +219,12 @@ export function valueText(
 }
 
 function Gridlines({ plot, format }: { plot: Plot; format: Format }) {
-  return [0, 0.5, 1].map((fraction) => (
+  const fractions =
+    format(plot.top * 0.5) === format(plot.top) ||
+    format(plot.top * 0.5) === format(0)
+      ? [0, 1]
+      : [0, 0.5, 1];
+  return fractions.map((fraction) => (
     <g key={fraction}>
       <line
         className={fraction === 0 ? "baseline" : "gridline"}
@@ -641,26 +646,37 @@ export const DAY_KEYS: Record<
   End: (_current, last) => last,
 };
 
-function useDayFocus(days: number, clearHover: () => void) {
+function useDayFocus(
+  days: number,
+  clearHover: () => void,
+  onActiveChange?: (index: number | null) => void,
+) {
   const [active, setActive] = useState<number | null>(null);
+  const updateActive = (next: number | null) => {
+    setActive(next);
+    onActiveChange?.(next);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
-      setActive(null);
+      updateActive(null);
       clearHover();
       return;
     }
     const move = DAY_KEYS[event.key];
     if (!move || days === 0) return;
     event.preventDefault();
-    setActive(move(active, days - 1));
+    updateActive(move(active, days - 1));
   };
   return {
     active,
     handlers: {
       tabIndex: days > 0 ? 0 : undefined,
       onKeyDown,
-      onFocus: () => setActive((current) => current ?? 0),
-      onBlur: () => setActive(null),
+      onFocus: () => {
+        const next = active ?? 0;
+        if (next !== active) updateActive(next);
+      },
+      onBlur: () => updateActive(null),
     },
   };
 }
@@ -839,16 +855,20 @@ export function DailyChart({
   const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
   const [hover, setHover] = useState<number | null>(null);
+  const emitDay = (index: number | null) => {
+    if (!onHoverDay) return;
+    const day = index !== null ? String(rows[index]?.["day"] ?? "") : "";
+    onHoverDay(day || null);
+  };
   const handleHover = (index: number | null) => {
     setHover(index);
-    if (onHoverDay) {
-      const day = index !== null ? String(rows[index]?.["day"] ?? "") : "";
-      onHoverDay(day || null);
-    }
+    emitDay(index);
   };
   const resolvedKind = resolveChartKind(seriesKind, kind);
-  const { active, handlers } = useDayFocus(rows.length, () =>
-    handleHover(null),
+  const { active, handlers } = useDayFocus(
+    rows.length,
+    () => handleHover(null),
+    emitDay,
   );
   const plot = makePlot(
     rows,
@@ -931,6 +951,7 @@ export type Column = {
   label: string;
   title?: string;
   numeric?: boolean;
+  sortValue?: (row: Row) => Scalar | undefined;
   render?: (row: Row) => ReactNode;
 };
 
@@ -971,14 +992,19 @@ const isBlank = (value: Scalar | Scalar[] | undefined) =>
 
 const pinned = (row: Row) => row["harness"] === "";
 
-export function sortRows(rows: Row[], sort: Sort | null): Row[] {
+export function sortRows(
+  rows: Row[],
+  sort: Sort | null,
+  columns?: readonly Column[],
+): Row[] {
   if (!sort) return rows;
   const sign = sort.descending ? -1 : 1;
+  const valueOf = columns?.find((c) => c.key === sort.key)?.sortValue;
   const sorted = rows
     .filter((row) => !pinned(row))
     .toSorted((a, b) => {
-      const x = a[sort.key];
-      const y = b[sort.key];
+      const x = valueOf ? valueOf(a) : a[sort.key];
+      const y = valueOf ? valueOf(b) : b[sort.key];
       if (isBlank(x) || isBlank(y))
         return Number(isBlank(x)) - Number(isBlank(y));
       return sign * compareCells(x, y);
@@ -1086,7 +1112,7 @@ export function DataTable({
             </tr>
           </thead>
           <tbody>
-            {sortRows(rows, sort).map((row, index) => (
+            {sortRows(rows, sort, columns).map((row, index) => (
               <tr key={index}>
                 {columns.map((column) => (
                   <td

@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ViewContext, type ViewContextValue } from "../components";
-import type { Filters, Registry, Row } from "../contracts";
+import type { Filters, Registry, Row, SessionResponse } from "../contracts";
+import { VIEW_QUERIES } from "../../server/views";
+import { THEME_COPY } from "./overview-helpers";
 import { Safety, type SafetyTab } from "./Safety";
+import { Session } from "./Session";
 import {
   compare14dVs42d,
+  compareRate14dVs42d,
   humanSafetyFamily,
   humanSafetyKind,
   humanSafetySurface,
@@ -335,12 +339,83 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain("gpt-5.4");
   });
 
-  test("Tab 3 renders flagged sessions with metadata-only trigger tags and session drill-down", () => {
+  test("Tab 3 renders flagged sessions with metadata-only trigger tags and session drill-down to ?tab=safety", () => {
     const html = renderSafety("sessions");
     expect(html).toContain("Flagged sessions");
     expect(html).toContain("Prefixed API key");
     expect(html).toContain(".env file touch");
     expect(html).toContain("Ignored rule");
     expect(html).toContain("sess-safety-1");
+    expect(html).toContain("tab=safety");
+  });
+
+  test("compareRate14dVs42d classifies rate shifts accurately when workload volume changes", () => {
+    // Same raw count (122 vs 132.3/14d) but recent volume dropped -> rate rose +40% -> Rising
+    const cmp = compareRate14dVs42d(122, 397, 41_300, 189_000, "per1k");
+    expect(cmp.state).toBe("worsening");
+    expect(cmp.label).toBe("Rising");
+    expect(cmp.deltaText).toContain("+41%");
+  });
+
+  test("Safety SQL drops cleanInteractiveScope from denominators, clamps to snapshot horizon, and balances sessions per family", () => {
+    const q = VIEW_QUERIES.safety;
+    expect(q["summary"]).not.toContain("is_clean_interactive");
+    expect(q["daily"]).not.toContain("is_clean_interactive");
+    expect(q["by_project"]).not.toContain("is_clean_interactive");
+    expect(q["summary"]).toContain("greatest(toDate(");
+    expect(q["sessions"]).toContain("rn_ref <= 30");
+    expect(THEME_COPY["TH-13"]?.name).toBe("Policy blocks & bypasses");
+  });
+
+  test("Session view renders Safety tab and identity badge for flagged sessions", () => {
+    const response: SessionResponse = {
+      harness: "codex_exec",
+      session: "sess-safety-1",
+      queriedAt: "2026-12-10T12:00:00Z",
+      source: "snapshot",
+      diagnosticsHorizonDays: 90,
+      data: {
+        tasks: [],
+        usage: [],
+        calls: [],
+        signals: [],
+        model_calls: [],
+        call_outcomes: [],
+        signal_types: [],
+        head_counts: [
+          { tasks: 0, calls: 0, failed: 0, signals: 0, safety_events: 2 },
+        ],
+        safety: [
+          {
+            at: "2026-12-09 14:22:00",
+            event_family: "secret_exposure",
+            kind: "prefixed_key",
+            surface: "tool_output",
+            tool_name: "exec_command",
+            command_head: "curl",
+            detail: "prefixed_key",
+          },
+          {
+            at: "2026-12-09 14:25:00",
+            event_family: "tool_refusal",
+            kind: "policy_blocked",
+            surface: "tool_call",
+            tool_name: "bash",
+            command_head: "git",
+            detail: "blocked by policy",
+          },
+        ],
+      },
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <Session response={response} initialTab="safety" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("2 safety events");
+    expect(html).toContain("Safety (2)");
+    expect(html).toContain("Session safety events");
+    expect(html).toContain("Prefixed API key");
+    expect(html).toContain("Policy refusal");
   });
 });

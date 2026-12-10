@@ -147,10 +147,18 @@ const GUARDRAILS_GUIDE = (
   </ul>
 );
 
-function maxField(rows: Row[], key: string): { max: number; day: string } {
+const LOW_SAMPLE_CALLS = 50;
+const RATE_MARKERS = { minN: LOW_SAMPLE_CALLS };
+
+function maxField(
+  rows: Row[],
+  key: string,
+  minCalls = 0,
+): { max: number; day: string } {
   let max = 0;
   let day = "";
   for (const row of rows) {
+    if (minCalls > 0 && num(row["tool_calls"]) < minCalls) continue;
     const val = maybe(row[key]);
     if (val !== null && val > max) {
       max = val;
@@ -158,6 +166,14 @@ function maxField(rows: Row[], key: string): { max: number; day: string } {
     }
   }
   return { max, day };
+}
+
+function stableRatePeak(
+  rows: Row[],
+  key: string,
+): { max: number; day: string } {
+  const full = maxField(rows, key, LOW_SAMPLE_CALLS);
+  return full.day ? full : maxField(rows, key);
 }
 
 function sumField(rows: Row[], key: string): number {
@@ -198,19 +214,23 @@ function enrichDailyRow(row: Row): Row {
       calls,
       1000,
     ),
+    secret_per_1k_calls_n: calls,
     pii_per_1k_calls: calcScaledRate(
       maybe(row["pii_per_1k_calls"]),
       pii,
       calls,
       1000,
     ),
+    pii_per_1k_calls_n: calls,
     refusal_rate: calcScaledRate(maybe(row["refusal_rate"]), ref, calls, 100),
+    refusal_rate_n: calls,
     sensitive_per_1k_calls: calcScaledRate(
       maybe(row["sensitive_per_1k_calls"]),
       sens,
       calls,
       1000,
     ),
+    sensitive_per_1k_calls_n: calls,
   };
 }
 
@@ -317,6 +337,7 @@ type MetricTrackSpec = {
   syncDay: string | null;
   onHoverDay: (day: string | null) => void;
   extra?: string | undefined;
+  polarityHint?: string | undefined;
 };
 
 function axisFormatterFor(
@@ -327,31 +348,54 @@ function axisFormatterFor(
   return unit === "pct" ? fmtPctAxis : fmtPer1kAxis;
 }
 
-function metricTrackProps(spec: MetricTrackSpec) {
-  const isRate = spec.mode === "rate";
-  const total = sumField(spec.rows, spec.countKey);
-  const peak = maxField(spec.rows, isRate ? spec.rateKey : spec.countKey);
-  const ref = isRate
-    ? priorRateRef(spec.priorCount, spec.priorCalls, spec.unit)
-    : dailyAvgRef(total, Math.max(1, spec.rows.length));
-  const ceiling = isRate
-    ? niceCeiling(Math.max(peak.max, ref?.value ?? 0), spec.minCeiling)
-    : undefined;
+function resolveTrackScale(spec: MetricTrackSpec, total: number) {
+  if (spec.mode !== "rate") {
+    const peak = maxField(spec.rows, spec.countKey);
+    const ref = dailyAvgRef(total, Math.max(1, spec.rows.length));
+    return {
+      peak,
+      ref,
+      extraProps: {
+        series: spec.countSeries,
+        seriesKind: "volume" as const,
+        fixed: false,
+        areaFill: false,
+        trackTitle: spec.countTitle,
+      },
+    };
+  }
+  const peak = stableRatePeak(spec.rows, spec.rateKey);
+  const ref = priorRateRef(spec.priorCount, spec.priorCalls, spec.unit);
+  const ceiling = niceCeiling(
+    Math.max(peak.max, ref?.value ?? 0),
+    spec.minCeiling,
+  );
+  return {
+    peak,
+    ref,
+    extraProps: {
+      series: spec.rateSeries,
+      seriesKind: "rate" as const,
+      max: ceiling,
+      markers: RATE_MARKERS,
+      fixed: true,
+      areaFill: true,
+      trackTitle: spec.rateTitle,
+    },
+  };
+}
 
+function metricTrackProps(spec: MetricTrackSpec) {
+  const total = sumField(spec.rows, spec.countKey);
+  const { peak, ref, extraProps } = resolveTrackScale(spec, total);
   return {
     rows: spec.rows,
-    series: isRate ? spec.rateSeries : spec.countSeries,
-    seriesKind: (isRate ? "rate" : "volume") as "rate" | "volume",
     height: 138,
-    ...(ceiling !== undefined ? { max: ceiling } : {}),
-    fixed: isRate,
-    areaFill: isRate,
     hideLegend: true,
     syncDay: spec.syncDay,
     onHoverDay: spec.onHoverDay,
     format: axisFormatterFor(spec.mode, spec.unit),
     trackSwatch: spec.swatch,
-    trackTitle: isRate ? spec.rateTitle : spec.countTitle,
     trackStat: formatTrackStat({
       count: total,
       totalCalls: spec.totalCalls,
@@ -360,8 +404,9 @@ function metricTrackProps(spec: MetricTrackSpec) {
       peak,
       extra: spec.extra,
     }),
-    polarityHint: "Lower is better ↓",
+    polarityHint: spec.polarityHint ?? "Lower is better ↓",
     baselineRef: ref,
+    ...extraProps,
   };
 }
 
@@ -652,6 +697,12 @@ function ExposuresPanel({
               Daily tool-call volume
             </span>
           )}
+          {mode === "rate" && (
+            <span>
+              <i className="key-hollow-diamond" aria-hidden="true" />
+              Low sample (&lt;{LOW_SAMPLE_CALLS} calls)
+            </span>
+          )}
         </div>
         <div className="pm-readout" aria-live="polite">
           <ExposureReadout
@@ -864,6 +915,7 @@ function GuardrailsPanel({
               syncDay,
               onHoverDay,
               extra: refExtra,
+              polarityHint: "Guardrail activity",
             })}
           />
         )}

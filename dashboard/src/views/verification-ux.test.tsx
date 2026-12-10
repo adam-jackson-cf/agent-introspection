@@ -388,7 +388,8 @@ describe("Verification UX views", () => {
     expect(html).not.toContain("Steady");
     expect(html).toContain("Claude Code");
     expect(html).toContain("Codex app-server");
-    expect(html).not.toContain("Oh-My-Pi");
+    const highlightsHtml = html.slice(0, html.indexOf("highlights-toggle-btn"));
+    expect(highlightsHtml).not.toContain("Oh-My-Pi");
     expect(html).toContain("11-26..12-10 UTC");
     expect(html).toContain('class="toolbar-scope-note"');
     expect(html).toContain(

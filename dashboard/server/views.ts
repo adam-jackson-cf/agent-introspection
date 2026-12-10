@@ -102,6 +102,8 @@ const inRollupWindow = (alias = "r"): string =>
   `${alias}.date >= toDate(${START}) AND ${alias}.date <= toDate(${END} - INTERVAL 1 SECOND) AND ${harnessFilter(`${alias}.harness`)} AND ${bucketScope(alias)}`;
 const inCleanRollupWindow = (alias = "r"): string =>
   `${inRollupWindow(alias)} AND ${cleanInteractiveScope(alias)}`;
+const inSafetyRollupWindow = (alias = "r"): string =>
+  `${alias}.date >= greatest(toDate(${START}), toDate(now64(3) - INTERVAL ${SNAPSHOT_DAYS} DAY)) AND ${alias}.date <= toDate(${END} - INTERVAL 1 SECOND) AND ${harnessFilter(`${alias}.harness`)} AND ${bucketScope(alias)}`;
 
 const CODEX_SPAWN_EDGES = `SELECT
         s.harness AS harness,
@@ -2478,6 +2480,11 @@ LIMIT 30`,
             countIf(event_family = 'sensitive_access') AS sensitive_access,
             count() AS total_events,
             uniqExactIf(session_id, session_id != '') AS flagged_sessions,
+            countIf(event_family = 'secret_exposure' AND surface = 'prompt') AS secret_prompt_exposures,
+            countIf(event_family = 'secret_exposure' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS secret_tool_io_exposures,
+            countIf(event_family = 'secret_exposure' AND surface = 'otel_attr') AS secret_otel_attr_exposures,
+            countIf(event_family = 'pii_exposure' AND surface = 'prompt') AS pii_prompt_exposures,
+            countIf(event_family = 'pii_exposure' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS pii_tool_io_exposures,
             countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'prompt') AS prompt_exposures,
             countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS tool_io_exposures,
             countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'otel_attr') AS otel_attr_exposures,
@@ -2506,16 +2513,17 @@ LIMIT 30`,
             toUInt64(sum(r.tool_calls)) AS tool_calls,
             toUInt64(uniqExactArray(r.session_ids)) AS sessions
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE ${inCleanRollupWindow("r")}
+        WHERE ${inSafetyRollupWindow("r")}
     ),
-    prior_rollup_den AS (
+    compare_rollup_den AS (
         SELECT
-            toUInt64(sum(r.tasks)) AS prior_42d_tasks,
-            toUInt64(sum(r.tool_calls)) AS prior_42d_tool_calls
+            toUInt64(sumIf(r.tasks, r.date >= toDate(${END} - INTERVAL 14 DAY))) AS recent_14d_tasks,
+            toUInt64(sumIf(r.tool_calls, r.date >= toDate(${END} - INTERVAL 14 DAY))) AS recent_14d_tool_calls,
+            toUInt64(sumIf(r.tasks, r.date < toDate(${END} - INTERVAL 14 DAY))) AS prior_42d_tasks,
+            toUInt64(sumIf(r.tool_calls, r.date < toDate(${END} - INTERVAL 14 DAY))) AS prior_42d_tool_calls
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE ${cleanInteractiveScope("r")}
-            AND r.date >= toDate(${END} - INTERVAL 56 DAY)
-            AND r.date < toDate(${END} - INTERVAL 14 DAY)
+        WHERE r.date >= toDate(${END} - INTERVAL 56 DAY)
+            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
     )
 SELECT
@@ -2525,6 +2533,11 @@ SELECT
     w.sensitive_access AS sensitive_access,
     w.total_events AS total_events,
     w.flagged_sessions AS flagged_sessions,
+    w.secret_prompt_exposures AS secret_prompt_exposures,
+    w.secret_tool_io_exposures AS secret_tool_io_exposures,
+    w.secret_otel_attr_exposures AS secret_otel_attr_exposures,
+    w.pii_prompt_exposures AS pii_prompt_exposures,
+    w.pii_tool_io_exposures AS pii_tool_io_exposures,
     w.prompt_exposures AS prompt_exposures,
     w.tool_io_exposures AS tool_io_exposures,
     w.otel_attr_exposures AS otel_attr_exposures,
@@ -2533,7 +2546,9 @@ SELECT
     w.sandbox_denied AS sandbox_denied,
     d.tasks AS tasks,
     d.tool_calls AS tool_calls,
-    d.sessions AS sessions,
+    greatest(d.sessions, w.flagged_sessions) AS sessions,
+    p.recent_14d_tasks AS recent_14d_tasks,
+    p.recent_14d_tool_calls AS recent_14d_tool_calls,
     p.prior_42d_tasks AS prior_42d_tasks,
     p.prior_42d_tool_calls AS prior_42d_tool_calls,
     round(if(d.tool_calls > 0, 1000.0 * w.secret_exposures / d.tool_calls, 0.0), 2) AS secret_per_1k_calls,
@@ -2551,7 +2566,7 @@ SELECT
 FROM window_events AS w
 CROSS JOIN compare_56d AS c
 CROSS JOIN rollup_den AS d
-CROSS JOIN prior_rollup_den AS p`,
+CROSS JOIN compare_rollup_den AS p`,
     daily: `WITH
     ev AS (
         SELECT
@@ -2578,7 +2593,7 @@ CROSS JOIN prior_rollup_den AS p`,
             toUInt64(sum(r.tool_calls)) AS tool_calls,
             toUInt64(uniqExactArray(r.session_ids)) AS sessions
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE ${inCleanRollupWindow("r")}
+        WHERE ${inSafetyRollupWindow("r")}
         GROUP BY r.date
     ),
     days AS (
@@ -2670,7 +2685,7 @@ ORDER BY w.events DESC, w.event_family ASC, w.kind ASC`,
             toUInt64(sum(r.tasks)) AS tasks,
             toUInt64(sum(r.tool_calls)) AS tool_calls
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE ${inCleanRollupWindow("r")}
+        WHERE ${inSafetyRollupWindow("r")}
         GROUP BY r.project_bucket
     )
 SELECT
@@ -2710,7 +2725,7 @@ LIMIT 40`,
             toUInt64(sum(r.tasks)) AS tasks,
             toUInt64(sum(r.tool_calls)) AS tool_calls
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE ${inCleanRollupWindow("r")}
+        WHERE ${inSafetyRollupWindow("r")}
         GROUP BY r.harness
     )
 SELECT
@@ -2727,9 +2742,9 @@ FROM ev AS e
 LEFT JOIN den AS d ON d.harness = e.harness
 ORDER BY e.total_events DESC`,
     by_tool: `SELECT
-    if(command_head != '' AND NOT startsWith(toString(command_head), '-'), concat(toString(tool_name), ' · ', toString(command_head)), if(tool_name != '', toString(tool_name), toString(surface))) AS tool_label,
+    if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), concat(toString(tool_name), ' · ', toString(command_head)), if(tool_name != '', toString(tool_name), toString(surface))) AS tool_label,
     toString(tool_name) AS tool_name,
-    if(NOT startsWith(toString(command_head), '-'), toString(command_head), '') AS command_head,
+    if(NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
     countIf(event_family = 'secret_exposure') AS secret_exposures,
     countIf(event_family = 'pii_exposure') AS pii_exposures,
     countIf(event_family = 'tool_refusal') AS tool_refusals,
@@ -2751,7 +2766,7 @@ LIMIT 25`,
             max(coalesce(corrected_next, 0)) AS had_correction,
             max(toUInt8(correction_kind_next = 'ignored_instruction')) AS had_ignored_instruction
         FROM ${TASK_DIAGNOSTICS_TABLE}
-        WHERE is_subagent = 0 AND session_id != '' AND start_ts >= ${START} - INTERVAL 1 DAY AND start_ts < ${END} + INTERVAL 1 DAY
+        WHERE is_subagent = 0 AND session_id != '' AND start_ts >= ${START} - INTERVAL 1 DAY AND start_ts < ${END} + INTERVAL 1 DAY AND ${HARNESS_FILTER} AND ${bucketScope()}
         GROUP BY harness, session_id
     )
 SELECT
@@ -2777,23 +2792,46 @@ LIMIT 20`,
             session_id,
             anyIf(model, model != '') AS model
         FROM ${TASK_DIAGNOSTICS_TABLE}
-        WHERE is_subagent = 0 AND session_id != '' AND start_ts >= ${START} - INTERVAL 1 DAY AND start_ts < ${END} + INTERVAL 1 DAY
+        WHERE is_subagent = 0 AND session_id != '' AND start_ts >= ${START} - INTERVAL 1 DAY AND start_ts < ${END} + INTERVAL 1 DAY AND ${HARNESS_FILTER} AND ${bucketScope()}
         GROUP BY harness, session_id
+    ),
+    model_den AS (
+        SELECT
+            if(model != '', model, 'unknown') AS model,
+            harness,
+            toUInt64(sum(tool_calls)) AS tool_calls
+        FROM ${TASK_DIAGNOSTICS_TABLE}
+        WHERE is_subagent = 0 AND start_ts >= greatest(${START}, now64(3) - INTERVAL ${SNAPSHOT_DAYS} DAY) AND start_ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}
+        GROUP BY model, harness
+    ),
+    ev AS (
+        SELECT
+            if(coalesce(m.model, '') != '', m.model, 'unknown') AS model,
+            e.harness AS harness,
+            countIf(e.event_family = 'secret_exposure') AS secret_exposures,
+            countIf(e.event_family = 'pii_exposure') AS pii_exposures,
+            countIf(e.event_family = 'tool_refusal') AS tool_refusals,
+            countIf(e.event_family = 'sensitive_access') AS sensitive_access,
+            count() AS total_events,
+            uniqExactIf(e.session_id, e.session_id != '') AS sessions
+        FROM ${SAFETY_EVENTS_TABLE} AS e
+        LEFT JOIN session_models AS m ON m.harness = e.harness AND m.session_id = e.session_id
+        WHERE e.ts >= ${START} AND e.ts < ${END} AND ${harnessFilter("e.harness")} AND ${bucketScope("e")}
+        GROUP BY model, e.harness
     )
 SELECT
-    if(coalesce(m.model, '') != '', m.model, 'unknown') AS model,
+    e.model AS model,
     e.harness AS harness,
-    countIf(e.event_family = 'secret_exposure') AS secret_exposures,
-    countIf(e.event_family = 'pii_exposure') AS pii_exposures,
-    countIf(e.event_family = 'tool_refusal') AS tool_refusals,
-    countIf(e.event_family = 'sensitive_access') AS sensitive_access,
-    count() AS total_events,
-    uniqExactIf(e.session_id, e.session_id != '') AS sessions
-FROM ${SAFETY_EVENTS_TABLE} AS e
-LEFT JOIN session_models AS m ON m.harness = e.harness AND m.session_id = e.session_id
-WHERE e.ts >= ${START} AND e.ts < ${END} AND ${harnessFilter("e.harness")} AND ${bucketScope("e")}
-GROUP BY model, e.harness
-ORDER BY secret_exposures DESC, total_events DESC
+    e.secret_exposures AS secret_exposures,
+    e.pii_exposures AS pii_exposures,
+    e.tool_refusals AS tool_refusals,
+    e.sensitive_access AS sensitive_access,
+    e.total_events AS total_events,
+    e.sessions AS sessions,
+    coalesce(d.tool_calls, 0) AS tool_calls
+FROM ev AS e
+LEFT JOIN model_den AS d ON d.model = e.model AND d.harness = e.harness
+ORDER BY e.secret_exposures DESC, e.total_events DESC
 LIMIT 25`,
     sessions: `WITH
     session_meta AS (
@@ -2805,33 +2843,67 @@ LIMIT 25`,
             max(coalesce(corrected_next, 0)) AS had_correction,
             max(toUInt8(correction_kind_next = 'ignored_instruction')) AS had_ignored_instruction
         FROM ${TASK_DIAGNOSTICS_TABLE}
-        WHERE is_subagent = 0 AND session_id != '' AND start_ts >= ${START} - INTERVAL 1 DAY AND start_ts < ${END} + INTERVAL 1 DAY
+        WHERE is_subagent = 0 AND session_id != '' AND start_ts >= ${START} - INTERVAL 1 DAY AND start_ts < ${END} + INTERVAL 1 DAY AND ${HARNESS_FILTER} AND ${bucketScope()}
         GROUP BY harness, session_id
+    ),
+    base AS (
+        SELECT
+            toString(max(e.ts)) AS ts,
+            e.harness AS harness,
+            e.session_id AS session_id,
+            any(e.project_bucket) AS project_bucket,
+            any(e.bucket_class) AS bucket_class,
+            coalesce(m.model, '') AS model,
+            coalesce(m.task_type, '') AS task_type,
+            countIf(e.event_family = 'secret_exposure') AS secret_exposures,
+            countIf(e.event_family = 'pii_exposure') AS pii_exposures,
+            countIf(e.event_family = 'tool_refusal') AS tool_refusals,
+            countIf(e.event_family = 'sensitive_access') AS sensitive_access,
+            count() AS total_events,
+            arrayStringConcat(arraySlice(groupUniqArray(toString(e.kind)), 1, 5), ', ') AS kinds,
+            arrayStringConcat(arraySlice(groupUniqArray(toString(e.surface)), 1, 4), ', ') AS surfaces,
+            topK(1)(if(e.command_head != '' AND NOT startsWith(toString(e.command_head), '-') AND toString(e.command_head) != '_' AND NOT endsWith(toString(e.command_head), ')'), concat(toString(e.tool_name), ' · ', toString(e.command_head)), toString(e.tool_name)))[1] AS top_tool,
+            coalesce(m.had_correction, 0) AS had_correction,
+            coalesce(m.had_ignored_instruction, 0) AS had_ignored_instruction
+        FROM ${SAFETY_EVENTS_TABLE} AS e
+        LEFT JOIN session_meta AS m ON m.harness = e.harness AND m.session_id = e.session_id
+        WHERE e.ts >= ${START} AND e.ts < ${END} AND ${harnessFilter("e.harness")} AND ${bucketScope("e")} AND e.session_id != ''
+        GROUP BY e.harness, e.session_id, m.model, m.task_type, m.had_correction, m.had_ignored_instruction
+    ),
+    ranked AS (
+        SELECT
+            *,
+            row_number() OVER (ORDER BY secret_exposures DESC, total_events DESC, ts DESC) AS rn_sec,
+            row_number() OVER (ORDER BY pii_exposures DESC, total_events DESC, ts DESC) AS rn_pii,
+            row_number() OVER (ORDER BY tool_refusals DESC, total_events DESC, ts DESC) AS rn_ref,
+            row_number() OVER (ORDER BY sensitive_access DESC, total_events DESC, ts DESC) AS rn_sens
+        FROM base
     )
 SELECT
-    toString(max(e.ts)) AS ts,
-    e.harness AS harness,
-    e.session_id AS session_id,
-    any(e.project_bucket) AS project_bucket,
-    any(e.bucket_class) AS bucket_class,
-    coalesce(m.model, '') AS model,
-    coalesce(m.task_type, '') AS task_type,
-    countIf(e.event_family = 'secret_exposure') AS secret_exposures,
-    countIf(e.event_family = 'pii_exposure') AS pii_exposures,
-    countIf(e.event_family = 'tool_refusal') AS tool_refusals,
-    countIf(e.event_family = 'sensitive_access') AS sensitive_access,
-    count() AS total_events,
-    arrayStringConcat(arraySlice(groupUniqArray(toString(e.kind)), 1, 5), ', ') AS kinds,
-    arrayStringConcat(arraySlice(groupUniqArray(toString(e.surface)), 1, 4), ', ') AS surfaces,
-    topK(1)(if(e.command_head != '' AND NOT startsWith(toString(e.command_head), '-'), concat(toString(e.tool_name), ' · ', toString(e.command_head)), toString(e.tool_name)))[1] AS top_tool,
-    coalesce(m.had_correction, 0) AS had_correction,
-    coalesce(m.had_ignored_instruction, 0) AS had_ignored_instruction
-FROM ${SAFETY_EVENTS_TABLE} AS e
-LEFT JOIN session_meta AS m ON m.harness = e.harness AND m.session_id = e.session_id
-WHERE e.ts >= ${START} AND e.ts < ${END} AND ${harnessFilter("e.harness")} AND ${bucketScope("e")} AND e.session_id != ''
-GROUP BY e.harness, e.session_id, m.model, m.task_type, m.had_correction, m.had_ignored_instruction
-ORDER BY secret_exposures DESC, pii_exposures DESC, tool_refusals DESC, total_events DESC, ts DESC
-LIMIT 50`,
+    ts,
+    harness,
+    session_id,
+    project_bucket,
+    bucket_class,
+    model,
+    task_type,
+    secret_exposures,
+    pii_exposures,
+    tool_refusals,
+    sensitive_access,
+    total_events,
+    kinds,
+    surfaces,
+    top_tool,
+    had_correction,
+    had_ignored_instruction
+FROM ranked
+WHERE (secret_exposures > 0 AND rn_sec <= 30)
+   OR (pii_exposures > 0 AND rn_pii <= 30)
+   OR (tool_refusals > 0 AND rn_ref <= 30)
+   OR (sensitive_access > 0 AND rn_sens <= 30)
+ORDER BY secret_exposures DESC, tool_refusals DESC, sensitive_access DESC, pii_exposures DESC, ts DESC
+LIMIT 120`,
   },
 };
 
@@ -3656,9 +3728,18 @@ FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {se
 GROUP BY signal ORDER BY n DESC, signal`,
   signals: `${SESSION_SIGNALS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
 ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
+  safety: `SELECT toString(ts) AS at, event_family, kind, surface,
+    toString(tool_name) AS tool_name,
+    if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
+    detail
+FROM ${SAFETY_EVENTS_TABLE}
+WHERE harness = {harness:String} AND session_id = {session:String}
+ORDER BY ts ASC
+LIMIT 200`,
   head_counts: `SELECT
     (SELECT count() FROM ${TASK_DIAGNOSTICS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS tasks,
     (SELECT count() FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}) AS calls,
     (SELECT countIf(outcome = 'failed') FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}) AS failed,
-    (SELECT count() FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt') AS signals`,
+    (SELECT count() FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt') AS signals,
+    (SELECT count() FROM ${SAFETY_EVENTS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS safety_events`,
 };

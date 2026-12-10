@@ -149,6 +149,66 @@ function toolBarColor(row: Row): string {
   return SAFETY_COLORS.pii;
 }
 
+type ToolSortMode = "total_events" | "secret_exposures" | "tool_refusals";
+
+const TOOL_SORT_OPTIONS: readonly { id: ToolSortMode; label: string }[] = [
+  { id: "total_events", label: "Total" },
+  { id: "secret_exposures", label: "Secrets" },
+  { id: "tool_refusals", label: "Refusals" },
+];
+
+function ToolSortControl({
+  mode,
+  onChange,
+}: {
+  mode: ToolSortMode;
+  onChange: (next: ToolSortMode) => void;
+}) {
+  return (
+    <div
+      className="safety-seg"
+      role="group"
+      aria-label="Sort tools and commands"
+    >
+      {TOOL_SORT_OPTIONS.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          data-label={opt.label}
+          aria-pressed={mode === opt.id}
+          className={
+            mode === opt.id ? "safety-seg-btn active" : "safety-seg-btn"
+          }
+          onClick={() => onChange(opt.id)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function modelRefusalCell(
+  row: Row,
+  toolRefusalsMissing: SignalSupport[] | null,
+): ReactNode {
+  if (
+    toolRefusalsMissing ||
+    String(row["harness"] ?? "") === "antigravity-cli"
+  ) {
+    return (
+      <HoverTip
+        align="right"
+        underline
+        tip="Antigravity CLI does not emit tool refusal or approval decision events."
+      >
+        <span tabIndex={0}>—</span>
+      </HoverTip>
+    );
+  }
+  return fmtCount(num(row["tool_refusals"]));
+}
+
 function CausesTab({
   byProject,
   byTool,
@@ -162,6 +222,7 @@ function CausesTab({
   byModel: Row[];
   toolRefusalsMissing: SignalSupport[] | null;
 }) {
+  const [toolSort, setToolSort] = useState<ToolSortMode>("total_events");
   const panelSignals = toolRefusalsMissing
     ? ["safety.secret_exposures", "safety.sensitive_access"]
     : ["safety.secret_exposures", "safety.tool_refusals"];
@@ -244,34 +305,45 @@ function CausesTab({
     },
   ];
 
+  const sortedTools = useMemo(
+    () =>
+      byTool.toSorted(
+        (a, b) =>
+          num(b[toolSort]) - num(a[toolSort]) ||
+          num(b["total_events"]) - num(a["total_events"]),
+      ),
+    [byTool, toolSort],
+  );
   const maxToolEvents = Math.max(
     1,
-    ...byTool.map((row) => num(row["total_events"])),
+    ...sortedTools.map((row) => num(row[toolSort])),
   );
-  const toolBarRows: TrackedBarRow[] = byTool.slice(0, 15).map((row, idx) => {
-    const label = String(row["tool_label"] ?? "unknown");
-    const total = num(row["total_events"]);
-    const secrets = num(row["secret_exposures"]);
-    const refusals = num(row["tool_refusals"]);
-    return {
-      key: `${label}-${idx}`,
-      label: <span className="mono">{label}</span>,
-      bars: [
-        {
-          value: total,
-          max: maxToolEvents,
-          color: toolBarColor(row),
-          label: fmtCount(total),
-        },
-      ],
-      columns: [
-        humanSafetyKind(row["top_kind"]),
-        fmtCount(secrets),
-        toolRefusalsMissing ? "—" : fmtCount(refusals),
-        fmtCount(num(row["sessions"])),
-      ],
-    };
-  });
+  const toolBarRows: TrackedBarRow[] = sortedTools
+    .slice(0, 15)
+    .map((row, idx) => {
+      const label = String(row["tool_label"] ?? "unknown");
+      const barVal = num(row[toolSort]);
+      const secrets = num(row["secret_exposures"]);
+      const refusals = num(row["tool_refusals"]);
+      return {
+        key: `${label}-${idx}`,
+        label: <span className="mono">{label}</span>,
+        bars: [
+          {
+            value: barVal,
+            max: maxToolEvents,
+            color: toolBarColor(row),
+            label: fmtCount(barVal),
+          },
+        ],
+        columns: [
+          humanSafetyKind(row["top_kind"]),
+          fmtCount(secrets),
+          toolRefusalsMissing ? "—" : fmtCount(refusals),
+          fmtCount(num(row["sessions"])),
+        ],
+      };
+    });
 
   const taskColumns: Column[] = [
     {
@@ -334,6 +406,7 @@ function CausesTab({
     {
       key: "harness",
       label: "Harness",
+      sortValue: (row) => humanHarness(row["harness"]),
       render: (row) => humanHarness(row["harness"]),
     },
     {
@@ -352,14 +425,22 @@ function CausesTab({
       key: "tool_refusals",
       label: "Refusals",
       numeric: true,
-      render: (row) =>
-        toolRefusalsMissing ? "—" : fmtCount(num(row["tool_refusals"])),
+      render: (row) => modelRefusalCell(row, toolRefusalsMissing),
     },
     {
       key: "sensitive_access",
       label: "Sensitive",
       numeric: true,
       render: (row) => fmtCount(num(row["sensitive_access"])),
+    },
+    {
+      key: "tool_calls",
+      label: "Tool calls",
+      numeric: true,
+      render: (row) => {
+        const calls = num(row["tool_calls"]);
+        return calls > 0 ? fmtCount(calls) : "—";
+      },
     },
     {
       key: "sessions",
@@ -401,6 +482,9 @@ function CausesTab({
         zone="breakdown"
         dataQ="TH-13"
         hideContributors
+        headerAction={
+          <ToolSortControl mode={toolSort} onChange={setToolSort} />
+        }
       >
         <div className="pm-top-bar">
           <div className="aa-dot-legend">
@@ -499,9 +583,12 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
       const haystack = [
         row["project_bucket"],
         row["harness"],
+        humanHarness(row["harness"]),
         row["model"],
         row["task_type"],
+        humanTaskType(row["task_type"]),
         row["kinds"],
+        parseKindTags(row["kinds"]).map(humanSafetyKind).join(" "),
         row["top_tool"],
         row["session_id"],
       ]
@@ -536,6 +623,7 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
     {
       key: "harness",
       label: "Harness",
+      sortValue: (row) => humanHarness(row["harness"]),
       render: (row) => humanHarness(row["harness"]),
     },
     {
@@ -577,6 +665,8 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
     {
       key: "had_correction",
       label: "Context",
+      title:
+        "Co-occurring user corrections or ignored instructions in this session",
       render: (row) => {
         const flags: string[] = [];
         if (num(row["had_ignored_instruction"]) > 0) flags.push("Ignored rule");
@@ -601,6 +691,7 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
         <SessionLink
           harness={String(row["harness"] ?? "")}
           session={String(row["session_id"] ?? "")}
+          tab="safety"
         />
       ),
     },
@@ -763,7 +854,12 @@ export function Safety({
         )}
       </div>
 
-      <CoverageCaveatStrip signals={SAFETY_SIGNALS} />
+      <CoverageCaveatStrip
+        signals={SAFETY_SIGNALS}
+        extraNotes={[
+          "Tool-output secret scan: Codex only (Claude Code & Oh-My-Pi scan prompts/inputs; Antigravity CLI prompts only)",
+        ]}
+      />
 
       <div
         role="tabpanel"

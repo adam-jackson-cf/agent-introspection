@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,6 +31,8 @@ def _phase_token(call: dict[str, Any]) -> str:
         return "verify"
     if outcome == "failed":
         return f"{kind}:fail"
+    if outcome == "policy_blocked":
+        return f"{kind}:blocked"
     return kind
 
 
@@ -270,11 +272,65 @@ FORMAT JSONEachRow
     )
 
 
+def _session_safety_events(
+    run: facts.SqlRunner,
+    db: str,
+    h_lit: str,
+    s_lit: str,
+) -> list[dict[str, Any]]:
+    try:
+        return _sql.query_rows(
+            run,
+            f"""
+SELECT
+    toString(ts) AS ts,
+    toString(event_family) AS event_family,
+    toString(kind) AS kind,
+    toString(surface) AS surface,
+    toString(tool_name) AS tool_name,
+    toString(command_head) AS command_head,
+    toString(detail) AS detail
+FROM {db}.safety_events_snapshot
+WHERE harness = {h_lit} AND session_id = {s_lit}
+ORDER BY ts ASC
+LIMIT 200
+FORMAT JSONEachRow
+""",
+        )
+    except (facts.FactsError, OSError, RuntimeError):
+        return []
+
+
+def _summarize_session_safety(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    by_family = Counter(str(r.get("event_family") or "") for r in rows)
+    by_kind = Counter(str(r.get("kind") or "") for r in rows)
+    return {
+        "total_events": len(rows),
+        "by_family": dict(sorted(by_family.items())),
+        "by_kind": dict(sorted(by_kind.items())),
+        "events": [
+            {
+                "ts": str(r.get("ts") or ""),
+                "event_family": str(r.get("event_family") or ""),
+                "kind": str(r.get("kind") or ""),
+                "surface": str(r.get("surface") or ""),
+                "tool_name": str(r.get("tool_name") or ""),
+                "command_head": str(r.get("command_head") or ""),
+                "detail": str(r.get("detail") or ""),
+            }
+            for r in rows[:100]
+        ],
+    }
+
+
 def _session_task_entry(
     task: Mapping[str, Any], task_calls: list[dict[str, Any]]
 ) -> dict[str, Any]:
     phases_text, phase_runs = _compress_phases(task_calls)
     errors = [_tool_error_entry(c) for c in task_calls if str(c.get("outcome")) == "failed"]
+    blocked = [
+        _tool_error_entry(c) for c in task_calls if str(c.get("outcome")) == "policy_blocked"
+    ]
     return {
         "task_id": str(task["task_id"]),
         "turn_index": _sql.as_int(task.get("turn_index")),
@@ -310,6 +366,7 @@ def _session_task_entry(
         "proactive_gap_next": _round_opt(_sql.as_opt_float(task.get("proactive_gap_next")), 4),
         "frustrated": str(task.get("sentiment_next", "")) == "frustrated",
         "tool_errors": errors,
+        "policy_blocked_calls": blocked,
     }
 
 
@@ -367,14 +424,13 @@ FORMAT JSONEachRow
 """,
     )
     call_rows = _session_tool_calls(run, db, h_lit, s_lit, task_rows)
+    safety_rows = _session_safety_events(run, db, h_lit, s_lit)
     calls_by_task, unassigned_calls = _attribute_session_calls(task_rows, call_rows)
-    has_pre_horizon = _session_has_pre_horizon_data(run, db, h_lit, s_lit)
-
     annotated = [
         _session_task_entry(task, calls_by_task.get(str(task["task_id"]), [])) for task in task_rows
     ]
     predates_snapshot, straddles_snapshot, horizon_note = _session_horizon_metadata(
-        has_pre_horizon=has_pre_horizon,
+        has_pre_horizon=_session_has_pre_horizon_data(run, db, h_lit, s_lit),
         task_count=len(annotated),
     )
     unassigned_phases, unassigned_runs = _compress_phases(unassigned_calls)
@@ -404,7 +460,10 @@ FORMAT JSONEachRow
             "blind_edit_tasks": sum(1 for t in annotated if t["blind_edited_files"] > 0),
             "unassigned_tool_calls": len(unassigned_calls),
             "unassigned_tool_errors": len(unassigned_errors),
+            "policy_blocked_calls": sum(len(t["policy_blocked_calls"]) for t in annotated),
+            "safety_events": len(safety_rows),
         },
+        "safety_events": _summarize_session_safety(safety_rows),
         "tasks": annotated,
         "unassigned_tool_calls": {
             "count": len(unassigned_calls),

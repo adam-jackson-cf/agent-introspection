@@ -1,0 +1,1177 @@
+{
+  "schema_version": 1,
+  "persona": "ben",
+  "run_id": "r3",
+  "date": "2026-12-10",
+  "source": "/Users/adamjackson/.gemini/antigravity-cli/brain/70c86fb8-16f9-4ad7-bdfb-e4359feee339/.system_generated/logs/transcript.jsonl",
+  "step_count": 22,
+  "pages_visited": 5,
+  "overall_step_scores": {
+    "r1_comprehension": {
+      "mean": 2.73,
+      "min": 2,
+      "max": 3,
+      "n": 22
+    },
+    "r2_signal_vs_confusion": {
+      "mean": 2.27,
+      "min": 0,
+      "max": 3,
+      "n": 22
+    },
+    "r3_task_fit": {
+      "mean": 2.41,
+      "min": 0,
+      "max": 3,
+      "n": 22
+    }
+  },
+  "verdict": {
+    "persona_id": "ben",
+    "task_outcome": "completed",
+    "summary": "Completed T1 and T2 across Overview, Safety, Session, Pipeline, and Coverage grid. Safety's Trends & exposures and Root causes & patterns cleanly quantify 14d vs 30d vs 42d guardrail trends (overall refusal rate loosened from 0.74% prior to 0.56% over 30d and 0.29% over 14d, driven by -82% policy refusals while sandbox denials surged +148% and gate bypasses +54%) and expose Antigravity CLI's refusal/sandbox blind spot in Coverage caveats & About this data. Major friction points: Overview buries Safety in Failure trends and labels falling policy blocks \"Resolved / lower is better\"; Flagged sessions' \"Refusals & blocks\" filter hit a \"0 of 50 sessions\" dead end until scoped to Oh-My-Pi; Policy blocked tool calls lack command-head and rule-ID details; and Coverage grid omits Tool refusals & blocks from Safety while scoring Antigravity CLI 100.0%.",
+    "top_anchors": [
+      "Safety > Trends & exposures daily guardrail & volume charts",
+      "Safety > Root causes & patterns (Tools & commands, Task types, Models & harnesses)",
+      "Safety > Coverage caveats banner & About this data per-harness notes",
+      "Health > Pipeline Hook-OTel parity & Sanitization audit",
+      "Overview > Failure trends > Policy block & bypass rate row"
+    ],
+    "unused_or_skipped": [
+      "Overview > Portfolio map",
+      "Overview > Cost & drag",
+      "Overview > Daily trajectories",
+      "Glossary",
+      "Safety > PII / email sub-filter"
+    ],
+    "top_missing": [
+      "Server-side filtering on Safety > Flagged sessions (fixing \"0 of 50 sessions\" on Refusals & blocks)",
+      "Command head, target path, and policy rule ID on Policy blocked rows in /session and Safety",
+      "Subcommand breakdown for bash policy refusals and exec_command sandbox denials",
+      "Tool refusals & blocks / Approval rejections / Sandbox denials rows under Safety in Coverage grid",
+      "Distinguishing intended policy blocks from gate bypasses on Overview instead of \"Resolved / lower is better\"",
+      "Fix Guardrail friction card \"74 policy\" text clipping (\"y \u00b7 4 reject \u00b7 43 sandbox\")"
+    ]
+  },
+  "pages": [
+    {
+      "page": "Overview",
+      "step_count": 3,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 2.33,
+          "min": 1,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "whole_page_summary": {
+        "page": "Overview",
+        "url": "http://127.0.0.1:4175/overview?tab=failures",
+        "r1_comprehension": 2,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Overview prioritizes productivity/quality themes (Assistant corrections, Cache cliffs) on landing, while guardrails (\"Policy block & bypass rate\" under Session Safety) are buried inside the Failure trends tab and framed as \"Resolved / lower is better\" without separating intended blocks from bypasses or showing harness coverage.",
+        "biggest_gap": "No upfront guardrail visibility or harness telemetry coverage matrix on Overview, and Policy block & bypass rate combines blocks with bypasses."
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 1,
+        "neutral": 1
+      }
+    },
+    {
+      "page": "Safety",
+      "step_count": 9,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.89,
+          "min": 2,
+          "max": 3,
+          "n": 9
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.44,
+          "min": 0,
+          "max": 3,
+          "n": 9
+        },
+        "r3_task_fit": {
+          "mean": 2.67,
+          "min": 0,
+          "max": 3,
+          "n": 9
+        }
+      },
+      "whole_page_summary": {
+        "page": "Safety",
+        "url": "http://127.0.0.1:4175/safety?range=30&bucket_class=code_generation",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 3,
+        "takeaway": "Safety is the core hub for guardrail auditing: Trends & exposures shows the 14d/30d loosening in policy/approval blocks alongside rising sandbox denials and gate bypasses, while Root causes & patterns pinpoints bash (58 policy blocks), exec_command (43 sandbox denials), and apply_patch/Claude Code (quality-gate bypasses). However, Flagged sessions' \"Refusals & blocks\" filter returned \"0 of 50 sessions\" (dead end until filtered to a single harness), and Antigravity CLI's blind spot isn't flagged inline on the Models & harnesses table.",
+        "biggest_gap": "Flagged sessions 50-row cap hides all refusal/block sessions under \"Refusals & blocks\", and blocked bash/exec_command rows lack subcommand/policy-rule details."
+      },
+      "utilities": {
+        "anchor": 7,
+        "dead_end": 1,
+        "helpful": 1
+      }
+    },
+    {
+      "page": "Session",
+      "step_count": 4,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.75,
+          "min": 2,
+          "max": 3,
+          "n": 4
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 4
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 4
+        }
+      },
+      "whole_page_summary": {
+        "page": "Session",
+        "url": "http://127.0.0.1:4175/session?range=14&bucket_class=code_generation&filter_harness=oh-my-pi&harness=oh-my-pi&session=01a22eaf-cb11-74be-825e-aac638d655ec&from=%2Fsafety&tab=calls",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Session drill-down cleanly separates Policy blocked calls in the Tool calls outcome filter, but lacks the command head, target path, or policy rule name on blocked rows to diagnose why bash/edit/ask were blocked.",
+        "biggest_gap": "Policy blocked tool rows show blank Command and only \"Action kind: Shell other\" on expand without policy rule name or blocked target."
+      },
+      "utilities": {
+        "anchor": 1,
+        "confusing": 1,
+        "helpful": 2
+      }
+    },
+    {
+      "page": "Pipeline",
+      "step_count": 1,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "whole_page_summary": {
+        "page": "Pipeline",
+        "url": "http://127.0.0.1:4175/pipeline?range=30&bucket_class=code_generation",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 3,
+        "r3_task_fit": 3,
+        "takeaway": "Health / Pipeline clearly flags two underlying platform issues affecting guardrails: a severe Claude Code Hook-OTel parity gap (29.3%) and minor sanitization leaks (home paths and >160 char status strings).",
+        "biggest_gap": "No direct link from the Per-harness health matrix to Safety-specific signal gaps."
+      },
+      "utilities": {
+        "anchor": 1
+      }
+    },
+    {
+      "page": "Coverage grid",
+      "step_count": 5,
+      "step_scores": {
+        "r1_comprehension": {
+          "mean": 2.6,
+          "min": 2,
+          "max": 3,
+          "n": 5
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 5
+        },
+        "r3_task_fit": {
+          "mean": 2.2,
+          "min": 1,
+          "max": 3,
+          "n": 5
+        }
+      },
+      "whole_page_summary": {
+        "page": "Coverage grid",
+        "url": "http://127.0.0.1:4175/pipeline/coverage?range=30&bucket_class=code_generation&state=not+applicable",
+        "r1_comprehension": 3,
+        "r2_signal_vs_confusion": 2,
+        "r3_task_fit": 2,
+        "takeaway": "Coverage grid makes Signal \u00d7 Harness gaps scannable, revealing Policy refusals (Oh-My-Pi only) and Lifecycle hook executions (Claude Code only) under Verification, and showing Antigravity CLI at 100% healthy despite omitting refusal/sandbox telemetry.",
+        "biggest_gap": "Tool refusals & blocks is missing from the Safety view in Coverage grid, and Policy refusals is misfiled under Verification instead of Safety."
+      },
+      "utilities": {
+        "anchor": 2,
+        "confusing": 1,
+        "helpful": 2
+      }
+    }
+  ],
+  "areas": [
+    {
+      "page": "Coverage grid",
+      "area": "Page",
+      "visits": 5,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.6,
+          "min": 2,
+          "max": 3,
+          "n": 5
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 5
+        },
+        "r3_task_fit": {
+          "mean": 2.2,
+          "min": 1,
+          "max": 3,
+          "n": 5
+        }
+      },
+      "utilities": {
+        "anchor": 2,
+        "confusing": 1,
+        "helpful": 2
+      },
+      "missing": [
+        "None so far.",
+        "Tool refusals & blocks row (and its 5/6 harness caveats / Antigravity CLI non-emission) in the Safety coverage matrix.",
+        "Consistent grouping of all guardrail signals (Policy refusals, Approval rejections, Sandbox denials, Gate bypasses) under Safety in the Coverage matrix.",
+        "Coverage matrix rows for Tool refusals & blocks / Approval rejections / Sandbox denials under Safety, and a clear distinction between \"not supported by harness\" vs \"telemetry gap\".",
+        "Separate \"Uninstrumented / not emitted\" guardrail column or penalty in Harness summary so blind spots are unmistakable."
+      ]
+    },
+    {
+      "page": "Overview",
+      "area": "Page",
+      "visits": 3,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.33,
+          "min": 2,
+          "max": 3,
+          "n": 3
+        },
+        "r3_task_fit": {
+          "mean": 2.33,
+          "min": 1,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "utilities": {
+        "anchor": 1,
+        "helpful": 1,
+        "neutral": 1
+      },
+      "missing": [
+        "Top-level guardrail/policy block rate or coverage warning per harness on Overview.",
+        "Harness breakdown inline in the Failure trends row so I know which harnesses contribute to those 41.4K calls / 119 blocks without drilling down.",
+        "Separation of policy blocks vs bypasses, and exact raw counts in the prior 42d label here."
+      ]
+    },
+    {
+      "page": "Pipeline",
+      "area": "Page",
+      "visits": 1,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        },
+        "r3_task_fit": {
+          "mean": 3.0,
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "utilities": {
+        "anchor": 1
+      },
+      "missing": [
+        "None on Pipeline overview; navigating to Coverage grid next to inspect per-harness guardrail signal coverage."
+      ]
+    },
+    {
+      "page": "Safety",
+      "area": "Page",
+      "visits": 9,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.89,
+          "min": 2,
+          "max": 3,
+          "n": 9
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.44,
+          "min": 0,
+          "max": 3,
+          "n": 9
+        },
+        "r3_task_fit": {
+          "mean": 2.67,
+          "min": 0,
+          "max": 3,
+          "n": 9
+        }
+      },
+      "utilities": {
+        "anchor": 7,
+        "dead_end": 1,
+        "helpful": 1
+      },
+      "missing": [
+        "Need to inspect the top summary cards, charts, and harness coverage details on /safety.",
+        "None on this summary; still need to see which 1/6 harness is missing Tool refusals & blocks and what specific workflows/commands trip them.",
+        "Head-to-head per-harness comparison table (each harness side-by-side) rather than only \"Top harness\" per signal row.",
+        "Subcommand breakdown inside bash/exec_command refusals, and inline \"not emitted\" indicator on Antigravity CLI's 0 refusals cell in Models & harnesses.",
+        "None here; ready to filter to Refusals & blocks to inspect the exact sessions/workflows tripping guardrails.",
+        "Server-side category filtering on Flagged sessions so filtering by \"Refusals & blocks\" actually returns the refusal/sandbox-denial sessions instead of 0 of 50.",
+        "Should not require scoping the entire page to one harness just to see refusal sessions under Flagged sessions.",
+        "None on counts; switching to Trends & exposures next to see the 30d daily curve.",
+        "Per-harness stacked line or toggle on the daily refusal chart, and clarification of whether non-emitting harnesses are excluded from the refusal-rate denominator."
+      ]
+    },
+    {
+      "page": "Session",
+      "area": "Page",
+      "visits": 4,
+      "scores": {
+        "r1_comprehension": {
+          "mean": 2.75,
+          "min": 2,
+          "max": 3,
+          "n": 4
+        },
+        "r2_signal_vs_confusion": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 4
+        },
+        "r3_task_fit": {
+          "mean": 2.0,
+          "min": 1,
+          "max": 3,
+          "n": 4
+        }
+      },
+      "utilities": {
+        "anchor": 1,
+        "confusing": 1,
+        "helpful": 2
+      },
+      "missing": [
+        "Safety/policy-block callout badge on the Session header or Turn trajectory timeline when coming from Safety.",
+        "None here; filtering to \"Policy blocked\" next to inspect the exact blocked commands.",
+        "Command head / blocked reason in the summary row itself.",
+        "Blocked command head/target and policy rule ID/reason inside Policy blocked tool call rows."
+      ]
+    }
+  ],
+  "r5_anchors": [
+    {
+      "page": "Health",
+      "area": "Pipeline Hook-OTel parity & Sanitization audit",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Overview",
+      "area": "Failure trends > Policy block & bypass rate row",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Safety",
+      "area": "Coverage caveats banner & About this data per-harness notes",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Safety",
+      "area": "Root causes & patterns (Tools & commands, Task types, Models & harnesses)",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Safety",
+      "area": "Trends & exposures daily guardrail & volume charts",
+      "visits": 0,
+      "anchor_tags": 0,
+      "verdict_cited": true,
+      "r1_mean": null,
+      "r2_mean": null,
+      "r3_mean": null
+    },
+    {
+      "page": "Safety",
+      "area": "Page",
+      "visits": 9,
+      "anchor_tags": 7,
+      "verdict_cited": false,
+      "r1_mean": 2.89,
+      "r2_mean": 2.44,
+      "r3_mean": 2.67
+    },
+    {
+      "page": "Coverage grid",
+      "area": "Page",
+      "visits": 5,
+      "anchor_tags": 2,
+      "verdict_cited": false,
+      "r1_mean": 2.6,
+      "r2_mean": 2.0,
+      "r3_mean": 2.2
+    },
+    {
+      "page": "Session",
+      "area": "Page",
+      "visits": 4,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.75,
+      "r2_mean": 2.0,
+      "r3_mean": 2.0
+    },
+    {
+      "page": "Overview",
+      "area": "Page",
+      "visits": 3,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 2.33,
+      "r2_mean": 2.33,
+      "r3_mean": 2.33
+    },
+    {
+      "page": "Pipeline",
+      "area": "Page",
+      "visits": 1,
+      "anchor_tags": 1,
+      "verdict_cited": false,
+      "r1_mean": 3.0,
+      "r2_mean": 3.0,
+      "r3_mean": 3.0
+    }
+  ],
+  "r4_missing": [
+    {
+      "step": 1,
+      "page": "Overview",
+      "area": "Page",
+      "missing": "Top-level guardrail/policy block rate or coverage warning per harness on Overview."
+    },
+    {
+      "step": 2,
+      "page": "Overview",
+      "area": "Page",
+      "missing": "Harness breakdown inline in the Failure trends row so I know which harnesses contribute to those 41.4K calls / 119 blocks without drilling down."
+    },
+    {
+      "step": 3,
+      "page": "Overview",
+      "area": "Page",
+      "missing": "Separation of policy blocks vs bypasses, and exact raw counts in the prior 42d label here."
+    },
+    {
+      "step": 4,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "Need to inspect the top summary cards, charts, and harness coverage details on /safety."
+    },
+    {
+      "step": 5,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "None on this summary; still need to see which 1/6 harness is missing Tool refusals & blocks and what specific workflows/commands trip them."
+    },
+    {
+      "step": 6,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "Head-to-head per-harness comparison table (each harness side-by-side) rather than only \"Top harness\" per signal row."
+    },
+    {
+      "step": 7,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "Subcommand breakdown inside bash/exec_command refusals, and inline \"not emitted\" indicator on Antigravity CLI's 0 refusals cell in Models & harnesses."
+    },
+    {
+      "step": 8,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "None here; ready to filter to Refusals & blocks to inspect the exact sessions/workflows tripping guardrails."
+    },
+    {
+      "step": 9,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "Server-side category filtering on Flagged sessions so filtering by \"Refusals & blocks\" actually returns the refusal/sandbox-denial sessions instead of 0 of 50."
+    },
+    {
+      "step": 10,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "Should not require scoping the entire page to one harness just to see refusal sessions under Flagged sessions."
+    },
+    {
+      "step": 11,
+      "page": "Session",
+      "area": "Page",
+      "missing": "Safety/policy-block callout badge on the Session header or Turn trajectory timeline when coming from Safety."
+    },
+    {
+      "step": 12,
+      "page": "Session",
+      "area": "Page",
+      "missing": "None here; filtering to \"Policy blocked\" next to inspect the exact blocked commands."
+    },
+    {
+      "step": 13,
+      "page": "Session",
+      "area": "Page",
+      "missing": "Command head / blocked reason in the summary row itself."
+    },
+    {
+      "step": 14,
+      "page": "Session",
+      "area": "Page",
+      "missing": "Blocked command head/target and policy rule ID/reason inside Policy blocked tool call rows."
+    },
+    {
+      "step": 15,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "None on counts; switching to Trends & exposures next to see the 30d daily curve."
+    },
+    {
+      "step": 16,
+      "page": "Safety",
+      "area": "Page",
+      "missing": "Per-harness stacked line or toggle on the daily refusal chart, and clarification of whether non-emitting harnesses are excluded from the refusal-rate denominator."
+    },
+    {
+      "step": 17,
+      "page": "Pipeline",
+      "area": "Page",
+      "missing": "None on Pipeline overview; navigating to Coverage grid next to inspect per-harness guardrail signal coverage."
+    },
+    {
+      "step": 18,
+      "page": "Coverage grid",
+      "area": "Page",
+      "missing": "None so far."
+    },
+    {
+      "step": 19,
+      "page": "Coverage grid",
+      "area": "Page",
+      "missing": "Tool refusals & blocks row (and its 5/6 harness caveats / Antigravity CLI non-emission) in the Safety coverage matrix."
+    },
+    {
+      "step": 20,
+      "page": "Coverage grid",
+      "area": "Page",
+      "missing": "Consistent grouping of all guardrail signals (Policy refusals, Approval rejections, Sandbox denials, Gate bypasses) under Safety in the Coverage matrix."
+    },
+    {
+      "step": 21,
+      "page": "Coverage grid",
+      "area": "Page",
+      "missing": "Coverage matrix rows for Tool refusals & blocks / Approval rejections / Sandbox denials under Safety, and a clear distinction between \"not supported by harness\" vs \"telemetry gap\"."
+    },
+    {
+      "step": 22,
+      "page": "Coverage grid",
+      "area": "Page",
+      "missing": "Separate \"Uninstrumented / not emitted\" guardrail column or penalty in Harness summary so blind spots are unmistakable."
+    }
+  ],
+  "weak_spots": [
+    {
+      "step": 9,
+      "page": "Safety",
+      "area": "Page",
+      "r1": 2,
+      "r2": 0,
+      "r3": 0,
+      "utility": "dead_end",
+      "observation": ""
+    },
+    {
+      "step": 14,
+      "page": "Session",
+      "area": "Page",
+      "r1": 2,
+      "r2": 1,
+      "r3": 1,
+      "utility": "confusing",
+      "observation": ""
+    },
+    {
+      "step": 19,
+      "page": "Coverage grid",
+      "area": "Page",
+      "r1": 2,
+      "r2": 1,
+      "r3": 1,
+      "utility": "confusing",
+      "observation": ""
+    }
+  ],
+  "r6_untouched": {
+    "visible_nav_untouched": [
+      "Themes",
+      "Health",
+      "Verification",
+      "Instruction",
+      "Tools",
+      "Models",
+      "Context",
+      "Friction",
+      "Cost",
+      "Summary",
+      "Glossary"
+    ],
+    "visible_tabs_untouched": [
+      {
+        "page": "Overview",
+        "tab": "Failure trends"
+      },
+      {
+        "page": "Overview",
+        "tab": "Cost & drag"
+      },
+      {
+        "page": "Overview",
+        "tab": "Daily trajectories"
+      },
+      {
+        "page": "Safety",
+        "tab": "Safety events"
+      },
+      {
+        "page": "Session",
+        "tab": "Usage & models"
+      },
+      {
+        "page": "Session",
+        "tab": "Tool calls"
+      },
+      {
+        "page": "Session",
+        "tab": "User signals"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Jev classifier"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Daily ingest"
+      },
+      {
+        "page": "Pipeline",
+        "tab": "Telemetry lookup"
+      },
+      {
+        "page": "Coverage grid",
+        "tab": "Harness summary"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "url": "",
+      "page": "Overview",
+      "area": "Page",
+      "action": "land",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 1,
+      "utility": "neutral",
+      "missing": "Top-level guardrail/policy block rate or coverage warning per harness on Overview.",
+      "visible_nav": [
+        "Overview",
+        "Themes",
+        "Health"
+      ],
+      "visible_tabs": [
+        "Portfolio map",
+        "Failure trends",
+        "Cost & drag",
+        "Daily trajectories"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 2,
+      "url": "",
+      "page": "Overview",
+      "area": "Page",
+      "action": "click",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Harness breakdown inline in the Failure trends row so I know which harnesses contribute to those 41.4K calls / 119 blocks without drilling down.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 3,
+      "url": "",
+      "page": "Overview",
+      "area": "Page",
+      "action": "expand",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Separation of policy blocks vs bypasses, and exact raw counts in the prior 42d label here.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 4,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "navigate",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Need to inspect the top summary cards, charts, and harness coverage details on /safety.",
+      "visible_nav": [
+        "Verification",
+        "Instruction",
+        "Tools",
+        "Models",
+        "Context",
+        "Friction",
+        "Cost",
+        "Safety"
+      ],
+      "visible_tabs": [
+        "Summary",
+        "Safety events",
+        "Workflows (pending full page read)"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 5,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "expand",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "None on this summary; still need to see which 1/6 harness is missing Tool refusals & blocks and what specific workflows/commands trip them.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 6,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "scroll",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Head-to-head per-harness comparison table (each harness side-by-side) rather than only \"Top harness\" per signal row.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 7,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "click",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Subcommand breakdown inside bash/exec_command refusals, and inline \"not emitted\" indicator on Antigravity CLI's 0 refusals cell in Models & harnesses.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 8,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "click",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "None here; ready to filter to Refusals & blocks to inspect the exact sessions/workflows tripping guardrails.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 9,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "filter",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 0,
+      "r3_task_fit": 0,
+      "utility": "dead_end",
+      "missing": "Server-side category filtering on Flagged sessions so filtering by \"Refusals & blocks\" actually returns the refusal/sandbox-denial sessions instead of 0 of 50.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 10,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "filter",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "helpful",
+      "missing": "Should not require scoping the entire page to one harness just to see refusal sessions under Flagged sessions.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 11,
+      "url": "",
+      "page": "Session",
+      "area": "Page",
+      "action": "navigate",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Safety/policy-block callout badge on the Session header or Turn trajectory timeline when coming from Safety.",
+      "visible_nav": [
+        "Summary",
+        "Glossary"
+      ],
+      "visible_tabs": [
+        "Turn trajectory",
+        "Usage & models",
+        "Tool calls",
+        "User signals"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 12,
+      "url": "",
+      "page": "Session",
+      "area": "Page",
+      "action": "click",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "None here; filtering to \"Policy blocked\" next to inspect the exact blocked commands.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 13,
+      "url": "",
+      "page": "Session",
+      "area": "Page",
+      "action": "filter",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Command head / blocked reason in the summary row itself.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 14,
+      "url": "",
+      "page": "Session",
+      "area": "Page",
+      "action": "expand",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 1,
+      "utility": "confusing",
+      "missing": "Blocked command head/target and policy rule ID/reason inside Policy blocked tool call rows.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 15,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "filter",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "None on counts; switching to Trends & exposures next to see the 30d daily curve.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 16,
+      "url": "",
+      "page": "Safety",
+      "area": "Page",
+      "action": "click",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Per-harness stacked line or toggle on the daily refusal chart, and clarification of whether non-emitting harnesses are excluded from the refusal-rate denominator.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 17,
+      "url": "",
+      "page": "Pipeline",
+      "area": "Page",
+      "action": "navigate",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "None on Pipeline overview; navigating to Coverage grid next to inspect per-harness guardrail signal coverage.",
+      "visible_nav": [
+        "Overview",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Health checks",
+        "Jev classifier",
+        "Daily ingest",
+        "Telemetry lookup"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 18,
+      "url": "",
+      "page": "Coverage grid",
+      "area": "Page",
+      "action": "navigate",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 3,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "None so far.",
+      "visible_nav": [
+        "Overview",
+        "Coverage grid"
+      ],
+      "visible_tabs": [
+        "Coverage matrix",
+        "Harness summary"
+      ],
+      "screenshot": ""
+    },
+    {
+      "step": 19,
+      "url": "",
+      "page": "Coverage grid",
+      "area": "Page",
+      "action": "filter",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 1,
+      "r3_task_fit": 1,
+      "utility": "confusing",
+      "missing": "Tool refusals & blocks row (and its 5/6 harness caveats / Antigravity CLI non-emission) in the Safety coverage matrix.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 20,
+      "url": "",
+      "page": "Coverage grid",
+      "area": "Page",
+      "action": "search",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 2,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 3,
+      "utility": "anchor",
+      "missing": "Consistent grouping of all guardrail signals (Policy refusals, Approval rejections, Sandbox denials, Gate bypasses) under Safety in the Coverage matrix.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 21,
+      "url": "",
+      "page": "Coverage grid",
+      "area": "Page",
+      "action": "filter",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Coverage matrix rows for Tool refusals & blocks / Approval rejections / Sandbox denials under Safety, and a clear distinction between \"not supported by harness\" vs \"telemetry gap\".",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    },
+    {
+      "step": 22,
+      "url": "",
+      "page": "Coverage grid",
+      "area": "Page",
+      "action": "click",
+      "intent": "",
+      "observation": "",
+      "r1_comprehension": 3,
+      "r2_signal_vs_confusion": 2,
+      "r3_task_fit": 2,
+      "utility": "helpful",
+      "missing": "Separate \"Uninstrumented / not emitted\" guardrail column or penalty in Harness summary so blind spots are unmistakable.",
+      "visible_nav": [],
+      "visible_tabs": [],
+      "screenshot": ""
+    }
+  ]
+}

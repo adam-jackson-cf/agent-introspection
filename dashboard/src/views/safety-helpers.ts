@@ -232,6 +232,89 @@ export function compare14dVs42d(
   };
 }
 
+function fmtRateUnit(rate: number, unit: "per1k" | "pct"): string {
+  return unit === "pct" ? `${rate.toFixed(2)}%` : `${fmtPer1k(rate)}/1k`;
+}
+
+function classifyRateRatio(
+  recentRate: number,
+  priorRate: number,
+  recentCount: number,
+  prior14dEquiv: number,
+  unit: "per1k" | "pct",
+): Pick<CountComparison, "state" | "label" | "deltaText"> {
+  const recStr = fmtRateUnit(recentRate, unit);
+  const priStr = fmtRateUnit(priorRate, unit);
+  if (recentCount === 0 && prior14dEquiv >= 1) {
+    return {
+      state: "improving",
+      label: "Resolved",
+      deltaText: `0 vs ${priStr} prior`,
+    };
+  }
+  const ratio = priorRate > 0 ? recentRate / priorRate : recentRate > 0 ? 2 : 1;
+  const pct = Math.round((ratio - 1) * 100);
+  if (ratio >= 1.35 && recentCount >= 2) {
+    return {
+      state: "worsening",
+      label: "Rising",
+      deltaText: `${recStr} vs ${priStr} (+${pct}%)`,
+    };
+  }
+  if (ratio <= 0.7 && prior14dEquiv >= 2) {
+    return {
+      state: "improving",
+      label: "Improving",
+      deltaText: `${recStr} vs ${priStr} (${pct}%)`,
+    };
+  }
+  return {
+    state: "stable",
+    label: "Stable",
+    deltaText: `${recStr} vs ${priStr} prior`,
+  };
+}
+
+export function compareRate14dVs42d(
+  recent14d: number,
+  prior42d: number,
+  recentCalls: number,
+  priorCalls: number,
+  unit: "per1k" | "pct" = "per1k",
+): CountComparison {
+  if (recentCalls <= 0 || priorCalls <= 0) {
+    return compare14dVs42d(recent14d, prior42d);
+  }
+  const prior14dEquiv = prior42d / 3;
+  const total = recent14d + prior42d;
+  if (total === 0) {
+    return {
+      recent14d,
+      prior14dEquiv,
+      state: "stable",
+      label: "None",
+      deltaText: "0 vs 0 prior",
+    };
+  }
+  const scale = unit === "pct" ? 100 : 1000;
+  const recentRate = (scale * recent14d) / recentCalls;
+  const priorRate = (scale * prior42d) / priorCalls;
+  if (total < 5) {
+    return {
+      recent14d,
+      prior14dEquiv,
+      state: "low_sample",
+      label: "Low sample",
+      deltaText: `${fmtRateUnit(recentRate, unit)} vs ${fmtRateUnit(priorRate, unit)} prior`,
+    };
+  }
+  return {
+    recent14d,
+    prior14dEquiv,
+    ...classifyRateRatio(recentRate, priorRate, recent14d, prior14dEquiv, unit),
+  };
+}
+
 export function topRowBy(
   rows: Row[],
   metricKey: string,
