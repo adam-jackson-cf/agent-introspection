@@ -52,7 +52,12 @@ def _bucket_class_clause(spec: _ThemeFilterSpec, column: str = "bucket_class") -
     return f"{column} IN ({vals})"
 
 
-def _time_clauses(spec: _ThemeFilterSpec, ts_col: str) -> list[str]:
+def _time_clauses(
+    spec: _ThemeFilterSpec,
+    ts_col: str,
+    *,
+    unbounded_lookback: bool = False,
+) -> list[str]:
     if spec.since or spec.until:
         clauses: list[str] = []
         if spec.since:
@@ -61,12 +66,14 @@ def _time_clauses(spec: _ThemeFilterSpec, ts_col: str) -> list[str]:
         if spec.until:
             lit = facts.sql_string(spec.until)
             clauses.append(f"{ts_col} <= parseDateTime64BestEffort({lit}, 6, 'UTC')")
-            if not spec.since:
+            if not spec.since and not unbounded_lookback:
                 clauses.append(
                     f"{ts_col} >= parseDateTime64BestEffort({lit}, 6, 'UTC')"
                     f" - INTERVAL {spec.days} DAY"
                 )
         return clauses
+    if unbounded_lookback:
+        return [f"{ts_col} <= now()"]
     return [f"{ts_col} >= now() - INTERVAL {spec.days} DAY"]
 
 
@@ -79,9 +86,9 @@ def _hygiene_clause(spec: _ThemeFilterSpec) -> str:
     return clause
 
 
-def _task_where(spec: _ThemeFilterSpec) -> str:
+def _task_where(spec: _ThemeFilterSpec, *, unbounded_lookback: bool = False) -> str:
     clauses = [
-        *_time_clauses(spec, "start_ts"),
+        *_time_clauses(spec, "start_ts", unbounded_lookback=unbounded_lookback),
         _harness_clause(spec),
         f"NOT match(session_id, '{project_buckets.AUTOMATED_TEST_SESSION}')",
         _sql.eval_sessions_exclusion(spec.database),
@@ -93,14 +100,23 @@ def _task_where(spec: _ThemeFilterSpec) -> str:
     return " AND ".join(clauses)
 
 
-def _filtered_task_members(spec: _ThemeFilterSpec, bucket: str, columns: str) -> str:
-    task_where = _task_where(spec)
+def _filtered_task_members(
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    columns: str,
+    *,
+    use_live: bool = False,
+    unbounded_lookback: bool = False,
+) -> str:
+    task_where = _task_where(spec, unbounded_lookback=unbounded_lookback)
     if bucket:
         task_where += f" AND project_bucket = {facts.sql_string(bucket)}"
-    return (
-        f"SELECT DISTINCT {columns} FROM {spec.database}.task_diagnostics_snapshot "
-        f"WHERE {task_where}"
+    table = (
+        f"{spec.database}.task_diagnostics"
+        if use_live
+        else f"{spec.database}.task_diagnostics_snapshot"
     )
+    return f"SELECT DISTINCT {columns} FROM {table} WHERE {task_where}"
 
 
 def _tool_where(spec: _ThemeFilterSpec, bucket: str = "", alias: str = "") -> str:
@@ -359,13 +375,15 @@ def _safety_source_exceeds_snapshot(
     *,
     lookback_days: int | None = None,
     observation_date: dt.date | None = None,
-    today: dt.date | None = None,
+    unbounded_lookback: bool = False,
 ) -> bool:
     """Return True when the safety lookback reaches before the retained snapshot horizon."""
-    now_date = today if today is not None else dt.datetime.now(dt.UTC).date()
+    now_date = dt.datetime.now(dt.UTC).date()
     since_date = _parse_bound_date(spec.since)
     if since_date is not None:
         return (now_date - since_date).days > facts.SNAPSHOT_DAYS
+    if unbounded_lookback:
+        return True
     anchor = _parse_bound_date(spec.until) or observation_date or now_date
     span = max(spec.days, lookback_days) if lookback_days is not None else spec.days
     start_date = anchor - dt.timedelta(days=span)
@@ -397,7 +415,7 @@ def _theme_safety_events_sql(
     if spec.safety_tier in ("compromise", "test_fixture_warning"):
         clauses.append(f"s.exposure_tier = {facts.sql_string(spec.safety_tier)}")
     if _hygiene_clause(spec):
-        members = _filtered_task_members(spec, bucket, "harness, session_id")
+        members = _filtered_task_members(spec, bucket, "harness, session_id", use_live=live)
         clauses.append(f"(s.harness, s.session_id) IN ({members})")
     where = " AND ".join(clauses)
     return f"""
@@ -504,7 +522,7 @@ def _theme_safety_daily_sql(
     bucket: str,
     *,
     lookback_days: int | None = None,
-    use_live: bool | None = None,
+    unbounded_lookback: bool = False,
 ) -> str:
     effective_spec = (
         _ThemeFilterSpec(
@@ -520,10 +538,10 @@ def _theme_safety_daily_sql(
         if lookback_days is not None
         else spec
     )
-    live = (
-        _safety_source_exceeds_snapshot(effective_spec, lookback_days=lookback_days)
-        if use_live is None
-        else use_live
+    live = _safety_source_exceeds_snapshot(
+        effective_spec,
+        lookback_days=lookback_days,
+        unbounded_lookback=unbounded_lookback,
     )
     safety_table = (
         f"{spec.database}.safety_events" if live else f"{spec.database}.safety_events_snapshot"
@@ -551,7 +569,7 @@ def _theme_safety_daily_sql(
         include_unattributed=effective_spec.include_unattributed,
     )
     clauses = [
-        *_time_clauses(scan_spec, "s.ts"),
+        *_time_clauses(scan_spec, "s.ts", unbounded_lookback=unbounded_lookback),
         _harness_clause(effective_spec, "s."),
         (
             "((s.exposure_tier = 'compromise'"
@@ -564,10 +582,18 @@ def _theme_safety_daily_sql(
     if bclass_clause := _bucket_class_clause(effective_spec, "s.bucket_class"):
         clauses.append(bclass_clause)
     if _hygiene_clause(effective_spec):
-        members = _filtered_task_members(effective_spec, bucket, "harness, session_id")
+        members = _filtered_task_members(
+            effective_spec,
+            bucket,
+            "harness, session_id",
+            use_live=live,
+            unbounded_lookback=unbounded_lookback,
+        )
         clauses.append(f"(s.harness, s.session_id) IN ({members})")
     where = " AND ".join(clauses)
-    resolved_where = " AND ".join(_time_clauses(effective_spec, "effective_ts"))
+    resolved_where = " AND ".join(
+        _time_clauses(effective_spec, "effective_ts", unbounded_lookback=unbounded_lookback)
+    )
     return f"""
 WITH resolved AS (
     SELECT
@@ -620,12 +646,17 @@ def _theme_safety_daily(
     bucket: str,
     *,
     lookback_days: int | None = None,
-    use_live: bool | None = None,
+    unbounded_lookback: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
     try:
         rows = _sql.query_rows(
             run,
-            _theme_safety_daily_sql(spec, bucket, lookback_days=lookback_days, use_live=use_live),
+            _theme_safety_daily_sql(
+                spec,
+                bucket,
+                lookback_days=lookback_days,
+                unbounded_lookback=unbounded_lookback,
+            ),
         )
     except (facts.FactsError, OSError, RuntimeError) as exc:
         caveat = {

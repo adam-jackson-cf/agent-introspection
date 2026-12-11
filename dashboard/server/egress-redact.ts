@@ -120,7 +120,7 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
   {
     kind: "kv_secret",
     patterns: [
-      /(?:[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[aA][pP][iI][_-]?[kK][eE][yY]|[aA][cC][cC][eE][sS][sS][_-]?[tT][oO][kK][eE][nN]|[pP][rR][iI][vV][aA][tT][eE][_-]?[kK][eE][yY])["']?\s*[=:]\s*(?:["'][A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*|[A-Za-z0-9_~+/=-]*[a-z][A-Z][A-Za-z0-9_~+/=-]{5,}|[A-Za-z0-9_~+/=-]{5,}[a-z][A-Z][A-Za-z0-9_~+/=-]*)["']|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;})]|$))/,
+      /(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*(?:"[^"\s]{8,}"|'[^'\s]{8,}'|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;})]|$))/i,
     ],
   },
   {
@@ -130,6 +130,8 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
 ];
 
 const PREFIXED_KEY_EXCLUDE_RE = /(?:example|dummy|fake|xxxx)/i;
+const KV_SECRET_EXCLUDE_RE =
+  /[=:]\s*["']?(?:\[?redacted\]?|[A-Za-z0-9_.-]*(?:redacted|placeholder|example|dummy|fake|changeme|xxxx)[A-Za-z0-9_.-]*|(?:your[_-]|sample)[A-Za-z0-9_.-]*|(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|private[_-]?key|none|null|empty|todo)(?:["']|$)|(?:os\.environ|process\.env|settings\.|config\.|optional\b|getenv|environ\.get|env\.)|(?:~?\/|\.\.?\/))/i;
 const ciPattern = (word: string): string =>
   word.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
 const CLI_ARG_VALUE = `(?:"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"|'[^']*'|[^\\s"'&;|]+)`;
@@ -375,6 +377,15 @@ function matchesDetector(detector: ExposureDetector, text: string): boolean {
       const globalRe = new RegExp(pattern.source, `${pattern.flags}g`);
       for (const match of text.matchAll(globalRe)) {
         if (!PREFIXED_KEY_EXCLUDE_RE.test(match[0])) return true;
+      }
+      return false;
+    });
+  }
+  if (detector.kind === "kv_secret") {
+    return detector.patterns.some((pattern) => {
+      const globalRe = new RegExp(pattern.source, `${pattern.flags}g`);
+      for (const match of text.matchAll(globalRe)) {
+        if (!KV_SECRET_EXCLUDE_RE.test(match[0])) return true;
       }
       return false;
     });

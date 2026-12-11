@@ -289,6 +289,7 @@ def _redact_sql_parts() -> dict[str, str]:
         "exposure_combined_pattern": _sql_lit(combined_exposure),
         "exposure_snippet_window_pattern": _sql_lit(snippet_window),
         "exposure_exclude_prefixed_key": _sql_lit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
+        "exposure_exclude_kv_secret": _sql_lit(redact.KV_SECRET_EXCLUDE_PATTERN),
         "exposure_cli_strip_prefix_pattern": _sql_lit(redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN),
         "exposure_cli_strip_non_dest_pattern": _sql_lit(
             redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN

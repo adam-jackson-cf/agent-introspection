@@ -307,6 +307,16 @@ def test_safety_events_view_preserves_compromise_for_mixed_and_sensitive_targets
     assert "empty(arrayFilter(t -> trimBoth(t) != '', targets))" in tier_expr
 
 
+def test_select_logs_and_spans_filter_kv_secret_placeholders_and_keep_quoted_passphrases() -> None:
+    for template in ("select_logs.sql", "select_spans.sql"):
+        select = facts.render_select(template, "1")
+        assert "extractAll(raw_exposure_text," in select
+        assert "tok -> NOT match(tok," in select
+        assert "changeme" in select
+        assert "os\\\\.environ" in select
+        assert '"[^"\\\\s]{8,}"' in select
+
+
 def test_pipeline_raw_views_use_sql_security_definer_and_return_aggregates_only() -> None:
     views_sql = facts.view_file_statements("003_views.sql")[0]
     stmts = {

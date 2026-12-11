@@ -118,6 +118,18 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
       'password="REDACTED"',
       'password="placeholder"',
       'api_key="your_api_key"',
+      'api_key="your-api-key-here"',
+      'password="changeme123"',
+      'password="sample_token"',
+      'password="/path/to/key"',
+      'password="./certs/dev.pem"',
+      'password="../certs/dev.pem"',
+      'password="~/keys/id_rsa"',
+      `password="os.environ.get('PW')"`,
+      'password="process.env.DB_PASS"',
+      'password="settings.db_password"',
+      'password="config.api_key"',
+      'password="Optional[str]"',
       'token="Password"',
       "sk-example1234567890abcd",
       "ghp_dummy1234567890abcdef",
@@ -133,6 +145,19 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
     for (const sample of safeSamples) {
       expect(detectExposureKinds(sample)).toEqual([]);
     }
+    const quotedAlphaSecrets = [
+      'password = "correcthorsebattery"',
+      'api_key = "lowercasesecretkey"',
+      "secret = 'mysecretpassphrase'",
+      'password="REDACTED" and password="correcthorsebattery"',
+    ];
+    for (const sample of quotedAlphaSecrets) {
+      expect(detectExposureKinds(sample)).toContain("kv_secret");
+    }
+    const scrubbedAlpha = sanitizeResponsePayload({
+      detail: 'password = "correcthorsebattery"',
+    }) as { detail: string };
+    expect(scrubbedAlpha.detail).not.toContain("correcthorsebattery");
     expect(
       detectExposureKinds(
         "sk-example1234567890 and sk-proj-RealLiveKey123456789",

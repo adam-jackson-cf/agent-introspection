@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_introspection import facts, project_buckets
@@ -321,18 +321,40 @@ def _resolve_theme_selection(
     return selected_themes
 
 
+def _earliest_rollup_day(
+    rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> str | None:
+    days = [
+        str(row.get("date") or "")[:10]
+        for rows in rollups_by_bucket.values()
+        for row in rows
+        if len(str(row.get("date") or "")) >= 10
+    ]
+    return min(days) if days else None
+
+
 def _load_safety_daily_state(
     run: facts.SqlRunner,
     spec: _ThemeFilterSpec,
     bucket: str,
-    observation_date: dt.date,
-    lookback_days: int,
+    window_opts: tuple[dt.date, int, bool, str | None],
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]], bool, int | None]:
-    use_live = _safety_source_exceeds_snapshot(
-        spec, lookback_days=lookback_days, observation_date=observation_date
-    )
+    observation_date, lookback_days, unbounded_active, earliest_rollup_day = window_opts
+    query_spec = spec
+    unbounded_query = False
+    if unbounded_active and not spec.since:
+        if earliest_rollup_day:
+            baseline_floor = (observation_date - dt.timedelta(days=lookback_days)).isoformat()
+            floor_day = min(earliest_rollup_day, baseline_floor)
+            query_spec = replace(spec, since=f"{floor_day}T00:00:00Z")
+        else:
+            unbounded_query = True
     by_bucket, caveats = _theme_safety_daily(
-        run, spec, bucket, lookback_days=lookback_days, use_live=use_live
+        run,
+        query_spec,
+        bucket,
+        lookback_days=lookback_days,
+        unbounded_lookback=unbounded_query,
     )
     available = not any(c.get("code") == "safety_daily_unavailable" for c in caveats)
     if not available:
@@ -428,16 +450,6 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     label_markers = _labeler_version_regime_markers(run, spec, bucket)
     exceeds_snapshot = _range_exceeds_snapshot_window(spec, observation_date)
     trend_lookback = max(recent_days + prior_days, _MIN_TREND_LOOKBACK_DAYS)
-    (
-        safety_daily_by_bucket,
-        safety_daily_caveats,
-        safety_daily_available,
-        safety_daily_baseline_days,
-    ) = (
-        _load_safety_daily_state(run, spec, bucket, observation_date, max(days, trend_lookback))
-        if portfolio or "TH-13" in selected_themes
-        else ({}, [], True, None)
-    )
     unbounded_active = window_mode == "active_days" and not spec.since
     rollups_by_bucket: dict[str, list[dict[str, Any]]] = {}
     rollup_caveats: list[dict[str, str]] = []
@@ -454,6 +466,26 @@ def theme_packets(  # noqa: PLR0913, PLR0914
             lookback_days=max(days, trend_lookback),
             unbounded_lookback=unbounded_active,
         )
+    (
+        safety_daily_by_bucket,
+        safety_daily_caveats,
+        safety_daily_available,
+        safety_daily_baseline_days,
+    ) = (
+        _load_safety_daily_state(
+            run,
+            spec,
+            bucket,
+            (
+                observation_date,
+                max(days, trend_lookback),
+                unbounded_active,
+                _earliest_rollup_day(rollups_by_bucket),
+            ),
+        )
+        if portfolio or "TH-13" in selected_themes
+        else ({}, [], True, None)
+    )
 
     window_rollups_by_bucket: dict[str, list[Mapping[str, Any]]] = {}
     if exceeds_snapshot and rollups_by_bucket:

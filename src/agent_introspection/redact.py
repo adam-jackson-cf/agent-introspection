@@ -294,11 +294,7 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     (
         "kv_secret",
         r"""(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*)"""
-        r"""(?:["'][A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}"""
-        r"""|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}"""
-        r"""|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*"""
-        r"""|[A-Za-z0-9_~+/=-]*[a-z][A-Z][A-Za-z0-9_~+/=-]{5,}"""
-        r"""|[A-Za-z0-9_~+/=-]{5,}[a-z][A-Z][A-Za-z0-9_~+/=-]*)["']"""
+        r"""(?:"[^"\s]{8,}"|'[^'\s]{8,}'"""
         r"""|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}"""
         r"""|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}"""
         r"""|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;}\)]|$))""",
@@ -306,6 +302,16 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
 PREFIXED_KEY_EXCLUDE_PATTERN = r"(?i)(?:example|dummy|fake|xxxx)"
+KV_SECRET_EXCLUDE_PATTERN = (
+    r"""(?i)[=:]\s*["']?(?:"""
+    r"""\[?redacted\]?"""
+    r"""|[A-Za-z0-9_.-]*(?:redacted|placeholder|example|dummy|fake|changeme|xxxx)[A-Za-z0-9_.-]*"""
+    r"""|(?:your[_-]|sample)[A-Za-z0-9_.-]*"""
+    r"""|(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|private[_-]?key|none|null|empty|todo)(?:["']|$)"""
+    r"""|(?:os\.environ|process\.env|settings\.|config\.|optional\b|getenv|environ\.get|env\.)"""
+    r"""|(?:~?/|\.\.?/)"""
+    r""")"""
+)
 _CLI_ARG_VALUE = r"""(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'|[^\s"'&;|]+)"""
 CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN = (
     r"""(?s)^.*?(?:^|[\s"'(\[])(?:(?:/[^\s"'&;|]*/)?(?:curl|wget|aria2c|http))(?:\s+|$)"""
@@ -326,6 +332,7 @@ CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN = (
 )
 CLI_BASIC_AUTH_PROXY_USER_PATTERN = r"""(?:^|[\s"'])(?:-U|(?i:--proxy-user)(?:\s|=|["']|$))"""
 _PREFIXED_KEY_EXCLUDE_RE = re.compile(PREFIXED_KEY_EXCLUDE_PATTERN)
+_KV_SECRET_EXCLUDE_RE = re.compile(KV_SECRET_EXCLUDE_PATTERN)
 _CLI_BASIC_AUTH_STRIP_PREFIX_RE = re.compile(CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN)
 _CLI_BASIC_AUTH_STRIP_NON_DEST_RE = re.compile(CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN)
 _CLI_BASIC_AUTH_BOOL_FLAG_RE = re.compile(CLI_BASIC_AUTH_BOOL_FLAG_PATTERN)
@@ -507,18 +514,24 @@ def _is_loopback_only_cli_segment(segment: str) -> bool:
     )
 
 
+_EXPOSURE_EXCLUDE_RES: dict[str, re.Pattern[str]] = {
+    "prefixed_key": _PREFIXED_KEY_EXCLUDE_RE,
+    "kv_secret": _KV_SECRET_EXCLUDE_RE,
+}
+
+
 def _first_valid_exposure_match(
     kind: str, pattern: re.Pattern[str], text: str
 ) -> re.Match[str] | None:
-    if kind == "prefixed_key":
-        for match in pattern.finditer(text):
-            if _PREFIXED_KEY_EXCLUDE_RE.search(match.group(0)) is None:
-                return match
-        return None
+    exclude_re = _EXPOSURE_EXCLUDE_RES.get(kind)
+    if exclude_re is not None:
+        return next(
+            (m for m in pattern.finditer(text) if exclude_re.search(m.group(0)) is None),
+            None,
+        )
     if kind == "cli_basic_auth":
         for seg_match in _CMD_SEGMENT_RE.finditer(text):
-            raw_seg = seg_match.group(0)
-            stripped = raw_seg.lstrip()
+            stripped = seg_match.group(0).lstrip()
             if not stripped:
                 continue
             seg_hit = pattern.search(stripped)
