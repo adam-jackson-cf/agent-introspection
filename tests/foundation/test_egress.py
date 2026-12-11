@@ -272,8 +272,22 @@ def test_tightened_exposure_regexes_precision_and_new_prefixes() -> None:
         "basic authentication is enabled",
         "basic configuration for local dev",
         "Basic Understanding of protocols",
+        "basic config.json loaded",
+        "basic src/app/main.py",
+        "basic camelCaseIdentifier",
+        "Basic radar_notify.py",
         "bearer verification succeeded",
         "SELECT * FROM pk_session_events",
+        "ENV npm_config_cache=/work/.ci-cache/npm",
+        "npm_global_manifest_sha256",
+        "npm_package_version=1.2.3",
+        "hf_cache_dir=/tmp/hf",
+        "rk_session_token=foo",
+        "ASIAN_MARKETS_OVERVIEW",
+        "mongodb+srv://<db_username>:<db_password>@cluster.example.net/",
+        "postgresql://paperclip:${DB_PASSWORD}@postgres:5432/paperclip",
+        "https://user:{{SECRET_TOKEN}}@internal.service/api",
+        "postgres://admin:$DB_PASS@localhost:5432/app",
         "api_key = os.environ.get('API_KEY')",
         "secret = process.env.MY_SECRET",
         "password = settings.db_password",
@@ -288,9 +302,24 @@ def test_tightened_exposure_regexes_precision_and_new_prefixes() -> None:
     for sample in false_positives:
         assert redact.detect_exposure_kinds(sample) == (), f"false positive on {sample!r}"
 
+    # Verify diagnostic redaction does not mangle non-secret npm/hf/rk/ASIA identifiers
+    safe_identifiers = (
+        "ENV npm_config_cache=/work/.ci-cache/npm",
+        "npm_global_manifest_sha256",
+        "hf_cache_dir=/tmp/hf",
+        "ASIAN_MARKETS_OVERVIEW",
+    )
+    for sample in safe_identifiers:
+        assert redact.redact_core_secrets(sample) == sample
+
     # True positives that MUST match
     new_prefixes = (
         "pk_live_1234567890abcdef",
+        "rk_live_1234567890abcdef",
+        "npm_1234567890abcdef1234567890abcdef1234",
+        "ghp_1234567890abcdef1234567890abcdef1234",
+        "AKIAIOSFODNN7CANARY1",
+        "ASIAIOSFODNN7TESTKEY",
         "pypi-AgEIcHlwaS5vcmc12345",
         "hf_AbCdEfGh1234567890",
         "lin_api_1234567890abcdef",
@@ -307,7 +336,13 @@ def test_tightened_exposure_regexes_precision_and_new_prefixes() -> None:
 
     assert "auth_header" in redact.detect_exposure_kinds("Basic dXNlcjpwYXNzMTIzNDU2Nzg5")
     assert "auth_header" in redact.detect_exposure_kinds(
+        "Authorization: basic dXNlcjpwYXNzMTIzNDU2Nzg5"
+    )
+    assert "auth_header" in redact.detect_exposure_kinds(
         "Authorization: Bearer my-long-token-value"
+    )
+    assert "uri_password" in redact.detect_exposure_kinds(
+        "postgres://admin:My$ecretPass99@db.internal:5432/app"
     )
     assert "kv_secret" in redact.detect_exposure_kinds('{"password": "Sup3rSecretJsonVal99"}')
     assert "kv_secret" in redact.detect_exposure_kinds("DB_PASSWORD=Sup3rSecret99")
