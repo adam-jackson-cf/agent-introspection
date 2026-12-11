@@ -38,7 +38,13 @@ import {
   type HttpPostOptions,
   type HttpResponse,
 } from "./http-client";
-import { hasProtobufPartialRejections } from "./otlp-proto";
+import {
+  hasProtobufPartialRejections,
+  scrubOtlpLogsJson,
+  scrubOtlpLogsProtobuf,
+  scrubOtlpTracesJson,
+  scrubOtlpTracesProtobuf,
+} from "./otlp-scrub";
 import { sha256Hex } from "./redact-edge";
 
 export const MAX_BATCH_FILES = 50;
@@ -780,6 +786,7 @@ async function shipIngestBatch(
 }
 
 function rawOtlpPayloadSpec(
+  config: EdgeConfig,
   kind: EdgeSpoolItemKind,
   first: Record<string, unknown>,
 ): { suffix: string; body: Buffer; contentType: string } {
@@ -789,10 +796,27 @@ function rawOtlpPayloadSpec(
       : kind === "otlp_metrics"
         ? "metrics"
         : "logs";
+  const contentType = String(first["content_type"] ?? "application/json");
+  let body: Buffer = Buffer.from(String(first["body_base64"] ?? ""), "base64");
+  const isProto = contentType.toLowerCase().includes("protobuf");
+  const scrubOpts = {
+    hostId: config.hostId,
+    promptExport: config.otlpProxy.promptExport,
+    directEnrich: true,
+  };
+  if (kind === "otlp_logs") {
+    body = isProto
+      ? scrubOtlpLogsProtobuf(body, scrubOpts).body
+      : scrubOtlpLogsJson(body, scrubOpts).body;
+  } else if (kind === "otlp_traces") {
+    body = isProto
+      ? scrubOtlpTracesProtobuf(body, scrubOpts).body
+      : scrubOtlpTracesJson(body, scrubOpts).body;
+  }
   return {
     suffix: `/v1/${signal}`,
-    body: Buffer.from(String(first["body_base64"] ?? ""), "base64"),
-    contentType: String(first["content_type"] ?? "application/json"),
+    body,
+    contentType,
   };
 }
 
@@ -826,7 +850,7 @@ function directPayloadSpec(
       contentType: "application/json",
     };
   }
-  return rawOtlpPayloadSpec(kind, items[0]!.payload);
+  return rawOtlpPayloadSpec(config, kind, items[0]!.payload);
 }
 
 async function shipDirectGroup(

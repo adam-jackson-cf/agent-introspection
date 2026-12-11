@@ -115,7 +115,7 @@ function scrubBySignal(
   const opts = {
     hostId: config.hostId,
     promptExport: config.otlpProxy.promptExport,
-    directEnrich: config.mode === "direct_otlp",
+    directEnrich: true,
   };
   if (signal === "logs") {
     return isProtobuf

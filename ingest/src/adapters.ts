@@ -891,6 +891,7 @@ export interface NativeModelSpanInput {
   ts: string;
   durationMs: number;
   statusError: string;
+  hasParent?: boolean;
   attrs: Record<string, string | number | boolean>;
 }
 
@@ -971,6 +972,74 @@ function modelSpanTtftMs(
   if (raw === undefined) return NOT_SUPPORTED;
   const seconds = num(raw, -1);
   return seconds >= 0 ? Math.round(seconds * 1000) : NOT_SUPPORTED;
+}
+
+function isRootTurnSpan(
+  name: string,
+  hasParent: boolean,
+  a: Record<string, string | number | boolean>,
+): boolean {
+  if (hasParent) return false;
+  const lowerName = name.toLowerCase();
+  if (lowerName.startsWith("invoke_agent advisor:")) return false;
+  if (lowerName === "invoke_agent") return true;
+  const op = str(a["gen_ai.operation.name"]).toLowerCase();
+  return op === "invoke_agent" && !lowerName.startsWith("invoke_agent ");
+}
+
+function isInterruptedTurn(
+  a: Record<string, string | number | boolean>,
+): boolean {
+  if (
+    a["interrupted"] === true ||
+    a["omp.interrupted"] === true ||
+    a["pi.interrupted"] === true
+  ) {
+    return true;
+  }
+  const finish =
+    str(a["finish_reason"]) || str(a["gen_ai.response.finish_reasons"]);
+  return finish.toLowerCase().includes("interrupt");
+}
+
+export function normalizeNativeTurnSpan(
+  input: NativeModelSpanInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  const a = input.attrs;
+  if (!isRootTurnSpan(input.name, Boolean(input.hasParent), a)) {
+    return { events: [], driftWarnings: [] };
+  }
+  const base = baseEnvelope({
+    harness: input.harness,
+    ts: input.ts,
+    sessionId: modelSpanSessionId(a),
+    workdir: str(a["cwd"]) || str(a["workdir"]),
+    ctx,
+  });
+  const errored = Boolean(
+    input.statusError ||
+      str(a["error.type"]) ||
+      a["errored"] === true ||
+      a["omp.errored"] === true ||
+      a["pi.errored"] === true,
+  );
+  return {
+    events: [
+      {
+        ...base,
+        event_type: "turn",
+        phase: "end",
+        duration_ms: input.durationMs,
+        errored,
+        interrupted: isInterruptedTurn(a),
+        thinking_tokens: modelSpanReasoningTokens(a),
+        prompt_id: str(a["prompt.id"]),
+        prompt_hash: str(a["prompt.hash"]),
+      },
+    ],
+    driftWarnings: [],
+  };
 }
 
 export function normalizeNativeModelSpan(

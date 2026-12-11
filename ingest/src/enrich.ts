@@ -44,6 +44,7 @@ import {
   codexOtlpAdapter,
   normalizeClaudeApiLog,
   normalizeNativeModelSpan,
+  normalizeNativeTurnSpan,
   ompHookAdapter,
   type HookEventInput,
 } from "./adapters";
@@ -1114,12 +1115,19 @@ function protoSpanStatusError(span: ProtoSpan): string {
   return "";
 }
 
+function protoSpanHasParent(span: ProtoSpan): boolean {
+  return span.unknown.some(
+    (f) => f.fieldNumber === 4 && f.wireType === 2 && f.raw.length > 0,
+  );
+}
+
 function normalizeSpanByService(params: {
   svc: string;
   name: string;
   ts: string;
   durationMs: number;
   statusError: string;
+  hasParent: boolean;
   attrs: Record<string, string | number | boolean>;
   host: string;
 }): { canonical: CanonicalEvent[]; drift: string[] } {
@@ -1142,17 +1150,20 @@ function normalizeSpanByService(params: {
     );
     return { canonical: agyRes.events, drift: agyRes.driftWarnings };
   }
-  const res = normalizeNativeModelSpan(
-    {
-      harness: canonicalSvc,
-      name: params.name,
-      ts: params.ts,
-      durationMs: params.durationMs,
-      statusError: params.statusError,
-      attrs: params.attrs,
-    },
-    ctx,
-  );
+  const nativeInput = {
+    harness: canonicalSvc,
+    name: params.name,
+    ts: params.ts,
+    durationMs: params.durationMs,
+    statusError: params.statusError,
+    hasParent: params.hasParent,
+    attrs: params.attrs,
+  };
+  const turnRes = normalizeNativeTurnSpan(nativeInput, ctx);
+  if (turnRes.events.length > 0) {
+    return { canonical: turnRes.events, drift: turnRes.driftWarnings };
+  }
+  const res = normalizeNativeModelSpan(nativeInput, ctx);
   return { canonical: res.events, drift: res.driftWarnings };
 }
 
@@ -1226,6 +1237,7 @@ function extractCanonicalProtoSpan(
     ts: timing.ts,
     durationMs: timing.durationMs,
     statusError: protoSpanStatusError(sp),
+    hasParent: protoSpanHasParent(sp),
     attrs: flattenProtoAttrs(sp.attributes),
     host,
   });
@@ -1296,6 +1308,9 @@ function extractCanonicalJsonSpan(
     ts: nanosToIso(startNs > 0n ? startNs : undefined),
     durationMs,
     statusError: jsonSpanStatusError(st),
+    hasParent: Boolean(
+      typeof sp["parentSpanId"] === "string" && sp["parentSpanId"].trim(),
+    ),
     attrs: kvListToMap(sp["attributes"]),
     host,
   });

@@ -22,6 +22,7 @@ import {
   encodeExportLogsRequest,
   encodeExportMetricsRequest,
   encodeExportTracesRequest,
+  hasProtobufPartialRejections,
   type ProtoAnyValue,
   type ProtoKeyValue,
   type ProtoLogRecord,
@@ -29,6 +30,8 @@ import {
   type ProtoResource,
   type ProtoSpan,
 } from "./otlp-proto";
+
+export { hasProtobufPartialRejections };
 import {
   buildExposureSnippet,
   detectExposureKinds,
@@ -728,6 +731,23 @@ function scrubLogRecord(
   scrubLogBody(record, eventName, options.promptExport, stats);
 }
 
+const SPAN_PREVIEW_KEYS = new Set([
+  "x.command_preview",
+  "agy.command.preview",
+  "command_preview",
+]);
+
+function scrubSpanStatus(span: ProtoSpan): void {
+  if (span.status?.message === undefined) return;
+  const norm = normalizedFailureLine(span.status.message);
+  span.status.message = norm
+    ? norm.slice(0, SIGNATURE_CHARS)
+    : redactHomePaths(redactCoreSecrets(span.status.message, true)).slice(
+        0,
+        SIGNATURE_CHARS,
+      );
+}
+
 function scrubSpan(
   span: ProtoSpan,
   options: OtlpScrubOptions,
@@ -737,20 +757,17 @@ function scrubSpan(
   if (span.name !== undefined) {
     span.name = redactHomePaths(redactCoreSecrets(span.name, false));
   }
-  if (span.status?.message !== undefined) {
-    const norm = normalizedFailureLine(span.status.message);
-    span.status.message = norm
-      ? norm.slice(0, SIGNATURE_CHARS)
-      : redactHomePaths(redactCoreSecrets(span.status.message, true)).slice(
-          0,
-          SIGNATURE_CHARS,
-        );
-  }
+  scrubSpanStatus(span);
   span.attributes = scrubAttributes(
     span.attributes,
     options.promptExport,
     stats,
   );
+  if (options.directEnrich) {
+    span.attributes = span.attributes.filter(
+      (kv) => !SPAN_PREVIEW_KEYS.has(kv.key),
+    );
+  }
   for (const ev of span.events ?? []) {
     if (ev.name !== undefined) {
       ev.name = redactHomePaths(redactCoreSecrets(ev.name, true));
