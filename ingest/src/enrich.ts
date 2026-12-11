@@ -52,6 +52,14 @@ import {
   detectGateBypass,
 } from "./command-shape";
 
+const SERVICE_ALIASES: Readonly<Record<string, string>> = {
+  "Codex Desktop": "codex-app-server",
+};
+
+export function canonicalServiceName(serviceName: string): string {
+  return SERVICE_ALIASES[serviceName] ?? serviceName;
+}
+
 export interface EnrichBatchResult {
   otlpLogsPayloads: Array<{ body: Buffer; contentType: string }>;
   otlpTracesPayloads: Array<{ body: Buffer; contentType: string }>;
@@ -844,35 +852,58 @@ function jsonLogTimestamp(lr: Record<string, unknown>): string {
   return new Date().toISOString();
 }
 
-function enrichCodexProtoLog(
+function enrichHookOtlpBody(
   lr: ProtoLogRecord,
-  serviceName: string,
   hostId: string,
-  eventTs?: string,
+  promptExport: boolean,
 ): { canonical: CanonicalEvent[]; driftWarnings: string[] } {
+  const raw = lr.body?.stringValue;
+  if (typeof raw !== "string") return { canonical: [], driftWarnings: [] };
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  const { enriched, canonical, driftWarnings } = enrichHookRecord(
+    parsed,
+    hostId,
+    promptExport,
+  );
+  lr.body = { stringValue: JSON.stringify(enriched) };
+  return { canonical, driftWarnings };
+}
+
+function enrichCodexProtoLog(params: {
+  lr: ProtoLogRecord;
+  serviceName: string;
+  hostId: string;
+  promptExport: boolean;
+  eventTs?: string;
+}): { canonical: CanonicalEvent[]; driftWarnings: string[] } {
+  const { lr, hostId, promptExport, eventTs } = params;
+  const canonicalSvc = canonicalServiceName(params.serviceName);
   const eventName =
     getProtoAttr(lr.attributes, "event.name") || lr.eventName || "";
+  if (eventName === "agent_introspection.hook_event") {
+    return enrichHookOtlpBody(lr, hostId, promptExport);
+  }
   if (eventName === "codex.tool_result") enrichCodexToolResultAttrs(lr);
   const ctx = {
     hostId,
     harnessVersion: "unknown",
     sourceMode: "edge_proxy" as const,
-    promptExport: false,
+    promptExport,
   };
   const input = {
-    harness: serviceName,
+    harness: canonicalSvc,
     ts: eventTs || protoLogTimestamp(lr),
     eventName,
     attrs: flattenProtoAttrs(lr.attributes),
   };
-  if (serviceName.startsWith("codex")) {
+  if (canonicalSvc.startsWith("codex")) {
     const res = codexOtlpAdapter.normalize(input, ctx);
     return { canonical: res.events, driftWarnings: res.driftWarnings };
   }
   if (
     eventName === "claude_code.api_request" ||
     (eventName === "api_request" &&
-      serviceName.toLowerCase().includes("claude"))
+      canonicalSvc.toLowerCase().includes("claude"))
   ) {
     const res = normalizeClaudeApiLog(input, ctx);
     return { canonical: res.events, driftWarnings: res.driftWarnings };
@@ -883,6 +914,7 @@ function enrichCodexProtoLog(
 function enrichProtoLogRequest(
   scrubbedBody: Buffer,
   defaultHostId: string,
+  promptExport: boolean,
 ): {
   body: Buffer;
   canonicalEvents: CanonicalEvent[];
@@ -897,7 +929,12 @@ function enrichProtoLogRequest(
     const host = getProtoAttr(resAttrs, "host.name") || defaultHostId;
     for (const sl of rl.scopeLogs) {
       for (const lr of sl.logRecords) {
-        const res = enrichCodexProtoLog(lr, svc, host);
+        const res = enrichCodexProtoLog({
+          lr,
+          serviceName: svc,
+          hostId: host,
+          promptExport,
+        });
         canonicalEvents.push(...res.canonical);
         driftWarnings.push(...res.driftWarnings);
       }
@@ -910,34 +947,50 @@ function enrichProtoLogRequest(
   };
 }
 
-function enrichJsonLogEntry(
-  lr: Record<string, unknown>,
-  svc: string,
-  host: string,
-  canonicalEvents: CanonicalEvent[],
-  driftWarnings: string[],
-): void {
+function enrichJsonLogEntry(params: {
+  lr: Record<string, unknown>;
+  svc: string;
+  host: string;
+  promptExport: boolean;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+}): void {
+  const { lr, svc, host, promptExport, canonicalEvents, driftWarnings } =
+    params;
   const protoRec: ProtoLogRecord = {
     attributes: Array.isArray(lr["attributes"])
       ? (lr["attributes"] as ProtoKeyValue[])
       : [],
     unknown: [],
+    ...(lr["body"] && typeof lr["body"] === "object"
+      ? { body: { ...(lr["body"] as ProtoAnyValue) } }
+      : {}),
     ...(typeof lr["eventName"] === "string"
       ? { eventName: lr["eventName"] }
       : {}),
   };
-  const res = enrichCodexProtoLog(protoRec, svc, host, jsonLogTimestamp(lr));
+  const res = enrichCodexProtoLog({
+    lr: protoRec,
+    serviceName: svc,
+    hostId: host,
+    promptExport,
+    eventTs: jsonLogTimestamp(lr),
+  });
   lr["attributes"] = protoRec.attributes;
+  if (protoRec.body) lr["body"] = protoRec.body;
   canonicalEvents.push(...res.canonical);
   driftWarnings.push(...res.driftWarnings);
 }
 
-function enrichJsonResourceLogs(
-  rl: Record<string, unknown>,
-  defaultHostId: string,
-  canonicalEvents: CanonicalEvent[],
-  driftWarnings: string[],
-): void {
+function enrichJsonResourceLogs(params: {
+  rl: Record<string, unknown>;
+  defaultHostId: string;
+  promptExport: boolean;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+}): void {
+  const { rl, defaultHostId, promptExport, canonicalEvents, driftWarnings } =
+    params;
   const resObj = rl["resource"] as Record<string, unknown> | undefined;
   const resAttrs = Array.isArray(resObj?.["attributes"])
     ? (resObj["attributes"] as ProtoKeyValue[])
@@ -952,7 +1005,14 @@ function enrichJsonResourceLogs(
       ? (sl["logRecords"] as Array<Record<string, unknown>>)
       : [];
     for (const lr of records) {
-      enrichJsonLogEntry(lr, svc, host, canonicalEvents, driftWarnings);
+      enrichJsonLogEntry({
+        lr,
+        svc,
+        host,
+        promptExport,
+        canonicalEvents,
+        driftWarnings,
+      });
     }
   }
 }
@@ -960,6 +1020,7 @@ function enrichJsonResourceLogs(
 function enrichJsonLogRequest(
   scrubbedBody: Buffer,
   defaultHostId: string,
+  promptExport: boolean,
 ): {
   body: Buffer;
   canonicalEvents: CanonicalEvent[];
@@ -975,7 +1036,13 @@ function enrichJsonLogRequest(
     ? (doc["resourceLogs"] as Array<Record<string, unknown>>)
     : [];
   for (const rl of resourceLogs) {
-    enrichJsonResourceLogs(rl, defaultHostId, canonicalEvents, driftWarnings);
+    enrichJsonResourceLogs({
+      rl,
+      defaultHostId,
+      promptExport,
+      canonicalEvents,
+      driftWarnings,
+    });
   }
   return {
     body: Buffer.from(JSON.stringify(doc), "utf8"),
@@ -999,8 +1066,8 @@ export function processIncomingOtlpLogs(
     ? scrubOtlpLogsProtobuf(payload, options)
     : scrubOtlpLogsJson(payload, options);
   const enriched = isProto
-    ? enrichProtoLogRequest(scrubbed.body, options.hostId)
-    : enrichJsonLogRequest(scrubbed.body, options.hostId);
+    ? enrichProtoLogRequest(scrubbed.body, options.hostId, options.promptExport)
+    : enrichJsonLogRequest(scrubbed.body, options.hostId, options.promptExport);
   return {
     ...enriched,
     scrubbedCount: scrubbed.stats.fieldsStripped,
@@ -1047,7 +1114,8 @@ function normalizeSpanByService(params: {
     sourceMode: "edge_proxy" as const,
     promptExport: false,
   };
-  if (params.svc === "antigravity-cli" || params.svc === "agy") {
+  const canonicalSvc = canonicalServiceName(params.svc);
+  if (canonicalSvc === "antigravity-cli" || canonicalSvc === "agy") {
     const agyRes = agyAdapter.normalize(
       {
         name: params.name,
@@ -1061,7 +1129,7 @@ function normalizeSpanByService(params: {
   }
   const res = normalizeNativeModelSpan(
     {
-      harness: params.svc,
+      harness: canonicalSvc,
       name: params.name,
       ts: params.ts,
       durationMs: params.durationMs,

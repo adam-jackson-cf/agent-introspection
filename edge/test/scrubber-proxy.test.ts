@@ -815,4 +815,98 @@ describe("edge security & scrubbing", () => {
     });
     expect(protoTraceOut.body.toString("utf8")).not.toContain(scopeSecret);
   });
+
+  test("strips GenAI prompt/message attributes when promptExport is false while preserving metadata", () => {
+    const privateMsg = "PRIVATE_INTERNAL_DESIGN_DOC_TEXT_99";
+    const jsonIn = Buffer.from(
+      JSON.stringify({
+        resourceLogs: [
+          {
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      {
+                        key: "gen_ai.input.messages",
+                        value: { stringValue: privateMsg },
+                      },
+                      {
+                        key: "gen_ai.prompt",
+                        value: { stringValue: privateMsg },
+                      },
+                      {
+                        key: "gen_ai.prompt.0.content",
+                        value: { stringValue: privateMsg },
+                      },
+                      {
+                        key: "gen_ai.completion.0.content",
+                        value: { stringValue: privateMsg },
+                      },
+                      {
+                        key: "prompt_id",
+                        value: { stringValue: "pid-keep-1" },
+                      },
+                      {
+                        key: "gen_ai.usage.input_tokens",
+                        value: { intValue: "250" },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const jsonOut = scrubOtlpLogsJson(jsonIn, {
+      hostId: "h-g1",
+      promptExport: false,
+    });
+    const jText = jsonOut.body.toString("utf8");
+    expect(jText).not.toContain(privateMsg);
+    expect(jText).toContain("pid-keep-1");
+    expect(jText).toContain("250");
+
+    const protoIn = encodeExportLogsRequest({
+      resourceLogs: [
+        {
+          scopeLogs: [
+            {
+              logRecords: [
+                {
+                  attributes: [
+                    {
+                      key: "gen_ai.input.messages",
+                      value: { stringValue: privateMsg },
+                    },
+                    {
+                      key: "gen_ai.prompt.0.content",
+                      value: { stringValue: privateMsg },
+                    },
+                    {
+                      key: "prompt_id",
+                      value: { stringValue: "pid-keep-2" },
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoOut = scrubOtlpLogsProtobuf(protoIn, {
+      hostId: "h-g2",
+      promptExport: false,
+    });
+    expect(protoOut.body.toString("utf8")).not.toContain(privateMsg);
+    expect(protoOut.body.toString("utf8")).toContain("pid-keep-2");
+  });
 });

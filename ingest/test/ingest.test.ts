@@ -1662,4 +1662,271 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("sanitizes hook_event bodies posted via /v1/logs and resolves Codex Desktop alias to codex-app-server", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const hookEnvelope = JSON.stringify({
+        schema: "agent-introspection.hook-event/1",
+        event_id: "ev-otlp-hook-1",
+        producer: "claude-code",
+        session_id: "otlp-hook-sess",
+        event_type: "tool_call",
+        occurred_at: "2026-12-11T12:00:00.000Z",
+        attrs: {
+          tool_name: "Bash",
+          tool_use_id: "tu-1",
+          command_preview: "echo sk-proj-OtlpHookPreviewCanary12",
+          prompt: "RAW_OTLP_HOOK_PROMPT_MUST_STRIP",
+          tool_input: { content: "RAW_TOOL_INPUT_CONTENT_MUST_STRIP" },
+          api_key: "sk-proj-OtlpHookApiKeyCanary1234",
+        },
+      });
+      const jsonHookResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "agent-introspection" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        body: { stringValue: hookEnvelope },
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: {
+                              stringValue: "agent_introspection.hook_event",
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(jsonHookResp.status).toBe(200);
+
+      const protoHookResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: encodeExportLogsRequest({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      body: { stringValue: hookEnvelope },
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: {
+                            stringValue: "agent_introspection.hook_event",
+                          },
+                        },
+                      ],
+                      unknown: [],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        }),
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(protoHookResp.status).toBe(200);
+
+      // Malformed hook_event body rejected fail-closed (400)
+      const badHookResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        body: { stringValue: "{not-valid-json" },
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: {
+                              stringValue: "agent_introspection.hook_event",
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(badHookResp.status).toBe(400);
+
+      const wire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(wire).not.toContain("OtlpHookPreviewCanary12");
+      expect(wire).not.toContain("RAW_OTLP_HOOK_PROMPT_MUST_STRIP");
+      expect(wire).not.toContain("RAW_TOOL_INPUT_CONTENT_MUST_STRIP");
+      expect(wire).not.toContain("OtlpHookApiKeyCanary1234");
+      expect(wire).not.toContain("command_preview");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("resolves Codex Desktop service alias to codex-app-server in JSON and Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const desktopJsonResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "Codex Desktop" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.tool_result" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "desktop-json-1" },
+                          },
+                          { key: "tool_name", value: { stringValue: "shell" } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(desktopJsonResp.status).toBe(200);
+
+      const desktopProtoResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: encodeExportLogsRequest({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  {
+                    key: "service.name",
+                    value: { stringValue: "Codex Desktop" },
+                  },
+                ],
+                unknown: [],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      eventName: "codex.tool_result",
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "codex.tool_result" },
+                        },
+                        {
+                          key: "conversation.id",
+                          value: { stringValue: "desktop-proto-1" },
+                        },
+                        { key: "tool_name", value: { stringValue: "shell" } },
+                      ],
+                      unknown: [],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        }),
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(desktopProtoResp.status).toBe(200);
+
+      const canonical = extractCanonicalRecords(signoz.captured);
+      const desktopJsonEvs = canonical.filter(
+        (ev) => ev["session_id"] === "desktop-json-1",
+      );
+      const desktopProtoEvs = canonical.filter(
+        (ev) => ev["session_id"] === "desktop-proto-1",
+      );
+      expect(desktopJsonEvs.length).toBe(2);
+      expect(desktopProtoEvs.length).toBe(2);
+      expect(desktopJsonEvs[0]!["harness"]).toBe("codex-app-server");
+      expect(desktopProtoEvs[0]!["harness"]).toBe("codex-app-server");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });
