@@ -852,6 +852,25 @@ function jsonLogTimestamp(lr: Record<string, unknown>): string {
   return new Date().toISOString();
 }
 
+const CLAUDE_API_EVENTS = new Set([
+  "api_request",
+  "api_error",
+  "api_retries_exhausted",
+  "claude_code.api_request",
+  "claude_code.api_error",
+  "claude_code.api_retries_exhausted",
+]);
+
+function isClaudeApiEvent(eventName: string, canonicalSvc: string): boolean {
+  if (eventName.startsWith("claude_code.api_")) {
+    return CLAUDE_API_EVENTS.has(eventName);
+  }
+  return (
+    CLAUDE_API_EVENTS.has(eventName) &&
+    canonicalSvc.toLowerCase().includes("claude")
+  );
+}
+
 function enrichHookOtlpBody(
   lr: ProtoLogRecord,
   hostId: string,
@@ -900,11 +919,7 @@ function enrichCodexProtoLog(params: {
     const res = codexOtlpAdapter.normalize(input, ctx);
     return { canonical: res.events, driftWarnings: res.driftWarnings };
   }
-  if (
-    eventName === "claude_code.api_request" ||
-    (eventName === "api_request" &&
-      canonicalSvc.toLowerCase().includes("claude"))
-  ) {
+  if (isClaudeApiEvent(eventName, canonicalSvc)) {
     const res = normalizeClaudeApiLog(input, ctx);
     return { canonical: res.events, driftWarnings: res.driftWarnings };
   }

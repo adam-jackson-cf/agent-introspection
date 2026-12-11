@@ -146,9 +146,11 @@ function spoolScrubbedOtlp(
   body: Buffer,
   contentType: string,
 ): void {
+  const targetEndpoint = config.otlpProxy.upstream.trim();
   writeSpoolItem(config, signalKind(signal), {
     content_type: contentType,
     body_base64: body.toString("base64"),
+    ...(targetEndpoint ? { target_endpoint: targetEndpoint } : {}),
   });
   enforceRingBuffer(config);
 }
@@ -438,17 +440,11 @@ function scrubOrDrop(
 
 function buildProxyReplayConfig(config: EdgeConfig): EdgeConfig {
   const upstream = config.otlpProxy.upstream.trim();
-  if (config.mode === "ingest") {
-    return {
-      ...config,
-      endpoint: config.endpoint || upstream,
-    };
-  }
+  if (config.endpoint.trim()) return config;
   if (!upstream) return config;
   return {
     ...config,
     endpoint: upstream,
-    mode: "direct_otlp",
   };
 }
 

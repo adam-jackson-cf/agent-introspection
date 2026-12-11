@@ -836,10 +836,16 @@ async function shipDirectGroup(
   token: string,
   poster: HttpPoster,
 ): Promise<SendDecision> {
-  const base = config.endpoint.replace(
-    /\/v1\/(?:logs|traces|metrics|ingest)$/,
-    "",
-  );
+  const isRawOtlp =
+    kind === "otlp_logs" || kind === "otlp_traces" || kind === "otlp_metrics";
+  const itemTarget = isRawOtlp
+    ? String(group[0]?.item.payload["target_endpoint"] ?? "").trim()
+    : "";
+  const chosen =
+    itemTarget ||
+    (isRawOtlp ? config.otlpProxy.upstream.trim() : "") ||
+    config.endpoint;
+  const base = chosen.replace(/\/v1\/(?:logs|traces|metrics|ingest)$/, "");
   const spec = directPayloadSpec(config, kind, group);
   return postOne(poster, {
     url: `${base}${spec.suffix}`,

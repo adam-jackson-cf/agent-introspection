@@ -1134,4 +1134,78 @@ describe("edge security & scrubbing", () => {
     expect(matchesNoProxy("127.0.0.1", "localhost,::1,127.0.0.1")).toBe(true);
     expect(matchesNoProxy("telemetry.corp", "::1")).toBe(false);
   });
+
+  test("strips api_response_body, api_request_body, assistant_response bodies and raw text attributes", () => {
+    const privateDoc = "CONFIDENTIAL_BOARD_DECK_REVENUE_PROJECTION_Q4";
+    const jsonOut = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      body: { stringValue: privateDoc },
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "api_response_body" },
+                        },
+                        { key: "text", value: { stringValue: privateDoc } },
+                      ],
+                    },
+                    {
+                      body: { stringValue: privateDoc },
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "assistant_response" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-body1", promptExport: false },
+    );
+    expect(jsonOut.body.toString("utf8")).not.toContain(privateDoc);
+
+    const protoOut = scrubOtlpLogsProtobuf(
+      encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    body: { stringValue: privateDoc },
+                    eventName: "api_request_body",
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "api_request_body" },
+                      },
+                      { key: "text", value: { stringValue: privateDoc } },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      }),
+      { hostId: "h-body2", promptExport: false },
+    );
+    expect(protoOut.body.toString("utf8")).not.toContain(privateDoc);
+  });
 });
