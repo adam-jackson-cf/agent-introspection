@@ -126,6 +126,8 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
       "curl -u admin:LocalPass123 http://localhost:8080/health",
       "curl -u admin:LocalPass123 http://127.0.0.1:8123/ping",
       "curl -u admin:LocalPass123 http://[::1]:8123/ping",
+      'curl -u svc:LocalPass99 -X POST -H "Content-Type: application/json" http://127.0.0.1:8123/ping',
+      `curl -sSf -u svc:LocalPass99 -d '{"a": 1}' -o /dev/null 'http://127.0.0.1:8123/ping'`,
       'curl -u admin:LocalPass123 -H "Origin: https://example.com" http://127.0.0.1:8123/ping',
     ];
     for (const sample of safeSamples) {
@@ -142,6 +144,10 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
       "curl -x http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
       "curl --proxy=http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
       "curl -u admin:RealPass99 http://localhost:8080/a https://api.prod.example.com/b",
+      "curl -u svc:RealPass99 http://localhost:8080/health api.prod.example.com/data",
+      "curl -u svc:RealPass99 http://localhost:8080/health $REMOTE_URL",
+      "curl -u svc:RealPass99 --url https://api.prod.example.com http://localhost:8080",
+      "curl -u svc:RealPass99 --url=https://api.prod.example.com http://localhost:8080",
       "curl -U proxyuser:ProxyPass99 -x http://127.0.0.1:8080 http://localhost:8080/api",
       "curl -Uproxyuser:ProxyPass99 http://localhost:8080/api",
       "curl -u admin:RealPass99 http://localhost.evil.com/api",

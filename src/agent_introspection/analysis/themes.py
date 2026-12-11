@@ -287,6 +287,8 @@ def _coerce_bucket(raw: BucketData | Mapping[str, Any]) -> BucketData:
             error_clusters=raw.get("error_clusters", ()),
             drift_status=raw.get("drift_status", {}),
             sidecar_judges=raw.get("sidecar_judges", ()),
+            safety_events=raw.get("safety_events", ()),
+            safety_daily_rows=raw.get("safety_daily_rows", ()),
             telemetry_audit=raw.get("telemetry_audit", {}),
             daily_series=raw.get("daily_series", {}),
             rollup_rows=raw.get("rollup_rows", ()),
@@ -520,6 +522,25 @@ def _add_th13_safety_events_to_by_day(
                 vals[1] = vals[0]
 
 
+def _add_th13_safety_daily_to_by_day(
+    by_day: dict[str, list[float]],
+    safety_daily_rows: Sequence[Mapping[str, Any]],
+) -> None:
+    for row in safety_daily_rows:
+        day = str(row.get("date") or row.get("day") or "")[:10]
+        if len(day) != 10:
+            continue
+        sec = max(0.0, _num(row.get("compromise_secret_exposures")))
+        sens = max(0.0, _num(row.get("compromise_sensitive_access")))
+        added = sec + sens
+        if added <= 0.0:
+            continue
+        vals = by_day[day]
+        vals[0] += added
+        if vals[1] <= 0.0:
+            vals[1] = vals[0]
+
+
 def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, Any]]:
     provided = bucket.daily_series.get(spec.theme_id) or bucket.daily_series.get(
         spec.primary_metric
@@ -541,8 +562,11 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
         by_day[day][0] += num
         by_day[day][1] += den
         by_day[day][2] += 1.0
-    if spec.theme_id == "TH-13" and bucket.safety_events:
-        _add_th13_safety_events_to_by_day(by_day, bucket.safety_events, bucket.tasks)
+    if spec.theme_id == "TH-13":
+        if bucket.safety_daily_rows:
+            _add_th13_safety_daily_to_by_day(by_day, bucket.safety_daily_rows)
+        elif bucket.safety_events:
+            _add_th13_safety_events_to_by_day(by_day, bucket.safety_events, bucket.tasks)
     extra = {"weight_kind": "continuous"} if spec.weight_kind == "continuous" else {}
     return [
         {

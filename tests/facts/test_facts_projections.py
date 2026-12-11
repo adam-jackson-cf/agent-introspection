@@ -271,7 +271,9 @@ def test_select_logs_scans_agy_user_prompt_and_applies_precision_exclusions() ->
     # Prefixed-key placeholder exclusion & destination-only CLI Basic-auth loopback exclusion
     assert "extractAll(" in select
     assert "example|dummy|fake|xxxx" in select
-    assert "replaceRegexpAll(seg," in select
+    assert "replaceRegexpOne(trimBoth(seg)," in select
+    assert "arrayFilter(" in select
+    assert "cli_exposure_text" in select
     assert "--proxy-user" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
@@ -285,7 +287,8 @@ def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> 
     assert "'[REDACTED_CONTEXT]'" in select
     assert "serviceName IN ('oh-my-pi', 'antigravity-cli')" in select
     assert "'error_output'" in select
-    assert "replaceRegexpAll(seg," in select
+    assert "replaceRegexpOne(trimBoth(seg)," in select
+    assert "arrayFilter(" in select
     assert "--proxy-user" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select

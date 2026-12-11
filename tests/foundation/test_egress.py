@@ -371,9 +371,10 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         assert not re.search(r"\\[1-9]", pattern), f"non-RE2 backref in {kind}"
     for extra_pat in (
         redact.PREFIXED_KEY_EXCLUDE_PATTERN,
+        redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN,
         redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN,
-        redact.CLI_BASIC_AUTH_URL_PATTERN,
-        redact.CLI_BASIC_AUTH_LOOPBACK_URL_PATTERN,
+        redact.CLI_BASIC_AUTH_BOOL_FLAG_PATTERN,
+        redact.CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN,
         redact.CLI_BASIC_AUTH_PROXY_USER_PATTERN,
     ):
         assert not re.search(r"\(\?[=!<]", extra_pat)
@@ -394,6 +395,8 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         "curl -u admin:LocalPass123 http://localhost:8080/health",
         "curl -u admin:LocalPass123 http://127.0.0.1:8123/ping",
         "curl -u admin:LocalPass123 http://[::1]:8123/ping",
+        'curl -u svc:LocalPass99 -X POST -H "Content-Type: application/json" http://127.0.0.1:8123/ping',
+        """curl -sSf -u svc:LocalPass99 -d '{"a": 1}' -o /dev/null 'http://127.0.0.1:8123/ping'""",
         'curl -u admin:LocalPass123 -H "Origin: https://example.com" http://127.0.0.1:8123/ping',
     )
     for sample in safe_samples:
@@ -409,6 +412,10 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         "curl -x http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
         "curl --proxy=http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
         "curl -u admin:RealPass99 http://localhost:8080/a https://api.prod.example.com/b",
+        "curl -u svc:RealPass99 http://localhost:8080/health api.prod.example.com/data",
+        "curl -u svc:RealPass99 http://localhost:8080/health $REMOTE_URL",
+        "curl -u svc:RealPass99 --url https://api.prod.example.com http://localhost:8080",
+        "curl -u svc:RealPass99 --url=https://api.prod.example.com http://localhost:8080",
         "curl -U proxyuser:ProxyPass99 -x http://127.0.0.1:8080 http://localhost:8080/api",
         "curl -Uproxyuser:ProxyPass99 http://localhost:8080/api",
         "curl -u admin:RealPass99 http://localhost.evil.com/api",
@@ -851,7 +858,7 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
     assert "splitByRegexp('\\\\s*(?:&&|\\\\|\\\\||;|\\\\||\\\\n)\\\\s*', cmd)" in select_sql
     assert "HUSKY=0(?:\\\\s|$)|SKIP=" in select_sql
     assert (
-        "concat(raw_prompt_text, ' ', cmd, ' ', JSONExtractString(args, 'command'), ' ', args"
+        "concat(raw_prompt_text, '\\n', cmd, '\\n', JSONExtractString(args, 'command'), '\\n', args"
         in select_sql
     )
     assert "\\\\.env" in select_sql
