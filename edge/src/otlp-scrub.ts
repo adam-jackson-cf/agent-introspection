@@ -93,6 +93,7 @@ const PROMPT_KEYS = new Set([
   "prompt",
   "prompt_text",
   "user_prompt",
+  "agy.subagent.role",
   "gen_ai.prompt",
   "gen_ai.input.messages",
   "gen_ai.content.prompt",

@@ -931,24 +931,40 @@ function isModelSpanAttrs(
   );
 }
 
+const SPAN_SESSION_ID_KEYS = [
+  "gen_ai.conversation.id",
+  "conversation.id",
+  "thread.id",
+  "session.id",
+  "omp.session.id",
+] as const;
+
 function modelSpanSessionId(
   a: Record<string, string | number | boolean>,
 ): string {
-  return (
-    str(a["gen_ai.conversation.id"]) ||
-    str(a["session.id"]) ||
-    str(a["omp.session.id"])
-  );
+  for (const key of SPAN_SESSION_ID_KEYS) {
+    const val = str(a[key]);
+    if (val) return val;
+  }
+  return "";
 }
+
+const SPAN_REASONING_EFFORT_KEYS = [
+  "pi.gen_ai.request.reasoning.effort",
+  "omp.gen_ai.request.reasoning.effort",
+  "gen_ai.request.reasoning_effort",
+  "codex.turn.reasoning_effort",
+  "reasoning_effort",
+] as const;
 
 function modelSpanReasoningEffort(
   a: Record<string, string | number | boolean>,
 ): string {
-  return (
-    str(a["pi.gen_ai.request.reasoning.effort"]) ||
-    str(a["omp.gen_ai.request.reasoning.effort"]) ||
-    str(a["gen_ai.request.reasoning_effort"])
-  );
+  for (const key of SPAN_REASONING_EFFORT_KEYS) {
+    const val = str(a[key]);
+    if (val) return val;
+  }
+  return "";
 }
 
 function modelSpanReasoningTokens(
@@ -959,6 +975,7 @@ function modelSpanReasoningTokens(
     "pi.gen_ai.usage.reasoning.output_tokens",
     "omp.gen_ai.usage.reasoning.output_tokens",
     "gen_ai.usage.reasoning_tokens",
+    "codex.turn.token_usage.reasoning_output_tokens",
   ]) {
     if (a[key] !== undefined) return num(a[key]);
   }
@@ -979,26 +996,44 @@ function isRootTurnSpan(
   hasParent: boolean,
   a: Record<string, string | number | boolean>,
 ): boolean {
-  if (hasParent) return false;
   const lowerName = name.toLowerCase();
+  if (lowerName === "session_task.turn") return true;
+  if (hasParent) return false;
   if (lowerName.startsWith("invoke_agent advisor:")) return false;
   if (lowerName === "invoke_agent") return true;
   const op = str(a["gen_ai.operation.name"]).toLowerCase();
   return op === "invoke_agent" && !lowerName.startsWith("invoke_agent ");
 }
 
+function isTurnErrored(
+  statusError: string,
+  a: Record<string, string | number | boolean>,
+): boolean {
+  if (statusError || str(a["error.type"])) return true;
+  for (const key of ["errored", "omp.errored", "pi.errored"]) {
+    if (a[key] === true) return true;
+  }
+  const outcome = (
+    str(a["codex.turn.outcome"]) || str(a["outcome"])
+  ).toLowerCase();
+  return outcome === "error" || outcome === "failed";
+}
+
 function isInterruptedTurn(
   a: Record<string, string | number | boolean>,
 ): boolean {
-  if (
-    a["interrupted"] === true ||
-    a["omp.interrupted"] === true ||
-    a["pi.interrupted"] === true
-  ) {
-    return true;
+  for (const key of [
+    "interrupted",
+    "omp.interrupted",
+    "pi.interrupted",
+    "codex.turn.interrupted",
+  ]) {
+    if (a[key] === true) return true;
   }
   const finish =
-    str(a["finish_reason"]) || str(a["gen_ai.response.finish_reasons"]);
+    str(a["finish_reason"]) ||
+    str(a["gen_ai.response.finish_reasons"]) ||
+    str(a["codex.turn.outcome"]);
   return finish.toLowerCase().includes("interrupt");
 }
 
@@ -1014,16 +1049,10 @@ export function normalizeNativeTurnSpan(
     harness: input.harness,
     ts: input.ts,
     sessionId: modelSpanSessionId(a),
+    turnId: str(a["turn.id"]) || str(a["prompt.id"]),
     workdir: str(a["cwd"]) || str(a["workdir"]),
     ctx,
   });
-  const errored = Boolean(
-    input.statusError ||
-      str(a["error.type"]) ||
-      a["errored"] === true ||
-      a["omp.errored"] === true ||
-      a["pi.errored"] === true,
-  );
   return {
     events: [
       {
@@ -1031,10 +1060,10 @@ export function normalizeNativeTurnSpan(
         event_type: "turn",
         phase: "end",
         duration_ms: input.durationMs,
-        errored,
+        errored: isTurnErrored(input.statusError, a),
         interrupted: isInterruptedTurn(a),
         thinking_tokens: modelSpanReasoningTokens(a),
-        prompt_id: str(a["prompt.id"]),
+        prompt_id: str(a["prompt.id"]) || str(a["turn.id"]),
         prompt_hash: str(a["prompt.hash"]),
       },
     ],
@@ -1049,12 +1078,13 @@ export function normalizeNativeModelSpan(
   const a = input.attrs;
   if (!isModelSpanAttrs(input.name, a))
     return { events: [], driftWarnings: [] };
-  const modelReq = str(a["gen_ai.request.model"]);
-  const modelRes = str(a["gen_ai.response.model"]);
+  const modelReq = str(a["gen_ai.request.model"]) || str(a["model"]);
+  const modelRes = str(a["gen_ai.response.model"]) || str(a["model"]);
   const base = baseEnvelope({
     harness: input.harness,
     ts: input.ts,
     sessionId: modelSpanSessionId(a),
+    turnId: str(a["turn.id"]) || str(a["prompt.id"]),
     workdir: str(a["cwd"]) || str(a["workdir"]),
     ctx,
   });
