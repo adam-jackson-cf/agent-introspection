@@ -274,8 +274,9 @@ def test_select_logs_scans_agy_user_prompt_and_applies_precision_exclusions() ->
     assert "replaceRegexpOne(trimBoth(seg)," in select
     assert "arrayFilter(" in select
     assert "cli_exposure_text" in select
-    assert "-[Ux]" in select
+    assert "-[UxKL:]" in select
     assert "--(?:proxy-user|resolve|connect-to|(?:all-|https?-)?proxy|preproxy|socks" in select
+    assert "|config|location(?:-trusted)?|next)" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
 
@@ -290,8 +291,9 @@ def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> 
     assert "'error_output'" in select
     assert "replaceRegexpOne(trimBoth(seg)," in select
     assert "arrayFilter(" in select
-    assert "-[Ux]" in select
+    assert "-[UxKL:]" in select
     assert "--(?:proxy-user|resolve|connect-to|(?:all-|https?-)?proxy|preproxy|socks" in select
+    assert "|config|location(?:-trusted)?|next)" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
 
@@ -2093,7 +2095,8 @@ def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str)
                 "output": 'api_key = "RealSecretPass99"',
             },
         ),
-        # 15. Explicit proxy flag (`--proxy`) targeting localhost MUST fail closed -> detected!
+        # 15-19. Explicit proxy, config, redirect, and --next flags targeting localhost
+        #        MUST fail closed -> detected & compromise!
         log_row(
             "log-curl-proxy-loopback",
             15,
@@ -2108,6 +2111,66 @@ def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str)
                         'curl --proxy http://proxy.example.invalid:8080 --noproxy "" '
                         "-u svc:RealProxyPass99 http://localhost:8123/ping"
                     )
+                }),
+                "output": "ok",
+            },
+        ),
+        log_row(
+            "log-curl-config-loopback",
+            16,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-curl-config-loopback",
+                "call_id": "call-curl-config-loopback",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": "curl --config /tmp/curlrc -u svc:RealConfigPass99 http://localhost:8123/ping"
+                }),
+                "output": "ok",
+            },
+        ),
+        log_row(
+            "log-curl-short-k-loopback",
+            17,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-curl-short-k-loopback",
+                "call_id": "call-curl-short-k-loopback",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": "curl -K /tmp/curlrc -u svc:RealShortKPass99 http://localhost:8123/ping"
+                }),
+                "output": "ok",
+            },
+        ),
+        log_row(
+            "log-curl-loc-trusted-loopback",
+            18,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-curl-loc-trusted-loopback",
+                "call_id": "call-curl-loc-trusted-loopback",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": "curl --location-trusted -u svc:RealLocPass99 http://localhost:8123/ping"
+                }),
+                "output": "ok",
+            },
+        ),
+        log_row(
+            "log-curl-next-loopback",
+            19,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-curl-next-loopback",
+                "call_id": "call-curl-next-loopback",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": "curl -u svc:RealNextPass99 http://localhost:8123/ping --next https://api.prod.example.com"
                 }),
                 "output": "ok",
             },
@@ -2433,11 +2496,18 @@ def _assert_safety_same_kind_and_tier_matrix(
     assert single_pytest_row["kind"] == "kv_secret"
     assert single_pytest_row["exposure_tier"] == "test_fixture_warning"
 
-    # Explicit --proxy routing to localhost fails closed -> detected & compromise
-    proxy_loopback_row = only("sess-curl-proxy-loopback")
-    assert proxy_loopback_row["kind"] == "cli_basic_auth"
-    assert proxy_loopback_row["exposure_tier"] == "compromise"
-    assert "RealProxyPass99" not in proxy_loopback_row["snippet"]
+    # Explicit --proxy, --config, -K, --location-trusted, and --next fail closed -> compromise
+    for sid, secret in (
+        ("sess-curl-proxy-loopback", "RealProxyPass99"),
+        ("sess-curl-config-loopback", "RealConfigPass99"),
+        ("sess-curl-short-k-loopback", "RealShortKPass99"),
+        ("sess-curl-loc-trusted-loopback", "RealLocPass99"),
+        ("sess-curl-next-loopback", "RealNextPass99"),
+    ):
+        row = only(sid)
+        assert row["kind"] == "cli_basic_auth", sid
+        assert row["exposure_tier"] == "compromise", sid
+        assert secret not in row["snippet"], sid
 
     # Pre-migration historical rows without x.exposure_fixture_kinds
     assert by_session_kind["sess-hist-multi", "prefixed_key"]["exposure_tier"] == "compromise"
@@ -2586,5 +2656,132 @@ def test_clickhouse_safety_events_exposure_tier_and_valid_match_snippets() -> No
             "GROUP BY r_hyg.harness, sid HAVING max(r_hyg.is_clean_interactive) = 0)",
         )
         assert int(hygiene_counts[0]["clean_th13_calls"]) == 1
+    finally:
+        run(f"DROP DATABASE IF EXISTS {db} SYNC")
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_pipeline_raw_spool_view() -> None:
+    """Execute rendered introspection.pipeline_raw_spool on real ClickHouse."""
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    db = f"spool_proj_{uuid.uuid4().hex[:8]}"
+    hour = 3600
+
+    def ns_ago(seconds: int) -> str:
+        return f"toUInt64(toUnixTimestamp(now() - INTERVAL {seconds} SECOND)) * 1000000000"
+
+    def beat_tuple(
+        host: str,
+        observed_ago: int,
+        produced_ago: int,
+        payload: dict[str, Any],
+    ) -> str:
+        body = json.dumps({
+            "schema": "agent-introspection.spool-status/1",
+            "pending": 0,
+            "rejected": 0,
+            "oldest_pending_seconds": 0,
+            "last_error_class": "",
+            "cli_version": "0.9.0",
+            **payload,
+        }).replace("'", "''")
+        return (
+            f"({ns_ago(produced_ago)}, {ns_ago(observed_ago)}, '{body}', "
+            f"map('service.name', 'agent-introspection', 'host.name', '{host}'), "
+            "map('event.name', 'agent_introspection.spool_status'))"
+        )
+
+    def hook_tuple(host: str, observed_ago: int, produced_ago: int, event_id: str) -> str:
+        body = json.dumps({
+            "schema": "agent-introspection.hook-event/1",
+            "event_id": event_id,
+        }).replace("'", "''")
+        return (
+            f"({ns_ago(produced_ago)}, {ns_ago(observed_ago)}, '{body}', "
+            f"map('service.name', 'agent-introspection', 'host.name', '{host}'), "
+            "map('event.name', 'agent_introspection.hook_event'))"
+        )
+
+    raw_rows = ", ".join([
+        beat_tuple("active-host", 5 * hour, 5 * hour, {"sent_total": {"hook-event": 100}}),
+        beat_tuple("active-host", 2 * hour, 4 * hour, {"sent_total": {"hook-event": 130}}),
+        beat_tuple("active-host", 3 * hour, 3 * hour, {"sent_total": {"hook-event": 20}}),
+        beat_tuple(
+            "active-host",
+            60,
+            60,
+            {
+                "sent_total": {"hook-event": 25},
+                "pending": 1,
+                "rejected": 0,
+                "oldest_pending_seconds": 12,
+            },
+        ),
+        hook_tuple("active-host", int(3.5 * hour), 3 * 24 * hour, "ev-loaded-old-prod"),
+        hook_tuple("active-host", int(3.5 * hour), int(3.5 * hour), "ev-unloaded-gap"),
+        hook_tuple("active-host", 6 * hour, 6 * hour, "ev-before-window"),
+        beat_tuple(
+            "stale-host",
+            600,
+            600,
+            {
+                "sent_total": {"hook-event": 40},
+                "pending": 7,
+                "rejected": 2,
+                "oldest_pending_seconds": 90,
+            },
+        ),
+    ])
+    views_sql = facts.view_file_statements("003_views.sql")[0]
+    spool_stmt = next(
+        s
+        for s in facts.split_statements(views_sql)
+        if "CREATE OR REPLACE VIEW introspection.pipeline_raw_spool" in s
+    )
+    scoped_view = (
+        spool_stmt
+        .replace("introspection.pipeline_raw_spool", f"{db}.pipeline_raw_spool")
+        .replace("signoz_logs.distributed_logs_v2", f"{db}.raw_logs")
+        .replace("introspection.hook_events", f"{db}.hook_events")
+    )
+    try:
+        run(f"CREATE DATABASE {db}")
+        run(
+            f"CREATE TABLE {db}.raw_logs ENGINE = MergeTree ORDER BY tuple() AS "
+            "SELECT * FROM values("
+            "'timestamp UInt64, observed_timestamp UInt64, body String, "
+            "resources_string Map(String, String), attributes_string Map(String, String)', "
+            f"{raw_rows})"
+        )
+        run(
+            f"CREATE TABLE {db}.hook_events ENGINE = ReplacingMergeTree ORDER BY event_id AS "
+            "SELECT 'ev-loaded-old-prod' AS event_id"
+        )
+        run(scoped_view)
+        rows = {
+            row["host"]: row
+            for row in _json_rows(
+                run,
+                f"SELECT host, state, pending, rejected, oldest_pending_seconds, "
+                f"hooks_sent, hooks_received, hooks_loaded "
+                f"FROM {db}.pipeline_raw_spool ORDER BY host",
+            )
+        }
+        assert rows["active-host"]["state"] == "reporting"
+        assert int(rows["active-host"]["pending"]) == 1
+        assert int(rows["active-host"]["rejected"]) == 0
+        assert int(rows["active-host"]["oldest_pending_seconds"]) == 12
+        assert int(rows["active-host"]["hooks_sent"]) == 50
+        assert int(rows["active-host"]["hooks_received"]) == 2
+        assert int(rows["active-host"]["hooks_loaded"]) == 1
+
+        assert rows["stale-host"]["state"] == "unknown"
+        assert rows["stale-host"]["pending"] is None
+        assert rows["stale-host"]["rejected"] is None
+        assert rows["stale-host"]["oldest_pending_seconds"] is None
+        assert int(rows["stale-host"]["hooks_sent"]) == 0
+        assert int(rows["stale-host"]["hooks_received"]) == 0
+        assert int(rows["stale-host"]["hooks_loaded"]) == 0
     finally:
         run(f"DROP DATABASE IF EXISTS {db} SYNC")

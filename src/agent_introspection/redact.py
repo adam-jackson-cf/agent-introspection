@@ -321,11 +321,11 @@ CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN = (
 )
 CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN = (
     r"""(?:^|\s)(?:"""
-    r"""(?:-[uHeAXdFoDwbcmTK])(?:[\s=]+""" + _CLI_ARG_VALUE + r"""|""" + _CLI_ARG_VALUE + r""")"""
+    r"""(?:-[uHeAXdFoDwbcmT])(?:[\s=]+""" + _CLI_ARG_VALUE + r"""|""" + _CLI_ARG_VALUE + r""")"""
     r"""|(?i:--(?:user|header|referer|user-agent|noproxy|request|"""
     r"""data(?:-(?:raw|binary|urlencode|ascii))?|json|form(?:-string)?|output|dump-header|"""
     r"""write-out|cookie(?:-jar)?|max-time|connect-timeout|retry(?:-delay|-max-time)?|"""
-    r"""upload-file|config|cacert|cert|key|interface|unix-socket))"""
+    r"""upload-file|cacert|cert|key|interface|unix-socket))"""
     r"""(?:[\s=]+""" + _CLI_ARG_VALUE + r""")"""
     r""")"""
 )
@@ -334,8 +334,9 @@ CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN = (
     r"""(?i)^(?:https?://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/|\?|#|$)"""
 )
 CLI_BASIC_AUTH_PROXY_USER_PATTERN = (
-    r"""(?:^|[\s"'])(?:-[Ux]|(?i:--(?:proxy-user|resolve|connect-to|"""
-    r"""(?:all-|https?-)?proxy|preproxy|socks(?:4a?|5(?:-hostname)?)?))(?:\s|=|["']|$))"""
+    r"""(?:^|[\s"'])(?:-[UxKL:]|-[fFsSkiv]+L(?:\s|["']|$)|(?i:--(?:proxy-user|resolve|connect-to|"""
+    r"""(?:all-|https?-)?proxy|preproxy|socks(?:4a?|5(?:-hostname)?)?|"""
+    r"""config|location(?:-trusted)?|next))(?:\s|=|["']|$))"""
 )
 _PREFIXED_KEY_EXCLUDE_RE = re.compile(PREFIXED_KEY_EXCLUDE_PATTERN)
 _KV_SECRET_EXCLUDE_RE = re.compile(KV_SECRET_EXCLUDE_PATTERN)

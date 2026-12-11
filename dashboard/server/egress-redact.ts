@@ -161,7 +161,6 @@ const CLI_LONG_NON_DEST_FLAGS = [
   "retry-max-time",
   "retry",
   "upload-file",
-  "config",
   "cacert",
   "cert",
   "key",
@@ -184,20 +183,24 @@ const CLI_FAIL_CLOSED_LONG_FLAGS = [
   "socks4a",
   "socks4",
   "socks",
+  "config",
+  "location-trusted",
+  "location",
+  "next",
 ]
   .map(ciPattern)
   .join("|");
 const CLI_BASIC_AUTH_STRIP_PREFIX_RE =
   /^.*?(?:^|[\s"'([])(?:(?:\/[^\s"'&;|]*\/)?(?:curl|wget|aria2c|http))(?:\s+|$)/s;
 const CLI_BASIC_AUTH_STRIP_NON_DEST_RE = new RegExp(
-  `(?:^|\\s)(?:(?:-[uHeAXdFoDwbcmTK])(?:[\\s=]+${CLI_ARG_VALUE}|${CLI_ARG_VALUE})|--(?:${CLI_LONG_NON_DEST_FLAGS})(?:[\\s=]+${CLI_ARG_VALUE}))`,
+  `(?:^|\\s)(?:(?:-[uHeAXdFoDwbcmT])(?:[\\s=]+${CLI_ARG_VALUE}|${CLI_ARG_VALUE})|--(?:${CLI_LONG_NON_DEST_FLAGS})(?:[\\s=]+${CLI_ARG_VALUE}))`,
   "g",
 );
 const CLI_BASIC_AUTH_BOOL_FLAG_RE = /^(?:-[A-Za-z0-9]+|--[A-Za-z0-9-]*)$/;
 const CLI_BASIC_AUTH_LOOPBACK_DEST_RE =
   /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|\?|#|$)/i;
 const CLI_BASIC_AUTH_PROXY_USER_RE = new RegExp(
-  `(?:^|[\\s"'])(?:-[Ux]|--(?:${CLI_FAIL_CLOSED_LONG_FLAGS})(?:\\s|=|["']|$))`,
+  `(?:^|[\\s"'])(?:-[UxKL:]|-[fFsSkiv]+L(?:\\s|["']|$)|--(?:${CLI_FAIL_CLOSED_LONG_FLAGS})(?:\\s|=|["']|$))`,
 );
 const CMD_SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||[;&|\n])\s*/;
 
