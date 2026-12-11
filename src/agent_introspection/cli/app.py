@@ -117,8 +117,10 @@ def main(
         _emit(result, log)
     except egress.EgressSanitizationError as exc:
         _fail(EXIT_INTERNAL, exc, log)
-    checked = args.command in ("doctor", "setup") or (
-        getattr(args, "facts_command", None) == "verify"
+    checked = (
+        args.command in ("doctor", "setup")
+        or getattr(args, "facts_command", None) == "verify"
+        or (args.command == "edge" and getattr(args, "edge_command", None) == "doctor")
     )
-    failed = checked and not result["passed"]
+    failed = checked and not result.get("passed", False)
     return EXIT_FACTS if failed else 0

@@ -806,14 +806,39 @@ export interface NativeModelSpanInput {
   attrs: Record<string, string | number | boolean>;
 }
 
+const MODEL_SPAN_OPS = new Set([
+  "chat",
+  "generate_content",
+  "completion",
+  "text_completion",
+  "inference",
+]);
+
 function isModelSpanAttrs(
+  name: string,
   a: Record<string, string | number | boolean>,
 ): boolean {
-  return Boolean(
-    str(a["gen_ai.request.model"]) ||
-      str(a["gen_ai.response.model"]) ||
-      str(a["gen_ai.operation.name"]).toLowerCase() === "chat" ||
-      a["gen_ai.usage.input_tokens"] !== undefined,
+  const op = str(a["gen_ai.operation.name"]).toLowerCase();
+  const lowerName = name.toLowerCase();
+  if (
+    op === "invoke_agent" ||
+    op === "execute_tool" ||
+    lowerName.startsWith("invoke_agent") ||
+    lowerName.startsWith("execute_tool")
+  ) {
+    return false;
+  }
+  if (MODEL_SPAN_OPS.has(op)) return true;
+  if (
+    lowerName.startsWith("chat ") ||
+    lowerName === "chat" ||
+    lowerName.startsWith("generate_content")
+  ) {
+    return true;
+  }
+  return (
+    a["gen_ai.usage.input_tokens"] !== undefined ||
+    a["gen_ai.usage.output_tokens"] !== undefined
   );
 }
 
@@ -865,7 +890,8 @@ export function normalizeNativeModelSpan(
   ctx: AdapterContext,
 ): AdapterResult {
   const a = input.attrs;
-  if (!isModelSpanAttrs(a)) return { events: [], driftWarnings: [] };
+  if (!isModelSpanAttrs(input.name, a))
+    return { events: [], driftWarnings: [] };
   const modelReq = str(a["gen_ai.request.model"]);
   const modelRes = str(a["gen_ai.response.model"]);
   const base = baseEnvelope({

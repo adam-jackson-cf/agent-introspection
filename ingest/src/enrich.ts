@@ -315,9 +315,35 @@ function applyAgyCommandShape(
   });
 }
 
+function scrubSingleAgySpan(
+  span: Record<string, unknown>,
+  hostId: string,
+  promptExport: boolean,
+): void {
+  const scrubbed = scrubOtlpTracesJson(
+    Buffer.from(
+      JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] }),
+      "utf8",
+    ),
+    { hostId, promptExport },
+  );
+  const doc = JSON.parse(scrubbed.body.toString("utf8")) as {
+    resourceSpans?: Array<{
+      scopeSpans?: Array<{ spans?: Array<Record<string, unknown>> }>;
+    }>;
+  };
+  const out = doc.resourceSpans?.[0]?.scopeSpans?.[0]?.spans?.[0];
+  if (!out) return;
+  span["attributes"] = out["attributes"];
+  if (out["name"] !== undefined) span["name"] = out["name"];
+  if (out["status"] !== undefined) span["status"] = out["status"];
+  if (out["events"] !== undefined) span["events"] = out["events"];
+}
+
 function enrichAgySpanItem(
   span: Record<string, unknown>,
   hostId: string,
+  promptExport: boolean,
 ): CanonicalEvent[] {
   const rawAttrs = Array.isArray(span["attributes"])
     ? (span["attributes"] as Array<Record<string, unknown>>)
@@ -331,6 +357,7 @@ function enrichAgySpanItem(
   span["attributes"] = rawAttrs.filter(
     (kv) => kv["key"] !== "agy.command.preview",
   );
+  scrubSingleAgySpan(span, hostId, promptExport);
   const enrichedMap = kvListToMap(span["attributes"]);
   const startNs = BigInt(String(span["startTimeUnixNano"] ?? "0") || "0");
   const endNs = BigInt(String(span["endTimeUnixNano"] ?? "0") || "0");
@@ -350,7 +377,7 @@ function enrichAgySpanItem(
       hostId,
       harnessVersion: "unknown",
       sourceMode: "edge_hook",
-      promptExport: false,
+      promptExport,
     },
   ).events;
 }
@@ -420,13 +447,17 @@ const CANONICAL_ID_KEYS = [
   "output_tokens",
   "attempt",
   "decision",
-  "exposure_kind",
+  "kind",
+  "tier",
   "surface",
+  "snippet",
   "snippet_hash",
   "agent_id",
   "outcome",
   "exit_code",
   "trigger",
+  "turn_id",
+  "root_session_id",
 ] as const;
 
 export function computeCanonicalEventId(
@@ -552,7 +583,9 @@ function handleAgyBatchItem(
     : [];
   if (item.kind === "agy_span") {
     for (const sp of list) {
-      acc.result.canonicalEvents.push(...enrichAgySpanItem(sp, itemHost));
+      acc.result.canonicalEvents.push(
+        ...enrichAgySpanItem(sp, itemHost, acc.promptExport),
+      );
     }
     acc.agyResourceSpans.push({
       resource: item.payload["resource"],
@@ -994,29 +1027,62 @@ function protoSpanStatusError(span: ProtoSpan): string {
   return "";
 }
 
+function normalizeSpanByService(params: {
+  svc: string;
+  name: string;
+  ts: string;
+  durationMs: number;
+  statusError: string;
+  attrs: Record<string, string | number | boolean>;
+  host: string;
+}): { canonical: CanonicalEvent[]; drift: string[] } {
+  const ctx = {
+    hostId: params.host,
+    harnessVersion: "unknown",
+    sourceMode: "edge_proxy" as const,
+    promptExport: false,
+  };
+  if (params.svc === "antigravity-cli" || params.svc === "agy") {
+    const agyRes = agyAdapter.normalize(
+      {
+        name: params.name,
+        ts: params.ts,
+        durationMs: params.durationMs,
+        attrs: params.attrs,
+      },
+      ctx,
+    );
+    return { canonical: agyRes.events, drift: agyRes.driftWarnings };
+  }
+  const res = normalizeNativeModelSpan(
+    {
+      harness: params.svc,
+      name: params.name,
+      ts: params.ts,
+      durationMs: params.durationMs,
+      statusError: params.statusError,
+      attrs: params.attrs,
+    },
+    ctx,
+  );
+  return { canonical: res.events, drift: res.driftWarnings };
+}
+
 function extractCanonicalProtoSpan(
   sp: ProtoSpan,
   svc: string,
   host: string,
 ): { canonical: CanonicalEvent[]; drift: string[] } {
   const timing = protoSpanTiming(sp);
-  const res = normalizeNativeModelSpan(
-    {
-      harness: svc,
-      name: sp.name ?? "",
-      ts: timing.ts,
-      durationMs: timing.durationMs,
-      statusError: protoSpanStatusError(sp),
-      attrs: flattenProtoAttrs(sp.attributes),
-    },
-    {
-      hostId: host,
-      harnessVersion: "unknown",
-      sourceMode: "edge_proxy",
-      promptExport: false,
-    },
-  );
-  return { canonical: res.events, drift: res.driftWarnings };
+  return normalizeSpanByService({
+    svc,
+    name: sp.name ?? "",
+    ts: timing.ts,
+    durationMs: timing.durationMs,
+    statusError: protoSpanStatusError(sp),
+    attrs: flattenProtoAttrs(sp.attributes),
+    host,
+  });
 }
 
 function extractCanonicalProtoTraces(
@@ -1069,23 +1135,15 @@ function extractCanonicalJsonSpan(
   const endNs = parseJsonNano(sp["endTimeUnixNano"]);
   const durationMs = endNs > startNs ? Number(endNs - startNs) / 1_000_000 : 0;
   const st = sp["status"] as Record<string, unknown> | undefined;
-  const res = normalizeNativeModelSpan(
-    {
-      harness: svc,
-      name: String(sp["name"] ?? ""),
-      ts: nanosToIso(startNs > 0n ? startNs : undefined),
-      durationMs,
-      statusError: jsonSpanStatusError(st),
-      attrs: kvListToMap(sp["attributes"]),
-    },
-    {
-      hostId: host,
-      harnessVersion: "unknown",
-      sourceMode: "edge_proxy",
-      promptExport: false,
-    },
-  );
-  return { canonical: res.events, drift: res.driftWarnings };
+  return normalizeSpanByService({
+    svc,
+    name: String(sp["name"] ?? ""),
+    ts: nanosToIso(startNs > 0n ? startNs : undefined),
+    durationMs,
+    statusError: jsonSpanStatusError(st),
+    attrs: kvListToMap(sp["attributes"]),
+    host,
+  });
 }
 
 function collectJsonResourceSpans(
