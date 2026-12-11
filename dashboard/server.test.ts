@@ -1707,4 +1707,174 @@ describe("dashboard v2 filters, facets, and views", () => {
       "",
     ]);
   });
+
+  test("historical overview keeps theme_health and theme_pockets available and active mode queries retained safety views", async () => {
+    const fixedNow = new Date("2026-12-10T12:00:00Z");
+    const run = async (queryString: string) => {
+      const seen: string[] = [];
+      const app = createApp({
+        now: () => fixedNow,
+        query: async (sql) => {
+          if (sql.includes("system.view_refreshes")) return [];
+          if (
+            sql.includes("introspection.signal") ||
+            sql.startsWith(
+              "SELECT harness, label, enabled FROM introspection.harnesses",
+            )
+          ) {
+            return registryRows(registry(), sql);
+          }
+          seen.push(sql);
+          if (sql.includes("AS prior_verify_rate")) {
+            return [
+              {
+                view: "safety",
+                theme_id: "TH-13",
+                theme_label: "Safety & Hygiene",
+                metric: "safety_incident_rate",
+                metric_label: "Safety incident rate",
+                den_unit: "tool calls",
+                window_mode: "calendar",
+                active_days: 20,
+                recent_active_days: 14,
+                prior_active_days: 6,
+                tasks: 40,
+                recent_tasks: 28,
+                prior_tasks: 12,
+                recent_num: 1,
+                recent_den: 500,
+                prior_num: 2,
+                prior_den: 500,
+                recent_rate: 0.2,
+                prior_rate: 0.4,
+                rate_ratio: 0.5,
+                prior_verify_rate: null,
+                trend_state: "persistent_flat",
+                _ae19_dates: [],
+                _ae19_tasks: [],
+                _ae19_num: [],
+                _ae19_den: [],
+              },
+            ];
+          }
+          if (sql.includes("AS th13_den") && sql.includes("project_bucket")) {
+            return [
+              {
+                project_bucket: "acme-app",
+                bucket_class: "code_repo",
+                tasks: 30,
+                th01_num: 10,
+                th01_den: 20,
+                th02_num: 1,
+                th02_den: 20,
+                th03_num: 2,
+                th03_den: 100,
+                th04_num: 1,
+                th04_den: 30,
+                th06_num: 1,
+                th06_den: 30,
+                th09_num: 100,
+                th09_den: 1000,
+                th10_num: 1,
+                th10_den: 30,
+                th11_num: 1,
+                th11_den: 30,
+                th13_num: 3,
+                th13_den: 200,
+              },
+            ];
+          }
+          return [];
+        },
+      });
+      const res = await app(
+        new Request(`http://127.0.0.1:4173/api/view?${queryString}`, {
+          headers: HOST,
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        data: Record<string, Row[]>;
+        datasetStatus: Record<string, string>;
+        coverage?: { state: string; datasets: string[] };
+      };
+      return { body, seen };
+    };
+
+    // 1. Historical overview (end > 90d ago): theme_health and theme_pockets MUST NOT be skipped
+    const histOverview = await run(
+      "view=overview&start=2026-07-01T00:00:00Z&end=2026-08-01T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
+    );
+    expect(histOverview.body.datasetStatus["theme_health"]).toBe("available");
+    expect(histOverview.body.datasetStatus["theme_pockets"]).toBe("available");
+    expect(histOverview.body.coverage?.datasets ?? []).not.toContain(
+      "theme_health",
+    );
+    expect(histOverview.body.coverage?.datasets ?? []).not.toContain(
+      "theme_pockets",
+    );
+    expect(histOverview.body.data["theme_health"]).toHaveLength(1);
+    expect(histOverview.body.data["theme_pockets"]).not.toEqual([]);
+    const histHealthSql = histOverview.seen.find((sql) =>
+      sql.includes("AS prior_verify_rate"),
+    );
+    const histPocketsSql = histOverview.seen.find(
+      (sql) =>
+        sql.includes("safety_proj AS (") && sql.includes("FULL OUTER JOIN"),
+    );
+    expect(histHealthSql).toContain("FROM introspection.safety_events AS se");
+    expect(histHealthSql).toContain("FROM introspection.task_outcomes\n");
+    expect(histHealthSql).not.toContain("_snapshot");
+    expect(histHealthSql).not.toContain("task_diagnostics");
+    expect(histPocketsSql).toContain("FROM introspection.safety_events AS se");
+    expect(histPocketsSql).toContain("FROM introspection.task_outcomes\n");
+    expect(histPocketsSql).not.toContain("_snapshot");
+
+    // 2. Sparse active-day overview & safety (even with end = now): uses retained unbounded views
+    const activeOverview = await run(
+      "view=overview&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=active&harness=&bucket_class=all&include_unattributed=1",
+    );
+    const activeHealthSql = activeOverview.seen.find((sql) =>
+      sql.includes("AS prior_verify_rate"),
+    );
+    const activePocketsSql = activeOverview.seen.find((sql) =>
+      sql.includes("safety_daily_proj AS ("),
+    );
+    expect(activeHealthSql).toContain("FROM introspection.safety_events AS se");
+    expect(activeHealthSql).toContain("FROM introspection.task_outcomes\n");
+    expect(activeHealthSql).not.toContain("_snapshot");
+    expect(activeHealthSql).not.toContain("toDate(se.ts) >=");
+    expect(activePocketsSql).toContain(
+      "FROM introspection.safety_events AS se",
+    );
+    expect(activePocketsSql).toContain("FROM introspection.task_outcomes\n");
+    expect(activePocketsSql).not.toContain("_snapshot");
+
+    const activeSafety = await run(
+      "view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=active&harness=&bucket_class=all&include_unattributed=1",
+    );
+    const activeTrendSql = activeSafety.seen.find(
+      (sql) =>
+        sql.includes("safety_daily AS (") &&
+        sql.includes("FULL OUTER JOIN safety_daily"),
+    );
+    expect(activeTrendSql).toContain("FROM introspection.safety_events AS se");
+    expect(activeTrendSql).toContain("FROM introspection.task_outcomes\n");
+    expect(activeTrendSql).not.toContain("_snapshot");
+    expect(activeTrendSql).not.toContain("toDate(se.ts) >=");
+
+    // 3. Recent calendar overview within 90d snapshot horizon keeps fast materialized snapshots
+    const recentCalendar = await run(
+      "view=overview&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
+    );
+    const recentHealthSql = recentCalendar.seen.find((sql) =>
+      sql.includes("AS prior_verify_rate"),
+    );
+    expect(recentHealthSql).toContain(
+      "FROM introspection.safety_events_snapshot AS se",
+    );
+    expect(recentHealthSql).toContain(
+      "FROM introspection.task_diagnostics_snapshot\n",
+    );
+  });
 });

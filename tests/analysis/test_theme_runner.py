@@ -1937,18 +1937,19 @@ def test_theme_packets_intraday_until_and_historical_as_of_safety_queries() -> N
     assert "FROM introspection.safety_events AS s" in hist_events_sql
     assert "safety_events_snapshot" not in hist_events_sql
     assert "FROM introspection.safety_events AS s" in hist_daily_sql
-    assert "FROM introspection.task_diagnostics\n" in hist_daily_sql
+    assert "FROM introspection.task_outcomes\n" in hist_daily_sql
     assert "safety_events_snapshot" not in hist_daily_sql
+    assert "task_outcomes_snapshot" not in hist_daily_sql
     assert "task_diagnostics_snapshot" not in hist_daily_sql
 
 
 def test_theme_packets_active_days_unbounded_safety_daily_covers_older_rollup_days() -> None:
-    """Active-day mode must extend safety daily lookback to cover >90d active rollup days."""
+    """Active-day safety lookback stays unbounded, including pre-rollup safety-only days."""
     as_of = dt.datetime.now(dt.UTC).date()
-    # 20 sparse active days spaced 8 days apart: recent 14 active days span as_of..as_of-104d,
-    # prior 6 active days span as_of-112d..as_of-152d (all older than SNAPSHOT_DAYS=90d).
-    active_dates = [as_of - dt.timedelta(days=i * 8) for i in range(20)]
-    earliest_day = min(active_dates).isoformat()
+    # Exclusively recent task rollups (last 14 calendar days) + 6 older safety-only days
+    # preceding the earliest task rollup (>120 days ago, older than SNAPSHOT_DAYS=90d).
+    recent_dates = [as_of - dt.timedelta(days=i) for i in range(14)]
+    older_safety_only_dates = [as_of - dt.timedelta(days=120 + i * 5) for i in range(6)]
     rollup_rows = [
         {
             "date": day.isoformat(),
@@ -1971,18 +1972,21 @@ def test_theme_packets_active_days_unbounded_safety_daily_covers_older_rollup_da
             "cost_usd": 0.5,
             "errored_cost_usd": 0.0,
         }
-        for day in active_dates
+        for day in recent_dates
     ]
-    # Place 5 compromise exposures on the oldest active day (>90d ago, in the prior active window)
-    # and 1 compromise exposure on as_of (in the recent active window).
+    # 1 exposure on each of the 6 older pre-rollup safety-only days (rate 6/6 = 1.0 in prior)
+    # and 1 exposure on as_of in the recent 14 rollup days (rate 1/700 in recent).
     safety_daily_rows = [
-        {
-            "date": earliest_day,
-            "project_bucket": "sparse-app",
-            "compromise_secret_exposures": 5,
-            "compromise_sensitive_access": 0,
-            "fixture_warnings": 0,
-        },
+        *[
+            {
+                "date": day.isoformat(),
+                "project_bucket": "sparse-app",
+                "compromise_secret_exposures": 1,
+                "compromise_sensitive_access": 0,
+                "fixture_warnings": 0,
+            }
+            for day in reversed(older_safety_only_dates)
+        ],
         {
             "date": as_of.isoformat(),
             "project_bucket": "sparse-app",
@@ -2015,24 +2019,27 @@ def test_theme_packets_active_days_unbounded_safety_daily_covers_older_rollup_da
         portfolio=True,
     )
     daily_sql = next(q for q in captured_sqls if "AS fixture_warnings" in q)
-    assert f"parseDateTime64BestEffort('{earliest_day}T00:00:00Z', 6, 'UTC')" in daily_sql
+    # Must be genuinely unbounded (no lower bound clamped to earliest rollup date or - INTERVAL)
+    assert "s.ts >=" not in daily_sql
+    assert "effective_ts >=" not in daily_sql
+    assert "- INTERVAL" not in daily_sql
     assert "FROM introspection.safety_events AS s" in daily_sql
-    assert "FROM introspection.task_diagnostics\n" in daily_sql
+    assert "FROM introspection.task_outcomes\n" in daily_sql
     assert "safety_events_snapshot" not in daily_sql
+    assert "task_outcomes_snapshot" not in daily_sql
     assert "task_diagnostics_snapshot" not in daily_sql
 
     pkt = out["packets"]["sparse-app"][0]
-    # Recent 14 active days: 1 exposure / (14 * 50 = 700 calls)
-    # Prior 6 active days (all >90d old): 5 exposures / (6 * 50 = 300 calls)
+    # Recent 14 active days (task rollups): 1 exposure / (14 * 50 = 700 calls)
+    # Prior 6 active days (pre-rollup safety-only days >120d ago): 6 exposures / 6 = 1.0
     assert pkt["ae19_gate"]["recent_rate"] == pytest.approx(1 / 700, abs=1e-6)
-    assert pkt["ae19_gate"]["prior_rate"] == pytest.approx(5 / 300, abs=1e-6)
+    assert pkt["ae19_gate"]["prior_rate"] == pytest.approx(1.0, abs=1e-6)
 
     portfolio = {row["theme_id"]: row for row in out["portfolio_theme_health"]}
     assert portfolio["TH-13"]["recent_rate"] == pytest.approx(1 / 700, abs=1e-6)
-    assert portfolio["TH-13"]["prior_rate"] == pytest.approx(5 / 300, abs=1e-6)
+    assert portfolio["TH-13"]["prior_rate"] == pytest.approx(1.0, abs=1e-6)
 
-    # When no rollups are loaded in active_days mode (even with hygiene filter), safety daily
-    # runs unbounded against retained live views (including _filtered_task_members).
+    # Active-day mode with hygiene filter also stays unbounded against retained live views.
     no_rollup_sqls: list[str] = []
 
     def record_no_rollups(sql: str) -> str:
@@ -2050,6 +2057,8 @@ def test_theme_packets_active_days_unbounded_safety_daily_covers_older_rollup_da
     )
     unbounded_sql = next(q for q in no_rollup_sqls if "AS fixture_warnings" in q)
     assert "FROM introspection.safety_events AS s" in unbounded_sql
+    assert "FROM introspection.task_outcomes\n" in unbounded_sql
     assert "safety_events_snapshot" not in unbounded_sql
+    assert "task_outcomes_snapshot" not in unbounded_sql
     assert "task_diagnostics_snapshot" not in unbounded_sql
     assert "- INTERVAL" not in unbounded_sql
