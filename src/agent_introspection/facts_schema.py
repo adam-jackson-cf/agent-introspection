@@ -281,8 +281,158 @@ _SQL_ATTR_SECRET_REDACTIONS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _sql_kind_scan(text_expr: str, pattern_lit: str, exclude_lit: str | None = None) -> str:
+    """Build a ClickHouse RE2 expression scanning ALL valid matches of one exposure kind.
+
+    Returns a 6-tuple:
+        (has_any, all_fixture, genuine_tok, genuine_win, any_tok, any_win)
+    """
+    fixture_lit = _sql_lit(redact.EXPOSURE_FIXTURE_MARKER_PATTERN)
+    guard = f"NOT match(pair.1[i], {exclude_lit})" if exclude_lit else "1"
+    return (
+        "arrayMap(\n"
+        "    pair -> arrayMap(\n"
+        "        valid -> tuple(\n"
+        "            toUInt8(notEmpty(valid)),\n"
+        "            toUInt8(notEmpty(valid) AND arrayAll(m -> m.3 = 1, valid)),\n"
+        "            arrayFirst(m -> m.3 = 0, valid).1,\n"
+        "            arrayFirst(m -> m.3 = 0, valid).2,\n"
+        "            if(notEmpty(valid), valid[1].1, ''),\n"
+        "            if(notEmpty(valid), valid[1].2, '')\n"
+        "        ),\n"
+        "        [\n"
+        "            arrayFilter(\n"
+        "                m -> m.1 != '',\n"
+        "                arrayMap(\n"
+        "                    i -> if(\n"
+        f"                        {guard},\n"
+        "                        tuple(\n"
+        "                            pair.1[i],\n"
+        "                            trimBoth(replaceRegexpAll(\n"
+        "                                concat(rightUTF8(pair.2[i], 40), pair.1[i],"
+        " leftUTF8(pair.2[i + 1], 32)),\n"
+        "                                '[\\\\x00-\\\\x1f\\\\x7f\\\\s]+',\n"
+        "                                ' '\n"
+        "                            )),\n"
+        "                            toUInt8(match(\n"
+        "                                concat(rightUTF8(pair.2[i], 24), pair.1[i],"
+        " leftUTF8(pair.2[i + 1], 24)),\n"
+        f"                                {fixture_lit}\n"
+        "                            ))\n"
+        "                        ),\n"
+        "                        tuple('', '', toUInt8(0))\n"
+        "                    ),\n"
+        "                    arrayEnumerate(pair.1)\n"
+        "                )\n"
+        "            )\n"
+        "        ]\n"
+        "    )[1],\n"
+        f"    [tuple(extractAll({text_expr}, {pattern_lit}),"
+        f" splitByRegexp({pattern_lit}, {text_expr}))]\n"
+        ")[1]"
+    )
+
+
+def _sql_cli_basic_auth_scan(text_expr: str) -> str:
+    """Scan ALL non-loopback cli_basic_auth command segments into the same 6-tuple."""
+    pat = _sql_lit(dict(redact.EXPOSURE_KIND_PATTERNS)["cli_basic_auth"])
+    fixture_lit = _sql_lit(redact.EXPOSURE_FIXTURE_MARKER_PATTERN)
+    proxy_lit = _sql_lit(redact.CLI_BASIC_AUTH_PROXY_USER_PATTERN)
+    loopback_lit = _sql_lit(redact.CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN)
+    bool_flag_lit = _sql_lit(redact.CLI_BASIC_AUTH_BOOL_FLAG_PATTERN)
+    strip_prefix_lit = _sql_lit(redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN)
+    strip_non_dest_lit = _sql_lit(redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN)
+    return (
+        "arrayMap(\n"
+        "    valid -> tuple(\n"
+        "        toUInt8(notEmpty(valid)),\n"
+        "        toUInt8(notEmpty(valid) AND arrayAll(m -> m.3 = 1, valid)),\n"
+        "        arrayFirst(m -> m.3 = 0, valid).1,\n"
+        "        arrayFirst(m -> m.3 = 0, valid).2,\n"
+        "        if(notEmpty(valid), valid[1].1, ''),\n"
+        "        if(notEmpty(valid), valid[1].2, '')\n"
+        "    ),\n"
+        "    [\n"
+        "        arrayFilter(\n"
+        "            m -> m.1 != '',\n"
+        "            arrayMap(\n"
+        "                pair -> if(\n"
+        f"                    match(trimBoth(pair.1), {pat})\n"
+        "                    AND NOT (\n"
+        f"                        NOT match(pair.1, {proxy_lit})\n"
+        "                        AND notEmpty(pair.2)\n"
+        "                        AND arrayAll(\n"
+        f"                            tok -> match(trimBoth(tok, '\"'''), {loopback_lit}),\n"
+        "                            pair.2\n"
+        "                        )\n"
+        "                    ),\n"
+        "                    arrayMap(\n"
+        "                        s -> arrayMap(\n"
+        "                            tok -> arrayMap(\n"
+        "                                p -> tuple(\n"
+        "                                    s,\n"
+        "                                    trimBoth(replaceRegexpAll(\n"
+        "                                        substringUTF8(\n"
+        "                                            s,\n"
+        "                                            greatest(toInt64(1), toInt64(p) - 40),\n"
+        "                                            least(toInt64(p) - 1, toInt64(40))"
+        " + toInt64(lengthUTF8(tok)) + 32\n"
+        "                                        ),\n"
+        "                                        '[\\\\x00-\\\\x1f\\\\x7f\\\\s]+',\n"
+        "                                        ' '\n"
+        "                                    )),\n"
+        "                                    toUInt8(match(\n"
+        "                                        substringUTF8(\n"
+        "                                            s,\n"
+        "                                            greatest(toInt64(1), toInt64(p) - 24),\n"
+        "                                            least(toInt64(p) - 1, toInt64(24))"
+        " + toInt64(lengthUTF8(tok)) + 24\n"
+        "                                        ),\n"
+        f"                                        {fixture_lit}\n"
+        "                                    ))\n"
+        "                                ),\n"
+        "                                [greatest(toInt64(1), toInt64(positionUTF8(s, tok)))]\n"
+        "                            )[1],\n"
+        f"                            [extract(s, {pat})]\n"
+        "                        )[1],\n"
+        "                        [trimBoth(pair.1)]\n"
+        "                    )[1],\n"
+        "                    tuple('', '', toUInt8(0))\n"
+        "                ),\n"
+        "                arrayMap(\n"
+        "                    seg -> tuple(\n"
+        "                        seg,\n"
+        "                        arrayFilter(\n"
+        f"                            tok -> tok != '' AND NOT match(tok, {bool_flag_lit}),\n"
+        "                            splitByRegexp(\n"
+        "                                '\\\\s+',\n"
+        "                                trimBoth(\n"
+        "                                    replaceRegexpAll(\n"
+        f"                                        replaceRegexpOne(trimBoth(seg),"
+        f" {strip_prefix_lit}, ' '),\n"
+        f"                                        {strip_non_dest_lit},\n"
+        "                                        ' '\n"
+        "                                    )\n"
+        "                                )\n"
+        "                            )\n"
+        "                        )\n"
+        "                    ),\n"
+        f"                    splitByRegexp('[;&|\\\\n]', {text_expr})\n"
+        "                )\n"
+        "            )\n"
+        "        )\n"
+        "    ]\n"
+        ")[1]"
+    )
+
+
 def _redact_sql_parts() -> dict[str, str]:
     combined_exposure = "|".join(pattern for _, pattern in redact.EXPOSURE_KIND_PATTERNS)
+    kind_patterns = {k: _sql_lit(p) for k, p in redact.EXPOSURE_KIND_PATTERNS}
+    exclude_by_kind = {
+        "prefixed_key": _sql_lit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
+        "kv_secret": _sql_lit(redact.KV_SECRET_EXCLUDE_PATTERN),
+    }
     parts: dict[str, str] = {
         "exposure_combined_pattern": _sql_lit(combined_exposure),
         "exposure_fixture_marker_pattern": _sql_lit(redact.EXPOSURE_FIXTURE_MARKER_PATTERN),
@@ -295,6 +445,8 @@ def _redact_sql_parts() -> dict[str, str]:
         "exposure_cli_bool_flag_pattern": _sql_lit(redact.CLI_BASIC_AUTH_BOOL_FLAG_PATTERN),
         "exposure_cli_loopback_dest_pattern": _sql_lit(redact.CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN),
         "exposure_cli_proxy_user_pattern": _sql_lit(redact.CLI_BASIC_AUTH_PROXY_USER_PATTERN),
+        "exposure_scan_cli_basic_auth_logs": _sql_cli_basic_auth_scan("cli_exposure_text"),
+        "exposure_scan_cli_basic_auth_spans": _sql_cli_basic_auth_scan("raw_exposure_text"),
         "error_diagnostic_redact": _sql_replace_chain(
             "error_window", (*redact.SQL_DIAGNOSTIC_REDACTIONS, *_SQL_HOME_REDACTIONS)
         ),
@@ -306,8 +458,12 @@ def _redact_sql_parts() -> dict[str, str]:
         ),
         "attr_secret_redact_v": _sql_replace_chain("v", _SQL_ATTR_SECRET_REDACTIONS),
     }
-    for kind, pattern in redact.EXPOSURE_KIND_PATTERNS:
-        parts[f"exposure_pattern_{kind}"] = _sql_lit(pattern)
+    for kind, pattern_lit in kind_patterns.items():
+        parts[f"exposure_pattern_{kind}"] = pattern_lit
+        if kind != "cli_basic_auth":
+            parts[f"exposure_scan_{kind}"] = _sql_kind_scan(
+                "raw_exposure_text", pattern_lit, exclude_by_kind.get(kind)
+            )
     return parts
 
 

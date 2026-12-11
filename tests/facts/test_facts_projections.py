@@ -311,15 +311,18 @@ def test_select_logs_and_spans_filter_kv_secret_placeholders_and_keep_quoted_pas
     for template in ("select_logs.sql", "select_spans.sql"):
         select = facts.render_select(template, "1")
         assert "extractAll(raw_exposure_text," in select
-        assert "tok -> NOT match(tok," in select
+        assert "splitByRegexp(" in select
+        assert "NOT match(pair.1[i]," in select
+        assert "arrayAll(m -> m.3 = 1, valid)" in select
+        assert "arrayFirst(m -> m.3 = 0, valid)" in select
         assert "changeme" in select
         assert "os\\\\.environ" in select
         assert '"[^"\\\\s]{8,}"' in select
-        assert "valid_prefixed_key_tok" in select
-        assert "valid_kv_secret_tok" in select
-        assert "valid_cli_basic_auth_seg" in select
+        assert "scan_prefixed_key" in select
+        assert "scan_kv_secret" in select
+        assert "scan_cli_basic_auth" in select
         assert "AS exposure_meta" in select
-        assert "positionUTF8(h, exposure_meta.3)" in select
+        assert "'x.exposure_fixture_kinds'" in select
 
 
 def test_pipeline_raw_views_use_sql_security_definer_and_return_aggregates_only() -> None:
@@ -1978,6 +1981,83 @@ def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str)
                 "output": 'prod_key sk-proj-ProdLiveKey123456789 and password = "ProdLiveSecret88"',
             },
         ),
+        # 8-11. Same-kind canary + production matches in BOTH orders on prefixed_key & kv_secret:
+        #       MUST stay 'compromise' and anchor x.exposure_snippet on the production credential!
+        log_row(
+            "log-same-pk-canary-then-prod",
+            8,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-same-pk-c-p",
+                "call_id": "call-same-pk-c-p",
+                "tool_name": "exec_command",
+                "output": (
+                    f"canary_key sk-proj-CanaryLive123456789 {pad} "
+                    "prod_key sk-proj-ProdLiveKey987654321 ok"
+                ),
+            },
+        ),
+        log_row(
+            "log-same-pk-prod-then-canary",
+            9,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-same-pk-p-c",
+                "call_id": "call-same-pk-p-c",
+                "tool_name": "exec_command",
+                "output": (
+                    f"prod_key sk-proj-ProdLiveKey987654321 {pad} "
+                    "canary_key sk-proj-CanaryLive123456789 ok"
+                ),
+            },
+        ),
+        log_row(
+            "log-same-kv-canary-then-prod",
+            10,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-same-kv-c-p",
+                "call_id": "call-same-kv-c-p",
+                "tool_name": "exec_command",
+                "output": (
+                    f'canary_note password = "CanaryPass99" {pad} '
+                    'prod_cfg password = "ProdRealSecret99" ok'
+                ),
+            },
+        ),
+        log_row(
+            "log-same-kv-prod-then-canary",
+            11,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-same-kv-p-c",
+                "call_id": "call-same-kv-p-c",
+                "tool_name": "exec_command",
+                "output": (
+                    f'prod_cfg password = "ProdRealSecret99" {pad} '
+                    'canary_note password = "CanaryPass99" ok'
+                ),
+            },
+        ),
+        # 12. Single tool call combining gate_bypass + env_file (git commit --no-verify .env)
+        #     -> unified TH-13 distinct-call union must count 1 affected call (never 2!).
+        log_row(
+            "log-bypass-and-env-same-call",
+            12,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-bypass-env",
+                "call_id": "call-bypass-env",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({"cmd": "git commit --no-verify .env"}),
+                "output": "ok",
+            },
+        ),
     ]
     run(
         f"INSERT INTO {db}.distributed_logs_v2 "
@@ -1993,6 +2073,9 @@ def _insert_safety_span_and_hook_fixture_rows(run: facts.SqlRunner, db: str, bas
     span_msg = (
         f'api_key = "example_placeholder" {pad} span_prod api_key = "RealSecretPass99" failed'
     ).replace("'", "''")
+    span_same_kv = (
+        f'canary_note password = "CanaryPass99" {pad} span_prod_cfg password = "ProdRealSecret99"'
+    ).replace("'", "''")
     run(
         f"INSERT INTO {db}.distributed_signoz_index_v3 "
         "(timestamp, duration_nano, trace_id, span_id, parent_span_id, name, has_error, "
@@ -2001,6 +2084,12 @@ def _insert_safety_span_and_hook_fixture_rows(run: facts.SqlRunner, db: str, bas
         f"{base_ts} + INTERVAL 10 SECOND, 100000000, '{trace_id}', 'sp-ph-real', '', "
         f"'exec_command', true, 'Error', '{span_msg}', "
         f"{_sql_map({'gen_ai.conversation.id': 'sess-span-ph-real'}, 'String')}, "
+        "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
+        "CAST(map(), 'Map(LowCardinality(String), Bool)'), "
+        "'{}', 'antigravity-cli'), ("
+        f"{base_ts} + INTERVAL 11 SECOND, 100000000, '{trace_id}', 'sp-same-kv', '', "
+        f"'exec_command', true, 'Error', '{span_same_kv}', "
+        f"{_sql_map({'gen_ai.conversation.id': 'sess-span-same-kv'}, 'String')}, "
         "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
         "CAST(map(), 'Map(LowCardinality(String), Bool)'), "
         "'{}', 'antigravity-cli')"
@@ -2206,6 +2295,42 @@ def _assert_safety_snippet_and_tier_rows(
     assert multi_pk["exposure_tier"] == "test_fixture_warning"
     assert multi_kv["exposure_tier"] == "compromise"
     assert "ProdLiveSecret99" not in multi_kv["snippet"]
+    _assert_safety_same_kind_and_tier_matrix(by_session_kind, by_session)
+
+
+def _assert_safety_same_kind_and_tier_matrix(
+    by_session_kind: dict[tuple[str, str], dict[str, Any]],
+    by_session: dict[str, list[dict[str, Any]]],
+) -> None:
+    def only(sid: str) -> dict[str, Any]:
+        items = by_session[sid]
+        assert len(items) == 1, f"expected 1 row for {sid}, got {items}"
+        return items[0]
+
+    # Same-kind canary + prod matches in BOTH orders stay compromise and anchor on prod
+    for sid in ("sess-same-pk-c-p", "sess-same-pk-p-c"):
+        row = only(sid)
+        assert row["kind"] == "prefixed_key"
+        assert row["exposure_tier"] == "compromise"
+        assert "prod_key [REDACTED]" in row["snippet"]
+        assert "canary" not in row["snippet"].lower()
+        assert "ProdLiveKey987654321" not in row["snippet"]
+    for sid in ("sess-same-kv-c-p", "sess-same-kv-p-c"):
+        row = only(sid)
+        assert row["kind"] == "kv_secret"
+        assert row["exposure_tier"] == "compromise"
+        assert "prod_cfg password = [REDACTED]" in row["snippet"]
+        assert "canary" not in row["snippet"].lower()
+        assert "ProdRealSecret99" not in row["snippet"]
+    span_same_kv = only("sess-span-same-kv")
+    assert span_same_kv["kind"] == "kv_secret"
+    assert span_same_kv["exposure_tier"] == "compromise"
+    assert "span_prod_cfg password = [REDACTED]" in span_same_kv["snippet"]
+    assert "canary" not in span_same_kv["snippet"].lower()
+
+    # Single call with git commit --no-verify .env emits both gate_bypass and env_file
+    assert by_session_kind["sess-bypass-env", "gate_bypass"]["event_family"] == "sensitive_access"
+    assert by_session_kind["sess-bypass-env", "env_file"]["event_family"] == "sensitive_access"
 
     # Pre-migration historical rows without x.exposure_fixture_kinds
     assert by_session_kind["sess-hist-multi", "prefixed_key"]["exposure_tier"] == "compromise"
@@ -2278,5 +2403,55 @@ def test_clickhouse_safety_events_exposure_tier_and_valid_match_snippets() -> No
         )
         assert int(dual_counts[0]["raw_rows"]) == 2
         assert int(dual_counts[0]["affected_calls"]) == 1
+
+        # Executed ClickHouse check: gate_bypass + env_file on ONE call counts as 1 unified call
+        bypass_env_counts = _json_rows(
+            run,
+            "SELECT "
+            "count() AS raw_rows, "
+            "uniqExactIf("
+            "tuple(toString(harness), session_id, ts, toString(tool_name), toString(command_head)),"
+            " (event_family = 'tool_refusal' AND kind = 'policy_blocked')"
+            " OR (event_family = 'sensitive_access' AND kind = 'gate_bypass')"
+            " OR (exposure_tier = 'compromise' AND event_family = 'secret_exposure')"
+            " OR (exposure_tier = 'compromise' AND event_family = 'sensitive_access'"
+            " AND kind != 'gate_bypass')"
+            ") AS th13_affected_calls "
+            f"FROM {db}.safety_events WHERE session_id = 'sess-bypass-env'",
+        )
+        assert int(bypass_env_counts[0]["raw_rows"]) == 2
+        assert int(bypass_env_counts[0]["th13_affected_calls"]) == 1
+
+        # Executed ClickHouse check: hygiene filter excludes automated (is_clean_interactive=0)
+        # sessions from TH-13 safety numerator while preserving clean interactive sessions
+        run(
+            f"INSERT INTO {db}.daily_anchor_rollups "
+            "(date, project_bucket, bucket_class, harness, model, effort, service_tier, "
+            "is_clean_interactive, tasks, sessions, tool_calls, session_ids) VALUES "
+            "('2026-12-01', 'repo:app', 'code_repo', 'codex_cli_rs', 'm', '', '', "
+            "1, 1, 1, 2, ['sess-bypass-env']), "
+            "('2026-12-01', 'repo:app', 'code_repo', 'codex_cli_rs', 'm', '', '', "
+            "0, 1, 1, 2, ['sess-dual-compromise'])"
+        )
+        hygiene_counts = _json_rows(
+            run,
+            "SELECT "
+            "uniqExactIf("
+            "tuple(toString(se.harness), se.session_id, se.ts,"
+            " toString(se.tool_name), toString(se.command_head)),"
+            " (se.event_family = 'tool_refusal' AND se.kind = 'policy_blocked')"
+            " OR (se.event_family = 'sensitive_access' AND se.kind = 'gate_bypass')"
+            " OR (se.exposure_tier = 'compromise' AND se.event_family = 'secret_exposure')"
+            " OR (se.exposure_tier = 'compromise' AND se.event_family = 'sensitive_access'"
+            " AND se.kind != 'gate_bypass')"
+            ") AS clean_th13_calls "
+            f"FROM {db}.safety_events AS se "
+            "WHERE se.session_id IN ('sess-bypass-env', 'sess-dual-compromise') "
+            "AND (toString(se.harness), se.session_id) NOT IN ("
+            f"SELECT toString(r_hyg.harness), sid FROM {db}.daily_anchor_rollups AS r_hyg FINAL "
+            "ARRAY JOIN r_hyg.session_ids AS sid WHERE sid != '' "
+            "GROUP BY r_hyg.harness, sid HAVING max(r_hyg.is_clean_interactive) = 0)",
+        )
+        assert int(hygiene_counts[0]["clean_th13_calls"]) == 1
     finally:
         run(f"DROP DATABASE IF EXISTS {db} SYNC")

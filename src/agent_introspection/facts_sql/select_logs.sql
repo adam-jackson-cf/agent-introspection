@@ -115,56 +115,14 @@ WITH
                 mapKeys(attributes_string),
                 ['access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password']
             ) AS has_cred_attr,
-            arrayFirst(
-                tok -> NOT match(tok, {exposure_exclude_prefixed_key}),
-                extractAll(raw_exposure_text, {exposure_pattern_prefixed_key})
-            ) AS valid_prefixed_key_tok,
-            extract(raw_exposure_text, {exposure_pattern_pem_key}) AS valid_pem_key_tok,
-            extract(raw_exposure_text, {exposure_pattern_uri_password}) AS valid_uri_password_tok,
-            extract(raw_exposure_text, {exposure_pattern_auth_header}) AS valid_auth_header_tok,
-            arrayFirst(
-                seg -> seg != '',
-                arrayMap(
-                    pair -> if(
-                        match(trimBoth(pair.1), {exposure_pattern_cli_basic_auth})
-                        AND NOT (
-                            NOT match(pair.1, {exposure_cli_proxy_user_pattern})
-                            AND notEmpty(pair.2)
-                            AND arrayAll(
-                                tok -> match(trimBoth(tok, '"'''), {exposure_cli_loopback_dest_pattern}),
-                                pair.2
-                            )
-                        ),
-                        pair.1,
-                        ''
-                    ),
-                    arrayMap(
-                        seg -> tuple(
-                            seg,
-                            arrayFilter(
-                                tok -> tok != '' AND NOT match(tok, {exposure_cli_bool_flag_pattern}),
-                                splitByRegexp(
-                                    '\\s+',
-                                    trimBoth(
-                                        replaceRegexpAll(
-                                            replaceRegexpOne(trimBoth(seg), {exposure_cli_strip_prefix_pattern}, ' '),
-                                            {exposure_cli_strip_non_dest_pattern},
-                                            ' '
-                                        )
-                                    )
-                                )
-                            )
-                        ),
-                        splitByRegexp('[;&|\\n]', cli_exposure_text)
-                    )
-                )
-            ) AS valid_cli_basic_auth_seg,
-            extract(raw_exposure_text, {exposure_pattern_jwt}) AS valid_jwt_tok,
-            arrayFirst(
-                tok -> NOT match(tok, {exposure_exclude_kv_secret}),
-                extractAll(raw_exposure_text, {exposure_pattern_kv_secret})
-            ) AS valid_kv_secret_tok,
-            extract(raw_exposure_text, {exposure_pattern_email}) AS valid_email_tok
+            {exposure_scan_prefixed_key} AS scan_prefixed_key,
+            {exposure_scan_pem_key} AS scan_pem_key,
+            {exposure_scan_uri_password} AS scan_uri_password,
+            {exposure_scan_auth_header} AS scan_auth_header,
+            {exposure_scan_cli_basic_auth_logs} AS scan_cli_basic_auth,
+            {exposure_scan_jwt} AS scan_jwt,
+            {exposure_scan_kv_secret} AS scan_kv_secret,
+            {exposure_scan_email} AS scan_email
         SELECT
             {canonical_log_service} AS harness,
             timestamp,
@@ -195,89 +153,84 @@ WITH
             raw_error_text,
             raw_exposure_text,
             arrayMap(
-                t -> arrayMap(
-                    cli_tok -> tuple(
-                        arrayFilter(
-                            x -> x != '',
-                            [
-                                if(t.1 != '', 'prefixed_key', ''),
-                                if(t.2 != '', 'pem_key', ''),
-                                if(t.3 != '', 'uri_password', ''),
-                                if(t.4 != '', 'auth_header', ''),
-                                if(t.5 != '', 'cli_basic_auth', ''),
-                                if(t.6 != '', 'jwt', ''),
-                                if(t.7 != '', 'kv_secret', ''),
-                                if(t.8 != '', 'email', ''),
-                                if(t.9, 'cred_attr', '')
-                            ]
-                        ),
-                        t.1 = '' AND t.2 = '' AND t.3 = '' AND t.4 = '' AND t.5 != '',
-                        multiIf(
-                            t.1 != '', t.1,
-                            t.2 != '', t.2,
-                            t.3 != '', t.3,
-                            t.4 != '', t.4,
-                            t.5 != '', cli_tok,
-                            t.6 != '', t.6,
-                            t.7 != '', t.7,
-                            t.8 != '', t.8,
-                            ''
-                        ),
-                        t.5,
-                        arrayFilter(
-                            k -> k != '',
-                            arrayMap(
-                                item -> if(
-                                    item.2 != '' AND match(
-                                        arrayMap(
-                                            h -> arrayMap(
-                                                p -> if(
-                                                    p > 0,
-                                                    substringUTF8(
-                                                        h,
-                                                        greatest(toInt64(1), toInt64(p) - 24),
-                                                        least(toInt64(p) - 1, toInt64(24))
-                                                            + toInt64(lengthUTF8(item.2))
-                                                            + 24
-                                                    ),
-                                                    ''
-                                                ),
-                                                [positionUTF8(h, item.2)]
-                                            )[1],
-                                            [if(item.1 = 'cli_basic_auth', trimBoth(t.5), t.10)]
-                                        )[1],
-                                        {exposure_fixture_marker_pattern}
-                                    ),
-                                    item.1,
-                                    ''
-                                ),
-                                [
-                                    tuple('prefixed_key', t.1),
-                                    tuple('pem_key', t.2),
-                                    tuple('uri_password', t.3),
-                                    tuple('auth_header', t.4),
-                                    tuple('cli_basic_auth', cli_tok),
-                                    tuple('jwt', t.6),
-                                    tuple('kv_secret', t.7),
-                                    tuple('email', t.8)
-                                ]
-                            )
-                        )
+                t -> tuple(
+                    arrayFilter(
+                        x -> x != '',
+                        [
+                            if(tupleElement(t.1, 1) = 1, 'prefixed_key', ''),
+                            if(tupleElement(t.2, 1) = 1, 'pem_key', ''),
+                            if(tupleElement(t.3, 1) = 1, 'uri_password', ''),
+                            if(tupleElement(t.4, 1) = 1, 'auth_header', ''),
+                            if(tupleElement(t.5, 1) = 1, 'cli_basic_auth', ''),
+                            if(tupleElement(t.6, 1) = 1, 'jwt', ''),
+                            if(tupleElement(t.7, 1) = 1, 'kv_secret', ''),
+                            if(tupleElement(t.8, 1) = 1, 'email', ''),
+                            if(t.9, 'cred_attr', '')
+                        ]
                     ),
-                    [if(t.5 != '', extract(trimBoth(t.5), {exposure_pattern_cli_basic_auth}), '')]
-                )[1],
+                    arrayFilter(
+                        x -> x != '',
+                        [
+                            if(tupleElement(t.1, 2) = 1, 'prefixed_key', ''),
+                            if(tupleElement(t.2, 2) = 1, 'pem_key', ''),
+                            if(tupleElement(t.3, 2) = 1, 'uri_password', ''),
+                            if(tupleElement(t.4, 2) = 1, 'auth_header', ''),
+                            if(tupleElement(t.5, 2) = 1, 'cli_basic_auth', ''),
+                            if(tupleElement(t.6, 2) = 1, 'jwt', ''),
+                            if(tupleElement(t.7, 2) = 1, 'kv_secret', ''),
+                            if(tupleElement(t.8, 2) = 1, 'email', '')
+                        ]
+                    ),
+                    multiIf(
+                        tupleElement(t.1, 3) != '', tupleElement(t.1, 3),
+                        tupleElement(t.2, 3) != '', tupleElement(t.2, 3),
+                        tupleElement(t.3, 3) != '', tupleElement(t.3, 3),
+                        tupleElement(t.4, 3) != '', tupleElement(t.4, 3),
+                        tupleElement(t.5, 3) != '', tupleElement(t.5, 3),
+                        tupleElement(t.6, 3) != '', tupleElement(t.6, 3),
+                        tupleElement(t.7, 3) != '', tupleElement(t.7, 3),
+                        tupleElement(t.8, 3) != '', tupleElement(t.8, 3),
+                        tupleElement(t.1, 5) != '', tupleElement(t.1, 5),
+                        tupleElement(t.2, 5) != '', tupleElement(t.2, 5),
+                        tupleElement(t.3, 5) != '', tupleElement(t.3, 5),
+                        tupleElement(t.4, 5) != '', tupleElement(t.4, 5),
+                        tupleElement(t.5, 5) != '', tupleElement(t.5, 5),
+                        tupleElement(t.6, 5) != '', tupleElement(t.6, 5),
+                        tupleElement(t.7, 5) != '', tupleElement(t.7, 5),
+                        tupleElement(t.8, 5) != '', tupleElement(t.8, 5),
+                        ''
+                    ),
+                    multiIf(
+                        tupleElement(t.1, 4) != '', tupleElement(t.1, 4),
+                        tupleElement(t.2, 4) != '', tupleElement(t.2, 4),
+                        tupleElement(t.3, 4) != '', tupleElement(t.3, 4),
+                        tupleElement(t.4, 4) != '', tupleElement(t.4, 4),
+                        tupleElement(t.5, 4) != '', tupleElement(t.5, 4),
+                        tupleElement(t.6, 4) != '', tupleElement(t.6, 4),
+                        tupleElement(t.7, 4) != '', tupleElement(t.7, 4),
+                        tupleElement(t.8, 4) != '', tupleElement(t.8, 4),
+                        tupleElement(t.1, 6) != '', tupleElement(t.1, 6),
+                        tupleElement(t.2, 6) != '', tupleElement(t.2, 6),
+                        tupleElement(t.3, 6) != '', tupleElement(t.3, 6),
+                        tupleElement(t.4, 6) != '', tupleElement(t.4, 6),
+                        tupleElement(t.5, 6) != '', tupleElement(t.5, 6),
+                        tupleElement(t.6, 6) != '', tupleElement(t.6, 6),
+                        tupleElement(t.7, 6) != '', tupleElement(t.7, 6),
+                        tupleElement(t.8, 6) != '', tupleElement(t.8, 6),
+                        ''
+                    )
+                ),
                 [
                     tuple(
-                        valid_prefixed_key_tok,
-                        valid_pem_key_tok,
-                        valid_uri_password_tok,
-                        valid_auth_header_tok,
-                        valid_cli_basic_auth_seg,
-                        valid_jwt_tok,
-                        valid_kv_secret_tok,
-                        valid_email_tok,
-                        has_cred_attr,
-                        raw_exposure_text
+                        scan_prefixed_key,
+                        scan_pem_key,
+                        scan_uri_password,
+                        scan_auth_header,
+                        scan_cli_basic_auth,
+                        scan_jwt,
+                        scan_kv_secret,
+                        scan_email,
+                        has_cred_attr
                     )
                 ]
             )[1] AS exposure_meta
@@ -405,7 +358,7 @@ SELECT
                     'x.service_version', service_version,
                     'x.host_name', host_name,
                     'x.exposure_kinds', if(notEmpty(exposure_meta.1), toJSONString(exposure_meta.1), ''),
-                    'x.exposure_fixture_kinds', if(notEmpty(exposure_meta.1), toJSONString(exposure_meta.5), ''),
+                    'x.exposure_fixture_kinds', if(notEmpty(exposure_meta.1), toJSONString(exposure_meta.2), ''),
                     'x.exposure_surface', multiIf(
                         empty(exposure_meta.1), '',
                         trimBoth(raw_prompt_text) != '', 'prompt',
@@ -413,7 +366,7 @@ SELECT
                             AND exposure_meta.3 != ''
                             AND positionUTF8(
                                 concat(cmd, '\n', JSONExtractString(args, 'command'), '\n', args),
-                                if(exposure_meta.2, trimBoth(exposure_meta.4), exposure_meta.3)
+                                exposure_meta.3
                             ) > 0, 'tool_arguments',
                         is_codex_tool_result AND out != '', 'tool_output',
                         trimBoth(raw_error_text) != '', 'error_output',
@@ -444,31 +397,7 @@ SELECT
                                 ]
                             )[1]
                         ),
-                        [
-                            arrayMap(
-                                h -> arrayMap(
-                                    p -> if(
-                                        p > 0,
-                                        trimBoth(
-                                            replaceRegexpAll(
-                                                substringUTF8(
-                                                    h,
-                                                    greatest(toInt64(1), toInt64(p) - 40),
-                                                    least(toInt64(p) - 1, toInt64(40))
-                                                        + toInt64(lengthUTF8(exposure_meta.3))
-                                                        + 32
-                                                ),
-                                                '[\\x00-\\x1f\\x7f\\s]+',
-                                                ' '
-                                            )
-                                        ),
-                                        ''
-                                    ),
-                                    [if(exposure_meta.3 != '', positionUTF8(h, exposure_meta.3), 0)]
-                                )[1],
-                                [if(exposure_meta.2, trimBoth(exposure_meta.4), raw_exposure_text)]
-                            )[1]
-                        ]
+                        [exposure_meta.4]
                     )[1]
                 )
             )
