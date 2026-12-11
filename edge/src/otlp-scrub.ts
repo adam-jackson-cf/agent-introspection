@@ -548,6 +548,16 @@ function scrubHookEventLogBody(
   record.body = { stringValue: encoded };
 }
 
+function isToolResultBodyEvent(eventName: string): boolean {
+  const lower = eventName.toLowerCase();
+  return (
+    lower === "tool_result" ||
+    lower.endsWith(".tool_result") ||
+    lower === "tool_call" ||
+    lower.endsWith(".tool_call")
+  );
+}
+
 function scrubLogBody(
   record: ProtoLogRecord,
   eventName: string,
@@ -557,7 +567,7 @@ function scrubLogBody(
   if (record.body === undefined) return;
   const isPromptEvent =
     eventName.includes("user_prompt") || eventName === "prompt";
-  if (eventName === "codex.tool_result" || (!promptExport && isPromptEvent)) {
+  if (isToolResultBodyEvent(eventName) || (!promptExport && isPromptEvent)) {
     record.body = { stringValue: eventName || "redacted" };
     stats.fieldsStripped += 1;
     return;

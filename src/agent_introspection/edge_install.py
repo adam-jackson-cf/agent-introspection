@@ -22,6 +22,8 @@ from agent_introspection.doctor_harness import (
     AGY_OTEL_PLUGIN_DIR,
     AGY_OTEL_SETTINGS,
     CLAUDE_HOOK_EVENTS,
+    MANAGED_RUNTIME,
+    OMP_PLUGIN_LINK,
     SHIM,
 )
 
@@ -501,6 +503,55 @@ def wire_claude_proxy_endpoint(
     return _write_managed_file(settings_path, update.text, 0o600, dry_run=dry_run)
 
 
+def wire_omp_edge_extension(
+    home: Path,
+    *,
+    locate: Locator = shutil.which,
+    dry_run: bool = False,
+    activate: bool = True,
+) -> dict[str, Any]:
+    """Install/refresh managed OMP `activity.ts` + `package.json` and link the plugin."""
+    managed_dir = home / MANAGED_RUNTIME / "omp"
+    files_res = [
+        _write_managed_file(
+            managed_dir / "activity.ts",
+            packaged_bundle("omp/activity.ts"),
+            0o644,
+            dry_run=dry_run,
+        ),
+        _write_managed_file(
+            managed_dir / "package.json",
+            packaged_bundle("omp/package.json"),
+            0o644,
+            dry_run=dry_run,
+        ),
+    ]
+    link = home / OMP_PLUGIN_LINK
+    linked = link.exists() and managed_dir.exists() and link.resolve() == managed_dir.resolve()
+    link_action = "unchanged" if linked else "link"
+    if not linked and not dry_run:
+        omp_bin = locate("omp") if activate and home.resolve() == Path.home().resolve() else None
+        linked_via_cli = False
+        if omp_bin:
+            try:
+                proc = subprocess.run(
+                    [omp_bin, "plugin", "link", str(managed_dir)],
+                    capture_output=True,
+                    check=False,
+                    timeout=30,
+                )
+                linked_via_cli = proc.returncode == 0
+            except OSError:
+                linked_via_cli = False
+        if not linked_via_cli:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if link.is_symlink():
+                link.unlink()
+            if not link.exists():
+                link.symlink_to(managed_dir)
+    return {"files": files_res, "link": {"path": str(link), "action": link_action}}
+
+
 def wire_omp_proxy_endpoint(
     omp_env_path: Path,
     proxy_listen: str,
@@ -692,6 +743,13 @@ def install_edge(
     if "agy" in harnesses or "antigravity-cli" in harnesses:
         harness_results["agy"] = wire_agy_edge_hooks(
             options.home, runtime, edge_path, config_path=config_path, dry_run=options.dry_run
+        )
+    if "omp" in harnesses or "oh-my-pi" in harnesses:
+        harness_results["omp"] = wire_omp_edge_extension(
+            options.home,
+            locate=locate,
+            dry_run=options.dry_run,
+            activate=options.activate_service,
         )
     if options.proxy_enabled:
         codex_paths = discover_codex_config_paths(options.home, env=env)

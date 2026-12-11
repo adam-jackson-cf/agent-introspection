@@ -365,3 +365,24 @@ def test_install_edge_preserves_custom_enterprise_edge_toml_settings(tmp_path: P
     assert "spool_max_bytes = 104857600" in updated
     assert 'ca_file = "/etc/ssl/corp-ca.pem"' in updated
     assert 'producers = ["codex"]' in updated
+
+
+def test_install_edge_installs_and_refreshes_omp_extension_without_proxy(tmp_path: Path) -> None:
+    managed_activity = tmp_path / ".local/lib/agent-introspection/activity-hooks-v1/omp/activity.ts"
+    managed_activity.parent.mkdir(parents=True, exist_ok=True)
+    managed_activity.write_text("// legacy subprocess extension\n", encoding="utf-8")
+
+    opts = edge_install.EdgeInstallOptions(
+        home=tmp_path,
+        endpoint="http://127.0.0.1:4320",
+        mode="ingest",
+        proxy_enabled=False,
+        runtime_binary="/usr/local/bin/node",
+        activate_service=False,
+    )
+    res = edge_install.install_edge(opts, harnesses=("omp",), platform_name="darwin", env={})
+    assert res["harnesses"]["omp"]["files"][0]["action"] == "change"
+    assert "emitOmpEventDirect" in managed_activity.read_text("utf-8")
+    link = tmp_path / ".omp/plugins/node_modules/agent-introspection-activity"
+    assert link.is_symlink()
+    assert link.resolve() == managed_activity.parent.resolve()

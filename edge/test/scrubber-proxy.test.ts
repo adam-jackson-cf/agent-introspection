@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeClaudeHook } from "../src/adapters/claude";
 import { assertLoopbackListen, loadEdgeConfig } from "../src/config";
+import { matchesNoProxy } from "../src/http-client";
 import {
   decodeExportLogsRequest,
   decodeExportMetricsRequest,
@@ -1058,5 +1059,79 @@ describe("edge security & scrubbing", () => {
     expect(optedText).toContain("~/app");
     expect(optedText).not.toContain(promptSecret);
     expect(optedText).not.toContain("/Users/alice");
+  });
+
+  test("strips raw tool_result log bodies without secret patterns and matches IPv6 NO_PROXY entries", () => {
+    const privateCode =
+      "export const proprietaryPricingFormula = (x) => x * 42;";
+    const jsonRes = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      body: { stringValue: privateCode },
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "tool_result" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-tr1", promptExport: false },
+    );
+    expect(jsonRes.body.toString("utf8")).not.toContain(
+      "proprietaryPricingFormula",
+    );
+
+    const protoRes = scrubOtlpLogsProtobuf(
+      encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    body: { stringValue: privateCode },
+                    eventName: "claude_code.tool_result",
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "claude_code.tool_result" },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      }),
+      { hostId: "h-tr2", promptExport: false },
+    );
+    expect(protoRes.body.toString("utf8")).not.toContain(
+      "proprietaryPricingFormula",
+    );
+
+    expect(matchesNoProxy("[::1]", "::1")).toBe(true);
+    expect(matchesNoProxy("[::1]", "[::1]:4320")).toBe(true);
+    expect(matchesNoProxy("::1", "::1")).toBe(true);
+    expect(matchesNoProxy("127.0.0.1", "localhost,::1,127.0.0.1")).toBe(true);
+    expect(matchesNoProxy("telemetry.corp", "::1")).toBe(false);
   });
 });
