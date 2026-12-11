@@ -7,6 +7,7 @@
 
 import type { EdgeConfig } from "../config";
 import { loadEdgeConfig } from "../config";
+import { redactCoreSecrets, redactHomePaths } from "../redact-core";
 import { writeSpoolItem, spawnBackgroundFlush } from "../spool";
 import {
   deriveToolCallAttrs,
@@ -132,7 +133,8 @@ export function buildOmpPromptOtlp(params: {
     { key: "prompt_length", value: { intValue: String(params.prompt.length) } },
   ];
   if (params.promptExport && params.prompt) {
-    attrs.push({ key: "prompt", value: { stringValue: params.prompt } });
+    const safePrompt = redactHomePaths(redactCoreSecrets(params.prompt, true));
+    attrs.push({ key: "prompt", value: { stringValue: safePrompt } });
   }
   return {
     resourceLogs: [

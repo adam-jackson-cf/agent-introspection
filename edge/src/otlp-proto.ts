@@ -72,10 +72,16 @@ export interface ProtoSpanEvent {
   unknown: RawField[];
 }
 
+export interface ProtoSpanLink {
+  attributes: ProtoKeyValue[];
+  unknown: RawField[];
+}
+
 export interface ProtoSpan {
   name?: string;
   attributes: ProtoKeyValue[];
   events?: ProtoSpanEvent[];
+  links?: ProtoSpanLink[];
   status?: ProtoStatus;
   unknown: RawField[];
 }
@@ -492,20 +498,65 @@ function decodeSpanEvent(buf: Buffer): ProtoSpanEvent {
   return ev;
 }
 
-function decodeSpan(buf: Buffer): ProtoSpan {
+function decodeSpanLink(buf: Buffer): ProtoSpanLink {
   const r = new WireReader(buf);
-  const span: ProtoSpan = { attributes: [], events: [], unknown: [] };
+  const link: ProtoSpanLink = { attributes: [], unknown: [] };
   while (!r.eof()) {
     const { fieldNumber, wireType } = r.readTag();
-    if (fieldNumber === 5 && wireType === WIRE_LEN) {
-      span.name = r.readLengthDelimited().toString("utf8");
-    } else if (fieldNumber === 9 && wireType === WIRE_LEN) {
-      span.attributes.push(decodeKeyValue(r.readLengthDelimited()));
-    } else if (fieldNumber === 11 && wireType === WIRE_LEN) {
-      span.events!.push(decodeSpanEvent(r.readLengthDelimited()));
-    } else if (fieldNumber === 15 && wireType === WIRE_LEN) {
-      span.status = decodeStatus(r.readLengthDelimited());
+    if (fieldNumber === 4 && wireType === WIRE_LEN) {
+      link.attributes.push(decodeKeyValue(r.readLengthDelimited()));
     } else {
+      link.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return link;
+}
+
+function readSpanField(
+  r: WireReader,
+  fieldNumber: number,
+  wireType: number,
+  span: ProtoSpan,
+): boolean {
+  if (wireType !== WIRE_LEN) return false;
+  if (fieldNumber === 5) {
+    span.name = r.readLengthDelimited().toString("utf8");
+    return true;
+  }
+  if (fieldNumber === 9) {
+    span.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    return true;
+  }
+  if (fieldNumber === 11) {
+    span.events!.push(decodeSpanEvent(r.readLengthDelimited()));
+    return true;
+  }
+  if (fieldNumber === 13) {
+    span.links!.push(decodeSpanLink(r.readLengthDelimited()));
+    return true;
+  }
+  if (fieldNumber === 15) {
+    span.status = decodeStatus(r.readLengthDelimited());
+    return true;
+  }
+  return false;
+}
+
+function decodeSpan(buf: Buffer): ProtoSpan {
+  const r = new WireReader(buf);
+  const span: ProtoSpan = {
+    attributes: [],
+    events: [],
+    links: [],
+    unknown: [],
+  };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (!readSpanField(r, fieldNumber, wireType, span)) {
       span.unknown.push({
         fieldNumber,
         wireType,
@@ -680,6 +731,14 @@ function encodeSpanEvent(ev: ProtoSpanEvent): Buffer {
   return Buffer.concat(parts);
 }
 
+function encodeSpanLink(link: ProtoSpanLink): Buffer {
+  const parts: Buffer[] = [...encodeRawFields(link.unknown)];
+  for (const kv of link.attributes) {
+    parts.push(encodeLenField(4, encodeKeyValue(kv)));
+  }
+  return Buffer.concat(parts);
+}
+
 function encodeSpan(span: ProtoSpan): Buffer {
   const parts: Buffer[] = [...encodeRawFields(span.unknown)];
   if (span.name !== undefined) {
@@ -690,6 +749,9 @@ function encodeSpan(span: ProtoSpan): Buffer {
   }
   for (const ev of span.events ?? []) {
     parts.push(encodeLenField(11, encodeSpanEvent(ev)));
+  }
+  for (const link of span.links ?? []) {
+    parts.push(encodeLenField(13, encodeSpanLink(link)));
   }
   if (span.status) {
     parts.push(encodeLenField(15, encodeStatus(span.status)));

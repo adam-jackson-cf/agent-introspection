@@ -25,7 +25,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { EDGE_VERSION, type EdgeConfig } from "../config";
-import { redactHomePaths } from "../redact-core";
+import { redactCoreSecrets, redactHomePaths } from "../redact-core";
 import {
   argumentsHash,
   canonicalArguments,
@@ -752,7 +752,9 @@ function handlePreInvocation(ctx: AgyEventContext): void {
     "agy.is_subagent": ctx.isSubagent,
   };
   attachExposureAttrs(promptAttrs, detectTextExposures(lastInput, "prompt"));
-  if (ctx.config.promptExport && lastInput) promptAttrs["prompt"] = lastInput;
+  if (ctx.config.promptExport && lastInput) {
+    promptAttrs["prompt"] = redactHomePaths(redactCoreSecrets(lastInput, true));
+  }
   ctx.logsOut.push(
     makeLogRecord({
       eventName: "agy.user_prompt",

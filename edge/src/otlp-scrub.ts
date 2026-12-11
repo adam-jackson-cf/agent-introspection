@@ -359,7 +359,7 @@ function scrubBytesValue(
   val: ProtoAnyValue,
   stats: ScrubStats,
 ): ProtoAnyValue {
-  if (val.bytesValue === undefined || isPromptKey(key)) return val;
+  if (val.bytesValue === undefined) return val;
   const isBuf = Buffer.isBuffer(val.bytesValue);
   const rawBuf = isBuf
     ? val.bytesValue
@@ -384,9 +384,7 @@ function scrubAnyValue(
   stats: ScrubStats,
 ): ProtoAnyValue {
   if (val.stringValue !== undefined) {
-    return isPromptKey(key)
-      ? val
-      : { ...val, stringValue: scrubStringValue(key, val.stringValue) };
+    return { ...val, stringValue: scrubStringValue(key, val.stringValue) };
   }
   if (Array.isArray(val.arrayValue?.values)) {
     return {
@@ -475,7 +473,6 @@ function sanitizeHookValue(
 ): unknown {
   if (typeof val === "string") {
     if (HOOK_UNREDACTED_HASH_KEYS.has(key)) return val;
-    if (promptExport && isPromptKey(key)) return val;
     return redactHomePaths(redactCoreSecrets(val, true));
   }
   if (Array.isArray(val)) {
@@ -697,6 +694,13 @@ function scrubSpan(
     }
     ev.attributes = scrubAttributes(ev.attributes, options.promptExport, stats);
   }
+  for (const link of span.links ?? []) {
+    link.attributes = scrubAttributes(
+      link.attributes,
+      options.promptExport,
+      stats,
+    );
+  }
 }
 
 export function scrubOtlpLogsProtobuf(
@@ -859,17 +863,33 @@ function writeBackJsonSpanEvents(
   }
 }
 
+function writeBackJsonSpanLinks(
+  rawLinks: Array<Record<string, unknown>>,
+  scrubbedLinks: ProtoSpan["links"],
+): void {
+  for (let i = 0; i < rawLinks.length; i += 1) {
+    const scrubbedLink = scrubbedLinks?.[i];
+    if (!scrubbedLink) continue;
+    rawLinks[i]!["attributes"] = scrubbedLink.attributes;
+  }
+}
+
 function scrubJsonSpanItem(
   sp: Record<string, unknown>,
   options: OtlpScrubOptions,
   stats: ScrubStats,
 ): void {
   const rawEvents = asObjectList(sp["events"]);
+  const rawLinks = asObjectList(sp["links"]);
   const protoSpan: ProtoSpan = {
     attributes: jsonAttrsToProto(sp["attributes"]),
     events: rawEvents.map((ev) => ({
       ...(typeof ev["name"] === "string" ? { name: ev["name"] } : {}),
       attributes: jsonAttrsToProto(ev["attributes"]),
+      unknown: [],
+    })),
+    links: rawLinks.map((link) => ({
+      attributes: jsonAttrsToProto(link["attributes"]),
       unknown: [],
     })),
     unknown: [],
@@ -892,6 +912,7 @@ function scrubJsonSpanItem(
     (st as Record<string, unknown>)["message"] = protoSpan.status.message;
   }
   writeBackJsonSpanEvents(rawEvents, protoSpan.events);
+  writeBackJsonSpanLinks(rawLinks, protoSpan.links);
 }
 
 export function scrubOtlpTracesJson(

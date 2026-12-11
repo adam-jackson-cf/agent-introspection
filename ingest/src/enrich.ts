@@ -181,7 +181,6 @@ function sanitizeHookAttrValue(
 ): unknown {
   if (typeof val === "string") {
     if (UNREDACTED_HASH_KEYS.has(key)) return val;
-    if (promptExport && HOOK_PROMPT_KEYS.has(key)) return val;
     return redactHomePaths(redactCoreSecrets(val, true));
   }
   if (Array.isArray(val)) {
