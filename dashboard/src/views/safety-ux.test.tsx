@@ -389,6 +389,8 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(q["summary"]).toContain("recent_14d_fixture_warnings");
     expect(q["sessions"]).toContain("rn_ref <= 30");
     expect(q["sessions"]).toContain("rn_fix <= 30");
+    expect(q["sessions"]).toContain("LIMIT 150");
+    expect(q["sessions"]).not.toContain("LIMIT 120");
     expect(q["trend"]).toContain("safety_daily AS (");
     expect(q["trend"]).toContain("se.exposure_tier = 'compromise'");
     expect(q["trend"]).toContain("ASOF LEFT JOIN");

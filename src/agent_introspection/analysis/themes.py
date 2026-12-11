@@ -509,6 +509,7 @@ def _add_th13_safety_events_to_by_day(
     tasks: Sequence[Mapping[str, Any]] = (),
 ) -> None:
     windows = _build_task_windows_by_session(tasks)
+    touched_days: set[str] = set()
     for ev in safety_events:
         if str(ev.get("exposure_tier") or "compromise") != "compromise":
             continue
@@ -518,16 +519,19 @@ def _add_th13_safety_events_to_by_day(
             day = _resolve_safety_event_day(ev, windows)
             if len(day) != 10:
                 continue
-            vals = by_day[day]
-            vals[0] += 1.0
-            if vals[1] <= 0.0:
-                vals[1] = vals[0]
+            by_day[day][0] += 1.0
+            touched_days.add(day)
+    for day in touched_days:
+        vals = by_day[day]
+        if vals[1] < vals[0]:
+            vals[1] = vals[0]
 
 
 def _add_th13_safety_daily_to_by_day(
     by_day: dict[str, list[float]],
     safety_daily_rows: Sequence[Mapping[str, Any]],
 ) -> None:
+    touched_days: set[str] = set()
     for row in safety_daily_rows:
         day = str(row.get("date") or row.get("day") or "")[:10]
         if len(day) != 10:
@@ -537,9 +541,11 @@ def _add_th13_safety_daily_to_by_day(
         added = sec + sens
         if added <= 0.0:
             continue
+        by_day[day][0] += added
+        touched_days.add(day)
+    for day in touched_days:
         vals = by_day[day]
-        vals[0] += added
-        if vals[1] <= 0.0:
+        if vals[1] < vals[0]:
             vals[1] = vals[0]
 
 

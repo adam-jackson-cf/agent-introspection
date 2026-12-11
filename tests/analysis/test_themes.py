@@ -1695,25 +1695,84 @@ def test_th13_midnight_crossing_task_and_safety_only_day_are_preserved() -> None
     assert th13["worst_bucket"] == "safety-only-repo"
     assert th13["worst_rate"] == pytest.approx(1.0)
 
-    # 3. SQL query builder: attributes safety events to owning root task's start_ts date
-    #    via ASOF LEFT JOIN and widens the raw ts upper bound by 1 day.
+    # 3. SQL query builder: attributes safety events to owning root task's start_ts
+    #    via ASOF LEFT JOIN, widens raw scan by 1 day, and filters exact effective_ts bounds.
     spec = theme_queries._ThemeFilterSpec(
         days=14,
         since="2026-12-01",
         until="2026-12-07",
     )
     sql = theme_queries._theme_safety_daily_sql(spec, "")
+    assert "WITH resolved AS" in sql
     assert "ASOF LEFT JOIN" in sql
     assert "task_diagnostics_snapshot" in sql
     assert "is_subagent = 0" in sql
-    assert "toDate(t.start_ts, 'UTC')" in sql
+    assert "toDate(effective_ts, 'UTC')" in sql
     assert "2026-12-08 23:59:59" in sql
-    assert "HAVING date >= '2026-12-01' AND date <= '2026-12-07'" in sql
+    assert "effective_ts <= parseDateTime64BestEffort('2026-12-07', 6, 'UTC')" in sql
     ts_spec = theme_queries._ThemeFilterSpec(
         days=14,
         since="2026-12-01 00:00:00",
-        until="2026-12-07 23:59:59",
+        until="2026-12-07T12:00:00Z",
     )
     ts_sql = theme_queries._theme_safety_daily_sql(ts_spec, "")
-    assert "2026-12-08 23:59:59" in ts_sql
-    assert "HAVING date >= '2026-12-01' AND date <= '2026-12-07'" in ts_sql
+    assert "2026-12-08T12:00:00Z" in ts_sql
+    assert "effective_ts <= parseDateTime64BestEffort('2026-12-07T12:00:00Z', 6, 'UTC')" in ts_sql
+
+
+def test_th13_multiple_exposures_on_safety_only_day_preserve_full_denominator() -> None:
+    """10 exposures on a safety-only day + 100 clean calls on another day -> 10/110 (not 1/101)."""
+    bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        windows={"as_of": "2026-12-03"},
+        tasks=[
+            {
+                "task_id": "t-prior",
+                "session_id": "s-prior",
+                "harness": "codex_exec",
+                "start_day": "2026-11-10",
+                "start_ts": "2026-11-10 10:00:00",
+                "end_ts": "2026-11-10 10:05:00",
+                "tool_calls": 100,
+                "policy_blocked_calls": 0,
+                "gate_bypasses": 0,
+                "is_subagent": 0,
+            },
+            {
+                "task_id": "t-clean",
+                "session_id": "s-clean",
+                "harness": "codex_exec",
+                "start_day": "2026-12-01",
+                "start_ts": "2026-12-01 10:00:00",
+                "end_ts": "2026-12-01 10:05:00",
+                "tool_calls": 100,
+                "policy_blocked_calls": 0,
+                "gate_bypasses": 0,
+                "is_subagent": 0,
+            },
+        ],
+        safety_events=[
+            {
+                "ts": f"2026-12-02 10:{idx:02d}:00",
+                "harness": "codex_exec",
+                "session_id": "s-safety-only",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "exposure_tier": "compromise",
+            }
+            for idx in range(10)
+        ],
+    )
+    points = themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], bucket)
+    assert points == [
+        {"date": "2026-11-10", "numerator": 0.0, "denominator": 100.0, "tasks": 1},
+        {"date": "2026-12-01", "numerator": 0.0, "denominator": 100.0, "tasks": 1},
+        {"date": "2026-12-02", "numerator": 10.0, "denominator": 10.0, "tasks": 0},
+    ]
+    pkt = themes.build_bucket_theme_packets(
+        bucket,
+        theme_ids=("TH-13",),
+        trend_gate=themes.make_trend_gate("calendar", as_of=date(2026, 12, 3)),
+    )[0]
+    assert pkt["ae19_gate"]["recent_rate"] == pytest.approx(10.0 / 110.0, abs=1e-5)
