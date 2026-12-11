@@ -2213,9 +2213,24 @@ def _insert_safety_span_and_hook_fixture_rows(run: facts.SqlRunner, db: str, bas
                 "targets": "[]",
             },
         ),
+        (
+            "hk-cc-shared-call",
+            "sess-cc-shared-call",
+            {
+                "tool_use_id": "toolu_shared_123",
+                "exposure_kinds": '["kv_secret"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "Bash",
+                "command_head": "cat",
+                "exposure_snippet": "api_key = [REDACTED]",
+                "targets": '[".env"]',
+            },
+        ),
     ]
     hook_rows = [
-        f"('{eid}', 'claude-code', '{sid}', 'tool_use', {base_ts} + INTERVAL {20 + idx} SECOND, "
+        f"('{eid}', 'claude-code', '{sid}', "
+        f"'{'tool_call' if eid == 'hk-cc-shared-call' else 'tool_use'}', "
+        f"{base_ts} + INTERVAL {20 + idx} SECOND, "
         f"{_sql_map(attrs, 'String')}, CAST(map(), 'Map(LowCardinality(String), Float64)'))"
         for idx, (eid, sid, attrs) in enumerate(hook_specs)
     ]
@@ -2246,6 +2261,15 @@ def _insert_safety_span_and_hook_fixture_rows(run: facts.SqlRunner, db: str, bas
         },
         "String",
     )
+    cc_tool_result_attrs = _sql_map(
+        {
+            "session.id": "sess-cc-shared-call",
+            "tool_use_id": "toolu_shared_123",
+            "tool_name": "Bash",
+            "success": "true",
+        },
+        "String",
+    )
     run(
         f"INSERT INTO {db}.logs "
         "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
@@ -2256,6 +2280,10 @@ def _insert_safety_span_and_hook_fixture_rows(run: facts.SqlRunner, db: str, bas
         "CAST(map(), 'Map(LowCardinality(String), Bool)'), now64(3)), "
         f"('codex_cli_rs', {base_ts} + INTERVAL 41 SECOND, 'hist-single', '{trace_id}', 'sp-hs', "
         f"'codex.tool_result', 'INFO', {hist_single_attrs}, "
+        "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
+        "CAST(map(), 'Map(LowCardinality(String), Bool)'), now64(3)), "
+        f"('claude-code', {base_ts} + INTERVAL 29500 MILLISECOND, 'cc-shared-tr', '{trace_id}', "
+        f"'sp-cc', 'tool_result', 'INFO', {cc_tool_result_attrs}, "
         "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
         "CAST(map(), 'Map(LowCardinality(String), Bool)'), now64(3))"
     )
@@ -2365,6 +2393,15 @@ def _assert_safety_same_kind_and_tier_matrix(
     assert by_session_kind["sess-bypass-env", "gate_bypass"]["event_family"] == "sensitive_access"
     assert by_session_kind["sess-bypass-env", "env_file"]["event_family"] == "sensitive_access"
 
+    # Claude Code PreToolUse exposure at t0 + tool_result .env at t0+2.5s share call_id
+    cc_secret = by_session_kind["sess-cc-shared-call", "kv_secret"]
+    cc_env = by_session_kind["sess-cc-shared-call", "env_file"]
+    assert cc_secret["call_id"] == "toolu_shared_123"
+    assert cc_env["call_id"] == "toolu_shared_123"
+    assert cc_secret["ts"] != cc_env["ts"]
+    assert cc_secret["exposure_tier"] == "compromise"
+    assert cc_env["exposure_tier"] == "compromise"
+
     # Compound `pytest -q && curl -u ...` (segment_count = 2) stays compromise;
     # single-segment `pytest -q` (segment_count = 1) stays test_fixture_warning.
     compound_row = only("sess-compound-pytest-curl")
@@ -2425,12 +2462,38 @@ def test_clickhouse_safety_events_exposure_tier_and_valid_match_snippets() -> No
 
         rows = _json_rows(
             run,
-            f"SELECT session_id, event_family, kind, surface, snippet, exposure_tier "
+            f"SELECT toString(ts) AS ts, session_id, event_family, kind, surface, snippet,"
+            f" exposure_tier, call_id "
             f"FROM {db}.safety_events ORDER BY session_id, kind",
         )
         by_session_kind = {(row["session_id"], row["kind"]): row for row in rows}
         assert len(rows) == len(by_session_kind), f"unexpected duplicate rows: {rows}"
         _assert_safety_snippet_and_tier_rows(by_session_kind)
+
+        # Executed ClickHouse check: Claude Code PreToolUse secret exposure at t0 +
+        # tool_result .env sensitive_access at t0+2.5s sharing call_id -> 1 affected call (1/10)
+        cc_shared_counts = _json_rows(
+            run,
+            "SELECT "
+            "count() AS raw_rows, "
+            "uniqExact(ts) AS distinct_ts, "
+            "uniqExactIf("
+            "tuple(toString(harness), session_id, if("
+            "call_id != '', concat('call:', call_id),"
+            " concat('ev:', toString(ts), ':', toString(tool_name), ':', toString(command_head))"
+            ")),"
+            " (event_family = 'tool_refusal' AND kind = 'policy_blocked')"
+            " OR (event_family = 'sensitive_access' AND kind = 'gate_bypass')"
+            " OR (exposure_tier = 'compromise' AND event_family = 'secret_exposure')"
+            " OR (exposure_tier = 'compromise' AND event_family = 'sensitive_access'"
+            " AND kind != 'gate_bypass')"
+            ") AS th13_affected_calls "
+            f"FROM {db}.safety_events WHERE session_id = 'sess-cc-shared-call'",
+        )
+        assert int(cc_shared_counts[0]["raw_rows"]) == 2
+        assert int(cc_shared_counts[0]["distinct_ts"]) == 2
+        assert int(cc_shared_counts[0]["th13_affected_calls"]) == 1
+        assert int(cc_shared_counts[0]["th13_affected_calls"]) / 10.0 == pytest.approx(0.10)
 
         # Executed ClickHouse check: dual-compromise single call counts as 1 affected call (not 2)
         dual_counts = _json_rows(

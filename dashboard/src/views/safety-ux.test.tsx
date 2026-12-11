@@ -393,8 +393,9 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(q["sessions"]).not.toContain("LIMIT 120");
     expect(q["trend"]).toContain("safety_daily AS (");
     expect(q["trend"]).toContain("uniqExactIf(");
+    expect(q["trend"]).toContain("concat('call:', toString(se.call_id))");
     expect(q["trend"]).toContain(
-      "tuple(toString(se.harness), se.session_id, se.ts, toString(se.tool_name), toString(se.command_head))",
+      "concat('ev:', toString(se.ts), ':', toString(se.tool_name), ':', toString(se.command_head))",
     );
     expect(q["trend"]).toContain("se.kind = 'policy_blocked'");
     expect(q["trend"]).toContain("se.kind = 'gate_bypass'");
@@ -405,9 +406,14 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(q["trend"]).toContain("ASOF LEFT JOIN");
     expect(q["trend"]).toContain("toDate(t.start_ts, 'UTC')");
     expect(q["trend"]).toContain("FULL OUTER JOIN safety_daily AS se");
+    expect(THEME_COPY["TH-13"]?.name).toBe("Safety exposures & guardrails");
+  });
+
+  test("Overview TH-13 health and pockets deduplicate affected calls by call_id and apply hygiene", () => {
     const calHealth = overviewThemeHealthQuery("calendar");
     expect(calHealth).toContain("safety_daily AS (");
     expect(calHealth).toContain("uniqExactIf(");
+    expect(calHealth).toContain("concat('call:', toString(se.call_id))");
     expect(calHealth).toContain("t.is_clean_interactive = 1");
     expect(calHealth).not.toContain("d.th13_num + coalesce(");
     expect(calHealth).toContain("ASOF LEFT JOIN");
@@ -415,6 +421,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     const calPockets = overviewThemePocketsQuery("calendar");
     expect(calPockets).toContain("safety_proj AS (");
     expect(calPockets).toContain("uniqExactIf(");
+    expect(calPockets).toContain("concat('call:', toString(se.call_id))");
     expect(calPockets).toContain("se.exposure_tier = 'compromise'");
     expect(calPockets).toContain("se.kind != 'gate_bypass'");
     expect(calPockets).toContain("t.is_clean_interactive = 1");
@@ -427,6 +434,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     const actPockets = overviewThemePocketsQuery("active");
     expect(actPockets).toContain("safety_daily_proj AS (");
     expect(actPockets).toContain("uniqExactIf(");
+    expect(actPockets).toContain("concat('call:', toString(se.call_id))");
     expect(actPockets).toContain("HAVING max(r_hyg.is_clean_interactive) = 0");
     expect(actPockets).toContain("se.exposure_tier = 'compromise'");
     expect(actPockets).toContain("ASOF LEFT JOIN");
@@ -435,7 +443,6 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
       "coalesce(sp.safety_compromise_events, 0.0) AS th13_num",
     );
     expect(actPockets).not.toContain("pb.th13_num + coalesce(");
-    expect(THEME_COPY["TH-13"]?.name).toBe("Safety exposures & guardrails");
   });
 
   test("Session view renders Safety tab and identity badge for flagged sessions", () => {

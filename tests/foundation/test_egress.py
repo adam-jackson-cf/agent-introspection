@@ -882,15 +882,16 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
     assert "PARTITION BY harness, session_id, kind, surface, toStartOfSecond(ts)" in safety_view
     assert "PARTITION BY harness, eff_session_id, access_kind, toStartOfSecond(ts)" in safety_view
     assert (
-        "AND le.call_id = ''\n"
+        "AND le.raw_codex_call_id = ''\n"
         "            AND le.raw_tool_name = 'exec'\n"
         "            AND le.primary_in_sec > 0" in safety_view
     )
     assert (
-        "AND sta.call_id = ''\n"
+        "AND sta.raw_call_id = ''\n"
         "            AND toString(sta.raw_tool) = 'exec'\n"
         "            AND sta.primary_in_sec > 0" in safety_view
     )
+    assert "AS exposure_tier,\n    call_id\nFROM attributed" in safety_view
     assert "attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2)" in safety_view
     assert "span_exposures AS (" in safety_view
     assert "AS exposure_tier" in safety_view
@@ -927,9 +928,10 @@ def test_clickhouse_rbac_helpers_and_snapshot_migrations() -> None:
         facts.reader_role_statements(role="bad;role")
 
     migs = facts.safety_events_snapshot_migration_statements()
-    assert len(migs) == 6
+    assert len(migs) == 8
     assert all("ADD COLUMN IF NOT EXISTS" in s for s in migs)
     assert any("exposure_tier LowCardinality(String) DEFAULT 'compromise'" in s for s in migs)
+    assert any("call_id String DEFAULT ''" in s for s in migs)
     assert diagnose.session is not None
 
 

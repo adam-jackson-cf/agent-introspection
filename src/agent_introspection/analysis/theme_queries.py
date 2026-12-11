@@ -455,7 +455,8 @@ SELECT
     s.targets AS targets,
     if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
     if(s.bucket_class != '', toString(s.bucket_class), 'unattributed') AS bucket_class,
-    if(toString(s.exposure_tier) != '', toString(s.exposure_tier), 'compromise') AS exposure_tier
+    if(toString(s.exposure_tier) != '', toString(s.exposure_tier), 'compromise') AS exposure_tier,
+    toString(s.call_id) AS call_id
 FROM {safety_table} AS s
 WHERE {where}
 ORDER BY s.ts DESC, s.harness ASC, s.session_id ASC, s.event_family ASC, s.kind ASC
@@ -663,6 +664,7 @@ WITH resolved AS (
         s.ts AS event_ts,
         toString(s.tool_name) AS tool_name,
         toString(s.command_head) AS command_head,
+        toString(s.call_id) AS call_id,
         s.exposure_tier AS exposure_tier,
         s.event_family AS event_family,
         s.kind AS kind
@@ -682,7 +684,15 @@ SELECT
     project_bucket,
     toUInt64(
         uniqExactIf(
-            tuple(harness, session_id, event_ts, tool_name, command_head),
+            tuple(
+                harness,
+                session_id,
+                if(
+                    call_id != '',
+                    concat('call:', call_id),
+                    concat('ev:', toString(event_ts), ':', tool_name, ':', command_head)
+                )
+            ),
             (event_family = 'tool_refusal' AND kind = 'policy_blocked')
             OR (event_family = 'sensitive_access' AND kind = 'gate_bypass')
             OR (exposure_tier = 'compromise' AND event_family = 'secret_exposure')
@@ -695,7 +705,15 @@ SELECT
     ) AS th13_affected_calls,
     toUInt64(
         uniqExactIf(
-            tuple(harness, session_id, event_ts, tool_name, command_head),
+            tuple(
+                harness,
+                session_id,
+                if(
+                    call_id != '',
+                    concat('call:', call_id),
+                    concat('ev:', toString(event_ts), ':', tool_name, ':', command_head)
+                )
+            ),
             (exposure_tier = 'compromise' AND event_family = 'secret_exposure')
             OR (
                 exposure_tier = 'compromise'
