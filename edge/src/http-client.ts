@@ -39,13 +39,27 @@ export class HttpTransportError extends Error {
   }
 }
 
-function matchesNoProxy(hostname: string, noProxy: string): boolean {
-  const target = hostname.toLowerCase();
+function normalizeNoProxyHost(entry: string): string {
+  const trimmed = entry.trim().toLowerCase();
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    return end > 1 ? trimmed.slice(1, end) : trimmed;
+  }
+  const firstColon = trimmed.indexOf(":");
+  const lastColon = trimmed.lastIndexOf(":");
+  if (firstColon > 0 && firstColon === lastColon) {
+    return trimmed.slice(0, firstColon);
+  }
+  return trimmed;
+}
+
+export function matchesNoProxy(hostname: string, noProxy: string): boolean {
+  const target = stripIpv6Brackets(hostname.trim().toLowerCase());
   for (const rawEntry of noProxy.split(",")) {
     const entry = rawEntry.trim().toLowerCase();
     if (!entry) continue;
     if (entry === "*") return true;
-    const hostOnly = entry.replace(/:\d+$/, "");
+    const hostOnly = normalizeNoProxyHost(entry);
     if (hostOnly.startsWith(".")) {
       if (target === hostOnly.slice(1) || target.endsWith(hostOnly))
         return true;
