@@ -702,13 +702,14 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
     assert "PARTITION BY harness, session_id, kind, surface, toStartOfSecond(ts)" in safety_view
     assert "PARTITION BY harness, eff_session_id, access_kind, toStartOfSecond(ts)" in safety_view
     assert (
-        "AND call_id = ''\n            AND tool_name = 'exec'\n            AND primary_in_sec > 0"
-        in safety_view
+        "AND le.call_id = ''\n"
+        "            AND le.raw_tool_name = 'exec'\n"
+        "            AND le.primary_in_sec > 0" in safety_view
     )
     assert (
-        "AND call_id = ''\n"
-        "            AND toString(tool) = 'exec'\n"
-        "            AND primary_in_sec > 0" in safety_view
+        "AND sta.call_id = ''\n"
+        "            AND toString(sta.raw_tool) = 'exec'\n"
+        "            AND sta.primary_in_sec > 0" in safety_view
     )
     assert "attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2)" in safety_view
     assert "span_exposures AS (" in safety_view

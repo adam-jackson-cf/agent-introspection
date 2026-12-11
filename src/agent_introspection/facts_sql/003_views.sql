@@ -2566,18 +2566,18 @@ CREATE OR REPLACE VIEW introspection.safety_events AS
 WITH
     log_exposures AS (
         SELECT
-            min(toDateTime64(ts, 3, 'UTC')) AS ts,
-            toLowCardinality(toString(harness)) AS harness,
-            session_id,
-            toLowCardinality(if(kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
-            toLowCardinality(kind) AS kind,
-            toLowCardinality(argMax(surface, rank_weight)) AS surface,
-            toLowCardinality(argMax(tool_name, rank_weight)) AS tool_name,
-            toLowCardinality(argMax(command_head, rank_weight)) AS command_head,
-            toLowCardinality(argMax(command_sub, rank_weight)) AS command_sub,
-            toLowCardinality(argMax(detail, rank_weight)) AS detail,
-            argMax(snippet, tuple(toUInt8(snippet != ''), rank_weight)) AS snippet,
-            argMax(targets, tuple(toUInt8(notEmpty(targets)), rank_weight)) AS targets
+            min(toDateTime64(le.ts, 3, 'UTC')) AS ts,
+            toLowCardinality(toString(le.harness)) AS harness,
+            le.session_id AS session_id,
+            toLowCardinality(if(le.kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
+            toLowCardinality(le.kind) AS kind,
+            toLowCardinality(argMax(le.surface, le.rank_weight)) AS surface,
+            toLowCardinality(argMax(le.raw_tool_name, le.rank_weight)) AS tool_name,
+            toLowCardinality(argMax(le.command_head, le.rank_weight)) AS command_head,
+            toLowCardinality(argMax(le.command_sub, le.rank_weight)) AS command_sub,
+            toLowCardinality(argMax(le.detail, le.rank_weight)) AS detail,
+            argMax(le.snippet, tuple(toUInt8(le.snippet != ''), le.rank_weight)) AS snippet,
+            argMax(le.targets, tuple(toUInt8(notEmpty(le.targets)), le.rank_weight)) AS targets
         FROM (
             SELECT
                 ts,
@@ -2588,7 +2588,7 @@ WITH
                 surface,
                 dedup_key,
                 rank_weight,
-                tool_name,
+                raw_tool_name,
                 command_head,
                 command_sub,
                 detail,
@@ -2598,7 +2598,7 @@ WITH
                 countIf(
                     event_name = 'codex.tool_result'
                     AND call_id = ''
-                    AND tool_name IN ('exec_command', 'apply_patch')
+                    AND raw_tool_name IN ('exec_command', 'apply_patch')
                 ) OVER (
                     PARTITION BY harness, session_id, kind, surface, toStartOfSecond(ts)
                 ) AS primary_in_sec
@@ -2620,7 +2620,7 @@ WITH
                         concat('log:', log_id)
                     ) AS dedup_key,
                     if(attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
-                    attrs_string['tool_name'] AS tool_name,
+                    attrs_string['tool_name'] AS raw_tool_name,
                     attrs_string['x.command_head'] AS command_head,
                     attrs_string['x.command_sub'] AS command_sub,
                     toString(event_name) AS detail,
@@ -2636,14 +2636,14 @@ WITH
                 WHERE attrs_string['x.exposure_kinds'] != ''
             )
             WHERE kind != ''
-        )
+        ) AS le
         WHERE NOT (
-            event_name = 'codex.tool_result'
-            AND call_id = ''
-            AND tool_name = 'exec'
-            AND primary_in_sec > 0
+            le.event_name = 'codex.tool_result'
+            AND le.call_id = ''
+            AND le.raw_tool_name = 'exec'
+            AND le.primary_in_sec > 0
         )
-        GROUP BY harness, session_id, dedup_key, kind
+        GROUP BY le.harness, le.session_id, le.dedup_key, le.kind
     ),
     span_exposures AS (
         SELECT
@@ -2770,20 +2770,20 @@ WITH
     ),
     sensitive_tool_access AS (
         SELECT
-            min(toDateTime64(ts, 3, 'UTC')) AS ts,
-            toLowCardinality(toString(harness)) AS harness,
-            eff_session_id AS session_id,
+            min(toDateTime64(sta.ts, 3, 'UTC')) AS ts,
+            toLowCardinality(toString(sta.harness)) AS harness,
+            sta.eff_session_id AS session_id,
             toLowCardinality('sensitive_access') AS event_family,
-            toLowCardinality(access_kind) AS kind,
+            toLowCardinality(sta.access_kind) AS kind,
             toLowCardinality('tool_call') AS surface,
-            toLowCardinality(argMax(toString(tool), rank_weight)) AS tool_name,
-            toLowCardinality(argMax(toString(command_head), rank_weight)) AS command_head,
-            toLowCardinality(argMax(toString(command_sub), rank_weight)) AS command_sub,
-            toLowCardinality(argMax(toString(action_kind), rank_weight)) AS detail,
+            toLowCardinality(argMax(toString(sta.raw_tool), sta.rank_weight)) AS tool_name,
+            toLowCardinality(argMax(toString(sta.command_head), sta.rank_weight)) AS command_head,
+            toLowCardinality(argMax(toString(sta.command_sub), sta.rank_weight)) AS command_sub,
+            toLowCardinality(argMax(toString(sta.action_kind), sta.rank_weight)) AS detail,
             '' AS snippet,
-            argMax(targets, tuple(toUInt8(notEmpty(targets)), rank_weight)) AS targets,
-            toLowCardinality(argMax(toString(project_bucket), rank_weight)) AS tc_project_bucket,
-            toLowCardinality(argMax(toString(bucket_class), rank_weight)) AS tc_bucket_class
+            argMax(sta.targets, tuple(toUInt8(notEmpty(sta.targets)), sta.rank_weight)) AS targets,
+            toLowCardinality(argMax(toString(sta.project_bucket), sta.rank_weight)) AS tc_project_bucket,
+            toLowCardinality(argMax(toString(sta.bucket_class), sta.rank_weight)) AS tc_bucket_class
         FROM (
             SELECT
                 ts,
@@ -2794,7 +2794,7 @@ WITH
                 rank_weight,
                 project_bucket,
                 bucket_class,
-                tool,
+                raw_tool,
                 command_head,
                 command_sub,
                 action_kind,
@@ -2803,7 +2803,7 @@ WITH
                 countIf(
                     harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
                     AND call_id = ''
-                    AND toString(tool) IN ('exec_command', 'apply_patch')
+                    AND toString(raw_tool) IN ('exec_command', 'apply_patch')
                 ) OVER (
                     PARTITION BY harness, eff_session_id, access_kind, toStartOfSecond(ts)
                 ) AS primary_in_sec
@@ -2817,7 +2817,7 @@ WITH
                     rank_weight,
                     project_bucket,
                     bucket_class,
-                    tool,
+                    raw_tool,
                     command_head,
                     command_sub,
                     action_kind,
@@ -2837,7 +2837,7 @@ WITH
                         if(toString(tool) IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
                         project_bucket,
                         bucket_class,
-                        tool,
+                        tool AS raw_tool,
                         command_head,
                         command_sub,
                         action_kind,
@@ -2885,14 +2885,14 @@ WITH
                 )
                 ARRAY JOIN access_kinds AS access_kind
             )
-        )
+        ) AS sta
         WHERE NOT (
-            harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-            AND call_id = ''
-            AND toString(tool) = 'exec'
-            AND primary_in_sec > 0
+            sta.harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND sta.call_id = ''
+            AND toString(sta.raw_tool) = 'exec'
+            AND sta.primary_in_sec > 0
         )
-        GROUP BY harness, eff_session_id, dedup_key, access_kind
+        GROUP BY sta.harness, sta.eff_session_id, sta.dedup_key, sta.access_kind
     ),
     all_safety AS (
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM log_exposures
