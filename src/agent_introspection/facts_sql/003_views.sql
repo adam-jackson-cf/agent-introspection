@@ -2586,7 +2586,8 @@ WITH
                 )
             ) AS snippet,
             argMax(le.targets, tuple(toUInt8(notEmpty(le.targets)), le.rank_weight)) AS targets,
-            min(le.raw_fixture_match) AS is_fixture_match
+            min(le.raw_fixture_match) AS is_fixture_match,
+            max(le.raw_segment_count) AS segment_count
         FROM (
             SELECT
                 ts,
@@ -2603,6 +2604,7 @@ WITH
                 detail,
                 snippet,
                 targets,
+                raw_segment_count,
                 kind,
                 if(
                     fixture_kinds_raw != '',
@@ -2646,6 +2648,7 @@ WITH
                         JSONExtract(attrs_string['x.targets'], 'Array(String)'),
                         CAST([], 'Array(String)')
                     ) AS targets,
+                    toUInt16(if(mapContains(attrs_number, 'x.segments'), attrs_number['x.segments'], 0)) AS raw_segment_count,
                     trimBoth(raw_kind, '"') AS kind
                 FROM introspection.logs FINAL
                 ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
@@ -2682,7 +2685,8 @@ WITH
                 )
             ) AS snippet,
             argMax(se.targets, toUInt8(notEmpty(se.targets))) AS targets,
-            min(se.raw_fixture_match) AS is_fixture_match
+            min(se.raw_fixture_match) AS is_fixture_match,
+            max(se.raw_segment_count) AS segment_count
         FROM (
             SELECT
                 ts,
@@ -2696,6 +2700,7 @@ WITH
                 detail,
                 snippet,
                 targets,
+                raw_segment_count,
                 kind,
                 if(
                     fixture_kinds_raw != '',
@@ -2725,6 +2730,11 @@ WITH
                         JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)'),
                         CAST([], 'Array(String)')
                     ) AS targets,
+                    toUInt16(coalesce(
+                        if(mapContains(attrs_number, 'agy.command.segments'), attrs_number['agy.command.segments'], NULL),
+                        if(mapContains(attrs_number, 'x.segments'), attrs_number['x.segments'], NULL),
+                        0
+                    )) AS raw_segment_count,
                     trimBoth(raw_kind, '"') AS kind
                 FROM introspection.spans FINAL
                 ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
@@ -2759,7 +2769,8 @@ WITH
                     kinds_count = 1
                     AND match(attrs_string['exposure_snippet'], {exposure_fixture_marker_pattern})
                 )
-            ) AS is_fixture_match
+            ) AS is_fixture_match,
+            toUInt16(if(mapContains(attrs_number, 'segments'), attrs_number['segments'], 0)) AS segment_count
         FROM (
             SELECT
                 occurred_at,
@@ -2767,6 +2778,7 @@ WITH
                 session_id,
                 event_type,
                 attrs_string,
+                attrs_number,
                 length(JSONExtractArrayRaw(attrs_string['exposure_kinds'])) AS kinds_count,
                 trimBoth(raw_kind, '"') AS kind
             FROM introspection.hook_events FINAL
@@ -2795,7 +2807,8 @@ WITH
             toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail,
             '' AS snippet,
             CAST([], 'Array(String)') AS targets,
-            toUInt8(0) AS is_fixture_match
+            toUInt8(0) AS is_fixture_match,
+            toUInt16(0) AS segment_count
         FROM introspection.user_signals AS u
         WHERE (
             u.signal = 'tool_decision'
@@ -2820,6 +2833,7 @@ WITH
             '' AS snippet,
             targets AS targets,
             toUInt8(0) AS is_fixture_match,
+            toUInt16(coalesce(segments, 0)) AS segment_count,
             toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
             toLowCardinality(toString(bucket_class)) AS tc_bucket_class
         FROM introspection.tool_calls
@@ -2840,6 +2854,7 @@ WITH
             '' AS snippet,
             argMax(sta.targets, tuple(toUInt8(notEmpty(sta.targets)), sta.rank_weight)) AS targets,
             toUInt8(0) AS is_fixture_match,
+            max(sta.raw_segment_count) AS segment_count,
             toLowCardinality(argMax(toString(sta.project_bucket), sta.rank_weight)) AS tc_project_bucket,
             toLowCardinality(argMax(toString(sta.bucket_class), sta.rank_weight)) AS tc_bucket_class
         FROM (
@@ -2857,6 +2872,7 @@ WITH
                 command_sub,
                 action_kind,
                 targets,
+                raw_segment_count,
                 access_kind,
                 countIf(
                     harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
@@ -2880,6 +2896,7 @@ WITH
                     command_sub,
                     action_kind,
                     targets,
+                    raw_segment_count,
                     access_kind
                 FROM (
                     SELECT
@@ -2900,6 +2917,7 @@ WITH
                         command_sub,
                         action_kind,
                         targets,
+                        toUInt16(coalesce(segments, 0)) AS raw_segment_count,
                         arrayFilter(
                             x -> x != '',
                             [
@@ -2980,6 +2998,7 @@ WITH
             e.snippet AS snippet,
             e.targets AS targets,
             e.is_fixture_match AS is_fixture_match,
+            e.segment_count AS segment_count,
             toLowCardinality(multiIf(
                 e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
                 sb.project_bucket != '', toString(sb.project_bucket),
@@ -3032,8 +3051,13 @@ SELECT
                 )
                 AND (
                     notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
-                    OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
-                    OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
+                    OR (
+                        segment_count <= 1
+                        AND (
+                            lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
+                            OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
+                        )
+                    )
                     OR is_fixture_match = 1
                 )
             )

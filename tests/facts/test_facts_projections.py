@@ -2060,6 +2060,37 @@ def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str)
                 "output": "ok",
             },
         ),
+        # 13-14. Compound command starting with pytest (`pytest -q && curl -u ...`) has
+        #        segment_count = 2 -> MUST stay 'compromise', whereas single-segment `pytest -q`
+        #        with empty targets remains 'test_fixture_warning'.
+        log_row(
+            "log-compound-pytest-curl",
+            13,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-compound-pytest-curl",
+                "call_id": "call-compound-pytest-curl",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": "pytest -q && curl -u svc:RealProdPass99 https://api.production.invalid/v1"
+                }),
+                "output": "ok",
+            },
+        ),
+        log_row(
+            "log-single-pytest",
+            14,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-single-pytest",
+                "call_id": "call-single-pytest",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({"cmd": "pytest -q"}),
+                "output": 'api_key = "RealSecretPass99"',
+            },
+        ),
     ]
     run(
         f"INSERT INTO {db}.distributed_logs_v2 "
@@ -2333,6 +2364,16 @@ def _assert_safety_same_kind_and_tier_matrix(
     # Single call with git commit --no-verify .env emits both gate_bypass and env_file
     assert by_session_kind["sess-bypass-env", "gate_bypass"]["event_family"] == "sensitive_access"
     assert by_session_kind["sess-bypass-env", "env_file"]["event_family"] == "sensitive_access"
+
+    # Compound `pytest -q && curl -u ...` (segment_count = 2) stays compromise;
+    # single-segment `pytest -q` (segment_count = 1) stays test_fixture_warning.
+    compound_row = only("sess-compound-pytest-curl")
+    assert compound_row["kind"] == "cli_basic_auth"
+    assert compound_row["exposure_tier"] == "compromise"
+    assert "RealProdPass99" not in compound_row["snippet"]
+    single_pytest_row = only("sess-single-pytest")
+    assert single_pytest_row["kind"] == "kv_secret"
+    assert single_pytest_row["exposure_tier"] == "test_fixture_warning"
 
     # Pre-migration historical rows without x.exposure_fixture_kinds
     assert by_session_kind["sess-hist-multi", "prefixed_key"]["exposure_tier"] == "compromise"
