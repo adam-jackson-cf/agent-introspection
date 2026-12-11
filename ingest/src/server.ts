@@ -174,8 +174,8 @@ async function emitCanonicalIfEnabled(params: {
   events: CanonicalEvent[];
   poster: HttpPoster;
   counters: IngestCounters;
-}): Promise<void> {
-  if (!params.config.emitCanonicalV1 || params.events.length === 0) return;
+}): Promise<boolean> {
+  if (!params.config.emitCanonicalV1 || params.events.length === 0) return true;
   const body = buildCanonicalV1Otlp(params.events);
   const ok = await forwardPayloads({
     baseUrl: params.config.signozCollectorUrl,
@@ -187,6 +187,7 @@ async function emitCanonicalIfEnabled(params: {
     counters: params.counters,
   });
   if (ok) params.counters.canonicalEmitted += params.events.length;
+  return ok;
 }
 
 function parseIngestEnvelope(
@@ -282,12 +283,18 @@ async function handleIngestRoute(params: {
     };
   }
 
-  await emitCanonicalIfEnabled({
+  const canonicalOk = await emitCanonicalIfEnabled({
     config: params.config,
     events: enriched.canonicalEvents,
     poster: params.poster,
     counters: params.counters,
   });
+  if (!canonicalOk) {
+    return {
+      status: 502,
+      payload: { error: "upstream_canonical_unavailable" },
+    };
+  }
   params.counters.eventsAccepted += parsed.items.length;
   return {
     status: 200,
@@ -362,12 +369,18 @@ async function handleOtlpRoute(params: {
     };
   }
 
-  await emitCanonicalIfEnabled({
+  const canonicalOk = await emitCanonicalIfEnabled({
     config: params.config,
     events: canonical,
     poster: params.poster,
     counters: params.counters,
   });
+  if (!canonicalOk) {
+    return {
+      status: 502,
+      payload: { error: "upstream_canonical_unavailable" },
+    };
+  }
   params.counters.eventsAccepted += 1;
   return { status: 200, payload: { partialSuccess: {} } };
 }

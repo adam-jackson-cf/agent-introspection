@@ -254,4 +254,68 @@ describe("edge security & scrubbing", () => {
     );
     expect(body.toString("utf8")).not.toContain("secret user prompt");
   });
+
+  test("scrubs resource-level credentials and home paths in JSON and protobuf OTLP", () => {
+    const jsonRes = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  {
+                    key: "api_key",
+                    value: { stringValue: "sk-proj-ResourceLeakSecret12345" },
+                  },
+                  {
+                    key: "cwd",
+                    value: { stringValue: "/Users/alice/Projects/secret" },
+                  },
+                ],
+              },
+              scopeLogs: [],
+            },
+          ],
+        }),
+      ),
+      { hostId: "h1", promptExport: false },
+    );
+    expect(jsonRes.body.toString("utf8")).not.toContain(
+      "ResourceLeakSecret12345",
+    );
+    expect(jsonRes.body.toString("utf8")).not.toContain("/Users/alice");
+    expect(jsonRes.body.toString("utf8")).toContain("~/Projects/secret");
+
+    const protoIn = encodeExportLogsRequest({
+      resourceLogs: [
+        {
+          resource: {
+            attributes: [
+              {
+                key: "api_key",
+                value: { stringValue: "ghp_ProtoResourceLeak1234567890" },
+              },
+              {
+                key: "process.executable.path",
+                value: { stringValue: "/Users/bob/.local/bin/codex" },
+              },
+            ],
+            unknown: [],
+          },
+          scopeLogs: [],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoRes = scrubOtlpLogsProtobuf(protoIn, {
+      hostId: "h2",
+      promptExport: false,
+    });
+    expect(protoRes.body.toString("utf8")).not.toContain(
+      "ProtoResourceLeak1234567890",
+    );
+    expect(protoRes.body.toString("utf8")).not.toContain("/Users/bob");
+    expect(protoRes.body.toString("utf8")).toContain("~/.local/bin/codex");
+  });
 });

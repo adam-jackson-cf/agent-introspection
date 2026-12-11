@@ -418,10 +418,18 @@ function routeIngestItem(
   } else if (item.kind === "omp_prompt") {
     const otlpBody = item.payload["otlpBody"];
     if (otlpBody && typeof otlpBody === "object") {
+      const processed = processIncomingOtlpLogs(
+        Buffer.from(JSON.stringify(otlpBody), "utf8"),
+        "application/json",
+        { hostId: itemHost, promptExport: acc.promptExport },
+      );
       acc.result.otlpLogsPayloads.push({
-        body: Buffer.from(JSON.stringify(otlpBody), "utf8"),
+        body: processed.body,
         contentType: "application/json",
       });
+      acc.result.canonicalEvents.push(...processed.canonicalEvents);
+      acc.result.driftWarnings.push(...processed.driftWarnings);
+      acc.result.scrubbedCount += processed.scrubbedCount;
     }
   } else {
     handleBufferedOtlpItem(item, itemHost, acc);
@@ -568,10 +576,54 @@ function flattenProtoAttrs(
   return flat;
 }
 
+function nanosToIso(nanos: bigint | string | number | undefined): string {
+  try {
+    if (nanos === undefined || nanos === null || nanos === "") {
+      return new Date().toISOString();
+    }
+    const big =
+      typeof nanos === "bigint"
+        ? nanos
+        : BigInt(typeof nanos === "number" ? Math.trunc(nanos) : nanos);
+    if (big <= 0n) return new Date().toISOString();
+    const ms = Number(big / 1_000_000n);
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime())
+      ? new Date().toISOString()
+      : d.toISOString();
+  } catch {
+    return new Date().toISOString();
+  }
+}
+
+function protoLogTimestamp(lr: ProtoLogRecord): string {
+  let observed: bigint | undefined;
+  for (const f of lr.unknown) {
+    if (f.wireType !== 1 || f.raw.length !== 8) continue;
+    if (f.fieldNumber === 1) {
+      const ns = f.raw.readBigUInt64LE(0);
+      if (ns > 0n) return nanosToIso(ns);
+    } else if (f.fieldNumber === 11 && observed === undefined) {
+      const ns = f.raw.readBigUInt64LE(0);
+      if (ns > 0n) observed = ns;
+    }
+  }
+  return nanosToIso(observed);
+}
+
+function jsonLogTimestamp(lr: Record<string, unknown>): string {
+  const raw = lr["timeUnixNano"] ?? lr["observedTimeUnixNano"];
+  if (typeof raw === "string" || typeof raw === "number") {
+    return nanosToIso(raw);
+  }
+  return new Date().toISOString();
+}
+
 function enrichCodexProtoLog(
   lr: ProtoLogRecord,
   serviceName: string,
   hostId: string,
+  eventTs?: string,
 ): { canonical: CanonicalEvent[]; driftWarnings: string[] } {
   const eventName =
     getProtoAttr(lr.attributes, "event.name") || lr.eventName || "";
@@ -582,7 +634,7 @@ function enrichCodexProtoLog(
   const res = codexOtlpAdapter.normalize(
     {
       harness: serviceName,
-      ts: new Date().toISOString(),
+      ts: eventTs || protoLogTimestamp(lr),
       eventName,
       attrs: flattenProtoAttrs(lr.attributes),
     },
@@ -642,7 +694,7 @@ function enrichJsonLogEntry(
       ? { eventName: lr["eventName"] }
       : {}),
   };
-  const res = enrichCodexProtoLog(protoRec, svc, host);
+  const res = enrichCodexProtoLog(protoRec, svc, host, jsonLogTimestamp(lr));
   lr["attributes"] = protoRec.attributes;
   canonicalEvents.push(...res.canonical);
   driftWarnings.push(...res.driftWarnings);

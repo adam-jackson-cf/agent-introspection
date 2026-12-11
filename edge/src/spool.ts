@@ -20,6 +20,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  classifyExposureTier,
+  commandShape,
+  detectGateBypass,
+} from "../../ingest/src/command-shape";
+import {
   EDGE_INGEST_SCHEMA,
   HOOK_EVENT_SCHEMA,
   SPOOL_STATUS_SCHEMA,
@@ -428,12 +433,57 @@ function attrStr(key: string, value: string): Record<string, unknown> {
   return { key, value: { stringValue: value } };
 }
 
+function applyDirectExposureTier(attrs: Record<string, unknown>): void {
+  if (!Array.isArray(attrs["exposure_kinds"]) || attrs["exposure_tier"]) return;
+  const targets = Array.isArray(attrs["targets"])
+    ? attrs["targets"].filter((t): t is string => typeof t === "string")
+    : [];
+  attrs["exposure_tier"] = classifyExposureTier({
+    targets,
+    snippet:
+      typeof attrs["exposure_snippet"] === "string"
+        ? attrs["exposure_snippet"]
+        : "",
+    commandHead:
+      typeof attrs["command_head"] === "string" ? attrs["command_head"] : "",
+  });
+}
+
+function enrichDirectHookRecord(
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  if (raw["schema"] === SPOOL_STATUS_SCHEMA) return raw;
+  const rawAttrs = raw["attrs"];
+  if (!rawAttrs || typeof rawAttrs !== "object" || Array.isArray(rawAttrs)) {
+    return raw;
+  }
+  const attrs: Record<string, unknown> = {
+    ...(rawAttrs as Record<string, unknown>),
+  };
+  const preview =
+    typeof attrs["command_preview"] === "string"
+      ? attrs["command_preview"]
+      : "";
+  if (preview && !attrs["command_head"]) {
+    const shape = commandShape(preview);
+    attrs["command_head"] = shape.head;
+    attrs["command_sub"] = shape.sub;
+    attrs["segments"] = shape.segments;
+    attrs["verification_kinds"] = shape.verification_kinds;
+    attrs["gate_run"] = shape.gate_run;
+    attrs["gate_bypass"] = detectGateBypass(preview, shape.head);
+  }
+  applyDirectExposureTier(attrs);
+  delete attrs["command_preview"];
+  return { ...raw, attrs };
+}
+
 function buildDirectOtlpHookLogs(
   config: EdgeConfig,
   items: EdgeSpoolItem[],
 ): Buffer {
   const records = items.map((item) => {
-    const rec = item.payload;
+    const rec = enrichDirectHookRecord(item.payload);
     const isStatus = rec["schema"] === SPOOL_STATUS_SCHEMA;
     const eventName = isStatus
       ? "agent_introspection.spool_status"
