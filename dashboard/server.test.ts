@@ -1939,6 +1939,7 @@ describe("dashboard v2 filters, facets, and views", () => {
     );
     expect(summary60dSql).toContain("FROM introspection.safety_events\n");
     expect(summary60dSql).not.toContain("safety_events_snapshot");
+    expect(summary60dSql).not.toContain("now64(3) - INTERVAL 90 DAY");
     expect(hist.body.datasetStatus["summary"]).toBe("available");
     const summaryRow = hist.body.data["summary"]?.[0];
     expect(summaryRow?.["recent_14d_fixture_warnings"]).toBe(14);
@@ -1952,6 +1953,19 @@ describe("dashboard v2 filters, facets, and views", () => {
       Number(summaryRow?.["prior_42d_tool_calls"]);
     expect(recentRate / priorRate).toBeCloseTo(1.0, 6);
 
+    // Horizon-crossing Safety window (178d spanning before and after the 90d snapshot horizon):
+    // summary MUST use retained safety_events and unclamped rollup_den over the full [start, end)
+    const crossing = await runSafety(
+      "view=safety&start=2026-06-15T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
+    );
+    const crossingSummarySql = crossing.seen.find((sql) =>
+      sql.includes("compare_56d AS ("),
+    );
+    expect(crossingSummarySql).toContain("FROM introspection.safety_events\n");
+    expect(crossingSummarySql).not.toContain("safety_events_snapshot");
+    expect(crossingSummarySql).not.toContain("now64(3) - INTERVAL 90 DAY");
+    expect(crossing.body.datasetStatus["summary"]).toBe("available");
+
     // Recent calendar Safety window within 90d keeps fast safety_events_snapshot for summary
     const recent = await runSafety(
       "view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
@@ -1962,5 +1976,6 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(recentSummarySql).toContain(
       "FROM introspection.safety_events_snapshot\n",
     );
+    expect(recentSummarySql).toContain("now64(3) - INTERVAL 90 DAY");
   });
 });

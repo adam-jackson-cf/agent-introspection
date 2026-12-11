@@ -464,9 +464,12 @@ def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise
     tier_expr = safety_stmt[safety_stmt.rindex("toLowCardinality(if(", 0, tier_idx) : tier_idx]
     sql_patterns = [
         m.group(1).replace("\\\\", "\\")
-        for m in re.finditer(r"match\(\s*(?:t|snippet)\s*,\s*'([^']+)'\s*\)", tier_expr)
+        for m in re.finditer(r"match\(\s*t\s*,\s*'([^']+)'\s*\)", tier_expr)
     ]
-    assert len(sql_patterns) == 8
+    assert len(sql_patterns) == 7
+    assert "OR is_fixture_match = 1" in tier_expr
+    assert "x.exposure_fixture_kinds" in safety_stmt
+    assert "kinds_count = 1" in safety_stmt
     (
         env_re,
         env_example_re,
@@ -475,8 +478,8 @@ def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise
         fixture_dir_re,
         fixture_file_re,
         fixture_camel_re,
-        snippet_re,
     ) = (re.compile(p) for p in sql_patterns)
+    snippet_re = re.compile(redact.EXPOSURE_FIXTURE_MARKER_PATTERN)
 
     def classify_tier(
         *,

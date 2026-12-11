@@ -392,16 +392,22 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(q["sessions"]).toContain("LIMIT 150");
     expect(q["sessions"]).not.toContain("LIMIT 120");
     expect(q["trend"]).toContain("safety_daily AS (");
+    expect(q["trend"]).toContain("uniqExactIf(");
+    expect(q["trend"]).toContain(
+      "tuple(toString(se.harness), se.session_id, se.ts, toString(se.tool_name), toString(se.command_head))",
+    );
     expect(q["trend"]).toContain("se.exposure_tier = 'compromise'");
     expect(q["trend"]).toContain("ASOF LEFT JOIN");
     expect(q["trend"]).toContain("toDate(t.start_ts, 'UTC')");
     expect(q["trend"]).toContain("FULL OUTER JOIN safety_daily AS se");
     const calHealth = overviewThemeHealthQuery("calendar");
     expect(calHealth).toContain("safety_daily AS (");
+    expect(calHealth).toContain("uniqExactIf(");
     expect(calHealth).toContain("ASOF LEFT JOIN");
     expect(calHealth).toContain("FULL OUTER JOIN safety_daily AS se");
     const calPockets = overviewThemePocketsQuery("calendar");
     expect(calPockets).toContain("safety_proj AS (");
+    expect(calPockets).toContain("uniqExactIf(");
     expect(calPockets).toContain("se.exposure_tier = 'compromise'");
     expect(calPockets).toContain("se.kind != 'gate_bypass'");
     expect(calPockets).toContain("ASOF LEFT JOIN");
@@ -411,6 +417,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     );
     const actPockets = overviewThemePocketsQuery("active");
     expect(actPockets).toContain("safety_daily_proj AS (");
+    expect(actPockets).toContain("uniqExactIf(");
     expect(actPockets).toContain("se.exposure_tier = 'compromise'");
     expect(actPockets).toContain("ASOF LEFT JOIN");
     expect(actPockets).toContain("FULL OUTER JOIN safety_daily_proj AS sp");

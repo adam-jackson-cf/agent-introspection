@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection.analysis import themes
+from agent_introspection.analysis import theme_rollups, themes
 
 CANONICAL_PACKET_KEYS = {
     "schema_version",
@@ -1776,3 +1776,174 @@ def test_th13_multiple_exposures_on_safety_only_day_preserve_full_denominator() 
         trend_gate=themes.make_trend_gate("calendar", as_of=date(2026, 12, 3)),
     )[0]
     assert pkt["ae19_gate"]["recent_rate"] == pytest.approx(10.0 / 110.0, abs=1e-5)
+
+
+def test_th13_binomial_rate_counts_distinct_affected_calls() -> None:
+    """Multiple exposure kinds + sensitive access on one call count as 1 affected call."""
+    bucket = themes.BucketData(
+        project_bucket="repo:app",
+        bucket_class="code_repo",
+        windows={"as_of": "2026-12-03"},
+        tasks=[
+            {
+                "task_id": "t-day1",
+                "session_id": "s-1",
+                "harness": "codex_exec",
+                "start_day": "2026-12-01",
+                "start_ts": "2026-12-01 10:00:00",
+                "end_ts": "2026-12-01 10:10:00",
+                "tool_calls": 4,
+                "policy_blocked_calls": 0,
+                "gate_bypasses": 0,
+                "is_subagent": 0,
+            },
+            {
+                "task_id": "t-day2",
+                "session_id": "s-2",
+                "harness": "codex_exec",
+                "start_day": "2026-12-02",
+                "start_ts": "2026-12-02 10:00:00",
+                "end_ts": "2026-12-02 10:10:00",
+                "tool_calls": 4,
+                "policy_blocked_calls": 0,
+                "gate_bypasses": 0,
+                "is_subagent": 0,
+            },
+        ],
+        safety_events=[
+            # Day 1: 1 call firing 2 secret kinds + 1 sensitive_access -> 1 affected call (0.25)
+            {
+                "ts": "2026-12-01 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s-1",
+                "tool_name": "exec_command",
+                "command_head": "cat",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-01 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s-1",
+                "tool_name": "exec_command",
+                "command_head": "cat",
+                "event_family": "secret_exposure",
+                "kind": "kv_secret",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-01 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s-1",
+                "tool_name": "exec_command",
+                "command_head": "cat",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "exposure_tier": "compromise",
+            },
+            # Day 2: 2 distinct affected calls (one with 2 kinds, one with 1 kind) -> 2/4 (0.50)
+            {
+                "ts": "2026-12-02 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s-2",
+                "tool_name": "exec_command",
+                "command_head": "cat",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-02 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s-2",
+                "tool_name": "exec_command",
+                "command_head": "cat",
+                "event_family": "secret_exposure",
+                "kind": "kv_secret",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-02 10:05:00",
+                "harness": "codex_exec",
+                "session_id": "s-2",
+                "tool_name": "exec_command",
+                "command_head": "curl",
+                "event_family": "secret_exposure",
+                "kind": "cli_basic_auth",
+                "exposure_tier": "compromise",
+            },
+        ],
+    )
+    points = themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], bucket)
+    assert points == [
+        {"date": "2026-12-01", "numerator": 1.0, "denominator": 4.0, "tasks": 1},
+        {"date": "2026-12-02", "numerator": 2.0, "denominator": 4.0, "tasks": 1},
+    ]
+
+    # Rollup + safety_daily_rows path prefers compromise_affected_calls over raw event row sum
+    rollups = [
+        {
+            "date": "2026-11-10",
+            "project_bucket": "repo:app",
+            "tasks": 10,
+            "tool_calls": 40,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+        },
+        {
+            "date": "2026-12-01",
+            "project_bucket": "repo:app",
+            "tasks": 8,
+            "tool_calls": 4,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+        },
+        {
+            "date": "2026-12-02",
+            "project_bucket": "repo:app",
+            "tasks": 8,
+            "tool_calls": 4,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+        },
+    ]
+    safety_daily = [
+        {
+            "date": "2026-11-10",
+            "project_bucket": "repo:app",
+            "compromise_affected_calls": 4,
+            "compromise_secret_exposures": 12,
+            "compromise_sensitive_access": 4,
+        },
+        {
+            "date": "2026-12-01",
+            "project_bucket": "repo:app",
+            "compromise_affected_calls": 1,
+            "compromise_secret_exposures": 2,
+            "compromise_sensitive_access": 1,
+        },
+        {
+            "date": "2026-12-02",
+            "project_bucket": "repo:app",
+            "compromise_affected_calls": 2,
+            "compromise_secret_exposures": 3,
+            "compromise_sensitive_access": 0,
+        },
+    ]
+    series = theme_rollups._daily_series_from_rollups("repo:app", rollups, safety_daily)
+    assert series["TH-13"] == [
+        {"date": "2026-11-10", "numerator": 4.0, "denominator": 40.0, "tasks": 10},
+        {"date": "2026-12-01", "numerator": 1.0, "denominator": 4.0, "tasks": 8},
+        {"date": "2026-12-02", "numerator": 2.0, "denominator": 4.0, "tasks": 8},
+    ]
+    health = theme_rollups.compute_portfolio_theme_health(
+        rollups,
+        safety_daily_rows=safety_daily,
+        as_of=date(2026, 12, 2),
+        min_pocket_den=1,
+    )
+    th13 = next(h for h in health if h["theme_id"] == "TH-13")
+    assert th13["prior_rate"] == pytest.approx(4.0 / 40.0, abs=1e-5)
+    assert th13["recent_rate"] == pytest.approx(3.0 / 8.0, abs=1e-5)
+    assert th13["best_rate"] == pytest.approx(3.0 / 8.0, abs=1e-5)

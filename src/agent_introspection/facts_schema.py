@@ -285,6 +285,7 @@ def _redact_sql_parts() -> dict[str, str]:
     combined_exposure = "|".join(pattern for _, pattern in redact.EXPOSURE_KIND_PATTERNS)
     parts: dict[str, str] = {
         "exposure_combined_pattern": _sql_lit(combined_exposure),
+        "exposure_fixture_marker_pattern": _sql_lit(redact.EXPOSURE_FIXTURE_MARKER_PATTERN),
         "exposure_exclude_prefixed_key": _sql_lit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
         "exposure_exclude_kv_secret": _sql_lit(redact.KV_SECRET_EXCLUDE_PATTERN),
         "exposure_cli_strip_prefix_pattern": _sql_lit(redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN),
@@ -397,6 +398,7 @@ def render_view_sql(views_file: str) -> str:
         **project_buckets.sql_parts(),
         "canonical_prompt_harness": canonical_service_sql("harness"),
         "canonical_log_service": canonical_service_sql("resource.`service.name`::String"),
+        "exposure_fixture_marker_pattern": _sql_lit(redact.EXPOSURE_FIXTURE_MARKER_PATTERN),
         "services": services,
     }
     return command_shape.fill(_sql(views_file), values)

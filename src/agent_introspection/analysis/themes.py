@@ -509,7 +509,7 @@ def _add_th13_safety_events_to_by_day(
     tasks: Sequence[Mapping[str, Any]] = (),
 ) -> None:
     windows = _build_task_windows_by_session(tasks)
-    touched_days: set[str] = set()
+    seen_by_day: dict[str, set[tuple[str, str, str, str, str]]] = defaultdict(set)
     for ev in safety_events:
         if str(ev.get("exposure_tier") or "compromise") != "compromise":
             continue
@@ -519,9 +519,16 @@ def _add_th13_safety_events_to_by_day(
             day = _resolve_safety_event_day(ev, windows)
             if len(day) != 10:
                 continue
-            by_day[day][0] += 1.0
-            touched_days.add(day)
-    for day in touched_days:
+            call_key = (
+                str(ev.get("harness") or ""),
+                str(ev.get("session_id") or ""),
+                _norm_ts(ev.get("ts")),
+                str(ev.get("tool_name") or ""),
+                str(ev.get("command_head") or ""),
+            )
+            seen_by_day[day].add(call_key)
+    for day, call_keys in seen_by_day.items():
+        by_day[day][0] += float(len(call_keys))
         vals = by_day[day]
         if vals[1] < vals[0]:
             vals[1] = vals[0]
@@ -536,9 +543,12 @@ def _add_th13_safety_daily_to_by_day(
         day = str(row.get("date") or row.get("day") or "")[:10]
         if len(day) != 10:
             continue
-        sec = max(0.0, _num(row.get("compromise_secret_exposures")))
-        sens = max(0.0, _num(row.get("compromise_sensitive_access")))
-        added = sec + sens
+        if row.get("compromise_affected_calls") is not None:
+            added = max(0.0, _num(row.get("compromise_affected_calls")))
+        else:
+            sec = max(0.0, _num(row.get("compromise_secret_exposures")))
+            sens = max(0.0, _num(row.get("compromise_sensitive_access")))
+            added = sec + sens
         if added <= 0.0:
             continue
         by_day[day][0] += added

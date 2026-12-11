@@ -603,6 +603,11 @@ WITH resolved AS (
             toDateTime64(s.ts, 9, 'UTC')
         ) AS effective_ts,
         if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
+        toString(s.harness) AS harness,
+        s.session_id AS session_id,
+        s.ts AS event_ts,
+        toString(s.tool_name) AS tool_name,
+        toString(s.command_head) AS command_head,
         s.exposure_tier AS exposure_tier,
         s.event_family AS event_family,
         s.kind AS kind
@@ -620,6 +625,17 @@ WITH resolved AS (
 SELECT
     toString(toDate(effective_ts, 'UTC')) AS date,
     project_bucket,
+    toUInt64(
+        uniqExactIf(
+            tuple(harness, session_id, event_ts, tool_name, command_head),
+            (exposure_tier = 'compromise' AND event_family = 'secret_exposure')
+            OR (
+                exposure_tier = 'compromise'
+                AND event_family = 'sensitive_access'
+                AND kind != 'gate_bypass'
+            )
+        )
+    ) AS compromise_affected_calls,
     toUInt64(
         countIf(exposure_tier = 'compromise' AND event_family = 'secret_exposure')
     ) AS compromise_secret_exposures,
@@ -670,7 +686,8 @@ def _theme_safety_daily(
         if len(day) != 10:
             continue
         if (
-            "compromise_secret_exposures" not in row
+            "compromise_affected_calls" not in row
+            and "compromise_secret_exposures" not in row
             and "compromise_sensitive_access" not in row
             and "fixture_warnings" not in row
         ):
