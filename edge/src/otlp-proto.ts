@@ -95,6 +95,55 @@ export interface ProtoExportTracesRequest {
   unknown: RawField[];
 }
 
+export interface ProtoScope {
+  attributes: ProtoKeyValue[];
+  unknown: RawField[];
+}
+
+export interface ProtoExemplar {
+  filteredAttributes: ProtoKeyValue[];
+  unknown: RawField[];
+}
+
+export interface ProtoMetricDataPoint {
+  attrField: number;
+  exemplarField: number;
+  attributes: ProtoKeyValue[];
+  exemplars: ProtoExemplar[];
+  unknown: RawField[];
+}
+
+export interface ProtoMetricData {
+  fieldNumber: number;
+  dataPoints: ProtoMetricDataPoint[];
+  unknown: RawField[];
+}
+
+export interface ProtoMetric {
+  name?: string;
+  description?: string;
+  data?: ProtoMetricData;
+  metadata: ProtoKeyValue[];
+  unknown: RawField[];
+}
+
+export interface ProtoScopeMetrics {
+  scope?: ProtoScope;
+  metrics: ProtoMetric[];
+  unknown: RawField[];
+}
+
+export interface ProtoResourceMetrics {
+  resource?: ProtoResource;
+  scopeMetrics: ProtoScopeMetrics[];
+  unknown: RawField[];
+}
+
+export interface ProtoExportMetricsRequest {
+  resourceMetrics: ProtoResourceMetrics[];
+  unknown: RawField[];
+}
+
 class WireReader {
   private readonly buf: Buffer;
   pos = 0;
@@ -659,6 +708,274 @@ export function encodeExportTracesRequest(
     }
     rsParts.push(...encodeRawFields(rs.unknown));
     parts.push(encodeLenField(1, Buffer.concat(rsParts)));
+  }
+  parts.push(...encodeRawFields(req.unknown));
+  return Buffer.concat(parts);
+}
+
+const METRIC_DATA_SPECS: Readonly<
+  Record<number, { attrField: number; exemplarField: number }>
+> = {
+  5: { attrField: 7, exemplarField: 5 }, // Gauge -> NumberDataPoint
+  7: { attrField: 7, exemplarField: 5 }, // Sum -> NumberDataPoint
+  9: { attrField: 9, exemplarField: 8 }, // Histogram -> HistogramDataPoint
+  10: { attrField: 1, exemplarField: 11 }, // ExponentialHistogram -> ExponentialHistogramDataPoint
+  11: { attrField: 7, exemplarField: 0 }, // Summary -> SummaryDataPoint
+};
+
+function decodeScope(buf: Buffer): ProtoScope {
+  const r = new WireReader(buf);
+  const scope: ProtoScope = { attributes: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 3 && wireType === WIRE_LEN) {
+      scope.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else {
+      scope.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return scope;
+}
+
+function encodeScope(scope: ProtoScope): Buffer {
+  return Buffer.concat([
+    ...encodeRawFields(scope.unknown),
+    ...scope.attributes.map((kv) => encodeLenField(3, encodeKeyValue(kv))),
+  ]);
+}
+
+function decodeExemplar(buf: Buffer): ProtoExemplar {
+  const r = new WireReader(buf);
+  const ex: ProtoExemplar = { filteredAttributes: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 7 && wireType === WIRE_LEN) {
+      ex.filteredAttributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else {
+      ex.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return ex;
+}
+
+function encodeExemplar(ex: ProtoExemplar): Buffer {
+  return Buffer.concat([
+    ...encodeRawFields(ex.unknown),
+    ...ex.filteredAttributes.map((kv) => encodeLenField(7, encodeKeyValue(kv))),
+  ]);
+}
+
+function decodeMetricDataPoint(
+  buf: Buffer,
+  attrField: number,
+  exemplarField: number,
+): ProtoMetricDataPoint {
+  const r = new WireReader(buf);
+  const dp: ProtoMetricDataPoint = {
+    attrField,
+    exemplarField,
+    attributes: [],
+    exemplars: [],
+    unknown: [],
+  };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === attrField && wireType === WIRE_LEN) {
+      dp.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else if (
+      exemplarField > 0 &&
+      fieldNumber === exemplarField &&
+      wireType === WIRE_LEN
+    ) {
+      dp.exemplars.push(decodeExemplar(r.readLengthDelimited()));
+    } else {
+      dp.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return dp;
+}
+
+function encodeMetricDataPoint(dp: ProtoMetricDataPoint): Buffer {
+  const parts: Buffer[] = [
+    ...encodeRawFields(dp.unknown),
+    ...dp.attributes.map((kv) =>
+      encodeLenField(dp.attrField, encodeKeyValue(kv)),
+    ),
+  ];
+  if (dp.exemplarField > 0) {
+    for (const ex of dp.exemplars) {
+      parts.push(encodeLenField(dp.exemplarField, encodeExemplar(ex)));
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+function decodeMetricData(fieldNumber: number, buf: Buffer): ProtoMetricData {
+  const spec = METRIC_DATA_SPECS[fieldNumber]!;
+  const r = new WireReader(buf);
+  const data: ProtoMetricData = { fieldNumber, dataPoints: [], unknown: [] };
+  while (!r.eof()) {
+    const tag = r.readTag();
+    if (tag.fieldNumber === 1 && tag.wireType === WIRE_LEN) {
+      data.dataPoints.push(
+        decodeMetricDataPoint(
+          r.readLengthDelimited(),
+          spec.attrField,
+          spec.exemplarField,
+        ),
+      );
+    } else {
+      data.unknown.push({
+        fieldNumber: tag.fieldNumber,
+        wireType: tag.wireType,
+        raw: r.readRawValue(tag.wireType),
+      });
+    }
+  }
+  return data;
+}
+
+function encodeMetricData(data: ProtoMetricData): Buffer {
+  return Buffer.concat([
+    ...encodeRawFields(data.unknown),
+    ...data.dataPoints.map((dp) =>
+      encodeLenField(1, encodeMetricDataPoint(dp)),
+    ),
+  ]);
+}
+
+function decodeMetric(buf: Buffer): ProtoMetric {
+  const r = new WireReader(buf);
+  const metric: ProtoMetric = { metadata: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      metric.name = r.readLengthDelimited().toString("utf8");
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      metric.description = r.readLengthDelimited().toString("utf8");
+    } else if (fieldNumber === 12 && wireType === WIRE_LEN) {
+      metric.metadata.push(decodeKeyValue(r.readLengthDelimited()));
+    } else if (fieldNumber in METRIC_DATA_SPECS && wireType === WIRE_LEN) {
+      metric.data = decodeMetricData(fieldNumber, r.readLengthDelimited());
+    } else {
+      metric.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return metric;
+}
+
+function encodeMetric(metric: ProtoMetric): Buffer {
+  const parts: Buffer[] = [...encodeRawFields(metric.unknown)];
+  if (metric.name !== undefined) parts.push(encodeStringField(1, metric.name));
+  if (metric.description !== undefined) {
+    parts.push(encodeStringField(2, metric.description));
+  }
+  if (metric.data) {
+    parts.push(
+      encodeLenField(metric.data.fieldNumber, encodeMetricData(metric.data)),
+    );
+  }
+  for (const kv of metric.metadata) {
+    parts.push(encodeLenField(12, encodeKeyValue(kv)));
+  }
+  return Buffer.concat(parts);
+}
+
+function decodeScopeMetrics(buf: Buffer): ProtoScopeMetrics {
+  const r = new WireReader(buf);
+  const sm: ProtoScopeMetrics = { metrics: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      sm.scope = decodeScope(r.readLengthDelimited());
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      sm.metrics.push(decodeMetric(r.readLengthDelimited()));
+    } else {
+      sm.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return sm;
+}
+
+function decodeResourceMetrics(buf: Buffer): ProtoResourceMetrics {
+  const r = new WireReader(buf);
+  const rm: ProtoResourceMetrics = { scopeMetrics: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      rm.resource = decodeResource(r.readLengthDelimited());
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      rm.scopeMetrics.push(decodeScopeMetrics(r.readLengthDelimited()));
+    } else {
+      rm.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return rm;
+}
+
+export function decodeExportMetricsRequest(
+  buf: Buffer,
+): ProtoExportMetricsRequest {
+  const r = new WireReader(buf);
+  const req: ProtoExportMetricsRequest = { resourceMetrics: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      req.resourceMetrics.push(decodeResourceMetrics(r.readLengthDelimited()));
+    } else {
+      req.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return req;
+}
+
+export function encodeExportMetricsRequest(
+  req: ProtoExportMetricsRequest,
+): Buffer {
+  const parts: Buffer[] = [];
+  for (const rm of req.resourceMetrics) {
+    const rmParts: Buffer[] = [];
+    if (rm.resource) {
+      rmParts.push(encodeLenField(1, encodeResource(rm.resource)));
+    }
+    for (const sm of rm.scopeMetrics) {
+      const smParts: Buffer[] = [...encodeRawFields(sm.unknown)];
+      if (sm.scope) smParts.push(encodeLenField(1, encodeScope(sm.scope)));
+      for (const m of sm.metrics) {
+        smParts.push(encodeLenField(2, encodeMetric(m)));
+      }
+      rmParts.push(encodeLenField(2, Buffer.concat(smParts)));
+    }
+    rmParts.push(...encodeRawFields(rm.unknown));
+    parts.push(encodeLenField(1, Buffer.concat(rmParts)));
   }
   parts.push(...encodeRawFields(req.unknown));
   return Buffer.concat(parts);

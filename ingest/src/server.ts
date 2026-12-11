@@ -31,6 +31,7 @@ import {
   buildCanonicalV1Otlp,
   processEdgeIngestBatch,
   processIncomingOtlpLogs,
+  processIncomingOtlpMetrics,
   processIncomingOtlpTraces,
 } from "./enrich";
 
@@ -391,6 +392,17 @@ async function handleOtlpRoute(params: {
       canonical = processed.canonicalEvents;
       params.counters.fieldsScrubbed += processed.scrubbedCount;
       recordDrift(params.recentDrift, processed.driftWarnings, params.counters);
+    } else if (params.signal === "metrics") {
+      const processed = processIncomingOtlpMetrics(
+        params.body,
+        params.contentType,
+        {
+          hostId: params.headerHost,
+          promptExport: params.config.promptExport,
+        },
+      );
+      outBody = processed.body;
+      params.counters.fieldsScrubbed += processed.scrubbedCount;
     }
   } catch {
     params.counters.eventsQuarantined += 1;

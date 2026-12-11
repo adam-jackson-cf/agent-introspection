@@ -30,6 +30,8 @@ import {
 import {
   scrubOtlpLogsJson,
   scrubOtlpLogsProtobuf,
+  scrubOtlpMetricsJson,
+  scrubOtlpMetricsProtobuf,
   scrubOtlpTracesJson,
   scrubOtlpTracesProtobuf,
 } from "../../edge/src/otlp-scrub";
@@ -454,7 +456,12 @@ function handleBufferedOtlpItem(
     item.payload["content_type"] ?? "application/json",
   );
   if (item.kind === "otlp_metrics") {
-    acc.result.otlpMetricsPayloads.push({ body: raw, contentType });
+    const processed = processIncomingOtlpMetrics(raw, contentType, {
+      hostId: itemHost,
+      promptExport: acc.promptExport,
+    });
+    acc.result.otlpMetricsPayloads.push({ body: processed.body, contentType });
+    acc.result.scrubbedCount += processed.scrubbedCount;
     return;
   }
   if (item.kind === "otlp_traces") {
@@ -1089,6 +1096,24 @@ export function processIncomingOtlpTraces(
     body: scrubbed.body,
     canonicalEvents: extracted.canonicalEvents,
     driftWarnings: extracted.driftWarnings,
+    scrubbedCount: scrubbed.stats.fieldsStripped,
+  };
+}
+
+export function processIncomingOtlpMetrics(
+  payload: Buffer,
+  contentType: string,
+  options: { hostId: string; promptExport: boolean },
+): {
+  body: Buffer;
+  scrubbedCount: number;
+} {
+  const isProto = contentType.toLowerCase().includes("protobuf");
+  const scrubbed = isProto
+    ? scrubOtlpMetricsProtobuf(payload, options)
+    : scrubOtlpMetricsJson(payload, options);
+  return {
+    body: scrubbed.body,
     scrubbedCount: scrubbed.stats.fieldsStripped,
   };
 }
