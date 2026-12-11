@@ -582,8 +582,9 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         "bucket_count": len(packets),
         "packets": packets,
     }
-    if safety_daily_caveats:
-        result["data_caveats"] = [dict(c) for c in safety_daily_caveats]
+    top_caveats = [*safety_caveats, *safety_daily_caveats]
+    if top_caveats:
+        result["data_caveats"] = [dict(c) for c in top_caveats]
     if portfolio:
         all_rollup_rows = [
             row

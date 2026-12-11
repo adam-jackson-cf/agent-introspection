@@ -169,8 +169,6 @@ const CLI_LONG_NON_DEST_FLAGS = [
   "cacert",
   "cert",
   "key",
-  "resolve",
-  "connect-to",
   "interface",
   "unix-socket",
 ]
@@ -186,7 +184,7 @@ const CLI_BASIC_AUTH_BOOL_FLAG_RE = /^(?:-[A-Za-z0-9]+|--[A-Za-z0-9-]*)$/;
 const CLI_BASIC_AUTH_LOOPBACK_DEST_RE =
   /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|\?|#|$)/i;
 const CLI_BASIC_AUTH_PROXY_USER_RE =
-  /(?:^|[\s"'])(?:-U|--[pP][rR][oO][xX][yY]-[uU][sS][eE][rR](?:\s|=|["']|$))/;
+  /(?:^|[\s"'])(?:-U|--(?:[pP][rR][oO][xX][yY]-[uU][sS][eE][rR]|[rR][eE][sS][oO][lL][vV][eE]|[cC][oO][nN][nN][eE][cC][tT]-[tT][oO])(?:\s|=|["']|$))/;
 const CMD_SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||[;&|\n])\s*/;
 
 const PEM_REDACT_RE =
