@@ -143,11 +143,16 @@ function upsertAttr(
 
 function ensureHostResource(
   resource: ProtoResource | undefined,
-  hostId: string,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
 ): ProtoResource {
   const res: ProtoResource = resource ?? { attributes: [], unknown: [] };
-  if (hostId && !getAttr(res.attributes, "host.name")) {
-    res.attributes.push({ key: "host.name", value: { stringValue: hostId } });
+  res.attributes = scrubAttributes(res.attributes, options.promptExport, stats);
+  if (options.hostId && !getAttr(res.attributes, "host.name")) {
+    res.attributes.push({
+      key: "host.name",
+      value: { stringValue: options.hostId },
+    });
   }
   return res;
 }
@@ -427,7 +432,7 @@ export function scrubOtlpLogsProtobuf(
     exposuresTagged: 0,
   };
   for (const rl of req.resourceLogs) {
-    rl.resource = ensureHostResource(rl.resource, options.hostId);
+    rl.resource = ensureHostResource(rl.resource, options, stats);
     for (const sl of rl.scopeLogs) {
       for (const lr of sl.logRecords) {
         scrubLogRecord(lr, options, stats);
@@ -448,7 +453,7 @@ export function scrubOtlpTracesProtobuf(
     exposuresTagged: 0,
   };
   for (const rs of req.resourceSpans) {
-    rs.resource = ensureHostResource(rs.resource, options.hostId);
+    rs.resource = ensureHostResource(rs.resource, options, stats);
     for (const ss of rs.scopeSpans) {
       for (const sp of ss.spans) {
         scrubSpan(sp, options, stats);
@@ -473,13 +478,18 @@ function jsonAttrsToProto(raw: unknown): ProtoKeyValue[] {
 
 function ensureJsonHost(
   resource: Record<string, unknown>,
-  hostId: string,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
 ): void {
-  const attrs = jsonAttrsToProto(resource["attributes"]);
-  if (hostId && !getAttr(attrs, "host.name")) {
-    attrs.push({ key: "host.name", value: { stringValue: hostId } });
-    resource["attributes"] = attrs;
+  const attrs = scrubAttributes(
+    jsonAttrsToProto(resource["attributes"]),
+    options.promptExport,
+    stats,
+  );
+  if (options.hostId && !getAttr(attrs, "host.name")) {
+    attrs.push({ key: "host.name", value: { stringValue: options.hostId } });
   }
+  resource["attributes"] = attrs;
 }
 
 function asObjectList(value: unknown): Array<Record<string, unknown>> {
@@ -534,7 +544,7 @@ export function scrubOtlpLogsJson(
     exposuresTagged: 0,
   };
   for (const rl of asObjectList(doc["resourceLogs"])) {
-    ensureJsonHost(getOrCreateResource(rl), options.hostId);
+    ensureJsonHost(getOrCreateResource(rl), options, stats);
     for (const sl of asObjectList(rl["scopeLogs"])) {
       for (const lr of asObjectList(sl["logRecords"])) {
         scrubJsonLogItem(lr, options, stats);
@@ -586,7 +596,7 @@ export function scrubOtlpTracesJson(
     exposuresTagged: 0,
   };
   for (const rs of asObjectList(doc["resourceSpans"])) {
-    ensureJsonHost(getOrCreateResource(rs), options.hostId);
+    ensureJsonHost(getOrCreateResource(rs), options, stats);
     for (const ss of asObjectList(rs["scopeSpans"])) {
       for (const sp of asObjectList(ss["spans"])) {
         scrubJsonSpanItem(sp, options, stats);

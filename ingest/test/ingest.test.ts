@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { httpGet, httpPost } from "../../edge/src/http-client";
 import { startEdgeProxy } from "../../edge/src/proxy";
 import {
@@ -379,6 +379,250 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await proxy.close();
       await ingest.close();
       await signoz.close();
+    }
+  });
+
+  test("enforces central prompt-export on omp_prompt, preserves Codex timestamps, and enriches direct_otlp", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const cfg = makeEdgeConfig(dir, ingest.url, { promptExport: true });
+      writeSpoolItem(cfg, "omp_prompt", {
+        otlpBody: {
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  { key: "service.name", value: { stringValue: "oh-my-pi" } },
+                ],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      body: { stringValue: "MUST_STRIP_CENTRAL_PROMPT" },
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "user_prompt" },
+                        },
+                        {
+                          key: "prompt",
+                          value: { stringValue: "MUST_STRIP_CENTRAL_PROMPT" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await flushSpool(cfg);
+      const joined = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(joined).not.toContain("MUST_STRIP_CENTRAL_PROMPT");
+
+      const historicNs = "1577934245000000000";
+      const jsonResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_exec" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        timeUnixNano: historicNs,
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.tool_result" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "hist-json" },
+                          },
+                          { key: "tool_name", value: { stringValue: "shell" } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(jsonResp.status).toBe(200);
+      const nsBuf = Buffer.alloc(8);
+      nsBuf.writeBigUInt64LE(BigInt(historicNs));
+      const protoResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: encodeExportLogsRequest({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  { key: "service.name", value: { stringValue: "codex_exec" } },
+                ],
+                unknown: [],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "codex.tool_result" },
+                        },
+                        {
+                          key: "conversation.id",
+                          value: { stringValue: "hist-proto" },
+                        },
+                        { key: "tool_name", value: { stringValue: "shell" } },
+                      ],
+                      unknown: [{ fieldNumber: 1, wireType: 1, raw: nsBuf }],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        }),
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(protoResp.status).toBe(200);
+      const allCanonical = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(allCanonical).toContain("2020-01-02T03:04:05.000Z");
+
+      const directDir = makeTempDir();
+      const directCfg = makeEdgeConfig(directDir, signoz.url, {
+        mode: "direct_otlp",
+      });
+      const rec = normalizeClaudeHook(
+        "PreToolUse",
+        {
+          session_id: "direct-sess-1",
+          tool_use_id: "tu-direct-1",
+          tool_name: "Bash",
+          tool_input: { command: "git commit --no-verify -m 'wip'" },
+        },
+        directCfg,
+      )[0]!;
+      writeSpoolItem(directCfg, "hook_event", rec);
+      await flushSpool(directCfg);
+      const rawDirect = signoz.captured.at(-1)!.body;
+      const directBody = (
+        rawDirect[0] === 0x1f && rawDirect[1] === 0x8b
+          ? gunzipSync(rawDirect)
+          : rawDirect
+      ).toString("utf8");
+      expect(directBody).toContain('\\"command_head\\":\\"git\\"');
+      expect(directBody).toContain('\\"gate_bypass\\":1');
+      expect(directBody).not.toContain("command_preview");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("propagates 502 when canonical forwarding fails after legacy succeeds", async () => {
+    let callCount = 0;
+    const flakyIngest = await startIngestServer(
+      {
+        listen: "127.0.0.1:0",
+        signozCollectorUrl: "http://127.0.0.1:9",
+        authTokens: [],
+        promptExport: false,
+        emitCanonicalV1: true,
+        upstreamTimeoutMs: 3000,
+      },
+      {
+        poster: async () => {
+          callCount += 1;
+          return {
+            status: callCount === 1 ? 200 : 503,
+            headers: {},
+            body: Buffer.from(""),
+          };
+        },
+      },
+    );
+    try {
+      const resp = await httpPost({
+        url: `${flakyIngest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_exec" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.tool_result" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "flaky-1" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(resp.status).toBe(502);
+      expect(callCount).toBe(2);
+    } finally {
+      await flakyIngest.close();
     }
   });
 });

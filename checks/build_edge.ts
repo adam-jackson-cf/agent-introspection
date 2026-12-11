@@ -11,8 +11,15 @@
  */
 
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, relative, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const IMPORT_RE =
@@ -21,6 +28,7 @@ const IMPORT_RE =
 interface BundleTarget {
   name: string;
   entry: string;
+  sourceDirs: readonly string[];
   distDir: string;
   distFile: string;
   shaFile: string;
@@ -31,6 +39,10 @@ const TARGETS: readonly BundleTarget[] = [
   {
     name: "edge.mjs",
     entry: join(REPO_ROOT, "edge", "src", "cli.ts"),
+    sourceDirs: [
+      join(REPO_ROOT, "edge", "src"),
+      join(REPO_ROOT, "ingest", "src", "command-shape.ts"),
+    ],
     distDir: join(REPO_ROOT, "edge", "dist"),
     distFile: join(REPO_ROOT, "edge", "dist", "edge.mjs"),
     shaFile: join(REPO_ROOT, "edge", "dist", "edge.mjs.sha256"),
@@ -45,6 +57,10 @@ const TARGETS: readonly BundleTarget[] = [
   {
     name: "ingest.mjs",
     entry: join(REPO_ROOT, "ingest", "src", "server.ts"),
+    sourceDirs: [
+      join(REPO_ROOT, "edge", "src"),
+      join(REPO_ROOT, "ingest", "src"),
+    ],
     distDir: join(REPO_ROOT, "ingest", "dist"),
     distFile: join(REPO_ROOT, "ingest", "dist", "ingest.mjs"),
     shaFile: join(REPO_ROOT, "ingest", "dist", "ingest.mjs.sha256"),
@@ -57,6 +73,33 @@ const TARGETS: readonly BundleTarget[] = [
     ),
   },
 ];
+
+function collectSourceFiles(roots: readonly string[]): string[] {
+  const files: string[] = [];
+  const walk = (p: string): void => {
+    const st = statSync(p);
+    if (st.isFile()) {
+      if (p.endsWith(".ts")) files.push(p);
+      return;
+    }
+    for (const entry of readdirSync(p).toSorted()) {
+      walk(join(p, entry));
+    }
+  };
+  for (const root of roots) walk(root);
+  return [...new Set(files)].toSorted();
+}
+
+function computeSourceSha256(roots: readonly string[]): string {
+  const hash = createHash("sha256");
+  for (const file of collectSourceFiles(roots)) {
+    hash.update(relative(REPO_ROOT, file), "utf8");
+    hash.update("\0", "utf8");
+    hash.update(readFileSync(file));
+    hash.update("\0", "utf8");
+  }
+  return hash.digest("hex");
+}
 
 function verifyZeroExternalImports(name: string, content: string): void {
   for (const match of content.matchAll(IMPORT_RE)) {
@@ -85,15 +128,20 @@ async function buildTarget(
   const output = result.outputs[0];
   if (!output) throw new Error(`${target.name} produced no output`);
   const raw = await output.text();
-  const content = raw.startsWith("#!") ? raw : `#!/usr/bin/env node\n${raw}`;
+  const sourceSha = computeSourceSha256(target.sourceDirs);
+  const stamp = `// SOURCE_SHA256=${sourceSha}`;
+  const body = raw.startsWith("#!") ? raw.replace(/^#![^\n]*\n/, "") : raw;
+  const content = `#!/usr/bin/env node\n${stamp}\n${body}`;
   verifyZeroExternalImports(target.name, content);
 
   const sha256 = createHash("sha256").update(content, "utf8").digest("hex");
   const bytes = Buffer.byteLength(content, "utf8");
   if (checkOnly) {
-    if (readFileSync(target.packagedFile, "utf8") !== content) {
+    const packaged = readFileSync(target.packagedFile, "utf8");
+    verifyZeroExternalImports(target.name, packaged);
+    if (!packaged.includes(stamp)) {
       throw new Error(
-        `packaged ${target.name} is out of date; run \`bun checks/build_edge.ts\``,
+        `packaged ${target.name} is out of date (${stamp} missing); run \`bun checks/build_edge.ts\``,
       );
     }
     return { name: target.name, bytes, sha256 };
