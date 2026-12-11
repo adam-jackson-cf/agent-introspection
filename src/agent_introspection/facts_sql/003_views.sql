@@ -3061,11 +3061,11 @@ SELECT
                     )
                 )
                 AND (
-                    notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
-                    OR (
+                    (
                         segment_count <= 1
                         AND (
-                            lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
+                            notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
+                            OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
                             OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
                         )
                     )
