@@ -730,6 +730,15 @@ export interface AgySpanInput {
   attrs: Record<string, string | number | boolean>;
 }
 
+function mapAgyStepOutcome(
+  stepStatus: string,
+): "succeeded" | "failed" | "cancelled" {
+  const upper = stepStatus.toUpperCase();
+  if (upper === "CANCELED" || upper === "CANCELLED") return "cancelled";
+  if (upper === "ERROR" || upper === "FAILED") return "failed";
+  return "succeeded";
+}
+
 export const agyAdapter: HarnessAdapter<AgySpanInput> = {
   harness: "antigravity-cli",
   normalize(input, ctx): AdapterResult {
@@ -763,6 +772,8 @@ export const agyAdapter: HarnessAdapter<AgySpanInput> = {
       };
     }
     if (input.name === "chat") {
+      const stepStatus = str(a["agy.step_status"]);
+      const outcome = mapAgyStepOutcome(stepStatus);
       return {
         events: [
           {
@@ -781,11 +792,8 @@ export const agyAdapter: HarnessAdapter<AgySpanInput> = {
             ttft_ms: NOT_SUPPORTED,
             duration_ms: input.durationMs,
             attempt: 1,
-            outcome:
-              str(a["agy.step_status"]).toUpperCase() === "ERROR"
-                ? "failed"
-                : "succeeded",
-            error_class: str(a["agy.step_status"]),
+            outcome,
+            error_class: outcome === "succeeded" ? "" : stepStatus,
             stream_disconnected: NOT_SUPPORTED,
           },
         ],

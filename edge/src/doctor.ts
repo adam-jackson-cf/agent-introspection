@@ -6,6 +6,7 @@
 
 import { existsSync } from "node:fs";
 import * as http from "node:http";
+import { gunzipSync } from "node:zlib";
 import { EDGE_INGEST_SCHEMA } from "./canonical";
 import {
   assertLoopbackListen,
@@ -208,10 +209,26 @@ async function checkProxyLoop(config: EdgeConfig): Promise<DoctorCheck> {
   }
 }
 
+function decodeCapturedBody(buf: Buffer, encoding?: string): Buffer | null {
+  const isGzip =
+    (encoding ?? "").toLowerCase().includes("gzip") ||
+    (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b);
+  if (!isGzip) return buf;
+  try {
+    return gunzipSync(buf);
+  } catch {
+    return null;
+  }
+}
+
 export async function runLiveProxyCanary(
   proxyBaseUrl: string,
-  captureServer: { captured: Buffer[] },
+  captureServer: {
+    captured: Buffer[];
+    capturedEncodings?: string[];
+  },
 ): Promise<boolean> {
+  const beforeCount = captureServer.captured.length;
   const canarySecret = "ghp_LiveProxyCanarySecret1234567890";
   const body = Buffer.from(
     JSON.stringify({
@@ -259,9 +276,17 @@ export async function runLiveProxyCanary(
     contentType: "application/json",
     timeoutMs: 3000,
   });
-  return captureServer.captured.every(
-    (buf) => !buf.toString("utf8").includes(canarySecret),
-  );
+  if (captureServer.captured.length <= beforeCount) return false;
+  for (let i = beforeCount; i < captureServer.captured.length; i += 1) {
+    const decoded = decodeCapturedBody(
+      captureServer.captured[i]!,
+      captureServer.capturedEncodings?.[i],
+    );
+    if (!decoded || decoded.toString("utf8").includes(canarySecret)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function runDoctor(
@@ -301,14 +326,17 @@ export function createStubCollector(): Promise<{
   server: http.Server;
   url: string;
   captured: Buffer[];
+  capturedEncodings: string[];
   close(): Promise<void>;
 }> {
   const captured: Buffer[] = [];
+  const capturedEncodings: string[] = [];
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       captured.push(Buffer.concat(chunks));
+      capturedEncodings.push(String(req.headers["content-encoding"] ?? ""));
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end("{}");
     });
@@ -322,6 +350,7 @@ export function createStubCollector(): Promise<{
         server,
         url: `http://127.0.0.1:${port}`,
         captured,
+        capturedEncodings,
         close: () => new Promise<void>((done) => server.close(() => done())),
       });
     });

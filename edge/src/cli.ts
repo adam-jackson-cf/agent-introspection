@@ -29,7 +29,13 @@ import {
   emitOmpPromptDirect,
   normalizeOmpHook,
 } from "./adapters/omp";
-import { EDGE_VERSION, loadEdgeConfig, type EdgeConfig } from "./config";
+import {
+  EDGE_VERSION,
+  loadEdgeConfig,
+  redactCoreSecrets,
+  redactHomePaths,
+  type EdgeConfig,
+} from "./config";
 import { runDoctor } from "./doctor";
 import { startEdgeProxy } from "./proxy";
 import {
@@ -330,6 +336,17 @@ export async function main(
   }
 }
 
+function isPassiveCommand(argv: string[]): boolean {
+  const { positionals } = parseArgs(argv);
+  const cmd = positionals[0] ?? "";
+  return cmd === "hook" || cmd === "statusline";
+}
+
+function formatSafeCliError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return redactHomePaths(redactCoreSecrets(raw, true)).slice(0, 300);
+}
+
 const isDirectEntry =
   process.argv[1] !== undefined &&
   (process.argv[1].endsWith("edge.mjs") ||
@@ -337,7 +354,13 @@ const isDirectEntry =
     fileURLToPath(import.meta.url) === process.argv[1]);
 
 if (isDirectEntry) {
-  main().catch(() => {
-    process.exitCode = 0;
+  const cliArgv = process.argv.slice(2);
+  main(cliArgv).catch((err: unknown) => {
+    if (isPassiveCommand(cliArgv)) {
+      process.exitCode = 0;
+      return;
+    }
+    process.stderr.write(`edge error: ${formatSafeCliError(err)}\n`);
+    process.exitCode = 1;
   });
 }

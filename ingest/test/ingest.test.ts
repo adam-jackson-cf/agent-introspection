@@ -2501,4 +2501,213 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await proxyCollector.close();
     }
   });
+
+  test("rejects empty or comments-only ingest auth token files and blank env token sources", () => {
+    const dir = makeTempDir();
+    const emptyFile = `${dir}/empty-tokens`;
+    const commentsFile = `${dir}/comments-tokens`;
+    writeFileSync(emptyFile, "", "utf8");
+    writeFileSync(commentsFile, "# comment only\n   \n# another\n", "utf8");
+
+    expect(() => parseServerCli(["--auth-token-file", emptyFile], {})).toThrow(
+      "no valid tokens",
+    );
+    expect(() =>
+      parseServerCli(["--auth-token-file", commentsFile], {}),
+    ).toThrow("no valid tokens");
+    expect(() =>
+      parseServerCli([], { INTROSPECTION_INGEST_AUTH_TOKEN_FILE: emptyFile }),
+    ).toThrow("no valid tokens");
+    expect(() =>
+      parseServerCli([], { INTROSPECTION_INGEST_AUTH_TOKENS: " , #only " }),
+    ).toThrow("no valid tokens");
+    expect(parseServerCli([], {}).authTokens).toEqual([]);
+  });
+
+  test("maps AGY chat step statuses FAILED/ERROR to failed and CANCELED to cancelled", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const statuses = [
+      { step: "FAILED", expected: "failed" },
+      { step: "CANCELED", expected: "cancelled" },
+      { step: "ERROR", expected: "failed" },
+      { step: "DONE", expected: "succeeded" },
+    ];
+    try {
+      const resp = await httpPost({
+        url: `${ingest.url}/v1/ingest`,
+        body: Buffer.from(
+          JSON.stringify({
+            schema: "agent-introspection.edge-ingest/1",
+            host_id: "agy-host",
+            edge_version: "0.1.0",
+            items: statuses.map((s, idx) => ({
+              schema: "agent-introspection.edge-ingest/1",
+              id: `agy-status-${idx}`,
+              ts: "2026-12-11T16:40:00Z",
+              host_id: "agy-host",
+              kind: "agy_span",
+              payload: {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "antigravity-cli" },
+                    },
+                  ],
+                },
+                items: [
+                  {
+                    traceId: `0000000000000000000000000000000${idx + 1}`,
+                    spanId: `000000000000000${idx + 1}`,
+                    name: "chat",
+                    startTimeUnixNano: "1797007200000000000",
+                    endTimeUnixNano: "1797007201000000000",
+                    attributes: [
+                      {
+                        key: "gen_ai.conversation.id",
+                        value: { stringValue: `agy-sess-${s.step}` },
+                      },
+                      {
+                        key: "gen_ai.request.model",
+                        value: { stringValue: "gemini-3-pro" },
+                      },
+                      {
+                        key: "gen_ai.response.model",
+                        value: { stringValue: "gemini-3-pro" },
+                      },
+                      {
+                        key: "gen_ai.usage.input_tokens",
+                        value: { intValue: "100" },
+                      },
+                      {
+                        key: "gen_ai.usage.output_tokens",
+                        value: { intValue: "20" },
+                      },
+                      {
+                        key: "agy.step_status",
+                        value: { stringValue: s.step },
+                      },
+                    ],
+                  },
+                ],
+              },
+            })),
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(resp.status).toBe(200);
+      const canonical = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "llm_call",
+      );
+      for (const s of statuses) {
+        const rec = canonical.find(
+          (c) => c["session_id"] === `agy-sess-${s.step}`,
+        );
+        expect(rec).toBeDefined();
+        expect(rec?.["outcome"]).toBe(s.expected);
+        if (s.expected === "succeeded") {
+          expect(rec?.["error_class"]).toBe("");
+        } else {
+          expect(rec?.["error_class"]).toBe(s.step);
+        }
+      }
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("honors distinct proxy target_endpoint during ingest-mode spool replay", async () => {
+    const dir = makeTempDir();
+    const ingestCollector = await startMockSigNoz();
+    const proxyCollector = await startMockSigNoz();
+    const cfg = makeEdgeConfig(dir, ingestCollector.url, {
+      mode: "ingest",
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: proxyCollector.url,
+        producers: ["codex"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    writeSpoolItem(cfg, "hook_event", {
+      schema: "agent_introspection.hook_event.v1",
+      harness: "claude-code",
+      event_name: "PreToolUse",
+      session_id: "ingest-split-hook",
+      ts: "2026-12-11T16:40:00Z",
+    });
+    writeSpoolItem(cfg, "otlp_logs", {
+      content_type: "application/json",
+      target_endpoint: proxyCollector.url,
+      body_base64: Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  { key: "service.name", value: { stringValue: "codex-cli" } },
+                ],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        {
+                          key: "conversation.id",
+                          value: { stringValue: "ingest-split-proxy" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ).toString("base64"),
+    });
+    try {
+      await flushSpool(cfg);
+      const ingestText = ingestCollector.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      const proxyText = proxyCollector.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      expect(ingestText).toContain("ingest-split-hook");
+      expect(ingestText).not.toContain("ingest-split-proxy");
+      expect(proxyText).toContain("ingest-split-proxy");
+      expect(proxyText).not.toContain("ingest-split-hook");
+    } finally {
+      await ingestCollector.close();
+      await proxyCollector.close();
+    }
+  });
 });
