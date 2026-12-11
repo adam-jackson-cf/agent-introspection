@@ -4,6 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { commandShape, detectGateBypass } from "../../ingest/src/command-shape";
 import {
   buildExposureSnippet,
   detectExposureKinds,
@@ -180,6 +181,27 @@ export function extractTargets(
     if (distinct.length >= maxTargets) break;
   }
   return distinct;
+}
+
+export interface FullCommandMetadata {
+  head: string;
+  sub: string;
+  segments: number;
+  verification_kinds: string[];
+  gate_run: number;
+  gate_bypass: number;
+}
+
+export function extractFullCommandMeta(command: string): FullCommandMetadata {
+  const shape = commandShape(command);
+  return {
+    head: shape.head,
+    sub: shape.sub,
+    segments: shape.segments,
+    verification_kinds: shape.verification_kinds,
+    gate_run: shape.gate_run,
+    gate_bypass: detectGateBypass(command, shape.head),
+  };
 }
 
 export function scrubCommandPreview(

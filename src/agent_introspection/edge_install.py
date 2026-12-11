@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
@@ -248,14 +249,71 @@ def install_ingest_bundle(
     return {**bundle_res, "service": service}
 
 
+def _toml_scalar(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_scalar(v) for v in value) + "]"
+    return json.dumps(str(value))
+
+
+def _render_toml_table(prefix: str, table: Mapping[str, Any], out: list[str]) -> None:
+    scalars = [(k, v) for k, v in table.items() if not isinstance(v, Mapping)]
+    subtables = [(k, v) for k, v in table.items() if isinstance(v, Mapping)]
+    if prefix and (scalars or not subtables):
+        out.append(f"[{prefix}]")
+    for k, v in scalars:
+        out.append(f"{k} = {_toml_scalar(v)}")
+    if scalars and subtables:
+        out.append("")
+    for idx, (k, sub) in enumerate(subtables):
+        sub_prefix = f"{prefix}.{k}" if prefix else k
+        _render_toml_table(sub_prefix, sub, out)
+        if idx + 1 < len(subtables):
+            out.append("")
+
+
+def _merge_edge_toml(before: str, options: EdgeInstallOptions) -> str:
+    doc: dict[str, Any] = tomllib.loads(before) if before.strip() else {}
+    edge = doc.setdefault("edge", {})
+    if not isinstance(edge, dict):
+        edge = {}
+        doc["edge"] = edge
+    upstream = (options.proxy_upstream or options.endpoint).rstrip("/")
+    edge["endpoint"] = options.endpoint.rstrip("/")
+    edge["mode"] = options.mode
+    edge["prompt_export"] = options.prompt_export
+
+    proxy = edge.setdefault("otlp_proxy", {})
+    if not isinstance(proxy, dict):
+        proxy = {}
+        edge["otlp_proxy"] = proxy
+    proxy["enabled"] = options.proxy_enabled
+    proxy["listen"] = options.proxy_listen
+    proxy["upstream"] = upstream
+    proxy.setdefault("producers", ["codex", "claude-code", "oh-my-pi"])
+    proxy["prompt_export"] = options.prompt_export
+    proxy["fail_closed"] = True
+
+    lines: list[str] = []
+    _render_toml_table("", doc, lines)
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def write_edge_config(
     options: EdgeInstallOptions,
     *,
     config_path: Path | None = None,
 ) -> dict[str, Any]:
     target = config_path or (options.home / EDGE_CONFIG_REL_PATH)
-    content = render_edge_toml(options)
-    return _write_managed_file(target, content, 0o600, dry_run=options.dry_run)
+    if not target.is_file():
+        return _write_managed_file(
+            target, render_edge_toml(options), 0o600, dry_run=options.dry_run
+        )
+    merged = _merge_edge_toml(target.read_text("utf-8"), options)
+    return _write_managed_file(target, merged, 0o600, dry_run=options.dry_run)
 
 
 def wire_claude_edge_hooks(

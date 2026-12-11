@@ -6,6 +6,7 @@
 
 import { existsSync } from "node:fs";
 import * as http from "node:http";
+import { EDGE_INGEST_SCHEMA } from "./canonical";
 import {
   assertLoopbackListen,
   EDGE_VERSION,
@@ -66,42 +67,47 @@ async function checkUpstream(config: EdgeConfig): Promise<DoctorCheck> {
   const headers: Record<string, string> = {};
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const healthUrl =
-    config.mode === "ingest" ? `${base}/healthz` : `${base}/v1/logs`;
+  const probeUrl =
+    config.mode === "ingest" ? `${base}/v1/ingest` : `${base}/v1/logs`;
+  const probeBody =
+    config.mode === "ingest"
+      ? Buffer.from(
+          JSON.stringify({
+            schema: EDGE_INGEST_SCHEMA,
+            host_id: config.hostId,
+            edge_version: EDGE_VERSION,
+            items: [],
+          }),
+          "utf8",
+        )
+      : Buffer.from("{}", "utf8");
   try {
-    const resp =
-      config.mode === "ingest"
-        ? await httpGet(healthUrl, {
-            headers,
-            timeoutMs: Math.min(config.httpTimeoutMs, 3000),
-            tls: config.tls,
-          })
-        : await httpPost({
-            url: healthUrl,
-            body: Buffer.from("{}", "utf8"),
-            contentType: "application/json",
-            headers,
-            timeoutMs: Math.min(config.httpTimeoutMs, 3000),
-            tls: config.tls,
-          });
+    const resp = await httpPost({
+      url: probeUrl,
+      body: probeBody,
+      contentType: "application/json",
+      headers,
+      timeoutMs: Math.min(config.httpTimeoutMs, 3000),
+      tls: config.tls,
+    });
     if (resp.status >= 200 && resp.status < 300) {
       return {
         name: "upstream",
         status: "pass",
-        detail: `${healthUrl} -> HTTP ${resp.status}`,
+        detail: `${probeUrl} -> HTTP ${resp.status}`,
       };
     }
     return {
       name: "upstream",
       status: "fail",
-      detail: `${healthUrl} -> HTTP ${resp.status}`,
+      detail: `${probeUrl} -> HTTP ${resp.status}`,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return {
       name: "upstream",
       status: "fail",
-      detail: `${healthUrl} unreachable (${msg})`,
+      detail: `${probeUrl} unreachable (${msg})`,
     };
   }
 }
