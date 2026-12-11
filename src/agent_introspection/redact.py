@@ -264,6 +264,14 @@ SQL_HOME_POSIX_PATTERN = r"(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])"
 # routine home paths and generic opaque tokens to keep signal precision high.
 # Every pattern MUST remain ClickHouse-RE2 compatible (no lookarounds) and
 # MUST NOT match already-redacted `[REDACTED]` placeholders.
+_CLI_BASIC_AUTH_CRED_BODY = (
+    r"""(?:-[uU](?:[\s=]+["']?|["']?)|(?i:--(?:proxy-)?user)[\s=]+["']?)"""
+    r"""(?:[^\s:"'&;|]*[A-Za-z][^\s:"'&;|]*:[^\s"'&;|\[][^\s"'&;|]{3,}"""
+    r"""|[^\s:"'&;|]+:[^\s"'&;|\[](?:[^\s"'&;|]*[A-Za-z._~+/=-][^\s"'&;|]{2,}"""
+    r"""|[^\s"'&;|]{2,}[A-Za-z._~+/=-][^\s"'&;|]*))"""
+)
+CLI_BASIC_AUTH_CRED_PATTERN = r"""(?:^|[\s"'])""" + _CLI_BASIC_AUTH_CRED_BODY
+
 EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     (
         "prefixed_key",
@@ -285,10 +293,7 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     (
         "cli_basic_auth",
         r"""(?:^|(?:[;&|\n]|["'(])\s*)(?:curl|wget|aria2c|http)(?:\s+|\s[^;&|\n]*?[\s"'])"""
-        r"""(?:-[uU](?:[\s=]+["']?|["']?)|(?i:--(?:proxy-)?user)[\s=]+["']?)"""
-        r"""(?:[^\s:"'&;|]*[A-Za-z][^\s:"'&;|]*:[^\s"'&;|\[][^\s"'&;|]{3,}"""
-        r"""|[^\s:"'&;|]+:[^\s"'&;|\[](?:[^\s"'&;|]*[A-Za-z._~+/=-][^\s"'&;|]{2,}"""
-        r"""|[^\s"'&;|]{2,}[A-Za-z._~+/=-][^\s"'&;|]*))""",
+        + _CLI_BASIC_AUTH_CRED_BODY,
     ),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b"),
     (

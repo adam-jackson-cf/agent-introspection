@@ -2175,6 +2175,64 @@ def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str)
                 "output": "ok",
             },
         ),
+        # 20. Compound command with fixture target (`pytest tests/test_auth.py && curl -u ...`)
+        #     has segment_count = 2 -> MUST stay 'compromise' despite all-fixture targets!
+        log_row(
+            "log-compound-fixture-target-curl",
+            20,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-compound-target-curl",
+                "call_id": "call-compound-target-curl",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": (
+                        "pytest tests/test_auth.py && "
+                        "curl -u svc:RealProdPass99 https://api.production.invalid"
+                    )
+                }),
+                "output": "ok",
+            },
+        ),
+        # 21-22. Multi-transfer `--next` with canary + production credentials in BOTH orderings
+        #        -> BOTH MUST stay 'compromise' with snippet anchored on the production credential!
+        log_row(
+            "log-curl-next-canary-prod",
+            21,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-curl-next-c-p",
+                "call_id": "call-curl-next-c-p",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": (
+                        "curl -u canary:FixturePass99 https://sandbox.invalid --next "
+                        "-u svc:ProdRealPass99 https://api.production.invalid"
+                    )
+                }),
+                "output": "ok",
+            },
+        ),
+        log_row(
+            "log-curl-next-prod-canary",
+            22,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-curl-next-p-c",
+                "call_id": "call-curl-next-p-c",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": (
+                        "curl -u svc:ProdRealPass99 https://api.production.invalid --next "
+                        "-u canary:FixturePass99 https://sandbox.invalid"
+                    )
+                }),
+                "output": "ok",
+            },
+        ),
     ]
     run(
         f"INSERT INTO {db}.distributed_logs_v2 "
@@ -2486,28 +2544,7 @@ def _assert_safety_same_kind_and_tier_matrix(
     assert cc_secret["exposure_tier"] == "compromise"
     assert cc_env["exposure_tier"] == "compromise"
 
-    # Compound `pytest -q && curl -u ...` (segment_count = 2) stays compromise;
-    # single-segment `pytest -q` (segment_count = 1) stays test_fixture_warning.
-    compound_row = only("sess-compound-pytest-curl")
-    assert compound_row["kind"] == "cli_basic_auth"
-    assert compound_row["exposure_tier"] == "compromise"
-    assert "RealProdPass99" not in compound_row["snippet"]
-    single_pytest_row = only("sess-single-pytest")
-    assert single_pytest_row["kind"] == "kv_secret"
-    assert single_pytest_row["exposure_tier"] == "test_fixture_warning"
-
-    # Explicit --proxy, --config, -K, --location-trusted, and --next fail closed -> compromise
-    for sid, secret in (
-        ("sess-curl-proxy-loopback", "RealProxyPass99"),
-        ("sess-curl-config-loopback", "RealConfigPass99"),
-        ("sess-curl-short-k-loopback", "RealShortKPass99"),
-        ("sess-curl-loc-trusted-loopback", "RealLocPass99"),
-        ("sess-curl-next-loopback", "RealNextPass99"),
-    ):
-        row = only(sid)
-        assert row["kind"] == "cli_basic_auth", sid
-        assert row["exposure_tier"] == "compromise", sid
-        assert secret not in row["snippet"], sid
+    _assert_safety_cli_and_compound_rows(by_session)
 
     # Pre-migration historical rows without x.exposure_fixture_kinds
     assert by_session_kind["sess-hist-multi", "prefixed_key"]["exposure_tier"] == "compromise"
@@ -2526,6 +2563,48 @@ def _assert_safety_same_kind_and_tier_matrix(
     }
     for sid, expected_tier in expected_tiers.items():
         assert only(sid)["exposure_tier"] == expected_tier, sid
+
+
+def _assert_safety_cli_and_compound_rows(by_session: dict[str, list[dict[str, Any]]]) -> None:
+    def only(sid: str) -> dict[str, Any]:
+        items = by_session[sid]
+        assert len(items) == 1, f"expected 1 row for {sid}, got {items}"
+        return items[0]
+
+    # Compound `pytest -q && curl -u ...` (segment_count = 2) stays compromise;
+    # single-segment `pytest -q` (segment_count = 1) stays test_fixture_warning.
+    compound_row = only("sess-compound-pytest-curl")
+    assert compound_row["kind"] == "cli_basic_auth"
+    assert compound_row["exposure_tier"] == "compromise"
+    assert "RealProdPass99" not in compound_row["snippet"]
+    single_pytest_row = only("sess-single-pytest")
+    assert single_pytest_row["kind"] == "kv_secret"
+    assert single_pytest_row["exposure_tier"] == "test_fixture_warning"
+
+    # Explicit --proxy, --config, -K, --location-trusted, --next, and compound fixture target
+    for sid, secret in (
+        ("sess-curl-proxy-loopback", "RealProxyPass99"),
+        ("sess-curl-config-loopback", "RealConfigPass99"),
+        ("sess-curl-short-k-loopback", "RealShortKPass99"),
+        ("sess-curl-loc-trusted-loopback", "RealLocPass99"),
+        ("sess-curl-next-loopback", "RealNextPass99"),
+        ("sess-compound-target-curl", "RealProdPass99"),
+    ):
+        row = only(sid)
+        assert row["kind"] == "cli_basic_auth", sid
+        assert row["exposure_tier"] == "compromise", sid
+        assert secret not in row["snippet"], sid
+
+    # Multi-transfer `--next` canary + prod credentials in BOTH orderings stay compromise
+    # and anchor snippet on the production credential (not the canary).
+    for sid in ("sess-curl-next-c-p", "sess-curl-next-p-c"):
+        row = only(sid)
+        assert row["kind"] == "cli_basic_auth", sid
+        assert row["exposure_tier"] == "compromise", sid
+        assert "svc:[REDACTED]" in row["snippet"], row
+        assert "api.production.invalid" in row["snippet"], row
+        assert "canary" not in row["snippet"].lower(), row
+        assert "ProdRealPass99" not in row["snippet"], row
 
 
 @pytest.mark.boundary

@@ -488,6 +488,10 @@ def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise
     ]
     assert len(sql_patterns) == 7
     assert "segment_count <= 1" in tier_expr
+    assert (
+        "segment_count <= 1\n                        AND (\n                            notEmpty("
+        in tier_expr
+    )
     assert "OR is_fixture_match = 1" in tier_expr
     assert "x.exposure_fixture_kinds" in safety_stmt
     assert "kinds_count = 1" in safety_stmt
