@@ -134,6 +134,15 @@ def test_install_edge_with_proxy_writes_service_and_wires_native_producers(
     codex_cfg.parent.mkdir(parents=True, exist_ok=True)
     codex_cfg.write_text('model = "gpt-5"\n', encoding="utf-8")
 
+    omp_env = tmp_path / ".omp/.env"
+    omp_env.parent.mkdir(parents=True, exist_ok=True)
+    omp_env.write_text(
+        "MY_CUSTOM_FLAG=keep\n"
+        "OTEL_EXPORTER_OTLP_ENDPOINT=http://old-collector:4318\n"
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://old-collector:4318/v1/logs\n",
+        encoding="utf-8",
+    )
+
     opts = edge_install.EdgeInstallOptions(
         home=tmp_path,
         endpoint="http://127.0.0.1:4320",
@@ -143,7 +152,7 @@ def test_install_edge_with_proxy_writes_service_and_wires_native_producers(
         activate_service=False,
     )
     res_mac = edge_install.install_edge(
-        opts, harnesses=("claude-code", "codex", "agy"), platform_name="darwin"
+        opts, harnesses=("claude-code", "codex", "omp", "agy"), platform_name="darwin"
     )
     assert res_mac["proxy_service"] is not None
     assert res_mac["proxy_service"]["state"] == "installed"
@@ -157,6 +166,10 @@ def test_install_edge_with_proxy_writes_service_and_wires_native_producers(
     codex_text = codex_cfg.read_text("utf-8")
     assert "http://127.0.0.1:4319/v1/logs" in codex_text
     assert "http://127.0.0.1:4319/v1/traces" in codex_text
+    omp_text = omp_env.read_text("utf-8")
+    assert "MY_CUSTOM_FLAG=keep" in omp_text
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4319" in omp_text
+    assert "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4319/v1/logs" in omp_text
 
     res_linux = edge_install.install_edge(opts, harnesses=("claude-code",), platform_name="linux")
     assert res_linux["proxy_service"] is not None

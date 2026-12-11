@@ -358,7 +358,11 @@ SELECT
                 )
             ),
             mapFilter(
-                (k, v) -> v != '',
+                (k, v) -> v != '' AND (
+                    k NOT IN ('x.exposure_kinds', 'x.exposure_surface', 'x.exposure_snippet')
+                    OR NOT mapContains(attributes_string, k)
+                    OR attributes_string[k] = ''
+                ),
                 map(
                     'x.service_version', service_version,
                     'x.host_name', host_name,

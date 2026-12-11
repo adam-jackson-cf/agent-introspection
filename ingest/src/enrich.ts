@@ -812,6 +812,16 @@ function protoSpanTiming(span: ProtoSpan): {
   return { ts: nanosToIso(startNs > 0n ? startNs : undefined), durationMs };
 }
 
+function protoSpanStatusError(span: ProtoSpan): string {
+  if (span.status?.message) return span.status.message;
+  for (const f of span.status?.unknown ?? []) {
+    if (f.fieldNumber === 3 && f.wireType === 0 && f.raw[0] === 2) {
+      return "error";
+    }
+  }
+  return "";
+}
+
 function extractCanonicalProtoSpan(
   sp: ProtoSpan,
   svc: string,
@@ -824,7 +834,7 @@ function extractCanonicalProtoSpan(
       name: sp.name ?? "",
       ts: timing.ts,
       durationMs: timing.durationMs,
-      statusError: sp.status?.message ?? "",
+      statusError: protoSpanStatusError(sp),
       attrs: flattenProtoAttrs(sp.attributes),
     },
     {
@@ -868,6 +878,16 @@ function parseJsonNano(raw: unknown): bigint {
   }
 }
 
+function jsonSpanStatusError(st: Record<string, unknown> | undefined): string {
+  if (!st) return "";
+  if (typeof st["message"] === "string" && st["message"]) return st["message"];
+  const code = st["code"];
+  if (code === 2 || code === "STATUS_CODE_ERROR" || code === "ERROR") {
+    return "error";
+  }
+  return "";
+}
+
 function extractCanonicalJsonSpan(
   sp: Record<string, unknown>,
   svc: string,
@@ -883,7 +903,7 @@ function extractCanonicalJsonSpan(
       name: String(sp["name"] ?? ""),
       ts: nanosToIso(startNs > 0n ? startNs : undefined),
       durationMs,
-      statusError: typeof st?.["message"] === "string" ? st["message"] : "",
+      statusError: jsonSpanStatusError(st),
       attrs: kvListToMap(sp["attributes"]),
     },
     {

@@ -143,6 +143,31 @@ export function writeSpoolItem(
   return finalPath;
 }
 
+export function quarantineSpoolItem(
+  config: EdgeConfig,
+  kind: EdgeSpoolItemKind,
+  payload: Record<string, unknown>,
+  nowMs = Date.now(),
+): string {
+  const dir = rejectedDir(config.stateDir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const item: EdgeSpoolItem = {
+    schema: EDGE_INGEST_SCHEMA,
+    kind,
+    created_at: new Date(nowMs).toISOString(),
+    host_id: config.hostId,
+    edge_version: EDGE_VERSION,
+    payload,
+  };
+  const rand = randomBytes(6).toString("hex");
+  const finalPath = join(
+    dir,
+    `${String(nowMs).padStart(14, "0")}-${process.pid}-${rand}.json`,
+  );
+  atomicWriteFile(finalPath, `${JSON.stringify(item)}\n`, 0o600);
+  return finalPath;
+}
+
 interface FileMeta {
   path: string;
   size: number;

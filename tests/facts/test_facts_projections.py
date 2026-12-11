@@ -118,6 +118,13 @@ def test_hook_event_select_flattens_attrs_by_json_type() -> None:
     assert select.index("AS loaded_at") < select.index("AS host")
 
 
+def test_select_logs_preserves_precomputed_exposure_metadata_when_raw_sources_stripped() -> None:
+    select = facts.render_select("select_logs.sql", "1")
+    assert "k NOT IN ('x.exposure_kinds', 'x.exposure_surface', 'x.exposure_snippet')" in select
+    assert "OR NOT mapContains(attributes_string, k)" in select
+    assert "OR attributes_string[k] = ''" in select
+
+
 def test_tables_add_the_cross_machine_columns_after_their_create() -> None:
     statements = facts.split_statements(facts.install_statements()[0])
 

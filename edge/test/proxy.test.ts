@@ -271,6 +271,61 @@ describe("edge proxy fail-closed & offline resilience", () => {
     }
   });
 
+  test("spools on upstream 401/403 for token rotation recovery and quarantines permanent 400 rejections", async () => {
+    const dir = makeTempDir();
+    let statusToReturn = 401;
+    const delivered: Buffer[] = [];
+    const cfg = makeConfig(dir, {
+      mode: "direct_otlp",
+      httpTimeoutMs: 500,
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: "http://127.0.0.1:4399",
+        producers: ["codex"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const proxy = await startEdgeProxy(cfg, {
+      replayIntervalMs: 40,
+      poster: async (opts) => {
+        if (statusToReturn === 200) delivered.push(opts.body);
+        return { status: statusToReturn, headers: {}, body: Buffer.from("{}") };
+      },
+    });
+    try {
+      const r1 = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: Buffer.from('{"resourceLogs":[]}', "utf8"),
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(r1.status).toBe(200);
+      expect(proxy.counters.spooledOffline).toBe(1);
+      expect(getSpoolSummary(dir).pending).toBe(1);
+
+      statusToReturn = 200;
+      await new Promise((r) => setTimeout(r, 150));
+      expect(getSpoolSummary(dir).pending).toBe(0);
+      expect(delivered.length).toBe(1);
+
+      statusToReturn = 400;
+      const r2 = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: Buffer.from('{"resourceLogs":[]}', "utf8"),
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(r2.status).toBe(200);
+      expect(proxy.counters.quarantined).toBe(1);
+      expect(getSpoolSummary(dir).rejected).toBe(1);
+    } finally {
+      await proxy.close();
+    }
+  });
+
   test("tunnels HTTPS requests through HTTPS_PROXY using HTTP CONNECT", async () => {
     const seenConnectHeaders: string[] = [];
     const mockProxy = await startMockConnectProxy(seenConnectHeaders);
