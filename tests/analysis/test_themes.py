@@ -2137,3 +2137,53 @@ def test_th13_shared_call_id_across_different_timestamps_counts_as_one_call() ->
         {"date": "2026-12-01", "numerator": 1.0, "denominator": 10.0, "tasks": 1},
     ]
     assert points[0]["numerator"] / points[0]["denominator"] == pytest.approx(0.10, abs=1e-9)
+
+
+def test_th13_pocket_uses_per_date_denominator_matching_trend_on_safety_only_days() -> None:
+    """100 clean calls on Day 1 + 100 safety-only affected calls on Day 2 -> 100/200 = 50%."""
+    rollups = [
+        {
+            "date": "2026-11-10",
+            "project_bucket": "repo:app",
+            "tasks": 10,
+            "tool_calls": 20,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+        },
+        {
+            "date": "2026-12-01",
+            "project_bucket": "repo:app",
+            "tasks": 15,
+            "tool_calls": 100,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+        },
+    ]
+    safety_daily = [
+        {
+            "date": "2026-11-10",
+            "project_bucket": "repo:app",
+            "th13_affected_calls": 2,
+            "compromise_affected_calls": 2,
+            "compromise_secret_exposures": 2,
+            "compromise_sensitive_access": 0,
+        },
+        {
+            "date": "2026-12-02",
+            "project_bucket": "repo:app",
+            "th13_affected_calls": 100,
+            "compromise_affected_calls": 100,
+            "compromise_secret_exposures": 100,
+            "compromise_sensitive_access": 0,
+        },
+    ]
+    health = theme_rollups.compute_portfolio_theme_health(
+        rollups,
+        safety_daily_rows=safety_daily,
+        as_of=date(2026, 12, 2),
+        min_pocket_den=1,
+    )
+    th13 = next(h for h in health if h["theme_id"] == "TH-13")
+    assert th13["recent_den"] == pytest.approx(200.0, abs=1e-5)
+    assert th13["recent_rate"] == pytest.approx(0.5, abs=1e-5)
+    assert th13["best_rate"] == pytest.approx(0.5, abs=1e-5)

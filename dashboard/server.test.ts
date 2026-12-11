@@ -1820,7 +1820,8 @@ describe("dashboard v2 filters, facets, and views", () => {
     );
     const histPocketsSql = histOverview.seen.find(
       (sql) =>
-        sql.includes("safety_proj AS (") && sql.includes("FULL OUTER JOIN"),
+        sql.includes("safety_daily_proj AS (") &&
+        sql.includes("FULL OUTER JOIN"),
     );
     expect(histHealthSql).toContain("FROM introspection.safety_events AS se");
     expect(histHealthSql).toContain("FROM introspection.task_outcomes\n");

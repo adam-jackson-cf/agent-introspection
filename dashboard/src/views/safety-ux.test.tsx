@@ -419,17 +419,23 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(calHealth).toContain("ASOF LEFT JOIN");
     expect(calHealth).toContain("FULL OUTER JOIN safety_daily AS se");
     const calPockets = overviewThemePocketsQuery("calendar");
-    expect(calPockets).toContain("safety_proj AS (");
+    expect(calPockets).toContain("proj_daily AS (");
+    expect(calPockets).toContain("safety_daily_proj AS (");
     expect(calPockets).toContain("uniqExactIf(");
     expect(calPockets).toContain("concat('call:', toString(se.call_id))");
     expect(calPockets).toContain("se.exposure_tier = 'compromise'");
     expect(calPockets).toContain("se.kind != 'gate_bypass'");
     expect(calPockets).toContain("t.is_clean_interactive = 1");
     expect(calPockets).toContain("ASOF LEFT JOIN");
-    expect(calPockets).toContain("FULL OUTER JOIN safety_proj AS sp");
+    expect(calPockets).toContain("FULL OUTER JOIN safety_daily_proj AS sp");
+    expect(calPockets).toContain("ON sp.date = p.date");
     expect(calPockets).toContain(
       "coalesce(sp.safety_compromise_events, 0.0) AS th13_num",
     );
+    expect(calPockets).toContain(
+      "greatest(p.th13_den, coalesce(sp.safety_compromise_events, 0.0)) AS th13_den",
+    );
+    expect(calPockets).toContain("toFloat64(sum(dm.th13_den)) AS th13_den");
     expect(calPockets).not.toContain("p.th13_num + coalesce(");
     const actPockets = overviewThemePocketsQuery("active");
     expect(actPockets).toContain("safety_daily_proj AS (");

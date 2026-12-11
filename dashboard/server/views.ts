@@ -836,13 +836,17 @@ export const overviewThemePocketsQuery = (
     const alias = themeAlias(spec.themeId);
     const numSelect =
       alias === "th13"
-        ? `coalesce(sp.safety_compromise_events, 0.0) AS th13_num`
-        : `p.${alias}_num AS ${alias}_num`;
+        ? `            coalesce(sp.safety_compromise_events, 0.0) AS th13_num`
+        : `            p.${alias}_num AS ${alias}_num`;
     const denSelect =
       alias === "th13"
-        ? `greatest(p.th13_den, coalesce(sp.safety_compromise_events, 0.0)) AS th13_den`
-        : `p.${alias}_den AS ${alias}_den`;
-    return `    ${numSelect},\n    ${denSelect}`;
+        ? `            greatest(p.th13_den, coalesce(sp.safety_compromise_events, 0.0)) AS th13_den`
+        : `            p.${alias}_den AS ${alias}_den`;
+    return `${numSelect},\n${denSelect}`;
+  }).join(",\n");
+  const summedCalendarCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
+    const alias = themeAlias(spec.themeId);
+    return `    toFloat64(sum(dm.${alias}_num)) AS ${alias}_num,\n    toFloat64(sum(dm.${alias}_den)) AS ${alias}_den`;
   }).join(",\n");
   if (windowMode === "active") {
     const nonTh13Specs = OVERVIEW_THEME_HEALTH_SPECS.filter(
@@ -968,8 +972,9 @@ HAVING tasks > 0 OR ${anyDenPositive}`;
     as_of AS (
         SELECT toDate(${END} - INTERVAL 1 SECOND) AS ref_date
     ),
-    proj_base AS (
+    proj_daily AS (
         SELECT
+            r.date AS date,
             r.project_bucket AS project_bucket,
             r.bucket_class AS bucket_class,
             toUInt64(sum(r.tasks)) AS tasks,
@@ -980,14 +985,14 @@ ${metricCols}
             AND r.date >= a.ref_date - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY AND r.date <= a.ref_date
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
             AND r.project_bucket != ''
-        GROUP BY r.project_bucket, r.bucket_class
-        HAVING tasks > 0 OR th09_den > 0
+        GROUP BY r.date, r.project_bucket, r.bucket_class
     ),
-    safety_proj AS (
+    safety_daily_proj AS (
         SELECT
+            spd.event_date AS date,
             spd.project_bucket AS project_bucket,
             spd.bucket_class AS bucket_class,
-            toFloat64(sum(spd.safety_compromise_events)) AS safety_compromise_events
+            spd.safety_compromise_events AS safety_compromise_events
         FROM (
             SELECT
                 ${SAFETY_TASK_ATTRIBUTED_DATE} AS event_date,
@@ -1008,16 +1013,25 @@ ${metricCols}
         WHERE spd.event_date >= a.ref_date - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY
             AND spd.event_date <= a.ref_date
             AND spd.safety_compromise_events > 0
-        GROUP BY spd.project_bucket, spd.bucket_class
+    ),
+    daily_merged AS (
+        SELECT
+            if(p.project_bucket != '', p.project_bucket, sp.project_bucket) AS project_bucket,
+            if(p.bucket_class != '', p.bucket_class, sp.bucket_class) AS bucket_class,
+            p.tasks AS tasks,
+${joinedCalendarCols}
+        FROM proj_daily AS p
+        FULL OUTER JOIN safety_daily_proj AS sp
+            ON sp.date = p.date AND sp.project_bucket = p.project_bucket AND sp.bucket_class = p.bucket_class
     )
 SELECT
-    if(p.project_bucket != '', p.project_bucket, sp.project_bucket) AS project_bucket,
-    if(p.bucket_class != '', p.bucket_class, sp.bucket_class) AS bucket_class,
-    p.tasks AS tasks,
-${joinedCalendarCols}
-FROM proj_base AS p
-FULL OUTER JOIN safety_proj AS sp
-    ON sp.project_bucket = p.project_bucket AND sp.bucket_class = p.bucket_class`;
+    dm.project_bucket AS project_bucket,
+    dm.bucket_class AS bucket_class,
+    toUInt64(sum(dm.tasks)) AS tasks,
+${summedCalendarCols}
+FROM daily_merged AS dm
+GROUP BY dm.project_bucket, dm.bucket_class
+HAVING tasks > 0 OR th09_den > 0 OR th13_den > 0`;
 };
 
 const safetyDailyCompromiseCte = (
