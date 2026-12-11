@@ -429,7 +429,8 @@ function parseStringArrayJson(raw: string): string[] {
 
 function applyDirectCodexEnrichment(record: ProtoLogRecord): void {
   const preview = getAttr(record.attributes, "x.command_preview");
-  if (preview) {
+  const hasPrecomputed = Boolean(getAttr(record.attributes, "x.command_head"));
+  if (preview && !hasPrecomputed) {
     const shape = commandShape(preview);
     upsertAttr(record.attributes, "x.command_head", {
       stringValue: shape.head,

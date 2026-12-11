@@ -195,7 +195,7 @@ def test_verify_builds_only_a_scratch_store_that_never_refreshes() -> None:
     assert len(recent) == len(facts.SNAPSHOTS)
     assert all(re.search(r"EVERY 1 YEAR OFFSET \d+ MINUTE DEPENDS", s) for s in recent)
     sweeps = [s for s in refreshers if f"{database}.sweep_" in s]
-    assert len(sweeps) == 3
+    assert len(sweeps) == 4
     assert all(re.search(r"REFRESH EVERY 1 YEAR OFFSET \d+ MINUTE\n", s) for s in sweeps)
 
 

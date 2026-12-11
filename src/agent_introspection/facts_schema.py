@@ -95,6 +95,13 @@ LOADERS = (
         window=_RECORD_LOAD_WINDOW,
     ),
     Loader(
+        name="sweep_canonical_events",
+        target="canonical_events",
+        select_file="select_canonical_events.sql",
+        schedule=sweep_schedule(39),
+        window=_RECORD_SWEEP_WINDOW,
+    ),
+    Loader(
         name="load_canonical_events",
         target="canonical_events",
         select_file="select_canonical_events.sql",
