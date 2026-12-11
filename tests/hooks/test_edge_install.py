@@ -386,3 +386,26 @@ def test_install_edge_installs_and_refreshes_omp_extension_without_proxy(tmp_pat
     link = tmp_path / ".omp/plugins/node_modules/agent-introspection-activity"
     assert link.is_symlink()
     assert link.resolve() == managed_activity.parent.resolve()
+
+
+def test_install_ingest_service_persists_auth_tokens_in_0600_file(tmp_path: Path) -> None:
+    res = edge_install.install_ingest_bundle(
+        tmp_path,
+        options=edge_install.IngestInstallOptions(
+            home=tmp_path,
+            install_service=True,
+            activate_service=False,
+            runtime_binary="/usr/local/bin/node",
+            platform_name="darwin",
+            env={"INTROSPECTION_INGEST_AUTH_TOKENS": "tok-alpha, tok-beta"},
+        ),
+    )
+    token_file = tmp_path / ".config/agent-introspection/ingest-auth-tokens"
+    assert token_file.is_file()
+    assert (token_file.stat().st_mode & 0o777) == 0o600
+    assert token_file.read_text("utf-8").splitlines() == ["tok-alpha", "tok-beta"]
+    plist = tmp_path / "Library/LaunchAgents/dev.agent-introspection.ingest.plist"
+    plist_text = plist.read_text("utf-8")
+    assert "--auth-token-file" in plist_text
+    assert str(token_file) in plist_text
+    assert res["auth_token_file"]["path"] == str(token_file)

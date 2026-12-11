@@ -22,6 +22,7 @@ import {
   decodeExportLogsRequest,
   decodeExportTracesRequest,
   encodeExportLogsRequest,
+  encodeExportTracesRequest,
   type ProtoAnyValue,
   type ProtoKeyValue,
   type ProtoLogRecord,
@@ -1140,11 +1141,69 @@ function normalizeSpanByService(params: {
   return { canonical: res.events, drift: res.driftWarnings };
 }
 
+const SPAN_PREVIEW_KEYS = new Set([
+  "agy.command.preview",
+  "x.command_preview",
+  "command_preview",
+]);
+
+function enrichAndStripProtoSpanPreviews(sp: ProtoSpan): void {
+  const preview =
+    getProtoAttr(sp.attributes, "agy.command.preview") ||
+    getProtoAttr(sp.attributes, "x.command_preview") ||
+    getProtoAttr(sp.attributes, "command_preview");
+  if (preview && !getProtoAttr(sp.attributes, "agy.command.head")) {
+    const shape = commandShape(preview);
+    if (shape.head) {
+      upsertProtoAttr(sp.attributes, "agy.command.head", {
+        stringValue: shape.head,
+      });
+    }
+    if (shape.sub) {
+      upsertProtoAttr(sp.attributes, "agy.command.sub", {
+        stringValue: shape.sub,
+      });
+    }
+    upsertProtoAttr(sp.attributes, "agy.command.segments", {
+      intValue: String(shape.segments),
+    });
+    upsertProtoAttr(sp.attributes, "agy.command.gate_bypass", {
+      boolValue: detectGateBypass(preview, shape.head) === 1,
+    });
+    upsertProtoAttr(sp.attributes, "agy.command.gate_run", {
+      boolValue: shape.gate_run === 1,
+    });
+    upsertProtoAttr(sp.attributes, "agy.command.verification_kinds", {
+      stringValue: JSON.stringify(shape.verification_kinds),
+    });
+  }
+  sp.attributes = sp.attributes.filter((kv) => !SPAN_PREVIEW_KEYS.has(kv.key));
+}
+
+function enrichAndStripJsonSpanPreviews(sp: Record<string, unknown>): void {
+  if (!Array.isArray(sp["attributes"])) return;
+  const rawAttrs = sp["attributes"] as Array<Record<string, unknown>>;
+  const map = kvListToMap(rawAttrs);
+  const preview =
+    (typeof map["agy.command.preview"] === "string"
+      ? map["agy.command.preview"]
+      : "") ||
+    (typeof map["x.command_preview"] === "string"
+      ? map["x.command_preview"]
+      : "") ||
+    (typeof map["command_preview"] === "string" ? map["command_preview"] : "");
+  applyAgyCommandShape(rawAttrs, preview);
+  sp["attributes"] = rawAttrs.filter(
+    (kv) => !SPAN_PREVIEW_KEYS.has(String(kv["key"] ?? "")),
+  );
+}
+
 function extractCanonicalProtoSpan(
   sp: ProtoSpan,
   svc: string,
   host: string,
 ): { canonical: CanonicalEvent[]; drift: string[] } {
+  enrichAndStripProtoSpanPreviews(sp);
   const timing = protoSpanTiming(sp);
   return normalizeSpanByService({
     svc,
@@ -1160,7 +1219,11 @@ function extractCanonicalProtoSpan(
 function extractCanonicalProtoTraces(
   scrubbedBody: Buffer,
   defaultHostId: string,
-): { canonicalEvents: CanonicalEvent[]; driftWarnings: string[] } {
+): {
+  body: Buffer;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+} {
   const req = decodeExportTracesRequest(scrubbedBody);
   const canonicalEvents: CanonicalEvent[] = [];
   const driftWarnings: string[] = [];
@@ -1176,7 +1239,11 @@ function extractCanonicalProtoTraces(
       }
     }
   }
-  return { canonicalEvents, driftWarnings };
+  return {
+    body: encodeExportTracesRequest(req),
+    canonicalEvents,
+    driftWarnings,
+  };
 }
 
 function parseJsonNano(raw: unknown): bigint {
@@ -1203,6 +1270,7 @@ function extractCanonicalJsonSpan(
   svc: string,
   host: string,
 ): { canonical: CanonicalEvent[]; drift: string[] } {
+  enrichAndStripJsonSpanPreviews(sp);
   const startNs = parseJsonNano(sp["startTimeUnixNano"]);
   const endNs = parseJsonNano(sp["endTimeUnixNano"]);
   const durationMs = endNs > startNs ? Number(endNs - startNs) / 1_000_000 : 0;
@@ -1246,7 +1314,11 @@ function collectJsonResourceSpans(
 function extractCanonicalJsonTraces(
   scrubbedBody: Buffer,
   defaultHostId: string,
-): { canonicalEvents: CanonicalEvent[]; driftWarnings: string[] } {
+): {
+  body: Buffer;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+} {
   const doc = JSON.parse(scrubbedBody.toString("utf8")) as Record<
     string,
     unknown
@@ -1259,7 +1331,11 @@ function extractCanonicalJsonTraces(
   for (const rs of resourceSpans) {
     collectJsonResourceSpans(rs, defaultHostId, canonicalEvents, driftWarnings);
   }
-  return { canonicalEvents, driftWarnings };
+  return {
+    body: Buffer.from(JSON.stringify(doc), "utf8"),
+    canonicalEvents,
+    driftWarnings,
+  };
 }
 
 export function processIncomingOtlpTraces(
@@ -1280,7 +1356,7 @@ export function processIncomingOtlpTraces(
     ? extractCanonicalProtoTraces(scrubbed.body, options.hostId)
     : extractCanonicalJsonTraces(scrubbed.body, options.hostId);
   return {
-    body: scrubbed.body,
+    body: extracted.body,
     canonicalEvents: extracted.canonicalEvents,
     driftWarnings: extracted.driftWarnings,
     scrubbedCount: scrubbed.stats.fieldsStripped,

@@ -26,8 +26,18 @@ function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+const NUMERIC_STRING_RE = /^-?\d+(?:\.\d+)?$/;
+
 function num(value: unknown, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (NUMERIC_STRING_RE.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return fallback;
 }
 
 function strArray(value: unknown): string[] {
@@ -813,6 +823,9 @@ export function normalizeClaudeApiLog(
   });
   const errClass = str(a["error"]) || str(a["error_type"]);
   const model = str(a["model"]);
+  const uncachedInput = num(a["input_tokens"]);
+  const cacheRead = num(a["cache_read_tokens"]);
+  const cacheCreation = num(a["cache_creation_tokens"]);
   return {
     events: [
       {
@@ -822,9 +835,9 @@ export function normalizeClaudeApiLog(
         model_served: model,
         reasoning_effort: str(a["reasoning_effort"]),
         service_tier: str(a["speed"]) || NOT_SUPPORTED,
-        input_tokens: num(a["input_tokens"]),
-        cached_input_tokens: num(a["cache_read_tokens"]),
-        cache_creation_tokens: num(a["cache_creation_tokens"]),
+        input_tokens: uncachedInput + cacheRead + cacheCreation,
+        cached_input_tokens: cacheRead,
+        cache_creation_tokens: cacheCreation,
         cache_ttl_tier: NOT_SUPPORTED,
         output_tokens: num(a["output_tokens"]),
         reasoning_tokens: NOT_SUPPORTED,

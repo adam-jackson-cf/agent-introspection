@@ -62,6 +62,8 @@ class IngestInstallOptions:
     activate_service: bool = True
     runtime_binary: str | None = None
     platform_name: str | None = None
+    auth_token_file: Path | None = None
+    env: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +217,30 @@ def install_edge_bundle(options: EdgeInstallOptions) -> dict[str, Any]:
     return _write_managed_file(target, content, 0o755, dry_run=options.dry_run)
 
 
+def _resolve_ingest_auth_token_file(
+    opts: IngestInstallOptions,
+) -> tuple[Path | None, dict[str, Any] | None]:
+    if opts.auth_token_file is not None:
+        return opts.auth_token_file, None
+    environ = (
+        opts.env
+        if opts.env is not None
+        else (os.environ if opts.home.resolve() == Path.home().resolve() else {})
+    )
+    explicit_file = environ.get("INTROSPECTION_INGEST_AUTH_TOKEN_FILE", "").strip()
+    if explicit_file:
+        return Path(explicit_file).expanduser(), None
+    raw_tokens = environ.get("INTROSPECTION_INGEST_AUTH_TOKENS", "").strip()
+    if not raw_tokens:
+        return None, None
+    token_path = resolve_edge_config_path(opts.home, env=opts.env).parent / "ingest-auth-tokens"
+    tokens = [t.strip() for t in raw_tokens.replace("\n", ",").split(",") if t.strip()]
+    file_res = _write_managed_file(
+        token_path, "\n".join(tokens) + "\n", 0o600, dry_run=opts.dry_run
+    )
+    return token_path, file_res
+
+
 def install_ingest_bundle(
     home: Path,
     *,
@@ -229,26 +255,33 @@ def install_ingest_bundle(
     if not opts.install_service:
         return bundle_res
     runtime = opts.runtime_binary or resolve_js_runtime(locate)
+    token_file, token_res = _resolve_ingest_auth_token_file(opts)
+    program_args: list[str] = [
+        runtime,
+        str(target),
+        "--listen",
+        opts.listen,
+        "--upstream",
+        opts.upstream,
+    ]
+    if token_file is not None:
+        program_args.extend(["--auth-token-file", str(token_file)])
     service = install_service_unit(
         ServiceUnitSpec(
             home=opts.home,
             label=INGEST_PLIST_LABEL,
             unit_name="agent-introspection-ingest",
             description="Agent Introspection Central Ingest Service",
-            program_args=(
-                runtime,
-                str(target),
-                "--listen",
-                opts.listen,
-                "--upstream",
-                opts.upstream,
-            ),
+            program_args=tuple(program_args),
             platform_name=opts.platform_name,
             dry_run=opts.dry_run,
             activate=opts.activate_service,
         )
     )
-    return {**bundle_res, "service": service}
+    result: dict[str, Any] = {**bundle_res, "service": service}
+    if token_res is not None:
+        result["auth_token_file"] = token_res
+    return result
 
 
 def _toml_scalar(value: Any) -> str:

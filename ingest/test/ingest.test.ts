@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { runDoctor } from "../../edge/src/doctor";
 import { httpGet, httpPost } from "../../edge/src/http-client";
+import { encodeExportTracesRequest } from "../../edge/src/otlp-proto";
 import { startEdgeProxy } from "../../edge/src/proxy";
 import {
   classifyExposureTier,
   commandShape,
   detectGateBypass,
 } from "../src/command-shape";
-import { startIngestServer } from "../src/server";
+import { parseServerCli, startIngestServer } from "../src/server";
 import {
   createTempTracker,
   decodeExportLogsRequest,
@@ -865,7 +867,8 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         .join("\n");
       expect(allWire).toContain('\\"event_type\\":\\"llm_call\\"');
       expect(allWire).toContain('\\"session_id\\":\\"cc-native-1\\"');
-      expect(allWire).toContain('\\"input_tokens\\":1200');
+      expect(allWire).toContain('\\"input_tokens\\":2100');
+      expect(allWire).toContain('\\"cached_input_tokens\\":900');
       expect(allWire).toContain('\\"session_id\\":\\"omp-native-1\\"');
       expect(allWire).toContain(
         '\\"model_requested\\":\\"claude-sonnet-4-6\\"',
@@ -2004,6 +2007,266 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(turn?.["phase"]).toBe("start");
       expect(String(turn?.["prompt_text"] ?? "")).toContain("Fix auth using");
       expect(String(turn?.["prompt_text"] ?? "")).not.toContain(pastedSecret);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("enforces --auth-token-file, strips native /v1/traces command previews, and parses stringValue Codex SSE counters", async () => {
+    const dir = makeTempDir();
+    const tokenFile = `${dir}/ingest-auth-tokens`;
+    writeFileSync(tokenFile, "# comment\nfile-token-alpha\n", { mode: 0o600 });
+    const signoz = await startMockSigNoz();
+    const cliCfg = parseServerCli(
+      [
+        "--listen",
+        "127.0.0.1:0",
+        "--upstream",
+        signoz.url,
+        "--auth-token-file",
+        tokenFile,
+      ],
+      {},
+    );
+    const ingest = await startIngestServer(cliCfg);
+    try {
+      const unauth = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from('{"resourceSpans":[]}', "utf8"),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(unauth.status).toBe(401);
+
+      const authHeader = { Authorization: "Bearer file-token-alpha" };
+      // Native JSON & Protobuf traces carrying agy.command.preview must strip it before forwarding
+      const traceJsonResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "antigravity-cli" },
+                    },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        name: "execute_tool run_command",
+                        attributes: [
+                          {
+                            key: "agy.command.preview",
+                            value: {
+                              stringValue: "uv run pytest -q && echo PRIVATE",
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        headers: authHeader,
+        timeoutMs: 3000,
+      });
+      expect(traceJsonResp.status).toBe(200);
+
+      const traceProtoResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: encodeExportTracesRequest({
+          resourceSpans: [
+            {
+              scopeSpans: [
+                {
+                  spans: [
+                    {
+                      name: "execute_tool run_command",
+                      attributes: [
+                        {
+                          key: "agy.command.preview",
+                          value: { stringValue: "git commit --no-verify" },
+                        },
+                      ],
+                      unknown: [],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        }),
+        contentType: "application/x-protobuf",
+        headers: authHeader,
+        timeoutMs: 3000,
+      });
+      expect(traceProtoResp.status).toBe(200);
+
+      const allWire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(allWire).not.toContain("agy.command.preview");
+      expect(allWire).not.toContain("echo PRIVATE");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("parses stringValue Codex SSE token counters in JSON and Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const sseJsonResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_cli_rs" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.sse_event" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "sse-str-json" },
+                          },
+                          {
+                            key: "input_token_count",
+                            value: { stringValue: "1200" },
+                          },
+                          {
+                            key: "cached_token_count",
+                            value: { stringValue: "900" },
+                          },
+                          {
+                            key: "output_token_count",
+                            value: { stringValue: "340" },
+                          },
+                          {
+                            key: "reasoning_token_count",
+                            value: { stringValue: "75" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(sseJsonResp.status).toBe(200);
+
+      const sseProtoResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: encodeExportLogsRequest({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  {
+                    key: "service.name",
+                    value: { stringValue: "codex_cli_rs" },
+                  },
+                ],
+                unknown: [],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      eventName: "codex.sse_event",
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "codex.sse_event" },
+                        },
+                        {
+                          key: "conversation.id",
+                          value: { stringValue: "sse-str-proto" },
+                        },
+                        {
+                          key: "input_token_count",
+                          value: { stringValue: "1200" },
+                        },
+                        {
+                          key: "cached_token_count",
+                          value: { stringValue: "900" },
+                        },
+                        {
+                          key: "output_token_count",
+                          value: { stringValue: "340" },
+                        },
+                        {
+                          key: "reasoning_token_count",
+                          value: { stringValue: "75" },
+                        },
+                      ],
+                      unknown: [],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        }),
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(sseProtoResp.status).toBe(200);
+
+      const canonical = extractCanonicalRecords(signoz.captured);
+      for (const sid of ["sse-str-json", "sse-str-proto"]) {
+        const llm = canonical.find(
+          (ev) => ev["session_id"] === sid && ev["event_type"] === "llm_call",
+        );
+        expect(llm?.["input_tokens"]).toBe(1200);
+        expect(llm?.["cached_input_tokens"]).toBe(900);
+        expect(llm?.["output_tokens"]).toBe(340);
+        expect(llm?.["reasoning_tokens"]).toBe(75);
+      }
     } finally {
       await ingest.close();
       await signoz.close();

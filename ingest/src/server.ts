@@ -12,6 +12,7 @@
  */
 
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as http from "node:http";
 import { gunzipSync } from "node:zlib";
 import {
@@ -603,6 +604,17 @@ export async function startIngestServer(
   };
 }
 
+function parseTokenText(raw: string): string[] {
+  return raw
+    .split(/[\r\n,]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0 && !t.startsWith("#"));
+}
+
+function loadTokensFromFile(filePath: string): string[] {
+  return parseTokenText(readFileSync(filePath, "utf8"));
+}
+
 function applyCliArg(
   cfg: IngestServerConfig,
   arg: string,
@@ -616,22 +628,31 @@ function applyCliArg(
     cfg.signozCollectorUrl = next;
     return 1;
   }
+  if (arg === "--auth-token-file" && next) {
+    cfg.authTokens.push(...loadTokensFromFile(next));
+    return 1;
+  }
   if (arg === "--no-prompt-export") cfg.promptExport = false;
   else if (arg === "--no-canonical-v1") cfg.emitCanonicalV1 = false;
   return 0;
 }
 
-function parseServerCli(argv: string[]): IngestServerConfig {
+export function parseServerCli(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): IngestServerConfig {
+  const authTokens = parseTokenText(
+    env["INTROSPECTION_INGEST_AUTH_TOKENS"] ?? "",
+  );
+  const envTokenFile = env["INTROSPECTION_INGEST_AUTH_TOKEN_FILE"]?.trim();
+  if (envTokenFile) authTokens.push(...loadTokensFromFile(envTokenFile));
   const cfg: IngestServerConfig = {
-    listen: process.env["INTROSPECTION_INGEST_LISTEN"] ?? "127.0.0.1:4320",
+    listen: env["INTROSPECTION_INGEST_LISTEN"] ?? "127.0.0.1:4320",
     signozCollectorUrl:
-      process.env["INTROSPECTION_INGEST_UPSTREAM"] ?? "http://127.0.0.1:4318",
-    authTokens: (process.env["INTROSPECTION_INGEST_AUTH_TOKENS"] ?? "")
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean),
-    promptExport: process.env["INTROSPECTION_INGEST_PROMPT_EXPORT"] !== "0",
-    emitCanonicalV1: process.env["INTROSPECTION_INGEST_CANONICAL_V1"] !== "0",
+      env["INTROSPECTION_INGEST_UPSTREAM"] ?? "http://127.0.0.1:4318",
+    authTokens,
+    promptExport: env["INTROSPECTION_INGEST_PROMPT_EXPORT"] !== "0",
+    emitCanonicalV1: env["INTROSPECTION_INGEST_CANONICAL_V1"] !== "0",
     upstreamTimeoutMs: 5000,
   };
   for (let i = 0; i < argv.length; i += 1) {
