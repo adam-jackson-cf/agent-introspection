@@ -298,20 +298,20 @@ def _session_safety_summary(
             run,
             f"""
 SELECT
-    toString(event_family) AS event_family,
-    toString(kind) AS kind,
+    toString(s.event_family) AS event_family,
+    toString(s.kind) AS kind,
     toUInt64(count()) AS n,
     anyIf(
-        toString(project_bucket),
-        project_bucket != '' AND project_bucket != 'unattributed'
+        toString(s.project_bucket),
+        s.project_bucket != '' AND s.project_bucket != 'unattributed'
     ) AS project_bucket,
     anyIf(
-        toString(bucket_class),
-        project_bucket != '' AND project_bucket != 'unattributed'
+        toString(s.bucket_class),
+        s.project_bucket != '' AND s.project_bucket != 'unattributed'
     ) AS bucket_class
-FROM {db}.safety_events_snapshot
-WHERE harness = {h_lit} AND session_id = {s_lit}
-GROUP BY event_family, kind
+FROM {db}.safety_events_snapshot AS s
+WHERE s.harness = {h_lit} AND s.session_id = {s_lit}
+GROUP BY s.event_family, s.kind
 ORDER BY event_family ASC, kind ASC
 FORMAT JSONEachRow
 """,
