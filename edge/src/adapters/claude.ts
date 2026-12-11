@@ -25,6 +25,7 @@ import {
   commandTextFromArgs,
   detectArgumentExposures,
   detectTextExposures,
+  extractFullCommandMeta,
   extractTargets,
   normalizedFailureLine,
   scrubCommandPreview,
@@ -123,7 +124,16 @@ export function deriveToolCallAttrs(
     targets: extractTargets(args, canonical, command),
     workdir: redactHomePaths(workdirFromArgs(args) || textOf(envelope, "cwd")),
   };
-  if (command) attrs["command_preview"] = scrubCommandPreview(command);
+  if (command) {
+    const meta = extractFullCommandMeta(command);
+    attrs["command_head"] = meta.head;
+    attrs["command_sub"] = meta.sub;
+    attrs["segments"] = meta.segments;
+    attrs["verification_kinds"] = meta.verification_kinds;
+    attrs["gate_run"] = meta.gate_run;
+    attrs["gate_bypass"] = meta.gate_bypass;
+    attrs["command_preview"] = scrubCommandPreview(command);
+  }
   const exposure = detectArgumentExposures(args, canonical, "tool_arguments");
   if (exposure) {
     attrs["exposure_kinds"] = exposure.kinds;

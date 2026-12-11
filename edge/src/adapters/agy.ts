@@ -32,6 +32,7 @@ import {
   commandTextFromArgs,
   detectArgumentExposures,
   detectTextExposures,
+  extractFullCommandMeta,
   extractTargets,
   normalizedFailureLine,
   scrubCommandPreview,
@@ -585,6 +586,22 @@ function popPendingStartNs(
   return toBigInt(entry["start_ns"], fallbackNs);
 }
 
+function attachAgyCommandMeta(
+  toolAttrs: Record<string, unknown>,
+  cmdText: string,
+): void {
+  const meta = extractFullCommandMeta(cmdText);
+  if (meta.head) toolAttrs["agy.command.head"] = meta.head;
+  if (meta.sub) toolAttrs["agy.command.sub"] = meta.sub;
+  toolAttrs["agy.command.segments"] = meta.segments;
+  toolAttrs["agy.command.gate_bypass"] = meta.gate_bypass === 1;
+  toolAttrs["agy.command.gate_run"] = meta.gate_run === 1;
+  toolAttrs["agy.command.verification_kinds"] = JSON.stringify(
+    meta.verification_kinds,
+  );
+  toolAttrs["agy.command.preview"] = scrubCommandPreview(cmdText);
+}
+
 function attachToolExtras(
   toolAttrs: Record<string, unknown>,
   toolName: string,
@@ -592,7 +609,7 @@ function attachToolExtras(
   cmdText: string,
 ): void {
   if (toolName === "run_command" && cmdText) {
-    toolAttrs["agy.command.preview"] = scrubCommandPreview(cmdText);
+    attachAgyCommandMeta(toolAttrs, cmdText);
   }
   if (toolName === "call_mcp_tool") {
     const server = strOf(args["ServerName"]);

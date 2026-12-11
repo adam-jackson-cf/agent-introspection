@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { runDoctor } from "../../edge/src/doctor";
 import { httpGet, httpPost } from "../../edge/src/http-client";
 import { startEdgeProxy } from "../../edge/src/proxy";
 import {
@@ -1449,6 +1450,95 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(mixLlmCalls.length).toBe(1);
       expect(mixLlmCalls[0]!["input_tokens"]).toBe(100);
     } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("preserves full-command gate_bypass beyond 512 chars, verifies doctor auth, and supports IPv6 loopback", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "[::1]:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: ["secret-ingest-tok"],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const prevTok = process.env["TEST_DOC_TOK"];
+    try {
+      // 1. Doctor fails against auth-protected IPv6 ingest when token is missing
+      const unauthCfg = makeEdgeConfig(dir, ingest.url, { mode: "ingest" });
+      const badReport = await runDoctor(unauthCfg, { checkNetwork: true });
+      expect(badReport.passed).toBe(false);
+      expect(
+        badReport.checks.find((c) => c.name === "upstream")?.detail,
+      ).toContain("401");
+
+      // 2. Doctor passes with valid token AND IPv6 proxy health check works
+      process.env["TEST_DOC_TOK"] = "secret-ingest-tok";
+      const authedCfg = makeEdgeConfig(dir, ingest.url, {
+        mode: "ingest",
+        authTokenEnv: "TEST_DOC_TOK",
+        otlpProxy: {
+          enabled: true,
+          listen: "[::1]:0",
+          upstream: ingest.url,
+          producers: ["codex"],
+          promptExport: false,
+          failClosed: true,
+          socketPath: `${dir}/edge.sock`,
+        },
+      });
+      const v6Proxy = await startEdgeProxy(authedCfg);
+      try {
+        const v6Addr = v6Proxy.url.replace(/^http:\/\//, "");
+        const docCfg = {
+          ...authedCfg,
+          otlpProxy: { ...authedCfg.otlpProxy, listen: v6Addr },
+        };
+        const goodReport = await runDoctor(docCfg, { checkNetwork: true });
+        expect(goodReport.passed).toBe(true);
+        expect(
+          goodReport.checks.find((c) => c.name === "otlp_proxy")?.status,
+        ).toBe("pass");
+
+        // 3. Long >1000-char command with trailing --no-verify retains gate_bypass=true and command_sub="commit"
+        const manyFiles = Array.from(
+          { length: 45 },
+          (_, i) => `src/module_${i}/long_filename_${i}.ts`,
+        ).join(" ");
+        const longCmd = `git add ${manyFiles} && git commit --no-verify -m "skip hook"`;
+        expect(longCmd.length).toBeGreaterThan(1000);
+        const ccRecs = normalizeClaudeHook(
+          "PreToolUse",
+          {
+            session_id: "long-cmd-sess",
+            tool_use_id: "tu-long-1",
+            tool_name: "Bash",
+            tool_input: { command: longCmd },
+          },
+          docCfg,
+        );
+        for (const r of ccRecs) writeSpoolItem(docCfg, "hook_event", r);
+        await flushSpool(docCfg);
+
+        const canonical = extractCanonicalRecords(signoz.captured);
+        const toolCall = canonical.find(
+          (ev) =>
+            ev["session_id"] === "long-cmd-sess" &&
+            ev["event_type"] === "tool_call",
+        );
+        expect(toolCall?.["command_head"]).toBe("git");
+        expect(toolCall?.["command_sub"]).toBe("commit");
+        expect(toolCall?.["gate_bypass"]).toBe(true);
+      } finally {
+        await v6Proxy.close();
+      }
+    } finally {
+      if (prevTok === undefined) delete process.env["TEST_DOC_TOK"];
+      else process.env["TEST_DOC_TOK"] = prevTok;
       await ingest.close();
       await signoz.close();
     }

@@ -254,6 +254,17 @@ function deriveCodexToolAttrs(
     upsertAttr(attrs, "x.targets", { stringValue: JSON.stringify(targets) });
   }
   if (cmd) {
+    const shape = commandShape(cmd);
+    upsertAttr(attrs, "x.command_head", { stringValue: shape.head });
+    upsertAttr(attrs, "x.command_sub", { stringValue: shape.sub });
+    upsertAttr(attrs, "x.segments", { doubleValue: shape.segments });
+    upsertAttr(attrs, "x.verification_kinds", {
+      stringValue: JSON.stringify(shape.verification_kinds),
+    });
+    upsertAttr(attrs, "x.gate_run", { doubleValue: shape.gate_run });
+    upsertAttr(attrs, "x.gate_bypass", {
+      stringValue: String(detectGateBypass(cmd, shape.head)),
+    });
     upsertAttr(attrs, "x.command_preview", {
       stringValue: scrubCommandPreview(cmd),
     });

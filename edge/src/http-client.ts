@@ -139,18 +139,31 @@ function buildConnectRequest(authority: string, proxyUrl: URL): string {
   return lines.join("\r\n");
 }
 
+function stripIpv6Brackets(hostname: string): string {
+  return hostname.startsWith("[") && hostname.endsWith("]")
+    ? hostname.slice(1, -1)
+    : hostname;
+}
+
+function tlsServername(hostname: string): string | undefined {
+  const clean = stripIpv6Brackets(hostname);
+  return net.isIP(clean) === 0 ? clean : undefined;
+}
+
 function openProxySocket(proxyUrl: URL, tlsConfig?: EdgeTlsConfig): net.Socket {
   const proxyIsHttps = proxyUrl.protocol === "https:";
+  const host = stripIpv6Brackets(proxyUrl.hostname);
   const port = Number(proxyUrl.port || (proxyIsHttps ? 443 : 80));
   if (proxyIsHttps) {
+    const servername = tlsServername(proxyUrl.hostname);
     return tls.connect({
-      host: proxyUrl.hostname,
+      host,
       port,
-      servername: proxyUrl.hostname,
+      ...(servername ? { servername } : {}),
       ...buildTlsOptions(tlsConfig),
     });
   }
-  return net.connect({ host: proxyUrl.hostname, port });
+  return net.connect({ host, port });
 }
 
 function openConnectTunnel(
@@ -189,10 +202,11 @@ function openConnectTunnel(
       }
       settled = true;
       socket.setTimeout(0);
+      const targetSni = tlsServername(target.hostname);
       resolve(
         tls.connect({
           socket,
-          servername: target.hostname,
+          ...(targetSni ? { servername: targetSni } : {}),
           ...buildTlsOptions(tlsConfig),
         }),
       );
@@ -353,7 +367,7 @@ function buildRequestOptions(
     : headers;
   const reqOptions: https.RequestOptions = {
     protocol: connectUrl.protocol,
-    hostname: connectUrl.hostname,
+    hostname: stripIpv6Brackets(connectUrl.hostname),
     port: connectUrl.port || (isHttps ? 443 : 80),
     path,
     method,

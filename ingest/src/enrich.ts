@@ -76,7 +76,10 @@ function enrichToolCallHookAttrs(rawAttrs: Record<string, unknown>): string {
     typeof rawAttrs["command_preview"] === "string"
       ? rawAttrs["command_preview"]
       : "";
-  if (preview || !("command_head" in rawAttrs)) {
+  const hasPrecomputed =
+    typeof rawAttrs["command_head"] === "string" &&
+    rawAttrs["command_head"].length > 0;
+  if (!hasPrecomputed && (preview || !("command_head" in rawAttrs))) {
     const shape = commandShape(preview);
     rawAttrs["command_head"] = shape.head;
     rawAttrs["command_sub"] = shape.sub;
@@ -294,6 +297,7 @@ function applyAgyCommandShape(
   preview: string,
 ): void {
   if (!preview) return;
+  if (rawAttrs.some((kv) => kv["key"] === "agy.command.head")) return;
   const shape = commandShape(preview);
   if (shape.head) {
     upsertJsonAttr(rawAttrs, "agy.command.head", { stringValue: shape.head });
@@ -749,7 +753,8 @@ function parseJsonStringArray(raw: string): string[] {
 
 function enrichCodexToolResultAttrs(lr: ProtoLogRecord): void {
   const preview = getProtoAttr(lr.attributes, "x.command_preview");
-  if (preview) {
+  const hasPrecomputed = Boolean(getProtoAttr(lr.attributes, "x.command_head"));
+  if (preview && !hasPrecomputed) {
     const shape = commandShape(preview);
     upsertProtoAttr(lr.attributes, "x.command_head", {
       stringValue: shape.head,

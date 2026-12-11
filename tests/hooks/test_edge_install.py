@@ -320,3 +320,48 @@ def test_cli_edge_doctor_propagates_failed_exit_code(tmp_path: Path, monkeypatch
     )
     code = main(["--config", str(cfg), "edge", "doctor", "--offline"])
     assert code != 0
+
+
+def test_install_edge_preserves_custom_enterprise_edge_toml_settings(tmp_path: Path) -> None:
+    edge_toml = tmp_path / edge_install.EDGE_CONFIG_REL_PATH
+    edge_toml.parent.mkdir(parents=True, exist_ok=True)
+    edge_toml.write_text(
+        "[edge]\n"
+        'endpoint = "https://old.corp:8447"\n'
+        'mode = "ingest"\n'
+        "prompt_export = false\n"
+        'auth_token_env = "CORP_TELEMETRY_TOKEN"\n'
+        'auth_token_command = "security find-generic-password -s telemetry -w"\n'
+        'state_dir = "/var/tmp/custom-spool"\n'
+        "spool_max_bytes = 104857600\n"
+        "\n"
+        "[edge.tls]\n"
+        'ca_file = "/etc/ssl/corp-ca.pem"\n'
+        "\n"
+        "[edge.otlp_proxy]\n"
+        "enabled = true\n"
+        'listen = "127.0.0.1:4319"\n'
+        'upstream = "https://old.corp:8447"\n'
+        'producers = ["codex"]\n',
+        encoding="utf-8",
+    )
+    opts = edge_install.EdgeInstallOptions(
+        home=tmp_path,
+        endpoint="https://new.corp:8447",
+        mode="ingest",
+        prompt_export=True,
+        proxy_enabled=True,
+        proxy_listen="127.0.0.1:4319",
+        runtime_binary="/usr/local/bin/node",
+        activate_service=False,
+    )
+    edge_install.install_edge(opts, harnesses=("claude-code",), platform_name="darwin", env={})
+    updated = edge_toml.read_text("utf-8")
+    assert 'endpoint = "https://new.corp:8447"' in updated
+    assert "prompt_export = true" in updated
+    assert 'auth_token_env = "CORP_TELEMETRY_TOKEN"' in updated
+    assert 'auth_token_command = "security find-generic-password -s telemetry -w"' in updated
+    assert 'state_dir = "/var/tmp/custom-spool"' in updated
+    assert "spool_max_bytes = 104857600" in updated
+    assert 'ca_file = "/etc/ssl/corp-ca.pem"' in updated
+    assert 'producers = ["codex"]' in updated
