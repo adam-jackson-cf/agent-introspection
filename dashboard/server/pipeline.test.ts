@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { HARNESSES, type Row } from "../src/contracts";
 import { type Query } from "./clickhouse";
@@ -20,16 +22,8 @@ import {
   unroutedTotalsQuery,
 } from "./pipeline";
 import {
-  deliveryArrived,
   HOME_PATH_CUTOFF,
-  LOGS_TABLE,
-  NS_AGO,
-  ORDERED_TOTALS,
-  PRODUCER_PRUNE,
-  SENT_FROM_TOTALS,
-  SPOOL_FACTS_DELIVERY,
-  SPOOL_STATUS,
-  SPOOL_DELIVERY,
+  PIPELINE_RAW_SPOOL,
   spoolExceptions,
   withDelivery,
 } from "./record-route";
@@ -475,11 +469,27 @@ describe("pipeline checks", () => {
       "bad",
     ]);
     expect(data["spool_summary"]).toEqual([{ reporting: 2, unknown: 1 }]);
-    expect(SPOOL_STATUS).toContain(
-      "if(age_seconds > 300, 'unknown', 'reporting') AS state",
+    const spoolView = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../src/agent_introspection/facts_sql/003_views.sql",
+      ),
+      "utf8",
+    ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
+    expect(PIPELINE_RAW_SPOOL).toContain(
+      "FROM introspection.pipeline_raw_spool",
     );
-    expect(SPOOL_STATUS).toContain(
+    expect(spoolView).toContain(
+      "toLowCardinality(if(age_seconds > 300, 'unknown', 'reporting')) AS state",
+    );
+    expect(spoolView).toContain(
       "if(state = 'unknown', NULL, JSONExtract(latest, 'pending'",
+    );
+    expect(spoolView).toContain(
+      "if(state = 'unknown', NULL, JSONExtract(latest, 'rejected'",
+    );
+    expect(spoolView).toContain(
+      "if(state = 'unknown', NULL, JSONExtract(latest, 'oldest_pending_seconds'",
     );
   });
 });
@@ -532,30 +542,34 @@ describe("spool delivery: sent counters against records received", () => {
     });
   });
 
-  test("the query orders heartbeats by their producer timestamp, windows arrivals without the 4d producer prune cutoff, and reconciles facts-store loads", () => {
-    expect(SPOOL_DELIVERY).toContain("observed_timestamp AS observed_ns");
-    expect(SPOOL_DELIVERY).toContain("timestamp AS produced_ns");
-    expect(SPOOL_DELIVERY).toContain(`timestamp > ${NS_AGO(PRODUCER_PRUNE)}`);
-    expect(deliveryArrived(LOGS_TABLE)).not.toContain(PRODUCER_PRUNE);
-    expect(deliveryArrived(LOGS_TABLE)).toContain(
-      `observed_timestamp > ${NS_AGO("25 HOUR")}`,
+  test("pipeline_raw_spool orders heartbeats by producer timestamp, windows arrivals without the 4d prune cutoff, handles counter resets, and reconciles facts-store loads", () => {
+    const spoolView = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../src/agent_introspection/facts_sql/003_views.sql",
+      ),
+      "utf8",
+    ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
+    expect(spoolView).toContain("observed_timestamp AS observed_ns");
+    expect(spoolView).toContain("timestamp AS produced_ns");
+    expect(spoolView).toContain("INTERVAL 4 DAY");
+    expect(spoolView).toContain("INTERVAL 25 HOUR");
+    expect(spoolView).toContain("FROM introspection.hook_events FINAL");
+    expect(spoolView).toContain("AS hooks_loaded");
+    expect(spoolView).toContain(
+      "arrayMap(beat -> beat.2, arraySort(groupArray((produced_ns, sent_total))))",
     );
-    expect(SPOOL_FACTS_DELIVERY).toContain(
-      "FROM introspection.hook_events FINAL",
+    expect(spoolView).toContain(
+      "arrayMap((cur, prev) -> if(cur >= prev, cur - prev, cur), arrayPopFront(b.totals), arrayPopBack(b.totals))",
     );
-    expect(SPOOL_FACTS_DELIVERY).toContain("AS facts_loaded");
-    expect(SPOOL_DELIVERY).toContain(ORDERED_TOTALS);
-    expect(SPOOL_DELIVERY).toContain(SENT_FROM_TOTALS("b.totals"));
-    expect(SPOOL_DELIVERY).toContain(
-      "observed_timestamp <= toUInt64(toUnixTimestamp(now() - INTERVAL 5 MINUTE))",
-    );
-    expect(SPOOL_DELIVERY).toContain(
+    expect(spoolView).toContain("INTERVAL 5 MINUTE");
+    expect(spoolView).toContain(
       "a.observed_ns > b.first_ns AND a.observed_ns <= b.last_ns",
     );
-    expect(SPOOL_DELIVERY).toContain(
-      "JSONExtractInt(body, 'sent_total', family)",
+    expect(spoolView).toContain(
+      "JSONExtractInt(body, 'sent_total', 'hook-event')",
     );
-    expect(SPOOL_DELIVERY).not.toMatch(/timestamp AS ts\b/);
+    expect(spoolView).not.toMatch(/timestamp AS ts\b/);
 
     // Stage-aware delivery gap flagging: Signoz receipt gap vs facts-store loader gap
     const reconciled = withDelivery(
@@ -585,10 +599,17 @@ describe("spool delivery: sent counters against records received", () => {
     });
   });
 
-  test("the status query selects and ages the latest heartbeat by collector arrival", () => {
-    expect(SPOOL_STATUS).toContain("argMax(body, observed_timestamp)");
-    expect(SPOOL_STATUS).toContain("max(observed_timestamp)");
-    expect(SPOOL_STATUS).not.toContain("max(timestamp)");
+  test("pipeline_raw_spool selects and ages the latest heartbeat by collector arrival", () => {
+    const spoolView = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../src/agent_introspection/facts_sql/003_views.sql",
+      ),
+      "utf8",
+    ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
+    expect(spoolView).toContain("argMax(body, observed_timestamp)");
+    expect(spoolView).toContain("max(observed_timestamp)");
+    expect(spoolView).not.toContain("max(timestamp)");
   });
 
   test("the pipeline response carries the delivery columns", async () => {

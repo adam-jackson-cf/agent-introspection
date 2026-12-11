@@ -3,11 +3,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Row } from "../src/contracts";
 import { LOADERS, PARITY } from "./pipeline";
-import {
-  ORDERED_TOTALS,
-  SENT_FROM_TOTALS,
-  spoolDelivery,
-} from "./record-route";
+import { PIPELINE_RAW_SPOOL } from "./record-route";
 import { VIEW_QUERIES } from "./views";
 
 const CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE";
@@ -67,71 +63,147 @@ test("loader errors expose bounded diagnostics without returning the exception",
   expect(JSON.parse(result)).not.toHaveProperty("exception");
 });
 
-const sentFor = async (totals: number[]): Promise<number> => {
-  const rows = totals
-    .map((total, index) => `(${index + 1}, ${total})`)
-    .toReversed()
-    .join(", ");
-  const sql = `SELECT ${SENT_FROM_TOTALS("totals")} AS sent FROM (SELECT ${ORDERED_TOTALS} AS totals FROM values('produced_ns UInt64, sent_total Int64', ${rows})) FORMAT TSV`;
-  const out = await clickhouse(sql);
-  return Number(out.trim());
-};
-
 const ns = (ago: number) =>
   `toUInt64(toUnixTimestamp(now() - INTERVAL ${ago} SECOND)) * 1000000000`;
 
-const logRow = (
+const spoolLogTuple = (
   kind: "beat" | "record",
   host: string,
   observedAgo: number,
   producedAgo: number,
-  sentTotal = 0,
+  opts: {
+    sentTotal?: number;
+    pending?: number;
+    rejected?: number;
+    oldestPending?: number;
+    eventId?: string;
+    cliVersion?: string;
+  } = {},
 ): string => {
   const body =
     kind === "beat"
-      ? `{"schema":"agent-introspection.spool-status/1","sent_total":{"hook-event":${sentTotal},"session-project":0}}`
-      : `{"schema":"agent-introspection.hook-event/1"}`;
+      ? JSON.stringify({
+          schema: "agent-introspection.spool-status/1",
+          pending: opts.pending ?? 0,
+          rejected: opts.rejected ?? 0,
+          oldest_pending_seconds: opts.oldestPending ?? 0,
+          last_error_class: "",
+          cli_version: opts.cliVersion ?? "0.9.0",
+          sent_total: { "hook-event": opts.sentTotal ?? 0 },
+        })
+      : JSON.stringify({
+          schema: "agent-introspection.hook-event/1",
+          event_id: opts.eventId ?? "",
+        });
   const event =
     kind === "beat"
       ? "agent_introspection.spool_status"
       : "agent_introspection.hook_event";
-  return `SELECT ${ns(producedAgo)} AS timestamp, ${ns(observedAgo)} AS observed_timestamp, '${body}' AS body, map('service.name', 'agent-introspection', 'host.name', '${host}') AS resources_string, map('event.name', '${event}') AS attributes_string`;
+  return `(${ns(producedAgo)}, ${ns(observedAgo)}, '${body}', map('service.name', 'agent-introspection', 'host.name', '${host}'), map('event.name', '${event}'))`;
 };
 
-const deliveryFor = async (rows: string[]): Promise<Row[]> => {
-  const sql = `${spoolDelivery(`(${rows.join(" UNION ALL ")})`)} FORMAT JSONEachRow`;
-  const out = await clickhouse(sql);
-  return out
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as Row);
+const extractViewBody = (viewName: string): string => {
+  const viewsFile = readFileSync(
+    resolve(
+      import.meta.dir,
+      "../../src/agent_introspection/facts_sql/003_views.sql",
+    ),
+    "utf8",
+  );
+  const match = new RegExp(
+    `CREATE OR REPLACE VIEW introspection\\.${viewName}[\\s\\S]*?\\nAS\\n([\\s\\S]*?);(?:\\n|$)`,
+  ).exec(viewsFile);
+  expect(match).not.toBeNull();
+  return match![1]!;
 };
 
-describe("spool delivery against a ClickHouse server", () => {
-  test("sent sums positive counter increments and counts a post-reset value as its own increment", async () => {
-    expect(await sentFor([100, 0, 150])).toBe(150);
-    expect(await sentFor([100, 120, 0, 30])).toBe(50);
-    expect(await sentFor([10, 20, 35])).toBe(25);
-    expect(await sentFor([40])).toBe(0);
-  }, 120000);
-
-  test("SPOOL_DELIVERY counts a window by arrival, keeps old-producer records, and ignores shipping order", async () => {
+describe("pipeline_raw_spool view against a ClickHouse server", () => {
+  test("computes stale unknown state, out-of-order arrival windows, counter resets, and facts-loading gaps", async () => {
+    const spoolDb = `spool_deferred_${process.pid}_${Date.now()}`;
     const hour = 3600;
-    const beats = [
-      logRow("beat", "h", 5 * hour, 5 * hour, 100),
-      logRow("beat", "h", 3 * hour, 3 * hour, 160),
-      logRow("beat", "h", 2 * hour, 4 * hour, 130),
-    ];
-    const records = [
-      logRow("record", "h", 3.5 * hour, 3 * 24 * hour),
-      logRow("record", "h", 3.5 * hour, 3.5 * hour),
-      logRow("record", "h", 6 * hour, 6 * hour),
-    ];
-    const rows = await deliveryFor([...beats, ...records]);
-    const hook = rows.find((row) => row["family"] === "hook-event");
-    expect(Number(hook!["sent"])).toBe(60);
-    expect(Number(hook!["received"])).toBe(2);
+    const rawRows = [
+      // Active host: out-of-order beats + counter reset (100 -> 130 -> 20 => 30 + 20 = 50 sent)
+      // plus a fresh reporting status heartbeat at 60s ago (outside the 5m delivery window).
+      spoolLogTuple("beat", "active-host", 5 * hour, 5 * hour, {
+        sentTotal: 100,
+      }),
+      spoolLogTuple("beat", "active-host", 2 * hour, 4 * hour, {
+        sentTotal: 130,
+      }),
+      spoolLogTuple("beat", "active-host", 3 * hour, 3 * hour, {
+        sentTotal: 20,
+      }),
+      spoolLogTuple("beat", "active-host", 60, 60, {
+        sentTotal: 25,
+        pending: 1,
+        rejected: 0,
+        oldestPending: 12,
+      }),
+      // Hook records: old-producer inside arrival window (loaded), normal inside window (unloaded),
+      // and pre-window (excluded).
+      spoolLogTuple("record", "active-host", 3.5 * hour, 3 * 24 * hour, {
+        eventId: "ev-loaded-old-prod",
+      }),
+      spoolLogTuple("record", "active-host", 3.5 * hour, 3.5 * hour, {
+        eventId: "ev-unloaded-gap",
+      }),
+      spoolLogTuple("record", "active-host", 6 * hour, 6 * hour, {
+        eventId: "ev-before-window",
+      }),
+      // Stale host: latest heartbeat > 300s ago -> state='unknown' and NULL backlog metrics.
+      spoolLogTuple("beat", "stale-host", 600, 600, {
+        sentTotal: 40,
+        pending: 7,
+        rejected: 2,
+        oldestPending: 90,
+      }),
+    ].join(", ");
+    const viewBody = extractViewBody("pipeline_raw_spool")
+      .replaceAll("signoz_logs.distributed_logs_v2", `${spoolDb}.raw_logs`)
+      .replaceAll("introspection.hook_events", `${spoolDb}.hook_events`);
+    try {
+      for (const ddl of [
+        `CREATE DATABASE ${spoolDb}`,
+        `CREATE TABLE ${spoolDb}.raw_logs ENGINE = MergeTree ORDER BY tuple() AS SELECT * FROM values('timestamp UInt64, observed_timestamp UInt64, body String, resources_string Map(String, String), attributes_string Map(String, String)', ${rawRows})`,
+        `CREATE TABLE ${spoolDb}.hook_events ENGINE = ReplacingMergeTree ORDER BY event_id AS SELECT 'ev-loaded-old-prod' AS event_id`,
+        `CREATE OR REPLACE VIEW ${spoolDb}.pipeline_raw_spool AS\n${viewBody}`,
+      ])
+        await clickhouse(ddl);
+
+      const out = await clickhouse(
+        `${PIPELINE_RAW_SPOOL.replaceAll("introspection.", `${spoolDb}.`)} FORMAT JSONEachRow`,
+      );
+      const rows = out
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Row);
+
+      const active = rows.find((row) => row["host"] === "active-host");
+      const stale = rows.find((row) => row["host"] === "stale-host");
+      expect(active).toMatchObject({
+        host: "active-host",
+        state: "reporting",
+        pending: 1,
+        rejected: 0,
+        oldest_pending_seconds: 12,
+        hooks_sent: 50,
+        hooks_received: 2,
+        hooks_loaded: 1,
+      });
+      expect(stale).toMatchObject({
+        host: "stale-host",
+        state: "unknown",
+        pending: null,
+        rejected: null,
+        oldest_pending_seconds: null,
+        hooks_sent: 0,
+        hooks_received: 0,
+        hooks_loaded: 0,
+      });
+    } finally {
+      await clickhouse(`DROP DATABASE IF EXISTS ${spoolDb} SYNC`);
+    }
   }, 120000);
 });
 
