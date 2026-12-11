@@ -379,7 +379,9 @@ async function handleOtlpRoute(params: {
         },
       );
       outBody = processed.body;
+      canonical = processed.canonicalEvents;
       params.counters.fieldsScrubbed += processed.scrubbedCount;
+      recordDrift(params.recentDrift, processed.driftWarnings, params.counters);
     }
   } catch {
     params.counters.eventsQuarantined += 1;

@@ -214,6 +214,77 @@ function openConnectTunnel(
   });
 }
 
+function parseHttpHead(head: string): {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+} {
+  const lines = head.split("\r\n");
+  const status = parseConnectStatus(lines[0] ?? "");
+  const headers: http.IncomingHttpHeaders = {};
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const idx = line.indexOf(":");
+    if (idx <= 0) continue;
+    headers[line.slice(0, idx).trim().toLowerCase()] = line
+      .slice(idx + 1)
+      .trim();
+  }
+  return { status, headers };
+}
+
+function decodeChunkedBody(raw: Buffer): Buffer {
+  const parts: Buffer[] = [];
+  let pos = 0;
+  while (pos < raw.length) {
+    const lineEnd = raw.indexOf("\r\n", pos);
+    if (lineEnd < 0) break;
+    const sizeHex = raw.slice(pos, lineEnd).toString("latin1").split(";")[0]!;
+    const size = Number.parseInt(sizeHex.trim(), 16);
+    if (!Number.isFinite(size) || size <= 0) break;
+    const start = lineEnd + 2;
+    parts.push(raw.subarray(start, start + size));
+    pos = start + size + 2;
+  }
+  return Buffer.concat(parts);
+}
+
+function formatHttpRequestHead(
+  target: URL,
+  method: "GET" | "POST",
+  headers: Record<string, string>,
+): string {
+  const hostHeader = target.port
+    ? `${target.hostname}:${target.port}`
+    : target.hostname;
+  const path = `${target.pathname || "/"}${target.search}`;
+  const lines = [`${method} ${path} HTTP/1.1`, `Host: ${hostHeader}`];
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (lower === "host" || lower === "connection") continue;
+    lines.push(`${k}: ${v}`);
+  }
+  lines.push("Connection: close", "", "");
+  return lines.join("\r\n");
+}
+
+function parseRawHttpResponse(raw: Buffer): HttpResponse {
+  const sep = raw.indexOf("\r\n\r\n");
+  if (sep < 0) {
+    throw new HttpTransportError("ResponseError", "malformed HTTP response");
+  }
+  const { status, headers } = parseHttpHead(
+    raw.subarray(0, sep).toString("latin1"),
+  );
+  const rest = raw.subarray(sep + 4);
+  const te = String(headers["transfer-encoding"] ?? "").toLowerCase();
+  const decoded = te.includes("chunked") ? decodeChunkedBody(rest) : rest;
+  return {
+    status,
+    headers,
+    body: decoded.subarray(0, MAX_RESPONSE_BYTES),
+  };
+}
+
 async function requestViaConnectProxy(
   target: URL,
   method: "GET" | "POST",
@@ -228,34 +299,40 @@ async function requestViaConnectProxy(
     options.tls,
   );
   return new Promise((resolve, reject) => {
-    const req = https.request(
-      {
-        hostname: target.hostname,
-        port: target.port || 443,
-        path: `${target.pathname}${target.search}`,
-        method,
-        headers,
-        timeout: options.timeoutMs,
-        agent: false,
-        createConnection: () => tlsSocket,
-      },
-      (res) => collectResponse(res, resolve, reject),
-    );
-    req.on("timeout", () => {
-      req.destroy(new HttpTransportError("TimeoutError", "request timed out"));
-    });
-    req.on("error", (err) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const finishErr = (code: string, msg: string): void => {
+      if (settled) return;
+      settled = true;
       tlsSocket.destroy();
-      if (err instanceof HttpTransportError) {
-        reject(err);
-        return;
+      reject(new HttpTransportError(code, msg));
+    };
+    tlsSocket.setTimeout(options.timeoutMs, () => {
+      finishErr("TimeoutError", "request timed out");
+    });
+    tlsSocket.on("data", (chunk: Buffer) => {
+      if (total < MAX_RESPONSE_BYTES + 16 * 1024) {
+        chunks.push(chunk);
+        total += chunk.length;
       }
+    });
+    tlsSocket.on("end", () => {
+      if (settled) return;
+      settled = true;
+      try {
+        resolve(parseRawHttpResponse(Buffer.concat(chunks)));
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+    tlsSocket.on("error", (err) => {
       const code =
         (err as NodeJS.ErrnoException).code ?? err.name ?? "NetworkError";
-      reject(new HttpTransportError(code, err.message));
+      finishErr(code, err.message);
     });
-    if (payload && payload.length > 0) req.write(payload);
-    req.end();
+    tlsSocket.write(formatHttpRequestHead(target, method, headers));
+    if (payload && payload.length > 0) tlsSocket.write(payload);
   });
 }
 

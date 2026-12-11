@@ -38,6 +38,7 @@ import {
   type HttpPostOptions,
   type HttpResponse,
 } from "./http-client";
+import { hasProtobufPartialRejections } from "./otlp-proto";
 import { sha256Hex } from "./redact-edge";
 
 export const MAX_BATCH_FILES = 50;
@@ -381,28 +382,52 @@ type SendDecision = {
   errorClass: string;
 };
 
-function classifySuccessBody(text: string): SendDecision {
-  if (!text) return { action: "delete", errorClass: "" };
+function hasJsonPartialRejection(doc: Record<string, unknown>): boolean {
+  const partial = doc["partialSuccess"];
+  if (!partial || typeof partial !== "object" || Array.isArray(partial)) {
+    return false;
+  }
+  const obj = partial as Record<string, unknown>;
+  for (const key of [
+    "rejectedLogRecords",
+    "rejectedSpans",
+    "rejectedDataPoints",
+  ]) {
+    const rej = Number(obj[key] ?? 0);
+    if (Number.isFinite(rej) && rej > 0) return true;
+  }
+  return false;
+}
+
+export function hasPartialSuccessRejections(
+  body: Buffer,
+  contentType: string,
+): "none" | "rejected" | "unparseable" {
+  if (body.length === 0) return "none";
+  if (contentType.toLowerCase().includes("protobuf")) {
+    return hasProtobufPartialRejections(body) ? "rejected" : "none";
+  }
+  const text = body.toString("utf8").trim();
+  if (!text) return "none";
   try {
     const doc = JSON.parse(text) as Record<string, unknown>;
-    const partial = doc["partialSuccess"];
-    if (partial && typeof partial === "object" && !Array.isArray(partial)) {
-      const rej = Number(
-        (partial as Record<string, unknown>)["rejectedLogRecords"] ?? 0,
-      );
-      if (Number.isFinite(rej) && rej > 0) {
-        return { action: "reject", errorClass: "partial_success" };
-      }
-    }
-    return { action: "delete", errorClass: "" };
+    return hasJsonPartialRejection(doc) ? "rejected" : "none";
   } catch {
-    return { action: "keep", errorClass: "unparseable_response" };
+    return "unparseable";
   }
 }
 
 function classifyHttpResponse(resp: HttpResponse): SendDecision {
   if (resp.status >= 200 && resp.status < 300) {
-    return classifySuccessBody(resp.body.toString("utf8").trim());
+    const ct = String(resp.headers["content-type"] ?? "");
+    const status = hasPartialSuccessRejections(resp.body, ct);
+    if (status === "rejected") {
+      return { action: "reject", errorClass: "partial_success" };
+    }
+    if (status === "unparseable") {
+      return { action: "keep", errorClass: "unparseable_response" };
+    }
+    return { action: "delete", errorClass: "" };
   }
   if (resp.status === 400) {
     return { action: "reject", errorClass: "rejected_batch" };
@@ -529,22 +554,106 @@ function buildDirectOtlpHookLogs(
   return Buffer.from(JSON.stringify(doc), "utf8");
 }
 
+function upsertOtlpJsonAttr(
+  attrs: Array<Record<string, unknown>>,
+  key: string,
+  value: Record<string, unknown>,
+): void {
+  for (const item of attrs) {
+    if (item["key"] === key) {
+      item["value"] = value;
+      return;
+    }
+  }
+  attrs.push({ key, value });
+}
+
+function enrichDirectAgySpan(
+  span: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!Array.isArray(span["attributes"])) return span;
+  const attrs = (span["attributes"] as Array<Record<string, unknown>>).map(
+    (kv) => ({ ...kv }),
+  );
+  const previewItem = attrs.find((kv) => kv["key"] === "agy.command.preview");
+  const previewVal = previewItem?.["value"] as
+    | Record<string, unknown>
+    | undefined;
+  const preview =
+    typeof previewVal?.["stringValue"] === "string"
+      ? previewVal["stringValue"]
+      : "";
+  if (preview) {
+    const shape = commandShape(preview);
+    if (shape.head) {
+      upsertOtlpJsonAttr(attrs, "agy.command.head", {
+        stringValue: shape.head,
+      });
+    }
+    if (shape.sub) {
+      upsertOtlpJsonAttr(attrs, "agy.command.sub", { stringValue: shape.sub });
+    }
+    upsertOtlpJsonAttr(attrs, "agy.command.segments", {
+      intValue: String(shape.segments),
+    });
+    upsertOtlpJsonAttr(attrs, "agy.command.gate_bypass", {
+      boolValue: detectGateBypass(preview, shape.head) === 1,
+    });
+    upsertOtlpJsonAttr(attrs, "agy.command.gate_run", {
+      boolValue: shape.gate_run === 1,
+    });
+    upsertOtlpJsonAttr(attrs, "agy.command.verification_kinds", {
+      stringValue: JSON.stringify(shape.verification_kinds),
+    });
+  }
+  return {
+    ...span,
+    attributes: attrs.filter((kv) => kv["key"] !== "agy.command.preview"),
+  };
+}
+
+function stripDirectAgyLogPreview(
+  lr: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!Array.isArray(lr["attributes"])) return lr;
+  return {
+    ...lr,
+    attributes: (lr["attributes"] as Array<Record<string, unknown>>).filter(
+      (kv) => kv["key"] !== "agy.command.preview",
+    ),
+  };
+}
+
 function buildDirectOtlpAgyPayload(
   kind: "agy_span" | "agy_log",
   items: EdgeSpoolItem[],
 ): Buffer {
   const scope = { name: "agent-introspection.edge", version: EDGE_VERSION };
   if (kind === "agy_span") {
-    const resourceSpans = items.map((item) => ({
-      resource: item.payload["resource"],
-      scopeSpans: [{ scope, spans: item.payload["items"] }],
-    }));
+    const resourceSpans = items.map((item) => {
+      const spans = Array.isArray(item.payload["items"])
+        ? (item.payload["items"] as Array<Record<string, unknown>>).map(
+            enrichDirectAgySpan,
+          )
+        : [];
+      return {
+        resource: item.payload["resource"],
+        scopeSpans: [{ scope, spans }],
+      };
+    });
     return Buffer.from(JSON.stringify({ resourceSpans }), "utf8");
   }
-  const resourceLogs = items.map((item) => ({
-    resource: item.payload["resource"],
-    scopeLogs: [{ scope, logRecords: item.payload["items"] }],
-  }));
+  const resourceLogs = items.map((item) => {
+    const logRecords = Array.isArray(item.payload["items"])
+      ? (item.payload["items"] as Array<Record<string, unknown>>).map(
+          stripDirectAgyLogPreview,
+        )
+      : [];
+    return {
+      resource: item.payload["resource"],
+      scopeLogs: [{ scope, logRecords }],
+    };
+  });
   return Buffer.from(JSON.stringify({ resourceLogs }), "utf8");
 }
 

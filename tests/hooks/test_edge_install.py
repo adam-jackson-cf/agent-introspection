@@ -36,6 +36,7 @@ def test_render_edge_toml_and_install_edge_preserves_unrelated_hooks(tmp_path: P
         proxy_enabled=True,
         proxy_listen="127.0.0.1:4319",
         runtime_binary="/usr/local/bin/node",
+        activate_service=False,
     )
     dry = edge_install.install_edge(replace(opts, dry_run=True))
     assert dry["dry_run"] is True
@@ -124,3 +125,52 @@ def test_cli_edge_install_infers_direct_otlp_for_existing_collector_endpoint() -
     )
     assert ep4 == "http://collector.corp:4318"
     assert mode4 == "ingest"
+
+
+def test_install_edge_with_proxy_writes_service_and_wires_native_producers(
+    tmp_path: Path,
+) -> None:
+    codex_cfg = tmp_path / ".codex/config.toml"
+    codex_cfg.parent.mkdir(parents=True, exist_ok=True)
+    codex_cfg.write_text('model = "gpt-5"\n', encoding="utf-8")
+
+    opts = edge_install.EdgeInstallOptions(
+        home=tmp_path,
+        endpoint="http://127.0.0.1:4320",
+        proxy_enabled=True,
+        proxy_listen="127.0.0.1:4319",
+        runtime_binary="/usr/local/bin/node",
+        activate_service=False,
+    )
+    res_mac = edge_install.install_edge(
+        opts, harnesses=("claude-code", "codex", "agy"), platform_name="darwin"
+    )
+    assert res_mac["proxy_service"] is not None
+    assert res_mac["proxy_service"]["state"] == "installed"
+    plist = tmp_path / "Library/LaunchAgents/dev.agent-introspection.edge-proxy.plist"
+    assert plist.is_file()
+    assert "edge.mjs" in plist.read_text("utf-8")
+
+    claude_doc = json.loads((tmp_path / ".claude/settings.json").read_text("utf-8"))
+    assert claude_doc["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:4319"
+    codex_text = codex_cfg.read_text("utf-8")
+    assert "http://127.0.0.1:4319/v1/logs" in codex_text
+    assert "http://127.0.0.1:4319/v1/traces" in codex_text
+
+    res_linux = edge_install.install_edge(opts, harnesses=("claude-code",), platform_name="linux")
+    assert res_linux["proxy_service"] is not None
+    unit = tmp_path / ".config/systemd/user/agent-introspection-edge-proxy.service"
+    assert unit.is_file()
+
+    ingest_res = edge_install.install_ingest_bundle(
+        tmp_path,
+        options=edge_install.IngestInstallOptions(
+            home=tmp_path,
+            install_service=True,
+            activate_service=False,
+            runtime_binary="/usr/local/bin/node",
+            platform_name="linux",
+        ),
+    )
+    assert ingest_res["service"]["state"] == "installed"
+    assert (tmp_path / ".config/systemd/user/agent-introspection-ingest.service").is_file()

@@ -20,10 +20,12 @@ import {
 } from "../../edge/src/canonical";
 import {
   decodeExportLogsRequest,
+  decodeExportTracesRequest,
   encodeExportLogsRequest,
   type ProtoAnyValue,
   type ProtoKeyValue,
   type ProtoLogRecord,
+  type ProtoSpan,
 } from "../../edge/src/otlp-proto";
 import {
   scrubOtlpLogsJson,
@@ -36,6 +38,8 @@ import {
   agyAdapter,
   claudeHookAdapter,
   codexOtlpAdapter,
+  normalizeClaudeApiLog,
+  normalizeNativeModelSpan,
   ompHookAdapter,
   type HookEventInput,
 } from "./adapters";
@@ -108,15 +112,14 @@ function enrichHookRecord(
     record["attrs"] && typeof record["attrs"] === "object"
       ? { ...(record["attrs"] as Record<string, unknown>) }
       : {};
-  const preview =
-    eventType === "tool_call" ? enrichToolCallHookAttrs(rawAttrs) : "";
+  if (eventType === "tool_call") enrichToolCallHookAttrs(rawAttrs);
   const enriched = { ...record, attrs: rawAttrs };
   const input: HookEventInput = {
     producer,
     session_id: String(record["session_id"] ?? ""),
     event_type: eventType,
     occurred_at: String(record["occurred_at"] ?? new Date().toISOString()),
-    attrs: preview ? { ...rawAttrs, command_preview: preview } : rawAttrs,
+    attrs: rawAttrs,
   };
   const adapter = producer === "omp" ? ompHookAdapter : claudeHookAdapter;
   const res = adapter.normalize(input, {
@@ -225,7 +228,7 @@ function enrichAgySpanItem(
       name: String(span["name"] ?? ""),
       ts,
       durationMs,
-      attrs: { ...enrichedMap, "agy.command.preview": preview },
+      attrs: enrichedMap,
     },
     {
       hostId,
@@ -353,6 +356,8 @@ function handleBufferedOtlpItem(
       promptExport: acc.promptExport,
     });
     acc.result.otlpTracesPayloads.push({ body: processed.body, contentType });
+    acc.result.canonicalEvents.push(...processed.canonicalEvents);
+    acc.result.driftWarnings.push(...processed.driftWarnings);
     acc.result.scrubbedCount += processed.scrubbedCount;
     return;
   }
@@ -638,24 +643,27 @@ function enrichCodexProtoLog(
   const eventName =
     getProtoAttr(lr.attributes, "event.name") || lr.eventName || "";
   if (eventName === "codex.tool_result") enrichCodexToolResultAttrs(lr);
-  if (!serviceName.startsWith("codex")) {
-    return { canonical: [], driftWarnings: [] };
+  const ctx = {
+    hostId,
+    harnessVersion: "unknown",
+    sourceMode: "edge_proxy" as const,
+    promptExport: false,
+  };
+  const input = {
+    harness: serviceName,
+    ts: eventTs || protoLogTimestamp(lr),
+    eventName,
+    attrs: flattenProtoAttrs(lr.attributes),
+  };
+  if (serviceName.startsWith("codex")) {
+    const res = codexOtlpAdapter.normalize(input, ctx);
+    return { canonical: res.events, driftWarnings: res.driftWarnings };
   }
-  const res = codexOtlpAdapter.normalize(
-    {
-      harness: serviceName,
-      ts: eventTs || protoLogTimestamp(lr),
-      eventName,
-      attrs: flattenProtoAttrs(lr.attributes),
-    },
-    {
-      hostId,
-      harnessVersion: "unknown",
-      sourceMode: "edge_proxy",
-      promptExport: false,
-    },
-  );
-  return { canonical: res.events, driftWarnings: res.driftWarnings };
+  if (eventName === "claude_code.api_request") {
+    const res = normalizeClaudeApiLog(input, ctx);
+    return { canonical: res.events, driftWarnings: res.driftWarnings };
+  }
+  return { canonical: [], driftWarnings: [] };
 }
 
 function enrichProtoLogRequest(
@@ -785,17 +793,170 @@ export function processIncomingOtlpLogs(
   };
 }
 
+function protoSpanTiming(span: ProtoSpan): {
+  ts: string;
+  durationMs: number;
+} {
+  let startNs = 0n;
+  let endNs = 0n;
+  for (const f of span.unknown) {
+    if (f.wireType !== 1 || f.raw.length !== 8) continue;
+    if (f.fieldNumber === 7) startNs = f.raw.readBigUInt64LE(0);
+    else if (f.fieldNumber === 8) endNs = f.raw.readBigUInt64LE(0);
+  }
+  const durationMs = endNs > startNs ? Number(endNs - startNs) / 1_000_000 : 0;
+  return { ts: nanosToIso(startNs > 0n ? startNs : undefined), durationMs };
+}
+
+function extractCanonicalProtoSpan(
+  sp: ProtoSpan,
+  svc: string,
+  host: string,
+): { canonical: CanonicalEvent[]; drift: string[] } {
+  const timing = protoSpanTiming(sp);
+  const res = normalizeNativeModelSpan(
+    {
+      harness: svc,
+      name: sp.name ?? "",
+      ts: timing.ts,
+      durationMs: timing.durationMs,
+      statusError: sp.status?.message ?? "",
+      attrs: flattenProtoAttrs(sp.attributes),
+    },
+    {
+      hostId: host,
+      harnessVersion: "unknown",
+      sourceMode: "edge_proxy",
+      promptExport: false,
+    },
+  );
+  return { canonical: res.events, drift: res.driftWarnings };
+}
+
+function extractCanonicalProtoTraces(
+  scrubbedBody: Buffer,
+  defaultHostId: string,
+): { canonicalEvents: CanonicalEvent[]; driftWarnings: string[] } {
+  const req = decodeExportTracesRequest(scrubbedBody);
+  const canonicalEvents: CanonicalEvent[] = [];
+  const driftWarnings: string[] = [];
+  for (const rs of req.resourceSpans) {
+    const resAttrs = rs.resource?.attributes ?? [];
+    const svc = getProtoAttr(resAttrs, "service.name") || "unknown";
+    const host = getProtoAttr(resAttrs, "host.name") || defaultHostId;
+    for (const ss of rs.scopeSpans) {
+      for (const sp of ss.spans) {
+        const res = extractCanonicalProtoSpan(sp, svc, host);
+        canonicalEvents.push(...res.canonical);
+        driftWarnings.push(...res.drift);
+      }
+    }
+  }
+  return { canonicalEvents, driftWarnings };
+}
+
+function parseJsonNano(raw: unknown): bigint {
+  if (typeof raw !== "string" && typeof raw !== "number") return 0n;
+  try {
+    return typeof raw === "number" ? BigInt(Math.trunc(raw)) : BigInt(raw);
+  } catch {
+    return 0n;
+  }
+}
+
+function extractCanonicalJsonSpan(
+  sp: Record<string, unknown>,
+  svc: string,
+  host: string,
+): { canonical: CanonicalEvent[]; drift: string[] } {
+  const startNs = parseJsonNano(sp["startTimeUnixNano"]);
+  const endNs = parseJsonNano(sp["endTimeUnixNano"]);
+  const durationMs = endNs > startNs ? Number(endNs - startNs) / 1_000_000 : 0;
+  const st = sp["status"] as Record<string, unknown> | undefined;
+  const res = normalizeNativeModelSpan(
+    {
+      harness: svc,
+      name: String(sp["name"] ?? ""),
+      ts: nanosToIso(startNs > 0n ? startNs : undefined),
+      durationMs,
+      statusError: typeof st?.["message"] === "string" ? st["message"] : "",
+      attrs: kvListToMap(sp["attributes"]),
+    },
+    {
+      hostId: host,
+      harnessVersion: "unknown",
+      sourceMode: "edge_proxy",
+      promptExport: false,
+    },
+  );
+  return { canonical: res.events, drift: res.driftWarnings };
+}
+
+function collectJsonResourceSpans(
+  rs: Record<string, unknown>,
+  defaultHostId: string,
+  canonicalEvents: CanonicalEvent[],
+  driftWarnings: string[],
+): void {
+  const resObj = rs["resource"] as Record<string, unknown> | undefined;
+  const resMap = kvListToMap(resObj?.["attributes"]);
+  const svc = String(resMap["service.name"] ?? "unknown");
+  const host = String(resMap["host.name"] ?? "") || defaultHostId;
+  const scopeSpans = Array.isArray(rs["scopeSpans"])
+    ? (rs["scopeSpans"] as Array<Record<string, unknown>>)
+    : [];
+  for (const ss of scopeSpans) {
+    const spans = Array.isArray(ss?.["spans"])
+      ? (ss["spans"] as Array<Record<string, unknown>>)
+      : [];
+    for (const sp of spans) {
+      const res = extractCanonicalJsonSpan(sp, svc, host);
+      canonicalEvents.push(...res.canonical);
+      driftWarnings.push(...res.drift);
+    }
+  }
+}
+
+function extractCanonicalJsonTraces(
+  scrubbedBody: Buffer,
+  defaultHostId: string,
+): { canonicalEvents: CanonicalEvent[]; driftWarnings: string[] } {
+  const doc = JSON.parse(scrubbedBody.toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+  const canonicalEvents: CanonicalEvent[] = [];
+  const driftWarnings: string[] = [];
+  const resourceSpans = Array.isArray(doc["resourceSpans"])
+    ? (doc["resourceSpans"] as Array<Record<string, unknown>>)
+    : [];
+  for (const rs of resourceSpans) {
+    collectJsonResourceSpans(rs, defaultHostId, canonicalEvents, driftWarnings);
+  }
+  return { canonicalEvents, driftWarnings };
+}
+
 export function processIncomingOtlpTraces(
   payload: Buffer,
   contentType: string,
   options: { hostId: string; promptExport: boolean },
-): { body: Buffer; scrubbedCount: number } {
+): {
+  body: Buffer;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+  scrubbedCount: number;
+} {
   const isProto = contentType.toLowerCase().includes("protobuf");
   const scrubbed = isProto
     ? scrubOtlpTracesProtobuf(payload, options)
     : scrubOtlpTracesJson(payload, options);
+  const extracted = isProto
+    ? extractCanonicalProtoTraces(scrubbed.body, options.hostId)
+    : extractCanonicalJsonTraces(scrubbed.body, options.hostId);
   return {
     body: scrubbed.body,
+    canonicalEvents: extracted.canonicalEvents,
+    driftWarnings: extracted.driftWarnings,
     scrubbedCount: scrubbed.stats.fieldsStripped,
   };
 }

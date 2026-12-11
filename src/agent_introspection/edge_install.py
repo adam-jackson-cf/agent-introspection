@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
@@ -35,6 +38,30 @@ type Locator = Callable[[str], str | None]
 
 
 @dataclass(frozen=True, slots=True)
+class ServiceUnitSpec:
+    home: Path
+    label: str
+    unit_name: str
+    description: str
+    program_args: tuple[str, ...]
+    platform_name: str | None = None
+    dry_run: bool = False
+    activate: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class IngestInstallOptions:
+    home: Path
+    dry_run: bool = False
+    install_service: bool = False
+    listen: str = DEFAULT_INGEST_LISTEN
+    upstream: str = DEFAULT_SIGNOZ_UPSTREAM
+    activate_service: bool = True
+    runtime_binary: str | None = None
+    platform_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class EdgeInstallOptions:
     home: Path
     endpoint: str
@@ -45,6 +72,7 @@ class EdgeInstallOptions:
     proxy_upstream: str = ""
     dry_run: bool = False
     runtime_binary: str | None = None
+    activate_service: bool = True
 
 
 def packaged_bundle(name: str) -> str:
@@ -135,10 +163,40 @@ def install_edge_bundle(options: EdgeInstallOptions) -> dict[str, Any]:
     return _write_managed_file(target, content, 0o755, dry_run=options.dry_run)
 
 
-def install_ingest_bundle(home: Path, *, dry_run: bool = False) -> dict[str, Any]:
-    target = home / INGEST_REL_PATH
+def install_ingest_bundle(
+    home: Path,
+    *,
+    dry_run: bool = False,
+    options: IngestInstallOptions | None = None,
+    locate: Locator = shutil.which,
+) -> dict[str, Any]:
+    opts = options or IngestInstallOptions(home=home, dry_run=dry_run)
+    target = opts.home / INGEST_REL_PATH
     content = packaged_bundle("ingest.mjs")
-    return _write_managed_file(target, content, 0o755, dry_run=dry_run)
+    bundle_res = _write_managed_file(target, content, 0o755, dry_run=opts.dry_run)
+    if not opts.install_service:
+        return bundle_res
+    runtime = opts.runtime_binary or resolve_js_runtime(locate)
+    service = install_service_unit(
+        ServiceUnitSpec(
+            home=opts.home,
+            label=INGEST_PLIST_LABEL,
+            unit_name="agent-introspection-ingest",
+            description="Agent Introspection Central Ingest Service",
+            program_args=(
+                runtime,
+                str(target),
+                "--listen",
+                opts.listen,
+                "--upstream",
+                opts.upstream,
+            ),
+            platform_name=opts.platform_name,
+            dry_run=opts.dry_run,
+            activate=opts.activate_service,
+        )
+    )
+    return {**bundle_res, "service": service}
 
 
 def write_edge_config(options: EdgeInstallOptions) -> dict[str, Any]:
@@ -311,26 +369,153 @@ def render_systemd_unit(
     return "\n".join(lines)
 
 
+def wire_claude_proxy_endpoint(
+    settings_path: Path,
+    proxy_listen: str,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    before = settings_path.read_text("utf-8") if settings_path.is_file() else "{}\n"
+    endpoint = f"http://{proxy_listen}"
+    update = config_writers.update_table(
+        before,
+        "json",
+        "env",
+        {"OTEL_EXPORTER_OTLP_ENDPOINT": endpoint},
+    )
+    return _write_managed_file(settings_path, update.text, 0o600, dry_run=dry_run)
+
+
+def wire_codex_proxy_endpoint(
+    codex_config_path: Path,
+    proxy_listen: str,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    before = codex_config_path.read_text("utf-8") if codex_config_path.is_file() else ""
+    base = f"http://{proxy_listen}"
+    update = config_writers.update_table(
+        before,
+        "toml",
+        "otel",
+        {
+            "exporter": {"otlp-http": {"endpoint": f"{base}/v1/logs", "protocol": "binary"}},
+            "trace_exporter": {
+                "otlp-http": {"endpoint": f"{base}/v1/traces", "protocol": "binary"}
+            },
+            "metrics_exporter": {
+                "otlp-http": {"endpoint": f"{base}/v1/metrics", "protocol": "binary"}
+            },
+        },
+    )
+    return _write_managed_file(codex_config_path, update.text, 0o600, dry_run=dry_run)
+
+
+def install_service_unit(spec: ServiceUnitSpec) -> dict[str, Any]:
+    plat = spec.platform_name or sys.platform
+    if plat == "darwin":
+        service_path = spec.home / "Library/LaunchAgents" / f"{spec.label}.plist"
+        log_dir = spec.home / ".local/state/introspection-edge/logs"
+        content = render_launchd_plist(spec.label, spec.program_args, log_dir)
+    else:
+        service_path = spec.home / ".config/systemd/user" / f"{spec.unit_name}.service"
+        content = render_systemd_unit(spec.description, spec.program_args)
+    file_result = _write_managed_file(service_path, content, 0o644, dry_run=spec.dry_run)
+    state = "dry_run" if spec.dry_run else "installed"
+    if not spec.dry_run and spec.activate:
+        state = _activate_service_unit(plat, spec.label, spec.unit_name, service_path)
+    return {"path": str(service_path), "platform": plat, "file": file_result, "state": state}
+
+
+def _activate_service_unit(
+    plat: str,
+    label: str,
+    unit_name: str,
+    service_path: Path,
+) -> str:
+    try:
+        if plat == "darwin":
+            uid = os.getuid()
+            subprocess.run(
+                ["launchctl", "bootout", f"gui/{uid}/{label}"],
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+            boot = subprocess.run(
+                ["launchctl", "bootstrap", f"gui/{uid}", str(service_path)],
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+            return "active" if boot.returncode == 0 else f"activation_failed({boot.returncode})"
+        subprocess.run(
+            ["systemctl", "--user", "daemon-reload"],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        en = subprocess.run(
+            ["systemctl", "--user", "enable", "--now", f"{unit_name}.service"],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        return "active" if en.returncode == 0 else f"activation_failed({en.returncode})"
+    except OSError:
+        return "activation_unavailable"
+
+
 def install_edge(
     options: EdgeInstallOptions,
     *,
     harnesses: Sequence[str] = ("claude-code", "agy"),
     locate: Locator = shutil.which,
+    platform_name: str | None = None,
 ) -> dict[str, Any]:
     runtime = options.runtime_binary or resolve_js_runtime(locate)
     edge_path = options.home / EDGE_REL_PATH
     bundle_res = install_edge_bundle(options)
     config_res = write_edge_config(options)
     harness_results: dict[str, Any] = {}
+    proxy_service: dict[str, Any] | None = None
 
     if "claude-code" in harnesses:
         claude_settings = options.home / ".claude/settings.json"
         harness_results["claude-code"] = wire_claude_edge_hooks(
             claude_settings, runtime, edge_path, dry_run=options.dry_run
         )
+        if options.proxy_enabled:
+            harness_results["claude-code-proxy"] = wire_claude_proxy_endpoint(
+                claude_settings, options.proxy_listen, dry_run=options.dry_run
+            )
     if "agy" in harnesses or "antigravity-cli" in harnesses:
         harness_results["agy"] = wire_agy_edge_hooks(
             options.home, runtime, edge_path, dry_run=options.dry_run
+        )
+    if options.proxy_enabled:
+        codex_cfg = options.home / ".codex/config.toml"
+        if "codex" in harnesses or codex_cfg.is_file():
+            harness_results["codex-proxy"] = wire_codex_proxy_endpoint(
+                codex_cfg, options.proxy_listen, dry_run=options.dry_run
+            )
+        proxy_service = install_service_unit(
+            ServiceUnitSpec(
+                home=options.home,
+                label=EDGE_PROXY_PLIST_LABEL,
+                unit_name="agent-introspection-edge-proxy",
+                description="Agent Introspection Edge OTLP Scrubber Proxy",
+                program_args=(
+                    runtime,
+                    str(edge_path),
+                    "proxy",
+                    "--config",
+                    str(options.home / EDGE_CONFIG_REL_PATH),
+                ),
+                platform_name=platform_name,
+                dry_run=options.dry_run,
+                activate=options.activate_service,
+            )
         )
 
     return {
@@ -340,4 +525,5 @@ def install_edge(
         "bundle": bundle_res,
         "config": config_res,
         "harnesses": harness_results,
+        "proxy_service": proxy_service,
     }

@@ -89,7 +89,7 @@ export interface ToolCallEvent extends CanonicalEnvelopeBase {
   args_hash: string;
   arguments_length: number;
   targets: string[];
-  command_preview: string;
+  command_preview?: string;
   command_head: string;
   command_sub: string;
   segment_count: number;
