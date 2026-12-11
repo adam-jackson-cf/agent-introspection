@@ -452,6 +452,8 @@ function codexToolCallEvent(
       verification_kinds: kinds.length > 0 ? kinds : shape.verification_kinds,
       gate_run: num(a["x.gate_run"], shape.gate_run) === 1,
       gate_bypass:
+        a["x.gate_bypass"] === true ||
+        a["x.gate_bypass"] === 1 ||
         str(a["x.gate_bypass"]) === "1" ||
         detectGateBypass(preview, head) === 1,
     },
@@ -468,7 +470,9 @@ function normalizeCodexToolResult(
   const exitCode =
     typeof a["x.exit_code"] === "number" ? a["x.exit_code"] : null;
   const failed =
-    str(a["success"]) === "false" || (exitCode !== null && exitCode !== 0);
+    a["success"] === false ||
+    str(a["success"]).toLowerCase() === "false" ||
+    (exitCode !== null && exitCode !== 0);
   const events: CanonicalEvent[] = [
     built.event,
     {

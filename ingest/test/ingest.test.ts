@@ -29,6 +29,31 @@ afterEach(() => {
   temps.cleanup();
 });
 
+function extractCanonicalRecords(
+  captured: ReadonlyArray<{ body: Buffer }>,
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (const r of captured) {
+    const text = r.body.toString("utf8");
+    if (!text.includes("agent-introspection.canonical/1")) continue;
+    const doc = JSON.parse(text) as {
+      resourceLogs: Array<{
+        scopeLogs: Array<{
+          logRecords: Array<{ body: { stringValue: string } }>;
+        }>;
+      }>;
+    };
+    for (const rl of doc.resourceLogs) {
+      for (const sl of rl.scopeLogs) {
+        for (const lr of sl.logRecords) {
+          out.push(JSON.parse(lr.body.stringValue) as Record<string, unknown>);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 describe("Central Ingest Service enrichment, auth, parity & concurrency", () => {
   test("central command_shape, gate_bypass, and exposure_tier classification", () => {
     const s1 = commandShape("cd repo && uv run pytest -m t2 tests/hooks/");
@@ -1021,6 +1046,216 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(wire).toContain("central-hook-sec-1");
       expect(wire).toContain("~/repo");
     } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("scrubs metrics at proxy and central ingest (fail-closed) and maps Codex boolean false without exit code to failed", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, {
+      mode: "ingest",
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: ingest.url,
+        producers: ["codex", "claude-code"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const proxy = await startEdgeProxy(cfg);
+    try {
+      // 1. Corrupt metrics dropped fail-closed at proxy
+      const badMetrics = await httpPost({
+        url: `${proxy.url}/v1/metrics`,
+        body: Buffer.from("{bad-metrics-json", "utf8"),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(badMetrics.status).toBe(200);
+      expect(proxy.counters.droppedParseErrors).toBe(1);
+      expect(signoz.captured.length).toBe(0);
+
+      // 2. Metrics secrets scrubbed both via /v1/metrics and replayed otlp_metrics
+      const metricSecret = "ghp_MetricsLeakCanary9876543210";
+      const metricBody = Buffer.from(
+        JSON.stringify({
+          resourceMetrics: [
+            {
+              resource: {
+                attributes: [
+                  { key: "api_key", value: { stringValue: metricSecret } },
+                ],
+              },
+              scopeMetrics: [
+                {
+                  metrics: [
+                    {
+                      name: "codex.requests",
+                      sum: {
+                        dataPoints: [
+                          {
+                            asInt: "1",
+                            attributes: [
+                              {
+                                key: "note",
+                                value: { stringValue: `tok=${metricSecret}` },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      );
+      const directMetricResp = await httpPost({
+        url: `${ingest.url}/v1/metrics`,
+        body: metricBody,
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(directMetricResp.status).toBe(200);
+      writeSpoolItem(cfg, "otlp_metrics", {
+        content_type: "application/json",
+        body_base64: metricBody.toString("base64"),
+      });
+      await flushSpool(cfg);
+
+      // 3. Codex tool_result with boolValue: false and NO exit code (JSON + Protobuf)
+      const jsonBoolResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_cli_rs" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.tool_result" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "bool-fail-json" },
+                          },
+                          { key: "tool_name", value: { stringValue: "shell" } },
+                          { key: "success", value: { boolValue: false } },
+                          {
+                            key: "output",
+                            value: { stringValue: "Permission denied" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(jsonBoolResp.status).toBe(200);
+
+      const protoBoolBody = encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "codex_cli_rs" } },
+              ],
+              unknown: [],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    eventName: "codex.tool_result",
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.tool_result" },
+                      },
+                      {
+                        key: "conversation.id",
+                        value: { stringValue: "bool-fail-proto" },
+                      },
+                      { key: "tool_name", value: { stringValue: "shell" } },
+                      { key: "success", value: { boolValue: false } },
+                      {
+                        key: "output",
+                        value: { stringValue: "Permission denied" },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+      const protoBoolResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: protoBoolBody,
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(protoBoolResp.status).toBe(200);
+
+      const allWire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(allWire).not.toContain(metricSecret);
+
+      const canonicalRecords = extractCanonicalRecords(signoz.captured);
+      const jsonToolRes = canonicalRecords.find(
+        (ev) =>
+          ev["session_id"] === "bool-fail-json" &&
+          ev["event_type"] === "tool_result",
+      );
+      const protoToolRes = canonicalRecords.find(
+        (ev) =>
+          ev["session_id"] === "bool-fail-proto" &&
+          ev["event_type"] === "tool_result",
+      );
+      expect(jsonToolRes?.["outcome"]).toBe("failed");
+      expect(protoToolRes?.["outcome"]).toBe("failed");
+    } finally {
+      await proxy.close();
       await ingest.close();
       await signoz.close();
     }

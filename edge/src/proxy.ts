@@ -25,6 +25,8 @@ import { httpPost } from "./http-client";
 import {
   scrubOtlpLogsJson,
   scrubOtlpLogsProtobuf,
+  scrubOtlpMetricsJson,
+  scrubOtlpMetricsProtobuf,
   scrubOtlpTracesJson,
   scrubOtlpTracesProtobuf,
   type ScrubStats,
@@ -105,7 +107,7 @@ function decodeBody(raw: Buffer, contentEncoding: string): Buffer {
 }
 
 function scrubBySignal(
-  signal: "logs" | "traces",
+  signal: "logs" | "traces" | "metrics",
   body: Buffer,
   isProtobuf: boolean,
   config: EdgeConfig,
@@ -119,6 +121,11 @@ function scrubBySignal(
     return isProtobuf
       ? scrubOtlpLogsProtobuf(body, opts)
       : scrubOtlpLogsJson(body, opts);
+  }
+  if (signal === "metrics") {
+    return isProtobuf
+      ? scrubOtlpMetricsProtobuf(body, opts)
+      : scrubOtlpMetricsJson(body, opts);
   }
   return isProtobuf
     ? scrubOtlpTracesProtobuf(body, opts)
@@ -405,7 +412,6 @@ function scrubOrDrop(
   config: EdgeConfig,
   counters: ProxyCounters,
 ): Buffer | null {
-  if (signal === "metrics") return decoded;
   try {
     const scrubbed = scrubBySignal(signal, decoded, isProtobuf, config);
     counters.recordsScrubbed += scrubbed.stats.recordsProcessed;

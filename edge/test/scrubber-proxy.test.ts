@@ -3,14 +3,18 @@ import { normalizeClaudeHook } from "../src/adapters/claude";
 import { assertLoopbackListen, loadEdgeConfig } from "../src/config";
 import {
   decodeExportLogsRequest,
+  decodeExportMetricsRequest,
   decodeExportTracesRequest,
   encodeExportLogsRequest,
+  encodeExportMetricsRequest,
   encodeExportTracesRequest,
   WIRE_VARINT,
 } from "../src/otlp-proto";
 import {
   scrubOtlpLogsJson,
   scrubOtlpLogsProtobuf,
+  scrubOtlpMetricsJson,
+  scrubOtlpMetricsProtobuf,
   scrubOtlpTracesJson,
   scrubOtlpTracesProtobuf,
 } from "../src/otlp-scrub";
@@ -566,5 +570,134 @@ describe("edge security & scrubbing", () => {
     });
     expect(protoBytesOut.body.toString("utf8")).not.toContain(b64Secret);
     expect(protoBytesOut.body.toString("utf8")).not.toContain("/Users/bob");
+  });
+
+  test("scrubs JSON and Protobuf OTLP metrics resource, scope, and data-point attributes", () => {
+    const secret = "sk-proj-MetricsCanarySecret12345";
+    const jsonIn = Buffer.from(
+      JSON.stringify({
+        resourceMetrics: [
+          {
+            resource: {
+              attributes: [
+                { key: "api_key", value: { stringValue: secret } },
+                { key: "cwd", value: { stringValue: "/Users/alice/repo" } },
+              ],
+            },
+            scopeMetrics: [
+              {
+                scope: {
+                  name: "meter",
+                  attributes: [
+                    { key: "token", value: { stringValue: secret } },
+                  ],
+                },
+                metrics: [
+                  {
+                    name: "agent.tokens",
+                    sum: {
+                      dataPoints: [
+                        {
+                          asInt: "42",
+                          attributes: [
+                            {
+                              key: "user.email",
+                              value: { stringValue: "alice@corp.com" },
+                            },
+                            {
+                              key: "path",
+                              value: {
+                                stringValue: `/Users/alice/app ${secret}`,
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const jsonOut = scrubOtlpMetricsJson(jsonIn, {
+      hostId: "h-m1",
+      promptExport: false,
+    });
+    const jsonText = jsonOut.body.toString("utf8");
+    expect(jsonText).not.toContain(secret);
+    expect(jsonText).not.toContain("alice@corp.com");
+    expect(jsonText).not.toContain("/Users/alice");
+    expect(jsonText).toContain("~/repo");
+
+    const protoIn = encodeExportMetricsRequest({
+      resourceMetrics: [
+        {
+          resource: {
+            attributes: [
+              { key: "api_key", value: { stringValue: secret } },
+              { key: "cwd", value: { stringValue: "/Users/bob/proj" } },
+            ],
+            unknown: [],
+          },
+          scopeMetrics: [
+            {
+              scope: {
+                attributes: [{ key: "secret", value: { stringValue: secret } }],
+                unknown: [],
+              },
+              metrics: [
+                {
+                  name: "agent.tokens",
+                  metadata: [],
+                  data: {
+                    fieldNumber: 7,
+                    dataPoints: [
+                      {
+                        attrField: 7,
+                        exemplarField: 5,
+                        attributes: [
+                          {
+                            key: "user.email",
+                            value: { stringValue: "bob@corp.com" },
+                          },
+                          {
+                            key: "label",
+                            value: { stringValue: `/Users/bob/app ${secret}` },
+                          },
+                        ],
+                        exemplars: [],
+                        unknown: [],
+                      },
+                    ],
+                    unknown: [],
+                  },
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoOut = scrubOtlpMetricsProtobuf(protoIn, {
+      hostId: "h-m2",
+      promptExport: false,
+    });
+    expect(protoOut.body.toString("utf8")).not.toContain(secret);
+    expect(protoOut.body.toString("utf8")).not.toContain("bob@corp.com");
+    expect(protoOut.body.toString("utf8")).not.toContain("/Users/bob");
+    const decoded = decodeExportMetricsRequest(protoOut.body);
+    expect(
+      decoded.resourceMetrics[0]!.scopeMetrics[0]!.metrics[0]!.data!.dataPoints[0]!.attributes.some(
+        (kv) => kv.key === "user.email",
+      ),
+    ).toBe(false);
   });
 });

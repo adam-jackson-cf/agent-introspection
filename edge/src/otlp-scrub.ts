@@ -17,12 +17,15 @@ import {
 } from "../../ingest/src/command-shape";
 import {
   decodeExportLogsRequest,
+  decodeExportMetricsRequest,
   decodeExportTracesRequest,
   encodeExportLogsRequest,
+  encodeExportMetricsRequest,
   encodeExportTracesRequest,
   type ProtoAnyValue,
   type ProtoKeyValue,
   type ProtoLogRecord,
+  type ProtoMetric,
   type ProtoResource,
   type ProtoSpan,
 } from "./otlp-proto";
@@ -726,6 +729,163 @@ export function scrubOtlpTracesJson(
     for (const ss of asObjectList(rs["scopeSpans"])) {
       for (const sp of asObjectList(ss["spans"])) {
         scrubJsonSpanItem(sp, options, stats);
+      }
+    }
+  }
+  return { body: Buffer.from(JSON.stringify(doc), "utf8"), stats };
+}
+
+function scrubProtoMetric(
+  metric: ProtoMetric,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  stats.recordsProcessed += 1;
+  if (metric.description !== undefined) {
+    metric.description = redactHomePaths(
+      redactCoreSecrets(metric.description, true),
+    );
+  }
+  metric.metadata = scrubAttributes(
+    metric.metadata,
+    options.promptExport,
+    stats,
+  );
+  for (const dp of metric.data?.dataPoints ?? []) {
+    dp.attributes = scrubAttributes(dp.attributes, options.promptExport, stats);
+    for (const ex of dp.exemplars) {
+      ex.filteredAttributes = scrubAttributes(
+        ex.filteredAttributes,
+        options.promptExport,
+        stats,
+      );
+    }
+  }
+}
+
+export function scrubOtlpMetricsProtobuf(
+  payload: Buffer,
+  options: OtlpScrubOptions,
+): { body: Buffer; stats: ScrubStats } {
+  const req = decodeExportMetricsRequest(payload);
+  const stats: ScrubStats = {
+    recordsProcessed: 0,
+    fieldsStripped: 0,
+    exposuresTagged: 0,
+  };
+  for (const rm of req.resourceMetrics) {
+    rm.resource = ensureHostResource(rm.resource, options, stats);
+    for (const sm of rm.scopeMetrics) {
+      if (sm.scope) {
+        sm.scope.attributes = scrubAttributes(
+          sm.scope.attributes,
+          options.promptExport,
+          stats,
+        );
+      }
+      for (const metric of sm.metrics) {
+        scrubProtoMetric(metric, options, stats);
+      }
+    }
+  }
+  return { body: encodeExportMetricsRequest(req), stats };
+}
+
+const JSON_METRIC_CONTAINERS = [
+  "gauge",
+  "sum",
+  "histogram",
+  "exponentialHistogram",
+  "summary",
+] as const;
+
+function scrubJsonDataPoint(
+  dp: Record<string, unknown>,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  if (Array.isArray(dp["attributes"])) {
+    dp["attributes"] = scrubAttributes(
+      jsonAttrsToProto(dp["attributes"]),
+      options.promptExport,
+      stats,
+    );
+  }
+  for (const ex of asObjectList(dp["exemplars"])) {
+    if (Array.isArray(ex["filteredAttributes"])) {
+      ex["filteredAttributes"] = scrubAttributes(
+        jsonAttrsToProto(ex["filteredAttributes"]),
+        options.promptExport,
+        stats,
+      );
+    }
+  }
+}
+
+function scrubJsonMetricItem(
+  metric: Record<string, unknown>,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  stats.recordsProcessed += 1;
+  if (typeof metric["description"] === "string") {
+    metric["description"] = redactHomePaths(
+      redactCoreSecrets(metric["description"], true),
+    );
+  }
+  if (Array.isArray(metric["metadata"])) {
+    metric["metadata"] = scrubAttributes(
+      jsonAttrsToProto(metric["metadata"]),
+      options.promptExport,
+      stats,
+    );
+  }
+  for (const field of JSON_METRIC_CONTAINERS) {
+    const container = metric[field];
+    if (!container || typeof container !== "object") continue;
+    const points = asObjectList(
+      (container as Record<string, unknown>)["dataPoints"],
+    );
+    for (const dp of points) scrubJsonDataPoint(dp, options, stats);
+  }
+}
+
+function scrubJsonScopeAttrs(
+  sm: Record<string, unknown>,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  const scope = sm["scope"];
+  if (!scope || typeof scope !== "object" || Array.isArray(scope)) return;
+  const sObj = scope as Record<string, unknown>;
+  if (Array.isArray(sObj["attributes"])) {
+    sObj["attributes"] = scrubAttributes(
+      jsonAttrsToProto(sObj["attributes"]),
+      options.promptExport,
+      stats,
+    );
+  }
+}
+
+export function scrubOtlpMetricsJson(
+  payload: Buffer,
+  options: OtlpScrubOptions,
+): { body: Buffer; stats: ScrubStats } {
+  const doc = JSON.parse(payload.toString("utf8")) as Record<string, unknown>;
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new Error("OTLP metrics JSON must be an object");
+  }
+  const stats: ScrubStats = {
+    recordsProcessed: 0,
+    fieldsStripped: 0,
+    exposuresTagged: 0,
+  };
+  for (const rm of asObjectList(doc["resourceMetrics"])) {
+    ensureJsonHost(getOrCreateResource(rm), options, stats);
+    for (const sm of asObjectList(rm["scopeMetrics"])) {
+      scrubJsonScopeAttrs(sm, options, stats);
+      for (const metric of asObjectList(sm["metrics"])) {
+        scrubJsonMetricItem(metric, options, stats);
       }
     }
   }

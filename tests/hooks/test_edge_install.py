@@ -243,3 +243,37 @@ def test_install_edge_discovers_alternate_claude_codex_homes_and_restarts_system
     assert ["systemctl", "--user", "daemon-reload"] in called
     assert ["systemctl", "--user", "enable", "agent-introspection-edge-proxy.service"] in called
     assert ["systemctl", "--user", "restart", "agent-introspection-edge-proxy.service"] in called
+
+
+def test_claude_proxy_install_rewrites_existing_signal_specific_otlp_endpoints(
+    tmp_path: Path,
+) -> None:
+    claude_settings = tmp_path / ".claude/settings.json"
+    claude_settings.parent.mkdir(parents=True, exist_ok=True)
+    claude_settings.write_text(
+        json.dumps({
+            "env": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "http://old-collector:4318",
+                "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://old-collector:4318/v1/logs",
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://old-collector:4318/v1/traces",
+                "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://old-collector:4318/v1/metrics",
+                "CUSTOM_ENV": "keep-me",
+            }
+        }),
+        encoding="utf-8",
+    )
+    opts = edge_install.EdgeInstallOptions(
+        home=tmp_path,
+        endpoint="http://127.0.0.1:4320",
+        proxy_enabled=True,
+        proxy_listen="127.0.0.1:4319",
+        runtime_binary="/usr/local/bin/node",
+        activate_service=False,
+    )
+    edge_install.install_edge(opts, harnesses=("claude-code",), platform_name="darwin")
+    env = json.loads(claude_settings.read_text("utf-8"))["env"]
+    assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:4319"
+    assert env["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] == "http://127.0.0.1:4319/v1/logs"
+    assert env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == "http://127.0.0.1:4319/v1/traces"
+    assert env["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] == "http://127.0.0.1:4319/v1/metrics"
+    assert env["CUSTOM_ENV"] == "keep-me"
