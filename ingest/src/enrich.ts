@@ -469,20 +469,30 @@ export function processEdgeIngestBatch(params: {
     });
   }
   if (acc.agyResourceSpans.length > 0) {
-    acc.result.otlpTracesPayloads.push({
-      body: Buffer.from(
+    const scrubbed = scrubOtlpTracesJson(
+      Buffer.from(
         JSON.stringify({ resourceSpans: acc.agyResourceSpans }),
         "utf8",
       ),
+      { hostId: params.hostId, promptExport: params.promptExport },
+    );
+    acc.result.scrubbedCount += scrubbed.stats.fieldsStripped;
+    acc.result.otlpTracesPayloads.push({
+      body: scrubbed.body,
       contentType: "application/json",
     });
   }
   if (acc.agyResourceLogs.length > 0) {
-    acc.result.otlpLogsPayloads.push({
-      body: Buffer.from(
+    const scrubbed = scrubOtlpLogsJson(
+      Buffer.from(
         JSON.stringify({ resourceLogs: acc.agyResourceLogs }),
         "utf8",
       ),
+      { hostId: params.hostId, promptExport: params.promptExport },
+    );
+    acc.result.scrubbedCount += scrubbed.stats.fieldsStripped;
+    acc.result.otlpLogsPayloads.push({
+      body: scrubbed.body,
       contentType: "application/json",
     });
   }

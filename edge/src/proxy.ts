@@ -29,7 +29,12 @@ import {
   scrubOtlpTracesProtobuf,
   type ScrubStats,
 } from "./otlp-scrub";
-import { writeSpoolItem, type HttpPoster } from "./spool";
+import {
+  enforceRingBuffer,
+  flushSpool,
+  writeSpoolItem,
+  type HttpPoster,
+} from "./spool";
 
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 
@@ -37,6 +42,7 @@ export interface ProxyCounters {
   requestsTotal: number;
   forwarded: number;
   spooledOffline: number;
+  replayedFromSpool: number;
   droppedParseErrors: number;
   recordsScrubbed: number;
   fieldsStripped: number;
@@ -123,6 +129,7 @@ function spoolScrubbedOtlp(
     content_type: contentType,
     body_base64: body.toString("base64"),
   });
+  enforceRingBuffer(config);
 }
 
 async function forwardOrSpool(params: {
@@ -358,11 +365,73 @@ function scrubOrDrop(
   }
 }
 
+function buildProxyReplayConfig(config: EdgeConfig): EdgeConfig {
+  const upstream = config.otlpProxy.upstream.trim();
+  if (!upstream) return config;
+  return {
+    ...config,
+    endpoint: upstream,
+    mode: "direct_otlp",
+  };
+}
+
+function createReplayController(
+  replayConfig: EdgeConfig,
+  poster: HttpPoster,
+  counters: ProxyCounters,
+  replayMs: number,
+): { trigger(): void; stop(): void } {
+  let inFlight = false;
+  let stopped = false;
+  const trigger = (): void => {
+    if (stopped || inFlight) return;
+    inFlight = true;
+    flushSpool(replayConfig, { poster })
+      .then((outcome) => {
+        counters.replayedFromSpool += outcome.sent;
+      })
+      .catch(() => {
+        // next interval will retry
+      })
+      .finally(() => {
+        inFlight = false;
+      });
+  };
+  const timer = replayMs > 0 ? setInterval(trigger, replayMs) : null;
+  timer?.unref();
+  if (replayMs > 0) trigger();
+  return {
+    trigger,
+    stop(): void {
+      stopped = true;
+      if (timer) clearInterval(timer);
+    },
+  };
+}
+
+async function closeServerCleanly(server: net.Server): Promise<void> {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+
+async function closeSocketServer(
+  socketServer: net.Server | null,
+  socketPath: string,
+): Promise<void> {
+  if (!socketServer) return;
+  await closeServerCleanly(socketServer);
+  try {
+    if (existsSync(socketPath)) unlinkSync(socketPath);
+  } catch {
+    // ignore unlink race
+  }
+}
+
 export async function startEdgeProxy(
   config: EdgeConfig,
   options: {
     poster?: HttpPoster;
     enableSocket?: boolean;
+    replayIntervalMs?: number;
   } = {},
 ): Promise<RunningEdgeProxy> {
   const { host, port } = assertLoopbackListen(config.otlpProxy.listen);
@@ -371,17 +440,29 @@ export async function startEdgeProxy(
     requestsTotal: 0,
     forwarded: 0,
     spooledOffline: 0,
+    replayedFromSpool: 0,
     droppedParseErrors: 0,
     recordsScrubbed: 0,
     fieldsStripped: 0,
     exposuresTagged: 0,
     socketEvents: 0,
   };
+  const replay = createReplayController(
+    buildProxyReplayConfig(config),
+    poster,
+    counters,
+    options.replayIntervalMs ?? 10_000,
+  );
 
   const server = http.createServer((req, res) => {
-    handleProxyRequest({ req, res, config, poster, counters }).catch(() => {
-      if (!res.headersSent) sendJson(res, 500, { error: "internal_error" });
-    });
+    const prevForwarded = counters.forwarded;
+    handleProxyRequest({ req, res, config, poster, counters })
+      .then(() => {
+        if (counters.forwarded > prevForwarded) replay.trigger();
+      })
+      .catch(() => {
+        if (!res.headersSent) sendJson(res, 500, { error: "internal_error" });
+      });
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -406,19 +487,9 @@ export async function startEdgeProxy(
     url,
     counters,
     async close(): Promise<void> {
-      if (socketServer) {
-        await new Promise<void>((resolve) =>
-          socketServer.close(() => resolve()),
-        );
-        try {
-          if (existsSync(config.otlpProxy.socketPath)) {
-            unlinkSync(config.otlpProxy.socketPath);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      replay.stop();
+      await closeSocketServer(socketServer, config.otlpProxy.socketPath);
+      await closeServerCleanly(server);
     },
   };
 }

@@ -77,7 +77,8 @@ function sortJsonValue(value: unknown): unknown {
   }
   if (value !== null && typeof value === "object") {
     const sorted: Record<string, unknown> = {};
-    const keys = Object.keys(value as Record<string, unknown>).toSorted();
+    const keys = Object.keys(value as Record<string, unknown>);
+    keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (const key of keys) {
       sorted[key] = sortJsonValue((value as Record<string, unknown>)[key]);
     }

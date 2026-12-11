@@ -303,6 +303,53 @@ function scrubStringValue(key: string, value: string): string {
   return cleaned;
 }
 
+function scrubBytesValue(
+  key: string,
+  val: ProtoAnyValue,
+  stats: ScrubStats,
+): ProtoAnyValue {
+  if (val.bytesValue === undefined || PROMPT_KEYS.has(key)) return val;
+  const decoded = Buffer.isBuffer(val.bytesValue)
+    ? val.bytesValue.toString("utf8")
+    : String(val.bytesValue);
+  const cleaned = scrubStringValue(key, decoded);
+  if (cleaned === decoded) return val;
+  stats.fieldsStripped += 1;
+  return { ...val, bytesValue: Buffer.from(cleaned, "utf8") };
+}
+
+function scrubAnyValue(
+  key: string,
+  val: ProtoAnyValue,
+  promptExport: boolean,
+  stats: ScrubStats,
+): ProtoAnyValue {
+  if (val.stringValue !== undefined) {
+    return PROMPT_KEYS.has(key)
+      ? val
+      : { ...val, stringValue: scrubStringValue(key, val.stringValue) };
+  }
+  if (Array.isArray(val.arrayValue?.values)) {
+    return {
+      ...val,
+      arrayValue: {
+        values: val.arrayValue.values.map((item) =>
+          scrubAnyValue(key, item, promptExport, stats),
+        ),
+      },
+    };
+  }
+  if (Array.isArray(val.kvlistValue?.values)) {
+    return {
+      ...val,
+      kvlistValue: {
+        values: scrubAttributes(val.kvlistValue.values, promptExport, stats),
+      },
+    };
+  }
+  return scrubBytesValue(key, val, stats);
+}
+
 function scrubAttributes(
   attrs: ProtoKeyValue[],
   promptExport: boolean,
@@ -314,13 +361,8 @@ function scrubAttributes(
       stats.fieldsStripped += 1;
       continue;
     }
-    if (kv.value?.stringValue !== undefined) {
-      if (!PROMPT_KEYS.has(kv.key)) {
-        kv.value = {
-          ...kv.value,
-          stringValue: scrubStringValue(kv.key, kv.value.stringValue),
-        };
-      }
+    if (kv.value !== undefined) {
+      kv.value = scrubAnyValue(kv.key, kv.value, promptExport, stats);
     }
     kept.push(kv);
   }
@@ -333,8 +375,7 @@ function scrubLogBody(
   promptExport: boolean,
   stats: ScrubStats,
 ): void {
-  const bodyText = record.body?.stringValue;
-  if (bodyText === undefined) return;
+  if (record.body === undefined) return;
   const isPromptEvent =
     eventName.includes("user_prompt") || eventName === "prompt";
   if (eventName === "codex.tool_result" || (!promptExport && isPromptEvent)) {
@@ -343,9 +384,7 @@ function scrubLogBody(
     return;
   }
   if (eventName !== "agent_introspection.hook_event") {
-    record.body = {
-      stringValue: redactHomePaths(redactCoreSecrets(bodyText, true)),
-    };
+    record.body = scrubAnyValue("body", record.body, promptExport, stats);
   }
 }
 
@@ -419,6 +458,12 @@ function scrubSpan(
     options.promptExport,
     stats,
   );
+  for (const ev of span.events ?? []) {
+    if (ev.name !== undefined) {
+      ev.name = redactHomePaths(redactCoreSecrets(ev.name, true));
+    }
+    ev.attributes = scrubAttributes(ev.attributes, options.promptExport, stats);
+  }
 }
 
 export function scrubOtlpLogsProtobuf(
@@ -554,13 +599,31 @@ export function scrubOtlpLogsJson(
   return { body: Buffer.from(JSON.stringify(doc), "utf8"), stats };
 }
 
+function writeBackJsonSpanEvents(
+  rawEvents: Array<Record<string, unknown>>,
+  scrubbedEvents: ProtoSpan["events"],
+): void {
+  for (let i = 0; i < rawEvents.length; i += 1) {
+    const scrubbedEv = scrubbedEvents?.[i];
+    if (!scrubbedEv) continue;
+    rawEvents[i]!["attributes"] = scrubbedEv.attributes;
+    if (scrubbedEv.name !== undefined) rawEvents[i]!["name"] = scrubbedEv.name;
+  }
+}
+
 function scrubJsonSpanItem(
   sp: Record<string, unknown>,
   options: OtlpScrubOptions,
   stats: ScrubStats,
 ): void {
+  const rawEvents = asObjectList(sp["events"]);
   const protoSpan: ProtoSpan = {
     attributes: jsonAttrsToProto(sp["attributes"]),
+    events: rawEvents.map((ev) => ({
+      ...(typeof ev["name"] === "string" ? { name: ev["name"] } : {}),
+      attributes: jsonAttrsToProto(ev["attributes"]),
+      unknown: [],
+    })),
     unknown: [],
   };
   if (typeof sp["name"] === "string") protoSpan.name = sp["name"];
@@ -580,6 +643,7 @@ function scrubJsonSpanItem(
   if (protoSpan.status?.message !== undefined && st && typeof st === "object") {
     (st as Record<string, unknown>)["message"] = protoSpan.status.message;
   }
+  writeBackJsonSpanEvents(rawEvents, protoSpan.events);
 }
 
 export function scrubOtlpTracesJson(

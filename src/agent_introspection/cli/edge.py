@@ -18,7 +18,12 @@ def add_edge_parser(commands: Any) -> None:
 
     inst = sub.add_parser("install", help="install edge.mjs, edge.toml, and harness hook wiring")
     inst.add_argument("--endpoint", default=None, help="Central Ingest or SigNoz base URL")
-    inst.add_argument("--mode", choices=("ingest", "direct_otlp"), default="ingest")
+    inst.add_argument(
+        "--mode",
+        choices=("ingest", "direct_otlp"),
+        default=None,
+        help="delivery mode (defaults to direct_otlp for :4318 collectors, ingest otherwise)",
+    )
     inst.add_argument("--prompt-export", action="store_true")
     inst.add_argument("--proxy", action="store_true", help="enable opt-in loopback OTLP scrubber")
     inst.add_argument("--proxy-listen", default=edge_install.DEFAULT_PROXY_LISTEN)
@@ -84,18 +89,41 @@ def _run_edge_cli(home: Path, argv: list[str]) -> dict[str, Any]:
     }
 
 
+def _looks_like_direct_otlp_endpoint(endpoint: str) -> bool:
+    cleaned = endpoint.strip().rstrip("/").lower()
+    if cleaned.endswith(("/v1/logs", "/v1/traces", "/v1/metrics")):
+        return True
+    return ":4318" in cleaned
+
+
+def _resolve_install_endpoint_and_mode(
+    args_endpoint: str | None,
+    args_mode: str | None,
+    collector_endpoint: str | None,
+) -> tuple[str, str]:
+    default_ingest = f"http://{edge_install.DEFAULT_INGEST_LISTEN}"
+    if args_mode is not None:
+        fallback = default_ingest if args_mode == "ingest" else edge_install.DEFAULT_SIGNOZ_UPSTREAM
+        return args_endpoint or collector_endpoint or fallback, args_mode
+    endpoint = args_endpoint or collector_endpoint or default_ingest
+    mode = "direct_otlp" if _looks_like_direct_otlp_endpoint(endpoint) else "ingest"
+    return endpoint, mode
+
+
 def edge_command(args: argparse.Namespace) -> dict[str, Any]:
     home = Path.home()
     if args.edge_command == "install":
         app_cfg = app_config(args)
-        endpoint = (
-            args.endpoint or app_cfg.collector_endpoint or edge_install.DEFAULT_SIGNOZ_UPSTREAM
+        endpoint, mode = _resolve_install_endpoint_and_mode(
+            args.endpoint,
+            args.mode,
+            app_cfg.collector_endpoint,
         )
         harnesses = tuple(args.harnesses) if args.harnesses else ("claude-code", "agy")
         opts = edge_install.EdgeInstallOptions(
             home=home,
             endpoint=endpoint,
-            mode=args.mode,
+            mode=mode,
             prompt_export=bool(args.prompt_export),
             proxy_enabled=bool(args.proxy),
             proxy_listen=args.proxy_listen,

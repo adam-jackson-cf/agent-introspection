@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
+import * as tls from "node:tls";
 import { gzipSync } from "node:zlib";
 import type { EdgeTlsConfig } from "./config";
 
@@ -76,12 +77,14 @@ function resolveProxyUrl(
   }
 }
 
-function buildTlsOptions(tls?: EdgeTlsConfig): Partial<https.RequestOptions> {
-  if (!tls) return {};
+function buildTlsOptions(
+  tlsConfig?: EdgeTlsConfig,
+): Partial<https.RequestOptions> {
+  if (!tlsConfig) return {};
   const opts: Partial<https.RequestOptions> = {};
-  if (tls.caFile) opts.ca = readFileSync(tls.caFile);
-  if (tls.certFile) opts.cert = readFileSync(tls.certFile);
-  if (tls.keyFile) opts.key = readFileSync(tls.keyFile);
+  if (tlsConfig.caFile) opts.ca = readFileSync(tlsConfig.caFile);
+  if (tlsConfig.certFile) opts.cert = readFileSync(tlsConfig.certFile);
+  if (tlsConfig.keyFile) opts.key = readFileSync(tlsConfig.keyFile);
   return opts;
 }
 
@@ -113,6 +116,112 @@ function collectResponse(
   });
 }
 
+function proxyAuthHeader(proxyUrl: URL): Record<string, string> {
+  if (!proxyUrl.username && !proxyUrl.password) return {};
+  const user = decodeURIComponent(proxyUrl.username);
+  const pass = decodeURIComponent(proxyUrl.password);
+  const encoded = Buffer.from(`${user}:${pass}`, "utf8").toString("base64");
+  return { "Proxy-Authorization": `Basic ${encoded}` };
+}
+
+function openConnectTunnel(
+  proxyUrl: URL,
+  target: URL,
+  timeoutMs: number,
+  tlsConfig?: EdgeTlsConfig,
+): Promise<tls.TLSSocket> {
+  return new Promise((resolve, reject) => {
+    const targetPort = target.port || "443";
+    const authority = `${target.hostname}:${targetPort}`;
+    const proxyIsHttps = proxyUrl.protocol === "https:";
+    const transport = proxyIsHttps ? https : http;
+    const req = transport.request({
+      protocol: proxyUrl.protocol,
+      hostname: proxyUrl.hostname,
+      port: proxyUrl.port || (proxyIsHttps ? 443 : 80),
+      method: "CONNECT",
+      path: authority,
+      headers: { Host: authority, ...proxyAuthHeader(proxyUrl) },
+      timeout: timeoutMs,
+      ...(proxyIsHttps ? buildTlsOptions(tlsConfig) : {}),
+    });
+    req.once("connect", (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        reject(
+          new HttpTransportError(
+            "ProxyConnectError",
+            `proxy CONNECT failed with status ${res.statusCode ?? 0}`,
+          ),
+        );
+        return;
+      }
+      const tlsSocket = tls.connect({
+        socket,
+        servername: target.hostname,
+        ...buildTlsOptions(tlsConfig),
+      });
+      resolve(tlsSocket);
+    });
+    req.once("timeout", () => {
+      req.destroy(
+        new HttpTransportError("TimeoutError", "proxy CONNECT timed out"),
+      );
+    });
+    req.once("error", (err) => {
+      const code =
+        (err as NodeJS.ErrnoException).code ?? err.name ?? "ProxyError";
+      reject(new HttpTransportError(code, err.message));
+    });
+    req.end();
+  });
+}
+
+async function requestViaConnectProxy(
+  target: URL,
+  method: "GET" | "POST",
+  headers: Record<string, string>,
+  payload: Buffer | null,
+  options: { timeoutMs: number; tls?: EdgeTlsConfig; proxyUrl: URL },
+): Promise<HttpResponse> {
+  const tlsSocket = await openConnectTunnel(
+    options.proxyUrl,
+    target,
+    options.timeoutMs,
+    options.tls,
+  );
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: target.hostname,
+        port: target.port || 443,
+        path: `${target.pathname}${target.search}`,
+        method,
+        headers,
+        timeout: options.timeoutMs,
+        agent: false,
+        createConnection: () => tlsSocket,
+      },
+      (res) => collectResponse(res, resolve, reject),
+    );
+    req.on("timeout", () => {
+      req.destroy(new HttpTransportError("TimeoutError", "request timed out"));
+    });
+    req.on("error", (err) => {
+      tlsSocket.destroy();
+      if (err instanceof HttpTransportError) {
+        reject(err);
+        return;
+      }
+      const code =
+        (err as NodeJS.ErrnoException).code ?? err.name ?? "NetworkError";
+      reject(new HttpTransportError(code, err.message));
+    });
+    if (payload && payload.length > 0) req.write(payload);
+    req.end();
+  });
+}
+
 function buildRequestOptions(
   target: URL,
   method: "GET" | "POST",
@@ -125,13 +234,16 @@ function buildRequestOptions(
   const path = useHttpProxy
     ? target.toString()
     : `${target.pathname}${target.search}`;
+  const reqHeaders = useHttpProxy
+    ? { ...proxyAuthHeader(options.proxyUrl!), ...headers }
+    : headers;
   const reqOptions: https.RequestOptions = {
     protocol: connectUrl.protocol,
     hostname: connectUrl.hostname,
     port: connectUrl.port || (isHttps ? 443 : 80),
     path,
     method,
-    headers,
+    headers: reqHeaders,
     timeout: options.timeoutMs,
     ...(isHttps ? buildTlsOptions(options.tls) : {}),
   };
@@ -145,6 +257,13 @@ function requestDirect(
   payload: Buffer | null,
   options: { timeoutMs: number; tls?: EdgeTlsConfig; proxyUrl?: URL | null },
 ): Promise<HttpResponse> {
+  if (options.proxyUrl && target.protocol === "https:") {
+    return requestViaConnectProxy(target, method, headers, payload, {
+      timeoutMs: options.timeoutMs,
+      ...(options.tls ? { tls: options.tls } : {}),
+      proxyUrl: options.proxyUrl,
+    });
+  }
   return new Promise((resolve, reject) => {
     const { isHttps, reqOptions } = buildRequestOptions(
       target,

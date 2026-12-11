@@ -11,6 +11,7 @@ import {
 import {
   scrubOtlpLogsJson,
   scrubOtlpLogsProtobuf,
+  scrubOtlpTracesJson,
   scrubOtlpTracesProtobuf,
 } from "../src/otlp-scrub";
 
@@ -317,5 +318,167 @@ describe("edge security & scrubbing", () => {
     );
     expect(protoRes.body.toString("utf8")).not.toContain("/Users/bob");
     expect(protoRes.body.toString("utf8")).toContain("~/.local/bin/codex");
+  });
+
+  test("recursively scrubs nested kvlist/array attributes, non-string prompt bodies, and span exception events", () => {
+    const nestedSecret = "sk-proj-NestedCanaryKey98765432";
+    const jsonLog = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      body: {
+                        kvlistValue: {
+                          values: [
+                            {
+                              key: "prompt",
+                              value: {
+                                stringValue: "STRUCTURED_SECRET_PROMPT",
+                              },
+                            },
+                          ],
+                        },
+                      },
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "user_prompt" },
+                        },
+                        {
+                          key: "meta",
+                          value: {
+                            kvlistValue: {
+                              values: [
+                                {
+                                  key: "api_key",
+                                  value: { stringValue: nestedSecret },
+                                },
+                                {
+                                  key: "items",
+                                  value: {
+                                    arrayValue: {
+                                      values: [
+                                        {
+                                          stringValue: `leaked ${nestedSecret} in /Users/alice/app`,
+                                        },
+                                      ],
+                                    },
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+      { hostId: "h1", promptExport: false },
+    );
+    const outLog = jsonLog.body.toString("utf8");
+    expect(outLog).not.toContain("STRUCTURED_SECRET_PROMPT");
+    expect(outLog).not.toContain(nestedSecret);
+    expect(outLog).not.toContain("/Users/alice");
+    expect(outLog).toContain("~/app");
+
+    const stackSecret = "ghp_ExceptionSpanEventLeak12345";
+    const jsonTrace = scrubOtlpTracesJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceSpans: [
+            {
+              scopeSpans: [
+                {
+                  spans: [
+                    {
+                      name: "tool",
+                      attributes: [],
+                      events: [
+                        {
+                          name: `exception ${stackSecret}`,
+                          attributes: [
+                            {
+                              key: "exception.stacktrace",
+                              value: {
+                                stringValue: `Traceback /Users/bob/secret.py ${stackSecret}`,
+                              },
+                            },
+                            {
+                              key: "exception.message",
+                              value: { stringValue: `boom ${stackSecret}` },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+      { hostId: "h1", promptExport: false },
+    );
+    expect(jsonTrace.body.toString("utf8")).not.toContain(stackSecret);
+    expect(jsonTrace.body.toString("utf8")).not.toContain(
+      "exception.stacktrace",
+    );
+
+    const protoTraceIn = encodeExportTracesRequest({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  name: "tool",
+                  attributes: [],
+                  events: [
+                    {
+                      name: "exception",
+                      attributes: [
+                        {
+                          key: "exception.stacktrace",
+                          value: { stringValue: `trace ${stackSecret}` },
+                        },
+                        {
+                          key: "detail",
+                          value: { stringValue: `/Users/bob ${stackSecret}` },
+                        },
+                      ],
+                      unknown: [],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoTraceOut = scrubOtlpTracesProtobuf(protoTraceIn, {
+      hostId: "h2",
+      promptExport: false,
+    });
+    expect(protoTraceOut.body.toString("utf8")).not.toContain(stackSecret);
+    const decodedTrace = decodeExportTracesRequest(protoTraceOut.body);
+    const evAttrs =
+      decodedTrace.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.events![0]!
+        .attributes;
+    expect(evAttrs.some((kv) => kv.key === "exception.stacktrace")).toBe(false);
   });
 });

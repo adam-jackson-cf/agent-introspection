@@ -25,6 +25,7 @@ import {
   type EdgeTlsConfig,
 } from "../../edge/src/config";
 import { httpPost } from "../../edge/src/http-client";
+import { hasProtobufPartialRejections } from "../../edge/src/otlp-proto";
 import type { HttpPoster } from "../../edge/src/spool";
 import {
   buildCanonicalV1Otlp,
@@ -137,6 +138,34 @@ function recordDrift(
   }
 }
 
+function hasJsonPartialRejections(body: Buffer): boolean {
+  try {
+    const doc = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
+    const ps = doc?.["partialSuccess"];
+    if (!ps || typeof ps !== "object" || Array.isArray(ps)) return false;
+    const obj = ps as Record<string, unknown>;
+    for (const key of [
+      "rejectedLogRecords",
+      "rejectedSpans",
+      "rejectedDataPoints",
+    ]) {
+      const val = Number(obj[key] ?? 0);
+      if (Number.isFinite(val) && val > 0) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function hasOtlpPartialRejections(body: Buffer, contentType: string): boolean {
+  if (body.length === 0) return false;
+  if (contentType.toLowerCase().includes("protobuf")) {
+    return hasProtobufPartialRejections(body);
+  }
+  return hasJsonPartialRejections(body);
+}
+
 async function forwardPayloads(params: {
   baseUrl: string;
   signal: "logs" | "traces" | "metrics";
@@ -157,7 +186,14 @@ async function forwardPayloads(params: {
         timeoutMs: params.timeoutMs,
         ...(params.tls ? { tls: params.tls } : {}),
       });
-      if (resp.status < 200 || resp.status >= 300) {
+      if (
+        resp.status < 200 ||
+        resp.status >= 300 ||
+        hasOtlpPartialRejections(
+          resp.body,
+          String(resp.headers["content-type"] ?? ""),
+        )
+      ) {
         params.counters.upstreamErrors += 1;
         return false;
       }
