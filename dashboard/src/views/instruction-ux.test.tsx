@@ -337,6 +337,13 @@ describe("Instruction view tabs (Lab Notebook exemplar)", () => {
     expect(html).toContain("Stable");
     expect(html).not.toContain("Steady");
     expect(html).toContain("Daily compliance rates");
+    expect(html).toContain("chart-scope-badge");
+    expect(html).toContain("81 of 403 labelled tasks");
+    expect(html).toContain(
+      "Daily denominator volume (labelled follow-up prompts)",
+    );
+    expect(html).toContain("chart-volume-strip");
+    expect(html).toContain("Daily labelled volume");
     expect(html).toContain("Daily loads and compactions");
     expect(html).toContain("Daily root-task loads");
     expect(html).toContain("Daily root-task compactions (explicit + inferred)");
@@ -346,6 +353,35 @@ describe("Instruction view tabs (Lab Notebook exemplar)", () => {
     expect(html).toContain("2.6% vs 24.8%");
     expect(html).not.toContain("Zero-activity day");
     expect(html).not.toContain("View as table");
+  });
+
+  test("excludes low-sample (< 50 labelled prompts) spike days from Y-axis rate ceilings", () => {
+    const spiky: Record<string, Row[]> = {
+      ...SAMPLE_DATA,
+      daily: [
+        ...SAMPLE_DATA["daily"]!,
+        {
+          day: "2026-12-02",
+          tasks: 12,
+          instruction_load_calls: 20,
+          ignored_instruction_tasks: 7,
+          missed_context_tasks: 4,
+          corrected_next_den: 8,
+          ignored_instruction_rate: 87.5,
+          missed_context_rate: 50.0,
+          total_compactions: 0,
+          explicit_compactions: 0,
+          inferred_compactions: 0,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <Instruction data={spiky} initialTab="compliance" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("Ignored instructions (0–30%)");
+    expect(html).toContain("Missed context (0–5%)");
   });
 
   test("keeps 14d vs 42d trend distinct from selected-range hero on long ranges", () => {
@@ -411,5 +447,25 @@ describe("Instruction view tabs (Lab Notebook exemplar)", () => {
     );
     expect(html).not.toContain(">code_repo<");
     expect(html).not.toContain(">config_tooling<");
+  });
+
+  test("Tab 1 shows window-matched unfiltered totals in ChartScopeBadge when scope_totals are present", () => {
+    const scopedData: Record<string, Row[]> = {
+      ...SAMPLE_DATA,
+      trend: [
+        {
+          ...SAMPLE_DATA["trend"]![0],
+          unfiltered_tasks: 1200,
+          unfiltered_labelled_tasks: 500,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <Instruction data={scopedData} initialTab="compliance" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("81 of 500 labelled tasks");
+    expect(html).toContain("403 of 1,200 root tasks");
   });
 });

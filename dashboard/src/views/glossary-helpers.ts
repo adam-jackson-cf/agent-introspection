@@ -84,16 +84,54 @@ const describeActivityCategories = (): string => {
   return `Activity categories group attributed work classes — ${categories}. Use ${bucketClassLabel("all")} to include every attributed category, and toggle Unattributed → Included for the full unfiltered scope including Unattributed work.`;
 };
 
+export type Ae19ThresholdRule = {
+  label: string;
+  detail: string;
+};
+
+export const AE19_THRESHOLD_RULES: readonly Ae19ThresholdRule[] = [
+  {
+    label: "Windows & minimum history",
+    detail:
+      "Compares the trailing 14 days against the prior 42 days (in Calendar UTC or Active-day mode). Requires at least 20 tasks and 14 active days combined; below either floor, the badge stays Insufficient history.",
+  },
+  {
+    label: "Statistical gates",
+    detail:
+      "Runs a two-sided Mann-Kendall monotonic trend test (alpha = 0.05, so p < 0.05) across the daily series and checks whether 95% Wilson confidence intervals (or 95% weighted ratio intervals for continuous-weighted rates) separate between the 14d recent and 42d prior windows.",
+  },
+  {
+    label: "Rate thresholds (Worsening / Improving)",
+    detail:
+      "A rate metric leaves Stable when the recent-vs-prior shift is backed by non-overlapping 95% Wilson CIs, Mann-Kendall p < 0.05, or a practical shift of at least 30% relative AND at least 5 percentage points (pp) absolute.",
+  },
+  {
+    label: "Resolved badge (including low non-zero rates)",
+    detail:
+      "An improving rate metric is badged Resolved when it drops by at least 70% relative to the prior 42d baseline, OR drops by at least 50% relative and lands at or below 5%. That is why a low non-zero rate like 1.4% can be badged Resolved: it fell by half or more into the <= 5% low-noise band rather than needing literal 0%.",
+  },
+  {
+    label: "Continuous metrics",
+    detail:
+      "Non-rate metrics (such as tokens/task or duration) become Worsening at Mann-Kendall p < 0.05 or >= +25% relative worsening, Improving at p < 0.05 or >= -20% relative improvement, and Resolved at >= -50% relative improvement.",
+  },
+  {
+    label: "Episodic spike",
+    detail:
+      "Overrides the base trend when outlier days are isolated to at most max(3 days, 15% of active days): for rates, spike days reach at least max(3x overall median, median + 25 pp) while recent-vs-prior median drift stays <= 8 pp; for continuous metrics, spike days reach at least median + 3.5 MAD-scaled sigma while median drift stays within 1 sigma. Prior-only spikes do not override a recent Resolved rate.",
+  },
+];
+
 export const CORE_CONCEPTS: readonly ConceptTerm[] = [
   {
     id: "term-longitudinal-trends",
     title: "Longitudinal trend states",
     theme: "overview",
-    shortSummary: "Recent 14d vs. prior 42d trend classification",
+    shortSummary: "Recent 14d vs. prior 42d AE-19 trend rules",
     summary:
-      "Longitudinal classification comparing the most recent 14 days against the prior 42 days in calendar or active-day window mode.",
+      "Longitudinal AE-19 classification comparing the most recent 14 days against the prior 42 days in calendar or active-day window mode.",
     detail:
-      "States: Resolved, Improving, Stable, Worsening, Spike, and Insufficient history (fewer than 20 tasks or 14 active days).",
+      "States: Resolved, Improving, Stable, Worsening, Episodic spike, and Insufficient history. Floors: >= 20 tasks and >= 14 active days. Gates: Mann-Kendall alpha = 0.05 (p < 0.05), non-overlapping 95% Wilson CIs, or rate shift >= 30% relative AND >= 5 pp absolute. Resolved triggers at >= 70% drop OR >= 50% drop to <= 5% (so a low non-zero rate like 1.4% can be badged Resolved). Continuous metrics use +25% (Worsening), -20% (Improving), and -50% (Resolved). Episodic spike applies when <= 15% of active days (min cap 3 days) hit >= 3x median or median + 25 pp (rates, median drift <= 8 pp) or median + 3.5 MAD sigma (continuous).",
   },
   {
     id: "term-project-bucket",
@@ -195,13 +233,13 @@ export const CORE_CONCEPTS: readonly ConceptTerm[] = [
   },
   {
     id: "term-token-spend",
-    title: "Token spend",
+    title: "Token volume",
     theme: "cost",
     shortSummary: "Input plus output tokens across tasks",
     summary:
       "Model token consumption measured as input tokens plus output tokens across root tasks, subagents, errored tasks, and sessions.",
     detail:
-      "Used consistently across Overview, Models, Cost, and Session instead of estimated USD spend because model pricing varies across providers, tiers, and subscriptions.",
+      "Used consistently across Overview, Models, Cost, and Session instead of aggregate USD estimates because raw token totals mix cached input (~97%), uncached input/output, and subscription plans (Max/Pro/Enterprise). Use CLI diagnose session for per-session USD estimates.",
   },
   {
     id: "term-harness",

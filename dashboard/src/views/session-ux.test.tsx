@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ViewContext, type ViewContextValue } from "../components";
-import type { Filters, Registry, SessionResponse } from "../contracts";
+import type { Filters, Registry, SessionResponse, ViewId } from "../contracts";
 import { Session, SessionMissingState, type SessionTab } from "./Session";
 import {
   buildModelUsageRows,
@@ -14,6 +14,9 @@ import {
   humanHarnessName,
   niceCeiling,
   niceDurationCeiling,
+  parseFromView,
+  readInitialCallOutcome,
+  readInitialFromView,
   splitTargetsList,
 } from "./session-helpers";
 
@@ -53,7 +56,12 @@ const CTX: ViewContextValue = {
 
 const renderSession = (
   response: SessionResponse,
-  opts?: { initialTab?: SessionTab; initialExpandedTurn?: number },
+  opts?: {
+    initialTab?: SessionTab;
+    initialExpandedTurn?: number;
+    initialOutcome?: string;
+    initialFrom?: ViewId;
+  },
 ) =>
   renderToStaticMarkup(
     <ViewContext.Provider value={CTX}>
@@ -61,6 +69,8 @@ const renderSession = (
         response={response}
         initialTab={opts?.initialTab}
         initialExpandedTurn={opts?.initialExpandedTurn}
+        initialOutcome={opts?.initialOutcome}
+        initialFrom={opts?.initialFrom}
       />
     </ViewContext.Provider>,
   );
@@ -536,5 +546,139 @@ describe("Session view Lab Notebook UX", () => {
     expect(url).toContain("exposure_tier=test_fixture_warning");
     expect(url).toContain("event_family=secret_exposure");
     expect(url).toContain("offset=0");
+  });
+
+  test("parses from/outcome query params, renders origin breadcrumb, and filters Calls tab on initial outcome", () => {
+    expect(parseFromView("tools")).toBe("tools");
+    expect(parseFromView("/friction")).toBe("friction");
+    expect(parseFromView("/pipeline/coverage")).toBe("pipeline");
+    expect(parseFromView("https://evil.example/tools")).toBe("overview");
+    expect(parseFromView("unknown_view")).toBe("overview");
+    expect(readInitialFromView(undefined, "?from=verification&tab=calls")).toBe(
+      "verification",
+    );
+    expect(readInitialFromView(undefined, "")).toBe("overview");
+    expect(readInitialCallOutcome(undefined, "?tab=calls&outcome=failed")).toBe(
+      "failed",
+    );
+
+    const defaultCrumbHtml = renderSession(RICH_SESSION);
+    expect(defaultCrumbHtml).toContain('aria-label="Session breadcrumb"');
+    expect(defaultCrumbHtml).toContain(
+      'href="/overview">Overview</a> / <b>Session</b>',
+    );
+
+    const toolsCrumbHtml = renderSession(RICH_SESSION, {
+      initialFrom: "tools",
+    });
+    expect(toolsCrumbHtml).toContain(
+      'href="/tools">Tools</a> / <b>Session</b>',
+    );
+
+    const mixedCallsSession: SessionResponse = {
+      ...RICH_SESSION,
+      data: {
+        ...RICH_SESSION.data,
+        head_counts: [{ tasks: 2, calls: 2, failed: 1, signals: 0 }],
+        calls: [
+          {
+            at: "2026-11-29 22:29:37.000",
+            task_id: "17fe50f1d04c0da8",
+            tool: "Bash",
+            outcome: "failed",
+            error_category: "path_not_found",
+            command: "pytest broken_test.py",
+            exit_code: 1,
+            duration_ms: 49,
+          },
+          {
+            at: "2026-11-29 22:29:40.000",
+            task_id: "17fe50f1d04c0da8",
+            tool: "Read",
+            outcome: "succeeded",
+            command: "README.md",
+            exit_code: 0,
+            duration_ms: 12,
+          },
+        ],
+      },
+    };
+    const filteredCallsHtml = renderSession(mixedCallsSession, {
+      initialTab: "calls",
+      initialOutcome: "failed",
+      initialFrom: "tools",
+    });
+    expect(filteredCallsHtml).toContain("pytest broken_test.py");
+    expect(filteredCallsHtml).not.toContain("README.md");
+    expect(filteredCallsHtml).toContain('value="failed" selected=""');
+    expect(filteredCallsHtml).toContain("Showing 1–1 of 1 tool calls");
+  });
+
+  test("displays Host metadata in the session identity strip when host_name is present and omits it when absent", () => {
+    const withHost: SessionResponse = {
+      ...RICH_SESSION,
+      data: {
+        ...RICH_SESSION.data,
+        head_counts: [
+          {
+            tasks: 2,
+            calls: 30,
+            failed: 2,
+            signals: 3,
+            host_name: "adam-mbp.local",
+          },
+        ],
+      },
+    };
+    const htmlWithHost = renderSession(withHost);
+    expect(htmlWithHost).toContain("<dt>Host</dt><dd>adam-mbp.local</dd>");
+
+    const htmlWithoutHost = renderSession(RICH_SESSION);
+    expect(htmlWithoutHost).not.toContain("<dt>Host</dt>");
+  });
+
+  test("renders Safety rule_id metadata badge on /session?tab=safety and Safety breadcrumb when from=safety", () => {
+    const withSafetyRule: SessionResponse = {
+      ...RICH_SESSION,
+      data: {
+        ...RICH_SESSION.data,
+        head_counts: [
+          { tasks: 2, calls: 30, failed: 2, signals: 3, safety_events: 2 },
+        ],
+        safety: [
+          {
+            at: "2026-12-09 14:25:00",
+            event_family: "tool_refusal",
+            exposure_tier: "compromise",
+            kind: "policy_blocked",
+            surface: "tool_call",
+            tool_name: "bash",
+            command_head: "git",
+            detail: "blocked by policy",
+            rule_id: "rails.no_force_push",
+          },
+          {
+            at: "2026-12-09 14:26:00",
+            event_family: "secret_exposure",
+            exposure_tier: "compromise",
+            kind: "prefixed_key",
+            surface: "tool_output",
+            tool_name: "exec_command",
+            command_head: "curl",
+            detail: "prefixed_key",
+            rule_id: "",
+          },
+        ],
+      },
+    };
+    const html = renderSession(withSafetyRule, {
+      initialTab: "safety",
+      initialFrom: "safety",
+    });
+    expect(html).toContain('href="/safety">Safety</a> / <b>Session</b>');
+    expect(html).toContain("rails.no_force_push");
+    expect(html).toContain("safety-rule-badge");
+    expect(html).toContain("bash · git");
+    expect(html).toContain("exec_command · curl");
   });
 });

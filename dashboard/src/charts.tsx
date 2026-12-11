@@ -9,9 +9,129 @@ import {
   type RefObject,
 } from "react";
 import type { Row, Scalar } from "./contracts";
-import { HARNESS_LABEL, num } from "./format";
+import { fmtCount, HARNESS_LABEL, num } from "./format";
 
-export type Series = { key: string; label: string; color: string };
+export type Series = {
+  key: string;
+  label: string;
+  color: string;
+  numKey?: string | undefined;
+  denKey?: string | undefined;
+};
+
+export const DEFAULT_CEILING_MIN_N = 50;
+
+const RATE_CEILING_STEPS = [
+  1, 2, 2.5, 3, 4, 5, 10, 15, 20, 25, 30, 50, 75, 100,
+] as const;
+
+export function formatChartScope(
+  filteredTotal: number,
+  unit: string,
+  unfilteredTotal?: number | null,
+): string {
+  const safeFiltered = Math.max(0, Math.round(filteredTotal));
+  const safeUnfiltered =
+    unfilteredTotal !== null && unfilteredTotal !== undefined
+      ? Math.max(0, Math.round(unfilteredTotal))
+      : null;
+  if (safeUnfiltered !== null && safeUnfiltered > safeFiltered) {
+    return `${fmtCount(safeFiltered)} of ${fmtCount(safeUnfiltered)} ${unit}`;
+  }
+  return `${fmtCount(safeFiltered)} ${unit}`;
+}
+
+export function ChartScopeBadge({
+  filteredTotal,
+  unit,
+  unfilteredTotal,
+  prefix = "Scope",
+  className,
+}: {
+  filteredTotal: number;
+  unit: string;
+  unfilteredTotal?: number | null | undefined;
+  prefix?: string | undefined;
+  className?: string | undefined;
+}) {
+  const text = formatChartScope(filteredTotal, unit, unfilteredTotal);
+  return (
+    <span
+      className={
+        className ? `chart-scope-badge ${className}` : "chart-scope-badge"
+      }
+    >
+      {prefix ? (
+        <>
+          <span className="chart-scope-prefix">{prefix}:</span>{" "}
+        </>
+      ) : null}
+      <strong className="chart-scope-val">{text}</strong>
+    </span>
+  );
+}
+
+export type StableRateCeilingOptions = {
+  minN?: number;
+  minCeiling?: number;
+  extraValues?: readonly (number | null | undefined)[];
+};
+
+function scanRateExtremes(
+  rows: Row[],
+  rateKey: string,
+  denomKey: string,
+  minN: number,
+): number {
+  let qualMax = 0;
+  let hasQualifying = false;
+  let fallbackMax = 0;
+  for (const row of rows) {
+    const val = cellValue(row, rateKey);
+    if (val === null || !Number.isFinite(val)) continue;
+    const den = cellValue(row, denomKey) ?? 0;
+    if (den >= minN) {
+      hasQualifying = true;
+      qualMax = Math.max(qualMax, val);
+    }
+    fallbackMax = Math.max(fallbackMax, val);
+  }
+  return hasQualifying ? qualMax : fallbackMax;
+}
+
+function maxFiniteExtras(
+  base: number,
+  extraValues: readonly (number | null | undefined)[],
+): number {
+  let maxVal = base;
+  for (const extra of extraValues) {
+    if (typeof extra === "number" && Number.isFinite(extra))
+      maxVal = Math.max(maxVal, extra);
+  }
+  return maxVal;
+}
+
+export function stableRateCeiling(
+  rows: Row[],
+  rateKey: string,
+  denomKey: string,
+  opts: StableRateCeilingOptions = {},
+): number {
+  const {
+    minN = DEFAULT_CEILING_MIN_N,
+    minCeiling = 5,
+    extraValues = [],
+  } = opts;
+  const maxVal = maxFiniteExtras(
+    scanRateExtremes(rows, rateKey, denomKey, minN),
+    extraValues,
+  );
+  if (maxVal <= 0) return minCeiling;
+  const padded = Math.max(minCeiling, maxVal * 1.12);
+  return padded <= 100
+    ? (RATE_CEILING_STEPS.find((step) => step >= padded) ?? 100)
+    : niceMax(padded);
+}
 
 export const PanelContext = createContext<{
   label: string;
@@ -201,7 +321,11 @@ export function makePlot(
   };
 }
 
-const sampleOf = (row: Row, key: string) => cellValue(row, `${key}_n`);
+const sampleOf = (row: Row, entry: Series) =>
+  cellValue(row, entry.denKey ?? `${entry.key}_n`);
+
+const numeratorOf = (row: Row, entry: Series) =>
+  cellValue(row, entry.numKey ?? `${entry.key}_num`);
 
 export function valueText(
   row: Row,
@@ -210,9 +334,16 @@ export function valueText(
   markers?: Markers,
 ): string {
   const value = cellValue(row, entry.key);
+  const n = sampleOf(row, entry);
+  const numVal = numeratorOf(row, entry);
+  if (value === null) {
+    if (!markers) return format(value);
+    return n === 0 ? "No outcomes (n 0)" : "No data";
+  }
+  if (numVal !== null && n !== null) {
+    return `${format(value)} (${numVal.toLocaleString("en")} / ${n.toLocaleString("en")})`;
+  }
   if (!markers) return format(value);
-  const n = sampleOf(row, entry.key);
-  if (value === null) return n === 0 ? "No outcomes (n 0)" : "No data";
   return n === null
     ? format(value)
     : `${format(value)} (n ${n.toLocaleString("en")})`;
@@ -316,7 +447,7 @@ function ActivePoints(props: {
   if (!markers && !showAllDots) return null;
   return points.map(([index, amount]) => {
     if (amount === null) return null;
-    const n = markers ? sampleOf(rows[index]!, entry.key) : null;
+    const n = markers ? sampleOf(rows[index]!, entry) : null;
     const thin = markers !== undefined && n !== null && n < markers.minN;
     const cx = plot.x(index);
     const cy = plot.y(amount);
@@ -722,7 +853,7 @@ const hasLowNSample = (
   rows.some((row) =>
     series.some((entry) => {
       if (cellValue(row, entry.key) === null) return false;
-      const n = sampleOf(row, entry.key);
+      const n = sampleOf(row, entry);
       return n !== null && n < markers.minN;
     }),
   );
@@ -808,6 +939,25 @@ const resolveSyncedIndex = (
   return idx >= 0 ? idx : null;
 };
 
+const dayAtIndex = (rows: Row[], index: number | null): string | null => {
+  if (index === null) return null;
+  const day = String(rows[index]?.["day"] ?? "");
+  return day || null;
+};
+
+const padRightFor = (baselineRef: BaselineRef | undefined): number =>
+  baselineRef ? 98 : PAD.right;
+
+const srReadout = (
+  activeRow: Row | null | undefined,
+  series: Series[],
+  format: Format,
+  markers?: Markers,
+): string => (activeRow ? readout(activeRow, series, format, markers) : "");
+
+const chartContainerClass = (kind: "stack" | "line", height: number): string =>
+  kind === "stack" && height <= 96 ? "chart chart-volume-strip" : "chart";
+
 export function DailyChart({
   rows: sparse,
   series,
@@ -855,11 +1005,8 @@ export function DailyChart({
   const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
   const [hover, setHover] = useState<number | null>(null);
-  const emitDay = (index: number | null) => {
-    if (!onHoverDay) return;
-    const day = index !== null ? String(rows[index]?.["day"] ?? "") : "";
-    onHoverDay(day || null);
-  };
+  const emitDay = (index: number | null) =>
+    onHoverDay?.(dayAtIndex(rows, index));
   const handleHover = (index: number | null) => {
     setHover(index);
     emitDay(index);
@@ -874,7 +1021,7 @@ export function DailyChart({
     rows,
     series,
     resolvedKind,
-    { max, fixed, height, padRight: baselineRef ? 98 : PAD.right },
+    { max, fixed, height, padRight: padRightFor(baselineRef) },
     width,
   );
   const shown = resolveSyncedIndex(rows, hover, active, syncDay);
@@ -900,7 +1047,8 @@ export function DailyChart({
     );
   return (
     <div
-      className="chart"
+      className={chartContainerClass(resolvedKind, height)}
+      data-series-kind={seriesKind ?? resolvedKind}
       ref={ref}
       role="group"
       aria-label={`${name} daily chart`}
@@ -930,7 +1078,7 @@ export function DailyChart({
       )}
       <ThinMarkerNote show={showThinNote} markers={markers} />
       <p className="sr-only" aria-live="polite">
-        {activeRow ? readout(activeRow, series, format, markers) : ""}
+        {srReadout(activeRow, series, format, markers)}
       </p>
       {tooltipRow && (
         <DayTooltip

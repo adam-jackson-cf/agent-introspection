@@ -5,6 +5,7 @@ import {
   type Row,
   type SessionPageResponse,
   type SessionResponse,
+  type ViewId,
 } from "../contracts";
 import { displayHarnessLabel, HoverTip, ViewLink } from "../components";
 import { enabledHarnesses } from "../harness-scope";
@@ -13,6 +14,8 @@ import {
   computeSessionSummary,
   matchesCallFilters,
   matchesSignalFilters,
+  readInitialCallOutcome,
+  readInitialFromView,
   readInitialSelectedTurn,
   readInitialSessionTab,
   resolvePaginatedView,
@@ -22,6 +25,7 @@ import {
   signalTypeOf,
   syncSessionUrlState,
   turnTimeBounds,
+  VIEW_TITLES,
   type PaginatedState,
   type SessionTab,
 } from "./session-helpers";
@@ -330,14 +334,34 @@ function SessionToolbar({
   );
 }
 
+function SessionBreadcrumb({ fromView }: { fromView: ViewId }) {
+  return (
+    <nav className="crumb" aria-label="Session breadcrumb" data-zone="nav">
+      <ViewLink view={fromView}>{VIEW_TITLES[fromView]}</ViewLink>
+      {" / "}
+      <b>Session</b>
+    </nav>
+  );
+}
+
+function extractSessionHost(data: Record<string, Row[]>, tasks: Row[]): string {
+  const fromCounts = sessionRows(data, "head_counts")[0]?.["host_name"];
+  const raw = fromCounts ?? tasks[0]?.["host_name"] ?? "";
+  return String(raw).trim();
+}
+
 export function Session({
   response,
   initialTab,
   initialExpandedTurn,
+  initialOutcome,
+  initialFrom,
 }: {
   response: SessionResponse;
   initialTab?: SessionTab | undefined;
   initialExpandedTurn?: number | undefined;
+  initialOutcome?: string | undefined;
+  initialFrom?: ViewId | undefined;
 }) {
   const { data } = response;
   const tasks = sessionRows(data, "tasks");
@@ -347,25 +371,33 @@ export function Session({
   const usage = sessionRows(data, "usage");
   const modelCalls = sessionRows(data, "model_calls");
 
+  const fromView = readInitialFromView(initialFrom);
   const [activeTab, setActiveTab] = useState<SessionTab>(() =>
     readInitialSessionTab(initialTab),
   );
   const [selectedTurn, setSelectedTurn] = useState<number | null>(() =>
     readInitialSelectedTurn(tasks.length),
   );
-  const [callOutcomeFilter, setCallOutcomeFilter] = useState<string>("");
+  const [callOutcomeFilter, setCallOutcomeFilter] = useState<string>(() =>
+    readInitialCallOutcome(initialOutcome),
+  );
   const [signalTypeFilter, setSignalTypeFilter] = useState<string>("");
   const [safetyFamilyFilter, setSafetyFamilyFilter] = useState<string>("");
   const [safetyTierFilter, setSafetyTierFilter] = useState<string>("");
 
   const selectTab = (tab: SessionTab) => {
-    syncSessionUrlState(tab, selectedTurn);
+    syncSessionUrlState(tab, selectedTurn, callOutcomeFilter);
     setActiveTab(tab);
   };
 
   const selectTurn = (turn: number | null) => {
-    syncSessionUrlState(activeTab, turn);
+    syncSessionUrlState(activeTab, turn, callOutcomeFilter);
     setSelectedTurn(turn);
+  };
+
+  const selectCallOutcome = (outcome: string) => {
+    syncSessionUrlState(activeTab, selectedTurn, outcome);
+    setCallOutcomeFilter(outcome);
   };
 
   const summary = useMemo(() => computeSessionSummary(response), [response]);
@@ -379,13 +411,20 @@ export function Session({
     const fromFacet = sessionRows(data, "call_outcomes")
       .map((row) => String(row["outcome"] ?? ""))
       .filter((val) => val !== "");
-    if (fromFacet.length > 0) return fromFacet;
-    return [
-      ...new Set(
-        calls.map((c) => String(c["outcome"] ?? "")).filter((v) => v !== ""),
-      ),
-    ];
-  }, [data, calls]);
+    const base =
+      fromFacet.length > 0
+        ? fromFacet
+        : [
+            ...new Set(
+              calls
+                .map((c) => String(c["outcome"] ?? ""))
+                .filter((v) => v !== ""),
+            ),
+          ];
+    return callOutcomeFilter && !base.includes(callOutcomeFilter)
+      ? [...base, callOutcomeFilter]
+      : base;
+  }, [data, calls, callOutcomeFilter]);
 
   const signalTypes = useMemo(() => {
     const fromFacet = sessionRows(data, "signal_types")
@@ -478,12 +517,16 @@ export function Session({
 
   const selectedTurnLabel =
     selectedTurn !== null ? `${turnName} ${selectedTurn + 1}` : null;
+  const hostName = extractSessionHost(data, tasks);
 
   return (
     <>
+      <SessionBreadcrumb fromView={fromView} />
+
       <SessionIdentityStrip
         response={response}
         summary={summary}
+        hostName={hostName}
         historicalHorizonDays={historicalHorizonDays}
         partialTurns={partialTurns}
         onSelectSafety={() => selectTab("safety")}
@@ -536,7 +579,7 @@ export function Session({
             callsPage={callsPage}
             callOutcomes={callOutcomes}
             outcomeFilter={callOutcomeFilter}
-            onOutcomeChange={setCallOutcomeFilter}
+            onOutcomeChange={selectCallOutcome}
             selectedTurnLabel={selectedTurnLabel}
             onClearTurn={() => selectTurn(null)}
           />

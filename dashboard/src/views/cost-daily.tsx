@@ -467,7 +467,7 @@ export function CostDailySection({
               onHoverDay={setSyncDay}
               format={fmtTokens}
               trackSwatch="var(--color-text-2)"
-              trackTitle="Daily token spend (root + subagent)"
+              trackTitle="Daily token volume (root + subagent)"
               trackStat={tokenSummary.stat}
               baselineRef={avgTokensRef(tokenSummary.avg)}
             />

@@ -1,11 +1,14 @@
 import {
+  HARNESSES,
   VIEW_IDS,
   type Filters,
   type Harness,
+  type Registry,
   type Row,
   type ViewPath,
 } from "../contracts";
 import { fmtCount, fmtPct, fmtPp, num, plain, sentenceCase } from "../format";
+import { enabledHarnesses } from "../harness-scope";
 import { displayHarnessName, harnessOrderRank } from "./pipeline-helpers";
 
 export const COVERAGE_PAGE_SIZE = 20;
@@ -21,6 +24,7 @@ export const STATE_MARK: Record<string, { mark: string; tone: string }> = {
   healthy: { mark: "✓", tone: "good" },
   "no events": { mark: "○", tone: "neutral" },
   idle: { mark: "○", tone: "neutral" },
+  "not emitted": { mark: "◇", tone: "neutral" },
   "not applicable": { mark: "·", tone: "neutral" },
   "stray (explained)": { mark: "≈", tone: "warning" },
   "possible break": { mark: "!", tone: "serious" },
@@ -37,9 +41,25 @@ export const UNEXPLAINED_STATES = new Set([
 
 const NO_EVENTS_STATES = new Set(["no events", "idle"]);
 
+export const MEASURED_STATES = new Set([
+  "healthy",
+  "no events",
+  "idle",
+  "possible break",
+  "stray (unexplained)",
+]);
+
+export const MEASURED_ALIGNMENTS = new Set(["aligned", "differs"]);
+
+export function isMeasuredRow(rawState: string, alignment: string): boolean {
+  if (!MEASURED_STATES.has(rawState)) return false;
+  return alignment === "" || MEASURED_ALIGNMENTS.has(alignment);
+}
+
 export type CanonicalState =
   | "healthy"
   | "no events"
+  | "not emitted"
   | "not applicable"
   | "unexplained"
   | "explained";
@@ -49,6 +69,7 @@ export const canonicalState = (rawState: string): CanonicalState => {
   if (UNEXPLAINED_STATES.has(rawState)) return "unexplained";
   if (NO_EVENTS_STATES.has(rawState)) return "no events";
   if (rawState === "stray (explained)") return "explained";
+  if (rawState === "not emitted") return "not emitted";
   return "not applicable";
 };
 
@@ -56,7 +77,14 @@ export const CANONICAL_SPEC: Record<
   CanonicalState,
   {
     mark: string;
-    discKind: "good" | "warning" | "stray" | "critical" | "no-events" | "na";
+    discKind:
+      | "good"
+      | "warning"
+      | "stray"
+      | "critical"
+      | "no-events"
+      | "not-emitted"
+      | "na";
     keyLabel: string;
     shortLabel: string;
     reason: string;
@@ -95,19 +123,28 @@ export const CANONICAL_SPEC: Record<
     reason: "Active route, 0 unexplained",
     rank: 3,
   },
+  "not emitted": {
+    mark: "◇",
+    discKind: "not-emitted",
+    keyLabel: "Not emitted (harness gap)",
+    shortLabel: "Not emitted",
+    reason: "Harness does not emit signal",
+    rank: 4,
+  },
   "not applicable": {
     mark: "·",
     discKind: "na",
     keyLabel: "Not applicable",
     shortLabel: "Not applicable",
-    reason: "Signal not emitted",
-    rank: 4,
+    reason: "Not applicable to harness",
+    rank: 5,
   },
 };
 
 export const CANONICAL_ORDER: readonly CanonicalState[] = [
   "healthy",
   "no events",
+  "not emitted",
   "not applicable",
   "unexplained",
   "explained",
@@ -116,6 +153,7 @@ export const CANONICAL_ORDER: readonly CanonicalState[] = [
 const VALID_STATE_FILTERS = new Set<string>([
   "healthy",
   "no events",
+  "not emitted",
   "not applicable",
   "unexplained",
   "explained",
@@ -331,61 +369,189 @@ export function collectInViewStates(
   return CANONICAL_ORDER.filter((state) => seen.has(state));
 }
 
+const isStrayDisabledRow = (row: Row): boolean => {
+  const state = String(row["state"] ?? "");
+  return (
+    state === "not in use, rows present" ||
+    UNEXPLAINED_STATES.has(state) ||
+    num(row["unexplained"]) > 0
+  );
+};
+
+export function scopedCoverageHarnesses(
+  registry: Pick<Registry, "harnesses">,
+  allRows: Row[],
+  selectedHarness: Harness | "",
+): Harness[] {
+  if (selectedHarness !== "") return [selectedHarness];
+  if (registry.harnesses.length === 0) return [...HARNESSES];
+  const enabled = new Set<Harness>(enabledHarnesses(registry));
+  const strayDisabled = new Set<string>();
+  for (const row of allRows) {
+    const harness = String(row["harness"] ?? "");
+    if (
+      harness &&
+      !enabled.has(harness as Harness) &&
+      isStrayDisabledRow(row)
+    ) {
+      strayDisabled.add(harness);
+    }
+  }
+  return HARNESSES.filter(
+    (harness) => enabled.has(harness) || strayDisabled.has(harness),
+  );
+}
+
 export interface HarnessCoverageStats {
   harness: Harness;
   label: string;
   healthy: number;
   applicable: number;
+  measured: number;
+  totalSignals: number;
+  measuredShare: number | null;
   unexplained: number;
   explained: number;
   noEvents: number;
+  notEmitted: number;
   notApplicable: number;
   share: number | null;
+}
+
+export function buildSupportAlignmentLookup(
+  support: readonly { signal: string; harness: string; alignment: string }[],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const entry of support) {
+    map.set(`${entry.signal}:${entry.harness}`, entry.alignment);
+  }
+  return map;
+}
+
+export function resolveHarnessSignalIds(
+  allRows: Row[],
+  registry?: Pick<Registry, "signals">,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const sig of registry?.signals ?? []) {
+    if (sig.scope === "harness") ids.add(sig.signal);
+  }
+  if (ids.size === 0) {
+    for (const row of allRows) {
+      const sig = String(row["signal"] ?? "");
+      if (sig) ids.add(sig);
+    }
+  }
+  return ids;
+}
+
+interface HarnessRowAccumulator {
+  healthy: number;
+  applicable: number;
+  unexplained: number;
+  explained: number;
+  noEvents: number;
+  notEmitted: number;
+  notApplicable: number;
+  measuredSignals: Set<string>;
+}
+
+function rowAlignmentValue(
+  row: Row,
+  sig: string,
+  harness: Harness,
+  supportAlignment: Map<string, string>,
+): string {
+  const inline = String(row["alignment"] ?? "");
+  return inline || (supportAlignment.get(`${sig}:${harness}`) ?? "");
+}
+
+function bumpCanonicalCount(acc: HarnessRowAccumulator, canon: CanonicalState) {
+  if (canon === "healthy") acc.healthy += 1;
+  else if (canon === "unexplained") acc.unexplained += 1;
+  else if (canon === "explained") acc.explained += 1;
+  else if (canon === "no events") acc.noEvents += 1;
+}
+
+function accumulateHarnessRow(
+  acc: HarnessRowAccumulator,
+  row: Row,
+  harness: Harness,
+  supportAlignment: Map<string, string>,
+): void {
+  const raw = String(row["state"] ?? "");
+  const sig = String(row["signal"] ?? "");
+  if (raw === "not applicable" || raw === "not in use") acc.notApplicable += 1;
+  else if (raw === "not emitted") acc.notEmitted += 1;
+  else acc.applicable += 1;
+  const alignment = rowAlignmentValue(row, sig, harness, supportAlignment);
+  if (sig && isMeasuredRow(raw, alignment)) acc.measuredSignals.add(sig);
+  bumpCanonicalCount(acc, canonicalState(raw));
+}
+
+function buildSingleHarnessStats(
+  harness: Harness,
+  allRows: Row[],
+  totalSignalBase: number,
+  supportAlignment: Map<string, string>,
+): HarnessCoverageStats {
+  const acc: HarnessRowAccumulator = {
+    healthy: 0,
+    applicable: 0,
+    unexplained: 0,
+    explained: 0,
+    noEvents: 0,
+    notEmitted: 0,
+    notApplicable: 0,
+    measuredSignals: new Set<string>(),
+  };
+  for (const row of allRows) {
+    if (row["harness"] === harness) {
+      accumulateHarnessRow(acc, row, harness, supportAlignment);
+    }
+  }
+  const measured = acc.measuredSignals.size;
+  const totalSignals = Math.max(totalSignalBase, measured);
+  return {
+    harness,
+    label: displayHarnessName(harness),
+    healthy: acc.healthy,
+    applicable: acc.applicable,
+    measured,
+    totalSignals,
+    measuredShare: totalSignals > 0 ? (100 * measured) / totalSignals : null,
+    unexplained: acc.unexplained,
+    explained: acc.explained,
+    noEvents: acc.noEvents,
+    notEmitted: acc.notEmitted,
+    notApplicable: acc.notApplicable,
+    share: acc.applicable > 0 ? (100 * acc.healthy) / acc.applicable : null,
+  };
+}
+
+function compareHealthThenCoverage(
+  a: HarnessCoverageStats,
+  b: HarnessCoverageStats,
+): number {
+  const shareDiff = (b.share ?? -1) - (a.share ?? -1);
+  if (shareDiff !== 0) return shareDiff;
+  const covDiff = (b.measuredShare ?? -1) - (a.measuredShare ?? -1);
+  if (covDiff !== 0) return covDiff;
+  if (b.measured !== a.measured) return b.measured - a.measured;
+  return harnessOrderRank(a.harness) - harnessOrderRank(b.harness);
 }
 
 export function computeHarnessStats(
   allRows: Row[],
   harnesses: readonly Harness[],
+  registry?: Pick<Registry, "signals" | "support">,
 ): HarnessCoverageStats[] {
-  const stats = harnesses.map((harness) => {
-    const rows = allRows.filter((row) => row["harness"] === harness);
-    let healthy = 0;
-    let applicable = 0;
-    let unexplained = 0;
-    let explained = 0;
-    let noEvents = 0;
-    let notApplicable = 0;
-    for (const row of rows) {
-      const raw = String(row["state"] ?? "");
-      const canon = canonicalState(raw);
-      if (raw === "not applicable" || raw === "not in use") {
-        notApplicable += 1;
-      } else {
-        applicable += 1;
-      }
-      if (canon === "healthy") healthy += 1;
-      else if (canon === "unexplained") unexplained += 1;
-      else if (canon === "explained") explained += 1;
-      else if (canon === "no events") noEvents += 1;
-    }
-    const share = applicable > 0 ? (100 * healthy) / applicable : null;
-    return {
-      harness,
-      label: displayHarnessName(harness),
-      healthy,
-      applicable,
-      unexplained,
-      explained,
-      noEvents,
-      notApplicable,
-      share,
-    };
-  });
-  return stats.toSorted(
-    (a, b) =>
-      (b.share ?? -1) - (a.share ?? -1) ||
-      harnessOrderRank(a.harness) - harnessOrderRank(b.harness),
+  const signalIds = resolveHarnessSignalIds(allRows, registry);
+  const supportAlignment = buildSupportAlignmentLookup(registry?.support ?? []);
+  const stats = harnesses.map((harness) =>
+    buildSingleHarnessStats(harness, allRows, signalIds.size, supportAlignment),
   );
+  return stats.toSorted(compareHealthThenCoverage);
 }
 
 export function medianHarnessShare(
@@ -403,7 +569,9 @@ export function medianHarnessShare(
 }
 
 export function summarizeHarnessParity(harnessStats: HarnessCoverageStats[]) {
-  const rated = harnessStats.filter((h) => h.share !== null);
+  const rated = harnessStats
+    .filter((h) => h.share !== null)
+    .toSorted(compareHealthThenCoverage);
   const best = rated[0];
   const worst = rated.length > 1 ? rated[rated.length - 1] : undefined;
   const full100 = rated.filter((h) => (h.share as number) >= 99.95).length;
@@ -455,6 +623,7 @@ export interface CoverageOverviewStats {
   explained: number;
   noEvents: number;
   excluded: number;
+  notEmitted: number;
   notApplicable: number;
   notInUse: number;
   healthyShare: number | null;
@@ -469,6 +638,7 @@ function tallyCoverageRows(allRows: Row[]) {
     unexplained: 0,
     explained: 0,
     "no events": 0,
+    "not emitted": 0,
     "not applicable": 0,
   };
   const rawCounts = { possibleBreaks: 0, notApplicable: 0, notInUse: 0 };
@@ -496,6 +666,7 @@ function tallyCoverageRows(allRows: Row[]) {
       possibleBreaks: rawCounts.possibleBreaks,
       explained: counts.explained,
       noEvents: counts["no events"],
+      notEmitted: counts["not emitted"],
       notApplicable: rawCounts.notApplicable,
       notInUse: rawCounts.notInUse,
     },
@@ -508,12 +679,14 @@ function tallyCoverageRows(allRows: Row[]) {
 export function summarizeCoverageOverview(
   data: Record<string, Row[]>,
   allRows: Row[],
+  rawRowCount = allRows.length,
 ): CoverageOverviewStats {
-  const summary = data["coverage_summary"]?.[0] ?? {};
+  const isScoped = allRows.length < rawRowCount;
+  const summary = isScoped ? {} : (data["coverage_summary"]?.[0] ?? {});
   const totalCells = num(summary["cells"]) || allRows.length;
   const { counts, views, badViews, badHarnesses } = tallyCoverageRows(allRows);
   const resolvedUnexplained = num(summary["unexplained"]) || counts.unexplained;
-  const excluded = counts.notApplicable + counts.notInUse;
+  const excluded = counts.notApplicable + counts.notEmitted + counts.notInUse;
   const applicable = Math.max(0, totalCells - excluded);
   return {
     totalCells,
@@ -524,6 +697,7 @@ export function summarizeCoverageOverview(
     explained: counts.explained,
     noEvents: counts.noEvents,
     excluded,
+    notEmitted: counts.notEmitted,
     notApplicable: counts.notApplicable,
     notInUse: counts.notInUse,
     healthyShare: applicable > 0 ? (100 * counts.healthy) / applicable : null,
@@ -535,6 +709,9 @@ export function summarizeCoverageOverview(
 
 export function formatExclusionSummary(stats: CoverageOverviewStats): string {
   const parts: string[] = [];
+  if (stats.notEmitted > 0) {
+    parts.push(`${fmtCount(stats.notEmitted)} not emitted`);
+  }
   if (stats.notApplicable > 0) {
     parts.push(`${fmtCount(stats.notApplicable)} not applicable`);
   }

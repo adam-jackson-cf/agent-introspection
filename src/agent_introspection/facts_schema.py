@@ -419,6 +419,28 @@ def _sql_cli_basic_auth_scan(text_expr: str) -> str:
     )
 
 
+def _sql_email_scan(text_expr: str, pattern_lit: str) -> str:
+    """Scan non-git-header, non-GitHub-noreply emails into a 6-tuple."""
+    line_split_lit = _sql_lit(redact.EMAIL_LINE_SPLIT_PATTERN)
+    git_header_lit = _sql_lit(redact.EMAIL_GIT_HEADER_LINE_PATTERN)
+    noreply_lit = _sql_lit(redact.EMAIL_NOREPLY_EXCLUDE_PATTERN)
+    filtered_text = (
+        "arrayStringConcat(\n"
+        "    arrayMap(\n"
+        f"        line -> if(match(line, {git_header_lit}), '', line),\n"
+        f"        splitByRegexp({line_split_lit}, {text_expr})\n"
+        "    ),\n"
+        "    '\\n'\n"
+        ")"
+    )
+    return (
+        "arrayMap(\n"
+        f"    email_text -> {_sql_kind_scan('email_text', pattern_lit, noreply_lit)},\n"
+        f"    [{filtered_text}]\n"
+        ")[1]"
+    )
+
+
 def _redact_sql_parts() -> dict[str, str]:
     combined_exposure = "|".join(pattern for _, pattern in redact.EXPOSURE_KIND_PATTERNS)
     kind_patterns = {k: _sql_lit(p) for k, p in redact.EXPOSURE_KIND_PATTERNS}
@@ -431,6 +453,8 @@ def _redact_sql_parts() -> dict[str, str]:
         "exposure_fixture_marker_pattern": _sql_lit(redact.EXPOSURE_FIXTURE_MARKER_PATTERN),
         "exposure_exclude_prefixed_key": _sql_lit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
         "exposure_exclude_kv_secret": _sql_lit(redact.KV_SECRET_EXCLUDE_PATTERN),
+        "exposure_exclude_email_noreply": _sql_lit(redact.EMAIL_NOREPLY_EXCLUDE_PATTERN),
+        "exposure_exclude_email_git_header": _sql_lit(redact.EMAIL_GIT_HEADER_LINE_PATTERN),
         "exposure_cli_strip_prefix_pattern": _sql_lit(redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN),
         "exposure_cli_strip_non_dest_pattern": _sql_lit(
             redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN
@@ -453,7 +477,9 @@ def _redact_sql_parts() -> dict[str, str]:
     }
     for kind, pattern_lit in kind_patterns.items():
         parts[f"exposure_pattern_{kind}"] = pattern_lit
-        if kind != "cli_basic_auth":
+        if kind == "email":
+            parts["exposure_scan_email"] = _sql_email_scan("raw_exposure_text", pattern_lit)
+        elif kind != "cli_basic_auth":
             parts[f"exposure_scan_{kind}"] = _sql_kind_scan(
                 "raw_exposure_text", pattern_lit, exclude_by_kind.get(kind)
             )
@@ -541,6 +567,60 @@ def snapshot_statements(snapshot: Snapshot) -> list[str]:
     ]
 
 
+RULE_ID_TOKEN_PATTERN = r"^[A-Za-z0-9_.:/-]{1,64}$"
+_RULE_ID_BRACKET_PATTERN = r"\[([A-Za-z0-9_.:/-]{1,64})\]"
+_RULE_ID_KEYED_PATTERN = (
+    r"(?i)\b(?:rule_id|rule|policy_id|policy|guard_rule)\s*[:=]\s*([A-Za-z0-9_.:/-]{1,64})"
+)
+_RULE_ID_SOURCE_PATTERN = r"(?i)^(?:hook|config|policy|reviewer):([A-Za-z0-9_.:/-]{1,64})$"
+_RULE_ID_REJECT_PREFIX_PATTERN = r"^(?:sk-|gh[pousr]_|AKIA|ASIA|eyJ)"
+
+
+def _sql_rule_id_expr(
+    attrs_col: str,
+    *,
+    extra_keys: tuple[str, ...] = (),
+    reason_expr: str = "",
+    source_expr: str = "",
+) -> str:
+    """Build a ClickHouse expression extracting a strictly validated metadata-only rule_id."""
+    keys = (
+        "rule_id",
+        "rule.id",
+        "policy_id",
+        "policy.id",
+        "guard_rule",
+        "guard_rule_id",
+        "hook_name",
+        "hook.name",
+        *extra_keys,
+    )
+    direct = [f"{attrs_col}[{_sql_lit(key)}]" for key in keys]
+    if source_expr:
+        direct.append(f"extract({source_expr}, {_sql_lit(_RULE_ID_SOURCE_PATTERN)})")
+    direct_array = (
+        "arrayMap(x -> trimBoth(x), [\n" + ",\n".join(f"        {c}" for c in direct) + "\n    ])"
+    )
+    if reason_expr:
+        candidates_expr = (
+            "arrayConcat(\n"
+            f"        {direct_array},\n"
+            f"        extractAll({reason_expr}, {_sql_lit(_RULE_ID_BRACKET_PATTERN)}),\n"
+            f"        extractAll({reason_expr}, {_sql_lit(_RULE_ID_KEYED_PATTERN)})\n"
+            "    )"
+        )
+    else:
+        candidates_expr = direct_array
+    return (
+        "arrayFirst(\n"
+        f"    c -> match(c, {_sql_lit(RULE_ID_TOKEN_PATTERN)})\n"
+        "        AND NOT match(lowerUTF8(c), '^redacted')\n"
+        f"        AND NOT match(c, {_sql_lit(_RULE_ID_REJECT_PREFIX_PATTERN)}),\n"
+        f"    {candidates_expr}\n"
+        ")"
+    )
+
+
 def render_view_sql(views_file: str) -> str:
     services = ", ".join(map(sql_string, registry_harnesses()))
     values = {
@@ -548,6 +628,36 @@ def render_view_sql(views_file: str) -> str:
         "canonical_prompt_harness": canonical_service_sql("harness"),
         "canonical_log_service": canonical_service_sql("resource.`service.name`::String"),
         "exposure_fixture_marker_pattern": _sql_lit(redact.EXPOSURE_FIXTURE_MARKER_PATTERN),
+        "rule_id_from_log": _sql_rule_id_expr(
+            "attrs_string",
+            source_expr="attrs_string['source']",
+            reason_expr=(
+                "concat(attrs_string['reason'], ' ', attrs_string['block_reason'], ' ',"
+                " attrs_string['decision_reason'], ' ', attrs_string['error.message'])"
+            ),
+        ),
+        "rule_id_from_hook": _sql_rule_id_expr(
+            "attrs_string",
+            source_expr="attrs_string['source']",
+            reason_expr=(
+                "concat(attrs_string['reason'], ' ', attrs_string['block_reason'], ' ',"
+                " attrs_string['decision_reason'])"
+            ),
+        ),
+        "rule_id_from_policy_span": _sql_rule_id_expr(
+            "attrs_string",
+            extra_keys=(
+                "pi.gen_ai.tool.rule_id",
+                "pi.gen_ai.tool.policy_id",
+                "pi.gen_ai.tool.guard_rule",
+            ),
+            source_expr="attrs_string['source']",
+            reason_expr=(
+                "concat(attrs_string['pi.gen_ai.tool.block_reason'], ' ',"
+                " attrs_string['reason'], ' ', attrs_string['block_reason'], ' ',"
+                " attrs_string['error.message'], ' ', status_message)"
+            ),
+        ),
         "services": services,
     }
     return command_shape.fill(_sql(views_file), values)
@@ -641,6 +751,8 @@ def safety_events_snapshot_migration_statements(database: str = DATABASE) -> lis
         "ADD COLUMN IF NOT EXISTS exposure_tier LowCardinality(String) DEFAULT 'compromise'",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
         "ADD COLUMN IF NOT EXISTS call_id String DEFAULT ''",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
+        "ADD COLUMN IF NOT EXISTS rule_id String DEFAULT ''",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
         "ADD COLUMN IF NOT EXISTS snippet String DEFAULT ''",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
@@ -649,6 +761,8 @@ def safety_events_snapshot_migration_statements(database: str = DATABASE) -> lis
         "ADD COLUMN IF NOT EXISTS exposure_tier LowCardinality(String) DEFAULT 'compromise'",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
         "ADD COLUMN IF NOT EXISTS call_id String DEFAULT ''",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
+        "ADD COLUMN IF NOT EXISTS rule_id String DEFAULT ''",
     ]
 
 

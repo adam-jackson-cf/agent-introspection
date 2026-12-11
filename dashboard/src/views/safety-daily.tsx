@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import {
+  ChartScopeBadge,
   DailyChart,
   DataTable,
   type BaselineRef,
   type Column,
   type Series,
 } from "../charts";
-import type { Row, SignalSupport } from "../contracts";
+import type { Row, SignalSupport, WindowMode } from "../contracts";
 import { HoverTip, Panel, Section, ViewLink } from "../components";
 import { fmtCount, fmtPct, maybe, num } from "../format";
 import {
@@ -583,7 +584,11 @@ function GuardrailReadout({
   );
 }
 
-function buildKindColumns(totalCalls: number): Column[] {
+function buildKindColumns(
+  totalCalls: number,
+  windowMode: WindowMode,
+): Column[] {
+  const cmpHeader = windowMode === "active" ? "14 vs 42 active" : "14d vs 42d";
   return [
     {
       key: "kind",
@@ -632,7 +637,7 @@ function buildKindColumns(totalCalls: number): Column[] {
     },
     {
       key: "recent_14d",
-      label: "14d vs 42d",
+      label: cmpHeader,
       render: (row) => {
         const cmp = compare14dVs42d(
           num(row["recent_14d"]),
@@ -691,6 +696,8 @@ function ExposuresPanel({
   syncRow,
   totalCalls,
   totalTasks,
+  unfilteredCalls,
+  windowMode,
 }: {
   rows: Row[];
   summary: Row;
@@ -702,10 +709,14 @@ function ExposuresPanel({
   syncRow: Row | undefined;
   totalCalls: number;
   totalTasks: number;
+  unfilteredCalls?: number | null | undefined;
+  windowMode: WindowMode;
 }) {
   const daysCount = Math.max(1, rows.length);
   const priorCalls = num(summary["prior_42d_tool_calls"]);
   const volPeak = maxField(rows, "tool_calls");
+  const priorLegend =
+    windowMode === "active" ? "Prior 42 active-day rate" : "Prior 42d rate";
 
   return (
     <Panel
@@ -718,7 +729,18 @@ function ExposuresPanel({
       dataQ="TH-13 AE-20"
       hideContributors
       headerAction={
-        <ModeToggle mode={mode} hasVolume={hasVolume} onChange={onModeChange} />
+        <div className="safety-panel-actions">
+          <ChartScopeBadge
+            filteredTotal={totalCalls}
+            unfilteredTotal={unfilteredCalls}
+            unit="tool calls"
+          />
+          <ModeToggle
+            mode={mode}
+            hasVolume={hasVolume}
+            onChange={onModeChange}
+          />
+        </div>
       }
       chartGuide={EXPOSURES_GUIDE}
     >
@@ -726,7 +748,7 @@ function ExposuresPanel({
         <div className="aa-dot-legend">
           <span>
             <i className="key-line dotted daily-key-ref" aria-hidden="true" />
-            {mode === "rate" ? "Prior 42d rate" : "Daily avg"}
+            {mode === "rate" ? priorLegend : "Daily avg"}
           </span>
           {hasVolume && (
             <span>
@@ -852,9 +874,11 @@ function ExposuresPanel({
 function GuardrailLegend({
   mode,
   toolRefusalsMissing,
+  windowMode,
 }: {
   mode: DailyMode;
   toolRefusalsMissing: SignalSupport[] | null;
+  windowMode: WindowMode;
 }) {
   if (!toolRefusalsMissing && mode === "count") {
     return (
@@ -883,10 +907,12 @@ function GuardrailLegend({
       </>
     );
   }
+  const priorLegend =
+    windowMode === "active" ? "Prior 42 active-day rate" : "Prior 42d rate";
   return (
     <span>
       <i className="key-line dotted daily-key-ref" aria-hidden="true" />
-      {mode === "rate" ? "Prior 42d rate" : "Daily avg"}
+      {mode === "rate" ? priorLegend : "Daily avg"}
     </span>
   );
 }
@@ -899,7 +925,9 @@ function GuardrailsPanel({
   onHoverDay,
   syncRow,
   totalCalls,
+  unfilteredCalls,
   toolRefusalsMissing,
+  windowMode,
 }: {
   rows: Row[];
   summary: Row;
@@ -908,7 +936,9 @@ function GuardrailsPanel({
   onHoverDay: (day: string | null) => void;
   syncRow: Row | undefined;
   totalCalls: number;
+  unfilteredCalls?: number | null | undefined;
   toolRefusalsMissing: SignalSupport[] | null;
+  windowMode: WindowMode;
 }) {
   const refTotal = sumField(rows, "tool_refusals");
   const priorCalls = num(summary["prior_42d_tool_calls"]);
@@ -930,6 +960,13 @@ function GuardrailsPanel({
       zone="series"
       dataQ="TH-13 AE-20"
       hideContributors
+      headerAction={
+        <ChartScopeBadge
+          filteredTotal={totalCalls}
+          unfilteredTotal={unfilteredCalls}
+          unit="tool calls"
+        />
+      }
       chartGuide={GUARDRAILS_GUIDE}
     >
       <div className="pm-top-bar">
@@ -937,6 +974,7 @@ function GuardrailsPanel({
           <GuardrailLegend
             mode={mode}
             toolRefusalsMissing={toolRefusalsMissing}
+            windowMode={windowMode}
           />
         </div>
         <div className="pm-readout" aria-live="polite">
@@ -1010,11 +1048,15 @@ export function SafetyDailyTab({
   summary,
   byKind,
   toolRefusalsMissing,
+  unfilteredCalls,
+  windowMode = "calendar",
 }: {
   daily: Row[];
   summary: Row;
   byKind: Row[];
   toolRefusalsMissing: SignalSupport[] | null;
+  unfilteredCalls?: number | null | undefined;
+  windowMode?: WindowMode | undefined;
 }) {
   const rows = daily.map(enrichDailyRow);
   const totalCalls = Math.max(
@@ -1043,6 +1085,8 @@ export function SafetyDailyTab({
         syncRow={syncRow}
         totalCalls={totalCalls}
         totalTasks={totalTasks}
+        unfilteredCalls={unfilteredCalls}
+        windowMode={windowMode}
       />
 
       <GuardrailsPanel
@@ -1053,7 +1097,9 @@ export function SafetyDailyTab({
         onHoverDay={setSyncDay}
         syncRow={syncRow}
         totalCalls={totalCalls}
+        unfilteredCalls={unfilteredCalls}
         toolRefusalsMissing={toolRefusalsMissing}
+        windowMode={windowMode}
       />
 
       <Panel
@@ -1073,7 +1119,7 @@ export function SafetyDailyTab({
       >
         <DataTable
           rows={byKind}
-          columns={buildKindColumns(totalCalls)}
+          columns={buildKindColumns(totalCalls, windowMode)}
           empty="No safety exposures, refusals, or sensitive accesses recorded in the selected window."
         />
       </Panel>

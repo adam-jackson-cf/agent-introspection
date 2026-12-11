@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { DailyChart, type Series } from "../charts";
+import { ChartScopeBadge, DailyChart, type Series } from "../charts";
 import {
   TREND_STATE_LABELS,
   type Filters,
@@ -33,6 +33,7 @@ import {
   VerificationGuardrailsSection,
   type AuditSubTab,
 } from "./verification-guardrails";
+import { VerificationProjectsSection } from "./verification-projects";
 import {
   classifySecondaryShift,
   COMPACT_STATE_LABELS,
@@ -53,12 +54,40 @@ import {
   resolveTrendState,
   shortRangeLabel,
   syncVerificationTabUrl,
-  VERIFICATION_TABS,
   type HarnessPocketPair,
   type SimpleShiftBadge,
   type VerificationTab,
 } from "./verification-helpers";
 import "./verification.css";
+
+export type VerificationViewTab = VerificationTab | "projects";
+
+const ALL_VERIFICATION_TABS: readonly VerificationViewTab[] = [
+  "daily",
+  "depth",
+  "projects",
+  "guardrails",
+];
+
+function readInitialTab(override?: VerificationViewTab): VerificationViewTab {
+  if (override) return override;
+  if (typeof window !== "undefined") {
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    if (raw === "projects") return "projects";
+  }
+  return readInitialVerificationTab();
+}
+
+function syncTabUrl(tab: VerificationViewTab): void {
+  if (tab !== "projects") {
+    syncVerificationTabUrl(tab);
+    return;
+  }
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  url.searchParams.set("tab", "projects");
+  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
 
 const VERIFY_SERIES: Series[] = [
   {
@@ -706,27 +735,30 @@ function VerificationTabBar({
   scopeText,
   scopeTip,
 }: {
-  active: VerificationTab;
-  onSelect: (tab: VerificationTab) => void;
+  active: VerificationViewTab;
+  onSelect: (tab: VerificationViewTab) => void;
   scopeText: string;
   scopeTip: ReactNode;
 }) {
-  const moveToTab = (next: VerificationTab) => {
+  const moveToTab = (next: VerificationViewTab) => {
     onSelect(next);
     if (typeof document !== "undefined") {
       document.getElementById(`verif-tab-${next}`)?.focus();
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const idx = VERIFICATION_TABS.indexOf(active);
+    const idx = ALL_VERIFICATION_TABS.indexOf(active);
     if (event.key === "ArrowRight") {
       event.preventDefault();
-      moveToTab(VERIFICATION_TABS[(idx + 1) % VERIFICATION_TABS.length]!);
+      moveToTab(
+        ALL_VERIFICATION_TABS[(idx + 1) % ALL_VERIFICATION_TABS.length]!,
+      );
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
       moveToTab(
-        VERIFICATION_TABS[
-          (idx - 1 + VERIFICATION_TABS.length) % VERIFICATION_TABS.length
+        ALL_VERIFICATION_TABS[
+          (idx - 1 + ALL_VERIFICATION_TABS.length) %
+            ALL_VERIFICATION_TABS.length
         ]!,
       );
     } else if (event.key === "Home") {
@@ -737,9 +769,10 @@ function VerificationTabBar({
       moveToTab("guardrails");
     }
   };
-  const tabs: { id: VerificationTab; label: string }[] = [
+  const tabs: { id: VerificationViewTab; label: string }[] = [
     { id: "daily", label: "Daily trajectories" },
     { id: "depth", label: "Depth & adoption" },
+    { id: "projects", label: "Projects" },
     { id: "guardrails", label: "Guardrails & audits" },
   ];
   return (
@@ -957,36 +990,345 @@ function buildDailyModel(data: Record<string, Row[]>, minRateN: number) {
   };
 }
 
+function VerificationDailyPanel({
+  daily,
+  tasks,
+  unfilteredTasks,
+  minRateN,
+  comparatorText,
+  abandonedTrendState,
+  policyMissing,
+  syncDay,
+  onHoverDay,
+}: {
+  daily: ReturnType<typeof buildDailyModel>;
+  tasks: number;
+  unfilteredTasks: number | null;
+  minRateN: number;
+  comparatorText: string;
+  abandonedTrendState: TrendState;
+  policyMissing: boolean;
+  syncDay: string | null;
+  onHoverDay: (day: string | null) => void;
+}) {
+  const syncRow = syncDay
+    ? daily.dailyRates.find((r) => String(r["day"] ?? "") === syncDay)
+    : undefined;
+  return (
+    <div
+      id="verif-tabpanel-daily"
+      role="tabpanel"
+      aria-labelledby="verif-tab-daily"
+      className="section-tabpanel"
+    >
+      <Section zone="series" dataQ="Q4" hideContributors>
+        <Panel
+          title="Daily verification rates"
+          titleTip="Daily verified-after-edit, post-edit diff, and abandoned red rates with prior 42-day baselines (UTC days)."
+          source="daily"
+          signals={[
+            "verification.depth",
+            "verification.post_edit_diff",
+            "verification.abandoned_red",
+          ]}
+          span={12}
+          zone="series"
+          dataQ="Q4"
+          hideContributors
+          headerAction={
+            <ChartScopeBadge
+              filteredTotal={tasks}
+              unfilteredTotal={unfilteredTasks}
+              unit="tasks"
+            />
+          }
+          chartGuide={DAILY_RATES_GUIDE}
+          infoExtra={
+            <ul className="popover-bullets">
+              <li>
+                <strong>Verified &amp; diff bases:</strong> divided by daily
+                root tasks that edited source code.
+              </li>
+              <li>
+                <strong>Abandoned red base:</strong> divided by all daily root
+                tasks in the active scope.
+              </li>
+              <li>
+                <strong>Comparator baseline:</strong> {comparatorText}.
+              </li>
+            </ul>
+          }
+        >
+          <DailyRatesTopBar
+            hasBaseline={daily.hasBaseline}
+            showLow={daily.showLow}
+            showGap={daily.showGap}
+            minRateN={minRateN}
+            syncRow={syncRow}
+          />
+          <div className="daily-track-stack">
+            <DailyChart
+              rows={daily.dailyRates}
+              series={VERIFY_SERIES}
+              seriesKind="rate"
+              height={140}
+              max={100}
+              fixed
+              areaFill
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={onHoverDay}
+              markers={{ minN: minRateN }}
+              format={(value) => fmtPct(value, 0)}
+              trackSwatch="var(--color-theme-verification)"
+              trackTitle="Verified after edit (0–100%)"
+              trackStat={renderTrackRateStat({
+                rows: daily.dailyRates,
+                valKey: "verify_rate",
+                nKey: "verify_rate_n",
+                prior: daily.verifyPrior,
+                higherIsBetter: true,
+              })}
+              polarityHint="Higher is better ↑"
+              baselineRef={priorRef(daily.verifyPrior)}
+            />
+            <DailyChart
+              rows={daily.dailyRates}
+              series={DIFF_SERIES}
+              seriesKind="rate"
+              height={140}
+              max={100}
+              fixed
+              areaFill
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={onHoverDay}
+              markers={{ minN: minRateN }}
+              format={(value) => fmtPct(value, 0)}
+              trackSwatch="var(--color-cat-1)"
+              trackTitle="Post-edit VCS diff (0–100%)"
+              trackStat={renderTrackRateStat({
+                rows: daily.dailyRates,
+                valKey: "vcs_diff_rate",
+                nKey: "vcs_diff_rate_n",
+                prior: null,
+                higherIsBetter: true,
+              })}
+              polarityHint="Higher is better ↑"
+            />
+            <DailyChart
+              rows={daily.dailyRates}
+              series={ABANDONED_SERIES}
+              seriesKind="rate"
+              height={140}
+              max={daily.abandonedMax}
+              fixed
+              areaFill
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={onHoverDay}
+              markers={{ minN: minRateN }}
+              format={fmtRateAxis}
+              trackSwatch="var(--color-cat-3)"
+              trackTitle={`Abandoned red checks (0–${daily.abandonedMax}%)`}
+              trackStat={renderTrackRateStat({
+                rows: daily.dailyRates,
+                valKey: "abandoned_red_rate",
+                nKey: "abandoned_red_rate_n",
+                prior: daily.abandonedPrior,
+                higherIsBetter: false,
+                trendState: abandonedTrendState,
+              })}
+              polarityHint="Lower is better ↓"
+              baselineRef={priorRef(daily.abandonedPrior)}
+            />
+          </div>
+        </Panel>
+
+        <Panel
+          title="Daily verification and guardrail activity"
+          titleTip="Daily verification command volume and guardrail trigger counts across root tasks (UTC days)."
+          source="daily"
+          signals={[
+            "guard.gate_bypass",
+            "guard.policy_blocked",
+            "verification.depth",
+          ]}
+          span={12}
+          zone="series"
+          dataQ="Q4 Q6"
+          hideContributors
+          chartGuide={DAILY_ACTIVITY_GUIDE}
+          infoExtra={
+            <ul className="popover-bullets">
+              <li>
+                <strong>Verification calls:</strong> shell commands classified
+                as tests, linters, type checks, builds, or CI checks across root
+                tasks.
+              </li>
+              <li>
+                <strong>Guardrail events:</strong> daily sum of gate bypass
+                commands and policy-blocked tool calls.
+              </li>
+            </ul>
+          }
+        >
+          <DailyActivityTopBar
+            dailyRates={daily.dailyRates}
+            syncRow={syncRow}
+            policyMissing={policyMissing}
+          />
+          <div className="daily-track-stack">
+            <DailyChart
+              rows={daily.dailyRates}
+              series={VERIFY_CALLS_SERIES}
+              seriesKind="volume"
+              height={140}
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={onHoverDay}
+              format={fmtCount}
+              trackSwatch="var(--color-theme-verification)"
+              trackTitle="Daily verification calls"
+              trackStat={daily.verifyVol.stat}
+              baselineRef={avgDayRef(daily.verifyVol.avg)}
+            />
+            <DailyChart
+              rows={daily.dailyRates}
+              series={GUARDRAIL_CALLS_SERIES}
+              seriesKind="volume"
+              height={140}
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={onHoverDay}
+              format={fmtCount}
+              trackSwatch="var(--color-cat-4)"
+              trackTitle="Daily guardrail events (bypasses + denials)"
+              trackStat={daily.guardVol.stat}
+              baselineRef={avgDayRef(daily.guardVol.avg)}
+            />
+          </div>
+        </Panel>
+      </Section>
+    </div>
+  );
+}
+
+function VerificationActivePanel({
+  activeTab,
+  data,
+  kpi,
+  daily,
+  tasks,
+  unfilteredTasks,
+  minRateN,
+  comparatorText,
+  abandonedTrendState,
+  policyMissing,
+  syncDay,
+  onHoverDay,
+  initialSubTab,
+}: {
+  activeTab: VerificationViewTab;
+  data: Record<string, Row[]>;
+  kpi: Row;
+  daily: ReturnType<typeof buildDailyModel>;
+  tasks: number;
+  unfilteredTasks: number | null;
+  minRateN: number;
+  comparatorText: string;
+  abandonedTrendState: TrendState;
+  policyMissing: boolean;
+  syncDay: string | null;
+  onHoverDay: (day: string | null) => void;
+  initialSubTab?: AuditSubTab | undefined;
+}) {
+  if (activeTab === "daily") {
+    return (
+      <VerificationDailyPanel
+        daily={daily}
+        tasks={tasks}
+        unfilteredTasks={unfilteredTasks}
+        minRateN={minRateN}
+        comparatorText={comparatorText}
+        abandonedTrendState={abandonedTrendState}
+        policyMissing={policyMissing}
+        syncDay={syncDay}
+        onHoverDay={onHoverDay}
+      />
+    );
+  }
+  if (activeTab === "depth") {
+    return (
+      <div
+        id="verif-tabpanel-depth"
+        role="tabpanel"
+        aria-labelledby="verif-tab-depth"
+        className="section-tabpanel"
+      >
+        <VerificationDepthSection data={data} kpi={kpi} />
+      </div>
+    );
+  }
+  if (activeTab === "projects") {
+    return (
+      <div
+        id="verif-tabpanel-projects"
+        role="tabpanel"
+        aria-labelledby="verif-tab-projects"
+        className="section-tabpanel"
+      >
+        <VerificationProjectsSection
+          rows={data["by_project"] ?? []}
+          policyMissing={policyMissing}
+        />
+      </div>
+    );
+  }
+  return (
+    <div
+      id="verif-tabpanel-guardrails"
+      role="tabpanel"
+      aria-labelledby="verif-tab-guardrails"
+      className="section-tabpanel"
+    >
+      <VerificationGuardrailsSection
+        data={data}
+        initialSubTab={initialSubTab}
+      />
+    </div>
+  );
+}
+
 export default function Verification({
   data,
   initialTab,
   initialSubTab,
 }: {
   data: Record<string, Row[]>;
-  initialTab?: VerificationTab;
+  initialTab?: VerificationViewTab;
   initialSubTab?: AuditSubTab;
 }) {
   const view = useView();
   const { minRateN, filters } = view;
-  const [activeTab, setActiveTab] = useState<VerificationTab>(() =>
-    readInitialVerificationTab(initialTab),
+  const [activeTab, setActiveTab] = useState<VerificationViewTab>(() =>
+    readInitialTab(initialTab),
   );
   const [syncDay, setSyncDay] = useState<string | null>(null);
 
-  const selectTab = (tab: VerificationTab) => {
-    syncVerificationTabUrl(tab);
+  const selectTab = (tab: VerificationViewTab) => {
+    syncTabUrl(tab);
     setActiveTab(tab);
   };
 
   const kpiRows = data["kpi"] ?? [];
   const kpi = allRow(kpiRows);
   const tasks = num(kpi["tasks"]);
+  const scopeRow = data["scope_totals"]?.[0];
+  const unfilteredTasks = maybe(scopeRow?.["unfiltered_tasks"]);
   const policyMissing = notApplicable(view, ["guard.policy_blocked"]) !== null;
   const daily = buildDailyModel(data, minRateN);
   const abandonedTrendState = resolveTrendState(daily.trend);
-  const syncRow = syncDay
-    ? daily.dailyRates.find((r) => String(r["day"] ?? "") === syncDay)
-    : undefined;
   const comparator = comparatorWindowLabels(daily.trend, filters.window_mode);
   const comparatorText = comparatorWindowDetail(filters, comparator);
   const scopeTip = (
@@ -1002,6 +1344,8 @@ export default function Verification({
       </div>
     </>
   );
+  const showAntigravityNote =
+    filters.harness === "" || filters.harness === "antigravity-cli";
 
   return (
     <>
@@ -1028,7 +1372,7 @@ export default function Verification({
           "verification.hook_execution",
         ]}
         extraNotes={
-          filters.harness === "" || filters.harness === "antigravity-cli"
+          showAntigravityNote
             ? [
                 "Antigravity CLI OTel tool logs omit raw shell exit codes (verification depth uses observed tool status)",
               ]
@@ -1036,222 +1380,21 @@ export default function Verification({
         }
       />
 
-      {activeTab === "daily" && (
-        <div
-          id="verif-tabpanel-daily"
-          role="tabpanel"
-          aria-labelledby="verif-tab-daily"
-          className="section-tabpanel"
-        >
-          <Section zone="series" dataQ="Q4" hideContributors>
-            <Panel
-              title="Daily verification rates"
-              titleTip="Daily verified-after-edit, post-edit diff, and abandoned red rates with prior 42-day baselines (UTC days)."
-              source="daily"
-              signals={[
-                "verification.depth",
-                "verification.post_edit_diff",
-                "verification.abandoned_red",
-              ]}
-              span={12}
-              zone="series"
-              dataQ="Q4"
-              hideContributors
-              chartGuide={DAILY_RATES_GUIDE}
-              infoExtra={
-                <ul className="popover-bullets">
-                  <li>
-                    <strong>Verified &amp; diff bases:</strong> divided by daily
-                    root tasks that edited source code.
-                  </li>
-                  <li>
-                    <strong>Abandoned red base:</strong> divided by all daily
-                    root tasks in the active scope.
-                  </li>
-                  <li>
-                    <strong>Comparator baseline:</strong> {comparatorText}.
-                  </li>
-                </ul>
-              }
-            >
-              <DailyRatesTopBar
-                hasBaseline={daily.hasBaseline}
-                showLow={daily.showLow}
-                showGap={daily.showGap}
-                minRateN={minRateN}
-                syncRow={syncRow}
-              />
-              <div className="daily-track-stack">
-                <DailyChart
-                  rows={daily.dailyRates}
-                  series={VERIFY_SERIES}
-                  seriesKind="rate"
-                  height={140}
-                  max={100}
-                  fixed
-                  areaFill
-                  hideLegend
-                  syncDay={syncDay}
-                  onHoverDay={setSyncDay}
-                  markers={{ minN: minRateN }}
-                  format={(value) => fmtPct(value, 0)}
-                  trackSwatch="var(--color-theme-verification)"
-                  trackTitle="Verified after edit (0–100%)"
-                  trackStat={renderTrackRateStat({
-                    rows: daily.dailyRates,
-                    valKey: "verify_rate",
-                    nKey: "verify_rate_n",
-                    prior: daily.verifyPrior,
-                    higherIsBetter: true,
-                  })}
-                  polarityHint="Higher is better ↑"
-                  baselineRef={priorRef(daily.verifyPrior)}
-                />
-                <DailyChart
-                  rows={daily.dailyRates}
-                  series={DIFF_SERIES}
-                  seriesKind="rate"
-                  height={140}
-                  max={100}
-                  fixed
-                  areaFill
-                  hideLegend
-                  syncDay={syncDay}
-                  onHoverDay={setSyncDay}
-                  markers={{ minN: minRateN }}
-                  format={(value) => fmtPct(value, 0)}
-                  trackSwatch="var(--color-cat-1)"
-                  trackTitle="Post-edit VCS diff (0–100%)"
-                  trackStat={renderTrackRateStat({
-                    rows: daily.dailyRates,
-                    valKey: "vcs_diff_rate",
-                    nKey: "vcs_diff_rate_n",
-                    prior: null,
-                    higherIsBetter: true,
-                  })}
-                  polarityHint="Higher is better ↑"
-                />
-                <DailyChart
-                  rows={daily.dailyRates}
-                  series={ABANDONED_SERIES}
-                  seriesKind="rate"
-                  height={140}
-                  max={daily.abandonedMax}
-                  fixed
-                  areaFill
-                  hideLegend
-                  syncDay={syncDay}
-                  onHoverDay={setSyncDay}
-                  markers={{ minN: minRateN }}
-                  format={fmtRateAxis}
-                  trackSwatch="var(--color-cat-3)"
-                  trackTitle={`Abandoned red checks (0–${daily.abandonedMax}%)`}
-                  trackStat={renderTrackRateStat({
-                    rows: daily.dailyRates,
-                    valKey: "abandoned_red_rate",
-                    nKey: "abandoned_red_rate_n",
-                    prior: daily.abandonedPrior,
-                    higherIsBetter: false,
-                    trendState: abandonedTrendState,
-                  })}
-                  polarityHint="Lower is better ↓"
-                  baselineRef={priorRef(daily.abandonedPrior)}
-                />
-              </div>
-            </Panel>
-
-            <Panel
-              title="Daily verification and guardrail activity"
-              titleTip="Daily verification command volume and guardrail trigger counts across root tasks (UTC days)."
-              source="daily"
-              signals={[
-                "guard.gate_bypass",
-                "guard.policy_blocked",
-                "verification.depth",
-              ]}
-              span={12}
-              zone="series"
-              dataQ="Q4 Q6"
-              hideContributors
-              chartGuide={DAILY_ACTIVITY_GUIDE}
-              infoExtra={
-                <ul className="popover-bullets">
-                  <li>
-                    <strong>Verification calls:</strong> shell commands
-                    classified as tests, linters, type checks, builds, or CI
-                    checks across root tasks.
-                  </li>
-                  <li>
-                    <strong>Guardrail events:</strong> daily sum of gate bypass
-                    commands and policy-blocked tool calls.
-                  </li>
-                </ul>
-              }
-            >
-              <DailyActivityTopBar
-                dailyRates={daily.dailyRates}
-                syncRow={syncRow}
-                policyMissing={policyMissing}
-              />
-              <div className="daily-track-stack">
-                <DailyChart
-                  rows={daily.dailyRates}
-                  series={VERIFY_CALLS_SERIES}
-                  seriesKind="volume"
-                  height={140}
-                  hideLegend
-                  syncDay={syncDay}
-                  onHoverDay={setSyncDay}
-                  format={fmtCount}
-                  trackSwatch="var(--color-theme-verification)"
-                  trackTitle="Daily verification calls"
-                  trackStat={daily.verifyVol.stat}
-                  baselineRef={avgDayRef(daily.verifyVol.avg)}
-                />
-                <DailyChart
-                  rows={daily.dailyRates}
-                  series={GUARDRAIL_CALLS_SERIES}
-                  seriesKind="volume"
-                  height={140}
-                  hideLegend
-                  syncDay={syncDay}
-                  onHoverDay={setSyncDay}
-                  format={fmtCount}
-                  trackSwatch="var(--color-cat-4)"
-                  trackTitle="Daily guardrail events (bypasses + denials)"
-                  trackStat={daily.guardVol.stat}
-                  baselineRef={avgDayRef(daily.guardVol.avg)}
-                />
-              </div>
-            </Panel>
-          </Section>
-        </div>
-      )}
-
-      {activeTab === "depth" && (
-        <div
-          id="verif-tabpanel-depth"
-          role="tabpanel"
-          aria-labelledby="verif-tab-depth"
-          className="section-tabpanel"
-        >
-          <VerificationDepthSection data={data} kpi={kpi} />
-        </div>
-      )}
-
-      {activeTab === "guardrails" && (
-        <div
-          id="verif-tabpanel-guardrails"
-          role="tabpanel"
-          aria-labelledby="verif-tab-guardrails"
-          className="section-tabpanel"
-        >
-          <VerificationGuardrailsSection
-            data={data}
-            initialSubTab={initialSubTab}
-          />
-        </div>
-      )}
+      <VerificationActivePanel
+        activeTab={activeTab}
+        data={data}
+        kpi={kpi}
+        daily={daily}
+        tasks={tasks}
+        unfilteredTasks={unfilteredTasks}
+        minRateN={minRateN}
+        comparatorText={comparatorText}
+        abandonedTrendState={abandonedTrendState}
+        policyMissing={policyMissing}
+        syncDay={syncDay}
+        onHoverDay={setSyncDay}
+        initialSubTab={initialSubTab}
+      />
     </>
   );
 }

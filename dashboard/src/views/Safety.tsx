@@ -1,5 +1,11 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { Row, SignalSupport } from "../contracts";
+import type {
+  Filters,
+  Row,
+  SafetyHygiene,
+  SignalSupport,
+  WindowMode,
+} from "../contracts";
 import {
   CoverageCaveatStrip,
   HoverTip,
@@ -19,11 +25,15 @@ import {
 import { fmtCount, fmtPct, formatUtcRange, maybe, num } from "../format";
 import { SafetyDailyTab } from "./safety-daily";
 import {
+  describeActiveSafetyScope,
+  extractRuleIds,
   fmtPer1k,
   formatShortTimestamp,
+  formatToolCommandLabel,
   humanHarness,
   humanSafetyKind,
   humanTaskType,
+  isSafetyScopeNarrowed,
   kindColor,
   parseKindTags,
   SAFETY_COLORS,
@@ -121,21 +131,111 @@ function SafetyTabBar({
   );
 }
 
+const HYGIENE_TIP =
+  "All sessions is the default for security completeness so automated bots, eval sandboxes, and headless runs cannot hide secret leaks or policy blocks. Switch to Interactive only to match other analytical views.";
+
+function SafetyHygieneToggle() {
+  const { filters, viewHref, navigate } = useView();
+  const mode: SafetyHygiene =
+    filters.hygiene === "interactive" ? "interactive" : "all";
+  const select = (nextMode: SafetyHygiene) => {
+    if (nextMode === mode) return;
+    const next: Filters = {
+      ...filters,
+      hygiene: nextMode === "interactive" ? "interactive" : undefined,
+    };
+    navigate(viewHref("safety", next), next);
+  };
+  return (
+    <HoverTip align="right" tip={HYGIENE_TIP}>
+      <div
+        className="safety-seg"
+        role="group"
+        aria-label="Session hygiene scope"
+      >
+        <button
+          type="button"
+          data-label="All sessions"
+          aria-pressed={mode === "all"}
+          className={
+            mode === "all" ? "safety-seg-btn active" : "safety-seg-btn"
+          }
+          onClick={() => select("all")}
+        >
+          All sessions
+        </button>
+        <button
+          type="button"
+          data-label="Interactive only"
+          aria-pressed={mode === "interactive"}
+          className={
+            mode === "interactive" ? "safety-seg-btn active" : "safety-seg-btn"
+          }
+          onClick={() => select("interactive")}
+        >
+          Interactive only
+        </button>
+      </div>
+    </HoverTip>
+  );
+}
+
+function SafetyComplianceScopeBanner() {
+  const { filters, viewHref, navigate } = useView();
+  if (!isSafetyScopeNarrowed(filters)) return null;
+  const scopeLabel = describeActiveSafetyScope(filters);
+  const expandScope = () => {
+    const next: Filters = {
+      ...filters,
+      bucket_class: "all",
+      include_unattributed: true,
+      project_bucket: undefined,
+    };
+    navigate(viewHref("safety", next), next);
+  };
+  return (
+    <div
+      className="coverage-caveat-strip"
+      role="status"
+      aria-label="Safety compliance scope notice"
+    >
+      <span className="coverage-caveat-label">Compliance scope</span>
+      <span>
+        Scope narrowed to {scopeLabel} — unattributed or non-code-gen safety
+        events may be hidden.
+      </span>
+      <button
+        type="button"
+        className="safety-scope-expand-btn"
+        onClick={expandScope}
+      >
+        Include all categories &amp; unattributed
+      </button>
+    </div>
+  );
+}
+
 function TabContextNote({
   totalCalls,
   totalTasks,
   rangeText,
+  windowMode,
 }: {
   totalCalls: number;
   totalTasks: number;
   rangeText: string;
+  windowMode: WindowMode;
 }) {
+  const baseline =
+    windowMode === "active"
+      ? "14 active days vs. prior 42"
+      : "Trailing 14d vs. prior 42d";
   const tip = `Metadata-only exposure tags, tool refusals, and sensitive target touches across ${rangeText} (${fmtCount(totalCalls)} tool calls · ${fmtCount(totalTasks)} tasks). Zero raw secret values are persisted.`;
   return (
     <span className="toolbar-scope-note">
       <HoverTip align="right" tip={tip}>
         <span tabIndex={0}>
-          Baseline: Trailing 14d vs. prior 42d · {fmtCount(totalCalls)} calls
+          Baseline: {baseline} · {fmtCount(totalCalls)} calls
         </span>
       </HoverTip>
     </span>
@@ -186,6 +286,64 @@ function ToolSortControl({
       ))}
     </div>
   );
+}
+
+function ToolLabelCell({ row }: { row: Row }) {
+  const label = formatToolCommandLabel(row);
+  const rules = extractRuleIds(row);
+  return (
+    <span className="safety-tool-label">
+      <span className="mono">{label}</span>
+      {rules.length > 0 && (
+        <span className="safety-rule-badges">
+          {rules.map((rule) => (
+            <span
+              key={rule}
+              className="safety-rule-badge"
+              title={`Guardrail rule: ${rule}`}
+            >
+              {rule}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function taskTypeRateValue(row: Row): number | null {
+  const direct = maybe(row["rate_per_1k_calls"]);
+  if (direct !== null) return direct;
+  const calls = num(row["total_calls"]);
+  if (calls <= 0) return null;
+  return (1000 * num(row["total_events"])) / calls;
+}
+
+function taskTypeRateCell(row: Row): ReactNode {
+  const rate = taskTypeRateValue(row);
+  const calls = num(row["total_calls"]);
+  if (rate === null) {
+    return (
+      <HoverTip
+        align="right"
+        underline
+        tip="No tool-call denominator recorded for this task type in the selected window."
+      >
+        <span tabIndex={0}>—</span>
+      </HoverTip>
+    );
+  }
+  if (calls > 0) {
+    return (
+      <HoverTip
+        align="right"
+        tip={`${fmtCount(num(row["total_events"]))} events across ${fmtCount(calls)} tool calls.`}
+      >
+        <span tabIndex={0}>{fmtPer1k(rate)}</span>
+      </HoverTip>
+    );
+  }
+  return fmtPer1k(rate);
 }
 
 function modelRefusalCell(
@@ -327,13 +485,14 @@ function CausesTab({
   const toolBarRows: TrackedBarRow[] = sortedTools
     .slice(0, 15)
     .map((row, idx) => {
-      const label = String(row["tool_label"] ?? "unknown");
+      const label = formatToolCommandLabel(row);
       const barVal = num(row[toolSort]);
       const secrets = num(row["secret_exposures"]);
       const refusals = num(row["tool_refusals"]);
       return {
         key: `${label}-${idx}`,
-        label: <span className="mono">{label}</span>,
+        ariaLabel: label,
+        label: <ToolLabelCell row={row} />,
         bars: [
           {
             value: barVal,
@@ -356,6 +515,28 @@ function CausesTab({
       key: "task_type",
       label: "Task type",
       render: (row) => humanTaskType(row["task_type"]),
+    },
+    {
+      key: "total_sessions",
+      label: "Total sessions",
+      numeric: true,
+      render: (row) => {
+        const total = num(row["total_sessions"]);
+        return total > 0 ? fmtCount(total) : "—";
+      },
+    },
+    {
+      key: "total_events",
+      label: "Events",
+      numeric: true,
+      render: (row) => fmtCount(num(row["total_events"])),
+    },
+    {
+      key: "rate_per_1k_calls",
+      label: "Per 1k calls",
+      numeric: true,
+      sortValue: (row) => taskTypeRateValue(row) ?? -1,
+      render: (row) => taskTypeRateCell(row),
     },
     {
       key: "secret_exposures",
@@ -728,6 +909,7 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
           harness={String(row["harness"] ?? "")}
           session={String(row["session_id"] ?? "")}
           tab="safety"
+          from="safety"
         />
       ),
     },
@@ -815,11 +997,15 @@ function SafetyTabBody({
   data,
   summary,
   toolRefusalsMissing,
+  unfilteredCalls,
+  windowMode,
 }: {
   activeTab: SafetyTab;
   data: Record<string, Row[]>;
   summary: Row;
   toolRefusalsMissing: SignalSupport[] | null;
+  unfilteredCalls: number | null;
+  windowMode: WindowMode;
 }) {
   if (activeTab === "trends") {
     return (
@@ -828,6 +1014,8 @@ function SafetyTabBody({
         summary={summary}
         byKind={rowsOf(data, "by_kind")}
         toolRefusalsMissing={toolRefusalsMissing}
+        unfilteredCalls={unfilteredCalls}
+        windowMode={windowMode}
       />
     );
   }
@@ -866,6 +1054,12 @@ export function Safety({
   };
 
   const summary = rowsOf(data, "summary")[0] ?? {};
+  const scopeRow = rowsOf(data, "scope_totals")[0];
+  const trendRow = rowsOf(data, "trend")[0];
+  const unfilteredCalls =
+    maybe(scopeRow?.["unfiltered_tool_calls"]) ??
+    maybe(trendRow?.["unfiltered_tool_calls"]);
+  const windowMode: WindowMode = filters.window_mode ?? "calendar";
   const rangeText = formatUtcRange(filters);
   const toolRefusalsMissing = notApplicable(ctx, ["safety.tool_refusals"]);
   const totalCalls = num(summary["tool_calls"]);
@@ -878,18 +1072,25 @@ export function Safety({
         byProject={rowsOf(data, "by_project")}
         byHarness={rowsOf(data, "by_harness")}
         toolRefusalsMissing={toolRefusalsMissing}
+        windowMode={windowMode}
       />
 
       <div className="safety-toolbar" data-zone="filters" data-q="TH-13">
         <SafetyTabBar active={activeTab} onSelect={handleSelectTab} />
-        {filterSlot ?? (
-          <TabContextNote
-            totalCalls={totalCalls}
-            totalTasks={totalTasks}
-            rangeText={rangeText}
-          />
-        )}
+        <div className="safety-toolbar-right">
+          <SafetyHygieneToggle />
+          {filterSlot ?? (
+            <TabContextNote
+              totalCalls={totalCalls}
+              totalTasks={totalTasks}
+              rangeText={rangeText}
+              windowMode={windowMode}
+            />
+          )}
+        </div>
       </div>
+
+      <SafetyComplianceScopeBanner />
 
       <CoverageCaveatStrip
         signals={SAFETY_SIGNALS}
@@ -910,6 +1111,8 @@ export function Safety({
           data={data}
           summary={summary}
           toolRefusalsMissing={toolRefusalsMissing}
+          unfilteredCalls={unfilteredCalls}
+          windowMode={windowMode}
         />
       </div>
     </div>

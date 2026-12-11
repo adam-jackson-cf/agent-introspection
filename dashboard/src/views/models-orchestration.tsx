@@ -51,8 +51,8 @@ const DELEGATION_GUIDE = (
   <ul className="popover-bullets">
     <li>
       <strong>Per-harness cards:</strong> show each delegating harness&apos;s
-      subagent share of its own total token spend alongside subagent token
-      volume and <strong>delegated root tasks</strong>. Harnesses that emit
+      subagent share of its own total token volume alongside subagent token
+      counts and <strong>delegated root tasks</strong>. Harnesses that emit
       delegations without separate child token telemetry show{" "}
       <strong>Not split</strong>.
     </li>
@@ -243,7 +243,7 @@ function HarnessSubagentGrid({ kpiRows }: { kpiRows: Row[] }) {
                     <HoverTip
                       align="right"
                       underline
-                      tip="Subagent token spend was recorded without a linked root delegation task row in daily rollups."
+                      tip="Subagent token volume was recorded without a linked root delegation task row in daily rollups."
                     >
                       <span tabIndex={0}>0 root (unlinked)</span>
                     </HoverTip>
@@ -312,7 +312,7 @@ function DelegationPanel({
           <li>
             <strong>Per-harness cards:</strong> percentages divide each
             harness&apos;s subagent tokens by that harness&apos;s own total
-            token spend (not the portfolio sum).
+            token volume (not the portfolio sum).
           </li>
         </ul>
       }

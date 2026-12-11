@@ -220,6 +220,8 @@ const SAMPLE_DATA: Record<string, Row[]> = {
       total_events: 56,
       sessions: 8,
       top_kind: "prefixed_key",
+      top_rule_id: "rails.no_exfil",
+      rule_ids: ["rails.no_exfil", "sandbox/no-net"],
     },
   ],
   by_task_type: [
@@ -231,6 +233,9 @@ const SAMPLE_DATA: Record<string, Row[]> = {
       sensitive_access: 14,
       total_events: 104,
       sessions: 10,
+      total_sessions: 40,
+      total_calls: 2000,
+      rate_per_1k_calls: 52.0,
       corrected_sessions: 3,
       ignored_instruction_sessions: 2,
     },
@@ -610,5 +615,66 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain("Showing 1 of 125 turn safety events");
     expect(html).toContain("Next");
     expect(html).toContain("Fixture warning");
+  });
+
+  test("Wave 2D: renders task-type volume normalization, rule_id badges, hygiene toggle, compliance scope pill, from=safety breadcrumb, and ChartScopeBadge", () => {
+    const dataWithScope: Record<string, Row[]> = {
+      ...SAMPLE_DATA,
+      scope_totals: [
+        {
+          unfiltered_tasks: 900,
+          unfiltered_tool_calls: 30_000,
+        },
+      ],
+    };
+
+    // Tab 1: ChartScopeBadge (N of M), hygiene toggle defaulting to All sessions, compliance scope pill
+    const trendsHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <Safety data={dataWithScope} initialTab="trends" />
+      </ViewContext.Provider>,
+    );
+    expect(trendsHtml).toContain("12K of 30K tool calls");
+    expect(trendsHtml).toContain("All sessions");
+    expect(trendsHtml).toContain("Interactive only");
+    expect(trendsHtml).toContain("Compliance scope");
+    expect(trendsHtml).toContain("Include all categories &amp; unattributed");
+
+    // Expanded scope hides compliance banner; active window mode updates baseline copy
+    const activeExpandedCtx: ViewContextValue = {
+      ...CTX,
+      filters: {
+        ...FILTERS,
+        bucket_class: "all",
+        include_unattributed: true,
+        window_mode: "active",
+        hygiene: "interactive",
+      },
+    };
+    const expandedHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={activeExpandedCtx}>
+        <Safety data={dataWithScope} initialTab="trends" />
+      </ViewContext.Provider>,
+    );
+    expect(expandedHtml).not.toContain(
+      "Include all categories &amp; unattributed",
+    );
+    expect(expandedHtml).toContain("14 active days vs. prior 42");
+    expect(expandedHtml).toContain("14 vs 42 active");
+    expect(expandedHtml).toContain("Prior 42 active-day rate");
+
+    // Tab 2: Task types volume normalization + Tools & commands rule_id badges
+    const causesHtml = renderSafety("causes");
+    expect(causesHtml).toContain("Total sessions");
+    expect(causesHtml).toContain("Per 1k calls");
+    expect(causesHtml).toContain("52.0");
+    expect(causesHtml).toContain("rails.no_exfil");
+    expect(causesHtml).toContain("sandbox/no-net");
+    expect(causesHtml).toContain("safety-rule-badge");
+
+    // Tab 3: SessionLink carries from=safety alongside tab=safety
+    const sessionsHtml = renderSafety("sessions");
+    expect(sessionsHtml).toContain("tab=safety");
+    expect(sessionsHtml).toContain("from=safety");
   });
 });

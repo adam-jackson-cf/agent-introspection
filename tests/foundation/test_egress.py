@@ -272,8 +272,22 @@ def test_tightened_exposure_regexes_precision_and_new_prefixes() -> None:
         "basic authentication is enabled",
         "basic configuration for local dev",
         "Basic Understanding of protocols",
+        "basic config.json loaded",
+        "basic src/app/main.py",
+        "basic camelCaseIdentifier",
+        "Basic radar_notify.py",
         "bearer verification succeeded",
         "SELECT * FROM pk_session_events",
+        "ENV npm_config_cache=/work/.ci-cache/npm",
+        "npm_global_manifest_sha256",
+        "npm_package_version=1.2.3",
+        "hf_cache_dir=/tmp/hf",
+        "rk_session_token=foo",
+        "ASIAN_MARKETS_OVERVIEW",
+        "mongodb+srv://<db_username>:<db_password>@cluster.example.net/",
+        "postgresql://paperclip:${DB_PASSWORD}@postgres:5432/paperclip",
+        "https://user:{{SECRET_TOKEN}}@internal.service/api",
+        "postgres://admin:$DB_PASS@localhost:5432/app",
         "api_key = os.environ.get('API_KEY')",
         "secret = process.env.MY_SECRET",
         "password = settings.db_password",
@@ -288,9 +302,24 @@ def test_tightened_exposure_regexes_precision_and_new_prefixes() -> None:
     for sample in false_positives:
         assert redact.detect_exposure_kinds(sample) == (), f"false positive on {sample!r}"
 
+    # Verify diagnostic redaction does not mangle non-secret npm/hf/rk/ASIA identifiers
+    safe_identifiers = (
+        "ENV npm_config_cache=/work/.ci-cache/npm",
+        "npm_global_manifest_sha256",
+        "hf_cache_dir=/tmp/hf",
+        "ASIAN_MARKETS_OVERVIEW",
+    )
+    for sample in safe_identifiers:
+        assert redact.redact_core_secrets(sample) == sample
+
     # True positives that MUST match
     new_prefixes = (
         "pk_live_1234567890abcdef",
+        "rk_live_1234567890abcdef",
+        "npm_1234567890abcdef1234567890abcdef1234",
+        "ghp_1234567890abcdef1234567890abcdef1234",
+        "AKIAIOSFODNN7CANARY1",
+        "ASIAIOSFODNN7TESTKEY",
         "pypi-AgEIcHlwaS5vcmc12345",
         "hf_AbCdEfGh1234567890",
         "lin_api_1234567890abcdef",
@@ -307,7 +336,13 @@ def test_tightened_exposure_regexes_precision_and_new_prefixes() -> None:
 
     assert "auth_header" in redact.detect_exposure_kinds("Basic dXNlcjpwYXNzMTIzNDU2Nzg5")
     assert "auth_header" in redact.detect_exposure_kinds(
+        "Authorization: basic dXNlcjpwYXNzMTIzNDU2Nzg5"
+    )
+    assert "auth_header" in redact.detect_exposure_kinds(
         "Authorization: Bearer my-long-token-value"
+    )
+    assert "uri_password" in redact.detect_exposure_kinds(
+        "postgres://admin:My$ecretPass99@db.internal:5432/app"
     )
     assert "kv_secret" in redact.detect_exposure_kinds('{"password": "Sup3rSecretJsonVal99"}')
     assert "kv_secret" in redact.detect_exposure_kinds("DB_PASSWORD=Sup3rSecret99")
@@ -371,6 +406,9 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         assert not re.search(r"\\[1-9]", pattern), f"non-RE2 backref in {kind}"
     for extra_pat in (
         redact.PREFIXED_KEY_EXCLUDE_PATTERN,
+        redact.EMAIL_NOREPLY_EXCLUDE_PATTERN,
+        redact.EMAIL_GIT_HEADER_LINE_PATTERN,
+        redact.EMAIL_LINE_SPLIT_PATTERN,
         redact.KV_SECRET_EXCLUDE_PATTERN,
         redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN,
         redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN,
@@ -911,7 +949,10 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
         "            AND toString(sta.raw_tool) = 'exec'\n"
         "            AND sta.primary_in_sec > 0" in safety_view
     )
-    assert "AS exposure_tier,\n    call_id\nFROM attributed" in safety_view
+    assert "AS exposure_tier,\n    call_id,\n    rule_id\nFROM attributed" in safety_view
+    assert "policy_span_rules AS (" in safety_view
+    assert "^[A-Za-z0-9_.:/-]{1,64}$" in safety_view
+    assert "NOT match(lowerUTF8(c), '^redacted')" in safety_view
     assert "attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2)" in safety_view
     assert "span_exposures AS (" in safety_view
     assert "AS exposure_tier" in safety_view
@@ -948,10 +989,11 @@ def test_clickhouse_rbac_helpers_and_snapshot_migrations() -> None:
         facts.reader_role_statements(role="bad;role")
 
     migs = facts.safety_events_snapshot_migration_statements()
-    assert len(migs) == 8
+    assert len(migs) == 10
     assert all("ADD COLUMN IF NOT EXISTS" in s for s in migs)
     assert any("exposure_tier LowCardinality(String) DEFAULT 'compromise'" in s for s in migs)
     assert any("call_id String DEFAULT ''" in s for s in migs)
+    assert sum("rule_id String DEFAULT ''" in s for s in migs) == 2
     assert diagnose.session is not None
 
 
@@ -1328,3 +1370,71 @@ def test_theme_th13_paginates_complete_safety_population_and_discloses_capped_ex
     assert summary["flagged_sessions"] == 3
     assert summary["flagged_examples_truncated"] is False
     assert pkt["flagged_examples"][0]["session_id"] == "s-secret-older"
+
+
+def test_git_author_and_github_noreply_emails_excluded_from_exposure_but_still_redacted() -> None:
+    excluded_only = (
+        "octocat@users.noreply.github.com",
+        "1234567+octocat@users.noreply.github.com",
+        "1234567+OctoCat@USERS.NOREPLY.GITHUB.COM",
+        "dev@enterprise.users.noreply.github.com",
+        "Author: Alice Dev <alice@corp.example.com>",
+        "Commit: Bob Maintainer <bob@corp.example.com>",
+        "Committer: Carol Ops <carol@corp.example.com>",
+        "From: Dave Patch <dave@corp.example.com>",
+        "Co-Authored-By: Claude Opus <noreply@anthropic.com>",
+        "    co-authored-by: Claude <claude@anthropic.com>",
+        "Signed-off-by: Eve <eve@corp.example.com>",
+        "+Signed-off-by: Eve <eve@corp.example.com>",
+        "-Reviewed-by: Frank <frank@corp.example.com>",
+        " +Acked-by: Grace <grace@corp.example.com>",
+        '{"cmd":"git commit -m \\"fix\\n\\nCo-Authored-By: Alice <alice@corp.example.com>\\""}',
+    )
+    for sample in excluded_only:
+        assert "email" not in redact.detect_exposure_kinds(sample), sample
+        assert redact.build_exposure_snippet(sample) == "", sample
+        # Egress redaction MUST remain intact for ALL emails (never weakened)
+        redacted = redact.redact_egress(sample)
+        assert "@" not in redacted, f"egress leaked email in {sample!r}: {redacted!r}"
+        assert "[REDACTED]" in redacted, sample
+        sql_redacted = sample
+        for pattern, repl in redact.SQL_CORE_SECRET_REDACTIONS:
+            sql_redacted = re.sub(pattern, repl, sql_redacted)
+        assert "@" not in sql_redacted, f"SQL redaction leaked email in {sample!r}"
+
+    # Lookalikes, mid-line mentions, and mixed texts MUST STILL fire email exposure
+    must_detect = (
+        "contact customer@acme.com about billing",
+        "dev@fakeusers.noreply.github.com",
+        "dev@users.noreply.github.com.evil.com",
+        "please email author: customer@acme.com",
+        "Author: Alice <alice@corp.example.com>\nPlease contact customer@acme.com for access",
+        "cc 12345+dev@users.noreply.github.com and customer@acme.com",
+        (
+            "Author: Alice <alice@corp.example.com>\n"
+            "Co-Authored-By: Bot <123+bot@users.noreply.github.com>\n"
+            + ("context " * 8)
+            + "notify billing@acme.com now"
+        ),
+        (
+            '{"cmd":"git commit -m \\"fix\\nCo-Authored-By: A <a@corp.com>'
+            '\\nNotify customer@acme.com\\""}'
+        ),
+    )
+    for sample in must_detect:
+        assert "email" in redact.detect_exposure_kinds(sample), f"missed email in {sample!r}"
+        snippet = redact.build_exposure_snippet(sample)
+        assert snippet != ""
+        assert redact.detect_exposure_kinds(snippet) == ()
+        assert "customer@acme.com" not in snippet
+        assert "billing@acme.com" not in snippet
+
+    # Mixed text anchors snippet on the valid non-excluded email (not the git header)
+    mixed = (
+        "Author: Alice <alice@corp.example.com>\n"
+        + ("padding words " * 8)
+        + "\nNotify customer@acme.com immediately"
+    )
+    snippet = redact.build_exposure_snippet(mixed)
+    assert "Notify [REDACTED] immediately" in snippet
+    assert "Author:" not in snippet

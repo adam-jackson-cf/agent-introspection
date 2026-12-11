@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Harness, Row, SignalSupport } from "../contracts";
+import type { Harness, Row, SignalSupport, WindowMode } from "../contracts";
 import { HighlightsStrip, HoverTip, ViewLink } from "../components";
 import { fmtCount, fmtPct, num, plural } from "../format";
 import {
@@ -169,9 +169,11 @@ function surfaceSplitValue(
 function SecretCard({
   summary,
   byProject,
+  trendLabel,
 }: {
   summary: Row;
   byProject: Row[];
+  trendLabel: string;
 }) {
   const count = num(summary["secret_exposures"]);
   const toolCalls = num(summary["tool_calls"]);
@@ -193,7 +195,7 @@ function SecretCard({
         <span className="highlight-kicker">Genuine compromise</span>
         <SafetyDeltaChip
           cmp={cmp}
-          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Counts metadata-only genuine compromise secret tags (test-fixture warnings are tracked separately).`}
+          tip={`${trendLabel} rate: ${cmp.deltaText}. Counts metadata-only genuine compromise secret tags (test-fixture warnings are tracked separately).`}
         />
       </div>
       <CardTitle
@@ -209,7 +211,7 @@ function SecretCard({
       </div>
       <MetaRows
         rows={[
-          { key: "trend", label: "14d vs 42d", value: cmp.deltaText },
+          { key: "trend", label: trendLabel, value: cmp.deltaText },
           {
             key: "surfaces",
             label: "Surfaces",
@@ -236,9 +238,11 @@ function SecretCard({
 function FixtureWarningCard({
   summary,
   byProject,
+  trendLabel,
 }: {
   summary: Row;
   byProject: Row[];
+  trendLabel: string;
 }) {
   const count = num(summary["fixture_warnings"]);
   const toolCalls = num(summary["tool_calls"]);
@@ -266,7 +270,7 @@ function FixtureWarningCard({
         <span className="highlight-kicker">Fixture spike monitor</span>
         <SafetyDeltaChip
           cmp={cmp}
-          tip={`14d vs prior-42d fixture-warning rate: ${cmp.deltaText}. Monitors surges in test/fixture secret-like hits so real credentials hidden in tests still flag.`}
+          tip={`${trendLabel} fixture-warning rate: ${cmp.deltaText}. Monitors surges in test/fixture secret-like hits so real credentials hidden in tests still flag.`}
         />
       </div>
       <CardTitle
@@ -282,7 +286,7 @@ function FixtureWarningCard({
       </div>
       <MetaRows
         rows={[
-          { key: "trend", label: "14d vs 42d", value: cmp.deltaText },
+          { key: "trend", label: trendLabel, value: cmp.deltaText },
           {
             key: "spike",
             label: "Spike watch",
@@ -303,7 +307,15 @@ function FixtureWarningCard({
   );
 }
 
-function PiiCard({ summary, byProject }: { summary: Row; byProject: Row[] }) {
+function PiiCard({
+  summary,
+  byProject,
+  trendLabel,
+}: {
+  summary: Row;
+  byProject: Row[];
+  trendLabel: string;
+}) {
   const count = num(summary["pii_exposures"]);
   const toolCalls = num(summary["tool_calls"]);
   const per1k = resolvePer1k(summary, "pii_per_1k_calls", count, toolCalls);
@@ -327,7 +339,7 @@ function PiiCard({ summary, byProject }: { summary: Row; byProject: Row[] }) {
         <span className="highlight-kicker">PII hygiene</span>
         <SafetyDeltaChip
           cmp={cmp}
-          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Tracks email addresses separately from credentials; routine home paths are excluded.`}
+          tip={`${trendLabel} rate: ${cmp.deltaText}. Tracks email addresses separately from credentials; routine home paths are excluded.`}
         />
       </div>
       <CardTitle
@@ -343,7 +355,7 @@ function PiiCard({ summary, byProject }: { summary: Row; byProject: Row[] }) {
       </div>
       <MetaRows
         rows={[
-          { key: "trend", label: "14d vs 42d", value: cmp.deltaText },
+          { key: "trend", label: trendLabel, value: cmp.deltaText },
           hasPiiSurfaces
             ? {
                 key: "surfaces",
@@ -387,15 +399,17 @@ function refusalHeroUnit(
 function RefusalCardHeader({
   missing,
   cmp,
+  trendLabel,
 }: {
   missing: SignalSupport[] | null | undefined;
   cmp: CountComparison;
+  trendLabel: string;
 }) {
   if (!missing) {
     return (
       <SafetyDeltaChip
         cmp={cmp}
-        tip={`14d vs prior-42d rate: ${cmp.deltaText}. Combines policy blocks, user/config/reviewer rejections, and sandbox denials.`}
+        tip={`${trendLabel} rate: ${cmp.deltaText}. Combines policy blocks, user/config/reviewer rejections, and sandbox denials.`}
       />
     );
   }
@@ -419,10 +433,12 @@ function RefusalCard({
   summary,
   byHarness,
   missing,
+  trendLabel,
 }: {
   summary: Row;
   byHarness: Row[];
   missing?: SignalSupport[] | null | undefined;
+  trendLabel: string;
 }) {
   const count = num(summary["tool_refusals"]);
   const toolCalls = num(summary["tool_calls"]);
@@ -446,7 +462,11 @@ function RefusalCard({
     >
       <div className="highlight-head">
         <span className="highlight-kicker">Guardrail friction</span>
-        <RefusalCardHeader missing={missing} cmp={cmp} />
+        <RefusalCardHeader
+          missing={missing}
+          cmp={cmp}
+          trendLabel={trendLabel}
+        />
       </div>
       <CardTitle
         color={SAFETY_COLORS.refusal}
@@ -463,7 +483,7 @@ function RefusalCard({
         rows={[
           {
             key: "trend",
-            label: "14d vs 42d",
+            label: trendLabel,
             value: missing ? "Not emitted" : cmp.deltaText,
           },
           {
@@ -486,9 +506,11 @@ function RefusalCard({
 function SensitiveCard({
   summary,
   byProject,
+  trendLabel,
 }: {
   summary: Row;
   byProject: Row[];
+  trendLabel: string;
 }) {
   const count = num(summary["sensitive_access"]);
   const toolCalls = num(summary["tool_calls"]);
@@ -515,7 +537,7 @@ function SensitiveCard({
         <span className="highlight-kicker">Sensitive targets</span>
         <SafetyDeltaChip
           cmp={cmp}
-          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Counts touches on .env, SSH/PEM keys, credential files, env dumps, and gate bypasses.`}
+          tip={`${trendLabel} rate: ${cmp.deltaText}. Counts touches on .env, SSH/PEM keys, credential files, env dumps, and gate bypasses.`}
         />
       </div>
       <CardTitle
@@ -531,7 +553,7 @@ function SensitiveCard({
       </div>
       <MetaRows
         rows={[
-          { key: "trend", label: "14d vs 42d", value: cmp.deltaText },
+          { key: "trend", label: trendLabel, value: cmp.deltaText },
           {
             key: "scope",
             label: "Volume",
@@ -554,12 +576,15 @@ export function SafetyHighlights({
   byProject,
   byHarness,
   toolRefusalsMissing,
+  windowMode = "calendar",
 }: {
   summary: Row;
   byProject: Row[];
   byHarness: Row[];
   toolRefusalsMissing?: SignalSupport[] | null;
+  windowMode?: WindowMode | undefined;
 }) {
+  const trendLabel = windowMode === "active" ? "14 vs 42 active" : "14d vs 42d";
   return (
     <HighlightsStrip
       className="highlights-strip highlights-strip-5 safety-highlights"
@@ -567,15 +592,32 @@ export function SafetyHighlights({
       dataQ="TH-13 AE-20"
       ariaLabel="Session safety highlights"
     >
-      <SecretCard summary={summary} byProject={byProject} />
-      <FixtureWarningCard summary={summary} byProject={byProject} />
-      <PiiCard summary={summary} byProject={byProject} />
+      <SecretCard
+        summary={summary}
+        byProject={byProject}
+        trendLabel={trendLabel}
+      />
+      <FixtureWarningCard
+        summary={summary}
+        byProject={byProject}
+        trendLabel={trendLabel}
+      />
+      <PiiCard
+        summary={summary}
+        byProject={byProject}
+        trendLabel={trendLabel}
+      />
       <RefusalCard
         summary={summary}
         byHarness={byHarness}
         missing={toolRefusalsMissing}
+        trendLabel={trendLabel}
       />
-      <SensitiveCard summary={summary} byProject={byProject} />
+      <SensitiveCard
+        summary={summary}
+        byProject={byProject}
+        trendLabel={trendLabel}
+      />
     </HighlightsStrip>
   );
 }

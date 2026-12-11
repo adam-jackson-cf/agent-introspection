@@ -311,6 +311,366 @@ def test_safety_events_view_preserves_compromise_for_mixed_and_sensitive_targets
     assert "empty(arrayFilter(t -> trimBoth(t) != '', targets))" in tier_expr
 
 
+def test_safety_events_rule_id_extraction_validates_short_tokens_and_rejects_payloads() -> None:
+    from agent_introspection import facts_schema
+
+    view = _view_sql("003_views.sql", "safety_events")
+    assert "policy_span_rules AS (" in view
+    assert "coalesce(psr.rule_id, '') AS rule_id" in view
+    assert "AS exposure_tier,\n    call_id,\n    rule_id\nFROM attributed" in view
+    assert "pi.gen_ai.tool.rule_id" in view
+    assert "pi.gen_ai.tool.policy_id" in view
+    assert "attrs_string['guard_rule']" in view
+    assert "attrs_string['hook_name']" in view
+
+    token_re = re.compile(facts_schema.RULE_ID_TOKEN_PATTERN)
+    bracket_re = re.compile(facts_schema._RULE_ID_BRACKET_PATTERN)
+    keyed_re = re.compile(facts_schema._RULE_ID_KEYED_PATTERN)
+    source_re = re.compile(facts_schema._RULE_ID_SOURCE_PATTERN)
+    reject_re = re.compile(facts_schema._RULE_ID_REJECT_PREFIX_PATTERN)
+
+    def simulate_rule_id(attrs: dict[str, str], status_message: str = "") -> str:
+        direct = [
+            attrs.get(k, "")
+            for k in (
+                "rule_id",
+                "rule.id",
+                "policy_id",
+                "policy.id",
+                "guard_rule",
+                "guard_rule_id",
+                "hook_name",
+                "hook.name",
+                "pi.gen_ai.tool.rule_id",
+                "pi.gen_ai.tool.policy_id",
+                "pi.gen_ai.tool.guard_rule",
+            )
+        ]
+        src_match = source_re.search(attrs.get("source", ""))
+        direct.append(src_match.group(1) if src_match else "")
+        reason = " ".join(
+            attrs.get(k, "")
+            for k in (
+                "pi.gen_ai.tool.block_reason",
+                "reason",
+                "block_reason",
+                "decision_reason",
+                "error.message",
+            )
+        )
+        if status_message:
+            reason = f"{reason} {status_message}"
+        candidates = [
+            *(c.strip() for c in direct),
+            *bracket_re.findall(reason),
+            *keyed_re.findall(reason),
+        ]
+        return next(
+            (
+                c
+                for c in candidates
+                if token_re.match(c)
+                and not c.lower().startswith("redacted")
+                and not reject_re.search(c)
+            ),
+            "",
+        )
+
+    assert simulate_rule_id({"rule_id": "rails.no_force_push"}) == "rails.no_force_push"
+    assert simulate_rule_id({"policy_id": "sandbox/no-net"}) == "sandbox/no-net"
+    assert simulate_rule_id({"guard_rule": "deny-rm-rf"}) == "deny-rm-rf"
+    assert simulate_rule_id({"hook_name": "pre-tool-guard"}) == "pre-tool-guard"
+    assert simulate_rule_id({"source": "hook:agent-rails-guard"}) == "agent-rails-guard"
+    assert simulate_rule_id({"reason": "[R-01] blocked command"}) == "R-01"
+    assert simulate_rule_id({"block_reason": "blocked by rule: git.no_skip_hooks"}) == (
+        "git.no_skip_hooks"
+    )
+    assert simulate_rule_id({"reason": "[REDACTED] [R-02] denied"}) == "R-02"
+    assert simulate_rule_id({"reason": "[REDACTED] blocked by policy=no-prod-db"}) == "no-prod-db"
+    assert simulate_rule_id({}, status_message="[OMP-GUARD-1] policy blocked") == "OMP-GUARD-1"
+    # Strictly rejects raw payloads, oversized strings, placeholders, and secret prefixes
+    assert simulate_rule_id({"rule_id": "raw payload with spaces"}) == ""
+    assert simulate_rule_id({"rule_id": "a" * 65}) == ""
+    assert simulate_rule_id({"rule_id": "REDACTED"}) == ""
+    assert simulate_rule_id({"reason": "[REDACTED]"}) == ""
+    assert simulate_rule_id({"rule_id": "sk-proj-CanarySecret123456"}) == ""
+    assert simulate_rule_id({"rule_id": "ghp_CanaryToken1234567890"}) == ""
+
+
+_GENERIC_SHELL_ERR_RE = re.compile(
+    r"(?i)^(?:shellerror|telemetrysafeerror)"
+    r"(?::\s*(?:command failed|exited|exit code|process exited)[^\n]*)?$"
+)
+_RG_FATAL_ERR_RE = re.compile(
+    r"(?i)(permission denied|not permitted|no such file|enoent|invalid regex|"
+    r"regex parse error|unclosed|unrecognized|unknown flag|unknown option)"
+)
+_BUILD_HEADS = frozenset({
+    "tsc",
+    "vite",
+    "webpack",
+    "esbuild",
+    "rollup",
+    "tsup",
+    "parcel",
+    "gcc",
+    "g++",
+    "clang",
+    "clang++",
+    "rustc",
+    "javac",
+    "cmake",
+    "ninja",
+    "bazel",
+    "blaze",
+    "alembic",
+})
+_BUILD_SUB_HEADS = frozenset({
+    "cargo",
+    "go",
+    "dotnet",
+    "swift",
+    "docker",
+    "bun",
+    "npm",
+    "pnpm",
+    "yarn",
+    "make",
+    "just",
+    "mvn",
+    "mvnw",
+    "gradle",
+    "gradlew",
+})
+_VERIFY_HEADS = frozenset({
+    "pytest",
+    "py.test",
+    "unittest",
+    "vitest",
+    "jest",
+    "mocha",
+    "ava",
+    "tap",
+    "rspec",
+    "phpunit",
+    "playwright",
+    "cypress",
+    "ruff",
+    "eslint",
+    "oxlint",
+    "prettier",
+    "black",
+    "isort",
+    "flake8",
+    "pylint",
+    "shellcheck",
+    "stylelint",
+    "gofmt",
+    "dprint",
+    "biome",
+    "mypy",
+    "pyright",
+    "basedpyright",
+    "flow",
+    "pre-commit",
+    "lefthook",
+    "husky",
+})
+_VERIFY_SUB_HEADS = frozenset({
+    "bun",
+    "cargo",
+    "go",
+    "dotnet",
+    "swift",
+    "mix",
+    "npm",
+    "pnpm",
+    "yarn",
+    "make",
+    "just",
+    "uv",
+})
+_VERIFY_SUBS = frozenset({
+    "test",
+    "tests",
+    "unit",
+    "lint",
+    "fmt",
+    "format",
+    "clippy",
+    "vet",
+    "check",
+    "typecheck",
+    "types",
+    "ci",
+    "verify",
+    "validate",
+    "qa",
+    "e2e",
+    "smoke",
+})
+
+
+def _extract_error_branch_re(err_block: str, after_cat: str, before_cat: str) -> re.Pattern[str]:
+    seg = err_block.split(f"'{after_cat}'", 1)[1] if after_cat else err_block
+    seg = seg.split(f"'{before_cat}'", 1)[0]
+    raw = seg.split("match(failure_signature, '", 1)[1].split("'", 1)[0]
+    return re.compile(raw.replace("\\\\", "\\"))
+
+
+def _eval_tool_error_category(
+    err_block: str,
+    *,
+    sig: str,
+    command_head: str = "",
+    command_sub: str = "",
+    exit_code: int | None = 1,
+) -> str:
+    ec = -1 if exit_code is None else exit_code
+    head, sub = command_head.lower(), command_sub.lower()
+    is_generic = sig == "" or bool(_GENERIC_SHELL_ERR_RE.search(sig))
+    checks: tuple[tuple[str, bool], ...] = (
+        (
+            "permission_sandbox",
+            ec == 126
+            or bool(_extract_error_branch_re(err_block, "", "permission_sandbox").search(sig)),
+        ),
+        (
+            "timeout_oom",
+            ec in (124, 137)
+            or bool(_extract_error_branch_re(err_block, "mcp_or_web", "timeout_oom").search(sig)),
+        ),
+        (
+            "build_compile",
+            bool(_extract_error_branch_re(err_block, "timeout_oom", "build_compile").search(sig))
+            or (
+                is_generic
+                and (
+                    head in _BUILD_HEADS
+                    or (
+                        head in _BUILD_SUB_HEADS
+                        and sub in {"build", "compile", "assemble", "package"}
+                    )
+                )
+            ),
+        ),
+        (
+            "path_not_found",
+            bool(
+                _extract_error_branch_re(err_block, "build_compile", "path_not_found").search(sig)
+            ),
+        ),
+        (
+            "env_missing",
+            ec == 127
+            or bool(
+                _extract_error_branch_re(err_block, "path_not_found", "env_missing").search(sig)
+            ),
+        ),
+        (
+            "test_or_lint",
+            is_generic
+            and (head in _VERIFY_HEADS or (head in _VERIFY_SUB_HEADS and sub in _VERIFY_SUBS)),
+        ),
+        (
+            "runtime_or_syntax",
+            bool(
+                _extract_error_branch_re(err_block, "test_or_lint", "runtime_or_syntax").search(sig)
+            ),
+        ),
+        (
+            "cli_usage",
+            bool(_extract_error_branch_re(err_block, "runtime_or_syntax", "cli_usage").search(sig))
+            or (
+                head in {"rg", "grep", "egrep", "fgrep", "ripgrep"}
+                and (ec == 1 or (exit_code is None and is_generic))
+                and not _RG_FATAL_ERR_RE.search(sig)
+            ),
+        ),
+    )
+    return next((name for name, matched in checks if matched), "other_error")
+
+
+def test_tool_calls_error_category_reclassifies_rg_exit1_and_generic_shell_errors() -> None:
+    view = _view_sql("003_views.sql", "tool_calls")
+    err_block = view.split("AS error_category")[0].rsplit("multiIf(", 1)[1]
+
+    for cat in (
+        "test_or_lint",
+        "build_compile",
+        "edit_mismatch",
+        "permission_sandbox",
+        "env_missing",
+        "path_not_found",
+        "timeout_oom",
+        "mcp_or_web",
+        "runtime_or_syntax",
+        "cli_usage",
+        "other_error",
+    ):
+        assert f"'{cat}'" in err_block
+
+    assert "lowerUTF8(command_head) IN ('rg', 'grep', 'egrep', 'fgrep', 'ripgrep')" in err_block
+    assert "coalesce(exit_code, -1) = 1" in err_block
+    assert "shellerror|telemetrysafeerror" in err_block
+
+    cases: tuple[tuple[dict[str, Any], str], ...] = (
+        ({"sig": "", "command_head": "rg", "exit_code": 1}, "cli_usage"),
+        ({"sig": "", "command_head": "grep", "exit_code": 1}, "cli_usage"),
+        ({"sig": "ShellError", "command_head": "rg", "exit_code": None}, "cli_usage"),
+        ({"sig": "TelemetrySafeError", "command_head": "grep", "exit_code": None}, "cli_usage"),
+        (
+            {"sig": "rg: /root/x: Permission denied", "command_head": "rg", "exit_code": 2},
+            "permission_sandbox",
+        ),
+        (
+            {
+                "sig": "rg: missing/: No such file or directory",
+                "command_head": "rg",
+                "exit_code": 2,
+            },
+            "path_not_found",
+        ),
+        (
+            {"sig": "regex parse error: invalid regex", "command_head": "rg", "exit_code": 1},
+            "other_error",
+        ),
+        ({"sig": "ShellError", "command_head": "pytest", "exit_code": None}, "test_or_lint"),
+        ({"sig": "TelemetrySafeError", "command_head": "ruff", "exit_code": None}, "test_or_lint"),
+        (
+            {
+                "sig": "ShellError: Command failed with exit code N",
+                "command_head": "cargo",
+                "command_sub": "test",
+                "exit_code": None,
+            },
+            "test_or_lint",
+        ),
+        ({"sig": "ShellError", "command_head": "tsc", "exit_code": None}, "build_compile"),
+        (
+            {
+                "sig": "TelemetrySafeError",
+                "command_head": "cargo",
+                "command_sub": "build",
+                "exit_code": None,
+            },
+            "build_compile",
+        ),
+        (
+            {
+                "sig": "ShellError",
+                "command_head": "docker",
+                "command_sub": "build",
+                "exit_code": None,
+            },
+            "build_compile",
+        ),
+        ({"sig": "ShellError", "command_head": "git", "exit_code": None}, "other_error"),
+    )
+    for kwargs, expected in cases:
+        assert _eval_tool_error_category(err_block, **kwargs) == expected, kwargs
+
+
 def test_select_logs_and_spans_filter_kv_secret_placeholders_and_keep_quoted_passphrases() -> None:
     for template in ("select_logs.sql", "select_spans.sql"):
         select = facts.render_select(template, "1")

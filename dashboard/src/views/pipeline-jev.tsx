@@ -11,6 +11,7 @@ import {
   jevPrimitiveLabel,
   maybe,
   num,
+  plural,
   sentenceCase,
   shortTime,
 } from "../format";
@@ -21,14 +22,20 @@ const CORRECTION_SCOPED_JUDGMENTS = new Set([
   "rework_severity",
 ]);
 
-const JEV_BAR_COLOR = "var(--color-cat-5)";
+const JEV_FIRED_COLOR = "var(--color-cat-5)";
+const JEV_POPULATED_COLOR = "var(--color-cat-2)";
 
 const JUDGMENT_GUIDE = (
   <ul className="popover-bullets">
     <li>
-      <strong>Fired or populated rate (0–100%):</strong> Binary judgments fire
-      at probability &gt;= 0.5; Choice and Score judgments show the share of
-      evaluated items returning a non-empty label or score.
+      <strong>Fired % (Binary only):</strong> share of evaluated prompts where a
+      Binary flag fired at probability &gt;= 0.5. Shows — for Choice and Score
+      judgments.
+    </li>
+    <li>
+      <strong>Populated % (Choice &amp; Score only):</strong> share of evaluated
+      items returning a non-empty label or non-zero rubric score. Shows — for
+      Binary flags.
     </li>
     <li>
       <strong>Mean value scale:</strong> Binary reports 0–1 probability, Choice
@@ -36,8 +43,8 @@ const JUDGMENT_GUIDE = (
       0–2 averages. A dash (—) means the rubric emits no numeric mean.
     </li>
     <li>
-      <strong>Expand any row (&gt;)</strong> to inspect exact triggered counts,
-      classification attempts, modern v2 cases, and failed cases.
+      <strong>Expand any row (&gt;)</strong> to inspect exact fired or populated
+      counts, classification attempts, modern v2 cases, and failed cases.
     </li>
   </ul>
 );
@@ -50,9 +57,9 @@ const AUDIT_INFO = (
       window.
     </li>
     <li>
-      <strong>Rubric continuity:</strong> tracks modern v2 vs. legacy v1
-      classifications and distinct rubric versions so mid-window version
-      transitions are not mistaken for behavioral shifts.
+      <strong>Rubric continuity:</strong> lists every active rubric version ID,
+      judge model, and cutover date range (first seen → last seen UTC) so
+      mid-window rubric changes are never mistaken for behavioral shifts.
     </li>
   </ul>
 );
@@ -87,6 +94,57 @@ const JEV_FAILURE_COLUMNS: Column[] = [
   },
 ];
 
+const JEV_RUBRIC_VERSION_COLUMNS: Column[] = [
+  {
+    key: "question_version",
+    label: "Rubric version",
+    render: (row) => (
+      <span className="pl-prim-tag">
+        {String(row["question_version"] ?? "—")}
+      </span>
+    ),
+  },
+  {
+    key: "judge_model",
+    label: "Judge model",
+    render: (row) => String(row["judge_model"] ?? "—") || "—",
+  },
+  {
+    key: "first_seen",
+    label: "First seen (UTC)",
+    render: (row) => shortTime(row["first_seen"]),
+  },
+  {
+    key: "last_seen",
+    label: "Last seen (UTC)",
+    render: (row) => shortTime(row["last_seen"]),
+  },
+  {
+    key: "prompts",
+    label: "Prompts",
+    numeric: true,
+    render: (row) => fmtCount(num(row["prompts"])),
+  },
+  {
+    key: "decisions",
+    label: "Decisions",
+    numeric: true,
+    render: (row) => fmtCount(num(row["decisions"])),
+  },
+];
+
+const isBinaryPrimitive = (row: Row): boolean =>
+  String(row["primitive"] ?? "") === "noul";
+
+const firedRateOf = (row: Row): number | null =>
+  isBinaryPrimitive(row) ? maybe(row["trigger_rate"]) : null;
+
+const populatedRateOf = (row: Row): number | null =>
+  isBinaryPrimitive(row) ? null : maybe(row["trigger_rate"]);
+
+const clampPct = (value: number | null): number =>
+  value === null ? 0 : Math.max(0, Math.min(100, value));
+
 function formatJudgmentMean(row: Row): string {
   const avg = maybe(row["avg_confidence_or_score"]);
   if (avg === null) return "—";
@@ -118,16 +176,365 @@ function ExpandIcon({ open }: { open: boolean }) {
   );
 }
 
-type JevSortKey = "judgment" | "trigger_rate" | "primitive" | "cases" | "mean";
+function coverageBarColor(pct: number | null): string {
+  if (pct === null) return "var(--color-muted)";
+  if (pct >= 95) return "var(--color-status-healthy)";
+  if (pct >= 80) return "var(--color-status-possible-break)";
+  return "var(--color-status-stray-unexplained)";
+}
+
+function fallbackCoveragePct(
+  eligible: number | null,
+  labelled: number,
+): number | null {
+  if (eligible === null || eligible <= 0) return null;
+  return Math.min(100, (100 * labelled) / eligible);
+}
+
+function firstMaybe(row: Row, keys: readonly string[]): number | null {
+  for (const key of keys) {
+    const val = maybe(row[key]);
+    if (val !== null) return val;
+  }
+  return null;
+}
+
+function resolveCoverageMetrics(jev: Row) {
+  const eligible = firstMaybe(jev, ["eligible_prompts", "prompt_logs"]);
+  const labelled = firstMaybe(jev, ["labelled_prompts", "labelled"]) ?? 0;
+  const unlabelled =
+    maybe(jev["unlabelled_prompts"]) ??
+    (eligible !== null ? Math.max(0, eligible - labelled) : null);
+  const coveragePct =
+    firstMaybe(jev, ["coverage_pct", "label_coverage_rate"]) ??
+    fallbackCoveragePct(eligible, labelled);
+  return {
+    eligible,
+    labelled,
+    unlabelled,
+    coveragePct,
+    rootTasks: maybe(jev["root_tasks"]),
+    labelledTasks: maybe(jev["labelled_tasks"]),
+    taskCoveragePct: maybe(jev["task_label_coverage_rate"]),
+  };
+}
+
+function JevCoverageStrip({ jev }: { jev: Row }) {
+  const m = resolveCoverageMetrics(jev);
+  const widthPct = clampPct(m.coveragePct);
+  return (
+    <div
+      className="pl-jev-coverage"
+      role="region"
+      aria-label="Eligible prompt coverage"
+    >
+      <div className="pl-jev-cov-bar-block">
+        <HoverTip
+          align="left"
+          underline
+          tip="Share of eligible user prompts in the selected window that received a completed Jev label (labelled prompts / eligible user prompts)."
+        >
+          <span className="pl-jev-cov-label" tabIndex={0}>
+            Eligible prompt coverage
+          </span>
+        </HoverTip>
+        <div className="pl-bar-cell pl-bar-cell-compact">
+          <div className="pl-bar-track" aria-hidden="true">
+            {widthPct > 0 && (
+              <div
+                className="pl-bar-fill"
+                style={{
+                  width: `${widthPct}%`,
+                  background: coverageBarColor(m.coveragePct),
+                }}
+              />
+            )}
+          </div>
+          <span className="pl-bar-value">{fmtPct(m.coveragePct)}</span>
+        </div>
+      </div>
+      <dl className="pl-jev-cov-dl">
+        <div className="pl-jev-cov-item">
+          <dt>Labelled prompts</dt>
+          <dd>{fmtCount(m.labelled)}</dd>
+        </div>
+        <div className="pl-jev-cov-item">
+          <dt>Eligible prompts</dt>
+          <dd>{m.eligible === null ? "—" : fmtCount(m.eligible)}</dd>
+        </div>
+        <div className="pl-jev-cov-item">
+          <dt>Unlabelled prompts</dt>
+          <dd>{m.unlabelled === null ? "—" : fmtCount(m.unlabelled)}</dd>
+        </div>
+        {m.rootTasks !== null && m.rootTasks > 0 && (
+          <div className="pl-jev-cov-item">
+            <dt>Root tasks labelled</dt>
+            <dd>
+              {fmtCount(m.labelledTasks ?? 0)} / {fmtCount(m.rootTasks)} (
+              {fmtPct(m.taskCoveragePct)})
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+type JevSortKey =
+  | "judgment"
+  | "primitive"
+  | "fired_rate"
+  | "populated_rate"
+  | "cases"
+  | "mean";
+
+function compareNullableNum(
+  a: number | null,
+  b: number | null,
+  dir: number,
+): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return (a - b) * dir;
+}
+
+function compareRatePair(
+  a: Row,
+  b: Row,
+  primary: (row: Row) => number | null,
+  secondary: (row: Row) => number | null,
+  dir: number,
+): number {
+  return (
+    compareNullableNum(primary(a), primary(b), dir) ||
+    compareNullableNum(secondary(a), secondary(b), dir)
+  );
+}
+
+function compareJevMetric(
+  a: Row,
+  b: Row,
+  key: JevSortKey,
+  dir: number,
+): number {
+  if (key === "fired_rate") {
+    return compareRatePair(a, b, firedRateOf, populatedRateOf, dir);
+  }
+  if (key === "populated_rate") {
+    return compareRatePair(a, b, populatedRateOf, firedRateOf, dir);
+  }
+  if (key === "mean") {
+    return compareNullableNum(
+      maybe(a["avg_confidence_or_score"]),
+      maybe(b["avg_confidence_or_score"]),
+      dir,
+    );
+  }
+  return (num(a["cases"]) - num(b["cases"])) * dir;
+}
+
+function compareJevRows(
+  a: Row,
+  b: Row,
+  sort: { key: JevSortKey; desc: boolean },
+): number {
+  const dir = sort.desc ? -1 : 1;
+  if (sort.key === "judgment") {
+    return (
+      jevJudgmentLabel(a["judgment"]).localeCompare(
+        jevJudgmentLabel(b["judgment"]),
+      ) * dir
+    );
+  }
+  if (sort.key === "primitive") {
+    return (
+      jevPrimitiveLabel(a["primitive"]).localeCompare(
+        jevPrimitiveLabel(b["primitive"]),
+      ) * dir
+    );
+  }
+  return (
+    compareJevMetric(a, b, sort.key, dir) ||
+    jevJudgmentLabel(a["judgment"]).localeCompare(
+      jevJudgmentLabel(b["judgment"]),
+    )
+  );
+}
+
+function RateBarCell({
+  rate,
+  color,
+  naTitle,
+}: {
+  rate: number | null;
+  color: string;
+  naTitle: string;
+}) {
+  if (rate === null) {
+    return (
+      <span className="pl-cell-na" title={naTitle}>
+        —
+      </span>
+    );
+  }
+  return (
+    <div className="pl-bar-cell pl-bar-cell-compact">
+      <div className="pl-bar-track" aria-hidden="true">
+        <div
+          className="pl-bar-fill"
+          style={{ width: `${clampPct(rate)}%`, background: color }}
+        />
+      </div>
+      <span className="pl-bar-value">{fmtPct(rate)}</span>
+    </div>
+  );
+}
+
+function JevSortTipHeader({
+  label,
+  tip,
+  align = "left",
+  numeric = false,
+  sortKey,
+  sort,
+  onToggle,
+}: {
+  label: string;
+  tip: string;
+  align?: "left" | "right";
+  numeric?: boolean;
+  sortKey: JevSortKey;
+  sort: { key: JevSortKey; desc: boolean };
+  onToggle: (key: JevSortKey) => void;
+}) {
+  const ariaSort =
+    sort.key === sortKey ? (sort.desc ? "descending" : "ascending") : "none";
+  const glyph = sort.key === sortKey ? (sort.desc ? "▼" : "▲") : "⇅";
+  return (
+    <th
+      scope="col"
+      className={numeric ? "pl-th-num" : undefined}
+      aria-sort={ariaSort}
+    >
+      <span className="pl-th-wrap">
+        <HoverTip align={align} underline tip={tip}>
+          <span tabIndex={0}>{label}</span>
+        </HoverTip>
+        <button
+          type="button"
+          className="pl-sort-btn"
+          aria-label={`Sort by ${label}`}
+          onClick={() => onToggle(sortKey)}
+        >
+          <span className="pl-sort-mark" aria-hidden="true">
+            {glyph}
+          </span>
+        </button>
+      </span>
+    </th>
+  );
+}
+
+function JevJudgmentRow({
+  row,
+  isOpen,
+  onToggle,
+}: {
+  row: Row;
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
+  const key = String(row["judgment"] ?? "");
+  const label = jevJudgmentLabel(key);
+  const binary = isBinaryPrimitive(row);
+  const cases = num(row["cases"]);
+  const triggered = num(row["triggered_or_populated"]);
+  const baseUnit = CORRECTION_SCOPED_JUDGMENTS.has(key)
+    ? "corrections"
+    : "prompts";
+  return (
+    <Fragment>
+      <tr className={isOpen ? "pl-row is-expanded" : "pl-row"}>
+        <td>
+          <span className="pl-row-label">
+            <button
+              type="button"
+              className="pl-expand-btn"
+              aria-expanded={isOpen}
+              aria-label={`${isOpen ? "Collapse" : "Expand"} ${label} details`}
+              onClick={onToggle}
+            >
+              <ExpandIcon open={isOpen} />
+            </button>
+            <span>{label}</span>
+          </span>
+        </td>
+        <td>
+          <span className="pl-prim-tag">
+            {jevPrimitiveLabel(row["primitive"])}
+          </span>
+        </td>
+        <td>
+          <RateBarCell
+            rate={firedRateOf(row)}
+            color={JEV_FIRED_COLOR}
+            naTitle="Not applicable to Choice or Score judgments"
+          />
+        </td>
+        <td>
+          <RateBarCell
+            rate={populatedRateOf(row)}
+            color={JEV_POPULATED_COLOR}
+            naTitle="Not applicable to Binary judgments"
+          />
+        </td>
+        <td className="pl-td-num">
+          {fmtCount(cases)} {baseUnit}
+        </td>
+        <td className="pl-td-num">{formatJudgmentMean(row)}</td>
+      </tr>
+      {isOpen && (
+        <tr className="pl-drawer-row">
+          <td className="pl-drawer-cell" colSpan={6}>
+            <div className="pl-drawer">
+              <dl className="pl-drawer-dl">
+                <div className="pl-drawer-dl-item">
+                  <dt>{binary ? "Fired count" : "Populated count"}</dt>
+                  <dd>{fmtCount(triggered)}</dd>
+                </div>
+                <div className="pl-drawer-dl-item">
+                  <dt>Classification attempts</dt>
+                  <dd>{fmtCount(num(row["attempts"]))}</dd>
+                </div>
+                <div className="pl-drawer-dl-item">
+                  <dt>Modern rubric (v2) cases</dt>
+                  <dd>{fmtCount(num(row["v2_cases"]))}</dd>
+                </div>
+                <div className="pl-drawer-dl-item">
+                  <dt>Failed cases</dt>
+                  <dd>{fmtCount(num(row["failed_cases"]))}</dd>
+                </div>
+              </dl>
+            </div>
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  );
+}
 
 function JevJudgmentPanel({ data }: { data: PipelineData }) {
   const [sort, setSort] = useState<{ key: JevSortKey; desc: boolean }>({
-    key: "trigger_rate",
+    key: "fired_rate",
     desc: true,
   });
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const rawRows = rowsOf(data, "jev_judgments");
+  const jev = rowsOf(data, "jev_decisions")[0] ?? {};
+  const rows = rowsOf(data, "jev_judgments").toSorted((a, b) =>
+    compareJevRows(a, b, sort),
+  );
 
   const toggleSort = (key: JevSortKey) =>
     setSort((cur) =>
@@ -135,39 +542,9 @@ function JevJudgmentPanel({ data }: { data: PipelineData }) {
         ? { key, desc: !cur.desc }
         : {
             key,
-            desc: key === "trigger_rate" || key === "cases" || key === "mean",
+            desc: key !== "judgment" && key !== "primitive",
           },
     );
-
-  const rows = rawRows.toSorted((a, b) => {
-    const dir = sort.desc ? -1 : 1;
-    if (sort.key === "judgment") {
-      return (
-        jevJudgmentLabel(a["judgment"]).localeCompare(
-          jevJudgmentLabel(b["judgment"]),
-        ) * dir
-      );
-    }
-    if (sort.key === "primitive") {
-      return (
-        jevPrimitiveLabel(a["primitive"]).localeCompare(
-          jevPrimitiveLabel(b["primitive"]),
-        ) * dir
-      );
-    }
-    if (sort.key === "mean") {
-      return (
-        ((maybe(a["avg_confidence_or_score"]) ?? -1) -
-          (maybe(b["avg_confidence_or_score"]) ?? -1)) *
-        dir
-      );
-    }
-    const diff = (num(a[sort.key]) - num(b[sort.key])) * dir;
-    if (diff !== 0) return diff;
-    return jevJudgmentLabel(a["judgment"]).localeCompare(
-      jevJudgmentLabel(b["judgment"]),
-    );
-  });
 
   const ariaSort = (key: JevSortKey): "ascending" | "descending" | "none" =>
     sort.key === key ? (sort.desc ? "descending" : "ascending") : "none";
@@ -179,28 +556,37 @@ function JevJudgmentPanel({ data }: { data: PipelineData }) {
       id="jev-judgments"
       title="Jev judgment breakdown"
       signals={["pipeline.jev_decisions"]}
-      source="jev_judgments"
+      source={["jev_judgments", "jev_decisions"]}
       span={12}
       zone="jev-judgments"
       dataQ="Q26"
       hideContributors
       chartGuide={JUDGMENT_GUIDE}
     >
+      <JevCoverageStrip jev={jev} />
+
       <div className="pl-key-bar">
         <div className="pl-key-items">
           <span className="pl-key-item">
             <i
               className="pl-key-swatch"
-              style={{ background: JEV_BAR_COLOR }}
+              style={{ background: JEV_FIRED_COLOR }}
             />
-            Fired or populated rate (0–100% track)
+            Fired % — Binary flags (p &gt;= 0.5)
+          </span>
+          <span className="pl-key-item">
+            <i
+              className="pl-key-swatch"
+              style={{ background: JEV_POPULATED_COLOR }}
+            />
+            Populated % — Choice &amp; Score coverage
           </span>
           <span className="pl-key-item">
             <i className="pl-key-track" />
-            Unfilled track (0–100%)
+            0–100% scale
           </span>
           <span className="pl-key-item">
-            <strong>—</strong> No numeric mean emitted
+            <strong>—</strong> Not applicable / no numeric mean
           </span>
         </div>
         <span className="pl-key-meta">{rows.length} prompt judgments</span>
@@ -227,39 +613,27 @@ function JevJudgmentPanel({ data }: { data: PipelineData }) {
                     </span>
                   </button>
                 </th>
-                <th scope="col" aria-sort={ariaSort("trigger_rate")}>
-                  <button
-                    type="button"
-                    className="pl-sort-btn"
-                    onClick={() => toggleSort("trigger_rate")}
-                  >
-                    Fired or populated (0–100%){" "}
-                    <span className="pl-sort-mark" aria-hidden="true">
-                      {glyph("trigger_rate")}
-                    </span>
-                  </button>
-                </th>
-                <th scope="col" aria-sort={ariaSort("primitive")}>
-                  <span className="pl-th-wrap">
-                    <HoverTip
-                      align="left"
-                      underline
-                      tip="Binary: 0–1 probability (fires >= 0.5). Choice: categorical label. Score: 0–2 rubric rating."
-                    >
-                      <span tabIndex={0}>Primitive</span>
-                    </HoverTip>
-                    <button
-                      type="button"
-                      className="pl-sort-btn"
-                      aria-label="Sort by Primitive"
-                      onClick={() => toggleSort("primitive")}
-                    >
-                      <span className="pl-sort-mark" aria-hidden="true">
-                        {glyph("primitive")}
-                      </span>
-                    </button>
-                  </span>
-                </th>
+                <JevSortTipHeader
+                  label="Primitive"
+                  tip="Binary: 0–1 probability (reports Fired % at >= 0.5). Choice: categorical label (reports Populated %). Score: 0–2 rubric rating (reports Populated %)."
+                  sortKey="primitive"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+                <JevSortTipHeader
+                  label="Fired %"
+                  tip="Binary judgments only: share of evaluated prompts where probability >= 0.5. Shows — for Choice and Score primitives."
+                  sortKey="fired_rate"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+                <JevSortTipHeader
+                  label="Populated %"
+                  tip="Choice and Score judgments only: share of evaluated items returning a non-empty label or non-zero rubric score. Shows — for Binary primitives."
+                  sortKey="populated_rate"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
                 <th
                   scope="col"
                   className="pl-th-num"
@@ -276,116 +650,29 @@ function JevJudgmentPanel({ data }: { data: PipelineData }) {
                     </span>
                   </button>
                 </th>
-                <th
-                  scope="col"
-                  className="pl-th-num"
-                  aria-sort={ariaSort("mean")}
-                >
-                  <span className="pl-th-wrap">
-                    <HoverTip
-                      align="right"
-                      underline
-                      tip="Mean probability (0–1), label confidence (0–1), or rubric score (0–2); — when not emitted."
-                    >
-                      <span tabIndex={0}>Mean value</span>
-                    </HoverTip>
-                    <button
-                      type="button"
-                      className="pl-sort-btn"
-                      aria-label="Sort by Mean value"
-                      onClick={() => toggleSort("mean")}
-                    >
-                      <span className="pl-sort-mark" aria-hidden="true">
-                        {glyph("mean")}
-                      </span>
-                    </button>
-                  </span>
-                </th>
+                <JevSortTipHeader
+                  label="Mean value"
+                  tip="Mean probability (0–1), label confidence (0–1), or rubric score (0–2); — when not emitted."
+                  align="right"
+                  numeric
+                  sortKey="mean"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => {
                 const key = String(row["judgment"] ?? "");
-                const label = jevJudgmentLabel(key);
-                const rate = maybe(row["trigger_rate"]);
-                const cases = num(row["cases"]);
-                const triggered = num(row["triggered_or_populated"]);
-                const baseUnit = CORRECTION_SCOPED_JUDGMENTS.has(key)
-                  ? "corrections"
-                  : "prompts";
-                const isOpen = expanded === key;
-                const widthPct =
-                  rate === null ? 0 : Math.max(0, Math.min(100, rate));
                 return (
-                  <Fragment key={key}>
-                    <tr className={isOpen ? "pl-row is-expanded" : "pl-row"}>
-                      <td>
-                        <span className="pl-row-label">
-                          <button
-                            type="button"
-                            className="pl-expand-btn"
-                            aria-expanded={isOpen}
-                            aria-label={`${isOpen ? "Collapse" : "Expand"} ${label} details`}
-                            onClick={() =>
-                              setExpanded((cur) => (cur === key ? null : key))
-                            }
-                          >
-                            <ExpandIcon open={isOpen} />
-                          </button>
-                          <span>{label}</span>
-                        </span>
-                      </td>
-                      <td>
-                        <div className="pl-bar-cell">
-                          <div className="pl-bar-track" aria-hidden="true">
-                            <div
-                              className="pl-bar-fill"
-                              style={{
-                                width: `${widthPct}%`,
-                                background: JEV_BAR_COLOR,
-                              }}
-                            />
-                          </div>
-                          <span className="pl-bar-value">{fmtPct(rate)}</span>
-                        </div>
-                      </td>
-                      <td>
-                        <span className="pl-prim-tag">
-                          {jevPrimitiveLabel(row["primitive"])}
-                        </span>
-                      </td>
-                      <td className="pl-td-num">
-                        {fmtCount(cases)} {baseUnit}
-                      </td>
-                      <td className="pl-td-num">{formatJudgmentMean(row)}</td>
-                    </tr>
-                    {isOpen && (
-                      <tr className="pl-drawer-row">
-                        <td className="pl-drawer-cell" colSpan={5}>
-                          <div className="pl-drawer">
-                            <dl className="pl-drawer-dl">
-                              <div className="pl-drawer-dl-item">
-                                <dt>Triggered count</dt>
-                                <dd>{fmtCount(triggered)}</dd>
-                              </div>
-                              <div className="pl-drawer-dl-item">
-                                <dt>Classification attempts</dt>
-                                <dd>{fmtCount(num(row["attempts"]))}</dd>
-                              </div>
-                              <div className="pl-drawer-dl-item">
-                                <dt>Modern rubric (v2) cases</dt>
-                                <dd>{fmtCount(num(row["v2_cases"]))}</dd>
-                              </div>
-                              <div className="pl-drawer-dl-item">
-                                <dt>Failed cases</dt>
-                                <dd>{fmtCount(num(row["failed_cases"]))}</dd>
-                              </div>
-                            </dl>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
+                  <JevJudgmentRow
+                    key={key}
+                    row={row}
+                    isOpen={expanded === key}
+                    onToggle={() =>
+                      setExpanded((cur) => (cur === key ? null : key))
+                    }
+                  />
                 );
               })}
             </tbody>
@@ -394,6 +681,32 @@ function JevJudgmentPanel({ data }: { data: PipelineData }) {
       )}
     </Panel>
   );
+}
+
+function summarizeRubricAudit(rubricVersions: Row[], versionsCount: number) {
+  const distinctVersionIds = [
+    ...new Set(
+      rubricVersions
+        .map((row) => String(row["question_version"] ?? "").trim())
+        .filter(Boolean),
+    ),
+  ];
+  const distinctModels = [
+    ...new Set(
+      rubricVersions
+        .map((row) => String(row["judge_model"] ?? "").trim())
+        .filter((model) => model !== "" && model !== "unknown"),
+    ),
+  ];
+  const versionSummary =
+    distinctVersionIds.length > 0
+      ? distinctVersionIds.join(", ")
+      : versionsCount > 1
+        ? `${fmtCount(versionsCount)} versions`
+        : fmtCount(versionsCount);
+  const modelSummary =
+    distinctModels.length > 0 ? distinctModels.join(", ") : "—";
+  return { distinctVersionIds, distinctModels, versionSummary, modelSummary };
 }
 
 function JevAuditPanel({ data }: { data: PipelineData }) {
@@ -406,13 +719,18 @@ function JevAuditPanel({ data }: { data: PipelineData }) {
   const totalRubric = v2Rows + v1Rows;
   const modernShare = totalRubric > 0 ? (100 * v2Rows) / totalRubric : null;
   const versions = num(jev["question_versions"]);
+  const rubricVersions = rowsOf(data, "jev_rubric_versions");
   const failures = rowsOf(data, "jev_failures");
+  const { versionSummary, modelSummary } = summarizeRubricAudit(
+    rubricVersions,
+    versions,
+  );
 
   return (
     <Panel
       title="Jev decisions and rubric audit"
       signals={["pipeline.jev_decisions"]}
-      source={["jev_decisions", "jev_failures"]}
+      source={["jev_decisions", "jev_rubric_versions", "jev_failures"]}
       span={12}
       zone="summary"
       dataQ="Q26"
@@ -486,16 +804,16 @@ function JevAuditPanel({ data }: { data: PipelineData }) {
                 <HoverTip
                   align="right"
                   underline
-                  tip="Number of distinct Jev prompt-rubric versions active in this window. Multiple versions indicate a rubric transition; compare trends across version boundaries cautiously."
+                  tip="Exact Jev prompt-rubric versions active in this window. Inspect cutover dates below before comparing trends across version boundaries."
                 >
-                  <span tabIndex={0}>Distinct rubric versions</span>
+                  <span tabIndex={0}>Active rubric versions</span>
                 </HoverTip>
               </dt>
-              <dd>
-                {versions > 1
-                  ? `${fmtCount(versions)} versions (mixed window)`
-                  : fmtCount(versions)}
-              </dd>
+              <dd>{versionSummary}</dd>
+            </div>
+            <div className="pl-kv-row">
+              <dt>Judge model</dt>
+              <dd>{modelSummary}</dd>
             </div>
             <div className="pl-kv-row">
               <dt>Labelled prompts</dt>
@@ -511,6 +829,23 @@ function JevAuditPanel({ data }: { data: PipelineData }) {
           )}
         </div>
       </div>
+
+      {rubricVersions.length > 0 && (
+        <div className="pl-subblock">
+          <div className="pl-lookup-block-head">
+            <h4>Rubric versions and cutover dates</h4>
+            <span className="pl-lookup-note">
+              {plural(rubricVersions.length, "version-model combination")} in
+              window · exact UTC cutover timestamps
+            </span>
+          </div>
+          <DataTable
+            columns={JEV_RUBRIC_VERSION_COLUMNS}
+            rows={rubricVersions}
+            label="Jev rubric versions and cutover dates"
+          />
+        </div>
+      )}
     </Panel>
   );
 }

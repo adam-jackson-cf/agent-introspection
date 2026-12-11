@@ -1,6 +1,13 @@
 import { useState } from "react";
-import type { Row } from "../contracts";
-import { HarnessName, HoverTip, Panel, Section, useView } from "../components";
+import type { Filters, Row } from "../contracts";
+import {
+  HarnessName,
+  HoverTip,
+  isPlainClick,
+  Panel,
+  Section,
+  useView,
+} from "../components";
 import {
   allRow,
   fmtCount,
@@ -102,8 +109,10 @@ const TOOLS_RANK_GUIDE = (
 const MCP_GUIDE = (
   <ul className="popover-bullets">
     <li>
-      <strong>MCP tool failures:</strong> ranks MCP servers by failed tool calls
-      (expand ▸ to see per-tool breakdown inside each server).
+      <strong>MCP tool failures:</strong> switch between{" "}
+      <strong>By failed calls</strong> and <strong>By failure rate</strong>, or
+      filter servers by name/harness (expand ▸ to see per-tool breakdown and
+      jump to recurring signatures).
     </li>
     <li>
       <strong>MCP connections:</strong> tracks server handshake attempts,
@@ -172,6 +181,47 @@ function outcomeCoverageText(item: RankedToolItem): string {
   return `${fmtPct(pct)} (${fmtCount(item.explicit)} explicit)`;
 }
 
+export function buildSignaturesHref(
+  viewHref: (id: "tools", next?: Filters) => string,
+  filters: Filters,
+  toolQuery: string,
+): string {
+  const base = viewHref("tools", filters);
+  const [path = "", existing = ""] = base.split("?", 2);
+  const params = new URLSearchParams(existing);
+  params.set("tab", "lookup");
+  const trimmed = toolQuery.trim();
+  if (trimmed) params.set("q", trimmed);
+  const qs = params.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+function ViewSignaturesLink({ item }: { item: RankedToolItem }) {
+  const { filters, viewHref, navigate } = useView();
+  const query = item.rawName || item.label;
+  if (!query) return null;
+  const href = buildSignaturesHref(viewHref, filters, query);
+  return (
+    <div className="tools-drawer-actions">
+      <a
+        className="view-link"
+        href={href}
+        aria-label={`View recurring signatures for ${item.label}`}
+        onClick={(event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          navigate(href, filters);
+          if (typeof document !== "undefined") {
+            document.getElementById("tools-tab-lookup")?.click();
+          }
+        }}
+      >
+        View signatures →
+      </a>
+    </div>
+  );
+}
+
 function ToolRowDrawer({
   item,
   isMcp,
@@ -213,6 +263,7 @@ function ToolRowDrawer({
           </div>
         )}
       </dl>
+      <ViewSignaturesLink item={item} />
     </div>
   );
 }
@@ -380,6 +431,7 @@ function RankedToolList({
   baselineRate,
   isMcp,
   onSort,
+  initialExpandedKeys = [],
 }: {
   items: RankedToolItem[];
   lens: RankLens;
@@ -387,8 +439,11 @@ function RankedToolList({
   baselineRate: number | null;
   isMcp: boolean;
   onSort: (key: ToolSortKey, defaultDir?: SortDir) => void;
+  initialExpandedKeys?: readonly string[] | undefined;
 }) {
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(
+    () => new Set(initialExpandedKeys),
+  );
   const toggleRow = (key: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -595,9 +650,11 @@ function StandardToolsLegend({
 function StandardToolsPanel({
   byTool,
   baselineRate,
+  initialExpandedKeys,
 }: {
   byTool: Row[];
   baselineRate: number | null;
+  initialExpandedKeys?: readonly string[] | undefined;
 }) {
   const { minRateN } = useView();
   const [lens, setLens] = useState<RankLens>("volume");
@@ -681,6 +738,7 @@ function StandardToolsPanel({
               baselineRate={baselineRate}
               isMcp={false}
               onSort={onSort}
+              initialExpandedKeys={initialExpandedKeys}
             />
           )}
           <StandardToolsFooter
@@ -893,25 +951,50 @@ function McpConnectionsTable({ rows }: { rows: Row[] }) {
   );
 }
 
+function filterMcpTools(
+  allItems: RankedToolItem[],
+  query: string,
+): RankedToolItem[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return allItems;
+  return allItems.filter(
+    (item) =>
+      item.label.toLowerCase().includes(needle) ||
+      item.rawName.toLowerCase().includes(needle) ||
+      item.harnessLabel.toLowerCase().includes(needle) ||
+      item.topToolLabel.toLowerCase().includes(needle) ||
+      item.toolBreakdown.toLowerCase().includes(needle),
+  );
+}
+
 function McpPanel({
   byMcpTool,
   mcpConnections,
   baselineRate,
+  initialLens = "volume",
+  initialExpandedKeys,
 }: {
   byMcpTool: Row[];
   mcpConnections: Row[];
   baselineRate: number | null;
+  initialLens?: RankLens | undefined;
+  initialExpandedKeys?: readonly string[] | undefined;
 }) {
   const { minRateN } = useView();
+  const [lens, setLens] = useState<RankLens>(initialLens);
+  const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: ToolSortKey; dir: SortDir }>({
-    key: "failed",
+    key: initialLens === "volume" ? "failed" : "failureRate",
     dir: "desc",
   });
-  const mcpItems = sortTools(
-    byMcpTool.map((row) => toToolItem(row, minRateN, true)),
-    sort,
-  );
+  const allItems = byMcpTool.map((row) => toToolItem(row, minRateN, true));
+  const mcpItems = sortTools(filterMcpTools(allItems, query), sort);
+  const hasThinRate = lens === "rate" && mcpItems.some((x) => x.thin);
   const connTotal = totalRowsOf(mcpConnections);
+  const switchLens = (next: RankLens) => {
+    setLens(next);
+    setSort({ key: next === "volume" ? "failed" : "failureRate", dir: "desc" });
+  };
   const onSort = (key: ToolSortKey, defaultDir: SortDir = "desc") =>
     setSort((cur) => nextSortState(cur, key, defaultDir));
 
@@ -919,13 +1002,14 @@ function McpPanel({
     <>
       <Panel
         title="Top failing MCP servers"
-        titleTip="MCP servers ranked by failed tool calls in the selected range. Expand any row for per-tool breakdown."
+        titleTip="MCP servers ranked by failed tool calls or explicit failure rate in the selected range. Expand any row for per-tool breakdown."
         source={["by_mcp_tool", "by_tool"]}
         signals={["tools.failure_rate", "tools.calls"]}
         span={12}
         zone="breakdown"
         dataQ="Q11"
         hideContributors
+        headerAction={<ToolLensToggle lens={lens} onSwitch={switchLens} />}
         chartGuide={MCP_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -936,24 +1020,43 @@ function McpPanel({
           </ul>
         }
       >
-        {mcpItems.length === 0 ? (
+        {allItems.length === 0 ? (
           <p className="empty">
             No MCP server tool calls in the selected range.
           </p>
         ) : (
           <div className="aa-drag-block">
             <div className="tools-panel-toolbar">
-              <span className="aa-drag-sub">All calls incl. subagents</span>
-              <span className="aa-drag-sub">Lower is better ↓</span>
+              <input
+                type="search"
+                className="tools-search-input"
+                aria-label="Filter MCP servers by name or harness"
+                placeholder="Filter MCP servers or harness…"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <StandardToolsLegend
+                lens={lens}
+                baselineRate={baselineRate}
+                hasThinRate={hasThinRate}
+                minRateN={minRateN}
+              />
             </div>
-            <RankedToolList
-              items={mcpItems}
-              lens="volume"
-              sort={sort}
-              baselineRate={baselineRate}
-              isMcp
-              onSort={onSort}
-            />
+            {mcpItems.length === 0 ? (
+              <p className="empty">
+                No MCP servers match &ldquo;{query}&rdquo;.
+              </p>
+            ) : (
+              <RankedToolList
+                items={mcpItems}
+                lens={lens}
+                sort={sort}
+                baselineRate={baselineRate}
+                isMcp
+                onSort={onSort}
+                initialExpandedKeys={initialExpandedKeys}
+              />
+            )}
           </div>
         )}
       </Panel>
@@ -984,7 +1087,15 @@ function McpPanel({
   );
 }
 
-export function ToolsRankingSection({ data }: { data: Record<string, Row[]> }) {
+export function ToolsRankingSection({
+  data,
+  initialExpandedKeys,
+  initialMcpLens,
+}: {
+  data: Record<string, Row[]>;
+  initialExpandedKeys?: readonly string[] | undefined;
+  initialMcpLens?: RankLens | undefined;
+}) {
   const byTool = data["by_tool"] ?? [];
   const byMcpTool =
     data["by_mcp_tool"] ??
@@ -995,11 +1106,17 @@ export function ToolsRankingSection({ data }: { data: Record<string, Row[]> }) {
 
   return (
     <Section zone="breakdown" dataQ="Q11 Q12" hideContributors>
-      <StandardToolsPanel byTool={byTool} baselineRate={baselineRate} />
+      <StandardToolsPanel
+        byTool={byTool}
+        baselineRate={baselineRate}
+        initialExpandedKeys={initialExpandedKeys}
+      />
       <McpPanel
         byMcpTool={byMcpTool}
         mcpConnections={mcpConnections}
         baselineRate={baselineRate}
+        initialLens={initialMcpLens}
+        initialExpandedKeys={initialExpandedKeys}
       />
     </Section>
   );

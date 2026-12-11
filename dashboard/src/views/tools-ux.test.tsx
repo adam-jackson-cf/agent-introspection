@@ -16,7 +16,13 @@ import {
   niceHarnessName,
   niceScaleCeiling,
 } from "./tools-helpers";
-import { ToolsLookupSection } from "./tools-lookup";
+import {
+  readInitialLookupQuery,
+  resolveLoopScope,
+  sortLoopRows,
+  ToolsLookupSection,
+} from "./tools-lookup";
+import { buildSignaturesHref, ToolsRankingSection } from "./tools-ranking";
 
 const registry = {
   signals: [
@@ -399,5 +405,258 @@ describe("Tools UX rendering", () => {
     );
     expect(html).toContain('<div class="highlight-hero">3.4%</div>');
     expect(html).toContain("2.9% (−0.7 pp)");
+  });
+
+  test("Repeated call loops defaults to failed-only sorted by failed DESC, longestRun DESC, attempts DESC and falls back when 0 failing", () => {
+    const loopRows: Row[] = [
+      {
+        harness: "claude-code",
+        example_session: "sess-benign-poll",
+        tool: "read",
+        command: "",
+        attempts: 12,
+        longest_run: 10,
+        failed: 0,
+        started: "2026-12-09 10:00:00",
+        total_rows: 4,
+      },
+      {
+        harness: "oh-my-pi",
+        example_session: "sess-fail-tie-low",
+        tool: "edit",
+        command: "",
+        attempts: 4,
+        longest_run: 3,
+        failed: 2,
+        started: "2026-12-09 10:05:00",
+        total_rows: 4,
+      },
+      {
+        harness: "oh-my-pi",
+        example_session: "sess-fail-tie-high",
+        tool: "bash",
+        command: "pytest",
+        attempts: 6,
+        longest_run: 4,
+        failed: 2,
+        started: "2026-12-09 10:06:00",
+        total_rows: 4,
+      },
+      {
+        harness: "codex_exec",
+        example_session: "sess-fail-top",
+        tool: "bash",
+        command: "npm test",
+        attempts: 5,
+        longest_run: 3,
+        failed: 5,
+        started: "2026-12-09 10:07:00",
+        total_rows: 4,
+      },
+    ];
+    const sorted = sortLoopRows(loopRows);
+    expect(sorted.map((r) => r.exampleSession)).toEqual([
+      "sess-fail-top",
+      "sess-fail-tie-high",
+      "sess-fail-tie-low",
+      "sess-benign-poll",
+    ]);
+
+    const failedScoped = resolveLoopScope(loopRows, "failed_only");
+    expect(failedScoped.effectiveScope).toBe("failed_only");
+    expect(failedScoped.scopedRows).toHaveLength(3);
+
+    const failedOnlyHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <ToolsLookupSection
+          data={{ ...sampleData, repeated_calls: loopRows }}
+          initialSubTab="loops"
+        />
+      </ViewContext.Provider>,
+    );
+    expect(failedOnlyHtml).toContain("Failed loops only");
+    expect(failedOnlyHtml).toContain("All loops (incl. 0-failed)");
+    expect(failedOnlyHtml).toContain("sess-fail-top");
+    expect(failedOnlyHtml).not.toContain("sess-benign-poll");
+    expect(failedOnlyHtml).toContain(
+      'href="/session?harness=codex_exec&amp;session=sess-fail-top&amp;tab=calls&amp;from=tools&amp;outcome=failed"',
+    );
+
+    const allLoopsHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <ToolsLookupSection
+          data={{ ...sampleData, repeated_calls: loopRows }}
+          initialSubTab="loops"
+          initialLoopScope="all"
+        />
+      </ViewContext.Provider>,
+    );
+    expect(allLoopsHtml).toContain("sess-benign-poll");
+    expect(allLoopsHtml).toContain(
+      'href="/session?harness=claude-code&amp;session=sess-benign-poll&amp;tab=calls&amp;from=tools"',
+    );
+
+    const zeroFailingHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <ToolsLookupSection
+          data={{ ...sampleData, repeated_calls: [loopRows[0]!] }}
+          initialSubTab="loops"
+        />
+      </ViewContext.Provider>,
+    );
+    expect(zeroFailingHtml).toContain(
+      "No failing loops in the selected range — showing all 1 loops (incl. 0-failed).",
+    );
+    expect(zeroFailingHtml).toContain("sess-benign-poll");
+  });
+
+  test("Recurring signatures renders Expand/Collapse toggle, Copy button, smart session links, and supports initial query filter", () => {
+    const longSig =
+      "ModuleNotFoundError: No module named 'pydantic_settings' while importing app.config.loader";
+    const sigData: Record<string, Row[]> = {
+      ...sampleData,
+      signatures: [
+        {
+          harness: "oh-my-pi",
+          tool: "bash",
+          error_category: "env_missing",
+          signature: longSig,
+          occurrences: 14,
+          tasks: 6,
+          sessions: 4,
+          example_session: "f7507d2a-380a-404d-8774-35dd21fdba3a",
+          total_rows: 2,
+        },
+        {
+          harness: "claude-code",
+          tool: "read",
+          error_category: "path_not_found",
+          signature: "file does not exist",
+          occurrences: 5,
+          tasks: 3,
+          sessions: 2,
+          example_session: "11111111-2222-3333-4444-555555555555",
+          total_rows: 2,
+        },
+      ],
+    };
+
+    const collapsedHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <ToolsLookupSection data={sigData} initialSubTab="signatures" />
+      </ViewContext.Provider>,
+    );
+    expect(collapsedHtml).toContain("tools-sig-cell");
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).toContain(">Expand<");
+    expect(collapsedHtml).toContain('aria-label="Copy full signature"');
+    expect(collapsedHtml).toContain(
+      'href="/session?harness=oh-my-pi&amp;session=f7507d2a-380a-404d-8774-35dd21fdba3a&amp;tab=calls&amp;from=tools&amp;outcome=failed"',
+    );
+
+    const expandedHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <ToolsLookupSection
+          data={sigData}
+          initialSubTab="signatures"
+          initialExpandedSignatures={["oh-my-pi-bash-0"]}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(expandedHtml).toContain('aria-expanded="true"');
+    expect(expandedHtml).toContain(">Collapse<");
+    expect(expandedHtml).toContain("tools-sig-text is-expanded");
+
+    expect(readInitialLookupQuery(undefined, "?tab=lookup&q=bash")).toBe(
+      "bash",
+    );
+    const filteredHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <ToolsLookupSection
+          data={sigData}
+          initialSubTab="signatures"
+          initialQuery="bash"
+        />
+      </ViewContext.Provider>,
+    );
+    expect(filteredHtml).toContain("pydantic_settings");
+    expect(filteredHtml).not.toContain("file does not exist");
+  });
+
+  test("McpPanel renders lens toggle and search input, and tool drawers link to Recurring signatures", () => {
+    const rankingData: Record<string, Row[]> = {
+      ...sampleData,
+      by_mcp_tool: [
+        {
+          harness: "claude-code",
+          mcp_server_name: "github",
+          top_tool: "mcp__github__get_issue",
+          calls: 80,
+          explicit: 80,
+          failed: 12,
+          failure_rate: 15.0,
+          failed_tasks: 5,
+          p95_duration_ms: 920,
+          distinct_tools: 3,
+          tool_breakdown: "get_issue (10), list_prs (2)",
+        },
+      ],
+      mcp_connections: [],
+    };
+    expect(buildSignaturesHref(ctx.viewHref, filters, "edit")).toBe(
+      "/tools?tab=lookup&q=edit",
+    );
+
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <ToolsRankingSection
+          data={rankingData}
+          initialMcpLens="rate"
+          initialExpandedKeys={[
+            "oh-my-pi--edit",
+            "claude-code-github-mcp__github__get_issue",
+          ]}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain(
+      'aria-label="Filter MCP servers by name or harness"',
+    );
+    expect(html).toContain("By failed calls");
+    expect(html).toContain("By failure rate");
+    expect(html).toContain("Failure rate (0–");
+    expect(html).toContain("View signatures →");
+    expect(html).toContain('href="/tools?tab=lookup&amp;q=edit"');
+    expect(html).toContain('href="/tools?tab=lookup&amp;q=github"');
+  });
+
+  test("Daily trajectories renders window-matched unfiltered tool calls in ChartScopeBadge", () => {
+    const scopedData: Record<string, Row[]> = {
+      ...sampleData,
+      trend: [
+        {
+          ...sampleData["trend"]![0],
+          unfiltered_tool_calls: 120_000,
+        },
+      ],
+      daily: [
+        {
+          day: "2026-12-09",
+          tasks: 120,
+          tool_calls: 4000,
+          explicit_outcome_calls: 3900,
+          failed_tool_calls: 78,
+          env_failure_calls: 20,
+          failure_rate: 2.0,
+          env_failure_rate: 0.5,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={ctx}>
+        <Tools data={scopedData} initialTab="daily" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("3,900 of 120K tool calls");
   });
 });

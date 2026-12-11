@@ -51,7 +51,7 @@ const BUCKET_GUIDE = (
   <ul className="popover-bullets">
     <li>
       <strong>Part-to-whole ring:</strong> slices show 100% of selected token
-      spend across project buckets; the top {BUCKET_SWATCHES.length} projects
+      volume across project buckets; the top {BUCKET_SWATCHES.length} projects
       display in distinct colours with remaining projects grouped into one
       neutral grey Other slice.
     </li>
@@ -76,7 +76,7 @@ const CLASS_GUIDE = (
   <ul className="popover-bullets">
     <li>
       <strong>Unified 0–100% share axis:</strong> calibrated bars compare how
-      selected token spend divides across bucket classes on the same 0–100%
+      selected token volume divides across bucket classes on the same 0–100%
       scale used for service tiers.
     </li>
     <li>
@@ -193,7 +193,7 @@ function BucketDonut({
     : undefined;
   const centerTop = active ? fmtTokens(active.tokens) : fmtTokens(totalTokens);
   const centerLabel = active ? active.label : plural(projectCount, "project");
-  const centerShare = active ? fmtPct(active.sharePct) : "100% of spend";
+  const centerShare = active ? fmtPct(active.sharePct) : "100% of volume";
 
   return (
     <div className="cost-donut-rail">
@@ -522,7 +522,7 @@ function ProjectBucketsPanel({ rows }: { rows: Row[] }) {
 
   return (
     <Panel
-      title="Token spend by project bucket"
+      title="Token volume by project bucket"
       titleTip="Share of total tokens (input + output) across project buckets in scope, with subagent share and structural clean-task efficiency."
       source="by_bucket"
       signals={["cost.trace_spend", "cost.errored_spend"]}
@@ -546,7 +546,7 @@ function ProjectBucketsPanel({ rows }: { rows: Row[] }) {
     >
       {items.length === 0 ? (
         <p className="empty">
-          No project bucket token spend in the selected range.
+          No project bucket token volume in the selected range.
         </p>
       ) : (
         <>
@@ -578,7 +578,7 @@ function ProjectBucketsPanel({ rows }: { rows: Row[] }) {
             <div
               className="aa-drag-table"
               role="table"
-              aria-label="Project bucket token spend"
+              aria-label="Project bucket token volume"
             >
               <div className="cost-bucket-head" role="row">
                 <div role="columnheader" aria-label="Expand" />
@@ -705,7 +705,7 @@ function BucketClassesPanel({ rows }: { rows: Row[] }) {
 
   return (
     <Panel
-      title="Token spend by bucket class"
+      title="Token volume by bucket class"
       titleTip="Rollup token share across bucket classes on a unified 0–100% scale, paired with subagent share and average tokens per root task."
       source="by_class"
       signals={["cost.trace_spend", "cost.errored_spend"]}
@@ -730,14 +730,14 @@ function BucketClassesPanel({ rows }: { rows: Row[] }) {
     >
       {items.length === 0 ? (
         <p className="empty">
-          No bucket-class token spend in the selected range.
+          No bucket-class token volume in the selected range.
         </p>
       ) : (
         <div className="cost-comp-block">
           <div
             className="aa-drag-table"
             role="table"
-            aria-label="Bucket class token spend"
+            aria-label="Bucket class token volume"
           >
             <div className="cost-class-head" role="row">
               <div role="columnheader" aria-label="Expand" />
@@ -927,7 +927,7 @@ function ServiceTiersPanel({ rows }: { rows: Row[] }) {
 
   return (
     <Panel
-      title="Token spend by service tier"
+      title="Token volume by service tier"
       titleTip="Provider service tier token share (0–100% unified scale), root task count, prompt cache hit rate, and cache TTL write breakdown."
       source="by_tier_ttl"
       signals={["cost.trace_spend"]}
@@ -952,14 +952,14 @@ function ServiceTiersPanel({ rows }: { rows: Row[] }) {
     >
       {items.length === 0 ? (
         <p className="empty">
-          No service-tier token spend rows in the selected range.
+          No service-tier token volume rows in the selected range.
         </p>
       ) : (
         <div className="cost-comp-block">
           <div
             className="aa-drag-table"
             role="table"
-            aria-label="Service tier token spend"
+            aria-label="Service tier token volume"
           >
             <div className="cost-tier-head" role="row">
               <div role="columnheader" aria-label="Expand" />

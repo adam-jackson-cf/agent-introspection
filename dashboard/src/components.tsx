@@ -1301,23 +1301,39 @@ export function HarnessName({ value }: { value: unknown }) {
   );
 }
 
+const formatTurnParam = (turn: number | undefined): string | undefined =>
+  turn !== undefined && Number.isInteger(turn) && turn >= 1
+    ? String(turn)
+    : undefined;
+
 export function SessionLink({
   harness,
   session,
   tab,
+  turn,
+  from,
+  outcome,
   showCopy = false,
   children,
 }: {
   harness: unknown;
   session: unknown;
   tab?: string | undefined;
+  turn?: number | undefined;
+  from?: ViewId | undefined;
+  outcome?: string | undefined;
   showCopy?: boolean;
   children?: ReactNode;
 }) {
   const { sessionHref, navigate, filters } = useView();
   const id = String(session ?? "");
   if (id === "") return <span>—</span>;
-  const href = appendExtraQuery(sessionHref(String(harness), id), { tab });
+  const href = appendExtraQuery(sessionHref(String(harness), id), {
+    tab,
+    turn: formatTurnParam(turn),
+    from,
+    outcome,
+  });
   return (
     <span className="session-link-wrap" data-kind="id">
       <a
@@ -1354,11 +1370,15 @@ function appendExtraQuery(
       typeof entry[1] === "string" && entry[1] !== "",
   );
   if (entries.length === 0) return href;
-  const sep = href.includes("?") ? "&" : "?";
-  const qs = entries
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-    .join("&");
-  return `${href}${sep}${qs}`;
+  const [baseWithQuery = "", hash = ""] = href.split("#", 2);
+  const [path = "", existing = ""] = baseWithQuery.split("?", 2);
+  const params = new URLSearchParams(existing);
+  for (const [k, v] of entries) {
+    params.set(k, v);
+  }
+  const qs = params.toString();
+  const suffix = hash ? `#${hash}` : "";
+  return qs ? `${path}?${qs}${suffix}` : `${path}${suffix}`;
 }
 
 export function ViewLink({

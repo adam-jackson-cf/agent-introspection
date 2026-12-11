@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
-import type { Row } from "../contracts";
+import type { Row, ViewId } from "../contracts";
 import {
   HarnessName,
   HoverTip,
@@ -30,12 +30,39 @@ import {
 import { SortTh } from "./tools-sort";
 
 export type LookupSubTab = "signatures" | "loops" | "hosts";
+export type LoopScope = "failed_only" | "all";
 const LOOKUP_SUBTABS: readonly LookupSubTab[] = [
   "signatures",
   "loops",
   "hosts",
 ];
 const PAGE_LIMIT = 10;
+
+export function readInitialLookupQuery(
+  override?: string,
+  search?: string,
+): string {
+  if (override !== undefined) return override;
+  const rawSearch =
+    search !== undefined
+      ? search
+      : typeof window !== "undefined"
+        ? window.location.search
+        : "";
+  return (new URLSearchParams(rawSearch).get("q") ?? "").trim();
+}
+
+function syncLookupQueryUrl(query: string) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  const trimmed = query.trim();
+  if (trimmed === "") {
+    url.searchParams.delete("q");
+  } else {
+    url.searchParams.set("q", trimmed);
+  }
+  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
 
 type SigSortKey =
   | "harness"
@@ -99,16 +126,84 @@ function displayHostName(raw: unknown): string {
 function SessionCell({
   harness,
   session,
+  tab,
+  from,
+  outcome,
 }: {
   harness: unknown;
   session: unknown;
+  tab?: string | undefined;
+  from?: ViewId | undefined;
+  outcome?: string | undefined;
 }) {
   const id = String(session ?? "").trim();
   if (!id) return null;
   return (
-    <SessionLink harness={harness} session={id} showCopy>
+    <SessionLink
+      harness={harness}
+      session={id}
+      tab={tab}
+      from={from}
+      outcome={outcome}
+      showCopy
+    >
       {`Session ${shortUuid7(id)}`}
     </SessionLink>
+  );
+}
+
+function CopySignatureButton({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="copy-id"
+      aria-label="Copy full signature"
+      onClick={(event) => {
+        event.stopPropagation();
+        navigator.clipboard?.writeText(value).catch(() => undefined);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+function SignatureCell({
+  signature,
+  expanded,
+  onToggle,
+}: {
+  signature: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  if (!signature) return null;
+  return (
+    <div className="tools-sig-cell">
+      <span
+        className={expanded ? "tools-sig-text is-expanded" : "tools-sig-text"}
+        title={expanded ? undefined : signature}
+      >
+        {signature}
+      </span>
+      <span className="tools-sig-actions">
+        <button
+          type="button"
+          className="tools-sig-btn"
+          aria-expanded={expanded}
+          aria-label={
+            expanded ? "Collapse full signature" : "Expand full signature"
+          }
+          onClick={onToggle}
+        >
+          {expanded ? "Collapse" : "Expand"}
+        </button>
+        <CopySignatureButton value={signature} />
+      </span>
+    </div>
   );
 }
 
@@ -159,13 +254,31 @@ function compareSig(a: SigItem, b: SigItem, key: SigSortKey): number {
   return a[key] - b[key];
 }
 
-function SignaturesTable({ rows, showAll }: { rows: Row[]; showAll: boolean }) {
+function SignaturesTable({
+  rows,
+  showAll,
+  initialExpandedKeys = [],
+}: {
+  rows: Row[];
+  showAll: boolean;
+  initialExpandedKeys?: readonly string[] | undefined;
+}) {
   const [sort, setSort] = useState<{ key: SigSortKey; dir: SortDir }>({
     key: "occurrences",
     dir: "desc",
   });
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
+    () => new Set(initialExpandedKeys),
+  );
   const onSort = (key: SigSortKey, defaultDir: SortDir = "desc") =>
     setSort((cur) => nextSortState(cur, key, defaultDir));
+  const toggleSignature = (key: string) =>
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const factor = sort.dir === "desc" ? -1 : 1;
   const sorted = rows
     .map(toSigItem)
@@ -260,10 +373,12 @@ function SignaturesTable({ rows, showAll }: { rows: Row[]; showAll: boolean }) {
                   <span>{item.catLabel}</span>
                 </span>
               </td>
-              <td>
-                <span className="tools-cell-trunc" title={item.signature}>
-                  {item.signature}
-                </span>
+              <td className="tools-sig-td">
+                <SignatureCell
+                  signature={item.signature}
+                  expanded={expandedKeys.has(item.key)}
+                  onToggle={() => toggleSignature(item.key)}
+                />
               </td>
               <td className="tools-num">{fmtCount(item.occurrences)}</td>
               <td className="tools-num">{fmtCount(item.tasks)}</td>
@@ -272,6 +387,9 @@ function SignaturesTable({ rows, showAll }: { rows: Row[]; showAll: boolean }) {
                 <SessionCell
                   harness={item.harness}
                   session={item.exampleSession}
+                  tab="calls"
+                  from="tools"
+                  outcome="failed"
                 />
               </td>
             </tr>
@@ -317,6 +435,24 @@ function toLoopItem(row: Row, idx: number): LoopItem {
   };
 }
 
+export function resolveLoopScope(
+  rows: Row[],
+  requested: LoopScope,
+): {
+  effectiveScope: LoopScope;
+  failingCount: number;
+  scopedRows: Row[];
+} {
+  const failing = rows.filter((row) => num(row["failed"]) > 0);
+  const failingCount = failing.length;
+  const effectiveScope: LoopScope = failingCount > 0 ? requested : "all";
+  return {
+    effectiveScope,
+    failingCount,
+    scopedRows: effectiveScope === "failed_only" ? failing : rows,
+  };
+}
+
 function compareLoop(a: LoopItem, b: LoopItem, key: LoopSortKey): number {
   if (key === "harness") return a.harnessLabel.localeCompare(b.harnessLabel);
   if (key === "exampleSession") {
@@ -327,20 +463,40 @@ function compareLoop(a: LoopItem, b: LoopItem, key: LoopSortKey): number {
   if (key === "startedRaw") return a.startedRaw.localeCompare(b.startedRaw);
   const diff = a[key] - b[key];
   if (diff !== 0) return diff;
-  return a.attempts - b.attempts || a.failed - b.failed;
+  return (
+    a.failed - b.failed ||
+    a.longestRun - b.longestRun ||
+    a.attempts - b.attempts
+  );
 }
 
-function LoopsTable({ rows, showAll }: { rows: Row[]; showAll: boolean }) {
+export function sortLoopRows(
+  rows: Row[],
+  sort: { key: LoopSortKey; dir: SortDir } = { key: "failed", dir: "desc" },
+): LoopItem[] {
+  const factor = sort.dir === "desc" ? -1 : 1;
+  return rows
+    .map(toLoopItem)
+    .toSorted((a, b) => compareLoop(a, b, sort.key) * factor);
+}
+
+function LoopsTable({
+  rows,
+  showAll,
+  fallbackNote,
+}: {
+  rows: Row[];
+  showAll: boolean;
+  fallbackNote?: string | undefined;
+}) {
   const [sort, setSort] = useState<{ key: LoopSortKey; dir: SortDir }>({
-    key: "longestRun",
+    key: "failed",
     dir: "desc",
   });
   const onSort = (key: LoopSortKey, defaultDir: SortDir = "desc") =>
     setSort((cur) => nextSortState(cur, key, defaultDir));
-  const factor = sort.dir === "desc" ? -1 : 1;
-  const items = rows.map(toLoopItem);
-  const hasCommand = items.some((item) => item.command !== "");
-  const sorted = items.toSorted((a, b) => compareLoop(a, b, sort.key) * factor);
+  const sorted = sortLoopRows(rows, sort);
+  const hasCommand = sorted.some((item) => item.command !== "");
   const visible = showAll ? sorted : sorted.slice(0, PAGE_LIMIT);
 
   if (visible.length === 0) {
@@ -353,104 +509,114 @@ function LoopsTable({ rows, showAll }: { rows: Row[]; showAll: boolean }) {
   }
 
   return (
-    <div className="tools-table-wrap">
-      <table className="tools-lookup-table" aria-label="Repeated call loops">
-        <thead>
-          <tr>
-            <SortTh
-              label="Harness"
-              colKey="harness"
-              sort={sort}
-              onSort={onSort}
-              defaultDir="asc"
-            />
-            <SortTh
-              label="Session"
-              colKey="exampleSession"
-              sort={sort}
-              onSort={onSort}
-              defaultDir="asc"
-            />
-            <SortTh
-              label="Tool"
-              colKey="tool"
-              sort={sort}
-              onSort={onSort}
-              defaultDir="asc"
-            />
-            {hasCommand && (
+    <>
+      {fallbackNote && (
+        <p className="tools-loop-fallback-note" role="status">
+          {fallbackNote}
+        </p>
+      )}
+      <div className="tools-table-wrap">
+        <table className="tools-lookup-table" aria-label="Repeated call loops">
+          <thead>
+            <tr>
               <SortTh
-                label="Command"
-                colKey="command"
+                label="Harness"
+                colKey="harness"
                 sort={sort}
                 onSort={onSort}
                 defaultDir="asc"
               />
-            )}
-            <SortTh
-              label="Attempts"
-              colKey="attempts"
-              sort={sort}
-              onSort={onSort}
-              align="right"
-              tip="Total invocations of this repeated tool pattern inside the task, including non-consecutive retries."
-            />
-            <SortTh
-              label="Longest run"
-              colKey="longestRun"
-              sort={sort}
-              onSort={onSort}
-              align="right"
-              tip="Longest consecutive streak of identical tool calls (≥ 2); loops can occur even with 0 failed calls."
-            />
-            <SortTh
-              label="Failed"
-              colKey="failed"
-              sort={sort}
-              onSort={onSort}
-              align="right"
-            />
-            <SortTh
-              label="Started (UTC)"
-              colKey="startedRaw"
-              sort={sort}
-              onSort={onSort}
-            />
-          </tr>
-        </thead>
-        <tbody>
-          {visible.map((item) => (
-            <tr key={item.key}>
-              <td>
-                <HarnessName value={item.harness} />
-              </td>
-              <td>
-                <SessionCell
-                  harness={item.harness}
-                  session={item.exampleSession}
-                />
-              </td>
-              <td title={item.rawTool}>{item.toolLabel}</td>
+              <SortTh
+                label="Session"
+                colKey="exampleSession"
+                sort={sort}
+                onSort={onSort}
+                defaultDir="asc"
+              />
+              <SortTh
+                label="Tool"
+                colKey="tool"
+                sort={sort}
+                onSort={onSort}
+                defaultDir="asc"
+              />
               {hasCommand && (
-                <td>
-                  {item.command ? (
-                    <span className="tools-cell-trunc" title={item.command}>
-                      {item.command}
-                    </span>
-                  ) : (
-                    ""
-                  )}
-                </td>
+                <SortTh
+                  label="Command"
+                  colKey="command"
+                  sort={sort}
+                  onSort={onSort}
+                  defaultDir="asc"
+                />
               )}
-              <td className="tools-num">{fmtCount(item.attempts)}</td>
-              <td className="tools-num">{fmtCount(item.longestRun)}</td>
-              <td className="tools-num">{fmtCount(item.failed)}</td>
-              <td>{item.startedText}</td>
+              <SortTh
+                label="Attempts"
+                colKey="attempts"
+                sort={sort}
+                onSort={onSort}
+                align="right"
+                tip="Total invocations of this repeated tool pattern inside the task, including non-consecutive retries."
+              />
+              <SortTh
+                label="Longest run"
+                colKey="longestRun"
+                sort={sort}
+                onSort={onSort}
+                align="right"
+                tip="Longest consecutive streak of identical tool calls (≥ 2); loops can occur even with 0 failed calls."
+              />
+              <SortTh
+                label="Failed"
+                colKey="failed"
+                sort={sort}
+                onSort={onSort}
+                align="right"
+              />
+              <SortTh
+                label="Started (UTC)"
+                colKey="startedRaw"
+                sort={sort}
+                onSort={onSort}
+              />
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {visible.map((item) => (
+              <tr key={item.key}>
+                <td>
+                  <HarnessName value={item.harness} />
+                </td>
+                <td>
+                  <SessionCell
+                    harness={item.harness}
+                    session={item.exampleSession}
+                    tab="calls"
+                    from="tools"
+                    outcome={item.failed > 0 ? "failed" : undefined}
+                  />
+                </td>
+                <td title={item.rawTool}>{item.toolLabel}</td>
+                {hasCommand && (
+                  <td>
+                    {item.command ? (
+                      <span className="tools-cell-trunc" title={item.command}>
+                        {item.command}
+                      </span>
+                    ) : (
+                      ""
+                    )}
+                  </td>
+                )}
+                <td className="tools-num">{fmtCount(item.attempts)}</td>
+                <td className="tools-num">{fmtCount(item.longestRun)}</td>
+                <td className="tools-num">{fmtCount(item.failed)}</td>
+                <td>{item.startedText}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -858,24 +1024,73 @@ function HostSelectFilter({
   );
 }
 
+function LoopScopeToggle({
+  scope,
+  onSelect,
+}: {
+  scope: LoopScope;
+  onSelect: (next: LoopScope) => void;
+}) {
+  return (
+    <div
+      className="aa-segmented tools-panel-lens"
+      role="group"
+      aria-label="Repeated call loop filter"
+    >
+      <button
+        type="button"
+        className={scope === "failed_only" ? "aa-seg-btn active" : "aa-seg-btn"}
+        aria-pressed={scope === "failed_only"}
+        onClick={() => onSelect("failed_only")}
+      >
+        Failed loops only
+      </button>
+      <button
+        type="button"
+        className={scope === "all" ? "aa-seg-btn active" : "aa-seg-btn"}
+        aria-pressed={scope === "all"}
+        onClick={() => onSelect("all")}
+      >
+        All loops (incl. 0-failed)
+      </button>
+    </div>
+  );
+}
+
 function ActiveLookupTable({
   subTab,
   filteredSigs,
   filteredLoops,
   filteredHosts,
   showAll,
+  loopFallbackNote,
+  initialExpandedSignatures,
 }: {
   subTab: LookupSubTab;
   filteredSigs: Row[];
   filteredLoops: Row[];
   filteredHosts: Row[];
   showAll: boolean;
+  loopFallbackNote?: string | undefined;
+  initialExpandedSignatures?: readonly string[] | undefined;
 }) {
   if (subTab === "signatures") {
-    return <SignaturesTable rows={filteredSigs} showAll={showAll} />;
+    return (
+      <SignaturesTable
+        rows={filteredSigs}
+        showAll={showAll}
+        initialExpandedKeys={initialExpandedSignatures}
+      />
+    );
   }
   if (subTab === "loops") {
-    return <LoopsTable rows={filteredLoops} showAll={showAll} />;
+    return (
+      <LoopsTable
+        rows={filteredLoops}
+        showAll={showAll}
+        fallbackNote={loopFallbackNote}
+      />
+    );
   }
   return <HostsTable rows={filteredHosts} showAll={showAll} />;
 }
@@ -915,44 +1130,38 @@ function LookupFooterBar({
   );
 }
 
-export function ToolsLookupSection({
-  data,
-  initialSubTab = "signatures",
-}: {
+function buildLookupState(args: {
   data: Record<string, Row[]>;
-  initialSubTab?: LookupSubTab | undefined;
+  subTab: LookupSubTab;
+  query: string;
+  hostFilter: string;
+  loopScope: LoopScope;
 }) {
-  const [subTab, setSubTab] = useState<LookupSubTab>(initialSubTab);
-  const [query, setQuery] = useState("");
-  const [hostFilter, setHostFilter] = useState("");
-  const [showAll, setShowAll] = useState(false);
-
+  const { data, subTab, query, hostFilter, loopScope } = args;
   const signatures = data["signatures"] ?? [];
   const repeated = data["repeated_calls"] ?? [];
   const envByHost = data["env_by_host"] ?? [];
-
   const sigTotal = totalRowsOf(signatures);
   const repTotal = totalRowsOf(repeated);
   const hostTotal = totalRowsOf(envByHost);
-  const hostOptions = distinctHosts(envByHost);
-
+  const loopView = resolveLoopScope(repeated, loopScope);
+  const loopFallbackNote =
+    repeated.length > 0 && loopView.failingCount === 0
+      ? `No failing loops in the selected range — showing all ${fmtCount(repeated.length)} loops (incl. 0-failed).`
+      : undefined;
   const filteredSigs = filterLookupRows(signatures, query, [
     "harness",
     "tool",
     "error_category",
     "signature",
   ]);
-  const filteredLoops = filterLookupRows(repeated, query, [
+  const filteredLoops = filterLookupRows(loopView.scopedRows, query, [
     "harness",
     "tool",
     "command",
     "example_session",
   ]);
   const filteredHosts = filterHostRows(envByHost, hostFilter, query);
-
-  const cfg = SUBTAB_CONFIG[subTab];
-  const hasSearch = query.trim().length > 0 || hostFilter !== "";
-  const effectiveAll = showAll || hasSearch;
   const active = {
     signatures: {
       rows: filteredSigs,
@@ -962,14 +1171,117 @@ export function ToolsLookupSection({
     loops: { rows: filteredLoops, loaded: repeated.length, total: repTotal },
     hosts: { rows: filteredHosts, loaded: envByHost.length, total: hostTotal },
   }[subTab];
+  return {
+    sigTotal,
+    repTotal,
+    hostOptions: distinctHosts(envByHost),
+    effectiveLoopScope: loopView.effectiveScope,
+    failingLoopCount: loopView.failingCount,
+    loopFallbackNote,
+    filteredSigs,
+    filteredLoops,
+    filteredHosts,
+    active,
+  };
+}
+
+function LookupToolbarControls({
+  subTab,
+  failingLoopCount,
+  effectiveLoopScope,
+  onLoopScopeChange,
+  hostOptions,
+  hostFilter,
+  onHostFilterChange,
+  query,
+  onQueryChange,
+  ariaLabel,
+  placeholder,
+}: {
+  subTab: LookupSubTab;
+  failingLoopCount: number;
+  effectiveLoopScope: LoopScope;
+  onLoopScopeChange: (next: LoopScope) => void;
+  hostOptions: { key: string; label: string }[];
+  hostFilter: string;
+  onHostFilterChange: (next: string) => void;
+  query: string;
+  onQueryChange: (next: string) => void;
+  ariaLabel: string;
+  placeholder: string;
+}) {
+  return (
+    <div className="tools-toolbar-right">
+      {subTab === "loops" && failingLoopCount > 0 && (
+        <LoopScopeToggle
+          scope={effectiveLoopScope}
+          onSelect={onLoopScopeChange}
+        />
+      )}
+      {subTab === "hosts" && (
+        <HostSelectFilter
+          options={hostOptions}
+          value={hostFilter}
+          onChange={onHostFilterChange}
+        />
+      )}
+      <input
+        type="search"
+        className="tools-search-input"
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        value={query}
+        onChange={(event) => onQueryChange(event.target.value)}
+      />
+    </div>
+  );
+}
+
+export function ToolsLookupSection({
+  data,
+  initialSubTab = "signatures",
+  initialLoopScope = "failed_only",
+  initialQuery,
+  initialExpandedSignatures,
+}: {
+  data: Record<string, Row[]>;
+  initialSubTab?: LookupSubTab | undefined;
+  initialLoopScope?: LoopScope | undefined;
+  initialQuery?: string | undefined;
+  initialExpandedSignatures?: readonly string[] | undefined;
+}) {
+  const [subTab, setSubTab] = useState<LookupSubTab>(initialSubTab);
+  const [query, setQuery] = useState(() =>
+    readInitialLookupQuery(initialQuery),
+  );
+  const [hostFilter, setHostFilter] = useState("");
+  const [loopScope, setLoopScope] = useState<LoopScope>(initialLoopScope);
+  const [showAll, setShowAll] = useState(false);
+
+  const state = buildLookupState({
+    data,
+    subTab,
+    query,
+    hostFilter,
+    loopScope,
+  });
+  const cfg = SUBTAB_CONFIG[subTab];
+  const hasSearch = query.trim().length > 0 || hostFilter !== "";
+  const effectiveAll = showAll || hasSearch;
   const shownCount = effectiveAll
-    ? active.rows.length
-    : Math.min(PAGE_LIMIT, active.rows.length);
+    ? state.active.rows.length
+    : Math.min(PAGE_LIMIT, state.active.rows.length);
+
+  const updateQuery = (next: string) => {
+    setQuery(next);
+    syncLookupQueryUrl(next);
+  };
 
   const switchSubTab = (next: LookupSubTab) => {
     setSubTab(next);
-    setQuery("");
+    updateQuery("");
     setHostFilter("");
+    setLoopScope("failed_only");
     setShowAll(false);
   };
 
@@ -990,12 +1302,12 @@ export function ToolsLookupSection({
             <li>
               <strong>Recurring signatures:</strong> normalized failure messages
               grouped by harness, tool, and signature hash (top 30 loaded of{" "}
-              {fmtCount(sigTotal)}).
+              {fmtCount(state.sigTotal)}).
             </li>
             <li>
               <strong>Repeated call loops:</strong> identical consecutive tool
               calls (longest run ≥ 2) within a single task, excluding polling
-              waits (top 25 loaded of {fmtCount(repTotal)}).
+              waits (top 25 loaded of {fmtCount(state.repTotal)}).
             </li>
             <li>
               <strong>Workspace environments:</strong> host × project rows with
@@ -1008,40 +1320,38 @@ export function ToolsLookupSection({
         <div className="aa-drag-block">
           <div className="tools-panel-toolbar">
             <LookupSubTabs active={subTab} onSelect={switchSubTab} />
-            <div className="tools-toolbar-right">
-              {subTab === "hosts" && (
-                <HostSelectFilter
-                  options={hostOptions}
-                  value={hostFilter}
-                  onChange={setHostFilter}
-                />
-              )}
-              <input
-                type="search"
-                className="tools-search-input"
-                aria-label={cfg.ariaLabel}
-                placeholder={cfg.placeholder}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
+            <LookupToolbarControls
+              subTab={subTab}
+              failingLoopCount={state.failingLoopCount}
+              effectiveLoopScope={state.effectiveLoopScope}
+              onLoopScopeChange={setLoopScope}
+              hostOptions={state.hostOptions}
+              hostFilter={hostFilter}
+              onHostFilterChange={setHostFilter}
+              query={query}
+              onQueryChange={updateQuery}
+              ariaLabel={cfg.ariaLabel}
+              placeholder={cfg.placeholder}
+            />
           </div>
 
           <ActiveLookupTable
             subTab={subTab}
-            filteredSigs={filteredSigs}
-            filteredLoops={filteredLoops}
-            filteredHosts={filteredHosts}
+            filteredSigs={state.filteredSigs}
+            filteredLoops={state.filteredLoops}
+            filteredHosts={state.filteredHosts}
             showAll={effectiveAll}
+            loopFallbackNote={state.loopFallbackNote}
+            initialExpandedSignatures={initialExpandedSignatures}
           />
 
           <LookupFooterBar
             subTab={subTab}
             shown={shownCount}
-            filtered={active.rows.length}
-            loaded={active.loaded}
-            total={active.total}
-            canToggle={!hasSearch && active.rows.length > PAGE_LIMIT}
+            filtered={state.active.rows.length}
+            loaded={state.active.loaded}
+            total={state.active.total}
+            canToggle={!hasSearch && state.active.rows.length > PAGE_LIMIT}
             showAll={showAll}
             onToggle={() => setShowAll((prev) => !prev)}
           />

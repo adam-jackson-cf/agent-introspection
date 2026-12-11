@@ -284,6 +284,12 @@ export function summarizeSpools(data: PipelineData): SpoolSummaryInfo {
   };
 }
 
+const EXCLUDED_COVERAGE_STATES = new Set([
+  "not applicable",
+  "not in use",
+  "not emitted",
+]);
+
 export function buildCoverageByHarness(
   selected: readonly Harness[],
   coverageRows: Row[],
@@ -297,7 +303,7 @@ export function buildCoverageByHarness(
     let noEvents = 0;
     for (const row of rows) {
       const state = String(row["state"] ?? "");
-      if (state !== "not applicable" && state !== "not in use") applicable += 1;
+      if (!EXCLUDED_COVERAGE_STATES.has(state)) applicable += 1;
       if (state === "healthy") healthy += 1;
       if (UNEXPLAINED_COVERAGE_STATES.has(state)) unexplained += 1;
       if (state === "no events" || state === "idle") noEvents += 1;

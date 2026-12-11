@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import type { Row } from "../contracts";
+import { DEFAULT_BUCKET_CLASS, type Filters, type Row } from "../contracts";
 import {
   failedSources,
   HarnessName,
@@ -15,10 +15,12 @@ import {
   useView,
 } from "../components";
 import {
+  allRow,
   bucketClassLabel,
   fmtCount,
   fmtMs,
   fmtPct,
+  fmtSeconds,
   humanLabel,
   maybe,
   num,
@@ -36,6 +38,11 @@ export type AuditSubTab =
   | "hooks"
   | "decisions";
 
+type AuditRenderContext = {
+  minRateN: number;
+  totalTaskDurationSec: number;
+};
+
 type AuditColumn = {
   key: string;
   label: string;
@@ -43,7 +50,7 @@ type AuditColumn = {
   wrap?: boolean;
   tip?: ReactNode;
   sortValue?: (row: Row) => string | number;
-  render?: (row: Row, minRateN: number) => ReactNode;
+  render?: (row: Row, ctx: AuditRenderContext) => ReactNode;
 };
 
 type AuditTableSpec = {
@@ -227,6 +234,13 @@ const BYPASS_COLUMNS: AuditColumn[] = [
       <SessionLink
         harness={row["harness"]}
         session={row["session_id"]}
+        tab="calls"
+        from="verification"
+        outcome={
+          String(row["outcome"] ?? "").toLowerCase() === "failed"
+            ? "failed"
+            : undefined
+        }
         showCopy
       />
     ),
@@ -269,7 +283,7 @@ const KIND_COLUMNS: AuditColumn[] = [
     key: "failed_rate",
     label: "Failed rate",
     numeric: true,
-    render: (row, minRateN) => {
+    render: (row, { minRateN }) => {
       const rate = maybe(row["failed_rate"]);
       const explicit = num(row["explicit"]);
       if (rate === null || explicit <= 0) return "";
@@ -304,6 +318,29 @@ const KIND_COLUMNS: AuditColumn[] = [
     render: (row) => fmtMs(maybe(row["p95_ms"])),
   },
   {
+    key: "total_duration_s",
+    label: "Total duration",
+    numeric: true,
+    tip: "Cumulative wall-clock execution time for this verification kind in the selected range.",
+    render: (row) => {
+      const sec = maybe(row["total_duration_s"]);
+      return sec !== null && sec > 0 ? fmtSeconds(sec) : "—";
+    },
+  },
+  {
+    key: "task_time_share_pct",
+    label: "% of task time",
+    numeric: true,
+    tip: "Verification kind total duration divided by total task wall-clock duration in the active scope.",
+    sortValue: (row) => maybe(row["total_duration_s"]) ?? -1,
+    render: (row, { totalTaskDurationSec }) => {
+      const sec = maybe(row["total_duration_s"]);
+      if (sec === null || sec <= 0 || totalTaskDurationSec <= 0) return "—";
+      const pct = Math.min(100, (sec / totalTaskDurationSec) * 100);
+      return fmtPct(pct);
+    },
+  },
+  {
     key: "caught",
     label: "Caught",
     numeric: true,
@@ -330,6 +367,9 @@ const ABANDONED_COLUMNS: AuditColumn[] = [
       <SessionLink
         harness={row["harness"]}
         session={row["session_id"]}
+        tab="calls"
+        from="verification"
+        outcome="failed"
         showCopy
       />
     ),
@@ -460,6 +500,14 @@ function compareAuditRows(
   dir: "asc" | "desc",
 ): number {
   const mult = dir === "asc" ? 1 : -1;
+  if (col.sortValue) {
+    const av = col.sortValue(a);
+    const bv = col.sortValue(b);
+    if (typeof av === "number" && typeof bv === "number") {
+      return (av - bv) * mult;
+    }
+    return String(av).localeCompare(String(bv)) * mult;
+  }
   if (col.numeric) {
     const av = maybe(a[col.key]) ?? -1;
     const bv = maybe(b[col.key]) ?? -1;
@@ -473,9 +521,9 @@ function compareAuditRows(
 function renderAuditCell(
   col: AuditColumn,
   row: Row,
-  minRateN: number,
+  ctx: AuditRenderContext,
 ): ReactNode {
-  if (col.render) return col.render(row, minRateN);
+  if (col.render) return col.render(row, ctx);
   if (col.numeric) return fmtCount(maybe(row[col.key]));
   return orDash(row[col.key]);
 }
@@ -573,7 +621,15 @@ function AuditTableFoot({
   );
 }
 
-function AuditTableBody({ spec, rows }: { spec: AuditTableSpec; rows: Row[] }) {
+function AuditTableBody({
+  spec,
+  rows,
+  totalTaskDurationSec,
+}: {
+  spec: AuditTableSpec;
+  rows: Row[];
+  totalTaskDurationSec: number;
+}) {
   const { minRateN } = useView();
   const [sortKey, setSortKey] = useState(spec.defaultSortKey);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(spec.defaultSortDir);
@@ -590,6 +646,7 @@ function AuditTableBody({ spec, rows }: { spec: AuditTableSpec; rows: Row[] }) {
   );
   const visible = expanded ? sorted : sorted.slice(0, PAGE_LIMIT);
   const lowNote = spec.lowSampleNote?.(visible, minRateN) ?? "";
+  const renderCtx: AuditRenderContext = { minRateN, totalTaskDurationSec };
 
   const toggleSort = (col: AuditColumn) => {
     if (sortKey === col.key) {
@@ -615,7 +672,7 @@ function AuditTableBody({ spec, rows }: { spec: AuditTableSpec; rows: Row[] }) {
               <tr key={`${spec.id}-${idx}`}>
                 {spec.columns.map((col) => (
                   <td key={col.key} className={cellClass(col)}>
-                    {renderAuditCell(col, row, minRateN)}
+                    {renderAuditCell(col, row, renderCtx)}
                   </td>
                 ))}
               </tr>
@@ -638,10 +695,12 @@ function AuditSubTabContent({
   subTab,
   spec,
   rows,
+  totalTaskDurationSec,
 }: {
   subTab: AuditSubTab;
   spec: AuditTableSpec;
   rows: Row[];
+  totalTaskDurationSec: number;
 }) {
   const view = useView();
   const policyMissing =
@@ -652,7 +711,69 @@ function AuditSubTabContent({
   const unavailable = unavailableDataset(view, spec.source);
   if (unavailable)
     return <UnavailableCoverageNotice unavailable={unavailable} />;
-  return <AuditTableBody key={spec.id} spec={spec} rows={rows} />;
+  return (
+    <AuditTableBody
+      key={spec.id}
+      spec={spec}
+      rows={rows}
+      totalTaskDurationSec={totalTaskDurationSec}
+    />
+  );
+}
+
+export function isGuardrailsScopeNarrowed(filters: Filters): boolean {
+  return (
+    filters.bucket_class !== "all" ||
+    !filters.include_unattributed ||
+    Boolean(filters.project_bucket)
+  );
+}
+
+export function describeActiveGuardrailScope(filters: Filters): string {
+  const parts: string[] = [];
+  const cls = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
+  if (filters.project_bucket) {
+    parts.push(`project ${filters.project_bucket}`);
+  } else if (cls !== "all") {
+    parts.push(bucketClassLabel(cls));
+  } else {
+    parts.push("all categories");
+  }
+  if (!filters.include_unattributed) {
+    parts.push("excluding unattributed");
+  }
+  return parts.join(", ");
+}
+
+function GuardrailsComplianceScopeBanner() {
+  const { filters, viewHref, navigate } = useView();
+  if (!isGuardrailsScopeNarrowed(filters)) return null;
+  const scopeLabel = describeActiveGuardrailScope(filters);
+  const expandScope = () => {
+    const next: Filters = {
+      ...filters,
+      bucket_class: "all",
+      include_unattributed: true,
+      project_bucket: undefined,
+    };
+    navigate(viewHref("verification", next), next);
+  };
+  return (
+    <div
+      className="coverage-caveat-strip"
+      role="status"
+      aria-label="Guardrail compliance scope notice"
+    >
+      <span className="coverage-caveat-label">Compliance scope</span>
+      <span>
+        Scope narrowed to {scopeLabel} — unattributed or non-code-gen guardrail
+        events may be hidden.
+      </span>
+      <button type="button" className="verif-more-btn" onClick={expandScope}>
+        Include all categories &amp; unattributed
+      </button>
+    </div>
+  );
 }
 
 export function VerificationGuardrailsSection({
@@ -666,6 +787,9 @@ export function VerificationGuardrailsSection({
   const [subTab, setSubTab] = useState<AuditSubTab>(initialSubTab);
   const spec = SPEC_BY_ID.get(subTab) ?? AUDIT_SPECS[0]!;
   const rows = data[spec.dataKey] ?? [];
+  const totalTaskDurationSec = num(
+    allRow(data["kpi"] ?? [])["duration_seconds"],
+  );
   const showMeta =
     failedSources(view.errors, spec.source).length === 0 &&
     unavailableDataset(view, spec.source) === null &&
@@ -701,6 +825,7 @@ export function VerificationGuardrailsSection({
         chartGuide={AUDIT_GUIDE}
         infoExtra={AUDIT_DATA_NOTE}
       >
+        <GuardrailsComplianceScopeBanner />
         <div className="verif-audit-bar">
           <div
             className="aa-subtabs"
@@ -732,7 +857,12 @@ export function VerificationGuardrailsSection({
             </span>
           )}
         </div>
-        <AuditSubTabContent subTab={subTab} spec={spec} rows={rows} />
+        <AuditSubTabContent
+          subTab={subTab}
+          spec={spec}
+          rows={rows}
+          totalTaskDurationSec={totalTaskDurationSec}
+        />
       </Panel>
     </Section>
   );

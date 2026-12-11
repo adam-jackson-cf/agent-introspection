@@ -5,9 +5,25 @@ from dataclasses import dataclass
 
 _ENV_ASSIGNMENT = r"^[A-Za-z_][A-Za-z0-9_]*="
 _SUBCOMMAND = r"^[a-z][a-z0-9:_.-]*$"
+_VALID_HEAD = r"^(?:[A-Za-z0-9]|_[A-Za-z0-9])[A-Za-z0-9_.+-]*$"
 _SEPARATOR = r"\s*(?:&&|\|\||;|\||\n)\s*"
 _WHITESPACE = r"\s+"
-_SHELL_C = r"(?s)^\s*(?:\S*/)?(?:bash|sh|zsh)\s+-[a-z]*c\s+(.*?)\s*$"
+_WRAPPER_PREFIX_TOKENS = (
+    r"(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|\$\([^()]*\)|\S*)|"
+    r"(?:\S*/)?(?:env|timeout|nice|nohup|time|sudo|caffeinate|command|builtin|exec)|"
+    r"(?:-[uCsSkngafo]|--(?:unset|chdir|signal|kill-after|user|group|adjustment|format|output))\s+\S+|"
+    r"-[A-Za-z0-9_.-]+|[0-9.]+[smhd]?)"
+)
+_SHELL_C_PREFIX = (
+    rf"((?:^|&&|\|\||;|\||\n)\s*)(?:{_WRAPPER_PREFIX_TOKENS}\s+)*"
+    r"(?:\S*/)?(?:bash|sh|zsh)\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+"
+)
+_SHELL_C_DBL = rf'(?s){_SHELL_C_PREFIX}"((?:[^"\\]|\\.)*)"'
+_SHELL_C_SGL = rf"(?s){_SHELL_C_PREFIX}'([^']*)'"
+_SHELL_C = (
+    rf"(?s)^\s*(?:{_WRAPPER_PREFIX_TOKENS}\s+)*"
+    r"(?:\S*/)?(?:bash|sh|zsh)\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+(.*?)\s*$"
+)
 _QUOTES = r"^[\"']|[\"']$"
 _HEREDOC_TAGS = (
     r"EOF|END|EOT|PY|PYTHON|SH|SQL|JSON|MD|TXT|YAML|TOML|HEREDOC|SCRIPT|CODE|MARKER|BODY|MSG"
@@ -18,7 +34,19 @@ _HEREDOC_NAMED = (
     rf"(?:\n[ \t]*(?:{_HEREDOC_TAGS})(?:\r?\n|$)|$)"
 )
 _HEREDOC_TAIL = r"<<-?\s*['\"]?[A-Za-z_][A-Za-z0-9_-]*['\"]?[^\n]*\n[\s\S]*$"
+_QUOTED_HEAD = (
+    r"""((?:^|&&|\|\||;|\||\n)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)"""
+    r"""["']([^"'\s;&|\n()]+)["'](\s|$)"""
+)
 _QUOTED_TEXT = r"'(?:[^']*)'|\"(?:[^\"\\]|\\.)*\""
+_ARITH_SUB = r"\$\(\([^()]*\)\)"
+_CMD_SUB = r"\$\([^()]*\)"
+_CMD_SUB_UNCLOSED = r"\$\([^)]*$"
+_BACKTICK_SUB = r"`[^`]*`"
+_ARRAY_ASSIGN = r"([A-Za-z_][A-Za-z0-9_]*=)\([^()]*\)"
+_GROUP_OPEN = r"^[({\s]+"
+_GROUP_CLOSE = r"[)}\s]+$"
+_COMMAND_LOOKUP_FLAG = r"^-[a-zA-Z]*[vV][a-zA-Z]*$"
 _PYTHON = r"^python[0-9.]*$"
 _DURATION = r"^[0-9.]+[smhd]?$"
 
@@ -26,6 +54,22 @@ MAX_UNWRAPS = 3
 MAX_ENV_FLAG_SKIPS = 8
 MAX_GIT_FLAG_SKIPS = 8
 ENV_VALUE_FLAGS = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
+TIMEOUT_VALUE_FLAGS = ("-k", "--kill-after", "-s", "--signal")
+NICE_VALUE_FLAGS = ("-n", "--adjustment")
+EXEC_VALUE_FLAGS = ("-a",)
+SUDO_VALUE_FLAGS = (
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-C",
+    "--close-from",
+    "-h",
+    "--host",
+    "-p",
+    "--prompt",
+)
+TIME_VALUE_FLAGS = ("-f", "--format", "-o", "--output")
 SKIPPED_HEADS = ("cd", "pushd", "popd", "export", "set", "source")
 SKIPPED_GIT_SUBS = ("add", "stage")
 GIT_VALUE_FLAGS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
@@ -49,7 +93,18 @@ GIT_MUTATING_SUBS = (
 GIT_CHAIN_SUBS = GIT_PRECEDING_SUBS + GIT_MUTATING_SUBS
 SHELLS = ("bash", "sh", "zsh")
 SCRIPT_RUNNERS = ("npm", "pnpm", "yarn", "bun")
-SIMPLE_WRAPPERS = ("uvx", "npx", "bunx", "time", "nohup", "sudo", "caffeinate")
+SIMPLE_WRAPPERS = (
+    "uvx",
+    "npx",
+    "bunx",
+    "time",
+    "nohup",
+    "sudo",
+    "caffeinate",
+    "nice",
+    "builtin",
+    "exec",
+)
 PAIR_WRAPPERS = (
     "uv run",
     "pnpm exec",
@@ -261,6 +316,15 @@ def _strip_flags(tokens: list[str]) -> list[str]:
     return []
 
 
+def _strip_wrapper_flags(tokens: list[str], value_flags: tuple[str, ...] = ()) -> list[str]:
+    rest = tokens
+    for _ in range(MAX_ENV_FLAG_SKIPS):
+        if not rest or not rest[0].startswith("-"):
+            break
+        rest = rest[2:] if rest[0] in value_flags else rest[1:]
+    return rest
+
+
 def _script_skip(tokens: list[str]) -> int:
     for index, token in enumerate(tokens[1:], start=1):
         if not token.startswith("-"):
@@ -268,26 +332,42 @@ def _script_skip(tokens: list[str]) -> int:
     return 0
 
 
-def _wrapper_skip(tokens: list[str]) -> int:
+_WRAPPER_VALUE_FLAGS: dict[str, tuple[str, ...]] = {
+    "nice": NICE_VALUE_FLAGS,
+    "exec": EXEC_VALUE_FLAGS,
+    "sudo": SUDO_VALUE_FLAGS,
+    "time": TIME_VALUE_FLAGS,
+}
+
+
+def _unwrap_once(tokens: list[str]) -> list[str]:
     head, second = _basename(tokens[0]), _at(tokens, 1)
-    if head in SIMPLE_WRAPPERS:
-        return 1
-    if f"{head} {second}" in PAIR_WRAPPERS:
-        return 2
-    if head == "timeout":
-        return 2 if _re(_DURATION).match(second) else 1
-    if _re(_PYTHON).match(head) and second == "-m" and len(tokens) > 2:
-        return 2
-    return _script_skip(tokens) if head in SHELLS else 0
+    rest: list[str] = []
+    if head == "env":
+        rest = _unwrap_env_rest(tokens[1:])
+    elif head == "timeout":
+        after = _strip_wrapper_flags(tokens[1:], TIMEOUT_VALUE_FLAGS)
+        rest = _strip_flags(after[1:]) if after and _re(_DURATION).match(after[0]) else after
+    elif head in SIMPLE_WRAPPERS or (
+        head == "command" and not _re(_COMMAND_LOOKUP_FLAG).match(second)
+    ):
+        rest = _strip_wrapper_flags(tokens[1:], _WRAPPER_VALUE_FLAGS.get(head, ()))
+    elif f"{head} {second}" in PAIR_WRAPPERS or (
+        _re(_PYTHON).match(head) and second == "-m" and len(tokens) > 2
+    ):
+        rest = _strip_flags(tokens[2:])
+    elif head in SHELLS:
+        skip = _script_skip(tokens)
+        rest = _strip_flags(tokens[skip:]) if skip else []
+    return rest if rest else tokens
 
 
 def _unwrap(tokens: list[str]) -> list[str]:
     for _ in range(MAX_UNWRAPS):
-        skip = _wrapper_skip(tokens)
-        rest = _strip_flags(tokens[skip:]) if skip else []
-        if not rest:
+        next_tokens = _unwrap_once(tokens)
+        if next_tokens == tokens:
             break
-        tokens = rest
+        tokens = next_tokens
     return tokens
 
 
@@ -305,39 +385,60 @@ def _strip_git_flags(tokens: list[str]) -> list[str]:
 def _strip_heredocs_and_quotes(text: str) -> str:
     text = _re(_HEREDOC_NAMED).sub("\n", text)
     text = _re(_HEREDOC_TAIL).sub(" ", text)
-    return _re(_QUOTED_TEXT).sub("_", text)
+    text = _re(_QUOTED_HEAD).sub(r"\1\2\3", text)
+    text = _re(_QUOTED_TEXT).sub("_", text)
+    text = _re(_ARITH_SUB).sub("_", text)
+    text = _re(_CMD_SUB).sub("_", text)
+    text = _re(_CMD_SUB).sub("_", text)
+    text = _re(_CMD_SUB_UNCLOSED).sub("_", text)
+    text = _re(_BACKTICK_SUB).sub("_", text)
+    return _re(_ARRAY_ASSIGN).sub(r"\1_", text)
+
+
+def _unwrap_env_rest(rest: list[str]) -> list[str]:
+    env_re = _re(_ENV_ASSIGNMENT)
+    for _ in range(MAX_ENV_FLAG_SKIPS):
+        if not rest:
+            break
+        first = rest[0]
+        if env_re.match(first) or first.startswith("-"):
+            rest = rest[2:] if first in ENV_VALUE_FLAGS else rest[1:]
+        else:
+            break
+    return rest
 
 
 def _unwrap_env(tokens: list[str]) -> list[str]:
     if not tokens or _basename(tokens[0]) != "env":
         return tokens
-    env_re = _re(_ENV_ASSIGNMENT)
-    rest = tokens[1:]
-    for _ in range(MAX_ENV_FLAG_SKIPS):
-        if not rest:
-            break
-        first = rest[0]
-        if env_re.match(first) or first == "exec" or first.startswith("-"):
-            rest = rest[2:] if first in ENV_VALUE_FLAGS else rest[1:]
-        else:
-            break
+    rest = _unwrap_env_rest(tokens[1:])
     return rest if rest else [tokens[0]]
 
 
 def _segments(command: str) -> list[list[str]]:
-    shell = _re(_SHELL_C).match(command)
-    text = _re(_QUOTES).sub("", shell[1]) if shell else command
+    text = _re(_SHELL_C_DBL).sub(r"\1\2", command)
+    text = _re(_SHELL_C_SGL).sub(r"\1\2", text)
+    shell = _re(_SHELL_C).match(text)
+    text = _re(_QUOTES).sub("", shell[1]) if shell else text
     text = _strip_heredocs_and_quotes(text)
+    has_group = "(" in text or "{" in text
     env, whitespace = _re(_ENV_ASSIGNMENT), _re(_WHITESPACE)
+    group_open, group_close, valid_head = (
+        _re(_GROUP_OPEN),
+        _re(_GROUP_CLOSE),
+        _re(_VALID_HEAD),
+    )
     found: list[list[str]] = []
     for piece in _re(_SEPARATOR).split(text):
-        tokens = [token for token in whitespace.split(piece) if token]
-        lead = next(
-            (i for i, t in enumerate(tokens) if not (env.match(t) or t == "exec")),
-            len(tokens),
-        )
+        cleaned = group_open.sub("", piece)
+        if has_group:
+            cleaned = group_close.sub("", cleaned)
+        tokens = [token for token in whitespace.split(cleaned) if token]
+        lead = next((i for i, t in enumerate(tokens) if not env.match(t)), len(tokens))
         if tokens[lead:]:
-            found.append(_strip_git_flags(_unwrap_env(_unwrap(_unwrap_env(tokens[lead:])))))
+            shaped = _strip_git_flags(_unwrap_env(_unwrap(_unwrap_env(tokens[lead:]))))
+            if shaped and valid_head.match(_basename(shaped[0])):
+                found.append(shaped)
     return found
 
 
@@ -428,48 +529,81 @@ def _kind_array() -> str:
 
 
 def _wrapper_step() -> str:
-    script = "arrayFirstIndex(t -> NOT startsWith(t, '-'), arraySlice(acc, 2))"
-    skip = (
+    script = "arrayFirstIndex(xm -> NOT startsWith(xm, '-'), arraySlice(acc, 2))"
+    env_rest = (
+        f"arrayFold((ea, es) -> {_env_unwrap_step('ea')}, "
+        f"range({MAX_ENV_FLAG_SKIPS}), arraySlice(acc, 2))"
+    )
+    timeout_rest = (
+        "arrayFold((ta, ts) -> if("
+        "notEmpty(ta) AND startsWith(ta[1], '-'), "
+        f"arraySlice(ta, if(ta[1] IN ({_list(TIMEOUT_VALUE_FLAGS)}), 3, 2)), "
+        f"ta), range({MAX_ENV_FLAG_SKIPS}), arraySlice(acc, 2))"
+    )
+    simple_rest = (
+        "arrayFold((sa, ss) -> if("
+        "notEmpty(sa) AND startsWith(sa[1], '-'), "
+        "arraySlice(sa, if("
+        f"(h = 'nice' AND sa[1] IN ({_list(NICE_VALUE_FLAGS)})) "
+        f"OR (h = 'exec' AND sa[1] IN ({_list(EXEC_VALUE_FLAGS)})) "
+        f"OR (h = 'sudo' AND sa[1] IN ({_list(SUDO_VALUE_FLAGS)})) "
+        f"OR (h = 'time' AND sa[1] IN ({_list(TIME_VALUE_FLAGS)})), "
+        "3, 2)), "
+        f"sa), range({MAX_ENV_FLAG_SKIPS}), arraySlice(acc, 2))"
+    )
+
+    def _strip_flags_sql(arr_var: str, idx_var: str, elem_var: str) -> str:
+        return (
+            f"arrayMap({idx_var} -> if({idx_var} = 0, acc, arraySlice({arr_var}, {idx_var})), "
+            f"[arrayFirstIndex({elem_var} -> NOT startsWith({elem_var}, '-'), {arr_var})])[1]"
+        )
+
+    return (
         "arrayMap(h -> multiIf("
-        f"h IN ({_list(SIMPLE_WRAPPERS)}), 1, "
-        f"concat(h, ' ', acc[2]) IN ({_list(PAIR_WRAPPERS)}), 2, "
-        f"h = 'timeout', if(match(acc[2], {_literal(_DURATION)}), 2, 1), "
-        f"match(h, {_literal(_PYTHON)}) AND acc[2] = '-m' AND length(acc) > 2, 2, "
+        "h = 'env', "
+        f"arrayMap(re -> if(notEmpty(re), re, acc), [{env_rest}])[1], "
+        "h = 'timeout', "
+        "arrayMap(tv -> if(empty(tv), acc, "
+        f"if(match(tv[1], {_literal(_DURATION)}), "
+        f"arrayMap(rt -> {_strip_flags_sql('rt', 'kt', 'xt')}, [arraySlice(tv, 2)])[1], tv)), "
+        f"[{timeout_rest}])[1], "
+        f"h IN ({_list(SIMPLE_WRAPPERS)}) "
+        f"OR (h = 'command' AND NOT match(acc[2], {_literal(_COMMAND_LOOKUP_FLAG)})), "
+        f"arrayMap(rs -> if(empty(rs), acc, rs), [{simple_rest}])[1], "
+        f"concat(h, ' ', acc[2]) IN ({_list(PAIR_WRAPPERS)}) "
+        f"OR (match(h, {_literal(_PYTHON)}) AND acc[2] = '-m' AND length(acc) > 2), "
+        f"arrayMap(rp -> {_strip_flags_sql('rp', 'kp', 'xp')}, [arraySlice(acc, 3)])[1], "
         f"h IN ({_list(SHELLS)}), "
-        f"arrayMap(m -> if(m > 0 AND endsWith(acc[m + 1], '.sh'), m, 0), [{script}])[1], "
-        "0), [arrayElement(splitByChar('/', acc[1]), -1)])[1]"
-    )
-    return (
-        "arrayMap(n -> if(n = 0, acc, "
-        "arrayMap(r -> arrayMap(k -> if(k = 0, acc, arraySlice(r, k)), "
-        "[arrayFirstIndex(t -> NOT startsWith(t, '-'), r)])[1], [arraySlice(acc, n + 1)])[1]), "
-        f"[{skip}])[1]"
+        "arrayMap(ms -> if(ms > 0 AND endsWith(acc[ms + 1], '.sh'), "
+        f"arrayMap(rsh -> {_strip_flags_sql('rsh', 'ksh', 'xsh')}, "
+        f"[arraySlice(acc, ms + 1)])[1], acc), [{script}])[1], "
+        "acc), [arrayElement(splitByChar('/', acc[1]), -1)])[1]"
     )
 
 
-def _env_unwrap_step() -> str:
+def _env_unwrap_step(var: str = "acc") -> str:
     return (
         "if("
-        "notEmpty(acc) "
+        f"notEmpty({var}) "
         "AND ("
-        f"match(acc[1], {_literal(_ENV_ASSIGNMENT)}) "
-        "OR acc[1] = 'exec' "
-        "OR startsWith(acc[1], '-')"
+        f"match({var}[1], {_literal(_ENV_ASSIGNMENT)}) "
+        f"OR startsWith({var}[1], '-')"
         "), "
-        f"arraySlice(acc, if(acc[1] IN ({_list(ENV_VALUE_FLAGS)}), 3, 2)), "
-        "acc)"
+        f"arraySlice({var}, if({var}[1] IN ({_list(ENV_VALUE_FLAGS)}), 3, 2)), "
+        f"{var})"
     )
 
 
-def _git_flag_step() -> str:
+def _git_flag_step(var: str = "gacc") -> str:
     return (
         "if("
-        "arrayElement(splitByChar('/', acc[1]), -1) = 'git' "
-        "AND length(acc) > 1 "
-        "AND startsWith(acc[2], '-') "
-        "AND acc[2] != '--', "
-        f"arrayConcat([acc[1]], arraySlice(acc, if(acc[2] IN ({_list(GIT_VALUE_FLAGS)}), 4, 3))), "
-        "acc)"
+        f"arrayElement(splitByChar('/', {var}[1]), -1) = 'git' "
+        f"AND length({var}) > 1 "
+        f"AND startsWith({var}[2], '-') "
+        f"AND {var}[2] != '--', "
+        f"arrayConcat([{var}[1]], "
+        f"arraySlice({var}, if({var}[2] IN ({_list(GIT_VALUE_FLAGS)}), 4, 3))), "
+        f"{var})"
     )
 
 
@@ -481,11 +615,22 @@ def fill(template: str, values: dict[str, str]) -> str:
 
 def sql_parts() -> dict[str, str]:
     return {
+        "shell_c_dbl": _literal(_SHELL_C_DBL),
+        "shell_c_sgl": _literal(_SHELL_C_SGL),
         "shell_c": _literal(_SHELL_C),
         "quotes": _literal(_QUOTES),
         "heredoc_named": _literal(_HEREDOC_NAMED),
         "heredoc_tail": _literal(_HEREDOC_TAIL),
+        "quoted_head": _literal(_QUOTED_HEAD),
         "quoted_text": _literal(_QUOTED_TEXT),
+        "arith_sub": _literal(_ARITH_SUB),
+        "cmd_sub": _literal(_CMD_SUB),
+        "cmd_sub_unclosed": _literal(_CMD_SUB_UNCLOSED),
+        "backtick_sub": _literal(_BACKTICK_SUB),
+        "array_assign": _literal(_ARRAY_ASSIGN),
+        "group_open": _literal(_GROUP_OPEN),
+        "group_close": _literal(_GROUP_CLOSE),
+        "valid_head": _literal(_VALID_HEAD),
         "separator": _literal(_SEPARATOR),
         "whitespace": _literal(_WHITESPACE),
         "env_assignment": _literal(_ENV_ASSIGNMENT),
@@ -494,9 +639,9 @@ def sql_parts() -> dict[str, str]:
         "max_unwraps": str(MAX_UNWRAPS),
         "max_env_flag_skips": str(MAX_ENV_FLAG_SKIPS),
         "max_git_flag_skips": str(MAX_GIT_FLAG_SKIPS),
-        "env_unwrap_step": _env_unwrap_step(),
+        "env_unwrap_step": _env_unwrap_step("eacc"),
         "wrapper_step": _wrapper_step(),
-        "git_flag_step": _git_flag_step(),
+        "git_flag_step": _git_flag_step("gacc"),
         "skipped_heads": _list(SKIPPED_HEADS),
         "skipped_git_subs": _list(SKIPPED_GIT_SUBS),
         "git_mutating_subs": _list(GIT_MUTATING_SUBS),

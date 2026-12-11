@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Registry } from "../contracts";
+import { hiddenSignals } from "../harness-scope";
 import { Glossary } from "./Glossary";
 import {
+  AE19_THRESHOLD_RULES,
   buildRankedSearchResults,
   buildSupportBySignal,
   computeSummaryMetrics,
@@ -166,6 +168,22 @@ describe("Glossary UX helpers and humanization", () => {
     expect(bucketConcept?.detail).toContain("Unattributed → Included");
   });
 
+  test("core concepts document Token volume USD rationale and AE-19 threshold rules", () => {
+    const tokenConcept = CORE_CONCEPTS.find((c) => c.id === "term-token-spend");
+    expect(tokenConcept?.title).toBe("Token volume");
+    expect(tokenConcept?.detail).toContain("diagnose session");
+
+    const trendConcept = CORE_CONCEPTS.find(
+      (c) => c.id === "term-longitudinal-trends",
+    );
+    expect(trendConcept?.detail).toContain("20 tasks");
+    expect(trendConcept?.detail).toContain("14 active days");
+    expect(trendConcept?.detail).toContain("alpha = 0.05");
+    expect(trendConcept?.detail).toContain("95% Wilson");
+    expect(trendConcept?.detail).toContain("1.4%");
+    expect(AE19_THRESHOLD_RULES.length).toBeGreaterThanOrEqual(6);
+  });
+
   test("instant search ranks exact and prefix title matches above body mentions with owning theme and snippets", () => {
     const supportBySignal = buildSupportBySignal(sampleRegistry.support);
     const hits = buildRankedSearchResults({
@@ -232,6 +250,61 @@ describe("Glossary UX helpers and humanization", () => {
       enabledHarnessSet(withDisabled),
     );
     expect(enabledSupport.get("context.cache_cliffs")?.length).toBe(2);
+
+    // P2-S1: partially-emitted signal (aligned on claude-code, not emitted on oh-my-pi) stays visible;
+    // wholly-unemitted signal (zero enabled harnesses emit it) is hidden.
+    const partialHidden = hiddenSignals(sampleRegistry);
+    expect(partialHidden).toEqual([]);
+
+    const withWhollyUnemitted: Registry = {
+      ...sampleRegistry,
+      signals: [
+        ...sampleRegistry.signals,
+        {
+          signal: "guard.decisions",
+          view: "safety",
+          view_title: "Safety",
+          title: "Guard decisions",
+          question: "How many guard decisions fired?",
+          unit: "decisions",
+          formula: "count()",
+          scope: "harness",
+        },
+      ],
+      support: [
+        ...sampleRegistry.support,
+        {
+          signal: "guard.decisions",
+          harness: "claude-code",
+          harness_label: "Claude Code",
+          route: "",
+          alignment: "not emitted",
+          note: "not instrumented",
+        },
+        {
+          signal: "guard.decisions",
+          harness: "oh-my-pi",
+          harness_label: "omp",
+          route: "",
+          alignment: "not applicable",
+          note: "no guard",
+        },
+      ],
+    };
+    const reconciled: Registry = {
+      ...withWhollyUnemitted,
+      hidden: hiddenSignals(withWhollyUnemitted),
+    };
+    expect(reconciled.hidden).toHaveLength(1);
+    expect(reconciled.hidden[0]).toMatchObject({
+      signal: "guard.decisions",
+      missing: "Claude Code",
+    });
+    const reconciledMetrics = computeSummaryMetrics(reconciled);
+    expect(reconciledMetrics.harnessSignals).toBe(3);
+    expect(reconciledMetrics.visibleHarnessSignals).toBe(2);
+    expect(reconciledMetrics.hiddenHarnessSignals).toBe(1);
+    expect(reconciledMetrics.coverageGridCells).toBe(4);
   });
 });
 
@@ -291,5 +364,33 @@ describe("Glossary UX rendering and lineage provenance", () => {
     expect(html).toContain("Open Context →");
     expect(html).not.toContain("claude.usage");
     expect(html).not.toContain("api_request");
+  });
+
+  test("renders plain-English AE-19 threshold disclosure and Token volume in Core concepts tab", () => {
+    const html = renderToStaticMarkup(
+      <Glossary registry={sampleRegistry} initialTab="concepts" />,
+    );
+    expect(html).toContain("Token volume");
+    expect(html).not.toContain(">Token spend<");
+    expect(html).toContain("Trend classification thresholds (AE-19)");
+    expect(html).toContain("20 tasks and 14 active days");
+    expect(html).toContain("trailing 14 days against the prior 42 days");
+    expect(html).toContain("Mann-Kendall");
+    expect(html).toContain("alpha = 0.05");
+    expect(html).toContain("95% Wilson confidence intervals");
+    expect(html).toContain("30% relative AND at least 5 percentage points");
+    expect(html).toContain("70% relative");
+    expect(html).toContain("50% relative and lands at or below 5%");
+    expect(html).toContain("1.4%");
+    expect(html).toContain("+25%");
+    expect(html).toContain("-20%");
+    expect(html).toContain("-50%");
+    expect(html).toContain("Episodic spike");
+    expect(html).toContain("15% of active days");
+    expect(html).toContain("3 days");
+    expect(html).toContain("3x overall median");
+    expect(html).toContain("+ 25 pp");
+    expect(html).toContain("3.5 MAD");
+    expect(html).toContain("8 pp");
   });
 });

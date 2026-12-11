@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { DailyChart, idleBridges } from "../charts";
+import {
+  ChartScopeBadge,
+  DailyChart,
+  DEFAULT_CEILING_MIN_N,
+  formatChartScope,
+  idleBridges,
+  stableRateCeiling,
+} from "../charts";
 import type { Row, SignalSupport } from "../contracts";
 import { Panel, Section } from "../components";
 import { fmtCount, fmtDecimal, fmtPct, maybe, num } from "../format";
@@ -11,7 +18,6 @@ import {
   fmtSignedPp,
   FRICTION_COLORS,
   niceCountCeiling,
-  niceRateCeiling,
 } from "./friction-helpers";
 
 const ASSISTANT_SERIES = [
@@ -19,6 +25,8 @@ const ASSISTANT_SERIES = [
     key: "assistant_correction_rate",
     label: "Assistant corrections",
     color: FRICTION_COLORS.assistantCorrection,
+    numKey: "assistant_correction_rate_num",
+    denKey: "assistant_correction_rate_n",
   },
 ];
 
@@ -27,6 +35,16 @@ const ALL_CORRECTION_SERIES = [
     key: "correction_rate",
     label: "All-cause corrections",
     color: FRICTION_COLORS.allCorrection,
+    numKey: "correction_rate_num",
+    denKey: "correction_rate_n",
+  },
+];
+
+const DENOM_PROMPTS_SERIES = [
+  {
+    key: "corrected_next_den",
+    label: "Labelled follow-up prompts",
+    color: "var(--color-muted)",
   },
 ];
 
@@ -72,8 +90,14 @@ const RATES_GUIDE = (
     </li>
     <li>
       <strong>Data honesty marks:</strong> hollow diamonds (◇) flag UTC days
-      with fewer than 20 labelled follow-up prompts; dashed grey segments bridge
-      days with zero labelled prompts.
+      below the low-sample floor; buckets under 50 labelled prompts are excluded
+      from Y-axis ceiling autoscaling, and dashed grey segments bridge days with
+      zero labelled prompts.
+    </li>
+    <li>
+      <strong>Denominator strip:</strong> the compact bottom volume track pins
+      daily labelled follow-up prompt counts beneath the correction rate tracks
+      so every percentage reads against real sample size.
     </li>
   </ul>
 );
@@ -103,10 +127,18 @@ function buildRateRows(daily: Row[]): Row[] {
     const allDen = num(row["corrected_next_den"]);
     return {
       ...row,
+      assistant_correction_rate_num: assistantCorrectionNum(row),
       assistant_correction_rate_n: assistDen,
+      correction_rate_num: num(row["corrected_next_tasks"]),
       correction_rate_n: allDen,
     };
   });
+}
+
+function sumField(rows: Row[], key: string): number {
+  let total = 0;
+  for (const row of rows) total += Math.max(0, num(row[key]));
+  return total;
 }
 
 function hasLowSampleDay(rows: Row[], minRateN: number): boolean {
@@ -282,14 +314,19 @@ function computeVolumeSummary(
 function RatesReadout({
   syncRow,
   steerMissing,
+  totalLabelled,
+  totalTasks,
 }: {
   syncRow: Row | undefined;
   steerMissing: boolean;
+  totalLabelled: number;
+  totalTasks: number;
 }) {
   if (!syncRow) {
     return (
-      <span className="aa-drag-sub">
-        Hover any day to cross-inspect correction rates and friction signals
+      <span className="pm-readout-hint">
+        Scope: {formatChartScope(totalLabelled, "labelled tasks", totalTasks)} ·
+        hover any day to inspect
       </span>
     );
   }
@@ -298,25 +335,43 @@ function RatesReadout({
   const syncAllDen = num(syncRow["corrected_next_den"]);
   if (syncDen <= 0 && syncAllDen <= 0) {
     return (
-      <>
-        <strong>{dayLabel}</strong> · No labelled prompts ·{" "}
-        {fmtCount(num(syncRow["tasks"]))} tasks ·{" "}
-        {fmtCount(num(syncRow["interrupted_tasks"]))} interrupts
+      <span className="pm-readout-live">
+        <strong>{dayLabel}</strong>
+        <span className="pm-sep">·</span>
+        <span>No labelled prompts</span>
+        <span className="pm-sep">·</span>
+        <span>{fmtCount(num(syncRow["tasks"]))} tasks</span>
+        <span className="pm-sep">·</span>
+        <span>{fmtCount(num(syncRow["interrupted_tasks"]))} interrupts</span>
         {!steerMissing && (
-          <> · {fmtCount(num(syncRow["steered_tasks"]))} steers</>
+          <>
+            <span className="pm-sep">·</span>
+            <span>{fmtCount(num(syncRow["steered_tasks"]))} steers</span>
+          </>
         )}
-      </>
+      </span>
     );
   }
   return (
-    <>
-      <strong>{dayLabel}</strong> ·{" "}
-      {fmtPct(maybe(syncRow["assistant_correction_rate"]))} assistant (
-      {fmtCount(assistantCorrectionNum(syncRow))}/{fmtCount(syncDen)}) ·{" "}
-      {fmtPct(maybe(syncRow["correction_rate"]))} all-cause (
-      {fmtCount(num(syncRow["corrected_next_tasks"]))}/{fmtCount(syncAllDen)}) ·{" "}
-      {fmtCount(num(syncRow["frustrated_next_tasks"]))} frustrated
-    </>
+    <span className="pm-readout-live">
+      <strong>{dayLabel}</strong>
+      <span className="pm-sep">·</span>
+      <span>
+        Assistant {fmtPct(maybe(syncRow["assistant_correction_rate"]))} (
+        {fmtCount(assistantCorrectionNum(syncRow))} / {fmtCount(syncDen)})
+      </span>
+      <span className="pm-sep">·</span>
+      <span>
+        All-cause {fmtPct(maybe(syncRow["correction_rate"]))} (
+        {fmtCount(num(syncRow["corrected_next_tasks"]))} /{" "}
+        {fmtCount(syncAllDen)})
+      </span>
+      <span className="pm-sep">·</span>
+      <span>
+        {fmtCount(num(syncRow["frustrated_next_tasks"]))} frustrated (
+        {fmtCount(num(syncRow["tasks"]))} tasks)
+      </span>
+    </span>
   );
 }
 
@@ -325,6 +380,8 @@ function RatesTopBar({
   minRateN,
   expectedDays,
   hasBaseline,
+  totalLabelled,
+  totalTasks,
   syncRow,
   steerMissing,
 }: {
@@ -332,6 +389,8 @@ function RatesTopBar({
   minRateN: number;
   expectedDays: number;
   hasBaseline: boolean;
+  totalLabelled: number;
+  totalTasks: number;
   syncRow: Row | undefined;
   steerMissing: boolean;
 }) {
@@ -344,6 +403,15 @@ function RatesTopBar({
           <span>
             <i className="key-line dotted daily-key-ref" aria-hidden="true" />
             Prior 42d avg
+          </span>
+        )}
+        {totalLabelled > 0 && (
+          <span>
+            <i
+              style={{ background: "var(--color-muted)" }}
+              aria-hidden="true"
+            />
+            Daily labelled volume
           </span>
         )}
         {showLow && (
@@ -360,7 +428,12 @@ function RatesTopBar({
         )}
       </div>
       <div className="pm-readout" aria-live="polite">
-        <RatesReadout syncRow={syncRow} steerMissing={steerMissing} />
+        <RatesReadout
+          syncRow={syncRow}
+          steerMissing={steerMissing}
+          totalLabelled={totalLabelled}
+          totalTasks={totalTasks}
+        />
       </div>
     </div>
   );
@@ -369,9 +442,13 @@ function RatesTopBar({
 function SignalsTopBar({
   syncRow,
   steerMissing,
+  totalTasks,
+  unfilteredTasks,
 }: {
   syncRow: Row | undefined;
   steerMissing: boolean;
+  totalTasks: number;
+  unfilteredTasks: number | null;
 }) {
   return (
     <div className="pm-top-bar">
@@ -397,20 +474,32 @@ function SignalsTopBar({
       </div>
       <div className="pm-readout" aria-live="polite">
         {syncRow ? (
-          <>
-            <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong> ·{" "}
-            {fmtCount(num(syncRow["interrupted_tasks"]))} interrupts
+          <span className="pm-readout-live">
+            <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong>
+            <span className="pm-sep">·</span>
+            <span>
+              {fmtCount(num(syncRow["interrupted_tasks"]))} interrupts
+            </span>
             {!steerMissing && (
-              <> · {fmtCount(num(syncRow["steered_tasks"]))} steers</>
-            )}{" "}
-            · {fmtCount(num(syncRow["ended_on_failed_tool_tasks"]))} walk-aways
-            · {fmtCount(num(syncRow["tasks"]))} tasks
-          </>
+              <>
+                <span className="pm-sep">·</span>
+                <span>{fmtCount(num(syncRow["steered_tasks"]))} steers</span>
+              </>
+            )}
+            <span className="pm-sep">·</span>
+            <span>
+              {fmtCount(num(syncRow["ended_on_failed_tool_tasks"]))} walk-aways
+            </span>
+            <span className="pm-sep">·</span>
+            <span>{fmtCount(num(syncRow["tasks"]))} tasks</span>
+          </span>
         ) : (
-          <span className="aa-drag-sub">
+          <span className="pm-readout-hint">
+            Scope: {formatChartScope(totalTasks, "root tasks", unfilteredTasks)}{" "}
+            ·{" "}
             {steerMissing
-              ? "Hover any day to inspect daily interrupts and walk-aways"
-              : "Hover any day to inspect daily interrupts, steers, and walk-aways"}
+              ? "hover any day to inspect interrupts and walk-aways"
+              : "hover any day to inspect interrupts, steers, and walk-aways"}
           </span>
         )}
       </div>
@@ -433,9 +522,64 @@ function avgRef(
   return { value: avg, label: `Avg ${text}/d` };
 }
 
+function midTurnCountForRow(row: Row, isSteerMissing: boolean): number {
+  return (
+    num(row["interrupted_tasks"]) +
+    (isSteerMissing ? 0 : num(row["steered_tasks"]))
+  );
+}
+
+function uniqueSteerNotes(steerMissing: SignalSupport[] | null): string[] {
+  if (!steerMissing) return [];
+  return [...new Set(steerMissing.map((entry) => entry.note).filter(Boolean))];
+}
+
+function resolveFrictionScope(
+  scopeTotals: Row | undefined,
+  trend: Row | undefined,
+  totalTasks: number,
+): { unfilteredTasks: number | null; labelledScopePool: number } {
+  const row = scopeTotals ?? trend;
+  const unfilteredTasks = maybe(row?.["unfiltered_tasks"]);
+  const unfilteredLabelled = maybe(row?.["unfiltered_labelled_tasks"]);
+  return {
+    unfilteredTasks,
+    labelledScopePool: unfilteredLabelled ?? totalTasks,
+  };
+}
+
+function SteerMissingNotice({
+  steerMissing,
+}: {
+  steerMissing: SignalSupport[] | null;
+}) {
+  if (!steerMissing) return null;
+  const steerNotes = uniqueSteerNotes(steerMissing);
+  return (
+    <div className="fric-inline-na" role="status">
+      <strong>Mid-task steers: Not applicable</strong>
+      <span>
+        {steerNotes.join(" · ") ||
+          "Selected harness does not emit mid-task steer signals."}
+      </span>
+    </div>
+  );
+}
+
+function midTurnTrackConfig(isSteerMissing: boolean) {
+  return {
+    series: isSteerMissing ? INTERRUPT_ONLY_SERIES : INTERRUPT_AND_STEER_SERIES,
+    swatch: isSteerMissing
+      ? FRICTION_COLORS.interrupted
+      : "linear-gradient(90deg, var(--color-cat-5) 0 44%, transparent 44% 56%, var(--color-cat-3) 56% 100%)",
+    title: isSteerMissing ? "Daily interrupts" : "Daily interrupts & steers",
+  };
+}
+
 export function FrictionDailyTab({
   daily,
   trend,
+  scopeTotals,
   minRateN,
   expectedDays,
   rangeText,
@@ -444,6 +588,7 @@ export function FrictionDailyTab({
 }: {
   daily: Row[];
   trend: Row | undefined;
+  scopeTotals?: Row | undefined;
   minRateN: number;
   expectedDays: number;
   rangeText: string;
@@ -453,44 +598,45 @@ export function FrictionDailyTab({
   const [syncDay, setSyncDay] = useState<string | null>(null);
   const rateRows = buildRateRows(daily);
   const priorAssist = maybe(trend?.["prior_rate"]);
-  const assistMax = niceRateCeiling(
-    [
-      ...rateRows.map((r) => num(r["assistant_correction_rate"])),
-      ...(priorAssist !== null ? [priorAssist] : []),
-    ],
-    20,
+  const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
+  const assistMax = stableRateCeiling(
+    rateRows,
+    "assistant_correction_rate",
+    "assistant_correction_rate_n",
+    { minN: ceilingMinN, minCeiling: 20, extraValues: [priorAssist] },
   );
-  const allCorrMax = niceRateCeiling(
-    rateRows.map((r) => num(r["correction_rate"])),
-    20,
+  const allCorrMax = stableRateCeiling(
+    rateRows,
+    "correction_rate",
+    "correction_rate_n",
+    { minN: ceilingMinN, minCeiling: 20 },
+  );
+  const totalLabelled = sumField(rateRows, "corrected_next_den");
+  const totalTasks = sumField(daily, "tasks");
+  const { unfilteredTasks, labelledScopePool } = resolveFrictionScope(
+    scopeTotals,
+    trend,
+    totalTasks,
+  );
+  const denSummary = computeVolumeSummary(rateRows, (row) =>
+    num(row["corrected_next_den"]),
   );
   const syncRow = syncDay
     ? rateRows.find((r) => String(r["day"] ?? "") === syncDay)
     : undefined;
 
   const isSteerMissing = steerMissing !== null;
-  const midTurnTotals = daily.map(
-    (row) =>
-      num(row["interrupted_tasks"]) +
-      (isSteerMissing ? 0 : num(row["steered_tasks"])),
-  );
-  const midTurnMax = niceCountCeiling(midTurnTotals, 4);
+  const midTurnOf = (row: Row) => midTurnCountForRow(row, isSteerMissing);
+  const midTurnMax = niceCountCeiling(daily.map(midTurnOf), 4);
   const walkAwayMax = niceCountCeiling(
     daily.map((row) => num(row["ended_on_failed_tool_tasks"])),
     4,
   );
-  const midTurnSummary = computeVolumeSummary(
-    daily,
-    (row) =>
-      num(row["interrupted_tasks"]) +
-      (isSteerMissing ? 0 : num(row["steered_tasks"])),
-  );
+  const midTurnSummary = computeVolumeSummary(daily, midTurnOf);
   const walkAwaySummary = computeVolumeSummary(daily, (row) =>
     num(row["ended_on_failed_tool_tasks"]),
   );
-  const steerNotes = steerMissing
-    ? [...new Set(steerMissing.map((entry) => entry.note).filter(Boolean))]
-    : [];
+  const midTurnCfg = midTurnTrackConfig(isSteerMissing);
 
   return (
     <Section zone="series" dataQ="Q19" hideContributors>
@@ -503,6 +649,13 @@ export function FrictionDailyTab({
         zone="series"
         dataQ="Q19"
         hideContributors
+        headerAction={
+          <ChartScopeBadge
+            filteredTotal={totalLabelled}
+            unfilteredTotal={labelledScopePool}
+            unit="labelled tasks"
+          />
+        }
         chartGuide={RATES_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -525,6 +678,8 @@ export function FrictionDailyTab({
           minRateN={minRateN}
           expectedDays={expectedDays}
           hasBaseline={priorAssist !== null}
+          totalLabelled={totalLabelled}
+          totalTasks={labelledScopePool}
           syncRow={syncRow}
           steerMissing={isSteerMissing}
         />
@@ -582,6 +737,36 @@ export function FrictionDailyTab({
             })}
             polarityHint="Lower is better ↓"
           />
+          {totalLabelled > 0 && (
+            <DailyChart
+              rows={rateRows}
+              series={DENOM_PROMPTS_SERIES}
+              seriesKind="volume"
+              height={88}
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={setSyncDay}
+              format={fmtCount}
+              trackSwatch="var(--color-muted)"
+              trackTitle="Daily denominator volume (labelled follow-up prompts)"
+              trackStat={
+                <>
+                  <strong className="daily-stat-val">
+                    {formatChartScope(
+                      totalLabelled,
+                      "labelled tasks",
+                      labelledScopePool,
+                    )}
+                  </strong>
+                  {denSummary.stat && (
+                    <span className="daily-stat-peak">· {denSummary.stat}</span>
+                  )}
+                </>
+              }
+              polarityHint="Volume context"
+              baselineRef={avgRef(denSummary.avg)}
+            />
+          )}
         </div>
       </Panel>
 
@@ -594,6 +779,13 @@ export function FrictionDailyTab({
         zone="series"
         dataQ="Q19"
         hideContributors
+        headerAction={
+          <ChartScopeBadge
+            filteredTotal={totalTasks}
+            unfilteredTotal={unfilteredTasks}
+            unit="root tasks"
+          />
+        }
         chartGuide={SIGNALS_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -609,24 +801,17 @@ export function FrictionDailyTab({
           </ul>
         }
       >
-        {isSteerMissing && (
-          <div className="fric-inline-na" role="status">
-            <strong>Mid-task steers: Not applicable</strong>
-            <span>
-              {steerNotes.join(" · ") ||
-                "Selected harness does not emit mid-task steer signals."}
-            </span>
-          </div>
-        )}
-        <SignalsTopBar syncRow={syncRow} steerMissing={isSteerMissing} />
+        <SteerMissingNotice steerMissing={steerMissing} />
+        <SignalsTopBar
+          syncRow={syncRow}
+          steerMissing={isSteerMissing}
+          totalTasks={totalTasks}
+          unfilteredTasks={unfilteredTasks}
+        />
         <div className="daily-track-stack fric-daily-tracks">
           <DailyChart
             rows={daily}
-            series={
-              isSteerMissing
-                ? INTERRUPT_ONLY_SERIES
-                : INTERRUPT_AND_STEER_SERIES
-            }
+            series={midTurnCfg.series}
             seriesKind="volume"
             height={132}
             max={midTurnMax}
@@ -635,14 +820,8 @@ export function FrictionDailyTab({
             syncDay={syncDay}
             onHoverDay={setSyncDay}
             format={fmtCount}
-            trackSwatch={
-              isSteerMissing
-                ? FRICTION_COLORS.interrupted
-                : "linear-gradient(90deg, var(--color-cat-5) 0 44%, transparent 44% 56%, var(--color-cat-3) 56% 100%)"
-            }
-            trackTitle={
-              isSteerMissing ? "Daily interrupts" : "Daily interrupts & steers"
-            }
+            trackSwatch={midTurnCfg.swatch}
+            trackTitle={midTurnCfg.title}
             trackStat={midTurnSummary.stat}
             polarityHint="Lower is better ↓"
             baselineRef={avgRef(midTurnSummary.avg)}

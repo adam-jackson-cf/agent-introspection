@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { DailyChart, idleBridges } from "../charts";
+import {
+  ChartScopeBadge,
+  DailyChart,
+  DEFAULT_CEILING_MIN_N,
+  formatChartScope,
+  idleBridges,
+  stableRateCeiling,
+} from "../charts";
 import type { Row } from "../contracts";
 import { Panel, Section, useView } from "../components";
 import { fmtCount, fmtPct, maybe, num } from "../format";
@@ -7,7 +14,6 @@ import {
   buildToolsDailyRows,
   fmtRateAxis,
   fmtShortIsoDay,
-  niceFineRateMax,
   niceScaleCeiling,
   signedPpText,
 } from "./tools-helpers";
@@ -17,6 +23,8 @@ const TOOL_FAIL_SERIES = [
     key: "failure_rate",
     label: "Explicit tool failure",
     color: "var(--color-theme-tools)",
+    numKey: "failed_tool_calls",
+    denKey: "failure_rate_n",
   },
 ];
 
@@ -25,6 +33,8 @@ const ENV_FAIL_SERIES = [
     key: "env_failure_rate",
     label: "Environment failure",
     color: "var(--color-cat-3)",
+    numKey: "env_failure_calls",
+    denKey: "env_failure_rate_n",
   },
 ];
 
@@ -49,8 +59,9 @@ const DAILY_GUIDE = (
       average on root call volume.
     </li>
     <li>
-      <strong>Data integrity cues:</strong> hollow diamonds (◇) flag days with
-      fewer than 20 calls; dashed grey segments bridge idle calendar days.
+      <strong>Data integrity cues:</strong> hollow diamonds (◇) flag days below
+      the low-sample floor; buckets under 50 calls are excluded from Y-axis
+      ceiling autoscaling, and dashed grey segments bridge idle calendar days.
     </li>
     <li>
       <strong>Synchronised hover:</strong> hover any day on any track to
@@ -84,36 +95,73 @@ function hasIdleGap(rows: Row[]): boolean {
   return idleBridges(failPts).length > 0 || idleBridges(envPts).length > 0;
 }
 
+function updatePeak(
+  current: { val: number; day: string },
+  val: number,
+  day: string,
+  allowed: boolean,
+): void {
+  if (allowed && val > current.val) {
+    current.val = val;
+    current.day = day;
+  }
+}
+
 function computeRateTrackSummary(
   rows: Row[],
   valKey: string,
+  numKey: string,
   nKey: string,
-): { avg: number; peakVal: number; peakDay: string } | null {
+  minRateN: number,
+): {
+  avg: number;
+  numTotal: number;
+  denTotal: number;
+  peakVal: number;
+  peakDay: string;
+} | null {
   let weightedSum = 0;
+  let numTotal = 0;
   let totalN = 0;
-  let peakVal = -1;
-  let peakDay = "";
+  const qualPeak = { val: -1, day: "" };
+  const anyPeak = { val: -1, day: "" };
   for (const row of rows) {
     const val = maybe(row[valKey]);
     if (val === null) continue;
-    const weight = Math.max(1, num(row[nKey]));
-    weightedSum += val * weight;
-    totalN += weight;
-    if (val > peakVal) {
-      peakVal = val;
-      peakDay = String(row["day"] ?? "");
-    }
+    const rawN = num(row[nKey]);
+    const day = String(row["day"] ?? "");
+    weightedSum += val * Math.max(1, rawN);
+    numTotal += Math.max(0, num(row[numKey]));
+    totalN += rawN;
+    updatePeak(qualPeak, val, day, rawN >= minRateN);
+    updatePeak(anyPeak, val, day, true);
   }
-  return totalN > 0 ? { avg: weightedSum / totalN, peakVal, peakDay } : null;
+  if (totalN <= 0) return null;
+  const peak = qualPeak.day ? qualPeak : anyPeak;
+  return {
+    avg: weightedSum / totalN,
+    numTotal,
+    denTotal: totalN,
+    peakVal: peak.val,
+    peakDay: peak.day,
+  };
 }
 
 function renderRateStat(opts: {
   rows: Row[];
   valKey: string;
+  numKey: string;
   nKey: string;
   prior: number | null;
+  minRateN: number;
 }): ReactNode {
-  const stats = computeRateTrackSummary(opts.rows, opts.valKey, opts.nKey);
+  const stats = computeRateTrackSummary(
+    opts.rows,
+    opts.valKey,
+    opts.numKey,
+    opts.nKey,
+    opts.minRateN,
+  );
   if (!stats) return null;
   const diff = opts.prior !== null ? stats.avg - opts.prior : null;
   const deltaClass =
@@ -124,7 +172,10 @@ function renderRateStat(opts: {
         : "daily-stat-bad";
   return (
     <>
-      <strong className="daily-stat-val">{fmtPct(stats.avg)}</strong>
+      <strong className="daily-stat-val">
+        {fmtPct(stats.avg)} ({fmtCount(stats.numTotal)} /{" "}
+        {fmtCount(stats.denTotal)})
+      </strong>
       {diff !== null && (
         <span className={deltaClass}>{signedPpText(diff)} vs prior</span>
       )}
@@ -177,21 +228,31 @@ function computeVolumeSummary(
   };
 }
 
+function sumField(rows: Row[], key: string): number {
+  let total = 0;
+  for (const row of rows) total += Math.max(0, num(row[key]));
+  return total;
+}
+
 function SyncDayReadout({ row }: { row: Row }) {
   const totalCalls = num(row["tool_calls"]);
   const explicitCalls = num(row["failure_rate_n"]);
-  const callsText =
-    explicitCalls > 0 && explicitCalls !== totalCalls
-      ? `${fmtCount(explicitCalls)} explicit / ${fmtCount(totalCalls)} root calls`
-      : `${fmtCount(totalCalls)} root calls`;
   return (
-    <>
-      <strong>{fmtShortIsoDay(String(row["day"] ?? ""))}</strong> · {callsText}{" "}
-      · {fmtPct(maybe(row["failure_rate"]))} tool fail (
-      {fmtCount(num(row["failed_tool_calls"]))}) ·{" "}
-      {fmtPct(maybe(row["env_failure_rate"]))} env fail (
-      {fmtCount(num(row["env_failure_calls"]))})
-    </>
+    <span className="pm-readout-live">
+      <strong>{fmtShortIsoDay(String(row["day"] ?? ""))}</strong>
+      <span className="pm-sep">·</span>
+      <span>
+        Tool fail {fmtPct(maybe(row["failure_rate"]))} (
+        {fmtCount(num(row["failed_tool_calls"]))} / {fmtCount(explicitCalls)})
+      </span>
+      <span className="pm-sep">·</span>
+      <span>
+        Env fail {fmtPct(maybe(row["env_failure_rate"]))} (
+        {fmtCount(num(row["env_failure_calls"]))} / {fmtCount(totalCalls)})
+      </span>
+      <span className="pm-sep">·</span>
+      <span>{fmtCount(totalCalls)} root calls</span>
+    </span>
   );
 }
 
@@ -199,11 +260,15 @@ function DailySyncTopBar({
   rows,
   minRateN,
   hasBaseline,
+  totalExplicit,
+  totalCalls,
   syncRow,
 }: {
   rows: Row[];
   minRateN: number;
   hasBaseline: boolean;
+  totalExplicit: number;
+  totalCalls: number;
   syncRow: Row | undefined;
 }) {
   const showLow = hasLowSampleDay(rows, minRateN);
@@ -215,6 +280,15 @@ function DailySyncTopBar({
           <span>
             <i className="key-line dotted daily-key-ref" aria-hidden="true" />
             Prior 42d / daily avg
+          </span>
+        )}
+        {totalCalls > 0 && (
+          <span>
+            <i
+              style={{ background: "var(--color-primary)" }}
+              aria-hidden="true"
+            />
+            Daily tool-call volume
           </span>
         )}
         {showLow && (
@@ -234,8 +308,9 @@ function DailySyncTopBar({
         {syncRow ? (
           <SyncDayReadout row={syncRow} />
         ) : (
-          <span className="aa-drag-sub">
-            Root calls · hover any day to cross-inspect rates and volume
+          <span className="pm-readout-hint">
+            Scope: {formatChartScope(totalExplicit, "tool calls", totalCalls)} ·
+            hover any day to inspect
           </span>
         )}
       </div>
@@ -255,32 +330,37 @@ function avgRef(value: number | null) {
     : undefined;
 }
 
-function seriesCeiling(
-  rows: Row[],
-  key: string,
-  prior: number | null,
-  min: number,
-) {
-  return niceFineRateMax(
-    [...rows.map((r) => num(r[key])), ...(prior !== null ? [prior] : [])],
-    min,
-  );
-}
-
 export function ToolsDailySection({
   daily,
   trend,
+  scopeTotals,
 }: {
   daily: Row[];
   trend: Row | undefined;
+  scopeTotals?: Row | undefined;
 }) {
   const { minRateN } = useView();
   const [syncDay, setSyncDay] = useState<string | null>(null);
   const rows = buildToolsDailyRows(daily);
+  const scopeRow = scopeTotals ?? trend;
+  const unfilteredCalls = maybe(scopeRow?.["unfiltered_tool_calls"]);
   const toolPrior = maybe(trend?.["prior_rate"]);
   const envPrior = maybe(trend?.["prior_env_failure_rate"]);
-  const toolMax = seriesCeiling(rows, "failure_rate", toolPrior, 5);
-  const envMax = seriesCeiling(rows, "env_failure_rate", envPrior, 2);
+  const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
+  const toolMax = stableRateCeiling(rows, "failure_rate", "failure_rate_n", {
+    minN: ceilingMinN,
+    minCeiling: 5,
+    extraValues: [toolPrior],
+  });
+  const envMax = stableRateCeiling(
+    rows,
+    "env_failure_rate",
+    "env_failure_rate_n",
+    { minN: ceilingMinN, minCeiling: 2, extraValues: [envPrior] },
+  );
+  const totalCalls = sumField(rows, "tool_calls");
+  const totalExplicit = sumField(rows, "failure_rate_n");
+  const callsScopePool = unfilteredCalls ?? totalCalls;
   const syncRow = syncDay
     ? rows.find((r) => String(r["day"] ?? "") === syncDay)
     : undefined;
@@ -298,6 +378,13 @@ export function ToolsDailySection({
         zone="series"
         dataQ="Q10"
         hideContributors
+        headerAction={
+          <ChartScopeBadge
+            filteredTotal={totalExplicit}
+            unfilteredTotal={callsScopePool}
+            unit="tool calls"
+          />
+        }
         chartGuide={DAILY_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -325,6 +412,8 @@ export function ToolsDailySection({
               envPrior !== null ||
               callsSummary.avg !== null
             }
+            totalExplicit={totalExplicit}
+            totalCalls={callsScopePool}
             syncRow={syncRow}
           />
           <div className="daily-track-stack">
@@ -346,8 +435,10 @@ export function ToolsDailySection({
               trackStat={renderRateStat({
                 rows,
                 valKey: "failure_rate",
+                numKey: "failed_tool_calls",
                 nKey: "failure_rate_n",
                 prior: toolPrior,
+                minRateN,
               })}
               polarityHint="Lower is better ↓"
               baselineRef={priorRef(toolPrior)}
@@ -370,8 +461,10 @@ export function ToolsDailySection({
               trackStat={renderRateStat({
                 rows,
                 valKey: "env_failure_rate",
+                numKey: "env_failure_calls",
                 nKey: "env_failure_rate_n",
                 prior: envPrior,
+                minRateN,
               })}
               polarityHint="Lower is better ↓"
               baselineRef={priorRef(envPrior)}
@@ -380,7 +473,7 @@ export function ToolsDailySection({
               rows={rows}
               series={DAILY_CALLS_SERIES}
               seriesKind="volume"
-              height={138}
+              height={88}
               max={callsMax}
               fixed
               hideLegend
@@ -388,8 +481,9 @@ export function ToolsDailySection({
               onHoverDay={setSyncDay}
               format={fmtCount}
               trackSwatch="var(--color-primary)"
-              trackTitle="Daily root tool calls"
+              trackTitle="Daily denominator volume (root tool calls)"
               trackStat={callsSummary.stat}
+              polarityHint="Volume context"
               baselineRef={avgRef(callsSummary.avg)}
             />
           </div>

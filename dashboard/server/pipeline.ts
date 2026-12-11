@@ -145,6 +145,7 @@ export type CoverageState =
   | "idle"
   | "possible break"
   | "no events"
+  | "not emitted"
   | "not applicable"
   | "stray (explained)"
   | "stray (unexplained)"
@@ -214,6 +215,7 @@ function coverageState(
   cell: CellCounts,
 ): CoverageState {
   if (support.alignment === "not applicable") return notApplicableState(cell);
+  if (support.alignment === "not emitted") return "not emitted";
   if (cell.own > 0)
     return cell.unexplained > 0 ? "stray (unexplained)" : "healthy";
   return silentState(registry, support, harness, active);
@@ -234,6 +236,7 @@ const CHIP_STATE: Partial<Record<CoverageState, ContributionState>> = {
   idle: "no activity",
   "possible break": "route missing",
   "no events": "no events",
+  "not emitted": "not applicable",
   "not applicable": "not applicable",
   "stray (explained)": "not applicable",
 };
@@ -246,7 +249,10 @@ function chip(
 ): Contribution {
   const harness = support.harness;
   const own = ownRows(counts, support, harness);
-  if (support.alignment === "not applicable")
+  if (
+    support.alignment === "not applicable" ||
+    support.alignment === "not emitted"
+  )
     return { state: "not applicable", rows: own, from: null };
   if (own === 0)
     return {
@@ -558,6 +564,21 @@ export function recombine(
 
 const END_PARAM = "{end:DateTime64(3, 'UTC')}";
 
+const SPAN_FORBIDDEN_PRED = `hasAny(mapKeys(attrs_string), ${SPAN_FORBIDDEN_KEYS})`;
+const SPAN_LONG_STATUS_PRED =
+  "lengthUTF8(status_message) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))";
+const SPAN_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(name, ${HOME_PATH}) OR match(status_message, ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
+
+const LOG_FORBIDDEN_PRED = `hasAny(mapKeys(attrs_string), ${FORBIDDEN_KEYS})`;
+const LOG_LONG_STATUS_PRED =
+  "lengthUTF8(attrs_string['x.failure_signature']) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))";
+const LOG_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(attrs_string['x.workdir'], ${HOME_PATH}) OR match(attrs_string['x.targets'], ${HOME_PATH}) OR match(attrs_string['x.failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
+
+const HOOK_FORBIDDEN_PRED = `hasAny(mapKeys(attrs_string), ${HOOK_FORBIDDEN_KEYS})`;
+const HOOK_LONG_STATUS_PRED =
+  "lengthUTF8(attrs_string['failure_signature']) > 160 OR arrayExists((k, v) -> k != 'targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))";
+const HOOK_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(attrs_string['workdir'], ${HOME_PATH}) OR match(attrs_string['targets'], ${HOME_PATH}) OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
+
 const sanitizationTables = (windowed: boolean): string => {
   const spansWhere = windowed
     ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
@@ -572,23 +593,21 @@ const sanitizationTables = (windowed: boolean): string => {
     ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
     : "";
   return `SELECT 'spans' AS source, count() AS rows,
-    countIf(hasAny(mapKeys(attrs_string), ${SPAN_FORBIDDEN_KEYS})) AS forbidden_keys,
-    countIf(lengthUTF8(status_message) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))) AS long_status,
-    countIf(${AFTER_CUTOFF} AND (match(name, ${HOME_PATH}) OR match(status_message, ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))) AS home_paths
+    countIf(${SPAN_FORBIDDEN_PRED}) AS forbidden_keys,
+    countIf(${SPAN_LONG_STATUS_PRED}) AS long_status,
+    countIf(${SPAN_HOME_PATH_PRED}) AS home_paths
 FROM introspection.spans
 ${spansWhere}
 UNION ALL
-SELECT 'logs', count(), countIf(hasAny(mapKeys(attrs_string), ${FORBIDDEN_KEYS})),
-    countIf(lengthUTF8(attrs_string['x.failure_signature']) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))),
-    countIf(${AFTER_CUTOFF} AND (match(attrs_string['x.workdir'], ${HOME_PATH}) OR match(attrs_string['x.targets'], ${HOME_PATH})
-        OR match(attrs_string['x.failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string))))
+SELECT 'logs', count(), countIf(${LOG_FORBIDDEN_PRED}),
+    countIf(${LOG_LONG_STATUS_PRED}),
+    countIf(${LOG_HOME_PATH_PRED})
 FROM introspection.logs
 ${logsWhere}
 UNION ALL
-SELECT 'hook_events', count(), countIf(hasAny(mapKeys(attrs_string), ${HOOK_FORBIDDEN_KEYS})),
-    countIf(lengthUTF8(attrs_string['failure_signature']) > 160 OR arrayExists((k, v) -> k != 'targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))),
-    countIf(${AFTER_CUTOFF} AND (match(attrs_string['workdir'], ${HOME_PATH}) OR match(attrs_string['targets'], ${HOME_PATH})
-        OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string))))
+SELECT 'hook_events', count(), countIf(${HOOK_FORBIDDEN_PRED}),
+    countIf(${HOOK_LONG_STATUS_PRED}),
+    countIf(${HOOK_HOME_PATH_PRED})
 FROM introspection.hook_events
 ${hooksWhere}
 UNION ALL
@@ -617,6 +636,72 @@ SETTINGS max_threads = 2`;
 const SANITIZATION = sanitizationQuery(false);
 const SANITIZATION_WINDOWED = sanitizationQuery(true);
 
+export const SANITIZATION_BY_HARNESS = `WITH
+    codex_hook_harnesses AS (
+        SELECT attrs_string['conversation.id'] AS session_id, any(harness) AS codex_harness
+        FROM introspection.logs
+        WHERE ts >= ${START} AND ts < ${END_PARAM}
+            AND harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
+            AND attrs_string['conversation.id'] != ''
+        GROUP BY session_id
+    )
+SELECT
+    harness,
+    toUInt64(sum(rows)) AS rows,
+    toUInt64(sum(clean_rows)) AS clean_rows,
+    toUInt64(sum(forbidden_keys)) AS forbidden_keys,
+    toUInt64(sum(status_over_limit)) AS status_over_limit,
+    toUInt64(sum(home_paths)) AS home_paths,
+    toUInt64(sum(forbidden_keys) + sum(status_over_limit) + sum(home_paths)) AS violations,
+    if(sum(rows) > 0, round(100.0 * toFloat64(sum(clean_rows)) / toFloat64(sum(rows)), 2), NULL) AS clean_rate
+FROM (
+    SELECT
+        harness,
+        count() AS rows,
+        countIf(NOT ((${SPAN_FORBIDDEN_PRED}) OR (${SPAN_LONG_STATUS_PRED}) OR (${SPAN_HOME_PATH_PRED}))) AS clean_rows,
+        countIf(${SPAN_FORBIDDEN_PRED}) AS forbidden_keys,
+        countIf(${SPAN_LONG_STATUS_PRED}) AS status_over_limit,
+        countIf(${SPAN_HOME_PATH_PRED}) AS home_paths
+    FROM introspection.spans
+    WHERE ts >= ${START} AND ts < ${END_PARAM}
+    GROUP BY harness
+    UNION ALL
+    SELECT
+        harness,
+        count() AS rows,
+        countIf(NOT ((${LOG_FORBIDDEN_PRED}) OR (${LOG_LONG_STATUS_PRED}) OR (${LOG_HOME_PATH_PRED}))) AS clean_rows,
+        countIf(${LOG_FORBIDDEN_PRED}) AS forbidden_keys,
+        countIf(${LOG_LONG_STATUS_PRED}) AS status_over_limit,
+        countIf(${LOG_HOME_PATH_PRED}) AS home_paths
+    FROM introspection.logs
+    WHERE ts >= ${START} AND ts < ${END_PARAM}
+    GROUP BY harness
+    UNION ALL
+    SELECT
+        multiIf(
+            h.producer = 'omp', 'oh-my-pi',
+            h.producer = 'claude-code', 'claude-code',
+            h.producer = 'antigravity-cli', 'antigravity-cli',
+            h.producer = 'codex' AND coalesce(c.codex_harness, '') != '', coalesce(c.codex_harness, ''),
+            h.producer = 'codex', 'unresolved',
+            if(h.producer != '', h.producer, 'unresolved')
+        ) AS harness,
+        count() AS rows,
+        countIf(NOT ((${HOOK_FORBIDDEN_PRED}) OR (${HOOK_LONG_STATUS_PRED}) OR (${HOOK_HOME_PATH_PRED}))) AS clean_rows,
+        countIf(${HOOK_FORBIDDEN_PRED}) AS forbidden_keys,
+        countIf(${HOOK_LONG_STATUS_PRED}) AS status_over_limit,
+        countIf(${HOOK_HOME_PATH_PRED}) AS home_paths
+    FROM introspection.hook_events AS h
+    LEFT JOIN codex_hook_harnesses AS c
+        ON h.producer = 'codex' AND c.session_id = h.session_id
+    WHERE h.occurred_at >= ${START} AND h.occurred_at < ${END_PARAM}
+    GROUP BY harness
+)
+WHERE ${SELECTED}
+GROUP BY harness
+ORDER BY violations DESC, rows DESC, harness
+SETTINGS max_threads = 2`;
+
 const UNEXPLAINED: Record<string, true> = {
   "possible break": true,
   "stray (unexplained)": true,
@@ -633,6 +718,8 @@ const STATE_DEFINITIONS: Record<CoverageState, string> = {
   healthy: "The route has rows and no unexplained rows elsewhere.",
   "no events": "No rows; this route only has rows when a rare event happens.",
   idle: "No rows because the harness produced nothing in the window.",
+  "not emitted":
+    "The harness does not emit this signal yet (known harness gap).",
   "not applicable":
     "The harness does not produce this signal, and no rows exist.",
   "stray (explained)":
@@ -1013,7 +1100,11 @@ const REQUIRED_CHECK_QUERIES: ReadonlyArray<[string, readonly string[]]> = [
   ["hook-OTel parity", ["hook_otel_parity"]],
   ["output length parity", ["output_length_parity"]],
   ["daily rows", ["daily_rows"]],
-  ["Jev decisions", ["jev_decisions", "jev_judgments", "jev_failures"]],
+  ["sanitization by harness", ["sanitization_by_harness"]],
+  [
+    "Jev decisions",
+    ["jev_decisions", "jev_judgments", "jev_failures", "jev_rubric_versions"],
+  ],
   ["sidecar judges", ["sidecar_judges"]],
   ["probe runs", ["probe_runs"]],
 ];
@@ -1131,14 +1222,29 @@ SELECT
     d.v1_rows AS v1_rows,
     d.question_versions AS question_versions,
     p.prompt_logs AS prompt_logs,
+    p.prompt_logs AS eligible_prompts,
+    d.labelled AS labelled_prompts,
     toUInt64(greatest(0, toInt64(p.prompt_logs) - toInt64(d.labelled))) AS unlabelled_prompts,
     if(p.prompt_logs > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(p.prompt_logs)), 2), NULL) AS label_coverage_rate,
+    if(p.prompt_logs > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(p.prompt_logs)), 2), NULL) AS coverage_pct,
     t.root_tasks AS root_tasks,
     t.labelled_tasks AS labelled_tasks,
     if(t.root_tasks > 0, round(100.0 * toFloat64(t.labelled_tasks) / toFloat64(t.root_tasks), 2), NULL) AS task_label_coverage_rate
 FROM decisions AS d
 CROSS JOIN prompts AS p
 CROSS JOIN tasks AS t`;
+
+export const JEV_RUBRIC_VERSIONS = `SELECT
+    if(pl.question_version != '', pl.question_version, concat('v', toString(pl.classifier_version))) AS question_version,
+    if(pl.classifier_model != '', pl.classifier_model, 'unknown') AS judge_model,
+    toString(min(pl.ts)) AS first_seen,
+    toString(max(pl.ts)) AS last_seen,
+    countIf(pl.status = 'labelled') AS prompts,
+    count() AS decisions
+FROM introspection.prompt_labels AS pl FINAL
+WHERE ${WINDOW} AND ${HARNESS_FILTER} AND pl.status != 'relabel_failed' AND position(pl.prompt_key, '#attempt:') = 0
+GROUP BY question_version, judge_model
+ORDER BY last_seen DESC, question_version, judge_model`;
 
 type JevJudgmentSpec = {
   judgment: string;
@@ -1508,6 +1614,9 @@ async function settle<T>(
   }
 }
 
+const rowsOrEmpty = (results: Record<string, Row[]>, key: string): Row[] =>
+  results[key] ?? [];
+
 function assemblePipelineData(args: {
   registry: Registry;
   params: Params;
@@ -1528,7 +1637,7 @@ function assemblePipelineData(args: {
   } = args;
   const selected = selectedHarness(params);
   const coverage = selected(routes ? coverageGrid(registry, routes) : []);
-  const spool = withDelivery(results["spool_status"] ?? [], [], []);
+  const spool = withDelivery(rowsOrEmpty(results, "spool_status"), [], []);
   const loaders = decorateLoaders(results["loaders"]!);
   const freshness = decorateFreshness(results["freshness"]!);
   const hostParity = decorateHostParity(results["host_parity"]!);
@@ -1560,13 +1669,15 @@ function assemblePipelineData(args: {
     freshness_summary: results["freshness_summary"]!,
     parity: results["parity"]!,
     parity_summary: results["parity_summary"]!,
-    usage_to_task_parity: results["usage_to_task_parity"] ?? [],
+    usage_to_task_parity: rowsOrEmpty(results, "usage_to_task_parity"),
     recombination: recombine(results, settledErrors),
     sanitization: sanitizationRowsOut,
+    sanitization_by_harness: rowsOrEmpty(results, "sanitization_by_harness"),
     daily_rows: decorateDailyRows(results["daily_rows"]!),
     jev_decisions: results["jev_decisions"]!,
     jev_judgments: results["jev_judgments"]!,
     jev_failures: results["jev_failures"]!,
+    jev_rubric_versions: rowsOrEmpty(results, "jev_rubric_versions"),
     sidecar_judges: results["sidecar_judges"]!,
     probe_runs: results["probe_runs"]!,
     host_parity: hostParity,
@@ -1604,10 +1715,12 @@ export async function pipelineData(
     parity: PARITY,
     parity_summary: PARITY_SUMMARY,
     usage_to_task_parity: USAGE_TO_TASK_PARITY,
+    sanitization_by_harness: SANITIZATION_BY_HARNESS,
     daily_rows: DAILY_ROWS,
     jev_decisions: JEV_DECISIONS,
     jev_judgments: JEV_JUDGMENTS,
     jev_failures: JEV_FAILURES,
+    jev_rubric_versions: JEV_RUBRIC_VERSIONS,
     sidecar_judges: SIDECAR_JUDGES,
     probe_runs: PROBE_RUNS,
     host_parity: HOST_PARITY,

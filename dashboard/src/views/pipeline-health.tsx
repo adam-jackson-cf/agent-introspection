@@ -882,6 +882,252 @@ function PerHarnessHealthMatrix({ data }: { data: PipelineData }) {
   );
 }
 
+type SanHarnessSortKey =
+  | "harness"
+  | "clean_rate"
+  | "rows"
+  | "forbidden_keys"
+  | "long_status"
+  | "home_paths";
+
+interface SanHarnessEntry {
+  harness: string;
+  label: string;
+  rows: number;
+  cleanRows: number;
+  forbidden: number;
+  longStatus: number;
+  homePaths: number;
+  violations: number;
+  cleanRate: number | null;
+}
+
+function toSanHarnessEntry(row: Row): SanHarnessEntry {
+  const rows = num(row["rows"]);
+  const forbidden = num(row["forbidden_keys"]);
+  const longStatus = maybe(row["status_over_limit"]) ?? num(row["long_status"]);
+  const homePaths = num(row["home_paths"]);
+  const violations =
+    maybe(row["violations"]) ?? forbidden + longStatus + homePaths;
+  const cleanRows = maybe(row["clean_rows"]) ?? Math.max(0, rows - violations);
+  const cleanRate =
+    maybe(row["clean_rate"]) ??
+    (rows > 0 ? Math.max(0, Math.min(100, (100 * cleanRows) / rows)) : null);
+  const harness = String(row["harness"] ?? "");
+  return {
+    harness,
+    label: displayHarnessName(harness),
+    rows,
+    cleanRows,
+    forbidden,
+    longStatus,
+    homePaths,
+    violations,
+    cleanRate,
+  };
+}
+
+const SAN_HARNESS_NUM_FIELD: Partial<
+  Record<SanHarnessSortKey, "rows" | "forbidden" | "longStatus" | "homePaths">
+> = {
+  rows: "rows",
+  forbidden_keys: "forbidden",
+  long_status: "longStatus",
+  home_paths: "homePaths",
+};
+
+function compareSanHarness(
+  a: SanHarnessEntry,
+  b: SanHarnessEntry,
+  sort: { key: SanHarnessSortKey; desc: boolean },
+): number {
+  const dir = sort.desc ? -1 : 1;
+  if (sort.key === "harness") return a.label.localeCompare(b.label) * dir;
+  if (sort.key === "clean_rate") {
+    const diff = ((a.cleanRate ?? -1) - (b.cleanRate ?? -1)) * dir;
+    return diff || b.rows - a.rows || a.label.localeCompare(b.label);
+  }
+  const field = SAN_HARNESS_NUM_FIELD[sort.key] ?? "rows";
+  return (a[field] - b[field]) * dir;
+}
+
+function SanHarnessSortBtn({
+  label,
+  sortKey,
+  sort,
+  onToggle,
+}: {
+  label: string;
+  sortKey: SanHarnessSortKey;
+  sort: { key: SanHarnessSortKey; desc: boolean };
+  onToggle: (key: SanHarnessSortKey) => void;
+}) {
+  const glyph = sort.key === sortKey ? (sort.desc ? "▼" : "▲") : "⇅";
+  return (
+    <button
+      type="button"
+      className="pl-sort-btn"
+      onClick={() => onToggle(sortKey)}
+    >
+      {label}{" "}
+      <span className="pl-sort-mark" aria-hidden="true">
+        {glyph}
+      </span>
+    </button>
+  );
+}
+
+function SanitizationHarnessBreakdown({ rows }: { rows: Row[] }) {
+  const [sort, setSort] = useState<{ key: SanHarnessSortKey; desc: boolean }>({
+    key: "clean_rate",
+    desc: false,
+  });
+
+  if (rows.length === 0) return null;
+
+  const entries = rows
+    .map(toSanHarnessEntry)
+    .toSorted((a, b) => compareSanHarness(a, b, sort));
+
+  const toggleSort = (key: SanHarnessSortKey) =>
+    setSort((cur) =>
+      cur.key === key
+        ? { key, desc: !cur.desc }
+        : { key, desc: key !== "harness" && key !== "clean_rate" },
+    );
+
+  const ariaSort = (
+    key: SanHarnessSortKey,
+  ): "ascending" | "descending" | "none" =>
+    sort.key === key ? (sort.desc ? "descending" : "ascending") : "none";
+
+  return (
+    <div className="pl-subblock">
+      <div className="pl-lookup-block-head">
+        <h4>Per-harness breakdown</h4>
+        <span className="pl-lookup-note">
+          Stored facts tables (spans, logs, hook events) · clean rows vs.
+          sanitization violations by harness
+        </span>
+      </div>
+      <div className="pl-table-wrap">
+        <table className="pl-table" aria-label="Sanitization audit by harness">
+          <thead>
+            <tr>
+              <th scope="col" aria-sort={ariaSort("harness")}>
+                <SanHarnessSortBtn
+                  label="Harness"
+                  sortKey="harness"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+              </th>
+              <th scope="col" aria-sort={ariaSort("clean_rate")}>
+                <SanHarnessSortBtn
+                  label="Clean rate"
+                  sortKey="clean_rate"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+              </th>
+              <th
+                scope="col"
+                className="pl-th-num"
+                aria-sort={ariaSort("rows")}
+              >
+                <SanHarnessSortBtn
+                  label="Clean / total rows"
+                  sortKey="rows"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+              </th>
+              <th
+                scope="col"
+                className="pl-th-num"
+                aria-sort={ariaSort("forbidden_keys")}
+              >
+                <SanHarnessSortBtn
+                  label="Dropped keys"
+                  sortKey="forbidden_keys"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+              </th>
+              <th
+                scope="col"
+                className="pl-th-num"
+                aria-sort={ariaSort("long_status")}
+              >
+                <SanHarnessSortBtn
+                  label="Status > 160 chars"
+                  sortKey="long_status"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+              </th>
+              <th
+                scope="col"
+                className="pl-th-num"
+                aria-sort={ariaSort("home_paths")}
+              >
+                <SanHarnessSortBtn
+                  label="Home paths"
+                  sortKey="home_paths"
+                  sort={sort}
+                  onToggle={toggleSort}
+                />
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((item) => {
+              const clean = item.violations === 0;
+              const widthPct =
+                item.cleanRate === null
+                  ? 0
+                  : Math.max(0, Math.min(100, item.cleanRate));
+              return (
+                <tr className="pl-row" key={item.harness}>
+                  <td>
+                    <span className="pl-row-label">{item.label}</span>
+                  </td>
+                  <td>
+                    <div className="pl-bar-cell pl-bar-cell-compact">
+                      <div className="pl-bar-track" aria-hidden="true">
+                        {widthPct > 0 && (
+                          <div
+                            className="pl-bar-fill"
+                            style={{
+                              width: `${widthPct}%`,
+                              background: clean
+                                ? "var(--color-status-healthy)"
+                                : "var(--color-status-stray-unexplained)",
+                            }}
+                          />
+                        )}
+                      </div>
+                      <span className="pl-bar-value">
+                        {fmtPct(item.cleanRate)}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="pl-td-num">
+                    {fmtCount(item.cleanRows)} / {fmtCount(item.rows)}
+                  </td>
+                  <td className="pl-td-num">{fmtCount(item.forbidden)}</td>
+                  <td className="pl-td-num">{fmtCount(item.longStatus)}</td>
+                  <td className="pl-td-num">{fmtCount(item.homePaths)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 type SanSortKey =
   | "source"
   | "rows"
@@ -949,7 +1195,7 @@ function SanitizationPanel({ data }: { data: PipelineData }) {
       id="sanitization-audit"
       title="Sanitization audit (selected range)"
       signals={["pipeline.sanitization"]}
-      source="sanitization"
+      source={["sanitization", "sanitization_by_harness"]}
       span={12}
       zone="map"
       dataQ="Q25"
@@ -1165,6 +1411,10 @@ function SanitizationPanel({ data }: { data: PipelineData }) {
           </table>
         </div>
       )}
+
+      <SanitizationHarnessBreakdown
+        rows={rowsOf(data, "sanitization_by_harness")}
+      />
     </Panel>
   );
 }

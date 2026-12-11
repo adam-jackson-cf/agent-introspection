@@ -543,7 +543,7 @@ export function ModelsDailyTab({
 
       <Panel
         title="Daily task volume & reasoning"
-        titleTip="Synchronised daily root task volume (direct vs. delegated) and reasoning token spend (UTC days)."
+        titleTip="Synchronised daily root task volume (direct vs. delegated) and reasoning token volume (UTC days)."
         source="daily"
         signals={["task.count", "effort.reasoning_tokens"]}
         span={12}

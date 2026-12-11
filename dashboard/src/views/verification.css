@@ -338,6 +338,12 @@
   color: var(--color-muted);
 }
 
+.verif-proj-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 @media (max-width: 1180px) {
   .verif-audit-table {
     font-size: var(--type-caption-size);

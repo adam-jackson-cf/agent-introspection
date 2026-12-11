@@ -1,4 +1,9 @@
-import type { Row, SessionResponse } from "../contracts";
+import {
+  isViewId,
+  type Row,
+  type SessionResponse,
+  type ViewId,
+} from "../contracts";
 import {
   bucketClassLabel,
   effortLabel,
@@ -61,6 +66,62 @@ export function headCounts(data: SessionResponse["data"]) {
   };
 }
 
+export const VIEW_TITLES: Record<ViewId, string> = {
+  overview: "Overview",
+  verification: "Verification",
+  instruction: "Instruction",
+  tools: "Tools",
+  models: "Models",
+  context: "Context",
+  friction: "Friction",
+  cost: "Cost",
+  safety: "Safety",
+  pipeline: "Pipeline",
+};
+
+const isUnsafeReturnRaw = (trimmed: string): boolean =>
+  trimmed === "" ||
+  trimmed.includes("://") ||
+  trimmed.startsWith("//") ||
+  trimmed.includes("?") ||
+  trimmed.includes("#");
+
+export function parseFromView(raw: string | null | undefined): ViewId {
+  if (!raw) return "overview";
+  const trimmed = raw.trim();
+  if (isUnsafeReturnRaw(trimmed)) return "overview";
+  const normalized = trimmed.replace(/^\/+/, "").split("/")[0] ?? "";
+  return isViewId(normalized) ? normalized : "overview";
+}
+
+export function readInitialFromView(
+  override?: ViewId,
+  search?: string,
+): ViewId {
+  if (override && isViewId(override)) return override;
+  const query =
+    search !== undefined
+      ? search
+      : typeof window !== "undefined"
+        ? window.location.search
+        : "";
+  return parseFromView(new URLSearchParams(query).get("from"));
+}
+
+export function readInitialCallOutcome(
+  override?: string,
+  search?: string,
+): string {
+  if (override !== undefined) return override.trim();
+  const query =
+    search !== undefined
+      ? search
+      : typeof window !== "undefined"
+        ? window.location.search
+        : "";
+  return (new URLSearchParams(query).get("outcome") ?? "").trim();
+}
+
 export function readInitialSessionTab(override?: SessionTab): SessionTab {
   if (override) return override;
   if (typeof window === "undefined") return "trajectory";
@@ -91,6 +152,7 @@ export function readInitialSelectedTurn(taskCount: number): number | null {
 export function syncSessionUrlState(
   tab: SessionTab,
   selectedTurn: number | null,
+  callOutcome = "",
 ) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
@@ -103,6 +165,12 @@ export function syncSessionUrlState(
     url.searchParams.delete("turn");
   } else {
     url.searchParams.set("turn", String(selectedTurn + 1));
+  }
+  const cleanOutcome = callOutcome.trim();
+  if (cleanOutcome === "") {
+    url.searchParams.delete("outcome");
+  } else {
+    url.searchParams.set("outcome", cleanOutcome);
   }
   window.history.replaceState(null, "", url.pathname + url.search + url.hash);
 }

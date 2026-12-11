@@ -691,6 +691,17 @@
   color: var(--color-muted);
 }
 
+.pl-mark-not-emitted {
+  border-style: dotted;
+  border-color: var(--color-rule-strong);
+  background: color-mix(
+    in srgb,
+    var(--color-status-not-emitted) 10%,
+    var(--color-surface)
+  );
+  color: var(--color-text-2);
+}
+
 .pl-mark-na {
   border-color: var(--color-rule);
   background: transparent;
@@ -887,6 +898,28 @@
   white-space: nowrap;
 }
 
+.pl-bar-metric {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 108px;
+  font-family: var(--type-mono-family);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pl-bar-ratio {
+  color: var(--color-text-2);
+  font-weight: 500;
+}
+
+.pl-bar-metric .pl-bar-value {
+  min-width: auto;
+}
+
 /* Balanced 2-column audit grid inside full-width panel (zero orphan rows, G18) */
 .pl-audit-grid {
   display: grid;
@@ -945,6 +978,79 @@
   font-variant-numeric: tabular-nums;
   color: var(--color-text);
   text-align: right;
+}
+
+/* Eligible prompt coverage strip on Pipeline > Jev classifier (P2-4) */
+.pl-jev-coverage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--rounded-md);
+  background: var(--color-paper);
+}
+
+.pl-jev-cov-bar-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 190px;
+  flex: 0 1 240px;
+}
+
+.pl-jev-cov-label {
+  font-size: var(--type-caption-size);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.pl-jev-cov-dl {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  font-size: var(--type-caption-size);
+}
+
+.pl-jev-cov-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pl-jev-cov-item dt {
+  color: var(--color-muted);
+  font-weight: 500;
+}
+
+.pl-jev-cov-item dd {
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--type-mono-family);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.pl-cell-na {
+  display: inline-block;
+  color: var(--color-muted);
+  font-family: var(--type-mono-family);
+  font-size: var(--type-caption-size);
+}
+
+/* Recessed sub-section inside full-width audit panels (rubric cutovers, per-harness sanitization) */
+.pl-subblock {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-rule);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 /* Lookup sub-sections */
@@ -1185,6 +1291,14 @@
 
   .pl-bar-value {
     min-width: 42px;
+  }
+
+  .pl-bar-metric {
+    min-width: 96px;
+  }
+
+  .pl-bar-metric .pl-bar-value {
+    min-width: auto;
   }
 }
 

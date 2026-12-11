@@ -13,6 +13,7 @@ import {
   type FacetsResponse,
   type Filters,
   type Registry,
+  type SafetyHygiene,
   type ViewId,
   type ViewPath,
   type ViewResponse,
@@ -159,6 +160,11 @@ const readProjectBucket = (query: URLSearchParams): string | undefined => {
   return isProjectBucket(value) ? value : undefined;
 };
 
+const readHygiene = (query: URLSearchParams): SafetyHygiene | undefined => {
+  const value = query.get("hygiene") ?? "";
+  return value === "interactive" ? "interactive" : undefined;
+};
+
 const readScope = (
   query: URLSearchParams,
   pathname: string,
@@ -169,15 +175,18 @@ const readScope = (
   | "bucket_class"
   | "include_unattributed"
   | "window_mode"
+  | "hygiene"
 > => {
   const projectBucket = readProjectBucket(query);
   const bucketClass = readBucketClass(query);
+  const hygiene = readHygiene(query);
   return {
     harness: readHarness(query, pathname),
     window_mode: readWindowMode(query),
     bucket_class: bucketClass,
     include_unattributed: readIncludeUnattributed(query),
     ...(projectBucket ? { project_bucket: projectBucket } : {}),
+    ...(hygiene ? { hygiene } : {}),
   };
 };
 
@@ -221,6 +230,7 @@ export const filterQuery = (filters: Filters) => {
   if (filters.project_bucket)
     query.set("project_bucket", filters.project_bucket);
   if (filters.window_mode === "active") query.set("window_mode", "active");
+  if (filters.hygiene === "interactive") query.set("hygiene", "interactive");
   return query;
 };
 
@@ -252,6 +262,7 @@ export const apiQuery = (filters: Filters) => {
   if (filters.bucket_class) query.set("bucket_class", filters.bucket_class);
   if (filters.include_unattributed) query.set("include_unattributed", "1");
   if (filters.window_mode) query.set("window_mode", filters.window_mode);
+  if (filters.hygiene === "interactive") query.set("hygiene", "interactive");
   return query;
 };
 

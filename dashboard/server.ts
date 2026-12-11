@@ -4,6 +4,7 @@ import {
   isBucketClassFilter,
   isHarness,
   isProjectBucket,
+  isSafetyHygiene,
   isViewId,
   isWindowMode,
   LONG_RANGE_VIEWS,
@@ -19,6 +20,7 @@ import {
   type Filters,
   type Registry,
   type Row,
+  type SafetyHygiene,
   type SessionPageResponse,
   type SessionResponse,
   type SnapshotCoverage,
@@ -349,12 +351,45 @@ function parseIncludeUnattributed(
   return badRequest("include_unattributed must be '0' or '1'");
 }
 
+function buildOptionalFilterPatch(parsed: {
+  projectBucket: string;
+  bucketClass: string;
+  includeUnattributed: boolean | undefined;
+  windowMode: string;
+  hygiene: string;
+}): Pick<
+  Filters,
+  | "project_bucket"
+  | "bucket_class"
+  | "include_unattributed"
+  | "window_mode"
+  | "hygiene"
+> {
+  return {
+    ...(parsed.projectBucket ? { project_bucket: parsed.projectBucket } : {}),
+    ...(parsed.bucketClass
+      ? { bucket_class: parsed.bucketClass as BucketClassFilter }
+      : {}),
+    ...(parsed.includeUnattributed !== undefined
+      ? { include_unattributed: parsed.includeUnattributed }
+      : {}),
+    ...(parsed.windowMode
+      ? { window_mode: parsed.windowMode as WindowMode }
+      : {}),
+    ...(parsed.hygiene ? { hygiene: parsed.hygiene as SafetyHygiene } : {}),
+  };
+}
+
 function parseOptionalFilters(
   url: URL,
 ):
   | Pick<
       Filters,
-      "project_bucket" | "bucket_class" | "include_unattributed" | "window_mode"
+      | "project_bucket"
+      | "bucket_class"
+      | "include_unattributed"
+      | "window_mode"
+      | "hygiene"
     >
   | Response {
   const projectBucket = validateOptionalParam(
@@ -379,14 +414,19 @@ function parseOptionalFilters(
     "window_mode must be 'calendar' or 'active'",
   );
   if (windowMode instanceof Response) return windowMode;
-  return {
-    ...(projectBucket ? { project_bucket: projectBucket } : {}),
-    ...(bucketClass ? { bucket_class: bucketClass as BucketClassFilter } : {}),
-    ...(includeUnattributed !== undefined
-      ? { include_unattributed: includeUnattributed }
-      : {}),
-    ...(windowMode ? { window_mode: windowMode as WindowMode } : {}),
-  };
+  const hygiene = validateOptionalParam(
+    url.searchParams.get("hygiene"),
+    isSafetyHygiene,
+    "hygiene must be 'all' or 'interactive'",
+  );
+  if (hygiene instanceof Response) return hygiene;
+  return buildOptionalFilterPatch({
+    projectBucket,
+    bucketClass,
+    includeUnattributed,
+    windowMode,
+    hygiene,
+  });
 }
 
 export function parseFilters(
@@ -585,6 +625,7 @@ function queriesFor(
 ): ViewQueries {
   return viewQueriesFor(id, filters.window_mode ?? "calendar", {
     useRetainedSafety: needsRetainedSafety(filters, withinSnapshots, nowMs),
+    hygiene: filters.hygiene ?? "all",
   });
 }
 

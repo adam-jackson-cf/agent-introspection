@@ -1124,7 +1124,7 @@ function RegistryExceptionsBlock({ data }: { data: PipelineData }) {
           columns={HIDDEN_COLUMNS}
           rows={hiddenRows}
           defaultSort={{ key: "title", desc: false }}
-          empty="No signal is hidden: every enabled harness reaches every signal."
+          empty="No signal is hidden: at least one enabled harness emits every per-harness signal."
           label="Signals hidden on this machine"
         />
       </div>

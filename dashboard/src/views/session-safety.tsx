@@ -15,6 +15,7 @@ import {
   type SafetyFamily,
 } from "./safety-helpers";
 import { SESSION_PAGE_SIZE } from "./session-helpers";
+import "./safety.css";
 
 type FamilyFilter = "all" | SafetyFamily;
 type TierFilter = "all" | ExposureTier;
@@ -131,7 +132,22 @@ const COLUMNS: Column[] = [
   {
     key: "kind",
     label: "Trigger (metadata only)",
-    render: (row) => humanSafetyKind(row["kind"]),
+    render: (row) => {
+      const ruleId = String(row["rule_id"] ?? "").trim();
+      return (
+        <span className="safety-trigger-cell">
+          <span>{humanSafetyKind(row["kind"])}</span>
+          {ruleId && (
+            <span
+              className="safety-rule-badge"
+              title={`Guardrail rule: ${ruleId}`}
+            >
+              {ruleId}
+            </span>
+          )}
+        </span>
+      );
+    },
   },
   {
     key: "surface",

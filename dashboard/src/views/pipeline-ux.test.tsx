@@ -10,13 +10,20 @@ import {
   readCoverageStateFilter,
 } from "./PipelineCoverage";
 import {
+  CANONICAL_SPEC,
+  canonicalState,
+  computeHarnessStats,
   countDistinctHiddenSignals,
   countMatchingCells,
+  formatExclusionSummary,
   humanizeRouteText,
+  scopedCoverageHarnesses,
+  summarizeCoverageOverview,
   summarizeHarnessParity,
   type HarnessCoverageStats,
 } from "./pipeline-coverage-helpers";
 import {
+  buildCoverageByHarness,
   displayHarnessName,
   fmtPreciseTokens,
   humanizeHarnessList,
@@ -215,24 +222,32 @@ describe("Pipeline & Coverage UX helpers", () => {
 
     const stats: HarnessCoverageStats[] = [
       {
-        harness: "oh-my-pi",
-        label: "Oh-My-Pi",
-        healthy: 60,
-        applicable: 60,
+        harness: "antigravity-cli",
+        label: "Antigravity CLI",
+        healthy: 45,
+        applicable: 45,
+        measured: 45,
+        totalSignals: 65,
+        measuredShare: (100 * 45) / 65,
         unexplained: 0,
         explained: 0,
         noEvents: 0,
+        notEmitted: 15,
         notApplicable: 5,
         share: 100,
       },
       {
-        harness: "antigravity-cli",
-        label: "Antigravity CLI",
+        harness: "oh-my-pi",
+        label: "Oh-My-Pi",
         healthy: 60,
         applicable: 60,
+        measured: 60,
+        totalSignals: 65,
+        measuredShare: (100 * 60) / 65,
         unexplained: 0,
         explained: 0,
         noEvents: 0,
+        notEmitted: 0,
         notApplicable: 5,
         share: 100,
       },
@@ -241,20 +256,434 @@ describe("Pipeline & Coverage UX helpers", () => {
         label: "Codex app-server",
         healthy: 59,
         applicable: 62,
+        measured: 62,
+        totalSignals: 65,
+        measuredShare: (100 * 62) / 65,
         unexplained: 0,
         explained: 0,
         noEvents: 3,
+        notEmitted: 0,
         notApplicable: 3,
         share: 95.16,
       },
     ];
     const parity = summarizeHarnessParity(stats);
+    expect(parity.best?.harness).toBe("oh-my-pi");
     expect(parity.bestTied.length).toBe(2);
     expect(parity.median).toBe(100);
     expect(readCoverageStateFilter("?state=no+events")).toBe("no events");
+    expect(readCoverageStateFilter("?state=not+emitted")).toBe("not emitted");
     expect(
       coverageHref((id) => `/${id}?preset=14d`, baseFilters, "unexplained"),
     ).toBe("/pipeline/coverage?preset=14d&state=unexplained");
+  });
+
+  test("scopes coverage harnesses to enabled harnesses plus disabled harnesses with stray rows", () => {
+    const partialRegistry: Registry = {
+      ...sampleRegistry,
+      harnesses: [
+        { harness: "claude-code", label: "Claude Code", enabled: 1 },
+        { harness: "codex_cli_rs", label: "Codex CLI", enabled: 0 },
+        { harness: "codex-app-server", label: "Codex app-server", enabled: 0 },
+        { harness: "codex_exec", label: "Codex exec", enabled: 0 },
+        { harness: "oh-my-pi", label: "Oh-My-Pi", enabled: 1 },
+        { harness: "antigravity-cli", label: "Antigravity CLI", enabled: 0 },
+      ],
+    };
+    const rows: Row[] = [
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "claude-code",
+        state: "healthy",
+        own: 10,
+        unexplained: 0,
+      },
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "oh-my-pi",
+        state: "healthy",
+        own: 8,
+        unexplained: 0,
+      },
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "codex_cli_rs",
+        state: "not in use",
+        own: 0,
+        unexplained: 0,
+      },
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "codex_exec",
+        state: "not in use, rows present",
+        own: 3,
+        unexplained: 0,
+      },
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "antigravity-cli",
+        state: "not in use",
+        own: 0,
+        unexplained: 2,
+      },
+    ];
+
+    expect(scopedCoverageHarnesses(partialRegistry, rows, "")).toEqual([
+      "oh-my-pi",
+      "codex_exec",
+      "claude-code",
+      "antigravity-cli",
+    ]);
+    expect(
+      scopedCoverageHarnesses(partialRegistry, rows, "codex_cli_rs"),
+    ).toEqual(["codex_cli_rs"]);
+
+    const summaryHtml = renderWithCtx(
+      <PipelineCoverage data={{ coverage: rows }} initialTab="summary" />,
+      { registry: partialRegistry },
+    );
+    expect(summaryHtml).toContain("Claude Code");
+    expect(summaryHtml).toContain("Oh-My-Pi");
+    expect(summaryHtml).toContain("Codex exec");
+    expect(summaryHtml).toContain("Antigravity CLI");
+    expect(summaryHtml).not.toContain("Codex CLI");
+    expect(summaryHtml).not.toContain("Codex app-server");
+    expect(summaryHtml).toContain("Investigate unexplained cells");
+
+    const matrixHtml = renderWithCtx(
+      <PipelineCoverage data={{ coverage: rows }} initialTab="matrix" />,
+      { registry: partialRegistry },
+    );
+    expect(matrixHtml).toContain("Codex exec");
+    expect(matrixHtml).not.toContain("Codex CLI");
+    expect(matrixHtml).not.toContain("Codex app-server");
+  });
+
+  test("computes and renders measured / total signals alongside healthy / applicable and ranks fuller harnesses first", () => {
+    const richRegistry: Registry = {
+      ...sampleRegistry,
+      harnesses: [
+        { harness: "claude-code", label: "Claude Code", enabled: 1 },
+        { harness: "codex_cli_rs", label: "Codex CLI", enabled: 1 },
+        { harness: "oh-my-pi", label: "Oh-My-Pi", enabled: 1 },
+      ],
+      signals: [
+        {
+          signal: "s.a",
+          view: "tools",
+          view_title: "Tools",
+          title: "Signal A",
+          question: "Q",
+          unit: "count",
+          formula: "count()",
+          scope: "harness",
+        },
+        {
+          signal: "s.b",
+          view: "tools",
+          view_title: "Tools",
+          title: "Signal B",
+          question: "Q",
+          unit: "count",
+          formula: "count()",
+          scope: "harness",
+        },
+        {
+          signal: "s.c",
+          view: "safety",
+          view_title: "Safety",
+          title: "Signal C",
+          question: "Q",
+          unit: "count",
+          formula: "count()",
+          scope: "harness",
+        },
+        {
+          signal: "s.hidden",
+          view: "safety",
+          view_title: "Safety",
+          title: "Hidden guardrail",
+          question: "Q",
+          unit: "count",
+          formula: "count()",
+          scope: "harness",
+        },
+        {
+          signal: "sys.only",
+          view: "pipeline",
+          view_title: "Pipeline",
+          title: "System signal",
+          question: "Q",
+          unit: "count",
+          formula: "count()",
+          scope: "system",
+        },
+      ],
+      support: [
+        {
+          signal: "s.a",
+          harness: "claude-code",
+          harness_label: "Claude Code",
+          route: "r1",
+          alignment: "aligned",
+          note: "",
+        },
+        {
+          signal: "s.b",
+          harness: "claude-code",
+          harness_label: "Claude Code",
+          route: "r2",
+          alignment: "differs",
+          note: "",
+        },
+        {
+          signal: "s.c",
+          harness: "claude-code",
+          harness_label: "Claude Code",
+          route: "r3",
+          alignment: "aligned",
+          note: "",
+        },
+        {
+          signal: "s.a",
+          harness: "codex_cli_rs",
+          harness_label: "Codex CLI",
+          route: "r1",
+          alignment: "aligned",
+          note: "",
+        },
+        {
+          signal: "s.b",
+          harness: "codex_cli_rs",
+          harness_label: "Codex CLI",
+          route: "",
+          alignment: "not emitted",
+          note: "",
+        },
+        {
+          signal: "s.c",
+          harness: "codex_cli_rs",
+          harness_label: "Codex CLI",
+          route: "",
+          alignment: "not applicable",
+          note: "",
+        },
+      ],
+    };
+
+    const rows: Row[] = [
+      // Claude Code: 2 healthy + 1 no events out of 3 applicable (66.7%), 3/4 measured (75.0%)
+      {
+        signal: "s.a",
+        view: "tools",
+        title: "Signal A",
+        harness: "claude-code",
+        alignment: "aligned",
+        state: "healthy",
+      },
+      {
+        signal: "s.b",
+        view: "tools",
+        title: "Signal B",
+        harness: "claude-code",
+        alignment: "differs",
+        state: "healthy",
+      },
+      {
+        signal: "s.c",
+        view: "safety",
+        title: "Signal C",
+        harness: "claude-code",
+        alignment: "aligned",
+        state: "no events",
+      },
+      // Codex CLI: 1 healthy + 1 not emitted + 1 stray(unexplained) on not-applicable
+      // -> health 1/2 (50%), measured ONLY 1/4 (25.0%) because alignment=not applicable does not count as measured!
+      {
+        signal: "s.a",
+        view: "tools",
+        title: "Signal A",
+        harness: "codex_cli_rs",
+        alignment: "aligned",
+        state: "healthy",
+      },
+      {
+        signal: "s.b",
+        view: "tools",
+        title: "Signal B",
+        harness: "codex_cli_rs",
+        alignment: "not emitted",
+        state: "not emitted",
+      },
+      {
+        signal: "s.c",
+        view: "safety",
+        title: "Signal C",
+        harness: "codex_cli_rs",
+        alignment: "not applicable",
+        state: "stray (unexplained)",
+        unexplained: 1,
+      },
+      // Oh-My-Pi: 1 healthy + 2 not emitted -> 1/1 (100.0%) healthy on a smaller 1/4 (25.0%) measured subset!
+      {
+        signal: "s.a",
+        view: "tools",
+        title: "Signal A",
+        harness: "oh-my-pi",
+        alignment: "aligned",
+        state: "healthy",
+      },
+      {
+        signal: "s.b",
+        view: "tools",
+        title: "Signal B",
+        harness: "oh-my-pi",
+        alignment: "not emitted",
+        state: "not emitted",
+      },
+      {
+        signal: "s.c",
+        view: "safety",
+        title: "Signal C",
+        harness: "oh-my-pi",
+        alignment: "not applicable",
+        state: "not applicable",
+      },
+    ];
+
+    const stats = computeHarnessStats(
+      rows,
+      ["claude-code", "codex_cli_rs", "oh-my-pi"],
+      richRegistry,
+    );
+    const claude = stats.find((s) => s.harness === "claude-code")!;
+    const codex = stats.find((s) => s.harness === "codex_cli_rs")!;
+    const omp = stats.find((s) => s.harness === "oh-my-pi")!;
+
+    // Excludes scope=system signal, includes hidden/not-emitted/not-applicable -> totalSignals = 4
+    expect(claude.totalSignals).toBe(4);
+    expect(claude.healthy).toBe(2);
+    expect(claude.applicable).toBe(3);
+    expect(claude.measured).toBe(3);
+    expect(claude.measuredShare).toBe(75);
+
+    expect(codex.healthy).toBe(1);
+    expect(codex.applicable).toBe(2);
+    expect(codex.measured).toBe(1);
+    expect(codex.notEmitted).toBe(1);
+    expect(codex.measuredShare).toBe(25);
+
+    expect(omp.healthy).toBe(1);
+    expect(omp.applicable).toBe(1);
+    expect(omp.share).toBe(100);
+    expect(omp.measured).toBe(1);
+    expect(omp.measuredShare).toBe(25);
+    expect(omp.notEmitted).toBe(1);
+    expect(omp.notApplicable).toBe(1);
+
+    const summaryHtml = renderWithCtx(
+      <PipelineCoverage data={{ coverage: rows }} initialTab="summary" />,
+      { registry: richRegistry },
+    );
+    expect(summaryHtml).toContain("Healthy / applicable");
+    expect(summaryHtml).toContain("Measured / total signals");
+    expect(summaryHtml).toContain("2/3");
+    expect(summaryHtml).toContain("3/4");
+    expect(summaryHtml).toContain("75.0%");
+    expect(summaryHtml).toContain("1/1");
+    expect(summaryHtml).toContain("100.0%");
+    expect(summaryHtml).toContain("1/4");
+    expect(summaryHtml).toContain("25.0%");
+    expect(summaryHtml).toContain("Not emitted / N/A");
+    // Fuller-coverage Claude Code (3/4 measured) ranks BEFORE 100%-healthy Oh-My-Pi (1/4 measured)
+    const tbody = summaryHtml.slice(summaryHtml.indexOf("<tbody>"));
+    expect(tbody.indexOf("Claude Code")).toBeLessThan(
+      tbody.indexOf("Oh-My-Pi"),
+    );
+  });
+
+  test("renders not emitted state distinctly from not applicable and possible break", () => {
+    expect(canonicalState("not emitted")).toBe("not emitted");
+    expect(CANONICAL_SPEC["not emitted"].mark).toBe("◇");
+    expect(CANONICAL_SPEC["not emitted"].discKind).toBe("not-emitted");
+    expect(CANONICAL_SPEC["not emitted"].discKind).not.toBe(
+      CANONICAL_SPEC["not applicable"].discKind,
+    );
+    expect(CANONICAL_SPEC["not emitted"].discKind).not.toBe(
+      CANONICAL_SPEC["unexplained"].discKind,
+    );
+
+    const rows: Row[] = [
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "claude-code",
+        alignment: "aligned",
+        state: "healthy",
+        own: 10,
+      },
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "codex_cli_rs",
+        alignment: "not emitted",
+        state: "not emitted",
+        own: 0,
+      },
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "oh-my-pi",
+        alignment: "not applicable",
+        state: "not applicable",
+        own: 0,
+      },
+      {
+        signal: "tools.calls",
+        view: "tools",
+        title: "Tool calls",
+        harness: "antigravity-cli",
+        alignment: "aligned",
+        state: "possible break",
+        own: 0,
+      },
+    ];
+
+    const overview = summarizeCoverageOverview({ coverage: rows }, rows);
+    expect(overview.notEmitted).toBe(1);
+    expect(overview.notApplicable).toBe(1);
+    expect(overview.applicable).toBe(2);
+    expect(formatExclusionSummary(overview)).toBe(
+      "1 not emitted, 1 not applicable",
+    );
+    const perHarnessCov = buildCoverageByHarness(
+      ["claude-code", "codex_cli_rs", "oh-my-pi"],
+      rows,
+    );
+    expect(perHarnessCov.get("codex_cli_rs")?.applicable).toBe(0);
+    expect(perHarnessCov.get("oh-my-pi")?.applicable).toBe(0);
+    expect(perHarnessCov.get("claude-code")?.applicable).toBe(1);
+
+    const matrixHtml = renderWithCtx(
+      <PipelineCoverage data={{ coverage: rows }} initialTab="matrix" />,
+    );
+    expect(matrixHtml).toContain("pl-mark-not-emitted");
+    expect(matrixHtml).toContain("Not emitted (harness gap)");
+    expect(matrixHtml).toContain('value="not emitted"');
+    expect(matrixHtml).toContain("◇");
   });
 });
 
@@ -367,6 +796,28 @@ describe("Pipeline & Coverage view rendering (Lab Notebook exemplar)", () => {
         home_paths: 0,
       },
     ],
+    sanitization_by_harness: [
+      {
+        harness: "claude-code",
+        rows: 600,
+        clean_rows: 600,
+        forbidden_keys: 0,
+        long_status: 0,
+        home_paths: 0,
+        violations: 0,
+        clean_rate: 100,
+      },
+      {
+        harness: "oh-my-pi",
+        rows: 400,
+        clean_rows: 300,
+        forbidden_keys: 2,
+        long_status: 98,
+        home_paths: 0,
+        violations: 100,
+        clean_rate: 75,
+      },
+    ],
     coverage_summary: [{ cells: 12, unexplained: 0 }],
     coverage: [
       {
@@ -417,6 +868,10 @@ describe("Pipeline & Coverage view rendering (Lab Notebook exemplar)", () => {
         v1_rows: 0,
         question_versions: 2,
         labelled: 100,
+        eligible_prompts: 120,
+        labelled_prompts: 100,
+        unlabelled_prompts: 20,
+        coverage_pct: 83.33,
       },
     ],
     jev_judgments: [
@@ -431,16 +886,52 @@ describe("Pipeline & Coverage view rendering (Lab Notebook exemplar)", () => {
         failed_cases: 0,
         avg_confidence_or_score: 0.42,
       },
+      {
+        judgment: "task_type",
+        primitive: "choice",
+        trigger_rate: 99.0,
+        cases: 100,
+        triggered_or_populated: 99,
+        attempts: 100,
+        v2_cases: 100,
+        failed_cases: 0,
+        avg_confidence_or_score: 0.91,
+      },
+    ],
+    jev_rubric_versions: [
+      {
+        question_version: "rubric-v2.1",
+        judge_model: "gemini-2.5-flash",
+        first_seen: "2026-12-05 00:00:00",
+        last_seen: "2026-12-09 23:00:00",
+        prompts: 60,
+        decisions: 60,
+      },
+      {
+        question_version: "rubric-v2.0",
+        judge_model: "gemini-2.0-flash",
+        first_seen: "2026-11-26 00:00:00",
+        last_seen: "2026-12-04 23:55:00",
+        prompts: 40,
+        decisions: 40,
+      },
     ],
     jev_failures: [],
   };
 
-  test("Pipeline Health tab omits duplicate Host panel, ghost pills, and Steady", () => {
+  test("Pipeline Health tab omits duplicate Host panel, ghost pills, and Steady, and shows per-harness sanitization breakdown", () => {
     const html = renderWithCtx(
       <Pipeline data={sampleData} initialTab="health" />,
     );
     expect(html).toContain("Per-harness health matrix");
     expect(html).toContain("Sanitization audit (selected range)");
+    expect(html).toContain("Per-harness breakdown");
+    expect(html).toContain("Sanitization audit by harness");
+    expect(html).toContain("Clean rate");
+    expect(html).toContain("Clean / total rows");
+    expect(html).toContain("600 / 600");
+    expect(html).toContain("300 / 400");
+    expect(html).toContain("75.0%");
     expect(html).not.toContain("(all-time)");
     expect(html).not.toContain("Host attribution by harness");
     expect(html).not.toContain("state-chip");
@@ -450,11 +941,23 @@ describe("Pipeline & Coverage view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain("Status &gt; 160 chars");
   });
 
-  test("Pipeline Jev tab uses neutral categorical bars, active default sort, and mixed-window rubric notice", () => {
+  test("Pipeline Jev tab splits Fired % vs Populated %, renders eligible prompt coverage, and lists rubric versions with cutover dates and judge models", () => {
     const html = renderWithCtx(<Pipeline data={sampleData} initialTab="jev" />);
+    expect(html).toContain("Eligible prompt coverage");
+    expect(html).toContain("83.3%");
+    expect(html).toContain("<dt>Eligible prompts</dt><dd>120</dd>");
+    expect(html).toContain("<dt>Unlabelled prompts</dt><dd>20</dd>");
+    expect(html).toContain("Fired %");
+    expect(html).toContain("Populated %");
     expect(html).toContain("var(--color-cat-5)");
+    expect(html).toContain("var(--color-cat-2)");
     expect(html).toContain('aria-sort="descending"');
-    expect(html).toContain("2 versions (mixed window)");
+    expect(html).toContain("Rubric versions and cutover dates");
+    expect(html).toContain("rubric-v2.1");
+    expect(html).toContain("rubric-v2.0");
+    expect(html).toContain("gemini-2.5-flash");
+    expect(html).toContain("gemini-2.0-flash");
+    expect(html).not.toContain("2 versions (mixed window)");
     expect(html).not.toContain("P95 490 ms");
     expect(html).not.toContain("Zero Jev classification failures recorded");
   });
