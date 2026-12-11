@@ -274,17 +274,20 @@ FORMAT JSONEachRow
 
 @dataclass(frozen=True)
 class SafetyPage:
-    """Pagination and optional family filter for session safety events."""
+    """Pagination and optional family/tier filters for session safety events."""
 
     limit: int = 100
     offset: int = 0
     family: str = ""
+    tier: str = ""
 
     def __post_init__(self) -> None:
         if self.limit < 1:
             raise ValueError("safety_limit must be >= 1")
         if self.offset < 0:
             raise ValueError("safety_offset must be >= 0")
+        if self.tier not in ("", "all", "compromise", "test_fixture_warning"):
+            raise ValueError(f"unknown safety_tier: {self.tier!r}")
 
 
 def _session_safety_summary(
@@ -300,6 +303,7 @@ def _session_safety_summary(
 SELECT
     toString(s.event_family) AS event_family,
     toString(s.kind) AS kind,
+    if(toString(s.exposure_tier) != '', toString(s.exposure_tier), 'compromise') AS exposure_tier,
     toUInt64(count()) AS n,
     anyIf(
         toString(s.project_bucket),
@@ -311,8 +315,8 @@ SELECT
     ) AS bucket_class
 FROM {db}.safety_events_snapshot AS s
 WHERE s.harness = {h_lit} AND s.session_id = {s_lit}
-GROUP BY s.event_family, s.kind
-ORDER BY event_family ASC, kind ASC
+GROUP BY s.event_family, s.kind, s.exposure_tier
+ORDER BY event_family ASC, kind ASC, exposure_tier ASC
 FORMAT JSONEachRow
 """,
         )
@@ -329,7 +333,13 @@ def _session_safety_events(
     page: SafetyPage,
 ) -> tuple[list[dict[str, Any]], str | None]:
     family = page.family.strip()
+    tier = page.tier.strip()
     family_clause = f" AND event_family = {facts.sql_string(family)}" if family else ""
+    tier_clause = (
+        f" AND exposure_tier = {facts.sql_string(tier)}"
+        if tier in ("compromise", "test_fixture_warning")
+        else ""
+    )
     try:
         rows = _sql.query_rows(
             run,
@@ -345,9 +355,10 @@ SELECT
     toString(snippet) AS snippet,
     targets,
     toString(project_bucket) AS project_bucket,
-    toString(bucket_class) AS bucket_class
+    toString(bucket_class) AS bucket_class,
+    if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') AS exposure_tier
 FROM {db}.safety_events_snapshot
-WHERE harness = {h_lit} AND session_id = {s_lit}{family_clause}
+WHERE harness = {h_lit} AND session_id = {s_lit}{family_clause}{tier_clause}
 ORDER BY ts ASC, event_family ASC, kind ASC
 LIMIT {int(page.limit)}
 OFFSET {int(page.offset)}
@@ -390,6 +401,8 @@ def _summarize_session_safety(
     error: str | None = None,
 ) -> dict[str, Any]:
     family = page.family.strip()
+    tier_filter = page.tier.strip()
+    effective_tier = tier_filter if tier_filter in ("compromise", "test_fixture_warning") else ""
     if error is not None:
         return {
             "status": "unavailable",
@@ -402,19 +415,31 @@ def _summarize_session_safety(
             "truncated": False,
             "next_offset": None,
             "family_filter": family,
+            "tier_filter": effective_tier,
             "by_family": {},
             "by_kind": {},
+            "by_tier": {},
             "events": [],
         }
     by_family: Counter[str] = Counter()
     by_kind: Counter[str] = Counter()
+    by_tier: Counter[str] = Counter()
+    matched_events = 0
     source_rows = summary_rows if summary_rows else event_rows
     for row in source_rows:
         count = int(row["n"]) if row.get("n") is not None else 1
-        by_family[str(row.get("event_family") or "")] += count
+        row_fam = str(row.get("event_family") or "")
+        row_tier = (
+            "test_fixture_warning"
+            if str(row.get("exposure_tier") or "") == "test_fixture_warning"
+            else "compromise"
+        )
+        by_family[row_fam] += count
         by_kind[str(row.get("kind") or "")] += count
+        by_tier[row_tier] += count
+        if (not family or row_fam == family) and (not effective_tier or row_tier == effective_tier):
+            matched_events += count
     total_events = sum(by_family.values())
-    matched_events = by_family.get(family, 0) if family else total_events
     events = [
         {
             "ts": str(r.get("ts") or ""),
@@ -426,6 +451,11 @@ def _summarize_session_safety(
             "detail": str(r.get("detail") or ""),
             "snippet": str(r.get("snippet") or ""),
             "targets": _coerce_targets(r.get("targets")),
+            "exposure_tier": (
+                "test_fixture_warning"
+                if str(r.get("exposure_tier") or "") == "test_fixture_warning"
+                else "compromise"
+            ),
         }
         for r in event_rows[: page.limit]
     ]
@@ -442,8 +472,10 @@ def _summarize_session_safety(
         "truncated": truncated,
         "next_offset": (page.offset + shown_events) if truncated else None,
         "family_filter": family,
+        "tier_filter": effective_tier,
         "by_family": dict(sorted(by_family.items())),
         "by_kind": dict(sorted(by_kind.items())),
+        "by_tier": dict(sorted(by_tier.items())),
         "events": events,
     }
 

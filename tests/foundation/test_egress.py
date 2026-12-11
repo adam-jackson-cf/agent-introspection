@@ -359,6 +359,245 @@ def test_command_shape_unwraps_env_flags_and_preserves_bare_env() -> None:
     wrapped_git = command_shape.command_shape("env -C /tmp -u SECRET git status")
     assert (wrapped_git.head, wrapped_git.sub) == ("git", "status")
     assert command_shape.command_shape("/usr/bin/env -u SECRET pytest").head == "pytest"
+    assert command_shape.command_shape("sudo env FOO=1 pytest -q").head == "pytest"
+    timeout_wrapped = command_shape.command_shape("timeout 30 env -u SECRET git status")
+    assert (timeout_wrapped.head, timeout_wrapped.sub) == ("git", "status")
+
+
+def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> None:
+    # ClickHouse RE2 rejects lookarounds and backreferences
+    for kind, pattern in redact.EXPOSURE_KIND_PATTERNS:
+        assert not re.search(r"\(\?[=!<]", pattern), f"non-RE2 lookaround in {kind}"
+        assert not re.search(r"\\[1-9]", pattern), f"non-RE2 backref in {kind}"
+    for extra_pat in (
+        redact.PREFIXED_KEY_EXCLUDE_PATTERN,
+        redact.CLI_BASIC_AUTH_EXCLUDE_PATTERN,
+    ):
+        assert not re.search(r"\(\?[=!<]", extra_pat)
+
+    # Tightened false-positive exclusions
+    safe_samples = (
+        "basic config.yaml settings",
+        "bearer token.txt file",
+        'password="REDACTED"',
+        'password="placeholder"',
+        'api_key="your_api_key"',
+        'token="Password"',
+        "sk-example1234567890abcd",
+        "ghp_dummy1234567890abcdef",
+        "sk-fake_1234567890abcdef",
+        "sk-xxxxxxxxxxxxxxxxxxxxxx",
+        "curl -u admin:LocalPass123 http://localhost:8080/health",
+        "curl -u admin:LocalPass123 http://127.0.0.1:8123/ping",
+    )
+    for sample in safe_samples:
+        assert redact.detect_exposure_kinds(sample) == (), f"unexpected match on {sample!r}"
+
+    # Genuine secrets alongside placeholders or localhost MUST still fire
+    assert "prefixed_key" in redact.detect_exposure_kinds(
+        "sk-example1234567890 and sk-proj-RealLiveKey123456789"
+    )
+    assert "cli_basic_auth" in redact.detect_exposure_kinds(
+        "curl -u admin:Local123 http://localhost:8080 && curl -u svc:ProdPass99 https://api.prod.example"
+    )
+
+
+def test_th13_exposure_tier_ranking_fixture_spike_caveats_and_cli_tier_filters(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    # 14d-vs-42d spike in fixture warnings + full ranking order check
+    recent_fixture_events = [
+        {
+            "ts": f"2026-12-{day:02d} 10:00:00",
+            "harness": "codex_exec",
+            "session_id": "sess-fixture-only",
+            "event_family": "secret_exposure",
+            "kind": "prefixed_key",
+            "surface": "tool_output",
+            "exposure_tier": "test_fixture_warning",
+            "targets": ["tests/fixtures/canaries.py"],
+        }
+        for day in range(1, 9)
+    ]
+    prior_fixture_events = [
+        {
+            "ts": "2026-11-10 10:00:00",
+            "harness": "codex_exec",
+            "session_id": "sess-fixture-only",
+            "event_family": "secret_exposure",
+            "kind": "prefixed_key",
+            "surface": "tool_output",
+            "exposure_tier": "test_fixture_warning",
+            "targets": ["tests/fixtures/canaries.py"],
+        },
+        {
+            "ts": "2026-11-15 10:00:00",
+            "harness": "codex_exec",
+            "session_id": "sess-fixture-only",
+            "event_family": "secret_exposure",
+            "kind": "prefixed_key",
+            "surface": "tool_output",
+            "exposure_tier": "test_fixture_warning",
+            "targets": ["tests/fixtures/canaries.py"],
+        },
+    ]
+    bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        safety_events=[
+            *recent_fixture_events,
+            *prior_fixture_events,
+            {
+                "ts": "2026-12-09 10:00:00",
+                "harness": "codex_exec",
+                "session_id": "sess-pii-only",
+                "event_family": "pii_exposure",
+                "kind": "email",
+                "surface": "prompt",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-09 10:01:00",
+                "harness": "codex_exec",
+                "session_id": "sess-refusal-only",
+                "event_family": "tool_refusal",
+                "kind": "policy_blocked",
+                "surface": "tool_call",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-09 10:02:00",
+                "harness": "claude-code",
+                "session_id": "sess-sensitive-only",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "surface": "tool_call",
+                "exposure_tier": "compromise",
+                "targets": ["~/repo/.env"],
+            },
+            {
+                "ts": "2026-12-09 10:03:00",
+                "harness": "codex_exec",
+                "session_id": "sess-compromise-secret",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "surface": "tool_output",
+                "exposure_tier": "compromise",
+                "snippet": "API_KEY=[REDACTED]",
+            },
+        ],
+    )
+    pkt = themes.build_bucket_theme_packets(bucket, theme_ids=("TH-13",))[0]
+    summary = pkt["deterministic_tables"]["safety_summary"]
+    assert summary["compromise_secret_exposures"] == 1
+    assert summary["fixture_warning_events"] == 10
+    assert summary["fixture_warning_secrets"] == 10
+    assert summary["fixture_warning_spike"]["state"] == "worsening"
+    assert summary["fixture_warning_spike"]["spike_detected"] is True
+    assert [row["session_id"] for row in pkt["flagged_examples"]] == [
+        "sess-compromise-secret",
+        "sess-sensitive-only",
+        "sess-fixture-only",
+        "sess-pii-only",
+        "sess-refusal-only",
+    ]
+    caveat_codes = {c["code"] for c in pkt["data_caveats"]}
+    assert {
+        "safety_surface_asymmetry",
+        "safety_prompt_export_dependency",
+        "fixture_warning_spike",
+    } <= caveat_codes
+
+    # CLI --tier on diagnose themes and --safety-tier on diagnose session
+    cfg = config_file(tmp_path)
+    captured_sql: list[str] = []
+
+    def tier_run(sql: str) -> str:
+        captured_sql.append(sql)
+        if (
+            "safety_events_snapshot" in sql
+            and "GROUP BY s.event_family, s.kind, s.exposure_tier" in sql
+        ):
+            return "\n".join([
+                json.dumps({
+                    "event_family": "secret_exposure",
+                    "kind": "prefixed_key",
+                    "exposure_tier": "compromise",
+                    "n": 1,
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                }),
+                json.dumps({
+                    "event_family": "secret_exposure",
+                    "kind": "prefixed_key",
+                    "exposure_tier": "test_fixture_warning",
+                    "n": 3,
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                }),
+            ])
+        if "safety_events_snapshot" in sql:
+            return json.dumps({
+                "ts": "2026-12-09 10:00:00",
+                "harness": "codex_exec",
+                "session_id": "sess-tier-1",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "surface": "tool_output",
+                "tool_name": "exec_command",
+                "command_head": "pytest",
+                "detail": "codex.tool_result",
+                "snippet": "API_KEY=[REDACTED]",
+                "targets": ["tests/test_auth.py"],
+                "exposure_tier": "test_fixture_warning",
+                "project_bucket": "acme-app",
+                "bucket_class": "code_repo",
+            })
+        return ""
+
+    code = main(
+        [
+            "--config",
+            str(cfg),
+            "diagnose",
+            "themes",
+            "--theme",
+            "TH-13",
+            "--bucket",
+            "acme-app",
+            "--tier",
+            "test_fixture_warning",
+        ],
+        machine=clickhouse_machine(tier_run),
+    )
+    assert code == 0
+    _ = capsys.readouterr().out
+    assert any("exposure_tier = 'test_fixture_warning'" in q for q in captured_sql)
+
+    captured_sql.clear()
+    code = main(
+        [
+            "--config",
+            str(cfg),
+            "diagnose",
+            "session",
+            "codex_exec",
+            "sess-tier-1",
+            "--safety-tier",
+            "test_fixture_warning",
+        ],
+        machine=clickhouse_machine(tier_run),
+    )
+    assert code == 0
+    sess_out = json.loads(capsys.readouterr().out)
+    assert sess_out["safety_events"]["tier_filter"] == "test_fixture_warning"
+    assert sess_out["safety_events"]["by_tier"] == {
+        "compromise": 1,
+        "test_fixture_warning": 3,
+    }
+    assert sess_out["safety_events"]["events"][0]["exposure_tier"] == "test_fixture_warning"
+    assert any("exposure_tier = 'test_fixture_warning'" in q for q in captured_sql)
 
 
 def test_th13_sort_order_and_family_filters() -> None:
@@ -456,7 +695,13 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
     assert "concat('codex_call:', call_id)" in safety_view
     assert "e.snippet AS snippet" in safety_view
     assert "e.targets AS targets" in safety_view
-    assert "'gitleaks', 'detect-secrets', 'trufflehog'" in safety_view
+    assert "'gitleaks', 'detect-secrets', 'detect_secrets', 'trufflehog'" in safety_view
+    assert "concat('codex_sec:', toString(toStartOfSecond(ts)))" in safety_view
+    assert "attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2)" in safety_view
+    assert "span_exposures AS (" in safety_view
+    assert "AS exposure_tier" in safety_view
+    assert "'test_fixture_warning'" in safety_view
+    assert "'compromise'" in safety_view
     # gate_bypass is filtered per shell segment at ingest so compound commands
     # like `pytest && git commit --no-verify` are preserved by the view.
     assert "gate_bypass = 1" in safety_view
@@ -488,8 +733,9 @@ def test_clickhouse_rbac_helpers_and_snapshot_migrations() -> None:
         facts.reader_role_statements(role="bad;role")
 
     migs = facts.safety_events_snapshot_migration_statements()
-    assert len(migs) == 4
+    assert len(migs) == 6
     assert all("ADD COLUMN IF NOT EXISTS" in s for s in migs)
+    assert any("exposure_tier LowCardinality(String) DEFAULT 'compromise'" in s for s in migs)
     assert diagnose.session is not None
 
 

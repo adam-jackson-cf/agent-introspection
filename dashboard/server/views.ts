@@ -378,7 +378,7 @@ export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
     themeId: "TH-13",
     themeLabel: "Session Safety",
     metric: "safety_guard_rate",
-    metricLabel: "Policy block & bypass rate",
+    metricLabel: "Compromise exposure, sensitive access & guardrail rate",
     numExpr: "toFloat64(sum(r.policy_blocked_calls + r.gate_bypasses))",
     denExpr: "toFloat64(sum(r.tool_calls))",
     secondaries: [
@@ -841,6 +841,19 @@ GROUP BY r.project_bucket, r.bucket_class
 HAVING tasks > 0 OR th09_den > 0`;
 };
 
+const SAFETY_DAILY_COMPROMISE_CTE = `    safety_daily AS (
+        SELECT
+            toDate(se.ts) AS date,
+            toFloat64(countIf(
+                (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
+                OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
+            )) AS safety_compromise_events
+        FROM ${SAFETY_EVENTS_TABLE} AS se
+        WHERE toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND)
+            AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
+        GROUP BY date
+    ),`;
+
 export const overviewThemeHealthQuery = (windowMode: WindowMode): string => {
   const branches = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
@@ -849,6 +862,14 @@ export const overviewThemeHealthQuery = (windowMode: WindowMode): string => {
   const dailyCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
     return `            ${spec.numExpr} AS ${alias}_num,\n            ${spec.denExpr} AS ${alias}_den`;
+  }).join(",\n");
+  const joinedDailyCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
+    const alias = themeAlias(spec.themeId);
+    const numSelect =
+      alias === "th13"
+        ? `d.th13_num + coalesce(se.safety_compromise_events, 0.0) AS th13_num`
+        : `d.${alias}_num AS ${alias}_num`;
+    return `            ${numSelect},\n            d.${alias}_den AS ${alias}_den`;
   }).join(",\n");
   const windowCte =
     windowMode === "active"
@@ -876,7 +897,7 @@ export const overviewThemeHealthQuery = (windowMode: WindowMode): string => {
         FROM windowed AS w
     ),`;
   return `WITH
-    daily AS (
+    daily_base AS (
         SELECT
             r.date AS date,
             toUInt64(sum(r.tasks)) AS day_tasks,
@@ -889,6 +910,17 @@ ${dailyCols}
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
         GROUP BY r.date
         HAVING day_tasks > 0 OR th09_den > 0
+    ),
+${SAFETY_DAILY_COMPROMISE_CTE}
+    daily AS (
+        SELECT
+            d.date AS date,
+            d.day_tasks AS day_tasks,
+            d.verify_num AS verify_num,
+            d.verify_den AS verify_den,
+${joinedDailyCols}
+        FROM daily_base AS d
+        LEFT JOIN safety_daily AS se ON se.date = d.date
     ),
 ${windowCte}
     agg AS (
@@ -997,8 +1029,15 @@ export const themeTrendQuery = (
     )
     .join(",\n");
 
-  return `WITH
-    daily AS (
+  const secPassThrough = secondaries
+    .map(
+      (sec) =>
+        `            d.day_${sec.alias}_num AS day_${sec.alias}_num,\n            d.day_${sec.alias}_den AS day_${sec.alias}_den`,
+    )
+    .join(",\n");
+  const dailyCte =
+    view === "safety"
+      ? `    daily_base AS (
         SELECT
             r.date AS date,
             toUInt64(sum(r.tasks)) AS day_tasks,
@@ -1011,6 +1050,32 @@ export const themeTrendQuery = (
         GROUP BY r.date
         HAVING day_tasks > 0 OR day_den > 0
     ),
+${SAFETY_DAILY_COMPROMISE_CTE}
+    daily AS (
+        SELECT
+            d.date AS date,
+            d.day_tasks AS day_tasks,
+            d.day_num + coalesce(se.safety_compromise_events, 0.0) AS day_num,
+            d.day_den AS day_den${secPassThrough ? `,\n${secPassThrough}` : ""}
+        FROM daily_base AS d
+        LEFT JOIN safety_daily AS se ON se.date = d.date
+    ),`
+      : `    daily AS (
+        SELECT
+            r.date AS date,
+            toUInt64(sum(r.tasks)) AS day_tasks,
+            ${spec.numExpr} AS day_num,
+            ${spec.denExpr} AS day_den${secDaily ? `,\n${secDaily}` : ""}
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
+            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
+            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
+        GROUP BY r.date
+        HAVING day_tasks > 0 OR day_den > 0
+    ),`;
+
+  return `WITH
+${dailyCte}
 ${ae19WindowCte(windowMode, undefined, "d.day_den > 0")},
     agg AS (
         SELECT
@@ -2473,15 +2538,19 @@ LIMIT 30`,
     summary: `WITH
     window_events AS (
         SELECT
-            countIf(event_family = 'secret_exposure') AS secret_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
+            countIf(event_family = 'secret_exposure') AS all_secret_exposures,
+            countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'test_fixture_warning') AS fixture_warning_secrets,
+            countIf(exposure_tier = 'compromise') AS compromise_events,
             countIf(event_family = 'pii_exposure') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
             countIf(event_family = 'sensitive_access') AS sensitive_access,
             count() AS total_events,
             uniqExactIf(session_id, session_id != '') AS flagged_sessions,
-            countIf(event_family = 'secret_exposure' AND surface = 'prompt') AS secret_prompt_exposures,
-            countIf(event_family = 'secret_exposure' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS secret_tool_io_exposures,
-            countIf(event_family = 'secret_exposure' AND surface = 'otel_attr') AS secret_otel_attr_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface = 'prompt') AS secret_prompt_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS secret_tool_io_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface = 'otel_attr') AS secret_otel_attr_exposures,
             countIf(event_family = 'pii_exposure' AND surface = 'prompt') AS pii_prompt_exposures,
             countIf(event_family = 'pii_exposure' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS pii_tool_io_exposures,
             countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'prompt') AS prompt_exposures,
@@ -2495,8 +2564,10 @@ LIMIT 30`,
     ),
     compare_56d AS (
         SELECT
-            countIf(event_family = 'secret_exposure' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_secrets,
-            countIf(event_family = 'secret_exposure' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_secrets,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_secrets,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_secrets,
+            countIf(exposure_tier = 'test_fixture_warning' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_fixture_warnings,
+            countIf(exposure_tier = 'test_fixture_warning' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_fixture_warnings,
             countIf(event_family = 'pii_exposure' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_pii,
             countIf(event_family = 'pii_exposure' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_pii,
             countIf(event_family = 'tool_refusal' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_refusals,
@@ -2527,6 +2598,10 @@ LIMIT 30`,
     )
 SELECT
     w.secret_exposures AS secret_exposures,
+    w.all_secret_exposures AS all_secret_exposures,
+    w.fixture_warnings AS fixture_warnings,
+    w.fixture_warning_secrets AS fixture_warning_secrets,
+    w.compromise_events AS compromise_events,
     w.pii_exposures AS pii_exposures,
     w.tool_refusals AS tool_refusals,
     w.sensitive_access AS sensitive_access,
@@ -2551,11 +2626,14 @@ SELECT
     p.prior_42d_tasks AS prior_42d_tasks,
     p.prior_42d_tool_calls AS prior_42d_tool_calls,
     round(if(d.tool_calls > 0, 1000.0 * w.secret_exposures / d.tool_calls, 0.0), 2) AS secret_per_1k_calls,
+    round(if(d.tool_calls > 0, 1000.0 * w.fixture_warnings / d.tool_calls, 0.0), 2) AS fixture_warnings_per_1k_calls,
     round(if(d.tool_calls > 0, 1000.0 * w.pii_exposures / d.tool_calls, 0.0), 2) AS pii_per_1k_calls,
     round(if(d.tool_calls > 0, 100.0 * w.tool_refusals / d.tool_calls, 0.0), 2) AS refusal_rate,
     round(if(d.tool_calls > 0, 1000.0 * w.sensitive_access / d.tool_calls, 0.0), 2) AS sensitive_per_1k_calls,
     c.recent_14d_secrets AS recent_14d_secrets,
     c.prior_42d_secrets AS prior_42d_secrets,
+    c.recent_14d_fixture_warnings AS recent_14d_fixture_warnings,
+    c.prior_42d_fixture_warnings AS prior_42d_fixture_warnings,
     c.recent_14d_pii AS recent_14d_pii,
     c.prior_42d_pii AS prior_42d_pii,
     c.recent_14d_refusals AS recent_14d_refusals,
@@ -2570,7 +2648,8 @@ CROSS JOIN compare_rollup_den AS p`,
     ev AS (
         SELECT
             toDate(ts, 'UTC') AS d,
-            countIf(event_family = 'secret_exposure') AS secret_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
+            countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
             countIf(event_family = 'pii_exposure') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
             countIf(event_family = 'sensitive_access') AS sensitive_access,
@@ -2603,6 +2682,7 @@ CROSS JOIN compare_rollup_den AS p`,
 SELECT
     toString(days.d) AS day,
     coalesce(ev.secret_exposures, 0) AS secret_exposures,
+    coalesce(ev.fixture_warnings, 0) AS fixture_warnings,
     coalesce(ev.pii_exposures, 0) AS pii_exposures,
     coalesce(ev.tool_refusals, 0) AS tool_refusals,
     coalesce(ev.sensitive_access, 0) AS sensitive_access,
@@ -2617,6 +2697,7 @@ SELECT
     coalesce(act.tool_calls, 0) AS tool_calls,
     coalesce(act.sessions, 0) AS sessions,
     if(coalesce(act.tool_calls, 0) > 0, toNullable(round(1000.0 * coalesce(ev.secret_exposures, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS secret_per_1k_calls,
+    if(coalesce(act.tool_calls, 0) > 0, toNullable(round(1000.0 * coalesce(ev.fixture_warnings, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS fixture_warnings_per_1k_calls,
     if(coalesce(act.tool_calls, 0) > 0, toNullable(round(1000.0 * coalesce(ev.pii_exposures, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS pii_per_1k_calls,
     if(coalesce(act.tool_calls, 0) > 0, toNullable(round(100.0 * coalesce(ev.tool_refusals, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS refusal_rate,
     if(coalesce(act.tool_calls, 0) > 0, toNullable(round(1000.0 * coalesce(ev.sensitive_access, 0) / act.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS sensitive_per_1k_calls
@@ -2631,6 +2712,8 @@ ORDER BY days.d ASC`,
             kind,
             surface,
             count() AS events,
+            countIf(exposure_tier = 'compromise') AS compromise_events,
+            countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
             uniqExactIf(session_id, session_id != '') AS sessions,
             topK(1)(toString(harness))[1] AS top_harness,
             topK(1)(toString(project_bucket))[1] AS top_project
@@ -2654,6 +2737,8 @@ SELECT
     w.kind AS kind,
     w.surface AS surface,
     w.events AS events,
+    w.compromise_events AS compromise_events,
+    w.fixture_warnings AS fixture_warnings,
     w.sessions AS sessions,
     coalesce(c.recent_14d, 0) AS recent_14d,
     coalesce(c.prior_42d, 0) AS prior_42d,
@@ -2662,13 +2747,14 @@ SELECT
 FROM in_win AS w
 LEFT JOIN cmp AS c
     ON c.event_family = w.event_family AND c.kind = w.kind AND c.surface = w.surface
-ORDER BY w.events DESC, w.event_family ASC, w.kind ASC`,
+ORDER BY w.compromise_events DESC, w.events DESC, w.event_family ASC, w.kind ASC`,
     by_project: `WITH
     ev AS (
         SELECT
             project_bucket,
             bucket_class,
-            countIf(event_family = 'secret_exposure') AS secret_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
+            countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
             countIf(event_family = 'pii_exposure') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
             countIf(event_family = 'sensitive_access') AS sensitive_access,
@@ -2691,6 +2777,7 @@ SELECT
     e.project_bucket AS project_bucket,
     e.bucket_class AS bucket_class,
     e.secret_exposures AS secret_exposures,
+    e.fixture_warnings AS fixture_warnings,
     e.pii_exposures AS pii_exposures,
     e.tool_refusals AS tool_refusals,
     e.sensitive_access AS sensitive_access,
@@ -2702,13 +2789,14 @@ SELECT
     if(coalesce(d.tool_calls, 0) > 0, toNullable(round(100.0 * e.tool_refusals / d.tool_calls, 2)), CAST(NULL, 'Nullable(Float64)')) AS refusal_rate
 FROM ev AS e
 LEFT JOIN den AS d ON d.project_bucket = e.project_bucket
-ORDER BY e.secret_exposures DESC, e.total_events DESC
+ORDER BY e.secret_exposures DESC, e.sensitive_access DESC, e.fixture_warnings DESC, e.total_events DESC
 LIMIT 40`,
     by_harness: `WITH
     ev AS (
         SELECT
             harness,
-            countIf(event_family = 'secret_exposure') AS secret_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
+            countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
             countIf(event_family = 'pii_exposure') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
             countIf(event_family = 'sensitive_access') AS sensitive_access,
@@ -2730,6 +2818,7 @@ LIMIT 40`,
 SELECT
     e.harness AS harness,
     e.secret_exposures AS secret_exposures,
+    e.fixture_warnings AS fixture_warnings,
     e.pii_exposures AS pii_exposures,
     e.tool_refusals AS tool_refusals,
     e.sensitive_access AS sensitive_access,
@@ -2744,7 +2833,8 @@ ORDER BY e.total_events DESC`,
     if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), concat(toString(tool_name), ' · ', toString(command_head)), if(tool_name != '', toString(tool_name), toString(surface))) AS tool_label,
     toString(tool_name) AS tool_name,
     if(NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
-    countIf(event_family = 'secret_exposure') AS secret_exposures,
+    countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
+    countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
     countIf(event_family = 'pii_exposure') AS pii_exposures,
     countIf(event_family = 'tool_refusal') AS tool_refusals,
     countIf(event_family = 'sensitive_access') AS sensitive_access,
@@ -2770,7 +2860,8 @@ LIMIT 25`,
     )
 SELECT
     if(coalesce(m.task_type, '') != '', m.task_type, 'unlabelled') AS task_type,
-    countIf(e.event_family = 'secret_exposure') AS secret_exposures,
+    countIf(e.event_family = 'secret_exposure' AND e.exposure_tier = 'compromise') AS secret_exposures,
+    countIf(e.exposure_tier = 'test_fixture_warning') AS fixture_warnings,
     countIf(e.event_family = 'pii_exposure') AS pii_exposures,
     countIf(e.event_family = 'tool_refusal') AS tool_refusals,
     countIf(e.event_family = 'sensitive_access') AS sensitive_access,
@@ -2807,7 +2898,8 @@ LIMIT 20`,
         SELECT
             if(coalesce(m.model, '') != '', m.model, 'unknown') AS model,
             e.harness AS harness,
-            countIf(e.event_family = 'secret_exposure') AS secret_exposures,
+            countIf(e.event_family = 'secret_exposure' AND e.exposure_tier = 'compromise') AS secret_exposures,
+            countIf(e.exposure_tier = 'test_fixture_warning') AS fixture_warnings,
             countIf(e.event_family = 'pii_exposure') AS pii_exposures,
             countIf(e.event_family = 'tool_refusal') AS tool_refusals,
             countIf(e.event_family = 'sensitive_access') AS sensitive_access,
@@ -2822,6 +2914,7 @@ SELECT
     e.model AS model,
     e.harness AS harness,
     e.secret_exposures AS secret_exposures,
+    e.fixture_warnings AS fixture_warnings,
     e.pii_exposures AS pii_exposures,
     e.tool_refusals AS tool_refusals,
     e.sensitive_access AS sensitive_access,
@@ -2830,7 +2923,7 @@ SELECT
     coalesce(d.tool_calls, 0) AS tool_calls
 FROM ev AS e
 LEFT JOIN model_den AS d ON d.model = e.model AND d.harness = e.harness
-ORDER BY e.secret_exposures DESC, e.total_events DESC
+ORDER BY e.secret_exposures DESC, e.sensitive_access DESC, e.fixture_warnings DESC, e.total_events DESC
 LIMIT 25`,
     sessions: `WITH
     session_meta AS (
@@ -2854,7 +2947,8 @@ LIMIT 25`,
             any(e.bucket_class) AS bucket_class,
             coalesce(m.model, '') AS model,
             coalesce(m.task_type, '') AS task_type,
-            countIf(e.event_family = 'secret_exposure') AS secret_exposures,
+            countIf(e.event_family = 'secret_exposure' AND e.exposure_tier = 'compromise') AS secret_exposures,
+            countIf(e.exposure_tier = 'test_fixture_warning') AS fixture_warnings,
             countIf(e.event_family = 'pii_exposure') AS pii_exposures,
             countIf(e.event_family = 'tool_refusal') AS tool_refusals,
             countIf(e.event_family = 'sensitive_access') AS sensitive_access,
@@ -2873,6 +2967,7 @@ LIMIT 25`,
         SELECT
             *,
             row_number() OVER (ORDER BY secret_exposures DESC, total_events DESC, ts DESC) AS rn_sec,
+            row_number() OVER (ORDER BY fixture_warnings DESC, total_events DESC, ts DESC) AS rn_fix,
             row_number() OVER (ORDER BY pii_exposures DESC, total_events DESC, ts DESC) AS rn_pii,
             row_number() OVER (ORDER BY tool_refusals DESC, total_events DESC, ts DESC) AS rn_ref,
             row_number() OVER (ORDER BY sensitive_access DESC, total_events DESC, ts DESC) AS rn_sens
@@ -2887,6 +2982,7 @@ SELECT
     model,
     task_type,
     secret_exposures,
+    fixture_warnings,
     pii_exposures,
     tool_refusals,
     sensitive_access,
@@ -2898,10 +2994,11 @@ SELECT
     had_ignored_instruction
 FROM ranked
 WHERE (secret_exposures > 0 AND rn_sec <= 30)
+   OR (fixture_warnings > 0 AND rn_fix <= 30)
    OR (pii_exposures > 0 AND rn_pii <= 30)
    OR (tool_refusals > 0 AND rn_ref <= 30)
    OR (sensitive_access > 0 AND rn_sens <= 30)
-ORDER BY secret_exposures DESC, tool_refusals DESC, sensitive_access DESC, pii_exposures DESC, ts DESC
+ORDER BY secret_exposures DESC, sensitive_access DESC, fixture_warnings DESC, pii_exposures DESC, tool_refusals DESC, ts DESC
 LIMIT 120`,
   },
 };
@@ -3687,13 +3784,15 @@ const SESSION_SAFETY_SELECT = `SELECT toString(ts) AS at, event_family, kind, su
     if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
     detail,
     toString(snippet) AS snippet,
-    targets
+    targets,
+    if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') AS exposure_tier
 FROM ${SAFETY_EVENTS_TABLE}`;
 
 const SESSION_SAFETY_FILTER = `harness = {harness:String} AND session_id = {session:String}
     AND ({after_ts:String} = '' OR substring(toString(ts), 1, 19) >= {after_ts:String})
     AND ({before_ts:String} = '' OR substring(toString(ts), 1, 19) < {before_ts:String})
-    AND ({event_family:String} = '' OR event_family = {event_family:String})`;
+    AND ({event_family:String} = '' OR event_family = {event_family:String})
+    AND ({exposure_tier:String} = '' OR exposure_tier = {exposure_tier:String})`;
 
 export const SESSION_CALLS_PAGE_QUERIES = {
   rows: `${SESSION_CALLS_SELECT} WHERE ${SESSION_CALLS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
@@ -3752,11 +3851,12 @@ ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
         detail,
         toString(snippet) AS snippet,
         targets,
+        if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') AS exposure_tier,
         row_number() OVER (PARTITION BY event_family ORDER BY ts ASC) AS rn
     FROM ${SAFETY_EVENTS_TABLE}
     WHERE harness = {harness:String} AND session_id = {session:String}
 )
-SELECT at, event_family, kind, surface, tool_name, command_head, detail, snippet, targets
+SELECT at, event_family, kind, surface, tool_name, command_head, detail, snippet, targets, exposure_tier
 FROM ranked
 WHERE rn <= 100
 ORDER BY at ASC

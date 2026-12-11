@@ -6,15 +6,18 @@ import { fmtCount } from "../format";
 import {
   familyColor,
   formatShortTimestamp,
+  humanExposureTier,
   humanSafetyFamily,
   humanSafetyKind,
   humanSafetySurface,
   SAFETY_COLORS,
+  type ExposureTier,
   type SafetyFamily,
 } from "./safety-helpers";
 import { SESSION_PAGE_SIZE } from "./session-helpers";
 
 type FamilyFilter = "all" | SafetyFamily;
+type TierFilter = "all" | ExposureTier;
 
 const FAMILY_FILTERS: readonly { id: FamilyFilter; label: string }[] = [
   { id: "all", label: "All events" },
@@ -24,19 +27,34 @@ const FAMILY_FILTERS: readonly { id: FamilyFilter; label: string }[] = [
   { id: "sensitive_access", label: "Sensitive access" },
 ];
 
+const TIER_FILTERS: readonly { id: TierFilter; label: string }[] = [
+  { id: "all", label: "All tiers" },
+  { id: "compromise", label: "Compromise" },
+  { id: "test_fixture_warning", label: "Fixture warnings" },
+];
+
+function rowExposureTier(row: Row): ExposureTier {
+  return String(row["exposure_tier"] ?? "") === "test_fixture_warning"
+    ? "test_fixture_warning"
+    : "compromise";
+}
+
 function summarizeSafetyRows(rows: Row[]) {
   let secrets = 0;
+  let fixtureWarnings = 0;
   let pii = 0;
   let refusals = 0;
   let sensitive = 0;
   for (const row of rows) {
     const fam = String(row["event_family"] ?? "");
-    if (fam === "secret_exposure") secrets += 1;
+    const tier = rowExposureTier(row);
+    if (tier === "test_fixture_warning") fixtureWarnings += 1;
+    if (fam === "secret_exposure" && tier === "compromise") secrets += 1;
     else if (fam === "pii_exposure") pii += 1;
     else if (fam === "tool_refusal") refusals += 1;
     else if (fam === "sensitive_access") sensitive += 1;
   }
-  return { secrets, pii, refusals, sensitive };
+  return { secrets, fixtureWarnings, pii, refusals, sensitive };
 }
 
 function formatToolColumn(row: Row): string {
@@ -91,6 +109,24 @@ const COLUMNS: Column[] = [
         <span>{humanSafetyFamily(row["event_family"])}</span>
       </span>
     ),
+  },
+  {
+    key: "exposure_tier",
+    label: "Tier",
+    render: (row) => {
+      const tier = rowExposureTier(row);
+      return (
+        <span
+          className={
+            tier === "test_fixture_warning"
+              ? "safety-tier-badge safety-tier-badge-fixture"
+              : "safety-tier-badge safety-tier-badge-compromise"
+          }
+        >
+          {humanExposureTier(tier)}
+        </span>
+      );
+    },
   },
   {
     key: "kind",
@@ -207,6 +243,7 @@ export function SessionSafetyTab({
   onClearTurn: () => void;
 }) {
   const [localFamily, setLocalFamily] = useState<FamilyFilter>("all");
+  const [tierFilter, setTierFilter] = useState<TierFilter>("all");
   const isControlled = onFamilyFilterChange !== undefined;
   const family: FamilyFilter = isControlled
     ? ((familyFilter || "all") as FamilyFilter)
@@ -219,13 +256,14 @@ export function SessionSafetyTab({
     }
   };
   const counts = useMemo(() => summarizeSafetyRows(safetyRows), [safetyRows]);
-  const filtered = useMemo(
-    () =>
+  const filtered = useMemo(() => {
+    const familyFiltered =
       isControlled || family === "all"
         ? safetyRows
-        : safetyRows.filter((row) => String(row["event_family"]) === family),
-    [isControlled, safetyRows, family],
-  );
+        : safetyRows.filter((row) => String(row["event_family"]) === family);
+    if (tierFilter === "all") return familyFiltered;
+    return familyFiltered.filter((row) => rowExposureTier(row) === tierFilter);
+  }, [isControlled, safetyRows, family, tierFilter]);
   const scopeTotal = matchedTotal ?? totalSafety;
 
   return (
@@ -252,6 +290,15 @@ export function SessionSafetyTab({
             <span className="ses-safety-stat">
               <i
                 className="safety-swatch safety-swatch-sm"
+                style={{ background: SAFETY_COLORS.fixtureWarning }}
+                aria-hidden="true"
+              />
+              Fixture warnings{" "}
+              <strong>{fmtCount(counts.fixtureWarnings)}</strong>
+            </span>
+            <span className="ses-safety-stat">
+              <i
+                className="safety-swatch safety-swatch-sm"
                 style={{ background: SAFETY_COLORS.pii }}
                 aria-hidden="true"
               />
@@ -273,6 +320,27 @@ export function SessionSafetyTab({
               />
               Sensitive <strong>{fmtCount(counts.sensitive)}</strong>
             </span>
+          </div>
+          <div
+            className="ses-safety-filters"
+            role="group"
+            aria-label="Filter session safety events by tier"
+          >
+            {TIER_FILTERS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={tierFilter === opt.id}
+                className={
+                  tierFilter === opt.id
+                    ? "ses-safety-filter-btn active"
+                    : "ses-safety-filter-btn"
+                }
+                onClick={() => setTierFilter(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
           <div
             className="ses-safety-filters"

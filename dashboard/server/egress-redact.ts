@@ -101,7 +101,7 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
     kind: "auth_header",
     patterns: [
       /\bauthorization\s*[:=]\s*["']?(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}/i,
-      /\b(?:bearer|basic)\s+(?:[A-Za-z0-9._~+/=-]{0,4}[0-9+/=.][A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{4,}[0-9+/=.][A-Za-z0-9._~+/=-]{4,}|[A-Za-z0-9._~+/=-]{8,}[0-9+/=.][A-Za-z0-9._~+/=-]*)/i,
+      /\b(?:bearer|basic)\s+(?:[A-Za-z0-9._~+/=-]{0,4}[0-9+/=][A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{4,}[0-9+/=][A-Za-z0-9._~+/=-]{4,}|[A-Za-z0-9._~+/=-]{8,}[0-9+/=][A-Za-z0-9._~+/=-]*)/i,
       /\b(?:[bB][eE][aA][rR][eE][rR]|[bB][aA][sS][iI][cC])\s+(?:[A-Za-z0-9._~+/=-]+[a-z][A-Z][A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{8,}[a-z][A-Z][A-Za-z0-9._~+/=-]+)/,
     ],
   },
@@ -120,7 +120,7 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
   {
     kind: "kv_secret",
     patterns: [
-      /(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*(?:["'][A-Za-z0-9][A-Za-z0-9_~+/=-]{7,}["']|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;})]|$))/i,
+      /(?:[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[aA][pP][iI][_-]?[kK][eE][yY]|[aA][cC][cC][eE][sS][sS][_-]?[tT][oO][kK][eE][nN]|[pP][rR][iI][vV][aA][tT][eE][_-]?[kK][eE][yY])["']?\s*[=:]\s*(?:["'][A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*|[A-Za-z0-9_~+/=-]*[a-z][A-Z][A-Za-z0-9_~+/=-]{5,}|[A-Za-z0-9_~+/=-]{5,}[a-z][A-Z][A-Za-z0-9_~+/=-]*)["']|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;})]|$))/,
     ],
   },
   {
@@ -128,6 +128,10 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
     patterns: [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
   },
 ];
+
+const PREFIXED_KEY_EXCLUDE_RE = /(?:example|dummy|fake|xxxx)/i;
+const CLI_BASIC_AUTH_EXCLUDE_RE = /\b(?:localhost|127\.0\.0\.1)\b/i;
+const CMD_SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||[;&|\n])\s*/;
 
 const PEM_REDACT_RE =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
@@ -294,11 +298,32 @@ export function resetEgressScrubCount(): void {
   scrubCounter = 0;
 }
 
+function matchesDetector(detector: ExposureDetector, text: string): boolean {
+  if (detector.kind === "prefixed_key") {
+    return detector.patterns.some((pattern) => {
+      const globalRe = new RegExp(pattern.source, `${pattern.flags}g`);
+      for (const match of text.matchAll(globalRe)) {
+        if (!PREFIXED_KEY_EXCLUDE_RE.test(match[0])) return true;
+      }
+      return false;
+    });
+  }
+  if (detector.kind === "cli_basic_auth") {
+    const segments = text.split(CMD_SEGMENT_SPLIT_RE);
+    return segments.some(
+      (seg) =>
+        detector.patterns.some((pattern) => pattern.test(seg)) &&
+        !CLI_BASIC_AUTH_EXCLUDE_RE.test(seg),
+    );
+  }
+  return detector.patterns.some((pattern) => pattern.test(text));
+}
+
 export function detectExposureKinds(text: string): string[] {
   if (!text) return [];
   const matched: string[] = [];
   for (const detector of EXPOSURE_DETECTORS) {
-    if (detector.patterns.some((pattern) => pattern.test(text))) {
+    if (matchesDetector(detector, text)) {
       matched.push(detector.kind);
     }
   }

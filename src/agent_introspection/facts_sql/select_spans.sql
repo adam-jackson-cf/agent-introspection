@@ -23,7 +23,94 @@ WITH
         extract(status_line, '(?i)((error|fail|denied|not permitted|no such|traceback|exception|cannot|can''t|invalid|not found).*)')
     ) AS status_window,
     substringUTF8(coalesce(CAST(resource.`service.version`, 'Nullable(String)'), ''), 1, 64) AS service_version,
-    substringUTF8(coalesce(CAST(resource.`host.name`, 'Nullable(String)'), ''), 1, 128) AS host_name
+    substringUTF8(coalesce(CAST(resource.`host.name`, 'Nullable(String)'), ''), 1, 128) AS host_name,
+    serviceName IN ('oh-my-pi', 'antigravity-cli') AS scan_span_exposure,
+    if(
+        scan_span_exposure,
+        concat(
+            distributed_signoz_index_v3.status_message,
+            ' ',
+            attributes_string['error'],
+            ' ',
+            attributes_string['error.message'],
+            ' ',
+            attributes_string['errorMessage'],
+            ' ',
+            attributes_string['agy.error.signature'],
+            ' ',
+            attributes_string['exception.message']
+        ),
+        ''
+    ) AS raw_exposure_text,
+    hasAny(
+        mapKeys(attributes_string),
+        ['access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password']
+    ) AS has_cred_attr,
+    arrayFilter(
+        x -> x != '',
+        [
+            if(
+                scan_span_exposure AND arrayExists(
+                    tok -> NOT match(tok, {exposure_exclude_prefixed_key}),
+                    extractAll(raw_exposure_text, {exposure_pattern_prefixed_key})
+                ),
+                'prefixed_key',
+                ''
+            ),
+            if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_pem_key}), 'pem_key', ''),
+            if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_uri_password}), 'uri_password', ''),
+            if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_auth_header}), 'auth_header', ''),
+            if(
+                scan_span_exposure AND arrayExists(
+                    seg -> match(seg, {exposure_pattern_cli_basic_auth})
+                        AND NOT match(seg, {exposure_exclude_cli_basic_auth}),
+                    splitByRegexp('[;&|\\n]', raw_exposure_text)
+                ),
+                'cli_basic_auth',
+                ''
+            ),
+            if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_jwt}), 'jwt', ''),
+            if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_kv_secret}), 'kv_secret', ''),
+            if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_email}), 'email', ''),
+            if(has_cred_attr, 'cred_attr', '')
+        ]
+    ) AS exposure_kinds,
+    multiIf(
+        empty(exposure_kinds), '',
+        trimBoth(raw_exposure_text) != '' AND match(raw_exposure_text, {exposure_combined_pattern}), 'error_output',
+        'otel_attr'
+    ) AS exposure_surface,
+    if(
+        notEmpty(exposure_kinds) AND trimBoth(raw_exposure_text) != '',
+        trimBoth(
+            replaceRegexpAll(
+                extract(raw_exposure_text, {exposure_snippet_window_pattern}),
+                '[\\x00-\\x1f\\x7f\\s]+',
+                ' '
+            )
+        ),
+        ''
+    ) AS exposure_window,
+    if(
+        exposure_window != '',
+        substringUTF8(
+            trimBoth(
+                replaceRegexpAll(
+                    {snippet_diagnostic_redact},
+                    '[\\x00-\\x1f\\x7f\\s]+',
+                    ' '
+                )
+            ),
+            1,
+            96
+        ),
+        ''
+    ) AS exposure_snippet_redacted,
+    multiIf(
+        empty(exposure_kinds) OR exposure_window = '', '',
+        exposure_snippet_redacted = '' OR match(exposure_snippet_redacted, {exposure_combined_pattern}), '[REDACTED_CONTEXT]',
+        exposure_snippet_redacted
+    ) AS exposure_snippet
 SELECT
     serviceName AS harness,
     timestamp AS ts,
@@ -89,7 +176,13 @@ SELECT
         CAST(
             mapFilter(
                 (k, v) -> v != '',
-                map('x.service_version', service_version, 'x.host_name', host_name)
+                map(
+                    'x.service_version', service_version,
+                    'x.host_name', host_name,
+                    'x.exposure_kinds', if(notEmpty(exposure_kinds), toJSONString(exposure_kinds), ''),
+                    'x.exposure_surface', exposure_surface,
+                    'x.exposure_snippet', exposure_snippet
+                )
             ),
             'Map(LowCardinality(String), String)'
         )

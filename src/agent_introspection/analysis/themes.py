@@ -456,6 +456,21 @@ def _th08_daily_points(bucket: BucketData) -> list[dict[str, Any]]:
     ]
 
 
+def _add_th13_safety_events_to_by_day(
+    by_day: dict[str, list[float]],
+    safety_events: Sequence[Mapping[str, Any]],
+) -> None:
+    for ev in safety_events:
+        if str(ev.get("exposure_tier") or "compromise") != "compromise":
+            continue
+        fam = str(ev.get("event_family") or "")
+        kind = str(ev.get("kind") or "")
+        if fam == "secret_exposure" or (fam == "sensitive_access" and kind != "gate_bypass"):
+            day = str(ev.get("ts") or "")[:10]
+            if len(day) == 10 and day in by_day:
+                by_day[day][0] += 1.0
+
+
 def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, Any]]:
     provided = bucket.daily_series.get(spec.theme_id) or bucket.daily_series.get(
         spec.primary_metric
@@ -477,6 +492,8 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
         by_day[day][0] += num
         by_day[day][1] += den
         by_day[day][2] += 1.0
+    if spec.theme_id == "TH-13" and bucket.safety_events:
+        _add_th13_safety_events_to_by_day(by_day, bucket.safety_events)
     extra = {"weight_kind": "continuous"} if spec.weight_kind == "continuous" else {}
     return [
         {

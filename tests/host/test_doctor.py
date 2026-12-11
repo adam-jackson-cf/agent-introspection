@@ -13,6 +13,7 @@ from agent_introspection import (
     config,
     doctor,
     facts,
+    preflight,
     producers,
 )
 from agent_introspection.cli import EXIT_FACTS, main
@@ -1185,3 +1186,118 @@ def test_doctor_clickhouse_rbac_check_reports_isolation_status(machine: Machine)
 
     missing_report = machine.report(replace(machine.probes, connect=lambda _cfg: missing_table_run))
     assert one(missing_report, "clickhouse_rbac")["status"] == "off"
+
+
+def test_doctor_reader_mode_distinguishes_isolated_reader_from_admin_preflight_failures(
+    machine: Machine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_run = machine.run_sql()
+
+    def reader_run(sql: str) -> str:
+        if "FROM signoz_logs.distributed_logs_v2 LIMIT 1" in sql:
+            raise facts.FactsError("Code: 497. DB::Exception: ACCESS_DENIED")
+        if "FROM signoz_logs.distributed_logs_v2" in sql or "FROM signoz_traces." in sql:
+            raise facts.FactsError("Code: 497. DB::Exception: ACCESS_DENIED")
+        if "SHOW GRANTS FOR CURRENT_USER" in sql or "system.grants" in sql:
+            return "GRANT SELECT ON introspection.*\nGRANT SELECT ON system.view_refreshes\n"
+        if "CREATE TABLE" in sql or "DROP DATABASE" in sql or "INSERT INTO" in sql:
+            raise facts.FactsError("Code: 497. DB::Exception: ACCESS_DENIED")
+        return base_run(sql)
+
+    def reader_preflight(load_config: Any, connect: Any) -> dict[str, Any]:
+        connect(load_config())
+        return {
+            "passed": False,
+            "version": "25.5.6.14",
+            "checks": [
+                {
+                    "name": "clickhouse_version",
+                    "status": "pass",
+                    "detail": "25.5.6.14",
+                    "version": "25.5.6.14",
+                },
+                {"name": "view_refreshes_readable", "status": "pass", "detail": "ok"},
+                {
+                    "name": "signoz_traces.distributed_signoz_index_v3",
+                    "status": "fail",
+                    "detail": "Code: 497. DB::Exception: ACCESS_DENIED",
+                },
+                {
+                    "name": "signoz_logs.distributed_logs_v2",
+                    "status": "fail",
+                    "detail": "Code: 497. DB::Exception: ACCESS_DENIED",
+                },
+                {
+                    "name": "facts_database_grants",
+                    "status": "fail",
+                    "detail": "missing write grants",
+                    "missing": ["CREATE TABLE", "INSERT", "ALTER"],
+                },
+            ],
+        }
+
+    probes = replace(machine.probes, connect=lambda _cfg: reader_run)
+    monkeypatch.setattr(preflight, "report", reader_preflight)
+    report = machine.report(probes)
+    sig = one(report, "signoz")
+    assert sig["status"] == "pass"
+    assert sig["mode"] == "reader"
+    assert set(sig["skipped_admin_checks"]) == {
+        "signoz_traces.distributed_signoz_index_v3",
+        "signoz_logs.distributed_logs_v2",
+        "facts_database_grants",
+    }
+    assert one(report, "clickhouse_rbac")["status"] == "pass"
+
+    # If a reader-required check (view_refreshes_readable or SELECT grant) fails, signoz fails!
+    def broken_reader_preflight(load_config: Any, connect: Any) -> dict[str, Any]:
+        connect(load_config())
+        return {
+            "passed": False,
+            "version": "25.5.6.14",
+            "checks": [
+                {
+                    "name": "clickhouse_version",
+                    "status": "pass",
+                    "detail": "25.5.6.14",
+                    "version": "25.5.6.14",
+                },
+                {"name": "view_refreshes_readable", "status": "fail", "detail": "denied"},
+                {
+                    "name": "signoz_logs.distributed_logs_v2",
+                    "status": "fail",
+                    "detail": "ACCESS_DENIED",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(preflight, "report", broken_reader_preflight)
+    broken_report = machine.report(probes)
+    assert one(broken_report, "signoz")["status"] == "fail"
+
+    def missing_select_preflight(load_config: Any, connect: Any) -> dict[str, Any]:
+        connect(load_config())
+        return {
+            "passed": False,
+            "version": "25.5.6.14",
+            "checks": [
+                {
+                    "name": "clickhouse_version",
+                    "status": "pass",
+                    "detail": "25.5.6.14",
+                    "version": "25.5.6.14",
+                },
+                {"name": "view_refreshes_readable", "status": "pass", "detail": "ok"},
+                {
+                    "name": "facts_database_grants",
+                    "status": "fail",
+                    "detail": "missing SELECT",
+                    "missing": ["SELECT", "CREATE TABLE"],
+                },
+            ],
+        }
+
+    monkeypatch.setattr(preflight, "report", missing_select_preflight)
+    missing_select_report = machine.report(probes)
+    assert one(missing_select_report, "signoz")["status"] == "fail"

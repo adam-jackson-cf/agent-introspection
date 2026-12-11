@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Row } from "../src/contracts";
 import { LOADERS, PARITY } from "./pipeline";
@@ -166,9 +168,28 @@ describe("source parity against a ClickHouse server", () => {
     )`;
     const harnesses = `(SELECT 'antigravity-cli' AS harness, toUInt8(1) AS enabled)`;
 
+    const viewsFile = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../src/agent_introspection/facts_sql/003_views.sql",
+      ),
+      "utf8",
+    );
+    const parityViewMatch =
+      /CREATE OR REPLACE VIEW introspection\.pipeline_raw_parity[\s\S]*?\nAS\n([\s\S]*?);\n/.exec(
+        viewsFile,
+      );
+    expect(parityViewMatch).not.toBeNull();
+    const parityViewBody = parityViewMatch![1]!
+      .replaceAll("{canonical_log_service}", "resource.`service.name`::String")
+      .replaceAll("signoz_logs.distributed_logs_v2", emptyLogs)
+      .replaceAll("signoz_traces.distributed_signoz_index_v3", rawSpans);
+
     const sql =
-      PARITY.replaceAll("signoz_logs.distributed_logs_v2", emptyLogs)
-        .replaceAll("signoz_traces.distributed_signoz_index_v3", rawSpans)
+      PARITY.replaceAll(
+        "introspection.pipeline_raw_parity",
+        `(${parityViewBody})`,
+      )
         .replaceAll("introspection.usage_events_snapshot", factRows)
         .replaceAll("introspection.harnesses", harnesses) +
       " FORMAT JSONEachRow";

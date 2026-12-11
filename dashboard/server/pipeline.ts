@@ -9,10 +9,7 @@ import type {
   SignalRoute,
 } from "../src/contracts";
 import { HARNESSES } from "../src/contracts";
-import {
-  HARNESS_LABEL,
-  HARNESS_SERVICES_SQL,
-} from "../src/harnesses.generated";
+import { HARNESS_LABEL } from "../src/harnesses.generated";
 import { enabledHarnesses, isHidden } from "../src/harness-scope";
 import {
   batch,
@@ -30,13 +27,7 @@ import {
 import {
   AFTER_CUTOFF,
   HOME_PATH,
-  HOME_PATH_CUTOFF,
-  NS_AGO,
-  RAW_ANY_FAMILY,
-  SPOOL_DELIVERY,
-  SPOOL_FACTS_DELIVERY,
-  SPOOL_STATUS,
-  rawFamily,
+  PIPELINE_RAW_SPOOL,
   spoolExceptions,
   spoolSummary,
   withDelivery,
@@ -63,39 +54,6 @@ const NAME_COLUMN: Record<RouteSource, string> = {
   logs: "event_name",
   hooks: "event_type",
 };
-const LOG_HARNESS = `if(resource.\`service.name\`::String = 'Codex Desktop', 'codex-app-server', resource.\`service.name\`::String)`;
-const CODEX_SPAN_NAMES =
-  "'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request', 'receiving_stream', 'turn/start', 'turn/interrupt', 'turn/steer'";
-const CODEX_LOADED = `(name IN (${CODEX_SPAN_NAMES}) OR (name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')))`;
-const LOADED_LOG_EVENTS = [
-  "codex.sse_event",
-  "codex.tool_result",
-  "codex.tool_decision",
-  "codex.sandbox_outcome",
-  "codex.agent_communication",
-  "codex.user_prompt",
-  "codex.skill_invocation",
-  "codex.turn_ttft",
-  "codex.startup_phase",
-  "api_request",
-  "tool_result",
-  "tool_decision",
-  "api_error",
-  "api_retries_exhausted",
-  "user_prompt",
-  "compaction",
-  "skill_activated",
-  "plugin_loaded",
-  "hook_execution_start",
-  "hook_execution_complete",
-  "hook_registered",
-  "mcp_server_connection",
-  "internal_error",
-  "omp.user_prompt",
-  "agy.user_prompt",
-]
-  .map((event) => `'${event}'`)
-  .join(", ");
 const CREDENTIAL_FORBIDDEN_KEYS =
   "'email', 'extensionPath', 'err', 'access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password'";
 const FORBIDDEN_KEYS = `['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd', ${CREDENTIAL_FORBIDDEN_KEYS}]`;
@@ -422,27 +380,8 @@ const FRESHNESS_CTES = `WITH
         WHERE occurred_at > now() - INTERVAL 1 DAY HAVING count() > 0
     ),
     raw AS (
-        SELECT 'spans' AS source, serviceName AS harness, max(timestamp) AS latest
-        FROM signoz_traces.distributed_signoz_index_v3
-        WHERE timestamp > now() - INTERVAL 1 DAY AND timestamp < now() - INTERVAL 1 MINUTE
-            AND serviceName IN (${HARNESS_SERVICES_SQL})
-            AND (serviceName NOT LIKE 'codex%' OR ${CODEX_LOADED})
-        GROUP BY harness
-        UNION ALL
-        SELECT 'logs', ${LOG_HARNESS}, fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC')
-        FROM signoz_logs.distributed_logs_v2
-        WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 1 DAY)) * 1000000000
-            AND observed_timestamp < toUInt64(toUnixTimestamp(now() - INTERVAL 1 MINUTE)) * 1000000000
-            AND ${LOG_HARNESS} IN (${HARNESS_SERVICES_SQL})
-            AND attributes_string['event.name'] IN (${LOADED_LOG_EVENTS})
-        GROUP BY 2
-        UNION ALL
-        SELECT 'hooks', 'agent-introspection', fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC')
-        FROM signoz_logs.distributed_logs_v2
-        WHERE timestamp > ${NS_AGO("1 DAY")}
-            AND observed_timestamp < ${NS_AGO("1 MINUTE")}
-            AND ${rawFamily("hooks")}
-        HAVING count() > 0
+        SELECT source, harness, latest
+        FROM introspection.pipeline_raw_freshness
     ),
     fresh AS (
 SELECT r.source AS source, r.harness AS harness, toString(r.latest) AS source_latest,
@@ -468,62 +407,15 @@ const PARITY_WINDOW_END = `least({end:DateTime64(3, 'UTC')}, now64(3) - INTERVAL
 const PARITY_WINDOW_START = `greatest({start:DateTime64(3, 'UTC')}, ${PARITY_WINDOW_END} - INTERVAL 7 DAY)`;
 const PARITY_CTES = `WITH
     raw AS (
-        SELECT ${LOG_HARNESS} AS harness, count() AS operations,
-            sum(if(mapContains(attributes_number, 'input_token_count'), attributes_number['input_token_count'], toFloat64OrZero(attributes_string['input_token_count']))) AS input,
-            sum(if(mapContains(attributes_number, 'cached_token_count'), attributes_number['cached_token_count'], toFloat64OrZero(attributes_string['cached_token_count']))) AS cached,
-            sum(if(mapContains(attributes_number, 'output_token_count'), attributes_number['output_token_count'], toFloat64OrZero(attributes_string['output_token_count']))) AS output
-        FROM signoz_logs.distributed_logs_v2
-        WHERE timestamp >= toUInt64(toUnixTimestamp64Nano(${PARITY_WINDOW_START}))
-            AND timestamp < toUInt64(toUnixTimestamp64Nano(${PARITY_WINDOW_END}))
-            AND ${LOG_HARNESS} IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
-            AND attributes_string['event.name'] = 'codex.sse_event'
-            AND attributes_string['conversation.id'] != '' AND attributes_string['model'] != ''
-            AND (mapContains(attributes_number, 'input_token_count') OR mapContains(attributes_string, 'input_token_count'))
+        SELECT
+            harness,
+            toUInt64(sum(operations)) AS operations,
+            toFloat64(sum(input)) AS input,
+            toFloat64(sum(cached)) AS cached,
+            toFloat64(sum(output)) AS output
+        FROM introspection.pipeline_raw_parity
+        WHERE ts >= ${PARITY_WINDOW_START} AND ts < ${PARITY_WINDOW_END}
         GROUP BY harness
-        UNION ALL
-        SELECT 'claude-code', count(),
-            sum(attributes_number['input_tokens'] + attributes_number['cache_creation_tokens'] + attributes_number['cache_read_tokens']),
-            sum(attributes_number['cache_read_tokens']), sum(attributes_number['output_tokens'])
-        FROM signoz_logs.distributed_logs_v2
-        WHERE timestamp >= toUInt64(toUnixTimestamp64Nano(${PARITY_WINDOW_START}))
-            AND timestamp < toUInt64(toUnixTimestamp64Nano(${PARITY_WINDOW_END}))
-            AND resource.\`service.name\`::String = 'claude-code'
-            AND attributes_string['event.name'] = 'api_request'
-            AND attributes_string['session.id'] != '' AND attributes_string['model'] != ''
-        UNION ALL
-        SELECT 'oh-my-pi', count(), sum(numbers['gen_ai.usage.input_tokens']),
-            sum(if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0)),
-            sum(numbers['gen_ai.usage.output_tokens'])
-        FROM (
-            -- SigNoz can hold several identical copies of one span; the facts keep one.
-            SELECT spanID, any(attributes_number) AS numbers
-            FROM signoz_traces.distributed_signoz_index_v3
-            WHERE timestamp >= ${PARITY_WINDOW_START} AND timestamp < ${PARITY_WINDOW_END}
-                AND serviceName = 'oh-my-pi'
-                AND attributes_string['gen_ai.operation.name'] = 'chat'
-                AND attributes_string['gen_ai.conversation.id'] != ''
-                AND attributes_string['gen_ai.request.model'] != ''
-                AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')
-                AND (attributes_number['gen_ai.usage.input_tokens'] > 0 OR attributes_number['gen_ai.usage.output_tokens'] > 0)
-            GROUP BY spanID
-        )
-        UNION ALL
-        SELECT 'antigravity-cli', count(),
-            sum(if(mapContains(numbers, 'agy.usage.uncached_input_tokens'), numbers['gen_ai.usage.input_tokens'], numbers['gen_ai.usage.input_tokens'] + if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0))),
-            sum(if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0)),
-            sum(numbers['gen_ai.usage.output_tokens'])
-        FROM (
-            SELECT spanID, any(attributes_number) AS numbers
-            FROM signoz_traces.distributed_signoz_index_v3
-            WHERE timestamp >= ${PARITY_WINDOW_START} AND timestamp < ${PARITY_WINDOW_END}
-                AND serviceName = 'antigravity-cli'
-                AND attributes_string['gen_ai.operation.name'] = 'chat'
-                AND attributes_string['gen_ai.conversation.id'] != ''
-                AND (attributes_string['gen_ai.request.model'] != '' OR attributes_string['gen_ai.response.model'] != '')
-                AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')
-                AND (attributes_number['gen_ai.usage.input_tokens'] > 0 OR attributes_number['gen_ai.usage.output_tokens'] > 0)
-            GROUP BY spanID
-        )
     ),
     facts AS (
         SELECT harness, count() AS operations, sum(input_tokens) AS input, sum(cached_input) AS cached,
@@ -676,8 +568,8 @@ const sanitizationTables = (windowed: boolean): string => {
   const hooksWhere = windowed
     ? `WHERE occurred_at >= ${START} AND occurred_at < ${END_PARAM}`
     : "";
-  const signozWindow = windowed
-    ? ` AND timestamp >= toUInt64(toUnixTimestamp64Nano(${START})) AND timestamp < toUInt64(toUnixTimestamp64Nano(${END_PARAM}))`
+  const rawSanitizationWhere = windowed
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
     : "";
   return `SELECT 'spans' AS source, count() AS rows,
     countIf(hasAny(mapKeys(attrs_string), ${SPAN_FORBIDDEN_KEYS})) AS forbidden_keys,
@@ -700,13 +592,14 @@ SELECT 'hook_events', count(), countIf(hasAny(mapKeys(attrs_string), ${HOOK_FORB
 FROM introspection.hook_events
 ${hooksWhere}
 UNION ALL
--- The raw bodies SigNoz holds for the three record families, before any loader.
-SELECT 'signoz_hook_logs', count(),
-    countIf(hasAny(JSONExtractKeys(body, 'attrs'), ${HOOK_FORBIDDEN_KEYS})),
-    toUInt64(0),
-    countIf(timestamp >= toUInt64(toUnixTimestamp(toDateTime('${HOME_PATH_CUTOFF}', 'UTC'))) * 1000000000 AND match(body, ${HOME_PATH}))
-FROM signoz_logs.distributed_logs_v2
-WHERE ${RAW_ANY_FAMILY}${signozWindow}`;
+-- Aggregate-only SQL SECURITY DEFINER view over raw SigNoz hook/spool logs (zero raw bodies exposed).
+SELECT 'signoz_hook_logs',
+    toUInt64(sum(rows)),
+    toUInt64(sum(forbidden_keys)),
+    toUInt64(sum(long_status)),
+    toUInt64(sum(home_paths))
+FROM introspection.pipeline_raw_sanitization
+${rawSanitizationWhere}`;
 };
 
 const sanitizationQuery = (
@@ -1112,7 +1005,7 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
 
 const REQUIRED_CHECK_QUERIES: ReadonlyArray<[string, readonly string[]]> = [
   ["loader", ["loaders", "loader_summary"]],
-  ["hook spool", ["spool_status", "spool_delivery", "spool_facts_delivery"]],
+  ["hook spool", ["spool_status"]],
   ["freshness lag", ["freshness", "freshness_summary"]],
   ["source parity", ["parity", "parity_summary"]],
   ["usage-to-task parity", ["usage_to_task_parity"]],
@@ -1635,11 +1528,7 @@ function assemblePipelineData(args: {
   } = args;
   const selected = selectedHarness(params);
   const coverage = selected(routes ? coverageGrid(registry, routes) : []);
-  const spool = withDelivery(
-    results["spool_status"]!,
-    results["spool_delivery"]!,
-    results["spool_facts_delivery"] ?? [],
-  );
+  const spool = withDelivery(results["spool_status"] ?? [], [], []);
   const loaders = decorateLoaders(results["loaders"]!);
   const freshness = decorateFreshness(results["freshness"]!);
   const hostParity = decorateHostParity(results["host_parity"]!);
@@ -1724,9 +1613,7 @@ export async function pipelineData(
     host_parity: HOST_PARITY,
     hook_otel_parity: hookOtelParityQuery(registry),
     output_length_parity: OUTPUT_LENGTH_PARITY,
-    spool_status: SPOOL_STATUS,
-    spool_delivery: SPOOL_DELIVERY,
-    spool_facts_delivery: SPOOL_FACTS_DELIVERY,
+    spool_status: PIPELINE_RAW_SPOOL,
     ...recombinationQueries(),
   };
   const failed: Record<string, string> = {};

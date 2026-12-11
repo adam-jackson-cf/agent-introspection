@@ -145,6 +145,13 @@ export const SPOOL_FACTS_DELIVERY = spoolFactsDelivery(
   HOOK_EVENTS_TABLE,
 );
 
+export const PIPELINE_RAW_SPOOL = `SELECT host, reported_at, age_seconds, state,
+    pending, rejected, oldest_pending_seconds,
+    last_error_class, cli_version,
+    hooks_sent, hooks_received, hooks_loaded
+FROM introspection.pipeline_raw_spool
+ORDER BY host`;
+
 const GAP_FLOOR = 2;
 const GAP_FRACTION = 0.02;
 
@@ -189,13 +196,17 @@ const hostDelivery = (row: Row, delivery: Row[], factsDelivery: Row[]): Row => {
   )) {
     const entry = mine.find((item) => item["family"] === family);
     const factsEntry = myFacts.find((item) => item["family"] === family);
-    const sent = entry ? toNullableCount(entry["sent"]) : null;
-    const received = entry ? toNullableCount(entry["received"]) : null;
+    const sent = entry
+      ? toNullableCount(entry["sent"])
+      : toNullableCount(row[sentKey]);
+    const received = entry
+      ? toNullableCount(entry["received"])
+      : toNullableCount(row[receivedKey]);
     const loaded = factsEntry
       ? toNullableCount(factsEntry["facts_loaded"])
       : entry
         ? toNullableCount(entry["facts_loaded"])
-        : null;
+        : toNullableCount(row[loadedKey]);
     merged[sentKey] = sent;
     merged[receivedKey] = received;
     merged[loadedKey] = loaded;

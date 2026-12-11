@@ -129,6 +129,7 @@ type SessionPageParams = {
   outcome: string;
   signalType: string;
   eventFamily: string;
+  exposureTier: string;
 };
 
 function parseShortFilter(
@@ -169,7 +170,7 @@ function parseSessionPageFilters(
 ):
   | Pick<
       SessionPageParams,
-      "idParam" | "outcome" | "signalType" | "eventFamily"
+      "idParam" | "outcome" | "signalType" | "eventFamily" | "exposureTier"
     >
   | Response {
   const idParam = parseShortFilter(
@@ -196,7 +197,13 @@ function parseSessionPageFilters(
     "event_family filter is too long",
   );
   if (eventFamily instanceof Response) return eventFamily;
-  return { idParam, outcome, signalType, eventFamily };
+  const exposureTier = parseShortFilter(
+    url.searchParams.get("exposure_tier") ?? url.searchParams.get("tier"),
+    32,
+    "exposure_tier filter is too long",
+  );
+  if (exposureTier instanceof Response) return exposureTier;
+  return { idParam, outcome, signalType, eventFamily, exposureTier };
 }
 
 function parseSessionPageParams(
@@ -249,7 +256,11 @@ function buildSessionPageBound(
     return { ...base, task_id: page.idParam, outcome: page.outcome };
   }
   if (kind === "safety") {
-    return { ...base, event_family: page.eventFamily };
+    return {
+      ...base,
+      event_family: page.eventFamily,
+      exposure_tier: page.exposureTier,
+    };
   }
   return { ...base, turn_id: page.idParam, signal_type: page.signalType };
 }
@@ -640,9 +651,9 @@ const PIPELINE_DATASET_SOURCES: Record<string, readonly string[]> = {
   unrouted_summary: ["unrouted"],
   loader_exceptions: ["loaders"],
   freshness_exceptions: ["freshness"],
-  spool_status: ["spool_status", "spool_delivery", "spool_facts_delivery"],
-  spool_exceptions: ["spool_status", "spool_delivery", "spool_facts_delivery"],
-  spool_summary: ["spool_status", "spool_delivery", "spool_facts_delivery"],
+  spool_status: ["spool_status"],
+  spool_exceptions: ["spool_status"],
+  spool_summary: ["spool_status"],
 };
 
 function pipelineDatasetStatus(
@@ -734,7 +745,8 @@ const isUnfilteredSessionPage = (page: SessionPageParams): boolean =>
   page.beforeTs === "" &&
   page.outcome === "" &&
   page.signalType === "" &&
-  page.eventFamily === "";
+  page.eventFamily === "" &&
+  page.exposureTier === "";
 
 async function sessionPredatesSnapshot(
   query: Query,

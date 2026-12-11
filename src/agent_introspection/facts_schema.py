@@ -288,6 +288,8 @@ def _redact_sql_parts() -> dict[str, str]:
     parts: dict[str, str] = {
         "exposure_combined_pattern": _sql_lit(combined_exposure),
         "exposure_snippet_window_pattern": _sql_lit(snippet_window),
+        "exposure_exclude_prefixed_key": _sql_lit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
+        "exposure_exclude_cli_basic_auth": _sql_lit(redact.CLI_BASIC_AUTH_EXCLUDE_PATTERN),
         "error_diagnostic_redact": _sql_replace_chain(
             "error_window", (*redact.SQL_DIAGNOSTIC_REDACTIONS, *_SQL_HOME_REDACTIONS)
         ),
@@ -386,9 +388,12 @@ def snapshot_statements(snapshot: Snapshot) -> list[str]:
 
 
 def render_view_sql(views_file: str) -> str:
+    services = ", ".join(map(sql_string, registry_harnesses()))
     values = {
         **project_buckets.sql_parts(),
         "canonical_prompt_harness": canonical_service_sql("harness"),
+        "canonical_log_service": canonical_service_sql("resource.`service.name`::String"),
+        "services": services,
     }
     return command_shape.fill(_sql(views_file), values)
 
@@ -477,10 +482,14 @@ def safety_events_snapshot_migration_statements(database: str = DATABASE) -> lis
         "ADD COLUMN IF NOT EXISTS snippet String DEFAULT ''",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
         "ADD COLUMN IF NOT EXISTS targets Array(String) DEFAULT []",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
+        "ADD COLUMN IF NOT EXISTS exposure_tier LowCardinality(String) DEFAULT 'compromise'",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
         "ADD COLUMN IF NOT EXISTS snippet String DEFAULT ''",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
         "ADD COLUMN IF NOT EXISTS targets Array(String) DEFAULT []",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
+        "ADD COLUMN IF NOT EXISTS exposure_tier LowCardinality(String) DEFAULT 'compromise'",
     ]
 
 

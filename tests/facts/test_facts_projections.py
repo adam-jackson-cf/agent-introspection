@@ -133,7 +133,7 @@ def test_home_redaction_covers_users_home_and_root_everywhere() -> None:
         select = facts.render_select(name, "1")
         assert "/Users/[" not in select
     assert facts.render_select("select_logs.sql", "1").count("/root(") == 5
-    assert facts.render_select("select_spans.sql", "1").count("/root(") == 3
+    assert facts.render_select("select_spans.sql", "1").count("/root(") == 4
 
 
 def test_install_orders_tables_loaders_views_snapshots_then_registry_rows() -> None:
@@ -252,10 +252,79 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
         "hook_rows",
         "hook_tool_calls",
         "instruction_loads",
+        "pipeline_raw_freshness",
+        "pipeline_raw_parity",
+        "pipeline_raw_sanitization",
+        "pipeline_raw_spool",
         "session_buckets",
         "sidecar_judges",
     }
     assert {s.view for s in facts.SNAPSHOTS} == fact_views - helpers
+
+
+def test_select_logs_scans_agy_user_prompt_and_applies_precision_exclusions() -> None:
+    select = facts.render_select("select_logs.sql", "1")
+    assert "event = 'agy.user_prompt'" in select
+    assert "attributes_string['agy.prompt']" in select
+    assert "'agy.prompt'" in select
+    assert "'user_prompt'" in select
+    # Prefixed-key placeholder exclusion & CLI Basic-auth localhost exclusion
+    assert "extractAll(" in select
+    assert "example|dummy|fake|xxxx" in select
+    assert "localhost|127\\\\.0\\\\.0\\\\.1" in select
+
+
+def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> None:
+    select = facts.render_select("select_spans.sql", "1")
+    assert "'x.exposure_kinds'" in select
+    assert "'x.exposure_surface'" in select
+    assert "'x.exposure_snippet'" in select
+    assert "'[REDACTED_CONTEXT]'" in select
+    assert "serviceName IN ('oh-my-pi', 'antigravity-cli')" in select
+    assert "'error_output'" in select
+
+
+def test_pipeline_raw_views_use_sql_security_definer_and_return_aggregates_only() -> None:
+    views_sql = facts.view_file_statements("003_views.sql")[0]
+    stmts = {
+        match.group(1): stmt
+        for stmt in facts.split_statements(views_sql)
+        if (match := re.search(r"CREATE OR REPLACE VIEW introspection\.(\w+)\b", stmt))
+    }
+    for name in (
+        "pipeline_raw_freshness",
+        "pipeline_raw_parity",
+        "pipeline_raw_sanitization",
+        "pipeline_raw_spool",
+    ):
+        assert name in stmts
+        sql = stmts[name]
+        assert "DEFINER = CURRENT_USER" in sql
+        assert "SQL SECURITY DEFINER" in sql
+        # None of the aggregate views may select raw body or attributes maps directly out
+        select_head = sql.rsplit("SELECT", 1)[-1].split("FROM", 1)[0]
+        assert "attributes_string" not in select_head
+        assert "body AS" not in select_head
+
+    freshness = stmts["pipeline_raw_freshness"]
+    assert "'agent_introspection.hook_event'" in freshness
+    for allowed in (
+        "codex.sse_event",
+        "codex.tool_result",
+        "codex.startup_phase",
+        "api_request",
+        "mcp_server_connection",
+        "omp.user_prompt",
+        "agy.user_prompt",
+    ):
+        assert f"'{allowed}'" in freshness
+    assert "'codex.api_request'" not in freshness
+
+    spool = stmts["pipeline_raw_spool"]
+    assert "toLowCardinality(if(age_seconds > 300, 'unknown', 'reporting')) AS state" in spool
+    assert "AS hooks_sent" in spool
+    assert "AS hooks_received" in spool
+    assert "AS hooks_loaded" in spool
 
 
 def test_compare_rebuilds_sources_first_and_fails_on_any_mismatch() -> None:

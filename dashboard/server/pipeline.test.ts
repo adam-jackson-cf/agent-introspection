@@ -411,26 +411,21 @@ describe("pipeline checks", () => {
     }
   });
 
-  test("freshness compares hook logs with their fact table and restricts raw logs to the 25 allowlisted event names", async () => {
-    const { sql } = await run();
+  test("freshness, parity, sanitization, and spool read SQL SECURITY DEFINER views with zero direct raw SigNoz access", async () => {
+    const { sql, sent } = await run();
     expect(sql).toContain(
       "SELECT 'hooks', 'agent-introspection', max(occurred_at)",
     );
-    expect(sql).toContain("'agent_introspection.hook_event'");
+    expect(sql).toContain("FROM introspection.pipeline_raw_freshness");
+    expect(sql).toContain("FROM introspection.pipeline_raw_parity");
+    expect(sql).toContain("FROM introspection.pipeline_raw_sanitization");
+    expect(sql).toContain("FROM introspection.pipeline_raw_spool");
     expect(sql).not.toContain("session_project");
-    expect(sql).toContain("AND attributes_string['event.name'] IN (");
-    for (const allowed of [
-      "codex.sse_event",
-      "codex.tool_result",
-      "codex.startup_phase",
-      "api_request",
-      "mcp_server_connection",
-      "omp.user_prompt",
-      "agy.user_prompt",
-    ]) {
-      expect(sql).toContain(`'${allowed}'`);
+    // Layer 3 RBAC isolation: reader queries NEVER touch raw signoz_logs or signoz_traces directly.
+    for (const q of sent) {
+      expect(q).not.toContain("signoz_logs.distributed_logs_v2");
+      expect(q).not.toContain("signoz_traces.distributed_signoz_index_v3");
     }
-    expect(sql).not.toContain("'codex.api_request'");
   });
 
   test("home paths count only rows loaded after the cutoff, on both machines' paths", async () => {
@@ -469,7 +464,7 @@ describe("pipeline checks", () => {
       },
     ];
     const query: Query = async (sql) =>
-      sql.includes("AS last_error_class") ? rows : [];
+      sql.includes("FROM introspection.pipeline_raw_spool") ? rows : [];
     const { data } = await pipelineData(query, registry(), {}, true, {
       counts: Promise.resolve(counting([], [])),
       sanitization: Promise.resolve([]),
@@ -480,11 +475,10 @@ describe("pipeline checks", () => {
       "bad",
     ]);
     expect(data["spool_summary"]).toEqual([{ reporting: 2, unknown: 1 }]);
-    const { sql } = await run();
-    expect(sql).toContain(
+    expect(SPOOL_STATUS).toContain(
       "if(age_seconds > 300, 'unknown', 'reporting') AS state",
     );
-    expect(sql).toContain(
+    expect(SPOOL_STATUS).toContain(
       "if(state = 'unknown', NULL, JSONExtract(latest, 'pending'",
     );
   });
@@ -598,12 +592,12 @@ describe("spool delivery: sent counters against records received", () => {
   });
 
   test("the pipeline response carries the delivery columns", async () => {
+    const viewRows: Row[] = [
+      { ...status[0], hooks_sent: 500, hooks_received: 499, hooks_loaded: 499 },
+      { ...status[1], hooks_sent: 500, hooks_received: 480, hooks_loaded: 480 },
+    ];
     const query: Query = async (sql) =>
-      sql.includes("AS last_error_class")
-        ? status.slice(0, 2)
-        : sql.includes("AS received")
-          ? delivery
-          : [];
+      sql.includes("FROM introspection.pipeline_raw_spool") ? viewRows : [];
     const { data } = await pipelineData(query, registry(), {}, true, {
       counts: Promise.resolve(counting([], [])),
       sanitization: Promise.resolve([]),
@@ -906,9 +900,9 @@ describe("pipeline calculations come from the server", () => {
       },
     );
     const freshnessSql = sent.find((sql) =>
-      sql.includes("FROM signoz_traces.distributed_signoz_index_v3"),
+      sql.includes("FROM introspection.pipeline_raw_freshness"),
     )!;
-    expect(freshnessSql).toContain("'receiving_stream'");
+    expect(freshnessSql).toContain("FROM introspection.pipeline_raw_freshness");
     const decisionsSql = sent.find((sql) => sql.includes("AS p50_latency_ms"))!;
     expect(decisionsSql).toContain(
       "FROM introspection.prompt_labels AS pl FINAL",

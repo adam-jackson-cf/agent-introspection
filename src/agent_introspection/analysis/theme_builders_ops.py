@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 import statistics
 from collections import Counter, defaultdict
@@ -764,6 +765,95 @@ def _th13_event_snippets(events: Sequence[Mapping[str, Any]]) -> list[str]:
     return found
 
 
+def _event_tier(ev: Mapping[str, Any]) -> str:
+    return (
+        "test_fixture_warning"
+        if str(ev.get("exposure_tier") or "") == "test_fixture_warning"
+        else "compromise"
+    )
+
+
+def _th13_event_date(ev: Mapping[str, Any]) -> dt.date | None:
+    raw = str(ev.get("ts") or "")[:10]
+    if len(raw) != 10:
+        return None
+    try:
+        return dt.date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _th13_fixture_spike(
+    events: Sequence[Mapping[str, Any]],
+    as_of_raw: Any = None,
+) -> dict[str, Any]:
+    fixture_dates = [
+        day
+        for ev in events
+        if _event_tier(ev) == "test_fixture_warning" and (day := _th13_event_date(ev)) is not None
+    ]
+    anchor: dt.date | None = None
+    if isinstance(as_of_raw, str) and len(as_of_raw) >= 10:
+        try:
+            anchor = dt.date.fromisoformat(as_of_raw[:10])
+        except ValueError:
+            anchor = None
+    if anchor is None:
+        all_dates = [d for ev in events if (d := _th13_event_date(ev)) is not None]
+        anchor = max(all_dates) if all_dates else None
+    if anchor is None or not fixture_dates:
+        return {
+            "recent_14d": 0,
+            "prior_42d": 0,
+            "prior_14d_equiv": 0.0,
+            "ratio": None,
+            "state": "stable",
+            "spike_detected": False,
+        }
+    recent_start = anchor - dt.timedelta(days=13)
+    prior_start = anchor - dt.timedelta(days=55)
+    recent_14d = sum(1 for d in fixture_dates if recent_start <= d <= anchor)
+    prior_42d = sum(1 for d in fixture_dates if prior_start <= d < recent_start)
+    prior_14d_equiv = round(prior_42d / 3.0, 2)
+    total = recent_14d + prior_42d
+    if total == 0:
+        return {
+            "recent_14d": 0,
+            "prior_42d": 0,
+            "prior_14d_equiv": 0.0,
+            "ratio": None,
+            "state": "stable",
+            "spike_detected": False,
+        }
+    if total < 5:
+        return {
+            "recent_14d": recent_14d,
+            "prior_42d": prior_42d,
+            "prior_14d_equiv": prior_14d_equiv,
+            "ratio": round(recent_14d / prior_14d_equiv, 2) if prior_14d_equiv > 0 else None,
+            "state": "low_sample",
+            "spike_detected": False,
+        }
+    ratio = (
+        (recent_14d / prior_14d_equiv) if prior_14d_equiv > 0 else (2.0 if recent_14d > 0 else 1.0)
+    )
+    spike_detected = ratio >= 1.35 and (recent_14d - prior_14d_equiv) >= 2.0
+    if spike_detected:
+        state = "worsening"
+    elif ratio <= 0.7 and (prior_14d_equiv - recent_14d) >= 2.0:
+        state = "improving"
+    else:
+        state = "stable"
+    return {
+        "recent_14d": recent_14d,
+        "prior_42d": prior_42d,
+        "prior_14d_equiv": prior_14d_equiv,
+        "ratio": round(ratio, 2),
+        "state": state,
+        "spike_detected": spike_detected,
+    }
+
+
 def _th13_flagged_sessions(
     events: Sequence[Mapping[str, Any]],
     session_meta: Mapping[tuple[str, str], Mapping[str, Any]],
@@ -776,6 +866,13 @@ def _th13_flagged_sessions(
     rows: list[dict[str, Any]] = []
     for (harness, sid), sess_events in by_sess.items():
         fam = Counter(str(e.get("event_family") or "") for e in sess_events)
+        compromise_secrets = sum(
+            1
+            for e in sess_events
+            if str(e.get("event_family") or "") == "secret_exposure"
+            and _event_tier(e) == "compromise"
+        )
+        fixture_warnings = sum(1 for e in sess_events if _event_tier(e) == "test_fixture_warning")
         tools = Counter(
             str(e.get("command_head") or e.get("tool_name") or e.get("surface") or "")
             for e in sess_events
@@ -786,6 +883,8 @@ def _th13_flagged_sessions(
             "harness": harness,
             "model": str(meta.get("model") or ""),
             "task_type": str(meta.get("task_type") or "unlabelled"),
+            "compromise_secrets": compromise_secrets,
+            "fixture_warnings": fixture_warnings,
             "secret_exposures": fam["secret_exposure"],
             "pii_exposures": fam["pii_exposure"],
             "tool_refusals": fam["tool_refusal"],
@@ -808,18 +907,36 @@ def _th13_flagged_sessions(
         })
     rows.sort(
         key=lambda r: (
-            -r["secret_exposures"],
+            -r["compromise_secrets"],
             -r["sensitive_access"],
-            -r["tool_refusals"],
+            -r["fixture_warnings"],
             -r["pii_exposures"],
+            -r["tool_refusals"],
             -r["total_events"],
         )
     )
     return rows[:MAX_FLAGGED_EXAMPLES], len(rows)
 
 
-def _th13_summary(events: Sequence[Mapping[str, Any]], tool_calls: int) -> dict[str, Any]:
+def _th13_summary(
+    events: Sequence[Mapping[str, Any]],
+    tool_calls: int,
+    *,
+    as_of: Any = None,
+) -> dict[str, Any]:
     fam = Counter(str(e.get("event_family") or "") for e in events)
+    tiers = Counter(_event_tier(e) for e in events)
+    compromise_secrets = sum(
+        1
+        for e in events
+        if str(e.get("event_family") or "") == "secret_exposure" and _event_tier(e) == "compromise"
+    )
+    fixture_secrets = sum(
+        1
+        for e in events
+        if str(e.get("event_family") or "") == "secret_exposure"
+        and _event_tier(e) == "test_fixture_warning"
+    )
     kinds = Counter(str(e.get("kind") or "") for e in events)
     surfaces = Counter(
         str(e.get("surface") or "")
@@ -838,6 +955,10 @@ def _th13_summary(events: Sequence[Mapping[str, Any]], tool_calls: int) -> dict[
 
     return {
         "secret_exposures": fam["secret_exposure"],
+        "compromise_secret_exposures": compromise_secrets,
+        "compromise_events": tiers["compromise"],
+        "fixture_warning_events": tiers["test_fixture_warning"],
+        "fixture_warning_secrets": fixture_secrets,
         "pii_exposures": fam["pii_exposure"],
         "tool_refusals": fam["tool_refusal"],
         "sensitive_access": fam["sensitive_access"],
@@ -859,6 +980,9 @@ def _th13_summary(events: Sequence[Mapping[str, Any]], tool_calls: int) -> dict[
         ),
         "sandbox_denied": kinds["sandbox_denied"],
         "secret_per_1k_calls": per_1k(fam["secret_exposure"]),
+        "compromise_secret_per_1k_calls": per_1k(compromise_secrets),
+        "fixture_warning_per_1k_calls": per_1k(tiers["test_fixture_warning"]),
+        "fixture_warning_spike": _th13_fixture_spike(events, as_of),
         "pii_per_1k_calls": per_1k(fam["pii_exposure"]),
         "sensitive_per_1k_calls": per_1k(fam["sensitive_access"]),
         "refusal_rate": _rate(fam["tool_refusal"], tool_calls),
@@ -877,6 +1001,10 @@ def _build_th13(
         summary: dict[str, Any] = {
             "status": "unavailable",
             "secret_exposures": None,
+            "compromise_secret_exposures": None,
+            "compromise_events": None,
+            "fixture_warning_events": None,
+            "fixture_warning_secrets": None,
             "pii_exposures": None,
             "tool_refusals": None,
             "sensitive_access": None,
@@ -891,6 +1019,9 @@ def _build_th13(
             "approval_rejected": None,
             "sandbox_denied": None,
             "secret_per_1k_calls": None,
+            "compromise_secret_per_1k_calls": None,
+            "fixture_warning_per_1k_calls": None,
+            "fixture_warning_spike": None,
             "pii_per_1k_calls": None,
             "refusal_rate": None,
             "sensitive_per_1k_calls": None,
@@ -910,9 +1041,10 @@ def _build_th13(
         )
     session_meta = _th13_session_meta(bucket.tasks)
     flagged, total_flagged = _th13_flagged_sessions(events, session_meta)
+    summary_body = _th13_summary(events, tool_calls, as_of=bucket.windows.get("as_of"))
     summary = {
         "status": "ok",
-        **_th13_summary(events, tool_calls),
+        **summary_body,
         "flagged_examples_shown": len(flagged),
         "flagged_examples_total": total_flagged,
         "flagged_examples_truncated": len(flagged) < total_flagged,
@@ -964,23 +1096,46 @@ def _build_th13(
             ("task_type",),
         ),
     }
-    caveats = (
-        [
+    caveats: list[dict[str, Any]] = [
+        caveat(
+            "safety_surface_asymmetry",
+            "tool_output content scanning reflects harnesses whose native OTel emits tool "
+            "output (Codex); file-access (sensitive_access), error_output, and argument "
+            "scanning span all harnesses.",
+        ),
+        caveat(
+            "safety_prompt_export_dependency",
+            "Prompt exposure visibility depends on prompt_export being enabled for each "
+            "harness; harnesses emitting only prompt_length without prompt text are unscanned.",
+        ),
+    ]
+    if events:
+        caveats.insert(
+            0,
             caveat(
                 "safety_metadata_only",
                 "Safety exposures are metadata-only tags (zero raw secret values stored); "
                 "routine home-path rewrites are excluded.",
+            ),
+        )
+    spike = summary_body.get("fixture_warning_spike")
+    if isinstance(spike, Mapping) and spike.get("spike_detected"):
+        caveats.append(
+            caveat(
+                "fixture_warning_spike",
+                f"Test-fixture warnings surged in the trailing 14d ({spike['recent_14d']} vs "
+                f"{spike['prior_14d_equiv']}/14d prior, {spike['ratio']}x); verify no real "
+                "credentials were checked into test fixtures.",
+                severity="warning",
             )
-        ]
-        if events
-        else []
-    )
+        )
     if len(flagged) < total_flagged:
         caveats.append(
             caveat(
                 "safety_examples_truncated",
                 f"Showing top {len(flagged)} of {total_flagged} flagged sessions "
-                "(prioritized by secret exposures, sensitive access, refusals, then PII).",
+                "(prioritized by compromise secrets, sensitive access, fixture warnings, "
+                "PII, then refusals).",
             )
         )
     return tables, flagged, caveats

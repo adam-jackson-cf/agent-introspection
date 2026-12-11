@@ -32,6 +32,7 @@ class _ThemeFilterSpec:
     include_unattributed: bool = False
     safety_families: tuple[str, ...] = ()
     exclude_pii: bool = False
+    safety_tier: str = "all"
 
 
 def _harness_clause(spec: _ThemeFilterSpec, alias: str = "") -> str:
@@ -360,6 +361,8 @@ def _theme_safety_events_sql(
         clauses.append(f"s.event_family IN ({fams})")
     if spec.exclude_pii:
         clauses.append("s.event_family != 'pii_exposure'")
+    if spec.safety_tier in ("compromise", "test_fixture_warning"):
+        clauses.append(f"s.exposure_tier = {facts.sql_string(spec.safety_tier)}")
     if _hygiene_clause(spec):
         members = _filtered_task_members(spec, bucket, "harness, session_id")
         clauses.append(f"(s.harness, s.session_id) IN ({members})")
@@ -378,7 +381,8 @@ SELECT
     toString(s.snippet) AS snippet,
     s.targets AS targets,
     if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
-    if(s.bucket_class != '', toString(s.bucket_class), 'unattributed') AS bucket_class
+    if(s.bucket_class != '', toString(s.bucket_class), 'unattributed') AS bucket_class,
+    if(toString(s.exposure_tier) != '', toString(s.exposure_tier), 'compromise') AS exposure_tier
 FROM {spec.database}.safety_events_snapshot AS s
 WHERE {where}
 ORDER BY s.ts DESC, s.harness ASC, s.session_id ASC, s.event_family ASC, s.kind ASC
@@ -435,8 +439,86 @@ def _theme_safety_events(
             continue
         if spec.exclude_pii and fam == "pii_exposure":
             continue
+        tier = str(row.get("exposure_tier") or "compromise")
+        if spec.safety_tier in ("compromise", "test_fixture_warning") and tier != spec.safety_tier:
+            continue
         grouped[str(row.get("project_bucket") or "unattributed")].append(row)
     return dict(grouped), caveats
+
+
+def _theme_safety_daily_sql(
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    *,
+    lookback_days: int | None = None,
+) -> str:
+    effective_spec = (
+        _ThemeFilterSpec(
+            days=max(spec.days, lookback_days),
+            database=spec.database,
+            harness=spec.harness,
+            since=spec.since,
+            until=spec.until,
+            hygiene=spec.hygiene,
+            bucket_class=spec.bucket_class,
+            include_unattributed=spec.include_unattributed,
+        )
+        if lookback_days is not None
+        else spec
+    )
+    clauses = [
+        *_time_clauses(effective_spec, "s.ts"),
+        _harness_clause(effective_spec, "s."),
+        "s.exposure_tier = 'compromise'",
+        "s.event_family IN ('secret_exposure', 'sensitive_access')",
+    ]
+    if bucket:
+        clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
+    if bclass_clause := _bucket_class_clause(effective_spec, "s.bucket_class"):
+        clauses.append(bclass_clause)
+    if _hygiene_clause(effective_spec):
+        members = _filtered_task_members(effective_spec, bucket, "harness, session_id")
+        clauses.append(f"(s.harness, s.session_id) IN ({members})")
+    where = " AND ".join(clauses)
+    return f"""
+SELECT
+    toString(toDate(s.ts, 'UTC')) AS date,
+    if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
+    toUInt64(countIf(s.event_family = 'secret_exposure')) AS compromise_secret_exposures,
+    toUInt64(countIf(s.event_family = 'sensitive_access' AND s.kind != 'gate_bypass'))
+        AS compromise_sensitive_access
+FROM {spec.database}.safety_events_snapshot AS s
+WHERE {where}
+GROUP BY date, project_bucket
+ORDER BY project_bucket ASC, date ASC
+FORMAT JSONEachRow
+"""
+
+
+def _theme_safety_daily(
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    *,
+    lookback_days: int | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    try:
+        rows = _sql.query_rows(
+            run,
+            _theme_safety_daily_sql(spec, bucket, lookback_days=lookback_days),
+        )
+    except (facts.FactsError, OSError, RuntimeError):
+        return {}
+    by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        day = str(row.get("date") or "")[:10]
+        if len(day) != 10:
+            continue
+        if "compromise_secret_exposures" not in row and "compromise_sensitive_access" not in row:
+            continue
+        name = str(row.get("project_bucket") or "unattributed")
+        by_bucket[name].append(row)
+    return dict(by_bucket)
 
 
 def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:

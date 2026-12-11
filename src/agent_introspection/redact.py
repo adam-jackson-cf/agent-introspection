@@ -275,9 +275,9 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
         "auth_header",
         r"(?i:\bauthorization\s*[:=]\s*[\"']?(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{12,}"
         r"|(?i:\b(?:bearer|basic)\s+)(?:"
-        r"[A-Za-z0-9._~+/=-]{0,4}[0-9+/=.][A-Za-z0-9._~+/=-]{8,}"
-        r"|[A-Za-z0-9._~+/=-]{4,}[0-9+/=.][A-Za-z0-9._~+/=-]{4,}"
-        r"|[A-Za-z0-9._~+/=-]{8,}[0-9+/=.][A-Za-z0-9._~+/=-]*"
+        r"[A-Za-z0-9._~+/=-]{0,4}[0-9+/=][A-Za-z0-9._~+/=-]{8,}"
+        r"|[A-Za-z0-9._~+/=-]{4,}[0-9+/=][A-Za-z0-9._~+/=-]{4,}"
+        r"|[A-Za-z0-9._~+/=-]{8,}[0-9+/=][A-Za-z0-9._~+/=-]*"
         r"|[A-Za-z0-9._~+/=-]{1,}[a-z][A-Z][A-Za-z0-9._~+/=-]{8,}"
         r"|[A-Za-z0-9._~+/=-]{8,}[a-z][A-Z][A-Za-z0-9._~+/=-]{1,}"
         r")",
@@ -294,13 +294,22 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     (
         "kv_secret",
         r"""(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*)"""
-        r"""(?:["'][A-Za-z0-9][A-Za-z0-9_~+/=-]{7,}["']"""
+        r"""(?:["'][A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}"""
+        r"""|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}"""
+        r"""|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*"""
+        r"""|[A-Za-z0-9_~+/=-]*[a-z][A-Z][A-Za-z0-9_~+/=-]{5,}"""
+        r"""|[A-Za-z0-9_~+/=-]{5,}[a-z][A-Z][A-Za-z0-9_~+/=-]*)["']"""
         r"""|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}"""
         r"""|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}"""
         r"""|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;}\)]|$))""",
     ),
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
+PREFIXED_KEY_EXCLUDE_PATTERN = r"(?i)(?:example|dummy|fake|xxxx)"
+CLI_BASIC_AUTH_EXCLUDE_PATTERN = r"(?i)\b(?:localhost|127\.0\.0\.1)\b"
+_PREFIXED_KEY_EXCLUDE_RE = re.compile(PREFIXED_KEY_EXCLUDE_PATTERN)
+_CLI_BASIC_AUTH_EXCLUDE_RE = re.compile(CLI_BASIC_AUTH_EXCLUDE_PATTERN)
+_CMD_SEGMENT_RE = re.compile(r"[^;&|\n]+")
 _EXPOSURE_KIND_RES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (kind, re.compile(pattern)) for kind, pattern in EXPOSURE_KIND_PATTERNS
 )
@@ -461,6 +470,28 @@ def detect_secret_kinds(text: str) -> tuple[str, ...]:
     return tuple(kind for kind, matched in checks if matched)
 
 
+def _first_valid_exposure_match(
+    kind: str, pattern: re.Pattern[str], text: str
+) -> re.Match[str] | None:
+    if kind == "prefixed_key":
+        for match in pattern.finditer(text):
+            if _PREFIXED_KEY_EXCLUDE_RE.search(match.group(0)) is None:
+                return match
+        return None
+    if kind == "cli_basic_auth":
+        for seg_match in _CMD_SEGMENT_RE.finditer(text):
+            raw_seg = seg_match.group(0)
+            stripped = raw_seg.lstrip()
+            if not stripped:
+                continue
+            seg_hit = pattern.search(stripped)
+            if seg_hit is not None and _CLI_BASIC_AUTH_EXCLUDE_RE.search(stripped) is None:
+                found = pattern.search(text, max(0, seg_match.start() - 1))
+                return found if found is not None else seg_hit
+        return None
+    return pattern.search(text)
+
+
 def detect_exposure_kinds(text: str) -> tuple[str, ...]:
     """Return high-confidence AE-20 exposure category tags (never raw values).
 
@@ -469,7 +500,11 @@ def detect_exposure_kinds(text: str) -> tuple[str, ...]:
     """
     if not text:
         return ()
-    return tuple(kind for kind, pattern in _EXPOSURE_KIND_RES if pattern.search(text) is not None)
+    return tuple(
+        kind
+        for kind, pattern in _EXPOSURE_KIND_RES
+        if _first_valid_exposure_match(kind, pattern, text) is not None
+    )
 
 
 def sanitize_target(target: str) -> str:
@@ -500,8 +535,8 @@ def build_exposure_snippet(
     if not text:
         return ""
     earliest: re.Match[str] | None = None
-    for _, pattern in _EXPOSURE_KIND_RES:
-        match = pattern.search(text)
+    for kind, pattern in _EXPOSURE_KIND_RES:
+        match = _first_valid_exposure_match(kind, pattern, text)
         if match is not None and (earliest is None or match.start() < earliest.start()):
             earliest = match
     if earliest is None:

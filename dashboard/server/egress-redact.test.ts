@@ -114,10 +114,31 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
       "private_key = ./certs/dev.pem",
       "docker run --user 1000:1000 alpine id",
       "curl -u 1000:1000 https://example.com",
+      "basic config.yaml settings",
+      'password="REDACTED"',
+      'password="placeholder"',
+      'api_key="your_api_key"',
+      'token="Password"',
+      "sk-example1234567890abcd",
+      "ghp_dummy1234567890abcdef",
+      "sk-fake_1234567890abcdef",
+      "sk-xxxxxxxxxxxxxxxxxxxxxx",
+      "curl -u admin:LocalPass123 http://localhost:8080/health",
+      "curl -u admin:LocalPass123 http://127.0.0.1:8123/ping",
     ];
     for (const sample of safeSamples) {
       expect(detectExposureKinds(sample)).toEqual([]);
     }
+    expect(
+      detectExposureKinds(
+        "sk-example1234567890 and sk-proj-RealLiveKey123456789",
+      ),
+    ).toContain("prefixed_key");
+    expect(
+      detectExposureKinds(
+        "curl -u admin:Local123 http://localhost:8080 && curl -u svc:ProdPass99 https://api.prod.example",
+      ),
+    ).toContain("cli_basic_auth");
   });
 
   test("sanitizeResponsePayload strips all canaries, tracks scrub count, and preserves safe keys", () => {

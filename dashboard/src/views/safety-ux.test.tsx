@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ViewContext, type ViewContextValue } from "../components";
 import type { Filters, Registry, Row, SessionResponse } from "../contracts";
 import {
+  overviewThemeHealthQuery,
   SESSION_QUERIES,
   SESSION_SAFETY_PAGE_QUERIES,
   VIEW_QUERIES,
@@ -77,10 +78,11 @@ const SAMPLE_DATA: Record<string, Row[]> = {
   summary: [
     {
       secret_exposures: 48,
+      fixture_warnings: 24,
       pii_exposures: 107,
       tool_refusals: 190,
       sensitive_access: 41,
-      total_events: 386,
+      total_events: 410,
       flagged_sessions: 27,
       prompt_exposures: 4,
       tool_io_exposures: 151,
@@ -92,9 +94,12 @@ const SAMPLE_DATA: Record<string, Row[]> = {
       tool_calls: 12000,
       sessions: 110,
       secret_per_1k_calls: 4.0,
+      fixture_warnings_per_1k_calls: 2.0,
       refusal_rate: 1.58,
       recent_14d_secrets: 48,
       prior_42d_secrets: 60,
+      recent_14d_fixture_warnings: 24,
+      prior_42d_fixture_warnings: 12,
       recent_14d_pii: 107,
       prior_42d_pii: 300,
       recent_14d_refusals: 190,
@@ -107,6 +112,7 @@ const SAMPLE_DATA: Record<string, Row[]> = {
     {
       day: "2026-12-08",
       secret_exposures: 22,
+      fixture_warnings: 10,
       pii_exposures: 51,
       tool_refusals: 90,
       sensitive_access: 19,
@@ -128,6 +134,7 @@ const SAMPLE_DATA: Record<string, Row[]> = {
     {
       day: "2026-12-09",
       secret_exposures: 26,
+      fixture_warnings: 14,
       pii_exposures: 56,
       tool_refusals: 100,
       sensitive_access: 22,
@@ -249,6 +256,7 @@ const SAMPLE_DATA: Record<string, Row[]> = {
       model: "gpt-5.4",
       task_type: "ops",
       secret_exposures: 4,
+      fixture_warnings: 3,
       pii_exposures: 2,
       tool_refusals: 1,
       sensitive_access: 1,
@@ -302,18 +310,24 @@ describe("Safety UX helpers", () => {
 });
 
 describe("Safety view rendering (Lab Notebook exemplar)", () => {
-  test("Tab 1 renders collapsible 4-up highlights, synced volume-contextualized tracks, and category table", () => {
+  test("Tab 1 renders collapsible 5-up highlights with fixture spike monitor, synced tracks, coverage caveats, and category table", () => {
     const html = renderSafety("trends");
     expect(html).toContain('data-expanded="false"');
     expect(html).toContain("highlight-kicker");
     expect(html).toContain("theme-label-inline");
+    expect(html).toContain("Genuine compromise");
     expect(html).toContain("Secret exposures");
+    expect(html).toContain("Test-fixture warnings");
+    expect(html).toContain("Fixture spike monitor");
+    expect(html).toContain("Surge detected");
     expect(html).toContain("PII / email exposures");
     expect(html).toContain("Tool refusals &amp; blocks");
     expect(html).toContain("Sensitive access");
     expect(html).toContain("Daily exposures &amp; volume context");
+    expect(html).toContain("Test-fixture warnings (per 1k tool calls)");
     expect(html).toContain("Daily activity volume (tool calls denominator)");
     expect(html).toContain("Daily guardrails &amp; sensitive access");
+    expect(html).toContain("prompt_export");
     expect(html).toContain("Prefixed API key");
     expect(html).toContain("Tool output");
     expect(html).not.toContain("Steady");
@@ -344,9 +358,11 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain("gpt-5.4");
   });
 
-  test("Tab 3 renders flagged sessions with metadata-only trigger tags and session drill-down to ?tab=safety", () => {
+  test("Tab 3 renders flagged sessions with metadata-only trigger tags, fixture pill/badge, and session drill-down to ?tab=safety", () => {
     const html = renderSafety("sessions");
     expect(html).toContain("Flagged sessions");
+    expect(html).toContain("Fixture warnings");
+    expect(html).toContain("3 fixture");
     expect(html).toContain("Prefixed API key");
     expect(html).toContain(".env file touch");
     expect(html).toContain("Ignored rule");
@@ -362,14 +378,20 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(cmp.deltaText).toContain("+41%");
   });
 
-  test("Safety SQL drops cleanInteractiveScope from denominators, clamps to snapshot horizon, and balances sessions per family", () => {
+  test("Safety SQL drops cleanInteractiveScope from denominators, splits exposure_tier, joins compromise safety into TH-13 AE-19, and balances sessions", () => {
     const q = VIEW_QUERIES.safety;
     expect(q["summary"]).not.toContain("is_clean_interactive");
     expect(q["daily"]).not.toContain("is_clean_interactive");
     expect(q["by_project"]).not.toContain("is_clean_interactive");
     expect(q["summary"]).toContain("greatest(toDate(");
+    expect(q["summary"]).toContain("exposure_tier = 'test_fixture_warning'");
+    expect(q["summary"]).toContain("recent_14d_fixture_warnings");
     expect(q["sessions"]).toContain("rn_ref <= 30");
-    expect(THEME_COPY["TH-13"]?.name).toBe("Policy blocks & bypasses");
+    expect(q["sessions"]).toContain("rn_fix <= 30");
+    expect(q["trend"]).toContain("safety_daily AS (");
+    expect(q["trend"]).toContain("se.exposure_tier = 'compromise'");
+    expect(overviewThemeHealthQuery("calendar")).toContain("safety_daily AS (");
+    expect(THEME_COPY["TH-13"]?.name).toBe("Safety exposures & guardrails");
   });
 
   test("Session view renders Safety tab and identity badge for flagged sessions", () => {
@@ -394,6 +416,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
           {
             at: "2026-12-09 14:22:00",
             event_family: "secret_exposure",
+            exposure_tier: "compromise",
             kind: "prefixed_key",
             surface: "tool_output",
             tool_name: "exec_command",
@@ -401,8 +424,19 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
             detail: "prefixed_key",
           },
           {
+            at: "2026-12-09 14:23:00",
+            event_family: "secret_exposure",
+            exposure_tier: "test_fixture_warning",
+            kind: "prefixed_key",
+            surface: "tool_output",
+            tool_name: "exec_command",
+            command_head: "pytest",
+            detail: "codex.tool_result",
+          },
+          {
             at: "2026-12-09 14:25:00",
             event_family: "tool_refusal",
+            exposure_tier: "compromise",
             kind: "policy_blocked",
             surface: "tool_call",
             tool_name: "bash",
@@ -418,6 +452,8 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
       </ViewContext.Provider>,
     );
     expect(html).toContain("2 safety events");
+    expect(html).toContain("Fixture warning");
+    expect(html).toContain("Compromise");
     expect(html).toContain("Safety (2)");
     expect(html).toContain("Session safety events");
     expect(html).toContain("Prefixed API key");

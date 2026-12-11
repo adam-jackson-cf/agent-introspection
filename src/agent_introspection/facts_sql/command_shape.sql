@@ -48,7 +48,17 @@
         s -> arrayFold(
             (acc, step) -> {git_flag_step},
             range({max_git_flag_skips}),
-            arrayFold((acc, step) -> {wrapper_step}, range({max_unwraps}), s)
+            arrayMap(
+                w -> if(
+                    arrayElement(splitByChar('/', w[1]), -1) = 'env',
+                    arrayMap(
+                        r -> if(notEmpty(r), r, [w[1]]),
+                        [arrayFold((acc, step) -> {env_unwrap_step}, range({max_env_flag_skips}), arraySlice(w, 2))]
+                    )[1],
+                    w
+                ),
+                [arrayFold((acc, step) -> {wrapper_step}, range({max_unwraps}), s)]
+            )[1]
         ),
         cs_segs
     ) AS cs_shaped,
