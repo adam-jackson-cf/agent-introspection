@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_introspection import facts, project_buckets
@@ -321,37 +321,17 @@ def _resolve_theme_selection(
     return selected_themes
 
 
-def _earliest_rollup_day(
-    rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]],
-) -> str | None:
-    days = [
-        str(row.get("date") or "")[:10]
-        for rows in rollups_by_bucket.values()
-        for row in rows
-        if len(str(row.get("date") or "")) >= 10
-    ]
-    return min(days) if days else None
-
-
 def _load_safety_daily_state(
     run: facts.SqlRunner,
     spec: _ThemeFilterSpec,
     bucket: str,
-    window_opts: tuple[dt.date, int, bool, str | None],
+    window_opts: tuple[dt.date, int, bool],
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]], bool, int | None]:
-    observation_date, lookback_days, unbounded_active, earliest_rollup_day = window_opts
-    query_spec = spec
-    unbounded_query = False
-    if unbounded_active and not spec.since:
-        if earliest_rollup_day:
-            baseline_floor = (observation_date - dt.timedelta(days=lookback_days)).isoformat()
-            floor_day = min(earliest_rollup_day, baseline_floor)
-            query_spec = replace(spec, since=f"{floor_day}T00:00:00Z")
-        else:
-            unbounded_query = True
+    observation_date, lookback_days, unbounded_active = window_opts
+    unbounded_query = unbounded_active and not spec.since
     by_bucket, caveats = _theme_safety_daily(
         run,
-        query_spec,
+        spec,
         bucket,
         lookback_days=lookback_days,
         unbounded_lookback=unbounded_query,
@@ -480,7 +460,6 @@ def theme_packets(  # noqa: PLR0913, PLR0914
                 observation_date,
                 max(days, trend_lookback),
                 unbounded_active,
-                _earliest_rollup_day(rollups_by_bucket),
             ),
         )
         if portfolio or "TH-13" in selected_themes

@@ -547,10 +547,9 @@ def _theme_safety_daily_sql(
         f"{spec.database}.safety_events" if live else f"{spec.database}.safety_events_snapshot"
     )
     tasks_table = (
-        f"{spec.database}.task_diagnostics"
-        if live
-        else f"{spec.database}.task_diagnostics_snapshot"
+        f"{spec.database}.task_outcomes" if live else f"{spec.database}.task_diagnostics_snapshot"
     )
+    tasks_where = "session_id != ''" if live else "is_subagent = 0 AND session_id != ''"
     # Widen the raw event upper bound by 1 full day (preserving time-of-day, e.g.
     # 2026-12-07T12:00:00Z -> 2026-12-08T12:00:00Z) so exposures after the cutoff
     # belonging to a task that started before the cutoff are scanned, then filter
@@ -611,7 +610,7 @@ WITH resolved AS (
     ASOF LEFT JOIN (
         SELECT harness, session_id, start_ts, end_ts
         FROM {tasks_table}
-        WHERE is_subagent = 0 AND session_id != ''
+        WHERE {tasks_where}
     ) AS t
         ON t.harness = s.harness
         AND t.session_id = s.session_id

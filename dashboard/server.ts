@@ -563,11 +563,29 @@ async function loadFacets(
   };
 }
 
+const AE19_CALENDAR_LOOKBACK_DAYS = 56;
+
+function needsRetainedSafety(
+  filters: Filters,
+  withinSnapshots: boolean,
+  nowMs: number,
+): boolean {
+  if ((filters.window_mode ?? "calendar") === "active") return true;
+  if (!withinSnapshots) return true;
+  const horizonMs = nowMs - SNAPSHOT_DAYS * DAY_MS;
+  const endMs = Date.parse(filters.end);
+  return endMs - AE19_CALENDAR_LOOKBACK_DAYS * DAY_MS < horizonMs;
+}
+
 function queriesFor(
   id: Exclude<ViewId, "pipeline">,
   filters: Filters,
+  withinSnapshots: boolean,
+  nowMs: number,
 ): ViewQueries {
-  return viewQueriesFor(id, filters.window_mode ?? "calendar");
+  return viewQueriesFor(id, filters.window_mode ?? "calendar", {
+    useRetainedSafety: needsRetainedSafety(filters, withinSnapshots, nowMs),
+  });
 }
 
 const routeCountKey = (bound: Record<string, string>) =>
@@ -978,14 +996,15 @@ export function createApp(
     coverage?: SnapshotCoverage;
   }> {
     const filters = viewScope(id, requested);
-    const queries = queriesFor(id, filters);
+    const nowMs = dependencies.now().getTime();
+    const queries = queriesFor(id, filters, withinSnapshots, nowMs);
     const useSnapshots = withinSnapshots || LONG_RANGE_VIEWS.has(id);
     const coverage = snapshotCoverageFor(
       id,
       queries,
       filters,
       withinSnapshots,
-      dependencies.now().getTime(),
+      nowMs,
     );
     const executed = runnableQueries(queries, useSnapshots, coverage);
     const bound = params(filters, executed);

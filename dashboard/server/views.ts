@@ -45,12 +45,14 @@ const USER_SIGNALS_TABLE = "introspection.user_signals_snapshot";
 const MODEL_CALLS_TABLE = "introspection.model_calls_snapshot";
 const MODEL_CALL_ATTEMPTS_TABLE = "introspection.model_call_attempts_snapshot";
 const TASK_DIAGNOSTICS_TABLE = "introspection.task_diagnostics_snapshot";
+const TASK_OUTCOMES_LIVE_TABLE = "introspection.task_outcomes";
 const DAILY_ANCHOR_ROLLUPS_TABLE = "introspection.daily_anchor_rollups";
 const HOOK_EXECUTIONS_TABLE = "introspection.hook_executions";
 const DELEGATION_EVENTS_TABLE = "introspection.delegation_events";
 const PROBE_RUNS_TABLE = "introspection.probe_runs";
 const CODEX_SPAWN_SESSIONS_TABLE = "introspection.codex_spawn_sessions";
 const SAFETY_EVENTS_TABLE = "introspection.safety_events_snapshot";
+const SAFETY_EVENTS_LIVE_TABLE = "introspection.safety_events";
 
 export const probeExecError = (alias = ""): string => {
   const p = alias ? `${alias}.` : "";
@@ -695,7 +697,10 @@ const themeHealthBranch = (
   numCol: string,
   denCol: string,
   windowMode: WindowMode,
+  sourceTable?: string,
 ): string => {
+  const dailyTable = sourceTable ?? "daily";
+  const windowedTable = sourceTable ?? "windowed";
   const source =
     windowMode === "active"
       ? `(
@@ -713,12 +718,12 @@ const themeHealthBranch = (
                     d.${numCol} AS ${numCol},
                     d.${denCol} AS ${denCol},
                     row_number() OVER (ORDER BY d.date DESC) AS active_day_rank
-                FROM daily AS d
+                FROM ${dailyTable} AS d
                 WHERE d.${denCol} > 0
             ) AS rk
             WHERE rk.active_day_rank <= 56
         )`
-      : "windowed";
+      : windowedTable;
   return `SELECT
             '${spec.view}' AS view,
             '${spec.themeId}' AS theme_id,
@@ -761,7 +766,20 @@ const SAFETY_TASK_ATTRIBUTED_DATE = `if(
                 toDate(se.ts, 'UTC')
             )`;
 
-const SAFETY_TASK_ASOF_JOIN = `ASOF LEFT JOIN (
+const safetyEventsTable = (useRetainedSafety: boolean): string =>
+  useRetainedSafety ? SAFETY_EVENTS_LIVE_TABLE : SAFETY_EVENTS_TABLE;
+
+const safetyTaskAsofJoin = (useRetainedSafety: boolean): string =>
+  useRetainedSafety
+    ? `ASOF LEFT JOIN (
+            SELECT harness, session_id, start_ts, end_ts
+            FROM ${TASK_OUTCOMES_LIVE_TABLE}
+            WHERE session_id != ''
+        ) AS t
+            ON t.harness = se.harness
+            AND t.session_id = se.session_id
+            AND toDateTime64(se.ts, 9, 'UTC') >= t.start_ts`
+    : `ASOF LEFT JOIN (
             SELECT harness, session_id, start_ts, end_ts
             FROM ${TASK_DIAGNOSTICS_TABLE}
             WHERE is_subagent = 0 AND session_id != ''
@@ -770,7 +788,12 @@ const SAFETY_TASK_ASOF_JOIN = `ASOF LEFT JOIN (
             AND t.session_id = se.session_id
             AND toDateTime64(se.ts, 9, 'UTC') >= t.start_ts`;
 
-export const overviewThemePocketsQuery = (windowMode: WindowMode): string => {
+export const overviewThemePocketsQuery = (
+  windowMode: WindowMode,
+  useRetainedSafety = windowMode === "active",
+): string => {
+  const safetyTable = safetyEventsTable(useRetainedSafety);
+  const taskJoin = safetyTaskAsofJoin(useRetainedSafety);
   const metricCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
     return `            ${spec.numExpr} AS ${alias}_num,\n            ${spec.denExpr} AS ${alias}_den`;
@@ -788,20 +811,20 @@ export const overviewThemePocketsQuery = (windowMode: WindowMode): string => {
     return `    ${numSelect},\n    ${denSelect}`;
   }).join(",\n");
   if (windowMode === "active") {
-    const dailyDenCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
-      const alias = themeAlias(spec.themeId);
-      return `        ${spec.denExpr} AS ${alias}_den`;
-    }).join(",\n");
-    const mergedDailyDenCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
-      const alias = themeAlias(spec.themeId);
-      return alias === "th13"
-        ? `        if(dt.th13_den > 0, dt.th13_den, coalesce(sd.safety_compromise_events, 0.0)) AS th13_den`
-        : `        dt.${alias}_den AS ${alias}_den`;
-    }).join(",\n");
-    const themeRecentFlags = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
-      const alias = themeAlias(spec.themeId);
-      return `        (d.${alias}_den > 0 AND row_number() OVER (PARTITION BY (d.${alias}_den > 0) ORDER BY d.date DESC) <= ${DEFAULT_RECENT_DAYS}) AS ${alias}_recent`;
-    }).join(",\n");
+    const nonTh13Specs = OVERVIEW_THEME_HEALTH_SPECS.filter(
+      (spec) => themeAlias(spec.themeId) !== "th13",
+    );
+    const dailyDenCols = nonTh13Specs
+      .map(
+        (spec) => `        ${spec.denExpr} AS ${themeAlias(spec.themeId)}_den`,
+      )
+      .join(",\n");
+    const themeRecentFlags = nonTh13Specs
+      .map((spec) => {
+        const alias = themeAlias(spec.themeId);
+        return `        (d.${alias}_den > 0 AND row_number() OVER (PARTITION BY (d.${alias}_den > 0) ORDER BY d.date DESC) <= ${DEFAULT_RECENT_DAYS}) AS ${alias}_recent`;
+      })
+      .join(",\n");
     const projMetricCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
       const alias = themeAlias(spec.themeId);
       return `        ${spec.numExpr} AS ${alias}_num,\n        ${spec.denExpr} AS ${alias}_den`;
@@ -820,7 +843,8 @@ export const overviewThemePocketsQuery = (windowMode: WindowMode): string => {
     }).join(",\n");
     const aggMetricCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
       const alias = themeAlias(spec.themeId);
-      return `    toFloat64(sumIf(p.${alias}_num, dr.${alias}_recent)) AS ${alias}_num,\n    toFloat64(sumIf(p.${alias}_den, dr.${alias}_recent)) AS ${alias}_den`;
+      const flag = alias === "th13" ? "p.th13_recent" : `dr.${alias}_recent`;
+      return `    toFloat64(sumIf(p.${alias}_num, ${flag})) AS ${alias}_num,\n    toFloat64(sumIf(p.${alias}_den, ${flag})) AS ${alias}_den`;
     }).join(",\n");
     const anyDenPositive = OVERVIEW_THEME_HEALTH_SPECS.map(
       (spec) => `${themeAlias(spec.themeId)}_den > 0`,
@@ -835,22 +859,15 @@ export const overviewThemePocketsQuery = (windowMode: WindowMode): string => {
                 (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
                 OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
             )) AS safety_compromise_events
-        FROM ${SAFETY_EVENTS_TABLE} AS se
-        ${SAFETY_TASK_ASOF_JOIN}
+        FROM ${safetyTable} AS se
+        ${taskJoin}
         WHERE toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND) + INTERVAL 1 DAY
             AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
             AND se.project_bucket != ''
         GROUP BY date, se.project_bucket, se.bucket_class
         HAVING date <= toDate(${END} - INTERVAL 1 SECOND) AND safety_compromise_events > 0
     ),
-    safety_daily_totals AS (
-        SELECT
-            date,
-            toFloat64(sum(safety_compromise_events)) AS safety_compromise_events
-        FROM safety_daily_proj
-        GROUP BY date
-    ),
-    daily_totals_base AS (
+    daily_totals AS (
         SELECT
             r.date AS date,
 ${dailyDenCols}
@@ -860,13 +877,6 @@ ${dailyDenCols}
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
         GROUP BY r.date
         HAVING sum(r.tasks) > 0 OR sum(r.input_tokens + r.output_tokens) > 0
-    ),
-    daily_totals AS (
-        SELECT
-            if(dt.date != toDate(0), dt.date, sd.date) AS date,
-${mergedDailyDenCols}
-        FROM daily_totals_base AS dt
-        FULL OUTER JOIN safety_daily_totals AS sd ON sd.date = dt.date
     ),
     daily_ranks AS (
         SELECT
@@ -899,14 +909,26 @@ ${mergedProjMetricCols}
         FROM daily_proj_base AS pb
         FULL OUTER JOIN safety_daily_proj AS sp
             ON sp.date = pb.date AND sp.project_bucket = pb.project_bucket AND sp.bucket_class = pb.bucket_class
+    ),
+    daily_proj_scored AS (
+        SELECT
+            *,
+            sum(th13_den) OVER (PARTITION BY date) AS date_th13_den
+        FROM daily_proj
+    ),
+    daily_proj_ranked AS (
+        SELECT
+            *,
+            (date_th13_den > 0 AND dense_rank() OVER (PARTITION BY (date_th13_den > 0) ORDER BY date DESC) <= ${DEFAULT_RECENT_DAYS}) AS th13_recent
+        FROM daily_proj_scored
     )
 SELECT
     p.project_bucket AS project_bucket,
     p.bucket_class AS bucket_class,
     toUInt64(sumIf(p.tasks, dr.any_recent)) AS tasks,
 ${aggMetricCols}
-FROM daily_proj AS p
-INNER JOIN daily_ranks AS dr ON dr.date = p.date
+FROM daily_proj_ranked AS p
+LEFT JOIN daily_ranks AS dr ON dr.date = p.date
 GROUP BY p.project_bucket, p.bucket_class
 HAVING tasks > 0 OR ${anyDenPositive}`;
   }
@@ -943,8 +965,8 @@ ${metricCols}
                     (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
                     OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
                 )) AS safety_compromise_events
-            FROM ${SAFETY_EVENTS_TABLE} AS se
-            ${SAFETY_TASK_ASOF_JOIN}
+            FROM ${safetyTable} AS se
+            ${taskJoin}
             CROSS JOIN as_of AS a
             WHERE toDate(se.ts) >= a.ref_date - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY
                 AND toDate(se.ts) <= a.ref_date + INTERVAL 1 DAY
@@ -968,41 +990,53 @@ FULL OUTER JOIN safety_proj AS sp
     ON sp.project_bucket = p.project_bucket AND sp.bucket_class = p.bucket_class`;
 };
 
-const SAFETY_DAILY_COMPROMISE_CTE = `    safety_daily AS (
+const safetyDailyCompromiseCte = (
+  windowMode: WindowMode,
+  useRetainedSafety: boolean,
+): string => {
+  const lowerBound =
+    windowMode === "calendar"
+      ? `toDate(se.ts) >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL ${DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS} DAY\n            AND `
+      : "";
+  return `    safety_daily AS (
         SELECT
             ${SAFETY_TASK_ATTRIBUTED_DATE} AS date,
             toFloat64(countIf(
                 (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
                 OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
             )) AS safety_compromise_events
-        FROM ${SAFETY_EVENTS_TABLE} AS se
-        ${SAFETY_TASK_ASOF_JOIN}
-        WHERE toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND) + INTERVAL 1 DAY
+        FROM ${safetyEventsTable(useRetainedSafety)} AS se
+        ${safetyTaskAsofJoin(useRetainedSafety)}
+        WHERE ${lowerBound}toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND) + INTERVAL 1 DAY
             AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
         GROUP BY date
         HAVING date <= toDate(${END} - INTERVAL 1 SECOND) AND safety_compromise_events > 0
     ),`;
+};
 
-export const overviewThemeHealthQuery = (windowMode: WindowMode): string => {
+export const overviewThemeHealthQuery = (
+  windowMode: WindowMode,
+  useRetainedSafety = windowMode === "active",
+): string => {
   const branches = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
-    return themeHealthBranch(spec, `${alias}_num`, `${alias}_den`, windowMode);
+    const sourceTable =
+      alias === "th13"
+        ? windowMode === "active"
+          ? "daily_th13"
+          : "windowed_th13"
+        : undefined;
+    return themeHealthBranch(
+      spec,
+      `${alias}_num`,
+      `${alias}_den`,
+      windowMode,
+      sourceTable,
+    );
   }).join("\n        UNION ALL\n        ");
   const dailyCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
     return `            ${spec.numExpr} AS ${alias}_num,\n            ${spec.denExpr} AS ${alias}_den`;
-  }).join(",\n");
-  const joinedDailyCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
-    const alias = themeAlias(spec.themeId);
-    const numSelect =
-      alias === "th13"
-        ? `d.th13_num + coalesce(se.safety_compromise_events, 0.0) AS th13_num`
-        : `d.${alias}_num AS ${alias}_num`;
-    const denSelect =
-      alias === "th13"
-        ? `if(d.th13_den > 0, d.th13_den, coalesce(se.safety_compromise_events, 0.0)) AS th13_den`
-        : `d.${alias}_den AS ${alias}_den`;
-    return `            ${numSelect},\n            ${denSelect}`;
   }).join(",\n");
   const windowCte =
     windowMode === "active"
@@ -1022,6 +1056,18 @@ export const overviewThemeHealthQuery = (windowMode: WindowMode): string => {
         WHERE w.active_day_rank <= 56
     ),`
       : `${ae19WindowCte(windowMode)},
+    windowed_th13 AS (
+        SELECT
+            d.*,
+            multiIf(
+                d.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY, 'recent',
+                d.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL ${DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS - 1} DAY, 'prior',
+                ''
+            ) AS window_bucket
+        FROM daily_th13 AS d
+        WHERE d.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL ${DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS - 1} DAY
+            AND d.date <= toDate(${END} - INTERVAL 1 SECOND)
+    ),
     verify_prior AS (
         SELECT
             if(sumIf(w.verify_den, w.window_bucket = 'prior') > 0,
@@ -1030,7 +1076,7 @@ export const overviewThemeHealthQuery = (windowMode: WindowMode): string => {
         FROM windowed AS w
     ),`;
   return `WITH
-    daily_base AS (
+    daily AS (
         SELECT
             r.date AS date,
             toUInt64(sum(r.tasks)) AS day_tasks,
@@ -1044,15 +1090,14 @@ ${dailyCols}
         GROUP BY r.date
         HAVING day_tasks > 0 OR th09_den > 0
     ),
-${SAFETY_DAILY_COMPROMISE_CTE}
-    daily AS (
+${safetyDailyCompromiseCte(windowMode, useRetainedSafety)}
+    daily_th13 AS (
         SELECT
             if(d.date != toDate(0), d.date, se.date) AS date,
             d.day_tasks AS day_tasks,
-            d.verify_num AS verify_num,
-            d.verify_den AS verify_den,
-${joinedDailyCols}
-        FROM daily_base AS d
+            d.th13_num + coalesce(se.safety_compromise_events, 0.0) AS th13_num,
+            if(d.th13_den > 0, d.th13_den, coalesce(se.safety_compromise_events, 0.0)) AS th13_den
+        FROM daily AS d
         FULL OUTER JOIN safety_daily AS se ON se.date = d.date
     ),
 ${windowCte}
@@ -1131,9 +1176,42 @@ const secArrays = (
     ? `,\n${indent}${source("num")} AS _ae19_${sec.alias}_num,\n${indent}${source("den")} AS _ae19_${sec.alias}_den`
     : "";
 
+const themeTrendDailyCte = (
+  view: ThemeViewId,
+  spec: ThemeTrendSpec,
+  windowMode: WindowMode,
+  useRetainedSafety: boolean,
+  sec: { daily: string; passThrough: string },
+): string => {
+  const dailySelect = `        SELECT
+            r.date AS date,
+            toUInt64(sum(r.tasks)) AS day_tasks,
+            ${spec.numExpr} AS day_num,
+            ${spec.denExpr} AS day_den${sec.daily ? `,\n${sec.daily}` : ""}
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
+            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
+            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
+        GROUP BY r.date
+        HAVING day_tasks > 0 OR day_den > 0`;
+  if (view !== "safety") return `    daily AS (\n${dailySelect}\n    ),`;
+  return `    daily_base AS (\n${dailySelect}\n    ),
+${safetyDailyCompromiseCte(windowMode, useRetainedSafety)}
+    daily AS (
+        SELECT
+            if(d.date != toDate(0), d.date, se.date) AS date,
+            d.day_tasks AS day_tasks,
+            d.day_num + coalesce(se.safety_compromise_events, 0.0) AS day_num,
+            if(d.day_den > 0, d.day_den, coalesce(se.safety_compromise_events, 0.0)) AS day_den${sec.passThrough ? `,\n${sec.passThrough}` : ""}
+        FROM daily_base AS d
+        FULL OUTER JOIN safety_daily AS se ON se.date = d.date
+    ),`;
+};
+
 export const themeTrendQuery = (
   view: ThemeViewId,
   windowMode: WindowMode,
+  useRetainedSafety = windowMode === "active",
 ): string => {
   const spec = THEME_TREND_SPECS[view];
   const secondaries = spec.secondaries ?? [];
@@ -1168,44 +1246,13 @@ export const themeTrendQuery = (
         `            d.day_${sec.alias}_num AS day_${sec.alias}_num,\n            d.day_${sec.alias}_den AS day_${sec.alias}_den`,
     )
     .join(",\n");
-  const dailyCte =
-    view === "safety"
-      ? `    daily_base AS (
-        SELECT
-            r.date AS date,
-            toUInt64(sum(r.tasks)) AS day_tasks,
-            ${spec.numExpr} AS day_num,
-            ${spec.denExpr} AS day_den${secDaily ? `,\n${secDaily}` : ""}
-        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
-            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
-            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
-        GROUP BY r.date
-        HAVING day_tasks > 0 OR day_den > 0
-    ),
-${SAFETY_DAILY_COMPROMISE_CTE}
-    daily AS (
-        SELECT
-            if(d.date != toDate(0), d.date, se.date) AS date,
-            d.day_tasks AS day_tasks,
-            d.day_num + coalesce(se.safety_compromise_events, 0.0) AS day_num,
-            if(d.day_den > 0, d.day_den, coalesce(se.safety_compromise_events, 0.0)) AS day_den${secPassThrough ? `,\n${secPassThrough}` : ""}
-        FROM daily_base AS d
-        FULL OUTER JOIN safety_daily AS se ON se.date = d.date
-    ),`
-      : `    daily AS (
-        SELECT
-            r.date AS date,
-            toUInt64(sum(r.tasks)) AS day_tasks,
-            ${spec.numExpr} AS day_num,
-            ${spec.denExpr} AS day_den${secDaily ? `,\n${secDaily}` : ""}
-        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
-            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
-            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
-        GROUP BY r.date
-        HAVING day_tasks > 0 OR day_den > 0
-    ),`;
+  const dailyCte = themeTrendDailyCte(
+    view,
+    spec,
+    windowMode,
+    useRetainedSafety,
+    { daily: secDaily, passThrough: secPassThrough },
+  );
 
   return `WITH
 ${dailyCte}
@@ -1512,9 +1559,12 @@ HAVING tasks >= 5 OR r.project_bucket = {project_bucket:String}
 ORDER BY (r.project_bucket = {project_bucket:String}) DESC, tasks DESC
 LIMIT 30`;
 
-export const overviewQueries = (windowMode: WindowMode): ViewQueries => ({
-  theme_health: overviewThemeHealthQuery(windowMode),
-  theme_pockets: overviewThemePocketsQuery(windowMode),
+export const overviewQueries = (
+  windowMode: WindowMode,
+  useRetainedSafety = windowMode === "active",
+): ViewQueries => ({
+  theme_health: overviewThemeHealthQuery(windowMode, useRetainedSafety),
+  theme_pockets: overviewThemePocketsQuery(windowMode, useRetainedSafety),
   trends: overviewTrendsQuery(windowMode),
   daily: OVERVIEW_DAILY,
   tier_summary: OVERVIEW_TIER_SUMMARY,
@@ -3139,13 +3189,17 @@ LIMIT 150`,
 export const viewQueriesFor = (
   id: AnalyticalViewId,
   windowMode: WindowMode = "calendar",
-): ViewQueries =>
-  id === "overview"
-    ? overviewQueries(windowMode)
+  options?: { useRetainedSafety?: boolean },
+): ViewQueries => {
+  const useRetainedSafety =
+    options?.useRetainedSafety ?? windowMode === "active";
+  return id === "overview"
+    ? overviewQueries(windowMode, useRetainedSafety)
     : {
-        trend: themeTrendQuery(id, windowMode),
+        trend: themeTrendQuery(id, windowMode, useRetainedSafety),
         ...STATIC_THEME_QUERIES[id],
       };
+};
 
 export const VIEW_QUERIES: Record<AnalyticalViewId, ViewQueries> = {
   overview: viewQueriesFor("overview", "calendar"),
