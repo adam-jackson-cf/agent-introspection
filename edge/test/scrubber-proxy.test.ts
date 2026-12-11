@@ -481,4 +481,90 @@ describe("edge security & scrubbing", () => {
         .attributes;
     expect(evAttrs.some((kv) => kv.key === "exception.stacktrace")).toBe(false);
   });
+
+  test("scrubs base64 JSON bytesValue and raw Protobuf bytesValue secrets", () => {
+    const b64Secret = "sk-proj-Base64BytesCanary123456";
+    const encodedStr = Buffer.from(
+      `token=${b64Secret} at /Users/alice/app`,
+      "utf8",
+    ).toString("base64");
+    const jsonOut = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        {
+                          key: "payload_bytes",
+                          value: { bytesValue: encodedStr },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-b64", promptExport: false },
+    );
+    const parsed = JSON.parse(jsonOut.body.toString("utf8")) as {
+      resourceLogs: Array<{
+        scopeLogs: Array<{
+          logRecords: Array<{
+            attributes: Array<{ key: string; value: { bytesValue?: string } }>;
+          }>;
+        }>;
+      }>;
+    };
+    const outB64 =
+      parsed.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!.attributes[0]!.value
+        .bytesValue!;
+    const decodedOut = Buffer.from(outB64, "base64").toString("utf8");
+    expect(decodedOut).not.toContain(b64Secret);
+    expect(decodedOut).not.toContain("/Users/alice");
+    expect(decodedOut).toContain("~/app");
+
+    const protoBytesIn = encodeExportLogsRequest({
+      resourceLogs: [
+        {
+          scopeLogs: [
+            {
+              logRecords: [
+                {
+                  attributes: [
+                    {
+                      key: "payload_bytes",
+                      value: {
+                        bytesValue: Buffer.from(
+                          `token=${b64Secret} at /Users/bob/app`,
+                          "utf8",
+                        ),
+                      },
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoBytesOut = scrubOtlpLogsProtobuf(protoBytesIn, {
+      hostId: "h-proto-b64",
+      promptExport: false,
+    });
+    expect(protoBytesOut.body.toString("utf8")).not.toContain(b64Secret);
+    expect(protoBytesOut.body.toString("utf8")).not.toContain("/Users/bob");
+  });
 });

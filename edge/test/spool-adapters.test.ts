@@ -302,4 +302,55 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     expect(out.rejected).toBe(1);
     expect(getSpoolSummary(dir).rejected).toBe(1);
   });
+
+  test("OMP activity extension routes before_agent_start prompt through direct edge module", async () => {
+    const dir = makeTempDir();
+    const fakeEdge = join(dir, "fake-edge.mjs");
+    const calls: Array<{ session: string; prompt: string }> = [];
+    writeFileSync(
+      fakeEdge,
+      `export function emitOmpEventDirect() { return 1; }\n` +
+        `export function emitOmpPromptDirect(session, prompt) {\n` +
+        `  globalThis.__ompPromptCalls.push({ session, prompt });\n` +
+        `  return true;\n` +
+        `}\n`,
+      "utf8",
+    );
+    (globalThis as Record<string, unknown>)["__ompPromptCalls"] = calls;
+    const prevEdge = process.env["AGENT_INTROSPECTION_EDGE"];
+    process.env["AGENT_INTROSPECTION_EDGE"] = fakeEdge;
+    try {
+      const { default: registerOmpActivityHooks } = await import(
+        `../../src/agent_introspection/hook_runtime/omp/activity.ts?t=${Date.now()}`
+      );
+      const handlers = new Map<
+        string,
+        (event: Record<string, unknown>, ctx: Record<string, unknown>) => void
+      >();
+      registerOmpActivityHooks({
+        on(
+          event: string,
+          handler: (
+            event: Record<string, unknown>,
+            ctx: Record<string, unknown>,
+          ) => void,
+        ) {
+          handlers.set(event, handler);
+        },
+      });
+      handlers.get("before_agent_start")?.(
+        { prompt: "offline spooled prompt" },
+        { sessionManager: { getSessionId: () => "omp-prompt-sess-1" } },
+      );
+      await new Promise((r) => setTimeout(r, 80));
+      expect(calls).toEqual([
+        { session: "omp-prompt-sess-1", prompt: "offline spooled prompt" },
+      ]);
+    } finally {
+      if (prevEdge === undefined)
+        delete process.env["AGENT_INTROSPECTION_EDGE"];
+      else process.env["AGENT_INTROSPECTION_EDGE"] = prevEdge;
+      delete (globalThis as Record<string, unknown>)["__ompPromptCalls"];
+    }
+  });
 });

@@ -123,7 +123,16 @@ function checkBearerAuth(
 }
 
 function decodeGzipIfNeeded(raw: Buffer, encoding: string): Buffer {
-  return encoding.toLowerCase().includes("gzip") ? gunzipSync(raw) : raw;
+  if (!encoding.toLowerCase().includes("gzip")) return raw;
+  try {
+    return gunzipSync(raw, { maxOutputLength: MAX_BODY_BYTES });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (err instanceof RangeError || code === "ERR_BUFFER_TOO_LARGE") {
+      throw new Error("request body too large", { cause: err });
+    }
+    throw err;
+  }
 }
 
 function recordDrift(

@@ -188,3 +188,58 @@ def test_install_edge_with_proxy_writes_service_and_wires_native_producers(
     )
     assert ingest_res["service"]["state"] == "installed"
     assert (tmp_path / ".config/systemd/user/agent-introspection-ingest.service").is_file()
+
+
+def test_install_edge_discovers_alternate_claude_codex_homes_and_restarts_systemd(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    alt_claude = tmp_path / "custom-claude"
+    alt_codex = tmp_path / "custom-codex"
+    orca_codex = tmp_path / "Library/Application Support/orca/codex-accounts/work/home"
+    for cfg_dir, fname, text in (
+        (alt_claude, "settings.json", "{}\n"),
+        (alt_codex, "config.toml", 'model = "gpt-5"\n'),
+        (orca_codex, "config.toml", 'model = "gpt-5"\n'),
+    ):
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / fname).write_text(text, encoding="utf-8")
+
+    opts = edge_install.EdgeInstallOptions(
+        home=tmp_path,
+        endpoint="http://127.0.0.1:4320",
+        proxy_enabled=True,
+        proxy_listen="127.0.0.1:4319",
+        runtime_binary="/usr/local/bin/node",
+        activate_service=False,
+    )
+    edge_install.install_edge(
+        opts,
+        harnesses=("claude-code", "codex"),
+        platform_name="darwin",
+        env={"CLAUDE_CONFIG_DIR": str(alt_claude), "CODEX_HOME": str(alt_codex)},
+    )
+    assert "edge.mjs" in (alt_claude / "settings.json").read_text("utf-8")
+    assert "http://127.0.0.1:4319" in (alt_claude / "settings.json").read_text("utf-8")
+    assert "http://127.0.0.1:4319/v1/logs" in (alt_codex / "config.toml").read_text("utf-8")
+    assert "http://127.0.0.1:4319/v1/logs" in (orca_codex / "config.toml").read_text("utf-8")
+
+    called: list[list[str]] = []
+
+    class _FakeCompleted:
+        returncode = 0
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> _FakeCompleted:
+        called.append(list(cmd))
+        return _FakeCompleted()
+
+    monkeypatch.setattr(edge_install.subprocess, "run", _fake_run)  # type: ignore[attr-defined]
+    state = edge_install._activate_service_unit(
+        "linux",
+        edge_install.EDGE_PROXY_PLIST_LABEL,
+        "agent-introspection-edge-proxy",
+        tmp_path / "unit.service",
+    )
+    assert state == "active"
+    assert ["systemctl", "--user", "daemon-reload"] in called
+    assert ["systemctl", "--user", "enable", "agent-introspection-edge-proxy.service"] in called
+    assert ["systemctl", "--user", "restart", "agent-introspection-edge-proxy.service"] in called

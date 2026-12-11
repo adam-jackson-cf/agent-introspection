@@ -315,13 +315,21 @@ function scrubBytesValue(
   stats: ScrubStats,
 ): ProtoAnyValue {
   if (val.bytesValue === undefined || PROMPT_KEYS.has(key)) return val;
-  const decoded = Buffer.isBuffer(val.bytesValue)
-    ? val.bytesValue.toString("utf8")
-    : String(val.bytesValue);
+  const isBuf = Buffer.isBuffer(val.bytesValue);
+  const rawBuf = isBuf
+    ? val.bytesValue
+    : Buffer.from(String(val.bytesValue), "base64");
+  const decoded = rawBuf.toString("utf8");
   const cleaned = scrubStringValue(key, decoded);
   if (cleaned === decoded) return val;
   stats.fieldsStripped += 1;
-  return { ...val, bytesValue: Buffer.from(cleaned, "utf8") };
+  const scrubbedBuf = Buffer.from(cleaned, "utf8");
+  return {
+    ...val,
+    bytesValue: (isBuf
+      ? scrubbedBuf
+      : scrubbedBuf.toString("base64")) as unknown as Buffer,
+  };
 }
 
 function scrubAnyValue(

@@ -91,7 +91,15 @@ function isProtobufContentType(contentType: string): boolean {
 
 function decodeBody(raw: Buffer, contentEncoding: string): Buffer {
   if (contentEncoding.toLowerCase().includes("gzip")) {
-    return gunzipSync(raw);
+    try {
+      return gunzipSync(raw, { maxOutputLength: MAX_REQUEST_BYTES });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (err instanceof RangeError || code === "ERR_BUFFER_TOO_LARGE") {
+        throw new Error("request body too large", { cause: err });
+      }
+      throw err;
+    }
   }
   return raw;
 }
@@ -357,7 +365,11 @@ async function processProxySignal(params: {
       rawBody,
       String(req.headers["content-encoding"] ?? ""),
     );
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === "request body too large") {
+      sendJson(res, 413, { error: "payload_too_large" });
+      return;
+    }
     counters.droppedParseErrors += 1;
     sendJson(res, 200, { partialSuccess: {} });
     return;
