@@ -52,7 +52,7 @@ const MIX_GUIDE = (
   <ul className="popover-bullets">
     <li>
       <strong>100% workload ring:</strong> hover any donut slice or table row to
-      cross-highlight task share, token spend, tokens per task, and primary
+      cross-highlight task share, token volume, tokens per task, and primary
       companion.
     </li>
     <li>
@@ -254,7 +254,7 @@ function WorkloadMixPanel({
   return (
     <Panel
       title="Workload composition"
-      titleTip="100% share of named-model root tasks and token spend grouped by model, reasoning effort, or harness."
+      titleTip="100% share of named-model root tasks and token volume grouped by model, reasoning effort, or harness."
       source="by_model_effort"
       signals={["task.count", "effort.level"]}
       span={12}

@@ -595,7 +595,8 @@ describe("Overview view", () => {
     expect(costTabHtml).toContain("highlights-strip-4");
     expect(costTabHtml).toContain("Top cost driver");
     expect(costTabHtml).toContain("Cache cliffs");
-    expect(costTabHtml).toContain("Spend by work type");
+    expect(costTabHtml).toContain("Token volume by work type");
+    expect(costTabHtml).toContain("Why tokens, not USD");
     expect(costTabHtml).toContain("Time &amp; rework drag");
     expect(costTabHtml).toContain("Theme cost drivers");
     expect(costTabHtml.indexOf("Time &amp; rework drag")).toBeLessThan(
@@ -660,7 +661,7 @@ describe("Overview view", () => {
     expect(mapHtml).toContain("Exemplars");
     expect(mapHtml).toContain("Needs intervention");
     expect(mapHtml).toContain("Execution vs. Friction");
-    expect(mapHtml).toContain("Context vs. Spend");
+    expect(mapHtml).toContain("Context vs. Token volume");
     expect(mapHtml).toContain("pr-lander");
     expect(mapHtml).toContain("omp-scratchpad");
     expect(mapHtml).toContain("Scope median");
@@ -1752,9 +1753,9 @@ describe("Cost view", () => {
     expect(dailyHtml).toContain("Daily token shares");
     expect(dailyHtml).toContain("Daily token volume");
 
-    expect(breakdownHtml).toContain("Token spend by project bucket");
-    expect(breakdownHtml).toContain("Token spend by bucket class");
-    expect(breakdownHtml).toContain("Token spend by service tier");
+    expect(breakdownHtml).toContain("Token volume by project bucket");
+    expect(breakdownHtml).toContain("Token volume by bucket class");
+    expect(breakdownHtml).toContain("Token volume by service tier");
     expect(breakdownHtml).toContain("Priority");
     expect(breakdownHtml).toContain("Code repository");
     expect(breakdownHtml).not.toContain(">code_repo<");
@@ -1874,10 +1875,11 @@ describe("Glossary view", () => {
       "Proactive gap",
       "Jev decisions",
       "Sidecar judges",
-      "Token spend",
+      "Token volume",
     ]) {
       expect(conceptsHtml).toContain(term);
     }
+    expect(conceptsHtml).toContain("Trend classification thresholds (AE-19)");
     expectNoLegacyLabels(conceptsHtml);
 
     const excludedHtml = renderToStaticMarkup(

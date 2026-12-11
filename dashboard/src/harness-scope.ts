@@ -5,7 +5,7 @@ import {
   type Registry,
 } from "./contracts";
 
-const REACHES = new Set(["aligned", "differs", "not applicable"]);
+const EMITTED = new Set(["aligned", "differs"]);
 
 export const enabledHarnesses = (
   registry: Pick<Registry, "harnesses">,
@@ -16,6 +16,18 @@ export const enabledHarnesses = (
     ),
   );
 
+function unemittedByNote(entries: Registry["support"]): Map<string, string[]> {
+  const byNote = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (entry.alignment !== "not emitted") continue;
+    byNote.set(entry.note, [
+      ...(byNote.get(entry.note) ?? []),
+      entry.harness_label,
+    ]);
+  }
+  return byNote;
+}
+
 export function hiddenSignals(
   registry: Pick<Registry, "signals" | "support" | "harnesses">,
 ): HiddenSignal[] {
@@ -23,18 +35,11 @@ export function hiddenSignals(
   const hidden: HiddenSignal[] = [];
   for (const signal of registry.signals) {
     if (signal.scope !== "harness") continue;
-    const byNote = new Map<string, string[]>();
-    for (const entry of registry.support)
-      if (
-        entry.signal === signal.signal &&
-        enabled.has(entry.harness) &&
-        !REACHES.has(entry.alignment)
-      )
-        byNote.set(entry.note, [
-          ...(byNote.get(entry.note) ?? []),
-          entry.harness_label,
-        ]);
-    for (const [note, labels] of byNote)
+    const enabledEntries = registry.support.filter(
+      (entry) => entry.signal === signal.signal && enabled.has(entry.harness),
+    );
+    if (enabledEntries.some((entry) => EMITTED.has(entry.alignment))) continue;
+    for (const [note, labels] of unemittedByNote(enabledEntries))
       hidden.push({
         signal: signal.signal,
         view: signal.view,

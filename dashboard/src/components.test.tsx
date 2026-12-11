@@ -12,6 +12,7 @@ import {
   isMutedRate,
   Panel,
   panelContribution,
+  SessionLink,
   SnapshotHorizonNote,
   VerdictBanner,
   ViewContext,
@@ -21,6 +22,12 @@ import {
 import { HARNESSES, type Filters, type Registry } from "./contracts";
 import { HARNESS_COLOR, SERIES } from "./format";
 import { HARNESS_TOKENS, PART_TOKENS } from "./tokens";
+import { FrictionHandoffsTab } from "./views/friction-handoffs";
+import {
+  describeActiveGuardrailScope,
+  isGuardrailsScopeNarrowed,
+  VerificationGuardrailsSection,
+} from "./views/verification-guardrails";
 
 const chip = (state: string, rows = 0, from: string | null = null) =>
   ({ state, rows, from }) as never;
@@ -511,7 +518,7 @@ describe("FoldSection dataset status and VerdictBanner comparator labels", () =>
         <ViewContext.Provider value={{ ...view, coverage }}>
           <SnapshotHorizonNote
             dataset="cost_by_work_type"
-            subject="Spend by work type"
+            subject="Token usage by work type"
           />
         </ViewContext.Provider>,
       );
@@ -529,7 +536,7 @@ describe("FoldSection dataset status and VerdictBanner comparator labels", () =>
     });
     expect(partialHtml).toContain("snapshot-horizon-note");
     expect(partialHtml).toContain(
-      "Spend by work type uses the 90-day live snapshot",
+      "Token usage by work type uses the 90-day live snapshot",
     );
     expect(partialHtml).toContain("2026-09-11");
 
@@ -544,5 +551,202 @@ describe("FoldSection dataset status and VerdictBanner comparator labels", () =>
       datasets: ["other_dataset"],
     });
     expect(unmatchedHtml).toBe("");
+  });
+});
+
+describe("SessionLink context-preserving drill-down", () => {
+  const renderLink = (
+    props: Parameters<typeof SessionLink>[0],
+    sessionHref: ViewContextValue["sessionHref"] = (h, s) =>
+      `/session?harness=${h}&session=${s}`,
+  ) =>
+    renderToStaticMarkup(
+      <ViewContext.Provider value={{ ...view, sessionHref }}>
+        <SessionLink {...props} />
+      </ViewContext.Provider>,
+    );
+
+  test("appends tab, turn, from, and outcome query params cleanly", () => {
+    const html = renderLink({
+      harness: "claude-code",
+      session: "sess-1234-5678",
+      tab: "calls",
+      turn: 3,
+      from: "tools",
+      outcome: "failed",
+    });
+    expect(html).toContain(
+      'href="/session?harness=claude-code&amp;session=sess-1234-5678&amp;tab=calls&amp;turn=3&amp;from=tools&amp;outcome=failed"',
+    );
+  });
+
+  test("replaces existing from param cleanly and ignores non-positive or non-integer turn values", () => {
+    const html = renderLink(
+      {
+        harness: "oh-my-pi",
+        session: "sess-abcd",
+        tab: "calls",
+        turn: 0,
+        from: "verification",
+      },
+      (h, s) => `/session?harness=${h}&session=${s}&from=%2Foverview`,
+    );
+    expect(html).toContain("from=verification");
+    expect(html).not.toContain("from=%2Foverview");
+    expect(html).not.toContain("turn=");
+    expect(renderLink({ harness: "oh-my-pi", session: "" })).toBe(
+      "<span>—</span>",
+    );
+  });
+
+  test("FrictionHandoffsTab passes from=friction and 1-based turn index when present on task rows", () => {
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...view,
+          sessionHref: (h, s) => `/session?harness=${h}&session=${s}`,
+          viewHref: (id) => `/${id}`,
+        }}
+      >
+        <FrictionHandoffsTab
+          handoffRows={[]}
+          rollupLabelledDen={0}
+          minRateN={20}
+          frictionTasks={[
+            {
+              harness: "claude-code",
+              session_id: "sess-with-turn",
+              task_id: "t1",
+              turn_index: 4,
+              project_bucket: "agent-introspection",
+              outcome_state: "corrected",
+              started: "2026-12-09 12:00:00",
+            },
+            {
+              harness: "claude-code",
+              session_id: "sess-no-turn",
+              task_id: "t2",
+              project_bucket: "agent-introspection",
+              outcome_state: "corrected",
+              started: "2026-12-09 11:00:00",
+            },
+          ]}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain(
+      'href="/session?harness=claude-code&amp;session=sess-with-turn&amp;turn=4&amp;from=friction"',
+    );
+    expect(html).toContain(
+      'href="/session?harness=claude-code&amp;session=sess-no-turn&amp;from=friction"',
+    );
+  });
+});
+
+describe("Verification guardrails compliance scope pill and drill-down", () => {
+  const guardrailsData = {
+    abandoned_tasks: [
+      {
+        harness: "claude-code",
+        session_id: "sess-aband-1",
+        project_bucket: "agent-introspection",
+        bucket_class: "code_repo",
+        edit_calls: 2,
+        verify_calls: 1,
+        failed_tool_calls: 1,
+        started: "2026-12-09 10:00:00",
+        total_rows: 1,
+      },
+    ],
+    bypass_calls: [
+      {
+        at: "2026-12-09 10:05:00",
+        harness: "claude-code",
+        session_id: "sess-bypass-ok",
+        project_bucket: "agent-introspection",
+        command: "git commit --no-verify",
+        outcome: "ok",
+        total_rows: 2,
+      },
+      {
+        at: "2026-12-09 10:06:00",
+        harness: "claude-code",
+        session_id: "sess-bypass-fail",
+        project_bucket: "agent-introspection",
+        command: "git push --no-verify",
+        outcome: "failed",
+        total_rows: 2,
+      },
+    ],
+  };
+
+  test("shows compliance scope banner when filters narrow coverage and hides it under full compliance scope", () => {
+    const narrowedFilters: Filters = {
+      start: "2026-11-26T00:00:00Z",
+      end: "2026-12-10T00:00:00Z",
+      harness: "",
+      bucket_class: "code_generation",
+      include_unattributed: false,
+    };
+    expect(isGuardrailsScopeNarrowed(narrowedFilters)).toBe(true);
+    expect(describeActiveGuardrailScope(narrowedFilters)).toBe(
+      "Code generation, excluding unattributed",
+    );
+
+    const narrowedHtml = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...view,
+          filters: narrowedFilters,
+          sessionHref: (h, s) => `/session?harness=${h}&session=${s}`,
+          viewHref: (id) => `/${id}`,
+        }}
+      >
+        <VerificationGuardrailsSection
+          data={guardrailsData}
+          initialSubTab="abandoned"
+        />
+      </ViewContext.Provider>,
+    );
+    expect(narrowedHtml).toContain("Compliance scope");
+    expect(narrowedHtml).toContain(
+      "Scope narrowed to Code generation, excluding unattributed",
+    );
+    expect(narrowedHtml).toContain("Include all categories &amp; unattributed");
+    expect(narrowedHtml).toContain(
+      'href="/session?harness=claude-code&amp;session=sess-aband-1&amp;tab=calls&amp;from=verification&amp;outcome=failed"',
+    );
+
+    const fullScopeFilters: Filters = {
+      ...narrowedFilters,
+      bucket_class: "all",
+      include_unattributed: true,
+    };
+    expect(isGuardrailsScopeNarrowed(fullScopeFilters)).toBe(false);
+
+    const fullScopeHtml = renderToStaticMarkup(
+      <ViewContext.Provider
+        value={{
+          ...view,
+          filters: fullScopeFilters,
+          sessionHref: (h, s) => `/session?harness=${h}&session=${s}`,
+          viewHref: (id) => `/${id}`,
+        }}
+      >
+        <VerificationGuardrailsSection
+          data={guardrailsData}
+          initialSubTab="bypasses"
+        />
+      </ViewContext.Provider>,
+    );
+    expect(fullScopeHtml).not.toContain(
+      "Include all categories &amp; unattributed",
+    );
+    expect(fullScopeHtml).toContain(
+      'href="/session?harness=claude-code&amp;session=sess-bypass-ok&amp;tab=calls&amp;from=verification"',
+    );
+    expect(fullScopeHtml).toContain(
+      'href="/session?harness=claude-code&amp;session=sess-bypass-fail&amp;tab=calls&amp;from=verification&amp;outcome=failed"',
+    );
   });
 });

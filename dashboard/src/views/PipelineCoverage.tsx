@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { DataTable } from "../charts";
-import { HARNESSES, type Harness, type Row } from "../contracts";
+import type { Harness, Registry, Row } from "../contracts";
 import {
   HighlightsStrip,
   HoverTip,
@@ -21,6 +21,7 @@ import { VIEWS } from "../routes";
 import {
   buildCellLookup,
   buildRouteDescriptions,
+  buildSupportAlignmentLookup,
   CANONICAL_SPEC,
   canonicalState,
   collectInViewStates,
@@ -34,7 +35,9 @@ import {
   filterAndOrderSignals,
   formatExclusionSummary,
   humanizeRouteText,
+  isMeasuredRow,
   readCoverageStateFilter,
+  scopedCoverageHarnesses,
   STATE_MARK,
   summarizeCoverageOverview,
   summarizeHarnessParity,
@@ -44,7 +47,11 @@ import {
   type CoverageTab,
   type HarnessCoverageStats,
 } from "./pipeline-coverage-helpers";
-import { displayHarnessName, fmtCompactUtcRange } from "./pipeline-helpers";
+import {
+  displayHarnessName,
+  fmtCompactUtcRange,
+  harnessOrderRank,
+} from "./pipeline-helpers";
 import { HighlightTag, type HighlightDotTone } from "./pipeline-highlights";
 import "./pipeline.css";
 
@@ -73,18 +80,24 @@ const MATRIX_GUIDE = (
 const SUMMARY_GUIDE = (
   <ul className="popover-bullets">
     <li>
-      <strong>Higher is better (0–100%):</strong> each bar shows the share of
-      applicable signal routes that are healthy for that harness (excluding not
-      applicable and disabled signals).
+      <strong>Healthy / applicable (0–100%):</strong> share of applicable
+      emitted signal routes that are healthy for that harness (excluding not
+      applicable, not emitted, and disabled signals).
+    </li>
+    <li>
+      <strong>Measured / total signals (0–100%):</strong> share of all
+      per-harness registry signals (including hidden, not emitted, and not
+      applicable signals) actually measured on that harness. Compare both bars
+      to spot 100% health on a smaller signal subset.
     </li>
     <li>
       <strong>Reference tick (|):</strong> marks the overall applicable healthy
       share across all harnesses in scope.
     </li>
     <li>
-      <strong>Expand any harness (&gt;)</strong> to inspect its per-view
-      coverage counts, or click <strong>Matrix →</strong> to filter the matrix
-      to that harness.
+      <strong>Expand any harness (&gt;)</strong> to inspect its per-view health
+      and signal coverage counts, or click <strong>Matrix →</strong> to filter
+      the matrix to that harness.
     </li>
   </ul>
 );
@@ -498,8 +511,8 @@ function HarnessFocusLink({
         aria-label={`Filter coverage matrix to ${item.label}`}
         title={
           tiedCount > 1
-            ? `Tied at ${fmtPct(item.share)}: ${tiedNames}. Click to filter matrix to ${item.label}.`
-            : `Filter matrix to ${item.label}`
+            ? `Tied at ${fmtPct(item.share)} (${fmtCount(item.measured)}/${fmtCount(item.totalSignals)} signals measured): ${tiedNames}. Click to filter matrix to ${item.label}.`
+            : `Filter matrix to ${item.label} (${fmtCount(item.measured)}/${fmtCount(item.totalSignals)} signals measured)`
         }
         onClick={(event) => {
           event.preventDefault();
@@ -674,7 +687,7 @@ function CoverageHighlights({
               <HoverTip
                 align="left"
                 underline
-                tip={`${fmtCount(distinctHidden)} distinct signals (${fmtCount(registry.hidden.length)} harness-specific omissions) are hidden on this host because an enabled harness does not emit them. Not applicable: ${stats.notInUse > 0 ? formatExclusionSummary(stats) : plural(stats.notApplicable, "cell")}.`}
+                tip={`${fmtCount(distinctHidden)} distinct signals (${fmtCount(registry.hidden.length)} harness-specific omissions) are hidden on this host because no enabled harness emits them. Excluded cells: ${stats.notInUse > 0 || stats.notEmitted > 0 ? formatExclusionSummary(stats) : plural(stats.notApplicable, "cell")}.`}
               >
                 <span tabIndex={0}>Hidden on host</span>
               </HoverTip>
@@ -831,6 +844,7 @@ function CoverageToolbar({
             <option value="">All states</option>
             <option value="healthy">Healthy</option>
             <option value="no events">No events</option>
+            <option value="not emitted">Not emitted</option>
             <option value="not applicable">Not applicable</option>
             <option value="unexplained">Unexplained</option>
             <option value="explained">Explained stray</option>
@@ -1361,32 +1375,77 @@ function CoverageMatrixPanel({
 type HarnessSortKey =
   | "label"
   | "share"
-  | "applicable"
+  | "measuredShare"
   | "noEvents"
   | "unexplained"
-  | "notApplicable";
+  | "omitted";
 
 type ViewBreakdownCounts = {
   healthy: number;
   applicable: number;
+  measuredSignals: Set<string>;
+  totalSignals: number;
   noEvents: number;
   unexplained: number;
+  notEmitted: number;
   notApplicable: number;
 };
 
-function accumulateViewState(cur: ViewBreakdownCounts, raw: string) {
-  const canon = canonicalState(raw);
-  if (raw === "not applicable" || raw === "not in use") {
-    cur.notApplicable += 1;
-  } else {
-    cur.applicable += 1;
-  }
+function bumpViewCanonical(cur: ViewBreakdownCounts, canon: CanonicalState) {
   if (canon === "healthy") cur.healthy += 1;
-  if (canon === "no events") cur.noEvents += 1;
-  if (canon === "unexplained") cur.unexplained += 1;
+  else if (canon === "no events") cur.noEvents += 1;
+  else if (canon === "unexplained") cur.unexplained += 1;
 }
 
-function buildHarnessViewBreakdown(allRows: Row[], harness: Harness) {
+function resolveViewRowAlignment(
+  row: Row,
+  sig: string,
+  harness: Harness,
+  supportAlignment: Map<string, string>,
+): string {
+  const inline = String(row["alignment"] ?? "");
+  return inline || (supportAlignment.get(`${sig}:${harness}`) ?? "");
+}
+
+function accumulateViewRow(
+  cur: ViewBreakdownCounts,
+  row: Row,
+  harness: Harness,
+  supportAlignment: Map<string, string>,
+) {
+  const raw = String(row["state"] ?? "");
+  const sig = String(row["signal"] ?? "");
+  if (raw === "not applicable" || raw === "not in use") cur.notApplicable += 1;
+  else if (raw === "not emitted") cur.notEmitted += 1;
+  else cur.applicable += 1;
+  const alignment = resolveViewRowAlignment(
+    row,
+    sig,
+    harness,
+    supportAlignment,
+  );
+  if (sig && isMeasuredRow(raw, alignment)) cur.measuredSignals.add(sig);
+  bumpViewCanonical(cur, canonicalState(raw));
+}
+
+function registryViewSignalTotals(
+  registry: Pick<Registry, "signals">,
+): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const sig of registry.signals) {
+    if (sig.scope !== "harness") continue;
+    totals.set(sig.view, (totals.get(sig.view) ?? 0) + 1);
+  }
+  return totals;
+}
+
+function buildHarnessViewBreakdown(
+  allRows: Row[],
+  harness: Harness,
+  registry: Pick<Registry, "signals" | "support">,
+) {
+  const supportAlignment = buildSupportAlignmentLookup(registry.support);
+  const viewTotals = registryViewSignalTotals(registry);
   const byView = new Map<string, ViewBreakdownCounts>();
   for (const row of allRows) {
     if (row["harness"] !== harness) continue;
@@ -1394,16 +1453,29 @@ function buildHarnessViewBreakdown(allRows: Row[], harness: Harness) {
     const cur = byView.get(view) ?? {
       healthy: 0,
       applicable: 0,
+      measuredSignals: new Set<string>(),
+      totalSignals: viewTotals.get(view) ?? 0,
       noEvents: 0,
       unexplained: 0,
+      notEmitted: 0,
       notApplicable: 0,
     };
-    accumulateViewState(cur, String(row["state"] ?? ""));
+    accumulateViewRow(cur, row, harness, supportAlignment);
     byView.set(view, cur);
+  }
+  for (const counts of byView.values()) {
+    counts.totalSignals = Math.max(
+      counts.totalSignals,
+      counts.measuredSignals.size,
+    );
   }
   return [...byView.entries()].toSorted(
     ([a], [b]) => viewRank(a) - viewRank(b),
   );
+}
+
+function clampBarWidth(pct: number | null): number {
+  return pct === null ? 0 : Math.max(0, Math.min(100, pct));
 }
 
 function HarnessViewDrawer({
@@ -1417,7 +1489,9 @@ function HarnessViewDrawer({
   overallTickPct: number | null;
   titleFor: (view: string) => string;
 }) {
-  const breakdown = buildHarnessViewBreakdown(allRows, item.harness);
+  const { registry } = useView();
+  const breakdown = buildHarnessViewBreakdown(allRows, item.harness, registry);
+  const hasNotEmitted = breakdown.some(([, c]) => c.notEmitted > 0);
   return (
     <div className="pl-drawer">
       <table
@@ -1427,9 +1501,9 @@ function HarnessViewDrawer({
         <thead>
           <tr>
             <th scope="col">View</th>
-            <th scope="col">Healthy share (0–100%)</th>
+            <th scope="col">Healthy / applicable</th>
             <th scope="col" className="pl-th-num">
-              Healthy / applicable
+              Measured / total
             </th>
             <th scope="col" className="pl-th-num">
               No events
@@ -1438,7 +1512,7 @@ function HarnessViewDrawer({
               Unexplained
             </th>
             <th scope="col" className="pl-th-num">
-              Not applicable
+              {hasNotEmitted ? "Not emitted / N/A" : "Not applicable"}
             </th>
           </tr>
         </thead>
@@ -1448,7 +1522,13 @@ function HarnessViewDrawer({
               counts.applicable > 0
                 ? (100 * counts.healthy) / counts.applicable
                 : null;
-            const barW = share === null ? 0 : Math.max(0, Math.min(100, share));
+            const measured = counts.measuredSignals.size;
+            const measuredShare =
+              counts.totalSignals > 0
+                ? (100 * measured) / counts.totalSignals
+                : null;
+            const barW = clampBarWidth(share);
+            const omitted = counts.notEmitted + counts.notApplicable;
             return (
               <tr key={view}>
                 <th scope="row">
@@ -1457,16 +1537,18 @@ function HarnessViewDrawer({
                 <td>
                   <div className="pl-bar-cell pl-bar-cell-compact">
                     <div className="pl-bar-track" aria-hidden="true">
-                      <div
-                        className="pl-bar-fill"
-                        style={{
-                          width: `${barW}%`,
-                          background:
-                            counts.unexplained > 0
-                              ? "var(--color-status-possible-break)"
-                              : "var(--color-status-healthy)",
-                        }}
-                      />
+                      {barW > 0 && (
+                        <div
+                          className="pl-bar-fill"
+                          style={{
+                            width: `${barW}%`,
+                            background:
+                              counts.unexplained > 0
+                                ? "var(--color-status-possible-break)"
+                                : "var(--color-status-healthy)",
+                          }}
+                        />
+                      )}
                       {overallTickPct !== null && (
                         <span
                           className="pl-bar-tick"
@@ -1474,21 +1556,252 @@ function HarnessViewDrawer({
                         />
                       )}
                     </div>
-                    <span className="pl-bar-value">{fmtPct(share)}</span>
+                    <span className="pl-bar-metric">
+                      <span className="pl-bar-ratio">
+                        {fmtCount(counts.healthy)}/{fmtCount(counts.applicable)}
+                      </span>
+                      <span className="pl-bar-value">({fmtPct(share)})</span>
+                    </span>
                   </div>
                 </td>
                 <td className="pl-td-num">
-                  {fmtCount(counts.healthy)} / {fmtCount(counts.applicable)}
+                  {fmtCount(measured)}/{fmtCount(counts.totalSignals)} (
+                  {fmtPct(measuredShare)})
                 </td>
                 <td className="pl-td-num">{fmtCount(counts.noEvents)}</td>
                 <td className="pl-td-num">{fmtCount(counts.unexplained)}</td>
-                <td className="pl-td-num">{fmtCount(counts.notApplicable)}</td>
+                <td
+                  className="pl-td-num"
+                  title={
+                    hasNotEmitted
+                      ? `${fmtCount(counts.notEmitted)} not emitted, ${fmtCount(counts.notApplicable)} not applicable`
+                      : undefined
+                  }
+                >
+                  {fmtCount(omitted)}
+                </td>
               </tr>
             );
           })}
         </tbody>
       </table>
     </div>
+  );
+}
+
+const metricNum = (value: number | null): number => value ?? -1;
+
+function compareSummaryMetrics(
+  a: HarnessCoverageStats,
+  b: HarnessCoverageStats,
+  key: "share" | "measuredShare",
+): number {
+  const shareDiff = metricNum(a.share) - metricNum(b.share);
+  const covDiff = metricNum(a.measuredShare) - metricNum(b.measuredShare);
+  const countDiff = a.measured - b.measured;
+  if (key === "share") return shareDiff || covDiff || countDiff;
+  return covDiff || countDiff || shareDiff;
+}
+
+function compareHarnessStats(
+  a: HarnessCoverageStats,
+  b: HarnessCoverageStats,
+  sort: { key: HarnessSortKey; desc: boolean },
+): number {
+  const dir = sort.desc ? -1 : 1;
+  if (sort.key === "label") return a.label.localeCompare(b.label) * dir;
+  if (sort.key === "share" || sort.key === "measuredShare") {
+    return (
+      compareSummaryMetrics(a, b, sort.key) * dir ||
+      harnessOrderRank(a.harness) - harnessOrderRank(b.harness)
+    );
+  }
+  const diff =
+    sort.key === "omitted"
+      ? a.notEmitted + a.notApplicable - (b.notEmitted + b.notApplicable)
+      : a[sort.key] - b[sort.key];
+  return (
+    diff * dir || harnessOrderRank(a.harness) - harnessOrderRank(b.harness)
+  );
+}
+
+function SummaryMetricBar({
+  widthPct,
+  fillColor,
+  tickPct,
+  numerator,
+  denominator,
+  share,
+}: {
+  widthPct: number;
+  fillColor: string;
+  tickPct?: number | null | undefined;
+  numerator: number;
+  denominator: number;
+  share: number | null;
+}) {
+  return (
+    <div className="pl-bar-cell">
+      <div className="pl-bar-track" aria-hidden="true">
+        {widthPct > 0 && (
+          <div
+            className="pl-bar-fill"
+            style={{ width: `${widthPct}%`, background: fillColor }}
+          />
+        )}
+        {tickPct != null && (
+          <span className="pl-bar-tick" style={{ left: `${tickPct}%` }} />
+        )}
+      </div>
+      <span className="pl-bar-metric">
+        <span className="pl-bar-ratio">
+          {fmtCount(numerator)}/{fmtCount(denominator)}
+        </span>
+        <span className="pl-bar-value">({fmtPct(share)})</span>
+      </span>
+    </div>
+  );
+}
+
+function SummarySortTipHeader({
+  label,
+  tip,
+  sortKey,
+  ariaSort,
+  glyph,
+  onToggle,
+}: {
+  label: string;
+  tip: string;
+  sortKey: HarnessSortKey;
+  ariaSort: "ascending" | "descending" | "none";
+  glyph: string;
+  onToggle: (key: HarnessSortKey) => void;
+}) {
+  return (
+    <th scope="col" aria-sort={ariaSort}>
+      <span className="pl-th-wrap">
+        <HoverTip align="left" underline tip={tip}>
+          <span tabIndex={0}>{label}</span>
+        </HoverTip>
+        <button
+          type="button"
+          className="pl-sort-btn"
+          aria-label={`Sort by ${label}`}
+          onClick={() => onToggle(sortKey)}
+        >
+          <span className="pl-sort-mark" aria-hidden="true">
+            {glyph}
+          </span>
+        </button>
+      </span>
+    </th>
+  );
+}
+
+function HarnessSummaryRow({
+  item,
+  isOpen,
+  hasNotEmitted,
+  overallTickPct,
+  matrixHref,
+  allRows,
+  titleFor,
+  onToggleExpand,
+  onInspectHarness,
+}: {
+  item: HarnessCoverageStats;
+  isOpen: boolean;
+  hasNotEmitted: boolean;
+  overallTickPct: number | null;
+  matrixHref: string;
+  allRows: Row[];
+  titleFor: (view: string) => string;
+  onToggleExpand: () => void;
+  onInspectHarness: (harness: Harness) => void;
+}) {
+  const healthWidthPct = clampBarWidth(item.share);
+  const measuredWidthPct = clampBarWidth(item.measuredShare);
+  const omitted = item.notEmitted + item.notApplicable;
+  return (
+    <Fragment>
+      <tr className={isOpen ? "pl-row is-expanded" : "pl-row"}>
+        <td>
+          <span className="pl-row-label">
+            <button
+              type="button"
+              className="pl-expand-btn"
+              aria-expanded={isOpen}
+              aria-label={`${isOpen ? "Collapse" : "Expand"} ${item.label} view breakdown`}
+              onClick={onToggleExpand}
+            >
+              <ExpandIcon open={isOpen} />
+            </button>
+            <span className="pl-row-label-text">{item.label}</span>
+          </span>
+        </td>
+        <td>
+          <SummaryMetricBar
+            widthPct={healthWidthPct}
+            fillColor={
+              item.unexplained > 0
+                ? "var(--color-status-possible-break)"
+                : "var(--color-status-healthy)"
+            }
+            tickPct={overallTickPct}
+            numerator={item.healthy}
+            denominator={item.applicable}
+            share={item.share}
+          />
+        </td>
+        <td>
+          <SummaryMetricBar
+            widthPct={measuredWidthPct}
+            fillColor="var(--color-cat-5)"
+            numerator={item.measured}
+            denominator={item.totalSignals}
+            share={item.measuredShare}
+          />
+        </td>
+        <td className="pl-td-num">{fmtCount(item.noEvents)}</td>
+        <td className="pl-td-num">{fmtCount(item.unexplained)}</td>
+        <td
+          className="pl-td-num"
+          title={
+            hasNotEmitted
+              ? `${fmtCount(item.notEmitted)} not emitted, ${fmtCount(item.notApplicable)} not applicable`
+              : undefined
+          }
+        >
+          {fmtCount(omitted)}
+        </td>
+        <td className="pl-td-num">
+          <a
+            className="pl-link"
+            href={matrixHref}
+            aria-label={`Open ${item.label} in coverage matrix`}
+            onClick={(event) => {
+              event.preventDefault();
+              onInspectHarness(item.harness);
+            }}
+          >
+            Matrix →
+          </a>
+        </td>
+      </tr>
+      {isOpen && (
+        <tr className="pl-drawer-row">
+          <td className="pl-drawer-cell" colSpan={7}>
+            <HarnessViewDrawer
+              item={item}
+              allRows={allRows}
+              overallTickPct={overallTickPct}
+              titleFor={titleFor}
+            />
+          </td>
+        </tr>
+      )}
+    </Fragment>
   );
 }
 
@@ -1511,7 +1824,7 @@ function CoverageSummaryTab({
 }) {
   const { filters, viewHref } = useView();
   const [sort, setSort] = useState<{ key: HarnessSortKey; desc: boolean }>({
-    key: "share",
+    key: "measuredShare",
     desc: true,
   });
   const [expandedHarness, setExpandedHarness] = useState<Harness | null>(null);
@@ -1523,14 +1836,11 @@ function CoverageSummaryTab({
         : { key, desc: key !== "label" },
     );
 
-  const sorted = harnessStats.toSorted((a, b) => {
-    const dir = sort.desc ? -1 : 1;
-    if (sort.key === "label") return a.label.localeCompare(b.label) * dir;
-    if (sort.key === "share") {
-      return ((a.share ?? -1) - (b.share ?? -1)) * dir;
-    }
-    return (a[sort.key] - b[sort.key]) * dir;
-  });
+  const sorted = harnessStats.toSorted((a, b) =>
+    compareHarnessStats(a, b, sort),
+  );
+  const hasNotEmitted = harnessStats.some((h) => h.notEmitted > 0);
+  const totalHarnessSignals = harnessStats[0]?.totalSignals ?? 0;
 
   const ariaSort = (
     key: HarnessSortKey,
@@ -1543,16 +1853,14 @@ function CoverageSummaryTab({
     .filter((h) => h.unexplained > 0)
     .toSorted((a, b) => b.unexplained - a.unexplained);
 
-  const overallTickPct =
-    stats.healthyShare !== null
-      ? Math.max(0, Math.min(100, stats.healthyShare))
-      : null;
+  const overallTickPct = clampBarWidth(stats.healthyShare);
+  const showOverallTick = stats.healthyShare !== null;
 
   return (
     <Section zone="summary" dataQ="Q28" hideContributors>
       <div className="pl-panel-stack" style={{ gridColumn: "span 12" }}>
         <Panel
-          title="Healthy share of applicable cells by harness"
+          title="Harness signal coverage & health"
           signals={["pipeline.coverage"]}
           source={["coverage", "route_counts"]}
           span={12}
@@ -1562,10 +1870,13 @@ function CoverageSummaryTab({
           chartGuide={SUMMARY_GUIDE}
           infoExtra={
             <p>
-              Applicable cells include Healthy, No events, Explained stray, and
-              Unexplained states ({fmtCount(stats.applicable)} of{" "}
-              {fmtCount(stats.totalCells)} cells). Excludes{" "}
-              {formatExclusionSummary(stats)}.
+              <strong>Healthy / applicable</strong> measures applicable emitted
+              routes ({fmtCount(stats.applicable)} of{" "}
+              {fmtCount(stats.totalCells)} cells; excludes{" "}
+              {formatExclusionSummary(stats)}).{" "}
+              <strong>Measured / total signals</strong> measures all per-harness
+              registry signals ({fmtCount(totalHarnessSignals)} total, including
+              hidden, not emitted, and not applicable signals).
             </p>
           }
         >
@@ -1576,21 +1887,29 @@ function CoverageSummaryTab({
                   className="pl-key-swatch"
                   style={{ background: "var(--color-status-healthy)" }}
                 />
-                Healthy share of applicable cells (higher better)
+                Healthy / applicable
+              </span>
+              <span className="pl-key-item">
+                <i
+                  className="pl-key-swatch"
+                  style={{ background: "var(--color-cat-5)" }}
+                />
+                Measured / total signals
               </span>
               <span className="pl-key-item">
                 <i className="pl-key-track" />
                 0–100% scale
               </span>
-              {overallTickPct !== null && (
+              {showOverallTick && (
                 <span className="pl-key-item">
                   <i className="pl-key-tick" />
-                  Overall {fmtPct(stats.healthyShare)}
+                  Overall healthy {fmtPct(stats.healthyShare)}
                 </span>
               )}
             </div>
             <span className="pl-key-meta">
-              {fmtCount(stats.applicable)} applicable cells across{" "}
+              {fmtCount(stats.applicable)} applicable cells ·{" "}
+              {fmtCount(totalHarnessSignals)} harness signals across{" "}
               {plural(harnessStats.length, "harness", "harnesses")}
             </span>
           </div>
@@ -1603,7 +1922,7 @@ function CoverageSummaryTab({
             <div className="pl-table-wrap">
               <table
                 className="pl-table"
-                aria-label="Healthy share of applicable cells by harness"
+                aria-label="Harness signal coverage and health"
               >
                 <thead>
                   <tr>
@@ -1619,34 +1938,22 @@ function CoverageSummaryTab({
                         </span>
                       </button>
                     </th>
-                    <th scope="col" aria-sort={ariaSort("share")}>
-                      <button
-                        type="button"
-                        className="pl-sort-btn"
-                        onClick={() => toggleSort("share")}
-                      >
-                        Healthy share (0–100%){" "}
-                        <span className="pl-sort-mark" aria-hidden="true">
-                          {glyph("share")}
-                        </span>
-                      </button>
-                    </th>
-                    <th
-                      scope="col"
-                      className="pl-th-num"
-                      aria-sort={ariaSort("applicable")}
-                    >
-                      <button
-                        type="button"
-                        className="pl-sort-btn"
-                        onClick={() => toggleSort("applicable")}
-                      >
-                        Healthy / applicable{" "}
-                        <span className="pl-sort-mark" aria-hidden="true">
-                          {glyph("applicable")}
-                        </span>
-                      </button>
-                    </th>
+                    <SummarySortTipHeader
+                      label="Healthy / applicable"
+                      tip="Share of applicable emitted routes that are healthy (excluding not applicable, not emitted, and disabled signals)."
+                      sortKey="share"
+                      ariaSort={ariaSort("share")}
+                      glyph={glyph("share")}
+                      onToggle={toggleSort}
+                    />
+                    <SummarySortTipHeader
+                      label="Measured / total signals"
+                      tip="Share of all per-harness registry signals (including hidden, not emitted, and not applicable signals) actually measured on this harness. Compare against Healthy / applicable to distinguish full coverage from 100% health on a smaller signal subset."
+                      sortKey="measuredShare"
+                      ariaSort={ariaSort("measuredShare")}
+                      glyph={glyph("measuredShare")}
+                      onToggle={toggleSort}
+                    />
                     <th
                       scope="col"
                       className="pl-th-num"
@@ -1682,16 +1989,16 @@ function CoverageSummaryTab({
                     <th
                       scope="col"
                       className="pl-th-num"
-                      aria-sort={ariaSort("notApplicable")}
+                      aria-sort={ariaSort("omitted")}
                     >
                       <button
                         type="button"
                         className="pl-sort-btn"
-                        onClick={() => toggleSort("notApplicable")}
+                        onClick={() => toggleSort("omitted")}
                       >
-                        Not applicable{" "}
+                        {hasNotEmitted ? "Not emitted / N/A" : "Not applicable"}{" "}
                         <span className="pl-sort-mark" aria-hidden="true">
-                          {glyph("notApplicable")}
+                          {glyph("omitted")}
                         </span>
                       </button>
                     </th>
@@ -1701,109 +2008,28 @@ function CoverageSummaryTab({
                   </tr>
                 </thead>
                 <tbody>
-                  {sorted.map((item) => {
-                    const isOpen = expandedHarness === item.harness;
-                    const widthPct =
-                      item.share === null
-                        ? 0
-                        : Math.max(0, Math.min(100, item.share));
-                    const matrixHref = coverageHref(
-                      viewHref,
-                      { ...filters, harness: item.harness },
-                      stateFilter,
-                    );
-                    return (
-                      <Fragment key={item.harness}>
-                        <tr
-                          className={isOpen ? "pl-row is-expanded" : "pl-row"}
-                        >
-                          <td>
-                            <span className="pl-row-label">
-                              <button
-                                type="button"
-                                className="pl-expand-btn"
-                                aria-expanded={isOpen}
-                                aria-label={`${isOpen ? "Collapse" : "Expand"} ${item.label} view breakdown`}
-                                onClick={() =>
-                                  setExpandedHarness((cur) =>
-                                    cur === item.harness ? null : item.harness,
-                                  )
-                                }
-                              >
-                                <ExpandIcon open={isOpen} />
-                              </button>
-                              <span className="pl-row-label-text">
-                                {item.label}
-                              </span>
-                            </span>
-                          </td>
-                          <td>
-                            <div className="pl-bar-cell">
-                              <div className="pl-bar-track" aria-hidden="true">
-                                <div
-                                  className="pl-bar-fill"
-                                  style={{
-                                    width: `${widthPct}%`,
-                                    background:
-                                      item.unexplained > 0
-                                        ? "var(--color-status-possible-break)"
-                                        : "var(--color-status-healthy)",
-                                  }}
-                                />
-                                {overallTickPct !== null && (
-                                  <span
-                                    className="pl-bar-tick"
-                                    style={{ left: `${overallTickPct}%` }}
-                                  />
-                                )}
-                              </div>
-                              <span className="pl-bar-value">
-                                {fmtPct(item.share)}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="pl-td-num">
-                            {fmtCount(item.healthy)} /{" "}
-                            {fmtCount(item.applicable)}
-                          </td>
-                          <td className="pl-td-num">
-                            {fmtCount(item.noEvents)}
-                          </td>
-                          <td className="pl-td-num">
-                            {fmtCount(item.unexplained)}
-                          </td>
-                          <td className="pl-td-num">
-                            {fmtCount(item.notApplicable)}
-                          </td>
-                          <td className="pl-td-num">
-                            <a
-                              className="pl-link"
-                              href={matrixHref}
-                              aria-label={`Open ${item.label} in coverage matrix`}
-                              onClick={(event) => {
-                                event.preventDefault();
-                                onInspectHarness(item.harness);
-                              }}
-                            >
-                              Matrix →
-                            </a>
-                          </td>
-                        </tr>
-                        {isOpen && (
-                          <tr className="pl-drawer-row">
-                            <td className="pl-drawer-cell" colSpan={7}>
-                              <HarnessViewDrawer
-                                item={item}
-                                allRows={allRows}
-                                overallTickPct={overallTickPct}
-                                titleFor={titleFor}
-                              />
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
+                  {sorted.map((item) => (
+                    <HarnessSummaryRow
+                      key={item.harness}
+                      item={item}
+                      isOpen={expandedHarness === item.harness}
+                      hasNotEmitted={hasNotEmitted}
+                      overallTickPct={showOverallTick ? overallTickPct : null}
+                      matrixHref={coverageHref(
+                        viewHref,
+                        { ...filters, harness: item.harness },
+                        stateFilter,
+                      )}
+                      allRows={allRows}
+                      titleFor={titleFor}
+                      onToggleExpand={() =>
+                        setExpandedHarness((cur) =>
+                          cur === item.harness ? null : item.harness,
+                        )
+                      }
+                      onInspectHarness={onInspectHarness}
+                    />
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -1895,9 +2121,15 @@ export function PipelineCoverage({
     }
   };
 
-  const allRows = data["coverage"] ?? [];
-  const harnesses: readonly Harness[] =
-    filters.harness === "" ? HARNESSES : [filters.harness];
+  const rawRows = data["coverage"] ?? [];
+  const harnesses = useMemo(
+    () => scopedCoverageHarnesses(registry, rawRows, filters.harness),
+    [registry, rawRows, filters.harness],
+  );
+  const allRows = useMemo(() => {
+    const allowed = new Set<string>(harnesses);
+    return rawRows.filter((row) => allowed.has(String(row["harness"] ?? "")));
+  }, [rawRows, harnesses]);
 
   const routeDescriptions = useMemo(
     () => buildRouteDescriptions(registry.routes),
@@ -1941,12 +2173,12 @@ export function PipelineCoverage({
     [filteredSignals, harnesses, cellLookup],
   );
   const overviewStats = useMemo(
-    () => summarizeCoverageOverview(data, allRows),
-    [data, allRows],
+    () => summarizeCoverageOverview(data, allRows, rawRows.length),
+    [data, allRows, rawRows.length],
   );
   const harnessStats = useMemo(
-    () => computeHarnessStats(allRows, harnesses),
-    [allRows, harnesses],
+    () => computeHarnessStats(allRows, harnesses, registry),
+    [allRows, harnesses, registry],
   );
 
   const hasLocalFilter =

@@ -403,15 +403,7 @@ describe("registry", () => {
       ),
     ).toBe(true);
     expect(served.harnesses).toEqual(reg.harnesses);
-    expect(served.hidden).toEqual([
-      {
-        signal: "provider.throughput",
-        view: "models",
-        title: "Output throughput",
-        missing: "Codex CLI",
-        note: "no per-call duration",
-      },
-    ]);
+    expect(served.hidden).toEqual([]);
 
     const pipeline = (await (
       await app(
@@ -421,7 +413,29 @@ describe("registry", () => {
         ),
       )
     ).json()) as { data: Record<string, Row[]> };
-    expect(pipeline.data["hidden"]).toEqual(served.hidden as unknown as Row[]);
+    expect(pipeline.data["hidden"]).toEqual([]);
+
+    const noThroughputReg = enabling(withThroughput(), [
+      "codex_cli_rs",
+      "claude-code",
+    ]);
+    const noThroughputApp = createApp({
+      query: async (sql) => registryRows(noThroughputReg, sql),
+    });
+    const noThroughputServed = (await (
+      await noThroughputApp(
+        new Request("http://127.0.0.1:4173/api/registry", { headers: HOST }),
+      )
+    ).json()) as Registry;
+    expect(noThroughputServed.hidden).toEqual([
+      {
+        signal: "provider.throughput",
+        view: "models",
+        title: "Output throughput",
+        missing: "Codex CLI",
+        note: "no per-call duration",
+      },
+    ]);
     const disabled = await app(
       new Request(
         `http://127.0.0.1:4173/api/view?view=context&start=${START}&end=${END}&harness=codex_exec`,
@@ -1069,6 +1083,7 @@ describe("dashboard v2 filters, facets, and views", () => {
         "bypass_calls",
         "policy_denials",
         "decisions",
+        "by_project",
       ],
       canRestoreByClearingFilters: false,
     });
@@ -1978,5 +1993,108 @@ describe("dashboard v2 filters, facets, and views", () => {
       "FROM introspection.safety_events_snapshot\n",
     );
     expect(recentSummarySql).toContain("now64(3) - INTERVAL 90 DAY");
+  });
+
+  test("Wave 2D: Safety accepts hygiene=all|interactive, aligns window_mode=active, and returns rule_id in /api/session/safety", async () => {
+    const fixedNow = new Date("2026-12-10T12:00:00Z");
+    const runView = async (queryString: string) => {
+      const seen: string[] = [];
+      const app = createApp({
+        now: () => fixedNow,
+        query: async (sql) => {
+          if (sql.includes("system.view_refreshes")) return [];
+          if (
+            sql.includes("introspection.signal") ||
+            sql.startsWith(
+              "SELECT harness, label, enabled FROM introspection.harnesses",
+            )
+          ) {
+            return registryRows(registry(), sql);
+          }
+          seen.push(sql);
+          return [];
+        },
+      });
+      const res = await app(
+        new Request(`http://127.0.0.1:4173/api/view?${queryString}`, {
+          headers: HOST,
+        }),
+      );
+      return { res, seen };
+    };
+
+    const invalid = await runView(
+      "view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&harness=&hygiene=bogus",
+    );
+    expect(invalid.res.status).toBe(400);
+
+    const interactive = await runView(
+      "view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&harness=&hygiene=interactive&window_mode=active",
+    );
+    expect(interactive.res.status).toBe(200);
+    const body = (await interactive.res.json()) as ViewResponse;
+    expect(body.filters.hygiene).toBe("interactive");
+    expect(body.filters.window_mode).toBe("active");
+    const summarySql = interactive.seen.find((sql) =>
+      sql.includes("compare_56d AS ("),
+    );
+    expect(summarySql).toContain("active_days_ranked AS (");
+    expect(summarySql).toContain("r.is_clean_interactive = 1");
+    expect(summarySql).toContain("r_hyg.is_clean_interactive = 1");
+    const byKindSql = interactive.seen.find((sql) =>
+      sql.includes("in_win AS ("),
+    );
+    expect(byKindSql).toContain("active_days_ranked AS (");
+    expect(byKindSql).toContain("r_hyg.is_clean_interactive = 1");
+    expect(
+      interactive.seen.some((sql) => sql.includes("AS unfiltered_tool_calls")),
+    ).toBe(true);
+
+    const pageSeen: string[] = [];
+    const pageApp = createApp({
+      now: () => fixedNow,
+      query: async (sql) => {
+        if (
+          sql.includes("introspection.signal") ||
+          sql.startsWith(
+            "SELECT harness, label, enabled FROM introspection.harnesses",
+          )
+        ) {
+          return registryRows(registry(), sql);
+        }
+        pageSeen.push(sql);
+        if (sql.includes("count() AS total")) return [{ total: 1 }];
+        if (sql.includes("FROM introspection.safety_events")) {
+          return [
+            {
+              at: "2026-12-09 14:25:00",
+              event_family: "tool_refusal",
+              kind: "policy_blocked",
+              surface: "tool_call",
+              tool_name: "bash",
+              command_head: "git",
+              detail: "blocked by policy",
+              snippet: "",
+              targets: [],
+              exposure_tier: "compromise",
+              rule_id: "rails.no_force_push",
+            },
+          ];
+        }
+        return [];
+      },
+    });
+    const pageRes = await pageApp(
+      new Request(
+        "http://127.0.0.1:4173/api/session/safety?harness=codex_exec&session=sess-rule-1",
+        { headers: HOST },
+      ),
+    );
+    expect(pageRes.status).toBe(200);
+    const pageBody = (await pageRes.json()) as { rows: Row[] };
+    expect(pageBody.rows[0]?.["rule_id"]).toBe("rails.no_force_push");
+    expect(
+      pageSeen.some((sql) => sql.includes("toString(rule_id) AS rule_id")),
+    ).toBe(true);
   });
 });

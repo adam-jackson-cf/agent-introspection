@@ -713,4 +713,21 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(VERIFICATION_LABEL["format"]).toBe("Format");
     expect(VERIFICATION_LABEL["test"]).toBe("Tests");
   });
+
+  test("round-trips Safety hygiene=interactive while omitting default all from URLs", () => {
+    const def = readFilters("", "/safety");
+    expect(def.hygiene).toBeUndefined();
+    expect(filterQuery(def).has("hygiene")).toBe(false);
+    expect(apiQuery(def).has("hygiene")).toBe(false);
+
+    const explicitAll = readFilters("?hygiene=all", "/safety");
+    expect(explicitAll.hygiene).toBeUndefined();
+    expect(filterQuery({ ...WEEK, hygiene: "all" }).has("hygiene")).toBe(false);
+    expect(apiQuery({ ...WEEK, hygiene: "all" }).has("hygiene")).toBe(false);
+
+    const interactive = readFilters("?hygiene=interactive", "/safety");
+    expect(interactive.hygiene).toBe("interactive");
+    expect(filterQuery(interactive).get("hygiene")).toBe("interactive");
+    expect(apiQuery(interactive).get("hygiene")).toBe("interactive");
+  });
 });

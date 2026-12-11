@@ -1,5 +1,5 @@
-import type { Row } from "../contracts";
-import { num } from "../format";
+import { DEFAULT_BUCKET_CLASS, type Filters, type Row } from "../contracts";
+import { bucketClassLabel, num } from "../format";
 
 export const SAFETY_COLORS = {
   secret: "var(--color-theme-safety)",
@@ -405,4 +405,62 @@ export function parseKindTags(raw: unknown): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+const SHELL_TOOL_NAMES = new Set([
+  "bash",
+  "exec_command",
+  "Bash",
+  "run_command",
+]);
+
+const trimmedField = (row: Row, key: string): string =>
+  String(row[key] ?? "").trim();
+
+export function formatToolCommandLabel(row: Row): string {
+  const tool = trimmedField(row, "tool_name");
+  const cmd = trimmedField(row, "command_head");
+  if (SHELL_TOOL_NAMES.has(tool) && cmd) return `${tool} · ${cmd}`;
+  const existing = trimmedField(row, "tool_label");
+  if (existing) return existing;
+  return tool && cmd ? `${tool} · ${cmd}` : tool || cmd || "unknown";
+}
+
+export function extractRuleIds(row: Row): string[] {
+  const seen = new Set<string>();
+  const add = (value: unknown) => {
+    const trimmed = String(value ?? "").trim();
+    if (trimmed) seen.add(trimmed);
+  };
+  const rawList = row["rule_ids"];
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) add(item);
+  }
+  add(row["top_rule_id"]);
+  add(row["rule_id"]);
+  return [...seen].slice(0, 3);
+}
+
+export function isSafetyScopeNarrowed(filters: Filters): boolean {
+  return (
+    filters.bucket_class !== "all" ||
+    !filters.include_unattributed ||
+    Boolean(filters.project_bucket)
+  );
+}
+
+export function describeActiveSafetyScope(filters: Filters): string {
+  const parts: string[] = [];
+  const cls = filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
+  if (filters.project_bucket) {
+    parts.push(`project ${filters.project_bucket}`);
+  } else if (cls !== "all") {
+    parts.push(bucketClassLabel(cls));
+  } else {
+    parts.push("all categories");
+  }
+  if (!filters.include_unattributed) {
+    parts.push("excluding unattributed");
+  }
+  return parts.join(", ");
 }

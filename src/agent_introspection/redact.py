@@ -170,12 +170,32 @@ _BASIC_USER_UNQUOTED_RE = re.compile(
     r"(?!\[REDACTED\])" + _CRED_VALUE_RE
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
-_PREFIXED_KEY_PREFIXES = (
-    r"sk-|pk_live_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
-    r"AKIA|ASIA|AIza|glpat-|npm_|pypi-|hf_|lin_api_|whsec_|pplx-|gsk_|"
+_PREFIXED_KEY_FLEX_PREFIXES = (
+    r"sk-|pk_live_|github_pat_|xox[a-z]-|"
+    r"AIza|glpat-|pypi-|lin_api_|whsec_|pplx-|gsk_|"
     r"tskey-|sntrys_|SG\.|dop_v1_"
 )
-_PREFIXED_SECRET_RE = re.compile(rf"\b(?:{_PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{{4,}}")
+# Strict-alphanumeric token families that never contain `_`, `-`, or `.` in their
+# body; matching them separately prevents snake_case identifiers like
+# `npm_config_cache`, `npm_global_manifest_sha256`, `hf_cache_dir`, `rk_session_id`,
+# or `ASIAN_MARKETS` from tripping prefixed-key detection/redaction.
+_PREFIXED_KEY_STRICT_REDACT = (
+    r"(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}\b"
+    r"|(?:AKIA|ASIA)[0-9A-Z]{16,}\b"
+    r"|rk_(?:live|test)_[A-Za-z0-9]{12,}\b"
+)
+_PREFIXED_KEY_STRICT_EXPOSURE = (
+    r"(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b"
+    r"|(?:AKIA|ASIA)[0-9A-Z]{16,}\b"
+    r"|rk_(?:live|test)_[A-Za-z0-9]{12,}\b"
+)
+_PREFIXED_KEY_REDACT_PATTERN = (
+    rf"\b(?:(?:{_PREFIXED_KEY_FLEX_PREFIXES})[A-Za-z0-9_.-]{{4,}}|{_PREFIXED_KEY_STRICT_REDACT})"
+)
+_PREFIXED_KEY_EXPOSURE_PATTERN = (
+    rf"\b(?:(?:{_PREFIXED_KEY_FLEX_PREFIXES})[A-Za-z0-9_.-]{{8,}}|{_PREFIXED_KEY_STRICT_EXPOSURE})"
+)
+_PREFIXED_SECRET_RE = re.compile(_PREFIXED_KEY_REDACT_PATTERN)
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _PADDED_BASE64_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={1,2}(?![A-Za-z0-9+/=])")
@@ -238,7 +258,7 @@ SQL_CORE_SECRET_REDACTIONS: tuple[tuple[str, str], ...] = (
         r"\1[REDACTED]",
     ),
     (
-        rf"\b(?:{_PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{{4,}}",
+        _PREFIXED_KEY_REDACT_PATTERN,
         "[REDACTED]",
     ),
     (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b", "[REDACTED]"),
@@ -275,20 +295,30 @@ CLI_BASIC_AUTH_CRED_PATTERN = r"""(?:^|[\s"'])""" + _CLI_BASIC_AUTH_CRED_BODY
 EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     (
         "prefixed_key",
-        rf"\b(?:{_PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{{8,}}",
+        _PREFIXED_KEY_EXPOSURE_PATTERN,
     ),
     ("pem_key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
-    ("uri_password", r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]+:[^\s/?#@\[][^\s/?#@]{3,}@"),
+    (
+        "uri_password",
+        r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:<>{}$]+:[^\s/?#@\[<>{}$][^\s/?#@<>{}]{3,}@",
+    ),
     (
         "auth_header",
         r"(?i:\bauthorization\s*[:=]\s*[\"']?(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{12,}"
-        r"|(?i:\b(?:bearer|basic)\s+)(?:"
+        r"|(?i:\bbearer\s+)(?:"
         r"[A-Za-z0-9._~+/=-]{0,4}[0-9+/=][A-Za-z0-9._~+/=-]{8,}"
         r"|[A-Za-z0-9._~+/=-]{4,}[0-9+/=][A-Za-z0-9._~+/=-]{4,}"
         r"|[A-Za-z0-9._~+/=-]{8,}[0-9+/=][A-Za-z0-9._~+/=-]*"
         r"|[A-Za-z0-9._~+/=-]{1,}[a-z][A-Z][A-Za-z0-9._~+/=-]{8,}"
         r"|[A-Za-z0-9._~+/=-]{8,}[a-z][A-Z][A-Za-z0-9._~+/=-]{1,}"
-        r")",
+        r")"
+        r"|(?:\bBasic\s+)(?:"
+        r"[A-Za-z0-9+/]{0,4}[0-9+/=][A-Za-z0-9+/]{11,}={0,2}"
+        r"|[A-Za-z0-9+/]{4,}[0-9+/=][A-Za-z0-9+/]{7,}={0,2}"
+        r"|[A-Za-z0-9+/]{11,}[0-9+/=][A-Za-z0-9+/]*={0,2}"
+        r"|[A-Za-z0-9+/]{1,}[a-z][A-Z][A-Za-z0-9+/]{10,}={0,2}"
+        r"|[A-Za-z0-9+/]{10,}[a-z][A-Z][A-Za-z0-9+/]{1,}={0,2}"
+        r")(?:[\s\"';,)}\]]|$)",
     ),
     (
         "cli_basic_auth",
@@ -307,6 +337,12 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
 PREFIXED_KEY_EXCLUDE_PATTERN = r"(?i)(?:example|dummy|fake|xxxx)"
+EMAIL_NOREPLY_EXCLUDE_PATTERN = r"(?i)@(?:[A-Za-z0-9.-]+\.)?users\.noreply\.github\.com$"
+EMAIL_GIT_HEADER_LINE_PATTERN = (
+    r"(?i)^[ \t]*[+-]?[ \t]*(?:author|commit|committer|from|"
+    r"co-authored-by|signed-off-by|reviewed-by|acked-by):[ \t]*"
+)
+EMAIL_LINE_SPLIT_PATTERN = r"(?:\r?\n|\\r\\n|\\n)"
 EXPOSURE_FIXTURE_MARKER_PATTERN = (
     r"(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)"
 )
@@ -344,6 +380,8 @@ CLI_BASIC_AUTH_PROXY_USER_PATTERN = (
     r"""config|location(?:-trusted)?|next))(?:\s|=|["']|$))"""
 )
 _PREFIXED_KEY_EXCLUDE_RE = re.compile(PREFIXED_KEY_EXCLUDE_PATTERN)
+_EMAIL_NOREPLY_EXCLUDE_RE = re.compile(EMAIL_NOREPLY_EXCLUDE_PATTERN)
+_EMAIL_GIT_HEADER_LINE_RE = re.compile(EMAIL_GIT_HEADER_LINE_PATTERN)
 _KV_SECRET_EXCLUDE_RE = re.compile(KV_SECRET_EXCLUDE_PATTERN)
 _CLI_BASIC_AUTH_STRIP_PREFIX_RE = re.compile(CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN)
 _CLI_BASIC_AUTH_STRIP_NON_DEST_RE = re.compile(CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN)
@@ -532,6 +570,22 @@ _EXPOSURE_EXCLUDE_RES: dict[str, re.Pattern[str]] = {
 }
 
 
+def _email_line_start(text: str, pos: int) -> int:
+    last_lf = text.rfind("\n", 0, pos)
+    last_lit = text.rfind("\\n", 0, pos)
+    start = last_lf + 1
+    if last_lit >= 0:
+        start = max(start, last_lit + 2)
+    return start
+
+
+def _is_excluded_email_match(text: str, match: re.Match[str]) -> bool:
+    if _EMAIL_NOREPLY_EXCLUDE_RE.search(match.group(0)) is not None:
+        return True
+    line_start = _email_line_start(text, match.start())
+    return _EMAIL_GIT_HEADER_LINE_RE.match(text[line_start : match.start()]) is not None
+
+
 def _first_valid_exposure_match(
     kind: str, pattern: re.Pattern[str], text: str
 ) -> re.Match[str] | None:
@@ -539,6 +593,11 @@ def _first_valid_exposure_match(
     if exclude_re is not None:
         return next(
             (m for m in pattern.finditer(text) if exclude_re.search(m.group(0)) is None),
+            None,
+        )
+    if kind == "email":
+        return next(
+            (m for m in pattern.finditer(text) if not _is_excluded_email_match(text, m)),
             None,
         )
     if kind == "cli_basic_auth":

@@ -132,6 +132,20 @@ export default function Cost({
         }
       />
 
+      <div
+        className="coverage-caveat-strip"
+        role="note"
+        aria-label="Why USD is omitted"
+      >
+        <span className="coverage-caveat-label">Why tokens, not USD</span>
+        <span>
+          Raw token totals mix cached input (~97%), uncached input/output, and
+          subscription plans (Max/Pro/Enterprise), so dollar estimates would
+          mislead. Run <code>diagnose session</code> in the CLI for per-session
+          USD estimates.
+        </span>
+      </div>
+
       <ActiveCostPanel activeTab={activeTab} data={data} />
     </>
   );

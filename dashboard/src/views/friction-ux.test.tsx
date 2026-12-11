@@ -457,6 +457,15 @@ describe("Friction view tabs (Lab Notebook exemplar)", () => {
     expect(html).not.toContain("&lt;20% low");
     expect(html).toContain("All corrections");
     expect(html).toContain("Daily correction rates");
+    expect(html).toContain("chart-scope-badge");
+    expect(html).toContain("82 of 765 labelled tasks");
+    expect(html).toContain(
+      "Daily denominator volume (labelled follow-up prompts)",
+    );
+    expect(html).toContain("chart-volume-strip");
+    expect(html).toContain("Daily labelled volume");
+    expect(html).toContain("Assistant corrections (0–30%)");
+    expect(html).toContain("All-cause corrections (0–30%)");
     expect(html).toContain("Daily friction signals");
     expect(html).toContain("Daily interrupts &amp; steers");
     expect(html).toContain("0.9% · 14/1.5K");
@@ -599,5 +608,25 @@ describe("Friction view tabs (Lab Notebook exemplar)", () => {
     expect(html).toContain("Wrong scope");
     expect(html).not.toContain(">clarify_spec<");
     expect(html).not.toContain(">wrong_scope<");
+  });
+
+  test("Tab 1 shows window-matched unfiltered totals in ChartScopeBadge when scope_totals are present", () => {
+    const scopedData: Record<string, Row[]> = {
+      ...SAMPLE_DATA,
+      trend: [
+        {
+          ...SAMPLE_DATA["trend"]![0],
+          unfiltered_tasks: 2400,
+          unfiltered_labelled_tasks: 620,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <Friction data={scopedData} initialTab="trends" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("82 of 620 labelled tasks");
+    expect(html).toContain("765 of 2,400 root tasks");
   });
 });

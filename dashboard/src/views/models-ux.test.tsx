@@ -498,6 +498,9 @@ describe("Models view UX", () => {
     expect(html).not.toContain("models-card-polarity");
     expect(html).toContain("Daily reliability rates");
     expect(html).toContain("Daily task volume &amp; reasoning");
+    expect(html).toContain("Subagent token volume:");
+    expect(html).toContain("reasoning token volume (UTC days)");
+    expect(html).not.toContain("token spend");
     expect(html).not.toContain("Steady");
     expect(html).not.toContain("Data from");
     expect(html).not.toContain("View as table");
@@ -531,6 +534,8 @@ describe("Models view UX", () => {
   test("cohorts tab renders linked donut, omission note, and blank unscored Codex exec clean rate", () => {
     const html = renderModels({ initialTab: "cohorts" });
     expect(html).toContain("Workload composition");
+    expect(html).toContain("token volume grouped by model");
+    expect(html).not.toContain("token spend");
     expect(html).toContain("Task-level cohorts");
     expect(html).toContain("gemini-4-neon-high");
     expect(html).toContain(
@@ -565,6 +570,8 @@ describe("Models view UX", () => {
   test("orchestration tab renders per-harness subagent cards, delegation table, and actionable canary empty state", () => {
     const html = renderModels({ initialTab: "orchestration" });
     expect(html).toContain("Delegation topology");
+    expect(html).toContain("own total token volume");
+    expect(html).not.toContain("token spend");
     expect(html).toContain("Not split");
     expect(html).toContain("oh-my-pi-config");
     expect(html).toContain("Canary probes");

@@ -119,21 +119,78 @@ function SessionCoverageItem({
   );
 }
 
+function resolveSessionHost(
+  hostName: string | undefined,
+  response: SessionResponse,
+): string {
+  if (hostName !== undefined) return hostName.trim();
+  const raw =
+    response.data["head_counts"]?.[0]?.["host_name"] ??
+    response.data["tasks"]?.[0]?.["host_name"] ??
+    "";
+  return String(raw).trim();
+}
+
+function SessionProjectIdentityItems({ summary }: { summary: SessionSummary }) {
+  const primaryProject = summary.projects[0];
+  if (!primaryProject) return null;
+  const extraProjects = Math.max(0, summary.projects.length - 1);
+  return (
+    <>
+      <div className="ses-identity-item">
+        <dt>Project</dt>
+        <dd>
+          <HoverTip
+            align="left"
+            tip={
+              <>
+                <strong>{primaryProject.bucket}</strong>
+                {primaryProject.classLabel
+                  ? ` (${primaryProject.classLabel})`
+                  : ""}
+                {extraProjects > 0
+                  ? ` · plus ${plural(extraProjects, "other project")} in this session`
+                  : ""}
+                . Click to open Overview scoped to this project.
+              </>
+            }
+          >
+            <ViewLink
+              view="overview"
+              filterPatch={{ project_bucket: primaryProject.bucket }}
+              ariaLabel={`Open Overview for ${primaryProject.bucket}`}
+            >
+              {primaryProject.bucket}
+            </ViewLink>
+          </HoverTip>
+        </dd>
+      </div>
+      {primaryProject.classLabel && (
+        <div className="ses-identity-item">
+          <dt>Class</dt>
+          <dd>{primaryProject.classLabel}</dd>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function SessionIdentityStrip({
   response,
   summary,
+  hostName,
   historicalHorizonDays,
   partialTurns,
   onSelectSafety,
 }: {
   response: SessionResponse;
   summary: SessionSummary;
+  hostName?: string | undefined;
   historicalHorizonDays: number | null;
   partialTurns: boolean;
   onSelectSafety?: (() => void) | undefined;
 }) {
-  const primaryProject = summary.projects[0];
-  const extraProjects = Math.max(0, summary.projects.length - 1);
+  const resolvedHost = resolveSessionHost(hostName, response);
   return (
     <dl
       className="ses-identity"
@@ -152,42 +209,13 @@ export function SessionIdentityStrip({
         <dt>Harness</dt>
         <dd>{humanHarnessName(response.harness)}</dd>
       </div>
-      {primaryProject && (
+      {resolvedHost && (
         <div className="ses-identity-item">
-          <dt>Project</dt>
-          <dd>
-            <HoverTip
-              align="left"
-              tip={
-                <>
-                  <strong>{primaryProject.bucket}</strong>
-                  {primaryProject.classLabel
-                    ? ` (${primaryProject.classLabel})`
-                    : ""}
-                  {extraProjects > 0
-                    ? ` · plus ${plural(extraProjects, "other project")} in this session`
-                    : ""}
-                  . Click to open Overview scoped to this project.
-                </>
-              }
-            >
-              <ViewLink
-                view="overview"
-                filterPatch={{ project_bucket: primaryProject.bucket }}
-                ariaLabel={`Open Overview for ${primaryProject.bucket}`}
-              >
-                {primaryProject.bucket}
-              </ViewLink>
-            </HoverTip>
-          </dd>
+          <dt>Host</dt>
+          <dd>{resolvedHost}</dd>
         </div>
       )}
-      {primaryProject?.classLabel && (
-        <div className="ses-identity-item">
-          <dt>Class</dt>
-          <dd>{primaryProject.classLabel}</dd>
-        </div>
-      )}
+      <SessionProjectIdentityItems summary={summary} />
       {summary.firstStarted && (
         <div className="ses-identity-item">
           <dt>Started</dt>
@@ -390,7 +418,7 @@ function TokenSpendHighlightCard({ summary }: { summary: SessionSummary }) {
   return (
     <article className="highlight-card">
       <div className="highlight-head">
-        <span className="highlight-kicker">Token spend &amp; cache</span>
+        <span className="highlight-kicker">Token volume &amp; cache</span>
         <StatusBadge {...status} />
       </div>
       <div className="highlight-title">

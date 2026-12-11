@@ -289,11 +289,20 @@ describe("Cost UX rendering", () => {
       'hover-tip-underline"><span class="highlight-kicker"',
     );
     expect(dailyHtml).toContain("Daily trajectories");
-    expect(dailyHtml).toContain("Spend breakdown");
+    expect(dailyHtml).toContain("Token volume breakdown");
+    expect(dailyHtml).toContain("Total token volume");
+    expect(dailyHtml).toContain("Unit token volume");
+    expect(dailyHtml).toContain("Why tokens, not USD");
+    expect(dailyHtml).toContain("cached input (~97%)");
+    expect(dailyHtml).toContain("subscription plans (Max/Pro/Enterprise)");
+    expect(dailyHtml).toContain("diagnose session");
     expect(dailyHtml).toContain("Long-tail sessions");
     expect(dailyHtml).toContain("Lower is better ↓");
     expect(dailyHtml).toContain("How to read this chart");
     expect(dailyHtml).toContain("About this data");
+    expect(dailyHtml).not.toContain("Spend breakdown");
+    expect(dailyHtml).not.toContain("Total token spend");
+    expect(dailyHtml).not.toContain("Unit spend");
     expect(dailyHtml).not.toContain("View as table");
     expect(dailyHtml).not.toContain("Data from");
     expect(dailyHtml).not.toContain("For agent");
@@ -301,9 +310,9 @@ describe("Cost UX rendering", () => {
 
     const breakdownHtml = renderTab("breakdown");
     expect(breakdownHtml).toContain("aa-donut-svg");
-    expect(breakdownHtml).toContain("Token spend by project bucket");
-    expect(breakdownHtml).toContain("Token spend by bucket class");
-    expect(breakdownHtml).toContain("Token spend by service tier");
+    expect(breakdownHtml).toContain("Token volume by project bucket");
+    expect(breakdownHtml).toContain("Token volume by bucket class");
+    expect(breakdownHtml).toContain("Token volume by service tier");
     expect(breakdownHtml).toContain("100% share");
     expect(breakdownHtml).not.toContain("cost-drawer");
 

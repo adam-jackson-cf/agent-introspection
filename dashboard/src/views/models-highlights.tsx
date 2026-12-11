@@ -374,7 +374,7 @@ function DelegatedErrorCard({
             <HoverTip
               align="right"
               underline={false}
-              tip={`Subagent token spend: ${fmtTokens(subTokens)} (${fmtPct(subTokShare)} of total root + subagent tokens).`}
+              tip={`Subagent token volume: ${fmtTokens(subTokens)} (${fmtPct(subTokShare)} of total root + subagent tokens).`}
             >
               <span className="highlight-dl-rate" tabIndex={0}>
                 {subTokShare !== null

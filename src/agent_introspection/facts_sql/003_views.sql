@@ -1479,14 +1479,59 @@ SELECT
                 OR (
                     command_head IN ('tsc', 'vite', 'bun', 'cargo', 'go', 'alembic', 'webpack', 'esbuild', 'rollup', 'docker')
                     AND match(failure_signature, '(?i)(build|compile|type error|typecheck|bundle|syntax|cannot find name|property .* does not exist)')
+                )
+                OR (
+                    (
+                        failure_signature = ''
+                        OR match(failure_signature, '(?i)^(?:shellerror|telemetrysafeerror)(?::\\s*(?:command failed|exited|exit code|process exited)[^\\n]*)?$')
+                    )
+                    AND (
+                        lowerUTF8(command_head) IN ('tsc', 'vite', 'webpack', 'esbuild', 'rollup', 'tsup', 'parcel', 'gcc', 'g++', 'clang', 'clang++', 'rustc', 'javac', 'cmake', 'ninja', 'bazel', 'blaze', 'alembic')
+                        OR (
+                            lowerUTF8(command_head) IN ('cargo', 'go', 'dotnet', 'swift', 'docker', 'bun', 'npm', 'pnpm', 'yarn', 'make', 'just', 'mvn', 'mvnw', 'gradle', 'gradlew')
+                            AND lowerUTF8(command_sub) IN ('build', 'compile', 'assemble', 'package')
+                        )
+                    )
                 ), 'build_compile',
             match(failure_signature, '(?i)(no such file|enoent|file not found|filenotfounderror|does not exist|not a directory|cannot find path|path not found)')
                 OR (tool_family IN ('read', 'search') AND match(failure_signature, '(?i)(not found)')), 'path_not_found',
             coalesce(exit_code, -1) = 127
                 OR match(failure_signature, '(?i)(command not found|modulenotfounderror|no module named|cannot find module|cannot find package|connection refused|econnrefused|worktree|lockfile|not installed|executable file not found|missing api key|environment variable)'), 'env_missing',
-            action_kind = 'verify', 'test_or_lint',
+            action_kind = 'verify'
+                OR (
+                    (
+                        failure_signature = ''
+                        OR match(failure_signature, '(?i)^(?:shellerror|telemetrysafeerror)(?::\\s*(?:command failed|exited|exit code|process exited)[^\\n]*)?$')
+                    )
+                    AND (
+                        lowerUTF8(command_head) IN (
+                            'pytest', 'py.test', 'unittest', 'vitest', 'jest', 'mocha', 'ava', 'tap', 'rspec', 'phpunit',
+                            'playwright', 'cypress', 'ruff', 'eslint', 'oxlint', 'prettier', 'black', 'isort', 'flake8',
+                            'pylint', 'shellcheck', 'stylelint', 'gofmt', 'dprint', 'biome', 'mypy', 'pyright', 'basedpyright',
+                            'flow', 'pre-commit', 'lefthook', 'husky'
+                        )
+                        OR (
+                            lowerUTF8(command_head) IN ('bun', 'cargo', 'go', 'dotnet', 'swift', 'mix', 'npm', 'pnpm', 'yarn', 'make', 'just', 'uv')
+                            AND lowerUTF8(command_sub) IN ('test', 'tests', 'unit', 'lint', 'fmt', 'format', 'clippy', 'vet', 'check', 'typecheck', 'types', 'ci', 'verify', 'validate', 'qa', 'e2e', 'smoke')
+                        )
+                    )
+                ), 'test_or_lint',
             match(failure_signature, '(?i)(traceback|typeerror|keyerror|attributeerror|jsondecodeerror|assertionerror|referenceerror|valueerror|nameerror|importerror|runtimeerror|indexerror|zerodivisionerror|panic:|invalid tool arguments|malformed json|schema validation|unexpected token|unhandled rejection)'), 'runtime_or_syntax',
-            match(failure_signature, '(?i)(unrecognized arguments|unknown flag|invalid option|unknown option|usage:|unknown command|unknown subcommand|missing required argument|too few arguments)'), 'cli_usage',
+            match(failure_signature, '(?i)(unrecognized arguments|unknown flag|invalid option|unknown option|usage:|unknown command|unknown subcommand|missing required argument|too few arguments)')
+                OR (
+                    lowerUTF8(command_head) IN ('rg', 'grep', 'egrep', 'fgrep', 'ripgrep')
+                    AND (
+                        coalesce(exit_code, -1) = 1
+                        OR (
+                            exit_code IS NULL
+                            AND (
+                                failure_signature = ''
+                                OR match(failure_signature, '(?i)^(?:shellerror|telemetrysafeerror)(?::\\s*(?:command failed|exited|exit code|process exited)[^\\n]*)?$')
+                            )
+                        )
+                    )
+                    AND NOT match(failure_signature, '(?i)(permission denied|not permitted|no such file|enoent|invalid regex|regex parse error|unclosed|unrecognized|unknown flag|unknown option)')
+                ), 'cli_usage',
             'other_error'
         )
     ) AS error_category,
@@ -2588,7 +2633,8 @@ WITH
             argMax(le.targets, tuple(toUInt8(notEmpty(le.targets)), le.rank_weight)) AS targets,
             min(le.raw_fixture_match) AS is_fixture_match,
             max(le.raw_segment_count) AS segment_count,
-            argMax(le.raw_call_id, tuple(toUInt8(le.raw_call_id != ''), le.rank_weight)) AS call_id
+            argMax(le.raw_call_id, tuple(toUInt8(le.raw_call_id != ''), le.rank_weight)) AS call_id,
+            '' AS rule_id
         FROM (
             SELECT
                 ts,
@@ -2690,7 +2736,8 @@ WITH
             argMax(se.targets, toUInt8(notEmpty(se.targets))) AS targets,
             min(se.raw_fixture_match) AS is_fixture_match,
             max(se.raw_segment_count) AS segment_count,
-            argMax(se.raw_call_id, toUInt8(se.raw_call_id != '')) AS call_id
+            argMax(se.raw_call_id, toUInt8(se.raw_call_id != '')) AS call_id,
+            '' AS rule_id
         FROM (
             SELECT
                 ts,
@@ -2777,7 +2824,8 @@ WITH
                 )
             ) AS is_fixture_match,
             toUInt16(if(mapContains(attrs_number, 'segments'), attrs_number['segments'], 0)) AS segment_count,
-            coalesce(nullIf(attrs_string['tool_use_id'], ''), attrs_string['call_id']) AS call_id
+            coalesce(nullIf(attrs_string['tool_use_id'], ''), attrs_string['call_id']) AS call_id,
+            '' AS rule_id
         FROM (
             SELECT
                 occurred_at,
@@ -2796,57 +2844,108 @@ WITH
     ),
     signal_refusals AS (
         SELECT
-            toDateTime64(u.ts, 3, 'UTC') AS ts,
-            toLowCardinality(toString(u.harness)) AS harness,
-            u.session_id AS session_id,
+            toDateTime64(ts, 3, 'UTC') AS ts,
+            toLowCardinality(toString(harness)) AS harness,
+            attrs_string[if(harness = 'claude-code', 'session.id', 'conversation.id')] AS session_id,
             toLowCardinality('tool_refusal') AS event_family,
             toLowCardinality(multiIf(
-                u.signal = 'sandbox_outcome', 'sandbox_denied',
-                positionCaseInsensitive(u.source, 'reviewer') > 0, 'reviewer_rejected',
-                positionCaseInsensitive(u.source, 'hook') > 0, 'hook_rejected',
-                positionCaseInsensitive(u.source, 'config') > 0, 'config_rejected',
+                event_name = 'codex.sandbox_outcome', 'sandbox_denied',
+                positionCaseInsensitive(attrs_string['source'], 'reviewer') > 0, 'reviewer_rejected',
+                positionCaseInsensitive(attrs_string['source'], 'hook') > 0, 'hook_rejected',
+                positionCaseInsensitive(attrs_string['source'], 'config') > 0, 'config_rejected',
                 'user_rejected'
             )) AS kind,
-            toLowCardinality(if(u.signal = 'sandbox_outcome', 'sandbox', 'approval')) AS surface,
-            toLowCardinality(toString(u.tool)) AS tool_name,
+            toLowCardinality(if(event_name = 'codex.sandbox_outcome', 'sandbox', 'approval')) AS surface,
+            toLowCardinality(attrs_string['tool_name']) AS tool_name,
             toLowCardinality('') AS command_head,
             toLowCardinality('') AS command_sub,
-            toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail,
+            toLowCardinality(
+                if(
+                    attrs_string['source'] != '',
+                    attrs_string['source'],
+                    if(event_name = 'codex.sandbox_outcome', attrs_string['outcome'], attrs_string['decision'])
+                )
+            ) AS detail,
             '' AS snippet,
             CAST([], 'Array(String)') AS targets,
             toUInt8(0) AS is_fixture_match,
             toUInt16(0) AS segment_count,
-            '' AS call_id
-        FROM introspection.user_signals AS u
+            '' AS call_id,
+            {rule_id_from_log} AS rule_id
+        FROM introspection.logs FINAL
         WHERE (
-            u.signal = 'tool_decision'
-            AND lowerUTF8(u.detail) NOT IN ('', 'approved', 'approved_with_amendment', 'accept', 'approved_for_session', 'allow')
+            (
+                (harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs') AND event_name = 'codex.tool_decision')
+                OR (harness = 'claude-code' AND event_name = 'tool_decision')
+            )
+            AND lowerUTF8(attrs_string['decision']) NOT IN ('', 'approved', 'approved_with_amendment', 'accept', 'approved_for_session', 'allow')
         ) OR (
-            u.signal = 'sandbox_outcome'
-            AND lowerUTF8(u.detail) NOT IN ('', 'allowed', 'ok', 'passed', 'succeeded', 'success')
+            harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND event_name = 'codex.sandbox_outcome'
+            AND lowerUTF8(attrs_string['outcome']) NOT IN ('', 'allowed', 'ok', 'passed', 'succeeded', 'success')
         )
+        UNION ALL
+        SELECT
+            toDateTime64(occurred_at, 3, 'UTC') AS ts,
+            toLowCardinality('oh-my-pi') AS harness,
+            session_id,
+            toLowCardinality('tool_refusal') AS event_family,
+            toLowCardinality('user_rejected') AS kind,
+            toLowCardinality('approval') AS surface,
+            toLowCardinality(attrs_string['tool_name']) AS tool_name,
+            toLowCardinality('') AS command_head,
+            toLowCardinality('') AS command_sub,
+            toLowCardinality('user') AS detail,
+            '' AS snippet,
+            CAST([], 'Array(String)') AS targets,
+            toUInt8(0) AS is_fixture_match,
+            toUInt16(0) AS segment_count,
+            '' AS call_id,
+            {rule_id_from_hook} AS rule_id
+        FROM introspection.hook_events FINAL
+        WHERE producer = 'omp'
+            AND event_type = 'approval'
+            AND attrs_number['approved'] != 1
+    ),
+    policy_span_rules AS (
+        SELECT
+            attrs_string['gen_ai.tool.call.id'] AS call_id,
+            anyIf(extracted_rule_id, extracted_rule_id != '') AS rule_id
+        FROM (
+            SELECT
+                attrs_string,
+                {rule_id_from_policy_span} AS extracted_rule_id
+            FROM introspection.spans FINAL
+            WHERE harness = 'oh-my-pi'
+                AND name LIKE 'execute_tool %'
+                AND attrs_string['pi.gen_ai.tool.status'] = 'blocked'
+                AND attrs_string['gen_ai.tool.call.id'] != ''
+        )
+        GROUP BY call_id
     ),
     policy_refusals AS (
         SELECT
-            toDateTime64(ts, 3, 'UTC') AS ts,
-            toLowCardinality(toString(harness)) AS harness,
-            if(root_session_id != '', root_session_id, session_id) AS session_id,
+            toDateTime64(tc.ts, 3, 'UTC') AS ts,
+            toLowCardinality(toString(tc.harness)) AS harness,
+            if(tc.root_session_id != '', tc.root_session_id, tc.session_id) AS session_id,
             toLowCardinality('tool_refusal') AS event_family,
             toLowCardinality('policy_blocked') AS kind,
             toLowCardinality('tool_call') AS surface,
-            toLowCardinality(toString(tool)) AS tool_name,
-            toLowCardinality(toString(command_head)) AS command_head,
-            toLowCardinality(toString(command_sub)) AS command_sub,
-            toLowCardinality(toString(action_kind)) AS detail,
+            toLowCardinality(toString(tc.tool)) AS tool_name,
+            toLowCardinality(toString(tc.command_head)) AS command_head,
+            toLowCardinality(toString(tc.command_sub)) AS command_sub,
+            toLowCardinality(toString(tc.action_kind)) AS detail,
             '' AS snippet,
-            targets AS targets,
+            tc.targets AS targets,
             toUInt8(0) AS is_fixture_match,
-            toUInt16(coalesce(segments, 0)) AS segment_count,
-            toString(call_id) AS call_id,
-            toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
-            toLowCardinality(toString(bucket_class)) AS tc_bucket_class
-        FROM introspection.tool_calls
-        WHERE outcome = 'policy_blocked'
+            toUInt16(coalesce(tc.segments, 0)) AS segment_count,
+            toString(tc.call_id) AS call_id,
+            coalesce(psr.rule_id, '') AS rule_id,
+            toLowCardinality(toString(tc.project_bucket)) AS tc_project_bucket,
+            toLowCardinality(toString(tc.bucket_class)) AS tc_bucket_class
+        FROM introspection.tool_calls AS tc
+        LEFT JOIN policy_span_rules AS psr ON psr.call_id = tc.call_id
+        WHERE tc.outcome = 'policy_blocked'
     ),
     sensitive_tool_access AS (
         SELECT
@@ -2865,6 +2964,7 @@ WITH
             toUInt8(0) AS is_fixture_match,
             max(sta.raw_segment_count) AS segment_count,
             argMax(sta.raw_call_id, tuple(toUInt8(sta.raw_call_id != ''), sta.rank_weight)) AS call_id,
+            '' AS rule_id,
             toLowCardinality(argMax(toString(sta.project_bucket), sta.rank_weight)) AS tc_project_bucket,
             toLowCardinality(argMax(toString(sta.bucket_class), sta.rank_weight)) AS tc_bucket_class
         FROM (
@@ -3010,6 +3110,7 @@ WITH
             e.is_fixture_match AS is_fixture_match,
             e.segment_count AS segment_count,
             e.call_id AS call_id,
+            e.rule_id AS rule_id,
             toLowCardinality(multiIf(
                 e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
                 sb.project_bucket != '', toString(sb.project_bucket),
@@ -3076,7 +3177,8 @@ SELECT
         'test_fixture_warning',
         'compromise'
     )) AS exposure_tier,
-    call_id
+    call_id,
+    rule_id
 FROM attributed;
 
 CREATE OR REPLACE VIEW introspection.pipeline_raw_freshness

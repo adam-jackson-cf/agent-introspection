@@ -429,6 +429,9 @@ describe("Verification UX views", () => {
       </ViewContext.Provider>,
     );
     expect(html).toContain("Verification depth tiers");
+    expect(html).toContain("chart-scope-badge");
+    expect(html).toContain("204 of 1,126 edited-source tasks");
+    expect(html).toContain("390 of 1,126 edited-source tasks");
     expect(html).toContain("edited tasks");
     expect(html).toContain("Corrected (labelled)");
     expect(html).toContain("Lower correction rate is better ↓");
@@ -439,6 +442,40 @@ describe("Verification UX views", () => {
     expect(html).toContain("Edited red");
     expect(html).toContain("is-zero");
     expect(html).toContain("is-alert");
+    expect(html).toContain("pm-readout-hint");
+  });
+
+  test("excludes low-sample (< 50) diff cohort outliers from correction-rate bar ceiling", () => {
+    const withThinSpike: Record<string, Row[]> = {
+      ...sampleData,
+      vcs_diff: [
+        {
+          post_edit_vcs_diff: 1,
+          tasks: 30,
+          share_rate: 15.0,
+          corrected_rate: 90.0,
+          corrected_n: 9,
+          corrected_den: 10,
+          abandoned_red_verify: 0,
+        },
+        {
+          post_edit_vcs_diff: 0,
+          tasks: 170,
+          share_rate: 85.0,
+          corrected_rate: 18.0,
+          corrected_n: 18,
+          corrected_den: 100,
+          abandoned_red_verify: 1,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={makeCtx()}>
+        <Verification data={withThinSpike} initialTab="depth" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("30% corr. ↓");
+    expect(html).toContain("200 of 1,126 edited-source tasks");
   });
 
   test("renders Guardrails & audits tab with active sort, row folding, and Policy denials N/A", () => {
@@ -528,5 +565,102 @@ describe("Verification UX views", () => {
     expect(skippedHtml).toContain("Unavailable beyond 90 days");
     expect(skippedHtml).toContain("Verification kinds");
     expect(skippedHtml).toContain("Lifecycle hooks");
+  });
+
+  test("renders Verification kinds Total duration & % of task time, Projects compliance matrix, and window-matched scope_totals", () => {
+    const richData: Record<string, Row[]> = {
+      ...sampleData,
+      kpi: [
+        {
+          ...sampleData["kpi"]![0],
+          duration_seconds: 1000,
+        },
+        ...sampleData["kpi"]!.slice(1),
+      ],
+      scope_totals: [
+        {
+          unfiltered_tasks: 2500,
+          unfiltered_tool_calls: 20_000,
+          unfiltered_edited_source_tasks: 800,
+          unfiltered_labelled_tasks: 400,
+        },
+      ],
+      verification_kinds: [
+        {
+          kind: "test",
+          harness: "claude-code",
+          runs: 40,
+          explicit: 40,
+          failed: 4,
+          failed_rate: 10.0,
+          p50_ms: 1200,
+          p95_ms: 4800,
+          total_duration_s: 125.0,
+          caught: 3,
+          tasks: 30,
+          last_seen: "2026-12-10 12:00:00",
+        },
+      ],
+      by_project: [
+        {
+          project_bucket: "agent-introspection",
+          bucket_class: "code_repo",
+          tasks: 320,
+          edited_source_tasks: 140,
+          verified_tasks: 112,
+          verify_rate: 80.0,
+          abandoned_red_verify: 2,
+          gate_bypasses: 5,
+          policy_blocked_calls: 1,
+          verify_calls: 210,
+          verify_duration_s: 180.0,
+          duration_seconds: 1800.0,
+        },
+      ],
+    };
+
+    const kindsHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={makeCtx()}>
+        <Verification
+          data={richData}
+          initialTab="guardrails"
+          initialSubTab="kinds"
+        />
+      </ViewContext.Provider>,
+    );
+    expect(kindsHtml).toContain("Total duration");
+    expect(kindsHtml).toContain("% of task time");
+    expect(kindsHtml).toContain("12.5%");
+
+    const projectsCtx = makeCtx({
+      viewHref: (id, next) =>
+        `/${id}${next?.project_bucket ? `?project_bucket=${next.project_bucket}` : ""}`,
+    });
+    const projectsHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={projectsCtx}>
+        <Verification data={richData} initialTab="projects" />
+      </ViewContext.Provider>,
+    );
+    expect(projectsHtml).toContain("Project compliance and bypass matrix");
+    expect(projectsHtml).toContain("agent-introspection");
+    expect(projectsHtml).toContain("112 / 140");
+    expect(projectsHtml).toContain("10.0% of task time");
+    expect(projectsHtml).toContain(
+      'href="/verification?project_bucket=agent-introspection"',
+    );
+
+    const depthHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={makeCtx()}>
+        <Verification data={richData} initialTab="depth" />
+      </ViewContext.Provider>,
+    );
+    expect(depthHtml).toContain("204 of 800 edited-source tasks");
+
+    const dailyHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={makeCtx()}>
+        <Verification data={richData} initialTab="daily" />
+      </ViewContext.Provider>,
+    );
+    expect(dailyHtml).toContain("1,126 of 2,500 tasks");
   });
 });

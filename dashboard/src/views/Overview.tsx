@@ -1,5 +1,11 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { DailyChart } from "../charts";
+import {
+  ChartScopeBadge,
+  DailyChart,
+  DEFAULT_CEILING_MIN_N,
+  formatChartScope,
+  stableRateCeiling,
+} from "../charts";
 import {
   hasSparkCalendarGap,
   hasSparkLowSample,
@@ -45,6 +51,7 @@ import {
   pickHighlightCostDriver,
   type ThemeDriverRow,
 } from "./overview-cost-drag";
+import { OverviewHarnessScorecardSection } from "./overview-harness-scorecard";
 import { OverviewPortfolioMapSection } from "./overview-portfolio-map";
 import {
   buildDailyRateRows,
@@ -58,7 +65,6 @@ import {
   hasDailyIdleSlot,
   hasDailyLowSample,
   hasDailySeriesGap,
-  niceRateMax,
   OVERVIEW_KEY_LABELS,
   presentTrendStates,
   shortPocketUnit,
@@ -81,6 +87,8 @@ const TOOL_FAIL_SERIES = [
     key: "failure_rate",
     label: "Tool failure",
     color: "var(--color-theme-tools)",
+    numKey: "failure_rate_num",
+    denKey: "failure_rate_n",
   },
 ];
 const VERIFY_SERIES = [
@@ -88,6 +96,8 @@ const VERIFY_SERIES = [
     key: "verify_rate",
     label: "Verified after edit",
     color: "var(--color-theme-verification)",
+    numKey: "verify_rate_num",
+    denKey: "verify_rate_n",
   },
 ];
 const CORRECTION_SERIES = [
@@ -95,7 +105,12 @@ const CORRECTION_SERIES = [
     key: "assistant_correction_rate",
     label: "Assistant corrections",
     color: "var(--color-theme-friction)",
+    numKey: "assistant_correction_rate_num",
+    denKey: "assistant_correction_rate_n",
   },
+];
+const DAILY_DENOM_TASK_SERIES = [
+  { key: "tasks", label: "Root tasks", color: "var(--color-muted)" },
 ];
 const DAILY_TASK_SERIES = [
   { key: "tasks", label: "Root tasks", color: "var(--color-primary)" },
@@ -184,8 +199,15 @@ const DAILY_RATES_GUIDE = (
       average.
     </li>
     <li>
-      <strong>Data markers:</strong> hollow diamonds (◇) flag days with fewer
-      than 20 denominator observations; dashed grey segments bridge idle days.
+      <strong>Data markers:</strong> hollow diamonds (◇) flag days below the
+      low-sample floor; buckets under 50 denominator observations are excluded
+      from Y-axis ceiling autoscaling, and dashed grey segments bridge idle
+      days.
+    </li>
+    <li>
+      <strong>Volume strip:</strong> the compact bottom track anchors daily
+      root-task volume beneath the rate curves so spikes read against real
+      activity.
     </li>
   </ul>
 );
@@ -194,7 +216,11 @@ const DAILY_VOLUME_GUIDE = (
   <ul className="popover-bullets">
     <li>
       <strong>Daily UTC bars:</strong> each bar represents one UTC calendar day
-      of root tasks or total tokens (input + output).
+      of root tasks or total token volume (input + output).
+    </li>
+    <li>
+      <strong>Token volume only:</strong> USD cost is omitted because
+      subscription and tier pricing varies across harnesses and plans.
     </li>
     <li>
       <strong>Empty slots:</strong> blank horizontal slots indicate idle days
@@ -739,17 +765,69 @@ function buildDailyVolumeRows(daily: Row[]): Row[] {
   });
 }
 
+function resolveRateNumerator(
+  explicit: number | null,
+  rate: number | null,
+  den: number,
+): number | null {
+  if (explicit !== null) return explicit;
+  return rate !== null && den > 0 ? Math.round((rate / 100) * den) : null;
+}
+
+function enrichDailyRateRowsWithNumerators(daily: Row[]): Row[] {
+  return buildDailyRateRows(daily).map((row) => ({
+    ...row,
+    failure_rate_num: resolveRateNumerator(
+      maybe(row["failed_tool_calls"]),
+      maybe(row["failure_rate"]),
+      Math.max(0, num(row["failure_rate_n"])),
+    ),
+    verify_rate_num: resolveRateNumerator(
+      maybe(row["verified_tasks"]),
+      maybe(row["verify_rate"]),
+      Math.max(0, num(row["verify_rate_n"])),
+    ),
+    assistant_correction_rate_num: resolveRateNumerator(
+      maybe(row["assistant_correction_next_tasks"]) ??
+        maybe(row["corrected_next_tasks"]),
+      maybe(row["assistant_correction_rate"]),
+      Math.max(0, num(row["assistant_correction_rate_n"])),
+    ),
+  }));
+}
+
+function formatReadoutRatio(
+  rate: number | null,
+  numVal: number | null,
+  denVal: number,
+  digits = 1,
+): string {
+  if (rate === null) return "—";
+  if (numVal !== null && denVal > 0) {
+    return `${fmtPct(rate, digits)} (${fmtCount(numVal)} / ${fmtCount(denVal)})`;
+  }
+  return fmtPct(rate, digits);
+}
+
 function DailyRatesTopBar({
   dailyRates,
   minRateN,
   expectedDays,
   hasBaseline,
+  totalTasks,
+  unfilteredTasks,
+  totalCalls,
+  totalEdited,
   syncRow,
 }: {
   dailyRates: Row[];
   minRateN: number;
   expectedDays: number;
   hasBaseline: boolean;
+  totalTasks: number;
+  unfilteredTasks: number | null;
+  totalCalls: number;
+  totalEdited: number;
   syncRow: Row | undefined;
 }) {
   const showLow = hasDailyLowSample(dailyRates, minRateN);
@@ -761,6 +839,15 @@ function DailyRatesTopBar({
           <span>
             <i className="key-line dotted daily-key-ref" aria-hidden="true" />
             Prior 42d avg
+          </span>
+        )}
+        {totalTasks > 0 && (
+          <span>
+            <i
+              style={{ background: "var(--color-muted)" }}
+              aria-hidden="true"
+            />
+            Daily task volume
           </span>
         )}
         {showLow && (
@@ -778,17 +865,45 @@ function DailyRatesTopBar({
       </div>
       <div className="pm-readout" aria-live="polite">
         {syncRow ? (
-          <>
-            <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong> ·{" "}
-            {fmtCount(num(syncRow["tasks"]))} tasks ·{" "}
-            {fmtTokens(num(syncRow["total_tokens"]))} ·{" "}
-            {fmtPct(maybe(syncRow["failure_rate"]))} fail ·{" "}
-            {fmtPct(maybe(syncRow["verify_rate"]), 0)} verified ·{" "}
-            {fmtPct(maybe(syncRow["assistant_correction_rate"]))} corr.
-          </>
+          <span className="pm-readout-live">
+            <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong>
+            <span className="pm-sep">·</span>
+            <span>
+              Fail{" "}
+              {formatReadoutRatio(
+                maybe(syncRow["failure_rate"]),
+                maybe(syncRow["failure_rate_num"]),
+                num(syncRow["failure_rate_n"]),
+              )}
+            </span>
+            <span className="pm-sep">·</span>
+            <span>
+              Verified{" "}
+              {formatReadoutRatio(
+                maybe(syncRow["verify_rate"]),
+                maybe(syncRow["verify_rate_num"]),
+                num(syncRow["verify_rate_n"]),
+                0,
+              )}
+            </span>
+            <span className="pm-sep">·</span>
+            <span>
+              Corr.{" "}
+              {formatReadoutRatio(
+                maybe(syncRow["assistant_correction_rate"]),
+                maybe(syncRow["assistant_correction_rate_num"]),
+                num(syncRow["assistant_correction_rate_n"]),
+              )}
+            </span>
+            <span className="pm-sep">·</span>
+            <span>{fmtCount(num(syncRow["tasks"]))} tasks</span>
+          </span>
         ) : (
-          <span className="aa-drag-sub">
-            Hover any day to cross-inspect rates and volume
+          <span className="pm-readout-hint">
+            Scope: {formatChartScope(totalTasks, "tasks", unfilteredTasks)}
+            {totalCalls > 0 ? ` · ${fmtCount(totalCalls)} calls` : ""}
+            {totalEdited > 0 ? ` · ${fmtCount(totalEdited)} edited` : ""} ·
+            hover any day to inspect
           </span>
         )}
       </div>
@@ -858,27 +973,9 @@ function DailyVolumeTopBar({
 const priorBaselineRef = (value: number | null) =>
   value !== null ? { value, label: `Prior ${fmtPct(value)}` } : undefined;
 
-const rateCeiling = (opts: {
-  rows: Row[];
-  key: string;
-  nKey: string;
-  prior: number | null;
-  min: number;
-  minRateN: number;
-}) => {
-  const qualifying = opts.rows
-    .filter((r) => num(r[opts.nKey]) >= opts.minRateN)
-    .map((r) => num(r[opts.key]));
-  const vals =
-    qualifying.length > 0 ? qualifying : opts.rows.map((r) => num(r[opts.key]));
-  return niceRateMax(
-    [...vals, ...(opts.prior !== null ? [opts.prior] : [])],
-    opts.min,
-  );
-};
-
 function DailySection({
   daily,
+  scopeTotals,
   minRateN,
   expectedDays,
   toolPrior,
@@ -886,6 +983,7 @@ function DailySection({
   corrPrior,
 }: {
   daily: Row[];
+  scopeTotals: Row | undefined;
   minRateN: number;
   expectedDays: number;
   toolPrior: number | null;
@@ -893,27 +991,37 @@ function DailySection({
   corrPrior: number | null;
 }) {
   const [syncDay, setSyncDay] = useState<string | null>(null);
-  const dailyRates: Row[] = buildDailyRateRows(daily);
+  const dailyRates: Row[] = enrichDailyRateRowsWithNumerators(daily);
   const volumeRows: Row[] = buildDailyVolumeRows(daily);
+  const unfilteredTasks = maybe(scopeTotals?.["unfiltered_tasks"]);
   const overlapsPrior = expectedDays > 15;
   const hasBaseline =
     toolPrior !== null || verifyPrior !== null || corrPrior !== null;
-  const toolMax = rateCeiling({
-    rows: dailyRates,
-    key: "failure_rate",
-    nKey: "failure_rate_n",
-    prior: toolPrior,
-    min: 10,
-    minRateN,
-  });
-  const corrMax = rateCeiling({
-    rows: dailyRates,
-    key: "assistant_correction_rate",
-    nKey: "assistant_correction_rate_n",
-    prior: corrPrior,
-    min: 20,
-    minRateN,
-  });
+  const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
+  const toolMax = stableRateCeiling(
+    dailyRates,
+    "failure_rate",
+    "failure_rate_n",
+    { minN: ceilingMinN, minCeiling: 10, extraValues: [toolPrior] },
+  );
+  const corrMax = stableRateCeiling(
+    dailyRates,
+    "assistant_correction_rate",
+    "assistant_correction_rate_n",
+    { minN: ceilingMinN, minCeiling: 20, extraValues: [corrPrior] },
+  );
+  const totalTasks = dailyRates.reduce(
+    (s, r) => s + Math.max(0, num(r["tasks"])),
+    0,
+  );
+  const totalCalls = dailyRates.reduce(
+    (s, r) => s + Math.max(0, num(r["failure_rate_n"])),
+    0,
+  );
+  const totalEdited = dailyRates.reduce(
+    (s, r) => s + Math.max(0, num(r["verify_rate_n"])),
+    0,
+  );
   const hasIdleSlot = hasDailyIdleSlot(daily, expectedDays);
   const syncRateRow = syncDay
     ? dailyRates.find((r) => String(r["day"] ?? "") === syncDay)
@@ -931,13 +1039,20 @@ function DailySection({
     <Section zone="trend-l2" dataQ="Q3" hideContributors>
       <Panel
         title="Daily rates"
-        titleTip="Daily quality trajectories with prior baseline references (UTC days)."
+        titleTip="Daily quality trajectories with prior baseline references and synchronized activity volume (UTC days)."
         source="daily"
         signals={["overview.theme_trends"]}
         span={12}
         zone="trend-l2"
         dataQ="Q3"
         hideContributors
+        headerAction={
+          <ChartScopeBadge
+            filteredTotal={totalTasks}
+            unfilteredTotal={unfilteredTasks}
+            unit="tasks"
+          />
+        }
         chartGuide={DAILY_RATES_GUIDE}
       >
         <DailyRatesTopBar
@@ -945,6 +1060,10 @@ function DailySection({
           minRateN={minRateN}
           expectedDays={expectedDays}
           hasBaseline={hasBaseline}
+          totalTasks={totalTasks}
+          unfilteredTasks={unfilteredTasks}
+          totalCalls={totalCalls}
+          totalEdited={totalEdited}
           syncRow={syncRateRow}
         />
         <div className="daily-track-stack">
@@ -1027,18 +1146,49 @@ function DailySection({
             polarityHint="Lower is better ↓"
             baselineRef={priorBaselineRef(corrPrior)}
           />
+          {totalTasks > 0 && (
+            <DailyChart
+              rows={volumeRows}
+              series={DAILY_DENOM_TASK_SERIES}
+              seriesKind="volume"
+              height={88}
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={setSyncDay}
+              format={fmtCount}
+              trackSwatch="var(--color-muted)"
+              trackTitle="Daily activity volume (root tasks denominator)"
+              trackStat={taskSummary.stat}
+              polarityHint="Volume context"
+              baselineRef={
+                taskSummary.avg !== null
+                  ? {
+                      value: taskSummary.avg,
+                      label: `Avg ${fmtCount(Math.round(taskSummary.avg))}/d`,
+                    }
+                  : undefined
+              }
+            />
+          )}
         </div>
       </Panel>
 
       <Panel
         title="Daily volume"
-        titleTip="Completed root tasks and root vs. subagent token spend (UTC days)."
+        titleTip="Completed root tasks and root vs. subagent token volume (UTC days). USD is omitted because subscription and tier pricing varies."
         source="daily"
         signals={["overview.theme_trends"]}
         span={12}
         zone="trend-l2"
         dataQ="Q3"
         hideContributors
+        headerAction={
+          <ChartScopeBadge
+            filteredTotal={totalTasks}
+            unfilteredTotal={unfilteredTasks}
+            unit="tasks"
+          />
+        }
         chartGuide={DAILY_VOLUME_GUIDE}
       >
         <DailyVolumeTopBar
@@ -1078,7 +1228,7 @@ function DailySection({
             onHoverDay={setSyncDay}
             format={fmtTokens}
             trackSwatch="var(--color-text-2)"
-            trackTitle="Daily token spend (root + subagent)"
+            trackTitle="Daily token volume (root + subagent)"
             trackStat={tokSummary.stat}
             baselineRef={
               tokSummary.avg !== null
@@ -1109,24 +1259,29 @@ function extractPriorBaselines(rawThemes: Row[]): {
   };
 }
 
+function rowsOf(data: Record<string, Row[]>, key: string): Row[] {
+  return data[key] ?? [];
+}
+
 function buildOverviewModel(data: Record<string, Row[]>) {
-  const rawThemes = data["theme_health"] ?? [];
+  const rawThemes = rowsOf(data, "theme_health");
   const themeHealth = sortThemeHealthRows(rawThemes);
-  const pockets = data["theme_pockets"] ?? [];
+  const pockets = rowsOf(data, "theme_pockets");
   const pocketByTheme = new Map(
     pockets.map((row) => [String(row["theme_id"] ?? ""), row]),
   );
-  const trends = data["trends"] ?? [];
   return {
     themeHealth,
     pocketByTheme,
-    highlights: data["highlights"] ?? [],
-    trends,
-    daily: data["daily"] ?? [],
-    costDrag: data["cost_drag"] ?? [],
-    costByWorkType: data["cost_by_work_type"] ?? [],
-    costDrivers: data["cost_drivers"] ?? [],
-    projectProfiles: data["project_profiles"] ?? [],
+    highlights: rowsOf(data, "highlights"),
+    trends: rowsOf(data, "trends"),
+    daily: rowsOf(data, "daily"),
+    costDrag: rowsOf(data, "cost_drag"),
+    costByWorkType: rowsOf(data, "cost_by_work_type"),
+    costDrivers: rowsOf(data, "cost_drivers"),
+    projectProfiles: rowsOf(data, "project_profiles"),
+    byHarness: rowsOf(data, "by_harness"),
+    scopeTotals: rowsOf(data, "scope_totals")[0],
     baselines: extractPriorBaselines(rawThemes),
   };
 }
@@ -1511,7 +1666,7 @@ function CostDriverHighlightCard({
         <span className="highlight-kicker">Top cost driver</span>
         <HoverTip
           align="right"
-          tip="Highest-spend actionable theme driver across tasks in the selected range."
+          tip="Highest token-volume actionable theme driver across tasks in the selected range. USD is omitted because subscription and tier pricing varies."
         >
           <span className="highlight-tag" tabIndex={0}>
             <span
@@ -1534,7 +1689,10 @@ function CostDriverHighlightCard({
       </div>
       <HighlightStatList
         rows={[
-          { label: "Share", value: `${fmtPct(driver.sharePct)} of spend` },
+          {
+            label: "Share",
+            value: `${fmtPct(driver.sharePct)} of token volume`,
+          },
           {
             label: driver.multiplier ? "Cost lift" : "Affected",
             value: driver.multiplier
@@ -1645,10 +1803,11 @@ function PortfolioHighlights({
   );
 }
 
-export type OverviewTab = "map" | "failures" | "cost" | "daily";
+export type OverviewTab = "map" | "harnesses" | "failures" | "cost" | "daily";
 
 const OVERVIEW_TABS: readonly OverviewTab[] = [
   "map",
+  "harnesses",
   "failures",
   "cost",
   "daily",
@@ -1656,17 +1815,25 @@ const OVERVIEW_TABS: readonly OverviewTab[] = [
 
 let rememberedOverviewTab: OverviewTab = "map";
 
+const OVERVIEW_TAB_ALIASES: Record<string, OverviewTab> = {
+  quality: "failures",
+  failures: "failures",
+  projects: "failures",
+  harnesses: "harnesses",
+  by_harness: "harnesses",
+  map: "map",
+  cost: "cost",
+  daily: "daily",
+};
+
 function readInitialOverviewTab(override?: OverviewTab): OverviewTab {
   if (override) return override;
   if (typeof window === "undefined") return "map";
   const raw = new URLSearchParams(window.location.search).get("tab");
-  if (raw === "quality" || raw === "failures" || raw === "projects") {
-    rememberedOverviewTab = "failures";
-    return "failures";
-  }
-  if (raw === "map" || raw === "cost" || raw === "daily") {
-    rememberedOverviewTab = raw;
-    return raw;
+  const resolved = raw ? OVERVIEW_TAB_ALIASES[raw] : undefined;
+  if (resolved) {
+    rememberedOverviewTab = resolved;
+    return resolved;
   }
   return rememberedOverviewTab;
 }
@@ -1715,6 +1882,7 @@ function OverviewTabBar({
   };
   const tabs: { id: OverviewTab; label: string }[] = [
     { id: "map", label: "Portfolio map" },
+    { id: "harnesses", label: "By harness" },
     { id: "failures", label: "Failure trends" },
     { id: "cost", label: "Cost & drag" },
     { id: "daily", label: "Daily trajectories" },
@@ -1749,6 +1917,191 @@ function OverviewTabBar({
   );
 }
 
+function OverviewActivePanel({
+  activeTab,
+  model,
+  scopedBucket,
+  scopeLabel,
+  comparator,
+  comparatorText,
+  recentUnit,
+  priorUnit,
+  calendarWindow,
+  expectedDays,
+  dailyRangeText,
+  minRateN,
+  showPockets,
+}: {
+  activeTab: OverviewTab;
+  model: ReturnType<typeof buildOverviewModel>;
+  scopedBucket: string;
+  scopeLabel: string;
+  comparator: ComparatorLabels;
+  comparatorText: string;
+  recentUnit: string;
+  priorUnit: string;
+  calendarWindow: ReturnType<typeof comparatorCalendarWindow>;
+  expectedDays: number;
+  dailyRangeText: string;
+  minRateN: number;
+  showPockets: boolean;
+}) {
+  if (activeTab === "map") {
+    return (
+      <div
+        id="overview-tabpanel-map"
+        role="tabpanel"
+        aria-labelledby="overview-tab-map"
+        className="section-tabpanel"
+      >
+        <OverviewPortfolioMapSection
+          profileRows={model.projectProfiles}
+          trendRows={model.trends}
+          scopedBucket={scopedBucket}
+          scopeLabel={scopeLabel}
+        />
+      </div>
+    );
+  }
+  if (activeTab === "harnesses") {
+    return (
+      <div
+        id="overview-tabpanel-harnesses"
+        role="tabpanel"
+        aria-labelledby="overview-tab-harnesses"
+        className="section-tabpanel"
+      >
+        <OverviewHarnessScorecardSection
+          rows={model.byHarness}
+          scopeLabel={scopeLabel}
+          scopedBucket={scopedBucket}
+        />
+      </div>
+    );
+  }
+  if (activeTab === "cost") {
+    return (
+      <div
+        id="overview-tabpanel-cost"
+        role="tabpanel"
+        aria-labelledby="overview-tab-cost"
+        className="section-tabpanel"
+      >
+        <OverviewCostDragSection
+          workRows={model.costByWorkType}
+          driverRows={model.costDrivers}
+          projectRows={model.costDrag}
+        />
+      </div>
+    );
+  }
+  if (activeTab === "daily") {
+    return (
+      <div
+        id="overview-tabpanel-daily"
+        role="tabpanel"
+        aria-labelledby="overview-tab-daily"
+        className="section-tabpanel"
+        data-range={dailyRangeText}
+      >
+        <DailySection
+          daily={model.daily}
+          scopeTotals={model.scopeTotals}
+          minRateN={minRateN}
+          expectedDays={expectedDays}
+          toolPrior={model.baselines.toolPrior}
+          verifyPrior={model.baselines.verifyPrior}
+          corrPrior={model.baselines.corrPrior}
+        />
+      </div>
+    );
+  }
+  const themeSparkRows = model.themeHealth.map((row) =>
+    buildThemeRow(
+      row,
+      model.pocketByTheme.get(String(row["theme_id"] ?? "")),
+      comparator,
+      showPockets,
+    ),
+  );
+  const hasThemeGap = hasSparkCalendarGap(
+    themeSparkRows,
+    Boolean(calendarWindow),
+  );
+  const hasThemeLow = hasSparkLowSample(themeSparkRows, minRateN);
+  return (
+    <div
+      id="overview-tabpanel-failures"
+      role="tabpanel"
+      aria-labelledby="overview-tab-failures"
+      className="section-tabpanel"
+    >
+      <Section zone="map" dataQ="Q1" hideContributors>
+        <Panel
+          title="Failure trends"
+          titleTip="Are failure and friction rates improving or worsening, and which projects lead or lag? Lower is better."
+          source="theme_health"
+          signals={["overview.theme_trends"]}
+          span={12}
+          zone="map"
+          dataQ="Q1"
+          hideContributors
+          chartGuide={SPARKLINE_GUIDE}
+          infoExtra={
+            <ul className="popover-bullets">
+              <li>
+                <strong>Comparison window:</strong> {comparatorText}.
+              </li>
+              <li>
+                <strong>Default ranking:</strong> worsening and spiking themes
+                first, then active stable, then improving.
+              </li>
+              <li>
+                <strong>Project pockets:</strong> Best and Worst require at
+                least 10 denominator units (10 tasks for token share) in the
+                recent window to prevent small-repo noise.
+              </li>
+              <li>
+                <strong>Single-value ties:</strong> when all qualifying projects
+                match or only one qualifies, Best lists the leading project and
+                Worst shows —.
+              </li>
+            </ul>
+          }
+        >
+          <KeyStrip
+            items={sparkKeyItems(
+              presentTrendStates(model.themeHealth),
+              comparator,
+              {
+                hasGap: hasThemeGap,
+                hasLowSample: hasThemeLow,
+                minRateN,
+              },
+            )}
+          />
+          <TrendSparklineList
+            labelHeader="Measure"
+            trendHeader={`${recentUnit} vs ${priorUnit}`}
+            trendTip={trendWindowTip(recentUnit, priorUnit, comparatorText)}
+            trailingHeader="Best / Worst"
+            trailingSortHint="project spread"
+            windowLabels={{
+              prior: `Prior ${priorUnit}`,
+              recent: `Last ${recentUnit}`,
+            }}
+            calendarWindow={calendarWindow}
+            minRateN={minRateN}
+            stateTip={STATE_GATE_TIP}
+            rows={themeSparkRows}
+            empty="No failure trend rows in the selected scope."
+          />
+        </Panel>
+      </Section>
+    </div>
+  );
+}
+
 export default function Overview({
   data,
   filterSlot,
@@ -1777,19 +2130,6 @@ export default function Overview({
   const comparator = comparatorWindowLabels(verdict, filters.window_mode);
   const calendarWindow = comparatorCalendarWindow(filters, comparator);
   const expectedDays = expectedDayCount(filters);
-  const themeSparkRows = model.themeHealth.map((row) =>
-    buildThemeRow(
-      row,
-      model.pocketByTheme.get(String(row["theme_id"] ?? "")),
-      comparator,
-      showPockets,
-    ),
-  );
-  const hasThemeGap = hasSparkCalendarGap(
-    themeSparkRows,
-    Boolean(calendarWindow),
-  );
-  const hasThemeLow = hasSparkLowSample(themeSparkRows, minRateN);
   const recentUnit =
     comparator.mode === "active"
       ? `${comparator.recentDays} active d`
@@ -1798,7 +2138,6 @@ export default function Overview({
     comparator.mode === "active"
       ? `${comparator.priorDays} active d`
       : `${comparator.priorDays}d`;
-
   const comparatorText = comparatorWindowText(filters, comparator);
   const dailyRangeText = chartRangeText(filters);
 
@@ -1830,127 +2169,21 @@ export default function Overview({
         )}
       </div>
 
-      {activeTab === "map" && (
-        <div
-          id="overview-tabpanel-map"
-          role="tabpanel"
-          aria-labelledby="overview-tab-map"
-          className="section-tabpanel"
-        >
-          <OverviewPortfolioMapSection
-            profileRows={model.projectProfiles}
-            trendRows={model.trends}
-            scopedBucket={scopedBucket}
-            scopeLabel={scopeLabel}
-          />
-        </div>
-      )}
-
-      {activeTab === "failures" && (
-        <div
-          id="overview-tabpanel-failures"
-          role="tabpanel"
-          aria-labelledby="overview-tab-failures"
-          className="section-tabpanel"
-        >
-          <Section zone="map" dataQ="Q1" hideContributors>
-            <Panel
-              title="Failure trends"
-              titleTip="Are failure and friction rates improving or worsening, and which projects lead or lag? Lower is better."
-              source="theme_health"
-              signals={["overview.theme_trends"]}
-              span={12}
-              zone="map"
-              dataQ="Q1"
-              hideContributors
-              chartGuide={SPARKLINE_GUIDE}
-              infoExtra={
-                <ul className="popover-bullets">
-                  <li>
-                    <strong>Comparison window:</strong> {comparatorText}.
-                  </li>
-                  <li>
-                    <strong>Default ranking:</strong> worsening and spiking
-                    themes first, then active stable, then improving.
-                  </li>
-                  <li>
-                    <strong>Project pockets:</strong> Best and Worst require at
-                    least 10 denominator units (10 tasks for token share) in the
-                    recent window to prevent small-repo noise.
-                  </li>
-                  <li>
-                    <strong>Single-value ties:</strong> when all qualifying
-                    projects match or only one qualifies, Best lists the leading
-                    project and Worst shows —.
-                  </li>
-                </ul>
-              }
-            >
-              <KeyStrip
-                items={sparkKeyItems(
-                  presentTrendStates(model.themeHealth),
-                  comparator,
-                  {
-                    hasGap: hasThemeGap,
-                    hasLowSample: hasThemeLow,
-                    minRateN,
-                  },
-                )}
-              />
-              <TrendSparklineList
-                labelHeader="Measure"
-                trendHeader={`${recentUnit} vs ${priorUnit}`}
-                trendTip={trendWindowTip(recentUnit, priorUnit, comparatorText)}
-                trailingHeader="Best / Worst"
-                trailingSortHint="project spread"
-                windowLabels={{
-                  prior: `Prior ${priorUnit}`,
-                  recent: `Last ${recentUnit}`,
-                }}
-                calendarWindow={calendarWindow}
-                minRateN={minRateN}
-                stateTip={STATE_GATE_TIP}
-                rows={themeSparkRows}
-                empty="No failure trend rows in the selected scope."
-              />
-            </Panel>
-          </Section>
-        </div>
-      )}
-
-      {activeTab === "cost" && (
-        <div
-          id="overview-tabpanel-cost"
-          role="tabpanel"
-          aria-labelledby="overview-tab-cost"
-          className="section-tabpanel"
-        >
-          <OverviewCostDragSection
-            workRows={model.costByWorkType}
-            driverRows={model.costDrivers}
-            projectRows={model.costDrag}
-          />
-        </div>
-      )}
-
-      {activeTab === "daily" && (
-        <div
-          id="overview-tabpanel-daily"
-          role="tabpanel"
-          aria-labelledby="overview-tab-daily"
-          className="section-tabpanel"
-          data-range={dailyRangeText}
-        >
-          <DailySection
-            daily={model.daily}
-            minRateN={minRateN}
-            expectedDays={expectedDays}
-            toolPrior={model.baselines.toolPrior}
-            verifyPrior={model.baselines.verifyPrior}
-            corrPrior={model.baselines.corrPrior}
-          />
-        </div>
-      )}
+      <OverviewActivePanel
+        activeTab={activeTab}
+        model={model}
+        scopedBucket={scopedBucket}
+        scopeLabel={scopeLabel}
+        comparator={comparator}
+        comparatorText={comparatorText}
+        recentUnit={recentUnit}
+        priorUnit={priorUnit}
+        calendarWindow={calendarWindow}
+        expectedDays={expectedDays}
+        dailyRangeText={dailyRangeText}
+        minRateN={minRateN}
+        showPockets={showPockets}
+      />
     </>
   );
 }

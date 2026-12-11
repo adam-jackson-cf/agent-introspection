@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from "react";
+import {
+  ChartScopeBadge,
+  DEFAULT_CEILING_MIN_N,
+  formatChartScope,
+  stableRateCeiling,
+} from "../charts";
 import type { Row } from "../contracts";
 import { HoverTip, Panel, Section, useView } from "../components";
 import { fmtCount, fmtPct, maybe, num, plural } from "../format";
-import {
-  buildDepthTierRows,
-  niceRateMax,
-  type DepthTierRow,
-} from "./verification-helpers";
+import { buildDepthTierRows, type DepthTierRow } from "./verification-helpers";
 
 type DepthSortKey = "label" | "sharePct" | "correctedRate";
 
@@ -237,15 +239,18 @@ function compareDepthRows(
 function DepthTiersPanel({
   rows,
   totalAbandonedRed,
+  totalRootTasks,
 }: {
   rows: Row[];
   totalAbandonedRed: number;
+  totalRootTasks: number;
 }) {
   const { minRateN } = useView();
   const [activeDepth, setActiveDepth] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<DepthSortKey>("sharePct");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const { tiers, totalEdited } = buildDepthTierRows(rows);
+  const activeTier = tiers.find((t) => t.depth === activeDepth);
   const hasLowSample = tiers.some(
     (t) => t.correctedDen > 0 && t.correctedDen < minRateN,
   );
@@ -276,6 +281,13 @@ function DepthTiersPanel({
       zone="breakdown"
       dataQ="Q5"
       hideContributors
+      headerAction={
+        <ChartScopeBadge
+          filteredTotal={totalEdited}
+          unfilteredTotal={totalRootTasks}
+          unit="edited-source tasks"
+        />
+      }
       chartGuide={DEPTH_GUIDE}
       infoExtra={DEPTH_DATA_NOTE}
     >
@@ -283,6 +295,45 @@ function DepthTiersPanel({
         <p className="empty">No source-editing tasks in the selected range.</p>
       ) : (
         <>
+          <div className="pm-top-bar">
+            <div className="aa-dot-legend">
+              {hasLowSample && (
+                <span>
+                  <i className="key-hollow-diamond" aria-hidden="true" />
+                  Low sample (&lt; {minRateN} labelled follow-ups)
+                </span>
+              )}
+            </div>
+            <div className="pm-readout" aria-live="polite">
+              {activeTier ? (
+                <span className="pm-readout-live">
+                  <strong>{activeTier.label}</strong>
+                  <span className="pm-sep">·</span>
+                  <span>
+                    {fmtPct(activeTier.sharePct)} ({fmtCount(activeTier.tasks)}{" "}
+                    / {fmtCount(totalEdited)} edited)
+                  </span>
+                  <span className="pm-sep">·</span>
+                  <span>
+                    {activeTier.correctedDen > 0 &&
+                    activeTier.correctedRate !== null
+                      ? `${fmtPct(activeTier.correctedRate)} corrected (${fmtCount(activeTier.correctedN)} / ${fmtCount(activeTier.correctedDen)} labelled)`
+                      : "0 labelled follow-ups"}
+                  </span>
+                </span>
+              ) : (
+                <span className="pm-readout-hint">
+                  Scope:{" "}
+                  {formatChartScope(
+                    totalEdited,
+                    "edited-source tasks",
+                    totalRootTasks,
+                  )}{" "}
+                  · hover any tier to inspect
+                </span>
+              )}
+            </div>
+          </div>
           <div className="verif-depth-layout">
             <DepthDonut
               tiers={tiers}
@@ -431,11 +482,14 @@ function DepthTiersPanel({
 function DiffAdoptionPanel({
   rows,
   totalAbandonedRed,
+  totalRootTasks,
 }: {
   rows: Row[];
   totalAbandonedRed: number;
+  totalRootTasks: number;
 }) {
   const { minRateN } = useView();
+  const [activeCohortFlag, setActiveCohortFlag] = useState<number | null>(null);
   const byFlag = new Map(
     rows.map((row) => [num(row["post_edit_vcs_diff"]) === 1 ? 1 : 0, row]),
   );
@@ -472,9 +526,16 @@ function DiffAdoptionPanel({
       abandonedRed: row ? num(row["abandoned_red_verify"]) : 0,
     };
   });
-  const corrMax = niceRateMax(
-    cohorts.map((c) => c.correctedRate ?? 0),
-    30,
+  const activeCohort = cohorts.find((c) => c.flag === activeCohortFlag);
+  const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
+  const corrMax = stableRateCeiling(
+    cohorts.map((c) => ({
+      corrected_rate: c.correctedRate,
+      corrected_den: c.correctedDen,
+    })),
+    "corrected_rate",
+    "corrected_den",
+    { minN: ceilingMinN, minCeiling: 30 },
   );
   const hasLowSample = cohorts.some(
     (c) => c.correctedDen > 0 && c.correctedDen < minRateN,
@@ -490,6 +551,13 @@ function DiffAdoptionPanel({
       zone="breakdown"
       dataQ="Q5"
       hideContributors
+      headerAction={
+        <ChartScopeBadge
+          filteredTotal={total}
+          unfilteredTotal={totalRootTasks}
+          unit="edited-source tasks"
+        />
+      }
       chartGuide={DIFF_GUIDE}
       infoExtra={
         <ul className="popover-bullets">
@@ -500,7 +568,8 @@ function DiffAdoptionPanel({
           <li>
             <strong>Corrected (labelled):</strong> compares Jev-labelled
             follow-up correction rates on a shared 0–{corrMax}% scale (lower is
-            better ↓); hollow ◇ flags fewer than {minRateN} labelled follow-ups.
+            better ↓); hollow ◇ flags fewer than {minRateN} labelled follow-ups,
+            and cohorts under {ceilingMinN} are excluded from ceiling scaling.
           </li>
         </ul>
       }
@@ -511,6 +580,45 @@ function DiffAdoptionPanel({
         </p>
       ) : (
         <>
+          <div className="pm-top-bar">
+            <div className="aa-dot-legend">
+              {hasLowSample && (
+                <span>
+                  <i className="key-hollow-diamond" aria-hidden="true" />
+                  Low sample (&lt; {minRateN} labelled follow-ups)
+                </span>
+              )}
+            </div>
+            <div className="pm-readout" aria-live="polite">
+              {activeCohort ? (
+                <span className="pm-readout-live">
+                  <strong>{activeCohort.label}</strong>
+                  <span className="pm-sep">·</span>
+                  <span>
+                    {fmtPct(activeCohort.sharePct)} (
+                    {fmtCount(activeCohort.tasks)} / {fmtCount(total)} edited)
+                  </span>
+                  <span className="pm-sep">·</span>
+                  <span>
+                    {activeCohort.correctedDen > 0 &&
+                    activeCohort.correctedRate !== null
+                      ? `${fmtPct(activeCohort.correctedRate)} corrected (${fmtCount(activeCohort.correctedN)} / ${fmtCount(activeCohort.correctedDen)} labelled)`
+                      : "0 labelled follow-ups"}
+                  </span>
+                </span>
+              ) : (
+                <span className="pm-readout-hint">
+                  Scope:{" "}
+                  {formatChartScope(
+                    total,
+                    "edited-source tasks",
+                    totalRootTasks,
+                  )}{" "}
+                  · hover any cohort to inspect
+                </span>
+              )}
+            </div>
+          </div>
           <div className="verif-diff-block">
             <div className="aa-whole-comp">
               <div className="aa-whole-comp-head">
@@ -532,6 +640,8 @@ function DiffAdoptionPanel({
                       width: `${Math.max(0, c.sharePct)}%`,
                       background: c.color,
                     }}
+                    onMouseEnter={() => setActiveCohortFlag(c.flag)}
+                    onMouseLeave={() => setActiveCohortFlag(null)}
                   />
                 ))}
               </div>
@@ -591,7 +701,13 @@ function DiffAdoptionPanel({
                     : 0;
                 const low = c.correctedDen > 0 && c.correctedDen < minRateN;
                 return (
-                  <div key={c.flag} className="verif-diff-row" role="row">
+                  <div
+                    key={c.flag}
+                    className="verif-diff-row"
+                    role="row"
+                    onMouseEnter={() => setActiveCohortFlag(c.flag)}
+                    onMouseLeave={() => setActiveCohortFlag(null)}
+                  >
                     <div className="verif-tier-label" role="cell">
                       <i
                         className="verif-card-swatch"
@@ -677,15 +793,20 @@ export function VerificationDepthSection({
   kpi: Row;
 }) {
   const totalAbandonedRed = num(kpi["abandoned_red_verify"]);
+  const scopeRow = data["scope_totals"]?.[0];
+  const unfilteredEdited = maybe(scopeRow?.["unfiltered_edited_source_tasks"]);
+  const totalRootTasks = unfilteredEdited ?? num(kpi["tasks"]);
   return (
     <Section zone="breakdown" dataQ="Q5" hideContributors>
       <DepthTiersPanel
         rows={data["verify_depth"] ?? []}
         totalAbandonedRed={totalAbandonedRed}
+        totalRootTasks={totalRootTasks}
       />
       <DiffAdoptionPanel
         rows={data["vcs_diff"] ?? []}
         totalAbandonedRed={totalAbandonedRed}
+        totalRootTasks={totalRootTasks}
       />
     </Section>
   );

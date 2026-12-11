@@ -77,11 +77,11 @@ const PILLARS: readonly PillarDef[] = [
   },
   {
     id: "cost",
-    label: "Spend & models",
-    short: "Spend",
+    label: "Token volume & models",
+    short: "Tokens",
     view: "cost",
     color: "var(--color-theme-cost)",
-    desc: "Lean token spend per task and low model error rate (outward = leaner & cleaner).",
+    desc: "Lean token volume per task and low model error rate (outward = leaner & cleaner).",
   },
 ];
 
@@ -100,7 +100,8 @@ const PORTFOLIO_MAP_GUIDE = (
     <li>
       <strong>Switch lenses:</strong> toggle between{" "}
       <strong>Execution vs. Friction</strong> and{" "}
-      <strong>Context vs. Spend</strong> to inspect reliability vs. efficiency.
+      <strong>Context vs. Token volume</strong> to inspect reliability vs.
+      efficiency.
     </li>
     <li>
       <strong>Inspect a project:</strong> click any bubble to load its 6-pillar
@@ -853,7 +854,7 @@ function ScatterFooter({
             className="pm-inline-switch"
             onClick={onSwitchContext}
           >
-            View all {fmtCount(totalProfiles)} in Context vs. Spend
+            View all {fmtCount(totalProfiles)} in Context vs. Token volume
           </button>
         </span>
       )}
@@ -1633,7 +1634,7 @@ export function OverviewPortfolioMapSection({
                 aria-pressed={lens === "context"}
                 onClick={() => setLens("context")}
               >
-                Context vs. Spend
+                Context vs. Token volume
               </button>
             </div>
           }

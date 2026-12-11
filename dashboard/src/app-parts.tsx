@@ -1182,7 +1182,7 @@ const canClearFiltersToRestore = (coverage: SnapshotCoverage): boolean =>
     coverage.canRestoreByClearingFilters !== false);
 
 const DATASET_LABELS: Record<string, string> = {
-  cost_by_work_type: "Spend by work type",
+  cost_by_work_type: "Token volume by work type",
   cost_drivers: "Theme cost drivers",
   regimes: "Behavioral regimes",
   friction_targets: "Friction attribution",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -284,3 +285,52 @@ def test_hooks_stamp_metadata_only_exposure_tags_without_retaining_secrets() -> 
         "cwd": "/Users/alice/repo",
     })
     assert "exposure_kinds" not in clean_attrs
+
+
+@pytest.mark.parametrize("template", ["select_logs.sql", "select_spans.sql"])
+def test_sql_email_scan_matches_python_git_and_noreply_exclusions(template: str) -> None:
+    sql = facts.render_select(template, "1")
+
+    def sql_lit(text: str) -> str:
+        return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+
+    assert sql_lit(redact.EMAIL_NOREPLY_EXCLUDE_PATTERN) in sql
+    assert sql_lit(redact.EMAIL_GIT_HEADER_LINE_PATTERN) in sql
+    assert sql_lit(redact.EMAIL_LINE_SPLIT_PATTERN) in sql
+
+    email_re = re.compile(dict(redact.EXPOSURE_KIND_PATTERNS)["email"])
+    split_re = re.compile(redact.EMAIL_LINE_SPLIT_PATTERN)
+    git_re = re.compile(redact.EMAIL_GIT_HEADER_LINE_PATTERN)
+    noreply_re = re.compile(redact.EMAIL_NOREPLY_EXCLUDE_PATTERN)
+
+    def simulate_sql_email_scan(text: str) -> list[str]:
+        filtered = "\n".join("" if git_re.search(line) else line for line in split_re.split(text))
+        return [
+            m.group(0) for m in email_re.finditer(filtered) if not noreply_re.search(m.group(0))
+        ]
+
+    samples: tuple[tuple[str, list[str]], ...] = (
+        ("octocat@users.noreply.github.com", []),
+        ("12345+octocat@sub.users.noreply.github.com", []),
+        ("Author: Alice <alice@corp.com>\nSigned-off-by: Bob <bob@corp.com>", []),
+        ("+Co-Authored-By: Claude <noreply@anthropic.com>", []),
+        ("-Reviewed-by: Carol <carol@corp.com>", []),
+        ("  Acked-by: Dave <dave@corp.com>", []),
+        ("Commit: Eve <eve@corp.com>\nCommitter: Frank <frank@corp.com>", []),
+        ("From: Grace <grace@corp.com>", []),
+        ('{"cmd":"git commit -m \\"fix\\nCo-Authored-By: A <a@corp.com>\\""}', []),
+        (
+            "Author: Alice <alice@corp.com>\nPlease contact customer@acme.com",
+            ["customer@acme.com"],
+        ),
+        (
+            "123+bot@users.noreply.github.com and customer@acme.com",
+            ["customer@acme.com"],
+        ),
+        ("Please email author: customer@acme.com", ["customer@acme.com"]),
+    )
+    for sample, expected_matches in samples:
+        got_sql = simulate_sql_email_scan(sample)
+        got_py = "email" in redact.detect_exposure_kinds(sample)
+        assert got_sql == expected_matches, sample
+        assert bool(got_sql) is got_py, f"Python/SQL parity mismatch on {sample!r}"

@@ -273,7 +273,7 @@ function TotalSpendCard({
             style={{ background: "var(--color-text-2)" }}
             aria-hidden="true"
           />
-          <span>Total token spend</span>
+          <span>Total token volume</span>
         </span>
       </div>
       <div className="highlight-hero">
@@ -299,7 +299,7 @@ function TotalSpendCard({
             tagClass="pocket-tag cost-pocket-top"
             bucket={topBucket.bucket}
             valueText={fmtPct(topBucket.sharePct)}
-            tip={`${topBucket.bucket}: ${fmtTokens(topBucket.totalTokens)} tokens (${fmtPct(topBucket.sharePct)} of selected spend). Click to filter Cost.`}
+            tip={`${topBucket.bucket}: ${fmtTokens(topBucket.totalTokens)} tokens (${fmtPct(topBucket.sharePct)} of selected token volume). Click to filter Cost.`}
           />
         ) : (
           <div className="highlight-dl-row">
@@ -464,7 +464,7 @@ function UnitEfficiencyCard({
           tip="Average total tokens (input + output) per structural clean root task in the selected range. Project Low/High require at least 20 clean tasks."
         >
           <span className="highlight-kicker" tabIndex={0}>
-            Unit spend
+            Unit token volume
           </span>
         </HoverTip>
         <HoverTip
@@ -560,7 +560,7 @@ export function CostHighlights({ data }: { data: Record<string, Row[]> }) {
       className="highlights-strip highlights-strip-4 cost-highlights"
       dataZone="head"
       dataQ="Q22 Q23 Q24"
-      ariaLabel="Token spend highlights"
+      ariaLabel="Token volume highlights"
     >
       <ErroredWasteCard kpi={kpi} trend={trend} buckets={buckets} />
       <TotalSpendCard kpi={kpi} buckets={buckets} scopedBucket={scopedBucket} />
@@ -612,7 +612,7 @@ export function CostTabBar({
   };
   const tabs: { id: CostTab; label: string }[] = [
     { id: "daily", label: "Daily trajectories" },
-    { id: "breakdown", label: "Spend breakdown" },
+    { id: "breakdown", label: "Token volume breakdown" },
     { id: "tail", label: "Long-tail sessions" },
   ];
   return (

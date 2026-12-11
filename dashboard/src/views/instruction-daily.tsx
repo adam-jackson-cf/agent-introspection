@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { DailyChart, idleBridges } from "../charts";
+import {
+  ChartScopeBadge,
+  DailyChart,
+  DEFAULT_CEILING_MIN_N,
+  formatChartScope,
+  idleBridges,
+  stableRateCeiling,
+} from "../charts";
 import type { Row } from "../contracts";
 import { Panel, Section } from "../components";
 import { fmtCount, fmtDecimal, fmtPct, maybe, num } from "../format";
@@ -8,7 +15,6 @@ import {
   fmtShortIsoDay,
   fmtSignedPp,
   INSTR_COLORS,
-  niceRateCeiling,
 } from "./instruction-helpers";
 
 const IGNORED_SERIES = [
@@ -16,6 +22,8 @@ const IGNORED_SERIES = [
     key: "ignored_instruction_rate",
     label: "Ignored instructions",
     color: INSTR_COLORS.ignored,
+    numKey: "ignored_instruction_tasks",
+    denKey: "corrected_next_den",
   },
 ];
 
@@ -24,6 +32,16 @@ const MISSED_SERIES = [
     key: "missed_context_rate",
     label: "Missed context",
     color: INSTR_COLORS.missed,
+    numKey: "missed_context_tasks",
+    denKey: "corrected_next_den",
+  },
+];
+
+const DENOM_PROMPTS_SERIES = [
+  {
+    key: "corrected_next_den",
+    label: "Labelled follow-up prompts",
+    color: "var(--color-muted)",
   },
 ];
 
@@ -59,9 +77,15 @@ const COMPLIANCE_GUIDE = (
       each day can be read against baseline. Lower is better on both tracks.
     </li>
     <li>
-      <strong>Data honesty marks:</strong> hollow diamonds (◇) flag days with
-      fewer than 20 labelled prompts; dashed grey segments bridge UTC days with
+      <strong>Data honesty marks:</strong> hollow diamonds (◇) flag days below
+      the low-sample floor; buckets under 50 labelled prompts are excluded from
+      Y-axis ceiling autoscaling, and dashed grey segments bridge UTC days with
       zero labelled prompts.
+    </li>
+    <li>
+      <strong>Denominator strip:</strong> the compact bottom volume track pins
+      daily labelled follow-up prompt counts beneath the rate curves so every
+      percentage reads against its real sample size.
     </li>
   </ul>
 );
@@ -228,17 +252,27 @@ function computeVolumeTrackSummary(
   };
 }
 
+function sumField(rows: Row[], key: string): number {
+  let total = 0;
+  for (const row of rows) total += Math.max(0, num(row[key]));
+  return total;
+}
+
 function ComplianceTopBar({
   rateRows,
   minRateN,
   expectedDays,
   hasBaseline,
+  totalLabelled,
+  totalTasks,
   syncRow,
 }: {
   rateRows: Row[];
   minRateN: number;
   expectedDays: number;
   hasBaseline: boolean;
+  totalLabelled: number;
+  totalTasks: number;
   syncRow: Row | undefined;
 }) {
   const showLow = hasLowSampleDay(rateRows, minRateN);
@@ -251,6 +285,15 @@ function ComplianceTopBar({
           <span>
             <i className="key-line dotted daily-key-ref" aria-hidden="true" />
             Prior 42d avg
+          </span>
+        )}
+        {totalLabelled > 0 && (
+          <span>
+            <i
+              style={{ background: "var(--color-muted)" }}
+              aria-hidden="true"
+            />
+            Daily labelled volume
           </span>
         )}
         {showLow && (
@@ -269,27 +312,46 @@ function ComplianceTopBar({
       <div className="pm-readout" aria-live="polite">
         {syncRow ? (
           syncDen > 0 ? (
-            <>
-              <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong> ·{" "}
-              {fmtPct(maybe(syncRow["ignored_instruction_rate"]))} ignored (
-              {fmtCount(num(syncRow["ignored_instruction_tasks"]))}/
-              {fmtCount(syncDen)}) ·{" "}
-              {fmtPct(maybe(syncRow["missed_context_rate"]))} missed (
-              {fmtCount(num(syncRow["missed_context_tasks"]))}/
-              {fmtCount(syncDen)}) ·{" "}
-              {fmtCount(num(syncRow["instruction_load_calls"]))} loads
-            </>
+            <span className="pm-readout-live">
+              <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong>
+              <span className="pm-sep">·</span>
+              <span>
+                Ignored {fmtPct(maybe(syncRow["ignored_instruction_rate"]))} (
+                {fmtCount(num(syncRow["ignored_instruction_tasks"]))} /{" "}
+                {fmtCount(syncDen)})
+              </span>
+              <span className="pm-sep">·</span>
+              <span>
+                Missed {fmtPct(maybe(syncRow["missed_context_rate"]))} (
+                {fmtCount(num(syncRow["missed_context_tasks"]))} /{" "}
+                {fmtCount(syncDen)})
+              </span>
+              <span className="pm-sep">·</span>
+              <span>
+                {fmtCount(syncDen)} labelled ({fmtCount(num(syncRow["tasks"]))}{" "}
+                tasks)
+              </span>
+            </span>
           ) : (
-            <>
-              <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong> ·
-              No labelled prompts ·{" "}
-              {fmtCount(num(syncRow["instruction_load_calls"]))} loads ·{" "}
-              {fmtCount(num(syncRow["total_compactions"]))} compactions
-            </>
+            <span className="pm-readout-live">
+              <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong>
+              <span className="pm-sep">·</span>
+              <span>No labelled prompts</span>
+              <span className="pm-sep">·</span>
+              <span>
+                {fmtCount(num(syncRow["instruction_load_calls"]))} loads
+              </span>
+              <span className="pm-sep">·</span>
+              <span>
+                {fmtCount(num(syncRow["total_compactions"]))} compactions
+              </span>
+            </span>
           )
         ) : (
-          <span className="aa-drag-sub">
-            Hover any day to cross-inspect compliance, loads, and compactions
+          <span className="pm-readout-hint">
+            Scope:{" "}
+            {formatChartScope(totalLabelled, "labelled tasks", totalTasks)} ·
+            hover any day to inspect
           </span>
         )}
       </div>
@@ -297,7 +359,17 @@ function ComplianceTopBar({
   );
 }
 
-function VolumeTopBar({ syncRow }: { syncRow: Row | undefined }) {
+function VolumeTopBar({
+  syncRow,
+  totalTasks,
+  unfilteredTasks,
+  totalLoads,
+}: {
+  syncRow: Row | undefined;
+  totalTasks: number;
+  unfilteredTasks: number | null;
+  totalLoads: number;
+}) {
   return (
     <div className="pm-top-bar">
       <div className="aa-dot-legend">
@@ -320,17 +392,24 @@ function VolumeTopBar({ syncRow }: { syncRow: Row | undefined }) {
       </div>
       <div className="pm-readout" aria-live="polite">
         {syncRow ? (
-          <>
-            <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong> ·{" "}
-            {fmtCount(num(syncRow["instruction_load_calls"]))} loads (
-            {fmtCount(num(syncRow["tasks"]))} tasks) ·{" "}
-            {fmtCount(num(syncRow["total_compactions"]))} compactions (
-            {fmtCount(num(syncRow["explicit_compactions"]))} explicit,{" "}
-            {fmtCount(num(syncRow["inferred_compactions"]))} inferred)
-          </>
+          <span className="pm-readout-live">
+            <strong>{fmtShortIsoDay(String(syncRow["day"] ?? ""))}</strong>
+            <span className="pm-sep">·</span>
+            <span>
+              {fmtCount(num(syncRow["instruction_load_calls"]))} loads (
+              {fmtCount(num(syncRow["tasks"]))} tasks)
+            </span>
+            <span className="pm-sep">·</span>
+            <span>
+              {fmtCount(num(syncRow["total_compactions"]))} compactions (
+              {fmtCount(num(syncRow["explicit_compactions"]))} explicit,{" "}
+              {fmtCount(num(syncRow["inferred_compactions"]))} inferred)
+            </span>
+          </span>
         ) : (
-          <span className="aa-drag-sub">
-            Hover any day to inspect daily loads and compactions
+          <span className="pm-readout-hint">
+            Scope: {formatChartScope(totalTasks, "root tasks", unfilteredTasks)}{" "}
+            · {fmtCount(totalLoads)} loads · hover any day to inspect
           </span>
         )}
       </div>
@@ -356,9 +435,24 @@ function avgRef(
   return { value: avg, label: `Avg ${text}/d` };
 }
 
+function resolveInstructionScope(
+  scopeTotals: Row | undefined,
+  trend: Row | undefined,
+  totalTasks: number,
+): { unfilteredTasks: number | null; labelledScopePool: number } {
+  const row = scopeTotals ?? trend;
+  const unfilteredTasks = maybe(row?.["unfiltered_tasks"]);
+  const unfilteredLabelled = maybe(row?.["unfiltered_labelled_tasks"]);
+  return {
+    unfilteredTasks,
+    labelledScopePool: unfilteredLabelled ?? totalTasks,
+  };
+}
+
 export function InstructionDailyTab({
   daily,
   trend,
+  scopeTotals,
   minRateN,
   expectedDays,
   rangeText,
@@ -366,6 +460,7 @@ export function InstructionDailyTab({
 }: {
   daily: Row[];
   trend: Row | undefined;
+  scopeTotals?: Row | undefined;
   minRateN: number;
   expectedDays: number;
   rangeText: string;
@@ -375,20 +470,28 @@ export function InstructionDailyTab({
   const rateRows = buildRateRows(daily);
   const priorIgnored = maybe(trend?.["prior_rate"]);
   const priorMissed = maybe(trend?.["prior_missed_context_rate"]);
-  const ignoredMax = niceRateCeiling(
-    [
-      ...rateRows.map((r) => num(r["ignored_instruction_rate"])),
-      ...(priorIgnored !== null ? [priorIgnored] : []),
-    ],
-    10,
+  const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
+  const ignoredMax = stableRateCeiling(
+    rateRows,
+    "ignored_instruction_rate",
+    "corrected_next_den",
+    { minN: ceilingMinN, minCeiling: 10, extraValues: [priorIgnored] },
   );
-  const missedMax = niceRateCeiling(
-    [
-      ...rateRows.map((r) => num(r["missed_context_rate"])),
-      ...(priorMissed !== null ? [priorMissed] : []),
-    ],
-    5,
+  const missedMax = stableRateCeiling(
+    rateRows,
+    "missed_context_rate",
+    "corrected_next_den",
+    { minN: ceilingMinN, minCeiling: 5, extraValues: [priorMissed] },
   );
+  const totalLabelled = sumField(rateRows, "corrected_next_den");
+  const totalTasks = sumField(daily, "tasks");
+  const totalLoads = sumField(daily, "instruction_load_calls");
+  const { unfilteredTasks, labelledScopePool } = resolveInstructionScope(
+    scopeTotals,
+    trend,
+    totalTasks,
+  );
+  const denSummary = computeVolumeTrackSummary(rateRows, "corrected_next_den");
   const syncRow = syncDay
     ? rateRows.find((r) => String(r["day"] ?? "") === syncDay)
     : undefined;
@@ -410,6 +513,13 @@ export function InstructionDailyTab({
         zone="series"
         dataQ="Q7"
         hideContributors
+        headerAction={
+          <ChartScopeBadge
+            filteredTotal={totalLabelled}
+            unfilteredTotal={labelledScopePool}
+            unit="labelled tasks"
+          />
+        }
         chartGuide={COMPLIANCE_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -432,6 +542,8 @@ export function InstructionDailyTab({
           minRateN={minRateN}
           expectedDays={expectedDays}
           hasBaseline={hasBaseline}
+          totalLabelled={totalLabelled}
+          totalTasks={labelledScopePool}
           syncRow={syncRow}
         />
         <div className="daily-track-stack instr-daily-tracks">
@@ -483,6 +595,36 @@ export function InstructionDailyTab({
             polarityHint="Lower is better ↓"
             baselineRef={priorRef(priorMissed, true)}
           />
+          {totalLabelled > 0 && (
+            <DailyChart
+              rows={rateRows}
+              series={DENOM_PROMPTS_SERIES}
+              seriesKind="volume"
+              height={88}
+              hideLegend
+              syncDay={syncDay}
+              onHoverDay={setSyncDay}
+              format={fmtCount}
+              trackSwatch="var(--color-muted)"
+              trackTitle="Daily denominator volume (labelled follow-up prompts)"
+              trackStat={
+                <>
+                  <strong className="daily-stat-val">
+                    {formatChartScope(
+                      totalLabelled,
+                      "labelled tasks",
+                      labelledScopePool,
+                    )}
+                  </strong>
+                  {denSummary.stat && (
+                    <span className="daily-stat-peak">· {denSummary.stat}</span>
+                  )}
+                </>
+              }
+              polarityHint="Volume context"
+              baselineRef={avgRef(denSummary.avg, true)}
+            />
+          )}
         </div>
       </Panel>
 
@@ -495,6 +637,13 @@ export function InstructionDailyTab({
         zone="series"
         dataQ="Q7"
         hideContributors
+        headerAction={
+          <ChartScopeBadge
+            filteredTotal={totalTasks}
+            unfilteredTotal={unfilteredTasks}
+            unit="root tasks"
+          />
+        }
         chartGuide={VOLUME_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -510,7 +659,12 @@ export function InstructionDailyTab({
           </ul>
         }
       >
-        <VolumeTopBar syncRow={syncRow} />
+        <VolumeTopBar
+          syncRow={syncRow}
+          totalTasks={totalTasks}
+          unfilteredTasks={unfilteredTasks}
+          totalLoads={totalLoads}
+        />
         <div className="daily-track-stack instr-daily-tracks">
           <DailyChart
             rows={daily}

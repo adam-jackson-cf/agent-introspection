@@ -24,6 +24,7 @@ import {
 } from "../components";
 import { fmtCount, fmtPct, plural } from "../format";
 import {
+  AE19_THRESHOLD_RULES,
   ALIGNMENT_ORDER,
   ALIGNMENT_SPEC,
   alignmentClass,
@@ -291,7 +292,7 @@ function GlossarySummaryStrip({ metrics }: { metrics: SummaryMetrics }) {
               <HoverTip
                 align="left"
                 underline
-                tip={`${fmtCount(metrics.hiddenHarnessSignals)} of the ${fmtCount(metrics.harnessSignals)} per-harness signals are omitted from the Coverage grid on this host (leaving ${fmtCount(metrics.visibleHarnessSignals)} visible signals).`}
+                tip={`${fmtCount(metrics.hiddenHarnessSignals)} of the ${fmtCount(metrics.harnessSignals)} per-harness signals are omitted from the Coverage grid on this host because no enabled harness emits them (leaving ${fmtCount(metrics.visibleHarnessSignals)} visible signals).`}
               >
                 <span tabIndex={0}>Hidden on host</span>
               </HoverTip>
@@ -1341,6 +1342,10 @@ function ConceptsTablePanel({
     });
   };
 
+  const showAe19Thresholds = concepts.some(
+    (concept) => concept.id === "term-longitudinal-trends",
+  );
+
   return (
     <div
       id="glossary-tabpanel-concepts"
@@ -1507,6 +1512,38 @@ function ConceptsTablePanel({
             )}
           </div>
         </article>
+
+        {showAe19Thresholds && (
+          <article
+            id="ae19-thresholds"
+            className="panel"
+            data-span={12}
+            data-zone="lookup"
+            data-q="Q30"
+          >
+            <header className="panel-head">
+              <div className="gl-panel-head-title">
+                <HoverTip
+                  align="left"
+                  underline
+                  tip="Exact thresholds enforced by the AE-19 longitudinal trend classifier when assigning Resolved, Improving, Stable, Worsening, Episodic spike, and Insufficient history badges."
+                >
+                  <h3 tabIndex={0}>Trend classification thresholds (AE-19)</h3>
+                </HoverTip>
+              </div>
+            </header>
+            <div className="panel-body">
+              <dl className="gl-drawer-dl">
+                {AE19_THRESHOLD_RULES.map((rule) => (
+                  <Fragment key={rule.label}>
+                    <dt>{rule.label}</dt>
+                    <dd>{rule.detail}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </div>
+          </article>
+        )}
       </section>
     </div>
   );

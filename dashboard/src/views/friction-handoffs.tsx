@@ -608,6 +608,7 @@ type TaskItem = {
   harness: string;
   harnessName: string;
   sessionId: string;
+  turnIndex: number | undefined;
   projectBucket: string;
   rawOutcome: string;
   outcome: string;
@@ -638,6 +639,13 @@ const optionalLabel = (
   return raw ? fn(raw) : "";
 };
 
+const positiveTurnIndex = (value: unknown): number | undefined => {
+  const parsed = maybe(value);
+  return parsed !== null && Number.isInteger(parsed) && parsed >= 1
+    ? parsed
+    : undefined;
+};
+
 function toTaskItem(row: Row, idx: number): TaskItem {
   const harness = String(row["harness"] ?? "");
   const sessionId = String(row["session_id"] ?? "");
@@ -649,6 +657,7 @@ function toTaskItem(row: Row, idx: number): TaskItem {
     harness,
     harnessName: humanHarnessName(harness),
     sessionId,
+    turnIndex: positiveTurnIndex(row["turn_index"] ?? row["turn"]),
     projectBucket: trimmedStr(row["project_bucket"]),
     rawOutcome,
     outcome: outcomeLabel(rawOutcome),
@@ -989,6 +998,8 @@ function RecentFrictionTasksPanel({ frictionTasks }: { frictionTasks: Row[] }) {
                             <SessionLink
                               harness={item.harness}
                               session={item.sessionId}
+                              from="friction"
+                              turn={item.turnIndex}
                               showCopy
                             />
                           </span>

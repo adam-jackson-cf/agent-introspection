@@ -80,7 +80,7 @@ const WORK_TYPE_META: Record<
   __unlabelled__: {
     label: "Unlabelled / automated",
     color: "var(--color-axis)",
-    desc: "Tasks without a prompt work-type label (automated prompts or awaiting classification), shown so shares reflect 100% of spend.",
+    desc: "Tasks without a prompt work-type label (automated prompts or awaiting classification), shown so shares reflect 100% of token volume.",
   },
 };
 
@@ -111,9 +111,10 @@ const FALLBACK_SLICE_COLORS = [
 const COST_GUIDE = (
   <ul className="popover-bullets">
     <li>
-      <strong>Spend by work type:</strong> interactive whole-portfolio donut
-      with mix-shift trends (<strong>Rising</strong>, <strong>Stable</strong>,{" "}
-      <strong>Falling</strong>) vs. the preceding baseline.
+      <strong>Token volume by work type:</strong> interactive whole-portfolio
+      donut with mix-shift trends (<strong>Rising</strong>,{" "}
+      <strong>Stable</strong>, <strong>Falling</strong>) vs. the preceding
+      baseline.
     </li>
     <li>
       <strong>Time &amp; rework drag:</strong> interactive wall-time share donut
@@ -122,8 +123,8 @@ const COST_GUIDE = (
     </li>
     <li>
       <strong>Theme cost drivers:</strong> portfolio totals strip plus
-      calibrated 0–100% bars showing spend share, trend vs. prior baseline (
-      <strong>Worsening</strong>, <strong>Stable</strong>,{" "}
+      calibrated 0–100% bars showing token volume share, trend vs. prior
+      baseline (<strong>Worsening</strong>, <strong>Stable</strong>,{" "}
       <strong>Improving</strong>), and clean-task multipliers.
     </li>
   </ul>
@@ -139,7 +140,7 @@ const COST_DATA_NOTE = (
     <li>
       Theme drivers are non-exclusive (one long task can both load instructions
       and hit a cache cliff), so each bar measures the share of total portfolio
-      spend touching that lever.
+      token volume touching that lever.
     </li>
   </ul>
 );
@@ -264,6 +265,7 @@ export type ThemeDriverRow = {
   tasks: number;
   multiplier: number | null;
   detailText: string;
+  durationSeconds?: number | undefined;
   topBucket: string;
   topDetail: string;
 };
@@ -325,13 +327,28 @@ function collectDriverLeaders(projectRows: Row[]) {
     ),
     rec: topBucketByField(projectRows, "failure_recovery_tokens", fmtTokens),
     err: topBucketByField(projectRows, "errored_tokens", fmtTokens),
+    verify: topBucketByField(
+      projectRows,
+      "verify_calls",
+      (v) => `${fmtCount(v)} verify calls`,
+    ),
   };
 }
 
 type DriverCandidate = Omit<
   ThemeDriverRow,
   "sharePct" | "priorSharePct" | "trend"
-> & { priorTokens: number };
+> & {
+  priorTokens: number;
+  priorDurationSeconds?: number | undefined;
+};
+
+function verificationDetailText(tasks: number, seconds: number): string {
+  const parts: string[] = [];
+  if (tasks > 0) parts.push(`${fmtCount(tasks)} tasks`);
+  if (seconds > 0) parts.push(`${fmtDuration(seconds)} verify`);
+  return parts.join(" · ") || "0 tasks";
+}
 
 function buildDriverCandidates(
   summary: Row,
@@ -355,6 +372,14 @@ function buildDriverCandidates(
     num(summary["no_instr_tokens"]),
     num(summary["no_instr_tasks"]),
   );
+  const verifyMult = calcMultiplier(
+    num(summary["verify_tokens"]),
+    num(summary["verify_tasks"]),
+    num(summary["no_verify_tokens"]),
+    num(summary["no_verify_tasks"]),
+  );
+  const verifySec = num(summary["verify_seconds"]);
+  const verifyTasks = num(summary["verify_tasks"]);
   return [
     {
       id: "cache-cliffs",
@@ -398,7 +423,8 @@ function buildDriverCandidates(
     {
       id: "instructions",
       label: "Instruction & skill loads",
-      meaning: "Spend on tasks loading skills, AGENTS.md, or global rules.",
+      meaning:
+        "Token volume on tasks loading skills, AGENTS.md, or global rules.",
       theme: "instruction",
       tokens: num(summary["instr_tokens"]),
       priorTokens: num(summary["prior_instr_tokens"]),
@@ -411,7 +437,7 @@ function buildDriverCandidates(
     {
       id: "corrections",
       label: "Corrected rework",
-      meaning: "Spend on tasks followed by a user correction prompt.",
+      meaning: "Token volume on tasks followed by a user correction prompt.",
       theme: "friction",
       tokens: num(summary["corr_tokens"]),
       priorTokens: num(summary["prior_corr_tokens"]),
@@ -435,6 +461,22 @@ function buildDriverCandidates(
       topDetail: leaders.rec.text,
     },
     {
+      id: "verification",
+      label: "Verification",
+      meaning:
+        "Token volume and command runtime on tasks executing tests, linters, type checks, or pre-commit gates.",
+      theme: "verification",
+      tokens: num(summary["verify_tokens"]),
+      priorTokens: num(summary["prior_verify_tokens"]),
+      tasks: verifyTasks,
+      multiplier: verifyMult,
+      detailText: verificationDetailText(verifyTasks, verifySec),
+      durationSeconds: verifySec,
+      priorDurationSeconds: num(summary["prior_verify_seconds"]),
+      topBucket: leaders.verify.bucket,
+      topDetail: leaders.verify.text,
+    },
+    {
       id: "errored",
       label: "Errored task waste",
       meaning: "Tokens burned on root tasks that ended in a model error.",
@@ -450,6 +492,43 @@ function buildDriverCandidates(
   ];
 }
 
+function pctShare(numerator: number, denominator: number): number | null {
+  return denominator > 0
+    ? Math.min(100, (numerator / denominator) * 100)
+    : null;
+}
+
+function scoreDriverCandidate(
+  candidate: DriverCandidate,
+  totals: {
+    totalTokens: number;
+    priorTokens: number;
+    totalSec: number;
+    priorSec: number;
+    totalTasks: number;
+    priorTasks: number;
+  },
+): ThemeDriverRow {
+  const dur = candidate.durationSeconds ?? 0;
+  const priorDur = candidate.priorDurationSeconds ?? 0;
+  const useTimeFallback = candidate.tokens <= 0 && dur > 0;
+  const sharePct =
+    (useTimeFallback
+      ? pctShare(dur, totals.totalSec)
+      : pctShare(candidate.tokens, totals.totalTokens)) ?? 0;
+  const priorSharePct = useTimeFallback
+    ? pctShare(priorDur, totals.priorSec)
+    : pctShare(candidate.priorTokens, totals.priorTokens);
+  const trend = classifyShareTrend({
+    recentPct: sharePct,
+    priorPct: priorSharePct,
+    recentN: totals.totalTasks,
+    priorN: totals.priorTasks,
+    neutral: false,
+  });
+  return { ...candidate, sharePct, priorSharePct, trend };
+}
+
 export function buildThemeCostDrivers(
   driverRows: Row[],
   projectRows: Row[],
@@ -457,29 +536,21 @@ export function buildThemeCostDrivers(
   const summary = driverRows[0];
   if (!summary) return [];
   const totalTokens = num(summary["total_tokens"]);
-  if (totalTokens <= 0) return [];
-  const totalTasks = num(summary["total_tasks"]);
-  const priorTokens = num(summary["prior_total_tokens"]);
-  const priorTasks = num(summary["prior_total_tasks"]);
+  const totalSec = num(summary["total_duration_seconds"]);
+  if (totalTokens <= 0 && totalSec <= 0) return [];
+  const totals = {
+    totalTokens,
+    priorTokens: num(summary["prior_total_tokens"]),
+    totalSec,
+    priorSec: num(summary["prior_total_duration_seconds"]),
+    totalTasks: num(summary["total_tasks"]),
+    priorTasks: num(summary["prior_total_tasks"]),
+  };
   const leaders = collectDriverLeaders(projectRows);
   return buildDriverCandidates(summary, leaders)
-    .filter((c) => c.tokens > 0)
-    .map((c) => {
-      const sharePct = Math.min(100, (c.tokens / totalTokens) * 100);
-      const priorSharePct =
-        priorTokens > 0
-          ? Math.min(100, (c.priorTokens / priorTokens) * 100)
-          : null;
-      const trend = classifyShareTrend({
-        recentPct: sharePct,
-        priorPct: priorSharePct,
-        recentN: totalTasks,
-        priorN: priorTasks,
-        neutral: false,
-      });
-      return { ...c, sharePct, priorSharePct, trend };
-    })
-    .toSorted((a, b) => b.tokens - a.tokens);
+    .filter((c) => c.tokens > 0 || (c.durationSeconds ?? 0) > 0)
+    .map((c) => scoreDriverCandidate(c, totals))
+    .toSorted((a, b) => b.tokens - a.tokens || b.sharePct - a.sharePct);
 }
 
 export function pickHighlightCostDriver(
@@ -487,7 +558,9 @@ export function pickHighlightCostDriver(
   projectRows: Row[],
 ): ThemeDriverRow | undefined {
   const drivers = buildThemeCostDrivers(driverRows, projectRows);
-  const actionable = drivers.filter((d) => d.id !== "instructions");
+  const actionable = drivers.filter(
+    (d) => d.id !== "instructions" && d.id !== "verification",
+  );
   return actionable[0] ?? drivers[0];
 }
 
@@ -535,7 +608,7 @@ function CostWholeSummary({
           tip="Total input + output tokens (including cache reads and writes) across all completed tasks in the selected range and filters."
         >
           <span className="aa-whole-kicker" tabIndex={0}>
-            Total spend
+            Total token volume
           </span>
         </HoverTip>
         <strong className="aa-whole-val">
@@ -562,7 +635,7 @@ function CostWholeSummary({
         <HoverTip
           align="left"
           underline
-          tip="Largest non-baseline theme cost driver as a share of total spend. Excludes normal instruction & skill loads."
+          tip="Largest non-baseline theme cost driver as a share of total token volume. Excludes normal instruction & skill loads."
         >
           <span className="aa-whole-kicker" tabIndex={0}>
             Top actionable lever
@@ -737,7 +810,7 @@ function WorkDonutSvg({
         className="aa-donut-svg"
         viewBox="0 0 212 212"
         role="img"
-        aria-label={`Portfolio spend breakdown by work type (${centerTop})`}
+        aria-label={`Portfolio token volume breakdown by work type (${centerTop})`}
       >
         <circle
           cx={106}
@@ -895,7 +968,9 @@ function WorkTypeSpendView({ rows }: { rows: Row[] }) {
     allMetricTotal > 0 ? (classifiedMetricTotal / allMetricTotal) * 100 : null;
   if (slices.length === 0) {
     return (
-      <p className="empty">No work-type spend rows in the selected scope.</p>
+      <p className="empty">
+        No work-type token volume rows in the selected scope.
+      </p>
     );
   }
   const subtitle = workScopeSubtitle({
@@ -911,14 +986,18 @@ function WorkTypeSpendView({ rows }: { rows: Row[] }) {
         <span className="aa-drag-sub">{subtitle}</span>
         <div className="aa-work-controls">
           {hasUnlabelled && (
-            <div className="aa-segmented" role="group" aria-label="Spend scope">
+            <div
+              className="aa-segmented"
+              role="group"
+              aria-label="Token volume scope"
+            >
               <button
                 type="button"
                 className={scope === "all" ? "aa-seg-btn active" : "aa-seg-btn"}
                 aria-pressed={scope === "all"}
                 onClick={() => setScope("all")}
               >
-                All spend
+                All token volume
               </button>
               <button
                 type="button"
@@ -1039,7 +1118,7 @@ function ThemeDriversView({
               100%
             </span>
           </span>
-          <span className="num">Spend</span>
+          <span className="num">Token volume</span>
           <span>Top project</span>
         </div>
         {drivers.map((d) => (
@@ -1077,7 +1156,7 @@ function ThemeDriversView({
                   {fmtPct(d.sharePct)}
                   {d.priorSharePct !== null
                     ? ` (prior ${fmtPct(d.priorSharePct)})`
-                    : " of spend"}
+                    : " of token volume"}
                 </span>
                 {d.multiplier && (
                   <HoverTip
@@ -1092,9 +1171,15 @@ function ThemeDriversView({
               </div>
             </div>
             <div className="aa-drag-val-stack">
-              <span className="aa-drag-val">{fmtTokens(d.tokens)}</span>
+              <span className="aa-drag-val">
+                {d.tokens > 0
+                  ? fmtTokens(d.tokens)
+                  : fmtDuration(d.durationSeconds ?? 0)}
+              </span>
               <span className="aa-drag-sub">
-                {d.tasks > 0 ? `${fmtCount(d.tasks)} tasks` : d.detailText}
+                {d.id === "verification" || d.tasks <= 0
+                  ? d.detailText
+                  : `${fmtCount(d.tasks)} tasks`}
               </span>
             </div>
             <div className="aa-drag-label">
@@ -1522,7 +1607,7 @@ function CostSubPanelBody({
       <>
         <SnapshotHorizonNote
           dataset="cost_by_work_type"
-          subject="Spend by work type"
+          subject="Token volume by work type"
         />
         <WorkTypeSpendView rows={workRows} />
       </>
@@ -1554,14 +1639,16 @@ export function OverviewCostDragSection({
   workRows,
   driverRows,
   projectRows,
+  initialFocus = "work",
 }: {
   workRows: Row[];
   driverRows: Row[];
   projectRows: Row[];
+  initialFocus?: CostFocus;
 }) {
-  const [focus, setFocus] = useState<CostFocus>("work");
+  const [focus, setFocus] = useState<CostFocus>(initialFocus);
   const subTabs: Array<{ id: CostFocus; label: string }> = [
-    { id: "work", label: "Spend by work type" },
+    { id: "work", label: "Token volume by work type" },
     { id: "drag", label: "Time & rework drag" },
     { id: "drivers", label: "Theme cost drivers" },
   ];
@@ -1596,7 +1683,7 @@ export function OverviewCostDragSection({
     <Section zone="summary" dataQ="Q2" hideContributors>
       <Panel
         title="Cost & drag"
-        titleTip="Where total tokens and wall time are spent, and which analysis themes inflate cost most. Lower drag is better."
+        titleTip="Where total token volume and wall time go, and which analysis themes inflate cost most. Lower drag is better."
         signals={["overview.theme_trends"]}
         span={12}
         zone="summary"
@@ -1605,6 +1692,19 @@ export function OverviewCostDragSection({
         chartGuide={COST_GUIDE}
         infoExtra={COST_DATA_NOTE}
       >
+        <div
+          className="coverage-caveat-strip"
+          role="note"
+          aria-label="Why USD is omitted"
+        >
+          <span className="coverage-caveat-label">Why tokens, not USD</span>
+          <span>
+            Raw token totals mix cached input (~97%), uncached input/output, and
+            subscription plans (Max/Pro/Enterprise), so dollar estimates would
+            mislead. Run <code>diagnose session</code> in the CLI for
+            per-session USD estimates.
+          </span>
+        </div>
         <div
           className="aa-subtabs"
           role="tablist"

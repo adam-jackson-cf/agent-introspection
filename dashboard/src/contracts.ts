@@ -141,6 +141,13 @@ export const isWindowMode = (value: unknown): value is WindowMode =>
   typeof value === "string" &&
   (WINDOW_MODES as readonly string[]).includes(value);
 
+export const SAFETY_HYGIENE_MODES = ["all", "interactive"] as const;
+export type SafetyHygiene = (typeof SAFETY_HYGIENE_MODES)[number];
+
+export const isSafetyHygiene = (value: unknown): value is SafetyHygiene =>
+  typeof value === "string" &&
+  (SAFETY_HYGIENE_MODES as readonly string[]).includes(value);
+
 export const TREND_STATES = [
   "improving_resolved",
   "improving_partial",
@@ -269,6 +276,7 @@ export type Filters = {
   bucket_class?: BucketClassFilter | undefined;
   include_unattributed?: boolean | undefined;
   window_mode?: WindowMode | undefined;
+  hygiene?: SafetyHygiene | undefined;
 };
 
 export type Scalar = string | number | boolean | null;

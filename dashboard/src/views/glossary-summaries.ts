@@ -30,7 +30,7 @@ export const SIGNAL_SUMMARIES: Record<string, string> = {
   "task.model_steps": "Mean model steps per root task",
   "task.reasoning_tokens": "Mean reasoning tokens per root task",
   "task.delegations": "Mean subagent spawns per root task",
-  "models.delegation": "Subagent calls, depth, errors, spend",
+  "models.delegation": "Subagent calls, depth, errors, tokens",
   "models.probes": "Probe pass rate, latency, TTFT, speed",
   "tools.calls": "Total recorded tool invocations",
   "tools.failure_rate": "Share of outcome tool calls failing",

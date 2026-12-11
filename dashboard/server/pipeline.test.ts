@@ -13,10 +13,12 @@ import {
   hookEligibleHarnesses,
   hookOtelParityQuery,
   JEV_JUDGMENTS,
+  JEV_RUBRIC_VERSIONS,
   pipelineData,
   recombine,
   recombinationQueries,
   routeCountQueries,
+  SANITIZATION_BY_HARNESS,
   sanitizationRows,
   unroutedQuery,
   unroutedTotalsQuery,
@@ -195,9 +197,43 @@ describe("coverage grid", () => {
     });
   });
 
-  test("a signal an enabled harness does not emit is hidden from chips and coverage", async () => {
+  test("partially-emitted signals stay visible with not emitted cells; wholly-unemitted signals stay hidden", async () => {
     const everywhere = enabling(withThroughput(), [...HARNESSES]);
-    expect(everywhere.hidden).toEqual([
+    // oh-my-pi emits provider.throughput -> partially emitted, NOT hidden
+    expect(everywhere.hidden).toEqual([]);
+    const counts = counting(
+      [{ harness: "oh-my-pi", t0: 10, u0: 10 }],
+      [{ harness: "codex-app-server", t0: 5, u0: 5 }],
+      everywhere,
+    );
+    expect(contributions(everywhere, counts)["provider.throughput"]).toEqual({
+      "oh-my-pi": { state: "rows", rows: 10, from: null },
+      "codex-app-server": { state: "not applicable", rows: 0, from: null },
+      codex_cli_rs: { state: "not applicable", rows: 0, from: null },
+      codex_exec: { state: "not applicable", rows: 0, from: null },
+      "claude-code": { state: "not applicable", rows: 0, from: null },
+    });
+    const throughputCells = Object.fromEntries(
+      coverageGrid(everywhere, counts)
+        .filter((row) => row["signal"] === "provider.throughput")
+        .map((row) => [row["harness"], row["state"]]),
+    );
+    expect(throughputCells).toEqual({
+      "oh-my-pi": "healthy",
+      "codex-app-server": "not emitted",
+      codex_cli_rs: "not emitted",
+      codex_exec: "not emitted",
+      "claude-code": "not applicable",
+    });
+
+    // When zero enabled harnesses emit it (all enabled are not emitted or not applicable), it stays hidden
+    const noEmitter = enabling(withThroughput(), [
+      "codex-app-server",
+      "codex_cli_rs",
+      "codex_exec",
+      "claude-code",
+    ]);
+    expect(noEmitter.hidden).toEqual([
       {
         signal: "provider.throughput",
         view: "models",
@@ -206,21 +242,14 @@ describe("coverage grid", () => {
         note: "no per-call duration",
       },
     ]);
-    const counts = counting([{ harness: "oh-my-pi", t0: 10, u0: 10 }], []);
-    expect(Object.keys(contributions(everywhere, counts))).not.toContain(
+    expect(Object.keys(contributions(noEmitter, counts))).not.toContain(
       "provider.throughput",
     );
     expect(
-      coverageGrid(everywhere, counts).some(
+      coverageGrid(noEmitter, counts).some(
         (row) => row["signal"] === "provider.throughput",
       ),
     ).toBe(false);
-
-    const noCodex = enabling(withThroughput(), ["oh-my-pi", "claude-code"]);
-    expect(noCodex.hidden).toEqual([]);
-    expect(contributions(noCodex, counts)["provider.throughput"]).toMatchObject(
-      { "oh-my-pi": { state: "rows", rows: 10 } },
-    );
   });
 
   test("route counts scan the 90 days before the window to date each route's first row", () => {
@@ -685,7 +714,8 @@ describe("pipeline calculations come from the server", () => {
     const grid = data["coverage"]!;
     const states = data["coverage_states"]!;
     expect(states.map((row) => row["state"])[0]).toBe("healthy");
-    expect(states).toHaveLength(9);
+    expect(states).toHaveLength(10);
+    expect(states.map((row) => row["state"])).toContain("not emitted");
     expect(states.reduce((sum, row) => sum + Number(row["cells"]), 0)).toBe(
       grid.length,
     );
@@ -840,6 +870,34 @@ describe("pipeline calculations come from the server", () => {
         ],
       ],
       [
+        "GROUP BY question_version, judge_model",
+        [
+          {
+            question_version: "rubric-v2.1",
+            judge_model: "gemini-2.5-flash",
+            first_seen: "2026-09-25 00:00:00",
+            last_seen: "2026-09-27 12:00:00",
+            prompts: 9,
+            decisions: 12,
+          },
+        ],
+      ],
+      [
+        "AS clean_rate",
+        [
+          {
+            harness: "claude-code",
+            rows: 500,
+            clean_rows: 498,
+            forbidden_keys: 1,
+            status_over_limit: 1,
+            home_paths: 0,
+            violations: 2,
+            clean_rate: 99.6,
+          },
+        ],
+      ],
+      [
         "FROM introspection.sidecar_judges",
         [
           {
@@ -981,6 +1039,23 @@ describe("pipeline calculations come from the server", () => {
 
     expect(data["jev_decisions"]).toHaveLength(1);
     expect(data["jev_judgments"]).toHaveLength(1);
+    expect(data["jev_rubric_versions"]).toEqual([
+      {
+        question_version: "rubric-v2.1",
+        judge_model: "gemini-2.5-flash",
+        first_seen: "2026-09-25 00:00:00",
+        last_seen: "2026-09-27 12:00:00",
+        prompts: 9,
+        decisions: 12,
+      },
+    ]);
+    expect(data["sanitization_by_harness"]).toHaveLength(1);
+    expect(data["sanitization_by_harness"]![0]).toMatchObject({
+      harness: "claude-code",
+      clean_rows: 498,
+      forbidden_keys: 1,
+      clean_rate: 99.6,
+    });
     expect(data["jev_failures"]).toEqual([
       {
         reason: "request_failed",
@@ -1205,12 +1280,40 @@ describe("pipeline calculations come from the server", () => {
     expect(sent[0]).toContain("WHERE ts >= {start:DateTime64(3, 'UTC')}");
     expect(sent[0]).toContain("/root([/[:space:];:,\"]|$)'");
 
-    // #56: JEV_DECISIONS exposes unlabelled_prompts and label_coverage_rate
+    // #56 & P2-4: JEV_DECISIONS exposes eligible_prompts, labelled_prompts, unlabelled_prompts, coverage_pct
     const { sql: allSql } = await run();
     expect(allSql).toContain("AS prompt_logs");
+    expect(allSql).toContain("AS eligible_prompts");
+    expect(allSql).toContain("AS labelled_prompts");
     expect(allSql).toContain("AS unlabelled_prompts");
     expect(allSql).toContain("AS label_coverage_rate");
+    expect(allSql).toContain("AS coverage_pct");
     expect(allSql).toContain("AS task_label_coverage_rate");
+
+    // P2-4: JEV_RUBRIC_VERSIONS returns version IDs, judge model, cutover timestamps, prompts, and decisions
+    expect(JEV_RUBRIC_VERSIONS).toContain("AS question_version");
+    expect(JEV_RUBRIC_VERSIONS).toContain("AS judge_model");
+    expect(JEV_RUBRIC_VERSIONS).toContain("AS first_seen");
+    expect(JEV_RUBRIC_VERSIONS).toContain("AS last_seen");
+    expect(JEV_RUBRIC_VERSIONS).toContain("AS prompts");
+    expect(JEV_RUBRIC_VERSIONS).toContain("AS decisions");
+    expect(JEV_RUBRIC_VERSIONS).toContain(
+      "GROUP BY question_version, judge_model",
+    );
+
+    // P2-7: SANITIZATION_BY_HARNESS reads only reader-safe facts tables (zero direct raw SigNoz access)
+    expect(SANITIZATION_BY_HARNESS).toContain("FROM introspection.spans");
+    expect(SANITIZATION_BY_HARNESS).toContain("FROM introspection.logs");
+    expect(SANITIZATION_BY_HARNESS).toContain("FROM introspection.hook_events");
+    expect(SANITIZATION_BY_HARNESS).toContain("AS clean_rows");
+    expect(SANITIZATION_BY_HARNESS).toContain("AS clean_rate");
+    expect(SANITIZATION_BY_HARNESS).toContain("AS forbidden_keys");
+    expect(SANITIZATION_BY_HARNESS).not.toContain(
+      "signoz_logs.distributed_logs_v2",
+    );
+    expect(SANITIZATION_BY_HARNESS).not.toContain(
+      "signoz_traces.distributed_signoz_index_v3",
+    );
 
     // Data QA #71, #73/#74, #77, #79: directional hook-OTel, usage-to-task parity, snapshot watermark
     expect(paritySql).toContain("AS hook_only_sessions");

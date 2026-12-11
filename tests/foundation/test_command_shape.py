@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
-from agent_introspection import command_shape
+from agent_introspection import command_shape, facts
 from tests.support.repo_paths import REPO_ROOT
 
 CASES = json.loads((REPO_ROOT / "tests/fixtures/command_shape.json").read_text())
@@ -172,3 +173,112 @@ def test_partial_check_entrypoints_are_not_classified_as_full_gate_runs(
     assert shape.verification_kinds == expected_kinds
     assert "full_gate_suite" not in shape.verification_kinds
     assert command_shape.is_substantive_verification(shape) is True
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_head", "expected_sub"),
+    [
+        # Command substitutions, nested substitutions, backticks, arrays, arithmetic
+        ("TMPDIR=$(mktemp -d /tmp/foo.XXXXXX) && rg -u pat src/", "rg", ""),
+        ("A=1 B=$(git rev-parse --show-toplevel) pytest -q", "pytest", ""),
+        ("VAR=$(dirname $(git rev-parse --git-dir)) git status", "git", "status"),
+        ("VAR=$(echo a && echo b); pytest -q", "pytest", ""),
+        ("OUT=$(curl -s 'https://a.com?x=1&y=2' | jq -r .id) && curl -s https://b.com", "curl", ""),
+        ("TMP=`mktemp -d /tmp/bar.XXXXXX` && rm -rf /tmp/bar", "rm", ""),
+        ("ARR=(foo -d bar) && uv run pytest -q", "pytest", ""),
+        ("N=$((1 + 2)) git diff", "git", "diff"),
+        # Quoted assignments & export
+        ('VAR="foo bar" pytest -q', "pytest", ""),
+        ("VAR='foo && bar' git status", "git", "status"),
+        ('VAR="$(mktemp -d /tmp/x)" && rm -rf "$VAR"', "rm", ""),
+        ("export ROOT=$(git rev-parse --show-toplevel) && uv run pytest", "pytest", ""),
+        # Quoted single-token command heads
+        ('"/usr/local/bin/pytest" -q', "pytest", ""),
+        ("'git' status", "git", "status"),
+        ('FOO=1 "curl" -s https://example.com', "curl", ""),
+        # Subshell / brace grouping
+        ("(cd /app && pytest -q)", "pytest", ""),
+        ("{ cd /app && git status; }", "git", "status"),
+        # Wrappers with flags and wrapper chains
+        ("timeout -k 5 30 pytest -q", "pytest", ""),
+        ("timeout -s TERM --preserve-status 10s git push", "git", "push"),
+        ("timeout --signal=KILL 5m uv run pytest", "pytest", ""),
+        ("nice -n 10 pytest -q", "pytest", ""),
+        ("nice -5 git status", "git", "status"),
+        ("nohup curl -s https://example.com", "curl", ""),
+        ("time -p pytest -q", "pytest", ""),
+        ("command git status", "git", "status"),
+        ("command -p git status", "git", "status"),
+        ("command -- rm -rf dist", "rm", ""),
+        ("command -v pytest", "command", ""),
+        ("builtin cd /tmp && pytest -q", "pytest", ""),
+        ("exec -c git status", "git", "status"),
+        ("exec -a mygit git status", "git", "status"),
+        ("env FOO=1 exec -a mygit git status", "git", "status"),
+        ("timeout 30 env FOO=1 nice -n 5 pytest -q", "pytest", ""),
+        ('cd /repo && bash -c "pytest -q"', "pytest", ""),
+        ('timeout 30 bash -c "rm -rf /tmp/foo"', "rm", ""),
+        ("env FOO=1 sh -c 'curl -s https://example.com'", "curl", ""),
+        ('nice -n 10 zsh -lc "git status"', "git", "status"),
+        ('VAR=$(mktemp -d) bash -c "git diff"', "git", "diff"),
+        ('bash -l -c "uv run pytest -q"', "pytest", ""),
+    ],
+)
+def test_command_shape_strips_assignments_and_unwraps_wrappers_cleanly(
+    command: str, expected_head: str, expected_sub: str
+) -> None:
+    shape = command_shape.command_shape(command)
+    assert (shape.head, shape.sub) == (expected_head, expected_sub), command
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        "VAR=$(mktemp -d /tmp/foo.XXXXXX)",
+        "VAR=$(mktemp -d /tmp/truncated",
+        'VAR="unclosed -d /tmp/foo',
+        "-d /tmp/foo",
+        "-f /tmp/bar",
+        "-u user:pass",
+        "_",
+        '""',
+        "...)",
+        ")",
+        "foo)",
+    ],
+)
+def test_command_shape_never_emits_flags_placeholders_or_subshell_fragments(
+    malformed: str,
+) -> None:
+    shape = command_shape.command_shape(malformed)
+    assert shape.head == "", f"unexpected head {shape.head!r} for {malformed!r}"
+
+
+def test_command_shape_command_v_is_not_classified_as_verification() -> None:
+    shape = command_shape.command_shape("command -v pytest")
+    assert shape.head == "command"
+    assert shape.verification_kinds == ()
+    assert shape.gate_run == 0
+
+
+def test_command_shape_sql_renders_cleanly_with_re2_compatible_patterns() -> None:
+    rendered = facts.command_shape_sql()
+    assert not re.search(r"\{[a-z_]+\}", rendered)
+    parts = command_shape.sql_parts()
+    for key in (
+        "shell_c_dbl",
+        "shell_c_sgl",
+        "quoted_head",
+        "arith_sub",
+        "cmd_sub",
+        "cmd_sub_unclosed",
+        "backtick_sub",
+        "array_assign",
+        "group_open",
+        "group_close",
+        "valid_head",
+    ):
+        assert parts.get(key), key
+        pat = parts[key].strip("'")
+        assert not re.search(r"\(\?[=!<]", pat), f"non-RE2 lookaround in {key}"
+        assert not re.search(r"\\[1-9]", pat), f"non-RE2 backref in {key}"

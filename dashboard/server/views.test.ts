@@ -7,6 +7,7 @@ import {
   VERIFY_DEPTHS,
 } from "../src/contracts";
 import {
+  applyAe19ToViewData,
   BUCKET_CLASS_FILTER,
   BUCKET_FILTER,
   buildOverviewVerdict,
@@ -18,8 +19,10 @@ import {
   overviewThemeHealthQuery,
   overviewTrendsQuery,
   probeExecError,
+  safetyQueries,
   SESSION_PREDATES_SNAPSHOT_QUERY,
   SESSION_QUERIES,
+  SESSION_SAFETY_PAGE_QUERIES,
   SESSION_SIGNALS_PAGE_QUERIES,
   themeTrendQuery,
   VIEW_QUERIES,
@@ -81,11 +84,13 @@ describe("Facts v2 9-view queries", () => {
       [...ANALYTICAL_VIEWS].toSorted(),
     );
     expect(Object.keys(VIEW_QUERIES.overview).toSorted()).toEqual([
+      "by_harness",
       "cost_by_work_type",
       "cost_drag",
       "cost_drivers",
       "daily",
       "project_profiles",
+      "scope_totals",
       "theme_health",
       "theme_pockets",
       "tier_summary",
@@ -93,12 +98,14 @@ describe("Facts v2 9-view queries", () => {
     ]);
     expect(Object.keys(VIEW_QUERIES.verification).toSorted()).toEqual([
       "abandoned_tasks",
+      "by_project",
       "bypass_calls",
       "daily",
       "decisions",
       "hook_executions",
       "kpi",
       "policy_denials",
+      "scope_totals",
       "trend",
       "vcs_diff",
       "verification_kinds",
@@ -109,6 +116,7 @@ describe("Facts v2 9-view queries", () => {
       "daily",
       "kpi",
       "loads_by_kind",
+      "scope_totals",
       "top_targets",
       "trend",
     ]);
@@ -121,6 +129,7 @@ describe("Facts v2 9-view queries", () => {
       "kpi",
       "mcp_connections",
       "repeated_calls",
+      "scope_totals",
       "signatures",
       "trend",
     ]);
@@ -149,6 +158,7 @@ describe("Facts v2 9-view queries", () => {
       "handoff_and_specificity",
       "kpi",
       "regimes",
+      "scope_totals",
       "tasks",
       "trend",
     ]);
@@ -198,8 +208,9 @@ describe("Facts v2 9-view queries", () => {
     for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
       for (const [key, sql] of Object.entries(queries)) {
         if (
-          view === "models" &&
-          (key === "probe_summary" || key === "provider_retries")
+          key === "scope_totals" ||
+          (view === "models" &&
+            (key === "probe_summary" || key === "provider_retries"))
         )
           continue;
         expect(sql).toContain("{project_bucket:String}");
@@ -1054,6 +1065,153 @@ describe("AE-19 verdict builders", () => {
     // PR #60 review: retain prior-only work types so priorTotalVal stays unshrunk
     expect(VIEW_QUERIES.overview["cost_by_work_type"]).toContain(
       "HAVING tasks > 0 OR prior_tasks > 0",
+    );
+  });
+
+  test("Wave 2C: scope_totals, overview.by_harness, verification cost/projects, and session host_name", () => {
+    for (const viewId of [
+      "overview",
+      "verification",
+      "instruction",
+      "friction",
+      "tools",
+    ] as const) {
+      const sql = VIEW_QUERIES[viewId]["scope_totals"]!;
+      expect(sql).toContain("unfiltered_tasks");
+      expect(sql).toContain("unfiltered_tool_calls");
+      expect(sql).toContain("unfiltered_edited_source_tasks");
+      expect(sql).toContain("unfiltered_labelled_tasks");
+      expect(sql).toContain(
+        "r.harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
+      );
+      expect(sql).not.toContain("{harness:String}");
+      expect(sql).not.toContain("{project_bucket:String}");
+      expect(sql).not.toContain("{bucket_class:String}");
+    }
+
+    const propagated = applyAe19ToViewData(
+      "tools",
+      {
+        trend: [{ trend_state: "persistent_flat", tasks: 100 }],
+        scope_totals: [
+          {
+            unfiltered_tasks: 500,
+            unfiltered_tool_calls: 9000,
+            unfiltered_edited_source_tasks: 120,
+            unfiltered_labelled_tasks: 80,
+          },
+        ],
+      },
+      "calendar",
+      "2026-12-10T00:00:00.000Z",
+    );
+    expect(propagated["trend"]?.[0]?.["unfiltered_tool_calls"]).toBe(9000);
+    expect(propagated["trend"]?.[0]?.["unfiltered_tasks"]).toBe(500);
+
+    const byHarness = VIEW_QUERIES.overview["by_harness"]!;
+    for (const col of [
+      "AS harness",
+      "AS tasks",
+      "AS tool_calls",
+      "AS explicit_outcome_calls",
+      "AS failed_tool_calls",
+      "AS failure_rate",
+      "AS edited_source_tasks",
+      "AS verified_tasks",
+      "AS verify_rate",
+      "AS abandoned_red_verify_tasks",
+      "AS assistant_correction_tasks",
+      "AS assistant_correction_den",
+      "AS assistant_correction_rate",
+      "AS ignored_instruction_tasks",
+      "AS corrected_next_den",
+      "AS ignored_instruction_rate",
+      "AS cache_cliff_tasks",
+      "AS cache_cliff_rate",
+      "AS total_tokens",
+      "AS tokens_per_task",
+    ]) {
+      expect(byHarness).toContain(col);
+    }
+    expect(byHarness).toContain("GROUP BY r.harness");
+    expect(byHarness).not.toContain("{harness:String}");
+
+    for (const mode of ["calendar", "active"] as const) {
+      const drivers = overviewQueries(mode)["cost_drivers"]!;
+      expect(drivers).toContain("AS verify_tasks");
+      expect(drivers).toContain("AS verify_tokens");
+      expect(drivers).toContain("AS verify_seconds");
+      expect(drivers).toContain("AS prior_verify_seconds");
+    }
+
+    expect(VIEW_QUERIES.verification["kpi"]).toContain("AS duration_seconds");
+    expect(VIEW_QUERIES.verification["verification_kinds"]).toContain(
+      "AS total_duration_s",
+    );
+    const byProject = VIEW_QUERIES.verification["by_project"]!;
+    for (const col of [
+      "AS project_bucket",
+      "AS bucket_class",
+      "AS tasks",
+      "AS edited_source_tasks",
+      "AS verified_tasks",
+      "AS verify_rate",
+      "AS abandoned_red_verify",
+      "AS gate_bypasses",
+      "AS policy_blocked_calls",
+      "AS verify_calls",
+      "AS verify_duration_s",
+    ]) {
+      expect(byProject).toContain(col);
+    }
+
+    expect(SESSION_QUERIES["head_counts"]).toContain("AS host_name");
+    expect(SESSION_QUERIES["head_counts"]).not.toMatch(
+      /introspection\.(spans|logs)\b/,
+    );
+  });
+
+  test("Wave 2D: safetyQueries supports task-type volume normalization, rule_id attribution, window_mode=active, hygiene=interactive, and scope_totals", () => {
+    const defaultSafety = safetyQueries("calendar", false, "all");
+    expect(defaultSafety["scope_totals"]).toContain("AS unfiltered_tool_calls");
+    expect(defaultSafety["scope_totals"]).toContain("AS unfiltered_tasks");
+    expect(defaultSafety["by_task_type"]).toContain("AS total_sessions");
+    expect(defaultSafety["by_task_type"]).toContain("AS total_calls");
+    expect(defaultSafety["by_task_type"]).toContain(
+      "round(1000.0 * e.total_events / nullIf(coalesce(d.total_calls, 0), 0), 2) AS rate_per_1k_calls",
+    );
+    expect(defaultSafety["by_tool"]).toContain("AS top_rule_id");
+    expect(defaultSafety["by_tool"]).toContain(
+      "arraySlice(arrayDistinct(groupArrayIf(toString(rule_id), rule_id != '')), 1, 3) AS rule_ids",
+    );
+    expect(defaultSafety["summary"]).not.toContain("is_clean_interactive");
+    expect(defaultSafety["summary"]).not.toContain("active_days_ranked");
+    expect(defaultSafety["by_kind"]).not.toContain("active_days_ranked");
+
+    const activeInteractive = safetyQueries("active", true, "interactive");
+    expect(activeInteractive["summary"]).toContain("active_days_ranked AS (");
+    expect(activeInteractive["summary"]).toContain(
+      "r.is_clean_interactive = 1",
+    );
+    expect(activeInteractive["summary"]).toContain(
+      "r_hyg.is_clean_interactive = 1",
+    );
+    expect(activeInteractive["by_kind"]).toContain("active_days_ranked AS (");
+    expect(activeInteractive["by_kind"]).toContain(
+      "r_hyg.is_clean_interactive = 1",
+    );
+    expect(activeInteractive["daily"]).toContain("r.is_clean_interactive = 1");
+    expect(activeInteractive["by_task_type"]).toContain(
+      "is_clean_interactive = 1",
+    );
+    expect(activeInteractive["by_tool"]).toContain(
+      "r_hyg.is_clean_interactive = 1",
+    );
+    expect(activeInteractive["sessions"]).toContain("is_clean_interactive = 1");
+
+    expect(SESSION_QUERIES["safety"]).toContain("toString(rule_id) AS rule_id");
+    expect(SESSION_SAFETY_PAGE_QUERIES.rows).toContain(
+      "toString(rule_id) AS rule_id",
     );
   });
 });
