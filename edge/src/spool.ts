@@ -610,7 +610,8 @@ function enrichDirectAgySpan(
     typeof previewVal?.["stringValue"] === "string"
       ? previewVal["stringValue"]
       : "";
-  if (preview) {
+  const hasPrecomputed = attrs.some((kv) => kv["key"] === "agy.command.head");
+  if (preview && !hasPrecomputed) {
     const shape = commandShape(preview);
     if (shape.head) {
       upsertOtlpJsonAttr(attrs, "agy.command.head", {

@@ -1543,4 +1543,123 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("preserves full-command metadata for >1000-char commands in direct_otlp Codex proxy and AGY spool", async () => {
+    const signoz = await startMockSigNoz();
+    const directDir = makeTempDir();
+    const directCfg = makeEdgeConfig(directDir, signoz.url, {
+      mode: "direct_otlp",
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: signoz.url,
+        producers: ["codex"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${directDir}/edge.sock`,
+      },
+    });
+    const directProxy = await startEdgeProxy(directCfg);
+    const manyFiles = Array.from(
+      { length: 45 },
+      (_, i) => `src/module_${i}/long_filename_${i}.ts`,
+    ).join(" ");
+    const longCmd = `git add ${manyFiles} && git commit --no-verify -m "skip hook"`;
+    try {
+      const codexResp = await httpPost({
+        url: `${directProxy.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_cli_rs" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.tool_result" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "direct-long-codex" },
+                          },
+                          {
+                            key: "tool_name",
+                            value: { stringValue: "exec_command" },
+                          },
+                          {
+                            key: "arguments",
+                            value: {
+                              stringValue: JSON.stringify({ cmd: longCmd }),
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(codexResp.status).toBe(200);
+      const rawCodex = signoz.captured.at(-1)!.body;
+      const codexCaptured = (
+        rawCodex[0] === 0x1f && rawCodex[1] === 0x8b
+          ? gunzipSync(rawCodex)
+          : rawCodex
+      ).toString("utf8");
+      expect(codexCaptured).toContain('"x.command_sub"');
+      expect(codexCaptured).toContain('"commit"');
+      expect(codexCaptured).toContain('"x.gate_bypass"');
+      expect(codexCaptured).toContain('"1"');
+      expect(codexCaptured).not.toContain("x.command_preview");
+
+      processAgyHookEvent(
+        {
+          conversationId: "direct-long-agy",
+          cwd: "/Users/dev/Projects/app",
+          toolCall: {
+            id: "agy-long-1",
+            name: "run_command",
+            args: { CommandLine: longCmd },
+          },
+        },
+        directCfg,
+        { eventOverride: "PostToolUse", serviceVersion: "2.0.0" },
+      );
+      await flushSpool(directCfg);
+      const agyTraces = signoz.captured
+        .filter((r) => r.path === "/v1/traces")
+        .map((r) => {
+          const raw = r.body;
+          return (
+            raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw
+          ).toString("utf8");
+        })
+        .join("\n");
+      expect(agyTraces).toContain('"agy.command.sub"');
+      expect(agyTraces).toContain('"commit"');
+      expect(agyTraces).toContain('"agy.command.gate_bypass"');
+      expect(agyTraces).toContain('"boolValue":true');
+      expect(agyTraces).not.toContain("agy.command.preview");
+    } finally {
+      await directProxy.close();
+      await signoz.close();
+    }
+  });
 });

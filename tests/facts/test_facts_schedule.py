@@ -66,8 +66,12 @@ def test_sweeps_each_own_a_distinct_hour_offset_in_the_x9_class() -> None:
         "sweep_spans": "EVERY 1 HOUR OFFSET 9 MINUTE",
         "sweep_logs": "EVERY 1 HOUR OFFSET 19 MINUTE",
         "sweep_hook_events": "EVERY 1 HOUR OFFSET 29 MINUTE",
+        "sweep_canonical_events": "EVERY 1 HOUR OFFSET 39 MINUTE",
     }
     assert {_minute_class(s) for s in sweeps.values()} == {9}
+    canon_loaders = {x.name: x for x in facts.LOADERS if x.target == "canonical_events"}
+    assert "3 DAY" in canon_loaders["sweep_canonical_events"].window
+    assert "30 MINUTE" in canon_loaders["load_canonical_events"].window
 
 
 def _firing_minutes(schedule: str) -> set[int]:
