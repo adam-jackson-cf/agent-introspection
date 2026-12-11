@@ -43,6 +43,22 @@ const SECRET_COUNT_SERIES: Series[] = [
   },
 ];
 
+const FIXTURE_RATE_SERIES: Series[] = [
+  {
+    key: "fixture_warnings_per_1k_calls",
+    label: "Test-fixture warnings / 1k calls",
+    color: SAFETY_COLORS.fixtureWarning,
+  },
+];
+
+const FIXTURE_COUNT_SERIES: Series[] = [
+  {
+    key: "fixture_warnings",
+    label: "Test-fixture warnings",
+    color: SAFETY_COLORS.fixtureWarning,
+  },
+];
+
 const PII_RATE_SERIES: Series[] = [
   {
     key: "pii_per_1k_calls",
@@ -112,9 +128,9 @@ const SENSITIVE_COUNT_SERIES: Series[] = [
 const EXPOSURES_GUIDE = (
   <ul className="popover-bullets">
     <li>
-      <strong>Separated scales:</strong> Secret exposures and PII / email use
-      independent tracks so high-volume email matches never flatten credential
-      spikes.
+      <strong>Separated scales &amp; tiers:</strong> Genuine secret compromises,
+      test-fixture warnings, and PII / email use independent tracks so test
+      canaries or email volume never hide genuine credential leaks.
     </li>
     <li>
       <strong>Volume context:</strong> Toggle between normalized rates (per 1k
@@ -196,6 +212,7 @@ function calcScaledRate(
 function enrichDailyRow(row: Row): Row {
   const calls = Math.max(0, num(row["tool_calls"]));
   const sec = Math.max(0, num(row["secret_exposures"]));
+  const fix = Math.max(0, num(row["fixture_warnings"]));
   const pii = Math.max(0, num(row["pii_exposures"]));
   const ref = Math.max(0, num(row["tool_refusals"]));
   const sens = Math.max(0, num(row["sensitive_access"]));
@@ -215,6 +232,14 @@ function enrichDailyRow(row: Row): Row {
       1000,
     ),
     secret_per_1k_calls_n: calls,
+    fixture_warnings: fix,
+    fixture_warnings_per_1k_calls: calcScaledRate(
+      maybe(row["fixture_warnings_per_1k_calls"]),
+      fix,
+      calls,
+      1000,
+    ),
+    fixture_warnings_per_1k_calls_n: calls,
     pii_per_1k_calls: calcScaledRate(
       maybe(row["pii_per_1k_calls"]),
       pii,
@@ -469,10 +494,12 @@ function ExposureReadout({
   }
   const day = fmtShortIsoDay(String(syncRow["day"] ?? ""));
   const sec = num(syncRow["secret_exposures"]);
+  const fix = num(syncRow["fixture_warnings"]);
   const pii = num(syncRow["pii_exposures"]);
   const calls = num(syncRow["tool_calls"]);
   const tasks = num(syncRow["tasks"]);
   const secRate = maybe(syncRow["secret_per_1k_calls"]);
+  const fixRate = maybe(syncRow["fixture_warnings_per_1k_calls"]);
   const piiRate = maybe(syncRow["pii_per_1k_calls"]);
   return (
     <span className="pm-readout-live">
@@ -482,6 +509,13 @@ function ExposureReadout({
         Secrets {fmtCount(sec)}
         {mode === "rate" && secRate !== null
           ? ` (${fmtPer1k(secRate)}/1k)`
+          : ""}
+      </span>
+      <span className="pm-sep">·</span>
+      <span>
+        Fixtures {fmtCount(fix)}
+        {mode === "rate" && fixRate !== null
+          ? ` (${fmtPer1k(fixRate)}/1k)`
           : ""}
       </span>
       <span className="pm-sep">·</span>
@@ -580,6 +614,12 @@ function buildKindColumns(totalCalls: number): Column[] {
       label: "Events",
       numeric: true,
       render: (row) => fmtCount(num(row["events"])),
+    },
+    {
+      key: "fixture_warnings",
+      label: "Fixture warnings",
+      numeric: true,
+      render: (row) => fmtCount(num(row["fixture_warnings"])),
     },
     {
       key: "rate_per_1k",
@@ -725,13 +765,34 @@ function ExposuresPanel({
             unit: "per1k",
             minCeiling: 2,
             swatch: SAFETY_COLORS.secret,
-            rateTitle: "Secret exposures (per 1k tool calls)",
-            countTitle: "Secret exposures (daily count)",
+            rateTitle: "Genuine secret exposures (per 1k tool calls)",
+            countTitle: "Genuine secret exposures (daily count)",
             totalCalls,
             priorCount: num(summary["prior_42d_secrets"]),
             priorCalls,
             syncDay,
             onHoverDay,
+          })}
+        />
+        <DailyChart
+          {...metricTrackProps({
+            rows,
+            mode,
+            rateSeries: FIXTURE_RATE_SERIES,
+            countSeries: FIXTURE_COUNT_SERIES,
+            rateKey: "fixture_warnings_per_1k_calls",
+            countKey: "fixture_warnings",
+            unit: "per1k",
+            minCeiling: 2,
+            swatch: SAFETY_COLORS.fixtureWarning,
+            rateTitle: "Test-fixture warnings (per 1k tool calls)",
+            countTitle: "Test-fixture warnings (daily count)",
+            totalCalls,
+            priorCount: num(summary["prior_42d_fixture_warnings"]),
+            priorCalls,
+            syncDay,
+            onHoverDay,
+            polarityHint: "Spike watch ↓",
           })}
         />
         <DailyChart

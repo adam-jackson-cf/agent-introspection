@@ -208,6 +208,61 @@
   white-space: nowrap;
 }
 
+.safety-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--rounded-sm);
+  font-size: var(--type-caption-size);
+  font-weight: 600;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.safety-tier-badge-fixture {
+  border: 1px solid
+    color-mix(in srgb, var(--color-cat-4) 45%, var(--color-rule));
+  background: color-mix(in srgb, var(--color-cat-4) 12%, var(--color-paper));
+  color: var(--color-cat-4);
+}
+
+.safety-tier-badge-compromise {
+  border: 1px solid
+    color-mix(in srgb, var(--color-theme-safety) 40%, var(--color-rule));
+  background: color-mix(
+    in srgb,
+    var(--color-theme-safety) 9%,
+    var(--color-paper)
+  );
+  color: var(--color-theme-safety);
+}
+
+.highlights-strip-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.safety-card-fixture {
+  border-top: 2px solid var(--color-cat-4);
+}
+
+@media (max-width: 1360px) {
+  .highlights-strip-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1180px) {
+  .highlights-strip-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .highlights-strip-5 {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Prevent horizontal clipping on Card 3 Breakdown and compact Flagged Sessions at 1024px */
 .safety-highlights .highlight-dl-row {
   gap: 8px;

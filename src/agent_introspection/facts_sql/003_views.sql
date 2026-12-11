@@ -2574,6 +2574,7 @@ WITH
             toLowCardinality(argMax(surface, rank_weight)) AS surface,
             toLowCardinality(argMax(tool_name, rank_weight)) AS tool_name,
             toLowCardinality(argMax(command_head, rank_weight)) AS command_head,
+            toLowCardinality(argMax(command_sub, rank_weight)) AS command_sub,
             toLowCardinality(argMax(detail, rank_weight)) AS detail,
             argMax(snippet, tuple(toUInt8(snippet != ''), rank_weight)) AS snippet,
             argMax(targets, tuple(toUInt8(notEmpty(targets)), rank_weight)) AS targets
@@ -2586,15 +2587,19 @@ WITH
                     nullIf(attrs_string['session.id'], ''),
                     attrs_string['gen_ai.conversation.id']
                 ) AS session_id,
-                if(
+                if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr') AS surface,
+                multiIf(
                     event_name = 'codex.tool_result' AND attrs_string['call_id'] != '',
                     concat('codex_call:', attrs_string['call_id']),
+                    event_name = 'codex.tool_result'
+                        AND attrs_string['tool_name'] IN ('exec', 'exec_command', 'apply_patch'),
+                    concat('codex_sec:', toString(toStartOfSecond(ts)), ':', surface),
                     concat('log:', log_id)
                 ) AS dedup_key,
-                if(attrs_string['tool_name'] = 'exec_command', toUInt8(2), toUInt8(1)) AS rank_weight,
-                if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr') AS surface,
+                if(attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
                 attrs_string['tool_name'] AS tool_name,
                 attrs_string['x.command_head'] AS command_head,
+                attrs_string['x.command_sub'] AS command_sub,
                 toString(event_name) AS detail,
                 attrs_string['x.exposure_snippet'] AS snippet,
                 if(
@@ -2610,6 +2615,49 @@ WITH
         WHERE kind != ''
         GROUP BY harness, session_id, dedup_key, kind
     ),
+    span_exposures AS (
+        SELECT
+            min(toDateTime64(ts, 3, 'UTC')) AS ts,
+            toLowCardinality(toString(harness)) AS harness,
+            session_id,
+            toLowCardinality(if(kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
+            toLowCardinality(kind) AS kind,
+            toLowCardinality(any(surface)) AS surface,
+            toLowCardinality(any(tool_name)) AS tool_name,
+            toLowCardinality(any(command_head)) AS command_head,
+            toLowCardinality(any(command_sub)) AS command_sub,
+            toLowCardinality(any(detail)) AS detail,
+            argMax(snippet, toUInt8(snippet != '')) AS snippet,
+            argMax(targets, toUInt8(notEmpty(targets))) AS targets
+        FROM (
+            SELECT
+                ts,
+                harness,
+                span_id,
+                coalesce(
+                    nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                    nullIf(attrs_string['session.id'], ''),
+                    attrs_string['conversation.id']
+                ) AS session_id,
+                if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'error_output') AS surface,
+                attrs_string['gen_ai.tool.name'] AS tool_name,
+                attrs_string['agy.command.head'] AS command_head,
+                attrs_string['agy.command.sub'] AS command_sub,
+                name AS detail,
+                attrs_string['x.exposure_snippet'] AS snippet,
+                if(
+                    attrs_string['agy.tool.targets'] != '',
+                    JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)'),
+                    CAST([], 'Array(String)')
+                ) AS targets,
+                trimBoth(raw_kind, '"') AS kind
+            FROM introspection.spans FINAL
+            ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
+            WHERE attrs_string['x.exposure_kinds'] != ''
+        )
+        WHERE kind != ''
+        GROUP BY harness, session_id, span_id, kind
+    ),
     hook_exposures AS (
         SELECT
             toDateTime64(occurred_at, 3, 'UTC') AS ts,
@@ -2620,6 +2668,7 @@ WITH
             toLowCardinality(if(attrs_string['exposure_surface'] != '', attrs_string['exposure_surface'], 'tool_arguments')) AS surface,
             toLowCardinality(attrs_string['tool_name']) AS tool_name,
             toLowCardinality(attrs_string['command_head']) AS command_head,
+            toLowCardinality(attrs_string['command_sub']) AS command_sub,
             toLowCardinality(toString(event_type)) AS detail,
             attrs_string['exposure_snippet'] AS snippet,
             if(
@@ -2657,6 +2706,7 @@ WITH
             toLowCardinality(if(u.signal = 'sandbox_outcome', 'sandbox', 'approval')) AS surface,
             toLowCardinality(toString(u.tool)) AS tool_name,
             toLowCardinality('') AS command_head,
+            toLowCardinality('') AS command_sub,
             toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail,
             '' AS snippet,
             CAST([], 'Array(String)') AS targets
@@ -2679,6 +2729,7 @@ WITH
             toLowCardinality('tool_call') AS surface,
             toLowCardinality(toString(tool)) AS tool_name,
             toLowCardinality(toString(command_head)) AS command_head,
+            toLowCardinality(toString(command_sub)) AS command_sub,
             toLowCardinality(toString(action_kind)) AS detail,
             '' AS snippet,
             targets AS targets,
@@ -2697,6 +2748,7 @@ WITH
             toLowCardinality('tool_call') AS surface,
             toLowCardinality(argMax(toString(tool), rank_weight)) AS tool_name,
             toLowCardinality(argMax(toString(command_head), rank_weight)) AS command_head,
+            toLowCardinality(argMax(toString(command_sub), rank_weight)) AS command_sub,
             toLowCardinality(argMax(toString(action_kind), rank_weight)) AS detail,
             '' AS snippet,
             argMax(targets, tuple(toUInt8(notEmpty(targets)), rank_weight)) AS targets,
@@ -2707,16 +2759,20 @@ WITH
                 ts,
                 harness,
                 if(root_session_id != '', root_session_id, session_id) AS eff_session_id,
-                if(
+                multiIf(
                     harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs') AND call_id != '',
                     concat('codex_call:', call_id),
+                    harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                        AND toString(tool) IN ('exec', 'exec_command', 'apply_patch'),
+                    concat('codex_sec:', toString(toStartOfSecond(ts))),
                     concat('row:', toString(ts), ':', toString(tool), ':', toString(arguments_hash))
                 ) AS dedup_key,
-                if(toString(tool) = 'exec_command', toUInt8(2), toUInt8(1)) AS rank_weight,
+                if(toString(tool) IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
                 project_bucket,
                 bucket_class,
                 tool,
                 command_head,
+                command_sub,
                 action_kind,
                 targets,
                 arrayFilter(
@@ -2740,7 +2796,7 @@ WITH
                             ''
                         ),
                         if(
-                            lowerUTF8(toString(command_head)) NOT IN ('gitleaks', 'detect-secrets', 'trufflehog')
+                            lowerUTF8(toString(command_head)) NOT IN ('gitleaks', 'detect-secrets', 'detect_secrets', 'trufflehog')
                             AND arrayExists(
                                 t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
                                 targets
@@ -2766,6 +2822,8 @@ WITH
     all_safety AS (
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM log_exposures
         UNION ALL
+        SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM span_exposures
+        UNION ALL
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM hook_exposures
         UNION ALL
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM signal_refusals
@@ -2773,28 +2831,326 @@ WITH
         SELECT * FROM policy_refusals
         UNION ALL
         SELECT * FROM sensitive_tool_access
+    ),
+    attributed AS (
+        SELECT
+            e.ts AS ts,
+            e.harness AS harness,
+            e.session_id AS session_id,
+            e.event_family AS event_family,
+            e.kind AS kind,
+            e.surface AS surface,
+            e.tool_name AS tool_name,
+            e.command_head AS command_head,
+            e.command_sub AS command_sub,
+            e.detail AS detail,
+            e.snippet AS snippet,
+            e.targets AS targets,
+            toLowCardinality(multiIf(
+                e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
+                sb.project_bucket != '', toString(sb.project_bucket),
+                'unattributed'
+            )) AS project_bucket,
+            toLowCardinality(multiIf(
+                e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_bucket_class),
+                sb.project_bucket != '', toString(sb.bucket_class),
+                'unattributed'
+            )) AS bucket_class
+        FROM all_safety AS e
+        LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.session_id
     )
 SELECT
-    e.ts AS ts,
-    e.harness AS harness,
-    e.session_id AS session_id,
-    e.event_family AS event_family,
-    e.kind AS kind,
-    e.surface AS surface,
-    e.tool_name AS tool_name,
-    e.command_head AS command_head,
-    e.detail AS detail,
-    e.snippet AS snippet,
-    e.targets AS targets,
-    toLowCardinality(multiIf(
-        e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
-        sb.project_bucket != '', toString(sb.project_bucket),
-        'unattributed'
-    )) AS project_bucket,
-    toLowCardinality(multiIf(
-        e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_bucket_class),
-        sb.project_bucket != '', toString(sb.bucket_class),
-        'unattributed'
-    )) AS bucket_class
-FROM all_safety AS e
-LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.session_id;
+    ts,
+    harness,
+    session_id,
+    event_family,
+    kind,
+    surface,
+    tool_name,
+    command_head,
+    detail,
+    snippet,
+    targets,
+    project_bucket,
+    bucket_class,
+    toLowCardinality(if(
+        arrayExists(
+            t -> match(t, '(?i)(?:^|[/\\\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\\\]|$)')
+                OR match(t, '(?i)(?:^|[/\\\\])(?:test_[^/\\\\]+\\.[^/\\\\]+|[^/\\\\]+(?:_test|\\.test|\\.spec|_spec)\\.[^/\\\\]+|conftest\\.py|[^/\\\\]*(?:fixture|canary|mock)[^/\\\\]*)$')
+                OR match(t, '(?:^|[/\\\\])[^/\\\\]*(?:Tests?|Spec)\\.[^/\\\\]+$'),
+            targets
+        )
+        OR bucket_class = 'eval_sandbox'
+        OR startsWith(toString(project_bucket), 'eval:')
+        OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
+        OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
+        OR match(snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)'),
+        'test_fixture_warning',
+        'compromise'
+    )) AS exposure_tier
+FROM attributed;
+
+CREATE OR REPLACE VIEW introspection.pipeline_raw_freshness
+DEFINER = CURRENT_USER
+SQL SECURITY DEFINER
+AS
+SELECT
+    toLowCardinality('spans') AS source,
+    toLowCardinality(serviceName) AS harness,
+    max(timestamp) AS latest
+FROM signoz_traces.distributed_signoz_index_v3
+WHERE timestamp > now() - INTERVAL 1 DAY
+    AND timestamp < now() - INTERVAL 1 MINUTE
+    AND serviceName IN ({services})
+    AND (
+        serviceName NOT LIKE 'codex%'
+        OR name IN (
+            'session_task.turn', 'session_task.run', 'run_sampling_request',
+            'try_run_sampling_request', 'receiving_stream',
+            'turn/start', 'turn/interrupt', 'turn/steer'
+        )
+        OR (name = 'handle_responses' AND mapContains(attributes_number, 'gen_ai.usage.input_tokens'))
+    )
+GROUP BY harness
+UNION ALL
+SELECT
+    toLowCardinality('logs') AS source,
+    toLowCardinality({canonical_log_service}) AS harness,
+    fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC') AS latest
+FROM signoz_logs.distributed_logs_v2
+WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 1 DAY)) * 1000000000
+    AND observed_timestamp < toUInt64(toUnixTimestamp(now() - INTERVAL 1 MINUTE)) * 1000000000
+    AND {canonical_log_service} IN ({services})
+    AND attributes_string['event.name'] IN (
+        'codex.sse_event', 'codex.tool_result', 'codex.tool_decision',
+        'codex.sandbox_outcome', 'codex.agent_communication', 'codex.user_prompt',
+        'codex.skill_invocation', 'codex.turn_ttft', 'codex.startup_phase',
+        'api_request', 'tool_result', 'tool_decision',
+        'api_error', 'api_retries_exhausted', 'user_prompt', 'compaction',
+        'skill_activated', 'plugin_loaded',
+        'hook_execution_start', 'hook_execution_complete', 'hook_registered',
+        'mcp_server_connection', 'internal_error',
+        'omp.user_prompt', 'agy.user_prompt'
+    )
+GROUP BY harness
+UNION ALL
+SELECT
+    toLowCardinality('hooks') AS source,
+    toLowCardinality('agent-introspection') AS harness,
+    fromUnixTimestamp64Nano(toInt64(max(timestamp)), 'UTC') AS latest
+FROM signoz_logs.distributed_logs_v2
+WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 1 DAY)) * 1000000000
+    AND observed_timestamp < toUInt64(toUnixTimestamp(now() - INTERVAL 1 MINUTE)) * 1000000000
+    AND resources_string['service.name'] = 'agent-introspection'
+    AND attributes_string['event.name'] = 'agent_introspection.hook_event'
+    AND JSONExtractString(body, 'schema') = 'agent-introspection.hook-event/1'
+HAVING count() > 0;
+
+CREATE OR REPLACE VIEW introspection.pipeline_raw_parity
+DEFINER = CURRENT_USER
+SQL SECURITY DEFINER
+AS
+SELECT
+    fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC') AS ts,
+    toLowCardinality({canonical_log_service}) AS harness,
+    toUInt64(count()) AS operations,
+    toFloat64(sum(if(mapContains(attributes_number, 'input_token_count'), attributes_number['input_token_count'], toFloat64OrZero(attributes_string['input_token_count'])))) AS input,
+    toFloat64(sum(if(mapContains(attributes_number, 'cached_token_count'), attributes_number['cached_token_count'], toFloat64OrZero(attributes_string['cached_token_count'])))) AS cached,
+    toFloat64(sum(if(mapContains(attributes_number, 'output_token_count'), attributes_number['output_token_count'], toFloat64OrZero(attributes_string['output_token_count'])))) AS output
+FROM signoz_logs.distributed_logs_v2
+WHERE {canonical_log_service} IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
+    AND attributes_string['event.name'] = 'codex.sse_event'
+    AND attributes_string['conversation.id'] != ''
+    AND attributes_string['model'] != ''
+    AND (mapContains(attributes_number, 'input_token_count') OR mapContains(attributes_string, 'input_token_count'))
+GROUP BY ts, harness
+UNION ALL
+SELECT
+    fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC') AS ts,
+    toLowCardinality('claude-code') AS harness,
+    toUInt64(count()) AS operations,
+    toFloat64(sum(attributes_number['input_tokens'] + attributes_number['cache_creation_tokens'] + attributes_number['cache_read_tokens'])) AS input,
+    toFloat64(sum(attributes_number['cache_read_tokens'])) AS cached,
+    toFloat64(sum(attributes_number['output_tokens'])) AS output
+FROM signoz_logs.distributed_logs_v2
+WHERE resource.`service.name`::String = 'claude-code'
+    AND attributes_string['event.name'] = 'api_request'
+    AND attributes_string['session.id'] != ''
+    AND attributes_string['model'] != ''
+GROUP BY ts
+UNION ALL
+SELECT
+    ts,
+    toLowCardinality('oh-my-pi') AS harness,
+    toUInt64(count()) AS operations,
+    toFloat64(sum(numbers['gen_ai.usage.input_tokens'])) AS input,
+    toFloat64(sum(if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0))) AS cached,
+    toFloat64(sum(numbers['gen_ai.usage.output_tokens'])) AS output
+FROM (
+    SELECT
+        timestamp AS ts,
+        spanID,
+        any(attributes_number) AS numbers
+    FROM signoz_traces.distributed_signoz_index_v3
+    WHERE serviceName = 'oh-my-pi'
+        AND attributes_string['gen_ai.operation.name'] = 'chat'
+        AND attributes_string['gen_ai.conversation.id'] != ''
+        AND attributes_string['gen_ai.request.model'] != ''
+        AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')
+        AND (attributes_number['gen_ai.usage.input_tokens'] > 0 OR attributes_number['gen_ai.usage.output_tokens'] > 0)
+    GROUP BY timestamp, spanID
+)
+GROUP BY ts
+UNION ALL
+SELECT
+    ts,
+    toLowCardinality('antigravity-cli') AS harness,
+    toUInt64(count()) AS operations,
+    toFloat64(sum(if(mapContains(numbers, 'agy.usage.uncached_input_tokens'), numbers['gen_ai.usage.input_tokens'], numbers['gen_ai.usage.input_tokens'] + if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0)))) AS input,
+    toFloat64(sum(if(mapContains(numbers, 'gen_ai.usage.cache_read.input_tokens'), numbers['gen_ai.usage.cache_read.input_tokens'], 0))) AS cached,
+    toFloat64(sum(numbers['gen_ai.usage.output_tokens'])) AS output
+FROM (
+    SELECT
+        timestamp AS ts,
+        spanID,
+        any(attributes_number) AS numbers
+    FROM signoz_traces.distributed_signoz_index_v3
+    WHERE serviceName = 'antigravity-cli'
+        AND attributes_string['gen_ai.operation.name'] = 'chat'
+        AND attributes_string['gen_ai.conversation.id'] != ''
+        AND (attributes_string['gen_ai.request.model'] != '' OR attributes_string['gen_ai.response.model'] != '')
+        AND mapContains(attributes_number, 'gen_ai.usage.input_tokens')
+        AND (attributes_number['gen_ai.usage.input_tokens'] > 0 OR attributes_number['gen_ai.usage.output_tokens'] > 0)
+    GROUP BY timestamp, spanID
+)
+GROUP BY ts;
+
+CREATE OR REPLACE VIEW introspection.pipeline_raw_sanitization
+DEFINER = CURRENT_USER
+SQL SECURITY DEFINER
+AS
+SELECT
+    toDateTime64(toStartOfMinute(fromUnixTimestamp64Nano(toInt64(timestamp), 'UTC')), 3, 'UTC') AS ts,
+    toUInt64(count()) AS rows,
+    toUInt64(countIf(hasAny(
+        JSONExtractKeys(body, 'attrs'),
+        [
+            'prompt', 'user_prompt', 'tool_input', 'tool_response', 'arguments', 'output',
+            'content', 'message', 'body', 'prompt_text', 'response', 'sessionFile',
+            'rolloutPath', 'cwd', 'email', 'extensionPath', 'err',
+            'access', 'refresh', 'access_token', 'refresh_token',
+            'id_token', 'authorization', 'api_key', 'secret', 'password'
+        ]
+    ))) AS forbidden_keys,
+    toUInt64(0) AS long_status,
+    toUInt64(countIf(
+        timestamp >= toUInt64(toUnixTimestamp(toDateTime('2026-10-13 00:00:00', 'UTC'))) * 1000000000
+        AND match(body, '/(Users|home)/[A-Za-z0-9._-]+|/root([/[:space:];:,"]|$)')
+    )) AS home_paths
+FROM signoz_logs.distributed_logs_v2
+WHERE (
+    resources_string['service.name'] = 'agent-introspection'
+    AND attributes_string['event.name'] = 'agent_introspection.hook_event'
+    AND JSONExtractString(body, 'schema') = 'agent-introspection.hook-event/1'
+) OR (
+    resources_string['service.name'] = 'agent-introspection'
+    AND attributes_string['event.name'] = 'agent_introspection.spool_status'
+    AND JSONExtractString(body, 'schema') = 'agent-introspection.spool-status/1'
+)
+GROUP BY ts;
+
+CREATE OR REPLACE VIEW introspection.pipeline_raw_spool
+DEFINER = CURRENT_USER
+SQL SECURITY DEFINER
+AS
+WITH
+    status_rows AS (
+        SELECT
+            host,
+            toString(reported) AS reported_at,
+            age_seconds,
+            toLowCardinality(if(age_seconds > 300, 'unknown', 'reporting')) AS state,
+            if(state = 'unknown', NULL, JSONExtract(latest, 'pending', 'Nullable(Int64)')) AS pending,
+            if(state = 'unknown', NULL, JSONExtract(latest, 'rejected', 'Nullable(Int64)')) AS rejected,
+            if(state = 'unknown', NULL, JSONExtract(latest, 'oldest_pending_seconds', 'Nullable(Int64)')) AS oldest_pending_seconds,
+            JSONExtractString(latest, 'last_error_class') AS last_error_class,
+            JSONExtractString(latest, 'cli_version') AS cli_version
+        FROM (
+            SELECT
+                resources_string['host.name'] AS host,
+                argMax(body, observed_timestamp) AS latest,
+                fromUnixTimestamp64Nano(toInt64(max(observed_timestamp)), 'UTC') AS reported,
+                dateDiff('second', reported, now()) AS age_seconds
+            FROM signoz_logs.distributed_logs_v2
+            WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 31 DAY)) * 1000000000
+                AND observed_timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 30 DAY)) * 1000000000
+                AND resources_string['service.name'] = 'agent-introspection'
+                AND attributes_string['event.name'] = 'agent_introspection.spool_status'
+                AND JSONExtractString(body, 'schema') = 'agent-introspection.spool-status/1'
+            GROUP BY host
+        )
+    ),
+    beats AS (
+        SELECT
+            host,
+            arrayMap(beat -> beat.2, arraySort(groupArray((produced_ns, sent_total)))) AS totals,
+            min(observed_ns) AS first_ns,
+            max(observed_ns) AS last_ns
+        FROM (
+            SELECT
+                resources_string['host.name'] AS host,
+                observed_timestamp AS observed_ns,
+                timestamp AS produced_ns,
+                JSONExtractInt(body, 'sent_total', 'hook-event') AS sent_total
+            FROM signoz_logs.distributed_logs_v2
+            WHERE timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 4 DAY)) * 1000000000
+                AND observed_timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 24 HOUR)) * 1000000000
+                AND observed_timestamp <= toUInt64(toUnixTimestamp(now() - INTERVAL 5 MINUTE)) * 1000000000
+                AND resources_string['service.name'] = 'agent-introspection'
+                AND attributes_string['event.name'] = 'agent_introspection.spool_status'
+                AND JSONExtractString(body, 'schema') = 'agent-introspection.spool-status/1'
+        )
+        GROUP BY host
+    ),
+    arrived_ids AS (
+        SELECT
+            resources_string['host.name'] AS host,
+            observed_timestamp AS observed_ns,
+            JSONExtractString(body, 'event_id') AS event_id
+        FROM signoz_logs.distributed_logs_v2
+        WHERE observed_timestamp > toUInt64(toUnixTimestamp(now() - INTERVAL 25 HOUR)) * 1000000000
+            AND resources_string['service.name'] = 'agent-introspection'
+            AND attributes_string['event.name'] = 'agent_introspection.hook_event'
+            AND JSONExtractString(body, 'schema') = 'agent-introspection.hook-event/1'
+    ),
+    loaded_ids AS (
+        SELECT DISTINCT event_id
+        FROM introspection.hook_events FINAL
+        WHERE event_id != '' AND event_id IN (SELECT event_id FROM arrived_ids WHERE event_id != '')
+    ),
+    delivery AS (
+        SELECT
+            b.host AS host,
+            toNullable(toInt64(arraySum(arrayMap((cur, prev) -> if(cur >= prev, cur - prev, cur), arrayPopFront(b.totals), arrayPopBack(b.totals))))) AS hooks_sent,
+            toNullable(toInt64(countIf(a.observed_ns > b.first_ns AND a.observed_ns <= b.last_ns))) AS hooks_received,
+            toNullable(toInt64(countIf(a.observed_ns > b.first_ns AND a.observed_ns <= b.last_ns AND a.event_id != '' AND l.event_id != ''))) AS hooks_loaded
+        FROM beats AS b
+        LEFT JOIN arrived_ids AS a ON a.host = b.host
+        LEFT JOIN loaded_ids AS l ON l.event_id = a.event_id
+        GROUP BY b.host, b.totals, b.first_ns, b.last_ns
+    )
+SELECT
+    s.host AS host,
+    s.reported_at AS reported_at,
+    s.age_seconds AS age_seconds,
+    s.state AS state,
+    s.pending AS pending,
+    s.rejected AS rejected,
+    s.oldest_pending_seconds AS oldest_pending_seconds,
+    s.last_error_class AS last_error_class,
+    s.cli_version AS cli_version,
+    d.hooks_sent AS hooks_sent,
+    d.hooks_received AS hooks_received,
+    d.hooks_loaded AS hooks_loaded
+FROM status_rows AS s
+LEFT JOIN delivery AS d ON d.host = s.host;

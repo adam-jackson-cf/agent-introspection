@@ -318,6 +318,8 @@ def _aggregate_rollups_by_day(
         "gate_bypass_tasks",
         "policy_blocked_calls",
         "env_failure_tasks",
+        "compromise_secret_exposures",
+        "compromise_sensitive_access",
     )
     float_fields = ("cost_usd", "subagent_cost_usd", "errored_cost_usd")
     by_day: dict[str, dict[str, float]] = {}
@@ -363,13 +365,54 @@ def _append_rollup_point(
     series[theme_id].append(point)
 
 
+def _merge_safety_daily_into_by_day(
+    by_day: dict[str, dict[str, float]],
+    safety_daily_rows: Sequence[Mapping[str, Any]],
+) -> None:
+    for row in safety_daily_rows:
+        day = str(row.get("date") or row.get("day") or "")[:10]
+        if len(day) != 10 or day not in by_day:
+            continue
+        acc = by_day[day]
+        acc["compromise_secret_exposures"] += max(
+            0.0, float(_sql.as_int(row.get("compromise_secret_exposures")))
+        )
+        acc["compromise_sensitive_access"] += max(
+            0.0, float(_sql.as_int(row.get("compromise_sensitive_access")))
+        )
+
+
+def _merge_safety_daily_into_by_bucket(
+    by_bucket: dict[str, dict[str, float]],
+    safety_daily_rows: Sequence[Mapping[str, Any]],
+    *,
+    start_iso: str,
+    end_iso: str,
+) -> None:
+    for row in safety_daily_rows:
+        day = str(row.get("date") or row.get("day") or "")[:10]
+        bname = str(row.get("project_bucket") or "").strip()
+        if len(day) != 10 or not (start_iso <= day <= end_iso) or bname not in by_bucket:
+            continue
+        acc = by_bucket[bname]
+        acc["compromise_secret_exposures"] = acc.get("compromise_secret_exposures", 0.0) + max(
+            0.0, float(_sql.as_int(row.get("compromise_secret_exposures")))
+        )
+        acc["compromise_sensitive_access"] = acc.get("compromise_sensitive_access", 0.0) + max(
+            0.0, float(_sql.as_int(row.get("compromise_sensitive_access")))
+        )
+
+
 def _daily_series_from_rollups(
     bucket_name: str,
     rollup_rows: Sequence[Mapping[str, Any]],
+    safety_daily_rows: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, list[dict[str, Any]]]:
     if not rollup_rows:
         return {}
     by_day = _aggregate_rollups_by_day(rollup_rows)
+    if safety_daily_rows:
+        _merge_safety_daily_into_by_day(by_day, safety_daily_rows)
     series: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for day, d in sorted(by_day.items()):
         tasks_n = round(d["tasks"])
@@ -383,6 +426,12 @@ def _daily_series_from_rollups(
             th07_den = d["corrected_next_den"]
         th07_tasks = round(th07_den)
         unattr_num = d["tasks"] if bucket_name == "unattributed" else 0.0
+        th13_num = (
+            d["policy_blocked_calls"]
+            + d["gate_bypasses"]
+            + d["compromise_secret_exposures"]
+            + d["compromise_sensitive_access"]
+        )
         specs: tuple[tuple[str, tuple[float, float, int, bool]], ...] = (
             ("TH-01", (d["abandoned_red_verify_tasks"], d["tasks"], tasks_n, False)),
             ("TH-02", (d["ignored_instruction_tasks"], d["corrected_next_den"], corr_den, False)),
@@ -395,10 +444,7 @@ def _daily_series_from_rollups(
             ("TH-10", (d["gate_bypass_tasks"], d["tasks"], tasks_n, False)),
             ("TH-11", (d["env_failure_tasks"], d["tasks"], tasks_n, False)),
             ("TH-12", (unattr_num, d["tasks"], tasks_n, False)),
-            (
-                "TH-13",
-                (d["policy_blocked_calls"] + d["gate_bypasses"], d["tool_calls"], tasks_n, False),
-            ),
+            ("TH-13", (th13_num, d["tool_calls"], tasks_n, False)),
         )
         for theme_id, point_spec in specs:
             _append_rollup_point(series, theme_id, day, point_spec)
@@ -560,7 +606,14 @@ def _portfolio_theme_pair(d: Mapping[str, float], theme_id: str) -> tuple[float,
             d["corrected_next_tasks"],
             round(d["corrected_next_tasks"]),
         ),
-        "TH-13": (d["policy_blocked_calls"] + d["gate_bypasses"], d["tool_calls"], tasks_n),
+        "TH-13": (
+            d["policy_blocked_calls"]
+            + d["gate_bypasses"]
+            + d.get("compromise_secret_exposures", 0.0)
+            + d.get("compromise_sensitive_access", 0.0),
+            d["tool_calls"],
+            tasks_n,
+        ),
     }
     return pairs[theme_id]
 
@@ -737,6 +790,7 @@ def _portfolio_theme_entry(
 def compute_portfolio_theme_health(  # noqa: PLR0913
     rollup_rows: Sequence[Mapping[str, Any]],
     *,
+    safety_daily_rows: Sequence[Mapping[str, Any]] = (),
     pocket_days: int = 14,
     window_mode: str = "calendar",
     recent_days: int = trends.DEFAULT_RECENT_DAYS,
@@ -744,13 +798,22 @@ def compute_portfolio_theme_health(  # noqa: PLR0913
     as_of: dt.date | None = None,
     min_pocket_den: int = _POCKET_MIN_DEN,
 ) -> list[dict[str, Any]]:
-    """Compute portfolio-wide TH-01..TH-12 health trends and Best/Worst project pockets."""
+    """Compute portfolio-wide TH-01..TH-13 health trends and Best/Worst project pockets."""
     end_day = as_of or dt.datetime.now(dt.UTC).date()
     by_day = _aggregate_rollups_by_day(rollup_rows)
+    if safety_daily_rows:
+        _merge_safety_daily_into_by_day(by_day, safety_daily_rows)
     pocket_start = (end_day - dt.timedelta(days=max(1, pocket_days) - 1)).isoformat()
     by_bucket = _aggregate_rollups_by_bucket(
         rollup_rows, start_iso=pocket_start, end_iso=end_day.isoformat()
     )
+    if safety_daily_rows:
+        _merge_safety_daily_into_by_bucket(
+            by_bucket,
+            safety_daily_rows,
+            start_iso=pocket_start,
+            end_iso=end_day.isoformat(),
+        )
     pocket_totals: dict[str, float] = defaultdict(float)
     for bname, vals in by_bucket.items():
         if bname == "unattributed":

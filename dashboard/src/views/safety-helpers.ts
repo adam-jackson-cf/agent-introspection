@@ -3,7 +3,8 @@ import { num } from "../format";
 
 export const SAFETY_COLORS = {
   secret: "var(--color-theme-safety)",
-  pii: "var(--color-cat-4)",
+  fixtureWarning: "var(--color-cat-4)",
+  pii: "var(--color-cat-3)",
   refusal: "var(--color-cat-2)",
   sensitive: "var(--color-cat-1)",
   volume: "var(--color-muted)",
@@ -12,6 +13,14 @@ export const SAFETY_COLORS = {
   sandboxDenied: "var(--color-cat-3)",
   otelAttr: "var(--color-text-2)",
 } as const;
+
+export type ExposureTier = "compromise" | "test_fixture_warning";
+
+export function humanExposureTier(raw: unknown): string {
+  return String(raw ?? "") === "test_fixture_warning"
+    ? "Fixture warning"
+    : "Compromise";
+}
 
 export type SafetyFamily =
   | "secret_exposure"

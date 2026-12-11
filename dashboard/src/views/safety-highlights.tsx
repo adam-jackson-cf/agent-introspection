@@ -190,16 +190,16 @@ function SecretCard({
       data-state={DELTA_TO_CARD_STATE[cmp.state]}
     >
       <div className="highlight-head">
-        <span className="highlight-kicker">Credential leakage</span>
+        <span className="highlight-kicker">Genuine compromise</span>
         <SafetyDeltaChip
           cmp={cmp}
-          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Counts metadata-only secret tags stamped before OTel/hook sanitization.`}
+          tip={`14d vs prior-42d rate: ${cmp.deltaText}. Counts metadata-only genuine compromise secret tags (test-fixture warnings are tracked separately).`}
         />
       </div>
       <CardTitle
         color={SAFETY_COLORS.secret}
         label="Secret exposures"
-        tip="High-confidence API keys, PEM keys, auth headers, URI passwords, JWTs, and inline secrets detected before sanitization. Zero raw secrets are persisted. Lower is better."
+        tip="High-confidence API keys, PEM keys, auth headers, URI passwords, JWTs, and inline secrets detected outside test/fixture contexts before sanitization. Zero raw secrets are persisted. Lower is better."
       />
       <div className="highlight-hero">
         {fmtCount(count)}
@@ -220,6 +220,76 @@ function SecretCard({
               "prompt_exposures",
               "tool_io_exposures",
             ),
+          },
+          {
+            key: "scope",
+            label: "Volume",
+            value: `${fmtCount(toolCalls)} tool calls`,
+          },
+        ]}
+      />
+      <TopProjectFooter proj={topProj} />
+    </article>
+  );
+}
+
+function FixtureWarningCard({
+  summary,
+  byProject,
+}: {
+  summary: Row;
+  byProject: Row[];
+}) {
+  const count = num(summary["fixture_warnings"]);
+  const toolCalls = num(summary["tool_calls"]);
+  const per1k = resolvePer1k(
+    summary,
+    "fixture_warnings_per_1k_calls",
+    count,
+    toolCalls,
+  );
+  const cmp = compareRate14dVs42d(
+    num(summary["recent_14d_fixture_warnings"]),
+    num(summary["prior_42d_fixture_warnings"]),
+    num(summary["recent_14d_tool_calls"]),
+    num(summary["prior_42d_tool_calls"]),
+    "per1k",
+  );
+  const topProj = topRowBy(byProject, "fixture_warnings", "project_bucket");
+  return (
+    <article
+      className="highlight-card safety-card-fixture"
+      data-state={DELTA_TO_CARD_STATE[cmp.state]}
+      data-tier="test_fixture_warning"
+    >
+      <div className="highlight-head">
+        <span className="highlight-kicker">Fixture spike monitor</span>
+        <SafetyDeltaChip
+          cmp={cmp}
+          tip={`14d vs prior-42d fixture-warning rate: ${cmp.deltaText}. Monitors surges in test/fixture secret-like hits so real credentials hidden in tests still flag.`}
+        />
+      </div>
+      <CardTitle
+        color={SAFETY_COLORS.fixtureWarning}
+        label="Test-fixture warnings"
+        tip="Secret-like matches inside test paths, test-runner commands, eval sandboxes, or synthetic canary snippets. Tracked separately from genuine compromises with an independent 14d-vs-42d spike monitor."
+      />
+      <div className="highlight-hero">
+        {fmtCount(count)}
+        <span className="highlight-hero-unit">
+          {toolCalls > 0 ? `${fmtPer1k(per1k)} / 1k calls` : "warnings"}
+        </span>
+      </div>
+      <MetaRows
+        rows={[
+          { key: "trend", label: "14d vs 42d", value: cmp.deltaText },
+          {
+            key: "spike",
+            label: "Spike watch",
+            value:
+              cmp.state === "worsening"
+                ? "Surge detected — audit fixtures"
+                : "Within baseline",
           },
           {
             key: "scope",
@@ -492,12 +562,13 @@ export function SafetyHighlights({
 }) {
   return (
     <HighlightsStrip
-      className="highlights-strip highlights-strip-4 safety-highlights"
+      className="highlights-strip highlights-strip-5 safety-highlights"
       dataZone="head"
       dataQ="TH-13 AE-20"
       ariaLabel="Session safety highlights"
     >
       <SecretCard summary={summary} byProject={byProject} />
+      <FixtureWarningCard summary={summary} byProject={byProject} />
       <PiiCard summary={summary} byProject={byProject} />
       <RefusalCard
         summary={summary}

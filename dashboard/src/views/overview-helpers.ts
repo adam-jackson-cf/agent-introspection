@@ -113,11 +113,11 @@ export const THEME_COPY: Record<
     meaning: "Corrected tasks missing a classified correction reason",
   },
   "TH-13": {
-    name: "Policy blocks & bypasses",
-    subline: "Policy refusals and quality-gate bypasses per call",
+    name: "Safety exposures & guardrails",
+    subline: "Compromise secrets, sensitive access, policy blocks & bypasses",
     themeTag: "Safety",
     meaning:
-      "Policy blocks and shell quality-gate bypasses across tool calls — open Safety for secret & PII exposures",
+      "Compromise-tier secret exposures, sensitive target touches, policy blocks, and quality-gate bypasses across tool calls",
   },
 };
 

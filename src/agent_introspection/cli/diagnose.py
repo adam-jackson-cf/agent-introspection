@@ -19,6 +19,11 @@ _SAFETY_FAMILY_CHOICES: tuple[str, ...] = (
     "tool_refusal",
     "sensitive_access",
 )
+_SAFETY_TIER_CHOICES: tuple[str, ...] = (
+    "compromise",
+    "test_fixture_warning",
+    "all",
+)
 
 
 def _normalize_themes_window_mode(mode: str) -> str:
@@ -293,6 +298,7 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
         portfolio=bool(getattr(args, "portfolio", False)),
         safety_families=tuple(getattr(args, "family", None) or ()),
         exclude_pii=bool(getattr(args, "exclude_pii", False)),
+        safety_tier=str(getattr(args, "tier", "all") or "all"),
     )
     if jev_unavailable:
         caveat = _jev_unavailable_caveat(f"Jev stopped mid-run: {jev_unavailable[0]}")
@@ -347,6 +353,7 @@ def diagnose_command(args: argparse.Namespace) -> dict[str, Any]:
                 limit=args.safety_limit,
                 offset=args.safety_offset,
                 family=args.safety_family,
+                tier=getattr(args, "safety_tier", ""),
             ),
         ),
     }
@@ -456,6 +463,12 @@ def _add_v2_parsers(parser: Any) -> None:
         action="store_true",
         help="exclude pii_exposure events from TH-13 safety tables",
     )
+    themes_parser.add_argument(
+        "--tier",
+        choices=_SAFETY_TIER_CHOICES,
+        default="all",
+        help="filter TH-13 safety events by exposure_tier (compromise, test_fixture_warning, all)",
+    )
     themes_parser.add_argument("--output", type=Path, default=None)
 
 
@@ -506,6 +519,14 @@ def add_diagnose_parser(commands: Any) -> None:
         choices=_SAFETY_FAMILY_CHOICES,
         default="",
         help="filter returned safety events to a single event_family",
+    )
+    session_parser.add_argument(
+        "--safety-tier",
+        choices=_SAFETY_TIER_CHOICES,
+        default="",
+        help=(
+            "filter returned safety events by exposure_tier (compromise, test_fixture_warning, all)"
+        ),
     )
 
     _add_v2_parsers(parser)

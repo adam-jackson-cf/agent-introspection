@@ -93,7 +93,15 @@ WITH
     ) AS failed,
     substringUTF8(resources_string['service.version'], 1, 64) AS service_version,
     substringUTF8(resources_string['host.name'], 1, 128) AS host_name,
-    concat(attributes_string['prompt'], ' ', attributes_string['prompt_text']) AS raw_prompt_text,
+    concat(
+        attributes_string['prompt'],
+        ' ',
+        attributes_string['prompt_text'],
+        ' ',
+        attributes_string['user_prompt'],
+        ' ',
+        if(event = 'agy.user_prompt', concat(attributes_string['agy.prompt'], ' ', body), '')
+    ) AS raw_prompt_text,
     concat(attributes_string['error'], ' ', attributes_string['errorMessage'], ' ', attributes_string['error.message']) AS raw_error_text,
     concat(raw_prompt_text, ' ', cmd, ' ', JSONExtractString(args, 'command'), ' ', args, ' ', out, ' ', raw_error_text) AS raw_exposure_text,
     hasAny(
@@ -103,11 +111,26 @@ WITH
     arrayFilter(
         x -> x != '',
         [
-            if(match(raw_exposure_text, {exposure_pattern_prefixed_key}), 'prefixed_key', ''),
+            if(
+                arrayExists(
+                    tok -> NOT match(tok, {exposure_exclude_prefixed_key}),
+                    extractAll(raw_exposure_text, {exposure_pattern_prefixed_key})
+                ),
+                'prefixed_key',
+                ''
+            ),
             if(match(raw_exposure_text, {exposure_pattern_pem_key}), 'pem_key', ''),
             if(match(raw_exposure_text, {exposure_pattern_uri_password}), 'uri_password', ''),
             if(match(raw_exposure_text, {exposure_pattern_auth_header}), 'auth_header', ''),
-            if(match(raw_exposure_text, {exposure_pattern_cli_basic_auth}), 'cli_basic_auth', ''),
+            if(
+                arrayExists(
+                    seg -> match(seg, {exposure_pattern_cli_basic_auth})
+                        AND NOT match(seg, {exposure_exclude_cli_basic_auth}),
+                    splitByRegexp('[;&|\\n]', raw_exposure_text)
+                ),
+                'cli_basic_auth',
+                ''
+            ),
             if(match(raw_exposure_text, {exposure_pattern_jwt}), 'jwt', ''),
             if(match(raw_exposure_text, {exposure_pattern_kv_secret}), 'kv_secret', ''),
             if(match(raw_exposure_text, {exposure_pattern_email}), 'email', ''),
@@ -180,7 +203,7 @@ SELECT
                         ),
                         mapFilter(
                             (k, v) -> k NOT IN (
-                                'prompt', 'arguments', 'output', 'content', 'user.email',
+                                'prompt', 'user_prompt', 'agy.prompt', 'arguments', 'output', 'content', 'user.email',
                                 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
                                 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath',
                                 'path', 'cwd', 'error', 'errorMessage', 'text',

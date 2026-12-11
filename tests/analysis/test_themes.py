@@ -1485,3 +1485,96 @@ def test_th13_safety_theme_builds_exposure_refusal_and_flagged_session_tables() 
     assert pkt["flagged_examples"][0]["session_id"] == "sess-sec-1"
     assert pkt["flagged_examples"][0]["had_ignored_instruction"] is True
     assert "prefixed_key" in pkt["flagged_examples"][0]["kinds"]
+
+
+def test_th13_portfolio_metric_includes_compromise_secrets_and_sensitive_access_not_fixtures() -> (
+    None
+):
+    from agent_introspection.analysis import theme_rollups
+
+    rollup_rows = [
+        {
+            "date": f"2026-11-{day:02d}",
+            "tasks": 10,
+            "tool_calls": 100,
+            "policy_blocked_calls": 1,
+            "gate_bypasses": 1,
+            "gate_bypass_tasks": 1,
+        }
+        for day in range(1, 22)
+    ]
+    safety_daily_rows = [
+        {
+            "date": "2026-11-20",
+            "compromise_secret_exposures": 5,
+            "compromise_sensitive_access": 3,
+        }
+    ]
+    series = theme_rollups._daily_series_from_rollups(
+        "acme-app", rollup_rows, safety_daily_rows=safety_daily_rows
+    )["TH-13"]
+    day20 = next(pt for pt in series if pt["date"] == "2026-11-20")
+    day19 = next(pt for pt in series if pt["date"] == "2026-11-19")
+    # Day 19: policy_blocked(1) + gate_bypasses(1) = 2 / 100
+    assert day19["numerator"] == 2
+    assert day19["denominator"] == 100
+    # Day 20: policy_blocked(1)+gate_bypasses(1)+compromise_secrets(5)+sensitive(3) = 10/100
+    assert day20["numerator"] == 10
+    assert day20["denominator"] == 100
+
+    # Bucket-level daily series also includes compromise secrets + non-bypass sensitive access
+    bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        tasks=[
+            {
+                "task_id": "t-1",
+                "session_id": "s1",
+                "harness": "codex_exec",
+                "start_day": "2026-12-09",
+                "tool_calls": 50,
+                "policy_blocked_calls": 1,
+                "gate_bypasses": 1,
+                "is_subagent": 0,
+            }
+        ],
+        safety_events=[
+            {
+                "ts": "2026-12-09 10:00:00",
+                "harness": "codex_exec",
+                "session_id": "s1",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-09 10:01:00",
+                "harness": "codex_exec",
+                "session_id": "s1",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "exposure_tier": "test_fixture_warning",
+            },
+            {
+                "ts": "2026-12-09 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s1",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "exposure_tier": "compromise",
+            },
+            {
+                # gate_bypass is already counted in task.gate_bypasses -> must NOT double-count
+                "ts": "2026-12-09 10:03:00",
+                "harness": "codex_exec",
+                "session_id": "s1",
+                "event_family": "sensitive_access",
+                "kind": "gate_bypass",
+                "exposure_tier": "compromise",
+            },
+        ],
+    )
+    bucket_series = themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], bucket)
+    assert bucket_series == [
+        {"date": "2026-12-09", "numerator": 4.0, "denominator": 50.0, "tasks": 1}
+    ]

@@ -337,7 +337,7 @@ def _segments(command: str) -> list[list[str]]:
             len(tokens),
         )
         if tokens[lead:]:
-            found.append(_strip_git_flags(_unwrap(_unwrap_env(tokens[lead:]))))
+            found.append(_strip_git_flags(_unwrap_env(_unwrap(_unwrap_env(tokens[lead:])))))
     return found
 
 

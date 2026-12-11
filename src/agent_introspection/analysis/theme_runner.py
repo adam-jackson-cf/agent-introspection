@@ -35,6 +35,7 @@ from agent_introspection.analysis.theme_queries import (
     _attach_task_tool_outcomes,
     _hygiene_clause,
     _theme_error_clusters,
+    _theme_safety_daily,
     _theme_safety_events,
     _theme_sidecar_judges as _theme_sidecar_judges,
     _theme_sidecar_judges_sql as _theme_sidecar_judges_sql,
@@ -132,6 +133,7 @@ class _ThemeBuildContext:
         default_factory=dict
     )
     safety_events_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
+    safety_daily_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     safety_telemetry_available: bool = True
     probe_rows: Sequence[Mapping[str, Any]] = ()
     rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
@@ -196,7 +198,11 @@ def _build_bucket_data(
         safety_events=ctx.safety_events_by_bucket.get(name, ()),
         safety_telemetry_available=ctx.safety_telemetry_available,
         telemetry_audit=dict(ctx.telemetry_audits.get(name, {})),
-        daily_series=_daily_series_from_rollups(name, rollup_rows),
+        daily_series=_daily_series_from_rollups(
+            name,
+            rollup_rows,
+            ctx.safety_daily_by_bucket.get(name, ()),
+        ),
         rollup_rows=ctx.window_rollups_by_bucket.get(name, ()),
         jev_candidates=jev_cands,
         extra_caveats=[*ctx.extra_caveats, *extract_caveats],
@@ -286,6 +292,22 @@ def _collect_bucket_names(
     return names
 
 
+def _resolve_theme_selection(
+    theme_ids: Sequence[str],
+    window_mode: str,
+    safety_tier: str,
+) -> list[str]:
+    if window_mode not in {"calendar", "active_days"}:
+        raise ValueError("window_mode must be 'calendar' or 'active_days'")
+    if safety_tier not in {"", "all", "compromise", "test_fixture_warning"}:
+        raise ValueError(f"unknown safety_tier: {safety_tier!r}")
+    selected_themes = list(theme_ids) if theme_ids else list(themes.THEME_REGISTRY)
+    unknown = [tid for tid in selected_themes if tid not in themes.THEME_REGISTRY]
+    if unknown:
+        raise ValueError(f"unknown theme_id(s): {', '.join(unknown)}")
+    return selected_themes
+
+
 def theme_packets(  # noqa: PLR0913, PLR0914
     run: facts.SqlRunner,
     *,
@@ -310,23 +332,18 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     portfolio: bool = False,
     safety_families: Sequence[str] = (),
     exclude_pii: bool = False,
+    safety_tier: str = "all",
 ) -> dict[str, Any]:
-    """Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating."""
+    """Stage 2 deterministic TH-01..TH-13 theme packets with AE-19 trend gating."""
     db = _sql.validate_db(database)
-    _sql.validate_positive("days", days)
-    _sql.validate_positive("recent_days", recent_days)
-    _sql.validate_positive("prior_days", prior_days)
-    if window_mode not in {"calendar", "active_days"}:
-        raise ValueError("window_mode must be 'calendar' or 'active_days'")
+    for name, value in (("days", days), ("recent_days", recent_days), ("prior_days", prior_days)):
+        _sql.validate_positive(name, value)
+    selected_themes = _resolve_theme_selection(theme_ids, window_mode, safety_tier)
     allowed_classes = set(
         project_buckets.expand_bucket_class_filter(
             bucket_class, include_unattributed=include_unattributed
         )
     )
-    selected_themes = list(theme_ids) if theme_ids else list(themes.THEME_REGISTRY)
-    unknown = [tid for tid in selected_themes if tid not in themes.THEME_REGISTRY]
-    if unknown:
-        raise ValueError(f"unknown theme_id(s): {', '.join(unknown)}")
 
     observation_date, effective_since, effective_until = _resolve_observation_window(
         as_of, since, until
@@ -342,6 +359,7 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         include_unattributed=include_unattributed,
         safety_families=tuple(safety_families),
         exclude_pii=exclude_pii,
+        safety_tier=safety_tier or "all",
     )
     _hygiene_clause(spec)
     tasks_by_bucket = _group_rows_by_bucket(
@@ -365,6 +383,11 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     label_markers = _labeler_version_regime_markers(run, spec, bucket)
     exceeds_snapshot = _range_exceeds_snapshot_window(spec, observation_date)
     trend_lookback = max(recent_days + prior_days, _MIN_TREND_LOOKBACK_DAYS)
+    safety_daily_by_bucket = (
+        _theme_safety_daily(run, spec, bucket, lookback_days=max(days, trend_lookback))
+        if portfolio or "TH-13" in selected_themes
+        else {}
+    )
     unbounded_active = window_mode == "active_days" and not spec.since
     rollups_by_bucket: dict[str, list[dict[str, Any]]] = {}
     rollup_caveats: list[dict[str, str]] = []
@@ -442,6 +465,7 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         telemetry_audits=audits_by_bucket,
         error_clusters_by_bucket=clusters_by_bucket,
         safety_events_by_bucket=safety_events_by_bucket,
+        safety_daily_by_bucket=safety_daily_by_bucket,
         safety_telemetry_available=not any(
             c.get("code") == "safety_events_unavailable" for c in safety_caveats
         ),
@@ -484,6 +508,7 @@ def theme_packets(  # noqa: PLR0913, PLR0914
             "since": since,
             "until": until,
             "hygiene": hygiene,
+            "safety_tier": safety_tier or "all",
         },
         "jev_enabled": jev_runner is not None,
         "bucket_count": len(packets),
@@ -502,8 +527,21 @@ def theme_packets(  # noqa: PLR0913, PLR0914
             )
             for row in rrows
         ]
+        all_safety_daily_rows = [
+            row
+            for bname, srows in safety_daily_by_bucket.items()
+            if _bucket_matches_class_filter(
+                bname,
+                allowed_classes,
+                tasks_by_bucket,
+                rollups_by_bucket,
+                extracts_by_bucket,
+            )
+            for row in srows
+        ]
         result["portfolio_theme_health"] = compute_portfolio_theme_health(
             all_rollup_rows,
+            safety_daily_rows=all_safety_daily_rows,
             pocket_days=days,
             window_mode=window_mode,
             recent_days=recent_days,

@@ -249,6 +249,12 @@ function CausesTab({
       render: (row) => fmtCount(num(row["secret_exposures"])),
     },
     {
+      key: "fixture_warnings",
+      label: "Fixture warnings",
+      numeric: true,
+      render: (row) => fmtCount(num(row["fixture_warnings"])),
+    },
+    {
       key: "pii_exposures",
       label: "PII / email",
       numeric: true,
@@ -358,6 +364,12 @@ function CausesTab({
       render: (row) => fmtCount(num(row["secret_exposures"])),
     },
     {
+      key: "fixture_warnings",
+      label: "Fixture warnings",
+      numeric: true,
+      render: (row) => fmtCount(num(row["fixture_warnings"])),
+    },
+    {
       key: "pii_exposures",
       label: "PII / email",
       numeric: true,
@@ -414,6 +426,12 @@ function CausesTab({
       label: "Secrets",
       numeric: true,
       render: (row) => fmtCount(num(row["secret_exposures"])),
+    },
+    {
+      key: "fixture_warnings",
+      label: "Fixture warnings",
+      numeric: true,
+      render: (row) => fmtCount(num(row["fixture_warnings"])),
     },
     {
       key: "pii_exposures",
@@ -561,11 +579,12 @@ function CausesTab({
   );
 }
 
-type FamilyFilter = "all" | SafetyFamily;
+type FamilyFilter = "all" | SafetyFamily | "fixture_warning";
 
 function matchesFamily(row: Row, family: FamilyFilter): boolean {
   if (family === "all") return true;
   if (family === "secret_exposure") return num(row["secret_exposures"]) > 0;
+  if (family === "fixture_warning") return num(row["fixture_warnings"]) > 0;
   if (family === "pii_exposure") return num(row["pii_exposures"]) > 0;
   if (family === "tool_refusal") return num(row["tool_refusals"]) > 0;
   return num(row["sensitive_access"]) > 0;
@@ -668,14 +687,31 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
       title:
         "Co-occurring user corrections or ignored instructions in this session",
       render: (row) => {
-        const flags: string[] = [];
-        if (num(row["had_ignored_instruction"]) > 0) flags.push("Ignored rule");
-        else if (num(row["had_correction"]) > 0) flags.push("Corrected");
+        const flags: { label: string; kind: "friction" | "fixture" }[] = [];
+        const fixtures = num(row["fixture_warnings"]);
+        if (fixtures > 0) {
+          flags.push({
+            label: `${fmtCount(fixtures)} fixture`,
+            kind: "fixture",
+          });
+        }
+        if (num(row["had_ignored_instruction"]) > 0) {
+          flags.push({ label: "Ignored rule", kind: "friction" });
+        } else if (num(row["had_correction"]) > 0) {
+          flags.push({ label: "Corrected", kind: "friction" });
+        }
         return flags.length > 0 ? (
           <span>
             {flags.map((flag) => (
-              <span key={flag} className="safety-friction-flag">
-                {flag}
+              <span
+                key={flag.label}
+                className={
+                  flag.kind === "fixture"
+                    ? "safety-tier-badge safety-tier-badge-fixture"
+                    : "safety-friction-flag"
+                }
+              >
+                {flag.label}
               </span>
             ))}
           </span>
@@ -700,6 +736,7 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
   const filterButtons: { id: FamilyFilter; label: string }[] = [
     { id: "all", label: "All flagged" },
     { id: "secret_exposure", label: "Secrets" },
+    { id: "fixture_warning", label: "Fixture warnings" },
     { id: "pii_exposure", label: "PII / email" },
     { id: "tool_refusal", label: "Refusals & blocks" },
     { id: "sensitive_access", label: "Sensitive access" },
@@ -857,7 +894,8 @@ export function Safety({
       <CoverageCaveatStrip
         signals={SAFETY_SIGNALS}
         extraNotes={[
-          "Tool-output secret scan: Codex only (Claude Code & Oh-My-Pi scan prompts/inputs; Antigravity CLI prompts only)",
+          "Tool-output content scanning reflects harnesses whose native OTel emits tool output (Codex); file-access, error-output, and argument scanning span all harnesses",
+          "Prompt exposure visibility depends on prompt_export being enabled in the harness",
         ]}
       />
 

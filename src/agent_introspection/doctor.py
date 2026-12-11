@@ -493,6 +493,44 @@ class _Doctor:
             )
         return check("config", "pass", f"loaded {shown}", path=str(shown))
 
+    def _is_isolated_reader_mode(self, failing: Sequence[Check]) -> bool:
+        admin_only = {
+            ".".join(preflight.SPAN_TABLE),
+            ".".join(preflight.LOG_TABLE),
+            "facts_database_grants",
+        }
+        grants_item = next(
+            (item for item in failing if item["name"] == "facts_database_grants"), None
+        )
+        if (
+            self.run is None
+            or not failing
+            or any(item["name"] not in admin_only for item in failing)
+            or (grants_item is not None and "SELECT" in (grants_item.get("missing") or ()))
+        ):
+            return False
+        raw_denied = False
+        try:
+            self.run(
+                "SELECT count() FROM (SELECT 1 FROM signoz_logs.distributed_logs_v2 LIMIT 1) "
+                "FORMAT TabSeparated"
+            )
+        except facts.FactsError as exc:
+            text = str(exc)
+            raw_denied = (
+                "ACCESS_DENIED" in text or "Code: 497" in text or "Not enough privileges" in text
+            )
+        if not raw_denied:
+            return False
+        try:
+            self.run(
+                f"SELECT count() FROM system.tables WHERE database = '{facts.DATABASE}' "
+                "FORMAT TabSeparated"
+            )
+        except facts.FactsError:
+            return False
+        return True
+
     def signoz_check(self) -> Check:
         runners: list[facts.SqlRunner] = []
 
@@ -523,6 +561,16 @@ class _Doctor:
                 f"ClickHouse is unreachable: {failing[0]['detail']}",
                 self._unreachable_fix(),
                 failing=names,
+            )
+        if self._is_isolated_reader_mode(failing):
+            return check(
+                "signoz",
+                "pass",
+                f"ClickHouse {version} (read-only reader mode); facts reads and "
+                "view_refreshes pass (admin write-grant and raw SigNoz table checks "
+                "require an admin user)",
+                mode="reader",
+                skipped_admin_checks=names,
             )
         details = "; ".join(f"{item['name']}: {item['detail']}" for item in failing)
         return check(
