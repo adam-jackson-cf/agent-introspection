@@ -909,4 +909,154 @@ describe("edge security & scrubbing", () => {
     expect(protoOut.body.toString("utf8")).not.toContain(privateMsg);
     expect(protoOut.body.toString("utf8")).toContain("pid-keep-2");
   });
+
+  test("scrubs span link attributes in JSON and Protobuf and redacts secrets inside opted-in prompts", () => {
+    const linkSecret = "ghp_SpanLinkCanarySecret98765432";
+    const jsonTrace = scrubOtlpTracesJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceSpans: [
+            {
+              scopeSpans: [
+                {
+                  spans: [
+                    {
+                      name: "linked-op",
+                      attributes: [],
+                      links: [
+                        {
+                          traceId: "0123456789abcdef0123456789abcdef",
+                          spanId: "0123456789abcdef",
+                          attributes: [
+                            {
+                              key: "authorization",
+                              value: { stringValue: `Bearer ${linkSecret}` },
+                            },
+                            {
+                              key: "prompt",
+                              value: { stringValue: "PRIVATE_LINK_PROMPT" },
+                            },
+                            {
+                              key: "note",
+                              value: {
+                                stringValue: `/Users/alice/app ${linkSecret}`,
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-lnk1", promptExport: false },
+    );
+    const jtText = jsonTrace.body.toString("utf8");
+    expect(jtText).not.toContain(linkSecret);
+    expect(jtText).not.toContain("PRIVATE_LINK_PROMPT");
+    expect(jtText).toContain("0123456789abcdef0123456789abcdef");
+
+    const protoTraceIn = encodeExportTracesRequest({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  name: "linked-op",
+                  attributes: [],
+                  links: [
+                    {
+                      attributes: [
+                        {
+                          key: "authorization",
+                          value: { stringValue: `Bearer ${linkSecret}` },
+                        },
+                        {
+                          key: "prompt",
+                          value: { stringValue: "PRIVATE_LINK_PROMPT" },
+                        },
+                      ],
+                      unknown: [
+                        {
+                          fieldNumber: 1,
+                          wireType: 2,
+                          raw: Buffer.concat([
+                            Buffer.from([16]),
+                            Buffer.from("0123456789abcdef", "utf8"),
+                          ]),
+                        },
+                      ],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoTraceOut = scrubOtlpTracesProtobuf(protoTraceIn, {
+      hostId: "h-lnk2",
+      promptExport: false,
+    });
+    expect(protoTraceOut.body.toString("utf8")).not.toContain(linkSecret);
+    expect(protoTraceOut.body.toString("utf8")).not.toContain(
+      "PRIVATE_LINK_PROMPT",
+    );
+    const decoded = decodeExportTracesRequest(protoTraceOut.body);
+    expect(
+      decoded.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.links![0]!.unknown
+        .length,
+    ).toBe(1);
+
+    // Opted-in promptExport: true retains normal text while redacting pasted secrets
+    const promptSecret = "sk-proj-PromptOptInCanarySecret88";
+    const optedIn = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "codex.user_prompt" },
+                        },
+                        {
+                          key: "prompt",
+                          value: {
+                            stringValue: `Please debug key ${promptSecret} in /Users/alice/app`,
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-opt1", promptExport: true },
+    );
+    const optedText = optedIn.body.toString("utf8");
+    expect(optedText).toContain("Please debug key");
+    expect(optedText).toContain("~/app");
+    expect(optedText).not.toContain(promptSecret);
+    expect(optedText).not.toContain("/Users/alice");
+  });
 });

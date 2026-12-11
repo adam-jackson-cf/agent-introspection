@@ -1929,4 +1929,84 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("normalizes codex.user_prompt to canonical turn start and scrubs secrets when promptExport is enabled", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: true,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const pastedSecret = "sk-proj-CodexPromptCanarySecret77";
+      const resp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_cli_rs" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        timeUnixNano: "1735689600000000000",
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.user_prompt" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "codex-prompt-sess-1" },
+                          },
+                          {
+                            key: "prompt",
+                            value: {
+                              stringValue: `Fix auth using ${pastedSecret}`,
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(resp.status).toBe(200);
+      const wire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(wire).not.toContain(pastedSecret);
+      expect(wire).toContain("Fix auth using");
+      const canonical = extractCanonicalRecords(signoz.captured);
+      const turn = canonical.find(
+        (ev) =>
+          ev["session_id"] === "codex-prompt-sess-1" &&
+          ev["event_type"] === "turn",
+      );
+      expect(turn?.["phase"]).toBe("start");
+      expect(String(turn?.["prompt_text"] ?? "")).toContain("Fix auth using");
+      expect(String(turn?.["prompt_text"] ?? "")).not.toContain(pastedSecret);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });

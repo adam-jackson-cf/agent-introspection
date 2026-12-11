@@ -582,6 +582,43 @@ function normalizeCodexSse(
   ];
 }
 
+function normalizeCodexUserPrompt(
+  base: ReturnType<typeof baseEnvelope>,
+  a: Record<string, string | number | boolean>,
+  promptExport: boolean,
+): CanonicalEvent[] {
+  const promptText = promptExport ? str(a["prompt"]) : "";
+  const events: CanonicalEvent[] = [
+    {
+      ...base,
+      event_type: "turn",
+      phase: "start",
+      duration_ms: NOT_SUPPORTED,
+      errored: false,
+      interrupted: false,
+      thinking_tokens: NOT_SUPPORTED,
+      prompt_id: str(a["prompt_id"]),
+      prompt_hash: str(a["x.prompt_hash"]),
+      ...(promptText ? { prompt_text: promptText } : {}),
+    },
+  ];
+  const expKinds = strArray(a["x.exposure_kinds"]);
+  if (expKinds.length > 0) {
+    events.push(
+      ...buildSafetyEvents({
+        base,
+        callId: "",
+        kinds: expKinds,
+        surface: str(a["x.exposure_surface"]) || "prompt",
+        snippet: str(a["x.exposure_snippet"]),
+        targets: [],
+        commandHead: "",
+      }),
+    );
+  }
+  return events;
+}
+
 export const codexOtlpAdapter: HarnessAdapter<CodexLogInput> = {
   harness: "codex",
   normalize(input, ctx): AdapterResult {
@@ -602,6 +639,12 @@ export const codexOtlpAdapter: HarnessAdapter<CodexLogInput> = {
     }
     if (input.eventName === "codex.sse_event") {
       return { events: normalizeCodexSse(base, a), driftWarnings };
+    }
+    if (input.eventName === "codex.user_prompt") {
+      return {
+        events: normalizeCodexUserPrompt(base, a, ctx.promptExport),
+        driftWarnings,
+      };
     }
     return {
       events: normalizeCodexGovernance(base, input.eventName, a),
