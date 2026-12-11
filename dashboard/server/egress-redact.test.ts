@@ -1,0 +1,178 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  detectExposureKinds,
+  EgressSanitizationError,
+  egressScrubCount,
+  EXPOSURE_DETECTORS,
+  REDACTED_EGRESS,
+  redactErrorText,
+  resetEgressScrubCount,
+  sanitizeResponsePayload,
+} from "./egress-redact";
+
+const CANARIES: readonly { kind: string; text: string; secret: string }[] = [
+  {
+    kind: "prefixed_key",
+    text: "key sk-proj-CanaryOpenAIKey123456 failed",
+    secret: "CanaryOpenAIKey123456",
+  },
+  {
+    kind: "prefixed_key",
+    text: "token ghp_CanaryGitHubToken12345678 failed",
+    secret: "CanaryGitHubToken12345678",
+  },
+  {
+    kind: "prefixed_key",
+    text: "aws AKIAIOSFODNN7CANARYKEY rejected",
+    secret: "AKIAIOSFODNN7CANARYKEY",
+  },
+  {
+    kind: "prefixed_key",
+    text: "pypi-CanaryPypiToken12345678 rejected",
+    secret: "CanaryPypiToken12345678",
+  },
+  {
+    kind: "prefixed_key",
+    text: "hf_CanaryHuggingFace12345678 rejected",
+    secret: "CanaryHuggingFace12345678",
+  },
+  {
+    kind: "pem_key",
+    text: "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEACanaryKeyBody\n-----END RSA PRIVATE KEY-----",
+    secret: "CanaryKeyBody",
+  },
+  {
+    kind: "uri_password",
+    text: "connect postgres://admin:SecretPass99@db.internal:5432/app",
+    secret: "SecretPass99",
+  },
+  {
+    kind: "auth_header",
+    text: "Authorization: Bearer CanaryBearerToken987654321",
+    secret: "CanaryBearerToken987654321",
+  },
+  {
+    kind: "cli_basic_auth",
+    text: "curl -u svcuser:CanaryBasicPass99 https://api.example.com",
+    secret: "CanaryBasicPass99",
+  },
+  {
+    kind: "jwt",
+    text: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.CanaryJwtSignature1234567890",
+    secret: "CanaryJwtSignature1234567890",
+  },
+  {
+    kind: "kv_secret",
+    text: 'config password="CanaryKvSecret99" loaded',
+    secret: "CanaryKvSecret99",
+  },
+  {
+    kind: "email",
+    text: "notify alice.canary@example.com on failure",
+    secret: "alice.canary@example.com",
+  },
+];
+
+describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () => {
+  beforeEach(() => {
+    resetEgressScrubCount();
+  });
+
+  test("Python <-> TS parity: covers every kind defined in redact.EXPOSURE_KIND_PATTERNS", () => {
+    const pyPath = resolve(
+      import.meta.dir,
+      "../../src/agent_introspection/redact.py",
+    );
+    const pySource = readFileSync(pyPath, "utf8");
+    const blockMatch =
+      /EXPOSURE_KIND_PATTERNS[\s\S]*?=\s*\(([\s\S]*?)\n\)/.exec(pySource);
+    expect(blockMatch).not.toBeNull();
+    const pyKinds = [...blockMatch![1]!.matchAll(/\(\s*"([a-z_]+)"\s*,/g)].map(
+      (m) => m[1]!,
+    );
+    const tsKinds = EXPOSURE_DETECTORS.map((d) => d.kind);
+    expect(tsKinds).toEqual(pyKinds);
+
+    for (const sample of CANARIES) {
+      expect(detectExposureKinds(sample.text)).toContain(sample.kind);
+    }
+  });
+
+  test("tightened precision excludes routine prose, code expressions, and numeric uid:gid", () => {
+    const safeSamples = [
+      "basic authentication is enabled",
+      "basic configuration for local dev",
+      "SELECT * FROM pk_session_events",
+      "api_key = os.environ.get('API_KEY')",
+      "secret = process.env.MY_SECRET",
+      "password = settings.db_password",
+      "password = config.password",
+      "api_key: Optional[str]",
+      "private_key = /etc/ssl/key.pem",
+      "private_key = ./certs/dev.pem",
+      "docker run --user 1000:1000 alpine id",
+      "curl -u 1000:1000 https://example.com",
+    ];
+    for (const sample of safeSamples) {
+      expect(detectExposureKinds(sample)).toEqual([]);
+    }
+  });
+
+  test("sanitizeResponsePayload strips all canaries, tracks scrub count, and preserves safe keys", () => {
+    const body = {
+      model: "gemini-4-hydrogen-tiered-high",
+      command_head: "exec_command",
+      session_id: "550e8400-e29b-41d4-a716-446655440000",
+      rows: CANARIES.map((c) => ({ detail: c.text })),
+    };
+    const sanitized = sanitizeResponsePayload(body) as {
+      model: string;
+      command_head: string;
+      session_id: string;
+      rows: { detail: string }[];
+    };
+    const wire = JSON.stringify(sanitized);
+    for (const sample of CANARIES) {
+      expect(wire).not.toContain(sample.secret);
+    }
+    expect(sanitized.model).toBe("gemini-4-hydrogen-tiered-high");
+    expect(sanitized.command_head).toBe("exec_command");
+    expect(egressScrubCount()).toBeGreaterThanOrEqual(CANARIES.length);
+  });
+
+  test("SAFE_EXACT_KEYS still scrubs high-confidence secrets stuffed into metadata fields", () => {
+    const sanitized = sanitizeResponsePayload({
+      model: "sk-proj-StuffedInModel9999",
+      session_id: "postgres://admin:StuffedInSess99@db/app",
+    });
+    const wire = JSON.stringify(sanitized);
+    expect(wire).not.toContain("StuffedInModel9999");
+    expect(wire).not.toContain("StuffedInSess99");
+  });
+
+  test("fallback aggressive redaction replaces kv-secret leaf values and fails closed if secret persists", () => {
+    const sanitized = sanitizeResponsePayload({
+      password: "PlainCanaryPassword99",
+    }) as { password: string };
+    expect(sanitized.password).toBe(REDACTED_EGRESS);
+
+    expect(() =>
+      sanitizeResponsePayload(
+        { ok: true },
+        { serialize: () => '{"leak":"ghp_UnredactableCanary123456"}' },
+      ),
+    ).toThrow(EgressSanitizationError);
+  });
+
+  test("redactErrorText strips secrets, emails, and home paths from error strings", () => {
+    const msg =
+      "DB::Exception failed for /Users/alice/repo postgres://u:ErrPass99@h/db sk-proj-ErrKey123456789 alice@example.com";
+    const cleaned = redactErrorText(msg);
+    expect(cleaned).not.toContain("ErrPass99");
+    expect(cleaned).not.toContain("ErrKey123456789");
+    expect(cleaned).not.toContain("alice@example.com");
+    expect(cleaned).not.toContain("/Users/alice");
+  });
+});

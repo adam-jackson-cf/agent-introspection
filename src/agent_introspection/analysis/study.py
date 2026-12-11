@@ -98,6 +98,8 @@ def theme_packets(  # noqa: PLR0913
     database: str = facts.DATABASE,
     as_of: dt.date | str | None = None,
     portfolio: bool = False,
+    safety_families: Sequence[str] = (),
+    exclude_pii: bool = False,
 ) -> dict[str, Any]:
     """Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating."""
     indexed, unkeyed = _load_extracts_by_bucket(extract_json, extract_jsons, extract_by_bucket)
@@ -123,6 +125,8 @@ def theme_packets(  # noqa: PLR0913
         database=database,
         as_of=as_of,
         portfolio=portfolio,
+        safety_families=safety_families,
+        exclude_pii=exclude_pii,
     )
 
 

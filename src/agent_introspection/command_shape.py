@@ -23,7 +23,9 @@ _PYTHON = r"^python[0-9.]*$"
 _DURATION = r"^[0-9.]+[smhd]?$"
 
 MAX_UNWRAPS = 3
+MAX_ENV_FLAG_SKIPS = 8
 MAX_GIT_FLAG_SKIPS = 8
+ENV_VALUE_FLAGS = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
 SKIPPED_HEADS = ("cd", "pushd", "popd", "export", "set", "source")
 SKIPPED_GIT_SUBS = ("add", "stage")
 GIT_VALUE_FLAGS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
@@ -306,6 +308,22 @@ def _strip_heredocs_and_quotes(text: str) -> str:
     return _re(_QUOTED_TEXT).sub("_", text)
 
 
+def _unwrap_env(tokens: list[str]) -> list[str]:
+    if not tokens or _basename(tokens[0]) != "env":
+        return tokens
+    env_re = _re(_ENV_ASSIGNMENT)
+    rest = tokens[1:]
+    for _ in range(MAX_ENV_FLAG_SKIPS):
+        if not rest:
+            break
+        first = rest[0]
+        if env_re.match(first) or first == "exec" or first.startswith("-"):
+            rest = rest[2:] if first in ENV_VALUE_FLAGS else rest[1:]
+        else:
+            break
+    return rest if rest else [tokens[0]]
+
+
 def _segments(command: str) -> list[list[str]]:
     shell = _re(_SHELL_C).match(command)
     text = _re(_QUOTES).sub("", shell[1]) if shell else command
@@ -315,11 +333,11 @@ def _segments(command: str) -> list[list[str]]:
     for piece in _re(_SEPARATOR).split(text):
         tokens = [token for token in whitespace.split(piece) if token]
         lead = next(
-            (i for i, t in enumerate(tokens) if not (env.match(t) or t in ("env", "exec"))),
+            (i for i, t in enumerate(tokens) if not (env.match(t) or t == "exec")),
             len(tokens),
         )
         if tokens[lead:]:
-            found.append(_strip_git_flags(_unwrap(tokens[lead:])))
+            found.append(_strip_git_flags(_unwrap(_unwrap_env(tokens[lead:]))))
     return found
 
 
@@ -429,6 +447,20 @@ def _wrapper_step() -> str:
     )
 
 
+def _env_unwrap_step() -> str:
+    return (
+        "if("
+        "notEmpty(acc) "
+        "AND ("
+        f"match(acc[1], {_literal(_ENV_ASSIGNMENT)}) "
+        "OR acc[1] = 'exec' "
+        "OR startsWith(acc[1], '-')"
+        "), "
+        f"arraySlice(acc, if(acc[1] IN ({_list(ENV_VALUE_FLAGS)}), 3, 2)), "
+        "acc)"
+    )
+
+
 def _git_flag_step() -> str:
     return (
         "if("
@@ -460,7 +492,9 @@ def sql_parts() -> dict[str, str]:
         "subcommand": _literal(_SUBCOMMAND),
         "python": _literal(_PYTHON),
         "max_unwraps": str(MAX_UNWRAPS),
+        "max_env_flag_skips": str(MAX_ENV_FLAG_SKIPS),
         "max_git_flag_skips": str(MAX_GIT_FLAG_SKIPS),
+        "env_unwrap_step": _env_unwrap_step(),
         "wrapper_step": _wrapper_step(),
         "git_flag_step": _git_flag_step(),
         "skipped_heads": _list(SKIPPED_HEADS),

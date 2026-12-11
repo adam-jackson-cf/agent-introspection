@@ -7,12 +7,18 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import classify, diagnose, facts, project_buckets
+from agent_introspection import classify, diagnose, egress, facts, project_buckets
 from agent_introspection.analysis import _sql, extract_bridges, jev_actions, study, themes
 from agent_introspection.cli.common import app_config
 
 _HYGIENE_CHOICES: tuple[str, ...] = ("structural_clean", "clean_interactive")
 _WINDOW_MODE_CHOICES: tuple[str, ...] = ("calendar", "active", "active_days")
+_SAFETY_FAMILY_CHOICES: tuple[str, ...] = (
+    "secret_exposure",
+    "pii_exposure",
+    "tool_refusal",
+    "sensitive_access",
+)
 
 
 def _normalize_themes_window_mode(mode: str) -> str:
@@ -24,7 +30,8 @@ def _write_output(path: Path | None, payload: dict[str, Any]) -> None:
         return
     resolved = path.expanduser()
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    serialized, _ = egress.sanitize_json(payload, indent=2, sort_keys=True)
+    resolved.write_text(serialized + "\n", encoding="utf-8")
 
 
 def _scope_output_summary(path: Path, result: Mapping[str, Any]) -> dict[str, Any]:
@@ -284,6 +291,8 @@ def _run_themes(args: argparse.Namespace) -> dict[str, Any]:
         jev_runner=jev_runner,
         extra_caveats=caveats,
         portfolio=bool(getattr(args, "portfolio", False)),
+        safety_families=tuple(getattr(args, "family", None) or ()),
+        exclude_pii=bool(getattr(args, "exclude_pii", False)),
     )
     if jev_unavailable:
         caveat = _jev_unavailable_caveat(f"Jev stopped mid-run: {jev_unavailable[0]}")
@@ -425,6 +434,18 @@ def _add_v2_parsers(parser: Any) -> None:
         "--portfolio",
         action="store_true",
         help="include portfolio-wide 11-theme health trends and Best/Worst project pockets",
+    )
+    themes_parser.add_argument(
+        "--family",
+        action="append",
+        choices=_SAFETY_FAMILY_CHOICES,
+        default=[],
+        help="filter TH-13 safety events to specific event_family value(s)",
+    )
+    themes_parser.add_argument(
+        "--exclude-pii",
+        action="store_true",
+        help="exclude pii_exposure events from TH-13 safety tables",
     )
     themes_parser.add_argument("--output", type=Path, default=None)
 

@@ -427,6 +427,7 @@ class _Doctor:
         if not self.config.machine.additional:
             return (
                 ("signoz", self.signoz_check),
+                ("clickhouse_rbac", self._clickhouse_rbac_check),
                 ("facts_store", self.facts_store_check),
                 ("collector", self.collector_checks),
                 ("harnesses", self.harness_checks),
@@ -552,6 +553,52 @@ class _Doctor:
             "(it refuses when SigNoz exists). An additional machine, which sends to "
             'the host\'s collector, has no SigNoz by design: set [machine] role = "additional" '
             "and export_endpoint"
+        )
+
+    def _clickhouse_rbac_check(self) -> Check:
+        if self.run is None:
+            return check("clickhouse_rbac", "info", f"not checked: {self.no_run}")
+        try:
+            raw = self.run(
+                "SELECT count() FROM (SELECT 1 FROM signoz_logs.distributed_logs_v2 LIMIT 1) "
+                "FORMAT TabSeparated"
+            ).strip()
+        except facts.FactsError as exc:
+            text = str(exc)
+            if "ACCESS_DENIED" in text or "Code: 497" in text or "Not enough privileges" in text:
+                return check(
+                    "clickhouse_rbac",
+                    "pass",
+                    "ClickHouse user is isolated from raw signoz_logs (ACCESS_DENIED)",
+                )
+            if (
+                "UNKNOWN_TABLE" in text
+                or "UNKNOWN_DATABASE" in text
+                or "Code: 60" in text
+                or "Code: 81" in text
+            ):
+                return check(
+                    "clickhouse_rbac",
+                    "off",
+                    "raw signoz_logs table is absent in this ClickHouse instance",
+                )
+            return check(
+                "clickhouse_rbac",
+                "off",
+                f"RBAC isolation check inconclusive ({type(exc).__name__})",
+            )
+        if raw.isdigit():
+            return check(
+                "clickhouse_rbac",
+                "warn",
+                "configured ClickHouse user can SELECT from raw signoz_logs.distributed_logs_v2",
+                "provision a read-only introspection_reader role "
+                "(facts.reader_role_statements()) for diagnose and dashboard reads",
+            )
+        return check(
+            "clickhouse_rbac",
+            "off",
+            "ClickHouse RBAC isolation not probed in this environment",
         )
 
     def facts_store_check(self) -> Check:

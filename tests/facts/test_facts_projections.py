@@ -132,7 +132,7 @@ def test_home_redaction_covers_users_home_and_root_everywhere() -> None:
     for name in ("select_logs.sql", "select_spans.sql"):
         select = facts.render_select(name, "1")
         assert "/Users/[" not in select
-    assert facts.render_select("select_logs.sql", "1").count("/root(") == 4
+    assert facts.render_select("select_logs.sql", "1").count("/root(") == 5
     assert facts.render_select("select_spans.sql", "1").count("/root(") == 3
 
 
@@ -841,8 +841,8 @@ def test_select_logs_allowlists_routed_events_redacts_workdir_and_flags_truncati
 def test_select_spans_redacts_cwd_and_excludes_buildkit_strays() -> None:
     select = facts.render_select("select_spans.sql", "1")
     attrs_match = re.search(
-        r"k = 'agent_name',\s*v,\s*replaceRegexpAll\(\s*replaceRegexpAll\(\s*"
-        r"v,\s*'((?:[^']|'')+)',\s*'~'\s*\),\s*'((?:[^']|'')+)',\s*'~\\\\1'\s*\)",
+        r"k = 'agent_name',\s*v,\s*substringUTF8\(.*?"
+        r"'((?:[^']|'')+)',\s*'~'\s*\),\s*'((?:[^']|'')+)',\s*'~\\\\1'\s*\)",
         select,
         flags=re.DOTALL,
     )
@@ -857,7 +857,16 @@ def test_select_spans_redacts_cwd_and_excludes_buildkit_strays() -> None:
         == "~/proj"
     )
     assert re.sub(win_pattern, "~", r"C:\Users\alice\proj") == r"~\proj"
-    for key in ("'email'", "'extensionPath'", "'err'"):
+    for key in (
+        "'email'",
+        "'extensionPath'",
+        "'err'",
+        "'gen_ai.tool.call.arguments'",
+        "'gen_ai.tool.call.result'",
+        "'url.full'",
+        "'http.request.header.authorization'",
+        "'db.connection_string'",
+    ):
         assert key in select
     assert "NOT mapContains(attributes_string, 'dockerfile')" in select
     assert "NOT mapContains(attributes_string, 'buildkit.vertex')" in select

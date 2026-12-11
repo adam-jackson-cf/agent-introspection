@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from agent_introspection import command_shape, project_buckets
+from agent_introspection import command_shape, project_buckets, redact
 from agent_introspection.facts_http import sql_string
 from agent_introspection.facts_registry import (
     DATABASE,
@@ -255,6 +256,53 @@ def command_shape_sql() -> str:
     return command_shape.fill(_sql("command_shape.sql"), command_shape.sql_parts())
 
 
+def _sql_lit(text: str) -> str:
+    return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def _sql_replace_chain(expr: str, pairs: tuple[tuple[str, str], ...]) -> str:
+    out = expr
+    for pattern, repl in pairs:
+        out = f"replaceRegexpAll({out}, {_sql_lit(pattern)}, {_sql_lit(repl)})"
+    return out
+
+
+_SQL_HOME_REDACTIONS: tuple[tuple[str, str], ...] = (
+    (redact.SQL_HOME_WINDOWS_PATTERN, "~"),
+    (redact.SQL_HOME_POSIX_PATTERN, r"~\1"),
+)
+# Core secret redactions for surviving attrs_string values (excludes the generic
+# 20+ char opaque-token ⟦...⟧ pass so structured IDs and model slugs stay intact).
+_SQL_ATTR_SECRET_REDACTIONS: tuple[tuple[str, str], ...] = (
+    *redact.SQL_DIAGNOSTIC_REDACTIONS[:9],
+    (redact.SQL_HOME_WINDOWS_PATTERN, "~"),
+    (r"(?:/private)?/(?:Users|home)/[^/\s;:,\"']+|/root($|[/\s;:,\"'])", r"~\1"),
+)
+
+
+def _redact_sql_parts() -> dict[str, str]:
+    combined_exposure = "|".join(pattern for _, pattern in redact.EXPOSURE_KIND_PATTERNS)
+    radius = redact.EXPOSURE_SNIPPET_RADIUS
+    snippet_window = f"(?s)(.{{0,{radius}}}(?:{combined_exposure}).{{0,{radius}}})"
+    parts: dict[str, str] = {
+        "exposure_combined_pattern": _sql_lit(combined_exposure),
+        "exposure_snippet_window_pattern": _sql_lit(snippet_window),
+        "error_diagnostic_redact": _sql_replace_chain(
+            "error_window", (*redact.SQL_DIAGNOSTIC_REDACTIONS, *_SQL_HOME_REDACTIONS)
+        ),
+        "status_diagnostic_redact": _sql_replace_chain(
+            "status_window", (*redact.SQL_DIAGNOSTIC_REDACTIONS, *_SQL_HOME_REDACTIONS)
+        ),
+        "snippet_diagnostic_redact": _sql_replace_chain(
+            "exposure_window", (*redact.SQL_DIAGNOSTIC_REDACTIONS, *_SQL_HOME_REDACTIONS)
+        ),
+        "attr_secret_redact_v": _sql_replace_chain("v", _SQL_ATTR_SECRET_REDACTIONS),
+    }
+    for kind, pattern in redact.EXPOSURE_KIND_PATTERNS:
+        parts[f"exposure_pattern_{kind}"] = _sql_lit(pattern)
+    return parts
+
+
 def render_select(select_file: str, window: str) -> str:
     select = _sql(select_file)
     if "{" + "command_shape}" in select:
@@ -264,6 +312,7 @@ def render_select(select_file: str, window: str) -> str:
         "services": services,
         "window": window,
         "canonical_log_service": canonical_service_sql("resource.`service.name`::String"),
+        **_redact_sql_parts(),
     }
     return command_shape.fill(select, values)
 
@@ -371,6 +420,67 @@ def backfill_statement(target: str, lower: datetime, upper: datetime) -> str:
         f"INSERT INTO {DATABASE}.{target}\n{render_select(_SELECT_FILES[target], window)}\n"
         f"SETTINGS {LOAD_SETTINGS}"
     )
+
+
+READER_ROLE = "introspection_reader"
+READER_USER = "introspection_reader"
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validate_identifier(name: str, label: str) -> str:
+    if not _IDENTIFIER_RE.match(name):
+        raise ValueError(f"invalid ClickHouse {label}: {name!r}")
+    return name
+
+
+def reader_role_statements(
+    role: str = READER_ROLE,
+    *,
+    user: str | None = None,
+    password: str | None = None,
+    database: str = DATABASE,
+) -> list[str]:
+    """Return idempotent ClickHouse RBAC DDL for a least-privilege read-only reader role.
+
+    Grants ``SELECT`` strictly on ``{database}.*`` and ``system.view_refreshes`` with
+    zero privileges on raw SigNoz tables (``signoz_logs.*``, ``signoz_traces.*``).
+    """
+    safe_role = _validate_identifier(role, "role")
+    safe_db = _validate_identifier(database, "database")
+    statements = [
+        f"CREATE ROLE IF NOT EXISTS {safe_role}",
+        f"REVOKE ALL ON *.* FROM {safe_role}",
+        f"GRANT SELECT ON {safe_db}.* TO {safe_role}",
+        f"GRANT SELECT ON system.view_refreshes TO {safe_role}",
+    ]
+    if user is not None:
+        safe_user = _validate_identifier(user, "user")
+        auth = (
+            f"IDENTIFIED WITH sha256_password BY {sql_string(password)}"
+            if password
+            else "NOT IDENTIFIED"
+        )
+        statements.extend((
+            f"CREATE USER IF NOT EXISTS {safe_user} {auth} SETTINGS readonly = 2",
+            f"GRANT {safe_role} TO {safe_user}",
+            f"ALTER USER {safe_user} DEFAULT ROLE {safe_role}",
+        ))
+    return statements
+
+
+def safety_events_snapshot_migration_statements(database: str = DATABASE) -> list[str]:
+    """Idempotent ADD COLUMN IF NOT EXISTS statements for upgrading safety_events snapshots."""
+    safe_db = _validate_identifier(database, "database")
+    return [
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
+        "ADD COLUMN IF NOT EXISTS snippet String DEFAULT ''",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
+        "ADD COLUMN IF NOT EXISTS targets Array(String) DEFAULT []",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
+        "ADD COLUMN IF NOT EXISTS snippet String DEFAULT ''",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
+        "ADD COLUMN IF NOT EXISTS targets Array(String) DEFAULT []",
+    ]
 
 
 def compare_statement(snapshot: Snapshot) -> str:

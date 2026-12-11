@@ -1492,4 +1492,125 @@ describe("dashboard v2 filters, facets, and views", () => {
     });
     expect(body.datasetStatus?.["trend"]).toBe("available");
   });
+
+  test("canary secret egress gate strips secrets across /api/view, /api/session*, and 503 errors", async () => {
+    const canaries = [
+      {
+        text: "sk-proj-HttpCanaryOpenAI123456",
+        secret: "HttpCanaryOpenAI123456",
+      },
+      {
+        text: "ghp_HttpCanaryGitHubToken12345",
+        secret: "HttpCanaryGitHubToken12345",
+      },
+      { text: "AKIAIOSFODNN7HTTPCANRY", secret: "AKIAIOSFODNN7HTTPCANRY" },
+      {
+        text: "postgres://admin:HttpUriPass99@db.internal:5432/app",
+        secret: "HttpUriPass99",
+      },
+      {
+        text: "Authorization: Bearer HttpCanaryBearer987654321",
+        secret: "HttpCanaryBearer987654321",
+      },
+      {
+        text: "-----BEGIN RSA PRIVATE KEY-----\nMIIEHttpCanaryPemBody\n-----END RSA PRIVATE KEY-----",
+        secret: "MIIEHttpCanaryPemBody",
+      },
+      {
+        text: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJodHRwY2FuYXJ5In0.HttpCanaryJwtSig123456",
+        secret: "HttpCanaryJwtSig123456",
+      },
+    ];
+    const joined = canaries.map((c) => c.text).join(" | ");
+    const query: Query = async (sql) => {
+      if (
+        sql.includes("introspection.signal") ||
+        sql.includes("introspection.harnesses")
+      ) {
+        return registryRows(registry(), sql);
+      }
+      if (sql.includes("safety_events_snapshot")) {
+        return [
+          {
+            at: "2026-09-25 10:00:00",
+            event_family: "secret_exposure",
+            kind: "prefixed_key",
+            surface: "tool_output",
+            tool_name: "exec_command",
+            command_head: "curl",
+            detail: joined,
+            snippet: joined,
+            targets: ["~/repo/.env"],
+            secret_exposures: 1,
+            pii_exposures: 0,
+            tool_refusals: 0,
+            sensitive_access: 0,
+            total_events: 1,
+          },
+        ];
+      }
+      if (sql.includes("tool_calls_snapshot")) {
+        return [
+          {
+            ts: "2026-09-25 10:00:00",
+            tool: "bash",
+            outcome: "failed",
+            failure_signature: joined,
+            total: 1,
+          },
+        ];
+      }
+      if (sql.includes("user_signals_snapshot")) {
+        return [
+          {
+            ts: "2026-09-25 10:00:00",
+            signal: "tool_decision",
+            detail: joined,
+            total: 1,
+          },
+        ];
+      }
+      return [];
+    };
+    const app = createApp({ query });
+    const urls = [
+      `http://127.0.0.1:4173/api/view?view=safety&start=${START}&end=${END}&harness=`,
+      "http://127.0.0.1:4173/api/session?harness=codex_exec&session=sess-canary-1",
+      "http://127.0.0.1:4173/api/session/calls?harness=codex_exec&session=sess-canary-1",
+      "http://127.0.0.1:4173/api/session/signals?harness=codex_exec&session=sess-canary-1",
+    ];
+    for (const url of urls) {
+      const res = await app(new Request(url, { headers: HOST }));
+      expect(res.status).toBe(200);
+      const wire = await res.text();
+      for (const c of canaries) {
+        expect(wire).not.toContain(c.secret);
+      }
+    }
+
+    const failingApp = createApp({
+      query: async (sql) => {
+        if (
+          sql.includes("introspection.signal") ||
+          sql.startsWith(
+            "SELECT harness, label, enabled FROM introspection.harnesses",
+          )
+        ) {
+          return registryRows(registry(), sql);
+        }
+        throw new Error(`ClickHouse failed with ${joined}`);
+      },
+    });
+    const errRes = await failingApp(
+      new Request(
+        `http://127.0.0.1:4173/api/view?view=safety&start=${START}&end=${END}&harness=`,
+        { headers: HOST },
+      ),
+    );
+    expect(errRes.status).toBe(503);
+    const errWire = await errRes.text();
+    for (const c of canaries) {
+      expect(errWire).not.toContain(c.secret);
+    }
+  });
 });

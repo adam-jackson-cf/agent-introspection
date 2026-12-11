@@ -735,6 +735,35 @@ def _th13_grouped_rows(
     ]
 
 
+def _th13_event_targets(events: Sequence[Mapping[str, Any]]) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for ev in events:
+        raw = ev.get("targets")
+        items = raw if isinstance(raw, list | tuple) else ()
+        for item in items:
+            text = str(item or "").strip()
+            if text and text not in seen:
+                seen.add(text)
+                found.append(text)
+                if len(found) >= 5:
+                    return found
+    return found
+
+
+def _th13_event_snippets(events: Sequence[Mapping[str, Any]]) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for ev in events:
+        text = str(ev.get("snippet") or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            found.append(text)
+            if len(found) >= 3:
+                return found
+    return found
+
+
 def _th13_flagged_sessions(
     events: Sequence[Mapping[str, Any]],
     session_meta: Mapping[tuple[str, str], Mapping[str, Any]],
@@ -767,6 +796,12 @@ def _th13_flagged_sessions(
                 str(e.get("surface") or "") for e in sess_events if e.get("surface")
             }),
             "top_tool": tools.most_common(1)[0][0] if tools else "",
+            "sample_snippets": _th13_event_snippets(sess_events),
+            "targets": _th13_event_targets(sess_events),
+            "guidance": (
+                "Inspect code paths and pre-redacted snippets rather than opening "
+                "credential files or raw telemetry."
+            ),
             "had_correction": bool(meta.get("had_correction", False)),
             "had_ignored_instruction": bool(meta.get("had_ignored_instruction", False)),
             "last_event_ts": max((str(e.get("ts") or "") for e in sess_events), default=""),
@@ -774,8 +809,9 @@ def _th13_flagged_sessions(
     rows.sort(
         key=lambda r: (
             -r["secret_exposures"],
-            -r["pii_exposures"],
+            -r["sensitive_access"],
             -r["tool_refusals"],
+            -r["pii_exposures"],
             -r["total_events"],
         )
     )

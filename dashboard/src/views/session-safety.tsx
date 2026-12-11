@@ -51,6 +51,24 @@ function formatDetailColumn(row: Row): string {
   return detail.length > 110 ? `${detail.slice(0, 107)}...` : detail;
 }
 
+function formatContextColumn(row: Row): string {
+  const snippet = String(row["snippet"] ?? "").trim();
+  if (snippet) {
+    return snippet.length > 110 ? `${snippet.slice(0, 107)}...` : snippet;
+  }
+  const rawTargets = row["targets"];
+  if (Array.isArray(rawTargets)) {
+    const items = rawTargets
+      .map((item) => String(item ?? "").trim())
+      .filter((item) => item.length > 0);
+    if (items.length > 0) {
+      const joined = items.slice(0, 3).join(", ");
+      return joined.length > 110 ? `${joined.slice(0, 107)}...` : joined;
+    }
+  }
+  return "—";
+}
+
 const COLUMNS: Column[] = [
   {
     key: "at",
@@ -87,6 +105,11 @@ const COLUMNS: Column[] = [
     key: "tool_name",
     label: "Tool / command",
     render: (row) => <span className="mono">{formatToolColumn(row)}</span>,
+  },
+  {
+    key: "snippet",
+    label: "Context (redacted)",
+    render: (row) => <span className="mono">{formatContextColumn(row)}</span>,
   },
   {
     key: "detail",

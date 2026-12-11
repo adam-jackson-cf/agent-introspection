@@ -306,6 +306,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     database: str = facts.DATABASE,
     as_of: dt.date | str | None = None,
     portfolio: bool = False,
+    safety_families: Sequence[str] = (),
+    exclude_pii: bool = False,
 ) -> dict[str, Any]:
     """Stage 2 deterministic TH-01..TH-12 theme packets with AE-19 trend gating."""
     db = _sql.validate_db(database)
@@ -336,6 +338,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         hygiene=hygiene,
         bucket_class=bucket_class,
         include_unattributed=include_unattributed,
+        safety_families=tuple(safety_families),
+        exclude_pii=exclude_pii,
     )
     _hygiene_clause(spec)
     tasks_by_bucket = _group_rows_by_bucket(

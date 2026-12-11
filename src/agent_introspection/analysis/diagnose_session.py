@@ -289,7 +289,11 @@ SELECT
     toString(surface) AS surface,
     toString(tool_name) AS tool_name,
     toString(command_head) AS command_head,
-    toString(detail) AS detail
+    toString(detail) AS detail,
+    toString(snippet) AS snippet,
+    targets,
+    toString(project_bucket) AS project_bucket,
+    toString(bucket_class) AS bucket_class
 FROM {db}.safety_events_snapshot
 WHERE harness = {h_lit} AND session_id = {s_lit}
 ORDER BY ts ASC
@@ -299,6 +303,28 @@ FORMAT JSONEachRow
         )
     except (facts.FactsError, OSError, RuntimeError):
         return []
+
+
+def _coerce_targets(raw: Any) -> list[str]:
+    if isinstance(raw, list | tuple):
+        return [str(item) for item in raw if str(item)]
+    return []
+
+
+def _session_bucket_attribution(
+    task_rows: Sequence[Mapping[str, Any]],
+    safety_rows: Sequence[Mapping[str, Any]],
+) -> tuple[str, str]:
+    fallback: tuple[str, str] | None = None
+    for rows in (task_rows, safety_rows):
+        for row in rows:
+            pb = str(row.get("project_bucket") or "").strip()
+            bc = str(row.get("bucket_class") or "").strip()
+            if pb and pb != "unattributed":
+                return pb, bc
+            if pb and fallback is None:
+                fallback = (pb, bc)
+    return fallback or ("", "")
 
 
 def _summarize_session_safety(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -317,6 +343,8 @@ def _summarize_session_safety(rows: Sequence[Mapping[str, Any]]) -> dict[str, An
                 "tool_name": str(r.get("tool_name") or ""),
                 "command_head": str(r.get("command_head") or ""),
                 "detail": str(r.get("detail") or ""),
+                "snippet": str(r.get("snippet") or ""),
+                "targets": _coerce_targets(r.get("targets")),
             }
             for r in rows[:100]
         ],
@@ -429,7 +457,7 @@ FORMAT JSONEachRow
     annotated = [
         _session_task_entry(task, calls_by_task.get(str(task["task_id"]), [])) for task in task_rows
     ]
-    predates_snapshot, straddles_snapshot, horizon_note = _session_horizon_metadata(
+    horizon = _session_horizon_metadata(
         has_pre_horizon=_session_has_pre_horizon_data(run, db, h_lit, s_lit),
         task_count=len(annotated),
     )
@@ -437,13 +465,16 @@ FORMAT JSONEachRow
     unassigned_errors = [
         _tool_error_entry(c) for c in unassigned_calls if str(c.get("outcome")) == "failed"
     ]
+    bucket_info = _session_bucket_attribution(task_rows, safety_rows)
     return {
         "harness": harness,
         "session_id": session_id,
+        "project_bucket": bucket_info[0],
+        "bucket_class": bucket_info[1],
         "snapshot_horizon_days": facts.SNAPSHOT_DAYS,
-        "predates_snapshot": predates_snapshot,
-        "straddles_snapshot": straddles_snapshot,
-        "horizon_note": horizon_note,
+        "predates_snapshot": horizon[0],
+        "straddles_snapshot": horizon[1],
+        "horizon_note": horizon[2],
         "task_count": len(annotated),
         "summary": {
             "total_duration_s": round(sum((t["duration_seconds"] or 0.0) for t in annotated), 2),

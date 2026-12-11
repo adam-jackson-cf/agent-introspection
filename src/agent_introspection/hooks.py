@@ -88,6 +88,9 @@ _BENIGN_BYPASS_HEADS = frozenset({
     "ls",
     "find",
     "fd",
+    "pwd",
+    "mkdir",
+    "py_compile",
 })
 _OUTPUT_NOISE = re.compile(
     r"^(Chunk ID|Wall time|Process exited|Exit code|Original token count|Output:"
@@ -193,7 +196,7 @@ def targets(arguments: object, canonical: str, tokens: list[str]) -> list[str]:
             value for key in _PATH_KEYS if isinstance(value := arguments.get(key), str) and value
         ]
     found += command_paths(tokens)
-    distinct = dict.fromkeys(redact_home(path.strip())[:TARGET_CHARS] for path in found)
+    distinct = dict.fromkeys(redact.sanitize_target(path)[:TARGET_CHARS] for path in found)
     return list(distinct)[:MAX_TARGETS]
 
 
@@ -326,6 +329,9 @@ def tool_call_attrs(envelope: Envelope) -> Attrs:
     if exposure_kinds:
         attrs["exposure_kinds"] = list(exposure_kinds)
         attrs["exposure_surface"] = "tool_arguments"
+        snippet = redact.build_exposure_snippet(canonical)
+        if snippet:
+            attrs["exposure_snippet"] = snippet
     return attrs
 
 
@@ -346,6 +352,9 @@ def tool_failure_attrs(envelope: Envelope) -> Attrs:
     if exposure_kinds:
         attrs["exposure_kinds"] = list(exposure_kinds)
         attrs["exposure_surface"] = "error_output"
+        snippet = redact.build_exposure_snippet(raw_error)
+        if snippet:
+            attrs["exposure_snippet"] = snippet
     return attrs
 
 
@@ -391,6 +400,9 @@ def _prompt_records(
     if exposure_kinds:
         attrs["exposure_kinds"] = list(exposure_kinds)
         attrs["exposure_surface"] = "prompt"
+        snippet = redact.build_exposure_snippet(raw_prompt)
+        if snippet:
+            attrs["exposure_snippet"] = snippet
     open_turn(context, producer, session_id, prompt_id)
     yield record((producer, session_id, "prompt_submitted"), occurred_at, prompt_id, attrs)
 
