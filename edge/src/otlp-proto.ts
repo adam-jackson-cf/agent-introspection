@@ -65,9 +65,16 @@ export interface ProtoStatus {
   unknown: RawField[];
 }
 
+export interface ProtoSpanEvent {
+  name?: string;
+  attributes: ProtoKeyValue[];
+  unknown: RawField[];
+}
+
 export interface ProtoSpan {
   name?: string;
   attributes: ProtoKeyValue[];
+  events?: ProtoSpanEvent[];
   status?: ProtoStatus;
   unknown: RawField[];
 }
@@ -412,15 +419,37 @@ function decodeStatus(buf: Buffer): ProtoStatus {
   return status;
 }
 
+function decodeSpanEvent(buf: Buffer): ProtoSpanEvent {
+  const r = new WireReader(buf);
+  const ev: ProtoSpanEvent = { attributes: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      ev.name = r.readLengthDelimited().toString("utf8");
+    } else if (fieldNumber === 3 && wireType === WIRE_LEN) {
+      ev.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else {
+      ev.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return ev;
+}
+
 function decodeSpan(buf: Buffer): ProtoSpan {
   const r = new WireReader(buf);
-  const span: ProtoSpan = { attributes: [], unknown: [] };
+  const span: ProtoSpan = { attributes: [], events: [], unknown: [] };
   while (!r.eof()) {
     const { fieldNumber, wireType } = r.readTag();
     if (fieldNumber === 5 && wireType === WIRE_LEN) {
       span.name = r.readLengthDelimited().toString("utf8");
     } else if (fieldNumber === 9 && wireType === WIRE_LEN) {
       span.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else if (fieldNumber === 11 && wireType === WIRE_LEN) {
+      span.events!.push(decodeSpanEvent(r.readLengthDelimited()));
     } else if (fieldNumber === 15 && wireType === WIRE_LEN) {
       span.status = decodeStatus(r.readLengthDelimited());
     } else {
@@ -584,6 +613,17 @@ function encodeStatus(status: ProtoStatus): Buffer {
   return Buffer.concat(parts);
 }
 
+function encodeSpanEvent(ev: ProtoSpanEvent): Buffer {
+  const parts: Buffer[] = [...encodeRawFields(ev.unknown)];
+  if (ev.name !== undefined) {
+    parts.push(encodeStringField(2, ev.name));
+  }
+  for (const kv of ev.attributes) {
+    parts.push(encodeLenField(3, encodeKeyValue(kv)));
+  }
+  return Buffer.concat(parts);
+}
+
 function encodeSpan(span: ProtoSpan): Buffer {
   const parts: Buffer[] = [...encodeRawFields(span.unknown)];
   if (span.name !== undefined) {
@@ -591,6 +631,9 @@ function encodeSpan(span: ProtoSpan): Buffer {
   }
   for (const kv of span.attributes) {
     parts.push(encodeLenField(9, encodeKeyValue(kv)));
+  }
+  for (const ev of span.events ?? []) {
+    parts.push(encodeLenField(11, encodeSpanEvent(ev)));
   }
   if (span.status) {
     parts.push(encodeLenField(15, encodeStatus(span.status)));
@@ -619,4 +662,37 @@ export function encodeExportTracesRequest(
   }
   parts.push(...encodeRawFields(req.unknown));
   return Buffer.concat(parts);
+}
+
+function hasPartialSuccessRejectedCount(buf: Buffer): boolean {
+  const r = new WireReader(buf);
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_VARINT) {
+      if (r.readVarint() > 0n) return true;
+    } else {
+      r.readRawValue(wireType);
+    }
+  }
+  return false;
+}
+
+export function hasProtobufPartialRejections(buf: Buffer): boolean {
+  if (buf.length === 0) return false;
+  try {
+    const r = new WireReader(buf);
+    while (!r.eof()) {
+      const { fieldNumber, wireType } = r.readTag();
+      if (fieldNumber === 1 && wireType === WIRE_LEN) {
+        if (hasPartialSuccessRejectedCount(r.readLengthDelimited())) {
+          return true;
+        }
+      } else {
+        r.readRawValue(wireType);
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }

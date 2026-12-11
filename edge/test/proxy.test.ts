@@ -29,6 +29,28 @@ function makeConfig(
   return { ...base, stateDir, hostId: "test-laptop", ...overrides };
 }
 
+function startMockConnectProxy(seenConnectHeaders: string[]): Promise<{
+  port: number;
+  close(): Promise<void>;
+}> {
+  const mockProxy = net.createServer((socket) => {
+    socket.once("data", (chunk) => {
+      seenConnectHeaders.push(chunk.toString("utf8"));
+      socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+    });
+  });
+  return new Promise((resolve) => {
+    mockProxy.listen(0, "127.0.0.1", () => {
+      const addr = mockProxy.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      resolve({
+        port,
+        close: () => new Promise<void>((done) => mockProxy.close(() => done())),
+      });
+    });
+  });
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -164,6 +186,79 @@ describe("edge proxy fail-closed & offline resilience", () => {
       expect(getSpoolSummary(dir).pending).toBe(1);
     } finally {
       await proxy.close();
+    }
+  });
+
+  test("automatically replays offline-spooled events once upstream recovers", async () => {
+    const dir = makeTempDir();
+    let online = false;
+    const delivered: Buffer[] = [];
+    const cfg = makeConfig(dir, {
+      httpTimeoutMs: 500,
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: "http://127.0.0.1:4399",
+        producers: ["codex"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const proxy = await startEdgeProxy(cfg, {
+      replayIntervalMs: 40,
+      poster: async (opts) => {
+        if (!online) throw new Error("ECONNREFUSED");
+        delivered.push(opts.body);
+        return { status: 200, headers: {}, body: Buffer.from("{}") };
+      },
+    });
+    try {
+      const resp = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: Buffer.from('{"resourceLogs":[]}', "utf8"),
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(resp.status).toBe(200);
+      expect(getSpoolSummary(dir).pending).toBe(1);
+
+      online = true;
+      await new Promise((r) => setTimeout(r, 150));
+      expect(getSpoolSummary(dir).pending).toBe(0);
+      expect(delivered.length).toBe(1);
+      expect(proxy.counters.replayedFromSpool).toBe(1);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  test("tunnels HTTPS requests through HTTPS_PROXY using HTTP CONNECT", async () => {
+    const seenConnectHeaders: string[] = [];
+    const mockProxy = await startMockConnectProxy(seenConnectHeaders);
+    const prevHttpsProxy = process.env["HTTPS_PROXY"];
+    const prevNoProxy = process.env["NO_PROXY"];
+    process.env["HTTPS_PROXY"] = `http://svc:pass@127.0.0.1:${mockProxy.port}`;
+    delete process.env["NO_PROXY"];
+    try {
+      await expect(
+        httpPost({
+          url: "https://telemetry.corp.invalid:8443/v1/ingest",
+          body: Buffer.from("{}"),
+          contentType: "application/json",
+          timeoutMs: 1500,
+        }),
+      ).rejects.toThrow("proxy CONNECT failed with status 502");
+      expect(seenConnectHeaders.length).toBe(1);
+      expect(seenConnectHeaders[0]).toContain(
+        "CONNECT telemetry.corp.invalid:8443 HTTP/1.1",
+      );
+      expect(seenConnectHeaders[0]).toContain("Proxy-Authorization: Basic ");
+    } finally {
+      if (prevHttpsProxy === undefined) delete process.env["HTTPS_PROXY"];
+      else process.env["HTTPS_PROXY"] = prevHttpsProxy;
+      if (prevNoProxy !== undefined) process.env["NO_PROXY"] = prevNoProxy;
+      await mockProxy.close();
     }
   });
 });

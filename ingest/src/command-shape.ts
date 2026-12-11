@@ -430,15 +430,23 @@ function matchesRule(rule: KindRule, shapes: string[]): boolean {
   );
 }
 
+function findLastMutatingGit(segments: string[][]): string[] | undefined {
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i]!;
+    if (
+      basename(seg[0] ?? "") === "git" &&
+      GIT_MUTATING_SUBS.has(seg[1] ?? "")
+    ) {
+      return seg;
+    }
+  }
+  return undefined;
+}
+
 function selectMainSegment(segments: string[][]): string[] {
   const first =
     segments.find((seg) => !isSkippedSegment(seg)) ?? segments[0] ?? [];
-  const mutatingGit = segments
-    .toReversed()
-    .find(
-      (seg) =>
-        basename(seg[0] ?? "") === "git" && GIT_MUTATING_SUBS.has(seg[1] ?? ""),
-    );
+  const mutatingGit = findLastMutatingGit(segments);
   if (
     segments.length > 1 &&
     mutatingGit &&
@@ -458,9 +466,10 @@ export function commandShape(command: string): CommandShape {
   );
   const main = selectMainSegment(segments);
   const head = main.length > 0 ? basename(main[0]!) : "";
-  const kinds = KIND_RULES.filter((rule) => matchesRule(rule, shapes))
-    .map((rule) => rule.kind)
-    .toSorted();
+  const kinds = KIND_RULES.filter((rule) => matchesRule(rule, shapes)).map(
+    (rule) => rule.kind,
+  );
+  kinds.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const gate = shapes.some((s) => GATE_PATTERNS.some((re) => re.test(s)));
   return {
     head,

@@ -625,4 +625,81 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await flakyIngest.close();
     }
   });
+
+  test("enforces central prompt-export on agy_log/agy_span and fails 502 on collector partialSuccess rejections", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const cfg = makeEdgeConfig(dir, ingest.url, { promptExport: true });
+      writeSpoolItem(cfg, "agy_log", {
+        resource: {
+          attributes: [
+            { key: "service.name", value: { stringValue: "antigravity-cli" } },
+          ],
+        },
+        items: [
+          {
+            body: { stringValue: "AGY_RAW_PROMPT_MUST_STRIP" },
+            attributes: [
+              { key: "event.name", value: { stringValue: "user_prompt" } },
+              {
+                key: "prompt",
+                value: { stringValue: "AGY_RAW_PROMPT_MUST_STRIP" },
+              },
+            ],
+          },
+        ],
+      });
+      await flushSpool(cfg);
+      const joined = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(joined).not.toContain("AGY_RAW_PROMPT_MUST_STRIP");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+
+    const rejectingIngest = await startIngestServer(
+      {
+        listen: "127.0.0.1:0",
+        signozCollectorUrl: "http://127.0.0.1:9",
+        authTokens: [],
+        promptExport: false,
+        emitCanonicalV1: false,
+        upstreamTimeoutMs: 3000,
+      },
+      {
+        poster: async () => ({
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: Buffer.from(
+            JSON.stringify({
+              partialSuccess: { rejectedLogRecords: "2" },
+            }),
+            "utf8",
+          ),
+        }),
+      },
+    );
+    try {
+      const resp = await httpPost({
+        url: `${rejectingIngest.url}/v1/logs`,
+        body: Buffer.from('{"resourceLogs":[]}', "utf8"),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(resp.status).toBe(502);
+    } finally {
+      await rejectingIngest.close();
+    }
+  });
 });

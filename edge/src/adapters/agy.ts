@@ -494,9 +494,9 @@ function drainTranscriptSteps(params: {
     params.nowNs,
   );
   params.state["transcript_offset"] = newOffset;
-  params.state["seen_planner_steps"] = Array.from(seen)
-    .toSorted((a, b) => a - b)
-    .slice(-500);
+  const seenList = Array.from(seen);
+  seenList.sort((a, b) => a - b);
+  params.state["seen_planner_steps"] = seenList.slice(-500);
 
   let prevStart = toBigInt(params.turn.last_invocation_start_ns, params.nowNs);
   for (const step of steps) {

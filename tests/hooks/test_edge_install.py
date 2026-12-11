@@ -102,3 +102,25 @@ def test_cli_edge_install_and_ingest_install_dry_run(tmp_path: Path, capsys: obj
     assert code == 0
     code2 = main(["--config", str(cfg), "ingest", "install", "--dry-run"])
     assert code2 == 0
+
+
+def test_cli_edge_install_infers_direct_otlp_for_existing_collector_endpoint() -> None:
+    from agent_introspection.cli.edge import _resolve_install_endpoint_and_mode
+
+    ep1, mode1 = _resolve_install_endpoint_and_mode(None, None, "http://127.0.0.1:4318")
+    assert ep1 == "http://127.0.0.1:4318"
+    assert mode1 == "direct_otlp"
+
+    ep2, mode2 = _resolve_install_endpoint_and_mode(None, None, "http://127.0.0.1:4320")
+    assert ep2 == "http://127.0.0.1:4320"
+    assert mode2 == "ingest"
+
+    ep3, mode3 = _resolve_install_endpoint_and_mode(None, None, "")
+    assert ep3 == "http://127.0.0.1:4320"
+    assert mode3 == "ingest"
+
+    ep4, mode4 = _resolve_install_endpoint_and_mode(
+        "http://collector.corp:4318", "ingest", "http://127.0.0.1:4318"
+    )
+    assert ep4 == "http://collector.corp:4318"
+    assert mode4 == "ingest"
