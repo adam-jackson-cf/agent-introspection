@@ -1546,25 +1546,35 @@ const costDriversSelect = (recExpr: string, priExpr: string): string => `SELECT
     toUInt64(sumIf(${TOK_EXPR}, ${recExpr} AND d.is_subagent = 0 AND d.verify_calls = 0)) AS no_verify_tokens`;
 
 const OVERVIEW_COST_DRIVERS = `WITH
+diag_base AS (
+    SELECT d.*, if(${REC_DIAG}, 1, 0) AS is_rec
+    FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+    WHERE d.start_ts >= ${COST_PRIOR_START}
+        AND d.start_ts < ${END}
+        AND ${cleanInteractiveScope("d")}
+        AND ${harnessFilter("d.harness")}
+        AND ${bucketScope("d")}
+),
 diag_drivers AS (
-${costDriversSelect(REC_DIAG, PRI_DIAG)}
-FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
-WHERE d.start_ts >= ${COST_PRIOR_START}
-    AND d.start_ts < ${END}
-    AND ${cleanInteractiveScope("d")}
-    AND ${harnessFilter("d.harness")}
-    AND ${bucketScope("d")}
+${costDriversSelect("d.is_rec = 1", "d.is_rec = 0")}
+FROM diag_base AS d
+),
+eligible_tasks AS (
+    SELECT harness, task_id, is_rec
+    FROM diag_base
+    WHERE is_subagent = 0 AND task_id != ''
 ),
 verify_dur AS (
     SELECT
-        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), tc.ts >= ${TAIL_START}) / 1000.0, 1) AS verify_seconds,
-        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), tc.ts < ${TAIL_START}) / 1000.0, 1) AS prior_verify_seconds
+        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), t.is_rec = 1) / 1000.0, 1) AS verify_seconds,
+        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), t.is_rec = 0) / 1000.0, 1) AS prior_verify_seconds
     FROM ${TOOL_CALLS_TABLE} AS tc
+    INNER JOIN eligible_tasks AS t
+        ON t.harness = tc.harness AND t.task_id = tc.task_id
     WHERE tc.ts >= ${COST_PRIOR_START}
-        AND tc.ts < ${END}
+        AND tc.ts < ${END} + INTERVAL 1 DAY
         AND tc.action_kind = 'verify'
         AND ${harnessFilter("tc.harness")}
-        AND ${bucketScope("tc")}
 )
 SELECT dd.*, vd.verify_seconds AS verify_seconds, vd.prior_verify_seconds AS prior_verify_seconds
 FROM diag_drivers AS dd
@@ -1597,17 +1607,21 @@ diag_drivers AS (
 ${costDriversSelect("d.is_rec = 1", "d.is_rec = 0")}
 FROM windowed AS d
 ),
+eligible_tasks AS (
+    SELECT harness, task_id, is_rec
+    FROM windowed
+    WHERE is_subagent = 0 AND task_id != ''
+),
 verify_dur AS (
     SELECT
-        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), rd.rn <= 14) / 1000.0, 1) AS verify_seconds,
-        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), rd.rn > 14) / 1000.0, 1) AS prior_verify_seconds
+        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), t.is_rec = 1) / 1000.0, 1) AS verify_seconds,
+        round(sumIf(greatest(0.0, coalesce(tc.duration_ms, 0.0)), t.is_rec = 0) / 1000.0, 1) AS prior_verify_seconds
     FROM ${TOOL_CALLS_TABLE} AS tc
-    INNER JOIN ranked_days AS rd ON toDate(tc.ts) = rd.d_date
-    WHERE rd.rn <= 56
-        AND tc.ts < ${END}
+    INNER JOIN eligible_tasks AS t
+        ON t.harness = tc.harness AND t.task_id = tc.task_id
+    WHERE tc.ts < ${END} + INTERVAL 1 DAY
         AND tc.action_kind = 'verify'
         AND ${harnessFilter("tc.harness")}
-        AND ${bucketScope("tc")}
 )
 SELECT dd.*, vd.verify_seconds AS verify_seconds, vd.prior_verify_seconds AS prior_verify_seconds
 FROM diag_drivers AS dd
@@ -2250,14 +2264,35 @@ LIMIT 40`,
         GROUP BY r.project_bucket, r.bucket_class
         HAVING tasks > 0 OR verify_calls > 0 OR gate_bypasses > 0 OR policy_blocked_calls > 0
     ),
+    eligible_tasks AS (
+        SELECT
+            d.harness AS harness,
+            d.task_id AS task_id,
+            d.project_bucket AS project_bucket,
+            d.bucket_class AS bucket_class
+        FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+        WHERE d.start_ts >= greatest(${START}, now64(3) - INTERVAL ${SNAPSHOT_DAYS} DAY)
+            AND d.start_ts < ${END}
+            AND d.is_subagent = 0
+            AND d.task_id != ''
+            AND d.project_bucket != ''
+            AND ${cleanInteractiveScope("d")}
+            AND ${harnessFilter("d.harness")}
+            AND ${bucketScope("d")}
+    ),
     verify_dur AS (
         SELECT
-            project_bucket,
-            bucket_class,
-            round(sum(greatest(0.0, coalesce(duration_ms, 0.0))) / 1000.0, 1) AS verify_duration_s
-        FROM ${TOOL_CALLS_TABLE}
-        WHERE ${inBucketWindow("ts")} AND action_kind = 'verify' AND project_bucket != ''
-        GROUP BY project_bucket, bucket_class
+            t.project_bucket AS project_bucket,
+            t.bucket_class AS bucket_class,
+            round(sum(greatest(0.0, coalesce(tc.duration_ms, 0.0))) / 1000.0, 1) AS verify_duration_s
+        FROM ${TOOL_CALLS_TABLE} AS tc
+        INNER JOIN eligible_tasks AS t
+            ON t.harness = tc.harness AND t.task_id = tc.task_id
+        WHERE tc.ts >= greatest(${START}, now64(3) - INTERVAL ${SNAPSHOT_DAYS} DAY)
+            AND tc.ts < ${END} + INTERVAL 1 DAY
+            AND tc.action_kind = 'verify'
+            AND ${harnessFilter("tc.harness")}
+        GROUP BY t.project_bucket, t.bucket_class
     )
 SELECT
     p.project_bucket AS project_bucket,
@@ -3380,14 +3415,17 @@ LIMIT 25`;
 const safetyByTaskTypeQuery = (hygiene: SafetyHygiene): string => {
   const taskHyg = safetyTaskHygieneClause(hygiene);
   const evHyg = safetyInteractiveEventClause(hygiene, "e");
+  const inWindowExpr = `start_ts >= greatest(${START}, now64(3) - INTERVAL ${SNAPSHOT_DAYS} DAY) AND start_ts < ${END}`;
   return `WITH
     session_meta AS (
         SELECT
             harness,
             session_id,
-            anyIf(task_type, task_type != '') AS task_type,
+            argMinIf(task_type, start_ts, task_type != '') AS task_type,
             max(coalesce(corrected_next, 0)) AS had_correction,
-            max(toUInt8(correction_kind_next = 'ignored_instruction')) AS had_ignored_instruction
+            max(toUInt8(correction_kind_next = 'ignored_instruction')) AS had_ignored_instruction,
+            max(toUInt8(${inWindowExpr})) AS in_window,
+            toUInt64(sumIf(tool_calls, ${inWindowExpr})) AS session_calls
         FROM ${TASK_DIAGNOSTICS_TABLE}
         WHERE is_subagent = 0 AND session_id != '' AND start_ts >= ${START} - INTERVAL 1 DAY AND start_ts < ${END} + INTERVAL 1 DAY AND ${HARNESS_FILTER} AND ${bucketScope()}${taskHyg}
         GROUP BY harness, session_id
@@ -3395,10 +3433,10 @@ const safetyByTaskTypeQuery = (hygiene: SafetyHygiene): string => {
     task_type_den AS (
         SELECT
             if(coalesce(task_type, '') != '', task_type, 'unlabelled') AS task_type,
-            uniqExactIf(tuple(harness, session_id), session_id != '') AS total_sessions,
-            toUInt64(sum(tool_calls)) AS total_calls
-        FROM ${TASK_DIAGNOSTICS_TABLE}
-        WHERE is_subagent = 0 AND start_ts >= greatest(${START}, now64(3) - INTERVAL ${SNAPSHOT_DAYS} DAY) AND start_ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}${taskHyg}
+            uniqExact(tuple(harness, session_id)) AS total_sessions,
+            toUInt64(sum(session_calls)) AS total_calls
+        FROM session_meta
+        WHERE in_window = 1
         GROUP BY task_type
     ),
     ev AS (
