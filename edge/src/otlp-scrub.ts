@@ -80,7 +80,32 @@ const ALWAYS_STRIPPED_KEYS = new Set([
   "password",
 ]);
 
-const PROMPT_KEYS = new Set(["prompt", "prompt_text", "user_prompt"]);
+const PROMPT_KEYS = new Set([
+  "prompt",
+  "prompt_text",
+  "user_prompt",
+  "gen_ai.prompt",
+  "gen_ai.input.messages",
+  "gen_ai.content.prompt",
+  "llm.prompts",
+  "input.value",
+]);
+
+const ALWAYS_STRIPPED_GENAI_KEYS = new Set([
+  "gen_ai.completion",
+  "gen_ai.output.messages",
+  "gen_ai.system_instructions",
+  "gen_ai.content.completion",
+  "llm.completions",
+  "output.value",
+]);
+
+const GEN_AI_PROMPT_INDEXED_RE = /^gen_ai\.prompt\.\d+(?:\..+)?$/i;
+const GEN_AI_COMPLETION_INDEXED_RE = /^gen_ai\.completion\.\d+(?:\..+)?$/i;
+
+function isPromptKey(key: string): boolean {
+  return PROMPT_KEYS.has(key) || GEN_AI_PROMPT_INDEXED_RE.test(key);
+}
 
 const CRED_ATTR_KEYS = new Set([
   "access",
@@ -112,7 +137,13 @@ export interface ScrubStats {
 
 function isStrippedKey(key: string, promptExport: boolean): boolean {
   if (ALWAYS_STRIPPED_KEYS.has(key)) return true;
-  if (!promptExport && PROMPT_KEYS.has(key)) return true;
+  if (
+    ALWAYS_STRIPPED_GENAI_KEYS.has(key) ||
+    GEN_AI_COMPLETION_INDEXED_RE.test(key)
+  ) {
+    return true;
+  }
+  if (!promptExport && isPromptKey(key)) return true;
   if (key.endsWith(".tool.call.intent")) return true;
   const lower = key.toLowerCase();
   if (lower.endsWith("_token") && lower !== "input_token_count") return true;
@@ -328,7 +359,7 @@ function scrubBytesValue(
   val: ProtoAnyValue,
   stats: ScrubStats,
 ): ProtoAnyValue {
-  if (val.bytesValue === undefined || PROMPT_KEYS.has(key)) return val;
+  if (val.bytesValue === undefined || isPromptKey(key)) return val;
   const isBuf = Buffer.isBuffer(val.bytesValue);
   const rawBuf = isBuf
     ? val.bytesValue
@@ -353,7 +384,7 @@ function scrubAnyValue(
   stats: ScrubStats,
 ): ProtoAnyValue {
   if (val.stringValue !== undefined) {
-    return PROMPT_KEYS.has(key)
+    return isPromptKey(key)
       ? val
       : { ...val, stringValue: scrubStringValue(key, val.stringValue) };
   }
@@ -397,6 +428,129 @@ function scrubAttributes(
   return kept;
 }
 
+const HOOK_ALLOWED_TOP_KEYS = new Set([
+  "schema",
+  "event_id",
+  "producer",
+  "session_id",
+  "event_type",
+  "occurred_at",
+  "attrs",
+  "cli_version",
+]);
+
+const HOOK_UNREDACTED_HASH_KEYS = new Set([
+  "arguments_hash",
+  "error_signature_hash",
+  "prompt_hash",
+  "tool_use_id",
+  "prompt_id",
+  "agent_id",
+]);
+
+const HOOK_STRIPPED_ATTR_KEYS = new Set([
+  ...ALWAYS_STRIPPED_KEYS,
+  "tool_input",
+  "tool_response",
+  "file_text",
+  "old_string",
+  "new_string",
+]);
+
+function isHookAttrStripped(
+  key: string,
+  promptExport: boolean,
+  stripCommandPreview: boolean,
+): boolean {
+  if (stripCommandPreview && key === "command_preview") return true;
+  if (HOOK_STRIPPED_ATTR_KEYS.has(key)) return true;
+  return isStrippedKey(key, promptExport);
+}
+
+function sanitizeHookValue(
+  key: string,
+  val: unknown,
+  promptExport: boolean,
+  stripCommandPreview: boolean,
+): unknown {
+  if (typeof val === "string") {
+    if (HOOK_UNREDACTED_HASH_KEYS.has(key)) return val;
+    if (promptExport && isPromptKey(key)) return val;
+    return redactHomePaths(redactCoreSecrets(val, true));
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) =>
+      sanitizeHookValue(key, item, promptExport, stripCommandPreview),
+    );
+  }
+  if (val && typeof val === "object") {
+    return sanitizeHookAttrsMap(
+      val as Record<string, unknown>,
+      promptExport,
+      stripCommandPreview,
+    );
+  }
+  return val;
+}
+
+function sanitizeHookAttrsMap(
+  attrs: Record<string, unknown>,
+  promptExport: boolean,
+  stripCommandPreview: boolean,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(attrs)) {
+    if (isHookAttrStripped(k, promptExport, stripCommandPreview)) continue;
+    out[k] = sanitizeHookValue(k, v, promptExport, stripCommandPreview);
+  }
+  return out;
+}
+
+export function sanitizeHookEnvelope(
+  record: Record<string, unknown>,
+  options: { promptExport: boolean; stripCommandPreview?: boolean },
+): Record<string, unknown> {
+  const stripPreview = options.stripCommandPreview ?? true;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (HOOK_ALLOWED_TOP_KEYS.has(k) && k !== "attrs") out[k] = v;
+  }
+  const rawAttrs =
+    record["attrs"] &&
+    typeof record["attrs"] === "object" &&
+    !Array.isArray(record["attrs"])
+      ? (record["attrs"] as Record<string, unknown>)
+      : {};
+  out["attrs"] = sanitizeHookAttrsMap(
+    rawAttrs,
+    options.promptExport,
+    stripPreview,
+  );
+  return out;
+}
+
+function scrubHookEventLogBody(
+  record: ProtoLogRecord,
+  promptExport: boolean,
+  stats: ScrubStats,
+): void {
+  const raw = record.body?.stringValue;
+  if (typeof raw !== "string") {
+    throw new Error("hook_event log body must be a JSON string");
+  }
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("hook_event log body must be a JSON object");
+  }
+  const sanitized = sanitizeHookEnvelope(parsed as Record<string, unknown>, {
+    promptExport,
+    stripCommandPreview: true,
+  });
+  const encoded = JSON.stringify(sanitized);
+  if (encoded !== raw) stats.fieldsStripped += 1;
+  record.body = { stringValue: encoded };
+}
+
 function scrubLogBody(
   record: ProtoLogRecord,
   eventName: string,
@@ -411,9 +565,11 @@ function scrubLogBody(
     stats.fieldsStripped += 1;
     return;
   }
-  if (eventName !== "agent_introspection.hook_event") {
-    record.body = scrubAnyValue("body", record.body, promptExport, stats);
+  if (eventName === "agent_introspection.hook_event") {
+    scrubHookEventLogBody(record, promptExport, stats);
+    return;
   }
+  record.body = scrubAnyValue("body", record.body, promptExport, stats);
 }
 
 function parseStringArrayJson(raw: string): string[] {
