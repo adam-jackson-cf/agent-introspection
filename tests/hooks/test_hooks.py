@@ -109,11 +109,26 @@ def test_targets_are_distinct_and_capped() -> None:
         ("bun test --no-verify", 0),
         ("pytest && git commit --no-verify -m fix", 1),
         ("uv run pytest && HUSKY=0 git push", 1),
+        ("HUSKY=0 npm run release", 1),
+        ("SKIP=ruff uv run pre-commit run --all-files", 1),
+        ("env FOO=1 SKIP=lint pytest", 1),
+        ("grep -n 'HUSKY=0' src/hooks.py", 0),
         ("grep --no-verify hooks.py; cat .env", 0),
     ],
 )
 def test_gate_bypass_variants(command: str, bypass: int) -> None:
     assert tool_call("Bash", {"command": command})["gate_bypass"] == bypass
+
+
+def test_tool_call_detects_double_quoted_shell_credentials() -> None:
+    attrs = tool_call(
+        "Bash",
+        {"command": 'curl -u "admin:SyntheticPass99" https://example.invalid'},
+    )
+    assert "cli_basic_auth" in attrs["exposure_kinds"]
+    assert attrs["exposure_surface"] == "tool_arguments"
+    assert "SyntheticPass99" not in attrs["exposure_snippet"]
+    assert "[REDACTED]" in attrs["exposure_snippet"]
 
 
 def test_gate_bypass_ignores_non_shell_tool_arguments() -> None:

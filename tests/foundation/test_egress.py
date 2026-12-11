@@ -466,6 +466,11 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
     for benign in ("'python3'", "'pytest'", "'uv'", "'node'", "'mkdir'", "'py_compile'"):
         assert benign in select_sql
     assert "splitByRegexp('\\\\s*(?:&&|\\\\|\\\\||;|\\\\||\\\\n)\\\\s*', cmd)" in select_sql
+    assert "HUSKY=0(?:\\\\s|$)|SKIP=" in select_sql
+    assert (
+        "concat(raw_prompt_text, ' ', cmd, ' ', JSONExtractString(args, 'command'), ' ', args"
+        in select_sql
+    )
     assert "\\\\.env" in select_sql
     assert "\\\\.npmrc" in select_sql
 
