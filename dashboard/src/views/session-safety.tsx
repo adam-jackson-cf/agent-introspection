@@ -217,12 +217,28 @@ function SafetyTruncationBanner({
   );
 }
 
+function useControlledFilter<T extends string>(
+  controlled: string | undefined,
+  onChange: ((next: string) => void) | undefined,
+): [T, (next: T) => void, boolean] {
+  const [local, setLocal] = useState<T>("all" as T);
+  const isControlled = onChange !== undefined;
+  const value = (isControlled ? controlled || "all" : local) as T;
+  const setValue = (next: T) => {
+    if (isControlled) onChange(next === "all" ? "" : next);
+    else setLocal(next);
+  };
+  return [value, setValue, isControlled];
+}
+
 export function SessionSafetyTab({
   safetyRows,
   matchedTotal,
   totalSafety,
   familyFilter,
   onFamilyFilterChange,
+  tierFilter: controlledTierFilter,
+  onTierFilterChange,
   offset = 0,
   loading = false,
   error = null,
@@ -235,6 +251,8 @@ export function SessionSafetyTab({
   totalSafety: number;
   familyFilter?: string | undefined;
   onFamilyFilterChange?: ((next: string) => void) | undefined;
+  tierFilter?: string | undefined;
+  onTierFilterChange?: ((next: string) => void) | undefined;
   offset?: number | undefined;
   loading?: boolean | undefined;
   error?: string | null | undefined;
@@ -242,28 +260,19 @@ export function SessionSafetyTab({
   selectedTurnLabel: string | null;
   onClearTurn: () => void;
 }) {
-  const [localFamily, setLocalFamily] = useState<FamilyFilter>("all");
-  const [tierFilter, setTierFilter] = useState<TierFilter>("all");
-  const isControlled = onFamilyFilterChange !== undefined;
-  const family: FamilyFilter = isControlled
-    ? ((familyFilter || "all") as FamilyFilter)
-    : localFamily;
-  const setFamily = (next: FamilyFilter) => {
-    if (isControlled) {
-      onFamilyFilterChange(next === "all" ? "" : next);
-    } else {
-      setLocalFamily(next);
-    }
-  };
+  const [family, setFamily, isFamilyControlled] =
+    useControlledFilter<FamilyFilter>(familyFilter, onFamilyFilterChange);
+  const [tierFilter, setTierFilter, isTierControlled] =
+    useControlledFilter<TierFilter>(controlledTierFilter, onTierFilterChange);
   const counts = useMemo(() => summarizeSafetyRows(safetyRows), [safetyRows]);
   const filtered = useMemo(() => {
     const familyFiltered =
-      isControlled || family === "all"
+      isFamilyControlled || family === "all"
         ? safetyRows
         : safetyRows.filter((row) => String(row["event_family"]) === family);
-    if (tierFilter === "all") return familyFiltered;
+    if (isTierControlled || tierFilter === "all") return familyFiltered;
     return familyFiltered.filter((row) => rowExposureTier(row) === tierFilter);
-  }, [isControlled, safetyRows, family, tierFilter]);
+  }, [isFamilyControlled, isTierControlled, safetyRows, family, tierFilter]);
   const scopeTotal = matchedTotal ?? totalSafety;
 
   return (

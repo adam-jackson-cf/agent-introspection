@@ -921,6 +921,7 @@ export function buildSessionPageUrl(
     outcome?: string;
     signalType?: string;
     eventFamily?: string;
+    exposureTier?: string;
   },
 ): string {
   const query = new URLSearchParams({
@@ -937,6 +938,7 @@ export function buildSessionPageUrl(
   if (args.outcome) query.set("outcome", args.outcome);
   if (args.signalType) query.set("signal_type", args.signalType);
   if (args.eventFamily) query.set("event_family", args.eventFamily);
+  if (args.exposureTier) query.set("exposure_tier", args.exposureTier);
   return `/api/session/${kind}?${query.toString()}`;
 }
 

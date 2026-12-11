@@ -696,7 +696,20 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
     assert "e.snippet AS snippet" in safety_view
     assert "e.targets AS targets" in safety_view
     assert "'gitleaks', 'detect-secrets', 'detect_secrets', 'trufflehog'" in safety_view
-    assert "concat('codex_sec:', toString(toStartOfSecond(ts)))" in safety_view
+    # Call-id-less dedup MUST preserve distinct exec_command/apply_patch calls in the same second
+    # and drop mirror `exec` rows only when a primary row shares that second bucket.
+    assert "codex_sec:" not in safety_view
+    assert "PARTITION BY harness, session_id, kind, surface, toStartOfSecond(ts)" in safety_view
+    assert "PARTITION BY harness, eff_session_id, access_kind, toStartOfSecond(ts)" in safety_view
+    assert (
+        "AND call_id = ''\n            AND tool_name = 'exec'\n            AND primary_in_sec > 0"
+        in safety_view
+    )
+    assert (
+        "AND call_id = ''\n"
+        "            AND toString(tool) = 'exec'\n"
+        "            AND primary_in_sec > 0" in safety_view
+    )
     assert "attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2)" in safety_view
     assert "span_exposures AS (" in safety_view
     assert "AS exposure_tier" in safety_view

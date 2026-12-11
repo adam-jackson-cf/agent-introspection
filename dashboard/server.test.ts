@@ -1649,7 +1649,7 @@ describe("dashboard v2 filters, facets, and views", () => {
     });
     const res = await app(
       new Request(
-        "http://127.0.0.1:4173/api/session/safety?harness=codex_exec&session=sess-turn-1&after_ts=2026-12-09+14:20:00&before_ts=2026-12-09+14:30:00&event_family=secret_exposure&offset=100&limit=50",
+        "http://127.0.0.1:4173/api/session/safety?harness=codex_exec&session=sess-turn-1&after_ts=2026-12-09+14:20:00&before_ts=2026-12-09+14:30:00&event_family=secret_exposure&exposure_tier=test_fixture_warning&offset=100&limit=50",
         { headers: HOST },
       ),
     );
@@ -1669,5 +1669,42 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(rowsQuery!.params?.["after_ts"]).toBe("2026-12-09 14:20:00");
     expect(rowsQuery!.params?.["before_ts"]).toBe("2026-12-09 14:30:00");
     expect(rowsQuery!.params?.["event_family"]).toBe("secret_exposure");
+    expect(rowsQuery!.params?.["exposure_tier"]).toBe("test_fixture_warning");
+
+    // Empty tier-filtered page probes unfiltered snapshot with exposure_tier=""
+    const probeParams: (Record<string, string> | undefined)[] = [];
+    const emptyTierApp = createApp({
+      query: async (sql, params) => {
+        if (
+          sql.includes("introspection.signal") ||
+          sql.startsWith(
+            "SELECT harness, label, enabled FROM introspection.harnesses",
+          )
+        ) {
+          return registryRows(registry(), sql);
+        }
+        if (
+          sql.includes("introspection.safety_events_snapshot") &&
+          sql.includes("count() AS total")
+        ) {
+          probeParams.push(params);
+          return params?.["exposure_tier"] === ""
+            ? [{ total: 5 }]
+            : [{ total: 0 }];
+        }
+        return [];
+      },
+    });
+    const emptyRes = await emptyTierApp(
+      new Request(
+        "http://127.0.0.1:4173/api/session/safety?harness=codex_exec&session=sess-tier-0&exposure_tier=test_fixture_warning",
+        { headers: HOST },
+      ),
+    );
+    expect(emptyRes.status).toBe(200);
+    expect(probeParams.map((p) => p?.["exposure_tier"])).toEqual([
+      "test_fixture_warning",
+      "",
+    ]);
   });
 });

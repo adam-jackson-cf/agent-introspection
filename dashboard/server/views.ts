@@ -757,7 +757,15 @@ const OVERVIEW_POCKET_SPECS: readonly PocketSpec[] =
 export const overviewThemePocketsQuery = (windowMode: WindowMode): string => {
   const metricCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
-    return `    ${spec.numExpr} AS ${alias}_num,\n    ${spec.denExpr} AS ${alias}_den`;
+    return `            ${spec.numExpr} AS ${alias}_num,\n            ${spec.denExpr} AS ${alias}_den`;
+  }).join(",\n");
+  const joinedCalendarCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
+    const alias = themeAlias(spec.themeId);
+    const numSelect =
+      alias === "th13"
+        ? `p.th13_num + coalesce(sp.safety_compromise_events, 0.0) AS th13_num`
+        : `p.${alias}_num AS ${alias}_num`;
+    return `    ${numSelect},\n    p.${alias}_den AS ${alias}_den`;
   }).join(",\n");
   if (windowMode === "active") {
     const dailyDenCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
@@ -774,7 +782,11 @@ export const overviewThemePocketsQuery = (windowMode: WindowMode): string => {
     }).join(",\n");
     const aggMetricCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
       const alias = themeAlias(spec.themeId);
-      return `    toFloat64(sumIf(p.${alias}_num, dr.${alias}_recent)) AS ${alias}_num,\n    toFloat64(sumIf(p.${alias}_den, dr.${alias}_recent)) AS ${alias}_den`;
+      const numExpr =
+        alias === "th13"
+          ? `p.th13_num + coalesce(sp.safety_compromise_events, 0.0)`
+          : `p.${alias}_num`;
+      return `    toFloat64(sumIf(${numExpr}, dr.${alias}_recent)) AS ${alias}_num,\n    toFloat64(sumIf(p.${alias}_den, dr.${alias}_recent)) AS ${alias}_den`;
     }).join(",\n");
     const anyDenPositive = OVERVIEW_THEME_HEALTH_SPECS.map(
       (spec) => `${themeAlias(spec.themeId)}_den > 0`,
@@ -811,6 +823,21 @@ ${projMetricCols}
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
             AND r.project_bucket != ''
         GROUP BY r.date, r.project_bucket, r.bucket_class
+    ),
+    safety_daily_proj AS (
+        SELECT
+            toDate(se.ts) AS date,
+            se.project_bucket AS project_bucket,
+            se.bucket_class AS bucket_class,
+            toFloat64(countIf(
+                (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
+                OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
+            )) AS safety_compromise_events
+        FROM ${SAFETY_EVENTS_TABLE} AS se
+        WHERE toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND)
+            AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
+            AND se.project_bucket != ''
+        GROUP BY date, se.project_bucket, se.bucket_class
     )
 SELECT
     p.project_bucket AS project_bucket,
@@ -819,26 +846,54 @@ SELECT
 ${aggMetricCols}
 FROM daily_proj AS p
 INNER JOIN daily_ranks AS dr ON dr.date = p.date
+LEFT JOIN safety_daily_proj AS sp
+    ON sp.date = p.date AND sp.project_bucket = p.project_bucket AND sp.bucket_class = p.bucket_class
 GROUP BY p.project_bucket, p.bucket_class
 HAVING tasks > 0 OR ${anyDenPositive}`;
   }
   return `WITH
     as_of AS (
         SELECT toDate(${END} - INTERVAL 1 SECOND) AS ref_date
+    ),
+    proj_base AS (
+        SELECT
+            r.project_bucket AS project_bucket,
+            r.bucket_class AS bucket_class,
+            toUInt64(sum(r.tasks)) AS tasks,
+${metricCols}
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        CROSS JOIN as_of AS a
+        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
+            AND r.date >= a.ref_date - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY AND r.date <= a.ref_date
+            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
+            AND r.project_bucket != ''
+        GROUP BY r.project_bucket, r.bucket_class
+        HAVING tasks > 0 OR th09_den > 0
+    ),
+    safety_proj AS (
+        SELECT
+            se.project_bucket AS project_bucket,
+            se.bucket_class AS bucket_class,
+            toFloat64(countIf(
+                (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
+                OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
+            )) AS safety_compromise_events
+        FROM ${SAFETY_EVENTS_TABLE} AS se
+        CROSS JOIN as_of AS a
+        WHERE toDate(se.ts) >= a.ref_date - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY
+            AND toDate(se.ts) <= a.ref_date
+            AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
+            AND se.project_bucket != ''
+        GROUP BY se.project_bucket, se.bucket_class
     )
 SELECT
-    r.project_bucket AS project_bucket,
-    r.bucket_class AS bucket_class,
-    toUInt64(sum(r.tasks)) AS tasks,
-${metricCols}
-FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-CROSS JOIN as_of AS a
-WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
-    AND r.date >= a.ref_date - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY AND r.date <= a.ref_date
-    AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
-    AND r.project_bucket != ''
-GROUP BY r.project_bucket, r.bucket_class
-HAVING tasks > 0 OR th09_den > 0`;
+    p.project_bucket AS project_bucket,
+    p.bucket_class AS bucket_class,
+    p.tasks AS tasks,
+${joinedCalendarCols}
+FROM proj_base AS p
+LEFT JOIN safety_proj AS sp
+    ON sp.project_bucket = p.project_bucket AND sp.bucket_class = p.bucket_class`;
 };
 
 const SAFETY_DAILY_COMPROMISE_CTE = `    safety_daily AS (
@@ -3792,7 +3847,7 @@ const SESSION_SAFETY_FILTER = `harness = {harness:String} AND session_id = {sess
     AND ({after_ts:String} = '' OR substring(toString(ts), 1, 19) >= {after_ts:String})
     AND ({before_ts:String} = '' OR substring(toString(ts), 1, 19) < {before_ts:String})
     AND ({event_family:String} = '' OR event_family = {event_family:String})
-    AND ({exposure_tier:String} = '' OR exposure_tier = {exposure_tier:String})`;
+    AND ({exposure_tier:String} = '' OR if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') = {exposure_tier:String})`;
 
 export const SESSION_CALLS_PAGE_QUERIES = {
   rows: `${SESSION_CALLS_SELECT} WHERE ${SESSION_CALLS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,

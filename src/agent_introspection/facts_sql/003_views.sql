@@ -2582,37 +2582,67 @@ WITH
             SELECT
                 ts,
                 harness,
-                coalesce(
-                    nullIf(attrs_string['conversation.id'], ''),
-                    nullIf(attrs_string['session.id'], ''),
-                    attrs_string['gen_ai.conversation.id']
-                ) AS session_id,
-                if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr') AS surface,
-                multiIf(
-                    event_name = 'codex.tool_result' AND attrs_string['call_id'] != '',
-                    concat('codex_call:', attrs_string['call_id']),
+                session_id,
+                event_name,
+                call_id,
+                surface,
+                dedup_key,
+                rank_weight,
+                tool_name,
+                command_head,
+                command_sub,
+                detail,
+                snippet,
+                targets,
+                kind,
+                countIf(
                     event_name = 'codex.tool_result'
-                        AND attrs_string['tool_name'] IN ('exec', 'exec_command', 'apply_patch'),
-                    concat('codex_sec:', toString(toStartOfSecond(ts)), ':', surface),
-                    concat('log:', log_id)
-                ) AS dedup_key,
-                if(attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
-                attrs_string['tool_name'] AS tool_name,
-                attrs_string['x.command_head'] AS command_head,
-                attrs_string['x.command_sub'] AS command_sub,
-                toString(event_name) AS detail,
-                attrs_string['x.exposure_snippet'] AS snippet,
-                if(
-                    attrs_string['x.targets'] != '',
-                    JSONExtract(attrs_string['x.targets'], 'Array(String)'),
-                    CAST([], 'Array(String)')
-                ) AS targets,
-                trimBoth(raw_kind, '"') AS kind
-            FROM introspection.logs FINAL
-            ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
-            WHERE attrs_string['x.exposure_kinds'] != ''
+                    AND call_id = ''
+                    AND tool_name IN ('exec_command', 'apply_patch')
+                ) OVER (
+                    PARTITION BY harness, session_id, kind, surface, toStartOfSecond(ts)
+                ) AS primary_in_sec
+            FROM (
+                SELECT
+                    ts,
+                    harness,
+                    coalesce(
+                        nullIf(attrs_string['conversation.id'], ''),
+                        nullIf(attrs_string['session.id'], ''),
+                        attrs_string['gen_ai.conversation.id']
+                    ) AS session_id,
+                    event_name,
+                    attrs_string['call_id'] AS call_id,
+                    if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr') AS surface,
+                    multiIf(
+                        event_name = 'codex.tool_result' AND attrs_string['call_id'] != '',
+                        concat('codex_call:', attrs_string['call_id']),
+                        concat('log:', log_id)
+                    ) AS dedup_key,
+                    if(attrs_string['tool_name'] IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
+                    attrs_string['tool_name'] AS tool_name,
+                    attrs_string['x.command_head'] AS command_head,
+                    attrs_string['x.command_sub'] AS command_sub,
+                    toString(event_name) AS detail,
+                    attrs_string['x.exposure_snippet'] AS snippet,
+                    if(
+                        attrs_string['x.targets'] != '',
+                        JSONExtract(attrs_string['x.targets'], 'Array(String)'),
+                        CAST([], 'Array(String)')
+                    ) AS targets,
+                    trimBoth(raw_kind, '"') AS kind
+                FROM introspection.logs FINAL
+                ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
+                WHERE attrs_string['x.exposure_kinds'] != ''
+            )
+            WHERE kind != ''
         )
-        WHERE kind != ''
+        WHERE NOT (
+            event_name = 'codex.tool_result'
+            AND call_id = ''
+            AND tool_name = 'exec'
+            AND primary_in_sec > 0
+        )
         GROUP BY harness, session_id, dedup_key, kind
     ),
     span_exposures AS (
@@ -2758,16 +2788,10 @@ WITH
             SELECT
                 ts,
                 harness,
-                if(root_session_id != '', root_session_id, session_id) AS eff_session_id,
-                multiIf(
-                    harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs') AND call_id != '',
-                    concat('codex_call:', call_id),
-                    harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-                        AND toString(tool) IN ('exec', 'exec_command', 'apply_patch'),
-                    concat('codex_sec:', toString(toStartOfSecond(ts))),
-                    concat('row:', toString(ts), ':', toString(tool), ':', toString(arguments_hash))
-                ) AS dedup_key,
-                if(toString(tool) IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
+                eff_session_id,
+                call_id,
+                dedup_key,
+                rank_weight,
                 project_bucket,
                 bucket_class,
                 tool,
@@ -2775,48 +2799,99 @@ WITH
                 command_sub,
                 action_kind,
                 targets,
-                arrayFilter(
-                    x -> x != '',
-                    [
-                        if(
-                            arrayExists(
-                                t -> match(t, '(?i)(?:^|[/\\\\])\\.env(?:\\.[^/\\\\]+)?$')
-                                    AND NOT match(t, '(?i)\\.env\\.(?:example|sample|template|dist)$'),
-                                targets
-                            ),
-                            'env_file',
-                            ''
-                        ),
-                        if(
-                            arrayExists(
-                                t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\].+|id_(?:rsa|ed25519|ecdsa)(?:\\.pub)?|[^/\\\\]+\\.(?:pem|key|p12|pfx))$'),
-                                targets
-                            ),
-                            'ssh_or_key_file',
-                            ''
-                        ),
-                        if(
-                            lowerUTF8(toString(command_head)) NOT IN ('gitleaks', 'detect-secrets', 'detect_secrets', 'trufflehog')
-                            AND arrayExists(
-                                t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
-                                targets
-                            ),
-                            'credential_file',
-                            ''
-                        ),
-                        if(command_head IN ('env', 'printenv'), 'env_dump', ''),
-                        if(
-                            gate_bypass = 1
-                            AND lowerUTF8(toString(tool)) IN ('bash', 'exec', 'exec_command', 'run_command', 'shell', 'shell_command'),
-                            'gate_bypass',
-                            ''
-                        )
-                    ]
-                ) AS access_kinds
-            FROM introspection.tool_calls
-            WHERE outcome != 'policy_blocked'
+                access_kind,
+                countIf(
+                    harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                    AND call_id = ''
+                    AND toString(tool) IN ('exec_command', 'apply_patch')
+                ) OVER (
+                    PARTITION BY harness, eff_session_id, access_kind, toStartOfSecond(ts)
+                ) AS primary_in_sec
+            FROM (
+                SELECT
+                    ts,
+                    harness,
+                    eff_session_id,
+                    call_id,
+                    dedup_key,
+                    rank_weight,
+                    project_bucket,
+                    bucket_class,
+                    tool,
+                    command_head,
+                    command_sub,
+                    action_kind,
+                    targets,
+                    access_kind
+                FROM (
+                    SELECT
+                        ts,
+                        harness,
+                        if(root_session_id != '', root_session_id, session_id) AS eff_session_id,
+                        call_id,
+                        multiIf(
+                            harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs') AND call_id != '',
+                            concat('codex_call:', call_id),
+                            concat('row:', toString(ts), ':', toString(tool), ':', toString(arguments_hash))
+                        ) AS dedup_key,
+                        if(toString(tool) IN ('exec_command', 'apply_patch'), toUInt8(2), toUInt8(1)) AS rank_weight,
+                        project_bucket,
+                        bucket_class,
+                        tool,
+                        command_head,
+                        command_sub,
+                        action_kind,
+                        targets,
+                        arrayFilter(
+                            x -> x != '',
+                            [
+                                if(
+                                    arrayExists(
+                                        t -> match(t, '(?i)(?:^|[/\\\\])\\.env(?:\\.[^/\\\\]+)?$')
+                                            AND NOT match(t, '(?i)\\.env\\.(?:example|sample|template|dist)$'),
+                                        targets
+                                    ),
+                                    'env_file',
+                                    ''
+                                ),
+                                if(
+                                    arrayExists(
+                                        t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\].+|id_(?:rsa|ed25519|ecdsa)(?:\\.pub)?|[^/\\\\]+\\.(?:pem|key|p12|pfx))$'),
+                                        targets
+                                    ),
+                                    'ssh_or_key_file',
+                                    ''
+                                ),
+                                if(
+                                    lowerUTF8(toString(command_head)) NOT IN ('gitleaks', 'detect-secrets', 'detect_secrets', 'trufflehog')
+                                    AND arrayExists(
+                                        t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
+                                        targets
+                                    ),
+                                    'credential_file',
+                                    ''
+                                ),
+                                if(command_head IN ('env', 'printenv'), 'env_dump', ''),
+                                if(
+                                    gate_bypass = 1
+                                    AND lowerUTF8(toString(tool)) IN ('bash', 'exec', 'exec_command', 'run_command', 'shell', 'shell_command'),
+                                    'gate_bypass',
+                                    ''
+                                )
+                            ]
+                        ) AS access_kinds
+                    FROM introspection.tool_calls
+                    WHERE outcome != 'policy_blocked'
+                )
+                ARRAY JOIN access_kinds AS access_kind
+            )
         )
-        ARRAY JOIN access_kinds AS access_kind
+        WHERE NOT (
+            harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND call_id = ''
+            AND toString(tool) = 'exec'
+            AND primary_in_sec > 0
+        )
         GROUP BY harness, eff_session_id, dedup_key, access_kind
     ),
     all_safety AS (
