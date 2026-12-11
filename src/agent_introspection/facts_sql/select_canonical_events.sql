@@ -1,5 +1,9 @@
 SELECT
-    id AS event_id,
+    coalesce(
+        nullIf(attributes_string['agent_introspection.event_id'], ''),
+        nullIf(JSONExtractString(body, 'event_id'), ''),
+        id
+    ) AS event_id,
     JSONExtractString(body, 'schema') AS schema,
     JSONExtractString(body, 'event_type') AS event_type,
     parseDateTime64BestEffort(JSONExtractString(body, 'ts'), 6, 'UTC') AS ts,

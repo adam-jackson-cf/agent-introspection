@@ -32,6 +32,7 @@ export type CanonicalEventType =
 
 export interface CanonicalEnvelopeBase {
   schema: typeof CANONICAL_SCHEMA;
+  event_id?: string;
   event_type: CanonicalEventType;
   ts: string;
   harness: string;

@@ -36,6 +36,7 @@ import {
   scrubOtlpTracesProtobuf,
 } from "../../edge/src/otlp-scrub";
 import { redactCoreSecrets, redactHomePaths } from "../../edge/src/redact-core";
+import { sha256Hex } from "../../edge/src/redact-edge";
 import {
   agyAdapter,
   claudeHookAdapter,
@@ -237,7 +238,13 @@ function enrichHookRecord(
     sourceMode: "edge_hook",
     promptExport,
   });
-  return { enriched, canonical: res.events, driftWarnings: res.driftWarnings };
+  const sourceEventId =
+    typeof record["event_id"] === "string" ? record["event_id"] : "";
+  const stamped = res.events.map((ev) => ({
+    ...ev,
+    event_id: computeCanonicalEventId(ev, sourceEventId),
+  }));
+  return { enriched, canonical: stamped, driftWarnings: res.driftWarnings };
 }
 
 function extractOtlpScalar(
@@ -401,20 +408,70 @@ function buildHookOtlpEnvelope(
   );
 }
 
+const CANONICAL_ID_KEYS = [
+  "call_id",
+  "tool_name",
+  "args_hash",
+  "phase",
+  "prompt_id",
+  "prompt_hash",
+  "model_requested",
+  "input_tokens",
+  "output_tokens",
+  "attempt",
+  "decision",
+  "exposure_kind",
+  "surface",
+  "snippet_hash",
+  "agent_id",
+  "outcome",
+  "exit_code",
+  "trigger",
+] as const;
+
+export function computeCanonicalEventId(
+  ev: CanonicalEvent,
+  sourceEventId = "",
+): string {
+  const rec = ev as unknown as Record<string, unknown>;
+  const parts: string[] = [
+    ev.schema,
+    ev.event_type,
+    ev.harness,
+    ev.host_id,
+    ev.session_id,
+    ev.ts,
+    ev.source_mode,
+    sourceEventId,
+  ];
+  for (const key of CANONICAL_ID_KEYS) {
+    const val = rec[key];
+    if (val !== undefined && val !== null && val !== "") {
+      parts.push(`${key}=${String(val)}`);
+    }
+  }
+  return `canon_${sha256Hex(parts.join("\0")).slice(0, 32)}`;
+}
+
 export function buildCanonicalV1Otlp(events: CanonicalEvent[]): Buffer {
-  const logRecords = events.map((ev) => ({
-    timeUnixNano: isoToNano(ev.ts),
-    severityText: "INFO",
-    body: { stringValue: JSON.stringify(ev) },
-    attributes: [
-      attrStr("event.name", `canonical.${ev.event_type}`),
-      attrStr("agent_introspection.schema", ev.schema),
-      attrStr("agent_introspection.event_type", ev.event_type),
-      attrStr("agent_introspection.harness", ev.harness),
-      attrStr("agent_introspection.session_id", ev.session_id),
-      attrStr("agent_introspection.source_mode", ev.source_mode),
-    ],
-  }));
+  const logRecords = events.map((ev) => {
+    const eventId = ev.event_id || computeCanonicalEventId(ev);
+    const stamped = ev.event_id ? ev : { ...ev, event_id: eventId };
+    return {
+      timeUnixNano: isoToNano(stamped.ts),
+      severityText: "INFO",
+      body: { stringValue: JSON.stringify(stamped) },
+      attributes: [
+        attrStr("event.name", `canonical.${stamped.event_type}`),
+        attrStr("agent_introspection.schema", stamped.schema),
+        attrStr("agent_introspection.event_id", eventId),
+        attrStr("agent_introspection.event_type", stamped.event_type),
+        attrStr("agent_introspection.harness", stamped.harness),
+        attrStr("agent_introspection.session_id", stamped.session_id),
+        attrStr("agent_introspection.source_mode", stamped.source_mode),
+      ],
+    };
+  });
   return Buffer.from(
     JSON.stringify({
       resourceLogs: [
