@@ -130,11 +130,59 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
 ];
 
 const PREFIXED_KEY_EXCLUDE_RE = /(?:example|dummy|fake|xxxx)/i;
-const CLI_BASIC_AUTH_STRIP_NON_DEST_RE =
-  /(?:^|[\s([])(?:(?:-H|-e|-x|--[hH][eE][aA][dD][eE][rR]|--[rR][eE][fF][eE][rR][eE][rR]|--(?:[aA][lL][lL]-|[hH][tT][tT][pP][sS]?-)?[pP][rR][oO][xX][yY]|--[nN][oO][pP][rR][oO][xX][yY])(?:[\s=]+(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'|[^\s"'&;|]+)|(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*')))/g;
-const CLI_BASIC_AUTH_URL_RE = /https?:\/\/[^\s"'&;|]+/gi;
-const CLI_BASIC_AUTH_LOOPBACK_URL_RE =
-  /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|\?|#|$)/i;
+const ciPattern = (word: string): string =>
+  word.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
+const CLI_ARG_VALUE = `(?:"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"|'[^']*'|[^\\s"'&;|]+)`;
+const CLI_LONG_NON_DEST_FLAGS = [
+  "user",
+  "header",
+  "referer",
+  "user-agent",
+  "all-proxy",
+  "https-proxy",
+  "http-proxy",
+  "proxy",
+  "noproxy",
+  "request",
+  "data-raw",
+  "data-binary",
+  "data-urlencode",
+  "data-ascii",
+  "data",
+  "json",
+  "form-string",
+  "form",
+  "output",
+  "dump-header",
+  "write-out",
+  "cookie-jar",
+  "cookie",
+  "max-time",
+  "connect-timeout",
+  "retry-delay",
+  "retry-max-time",
+  "retry",
+  "upload-file",
+  "config",
+  "cacert",
+  "cert",
+  "key",
+  "resolve",
+  "connect-to",
+  "interface",
+  "unix-socket",
+]
+  .map(ciPattern)
+  .join("|");
+const CLI_BASIC_AUTH_STRIP_PREFIX_RE =
+  /^.*?(?:^|[\s"'([])(?:(?:\/[^\s"'&;|]*\/)?(?:curl|wget|aria2c|http))(?:\s+|$)/s;
+const CLI_BASIC_AUTH_STRIP_NON_DEST_RE = new RegExp(
+  `(?:^|\\s)(?:(?:-[uHexAXdFoDwbcmTK])(?:[\\s=]+${CLI_ARG_VALUE}|${CLI_ARG_VALUE})|--(?:${CLI_LONG_NON_DEST_FLAGS})(?:[\\s=]+${CLI_ARG_VALUE}))`,
+  "g",
+);
+const CLI_BASIC_AUTH_BOOL_FLAG_RE = /^(?:-[A-Za-z0-9]+|--[A-Za-z0-9-]*)$/;
+const CLI_BASIC_AUTH_LOOPBACK_DEST_RE =
+  /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|\?|#|$)/i;
 const CLI_BASIC_AUTH_PROXY_USER_RE =
   /(?:^|[\s"'])(?:-U|--[pP][rR][oO][xX][yY]-[uU][sS][eE][rR](?:\s|=|["']|$))/;
 const CMD_SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||[;&|\n])\s*/;
@@ -306,11 +354,18 @@ export function resetEgressScrubCount(): void {
 
 function isLoopbackOnlyCliSegment(segment: string): boolean {
   if (CLI_BASIC_AUTH_PROXY_USER_RE.test(segment)) return false;
-  const destSeg = segment.replace(CLI_BASIC_AUTH_STRIP_NON_DEST_RE, " ");
-  const destUrls = destSeg.match(CLI_BASIC_AUTH_URL_RE) ?? [];
+  const afterCmd = segment.trim().replace(CLI_BASIC_AUTH_STRIP_PREFIX_RE, " ");
+  const rest = afterCmd.replace(CLI_BASIC_AUTH_STRIP_NON_DEST_RE, " ").trim();
+  const destTokens = rest
+    ? rest
+        .split(/\s+/)
+        .filter((tok) => tok !== "" && !CLI_BASIC_AUTH_BOOL_FLAG_RE.test(tok))
+    : [];
   return (
-    destUrls.length > 0 &&
-    destUrls.every((url) => CLI_BASIC_AUTH_LOOPBACK_URL_RE.test(url))
+    destTokens.length > 0 &&
+    destTokens.every((tok) =>
+      CLI_BASIC_AUTH_LOOPBACK_DEST_RE.test(tok.replace(/^["']+|["']+$/g, "")),
+    )
   );
 }
 

@@ -306,19 +306,30 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
 PREFIXED_KEY_EXCLUDE_PATTERN = r"(?i)(?:example|dummy|fake|xxxx)"
-CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN = (
-    r"""(?:^|[\s(\[])(?:(?:-H|-e|-x|(?i:--header|--referer|--(?:all-|https?-)?proxy|--noproxy))"""
-    r"""(?:[\s=]+(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'|[^\s"'&;|]+)|(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*')))"""
+_CLI_ARG_VALUE = r"""(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'|[^\s"'&;|]+)"""
+CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN = (
+    r"""(?s)^.*?(?:^|[\s"'(\[])(?:(?:/[^\s"'&;|]*/)?(?:curl|wget|aria2c|http))(?:\s+|$)"""
 )
-CLI_BASIC_AUTH_URL_PATTERN = r"""(?i)https?://[^\s"'&;|]+"""
-CLI_BASIC_AUTH_LOOPBACK_URL_PATTERN = (
-    r"""(?i)^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/|\?|#|$)"""
+CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN = (
+    r"""(?:^|\s)(?:"""
+    r"""(?:-[uHexAXdFoDwbcmTK])(?:[\s=]+""" + _CLI_ARG_VALUE + r"""|""" + _CLI_ARG_VALUE + r""")"""
+    r"""|(?i:--(?:user|header|referer|user-agent|(?:all-|https?-)?proxy|noproxy|request|"""
+    r"""data(?:-(?:raw|binary|urlencode|ascii))?|json|form(?:-string)?|output|dump-header|"""
+    r"""write-out|cookie(?:-jar)?|max-time|connect-timeout|retry(?:-delay|-max-time)?|"""
+    r"""upload-file|config|cacert|cert|key|resolve|connect-to|interface|unix-socket))"""
+    r"""(?:[\s=]+""" + _CLI_ARG_VALUE + r""")"""
+    r""")"""
+)
+CLI_BASIC_AUTH_BOOL_FLAG_PATTERN = r"""^(?:-[A-Za-z0-9]+|--[A-Za-z0-9-]*)$"""
+CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN = (
+    r"""(?i)^(?:https?://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/|\?|#|$)"""
 )
 CLI_BASIC_AUTH_PROXY_USER_PATTERN = r"""(?:^|[\s"'])(?:-U|(?i:--proxy-user)(?:\s|=|["']|$))"""
 _PREFIXED_KEY_EXCLUDE_RE = re.compile(PREFIXED_KEY_EXCLUDE_PATTERN)
+_CLI_BASIC_AUTH_STRIP_PREFIX_RE = re.compile(CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN)
 _CLI_BASIC_AUTH_STRIP_NON_DEST_RE = re.compile(CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN)
-_CLI_BASIC_AUTH_URL_RE = re.compile(CLI_BASIC_AUTH_URL_PATTERN)
-_CLI_BASIC_AUTH_LOOPBACK_URL_RE = re.compile(CLI_BASIC_AUTH_LOOPBACK_URL_PATTERN)
+_CLI_BASIC_AUTH_BOOL_FLAG_RE = re.compile(CLI_BASIC_AUTH_BOOL_FLAG_PATTERN)
+_CLI_BASIC_AUTH_LOOPBACK_DEST_RE = re.compile(CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN)
 _CLI_BASIC_AUTH_PROXY_USER_RE = re.compile(CLI_BASIC_AUTH_PROXY_USER_PATTERN)
 _CMD_SEGMENT_RE = re.compile(r"[^;&|\n]+")
 _EXPOSURE_KIND_RES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
@@ -484,10 +495,15 @@ def detect_secret_kinds(text: str) -> tuple[str, ...]:
 def _is_loopback_only_cli_segment(segment: str) -> bool:
     if _CLI_BASIC_AUTH_PROXY_USER_RE.search(segment) is not None:
         return False
-    dest_seg = _CLI_BASIC_AUTH_STRIP_NON_DEST_RE.sub(" ", segment)
-    dest_urls = _CLI_BASIC_AUTH_URL_RE.findall(dest_seg)
-    return bool(dest_urls) and all(
-        _CLI_BASIC_AUTH_LOOPBACK_URL_RE.match(url) is not None for url in dest_urls
+    after_cmd = _CLI_BASIC_AUTH_STRIP_PREFIX_RE.sub(" ", segment.strip(), count=1)
+    rest = _CLI_BASIC_AUTH_STRIP_NON_DEST_RE.sub(" ", after_cmd)
+    dest_tokens = [
+        tok
+        for tok in rest.strip().split()
+        if tok and _CLI_BASIC_AUTH_BOOL_FLAG_RE.match(tok) is None
+    ]
+    return bool(dest_tokens) and all(
+        _CLI_BASIC_AUTH_LOOPBACK_DEST_RE.match(tok.strip("\"'")) is not None for tok in dest_tokens
     )
 
 

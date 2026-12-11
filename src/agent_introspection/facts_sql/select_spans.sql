@@ -65,10 +65,36 @@ WITH
                     seg -> match(trimBoth(seg), {exposure_pattern_cli_basic_auth})
                         AND NOT (
                             NOT match(seg, {exposure_cli_proxy_user_pattern})
-                            AND notEmpty(extractAll(replaceRegexpAll(seg, {exposure_cli_strip_non_dest_pattern}, ' '), {exposure_cli_url_pattern}))
+                            AND notEmpty(
+                                arrayFilter(
+                                    tok -> tok != '' AND NOT match(tok, {exposure_cli_bool_flag_pattern}),
+                                    splitByRegexp(
+                                        '\\s+',
+                                        trimBoth(
+                                            replaceRegexpAll(
+                                                replaceRegexpOne(trimBoth(seg), {exposure_cli_strip_prefix_pattern}, ' '),
+                                                {exposure_cli_strip_non_dest_pattern},
+                                                ' '
+                                            )
+                                        )
+                                    )
+                                )
+                            )
                             AND arrayAll(
-                                u -> match(u, {exposure_cli_loopback_url_pattern}),
-                                extractAll(replaceRegexpAll(seg, {exposure_cli_strip_non_dest_pattern}, ' '), {exposure_cli_url_pattern})
+                                tok -> match(trimBoth(tok, '"'''), {exposure_cli_loopback_dest_pattern}),
+                                arrayFilter(
+                                    tok -> tok != '' AND NOT match(tok, {exposure_cli_bool_flag_pattern}),
+                                    splitByRegexp(
+                                        '\\s+',
+                                        trimBoth(
+                                            replaceRegexpAll(
+                                                replaceRegexpOne(trimBoth(seg), {exposure_cli_strip_prefix_pattern}, ' '),
+                                                {exposure_cli_strip_non_dest_pattern},
+                                                ' '
+                                            )
+                                        )
+                                    )
+                                )
                             )
                         ),
                     splitByRegexp('[;&|\\n]', raw_exposure_text)

@@ -196,12 +196,17 @@ def _build_bucket_data(
         drift_status=drift_status,
         sidecar_judges=judge_rows,
         safety_events=ctx.safety_events_by_bucket.get(name, ()),
+        safety_daily_rows=ctx.safety_daily_by_bucket.get(name, ()),
         safety_telemetry_available=ctx.safety_telemetry_available,
         telemetry_audit=dict(ctx.telemetry_audits.get(name, {})),
-        daily_series=_daily_series_from_rollups(
-            name,
-            rollup_rows,
-            ctx.safety_daily_by_bucket.get(name, ()),
+        daily_series=(
+            _daily_series_from_rollups(
+                name,
+                rollup_rows,
+                ctx.safety_daily_by_bucket.get(name, ()),
+            )
+            if rollup_rows
+            else {}
         ),
         rollup_rows=ctx.window_rollups_by_bucket.get(name, ()),
         jev_candidates=jev_cands,

@@ -1707,5 +1707,13 @@ def test_th13_midnight_crossing_task_and_safety_only_day_are_preserved() -> None
     assert "task_diagnostics_snapshot" in sql
     assert "is_subagent = 0" in sql
     assert "toDate(t.start_ts, 'UTC')" in sql
-    assert "2026-12-08" in sql
+    assert "2026-12-08 23:59:59" in sql
     assert "HAVING date >= '2026-12-01' AND date <= '2026-12-07'" in sql
+    ts_spec = theme_queries._ThemeFilterSpec(
+        days=14,
+        since="2026-12-01 00:00:00",
+        until="2026-12-07 23:59:59",
+    )
+    ts_sql = theme_queries._theme_safety_daily_sql(ts_spec, "")
+    assert "2026-12-08 23:59:59" in ts_sql
+    assert "HAVING date >= '2026-12-01' AND date <= '2026-12-07'" in ts_sql

@@ -1576,3 +1576,145 @@ def test_themes_active_days_uses_unbounded_rollup_lookback_and_portfolio_health(
     assert portfolio["TH-09"]["errored_spend_share"] is not None
     assert portfolio["TH-11"]["metric"] == "env_friction_rate"
     assert portfolio["TH-12"]["unattributed_rate"] == pytest.approx(0.0)
+
+
+def test_theme_packets_non_portfolio_calendar_merges_safety_into_task_points() -> None:
+    """Default non-portfolio calendar path without rollups must merge safety into task points."""
+    captured: list[str] = []
+    task_rows = [
+        {
+            **_task_row("acme-app", "2026-11-10", 0),
+            "tool_calls": 100,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+        },
+        {
+            **_task_row("acme-app", "2026-12-01", 1),
+            "tool_calls": 100,
+            "policy_blocked_calls": 2,
+            "gate_bypasses": 0,
+        },
+        {
+            **_task_row("acme-app", "2026-12-02", 2),
+            "tool_calls": 50,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+        },
+    ]
+    safety_events = [
+        {
+            "ts": "2026-12-01 10:05:00",
+            "harness": "claude-code",
+            "session_id": "s-1",
+            "event_family": "secret_exposure",
+            "kind": "prefixed_key",
+            "surface": "tool_output",
+            "tool_name": "exec_command",
+            "command_head": "curl",
+            "detail": "",
+            "snippet": "",
+            "targets": [],
+            "project_bucket": "acme-app",
+            "bucket_class": "code_repo",
+            "exposure_tier": "compromise",
+        }
+    ]
+    safety_daily = [
+        {
+            "date": "2026-12-01",
+            "project_bucket": "acme-app",
+            "compromise_secret_exposures": 1,
+            "compromise_sensitive_access": 0,
+        }
+    ]
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(task_rows)
+        if "FROM introspection.safety_events_snapshot AS s" in sql and "ASOF LEFT JOIN" in sql:
+            return _jsonl(safety_daily)
+        if "FROM introspection.safety_events_snapshot AS s" in sql and "LIMIT" in sql:
+            return _jsonl(safety_events)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        days=60,
+        window_mode="calendar",
+        as_of=dt.date(2026, 12, 3),
+        theme_ids=("TH-13",),
+        portfolio=False,
+    )
+    assert not any("FROM introspection.daily_anchor_rollups" in q for q in captured)
+    gate = out["packets"]["acme-app"][0]["ae19_gate"]
+    # Recent window: Dec 1 (2 policy blocks + 1 exposure = 3/100, 1 task)
+    # plus Dec 2 clean day (0/50, 1 task) -> 3/150 across 2 recent tasks.
+    # Prior window: Nov 10 (0/100, 1 task). Total: 3 active days, 3 tasks.
+    assert gate["active_days"] == 3
+    assert gate["total_tasks"] == 3
+    assert gate["recent_rate"] == pytest.approx(3.0 / 150.0, abs=1e-5)
+    assert gate["prior_rate"] == pytest.approx(0.0)
+
+
+def test_theme_packets_until_date_preserves_post_midnight_safety_scan_cushion() -> None:
+    """Public --until YYYY-MM-DD must scan s.ts through YYYY-MM-(DD+1) 23:59:59, not 00:00:00."""
+    captured: list[str] = []
+    task_rows = [
+        {
+            **_task_row("acme-app", "2026-12-07", 0),
+            "start_ts": "2026-12-07 23:55:00",
+            "end_ts": "2026-12-08 00:10:00",
+            "tool_calls": 100,
+            "policy_blocked_calls": 2,
+            "gate_bypasses": 0,
+        }
+    ]
+    safety_daily = [
+        {
+            "date": "2026-12-07",
+            "project_bucket": "acme-app",
+            "compromise_secret_exposures": 1,
+            "compromise_sensitive_access": 0,
+        }
+    ]
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(task_rows)
+        if "FROM introspection.safety_events_snapshot AS s" in sql and "ASOF LEFT JOIN" in sql:
+            # Verify scan upper bound preserves full end-of-day time (+1d -> 2026-12-08T23:59:59Z)
+            # so a 2026-12-08 00:05:00 exposure from a 2026-12-07 23:55:00 task is included.
+            assert "parseDateTime64BestEffort('2026-12-08T23:59:59Z', 6, 'UTC')" in sql
+            assert "HAVING date >= '2026-12-01' AND date <= '2026-12-07'" in sql
+            return _jsonl(safety_daily)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        since="2026-12-01",
+        until="2026-12-07",
+        window_mode="calendar",
+        theme_ids=("TH-13",),
+        portfolio=False,
+    )
+    safety_daily_queries = [
+        q
+        for q in captured
+        if "FROM introspection.safety_events_snapshot AS s" in q and "ASOF LEFT JOIN" in q
+    ]
+    assert len(safety_daily_queries) == 1
+    assert "acme-app" in out["packets"]
+    # Also verify single-day BucketData: 2 policy blocks + 1 exposure over 100 calls -> 3/100.
+    from agent_introspection.analysis import themes
+
+    single_bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        tasks=task_rows,
+        safety_daily_rows=safety_daily,
+    )
+    assert themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], single_bucket) == [
+        {"date": "2026-12-07", "numerator": 3.0, "denominator": 100.0, "tasks": 1}
+    ]

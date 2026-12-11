@@ -447,6 +447,20 @@ def _theme_safety_events(
     return dict(grouped), caveats
 
 
+def _shift_iso_timestamp_days(raw: str, days: int) -> str:
+    text = raw.strip()
+    if len(text) < 10:
+        return raw
+    try:
+        shifted_date = (dt.date.fromisoformat(text[:10]) + dt.timedelta(days=days)).isoformat()
+    except ValueError:
+        return raw
+    suffix = text[10:]
+    if not suffix:
+        return f"{shifted_date} 23:59:59"
+    return f"{shifted_date}{suffix}"
+
+
 def _theme_safety_daily_sql(
     spec: _ThemeFilterSpec,
     bucket: str,
@@ -467,15 +481,13 @@ def _theme_safety_daily_sql(
         if lookback_days is not None
         else spec
     )
-    # Widen the raw event upper bound by 1 day so post-midnight safety events
+    # Widen the raw event upper bound by 1 full day (preserving time-of-day, e.g.
+    # 2026-12-07 23:59:59 -> 2026-12-08 23:59:59) so post-midnight safety events
     # belonging to a task that started before midnight are included, then filter
     # on the resolved task-start date in HAVING.
-    scan_until = effective_spec.until
-    if scan_until:
-        try:
-            scan_until = (dt.date.fromisoformat(scan_until[:10]) + dt.timedelta(days=1)).isoformat()
-        except ValueError:
-            scan_until = effective_spec.until
+    scan_until = (
+        _shift_iso_timestamp_days(effective_spec.until, 1) if effective_spec.until else None
+    )
     scan_spec = _ThemeFilterSpec(
         days=effective_spec.days + 1,
         database=effective_spec.database,
