@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_introspection import facts
+from agent_introspection import facts, redact
 from agent_introspection.analysis import _sql
 from agent_introspection.analysis.diagnose_filters import _round_opt
 
@@ -292,9 +292,9 @@ def _session_safety_summary(
     db: str,
     h_lit: str,
     s_lit: str,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str | None]:
     try:
-        return _sql.query_rows(
+        rows = _sql.query_rows(
             run,
             f"""
 SELECT
@@ -316,8 +316,9 @@ ORDER BY event_family ASC, kind ASC
 FORMAT JSONEachRow
 """,
         )
-    except (facts.FactsError, OSError, RuntimeError):
-        return []
+    except (facts.FactsError, OSError, RuntimeError) as exc:
+        return [], redact.redact_egress(f"Safety summary query failed: {exc}")
+    return rows, None
 
 
 def _session_safety_events(
@@ -326,11 +327,11 @@ def _session_safety_events(
     h_lit: str,
     s_lit: str,
     page: SafetyPage,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str | None]:
     family = page.family.strip()
     family_clause = f" AND event_family = {facts.sql_string(family)}" if family else ""
     try:
-        return _sql.query_rows(
+        rows = _sql.query_rows(
             run,
             f"""
 SELECT
@@ -353,8 +354,9 @@ OFFSET {int(page.offset)}
 FORMAT JSONEachRow
 """,
         )
-    except (facts.FactsError, OSError, RuntimeError):
-        return []
+    except (facts.FactsError, OSError, RuntimeError) as exc:
+        return [], redact.redact_egress(f"Safety events query failed: {exc}")
+    return rows, None
 
 
 def _coerce_targets(raw: Any) -> list[str]:
@@ -384,10 +386,26 @@ def _summarize_session_safety(
     summary_rows: Sequence[Mapping[str, Any]],
     event_rows: Sequence[Mapping[str, Any]],
     *,
-    limit: int = 100,
-    offset: int = 0,
-    family: str = "",
+    page: SafetyPage,
+    error: str | None = None,
 ) -> dict[str, Any]:
+    family = page.family.strip()
+    if error is not None:
+        return {
+            "status": "unavailable",
+            "error": error,
+            "total_events": None,
+            "matched_events": None,
+            "shown_events": 0,
+            "limit": page.limit,
+            "offset": page.offset,
+            "truncated": False,
+            "next_offset": None,
+            "family_filter": family,
+            "by_family": {},
+            "by_kind": {},
+            "events": [],
+        }
     by_family: Counter[str] = Counter()
     by_kind: Counter[str] = Counter()
     source_rows = summary_rows if summary_rows else event_rows
@@ -409,18 +427,20 @@ def _summarize_session_safety(
             "snippet": str(r.get("snippet") or ""),
             "targets": _coerce_targets(r.get("targets")),
         }
-        for r in event_rows[:limit]
+        for r in event_rows[: page.limit]
     ]
     shown_events = len(events)
-    truncated = (offset + shown_events) < matched_events
+    truncated = (page.offset + shown_events) < matched_events
     return {
+        "status": "ok",
+        "error": None,
         "total_events": total_events,
         "matched_events": matched_events,
         "shown_events": shown_events,
-        "limit": limit,
-        "offset": offset,
+        "limit": page.limit,
+        "offset": page.offset,
         "truncated": truncated,
-        "next_offset": (offset + shown_events) if truncated else None,
+        "next_offset": (page.offset + shown_events) if truncated else None,
         "family_filter": family,
         "by_family": dict(sorted(by_family.items())),
         "by_kind": dict(sorted(by_kind.items())),
@@ -482,15 +502,10 @@ def _load_session_safety(
     task_rows: Sequence[Mapping[str, Any]],
 ) -> tuple[dict[str, Any], tuple[str, str]]:
     db, h_lit, s_lit = scope
-    summary_rows = _session_safety_summary(run, db, h_lit, s_lit)
-    event_rows = _session_safety_events(run, db, h_lit, s_lit, page)
-    summary = _summarize_session_safety(
-        summary_rows,
-        event_rows,
-        limit=page.limit,
-        offset=page.offset,
-        family=page.family.strip(),
-    )
+    summary_rows, summary_err = _session_safety_summary(run, db, h_lit, s_lit)
+    event_rows, events_err = _session_safety_events(run, db, h_lit, s_lit, page)
+    error = summary_err or events_err
+    summary = _summarize_session_safety(summary_rows, event_rows, page=page, error=error)
     bucket_info = _session_bucket_attribution(task_rows, event_rows, summary_rows)
     return summary, bucket_info
 

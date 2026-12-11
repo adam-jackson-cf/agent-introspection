@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -634,8 +635,89 @@ def test_egress_scrubs_credential_flags_consistently_with_dashboard() -> None:
         ('docker login -u alice -p "CanaryShortPass99"', "CanaryShortPass99"),
         ("mysql -u root -pCanaryMysqlAttached99 appdb", "CanaryMysqlAttached99"),
         ('["docker", "login", "--password", "CanaryArgvPass99"]', "CanaryArgvPass99"),
+        ('curl -u "alice:first SyntheticSuffix99" https://example.com', "SyntheticSuffix99"),
+        ("curl -u 'alice:first SingleSuffix99' https://example.com", "SingleSuffix99"),
+        (
+            'curl --user="alice:first \\"InnerQuote\\" EscapedSuffix99" https://example.com',
+            "EscapedSuffix99",
+        ),
     )
     sanitized, _audit = egress.sanitize_payload({"details": [s for s, _ in samples]})
     wire = json.dumps(sanitized)
-    for _, secret in samples:
+    for raw, secret in samples:
         assert secret not in wire
+        diag = redact.redact_egress(raw)
+        assert secret not in diag
+        sql_cleaned = raw
+        for pattern, replacement in redact.SQL_DIAGNOSTIC_REDACTIONS:
+            sql_cleaned = re.sub(pattern, replacement, sql_cleaned)
+        if "curl" in raw:
+            assert secret not in sql_cleaned
+            assert "first" not in sql_cleaned
+
+
+def test_safety_query_failures_report_unavailable_instead_of_false_zero(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    cfg = config_file(tmp_path)
+
+    # 1) Genuine empty session safety table -> status=ok, total_events=0.
+    code = main(
+        ["--config", str(cfg), "diagnose", "session", "codex_exec", "sess-empty"],
+        machine=clickhouse_machine(lambda _sql: ""),
+    )
+    assert code == 0
+    empty_out = json.loads(capsys.readouterr().out)
+    assert empty_out["summary"]["safety_events"] == 0
+    assert empty_out["safety_events"]["status"] == "ok"
+    assert empty_out["safety_events"]["error"] is None
+    assert empty_out["safety_events"]["total_events"] == 0
+
+    # 2) Failing session safety query -> status=unavailable, total_events=None, sanitized error.
+    def failing_session_run(sql: str) -> str:
+        if "safety_events_snapshot" in sql:
+            raise FactsError("access denied for token sk-proj-SessionErrSecret999")
+        return ""
+
+    code = main(
+        ["--config", str(cfg), "diagnose", "session", "codex_exec", "sess-err"],
+        machine=clickhouse_machine(failing_session_run),
+    )
+    assert code == 0
+    err_out = json.loads(capsys.readouterr().out)
+    assert err_out["summary"]["safety_events"] is None
+    assert err_out["safety_events"]["status"] == "unavailable"
+    assert err_out["safety_events"]["total_events"] is None
+    assert err_out["safety_events"]["matched_events"] is None
+    assert err_out["safety_events"]["error"] is not None
+    assert "SessionErrSecret999" not in err_out["safety_events"]["error"]
+
+    # 3) Failing TH-13 theme safety query -> status=unavailable + safety_events_unavailable caveat.
+    def failing_theme_run(sql: str) -> str:
+        if "safety_events_snapshot" in sql:
+            raise FactsError("missing view for sk-proj-ThemeErrSecret999")
+        if "task_diagnostics_snapshot" in sql and "GROUP BY" not in sql:
+            return json.dumps({
+                "task_id": "t1",
+                "harness": "codex_exec",
+                "session_id": "s1",
+                "project_bucket": "acme-app",
+                "bucket_class": "code_repo",
+                "start_ts": "2026-12-09 10:00:00",
+                "tool_calls": 10,
+                "is_subagent": 0,
+            })
+        return ""
+
+    res = study.theme_packets(failing_theme_run, bucket="acme-app", theme_ids=("TH-13",))
+    pkt = res["packets"]["acme-app"][0]
+    summary = pkt["deterministic_tables"]["safety_summary"]
+    assert summary["status"] == "unavailable"
+    assert summary["total_events"] is None
+    assert summary["secret_exposures"] is None
+    caveats = pkt["data_caveats"]
+    unavail = [c for c in caveats if c.get("code") == "safety_events_unavailable"]
+    assert len(unavail) == 1
+    assert unavail[0]["severity"] == "warning"
+    assert "ThemeErrSecret999" not in json.dumps(res)

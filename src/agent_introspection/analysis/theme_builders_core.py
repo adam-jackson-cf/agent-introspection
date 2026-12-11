@@ -58,6 +58,7 @@ class BucketData:
     drift_status: Mapping[str, Any] = field(default_factory=dict)
     sidecar_judges: Sequence[Mapping[str, Any]] = ()
     safety_events: Sequence[Mapping[str, Any]] = ()
+    safety_telemetry_available: bool = True
     telemetry_audit: Mapping[str, Any] = field(default_factory=dict)
     daily_series: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     rollup_rows: Sequence[Mapping[str, Any]] = ()

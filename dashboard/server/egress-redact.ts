@@ -133,6 +133,32 @@ const PEM_REDACT_RE =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
 const URI_PASSWORD_REDACT_RE =
   /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]*:)[^\s/?#@]+(@)/g;
+const CLI_BASIC_QUOTED_REDACT_RES: readonly { re: RegExp; rep: string }[] = [
+  {
+    re: /((?:^|[\s&;|,[])(?:"?-[uU](?:[\s=]+|"\s*,\s*)?|"?--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR](?:[\s=]+|"\s*,\s*))"[^\s:"\\]*:)(?:\\.|[^"\\])*"?/g,
+    rep: '$1[REDACTED]"',
+  },
+  {
+    re: /((?:^|[\s&;|,[])"(?:-[uU]|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR]=)[^\s:"\\]*:)(?:\\.|[^"\\])*"?/g,
+    rep: '$1[REDACTED]"',
+  },
+  {
+    re: /((?:^|[\s&;|,[])(?:'?-[uU](?:[\s=]+|'\s*,\s*)?|'?--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR](?:[\s=]+|'\s*,\s*))'[^\s:'\\]*:)(?:\\.|[^'\\])*'?/g,
+    rep: "$1[REDACTED]'",
+  },
+  {
+    re: /((?:^|[\s&;|,[])'(?:-[uU]|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR]=)[^\s:'\\]*:)(?:\\.|[^'\\])*'?/g,
+    rep: "$1[REDACTED]'",
+  },
+  {
+    re: /((?:^|[\s&;|,[])(?:(?:\\")?-[uU](?:[\s=]+|\\"\s*,\s*)?|(?:\\")?--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR](?:[\s=]+|\\"\s*,\s*))\\"[^\s:"\\]*:)(?:\\\\(?:\\"|\\\\|.)|[^"\\]|\\(?!"))*(?:\\")?/g,
+    rep: '$1[REDACTED]\\"',
+  },
+  {
+    re: /((?:^|[\s&;|,[])\\"(?:-[uU]|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR]=)[^\s:"\\]*:)(?:\\\\(?:\\"|\\\\|.)|[^"\\]|\\(?!"))*(?:\\")?/g,
+    rep: '$1[REDACTED]\\"',
+  },
+];
 const CLI_BASIC_REDACT_RE =
   /((?:^|[\s"'&;|])(?:-[uU](?:[\s=]+["']?|["'])|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR][\s=]+["']?)[^\s:"'&;|]*:)[^\s"'&;|]+/g;
 const CRED_KEYWORD =
@@ -289,6 +315,9 @@ function secretKinds(text: string, includeEmails: boolean): string[] {
 export function redactCoreSecrets(text: string, includeEmails = false): string {
   let out = text.replace(PEM_REDACT_RE, "[REDACTED]");
   out = out.replace(URI_PASSWORD_REDACT_RE, "$1[REDACTED]$2");
+  for (const rule of CLI_BASIC_QUOTED_REDACT_RES) {
+    out = out.replace(rule.re, rule.rep);
+  }
   out = out.replace(CLI_BASIC_REDACT_RE, "$1[REDACTED]");
   out = out.replace(KV_SECRET_REDACT_RE, "$1[REDACTED]");
   out = out.replace(FLAG_SECRET_REDACT_RE, "$1[REDACTED]");
