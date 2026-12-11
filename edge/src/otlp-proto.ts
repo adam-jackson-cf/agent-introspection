@@ -45,6 +45,7 @@ export interface ProtoLogRecord {
 }
 
 export interface ProtoScopeLogs {
+  scope?: ProtoScope;
   logRecords: ProtoLogRecord[];
   unknown: RawField[];
 }
@@ -80,6 +81,7 @@ export interface ProtoSpan {
 }
 
 export interface ProtoScopeSpans {
+  scope?: ProtoScope;
   spans: ProtoSpan[];
   unknown: RawField[];
 }
@@ -399,7 +401,9 @@ function decodeScopeLogs(buf: Buffer): ProtoScopeLogs {
   const sl: ProtoScopeLogs = { logRecords: [], unknown: [] };
   while (!r.eof()) {
     const { fieldNumber, wireType } = r.readTag();
-    if (fieldNumber === 2 && wireType === WIRE_LEN) {
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      sl.scope = decodeScope(r.readLengthDelimited());
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
       sl.logRecords.push(decodeLogRecord(r.readLengthDelimited()));
     } else {
       sl.unknown.push({
@@ -517,7 +521,9 @@ function decodeScopeSpans(buf: Buffer): ProtoScopeSpans {
   const ss: ProtoScopeSpans = { spans: [], unknown: [] };
   while (!r.eof()) {
     const { fieldNumber, wireType } = r.readTag();
-    if (fieldNumber === 2 && wireType === WIRE_LEN) {
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      ss.scope = decodeScope(r.readLengthDelimited());
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
       ss.spans.push(decodeSpan(r.readLengthDelimited()));
     } else {
       ss.unknown.push({
@@ -641,10 +647,11 @@ export function encodeExportLogsRequest(req: ProtoExportLogsRequest): Buffer {
       rlParts.push(encodeLenField(1, encodeResource(rl.resource)));
     }
     for (const sl of rl.scopeLogs) {
-      const slParts: Buffer[] = [
-        ...encodeRawFields(sl.unknown),
-        ...sl.logRecords.map((lr) => encodeLenField(2, encodeLogRecord(lr))),
-      ];
+      const slParts: Buffer[] = [...encodeRawFields(sl.unknown)];
+      if (sl.scope) slParts.push(encodeLenField(1, encodeScope(sl.scope)));
+      for (const lr of sl.logRecords) {
+        slParts.push(encodeLenField(2, encodeLogRecord(lr)));
+      }
       rlParts.push(encodeLenField(2, Buffer.concat(slParts)));
     }
     rlParts.push(...encodeRawFields(rl.unknown));
@@ -700,10 +707,11 @@ export function encodeExportTracesRequest(
       rsParts.push(encodeLenField(1, encodeResource(rs.resource)));
     }
     for (const ss of rs.scopeSpans) {
-      const ssParts: Buffer[] = [
-        ...encodeRawFields(ss.unknown),
-        ...ss.spans.map((sp) => encodeLenField(2, encodeSpan(sp))),
-      ];
+      const ssParts: Buffer[] = [...encodeRawFields(ss.unknown)];
+      if (ss.scope) ssParts.push(encodeLenField(1, encodeScope(ss.scope)));
+      for (const sp of ss.spans) {
+        ssParts.push(encodeLenField(2, encodeSpan(sp)));
+      }
       rsParts.push(encodeLenField(2, Buffer.concat(ssParts)));
     }
     rsParts.push(...encodeRawFields(rs.unknown));

@@ -263,6 +263,18 @@ function sendJson(
   res.end(payload);
 }
 
+function sendOtlpAck(res: http.ServerResponse, isProtobuf: boolean): void {
+  if (isProtobuf) {
+    res.writeHead(200, {
+      "Content-Type": "application/x-protobuf",
+      "Content-Length": 0,
+    });
+    res.end();
+    return;
+  }
+  sendJson(res, 200, { partialSuccess: {} });
+}
+
 function startSocketListener(
   config: EdgeConfig,
   counters: ProxyCounters,
@@ -378,7 +390,7 @@ async function processProxySignal(params: {
       return;
     }
     counters.droppedParseErrors += 1;
-    sendJson(res, 200, { partialSuccess: {} });
+    sendOtlpAck(res, isProtobuf);
     return;
   }
 
@@ -390,7 +402,7 @@ async function processProxySignal(params: {
     counters,
   );
   if (outboundBody === null) {
-    sendJson(res, 200, { partialSuccess: {} });
+    sendOtlpAck(res, isProtobuf);
     return;
   }
 
@@ -402,7 +414,7 @@ async function processProxySignal(params: {
     poster,
     counters,
   });
-  sendJson(res, 200, { partialSuccess: {} });
+  sendOtlpAck(res, isProtobuf);
 }
 
 function scrubOrDrop(

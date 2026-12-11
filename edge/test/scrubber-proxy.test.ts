@@ -700,4 +700,119 @@ describe("edge security & scrubbing", () => {
       ),
     ).toBe(false);
   });
+
+  test("scrubs instrumentation scope.attributes on logs and traces in JSON and Protobuf", () => {
+    const scopeSecret = "sk-proj-ScopeAttrCanarySecret99";
+    const jsonLogOut = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  scope: {
+                    name: "my.scope",
+                    attributes: [
+                      { key: "password", value: { stringValue: scopeSecret } },
+                      {
+                        key: "note",
+                        value: { stringValue: `/Users/alice/x ${scopeSecret}` },
+                      },
+                    ],
+                  },
+                  logRecords: [],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-s1", promptExport: false },
+    );
+    expect(jsonLogOut.body.toString("utf8")).not.toContain(scopeSecret);
+    expect(jsonLogOut.body.toString("utf8")).not.toContain("/Users/alice");
+
+    const jsonTraceOut = scrubOtlpTracesJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceSpans: [
+            {
+              scopeSpans: [
+                {
+                  scope: {
+                    name: "my.scope",
+                    attributes: [
+                      { key: "password", value: { stringValue: scopeSecret } },
+                    ],
+                  },
+                  spans: [],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-s2", promptExport: false },
+    );
+    expect(jsonTraceOut.body.toString("utf8")).not.toContain(scopeSecret);
+
+    const protoLogIn = encodeExportLogsRequest({
+      resourceLogs: [
+        {
+          scopeLogs: [
+            {
+              scope: {
+                attributes: [
+                  { key: "password", value: { stringValue: scopeSecret } },
+                  {
+                    key: "info",
+                    value: { stringValue: `/Users/bob/y ${scopeSecret}` },
+                  },
+                ],
+                unknown: [],
+              },
+              logRecords: [],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoLogOut = scrubOtlpLogsProtobuf(protoLogIn, {
+      hostId: "h-s3",
+      promptExport: false,
+    });
+    expect(protoLogOut.body.toString("utf8")).not.toContain(scopeSecret);
+    expect(protoLogOut.body.toString("utf8")).not.toContain("/Users/bob");
+
+    const protoTraceIn = encodeExportTracesRequest({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              scope: {
+                attributes: [
+                  { key: "password", value: { stringValue: scopeSecret } },
+                ],
+                unknown: [],
+              },
+              spans: [],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoTraceOut = scrubOtlpTracesProtobuf(protoTraceIn, {
+      hostId: "h-s4",
+      promptExport: false,
+    });
+    expect(protoTraceOut.body.toString("utf8")).not.toContain(scopeSecret);
+  });
 });

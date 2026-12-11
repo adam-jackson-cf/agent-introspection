@@ -511,16 +511,25 @@ async function handlePostRequest(params: {
     sendJson(res, 404, { error: "not_found" });
     return;
   }
+  const contentType = String(req.headers["content-type"] ?? "application/json");
   const result = await handleOtlpRoute({
     signal,
     body: decoded,
-    contentType: String(req.headers["content-type"] ?? "application/json"),
+    contentType,
     headerHost,
     config,
     poster,
     counters,
     recentDrift,
   });
+  if (result.status === 200 && contentType.toLowerCase().includes("protobuf")) {
+    res.writeHead(200, {
+      "Content-Type": "application/x-protobuf",
+      "Content-Length": 0,
+    });
+    res.end();
+    return;
+  }
   sendJson(res, result.status, result.payload);
 }
 

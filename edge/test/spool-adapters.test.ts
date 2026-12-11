@@ -353,4 +353,38 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
       delete (globalThis as Record<string, unknown>)["__ompPromptCalls"];
     }
   });
+
+  test("bounds ingest batches by serialized bytes, splits on 413, and quarantines individually oversized items", async () => {
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir, { mode: "ingest" });
+    writeSpoolItem(cfg, "hook_event", { seq: 1, pad: "a".repeat(300) });
+    writeSpoolItem(cfg, "hook_event", { seq: 2, pad: "b".repeat(300) });
+    writeSpoolItem(cfg, "hook_event", { seq: 3, pad: "c".repeat(300) });
+    writeSpoolItem(cfg, "hook_event", { seq: 4, pad: "d".repeat(2500) });
+
+    const seenBatchSizes: number[] = [];
+    const out = await flushSpool(cfg, {
+      maxBatchBytes: 1200,
+      maxSingleItemBytes: 1800,
+      poster: async (opts) => {
+        const doc = JSON.parse(opts.body.toString("utf8")) as {
+          items: unknown[];
+        };
+        seenBatchSizes.push(doc.items.length);
+        if (doc.items.length > 1) {
+          return { status: 413, headers: {}, body: Buffer.from("{}") };
+        }
+        return {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: Buffer.from('{"partialSuccess":{}}'),
+        };
+      },
+    });
+    expect(out.sent).toBe(3);
+    expect(out.rejected).toBe(1);
+    expect(getSpoolSummary(dir).pending).toBe(0);
+    expect(getSpoolSummary(dir).rejected).toBe(1);
+    expect(seenBatchSizes.some((n) => n === 1)).toBe(true);
+  });
 });

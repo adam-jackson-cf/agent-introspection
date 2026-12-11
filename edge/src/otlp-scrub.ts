@@ -544,6 +544,13 @@ export function scrubOtlpLogsProtobuf(
   for (const rl of req.resourceLogs) {
     rl.resource = ensureHostResource(rl.resource, options, stats);
     for (const sl of rl.scopeLogs) {
+      if (sl.scope) {
+        sl.scope.attributes = scrubAttributes(
+          sl.scope.attributes,
+          options.promptExport,
+          stats,
+        );
+      }
       for (const lr of sl.logRecords) {
         scrubLogRecord(lr, options, stats);
       }
@@ -565,6 +572,13 @@ export function scrubOtlpTracesProtobuf(
   for (const rs of req.resourceSpans) {
     rs.resource = ensureHostResource(rs.resource, options, stats);
     for (const ss of rs.scopeSpans) {
+      if (ss.scope) {
+        ss.scope.attributes = scrubAttributes(
+          ss.scope.attributes,
+          options.promptExport,
+          stats,
+        );
+      }
       for (const sp of ss.spans) {
         scrubSpan(sp, options, stats);
       }
@@ -656,6 +670,7 @@ export function scrubOtlpLogsJson(
   for (const rl of asObjectList(doc["resourceLogs"])) {
     ensureJsonHost(getOrCreateResource(rl), options, stats);
     for (const sl of asObjectList(rl["scopeLogs"])) {
+      scrubJsonScopeAttrs(sl, options, stats);
       for (const lr of asObjectList(sl["logRecords"])) {
         scrubJsonLogItem(lr, options, stats);
       }
@@ -727,6 +742,7 @@ export function scrubOtlpTracesJson(
   for (const rs of asObjectList(doc["resourceSpans"])) {
     ensureJsonHost(getOrCreateResource(rs), options, stats);
     for (const ss of asObjectList(rs["scopeSpans"])) {
+      scrubJsonScopeAttrs(ss, options, stats);
       for (const sp of asObjectList(ss["spans"])) {
         scrubJsonSpanItem(sp, options, stats);
       }

@@ -42,6 +42,8 @@ import { hasProtobufPartialRejections } from "./otlp-proto";
 import { sha256Hex } from "./redact-edge";
 
 export const MAX_BATCH_FILES = 50;
+export const MAX_INGEST_BATCH_BYTES = 12 * 1024 * 1024;
+export const MAX_SINGLE_ITEM_BYTES = 20 * 1024 * 1024;
 export const DRAIN_BUDGET_MS = 15_000;
 const STALE_LOCK_MS = 60_000;
 
@@ -940,6 +942,85 @@ async function flushDirectBatch(params: {
   return true;
 }
 
+function partitionIngestBatches(
+  entries: ParsedBatchItem[],
+  maxBatchBytes: number,
+  maxSingleItemBytes: number,
+): { batches: ParsedBatchItem[][]; oversized: ParsedBatchItem[] } {
+  const batches: ParsedBatchItem[][] = [];
+  const oversized: ParsedBatchItem[] = [];
+  let current: ParsedBatchItem[] = [];
+  let currentBytes = 256;
+  for (const entry of entries) {
+    const itemBytes = Buffer.byteLength(JSON.stringify(entry.item), "utf8") + 2;
+    if (itemBytes > maxSingleItemBytes) {
+      oversized.push(entry);
+      continue;
+    }
+    if (current.length > 0 && currentBytes + itemBytes > maxBatchBytes) {
+      batches.push(current);
+      current = [];
+      currentBytes = 256;
+    }
+    current.push(entry);
+    currentBytes += itemBytes;
+  }
+  if (current.length > 0) batches.push(current);
+  return { batches, oversized };
+}
+
+async function flushIngestSubBatch(params: {
+  config: EdgeConfig;
+  batch: ParsedBatchItem[];
+  token: string;
+  poster: HttpPoster;
+  state: SpoolState;
+  outcome: FlushOutcome;
+}): Promise<boolean> {
+  const decision = await shipIngestBatch(
+    params.config,
+    params.batch,
+    params.token,
+    params.poster,
+  );
+  if (decision.errorClass === "http_413") {
+    if (params.batch.length > 1) {
+      const mid = Math.ceil(params.batch.length / 2);
+      const firstOk = await flushIngestSubBatch({
+        ...params,
+        batch: params.batch.slice(0, mid),
+      });
+      if (!firstOk) return false;
+      return flushIngestSubBatch({
+        ...params,
+        batch: params.batch.slice(mid),
+      });
+    }
+    const singleDecision: SendDecision = {
+      action: "reject",
+      errorClass: "payload_too_large",
+    };
+    const ok = applyDecision(
+      params.config,
+      params.batch,
+      singleDecision,
+      params.state,
+      params.outcome,
+    );
+    saveSpoolState(params.config.stateDir, params.state);
+    return ok;
+  }
+  const keepGoing = applyDecision(
+    params.config,
+    params.batch,
+    decision,
+    params.state,
+    params.outcome,
+  );
+  saveSpoolState(params.config.stateDir, params.state);
+  return keepGoing;
+}
+
 async function flushOneBatch(params: {
   config: EdgeConfig;
   valid: ParsedBatchItem[];
@@ -947,25 +1028,38 @@ async function flushOneBatch(params: {
   poster: HttpPoster;
   state: SpoolState;
   outcome: FlushOutcome;
+  maxBatchBytes: number | undefined;
+  maxSingleItemBytes: number | undefined;
 }): Promise<boolean> {
   if (params.config.mode !== "ingest") {
     return flushDirectBatch(params);
   }
-  const decision = await shipIngestBatch(
-    params.config,
+  const { batches, oversized } = partitionIngestBatches(
     params.valid,
-    params.token,
-    params.poster,
+    params.maxBatchBytes ?? MAX_INGEST_BATCH_BYTES,
+    params.maxSingleItemBytes ?? MAX_SINGLE_ITEM_BYTES,
   );
-  const keepGoing = applyDecision(
-    params.config,
-    params.valid,
-    decision,
-    params.state,
-    params.outcome,
-  );
-  saveSpoolState(params.config.stateDir, params.state);
-  return keepGoing;
+  if (oversized.length > 0) {
+    quarantineFiles(
+      params.config.stateDir,
+      oversized.map((e) => e.path),
+    );
+    params.outcome.rejected += oversized.length;
+    params.state.last_error_class = "payload_too_large";
+    saveSpoolState(params.config.stateDir, params.state);
+  }
+  for (const batch of batches) {
+    const keepGoing = await flushIngestSubBatch({
+      config: params.config,
+      batch,
+      token: params.token,
+      poster: params.poster,
+      state: params.state,
+      outcome: params.outcome,
+    });
+    if (!keepGoing) return false;
+  }
+  return true;
 }
 
 function withinDrainBudget(
@@ -984,6 +1078,8 @@ export async function flushSpool(
     poster?: HttpPoster;
     budgetMs?: number;
     maxBatches?: number;
+    maxBatchBytes?: number;
+    maxSingleItemBytes?: number;
   } = {},
 ): Promise<FlushOutcome> {
   const outcome: FlushOutcome = {
@@ -1021,6 +1117,8 @@ export async function flushSpool(
         poster,
         state,
         outcome,
+        maxBatchBytes: options.maxBatchBytes,
+        maxSingleItemBytes: options.maxSingleItemBytes,
       });
       if (!keepGoing) break;
     }

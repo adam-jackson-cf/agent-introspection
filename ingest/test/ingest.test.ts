@@ -1187,6 +1187,8 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       });
       expect(jsonBoolResp.status).toBe(200);
 
+      const fixedNs = Buffer.alloc(8);
+      fixedNs.writeBigUInt64LE(1735689600000000000n);
       const protoBoolBody = encodeExportLogsRequest({
         resourceLogs: [
           {
@@ -1217,7 +1219,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
                         value: { stringValue: "Permission denied" },
                       },
                     ],
-                    unknown: [],
+                    unknown: [{ fieldNumber: 1, wireType: 1, raw: fixedNs }],
                   },
                 ],
                 unknown: [],
@@ -1254,6 +1256,41 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       );
       expect(jsonToolRes?.["outcome"]).toBe("failed");
       expect(protoToolRes?.["outcome"]).toBe("failed");
+
+      // 4. Protobuf acknowledgements return application/x-protobuf empty body at both proxy and ingest
+      expect(
+        String(protoBoolResp.headers["content-type"] ?? "").toLowerCase(),
+      ).toContain("application/x-protobuf");
+      expect(protoBoolResp.body.length).toBe(0);
+      const proxyProtoResp = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: protoBoolBody,
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(proxyProtoResp.status).toBe(200);
+      expect(
+        String(proxyProtoResp.headers["content-type"] ?? "").toLowerCase(),
+      ).toContain("application/x-protobuf");
+      expect(proxyProtoResp.body.length).toBe(0);
+
+      // 5. Replaying identical event through proxy produces the exact same deterministic canonical event_id
+      const proxyProtoReplay = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: protoBoolBody,
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(proxyProtoReplay.status).toBe(200);
+      const replayRecords = extractCanonicalRecords(signoz.captured).filter(
+        (ev) =>
+          ev["session_id"] === "bool-fail-proto" &&
+          ev["event_type"] === "tool_result" &&
+          ev["host_id"] === cfg.hostId,
+      );
+      expect(replayRecords.length).toBe(2);
+      expect(typeof replayRecords[0]!["event_id"]).toBe("string");
+      expect(replayRecords[0]!["event_id"]).toBe(replayRecords[1]!["event_id"]);
     } finally {
       await proxy.close();
       await ingest.close();
