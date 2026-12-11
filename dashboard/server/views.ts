@@ -3033,7 +3033,7 @@ ORDER BY indexOf(['handoff_intent', 'prompt_specificity', 'rework_severity', 'ta
     if(dimension = 'handoff_intent', ${orderRank(HANDOFF_INTENTS, "value")},
        if(dimension = 'task_type', ${orderRank(TASK_TYPE_ORDER, "value")}, 0)),
     value ASC`,
-    tasks: `SELECT harness, session_id, task_id, project_bucket, bucket_class,
+    tasks: `SELECT harness, session_id, task_id, turn_index, project_bucket, bucket_class,
     model, effort, toString(start_ts) AS started, duration_seconds,
     outcome_state, behavioral_regime, friction_target_next, correction_kind_next,
     rework_severity_next, proactive_gap_next, handoff_intent_next, task_type,

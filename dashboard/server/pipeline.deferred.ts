@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Row } from "../src/contracts";
-import { LOADERS, PARITY } from "./pipeline";
+import { LOADERS, PARITY, SANITIZATION_BY_HARNESS } from "./pipeline";
 import { PIPELINE_RAW_SPOOL } from "./record-route";
 import { VIEW_QUERIES } from "./views";
 
@@ -445,5 +445,79 @@ describe("cost tail coverage against a ClickHouse server", () => {
       params,
     );
     expect(sessions.map((row) => row["session_id"])).toEqual(["new"]);
+  }, 120000);
+});
+
+describe("SANITIZATION_BY_HARNESS against a ClickHouse server", () => {
+  test("executes without ClickHouse alias shadowing and aggregates violations and clean_rate per harness", async () => {
+    const emptySpans = `(
+      SELECT
+        toDateTime64('2026-12-01 10:00:00.000', 9, 'UTC') AS ts,
+        'claude-code' AS harness,
+        CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string,
+        'ok' AS status_message
+      UNION ALL
+      SELECT
+        toDateTime64('2026-12-01 10:05:00.000', 9, 'UTC'),
+        'claude-code',
+        CAST(map('prompt', 'secret'), 'Map(LowCardinality(String), String)'),
+        'ok'
+    )`;
+    const emptyLogs = `(
+      SELECT
+        toDateTime64('2026-12-01 10:01:00.000', 9, 'UTC') AS ts,
+        'oh-my-pi' AS harness,
+        CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string,
+        'ok' AS body
+    )`;
+    const emptyHooks = `(
+      SELECT
+        toDateTime64('2026-12-01 10:02:00.000', 9, 'UTC') AS occurred_at,
+        'omp' AS producer,
+        'sess-1' AS session_id,
+        'ok' AS event_name,
+        '' AS error_code,
+        '' AS command_head,
+        '' AS command_sub,
+        '' AS file_ext,
+        '' AS detail
+    )`;
+    const sql =
+      SANITIZATION_BY_HARNESS.replaceAll("introspection.spans", emptySpans)
+        .replaceAll("introspection.logs", emptyLogs)
+        .replaceAll("introspection.hook_events", emptyHooks) +
+      " FORMAT JSONEachRow";
+    const out = await clickhouse(sql, {
+      start: "2026-12-01 09:00:00.000",
+      end: "2026-12-01 11:00:00.000",
+      harness: "",
+    });
+    const rows = out
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Row);
+    expect(rows).toEqual([
+      {
+        harness: "claude-code",
+        rows: "2",
+        clean_rows: "1",
+        forbidden_keys: "1",
+        status_over_limit: "0",
+        home_paths: "0",
+        violations: "1",
+        clean_rate: 50,
+      },
+      {
+        harness: "oh-my-pi",
+        rows: "2",
+        clean_rows: "2",
+        forbidden_keys: "0",
+        status_over_limit: "0",
+        home_paths: "0",
+        violations: "0",
+        clean_rate: 100,
+      },
+    ]);
   }, 120000);
 });

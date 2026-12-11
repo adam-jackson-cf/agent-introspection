@@ -644,61 +644,72 @@ export const SANITIZATION_BY_HARNESS = `WITH
             AND harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
             AND attrs_string['conversation.id'] != ''
         GROUP BY session_id
+    ),
+    per_source AS (
+        SELECT
+            harness,
+            count() AS src_rows,
+            countIf(NOT ((${SPAN_FORBIDDEN_PRED}) OR (${SPAN_LONG_STATUS_PRED}) OR (${SPAN_HOME_PATH_PRED}))) AS src_clean_rows,
+            countIf(${SPAN_FORBIDDEN_PRED}) AS src_forbidden_keys,
+            countIf(${SPAN_LONG_STATUS_PRED}) AS src_status_over_limit,
+            countIf(${SPAN_HOME_PATH_PRED}) AS src_home_paths
+        FROM introspection.spans
+        WHERE ts >= ${START} AND ts < ${END_PARAM}
+        GROUP BY harness
+        UNION ALL
+        SELECT
+            harness,
+            count() AS src_rows,
+            countIf(NOT ((${LOG_FORBIDDEN_PRED}) OR (${LOG_LONG_STATUS_PRED}) OR (${LOG_HOME_PATH_PRED}))) AS src_clean_rows,
+            countIf(${LOG_FORBIDDEN_PRED}) AS src_forbidden_keys,
+            countIf(${LOG_LONG_STATUS_PRED}) AS src_status_over_limit,
+            countIf(${LOG_HOME_PATH_PRED}) AS src_home_paths
+        FROM introspection.logs
+        WHERE ts >= ${START} AND ts < ${END_PARAM}
+        GROUP BY harness
+        UNION ALL
+        SELECT
+            multiIf(
+                h.producer = 'omp', 'oh-my-pi',
+                h.producer = 'claude-code', 'claude-code',
+                h.producer = 'antigravity-cli', 'antigravity-cli',
+                h.producer = 'codex' AND coalesce(c.codex_harness, '') != '', coalesce(c.codex_harness, ''),
+                h.producer = 'codex', 'unresolved',
+                if(h.producer != '', h.producer, 'unresolved')
+            ) AS harness,
+            count() AS src_rows,
+            countIf(NOT ((${HOOK_FORBIDDEN_PRED}) OR (${HOOK_LONG_STATUS_PRED}) OR (${HOOK_HOME_PATH_PRED}))) AS src_clean_rows,
+            countIf(${HOOK_FORBIDDEN_PRED}) AS src_forbidden_keys,
+            countIf(${HOOK_LONG_STATUS_PRED}) AS src_status_over_limit,
+            countIf(${HOOK_HOME_PATH_PRED}) AS src_home_paths
+        FROM introspection.hook_events AS h
+        LEFT JOIN codex_hook_harnesses AS c
+            ON h.producer = 'codex' AND c.session_id = h.session_id
+        WHERE h.occurred_at >= ${START} AND h.occurred_at < ${END_PARAM}
+        GROUP BY harness
+    ),
+    agg AS (
+        SELECT
+            s.harness AS harness,
+            toUInt64(sum(s.src_rows)) AS total_rows,
+            toUInt64(sum(s.src_clean_rows)) AS total_clean_rows,
+            toUInt64(sum(s.src_forbidden_keys)) AS total_forbidden_keys,
+            toUInt64(sum(s.src_status_over_limit)) AS total_status_over_limit,
+            toUInt64(sum(s.src_home_paths)) AS total_home_paths
+        FROM per_source AS s
+        WHERE ({harness:String} = '' OR s.harness = {harness:String})
+        GROUP BY s.harness
     )
 SELECT
-    harness,
-    toUInt64(sum(rows)) AS rows,
-    toUInt64(sum(clean_rows)) AS clean_rows,
-    toUInt64(sum(forbidden_keys)) AS forbidden_keys,
-    toUInt64(sum(status_over_limit)) AS status_over_limit,
-    toUInt64(sum(home_paths)) AS home_paths,
-    toUInt64(sum(forbidden_keys) + sum(status_over_limit) + sum(home_paths)) AS violations,
-    if(sum(rows) > 0, round(100.0 * toFloat64(sum(clean_rows)) / toFloat64(sum(rows)), 2), NULL) AS clean_rate
-FROM (
-    SELECT
-        harness,
-        count() AS rows,
-        countIf(NOT ((${SPAN_FORBIDDEN_PRED}) OR (${SPAN_LONG_STATUS_PRED}) OR (${SPAN_HOME_PATH_PRED}))) AS clean_rows,
-        countIf(${SPAN_FORBIDDEN_PRED}) AS forbidden_keys,
-        countIf(${SPAN_LONG_STATUS_PRED}) AS status_over_limit,
-        countIf(${SPAN_HOME_PATH_PRED}) AS home_paths
-    FROM introspection.spans
-    WHERE ts >= ${START} AND ts < ${END_PARAM}
-    GROUP BY harness
-    UNION ALL
-    SELECT
-        harness,
-        count() AS rows,
-        countIf(NOT ((${LOG_FORBIDDEN_PRED}) OR (${LOG_LONG_STATUS_PRED}) OR (${LOG_HOME_PATH_PRED}))) AS clean_rows,
-        countIf(${LOG_FORBIDDEN_PRED}) AS forbidden_keys,
-        countIf(${LOG_LONG_STATUS_PRED}) AS status_over_limit,
-        countIf(${LOG_HOME_PATH_PRED}) AS home_paths
-    FROM introspection.logs
-    WHERE ts >= ${START} AND ts < ${END_PARAM}
-    GROUP BY harness
-    UNION ALL
-    SELECT
-        multiIf(
-            h.producer = 'omp', 'oh-my-pi',
-            h.producer = 'claude-code', 'claude-code',
-            h.producer = 'antigravity-cli', 'antigravity-cli',
-            h.producer = 'codex' AND coalesce(c.codex_harness, '') != '', coalesce(c.codex_harness, ''),
-            h.producer = 'codex', 'unresolved',
-            if(h.producer != '', h.producer, 'unresolved')
-        ) AS harness,
-        count() AS rows,
-        countIf(NOT ((${HOOK_FORBIDDEN_PRED}) OR (${HOOK_LONG_STATUS_PRED}) OR (${HOOK_HOME_PATH_PRED}))) AS clean_rows,
-        countIf(${HOOK_FORBIDDEN_PRED}) AS forbidden_keys,
-        countIf(${HOOK_LONG_STATUS_PRED}) AS status_over_limit,
-        countIf(${HOOK_HOME_PATH_PRED}) AS home_paths
-    FROM introspection.hook_events AS h
-    LEFT JOIN codex_hook_harnesses AS c
-        ON h.producer = 'codex' AND c.session_id = h.session_id
-    WHERE h.occurred_at >= ${START} AND h.occurred_at < ${END_PARAM}
-    GROUP BY harness
-)
-WHERE ${SELECTED}
-GROUP BY harness
+    a.harness AS harness,
+    a.total_rows AS rows,
+    a.total_clean_rows AS clean_rows,
+    a.total_forbidden_keys AS forbidden_keys,
+    a.total_status_over_limit AS status_over_limit,
+    a.total_home_paths AS home_paths,
+    toUInt64(a.total_forbidden_keys + a.total_status_over_limit + a.total_home_paths) AS violations,
+    if(a.total_rows > 0, round(100.0 * toFloat64(a.total_clean_rows) / toFloat64(a.total_rows), 2), NULL) AS clean_rate
+FROM agg AS a
 ORDER BY violations DESC, rows DESC, harness
 SETTINGS max_threads = 2`;
 

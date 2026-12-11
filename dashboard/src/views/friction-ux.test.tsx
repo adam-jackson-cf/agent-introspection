@@ -608,6 +608,42 @@ describe("Friction view tabs (Lab Notebook exemplar)", () => {
     expect(html).toContain("Wrong scope");
     expect(html).not.toContain(">clarify_spec<");
     expect(html).not.toContain(">wrong_scope<");
+
+    const apiShapedTasksData: Record<string, Row[]> = {
+      ...SAMPLE_DATA,
+      tasks: [
+        {
+          harness: "claude-code",
+          session_id: "sess-friction-turn-4",
+          task_id: "task-4",
+          turn_index: 4,
+          project_bucket: "agent-introspection",
+          bucket_class: "code_repo",
+          model: "claude-opus-4-6",
+          effort: "high",
+          started: "2026-12-06 10:15:00",
+          duration_seconds: 95,
+          outcome_state: "corrected",
+          behavioral_regime: "env_tool_friction",
+          friction_target_next: "assistant",
+          correction_kind_next: "wrong_scope",
+          rework_severity_next: 1,
+          proactive_gap_next: 0,
+          handoff_intent_next: "redirect_fix",
+          task_type: "bugfix",
+          dominant_error_category: "test_or_lint",
+          failed_tool_calls: 2,
+          total_rows: 1,
+        },
+      ],
+    };
+    const apiHtml = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <Friction data={apiShapedTasksData} initialTab="handoffs" />
+      </ViewContext.Provider>,
+    );
+    expect(apiHtml).toContain("turn=4");
+    expect(apiHtml).toContain("from=friction");
   });
 
   test("Tab 1 shows window-matched unfiltered totals in ChartScopeBadge when scope_totals are present", () => {
