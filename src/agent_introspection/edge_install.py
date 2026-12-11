@@ -449,6 +449,46 @@ def install_service_unit(spec: ServiceUnitSpec) -> dict[str, Any]:
     return {"path": str(service_path), "platform": plat, "file": file_result, "state": state}
 
 
+def discover_claude_settings_paths(
+    home: Path,
+    env: Mapping[str, str] | None = None,
+) -> list[Path]:
+    environ = env if env is not None else os.environ
+    candidates: list[Path] = []
+    override = environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    if override:
+        candidates.append(Path(override).expanduser() / "settings.json")
+    candidates.append(home / ".claude/settings.json")
+    seen: list[Path] = []
+    for path in candidates:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def discover_codex_config_paths(
+    home: Path,
+    env: Mapping[str, str] | None = None,
+) -> list[Path]:
+    environ = env if env is not None else os.environ
+    candidates: list[Path] = []
+    codex_home = environ.get("CODEX_HOME", "").strip()
+    if codex_home:
+        candidates.append(Path(codex_home).expanduser() / "config.toml")
+    default_cfg = home / ".codex/config.toml"
+    if default_cfg.is_file() or not codex_home:
+        candidates.append(default_cfg)
+    orca_root = home / "Library/Application Support/orca/codex-accounts"
+    if orca_root.is_dir():
+        for cfg in sorted(orca_root.glob("*/home/config.toml")):
+            candidates.append(cfg)
+    seen: list[Path] = []
+    for path in candidates:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
 def _activate_service_unit(
     plat: str,
     label: str,
@@ -478,12 +518,20 @@ def _activate_service_unit(
             timeout=10,
         )
         en = subprocess.run(
-            ["systemctl", "--user", "enable", "--now", f"{unit_name}.service"],
+            ["systemctl", "--user", "enable", f"{unit_name}.service"],
             capture_output=True,
             check=False,
             timeout=10,
         )
-        return "active" if en.returncode == 0 else f"activation_failed({en.returncode})"
+        if en.returncode != 0:
+            return f"activation_failed({en.returncode})"
+        restarted = subprocess.run(
+            ["systemctl", "--user", "restart", f"{unit_name}.service"],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        return "active" if restarted.returncode == 0 else f"restart_failed({restarted.returncode})"
     except OSError:
         return "activation_unavailable"
 
@@ -494,6 +542,7 @@ def install_edge(
     harnesses: Sequence[str] = ("claude-code", "agy"),
     locate: Locator = shutil.which,
     platform_name: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     runtime = options.runtime_binary or resolve_js_runtime(locate)
     edge_path = options.home / EDGE_REL_PATH
@@ -503,23 +552,36 @@ def install_edge(
     proxy_service: dict[str, Any] | None = None
 
     if "claude-code" in harnesses:
-        claude_settings = options.home / ".claude/settings.json"
-        harness_results["claude-code"] = wire_claude_edge_hooks(
-            claude_settings, runtime, edge_path, dry_run=options.dry_run
+        claude_paths = discover_claude_settings_paths(options.home, env=env)
+        claude_hook_results = [
+            wire_claude_edge_hooks(p, runtime, edge_path, dry_run=options.dry_run)
+            for p in claude_paths
+        ]
+        harness_results["claude-code"] = (
+            claude_hook_results[0] if len(claude_hook_results) == 1 else claude_hook_results
         )
         if options.proxy_enabled:
-            harness_results["claude-code-proxy"] = wire_claude_proxy_endpoint(
-                claude_settings, options.proxy_listen, dry_run=options.dry_run
+            claude_proxy_results = [
+                wire_claude_proxy_endpoint(p, options.proxy_listen, dry_run=options.dry_run)
+                for p in claude_paths
+            ]
+            harness_results["claude-code-proxy"] = (
+                claude_proxy_results[0] if len(claude_proxy_results) == 1 else claude_proxy_results
             )
     if "agy" in harnesses or "antigravity-cli" in harnesses:
         harness_results["agy"] = wire_agy_edge_hooks(
             options.home, runtime, edge_path, dry_run=options.dry_run
         )
     if options.proxy_enabled:
-        codex_cfg = options.home / ".codex/config.toml"
-        if "codex" in harnesses or codex_cfg.is_file():
-            harness_results["codex-proxy"] = wire_codex_proxy_endpoint(
-                codex_cfg, options.proxy_listen, dry_run=options.dry_run
+        codex_paths = discover_codex_config_paths(options.home, env=env)
+        active_codex = [p for p in codex_paths if "codex" in harnesses or p.is_file()]
+        if active_codex:
+            codex_results = [
+                wire_codex_proxy_endpoint(p, options.proxy_listen, dry_run=options.dry_run)
+                for p in active_codex
+            ]
+            harness_results["codex-proxy"] = (
+                codex_results[0] if len(codex_results) == 1 else codex_results
             )
         omp_env = options.home / ".omp/.env"
         if "omp" in harnesses or "oh-my-pi" in harnesses or omp_env.is_file():

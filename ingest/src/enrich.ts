@@ -98,9 +98,115 @@ function enrichToolCallHookAttrs(rawAttrs: Record<string, unknown>): string {
   return preview;
 }
 
+const ALLOWED_HOOK_TOP_KEYS = new Set([
+  "schema",
+  "event_id",
+  "producer",
+  "session_id",
+  "event_type",
+  "occurred_at",
+  "attrs",
+  "cli_version",
+]);
+
+const STRIPPED_HOOK_ATTR_KEYS = new Set([
+  "arguments",
+  "output",
+  "content",
+  "body",
+  "response",
+  "tool_input",
+  "tool_response",
+  "file_text",
+  "old_string",
+  "new_string",
+  "error",
+  "errorMessage",
+  "err",
+  "authorization",
+  "api_key",
+  "secret",
+  "password",
+  "access",
+  "refresh",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "user.email",
+  "email",
+  "db.connection_string",
+  "command_preview",
+]);
+
+const HOOK_PROMPT_KEYS = new Set(["prompt", "prompt_text", "user_prompt"]);
+
+const UNREDACTED_HASH_KEYS = new Set([
+  "arguments_hash",
+  "error_signature_hash",
+  "prompt_hash",
+  "tool_use_id",
+  "prompt_id",
+  "agent_id",
+]);
+
+function isStrippedHookAttrKey(key: string, promptExport: boolean): boolean {
+  if (STRIPPED_HOOK_ATTR_KEYS.has(key)) return true;
+  if (!promptExport && HOOK_PROMPT_KEYS.has(key)) return true;
+  const lower = key.toLowerCase();
+  return (
+    lower.endsWith("_token") &&
+    !lower.endsWith("_tokens") &&
+    lower !== "input_token_count"
+  );
+}
+
+function sanitizeHookAttrValue(
+  key: string,
+  val: unknown,
+  promptExport: boolean,
+): unknown {
+  if (typeof val === "string") {
+    if (UNREDACTED_HASH_KEYS.has(key)) return val;
+    if (promptExport && HOOK_PROMPT_KEYS.has(key)) return val;
+    return redactHomePaths(redactCoreSecrets(val, true));
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => sanitizeHookAttrValue(key, item, promptExport));
+  }
+  if (val && typeof val === "object") {
+    return sanitizeHookAttrs(val as Record<string, unknown>, promptExport);
+  }
+  return val;
+}
+
+function sanitizeHookAttrs(
+  attrs: Record<string, unknown>,
+  promptExport: boolean,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(attrs)) {
+    if (isStrippedHookAttrKey(k, promptExport)) continue;
+    out[k] = sanitizeHookAttrValue(k, v, promptExport);
+  }
+  return out;
+}
+
+function filterAllowedHookTopKeys(
+  record: Record<string, unknown>,
+  safeAttrs: Record<string, unknown>,
+): Record<string, unknown> {
+  const enriched: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (ALLOWED_HOOK_TOP_KEYS.has(k)) enriched[k] = v;
+  }
+  enriched["attrs"] = safeAttrs;
+  return enriched;
+}
+
 function enrichHookRecord(
   record: Record<string, unknown>,
   hostId: string,
+  promptExport: boolean,
 ): {
   enriched: Record<string, unknown>;
   canonical: CanonicalEvent[];
@@ -113,20 +219,21 @@ function enrichHookRecord(
       ? { ...(record["attrs"] as Record<string, unknown>) }
       : {};
   if (eventType === "tool_call") enrichToolCallHookAttrs(rawAttrs);
-  const enriched = { ...record, attrs: rawAttrs };
+  const safeAttrs = sanitizeHookAttrs(rawAttrs, promptExport);
+  const enriched = filterAllowedHookTopKeys(record, safeAttrs);
   const input: HookEventInput = {
     producer,
-    session_id: String(record["session_id"] ?? ""),
+    session_id: String(enriched["session_id"] ?? ""),
     event_type: eventType,
-    occurred_at: String(record["occurred_at"] ?? new Date().toISOString()),
-    attrs: rawAttrs,
+    occurred_at: String(enriched["occurred_at"] ?? new Date().toISOString()),
+    attrs: safeAttrs,
   };
   const adapter = producer === "omp" ? ompHookAdapter : claudeHookAdapter;
   const res = adapter.normalize(input, {
     hostId,
     harnessVersion: "unknown",
     sourceMode: "edge_hook",
-    promptExport: false,
+    promptExport,
   });
   return { enriched, canonical: res.events, driftWarnings: res.driftWarnings };
 }
@@ -412,6 +519,7 @@ function routeIngestItem(
     const { enriched, canonical, driftWarnings } = enrichHookRecord(
       item.payload,
       itemHost,
+      acc.promptExport,
     );
     acc.hookRecords.push(enriched);
     acc.result.canonicalEvents.push(...canonical);

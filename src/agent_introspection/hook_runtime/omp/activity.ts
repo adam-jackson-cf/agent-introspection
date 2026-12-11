@@ -346,6 +346,28 @@ function exportPrompt(prompt: unknown, context: OmpContext): void {
   }
 }
 
+function dispatchPromptExport(prompt: unknown, context: OmpContext): void {
+  if (process.env["AGENT_INTROSPECTION_SHIM"] || !existsSync(edgePath)) {
+    exportPrompt(prompt, context);
+    return;
+  }
+  const session = sessionId(context);
+  if (session === undefined || typeof prompt !== "string" || prompt === "") {
+    return;
+  }
+  loadDirectEdge()
+    .then((mod) => {
+      if (mod?.emitOmpPromptDirect) {
+        mod.emitOmpPromptDirect(session, prompt, { edgeScriptPath: edgePath });
+        return;
+      }
+      exportPrompt(prompt, context);
+    })
+    .catch(() => {
+      exportPrompt(prompt, context);
+    });
+}
+
 export default function registerOmpActivityHooks(api: OmpExtensionAPI): void {
   api.on("tool_call", (event, context) => {
     emit("tool_call", context, {
@@ -364,7 +386,7 @@ export default function registerOmpActivityHooks(api: OmpExtensionAPI): void {
     });
   });
   api.on("before_agent_start", (event, context) => {
-    exportPrompt(event.prompt, context);
+    dispatchPromptExport(event.prompt, context);
   });
   api.on("tool_approval_resolved", (event, context) => {
     emit("tool_approval_resolved", context, {

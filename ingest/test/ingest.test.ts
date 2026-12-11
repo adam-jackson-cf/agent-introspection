@@ -975,4 +975,54 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("sanitizes hook_event items centrally before legacy and canonical emission", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const cfg = makeEdgeConfig(dir, ingest.url, { mode: "ingest" });
+      writeSpoolItem(cfg, "hook_event", {
+        schema: "agent-introspection.hook-event/1",
+        producer: "claude-code",
+        session_id: "central-hook-sec-1",
+        event_type: "tool_call",
+        occurred_at: "2026-12-11T12:00:00.000Z",
+        leaked_top_field: "TOP_LEVEL_SECRET_MUST_STRIP",
+        attrs: {
+          tool_name: "Bash",
+          tool_use_id: "tu-sec-1",
+          command_preview: "echo sk-proj-HookPreviewCanary12345",
+          arguments: "RAW_HOOK_ARGS_MUST_STRIP",
+          api_key: "sk-proj-HookApiKeyCanary12345678",
+          prompt: "RAW_HOOK_PROMPT_MUST_STRIP",
+          note: "leaked ghp_HookNoteCanary1234567890 in /Users/alice/repo",
+        },
+      });
+      await flushSpool(cfg);
+      const wire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(wire).not.toContain("TOP_LEVEL_SECRET_MUST_STRIP");
+      expect(wire).not.toContain("HookPreviewCanary12345");
+      expect(wire).not.toContain("RAW_HOOK_ARGS_MUST_STRIP");
+      expect(wire).not.toContain("HookApiKeyCanary12345678");
+      expect(wire).not.toContain("RAW_HOOK_PROMPT_MUST_STRIP");
+      expect(wire).not.toContain("HookNoteCanary1234567890");
+      expect(wire).not.toContain("/Users/alice");
+      expect(wire).not.toContain("command_preview");
+      expect(wire).toContain("central-hook-sec-1");
+      expect(wire).toContain("~/repo");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });
