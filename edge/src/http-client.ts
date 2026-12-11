@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
+import * as net from "node:net";
 import * as tls from "node:tls";
 import { gzipSync } from "node:zlib";
 import type { EdgeTlsConfig } from "./config";
@@ -124,6 +125,34 @@ function proxyAuthHeader(proxyUrl: URL): Record<string, string> {
   return { "Proxy-Authorization": `Basic ${encoded}` };
 }
 
+function parseConnectStatus(head: string): number {
+  const firstLine = head.split("\r\n", 1)[0] ?? "";
+  const match = /^HTTP\/\d+\.\d+\s+(\d{3})/.exec(firstLine);
+  return match ? Number(match[1]) : 0;
+}
+
+function buildConnectRequest(authority: string, proxyUrl: URL): string {
+  const auth = proxyAuthHeader(proxyUrl)["Proxy-Authorization"];
+  const lines = [`CONNECT ${authority} HTTP/1.1`, `Host: ${authority}`];
+  if (auth) lines.push(`Proxy-Authorization: ${auth}`);
+  lines.push("Connection: keep-alive", "", "");
+  return lines.join("\r\n");
+}
+
+function openProxySocket(proxyUrl: URL, tlsConfig?: EdgeTlsConfig): net.Socket {
+  const proxyIsHttps = proxyUrl.protocol === "https:";
+  const port = Number(proxyUrl.port || (proxyIsHttps ? 443 : 80));
+  if (proxyIsHttps) {
+    return tls.connect({
+      host: proxyUrl.hostname,
+      port,
+      servername: proxyUrl.hostname,
+      ...buildTlsOptions(tlsConfig),
+    });
+  }
+  return net.connect({ host: proxyUrl.hostname, port });
+}
+
 function openConnectTunnel(
   proxyUrl: URL,
   target: URL,
@@ -131,49 +160,57 @@ function openConnectTunnel(
   tlsConfig?: EdgeTlsConfig,
 ): Promise<tls.TLSSocket> {
   return new Promise((resolve, reject) => {
-    const targetPort = target.port || "443";
-    const authority = `${target.hostname}:${targetPort}`;
-    const proxyIsHttps = proxyUrl.protocol === "https:";
-    const transport = proxyIsHttps ? https : http;
-    const req = transport.request({
-      protocol: proxyUrl.protocol,
-      hostname: proxyUrl.hostname,
-      port: proxyUrl.port || (proxyIsHttps ? 443 : 80),
-      method: "CONNECT",
-      path: authority,
-      headers: { Host: authority, ...proxyAuthHeader(proxyUrl) },
-      timeout: timeoutMs,
-      ...(proxyIsHttps ? buildTlsOptions(tlsConfig) : {}),
-    });
-    req.once("connect", (res, socket) => {
-      if (res.statusCode !== 200) {
-        socket.destroy();
-        reject(
-          new HttpTransportError(
-            "ProxyConnectError",
-            `proxy CONNECT failed with status ${res.statusCode ?? 0}`,
-          ),
-        );
+    const authority = `${target.hostname}:${target.port || "443"}`;
+    const socket = openProxySocket(proxyUrl, tlsConfig);
+    let settled = false;
+    let buf = "";
+
+    const fail = (code: string, msg: string): void => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      reject(new HttpTransportError(code, msg));
+    };
+
+    const onData = (chunk: Buffer): void => {
+      buf += chunk.toString("latin1");
+      const headerEnd = buf.indexOf("\r\n\r\n");
+      if (headerEnd < 0) {
+        if (buf.length > 16 * 1024) {
+          fail("ProxyConnectError", "proxy CONNECT response too large");
+        }
         return;
       }
-      const tlsSocket = tls.connect({
-        socket,
-        servername: target.hostname,
-        ...buildTlsOptions(tlsConfig),
-      });
-      resolve(tlsSocket);
-    });
-    req.once("timeout", () => {
-      req.destroy(
-        new HttpTransportError("TimeoutError", "proxy CONNECT timed out"),
+      socket.removeListener("data", onData);
+      const status = parseConnectStatus(buf.slice(0, headerEnd));
+      if (status !== 200) {
+        fail("ProxyConnectError", `proxy CONNECT failed with status ${status}`);
+        return;
+      }
+      settled = true;
+      socket.setTimeout(0);
+      resolve(
+        tls.connect({
+          socket,
+          servername: target.hostname,
+          ...buildTlsOptions(tlsConfig),
+        }),
       );
+    };
+
+    socket.setTimeout(timeoutMs, () => {
+      fail("TimeoutError", "proxy CONNECT timed out");
     });
-    req.once("error", (err) => {
+    socket.on("error", (err) => {
       const code =
         (err as NodeJS.ErrnoException).code ?? err.name ?? "ProxyError";
-      reject(new HttpTransportError(code, err.message));
+      fail(code, err.message);
     });
-    req.end();
+    socket.on("close", () => {
+      fail("ProxyConnectError", "proxy closed before CONNECT completed");
+    });
+    socket.on("data", onData);
+    socket.write(buildConnectRequest(authority, proxyUrl));
   });
 }
 
