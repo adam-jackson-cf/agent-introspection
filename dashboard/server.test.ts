@@ -1877,4 +1877,90 @@ describe("dashboard v2 filters, facets, and views", () => {
       "FROM introspection.task_diagnostics_snapshot\n",
     );
   });
+
+  test("safety summary queries retained safety_events when 56d lookback predates snapshot horizon", async () => {
+    const fixedNow = new Date("2026-12-10T12:00:00Z");
+    const runSafety = async (queryString: string) => {
+      const seen: string[] = [];
+      const app = createApp({
+        now: () => fixedNow,
+        query: async (sql) => {
+          if (sql.includes("system.view_refreshes")) return [];
+          if (
+            sql.includes("introspection.signal") ||
+            sql.startsWith(
+              "SELECT harness, label, enabled FROM introspection.harnesses",
+            )
+          ) {
+            return registryRows(registry(), sql);
+          }
+          seen.push(sql);
+          if (sql.includes("compare_56d AS (")) {
+            // Simulate constant 1 fixture warning/day & 100 calls/day across all 56d:
+            // retained view sees full 42 prior warnings; snapshot would truncate prior to 16!
+            const usesRetained =
+              sql.includes("FROM introspection.safety_events\n") &&
+              !sql.includes("safety_events_snapshot");
+            return [
+              {
+                fixture_warnings: 14,
+                fixture_warnings_per_1k_calls: 10.0,
+                recent_14d_fixture_warnings: 14,
+                prior_42d_fixture_warnings: usesRetained ? 42 : 16,
+                recent_14d_tool_calls: 1400,
+                prior_42d_tool_calls: 4200,
+              },
+            ];
+          }
+          return [];
+        },
+      });
+      const res = await app(
+        new Request(`http://127.0.0.1:4173/api/view?${queryString}`, {
+          headers: HOST,
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        data: Record<string, Row[]>;
+        datasetStatus: Record<string, string>;
+      };
+      return { body, seen };
+    };
+
+    // Safety ending 60d ago (end - 56d = 116d ago > 90d snapshot horizon):
+    // summary MUST query retained introspection.safety_events (not snapshot) so prior-42d
+    // fixture rate matches retained daily_anchor_rollups without a false surge!
+    const hist = await runSafety(
+      "view=safety&start=2026-09-27T00:00:00Z&end=2026-10-11T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
+    );
+    const summary60dSql = hist.seen.find((sql) =>
+      sql.includes("compare_56d AS ("),
+    );
+    expect(summary60dSql).toContain("FROM introspection.safety_events\n");
+    expect(summary60dSql).not.toContain("safety_events_snapshot");
+    expect(hist.body.datasetStatus["summary"]).toBe("available");
+    const summaryRow = hist.body.data["summary"]?.[0];
+    expect(summaryRow?.["recent_14d_fixture_warnings"]).toBe(14);
+    expect(summaryRow?.["prior_42d_fixture_warnings"]).toBe(42);
+    // Steady rate (10.0 vs 10.0 per 1k calls -> ratio 1.0, no false surge)
+    const recentRate =
+      (1000 * Number(summaryRow?.["recent_14d_fixture_warnings"])) /
+      Number(summaryRow?.["recent_14d_tool_calls"]);
+    const priorRate =
+      (1000 * Number(summaryRow?.["prior_42d_fixture_warnings"])) /
+      Number(summaryRow?.["prior_42d_tool_calls"]);
+    expect(recentRate / priorRate).toBeCloseTo(1.0, 6);
+
+    // Recent calendar Safety window within 90d keeps fast safety_events_snapshot for summary
+    const recent = await runSafety(
+      "view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
+    );
+    const recentSummarySql = recent.seen.find((sql) =>
+      sql.includes("compare_56d AS ("),
+    );
+    expect(recentSummarySql).toContain(
+      "FROM introspection.safety_events_snapshot\n",
+    );
+  });
 });

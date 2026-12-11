@@ -1736,6 +1736,119 @@ instruction_events AS (
         )
 )`;
 
+export const safetySummaryQuery = (useRetainedSafety = false): string => {
+  const safetyTable = safetyEventsTable(useRetainedSafety);
+  return `WITH
+    window_events AS (
+        SELECT
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
+            countIf(event_family = 'secret_exposure') AS all_secret_exposures,
+            countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'test_fixture_warning') AS fixture_warning_secrets,
+            countIf(exposure_tier = 'compromise') AS compromise_events,
+            countIf(event_family = 'pii_exposure') AS pii_exposures,
+            countIf(event_family = 'tool_refusal') AS tool_refusals,
+            countIf(event_family = 'sensitive_access') AS sensitive_access,
+            count() AS total_events,
+            uniqExactIf(session_id, session_id != '') AS flagged_sessions,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface = 'prompt') AS secret_prompt_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS secret_tool_io_exposures,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface = 'otel_attr') AS secret_otel_attr_exposures,
+            countIf(event_family = 'pii_exposure' AND surface = 'prompt') AS pii_prompt_exposures,
+            countIf(event_family = 'pii_exposure' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS pii_tool_io_exposures,
+            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'prompt') AS prompt_exposures,
+            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS tool_io_exposures,
+            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'otel_attr') AS otel_attr_exposures,
+            countIf(kind = 'policy_blocked') AS policy_blocked,
+            countIf(kind IN ('user_rejected', 'config_rejected', 'reviewer_rejected', 'hook_rejected')) AS approval_rejected,
+            countIf(kind = 'sandbox_denied') AS sandbox_denied
+        FROM ${safetyTable}
+        WHERE ${inBucketWindow("ts")}
+    ),
+    compare_56d AS (
+        SELECT
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_secrets,
+            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_secrets,
+            countIf(exposure_tier = 'test_fixture_warning' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_fixture_warnings,
+            countIf(exposure_tier = 'test_fixture_warning' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_fixture_warnings,
+            countIf(event_family = 'pii_exposure' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_pii,
+            countIf(event_family = 'pii_exposure' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_pii,
+            countIf(event_family = 'tool_refusal' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_refusals,
+            countIf(event_family = 'tool_refusal' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_refusals,
+            countIf(event_family = 'sensitive_access' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_sensitive,
+            countIf(event_family = 'sensitive_access' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_sensitive
+        FROM ${safetyTable}
+        WHERE ts >= ${END} - INTERVAL 56 DAY AND ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}
+    ),
+    rollup_den AS (
+        SELECT
+            toUInt64(sum(r.tasks)) AS tasks,
+            toUInt64(sum(r.tool_calls)) AS tool_calls,
+            toUInt64(uniqExactArray(r.session_ids)) AS sessions
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE ${inSafetyRollupWindow("r")}
+    ),
+    compare_rollup_den AS (
+        SELECT
+            toUInt64(sumIf(r.tasks, r.date >= toDate(${END} - INTERVAL 14 DAY))) AS recent_14d_tasks,
+            toUInt64(sumIf(r.tool_calls, r.date >= toDate(${END} - INTERVAL 14 DAY))) AS recent_14d_tool_calls,
+            toUInt64(sumIf(r.tasks, r.date < toDate(${END} - INTERVAL 14 DAY))) AS prior_42d_tasks,
+            toUInt64(sumIf(r.tool_calls, r.date < toDate(${END} - INTERVAL 14 DAY))) AS prior_42d_tool_calls
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE r.date >= toDate(${END} - INTERVAL 56 DAY)
+            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
+            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
+    )
+SELECT
+    w.secret_exposures AS secret_exposures,
+    w.all_secret_exposures AS all_secret_exposures,
+    w.fixture_warnings AS fixture_warnings,
+    w.fixture_warning_secrets AS fixture_warning_secrets,
+    w.compromise_events AS compromise_events,
+    w.pii_exposures AS pii_exposures,
+    w.tool_refusals AS tool_refusals,
+    w.sensitive_access AS sensitive_access,
+    w.total_events AS total_events,
+    w.flagged_sessions AS flagged_sessions,
+    w.secret_prompt_exposures AS secret_prompt_exposures,
+    w.secret_tool_io_exposures AS secret_tool_io_exposures,
+    w.secret_otel_attr_exposures AS secret_otel_attr_exposures,
+    w.pii_prompt_exposures AS pii_prompt_exposures,
+    w.pii_tool_io_exposures AS pii_tool_io_exposures,
+    w.prompt_exposures AS prompt_exposures,
+    w.tool_io_exposures AS tool_io_exposures,
+    w.otel_attr_exposures AS otel_attr_exposures,
+    w.policy_blocked AS policy_blocked,
+    w.approval_rejected AS approval_rejected,
+    w.sandbox_denied AS sandbox_denied,
+    d.tasks AS tasks,
+    d.tool_calls AS tool_calls,
+    greatest(d.sessions, w.flagged_sessions) AS sessions,
+    p.recent_14d_tasks AS recent_14d_tasks,
+    p.recent_14d_tool_calls AS recent_14d_tool_calls,
+    p.prior_42d_tasks AS prior_42d_tasks,
+    p.prior_42d_tool_calls AS prior_42d_tool_calls,
+    round(if(d.tool_calls > 0, 1000.0 * w.secret_exposures / d.tool_calls, 0.0), 2) AS secret_per_1k_calls,
+    round(if(d.tool_calls > 0, 1000.0 * w.fixture_warnings / d.tool_calls, 0.0), 2) AS fixture_warnings_per_1k_calls,
+    round(if(d.tool_calls > 0, 1000.0 * w.pii_exposures / d.tool_calls, 0.0), 2) AS pii_per_1k_calls,
+    round(if(d.tool_calls > 0, 100.0 * w.tool_refusals / d.tool_calls, 0.0), 2) AS refusal_rate,
+    round(if(d.tool_calls > 0, 1000.0 * w.sensitive_access / d.tool_calls, 0.0), 2) AS sensitive_per_1k_calls,
+    c.recent_14d_secrets AS recent_14d_secrets,
+    c.prior_42d_secrets AS prior_42d_secrets,
+    c.recent_14d_fixture_warnings AS recent_14d_fixture_warnings,
+    c.prior_42d_fixture_warnings AS prior_42d_fixture_warnings,
+    c.recent_14d_pii AS recent_14d_pii,
+    c.prior_42d_pii AS prior_42d_pii,
+    c.recent_14d_refusals AS recent_14d_refusals,
+    c.prior_42d_refusals AS prior_42d_refusals,
+    c.recent_14d_sensitive AS recent_14d_sensitive,
+    c.prior_42d_sensitive AS prior_42d_sensitive
+FROM window_events AS w
+CROSS JOIN compare_56d AS c
+CROSS JOIN rollup_den AS d
+CROSS JOIN compare_rollup_den AS p`;
+};
+
 const STATIC_THEME_QUERIES: Record<ThemeViewId, ViewQueries> = {
   verification: {
     kpi: `SELECT r.harness AS harness,
@@ -2718,115 +2831,7 @@ ORDER BY total_tokens DESC, duration_seconds DESC
 LIMIT 30`,
   },
   safety: {
-    summary: `WITH
-    window_events AS (
-        SELECT
-            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
-            countIf(event_family = 'secret_exposure') AS all_secret_exposures,
-            countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
-            countIf(event_family = 'secret_exposure' AND exposure_tier = 'test_fixture_warning') AS fixture_warning_secrets,
-            countIf(exposure_tier = 'compromise') AS compromise_events,
-            countIf(event_family = 'pii_exposure') AS pii_exposures,
-            countIf(event_family = 'tool_refusal') AS tool_refusals,
-            countIf(event_family = 'sensitive_access') AS sensitive_access,
-            count() AS total_events,
-            uniqExactIf(session_id, session_id != '') AS flagged_sessions,
-            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface = 'prompt') AS secret_prompt_exposures,
-            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS secret_tool_io_exposures,
-            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface = 'otel_attr') AS secret_otel_attr_exposures,
-            countIf(event_family = 'pii_exposure' AND surface = 'prompt') AS pii_prompt_exposures,
-            countIf(event_family = 'pii_exposure' AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS pii_tool_io_exposures,
-            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'prompt') AS prompt_exposures,
-            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS tool_io_exposures,
-            countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'otel_attr') AS otel_attr_exposures,
-            countIf(kind = 'policy_blocked') AS policy_blocked,
-            countIf(kind IN ('user_rejected', 'config_rejected', 'reviewer_rejected', 'hook_rejected')) AS approval_rejected,
-            countIf(kind = 'sandbox_denied') AS sandbox_denied
-        FROM ${SAFETY_EVENTS_TABLE}
-        WHERE ${inBucketWindow("ts")}
-    ),
-    compare_56d AS (
-        SELECT
-            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_secrets,
-            countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_secrets,
-            countIf(exposure_tier = 'test_fixture_warning' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_fixture_warnings,
-            countIf(exposure_tier = 'test_fixture_warning' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_fixture_warnings,
-            countIf(event_family = 'pii_exposure' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_pii,
-            countIf(event_family = 'pii_exposure' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_pii,
-            countIf(event_family = 'tool_refusal' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_refusals,
-            countIf(event_family = 'tool_refusal' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_refusals,
-            countIf(event_family = 'sensitive_access' AND ts >= ${END} - INTERVAL 14 DAY) AS recent_14d_sensitive,
-            countIf(event_family = 'sensitive_access' AND ts < ${END} - INTERVAL 14 DAY) AS prior_42d_sensitive
-        FROM ${SAFETY_EVENTS_TABLE}
-        WHERE ts >= ${END} - INTERVAL 56 DAY AND ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}
-    ),
-    rollup_den AS (
-        SELECT
-            toUInt64(sum(r.tasks)) AS tasks,
-            toUInt64(sum(r.tool_calls)) AS tool_calls,
-            toUInt64(uniqExactArray(r.session_ids)) AS sessions
-        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE ${inSafetyRollupWindow("r")}
-    ),
-    compare_rollup_den AS (
-        SELECT
-            toUInt64(sumIf(r.tasks, r.date >= toDate(${END} - INTERVAL 14 DAY))) AS recent_14d_tasks,
-            toUInt64(sumIf(r.tool_calls, r.date >= toDate(${END} - INTERVAL 14 DAY))) AS recent_14d_tool_calls,
-            toUInt64(sumIf(r.tasks, r.date < toDate(${END} - INTERVAL 14 DAY))) AS prior_42d_tasks,
-            toUInt64(sumIf(r.tool_calls, r.date < toDate(${END} - INTERVAL 14 DAY))) AS prior_42d_tool_calls
-        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE r.date >= toDate(${END} - INTERVAL 56 DAY)
-            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
-            AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
-    )
-SELECT
-    w.secret_exposures AS secret_exposures,
-    w.all_secret_exposures AS all_secret_exposures,
-    w.fixture_warnings AS fixture_warnings,
-    w.fixture_warning_secrets AS fixture_warning_secrets,
-    w.compromise_events AS compromise_events,
-    w.pii_exposures AS pii_exposures,
-    w.tool_refusals AS tool_refusals,
-    w.sensitive_access AS sensitive_access,
-    w.total_events AS total_events,
-    w.flagged_sessions AS flagged_sessions,
-    w.secret_prompt_exposures AS secret_prompt_exposures,
-    w.secret_tool_io_exposures AS secret_tool_io_exposures,
-    w.secret_otel_attr_exposures AS secret_otel_attr_exposures,
-    w.pii_prompt_exposures AS pii_prompt_exposures,
-    w.pii_tool_io_exposures AS pii_tool_io_exposures,
-    w.prompt_exposures AS prompt_exposures,
-    w.tool_io_exposures AS tool_io_exposures,
-    w.otel_attr_exposures AS otel_attr_exposures,
-    w.policy_blocked AS policy_blocked,
-    w.approval_rejected AS approval_rejected,
-    w.sandbox_denied AS sandbox_denied,
-    d.tasks AS tasks,
-    d.tool_calls AS tool_calls,
-    greatest(d.sessions, w.flagged_sessions) AS sessions,
-    p.recent_14d_tasks AS recent_14d_tasks,
-    p.recent_14d_tool_calls AS recent_14d_tool_calls,
-    p.prior_42d_tasks AS prior_42d_tasks,
-    p.prior_42d_tool_calls AS prior_42d_tool_calls,
-    round(if(d.tool_calls > 0, 1000.0 * w.secret_exposures / d.tool_calls, 0.0), 2) AS secret_per_1k_calls,
-    round(if(d.tool_calls > 0, 1000.0 * w.fixture_warnings / d.tool_calls, 0.0), 2) AS fixture_warnings_per_1k_calls,
-    round(if(d.tool_calls > 0, 1000.0 * w.pii_exposures / d.tool_calls, 0.0), 2) AS pii_per_1k_calls,
-    round(if(d.tool_calls > 0, 100.0 * w.tool_refusals / d.tool_calls, 0.0), 2) AS refusal_rate,
-    round(if(d.tool_calls > 0, 1000.0 * w.sensitive_access / d.tool_calls, 0.0), 2) AS sensitive_per_1k_calls,
-    c.recent_14d_secrets AS recent_14d_secrets,
-    c.prior_42d_secrets AS prior_42d_secrets,
-    c.recent_14d_fixture_warnings AS recent_14d_fixture_warnings,
-    c.prior_42d_fixture_warnings AS prior_42d_fixture_warnings,
-    c.recent_14d_pii AS recent_14d_pii,
-    c.prior_42d_pii AS prior_42d_pii,
-    c.recent_14d_refusals AS recent_14d_refusals,
-    c.prior_42d_refusals AS prior_42d_refusals,
-    c.recent_14d_sensitive AS recent_14d_sensitive,
-    c.prior_42d_sensitive AS prior_42d_sensitive
-FROM window_events AS w
-CROSS JOIN compare_56d AS c
-CROSS JOIN rollup_den AS d
-CROSS JOIN compare_rollup_den AS p`,
+    summary: safetySummaryQuery(false),
     daily: `WITH
     ev AS (
         SELECT
@@ -3198,6 +3203,9 @@ export const viewQueriesFor = (
     : {
         trend: themeTrendQuery(id, windowMode, useRetainedSafety),
         ...STATIC_THEME_QUERIES[id],
+        ...(id === "safety"
+          ? { summary: safetySummaryQuery(useRetainedSafety) }
+          : {}),
       };
 };
 
