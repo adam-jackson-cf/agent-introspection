@@ -4,6 +4,7 @@ import { ViewContext, type ViewContextValue } from "../components";
 import type { Filters, Registry, Row, SessionResponse } from "../contracts";
 import {
   overviewThemeHealthQuery,
+  overviewThemePocketsQuery,
   SESSION_QUERIES,
   SESSION_SAFETY_PAGE_QUERIES,
   VIEW_QUERIES,
@@ -391,6 +392,19 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(q["trend"]).toContain("safety_daily AS (");
     expect(q["trend"]).toContain("se.exposure_tier = 'compromise'");
     expect(overviewThemeHealthQuery("calendar")).toContain("safety_daily AS (");
+    const calPockets = overviewThemePocketsQuery("calendar");
+    expect(calPockets).toContain("safety_proj AS (");
+    expect(calPockets).toContain("se.exposure_tier = 'compromise'");
+    expect(calPockets).toContain("se.kind != 'gate_bypass'");
+    expect(calPockets).toContain(
+      "p.th13_num + coalesce(sp.safety_compromise_events, 0.0) AS th13_num",
+    );
+    const actPockets = overviewThemePocketsQuery("active");
+    expect(actPockets).toContain("safety_daily_proj AS (");
+    expect(actPockets).toContain("se.exposure_tier = 'compromise'");
+    expect(actPockets).toContain(
+      "toFloat64(sumIf(p.th13_num + coalesce(sp.safety_compromise_events, 0.0), dr.th13_recent)) AS th13_num",
+    );
     expect(THEME_COPY["TH-13"]?.name).toBe("Safety exposures & guardrails");
   });
 
@@ -512,11 +526,17 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(bypassSql).not.toContain("command_head NOT IN");
   });
 
-  test("SESSION_SAFETY_PAGE_QUERIES applies turn bounds before LIMIT and SessionSafetyTab preserves truncation notice when turn-scoped", () => {
+  test("SESSION_SAFETY_PAGE_QUERIES applies turn bounds and exposure_tier before LIMIT and SessionSafetyTab supports server-controlled tier pagination", () => {
     const rowsSql = SESSION_SAFETY_PAGE_QUERIES.rows;
     expect(rowsSql.indexOf("after_ts")).toBeLessThan(rowsSql.indexOf("LIMIT"));
     expect(rowsSql.indexOf("before_ts")).toBeLessThan(rowsSql.indexOf("LIMIT"));
+    expect(rowsSql.indexOf("exposure_tier")).toBeLessThan(
+      rowsSql.indexOf("LIMIT"),
+    );
     expect(rowsSql).toContain("event_family = {event_family:String}");
+    expect(rowsSql).toContain(
+      "if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') = {exposure_tier:String}",
+    );
 
     const html = renderToStaticMarkup(
       <ViewContext.Provider value={CTX}>
@@ -525,15 +545,18 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
             {
               at: "2026-12-09 14:22:00",
               event_family: "secret_exposure",
+              exposure_tier: "test_fixture_warning",
               kind: "prefixed_key",
               surface: "tool_output",
               tool_name: "exec_command",
-              command_head: "curl",
-              detail: "prefixed_key",
+              command_head: "pytest",
+              detail: "codex.tool_result",
             },
           ]}
           matchedTotal={125}
           totalSafety={500}
+          tierFilter="test_fixture_warning"
+          onTierFilterChange={() => {}}
           selectedTurnLabel="Turn #4"
           onClearTurn={() => {}}
           onOffsetChange={() => {}}
@@ -543,5 +566,6 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain("Scoped to <strong>Turn #4</strong>");
     expect(html).toContain("Showing 1 of 125 turn safety events");
     expect(html).toContain("Next");
+    expect(html).toContain("Fixture warning");
   });
 });

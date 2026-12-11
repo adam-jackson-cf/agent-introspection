@@ -42,15 +42,26 @@ function isInitialPageScope(
   return !needsServer || (offset === 0 && filters.every((val) => val === ""));
 }
 
+function matchesSafetyTier(row: Row, tierFilter: string): boolean {
+  if (!tierFilter) return true;
+  const tier =
+    String(row["exposure_tier"] ?? "") === "test_fixture_warning"
+      ? "test_fixture_warning"
+      : "compromise";
+  return tier === tierFilter;
+}
+
 function matchesSafetyRow(
   row: Row,
   familyFilter: string,
+  tierFilter: string,
   afterTs: string,
   beforeTs: string,
 ): boolean {
   if (familyFilter && String(row["event_family"] ?? "") !== familyFilter) {
     return false;
   }
+  if (!matchesSafetyTier(row, tierFilter)) return false;
   if (!afterTs) return true;
   const ts = String(row["at"] ?? "").slice(0, 19);
   if (!ts) return true;
@@ -70,6 +81,7 @@ function useSessionPage(args: {
   outcome?: string;
   signalType?: string;
   eventFamily?: string;
+  exposureTier?: string;
   clientFiltered: Row[];
 }): PaginatedState {
   const {
@@ -84,6 +96,7 @@ function useSessionPage(args: {
     outcome = "",
     signalType = "",
     eventFamily = "",
+    exposureTier = "",
     clientFiltered,
   } = args;
   const needsServer = initialTotal > initialRows.length;
@@ -106,6 +119,7 @@ function useSessionPage(args: {
     outcome,
     signalType,
     eventFamily,
+    exposureTier,
   ]);
 
   const useInitial = isInitialPageScope(needsServer, offset, [
@@ -115,6 +129,7 @@ function useSessionPage(args: {
     outcome,
     signalType,
     eventFamily,
+    exposureTier,
   ]);
 
   useEffect(() => {
@@ -137,6 +152,7 @@ function useSessionPage(args: {
       outcome,
       signalType,
       eventFamily,
+      exposureTier,
     });
     fetch(url, { signal: controller.signal })
       .then(async (res) => {
@@ -165,6 +181,7 @@ function useSessionPage(args: {
     outcome,
     signalType,
     eventFamily,
+    exposureTier,
   ]);
 
   return resolvePaginatedView({
@@ -339,6 +356,7 @@ export function Session({
   const [callOutcomeFilter, setCallOutcomeFilter] = useState<string>("");
   const [signalTypeFilter, setSignalTypeFilter] = useState<string>("");
   const [safetyFamilyFilter, setSafetyFamilyFilter] = useState<string>("");
+  const [safetyTierFilter, setSafetyTierFilter] = useState<string>("");
 
   const selectTab = (tab: SessionTab) => {
     syncSessionUrlState(tab, selectedTurn);
@@ -402,9 +420,21 @@ export function Session({
     const afterTs = selectedTurn !== null ? turnBounds.afterTs : "";
     const beforeTs = selectedTurn !== null ? turnBounds.beforeTs : "";
     return safetyRows.filter((row) =>
-      matchesSafetyRow(row, safetyFamilyFilter, afterTs, beforeTs),
+      matchesSafetyRow(
+        row,
+        safetyFamilyFilter,
+        safetyTierFilter,
+        afterTs,
+        beforeTs,
+      ),
     );
-  }, [safetyRows, safetyFamilyFilter, selectedTurn, turnBounds]);
+  }, [
+    safetyRows,
+    safetyFamilyFilter,
+    safetyTierFilter,
+    selectedTurn,
+    turnBounds,
+  ]);
 
   const safetyPage = useSessionPage({
     kind: "safety",
@@ -416,6 +446,7 @@ export function Session({
     afterTs: turnBounds.afterTs,
     beforeTs: turnBounds.beforeTs,
     eventFamily: safetyFamilyFilter,
+    exposureTier: safetyTierFilter,
     clientFiltered: filteredSafety,
   });
 
@@ -530,6 +561,8 @@ export function Session({
             totalSafety={summary.safetyTotal}
             familyFilter={safetyFamilyFilter}
             onFamilyFilterChange={setSafetyFamilyFilter}
+            tierFilter={safetyTierFilter}
+            onTierFilterChange={setSafetyTierFilter}
             offset={safetyPage.offset}
             loading={safetyPage.loading}
             error={safetyPage.error}

@@ -913,6 +913,7 @@ async function resolveSessionPageData(
             outcome: "",
             signalType: "",
             eventFamily: "",
+            exposureTier: "",
           }),
         ),
       ) > 0);

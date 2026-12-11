@@ -5,6 +5,7 @@ import type { Filters, Registry, SessionResponse } from "../contracts";
 import { Session, SessionMissingState, type SessionTab } from "./Session";
 import {
   buildModelUsageRows,
+  buildSessionPageUrl,
   buildTokenKindSlices,
   cleanOptionalText,
   computeSessionSummary,
@@ -519,5 +520,21 @@ describe("Session view Lab Notebook UX", () => {
     // Turn 5 (null score with correction) renders em-dash (unavailable).
     expect(html).toContain("#5</td>");
     expect(html).toContain("<td>—</td>");
+  });
+
+  test("buildSessionPageUrl encodes exposure_tier for server-side safety pagination", () => {
+    const url = buildSessionPageUrl("safety", {
+      harness: "codex_exec",
+      session: "sess-tier-1",
+      offset: 0,
+      taskId: "",
+      afterTs: "2026-12-09 14:00:00",
+      beforeTs: "2026-12-09 15:00:00",
+      eventFamily: "secret_exposure",
+      exposureTier: "test_fixture_warning",
+    });
+    expect(url).toContain("exposure_tier=test_fixture_warning");
+    expect(url).toContain("event_family=secret_exposure");
+    expect(url).toContain("offset=0");
   });
 });
