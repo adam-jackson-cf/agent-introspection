@@ -66,6 +66,7 @@ import {
   type ViewQueries,
 } from "./server/views";
 import { loadAssets } from "./server/assets";
+import { sanitizeResponsePayload } from "./server/egress-redact";
 
 const ADDRESS = "127.0.0.1";
 const DAY_MS = 86_400_000;
@@ -92,8 +93,16 @@ type Dependencies = {
 };
 
 function json(body: unknown, status = 200): Response {
-  return Response.json(body, {
-    status,
+  let safeBody: unknown;
+  let effectiveStatus = status;
+  try {
+    safeBody = sanitizeResponsePayload(body);
+  } catch {
+    safeBody = { error: "Response blocked by fail-closed egress sanitization" };
+    effectiveStatus = 500;
+  }
+  return Response.json(safeBody, {
+    status: effectiveStatus,
     headers: {
       ...securityHeaders,
       "cache-control": "no-store",

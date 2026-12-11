@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Row } from "../src/contracts";
+import { redactErrorText } from "./egress-redact";
 
 export type Query = (
   sql: string,
@@ -216,7 +217,7 @@ export type Settled = {
 };
 
 export const shortMessage = (error: unknown): string =>
-  (error instanceof Error ? error.message : String(error))
+  redactErrorText(error instanceof Error ? error.message : String(error))
     .replace(/\s+/g, " ")
     .slice(0, ERROR_LIMIT);
 

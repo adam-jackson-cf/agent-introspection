@@ -1154,3 +1154,34 @@ def test_doctor_fails_when_view_refreshers_oom_wait_or_never_succeed(machine: Ma
     fs_never = one(never_report, "facts_store")
     assert fs_never["status"] == "fail"
     assert fs_never["never_succeeded_refreshers"] == ["refresh_task_outcomes_history"]
+
+
+def test_doctor_clickhouse_rbac_check_reports_isolation_status(machine: Machine) -> None:
+    base_run = machine.run_sql()
+
+    def isolated_run(sql: str) -> str:
+        if "FROM signoz_logs.distributed_logs_v2 LIMIT 1" in sql:
+            raise facts.FactsError("Code: 497. DB::Exception: ACCESS_DENIED")
+        return base_run(sql)
+
+    isolated_report = machine.report(replace(machine.probes, connect=lambda _cfg: isolated_run))
+    assert one(isolated_report, "clickhouse_rbac")["status"] == "pass"
+
+    def privileged_run(sql: str) -> str:
+        if "FROM signoz_logs.distributed_logs_v2 LIMIT 1" in sql:
+            return "1\n"
+        return base_run(sql)
+
+    priv_report = machine.report(replace(machine.probes, connect=lambda _cfg: privileged_run))
+    rbac = one(priv_report, "clickhouse_rbac")
+    assert rbac["status"] == "warn"
+    assert "introspection_reader" in rbac["fix"]
+    assert priv_report["passed"] is True
+
+    def missing_table_run(sql: str) -> str:
+        if "FROM signoz_logs.distributed_logs_v2 LIMIT 1" in sql:
+            raise facts.FactsError("Code: 60. DB::Exception: UNKNOWN_TABLE")
+        return base_run(sql)
+
+    missing_report = machine.report(replace(machine.probes, connect=lambda _cfg: missing_table_run))
+    assert one(missing_report, "clickhouse_rbac")["status"] == "off"

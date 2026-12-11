@@ -3731,7 +3731,9 @@ ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
   safety: `SELECT toString(ts) AS at, event_family, kind, surface,
     toString(tool_name) AS tool_name,
     if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
-    detail
+    detail,
+    toString(snippet) AS snippet,
+    targets
 FROM ${SAFETY_EVENTS_TABLE}
 WHERE harness = {harness:String} AND session_id = {session:String}
 ORDER BY ts ASC

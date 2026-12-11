@@ -44,63 +44,7 @@ SELECT
     status_code_string AS status_code,
     substringUTF8(
         replaceRegexpAll(
-            replaceRegexpAll(
-                replaceRegexpAll(
-                    replaceRegexpAll(
-                        replaceRegexpAll(
-                            replaceRegexpAll(
-                                replaceRegexpAll(
-                                    replaceRegexpAll(
-                                        replaceRegexpAll(
-                                            replaceRegexpAll(
-                                                replaceRegexpAll(
-                                                    replaceRegexpAll(
-                                                        replaceRegexpAll(
-                                                            replaceRegexpAll(
-                                                                replaceRegexpAll(
-                                                                    status_window,
-                                                                    '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*',
-                                                                    '[REDACTED]'
-                                                                ),
-                                                                '([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]*:)[^\\s/?#@]+(@)',
-                                                                '\\1[REDACTED]\\2'
-                                                            ),
-                                                            '((?:^|[\\s"''&;|])(?:-[uU](?:[\\s=]+["'']?|["''])|(?i:--(?:proxy-)?user)[\\s=]+["'']?)[^\\s:"''&;|]*:)[^\\s"''&;|]+',
-                                                            '\\1[REDACTED]'
-                                                        ),
-                                                        '(?i)((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\\w*["'']?\\s*[=:]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:"[^"]*"|''[^'']*''|[^\\s,;"'']+)',
-                                                        '\\1[REDACTED]'
-                                                    ),
-                                                    '(?i)(\\b(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]{8,}',
-                                                    '\\1[REDACTED]'
-                                                ),
-                                                '(?i)(\\b(?:api key|access token|private key|secret|password|credential)\\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)',
-                                                '\\1[REDACTED]'
-                                            ),
-                                            '\\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{4,}',
-                                            '[REDACTED]'
-                                        ),
-                                        '\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b',
-                                        '[REDACTED]'
-                                    ),
-                                    '\\b([A-Za-z0-9_-]{20,})\\b',
-                                    '⟦\\1⟧'
-                                ),
-                                '⟦([A-Za-z_-]*)⟧',
-                                '\\1'
-                            ),
-                            '⟦([0-9_-]*)⟧',
-                            '\\1'
-                        ),
-                        '⟦[^⟧]*⟧',
-                        '[REDACTED]'
-                    ),
-                    '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
-                    '~'
-                ),
-                '(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])',
-                '~\\1'
-            ),
+            {status_diagnostic_redact},
             '[0-9a-f]{8,}|\\d+',
             'N'
         ) AS status_normalised,
@@ -115,14 +59,10 @@ SELECT
                     if(
                         k = 'agent_name',
                         v,
-                        replaceRegexpAll(
-                            replaceRegexpAll(
-                                v,
-                                '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
-                                '~'
-                            ),
-                            '(?:/private)?/(?:Users|home)/[^/\\s;:,"'']+|/root($|[/\\s;:,"''])',
-                            '~\\1'
+                        substringUTF8(
+                            {attr_secret_redact_v},
+                            1,
+                            if(k = 'error.message', 120, lengthUTF8(v) + 128)
                         )
                     )
                 ),
@@ -132,6 +72,8 @@ SELECT
                         'user.account_id', 'user.account_uuid', 'user.id', 'organization.id',
                         'server.address', 'dockerfile', 'context', 'exception.stacktrace',
                         'email', 'extensionPath', 'err',
+                        'gen_ai.tool.call.arguments', 'gen_ai.tool.call.result',
+                        'url.full', 'http.request.header.authorization', 'db.connection_string',
                         'access', 'refresh', 'access_token', 'refresh_token',
                         'id_token', 'authorization', 'api_key', 'secret', 'password'
                     ) AND NOT endsWith(k, '.tool.call.intent'),

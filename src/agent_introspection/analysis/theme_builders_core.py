@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final
 
+from agent_introspection import egress
 from agent_introspection.analysis import jev_actions
 from agent_introspection.analysis._sql import ENV_FAILURE_CATEGORIES as ENV_FAILURE_CATEGORIES
 
@@ -164,17 +165,20 @@ def gini_coefficient(values: Sequence[float]) -> float:
     return round(max(0.0, min(1.0, weighted / (n * total))), 4)
 
 
-def sanitize_value(value: Any) -> Any:
+def sanitize_value(value: Any, *, _key: str | None = None) -> Any:
     if isinstance(value, str):
+        if _key is not None and _key in egress.SAFE_EXACT_KEYS:
+            cleaned, _ = egress.sanitize_field_value(_key, value, include_emails=True)
+            return cleaned
         return jev_actions.sanitize_text(value)
     if isinstance(value, Mapping):
         return {
-            str(k): sanitize_value(v)
+            str(k): sanitize_value(v, _key=str(k))
             for k, v in value.items()
             if str(k).lower() not in _FORBIDDEN_RAW_KEYS
         }
     if isinstance(value, list | tuple):
-        return [sanitize_value(item) for item in value]
+        return [sanitize_value(item, _key=_key) for item in value]
     return value
 
 

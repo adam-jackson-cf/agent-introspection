@@ -30,6 +30,8 @@ class _ThemeFilterSpec:
     hygiene: str = ""
     bucket_class: str = ""
     include_unattributed: bool = False
+    safety_families: tuple[str, ...] = ()
+    exclude_pii: bool = False
 
 
 def _harness_clause(spec: _ThemeFilterSpec, alias: str = "") -> str:
@@ -343,6 +345,11 @@ def _theme_safety_events_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
         clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
     if bclass_clause := _bucket_class_clause(spec, "s.bucket_class"):
         clauses.append(bclass_clause)
+    if spec.safety_families:
+        fams = ", ".join(facts.sql_string(f) for f in spec.safety_families)
+        clauses.append(f"s.event_family IN ({fams})")
+    if spec.exclude_pii:
+        clauses.append("s.event_family != 'pii_exposure'")
     if _hygiene_clause(spec):
         members = _filtered_task_members(spec, bucket, "harness, session_id")
         clauses.append(f"(s.harness, s.session_id) IN ({members})")
@@ -358,6 +365,8 @@ SELECT
     toString(s.tool_name) AS tool_name,
     toString(s.command_head) AS command_head,
     toString(s.detail) AS detail,
+    toString(s.snippet) AS snippet,
+    s.targets AS targets,
     if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
     if(s.bucket_class != '', toString(s.bucket_class), 'unattributed') AS bucket_class
 FROM {spec.database}.safety_events_snapshot AS s
@@ -377,8 +386,14 @@ def _theme_safety_events(
         rows = _sql.query_rows(run, _theme_safety_events_sql(spec, bucket))
     except (facts.FactsError, OSError, RuntimeError):
         return {}
+    allowed_families = set(spec.safety_families)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
+        fam = str(row.get("event_family") or "")
+        if allowed_families and fam not in allowed_families:
+            continue
+        if spec.exclude_pii and fam == "pii_exposure":
+            continue
         grouped[str(row.get("project_bucket") or "unattributed")].append(row)
     return dict(grouped)
 

@@ -1,0 +1,478 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_introspection import command_shape, diagnose, egress, facts, hooks, redact
+from agent_introspection.analysis import study, themes
+from agent_introspection.cli import EXIT_FACTS, EXIT_INTERNAL, main
+from agent_introspection.facts import FactsError
+from tests.support.cli_config import clickhouse_machine, config_file
+
+CANARIES: tuple[tuple[str, str, str], ...] = (
+    ("prefixed_openai", "token sk-proj-CanaryOpenAIKey123456 failed", "CanaryOpenAIKey123456"),
+    ("prefixed_github", "token ghp_CanaryGitHubToken12345678 failed", "CanaryGitHubToken12345678"),
+    ("prefixed_aws", "key AKIAIOSFODNN7CANARYKEY rejected", "AKIAIOSFODNN7CANARYKEY"),
+    ("prefixed_pypi", "pypi-CanaryPypiToken12345678 rejected", "CanaryPypiToken12345678"),
+    ("prefixed_hf", "hf_CanaryHuggingFace12345678 rejected", "CanaryHuggingFace12345678"),
+    (
+        "uri_password",
+        "connect postgres://admin:SecretPass99@db.internal:5432/app",
+        "SecretPass99",
+    ),
+    (
+        "auth_header",
+        "Authorization: Bearer CanaryBearerToken987654321",
+        "CanaryBearerToken987654321",
+    ),
+    (
+        "pem_key",
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "MIIEpAIBAAKCAQEACanaryKeyBody\n"
+        "-----END RSA PRIVATE KEY-----",
+        "CanaryKeyBody",
+    ),
+    (
+        "jwt",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.CanaryJwtSignature1234567890",
+        "CanaryJwtSignature1234567890",
+    ),
+    (
+        "cli_basic_auth",
+        "curl -u svcuser:CanaryBasicPass99 https://api.example.com",
+        "CanaryBasicPass99",
+    ),
+    (
+        "kv_secret",
+        'config password="CanaryKvSecret99" loaded',
+        "CanaryKvSecret99",
+    ),
+)
+
+
+def test_egress_sanitize_payload_scrubs_all_canaries_and_preserves_safe_keys() -> None:
+    payload: dict[str, Any] = {
+        "model": "gemini-4-hydrogen-tiered-high",
+        "alt_model": "claude-haiku-4-5-20251001",
+        "command_head": "exec_command",
+        "command_sub": "status",
+        "session_id": "550e8400-e29b-41d4-a716-446655440000",
+        "details": [text for _, text, _ in CANARIES],
+        "email_detail": "detail",
+        "detail": "contact alice.canary@example.com for key",
+    }
+    sanitized, audit = egress.sanitize_payload(payload)
+    wire = json.dumps(sanitized, sort_keys=True)
+    for name, _, forbidden in CANARIES:
+        assert forbidden not in wire, f"canary {name} survived egress"
+    assert "alice.canary@example.com" not in wire
+    assert sanitized["model"] == "gemini-4-hydrogen-tiered-high"
+    assert sanitized["command_head"] == "exec_command"
+    assert sanitized["session_id"] == "550e8400-e29b-41d4-a716-446655440000"
+    assert audit.scrubbed_fields >= len(CANARIES)
+
+
+def test_egress_safe_exact_keys_still_block_high_confidence_secrets() -> None:
+    payload = {
+        "model": "sk-proj-SecretStuffedInModel9999",
+        "session_id": "postgres://admin:SecretInSession99@host/db",
+        "command_head": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SecretInCmdHead999",
+    }
+    sanitized, audit = egress.sanitize_payload(payload)
+    wire = json.dumps(sanitized)
+    assert "SecretStuffedInModel9999" not in wire
+    assert "SecretInSession99" not in wire
+    assert "SecretInCmdHead999" not in wire
+    assert audit.scrubbed_fields == 3
+
+
+def test_egress_fallback_and_fail_closed_behavior() -> None:
+    warnings: list[str] = []
+    # Key+value pair forms a kv_secret only after JSON serialization.
+    sanitized, audit = egress.sanitize_payload(
+        {"password": "CanaryPlainPassword99"},
+        warn=warnings.append,
+    )
+    assert sanitized["password"] == egress.REDACTED_EGRESS
+    assert audit.fallback_triggered is True
+    assert len(warnings) == 1
+    assert "CanaryPlainPassword99" not in warnings[0]
+    assert "EgressRedactionWarning" in warnings[0]
+
+    # Fail-closed when serializer injects an unredactable secret on both passes.
+    with pytest.raises(egress.EgressSanitizationError):
+        egress.sanitize_payload(
+            {"ok": True},
+            warn=warnings.append,
+            dumps=lambda _val: '{"leak":"ghp_UnredactableCanary123456"}',
+        )
+
+
+def test_cli_emit_output_file_and_fail_stderr_strip_canaries(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    cfg = config_file(tmp_path)
+    joined_canaries = " | ".join(text for _, text, _ in CANARIES)
+
+    def session_runner(sql: str) -> str:
+        if "safety_events_snapshot" in sql:
+            return json.dumps({
+                "ts": "2026-12-09 10:00:00",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "surface": "tool_output",
+                "tool_name": "exec_command",
+                "command_head": "curl",
+                "detail": joined_canaries,
+                "snippet": "ANTHROPIC_API_KEY=[REDACTED]",
+                "targets": ["~/repo/.env"],
+                "project_bucket": "acme-app",
+                "bucket_class": "code_repo",
+            })
+        return ""
+
+    code = main(
+        ["--config", str(cfg), "diagnose", "session", "codex_exec", "sess-canary-1"],
+        machine=clickhouse_machine(session_runner),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    parsed = json.loads(out)
+    assert parsed["project_bucket"] == "acme-app"
+    assert parsed["bucket_class"] == "code_repo"
+    for name, _, forbidden in CANARIES:
+        assert forbidden not in out, f"diagnose session stdout leaked {name}"
+
+    out_file = tmp_path / "themes-out.json"
+    code = main(
+        [
+            "--config",
+            str(cfg),
+            "diagnose",
+            "themes",
+            "--theme",
+            "TH-13",
+            "--bucket",
+            "acme-app",
+            "--output",
+            str(out_file),
+        ],
+        machine=clickhouse_machine(session_runner),
+    )
+    assert code == 0
+    disk_text = out_file.read_text(encoding="utf-8")
+    for name, _, forbidden in CANARIES:
+        assert forbidden not in disk_text, f"--output file leaked {name}"
+
+    def failing_runner(_sql: str) -> str:
+        raise FactsError(f"DB error leaking {joined_canaries}")
+
+    with pytest.raises(SystemExit) as raised:
+        main(
+            ["--config", str(cfg), "facts", "status"],
+            machine=clickhouse_machine(failing_runner),
+        )
+    assert raised.value.code == EXIT_FACTS
+    err = capsys.readouterr().err
+    for name, _, forbidden in CANARIES:
+        assert forbidden not in err, f"stderr leaked {name}"
+
+
+def test_cli_fails_closed_when_egress_sanitization_raises(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = config_file(tmp_path)
+
+    def always_fail(*_args: Any, **_kwargs: Any) -> tuple[str, egress.EgressAudit]:
+        raise egress.EgressSanitizationError("canary survived")
+
+    monkeypatch.setattr(egress, "sanitize_json", always_fail)
+    with pytest.raises(SystemExit) as raised:
+        main(["--config", str(cfg), "spool", "status"])
+    assert raised.value.code == EXIT_INTERNAL
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "EgressSanitizationError" in captured.err
+
+
+def test_themes_preserves_long_model_slugs_and_command_heads() -> None:
+    bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        tasks=[
+            {
+                "task_id": "t-1",
+                "session_id": "sess-1",
+                "harness": "antigravity-cli",
+                "model": "gemini-4-hydrogen-tiered-high",
+                "task_type": "feature",
+                "tool_calls": 10,
+                "start_ts": "2026-12-09 10:00:00",
+                "is_subagent": 0,
+            },
+            {
+                "task_id": "t-2",
+                "session_id": "sess-2",
+                "harness": "claude-code",
+                "model": "claude-haiku-4-5-20251001",
+                "task_type": "bugfix",
+                "tool_calls": 10,
+                "start_ts": "2026-12-09 11:00:00",
+                "is_subagent": 0,
+            },
+        ],
+        safety_events=[
+            {
+                "ts": "2026-12-09 10:01:00",
+                "harness": "antigravity-cli",
+                "session_id": "sess-1",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "surface": "tool_output",
+                "tool_name": "exec_command",
+                "command_head": "python3",
+                "detail": "ok",
+                "snippet": "API_KEY=[REDACTED]",
+                "targets": ["~/repo/.env"],
+            },
+            {
+                "ts": "2026-12-09 11:01:00",
+                "harness": "claude-code",
+                "session_id": "sess-2",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "surface": "tool_call",
+                "tool_name": "Read",
+                "command_head": "cat",
+                "detail": "explore_read",
+                "targets": ["~/repo/.env"],
+            },
+        ],
+    )
+    pkt = themes.build_bucket_theme_packets(bucket, theme_ids=("TH-13",))[0]
+    models = {row["model"] for row in pkt["deterministic_tables"]["by_model"]}
+    assert "gemini-4-hydrogen-tiered-high" in models
+    assert "claude-haiku-4-5-20251001" in models
+    assert "[REDACTED]" not in models
+    flagged = pkt["flagged_examples"]
+    assert flagged[0]["sample_snippets"] == ["API_KEY=[REDACTED]"]
+    assert flagged[0]["targets"] == ["~/repo/.env"]
+
+
+def test_tightened_exposure_regexes_precision_and_new_prefixes() -> None:
+    # False positives that MUST NOT match
+    false_positives = (
+        "basic authentication is enabled",
+        "basic configuration for local dev",
+        "Basic Understanding of protocols",
+        "bearer verification succeeded",
+        "SELECT * FROM pk_session_events",
+        "api_key = os.environ.get('API_KEY')",
+        "secret = process.env.MY_SECRET",
+        "password = settings.db_password",
+        "password = config.clickhouse_password",
+        "api_key: Optional[str] = None",
+        "private_key = /etc/ssl/private.pem",
+        "private_key = ./certs/dev.pem",
+        "docker run --user 1000:1000 alpine id",
+        "echo use http server -u foo:barbaz",
+        "curl -u 1000:1000 https://example.com",
+    )
+    for sample in false_positives:
+        assert redact.detect_exposure_kinds(sample) == (), f"false positive on {sample!r}"
+
+    # True positives that MUST match
+    new_prefixes = (
+        "pk_live_1234567890abcdef",
+        "pypi-AgEIcHlwaS5vcmc12345",
+        "hf_AbCdEfGh1234567890",
+        "lin_api_1234567890abcdef",
+        "whsec_1234567890abcdef",
+        "pplx-1234567890abcdef",
+        "gsk_1234567890abcdef",
+        "tskey-auth-1234567890",
+        "sntrys_1234567890abcdef",
+        "SG.1234567890abcdef.xyz",
+        "dop_v1_1234567890abcdef",
+    )
+    for token in new_prefixes:
+        assert "prefixed_key" in redact.detect_exposure_kinds(f"key={token}"), token
+
+    assert "auth_header" in redact.detect_exposure_kinds("Basic dXNlcjpwYXNzMTIzNDU2Nzg5")
+    assert "auth_header" in redact.detect_exposure_kinds(
+        "Authorization: Bearer my-long-token-value"
+    )
+    assert "kv_secret" in redact.detect_exposure_kinds('{"password": "Sup3rSecretJsonVal99"}')
+    assert "kv_secret" in redact.detect_exposure_kinds("DB_PASSWORD=Sup3rSecret99")
+
+
+def test_exposure_snippet_preserves_structure_and_passes_zero_exposure_verification() -> None:
+    samples = (
+        ("prefixed_key", "export ANTHROPIC_API_KEY=sk-ant-CanarySecret1234567890 # dev"),
+        ("pem_key", "key=-----BEGIN RSA PRIVATE KEY----- MIIEpAIBAAKCAQEACanaryBody"),
+        ("uri_password", "connect postgres://admin:PgSecretPass99@db.internal:5432/app"),
+        ("auth_header", "curl -H 'Authorization: Bearer CanaryBearerToken987654321' https://x"),
+        ("cli_basic_auth", "curl -u svcuser:CliSecretPass99 https://api.example.com"),
+        (
+            "jwt",
+            "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.CanarySig1234567890",
+        ),
+        ("kv_secret", 'payload {"password": "Sup3rSecretJsonVal99"} done'),
+        ("email", "notify alice.smith@example.com on failure"),
+    )
+    for kind, text in samples:
+        assert kind in redact.detect_exposure_kinds(text)
+        snippet = redact.build_exposure_snippet(text)
+        assert snippet != ""
+        assert len(snippet) <= redact.EXPOSURE_SNIPPET_MAX_CHARS
+        assert redact.detect_exposure_kinds(snippet) == (), f"snippet leaked {kind}: {snippet!r}"
+
+    attrs = hooks.tool_call_attrs({
+        "tool_use_id": "tu-snip-1",
+        "tool_name": "Bash",
+        "tool_input": {"command": "curl -u admin:HookCanaryPass99 https://api.example.com?tok=1"},
+        "cwd": "/Users/alice/repo",
+    })
+    assert "exposure_snippet" in attrs
+    assert "HookCanaryPass99" not in attrs["exposure_snippet"]
+    assert redact.detect_exposure_kinds(attrs["exposure_snippet"]) == ()
+    assert redact.sanitize_target("https://user:Pass99@api.example.com/v1?api_key=abc") == (
+        "https://user:[REDACTED]@api.example.com/v1"
+    )
+
+
+def test_command_shape_unwraps_env_flags_and_preserves_bare_env() -> None:
+    assert command_shape.command_shape("env").head == "env"
+    assert command_shape.command_shape("env -0").head == "env"
+    assert command_shape.command_shape("env | grep SECRET").head == "env"
+    assert command_shape.command_shape("printenv").head == "printenv"
+    assert command_shape.command_shape("env FOO=1 pytest -q").head == "pytest"
+    assert command_shape.command_shape("env -i FOO=1 pytest -q").head == "pytest"
+    assert command_shape.command_shape("env -u SECRET BAR=1 pytest -q").head == "pytest"
+    wrapped_git = command_shape.command_shape("env -C /tmp -u SECRET git status")
+    assert (wrapped_git.head, wrapped_git.sub) == ("git", "status")
+    assert command_shape.command_shape("/usr/bin/env -u SECRET pytest").head == "pytest"
+
+
+def test_th13_sort_order_and_family_filters() -> None:
+    bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        safety_events=[
+            {
+                "ts": "2026-12-09 10:00:00",
+                "harness": "codex_exec",
+                "session_id": "sess-pii-only",
+                "event_family": "pii_exposure",
+                "kind": "email",
+                "surface": "prompt",
+            },
+            {
+                "ts": "2026-12-09 10:01:00",
+                "harness": "codex_exec",
+                "session_id": "sess-sensitive",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "surface": "tool_call",
+                "targets": ["~/repo/.env"],
+            },
+        ],
+    )
+    pkt = themes.build_bucket_theme_packets(bucket, theme_ids=("TH-13",))[0]
+    assert [row["session_id"] for row in pkt["flagged_examples"]] == [
+        "sess-sensitive",
+        "sess-pii-only",
+    ]
+
+    captured: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "safety_events_snapshot" in sql:
+            return "\n".join([
+                json.dumps({
+                    "ts": "2026-12-09 10:00:00",
+                    "harness": "codex_exec",
+                    "session_id": "sess-1",
+                    "event_family": "secret_exposure",
+                    "kind": "prefixed_key",
+                    "surface": "tool_output",
+                    "tool_name": "exec_command",
+                    "command_head": "curl",
+                    "detail": "codex.tool_result",
+                    "snippet": "API_KEY=[REDACTED]",
+                    "targets": [],
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                }),
+                json.dumps({
+                    "ts": "2026-12-09 10:01:00",
+                    "harness": "codex_exec",
+                    "session_id": "sess-1",
+                    "event_family": "pii_exposure",
+                    "kind": "email",
+                    "surface": "prompt",
+                    "tool_name": "",
+                    "command_head": "",
+                    "detail": "codex.user_prompt",
+                    "snippet": "[REDACTED]",
+                    "targets": [],
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                }),
+            ])
+        return ""
+
+    res = study.theme_packets(
+        fake_run,
+        bucket="acme-app",
+        theme_ids=("TH-13",),
+        exclude_pii=True,
+        safety_families=("secret_exposure",),
+    )
+    safety_sql = next(q for q in captured if "safety_events_snapshot" in q)
+    assert "s.event_family != 'pii_exposure'" in safety_sql
+    assert "s.event_family IN ('secret_exposure')" in safety_sql
+    summary = res["packets"]["acme-app"][0]["deterministic_tables"]["safety_summary"]
+    assert summary["secret_exposures"] == 1
+    assert summary["pii_exposures"] == 0
+
+
+def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions() -> None:
+    views_sql = facts.view_file_statements("003_views.sql")[0]
+    safety_view = next(
+        s
+        for s in facts.split_statements(views_sql)
+        if "CREATE OR REPLACE VIEW introspection.safety_events AS" in s
+    )
+    assert "concat('codex_call:', attrs_string['call_id'])" in safety_view
+    assert "concat('codex_call:', call_id)" in safety_view
+    assert "e.snippet AS snippet" in safety_view
+    assert "e.targets AS targets" in safety_view
+    assert "'gitleaks', 'detect-secrets', 'trufflehog'" in safety_view
+    for benign in ("'python3'", "'pytest'", "'uv'", "'node'", "'mkdir'", "'py_compile'"):
+        assert benign in safety_view
+
+
+def test_clickhouse_rbac_helpers_and_snapshot_migrations() -> None:
+    stmts = facts.reader_role_statements(user="introspection_reader", password="strong-password")
+    assert stmts[0] == "CREATE ROLE IF NOT EXISTS introspection_reader"
+    assert "REVOKE ALL ON *.* FROM introspection_reader" in stmts
+    assert "GRANT SELECT ON introspection.* TO introspection_reader" in stmts
+    assert "GRANT SELECT ON system.view_refreshes TO introspection_reader" in stmts
+    assert not any("signoz_logs" in s or "signoz_traces" in s for s in stmts)
+    assert any("SETTINGS readonly = 2" in s for s in stmts)
+
+    with pytest.raises(ValueError, match="invalid ClickHouse role"):
+        facts.reader_role_statements(role="bad;role")
+
+    migs = facts.safety_events_snapshot_migration_statements()
+    assert len(migs) == 4
+    assert all("ADD COLUMN IF NOT EXISTS" in s for s in migs)
+    assert diagnose.session is not None

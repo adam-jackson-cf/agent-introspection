@@ -170,10 +170,12 @@ _BASIC_USER_UNQUOTED_RE = re.compile(
     r"(?!\[REDACTED\])" + _CRED_VALUE_RE
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}")
-_PREFIXED_SECRET_RE = re.compile(
-    r"\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
-    r"AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{4,}"
+_PREFIXED_KEY_PREFIXES = (
+    r"sk-|pk_live_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
+    r"AKIA|ASIA|AIza|glpat-|npm_|pypi-|hf_|lin_api_|whsec_|pplx-|gsk_|"
+    r"tskey-|sntrys_|SG\.|dop_v1_"
 )
+_PREFIXED_SECRET_RE = re.compile(rf"\b(?:{_PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{{4,}}")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _PADDED_BASE64_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={1,2}(?![A-Za-z0-9+/=])")
@@ -220,9 +222,10 @@ SQL_DIAGNOSTIC_REDACTIONS: tuple[tuple[str, str], ...] = (
         r"\1[REDACTED]",
     ),
     (
-        r"\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{4,}",
+        rf"\b(?:{_PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{{4,}}",
         "[REDACTED]",
     ),
+    (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b", "[REDACTED]"),
     (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[REDACTED]"),
     (r"\b([A-Za-z0-9_-]{20,})\b", r"⟦\1⟧"),
     (r"⟦([A-Za-z_-]*)⟧", r"\1"),
@@ -235,29 +238,72 @@ SQL_HOME_POSIX_PATTERN = r"(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])"
 # High-confidence metadata-only exposure detectors shared between hooks.py and
 # select_logs.sql for AE-20 / TH-13 (Session Safety). Deliberately excludes
 # routine home paths and generic opaque tokens to keep signal precision high.
+# Every pattern MUST remain ClickHouse-RE2 compatible (no lookarounds) and
+# MUST NOT match already-redacted `[REDACTED]` placeholders.
 EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     (
         "prefixed_key",
-        r"\b(?:sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|"
-        r"AKIA|ASIA|AIza|glpat-|npm_)[A-Za-z0-9_.-]{8,}",
+        rf"\b(?:{_PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{{8,}}",
     ),
     ("pem_key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
-    ("uri_password", r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]+:[^\s/?#@]{4,}@"),
-    ("auth_header", r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}"),
+    ("uri_password", r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]+:[^\s/?#@\[][^\s/?#@]{3,}@"),
+    (
+        "auth_header",
+        r"(?i:\bauthorization\s*[:=]\s*[\"']?(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{12,}"
+        r"|(?i:\b(?:bearer|basic)\s+)(?:"
+        r"[A-Za-z0-9._~+/=-]{0,4}[0-9+/=.][A-Za-z0-9._~+/=-]{8,}"
+        r"|[A-Za-z0-9._~+/=-]{4,}[0-9+/=.][A-Za-z0-9._~+/=-]{4,}"
+        r"|[A-Za-z0-9._~+/=-]{8,}[0-9+/=.][A-Za-z0-9._~+/=-]*"
+        r"|[A-Za-z0-9._~+/=-]{1,}[a-z][A-Z][A-Za-z0-9._~+/=-]{8,}"
+        r"|[A-Za-z0-9._~+/=-]{8,}[a-z][A-Z][A-Za-z0-9._~+/=-]{1,}"
+        r")",
+    ),
     (
         "cli_basic_auth",
-        r"""(?i:(?:^|[\s;|&("'])(?:curl|wget|aria2c|http)(?:\s+|\s[^;&|\n]*?[\s"'])(?:-[uU](?:[\s=]+["']?|["'])|--(?:proxy-)?user[\s=]+["']?))[^\s:"'&;|]+:[^\s"'&;|]{4,}""",
+        r"""(?:^|(?:[;&|\n]|["'(])\s*)(?:curl|wget|aria2c|http)(?:\s+|\s[^;&|\n]*?[\s"'])"""
+        r"""(?:-[uU](?:[\s=]+["']?|["'])|(?i:--(?:proxy-)?user)[\s=]+["']?)"""
+        r"""(?:[^\s:"'&;|]*[A-Za-z][^\s:"'&;|]*:[^\s"'&;|\[][^\s"'&;|]{3,}"""
+        r"""|[^\s:"'&;|]+:[^\s"'&;|\[](?:[^\s"'&;|]*[A-Za-z._~+/=-][^\s"'&;|]{2,}"""
+        r"""|[^\s"'&;|]{2,}[A-Za-z._~+/=-][^\s"'&;|]*))""",
     ),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b"),
     (
         "kv_secret",
-        r"""(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*["']?[A-Za-z0-9._~+/=-]{8,}""",
+        r"""(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*)"""
+        r"""(?:["'][A-Za-z0-9][A-Za-z0-9_~+/=-]{7,}["']"""
+        r"""|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}"""
+        r"""|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}"""
+        r"""|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;}\)]|$))""",
     ),
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
 _EXPOSURE_KIND_RES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (kind, re.compile(pattern)) for kind, pattern in EXPOSURE_KIND_PATTERNS
 )
+_SQL_DIAGNOSTIC_RES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern), repl) for pattern, repl in SQL_DIAGNOSTIC_REDACTIONS
+)
+SECRET_EXPOSURE_KINDS: frozenset[str] = frozenset({
+    "prefixed_key",
+    "pem_key",
+    "uri_password",
+    "auth_header",
+    "cli_basic_auth",
+    "jwt",
+    "kv_secret",
+})
+HIGH_CONFIDENCE_SECRET_KINDS: frozenset[str] = frozenset({
+    "prefixed_key",
+    "pem_key",
+    "uri_password",
+    "auth_header",
+    "jwt",
+})
+_URL_QUERY_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#]+)\?[^\s]*")
+_CONTROL_WS_RE = re.compile(r"[\x00-\x1f\x7f\s]+")
+EXPOSURE_SNIPPET_MAX_CHARS = 96
+EXPOSURE_SNIPPET_RADIUS = 24
+REDACTED_CONTEXT_FALLBACK = "[REDACTED_CONTEXT]"
 
 
 def _redact_uri_userinfo(match: re.Match[str]) -> str:
@@ -266,10 +312,11 @@ def _redact_uri_userinfo(match: re.Match[str]) -> str:
         return f"{scheme_prefix}{left}{colon}[REDACTED]@"
     if tail == "[REDACTED]":
         return match.group(0)
+    port_candidate = tail.rstrip("'\",;)]}")
     if (
         left
-        and tail.isdigit()
-        and 1 <= int(tail) <= 65535
+        and port_candidate.isdigit()
+        and 1 <= int(port_candidate) <= 65535
         and ("." in left or left.lower() == "localhost")
         and _URI_HOST_RE.fullmatch(left) is not None
     ):
@@ -399,3 +446,50 @@ def detect_exposure_kinds(text: str) -> tuple[str, ...]:
     if not text:
         return ()
     return tuple(kind for kind, pattern in _EXPOSURE_KIND_RES if pattern.search(text) is not None)
+
+
+def sanitize_target(target: str) -> str:
+    """Strip URL userinfo/query tokens, core secrets, emails, and home paths from a target."""
+    cleaned = _URL_QUERY_RE.sub(r"\1", target.strip())
+    cleaned = redact_core_secrets(cleaned, include_emails=True)
+    return redact_home_paths(cleaned)
+
+
+def _apply_sql_diagnostic_redactions(text: str) -> str:
+    cleaned = text
+    for pattern, repl in _SQL_DIAGNOSTIC_RES:
+        cleaned = pattern.sub(repl, cleaned)
+    return cleaned
+
+
+def build_exposure_snippet(
+    text: str,
+    *,
+    max_chars: int = EXPOSURE_SNIPPET_MAX_CHARS,
+    radius: int = EXPOSURE_SNIPPET_RADIUS,
+) -> str:
+    """Extract a short, strictly pre-redacted structural context window around the first exposure.
+
+    Fails closed to ``[REDACTED_CONTEXT]`` if any exposure pattern still matches after
+    redaction.
+    """
+    if not text:
+        return ""
+    earliest: re.Match[str] | None = None
+    for _, pattern in _EXPOSURE_KIND_RES:
+        match = pattern.search(text)
+        if match is not None and (earliest is None or match.start() < earliest.start()):
+            earliest = match
+    if earliest is None:
+        return ""
+    start = max(0, earliest.start() - radius)
+    end = min(len(text), earliest.end() + radius)
+    window = _CONTROL_WS_RE.sub(" ", text[start:end]).strip()
+    redacted = _apply_sql_diagnostic_redactions(window)
+    redacted = redact_core_secrets(redacted, include_emails=True)
+    redacted = redact_opaque_tokens(redacted)
+    redacted = redact_home_paths(redacted)
+    redacted = _CONTROL_WS_RE.sub(" ", redacted).strip()[:max_chars]
+    if not redacted or detect_exposure_kinds(redacted):
+        return REDACTED_CONTEXT_FALLBACK
+    return redacted

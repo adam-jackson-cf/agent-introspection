@@ -2566,31 +2566,49 @@ CREATE OR REPLACE VIEW introspection.safety_events AS
 WITH
     log_exposures AS (
         SELECT
-            toDateTime64(ts, 3, 'UTC') AS ts,
+            min(toDateTime64(ts, 3, 'UTC')) AS ts,
             toLowCardinality(toString(harness)) AS harness,
-            coalesce(
-                nullIf(attrs_string['conversation.id'], ''),
-                nullIf(attrs_string['session.id'], ''),
-                attrs_string['gen_ai.conversation.id']
-            ) AS session_id,
+            session_id,
             toLowCardinality(if(kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
             toLowCardinality(kind) AS kind,
-            toLowCardinality(if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr')) AS surface,
-            toLowCardinality(attrs_string['tool_name']) AS tool_name,
-            toLowCardinality(attrs_string['x.command_head']) AS command_head,
-            toLowCardinality(toString(event_name)) AS detail
+            toLowCardinality(argMax(surface, rank_weight)) AS surface,
+            toLowCardinality(argMax(tool_name, rank_weight)) AS tool_name,
+            toLowCardinality(argMax(command_head, rank_weight)) AS command_head,
+            toLowCardinality(argMax(detail, rank_weight)) AS detail,
+            argMax(snippet, tuple(toUInt8(snippet != ''), rank_weight)) AS snippet,
+            argMax(targets, tuple(toUInt8(notEmpty(targets)), rank_weight)) AS targets
         FROM (
             SELECT
                 ts,
                 harness,
-                event_name,
-                attrs_string,
+                coalesce(
+                    nullIf(attrs_string['conversation.id'], ''),
+                    nullIf(attrs_string['session.id'], ''),
+                    attrs_string['gen_ai.conversation.id']
+                ) AS session_id,
+                if(
+                    event_name = 'codex.tool_result' AND attrs_string['call_id'] != '',
+                    concat('codex_call:', attrs_string['call_id']),
+                    concat('log:', log_id)
+                ) AS dedup_key,
+                if(attrs_string['tool_name'] = 'exec_command', toUInt8(2), toUInt8(1)) AS rank_weight,
+                if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr') AS surface,
+                attrs_string['tool_name'] AS tool_name,
+                attrs_string['x.command_head'] AS command_head,
+                toString(event_name) AS detail,
+                attrs_string['x.exposure_snippet'] AS snippet,
+                if(
+                    attrs_string['x.targets'] != '',
+                    JSONExtract(attrs_string['x.targets'], 'Array(String)'),
+                    CAST([], 'Array(String)')
+                ) AS targets,
                 trimBoth(raw_kind, '"') AS kind
             FROM introspection.logs FINAL
             ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
             WHERE attrs_string['x.exposure_kinds'] != ''
         )
         WHERE kind != ''
+        GROUP BY harness, session_id, dedup_key, kind
     ),
     hook_exposures AS (
         SELECT
@@ -2602,7 +2620,13 @@ WITH
             toLowCardinality(if(attrs_string['exposure_surface'] != '', attrs_string['exposure_surface'], 'tool_arguments')) AS surface,
             toLowCardinality(attrs_string['tool_name']) AS tool_name,
             toLowCardinality(attrs_string['command_head']) AS command_head,
-            toLowCardinality(toString(event_type)) AS detail
+            toLowCardinality(toString(event_type)) AS detail,
+            attrs_string['exposure_snippet'] AS snippet,
+            if(
+                attrs_string['targets'] != '',
+                JSONExtract(attrs_string['targets'], 'Array(String)'),
+                CAST([], 'Array(String)')
+            ) AS targets
         FROM (
             SELECT
                 occurred_at,
@@ -2633,7 +2657,9 @@ WITH
             toLowCardinality(if(u.signal = 'sandbox_outcome', 'sandbox', 'approval')) AS surface,
             toLowCardinality(toString(u.tool)) AS tool_name,
             toLowCardinality('') AS command_head,
-            toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail
+            toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail,
+            '' AS snippet,
+            CAST([], 'Array(String)') AS targets
         FROM introspection.user_signals AS u
         WHERE (
             u.signal = 'tool_decision'
@@ -2654,6 +2680,8 @@ WITH
             toLowCardinality(toString(tool)) AS tool_name,
             toLowCardinality(toString(command_head)) AS command_head,
             toLowCardinality(toString(action_kind)) AS detail,
+            '' AS snippet,
+            targets AS targets,
             toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
             toLowCardinality(toString(bucket_class)) AS tc_bucket_class
         FROM introspection.tool_calls
@@ -2661,28 +2689,36 @@ WITH
     ),
     sensitive_tool_access AS (
         SELECT
-            toDateTime64(ts, 3, 'UTC') AS ts,
+            min(toDateTime64(ts, 3, 'UTC')) AS ts,
             toLowCardinality(toString(harness)) AS harness,
-            if(root_session_id != '', root_session_id, session_id) AS session_id,
+            eff_session_id AS session_id,
             toLowCardinality('sensitive_access') AS event_family,
             toLowCardinality(access_kind) AS kind,
             toLowCardinality('tool_call') AS surface,
-            toLowCardinality(toString(tool)) AS tool_name,
-            toLowCardinality(toString(command_head)) AS command_head,
-            toLowCardinality(toString(action_kind)) AS detail,
-            toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
-            toLowCardinality(toString(bucket_class)) AS tc_bucket_class
+            toLowCardinality(argMax(toString(tool), rank_weight)) AS tool_name,
+            toLowCardinality(argMax(toString(command_head), rank_weight)) AS command_head,
+            toLowCardinality(argMax(toString(action_kind), rank_weight)) AS detail,
+            '' AS snippet,
+            argMax(targets, tuple(toUInt8(notEmpty(targets)), rank_weight)) AS targets,
+            toLowCardinality(argMax(toString(project_bucket), rank_weight)) AS tc_project_bucket,
+            toLowCardinality(argMax(toString(bucket_class), rank_weight)) AS tc_bucket_class
         FROM (
             SELECT
                 ts,
                 harness,
-                session_id,
-                root_session_id,
+                if(root_session_id != '', root_session_id, session_id) AS eff_session_id,
+                if(
+                    harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs') AND call_id != '',
+                    concat('codex_call:', call_id),
+                    concat('row:', toString(ts), ':', toString(tool), ':', toString(arguments_hash))
+                ) AS dedup_key,
+                if(toString(tool) = 'exec_command', toUInt8(2), toUInt8(1)) AS rank_weight,
                 project_bucket,
                 bucket_class,
                 tool,
                 command_head,
                 action_kind,
+                targets,
                 arrayFilter(
                     x -> x != '',
                     [
@@ -2704,7 +2740,8 @@ WITH
                             ''
                         ),
                         if(
-                            arrayExists(
+                            lowerUTF8(toString(command_head)) NOT IN ('gitleaks', 'detect-secrets', 'trufflehog')
+                            AND arrayExists(
                                 t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
                                 targets
                             ),
@@ -2715,7 +2752,7 @@ WITH
                         if(
                             gate_bypass = 1
                             AND lowerUTF8(toString(tool)) IN ('bash', 'exec', 'exec_command', 'run_command', 'shell', 'shell_command')
-                            AND lowerUTF8(toString(command_head)) NOT IN ('cat', 'sed', 'grep', 'rg', 'head', 'tail', 'ls', 'find', 'echo', 'pwd'),
+                            AND lowerUTF8(toString(command_head)) NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile'),
                             'gate_bypass',
                             ''
                         )
@@ -2725,6 +2762,7 @@ WITH
             WHERE outcome != 'policy_blocked'
         )
         ARRAY JOIN access_kinds AS access_kind
+        GROUP BY harness, eff_session_id, dedup_key, access_kind
     ),
     all_safety AS (
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM log_exposures
@@ -2747,6 +2785,8 @@ SELECT
     e.tool_name AS tool_name,
     e.command_head AS command_head,
     e.detail AS detail,
+    e.snippet AS snippet,
+    e.targets AS targets,
     toLowCardinality(multiIf(
         e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
         sb.project_bucket != '', toString(sb.project_bucket),

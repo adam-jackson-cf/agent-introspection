@@ -25,13 +25,24 @@
             s -> arraySlice(
                 s,
                 if(
-                    arrayFirstIndex(t -> NOT (match(t, {env_assignment}) OR t IN ('env', 'exec')), s) = 0,
+                    arrayFirstIndex(t -> NOT (match(t, {env_assignment}) OR t = 'exec'), s) = 0,
                     length(s) + 1,
-                    arrayFirstIndex(t -> NOT (match(t, {env_assignment}) OR t IN ('env', 'exec')), s)
+                    arrayFirstIndex(t -> NOT (match(t, {env_assignment}) OR t = 'exec'), s)
                 )
             ),
             cs_raw
         )
+    ) AS cs_pre_env,
+    arrayMap(
+        s -> if(
+            arrayElement(splitByChar('/', s[1]), -1) = 'env',
+            arrayMap(
+                r -> if(notEmpty(r), r, [s[1]]),
+                [arrayFold((acc, step) -> {env_unwrap_step}, range({max_env_flag_skips}), arraySlice(s, 2))]
+            )[1],
+            s
+        ),
+        cs_pre_env
     ) AS cs_segs,
     arrayMap(
         s -> arrayFold(
