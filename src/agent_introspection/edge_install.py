@@ -112,16 +112,65 @@ def render_edge_toml(options: EdgeInstallOptions) -> str:
     return "\n".join(lines)
 
 
-def edge_claude_command(runtime: str, edge_path: Path, event: str) -> str:
-    return f"{shlex.quote(runtime)} {shlex.quote(str(edge_path))} hook claude-code {event}"
+def resolve_edge_config_path(
+    home: Path,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve `edge.toml` consistently with `edge/src/config.ts`."""
+    if env is None and home.resolve() != Path.home().resolve():
+        return home / EDGE_CONFIG_REL_PATH
+    environ = env if env is not None else os.environ
+    explicit = environ.get("AGENT_INTROSPECTION_EDGE_CONFIG", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    xdg_config = environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg_config:
+        return Path(xdg_config).expanduser() / "agent-introspection/edge.toml"
+    return home / EDGE_CONFIG_REL_PATH
 
 
-def edge_agy_command(runtime: str, edge_path: Path, event: str) -> str:
-    return f"{shlex.quote(runtime)} {shlex.quote(str(edge_path))} hook agy {event}"
+def _config_flag(config_path: Path | None) -> str:
+    if config_path is None:
+        return ""
+    return f" --config {shlex.quote(str(config_path))}"
 
 
-def edge_agy_statusline_command(runtime: str, edge_path: Path) -> str:
-    return f"{shlex.quote(runtime)} {shlex.quote(str(edge_path))} statusline agy"
+def edge_claude_command(
+    runtime: str,
+    edge_path: Path,
+    event: str,
+    *,
+    config_path: Path | None = None,
+) -> str:
+    return (
+        f"{shlex.quote(runtime)} {shlex.quote(str(edge_path))} "
+        f"hook claude-code {event}{_config_flag(config_path)}"
+    )
+
+
+def edge_agy_command(
+    runtime: str,
+    edge_path: Path,
+    event: str,
+    *,
+    config_path: Path | None = None,
+) -> str:
+    return (
+        f"{shlex.quote(runtime)} {shlex.quote(str(edge_path))} "
+        f"hook agy {event}{_config_flag(config_path)}"
+    )
+
+
+def edge_agy_statusline_command(
+    runtime: str,
+    edge_path: Path,
+    *,
+    config_path: Path | None = None,
+) -> str:
+    return (
+        f"{shlex.quote(runtime)} {shlex.quote(str(edge_path))} "
+        f"statusline agy{_config_flag(config_path)}"
+    )
 
 
 def is_managed_claude_entry(entry: object) -> bool:
@@ -199,8 +248,12 @@ def install_ingest_bundle(
     return {**bundle_res, "service": service}
 
 
-def write_edge_config(options: EdgeInstallOptions) -> dict[str, Any]:
-    target = options.home / EDGE_CONFIG_REL_PATH
+def write_edge_config(
+    options: EdgeInstallOptions,
+    *,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    target = config_path or (options.home / EDGE_CONFIG_REL_PATH)
     content = render_edge_toml(options)
     return _write_managed_file(target, content, 0o600, dry_run=options.dry_run)
 
@@ -210,6 +263,7 @@ def wire_claude_edge_hooks(
     runtime: str,
     edge_path: Path,
     *,
+    config_path: Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     before = settings_path.read_text("utf-8") if settings_path.is_file() else None
@@ -232,7 +286,9 @@ def wire_claude_edge_hooks(
             "hooks": [
                 {
                     "type": "command",
-                    "command": edge_claude_command(runtime, edge_path, event),
+                    "command": edge_claude_command(
+                        runtime, edge_path, event, config_path=config_path
+                    ),
                     "timeout": HOOK_TIMEOUT_SECONDS,
                 }
             ]
@@ -265,7 +321,7 @@ def wire_agy_edge_hooks(
     runtime: str,
     edge_path: Path,
     *,
-    with_statusline: bool = True,
+    config_path: Path | None = None,
     dry_run: bool = False,
 ) -> list[dict[str, Any]]:
     plugin_dir = home / AGY_OTEL_PLUGIN_DIR
@@ -274,7 +330,7 @@ def wire_agy_edge_hooks(
     def cmd(event: str) -> dict[str, Any]:
         return {
             "type": "command",
-            "command": edge_agy_command(runtime, edge_path, event),
+            "command": edge_agy_command(runtime, edge_path, event, config_path=config_path),
             "timeout": HOOK_TIMEOUT_SECONDS,
         }
 
@@ -288,7 +344,16 @@ def wire_agy_edge_hooks(
             for event in AGY_OTEL_HOOK_EVENTS
         }
     }
-    results = [
+    settings_path = home / AGY_OTEL_SETTINGS
+    before = settings_path.read_text("utf-8") if settings_path.is_file() else None
+    doc: dict[str, Any] = json.loads(before) if before and before.strip() else {}
+    doc["statusLine"] = {
+        "type": "command",
+        "command": edge_agy_statusline_command(runtime, edge_path, config_path=config_path),
+        "stack_with_default": True,
+    }
+    after = json.dumps(doc, indent=2) + "\n"
+    return [
         _write_managed_file(plugin_dir / "plugin.json", plugin_json, 0o644, dry_run=dry_run),
         _write_managed_file(
             plugin_dir / "hooks.json",
@@ -296,19 +361,8 @@ def wire_agy_edge_hooks(
             0o644,
             dry_run=dry_run,
         ),
+        _write_managed_file(settings_path, after, 0o600, dry_run=dry_run),
     ]
-    if with_statusline:
-        settings_path = home / AGY_OTEL_SETTINGS
-        before = settings_path.read_text("utf-8") if settings_path.is_file() else None
-        doc: dict[str, Any] = json.loads(before) if before and before.strip() else {}
-        doc["statusLine"] = {
-            "type": "command",
-            "command": edge_agy_statusline_command(runtime, edge_path),
-            "stack_with_default": True,
-        }
-        after = json.dumps(doc, indent=2) + "\n"
-        results.append(_write_managed_file(settings_path, after, 0o600, dry_run=dry_run))
-    return results
 
 
 def render_launchd_plist(
@@ -393,12 +447,15 @@ def wire_omp_proxy_endpoint(
     omp_env_path: Path,
     proxy_listen: str,
     *,
+    config_path: Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     before = omp_env_path.read_text("utf-8") if omp_env_path.is_file() else ""
     existing = config_writers.read_table(before, "dotenv", "") if before else {}
     base = f"http://{proxy_listen}"
     values: dict[str, object] = {"OTEL_EXPORTER_OTLP_ENDPOINT": base}
+    if config_path is not None:
+        values["AGENT_INTROSPECTION_EDGE_CONFIG"] = str(config_path)
     if "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in existing:
         values["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = f"{base}/v1/logs"
     if "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" in existing:
@@ -549,15 +606,18 @@ def install_edge(
 ) -> dict[str, Any]:
     runtime = options.runtime_binary or resolve_js_runtime(locate)
     edge_path = options.home / EDGE_REL_PATH
+    config_path = resolve_edge_config_path(options.home, env=env)
     bundle_res = install_edge_bundle(options)
-    config_res = write_edge_config(options)
+    config_res = write_edge_config(options, config_path=config_path)
     harness_results: dict[str, Any] = {}
     proxy_service: dict[str, Any] | None = None
 
     if "claude-code" in harnesses:
         claude_paths = discover_claude_settings_paths(options.home, env=env)
         claude_hook_results = [
-            wire_claude_edge_hooks(p, runtime, edge_path, dry_run=options.dry_run)
+            wire_claude_edge_hooks(
+                p, runtime, edge_path, config_path=config_path, dry_run=options.dry_run
+            )
             for p in claude_paths
         ]
         harness_results["claude-code"] = (
@@ -573,7 +633,7 @@ def install_edge(
             )
     if "agy" in harnesses or "antigravity-cli" in harnesses:
         harness_results["agy"] = wire_agy_edge_hooks(
-            options.home, runtime, edge_path, dry_run=options.dry_run
+            options.home, runtime, edge_path, config_path=config_path, dry_run=options.dry_run
         )
     if options.proxy_enabled:
         codex_paths = discover_codex_config_paths(options.home, env=env)
@@ -589,7 +649,10 @@ def install_edge(
         omp_env = options.home / ".omp/.env"
         if "omp" in harnesses or "oh-my-pi" in harnesses or omp_env.is_file():
             harness_results["omp-proxy"] = wire_omp_proxy_endpoint(
-                omp_env, options.proxy_listen, dry_run=options.dry_run
+                omp_env,
+                options.proxy_listen,
+                config_path=config_path,
+                dry_run=options.dry_run,
             )
         proxy_service = install_service_unit(
             ServiceUnitSpec(
@@ -602,7 +665,7 @@ def install_edge(
                     str(edge_path),
                     "proxy",
                     "--config",
-                    str(options.home / EDGE_CONFIG_REL_PATH),
+                    str(config_path),
                 ),
                 platform_name=platform_name,
                 dry_run=options.dry_run,

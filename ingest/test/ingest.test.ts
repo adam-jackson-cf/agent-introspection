@@ -1297,4 +1297,160 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("scrubs AGY spans before canonical output, distinguishes multi-kind safety event IDs, and avoids fabricating llm_call on invoke_agent spans", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const cfg = makeEdgeConfig(dir, ingest.url, { mode: "ingest" });
+      const agySecret = "sk-proj-AgyCanonicalSecret987654";
+      const agyItem = {
+        resource: {
+          attributes: [
+            { key: "service.name", value: { stringValue: "antigravity-cli" } },
+          ],
+        },
+        items: [
+          {
+            name: "execute_tool run_command",
+            startTimeUnixNano: "1735689600000000000",
+            endTimeUnixNano: "1735689600500000000",
+            attributes: [
+              {
+                key: "gen_ai.conversation.id",
+                value: { stringValue: "agy-sec-1" },
+              },
+              { key: "agy.tool.call_id", value: { stringValue: "tc-sec-1" } },
+              { key: "agy.tool.name", value: { stringValue: "run_command" } },
+              {
+                key: "agy.error.signature",
+                value: { stringValue: `Error: leaked ${agySecret}` },
+              },
+              {
+                key: "x.exposure_kinds",
+                value: { stringValue: '["prefixed_key","email"]' },
+              },
+              {
+                key: "x.exposure_snippet",
+                value: {
+                  stringValue: `alice@corp.com ${agySecret}`,
+                },
+              },
+            ],
+          },
+        ],
+      };
+      writeSpoolItem(cfg, "agy_span", agyItem);
+      await flushSpool(cfg);
+      // Replay the exact same AGY span to confirm deterministic IDs
+      writeSpoolItem(cfg, "agy_span", agyItem);
+      await flushSpool(cfg);
+
+      // Post a trace with both an invoke_agent span (with gen_ai.request.model) and a chat span
+      const traceResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    { key: "service.name", value: { stringValue: "oh-my-pi" } },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        name: "invoke_agent",
+                        startTimeUnixNano: "1735689600000000000",
+                        endTimeUnixNano: "1735689605000000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.operation.name",
+                            value: { stringValue: "invoke_agent" },
+                          },
+                          {
+                            key: "gen_ai.conversation.id",
+                            value: { stringValue: "trace-mix-1" },
+                          },
+                          {
+                            key: "gen_ai.request.model",
+                            value: { stringValue: "claude-sonnet-4-6" },
+                          },
+                        ],
+                      },
+                      {
+                        name: "chat claude-sonnet-4-6",
+                        startTimeUnixNano: "1735689601000000000",
+                        endTimeUnixNano: "1735689602000000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.operation.name",
+                            value: { stringValue: "chat" },
+                          },
+                          {
+                            key: "gen_ai.conversation.id",
+                            value: { stringValue: "trace-mix-1" },
+                          },
+                          {
+                            key: "gen_ai.request.model",
+                            value: { stringValue: "claude-sonnet-4-6" },
+                          },
+                          {
+                            key: "gen_ai.usage.input_tokens",
+                            value: { intValue: "100" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(traceResp.status).toBe(200);
+
+      const allWire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(allWire).not.toContain(agySecret);
+      expect(allWire).not.toContain("alice@corp.com");
+
+      const canonical = extractCanonicalRecords(signoz.captured);
+      const safetyEvents = canonical.filter(
+        (ev) =>
+          ev["session_id"] === "agy-sec-1" &&
+          ev["event_type"] === "safety_event",
+      );
+      expect(safetyEvents.length).toBe(4); // 2 kinds x 2 replays
+      const uniqueSafetyIds = new Set(
+        safetyEvents.map((ev) => String(ev["event_id"])),
+      );
+      expect(uniqueSafetyIds.size).toBe(2); // distinct per kind, identical on replay!
+
+      const mixLlmCalls = canonical.filter(
+        (ev) =>
+          ev["session_id"] === "trace-mix-1" && ev["event_type"] === "llm_call",
+      );
+      expect(mixLlmCalls.length).toBe(1);
+      expect(mixLlmCalls[0]!["input_tokens"]).toBe(100);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });

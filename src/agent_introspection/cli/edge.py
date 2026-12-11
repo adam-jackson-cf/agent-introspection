@@ -81,6 +81,8 @@ def _run_edge_cli(home: Path, argv: list[str]) -> dict[str, Any]:
         try:
             parsed = json.loads(output)
             if isinstance(parsed, dict):
+                if completed.returncode != 0 and "passed" not in parsed:
+                    parsed["passed"] = False
                 return parsed
         except ValueError:
             pass

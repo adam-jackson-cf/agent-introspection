@@ -277,3 +277,46 @@ def test_claude_proxy_install_rewrites_existing_signal_specific_otlp_endpoints(
     assert env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == "http://127.0.0.1:4319/v1/traces"
     assert env["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] == "http://127.0.0.1:4319/v1/metrics"
     assert env["CUSTOM_ENV"] == "keep-me"
+
+
+def test_install_edge_respects_xdg_config_home_and_propagates_config_path(
+    tmp_path: Path,
+) -> None:
+    xdg_cfg = tmp_path / "xdg-cfg"
+    opts = edge_install.EdgeInstallOptions(
+        home=tmp_path,
+        endpoint="http://127.0.0.1:4320",
+        proxy_enabled=True,
+        proxy_listen="127.0.0.1:4319",
+        runtime_binary="/usr/local/bin/node",
+        activate_service=False,
+    )
+    res = edge_install.install_edge(
+        opts,
+        harnesses=("claude-code", "agy", "omp"),
+        platform_name="darwin",
+        env={"XDG_CONFIG_HOME": str(xdg_cfg)},
+    )
+    expected_cfg = xdg_cfg / "agent-introspection/edge.toml"
+    assert expected_cfg.is_file()
+    assert res["config"]["path"] == str(expected_cfg)
+    assert f"--config {expected_cfg}" in (tmp_path / ".claude/settings.json").read_text("utf-8")
+    assert f"--config {expected_cfg}" in (
+        tmp_path / ".gemini/config/plugins/agy-otel/hooks.json"
+    ).read_text("utf-8")
+    assert f"AGENT_INTROSPECTION_EDGE_CONFIG={expected_cfg}" in (tmp_path / ".omp/.env").read_text(
+        "utf-8"
+    )
+
+
+def test_cli_edge_doctor_propagates_failed_exit_code(tmp_path: Path, monkeypatch: object) -> None:
+    from agent_introspection.cli import edge as cli_edge
+
+    cfg = config_file(tmp_path)
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        cli_edge,
+        "_run_edge_cli",
+        lambda _home, _argv: {"passed": False, "checks": [{"name": "endpoint", "status": "fail"}]},
+    )
+    code = main(["--config", str(cfg), "edge", "doctor", "--offline"])
+    assert code != 0
