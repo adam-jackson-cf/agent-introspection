@@ -61,6 +61,7 @@ import {
   SESSION_PAGE_SIZE,
   SESSION_PREDATES_SNAPSHOT_QUERY,
   SESSION_QUERIES,
+  SESSION_SAFETY_PAGE_QUERIES,
   SESSION_SIGNALS_PAGE_QUERIES,
   viewQueriesFor,
   type ViewQueries,
@@ -117,6 +118,8 @@ const MAX_SESSION_PAGE_LIMIT = 250;
 const MAX_SESSION_PAGE_OFFSET = 100_000;
 const SHORT_TS = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/;
 
+type SessionPageKind = "calls" | "signals" | "safety";
+
 type SessionPageParams = {
   offset: number;
   limit: number;
@@ -125,6 +128,7 @@ type SessionPageParams = {
   idParam: string;
   outcome: string;
   signalType: string;
+  eventFamily: string;
 };
 
 function parseShortFilter(
@@ -159,9 +163,45 @@ function parseOptionalTs(raw: string | null, name: string): string | Response {
     : badRequest(`${name} must be YYYY-MM-DD HH:MM:SS`);
 }
 
+function parseSessionPageFilters(
+  url: URL,
+  kind: SessionPageKind,
+):
+  | Pick<
+      SessionPageParams,
+      "idParam" | "outcome" | "signalType" | "eventFamily"
+    >
+  | Response {
+  const idParam = parseShortFilter(
+    url.searchParams.get(kind === "calls" ? "task_id" : "turn_id"),
+    256,
+    "task/turn id is too long",
+  );
+  if (idParam instanceof Response) return idParam;
+  const outcome = parseShortFilter(
+    url.searchParams.get("outcome"),
+    64,
+    "outcome filter is too long",
+  );
+  if (outcome instanceof Response) return outcome;
+  const signalType = parseShortFilter(
+    url.searchParams.get("signal") ?? url.searchParams.get("signal_type"),
+    64,
+    "signal filter is too long",
+  );
+  if (signalType instanceof Response) return signalType;
+  const eventFamily = parseShortFilter(
+    url.searchParams.get("event_family") ?? url.searchParams.get("family"),
+    64,
+    "event_family filter is too long",
+  );
+  if (eventFamily instanceof Response) return eventFamily;
+  return { idParam, outcome, signalType, eventFamily };
+}
+
 function parseSessionPageParams(
   url: URL,
-  kind: "calls" | "signals",
+  kind: SessionPageKind,
 ): SessionPageParams | Response {
   const offset = parsePageInt(
     url.searchParams.get("offset"),
@@ -186,29 +226,13 @@ function parseSessionPageParams(
     "before_ts",
   );
   if (beforeTs instanceof Response) return beforeTs;
-  const idParam = parseShortFilter(
-    url.searchParams.get(kind === "calls" ? "task_id" : "turn_id"),
-    256,
-    "task/turn id is too long",
-  );
-  if (idParam instanceof Response) return idParam;
-  const outcome = parseShortFilter(
-    url.searchParams.get("outcome"),
-    64,
-    "outcome filter is too long",
-  );
-  if (outcome instanceof Response) return outcome;
-  const signalType = parseShortFilter(
-    url.searchParams.get("signal") ?? url.searchParams.get("signal_type"),
-    64,
-    "signal filter is too long",
-  );
-  if (signalType instanceof Response) return signalType;
-  return { offset, limit, afterTs, beforeTs, idParam, outcome, signalType };
+  const filters = parseSessionPageFilters(url, kind);
+  if (filters instanceof Response) return filters;
+  return { offset, limit, afterTs, beforeTs, ...filters };
 }
 
 function buildSessionPageBound(
-  kind: "calls" | "signals",
+  kind: SessionPageKind,
   harness: string,
   session: string,
   page: SessionPageParams,
@@ -221,9 +245,13 @@ function buildSessionPageBound(
     limit: String(page.limit),
     offset: String(page.offset),
   };
-  return kind === "calls"
-    ? { ...base, task_id: page.idParam, outcome: page.outcome }
-    : { ...base, turn_id: page.idParam, signal_type: page.signalType };
+  if (kind === "calls") {
+    return { ...base, task_id: page.idParam, outcome: page.outcome };
+  }
+  if (kind === "safety") {
+    return { ...base, event_family: page.eventFamily };
+  }
+  return { ...base, turn_id: page.idParam, signal_type: page.signalType };
 }
 
 function parseSessionIdentity(url: URL):
@@ -701,7 +729,12 @@ const pageTotal = (result: Record<string, Row[]>): number =>
   Number(result["total"]?.[0]?.["total"] ?? 0);
 
 const isUnfilteredSessionPage = (page: SessionPageParams): boolean =>
-  page.idParam === "" && page.outcome === "" && page.signalType === "";
+  page.idParam === "" &&
+  page.afterTs === "" &&
+  page.beforeTs === "" &&
+  page.outcome === "" &&
+  page.signalType === "" &&
+  page.eventFamily === "";
 
 async function sessionPredatesSnapshot(
   query: Query,
@@ -828,14 +861,16 @@ async function resolveSessionData(
 
 async function resolveSessionPageData(
   query: Query,
-  kind: "calls" | "signals",
+  kind: SessionPageKind,
   identity: { harness: string; session: string },
   page: SessionPageParams,
 ): Promise<Record<string, Row[]>> {
   const queries =
     kind === "calls"
       ? SESSION_CALLS_PAGE_QUERIES
-      : SESSION_SIGNALS_PAGE_QUERIES;
+      : kind === "safety"
+        ? SESSION_SAFETY_PAGE_QUERIES
+        : SESSION_SIGNALS_PAGE_QUERIES;
   const bound = buildSessionPageBound(
     kind,
     identity.harness,
@@ -860,9 +895,12 @@ async function resolveSessionPageData(
           { total: queries.total },
           buildSessionPageBound(kind, identity.harness, identity.session, {
             ...page,
+            afterTs: "",
+            beforeTs: "",
             idParam: "",
             outcome: "",
             signalType: "",
+            eventFamily: "",
           }),
         ),
       ) > 0);
@@ -1093,7 +1131,7 @@ export function createApp(
 
   async function sessionPageResponse(
     url: URL,
-    kind: "calls" | "signals",
+    kind: SessionPageKind,
   ): Promise<Response> {
     const id = parseSessionIdentity(url);
     if (id instanceof Response) return id;
@@ -1130,6 +1168,8 @@ export function createApp(
         return await sessionPageResponse(url, "calls");
       if (url.pathname === "/api/session/signals")
         return await sessionPageResponse(url, "signals");
+      if (url.pathname === "/api/session/safety")
+        return await sessionPageResponse(url, "safety");
     } catch (error) {
       return json(
         { error: error instanceof Error ? error.message : "query failed" },

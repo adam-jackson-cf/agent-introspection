@@ -910,7 +910,7 @@ export interface PaginatedState {
 }
 
 export function buildSessionPageUrl(
-  kind: "calls" | "signals",
+  kind: "calls" | "signals" | "safety",
   args: {
     harness: string;
     session: string;
@@ -920,6 +920,7 @@ export function buildSessionPageUrl(
     beforeTs: string;
     outcome?: string;
     signalType?: string;
+    eventFamily?: string;
   },
 ): string {
   const query = new URLSearchParams({
@@ -928,13 +929,14 @@ export function buildSessionPageUrl(
     offset: String(args.offset),
     limit: String(SESSION_PAGE_SIZE),
   });
-  if (args.taskId) {
+  if (args.taskId && kind !== "safety") {
     query.set(kind === "calls" ? "task_id" : "turn_id", args.taskId);
   }
   if (args.afterTs) query.set("after_ts", args.afterTs);
   if (args.beforeTs) query.set("before_ts", args.beforeTs);
   if (args.outcome) query.set("outcome", args.outcome);
   if (args.signalType) query.set("signal_type", args.signalType);
+  if (args.eventFamily) query.set("event_family", args.eventFamily);
   return `/api/session/${kind}?${query.toString()}`;
 }
 

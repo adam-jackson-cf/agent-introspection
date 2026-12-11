@@ -451,4 +451,73 @@ describe("Session view Lab Notebook UX", () => {
     expect(unknownHarness).toContain("Claude Code");
     expect(unknownHarness).not.toContain("Query failed");
   });
+
+  test("Follow-up prompt labels apply >= 0.5 threshold to proactive_gap_next and render unavailable for missing scores", () => {
+    const thresholdSession: SessionResponse = {
+      ...RICH_SESSION,
+      data: {
+        ...RICH_SESSION.data,
+        tasks: [
+          {
+            ...RICH_SESSION.data["tasks"]![0]!,
+            task_id: "t-below",
+            corrected_next: 0,
+            friction_target_next: "",
+            correction_kind: "",
+            handoff_intent_next: "",
+            proactive_gap_next: 0.01,
+          },
+          {
+            ...RICH_SESSION.data["tasks"]![0]!,
+            task_id: "t-below-corrected",
+            corrected_next: 1,
+            friction_target_next: "tools",
+            correction_kind: "retry",
+            handoff_intent_next: "",
+            proactive_gap_next: 0.49,
+          },
+          {
+            ...RICH_SESSION.data["tasks"]![0]!,
+            task_id: "t-at-threshold",
+            corrected_next: 0,
+            friction_target_next: "",
+            correction_kind: "",
+            handoff_intent_next: "",
+            proactive_gap_next: 0.5,
+          },
+          {
+            ...RICH_SESSION.data["tasks"]![0]!,
+            task_id: "t-above",
+            corrected_next: 0,
+            friction_target_next: "",
+            correction_kind: "",
+            handoff_intent_next: "",
+            proactive_gap_next: 0.85,
+          },
+          {
+            ...RICH_SESSION.data["tasks"]![0]!,
+            task_id: "t-missing",
+            corrected_next: 1,
+            friction_target_next: "instructions",
+            correction_kind: "",
+            handoff_intent_next: "",
+            proactive_gap_next: null,
+          },
+        ],
+      },
+    };
+    const html = renderSession(thresholdSession, { initialTab: "signals" });
+    // Turn 1 (0.01 alone) should not appear as a proactive gap row.
+    expect(html).not.toContain("#1</td>");
+    // Turn 2 (0.49 with correction) renders No for proactive gap.
+    expect(html).toContain("#2</td>");
+    expect(html).toContain("<td>No</td>");
+    // Turn 3 (0.5) and Turn 4 (0.85) render Yes.
+    expect(html).toContain("#3</td>");
+    expect(html).toContain("#4</td>");
+    expect(html).toContain("<td>Yes</td>");
+    // Turn 5 (null score with correction) renders em-dash (unavailable).
+    expect(html).toContain("#5</td>");
+    expect(html).toContain("<td>—</td>");
+  });
 });

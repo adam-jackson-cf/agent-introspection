@@ -12,6 +12,7 @@ import {
   SAFETY_COLORS,
   type SafetyFamily,
 } from "./safety-helpers";
+import { SESSION_PAGE_SIZE } from "./session-helpers";
 
 type FamilyFilter = "all" | SafetyFamily;
 
@@ -118,26 +119,114 @@ const COLUMNS: Column[] = [
   },
 ];
 
+function safetyEmptyMessage(loading: boolean, totalSafety: number): string {
+  if (loading) return "Loading safety events…";
+  if (totalSafety === 0) {
+    return "No safety exposures, refusals, or sensitive accesses recorded in this session.";
+  }
+  return "No safety events match the active family or turn filter.";
+}
+
+function SafetyTruncationBanner({
+  shown,
+  scopeTotal,
+  selectedTurnLabel,
+  offset,
+  loading,
+  onOffsetChange,
+}: {
+  shown: number;
+  scopeTotal: number;
+  selectedTurnLabel: string | null;
+  offset: number;
+  loading: boolean;
+  onOffsetChange?: ((next: number) => void) | undefined;
+}) {
+  if (scopeTotal <= shown) return null;
+  const hasPrev = offset > 0 && onOffsetChange !== undefined;
+  const hasNext = offset + shown < scopeTotal && onOffsetChange !== undefined;
+  return (
+    <div className="ses-turn-scope-banner" role="note">
+      <span>
+        Showing {fmtCount(shown)} of {fmtCount(scopeTotal)}{" "}
+        {selectedTurnLabel
+          ? "turn safety events"
+          : "session safety events (balanced up to 100 per family)"}
+        . Use <code>agent-introspection diagnose session</code> for the full
+        history.
+      </span>
+      {(hasPrev || hasNext) && (
+        <div className="ses-page-controls">
+          <button
+            type="button"
+            className="ses-clear-btn"
+            disabled={!hasPrev || loading}
+            onClick={() =>
+              onOffsetChange?.(Math.max(0, offset - SESSION_PAGE_SIZE))
+            }
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            className="ses-clear-btn"
+            disabled={!hasNext || loading}
+            onClick={() => onOffsetChange?.(offset + SESSION_PAGE_SIZE)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SessionSafetyTab({
   safetyRows,
+  matchedTotal,
   totalSafety,
+  familyFilter,
+  onFamilyFilterChange,
+  offset = 0,
+  loading = false,
+  error = null,
+  onOffsetChange,
   selectedTurnLabel,
   onClearTurn,
 }: {
   safetyRows: Row[];
+  matchedTotal?: number | undefined;
   totalSafety: number;
+  familyFilter?: string | undefined;
+  onFamilyFilterChange?: ((next: string) => void) | undefined;
+  offset?: number | undefined;
+  loading?: boolean | undefined;
+  error?: string | null | undefined;
+  onOffsetChange?: ((next: number) => void) | undefined;
   selectedTurnLabel: string | null;
   onClearTurn: () => void;
 }) {
-  const [family, setFamily] = useState<FamilyFilter>("all");
+  const [localFamily, setLocalFamily] = useState<FamilyFilter>("all");
+  const isControlled = onFamilyFilterChange !== undefined;
+  const family: FamilyFilter = isControlled
+    ? ((familyFilter || "all") as FamilyFilter)
+    : localFamily;
+  const setFamily = (next: FamilyFilter) => {
+    if (isControlled) {
+      onFamilyFilterChange(next === "all" ? "" : next);
+    } else {
+      setLocalFamily(next);
+    }
+  };
   const counts = useMemo(() => summarizeSafetyRows(safetyRows), [safetyRows]);
   const filtered = useMemo(
     () =>
-      family === "all"
+      isControlled || family === "all"
         ? safetyRows
         : safetyRows.filter((row) => String(row["event_family"]) === family),
-    [safetyRows, family],
+    [isControlled, safetyRows, family],
   );
+  const scopeTotal = matchedTotal ?? totalSafety;
 
   return (
     <Section zone="breakdown" dataQ="TH-13" hideContributors>
@@ -207,22 +296,12 @@ export function SessionSafetyTab({
             ))}
           </div>
         </div>
-        {!selectedTurnLabel && totalSafety > safetyRows.length && (
-          <div className="ses-turn-scope-banner" role="note">
-            <span>
-              Showing {fmtCount(safetyRows.length)} of {fmtCount(totalSafety)}{" "}
-              session safety events (balanced up to 100 per family). Use{" "}
-              <code>agent-introspection diagnose session</code> for the full
-              history.
-            </span>
-          </div>
-        )}
         {selectedTurnLabel && (
           <div className="ses-turn-scope-banner">
             <span>
               Scoped to <strong>{selectedTurnLabel}</strong> (showing{" "}
-              {fmtCount(filtered.length)} of {fmtCount(totalSafety)} session
-              safety events)
+              {fmtCount(filtered.length)} of {fmtCount(scopeTotal)} matching
+              safety events; {fmtCount(totalSafety)} in session)
             </span>
             <button
               type="button"
@@ -233,14 +312,23 @@ export function SessionSafetyTab({
             </button>
           </div>
         )}
+        <SafetyTruncationBanner
+          shown={filtered.length}
+          scopeTotal={scopeTotal}
+          selectedTurnLabel={selectedTurnLabel}
+          offset={offset}
+          loading={loading}
+          onOffsetChange={onOffsetChange}
+        />
+        {error && (
+          <div className="ses-turn-scope-banner" role="alert">
+            <span>Unable to load safety events page: {error}</span>
+          </div>
+        )}
         <DataTable
           rows={filtered}
           columns={COLUMNS}
-          empty={
-            totalSafety === 0
-              ? "No safety exposures, refusals, or sensitive accesses recorded in this session."
-              : "No safety events match the active family or turn filter."
-          }
+          empty={safetyEmptyMessage(loading, totalSafety)}
         />
       </Panel>
     </Section>

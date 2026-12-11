@@ -574,4 +574,28 @@ describe("Pipeline & Coverage view rendering (Lab Notebook exemplar)", () => {
     expect(coverageHtml).toContain("pocket-tag pocket-tag-best");
     expect(coverageHtml).toContain("pocket-tag pocket-tag-worst");
   });
+
+  test("Pipeline trust summary reports sanitization check unavailable when sanitization fails or is missing", () => {
+    const failedHtml = renderWithCtx(
+      <Pipeline
+        data={{ ...sampleData, sanitization: [] }}
+        initialTab="health"
+      />,
+      {
+        errors: { sanitization: "ClickHouse timeout" },
+        datasetStatus: { sanitization: "error" },
+      },
+    );
+    expect(failedHtml).toContain("sanitization check unavailable");
+    expect(failedHtml).not.toContain("0 sanitization violations in window");
+
+    const missingHtml = renderWithCtx(
+      <Pipeline
+        data={{ ...sampleData, sanitization: [] }}
+        initialTab="health"
+      />,
+    );
+    expect(missingHtml).toContain("sanitization check unavailable");
+    expect(missingHtml).not.toContain("0 sanitization violations in window");
+  });
 });

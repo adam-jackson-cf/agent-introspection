@@ -3682,6 +3682,19 @@ const SESSION_SIGNALS_FILTER = `harness = {harness:String} AND session_id = {ses
     )
     AND ({signal_type:String} = '' OR signal = {signal_type:String})`;
 
+const SESSION_SAFETY_SELECT = `SELECT toString(ts) AS at, event_family, kind, surface,
+    toString(tool_name) AS tool_name,
+    if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
+    detail,
+    toString(snippet) AS snippet,
+    targets
+FROM ${SAFETY_EVENTS_TABLE}`;
+
+const SESSION_SAFETY_FILTER = `harness = {harness:String} AND session_id = {session:String}
+    AND ({after_ts:String} = '' OR substring(toString(ts), 1, 19) >= {after_ts:String})
+    AND ({before_ts:String} = '' OR substring(toString(ts), 1, 19) < {before_ts:String})
+    AND ({event_family:String} = '' OR event_family = {event_family:String})`;
+
 export const SESSION_CALLS_PAGE_QUERIES = {
   rows: `${SESSION_CALLS_SELECT} WHERE ${SESSION_CALLS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
   total: `SELECT count() AS total FROM ${TOOL_CALLS_TABLE} WHERE ${SESSION_CALLS_FILTER}`,
@@ -3690,6 +3703,11 @@ export const SESSION_CALLS_PAGE_QUERIES = {
 export const SESSION_SIGNALS_PAGE_QUERIES = {
   rows: `${SESSION_SIGNALS_SELECT} WHERE ${SESSION_SIGNALS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
   total: `SELECT count() AS total FROM ${USER_SIGNALS_TABLE} WHERE ${SESSION_SIGNALS_FILTER}`,
+} satisfies ViewQueries;
+
+export const SESSION_SAFETY_PAGE_QUERIES = {
+  rows: `${SESSION_SAFETY_SELECT} WHERE ${SESSION_SAFETY_FILTER} ORDER BY ts ASC LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
+  total: `SELECT count() AS total FROM ${SAFETY_EVENTS_TABLE} WHERE ${SESSION_SAFETY_FILTER}`,
 } satisfies ViewQueries;
 
 export const SESSION_QUERIES: ViewQueries = {
