@@ -271,10 +271,11 @@ _SQL_HOME_REDACTIONS: tuple[tuple[str, str], ...] = (
     (redact.SQL_HOME_WINDOWS_PATTERN, "~"),
     (redact.SQL_HOME_POSIX_PATTERN, r"~\1"),
 )
-# Core secret redactions for surviving attrs_string values (excludes the generic
-# 20+ char opaque-token ⟦...⟧ pass so structured IDs and model slugs stay intact).
+# Core secret redactions for surviving attrs_string values (includes prefixed
+# keys, JWTs, emails, PEM, URI/basic-auth, and KV secrets while excluding only
+# generic 20+ char opaque-token ⟦...⟧ scrubbing so IDs and model slugs stay intact).
 _SQL_ATTR_SECRET_REDACTIONS: tuple[tuple[str, str], ...] = (
-    *redact.SQL_DIAGNOSTIC_REDACTIONS[:9],
+    *redact.SQL_CORE_SECRET_REDACTIONS,
     (redact.SQL_HOME_WINDOWS_PATTERN, "~"),
     (r"(?:/private)?/(?:Users|home)/[^/\s;:,\"']+|/root($|[/\s;:,\"'])", r"~\1"),
 )

@@ -294,4 +294,30 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
       }
     }
   });
+
+  test("key/value 'is' separator parity: scrubs 'password is ...' in payloads and errors without mangling prose", () => {
+    const isCases = [
+      { text: "DB password is CanaryIsPass99", secret: "CanaryIsPass99" },
+      { text: 'api_key is "CanaryIsKey99"', secret: "CanaryIsKey99" },
+      { text: "secret is 'CanaryIsSecret99'", secret: "CanaryIsSecret99" },
+      { text: "access_token is CanaryIsToken99", secret: "CanaryIsToken99" },
+    ];
+    const sanitized = sanitizeResponsePayload({
+      rows: isCases.map((c) => ({ detail: c.text })),
+      prose: "local authentication is enabled for dev",
+    }) as { prose: string };
+    const wire = JSON.stringify(sanitized);
+    for (const c of isCases) {
+      expect(wire).not.toContain(c.secret);
+      expect(redactErrorText(`error: ${c.text}`)).not.toContain(c.secret);
+    }
+    expect(sanitized.prose).toBe("local authentication is enabled for dev");
+
+    expect(() =>
+      sanitizeResponsePayload(
+        { ok: true },
+        { serialize: () => '{"msg":"password is UnredactableIsPass99"}' },
+      ),
+    ).toThrow(EgressSanitizationError);
+  });
 });

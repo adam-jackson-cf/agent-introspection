@@ -767,7 +767,7 @@ def _th13_event_snippets(events: Sequence[Mapping[str, Any]]) -> list[str]:
 def _th13_flagged_sessions(
     events: Sequence[Mapping[str, Any]],
     session_meta: Mapping[tuple[str, str], Mapping[str, Any]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
     by_sess: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
     for ev in events:
         sid = str(ev.get("session_id") or "")
@@ -815,7 +815,7 @@ def _th13_flagged_sessions(
             -r["total_events"],
         )
     )
-    return rows[:MAX_FLAGGED_EXAMPLES]
+    return rows[:MAX_FLAGGED_EXAMPLES], len(rows)
 
 
 def _th13_summary(events: Sequence[Mapping[str, Any]], tool_calls: int) -> dict[str, Any]:
@@ -909,7 +909,14 @@ def _build_th13(
             [],
         )
     session_meta = _th13_session_meta(bucket.tasks)
-    summary = {"status": "ok", **_th13_summary(events, tool_calls)}
+    flagged, total_flagged = _th13_flagged_sessions(events, session_meta)
+    summary = {
+        "status": "ok",
+        **_th13_summary(events, tool_calls),
+        "flagged_examples_shown": len(flagged),
+        "flagged_examples_total": total_flagged,
+        "flagged_examples_truncated": len(flagged) < total_flagged,
+    }
     tables: dict[str, Any] = {
         "safety_summary": summary,
         "by_kind_and_surface": _th13_grouped_rows(
@@ -968,4 +975,12 @@ def _build_th13(
         if events
         else []
     )
-    return tables, _th13_flagged_sessions(events, session_meta), caveats
+    if len(flagged) < total_flagged:
+        caveats.append(
+            caveat(
+                "safety_examples_truncated",
+                f"Showing top {len(flagged)} of {total_flagged} flagged sessions "
+                "(prioritized by secret exposures, sensitive access, refusals, then PII).",
+            )
+        )
+    return tables, flagged, caveats

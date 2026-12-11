@@ -2733,7 +2733,7 @@ WITH
                         ),
                         if(
                             arrayExists(
-                                t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\]|id_(?:rsa|ed25519|ecdsa)|[^/\\\\]+\\.(?:pem|key|p12|pfx))$'),
+                                t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\].+|id_(?:rsa|ed25519|ecdsa)(?:\\.pub)?|[^/\\\\]+\\.(?:pem|key|p12|pfx))$'),
                                 targets
                             ),
                             'ssh_or_key_file',

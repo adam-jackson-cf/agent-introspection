@@ -721,3 +721,143 @@ def test_safety_query_failures_report_unavailable_instead_of_false_zero(
     assert len(unavail) == 1
     assert unavail[0]["severity"] == "warning"
     assert "ThemeErrSecret999" not in json.dumps(res)
+
+
+def test_attr_projection_redaction_scrubs_prefixed_keys_and_jwts_without_mangling_ids() -> None:
+    from agent_introspection import facts_schema
+
+    attr_rules = facts_schema._SQL_ATTR_SECRET_REDACTIONS
+    samples = (
+        ("sk-proj-AttrCanaryOpenAI123456", "AttrCanaryOpenAI123456"),
+        ("ghp_AttrCanaryGitHub12345678", "AttrCanaryGitHub12345678"),
+        (
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhdHRyMTIzNDU2In0.AttrJwtSignature12345678",
+            "AttrJwtSignature12345678",
+        ),
+        ("postgres://admin:AttrUriPass99@db.internal/app", "AttrUriPass99"),
+        ('curl -u "alice:first AttrBasicSuffix99" https://example.com', "AttrBasicSuffix99"),
+        ("notify alice.attr@example.com", "alice.attr@example.com"),
+    )
+    for raw, secret in samples:
+        out = raw
+        for pattern, repl in attr_rules:
+            out = re.sub(pattern, repl, out)
+        assert secret not in out, f"attr projection leaked {secret!r}: {out!r}"
+
+    for safe_id in (
+        "gemini-4-hydrogen-tiered-high",
+        "claude-haiku-4-5-20251001",
+        "550e8400-e29b-41d4-a716-446655440000",
+    ):
+        out = safe_id
+        for pattern, repl in attr_rules:
+            out = re.sub(pattern, repl, out)
+        assert out == safe_id
+
+
+def test_custom_ssh_key_path_is_retained_and_classified_as_ssh_or_key_file() -> None:
+    attrs = hooks.tool_call_attrs({
+        "tool_name": "Bash",
+        "tool_input": {"command": "cat ~/.ssh/deploy_identity"},
+    })
+    assert "~/.ssh/deploy_identity" in attrs["targets"]
+
+    views_sql = facts.view_file_statements("003_views.sql")[0]
+    match = re.search(
+        r"t -> match\(t,\s*'([^']+)'\),\s*targets\s*\),\s*'ssh_or_key_file'",
+        views_sql,
+        flags=re.DOTALL,
+    )
+    assert match is not None
+    pattern = match.group(1).replace("\\\\", "\\")
+    for path in (
+        "~/.ssh/deploy_identity",
+        "/Users/me/.ssh/prod/custom_key",
+        "id_ed25519",
+        "certs/server.pem",
+    ):
+        assert re.search(pattern, path) is not None, f"missed ssh_or_key_file target: {path}"
+
+
+def test_theme_th13_paginates_complete_safety_population_and_discloses_capped_examples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent_introspection.analysis import theme_queries
+
+    monkeypatch.setattr(theme_queries, "_SAFETY_EVENTS_PAGE_SIZE", 2)
+
+    def paged_run(sql: str) -> str:
+        if "safety_events_snapshot" in sql:
+            if "OFFSET 0" in sql:
+                return "\n".join([
+                    json.dumps({
+                        "ts": "2026-12-10 12:00:00",
+                        "harness": "codex_exec",
+                        "session_id": "s-pii-1",
+                        "event_family": "pii_exposure",
+                        "kind": "email",
+                        "surface": "prompt",
+                        "tool_name": "",
+                        "command_head": "",
+                        "detail": "prompt",
+                        "snippet": "[REDACTED]",
+                        "targets": [],
+                        "project_bucket": "acme-app",
+                        "bucket_class": "code_repo",
+                    }),
+                    json.dumps({
+                        "ts": "2026-12-10 11:00:00",
+                        "harness": "codex_exec",
+                        "session_id": "s-pii-2",
+                        "event_family": "pii_exposure",
+                        "kind": "email",
+                        "surface": "prompt",
+                        "tool_name": "",
+                        "command_head": "",
+                        "detail": "prompt",
+                        "snippet": "[REDACTED]",
+                        "targets": [],
+                        "project_bucket": "acme-app",
+                        "bucket_class": "code_repo",
+                    }),
+                ])
+            if "OFFSET 2" in sql:
+                return json.dumps({
+                    "ts": "2026-12-09 09:00:00",
+                    "harness": "codex_exec",
+                    "session_id": "s-secret-older",
+                    "event_family": "secret_exposure",
+                    "kind": "prefixed_key",
+                    "surface": "tool_output",
+                    "tool_name": "exec_command",
+                    "command_head": "curl",
+                    "detail": "tool_result",
+                    "snippet": "API_KEY=[REDACTED]",
+                    "targets": [".env"],
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                })
+            return ""
+        if "task_diagnostics_snapshot" in sql and "GROUP BY" not in sql:
+            return json.dumps({
+                "task_id": "t1",
+                "harness": "codex_exec",
+                "session_id": "s-secret-older",
+                "project_bucket": "acme-app",
+                "bucket_class": "code_repo",
+                "start_ts": "2026-12-09 09:00:00",
+                "tool_calls": 100,
+                "is_subagent": 0,
+            })
+        return ""
+
+    res = study.theme_packets(paged_run, bucket="acme-app", theme_ids=("TH-13",))
+    pkt = res["packets"]["acme-app"][0]
+    summary = pkt["deterministic_tables"]["safety_summary"]
+    assert summary["status"] == "ok"
+    assert summary["total_events"] == 3
+    assert summary["pii_exposures"] == 2
+    assert summary["secret_exposures"] == 1
+    assert summary["flagged_sessions"] == 3
+    assert summary["flagged_examples_truncated"] is False
+    assert pkt["flagged_examples"][0]["session_id"] == "s-secret-older"

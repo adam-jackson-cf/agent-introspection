@@ -442,7 +442,9 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         telemetry_audits=audits_by_bucket,
         error_clusters_by_bucket=clusters_by_bucket,
         safety_events_by_bucket=safety_events_by_bucket,
-        safety_telemetry_available=not safety_caveats,
+        safety_telemetry_available=not any(
+            c.get("code") == "safety_events_unavailable" for c in safety_caveats
+        ),
         probe_rows=probe_rows,
         rollups_by_bucket=rollups_by_bucket,
         window_rollups_by_bucket=window_rollups_by_bucket,
