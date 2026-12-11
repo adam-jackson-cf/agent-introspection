@@ -103,7 +103,14 @@ WITH
                 ''
             ),
             if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_jwt}), 'jwt', ''),
-            if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_kv_secret}), 'kv_secret', ''),
+            if(
+                scan_span_exposure AND arrayExists(
+                    tok -> NOT match(tok, {exposure_exclude_kv_secret}),
+                    extractAll(raw_exposure_text, {exposure_pattern_kv_secret})
+                ),
+                'kv_secret',
+                ''
+            ),
             if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_email}), 'email', ''),
             if(has_cred_attr, 'cred_attr', '')
         ]

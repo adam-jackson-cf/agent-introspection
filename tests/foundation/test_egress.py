@@ -371,6 +371,7 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         assert not re.search(r"\\[1-9]", pattern), f"non-RE2 backref in {kind}"
     for extra_pat in (
         redact.PREFIXED_KEY_EXCLUDE_PATTERN,
+        redact.KV_SECRET_EXCLUDE_PATTERN,
         redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN,
         redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN,
         redact.CLI_BASIC_AUTH_BOOL_FLAG_PATTERN,
@@ -387,6 +388,18 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         'password="REDACTED"',
         'password="placeholder"',
         'api_key="your_api_key"',
+        'api_key="your-api-key-here"',
+        'password="changeme123"',
+        'password="sample_token"',
+        'password="/path/to/key"',
+        'password="./certs/dev.pem"',
+        'password="../certs/dev.pem"',
+        'password="~/keys/id_rsa"',
+        "password=\"os.environ.get('PW')\"",
+        'password="process.env.DB_PASS"',
+        'password="settings.db_password"',
+        'password="config.api_key"',
+        'password="Optional[str]"',
         'token="Password"',
         "sk-example1234567890abcd",
         "ghp_dummy1234567890abcdef",
@@ -401,6 +414,18 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
     )
     for sample in safe_samples:
         assert redact.detect_exposure_kinds(sample) == (), f"unexpected match on {sample!r}"
+
+    # Quoted lowercase alphabetic passphrases MUST still be detected and cleanly redacted
+    quoted_alpha_secrets = (
+        'password = "correcthorsebattery"',
+        'api_key = "lowercasesecretkey"',
+        "secret = 'mysecretpassphrase'",
+        'password="REDACTED" and password="correcthorsebattery"',
+    )
+    for sample in quoted_alpha_secrets:
+        assert "kv_secret" in redact.detect_exposure_kinds(sample), f"missed kv_secret: {sample!r}"
+        snippet = redact.build_exposure_snippet(sample)
+        assert redact.detect_exposure_kinds(snippet) == (), f"snippet leaked kv_secret: {snippet!r}"
 
     # Genuine secrets alongside placeholders or localhost MUST still fire (fail-closed)
     assert "prefixed_key" in redact.detect_exposure_kinds(
