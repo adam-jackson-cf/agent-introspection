@@ -339,7 +339,16 @@ def diagnose_command(args: argparse.Namespace) -> dict[str, Any]:
             recent_days=args.recent_days,
             by_effort=args.by_effort,
         ),
-        "session": lambda: diagnose.session(run, harness=args.harness, session_id=args.session_id),
+        "session": lambda: diagnose.session(
+            run,
+            harness=args.harness,
+            session_id=args.session_id,
+            safety_page=diagnose.SafetyPage(
+                limit=args.safety_limit,
+                offset=args.safety_offset,
+                family=args.safety_family,
+            ),
+        ),
     }
     return handlers[args.diagnose_command]()
 
@@ -480,5 +489,23 @@ def add_diagnose_parser(commands: Any) -> None:
     )
     session_parser.add_argument("harness", help="harness name, e.g. claude-code")
     session_parser.add_argument("session_id", help="session identifier")
+    session_parser.add_argument(
+        "--safety-limit",
+        type=int,
+        default=100,
+        help="maximum safety events returned per page (full counts always computed)",
+    )
+    session_parser.add_argument(
+        "--safety-offset",
+        type=int,
+        default=0,
+        help="offset into the session's chronological safety events for pagination",
+    )
+    session_parser.add_argument(
+        "--safety-family",
+        choices=_SAFETY_FAMILY_CHOICES,
+        default="",
+        help="filter returned safety events to a single event_family",
+    )
 
     _add_v2_parsers(parser)
