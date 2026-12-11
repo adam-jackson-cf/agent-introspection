@@ -289,6 +289,8 @@ def _coerce_bucket(raw: BucketData | Mapping[str, Any]) -> BucketData:
             sidecar_judges=raw.get("sidecar_judges", ()),
             safety_events=raw.get("safety_events", ()),
             safety_daily_rows=raw.get("safety_daily_rows", ()),
+            safety_daily_available=raw.get("safety_daily_available", True) is not False,
+            safety_daily_caveats=raw.get("safety_daily_caveats", ()),
             telemetry_audit=raw.get("telemetry_audit", {}),
             daily_series=raw.get("daily_series", {}),
             rollup_rows=raw.get("rollup_rows", ()),
@@ -645,6 +647,17 @@ def build_theme_packet(
         baseline_days=baseline_days,
     )
     ae19_gate = _normalize_ae19_gate(ae19_raw, bucket.regime_markers)
+    if spec.theme_id == "TH-13" and not bucket.safety_daily_available:
+        ae19_gate = {
+            **ae19_gate,
+            "trend_state": "unavailable",
+            "priority_route": "hold_low_n",
+            "recent_rate": None,
+            "prior_rate": None,
+            "slope": None,
+            "rate_ratio": None,
+            "wilson_overlap": None,
+        }
     tables, flagged, theme_caveats = theme_builders.THEME_BUILDERS[theme_id](bucket)
     not_applicable = spec.requires_code_repo and _is_non_code_bucket(bucket)
     if not_applicable:
