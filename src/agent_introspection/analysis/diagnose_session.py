@@ -272,12 +272,63 @@ FORMAT JSONEachRow
     )
 
 
-def _session_safety_events(
+@dataclass(frozen=True)
+class SafetyPage:
+    """Pagination and optional family filter for session safety events."""
+
+    limit: int = 100
+    offset: int = 0
+    family: str = ""
+
+    def __post_init__(self) -> None:
+        if self.limit < 1:
+            raise ValueError("safety_limit must be >= 1")
+        if self.offset < 0:
+            raise ValueError("safety_offset must be >= 0")
+
+
+def _session_safety_summary(
     run: facts.SqlRunner,
     db: str,
     h_lit: str,
     s_lit: str,
 ) -> list[dict[str, Any]]:
+    try:
+        return _sql.query_rows(
+            run,
+            f"""
+SELECT
+    toString(event_family) AS event_family,
+    toString(kind) AS kind,
+    toUInt64(count()) AS n,
+    anyIf(
+        toString(project_bucket),
+        project_bucket != '' AND project_bucket != 'unattributed'
+    ) AS project_bucket,
+    anyIf(
+        toString(bucket_class),
+        project_bucket != '' AND project_bucket != 'unattributed'
+    ) AS bucket_class
+FROM {db}.safety_events_snapshot
+WHERE harness = {h_lit} AND session_id = {s_lit}
+GROUP BY event_family, kind
+ORDER BY event_family ASC, kind ASC
+FORMAT JSONEachRow
+""",
+        )
+    except (facts.FactsError, OSError, RuntimeError):
+        return []
+
+
+def _session_safety_events(
+    run: facts.SqlRunner,
+    db: str,
+    h_lit: str,
+    s_lit: str,
+    page: SafetyPage,
+) -> list[dict[str, Any]]:
+    family = page.family.strip()
+    family_clause = f" AND event_family = {facts.sql_string(family)}" if family else ""
     try:
         return _sql.query_rows(
             run,
@@ -295,9 +346,10 @@ SELECT
     toString(project_bucket) AS project_bucket,
     toString(bucket_class) AS bucket_class
 FROM {db}.safety_events_snapshot
-WHERE harness = {h_lit} AND session_id = {s_lit}
-ORDER BY ts ASC
-LIMIT 200
+WHERE harness = {h_lit} AND session_id = {s_lit}{family_clause}
+ORDER BY ts ASC, event_family ASC, kind ASC
+LIMIT {int(page.limit)}
+OFFSET {int(page.offset)}
 FORMAT JSONEachRow
 """,
         )
@@ -314,9 +366,10 @@ def _coerce_targets(raw: Any) -> list[str]:
 def _session_bucket_attribution(
     task_rows: Sequence[Mapping[str, Any]],
     safety_rows: Sequence[Mapping[str, Any]],
+    summary_rows: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[str, str]:
     fallback: tuple[str, str] | None = None
-    for rows in (task_rows, safety_rows):
+    for rows in (task_rows, safety_rows, summary_rows):
         for row in rows:
             pb = str(row.get("project_bucket") or "").strip()
             bc = str(row.get("bucket_class") or "").strip()
@@ -327,27 +380,51 @@ def _session_bucket_attribution(
     return fallback or ("", "")
 
 
-def _summarize_session_safety(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    by_family = Counter(str(r.get("event_family") or "") for r in rows)
-    by_kind = Counter(str(r.get("kind") or "") for r in rows)
+def _summarize_session_safety(
+    summary_rows: Sequence[Mapping[str, Any]],
+    event_rows: Sequence[Mapping[str, Any]],
+    *,
+    limit: int = 100,
+    offset: int = 0,
+    family: str = "",
+) -> dict[str, Any]:
+    by_family: Counter[str] = Counter()
+    by_kind: Counter[str] = Counter()
+    source_rows = summary_rows if summary_rows else event_rows
+    for row in source_rows:
+        count = int(row["n"]) if row.get("n") is not None else 1
+        by_family[str(row.get("event_family") or "")] += count
+        by_kind[str(row.get("kind") or "")] += count
+    total_events = sum(by_family.values())
+    matched_events = by_family.get(family, 0) if family else total_events
+    events = [
+        {
+            "ts": str(r.get("ts") or ""),
+            "event_family": str(r.get("event_family") or ""),
+            "kind": str(r.get("kind") or ""),
+            "surface": str(r.get("surface") or ""),
+            "tool_name": str(r.get("tool_name") or ""),
+            "command_head": str(r.get("command_head") or ""),
+            "detail": str(r.get("detail") or ""),
+            "snippet": str(r.get("snippet") or ""),
+            "targets": _coerce_targets(r.get("targets")),
+        }
+        for r in event_rows[:limit]
+    ]
+    shown_events = len(events)
+    truncated = (offset + shown_events) < matched_events
     return {
-        "total_events": len(rows),
+        "total_events": total_events,
+        "matched_events": matched_events,
+        "shown_events": shown_events,
+        "limit": limit,
+        "offset": offset,
+        "truncated": truncated,
+        "next_offset": (offset + shown_events) if truncated else None,
+        "family_filter": family,
         "by_family": dict(sorted(by_family.items())),
         "by_kind": dict(sorted(by_kind.items())),
-        "events": [
-            {
-                "ts": str(r.get("ts") or ""),
-                "event_family": str(r.get("event_family") or ""),
-                "kind": str(r.get("kind") or ""),
-                "surface": str(r.get("surface") or ""),
-                "tool_name": str(r.get("tool_name") or ""),
-                "command_head": str(r.get("command_head") or ""),
-                "detail": str(r.get("detail") or ""),
-                "snippet": str(r.get("snippet") or ""),
-                "targets": _coerce_targets(r.get("targets")),
-            }
-            for r in rows[:100]
-        ],
+        "events": events,
     }
 
 
@@ -398,17 +475,39 @@ def _session_task_entry(
     }
 
 
+def _load_session_safety(
+    run: facts.SqlRunner,
+    scope: tuple[str, str, str],
+    page: SafetyPage,
+    task_rows: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], tuple[str, str]]:
+    db, h_lit, s_lit = scope
+    summary_rows = _session_safety_summary(run, db, h_lit, s_lit)
+    event_rows = _session_safety_events(run, db, h_lit, s_lit, page)
+    summary = _summarize_session_safety(
+        summary_rows,
+        event_rows,
+        limit=page.limit,
+        offset=page.offset,
+        family=page.family.strip(),
+    )
+    bucket_info = _session_bucket_attribution(task_rows, event_rows, summary_rows)
+    return summary, bucket_info
+
+
 def session(
     run: facts.SqlRunner,
     *,
     harness: str,
     session_id: str,
     database: str = facts.DATABASE,
+    safety_page: SafetyPage | None = None,
 ) -> dict[str, Any]:
     """Annotated per-task Facts v2 trajectory and compressed phase summary for one session."""
     db = _sql.validate_db(database)
     if not harness.strip() or not session_id.strip():
         raise ValueError("harness and session_id must be non-empty")
+    page = safety_page if safety_page is not None else SafetyPage()
     h_lit = facts.sql_string(harness)
     s_lit = facts.sql_string(session_id)
 
@@ -452,7 +551,7 @@ FORMAT JSONEachRow
 """,
     )
     call_rows = _session_tool_calls(run, db, h_lit, s_lit, task_rows)
-    safety_rows = _session_safety_events(run, db, h_lit, s_lit)
+    safety_summary, bucket_info = _load_session_safety(run, (db, h_lit, s_lit), page, task_rows)
     calls_by_task, unassigned_calls = _attribute_session_calls(task_rows, call_rows)
     annotated = [
         _session_task_entry(task, calls_by_task.get(str(task["task_id"]), [])) for task in task_rows
@@ -465,7 +564,6 @@ FORMAT JSONEachRow
     unassigned_errors = [
         _tool_error_entry(c) for c in unassigned_calls if str(c.get("outcome")) == "failed"
     ]
-    bucket_info = _session_bucket_attribution(task_rows, safety_rows)
     return {
         "harness": harness,
         "session_id": session_id,
@@ -492,9 +590,9 @@ FORMAT JSONEachRow
             "unassigned_tool_calls": len(unassigned_calls),
             "unassigned_tool_errors": len(unassigned_errors),
             "policy_blocked_calls": sum(len(t["policy_blocked_calls"]) for t in annotated),
-            "safety_events": len(safety_rows),
+            "safety_events": safety_summary["total_events"],
         },
-        "safety_events": _summarize_session_safety(safety_rows),
+        "safety_events": safety_summary,
         "tasks": annotated,
         "unassigned_tool_calls": {
             "count": len(unassigned_calls),

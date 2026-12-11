@@ -175,4 +175,82 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
     expect(cleaned).not.toContain("alice@example.com");
     expect(cleaned).not.toContain("/Users/alice");
   });
+
+  test("credential-flag parity: scrubs quoted, unquoted, short -p/-a, attached, and argv secrets in payloads and errors", () => {
+    const flagCases: readonly {
+      label: string;
+      text: string;
+      secret: string;
+    }[] = [
+      {
+        label: "docker long quoted",
+        text: 'docker login --username alice --password "CanaryDockerPass99" registry.local',
+        secret: "CanaryDockerPass99",
+      },
+      {
+        label: "docker long single-quoted",
+        text: "docker login --password 'CanarySinglePass99'",
+        secret: "CanarySinglePass99",
+      },
+      {
+        label: "docker short -p",
+        text: 'docker login -u alice -p "CanaryShortPass99"',
+        secret: "CanaryShortPass99",
+      },
+      {
+        label: "mysql attached -p",
+        text: "mysql -u root -pCanaryMysqlAttached99 appdb",
+        secret: "CanaryMysqlAttached99",
+      },
+      {
+        label: "redis-cli -a",
+        text: "redis-cli -h 127.0.0.1 -a CanaryRedisPass99 ping",
+        secret: "CanaryRedisPass99",
+      },
+      {
+        label: "api token flag",
+        text: "gh-helper --api-token CanaryFlagToken99 list",
+        secret: "CanaryFlagToken99",
+      },
+      {
+        label: "argv plain quotes",
+        text: '["docker", "login", "--password", "CanaryArgvPass99"]',
+        secret: "CanaryArgvPass99",
+      },
+      {
+        label: "argv escaped quotes",
+        text: '[\\"docker\\", \\"login\\", \\"--password\\", \\"CanaryEscapedArgv99\\"]',
+        secret: "CanaryEscapedArgv99",
+      },
+      {
+        label: "argv short -p",
+        text: '["docker", "login", "-u", "alice", "-p", "CanaryArgvShort99"]',
+        secret: "CanaryArgvShort99",
+      },
+    ];
+
+    const payload = sanitizeResponsePayload({
+      rows: flagCases.map((c) => ({ detail: c.text })),
+      argv: ["docker", "login", "--password", "CanaryJsonArrayPass99"],
+      safe: "docker login --username alice --password-stdin registry.local",
+    }) as { safe: string };
+    const wire = JSON.stringify(payload);
+    for (const c of flagCases) {
+      expect(wire).not.toContain(c.secret);
+      const errOut = redactErrorText(`failed running ${c.text}`);
+      expect(errOut).not.toContain(c.secret);
+    }
+    expect(wire).not.toContain("CanaryJsonArrayPass99");
+    expect(payload.safe).toContain("--password-stdin");
+
+    expect(() =>
+      sanitizeResponsePayload(
+        { ok: true },
+        {
+          serialize: () =>
+            '{"cmd":"docker login --password \\"UnredactableFlagPass99\\""}',
+        },
+      ),
+    ).toThrow(EgressSanitizationError);
+  });
 });

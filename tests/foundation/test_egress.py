@@ -485,3 +485,157 @@ def test_clickhouse_rbac_helpers_and_snapshot_migrations() -> None:
     assert len(migs) == 4
     assert all("ADD COLUMN IF NOT EXISTS" in s for s in migs)
     assert diagnose.session is not None
+
+
+def test_diagnose_session_safety_summary_unbounded_and_paginated(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    cfg = config_file(tmp_path)
+    captured_sql: list[str] = []
+
+    def fake_run(sql: str) -> str:
+        captured_sql.append(sql)
+        if "safety_events_snapshot" in sql and "GROUP BY event_family, kind" in sql:
+            return "\n".join([
+                json.dumps({
+                    "event_family": "pii_exposure",
+                    "kind": "email",
+                    "n": 200,
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                }),
+                json.dumps({
+                    "event_family": "secret_exposure",
+                    "kind": "prefixed_key",
+                    "n": 2,
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                }),
+            ])
+        if "safety_events_snapshot" in sql:
+            if "event_family = 'secret_exposure'" in sql or "OFFSET 200" in sql:
+                return "\n".join([
+                    json.dumps({
+                        "ts": "2026-12-09 12:00:00",
+                        "event_family": "secret_exposure",
+                        "kind": "prefixed_key",
+                        "surface": "tool_output",
+                        "tool_name": "exec_command",
+                        "command_head": "curl",
+                        "detail": "codex.tool_result",
+                        "snippet": "API_KEY=[REDACTED]",
+                        "targets": [".env"],
+                        "project_bucket": "acme-app",
+                        "bucket_class": "code_repo",
+                    }),
+                    json.dumps({
+                        "ts": "2026-12-09 12:01:00",
+                        "event_family": "secret_exposure",
+                        "kind": "prefixed_key",
+                        "surface": "tool_output",
+                        "tool_name": "exec_command",
+                        "command_head": "curl",
+                        "detail": "codex.tool_result",
+                        "snippet": "TOKEN=[REDACTED]",
+                        "targets": [".env"],
+                        "project_bucket": "acme-app",
+                        "bucket_class": "code_repo",
+                    }),
+                ])
+            return "\n".join(
+                json.dumps({
+                    "ts": f"2026-12-09 10:{i // 60:02d}:{i % 60:02d}",
+                    "event_family": "pii_exposure",
+                    "kind": "email",
+                    "surface": "prompt",
+                    "tool_name": "",
+                    "command_head": "",
+                    "detail": "user_prompt",
+                    "snippet": "[REDACTED]",
+                    "targets": [],
+                    "project_bucket": "acme-app",
+                    "bucket_class": "code_repo",
+                })
+                for i in range(100)
+            )
+        return ""
+
+    # Page 1: 200 early PII + 2 later secrets -> summary sees all 202 and flags truncation.
+    code = main(
+        ["--config", str(cfg), "diagnose", "session", "codex_exec", "sess-many-1"],
+        machine=clickhouse_machine(fake_run),
+    )
+    assert code == 0
+    page1 = json.loads(capsys.readouterr().out)
+    assert page1["summary"]["safety_events"] == 202
+    se1 = page1["safety_events"]
+    assert se1["total_events"] == 202
+    assert se1["matched_events"] == 202
+    assert se1["shown_events"] == 100
+    assert se1["truncated"] is True
+    assert se1["next_offset"] == 100
+    assert se1["by_family"] == {"pii_exposure": 200, "secret_exposure": 2}
+    assert se1["by_kind"] == {"email": 200, "prefixed_key": 2}
+    summary_sql = next(q for q in captured_sql if "safety_events_snapshot" in q and "GROUP BY" in q)
+    assert "LIMIT" not in summary_sql
+
+    # Page 3 (offset 200) or --safety-family secret_exposure retrieves the 2 later secrets.
+    code = main(
+        [
+            "--config",
+            str(cfg),
+            "diagnose",
+            "session",
+            "codex_exec",
+            "sess-many-1",
+            "--safety-offset",
+            "200",
+            "--safety-limit",
+            "50",
+        ],
+        machine=clickhouse_machine(fake_run),
+    )
+    assert code == 0
+    page3 = json.loads(capsys.readouterr().out)
+    se3 = page3["safety_events"]
+    assert se3["total_events"] == 202
+    assert se3["shown_events"] == 2
+    assert se3["truncated"] is False
+    assert se3["next_offset"] is None
+    assert [e["event_family"] for e in se3["events"]] == ["secret_exposure", "secret_exposure"]
+
+    code = main(
+        [
+            "--config",
+            str(cfg),
+            "diagnose",
+            "session",
+            "codex_exec",
+            "sess-many-1",
+            "--safety-family",
+            "secret_exposure",
+        ],
+        machine=clickhouse_machine(fake_run),
+    )
+    assert code == 0
+    filtered = json.loads(capsys.readouterr().out)
+    sef = filtered["safety_events"]
+    assert sef["total_events"] == 202
+    assert sef["matched_events"] == 2
+    assert sef["shown_events"] == 2
+    assert sef["truncated"] is False
+    assert sef["family_filter"] == "secret_exposure"
+
+
+def test_egress_scrubs_credential_flags_consistently_with_dashboard() -> None:
+    samples = (
+        ('docker login --password "CanaryDockerPass99"', "CanaryDockerPass99"),
+        ('docker login -u alice -p "CanaryShortPass99"', "CanaryShortPass99"),
+        ("mysql -u root -pCanaryMysqlAttached99 appdb", "CanaryMysqlAttached99"),
+        ('["docker", "login", "--password", "CanaryArgvPass99"]', "CanaryArgvPass99"),
+    )
+    sanitized, _audit = egress.sanitize_payload({"details": [s for s, _ in samples]})
+    wire = json.dumps(sanitized)
+    for _, secret in samples:
+        assert secret not in wire

@@ -1589,7 +1589,6 @@ FROM ${TOOL_CALLS_TABLE}
 WHERE ${inBucketWindow("ts")} AND gate_bypass = 1
     AND tool_family = 'shell'
     AND trimBoth(concat(command_head, ' ', command_sub)) != ''
-    AND command_head NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd')
 ORDER BY ts DESC
 LIMIT 25`,
     policy_denials: `SELECT harness, tool, project_bucket, bucket_class,

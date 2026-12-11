@@ -19,7 +19,10 @@ from agent_introspection.analysis.diagnose_filters import (
     _tool_where,
     _validate_bucket_class,
 )
-from agent_introspection.analysis.diagnose_session import session as session
+from agent_introspection.analysis.diagnose_session import (
+    SafetyPage as SafetyPage,
+    session as session,
+)
 
 _TREND_STATE_ORDER: dict[str, int] = {
     "worsening_emerging": 0,

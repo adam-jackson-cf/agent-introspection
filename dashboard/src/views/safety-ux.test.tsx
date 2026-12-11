@@ -463,4 +463,11 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain("Showing 1 of 250");
     expect(html).toContain("balanced up to 100 per family");
   });
+
+  test("Verification bypass_calls trusts segment-aware gate_bypass without excluding benign leading command_heads", () => {
+    const bypassSql = VIEW_QUERIES.verification["bypass_calls"];
+    expect(bypassSql).toContain("gate_bypass = 1");
+    expect(bypassSql).toContain("tool_family = 'shell'");
+    expect(bypassSql).not.toContain("command_head NOT IN");
+  });
 });

@@ -135,6 +135,106 @@ const URI_PASSWORD_REDACT_RE =
   /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]*:)[^\s/?#@]+(@)/g;
 const CLI_BASIC_REDACT_RE =
   /((?:^|[\s"'&;|])(?:-[uU](?:[\s=]+["']?|["'])|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR][\s=]+["']?)[^\s:"'&;|]*:)[^\s"'&;|]+/g;
+const CRED_KEYWORD =
+  "(?:password|passwd|secret|token|credential|api[_-]?key|access[_-]?key|" +
+  "private[_-]?key|authorization|oauth|(?<![A-Za-z0-9])(?:pwd|auth)(?![A-Za-z0-9]))";
+const CRED_VALUE =
+  '(?:\\\\"(?:\\\\\\\\(?:\\\\"|\\\\\\\\|.)|[^"\\\\]|\\\\(?!"))*(?:\\\\"|\\\\?$)|' +
+  "\\\\'(?:\\\\\\\\(?:\\\\'|\\\\\\\\|.)|[^'\\\\]|\\\\(?!'))*(?:\\\\'|\\\\?$)|" +
+  '(?:"[^"\\\\]*(?:\\\\.[^"\\\\]*)*(?:"|\\\\?$)|' +
+  "'[^'\\\\]*(?:\\\\.[^'\\\\]*)*(?:'|\\\\?$)|" +
+  "\\\\.[^\\s\"'\\\\]*|" +
+  "[^\\s\"'\\\\]+(?<![.,;)\"'}]))+)";
+const FLAG_SECRET_REDACT_RE = new RegExp(
+  `((?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?<![-_]stdin)\\s+)${CRED_VALUE}`,
+  "gi",
+);
+const SHELL_LOGIN_CI =
+  "(?:[dD][oO][cC][kK][eE][rR]|[pP][oO][dD][mM][aA][nN])(?:\\s+[^\\s;|&]+)*?\\s+[lL][oO][gG][iI][nN]";
+const SHORT_PASS_FLAG_REDACT_RE = new RegExp(
+  `((?<![A-Za-z0-9_.-])(?:${SHELL_LOGIN_CI}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB]|[rR][eE][dD][iI][sS]-[cC][lL][iI])\\b[^\\n;|&]*?\\s+(?:-p|-a)(?:\\s+|=))${CRED_VALUE}`,
+  "g",
+);
+const ATTACHED_PASS_REDACT_RE = new RegExp(
+  `((?<![A-Za-z0-9_.-])(?:${SHELL_LOGIN_CI}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB])\\b[^\\n;|&]*?\\s-p)(?=[^\\s=])${CRED_VALUE}`,
+  "g",
+);
+const ARGV_PLAIN_VALUE =
+  "(?:\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*(?:\"|\\\\?$)|'[^'\\\\]*(?:\\\\.[^'\\\\]*)*(?:'|\\\\?$))";
+const ARGV_PLAIN_ELEMENT =
+  "b?(?:\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|'[^'\\\\]*(?:\\\\.[^'\\\\]*)*')";
+const ARGV_ESCAPED_BODY = '(?:\\\\\\\\(?:\\\\"|\\\\\\\\|.)|[^"\\\\]|\\\\(?!"))';
+const ARGV_ESCAPED_VALUE = `\\\\"${ARGV_ESCAPED_BODY}*(?:\\\\"|\\\\?$)`;
+const ARGV_ESCAPED_ELEMENT = `b?\\\\"${ARGV_ESCAPED_BODY}*\\\\"`;
+
+function buildArgvSecretRes(
+  quote: string,
+  value: string,
+  element: string,
+  attached: string,
+): RegExp[] {
+  const elemOrRedacted = `(?:${element}|\\[REDACTED\\])`;
+  const pathPrefix = `b?${quote}(?:[^"'\\s,\\]]*/)?`;
+  const argsBeforeFlag = `${quote}(?:\\s*,\\s*${elemOrRedacted})*?\\s*,\\s*`;
+  const login =
+    `(?:[dD][oO][cC][kK][eE][rR]|[pP][oO][dD][mM][aA][nN])${quote}` +
+    `(?:\\s*,\\s*${elemOrRedacted})*?\\s*,\\s*b?${quote}[lL][oO][gG][iI][nN]`;
+  return [
+    new RegExp(
+      `(b?${quote}--?[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?<![-_]stdin)${quote}\\s*,\\s*b?)${value}`,
+      "gi",
+    ),
+    new RegExp(
+      `(${pathPrefix}(?:${login}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB]|[rR][eE][dD][iI][sS]-[cC][lL][iI])${argsBeforeFlag}b?${quote}(?:-p|-a)${quote}\\s*,\\s*b?)${value}`,
+      "g",
+    ),
+    new RegExp(
+      `(${pathPrefix}(?:${login}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB])${argsBeforeFlag}${attached}`,
+      "g",
+    ),
+  ];
+}
+
+const ARGV_SECRET_REDACT_RES: readonly RegExp[] = [
+  ...buildArgvSecretRes(
+    "[\"']",
+    ARGV_PLAIN_VALUE,
+    ARGV_PLAIN_ELEMENT,
+    "b?([\"'])-p)(?!\\2)(?:\\\\.|(?!\\2)[^\\\\])+",
+  ),
+  ...buildArgvSecretRes(
+    '\\\\"',
+    ARGV_ESCAPED_VALUE,
+    ARGV_ESCAPED_ELEMENT,
+    `b?\\\\"-p)(?!\\\\")${ARGV_ESCAPED_BODY}+`,
+  ),
+];
+
+const UNREDACTED_PREFIX = "(?!\\\\?[\"']?\\[REDACTED(?:_EGRESS)?\\])";
+const CREDENTIAL_FLAG_DETECT_RES: readonly RegExp[] = [
+  new RegExp(
+    `(?<![A-Za-z0-9_.-])--?[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?<![-_]stdin)\\s+${UNREDACTED_PREFIX}${CRED_VALUE}`,
+    "i",
+  ),
+  new RegExp(
+    `(?<![A-Za-z0-9_.-])(?:${SHELL_LOGIN_CI}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB]|[rR][eE][dD][iI][sS]-[cC][lL][iI])\\b[^\\n;|&]*?\\s+(?:-p|-a)(?:\\s+|=)${UNREDACTED_PREFIX}${CRED_VALUE}`,
+  ),
+  new RegExp(
+    `(?<![A-Za-z0-9_.-])(?:${SHELL_LOGIN_CI}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB])\\b[^\\n;|&]*?\\s-p(?!\\[REDACTED)${CRED_VALUE}`,
+  ),
+  new RegExp(
+    `b?(?:["']|\\\\")--?[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?<![-_]stdin)(?:["']|\\\\")\\s*,\\s*b?${UNREDACTED_PREFIX}(?:${ARGV_PLAIN_VALUE}|${ARGV_ESCAPED_VALUE})`,
+    "i",
+  ),
+  new RegExp(
+    `(?:["']|\\\\")(?:${SHELL_LOGIN_CI}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB]|[rR][eE][dD][iI][sS]-[cC][lL][iI])(?:["']|\\\\")[^\\]]*,\\s*(?:["']|\\\\")(?:-p|-a)(?:["']|\\\\")\\s*,\\s*${UNREDACTED_PREFIX}(?:${ARGV_PLAIN_VALUE}|${ARGV_ESCAPED_VALUE})`,
+  ),
+];
+const CREDENTIAL_FLAG_ARG_RE = new RegExp(
+  `^--?[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?<![-_]stdin)$`,
+  "i",
+);
+
 const KV_SECRET_REDACT_RE =
   /((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\w*["']?\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;"']+)/gi;
 const BEARER_REDACT_RE = /(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
@@ -175,9 +275,15 @@ export function detectExposureKinds(text: string): string[] {
 
 function secretKinds(text: string, includeEmails: boolean): string[] {
   const kinds = detectExposureKinds(text);
-  return includeEmails
+  const filtered = includeEmails
     ? kinds
     : kinds.filter((kind) => SECRET_EXPOSURE_KINDS.has(kind));
+  if (CREDENTIAL_FLAG_DETECT_RES.some((pattern) => pattern.test(text))) {
+    if (!filtered.includes("cli_credential_flag")) {
+      filtered.push("cli_credential_flag");
+    }
+  }
+  return filtered;
 }
 
 export function redactCoreSecrets(text: string, includeEmails = false): string {
@@ -185,6 +291,12 @@ export function redactCoreSecrets(text: string, includeEmails = false): string {
   out = out.replace(URI_PASSWORD_REDACT_RE, "$1[REDACTED]$2");
   out = out.replace(CLI_BASIC_REDACT_RE, "$1[REDACTED]");
   out = out.replace(KV_SECRET_REDACT_RE, "$1[REDACTED]");
+  out = out.replace(FLAG_SECRET_REDACT_RE, "$1[REDACTED]");
+  out = out.replace(SHORT_PASS_FLAG_REDACT_RE, "$1[REDACTED]");
+  out = out.replace(ATTACHED_PASS_REDACT_RE, "$1[REDACTED]");
+  for (const argvRe of ARGV_SECRET_REDACT_RES) {
+    out = out.replace(argvRe, "$1[REDACTED]");
+  }
   out = out.replace(BEARER_REDACT_RE, "$1[REDACTED]");
   out = out.replace(SPACED_SECRET_REDACT_RE, "$1[REDACTED]");
   out = out.replace(PREFIXED_REDACT_RE, "[REDACTED]");
@@ -268,9 +380,18 @@ function aggressiveScrub(
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) =>
-      aggressiveScrub(item, key, includeEmails, counter),
-    );
+    return value.map((item, idx) => {
+      const prev = idx > 0 ? value[idx - 1] : null;
+      if (
+        typeof item === "string" &&
+        typeof prev === "string" &&
+        (CREDENTIAL_FLAG_ARG_RE.test(prev) || prev === "-p" || prev === "-a")
+      ) {
+        counter.count += 1;
+        return REDACTED_EGRESS;
+      }
+      return aggressiveScrub(item, key, includeEmails, counter);
+    });
   }
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
