@@ -201,9 +201,9 @@ _HOME_WINDOWS_RE = re.compile(
     r"/Users/(?:[^\\/\r\n;:\")]+(?=/)|[^\\/\s;:\")]+(?<![',])))"
 )
 
-# ClickHouse-RE2-compatible diagnostic redactions shared between hooks.py and
-# facts_sql/{select_logs,select_spans}.sql (verified by tests/facts/test_facts_projections.py).
-SQL_DIAGNOSTIC_REDACTIONS: tuple[tuple[str, str], ...] = (
+# ClickHouse-RE2-compatible core secret redactions (excludes generic opaque-token
+# `⟦...⟧` scrubbing so structured IDs and model slugs in surviving attrs stay intact).
+SQL_CORE_SECRET_REDACTIONS: tuple[tuple[str, str], ...] = (
     (r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[REDACTED]"),
     (r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/@:]*:)[^\s/?#@]+(@)", r"\1[REDACTED]\2"),
     (
@@ -243,10 +243,18 @@ SQL_DIAGNOSTIC_REDACTIONS: tuple[tuple[str, str], ...] = (
     ),
     (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b", "[REDACTED]"),
     (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[REDACTED]"),
+)
+SQL_OPAQUE_TOKEN_REDACTIONS: tuple[tuple[str, str], ...] = (
     (r"\b([A-Za-z0-9_-]{20,})\b", r"⟦\1⟧"),
     (r"⟦([A-Za-z_-]*)⟧", r"\1"),
     (r"⟦([0-9_-]*)⟧", r"\1"),
     (r"⟦[^⟧]*⟧", "[REDACTED]"),
+)
+# ClickHouse-RE2-compatible diagnostic redactions shared between hooks.py and
+# facts_sql/{select_logs,select_spans}.sql (verified by tests/facts/test_facts_projections.py).
+SQL_DIAGNOSTIC_REDACTIONS: tuple[tuple[str, str], ...] = (
+    *SQL_CORE_SECRET_REDACTIONS,
+    *SQL_OPAQUE_TOKEN_REDACTIONS,
 )
 SQL_HOME_WINDOWS_PATTERN = r"""(?i)[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)[^\\/\s;:,"']+"""
 SQL_HOME_POSIX_PATTERN = r"(?:/private)?/(?:Users|home)/[^/ ]+|/root($|[/ ])"

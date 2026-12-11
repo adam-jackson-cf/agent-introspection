@@ -255,14 +255,20 @@ const CREDENTIAL_FLAG_DETECT_RES: readonly RegExp[] = [
   new RegExp(
     `(?:["']|\\\\")(?:${SHELL_LOGIN_CI}|[mM][yY][sS][qQ][lL]|[mM][aA][rR][iI][aA][dD][bB]|[rR][eE][dD][iI][sS]-[cC][lL][iI])(?:["']|\\\\")[^\\]]*,\\s*(?:["']|\\\\")(?:-p|-a)(?:["']|\\\\")\\s*,\\s*${UNREDACTED_PREFIX}(?:${ARGV_PLAIN_VALUE}|${ARGV_ESCAPED_VALUE})`,
   ),
+  new RegExp(
+    `(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\\\?["'])?\\s*(?:[=:]|\\bis\\b))[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?:\\\\?["'])?\\s+is\\s+${UNREDACTED_PREFIX}${CRED_VALUE}`,
+    "i",
+  ),
 ];
 const CREDENTIAL_FLAG_ARG_RE = new RegExp(
   `^--?[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?<![-_]stdin)$`,
   "i",
 );
 
-const KV_SECRET_REDACT_RE =
-  /((?:token|password|passwd|secret|credential|auth|private[_-]?key|api[_-]?key|authorization)\w*["']?\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;"']+)/gi;
+const KV_SECRET_REDACT_RE = new RegExp(
+  `((?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\\\?["'])?\\s*[=:])[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?:\\\\?["'])?\\s*(?:[=:]|\\bis\\b)\\s*)(?:(?:Bearer|Basic)\\s+)?${CRED_VALUE}`,
+  "gi",
+);
 const BEARER_REDACT_RE = /(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const SPACED_SECRET_REDACT_RE =
   /(\b(?:api key|access token|private key|secret|password|credential)\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)/gi;

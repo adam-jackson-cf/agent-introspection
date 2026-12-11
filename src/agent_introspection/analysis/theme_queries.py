@@ -339,7 +339,17 @@ def _theme_error_clusters(
     return clustered
 
 
-def _theme_safety_events_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
+_SAFETY_EVENTS_PAGE_SIZE = 50_000
+_SAFETY_EVENTS_MAX_PAGES = 20
+
+
+def _theme_safety_events_sql(
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    *,
+    limit: int = _SAFETY_EVENTS_PAGE_SIZE,
+    offset: int = 0,
+) -> str:
     clauses = [*_time_clauses(spec, "s.ts"), _harness_clause(spec, "s.")]
     if bucket:
         clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
@@ -371,8 +381,9 @@ SELECT
     if(s.bucket_class != '', toString(s.bucket_class), 'unattributed') AS bucket_class
 FROM {spec.database}.safety_events_snapshot AS s
 WHERE {where}
-ORDER BY s.ts DESC
-LIMIT 50000
+ORDER BY s.ts DESC, s.harness ASC, s.session_id ASC, s.event_family ASC, s.kind ASC
+LIMIT {int(limit)}
+OFFSET {int(offset)}
 FORMAT JSONEachRow
 """
 
@@ -382,8 +393,24 @@ def _theme_safety_events(
     spec: _ThemeFilterSpec,
     bucket: str,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+    rows: list[dict[str, Any]] = []
+    caveats: list[dict[str, str]] = []
+    page_size = max(1, int(_SAFETY_EVENTS_PAGE_SIZE))
+    max_pages = max(1, int(_SAFETY_EVENTS_MAX_PAGES))
+    truncated = False
     try:
-        rows = _sql.query_rows(run, _theme_safety_events_sql(spec, bucket))
+        for page_idx in range(max_pages):
+            batch = _sql.query_rows(
+                run,
+                _theme_safety_events_sql(
+                    spec, bucket, limit=page_size, offset=page_idx * page_size
+                ),
+            )
+            rows.extend(batch)
+            if len(batch) < page_size:
+                break
+        else:
+            truncated = True
     except (facts.FactsError, OSError, RuntimeError) as exc:
         caveat = {
             "code": "safety_events_unavailable",
@@ -391,6 +418,15 @@ def _theme_safety_events(
             "message": themes.sanitize_text(f"Safety events query failed: {exc}"),
         }
         return {}, [caveat]
+    if truncated:
+        caveats.append({
+            "code": "safety_events_truncated",
+            "severity": "warning",
+            "message": (
+                f"Safety events reached the pagination ceiling ({len(rows)} rows); "
+                "narrow the time window or filter by --family / --exclude-pii."
+            ),
+        })
     allowed_families = set(spec.safety_families)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -400,7 +436,7 @@ def _theme_safety_events(
         if spec.exclude_pii and fam == "pii_exposure":
             continue
         grouped[str(row.get("project_bucket") or "unattributed")].append(row)
-    return dict(grouped), []
+    return dict(grouped), caveats
 
 
 def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:
