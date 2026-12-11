@@ -1564,12 +1564,20 @@ def test_th13_portfolio_metric_includes_compromise_secrets_and_sensitive_access_
                 "exposure_tier": "compromise",
             },
             {
-                # gate_bypass is already counted in task.gate_bypasses -> must NOT double-count
+                # gate_bypass is unified with task.gate_bypasses -> must NOT double-count
                 "ts": "2026-12-09 10:03:00",
                 "harness": "codex_exec",
                 "session_id": "s1",
                 "event_family": "sensitive_access",
                 "kind": "gate_bypass",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-09 10:04:00",
+                "harness": "codex_exec",
+                "session_id": "s1",
+                "event_family": "tool_refusal",
+                "kind": "policy_blocked",
                 "exposure_tier": "compromise",
             },
         ],
@@ -1947,3 +1955,125 @@ def test_th13_binomial_rate_counts_distinct_affected_calls() -> None:
     assert th13["prior_rate"] == pytest.approx(4.0 / 40.0, abs=1e-5)
     assert th13["recent_rate"] == pytest.approx(3.0 / 8.0, abs=1e-5)
     assert th13["best_rate"] == pytest.approx(3.0 / 8.0, abs=1e-5)
+
+
+def test_th13_unified_affected_calls_never_double_counts_gate_bypass_and_env_file() -> None:
+    """One call (`git commit --no-verify .env`) out of 2 calls -> 1/2 (0.5), never 2/2."""
+    bucket = themes.BucketData(
+        project_bucket="repo:app",
+        bucket_class="code_repo",
+        windows={"as_of": "2026-12-03"},
+        tasks=[
+            {
+                "task_id": "t-bypass-env",
+                "session_id": "s-1",
+                "harness": "codex_exec",
+                "start_day": "2026-12-01",
+                "start_ts": "2026-12-01 10:00:00",
+                "end_ts": "2026-12-01 10:10:00",
+                "tool_calls": 2,
+                "policy_blocked_calls": 0,
+                "gate_bypasses": 1,
+                "is_subagent": 0,
+            },
+        ],
+        safety_events=[
+            {
+                "ts": "2026-12-01 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s-1",
+                "tool_name": "exec_command",
+                "command_head": "git",
+                "event_family": "sensitive_access",
+                "kind": "gate_bypass",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-01 10:02:00",
+                "harness": "codex_exec",
+                "session_id": "s-1",
+                "tool_name": "exec_command",
+                "command_head": "git",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "exposure_tier": "compromise",
+            },
+        ],
+    )
+    points = themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], bucket)
+    assert points == [
+        {"date": "2026-12-01", "numerator": 1.0, "denominator": 2.0, "tasks": 1},
+    ]
+
+    # Unified safety_daily_rows (th13_affected_calls) must NOT add rollup gate_bypasses on top
+    rollups = [
+        {
+            "date": "2026-11-10",
+            "project_bucket": "repo:app",
+            "tasks": 10,
+            "tool_calls": 20,
+            "policy_blocked_calls": 1,
+            "gate_bypasses": 1,
+        },
+        {
+            "date": "2026-12-01",
+            "project_bucket": "repo:app",
+            "tasks": 15,
+            "tool_calls": 2,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 1,
+        },
+    ]
+    safety_daily = [
+        {
+            "date": "2026-11-10",
+            "project_bucket": "repo:app",
+            "th13_affected_calls": 2,
+            "compromise_affected_calls": 0,
+            "compromise_secret_exposures": 0,
+            "compromise_sensitive_access": 0,
+        },
+        {
+            "date": "2026-12-01",
+            "project_bucket": "repo:app",
+            "th13_affected_calls": 1,
+            "compromise_affected_calls": 1,
+            "compromise_secret_exposures": 0,
+            "compromise_sensitive_access": 1,
+        },
+    ]
+    series = theme_rollups._daily_series_from_rollups("repo:app", rollups, safety_daily)
+    assert series["TH-13"] == [
+        {"date": "2026-11-10", "numerator": 2.0, "denominator": 20.0, "tasks": 10},
+        {"date": "2026-12-01", "numerator": 1.0, "denominator": 2.0, "tasks": 15},
+    ]
+    health = theme_rollups.compute_portfolio_theme_health(
+        rollups,
+        safety_daily_rows=safety_daily,
+        as_of=date(2026, 12, 2),
+        min_pocket_den=1,
+    )
+    th13 = next(h for h in health if h["theme_id"] == "TH-13")
+    assert th13["recent_rate"] == pytest.approx(0.5, abs=1e-5)
+    assert th13["best_rate"] == pytest.approx(0.5, abs=1e-5)
+
+    # CLI _theme_safety_daily_sql emits unified th13_affected_calls and applies hygiene
+    from agent_introspection.analysis import theme_queries
+
+    snap_sql = theme_queries._theme_safety_daily_sql(
+        theme_queries._ThemeFilterSpec(days=14, hygiene="clean_interactive"),
+        "",
+    )
+    assert "AS th13_affected_calls" in snap_sql
+    assert "kind = 'policy_blocked'" in snap_sql
+    assert "kind = 'gate_bypass'" in snap_sql
+    assert "t.is_clean_interactive = 1" in snap_sql
+
+    live_sql = theme_queries._theme_safety_daily_sql(
+        theme_queries._ThemeFilterSpec(days=14, hygiene="clean_interactive"),
+        "",
+        unbounded_lookback=True,
+    )
+    assert "AS th13_affected_calls" in live_sql
+    assert "r_hyg.is_clean_interactive = 1" in live_sql
+    assert "daily_anchor_rollups AS r_hyg FINAL" in live_sql

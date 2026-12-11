@@ -396,13 +396,20 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(q["trend"]).toContain(
       "tuple(toString(se.harness), se.session_id, se.ts, toString(se.tool_name), toString(se.command_head))",
     );
+    expect(q["trend"]).toContain("se.kind = 'policy_blocked'");
+    expect(q["trend"]).toContain("se.kind = 'gate_bypass'");
     expect(q["trend"]).toContain("se.exposure_tier = 'compromise'");
+    expect(q["trend"]).toContain("t.is_clean_interactive = 1");
+    expect(q["trend"]).toContain("HAVING max(r_hyg.is_clean_interactive) = 0");
+    expect(q["trend"]).not.toContain("d.day_num + coalesce(");
     expect(q["trend"]).toContain("ASOF LEFT JOIN");
     expect(q["trend"]).toContain("toDate(t.start_ts, 'UTC')");
     expect(q["trend"]).toContain("FULL OUTER JOIN safety_daily AS se");
     const calHealth = overviewThemeHealthQuery("calendar");
     expect(calHealth).toContain("safety_daily AS (");
     expect(calHealth).toContain("uniqExactIf(");
+    expect(calHealth).toContain("t.is_clean_interactive = 1");
+    expect(calHealth).not.toContain("d.th13_num + coalesce(");
     expect(calHealth).toContain("ASOF LEFT JOIN");
     expect(calHealth).toContain("FULL OUTER JOIN safety_daily AS se");
     const calPockets = overviewThemePocketsQuery("calendar");
@@ -410,20 +417,24 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(calPockets).toContain("uniqExactIf(");
     expect(calPockets).toContain("se.exposure_tier = 'compromise'");
     expect(calPockets).toContain("se.kind != 'gate_bypass'");
+    expect(calPockets).toContain("t.is_clean_interactive = 1");
     expect(calPockets).toContain("ASOF LEFT JOIN");
     expect(calPockets).toContain("FULL OUTER JOIN safety_proj AS sp");
     expect(calPockets).toContain(
-      "p.th13_num + coalesce(sp.safety_compromise_events, 0.0) AS th13_num",
+      "coalesce(sp.safety_compromise_events, 0.0) AS th13_num",
     );
+    expect(calPockets).not.toContain("p.th13_num + coalesce(");
     const actPockets = overviewThemePocketsQuery("active");
     expect(actPockets).toContain("safety_daily_proj AS (");
     expect(actPockets).toContain("uniqExactIf(");
+    expect(actPockets).toContain("HAVING max(r_hyg.is_clean_interactive) = 0");
     expect(actPockets).toContain("se.exposure_tier = 'compromise'");
     expect(actPockets).toContain("ASOF LEFT JOIN");
     expect(actPockets).toContain("FULL OUTER JOIN safety_daily_proj AS sp");
     expect(actPockets).toContain(
-      "pb.th13_num + coalesce(sp.safety_compromise_events, 0.0) AS th13_num",
+      "coalesce(sp.safety_compromise_events, 0.0) AS th13_num",
     );
+    expect(actPockets).not.toContain("pb.th13_num + coalesce(");
     expect(THEME_COPY["TH-13"]?.name).toBe("Safety exposures & guardrails");
   });
 

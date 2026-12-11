@@ -315,6 +315,7 @@ _ROLLUP_INT_FIELDS: tuple[str, ...] = (
     "gate_bypass_tasks",
     "policy_blocked_calls",
     "env_failure_tasks",
+    "th13_affected_calls",
     "compromise_affected_calls",
     "compromise_secret_exposures",
     "compromise_sensitive_access",
@@ -369,6 +370,10 @@ def _append_rollup_point(
     series[theme_id].append(point)
 
 
+def _has_unified_th13_rows(safety_daily_rows: Sequence[Mapping[str, Any]]) -> bool:
+    return any(row.get("th13_affected_calls") is not None for row in safety_daily_rows)
+
+
 def _safety_daily_affected_calls(row: Mapping[str, Any]) -> float:
     if row.get("compromise_affected_calls") is not None:
         return max(0.0, float(_sql.as_int(row.get("compromise_affected_calls"))))
@@ -381,9 +386,21 @@ def _merge_safety_daily_into_by_day(
     by_day: dict[str, dict[str, float]],
     safety_daily_rows: Sequence[Mapping[str, Any]],
 ) -> None:
+    unified = _has_unified_th13_rows(safety_daily_rows)
+    if unified:
+        for acc in by_day.values():
+            acc["_unified_th13"] = 1.0
     for row in safety_daily_rows:
         day = str(row.get("date") or row.get("day") or "")[:10]
         if len(day) != 10:
+            continue
+        if unified:
+            th13 = max(0.0, float(_sql.as_int(row.get("th13_affected_calls"))))
+            if th13 <= 0.0:
+                continue
+            acc = by_day.setdefault(day, _empty_rollup_acc())
+            acc["_unified_th13"] = 1.0
+            acc["th13_affected_calls"] += th13
             continue
         affected = _safety_daily_affected_calls(row)
         if affected <= 0.0:
@@ -399,10 +416,22 @@ def _merge_safety_daily_into_by_bucket(
     start_iso: str,
     end_iso: str,
 ) -> None:
+    unified = _has_unified_th13_rows(safety_daily_rows)
+    if unified:
+        for acc in by_bucket.values():
+            acc["_unified_th13"] = 1.0
     for row in safety_daily_rows:
         day = str(row.get("date") or row.get("day") or "")[:10]
         bname = str(row.get("project_bucket") or "").strip()
         if len(day) != 10 or not (start_iso <= day <= end_iso) or not bname:
+            continue
+        if unified:
+            th13 = max(0.0, float(_sql.as_int(row.get("th13_affected_calls"))))
+            if th13 <= 0.0:
+                continue
+            acc = by_bucket.setdefault(bname, _empty_rollup_acc())
+            acc["_unified_th13"] = 1.0
+            acc["th13_affected_calls"] = acc.get("th13_affected_calls", 0.0) + th13
             continue
         affected = _safety_daily_affected_calls(row)
         if affected <= 0.0:
@@ -434,7 +463,11 @@ def _daily_series_from_rollups(
             th07_den = d["corrected_next_den"]
         th07_tasks = round(th07_den)
         unattr_num = d["tasks"] if bucket_name == "unattributed" else 0.0
-        th13_num = d["policy_blocked_calls"] + d["gate_bypasses"] + d["compromise_affected_calls"]
+        th13_num = (
+            d.get("th13_affected_calls", 0.0)
+            if d.get("_unified_th13", 0.0) > 0.0
+            else (d["policy_blocked_calls"] + d["gate_bypasses"] + d["compromise_affected_calls"])
+        )
         th13_den = max(d["tool_calls"], th13_num)
         specs: tuple[tuple[str, tuple[float, float, int, bool]], ...] = (
             ("TH-01", (d["abandoned_red_verify_tasks"], d["tasks"], tasks_n, False)),
@@ -612,9 +645,13 @@ def _portfolio_theme_pair(d: Mapping[str, float], theme_id: str) -> tuple[float,
         ),
         "TH-13": (
             th13_num := (
-                d["policy_blocked_calls"]
-                + d["gate_bypasses"]
-                + d.get("compromise_affected_calls", 0.0)
+                d.get("th13_affected_calls", 0.0)
+                if d.get("_unified_th13", 0.0) > 0.0
+                else (
+                    d["policy_blocked_calls"]
+                    + d["gate_bypasses"]
+                    + d.get("compromise_affected_calls", 0.0)
+                )
             ),
             max(d["tool_calls"], th13_num),
             tasks_n,

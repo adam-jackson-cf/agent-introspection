@@ -780,7 +780,7 @@ const safetyTaskAsofJoin = (useRetainedSafety: boolean): string =>
             AND t.session_id = se.session_id
             AND toDateTime64(se.ts, 9, 'UTC') >= t.start_ts`
     : `ASOF LEFT JOIN (
-            SELECT harness, session_id, start_ts, end_ts
+            SELECT harness, session_id, start_ts, end_ts, is_clean_interactive
             FROM ${TASK_DIAGNOSTICS_TABLE}
             WHERE is_subagent = 0 AND session_id != ''
         ) AS t
@@ -788,9 +788,28 @@ const safetyTaskAsofJoin = (useRetainedSafety: boolean): string =>
             AND t.session_id = se.session_id
             AND toDateTime64(se.ts, 9, 'UTC') >= t.start_ts`;
 
+const safetyHygieneFilter = (useRetainedSafety: boolean): string => {
+  const excludedSessions = `SELECT toString(r_hyg.harness), sid
+                FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r_hyg FINAL
+                ARRAY JOIN r_hyg.session_ids AS sid
+                WHERE ${harnessFilter("r_hyg.harness")} AND sid != ''
+                GROUP BY r_hyg.harness, sid
+                HAVING max(r_hyg.is_clean_interactive) = 0`;
+  return useRetainedSafety
+    ? `(NOT ${CLEAN_DEFAULT_SCOPE} OR (toString(se.harness), se.session_id) NOT IN (${excludedSessions}))`
+    : `(NOT ${CLEAN_DEFAULT_SCOPE} OR if(
+                t.start_ts > toDateTime64(0, 9, 'UTC')
+                AND toDateTime64(se.ts, 9, 'UTC') <= t.end_ts,
+                t.is_clean_interactive = 1,
+                (toString(se.harness), se.session_id) NOT IN (${excludedSessions})
+            ))`;
+};
+
 const SAFETY_COMPROMISE_AFFECTED_CALLS = `toFloat64(uniqExactIf(
                 tuple(toString(se.harness), se.session_id, se.ts, toString(se.tool_name), toString(se.command_head)),
-                (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
+                (se.event_family = 'tool_refusal' AND se.kind = 'policy_blocked')
+                OR (se.event_family = 'sensitive_access' AND se.kind = 'gate_bypass')
+                OR (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
                 OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
             ))`;
 
@@ -800,6 +819,7 @@ export const overviewThemePocketsQuery = (
 ): string => {
   const safetyTable = safetyEventsTable(useRetainedSafety);
   const taskJoin = safetyTaskAsofJoin(useRetainedSafety);
+  const hygieneFilter = safetyHygieneFilter(useRetainedSafety);
   const metricCols = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
     return `            ${spec.numExpr} AS ${alias}_num,\n            ${spec.denExpr} AS ${alias}_den`;
@@ -808,11 +828,11 @@ export const overviewThemePocketsQuery = (
     const alias = themeAlias(spec.themeId);
     const numSelect =
       alias === "th13"
-        ? `p.th13_num + coalesce(sp.safety_compromise_events, 0.0) AS th13_num`
+        ? `coalesce(sp.safety_compromise_events, 0.0) AS th13_num`
         : `p.${alias}_num AS ${alias}_num`;
     const denSelect =
       alias === "th13"
-        ? `greatest(p.th13_den, p.th13_num + coalesce(sp.safety_compromise_events, 0.0)) AS th13_den`
+        ? `greatest(p.th13_den, coalesce(sp.safety_compromise_events, 0.0)) AS th13_den`
         : `p.${alias}_den AS ${alias}_den`;
     return `    ${numSelect},\n    ${denSelect}`;
   }).join(",\n");
@@ -839,11 +859,11 @@ export const overviewThemePocketsQuery = (
       const alias = themeAlias(spec.themeId);
       const numSelect =
         alias === "th13"
-          ? `        pb.th13_num + coalesce(sp.safety_compromise_events, 0.0) AS th13_num`
+          ? `        coalesce(sp.safety_compromise_events, 0.0) AS th13_num`
           : `        pb.${alias}_num AS ${alias}_num`;
       const denSelect =
         alias === "th13"
-          ? `        greatest(pb.th13_den, pb.th13_num + coalesce(sp.safety_compromise_events, 0.0)) AS th13_den`
+          ? `        greatest(pb.th13_den, coalesce(sp.safety_compromise_events, 0.0)) AS th13_den`
           : `        pb.${alias}_den AS ${alias}_den`;
       return `${numSelect},\n${denSelect}`;
     }).join(",\n");
@@ -866,6 +886,7 @@ export const overviewThemePocketsQuery = (
         ${taskJoin}
         WHERE toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND) + INTERVAL 1 DAY
             AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
+            AND ${hygieneFilter}
             AND se.project_bucket != ''
         GROUP BY date, se.project_bucket, se.bucket_class
         HAVING date <= toDate(${END} - INTERVAL 1 SECOND) AND safety_compromise_events > 0
@@ -971,6 +992,7 @@ ${metricCols}
             WHERE toDate(se.ts) >= a.ref_date - INTERVAL ${DEFAULT_RECENT_DAYS - 1} DAY
                 AND toDate(se.ts) <= a.ref_date + INTERVAL 1 DAY
                 AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
+                AND ${hygieneFilter}
                 AND se.project_bucket != ''
             GROUP BY event_date, se.project_bucket, se.bucket_class
         ) AS spd
@@ -1006,6 +1028,7 @@ const safetyDailyCompromiseCte = (
         ${safetyTaskAsofJoin(useRetainedSafety)}
         WHERE ${lowerBound}toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND) + INTERVAL 1 DAY
             AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
+            AND ${safetyHygieneFilter(useRetainedSafety)}
         GROUP BY date
         HAVING date <= toDate(${END} - INTERVAL 1 SECOND) AND safety_compromise_events > 0
     ),`;
@@ -1092,8 +1115,8 @@ ${safetyDailyCompromiseCte(windowMode, useRetainedSafety)}
         SELECT
             if(d.date != toDate(0), d.date, se.date) AS date,
             d.day_tasks AS day_tasks,
-            d.th13_num + coalesce(se.safety_compromise_events, 0.0) AS th13_num,
-            greatest(d.th13_den, d.th13_num + coalesce(se.safety_compromise_events, 0.0)) AS th13_den
+            coalesce(se.safety_compromise_events, 0.0) AS th13_num,
+            greatest(d.th13_den, coalesce(se.safety_compromise_events, 0.0)) AS th13_den
         FROM daily AS d
         FULL OUTER JOIN safety_daily AS se ON se.date = d.date
     ),
@@ -1198,8 +1221,8 @@ ${safetyDailyCompromiseCte(windowMode, useRetainedSafety)}
         SELECT
             if(d.date != toDate(0), d.date, se.date) AS date,
             d.day_tasks AS day_tasks,
-            d.day_num + coalesce(se.safety_compromise_events, 0.0) AS day_num,
-            greatest(d.day_den, d.day_num + coalesce(se.safety_compromise_events, 0.0)) AS day_den${sec.passThrough ? `,\n${sec.passThrough}` : ""}
+            coalesce(se.safety_compromise_events, 0.0) AS day_num,
+            greatest(d.day_den, coalesce(se.safety_compromise_events, 0.0)) AS day_den${sec.passThrough ? `,\n${sec.passThrough}` : ""}
         FROM daily_base AS d
         FULL OUTER JOIN safety_daily AS se ON se.date = d.date
     ),`;

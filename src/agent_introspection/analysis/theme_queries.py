@@ -571,7 +571,9 @@ def _theme_safety_daily_sql(
         *_time_clauses(scan_spec, "s.ts", unbounded_lookback=unbounded_lookback),
         _harness_clause(effective_spec, "s."),
         (
-            "((s.exposure_tier = 'compromise'"
+            "((s.event_family = 'tool_refusal' AND s.kind = 'policy_blocked')"
+            " OR (s.event_family = 'sensitive_access' AND s.kind = 'gate_bypass')"
+            " OR (s.exposure_tier = 'compromise'"
             " AND s.event_family IN ('secret_exposure', 'sensitive_access'))"
             " OR s.exposure_tier = 'test_fixture_warning')"
         ),
@@ -580,15 +582,47 @@ def _theme_safety_daily_sql(
         clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
     if bclass_clause := _bucket_class_clause(effective_spec, "s.bucket_class"):
         clauses.append(bclass_clause)
-    if _hygiene_clause(effective_spec):
-        members = _filtered_task_members(
-            effective_spec,
-            bucket,
-            "harness, session_id",
-            use_live=live,
-            unbounded_lookback=unbounded_lookback,
-        )
-        clauses.append(f"(s.harness, s.session_id) IN ({members})")
+    hygiene = _hygiene_clause(effective_spec)
+    tasks_cols = (
+        "harness, session_id, start_ts, end_ts"
+        if live
+        else "harness, session_id, start_ts, end_ts, is_clean_interactive, is_structural_clean"
+    )
+    if hygiene:
+        if live and effective_spec.hygiene in ("clean_only", "clean_interactive"):
+            rollup_clauses = [
+                _harness_clause(effective_spec, "r_hyg."),
+                "r_hyg.is_clean_interactive = 1",
+                "sid != ''",
+            ]
+            if bucket:
+                rollup_clauses.append(f"r_hyg.project_bucket = {facts.sql_string(bucket)}")
+            if rbclass := _bucket_class_clause(effective_spec, "r_hyg.bucket_class"):
+                rollup_clauses.append(rbclass)
+            members = (
+                f"SELECT DISTINCT toString(r_hyg.harness), sid "
+                f"FROM {spec.database}.daily_anchor_rollups AS r_hyg FINAL "
+                f"ARRAY JOIN r_hyg.session_ids AS sid "
+                f"WHERE {' AND '.join(rollup_clauses)}"
+            )
+            clauses.append(f"(toString(s.harness), s.session_id) IN ({members})")
+        else:
+            members = _filtered_task_members(
+                effective_spec,
+                bucket,
+                "harness, session_id",
+                use_live=live,
+                unbounded_lookback=unbounded_lookback,
+            )
+            clauses.append(f"(s.harness, s.session_id) IN ({members})")
+            if not live:
+                clauses.append(
+                    "if("
+                    "t.start_ts > toDateTime64(0, 9, 'UTC')"
+                    " AND toDateTime64(s.ts, 9, 'UTC') <= t.end_ts,"
+                    f" t.{hygiene},"
+                    " 1)"
+                )
     where = " AND ".join(clauses)
     resolved_where = " AND ".join(
         _time_clauses(effective_spec, "effective_ts", unbounded_lookback=unbounded_lookback)
@@ -613,7 +647,7 @@ WITH resolved AS (
         s.kind AS kind
     FROM {safety_table} AS s
     ASOF LEFT JOIN (
-        SELECT harness, session_id, start_ts, end_ts
+        SELECT {tasks_cols}
         FROM {tasks_table}
         WHERE {tasks_where}
     ) AS t
@@ -625,6 +659,19 @@ WITH resolved AS (
 SELECT
     toString(toDate(effective_ts, 'UTC')) AS date,
     project_bucket,
+    toUInt64(
+        uniqExactIf(
+            tuple(harness, session_id, event_ts, tool_name, command_head),
+            (event_family = 'tool_refusal' AND kind = 'policy_blocked')
+            OR (event_family = 'sensitive_access' AND kind = 'gate_bypass')
+            OR (exposure_tier = 'compromise' AND event_family = 'secret_exposure')
+            OR (
+                exposure_tier = 'compromise'
+                AND event_family = 'sensitive_access'
+                AND kind != 'gate_bypass'
+            )
+        )
+    ) AS th13_affected_calls,
     toUInt64(
         uniqExactIf(
             tuple(harness, session_id, event_ts, tool_name, command_head),
@@ -686,7 +733,8 @@ def _theme_safety_daily(
         if len(day) != 10:
             continue
         if (
-            "compromise_affected_calls" not in row
+            "th13_affected_calls" not in row
+            and "compromise_affected_calls" not in row
             and "compromise_secret_exposures" not in row
             and "compromise_sensitive_access" not in row
             and "fixture_warnings" not in row

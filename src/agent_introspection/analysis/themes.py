@@ -503,30 +503,52 @@ def _resolve_safety_event_day(
     return day if len(day) == 10 else ""
 
 
+def _is_th13_guardrail_event(ev: Mapping[str, Any]) -> bool:
+    fam = str(ev.get("event_family") or "")
+    kind = str(ev.get("kind") or "")
+    return (fam == "tool_refusal" and kind == "policy_blocked") or (
+        fam == "sensitive_access" and kind == "gate_bypass"
+    )
+
+
+def _is_th13_compromise_event(ev: Mapping[str, Any]) -> bool:
+    if str(ev.get("exposure_tier") or "compromise") != "compromise":
+        return False
+    fam = str(ev.get("event_family") or "")
+    kind = str(ev.get("kind") or "")
+    return fam == "secret_exposure" or (fam == "sensitive_access" and kind != "gate_bypass")
+
+
 def _add_th13_safety_events_to_by_day(
     by_day: dict[str, list[float]],
     safety_events: Sequence[Mapping[str, Any]],
     tasks: Sequence[Mapping[str, Any]] = (),
 ) -> None:
     windows = _build_task_windows_by_session(tasks)
+    unified = any(_is_th13_guardrail_event(ev) for ev in safety_events)
+    if unified:
+        for vals in by_day.values():
+            vals[0] = 0.0
     seen_by_day: dict[str, set[tuple[str, str, str, str, str]]] = defaultdict(set)
     for ev in safety_events:
-        if str(ev.get("exposure_tier") or "compromise") != "compromise":
+        include = (
+            (_is_th13_guardrail_event(ev) or _is_th13_compromise_event(ev))
+            if unified
+            else _is_th13_compromise_event(ev)
+        )
+        if not include:
             continue
-        fam = str(ev.get("event_family") or "")
-        kind = str(ev.get("kind") or "")
-        if fam == "secret_exposure" or (fam == "sensitive_access" and kind != "gate_bypass"):
-            day = _resolve_safety_event_day(ev, windows)
-            if len(day) != 10:
-                continue
-            call_key = (
-                str(ev.get("harness") or ""),
-                str(ev.get("session_id") or ""),
-                _norm_ts(ev.get("ts")),
-                str(ev.get("tool_name") or ""),
-                str(ev.get("command_head") or ""),
-            )
-            seen_by_day[day].add(call_key)
+        day = _resolve_safety_event_day(ev, windows)
+        if len(day) != 10:
+            continue
+        call_key = (
+            str(ev.get("harness") or ""),
+            str(ev.get("session_id") or ""),
+            _norm_ts(ev.get("ts")),
+            str(ev.get("tool_name") or ""),
+            str(ev.get("command_head") or ""),
+        )
+        seen_by_day[day].add(call_key)
     for day, call_keys in seen_by_day.items():
         by_day[day][0] += float(len(call_keys))
         vals = by_day[day]
@@ -538,12 +560,18 @@ def _add_th13_safety_daily_to_by_day(
     by_day: dict[str, list[float]],
     safety_daily_rows: Sequence[Mapping[str, Any]],
 ) -> None:
+    unified = any(row.get("th13_affected_calls") is not None for row in safety_daily_rows)
+    if unified:
+        for vals in by_day.values():
+            vals[0] = 0.0
     touched_days: set[str] = set()
     for row in safety_daily_rows:
         day = str(row.get("date") or row.get("day") or "")[:10]
         if len(day) != 10:
             continue
-        if row.get("compromise_affected_calls") is not None:
+        if unified:
+            added = max(0.0, _num(row.get("th13_affected_calls")))
+        elif row.get("compromise_affected_calls") is not None:
             added = max(0.0, _num(row.get("compromise_affected_calls")))
         else:
             sec = max(0.0, _num(row.get("compromise_secret_exposures")))
