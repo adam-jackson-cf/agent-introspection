@@ -27,6 +27,7 @@ import {
   enforceRingBuffer,
   flushSpool,
   getSpoolSummary,
+  hasPartialSuccessRejections,
   spoolDir,
   writeSpoolItem,
 } from "../src/spool";
@@ -256,5 +257,49 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     expect(
       report.checks.find((c) => c.name === "scrubber_canary")?.status,
     ).toBe("pass");
+  });
+
+  test("quarantines direct batches on partialSuccess rejectedSpans, rejectedDataPoints, and protobuf rejections", async () => {
+    expect(
+      hasPartialSuccessRejections(
+        Buffer.from('{"partialSuccess":{"rejectedSpans":"1"}}'),
+        "application/json",
+      ),
+    ).toBe("rejected");
+    expect(
+      hasPartialSuccessRejections(
+        Buffer.from('{"partialSuccess":{"rejectedDataPoints":2}}'),
+        "application/json",
+      ),
+    ).toBe("rejected");
+    // ExportLogsServiceResponse { partial_success (1, len=2): { rejected_log_records (1, varint=3) } }
+    expect(
+      hasPartialSuccessRejections(
+        Buffer.from([0x0a, 0x02, 0x08, 0x03]),
+        "application/x-protobuf",
+      ),
+    ).toBe("rejected");
+    expect(
+      hasPartialSuccessRejections(
+        Buffer.from([0x0a, 0x02, 0x08, 0x00]),
+        "application/x-protobuf",
+      ),
+    ).toBe("none");
+
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir, { mode: "direct_otlp" });
+    writeSpoolItem(cfg, "otlp_traces", {
+      content_type: "application/json",
+      body_base64: Buffer.from('{"resourceSpans":[]}').toString("base64"),
+    });
+    const out = await flushSpool(cfg, {
+      poster: async () => ({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: Buffer.from('{"partialSuccess":{"rejectedSpans":"1"}}'),
+      }),
+    });
+    expect(out.rejected).toBe(1);
+    expect(getSpoolSummary(dir).rejected).toBe(1);
   });
 });

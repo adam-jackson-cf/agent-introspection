@@ -51,6 +51,9 @@ def add_ingest_parser(commands: Any) -> None:
         "install", help="install ingest.mjs bundle for the Central Ingest Service"
     )
     inst.add_argument("--dry-run", action="store_true")
+    inst.add_argument("--service", action="store_true", help="install LaunchAgent/systemd unit")
+    inst.add_argument("--listen", default=edge_install.DEFAULT_INGEST_LISTEN)
+    inst.add_argument("--upstream", default=edge_install.DEFAULT_SIGNOZ_UPSTREAM)
 
     serve = sub.add_parser("serve", help="run the Central Ingest Service in the foreground")
     serve.add_argument("--listen", default=edge_install.DEFAULT_INGEST_LISTEN)
@@ -147,7 +150,16 @@ def edge_command(args: argparse.Namespace) -> dict[str, Any]:
 def ingest_command(args: argparse.Namespace) -> dict[str, Any]:
     home = Path.home()
     if args.ingest_command == "install":
-        return edge_install.install_ingest_bundle(home, dry_run=bool(args.dry_run))
+        return edge_install.install_ingest_bundle(
+            home,
+            options=edge_install.IngestInstallOptions(
+                home=home,
+                dry_run=bool(args.dry_run),
+                install_service=bool(args.service),
+                listen=args.listen,
+                upstream=args.upstream,
+            ),
+        )
     if args.ingest_command == "serve":
         runtime = edge_install.resolve_js_runtime()
         ingest_path = home / edge_install.INGEST_REL_PATH

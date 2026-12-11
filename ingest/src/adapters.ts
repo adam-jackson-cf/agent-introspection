@@ -160,7 +160,6 @@ function normalizeHookToolCall(
       args_hash: str(attrs["arguments_hash"]),
       arguments_length: num(attrs["arguments_length"]),
       targets,
-      command_preview: preview,
       command_head: head,
       command_sub: sub,
       segment_count: segments,
@@ -447,7 +446,6 @@ function codexToolCallEvent(
       args_hash: str(a["x.arguments_hash"]),
       arguments_length: num(a["x.arguments_length"]),
       targets,
-      command_preview: preview,
       command_head: head,
       command_sub: str(a["x.command_sub"]) || shape.sub,
       segment_count: num(a["x.segments"], shape.segments),
@@ -629,7 +627,6 @@ function normalizeAgyToolSpan(
       args_hash: str(a["agy.tool.args_hash"]),
       arguments_length: num(a["agy.tool.args_length"]),
       targets,
-      command_preview: preview,
       command_head: head,
       command_sub: str(a["agy.command.sub"]) || shape.sub,
       segment_count: num(a["agy.command.segments"], shape.segments),
@@ -747,3 +744,123 @@ export const agyAdapter: HarnessAdapter<AgySpanInput> = {
     return { events: [], driftWarnings: [] };
   },
 };
+
+export function normalizeClaudeApiLog(
+  input: CodexLogInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  if (input.eventName !== "claude_code.api_request") {
+    return { events: [], driftWarnings: [] };
+  }
+  const a = input.attrs;
+  const base = baseEnvelope({
+    harness: "claude-code",
+    ts: input.ts,
+    sessionId: str(a["session.id"]) || str(a["conversation.id"]),
+    turnId: str(a["prompt.id"]),
+    workdir: str(a["cwd"]) || str(a["workdir"]),
+    ctx,
+  });
+  const errClass = str(a["error"]) || str(a["error_type"]);
+  const model = str(a["model"]);
+  return {
+    events: [
+      {
+        ...base,
+        event_type: "llm_call",
+        model_requested: model,
+        model_served: model,
+        reasoning_effort: str(a["reasoning_effort"]),
+        service_tier: str(a["speed"]) || NOT_SUPPORTED,
+        input_tokens: num(a["input_tokens"]),
+        cached_input_tokens: num(a["cache_read_tokens"]),
+        cache_creation_tokens: num(a["cache_creation_tokens"]),
+        cache_ttl_tier: NOT_SUPPORTED,
+        output_tokens: num(a["output_tokens"]),
+        reasoning_tokens: NOT_SUPPORTED,
+        ttft_ms: NOT_SUPPORTED,
+        duration_ms: num(a["duration_ms"]),
+        attempt: 1,
+        outcome: errClass ? "failed" : "succeeded",
+        error_class: errClass,
+        stream_disconnected: NOT_SUPPORTED,
+      },
+    ],
+    driftWarnings: [],
+  };
+}
+
+export interface NativeModelSpanInput {
+  harness: string;
+  name: string;
+  ts: string;
+  durationMs: number;
+  statusError: string;
+  attrs: Record<string, string | number | boolean>;
+}
+
+function isModelSpanAttrs(
+  a: Record<string, string | number | boolean>,
+): boolean {
+  return Boolean(
+    str(a["gen_ai.request.model"]) ||
+      str(a["gen_ai.response.model"]) ||
+      str(a["gen_ai.operation.name"]).toLowerCase() === "chat" ||
+      a["gen_ai.usage.input_tokens"] !== undefined,
+  );
+}
+
+function modelSpanSessionId(
+  a: Record<string, string | number | boolean>,
+): string {
+  return (
+    str(a["gen_ai.conversation.id"]) ||
+    str(a["session.id"]) ||
+    str(a["omp.session.id"])
+  );
+}
+
+export function normalizeNativeModelSpan(
+  input: NativeModelSpanInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  const a = input.attrs;
+  if (!isModelSpanAttrs(a)) return { events: [], driftWarnings: [] };
+  const modelReq = str(a["gen_ai.request.model"]);
+  const modelRes = str(a["gen_ai.response.model"]);
+  const base = baseEnvelope({
+    harness: input.harness,
+    ts: input.ts,
+    sessionId: modelSpanSessionId(a),
+    workdir: str(a["cwd"]) || str(a["workdir"]),
+    ctx,
+  });
+  const errClass = input.statusError || str(a["error.type"]);
+  return {
+    events: [
+      {
+        ...base,
+        event_type: "llm_call",
+        model_requested: modelReq || modelRes,
+        model_served: modelRes || modelReq,
+        reasoning_effort: str(a["gen_ai.request.reasoning_effort"]),
+        service_tier: NOT_SUPPORTED,
+        input_tokens: num(a["gen_ai.usage.input_tokens"]),
+        cached_input_tokens: num(a["gen_ai.usage.cache_read.input_tokens"]),
+        cache_creation_tokens: num(
+          a["gen_ai.usage.cache_creation.input_tokens"],
+        ),
+        cache_ttl_tier: NOT_SUPPORTED,
+        output_tokens: num(a["gen_ai.usage.output_tokens"]),
+        reasoning_tokens: num(a["gen_ai.usage.reasoning_tokens"]),
+        ttft_ms: NOT_SUPPORTED,
+        duration_ms: input.durationMs,
+        attempt: 1,
+        outcome: errClass ? "failed" : "succeeded",
+        error_class: errClass,
+        stream_disconnected: NOT_SUPPORTED,
+      },
+    ],
+    driftWarnings: [],
+  };
+}

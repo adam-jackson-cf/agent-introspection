@@ -215,14 +215,12 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       });
       expect(proxyResp.status).toBe(200);
 
-      // Verify ZERO secrets across ALL traffic, and ZERO command_preview on legacy payloads
+      // Verify ZERO secrets and ZERO command_preview across ALL traffic (legacy + canonical)
       for (const req of signoz.captured) {
         const text = req.body.toString("utf8");
         expect(text).not.toContain("ClaudeCanary12345678");
         expect(text).not.toContain(codexSecret);
-        if (!text.includes("agent-introspection.canonical/1")) {
-          expect(text).not.toContain("command_preview");
-        }
+        expect(text).not.toContain("command_preview");
       }
 
       // Verify Codex Protobuf arrived enriched with central command_shape!
@@ -700,6 +698,177 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(resp.status).toBe(502);
     } finally {
       await rejectingIngest.close();
+    }
+  });
+
+  test("normalizes native Claude api_request logs and OMP model spans to canonical llm_call, and enriches direct AGY spans", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const claudeLogResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "claude-code" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        timeUnixNano: "1735689600000000000",
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "claude_code.api_request" },
+                          },
+                          {
+                            key: "session.id",
+                            value: { stringValue: "cc-native-1" },
+                          },
+                          {
+                            key: "model",
+                            value: { stringValue: "claude-opus-4-6" },
+                          },
+                          { key: "input_tokens", value: { intValue: "1200" } },
+                          { key: "output_tokens", value: { intValue: "340" } },
+                          {
+                            key: "cache_read_tokens",
+                            value: { intValue: "900" },
+                          },
+                          { key: "duration_ms", value: { doubleValue: 1850 } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(claudeLogResp.status).toBe(200);
+
+      const ompTraceResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    { key: "service.name", value: { stringValue: "oh-my-pi" } },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        name: "chat claude-sonnet-4-6",
+                        startTimeUnixNano: "1735689600000000000",
+                        endTimeUnixNano: "1735689602500000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.operation.name",
+                            value: { stringValue: "chat" },
+                          },
+                          {
+                            key: "gen_ai.conversation.id",
+                            value: { stringValue: "omp-native-1" },
+                          },
+                          {
+                            key: "gen_ai.request.model",
+                            value: { stringValue: "claude-sonnet-4-6" },
+                          },
+                          {
+                            key: "gen_ai.usage.input_tokens",
+                            value: { intValue: "800" },
+                          },
+                          {
+                            key: "gen_ai.usage.output_tokens",
+                            value: { intValue: "210" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(ompTraceResp.status).toBe(200);
+
+      const allWire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(allWire).toContain('\\"event_type\\":\\"llm_call\\"');
+      expect(allWire).toContain('\\"session_id\\":\\"cc-native-1\\"');
+      expect(allWire).toContain('\\"input_tokens\\":1200');
+      expect(allWire).toContain('\\"session_id\\":\\"omp-native-1\\"');
+      expect(allWire).toContain(
+        '\\"model_requested\\":\\"claude-sonnet-4-6\\"',
+      );
+
+      // Direct OTLP AGY span enrichment strips agy.command.preview and adds shape/bypass
+      const directCfg = makeEdgeConfig(dir, signoz.url, {
+        mode: "direct_otlp",
+      });
+      writeSpoolItem(directCfg, "agy_span", {
+        resource: {
+          attributes: [
+            { key: "service.name", value: { stringValue: "antigravity-cli" } },
+          ],
+        },
+        items: [
+          {
+            name: "execute_tool run_command",
+            attributes: [
+              {
+                key: "agy.command.preview",
+                value: {
+                  stringValue:
+                    "uv run pytest -q && git commit --no-verify -m x",
+                },
+              },
+            ],
+          },
+        ],
+      });
+      await flushSpool(directCfg);
+      const rawAgy = signoz.captured.at(-1)!.body;
+      const agyText = (
+        rawAgy[0] === 0x1f && rawAgy[1] === 0x8b ? gunzipSync(rawAgy) : rawAgy
+      ).toString("utf8");
+      expect(agyText).toContain("agy.command.head");
+      expect(agyText).toContain("agy.command.gate_bypass");
+      expect(agyText).toContain("unit_test");
+      expect(agyText).not.toContain("agy.command.preview");
+    } finally {
+      await ingest.close();
+      await signoz.close();
     }
   });
 });

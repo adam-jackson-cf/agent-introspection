@@ -32,6 +32,7 @@ import {
 import {
   enforceRingBuffer,
   flushSpool,
+  hasPartialSuccessRejections,
   writeSpoolItem,
   type HttpPoster,
 } from "./spool";
@@ -162,7 +163,18 @@ async function forwardOrSpool(params: {
       tls: params.config.tls,
     });
     if (resp.status >= 200 && resp.status < 300) {
-      params.counters.forwarded += 1;
+      const ct = String(resp.headers["content-type"] ?? "");
+      if (hasPartialSuccessRejections(resp.body, ct) === "none") {
+        params.counters.forwarded += 1;
+        return;
+      }
+      spoolScrubbedOtlp(
+        params.config,
+        params.signal,
+        params.body,
+        params.contentType,
+      );
+      params.counters.spooledOffline += 1;
       return;
     }
     if (resp.status === 429 || resp.status >= 500) {

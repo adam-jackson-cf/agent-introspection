@@ -438,10 +438,7 @@ def _run_parallel_stress_assertions(
     assert summary["sent"] >= total
 
     wire = json.dumps({"logs": received_logs, "traces": received_traces})
-    legacy_logs = [
-        doc for doc in received_logs if "agent-introspection.canonical/1" not in json.dumps(doc)
-    ]
-    assert "command_preview" not in json.dumps({"logs": legacy_logs, "traces": received_traces})
+    assert "command_preview" not in wire
     for idx in range(total):
         prefix = "cc-stress" if idx % 3 == 0 else "omp-stress" if idx % 3 == 1 else "agy-stress"
         assert f"{prefix}-{idx}" in wire
