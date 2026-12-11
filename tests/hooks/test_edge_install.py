@@ -1,0 +1,104 @@
+"""T1 unit tests for `edge_install`, `cli/edge`, and `doctor_harness` edge awareness."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+from agent_introspection import doctor_harness, edge_install
+from agent_introspection.cli import main
+from tests.support.cli_config import config_file
+
+
+def test_render_edge_toml_and_install_edge_preserves_unrelated_hooks(tmp_path: Path) -> None:
+    claude_settings = tmp_path / ".claude/settings.json"
+    claude_settings.parent.mkdir(parents=True)
+    claude_settings.write_text(
+        json.dumps({
+            "hooks": {
+                "PreToolUse": [
+                    {
+                        "matcher": "*",
+                        "hooks": [{"type": "command", "command": "/usr/local/bin/orca-guard"}],
+                    }
+                ]
+            }
+        }),
+        encoding="utf-8",
+    )
+
+    opts = edge_install.EdgeInstallOptions(
+        home=tmp_path,
+        endpoint="https://telemetry.corp",
+        mode="ingest",
+        prompt_export=False,
+        proxy_enabled=True,
+        proxy_listen="127.0.0.1:4319",
+        runtime_binary="/usr/local/bin/node",
+    )
+    dry = edge_install.install_edge(replace(opts, dry_run=True))
+    assert dry["dry_run"] is True
+    assert not (tmp_path / edge_install.EDGE_REL_PATH).exists()
+
+    result = edge_install.install_edge(opts)
+    assert result["bundle"]["action"] == "add"
+    assert (tmp_path / edge_install.EDGE_REL_PATH).is_file()
+    edge_toml = (tmp_path / edge_install.EDGE_CONFIG_REL_PATH).read_text("utf-8")
+    assert 'endpoint = "https://telemetry.corp"' in edge_toml
+    assert "enabled = true" in edge_toml
+    assert "fail_closed = true" in edge_toml
+
+    updated = json.loads(claude_settings.read_text("utf-8"))
+    pre_cmds = [
+        h["command"] for entry in updated["hooks"]["PreToolUse"] for h in entry.get("hooks", [])
+    ]
+    assert "/usr/local/bin/orca-guard" in pre_cmds
+    assert any("edge.mjs" in c and "hook claude-code PreToolUse" in c for c in pre_cmds)
+
+    # Doctor accepts edge.mjs for both Claude Code and Antigravity CLI without agy-otel binary
+    assert doctor_harness.agy_otel_problems(tmp_path, locate=lambda _: None) == []
+    shim_res = doctor_harness.shim_check(tmp_path, "claude-code")
+    assert shim_res["status"] == "pass"
+
+    # Re-running is idempotent
+    second = edge_install.install_edge(opts)
+    assert second["bundle"]["action"] == "unchanged"
+    assert second["config"]["action"] == "unchanged"
+    assert second["harnesses"]["claude-code"]["action"] == "unchanged"
+
+
+def test_render_launchd_plist_and_systemd_unit(tmp_path: Path) -> None:
+    plist = edge_install.render_launchd_plist(
+        edge_install.EDGE_PROXY_PLIST_LABEL,
+        ["/opt/homebrew/bin/node", "/tmp/edge.mjs", "proxy"],
+        tmp_path,
+        env={"HOME": str(tmp_path)},
+    )
+    assert "<string>dev.agent-introspection.edge-proxy</string>" in plist
+    assert "<string>/tmp/edge.mjs</string>" in plist
+    assert "<key>KeepAlive</key>" in plist
+
+    unit = edge_install.render_systemd_unit(
+        "Agent Introspection Edge OTLP Proxy",
+        ["/usr/bin/node", "/tmp/edge.mjs", "proxy"],
+        env={"NODE_EXTRA_CA_CERTS": "/etc/ssl/corp.pem"},
+    )
+    assert "ExecStart=/usr/bin/node /tmp/edge.mjs proxy" in unit
+    assert 'Environment="NODE_EXTRA_CA_CERTS=/etc/ssl/corp.pem"' in unit
+
+
+def test_cli_edge_install_and_ingest_install_dry_run(tmp_path: Path, capsys: object) -> None:
+    cfg = config_file(tmp_path)
+    code = main([
+        "--config",
+        str(cfg),
+        "edge",
+        "install",
+        "--endpoint",
+        "http://127.0.0.1:4320",
+        "--dry-run",
+    ])
+    assert code == 0
+    code2 = main(["--config", str(cfg), "ingest", "install", "--dry-run"])
+    assert code2 == 0

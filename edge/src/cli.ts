@@ -1,0 +1,343 @@
+#!/usr/bin/env node
+/**
+ * Single-file zero-dependency edge entrypoint (`edge.mjs`).
+ *
+ * Subcommands:
+ *   edge.mjs hook <claude-code|omp|agy> <event> [--config <path>] [--no-flush]
+ *   edge.mjs statusline agy [--config <path>]
+ *   edge.mjs flush [--config <path>] [--heartbeat]
+ *   edge.mjs spool status [--config <path>]
+ *   edge.mjs proxy [--config <path>] [--listen <host:port>] [--upstream <url>]
+ *   edge.mjs doctor [--config <path>] [--offline]
+ *   edge.mjs version
+ *
+ * Also exports direct ESM helpers (`emitOmpEventDirect`, `emitOmpPromptDirect`)
+ * so Oh-My-Pi's extension can import `edge.mjs` in-process without forking.
+ */
+
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  agyPassiveStdout,
+  processAgyHookEvent,
+  processAgyStatusline,
+} from "./adapters/agy";
+import { normalizeClaudeHook } from "./adapters/claude";
+import {
+  emitOmpEventDirect,
+  emitOmpPromptDirect,
+  normalizeOmpHook,
+} from "./adapters/omp";
+import { EDGE_VERSION, loadEdgeConfig, type EdgeConfig } from "./config";
+import { runDoctor } from "./doctor";
+import { startEdgeProxy } from "./proxy";
+import {
+  buildSpoolStatusRecord,
+  flushSpool,
+  getSpoolSummary,
+  spawnBackgroundFlush,
+  writeSpoolItem,
+} from "./spool";
+
+export { emitOmpEventDirect, emitOmpPromptDirect, loadEdgeConfig };
+
+const MAX_STDIN_BYTES = 2 * 1024 * 1024;
+const STDIN_TIMEOUT_MS = 1500;
+
+interface ParsedArgs {
+  positionals: string[];
+  flags: Record<string, string | boolean>;
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
+    }
+    const key = arg.slice(2);
+    const next = argv[i + 1];
+    if (
+      key === "config" ||
+      key === "listen" ||
+      key === "upstream" ||
+      key === "event"
+    ) {
+      if (next !== undefined && !next.startsWith("--")) {
+        flags[key] = next;
+        i += 1;
+        continue;
+      }
+    }
+    flags[key] = true;
+  }
+  return { positionals, flags };
+}
+
+function readBoundedStdin(
+  maxBytes = MAX_STDIN_BYTES,
+  timeoutMs = STDIN_TIMEOUT_MS,
+): Promise<string> {
+  return new Promise((resolve) => {
+    if (process.stdin.isTTY) {
+      resolve("");
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.removeAllListeners();
+      process.stdin.pause();
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    process.stdin.on("data", (chunk: Buffer | string) => {
+      const buf =
+        typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      if (total < maxBytes) {
+        const take = Math.min(buf.length, maxBytes - total);
+        chunks.push(take === buf.length ? buf : buf.subarray(0, take));
+        total += take;
+      }
+      if (total >= maxBytes) finish();
+    });
+    process.stdin.on("end", finish);
+    process.stdin.on("error", finish);
+    process.stdin.resume();
+  });
+}
+
+function parseJsonPayload(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function logEdgeError(config: EdgeConfig, scope: string, err: unknown): void {
+  try {
+    const logPath = join(config.stateDir, "edge.log");
+    mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+    const name = err instanceof Error ? err.name : "Error";
+    appendFileSync(logPath, `${new Date().toISOString()} ${scope} ${name}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+  } catch {
+    // never block or throw from hook logging
+  }
+}
+
+function currentScriptPath(): string {
+  try {
+    return fileURLToPath(import.meta.url);
+  } catch {
+    return process.argv[1] ?? "";
+  }
+}
+
+function enqueueHookRecords(
+  harness: string,
+  event: string,
+  payload: Record<string, unknown>,
+  config: EdgeConfig,
+): number {
+  if (harness === "claude-code") {
+    const records = normalizeClaudeHook(event, payload, config);
+    for (const rec of records) writeSpoolItem(config, "hook_event", rec);
+    return records.length;
+  }
+  if (harness === "omp") {
+    const records = normalizeOmpHook(event, payload);
+    for (const rec of records) writeSpoolItem(config, "hook_event", rec);
+    return records.length;
+  }
+  if (harness === "agy") {
+    const res = processAgyHookEvent(payload, config, { eventOverride: event });
+    return res.spansEnqueued + res.logsEnqueued;
+  }
+  return 0;
+}
+
+async function runHookCommand(
+  harness: string,
+  event: string,
+  config: EdgeConfig,
+  noFlush: boolean,
+): Promise<void> {
+  const passiveOut = harness === "agy" ? agyPassiveStdout(event) : "";
+  try {
+    const payload = parseJsonPayload(await readBoundedStdin());
+    const enqueued = enqueueHookRecords(harness, event, payload, config);
+    if (enqueued > 0 && !noFlush) {
+      spawnBackgroundFlush(currentScriptPath(), config.configPath);
+    }
+  } catch (err) {
+    logEdgeError(config, `hook:${harness}:${event}`, err);
+  } finally {
+    if (passiveOut) process.stdout.write(passiveOut);
+    process.exitCode = 0;
+  }
+}
+
+async function runStatuslineCommand(config: EdgeConfig): Promise<void> {
+  try {
+    const raw = await readBoundedStdin();
+    const payload = parseJsonPayload(raw);
+    processAgyStatusline(payload, config);
+  } catch (err) {
+    logEdgeError(config, "statusline:agy", err);
+  } finally {
+    process.exitCode = 0;
+  }
+}
+
+async function runFlushCommand(
+  config: EdgeConfig,
+  heartbeat: boolean,
+): Promise<void> {
+  if (heartbeat) {
+    writeSpoolItem(config, "spool_status", buildSpoolStatusRecord(config));
+  }
+  const outcome = await flushSpool(config);
+  process.stdout.write(`${JSON.stringify(outcome)}\n`);
+}
+
+async function runProxyCommand(
+  config: EdgeConfig,
+  flags: Record<string, string | boolean>,
+): Promise<void> {
+  const effective: EdgeConfig = {
+    ...config,
+    otlpProxy: {
+      ...config.otlpProxy,
+      enabled: true,
+      listen:
+        typeof flags["listen"] === "string"
+          ? flags["listen"]
+          : config.otlpProxy.listen,
+      upstream:
+        typeof flags["upstream"] === "string"
+          ? flags["upstream"]
+          : config.otlpProxy.upstream,
+    },
+  };
+  const running = await startEdgeProxy(effective, {
+    enableSocket: flags["socket"] === true,
+  });
+  process.stdout.write(
+    `${JSON.stringify({ status: "listening", url: running.url, upstream: effective.otlpProxy.upstream })}\n`,
+  );
+  const shutdown = () => {
+    running.close().finally(() => process.exit(0));
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+async function dispatchCommand(
+  cmd: string,
+  positionals: string[],
+  flags: Record<string, string | boolean>,
+  config: EdgeConfig,
+): Promise<boolean> {
+  if (cmd === "version" || cmd === "--version") {
+    process.stdout.write(`agent-introspection-edge ${EDGE_VERSION}\n`);
+    return true;
+  }
+  if (cmd === "hook") {
+    const event =
+      positionals[2] ??
+      (typeof flags["event"] === "string" ? flags["event"] : "");
+    await runHookCommand(
+      positionals[1] ?? "",
+      event,
+      config,
+      flags["no-flush"] === true,
+    );
+    return true;
+  }
+  if (cmd === "statusline") {
+    await runStatuslineCommand(config);
+    return true;
+  }
+  if (cmd === "flush") {
+    await runFlushCommand(config, flags["heartbeat"] === true);
+    return true;
+  }
+  return dispatchAdminCommand(cmd, positionals, flags, config);
+}
+
+async function dispatchAdminCommand(
+  cmd: string,
+  positionals: string[],
+  flags: Record<string, string | boolean>,
+  config: EdgeConfig,
+): Promise<boolean> {
+  if (cmd === "spool" && positionals[1] === "status") {
+    process.stdout.write(
+      `${JSON.stringify(getSpoolSummary(config.stateDir), null, 2)}\n`,
+    );
+    return true;
+  }
+  if (cmd === "proxy") {
+    await runProxyCommand(config, flags);
+    return true;
+  }
+  if (cmd === "doctor") {
+    const report = await runDoctor(config, {
+      checkNetwork: flags["offline"] !== true,
+    });
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    process.exitCode = report.passed ? 0 : 1;
+    return true;
+  }
+  return false;
+}
+
+export async function main(
+  argv: string[] = process.argv.slice(2),
+): Promise<void> {
+  const { positionals, flags } = parseArgs(argv);
+  const configPath =
+    typeof flags["config"] === "string" ? flags["config"] : undefined;
+  const config = loadEdgeConfig(configPath ? { configPath } : {});
+  const handled = await dispatchCommand(
+    positionals[0] ?? "",
+    positionals,
+    flags,
+    config,
+  );
+  if (!handled) {
+    process.stderr.write(
+      "Usage: edge.mjs <hook|statusline|flush|spool status|proxy|doctor|version>\n",
+    );
+    process.exitCode = 2;
+  }
+}
+
+const isDirectEntry =
+  process.argv[1] !== undefined &&
+  (process.argv[1].endsWith("edge.mjs") ||
+    process.argv[1].endsWith("cli.ts") ||
+    fileURLToPath(import.meta.url) === process.argv[1]);
+
+if (isDirectEntry) {
+  main().catch(() => {
+    process.exitCode = 0;
+  });
+}

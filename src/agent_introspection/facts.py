@@ -424,7 +424,7 @@ _BACKFILL_TIME_COLUMNS: dict[str, tuple[str, int]] = {
 
 
 def _backfill_count_statement(target: str, start_sql: str, end_sql: str) -> str:
-    if target == "hook_events":
+    if target in ("hook_events", "canonical_events"):
         window = _BACKFILL_WINDOWS[target].format(start=start_sql, end=end_sql)
         source = render_select(_SELECT_FILES[target], window).rstrip()
         return (

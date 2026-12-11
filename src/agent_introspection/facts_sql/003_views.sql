@@ -3080,12 +3080,44 @@ WITH
         )
         GROUP BY sta.harness, sta.eff_session_id, sta.dedup_key, sta.access_kind
     ),
+    span_exposures AS (
+        SELECT
+            toDateTime64(ts, 3, 'UTC') AS ts,
+            toLowCardinality(toString(harness)) AS harness,
+            attrs_string['gen_ai.conversation.id'] AS session_id,
+            toLowCardinality(if(kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
+            toLowCardinality(kind) AS kind,
+            toLowCardinality(if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'tool_arguments')) AS surface,
+            toLowCardinality(attrs_string['gen_ai.tool.name']) AS tool_name,
+            toLowCardinality(attrs_string['agy.command.head']) AS command_head,
+            toLowCardinality(toString(name)) AS detail,
+            attrs_string['x.exposure_snippet'] AS snippet,
+            if(
+                attrs_string['agy.tool.targets'] != '',
+                JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)'),
+                CAST([], 'Array(String)')
+            ) AS targets
+        FROM (
+            SELECT
+                ts,
+                harness,
+                name,
+                attrs_string,
+                trimBoth(raw_kind, '"') AS kind
+            FROM introspection.spans FINAL
+            ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
+            WHERE attrs_string['x.exposure_kinds'] != ''
+        )
+        WHERE kind != ''
+    ),
     all_safety AS (
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM log_exposures
         UNION ALL
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM span_exposures
         UNION ALL
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM hook_exposures
+        UNION ALL
+        SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM span_exposures
         UNION ALL
         SELECT *, toLowCardinality('') AS tc_project_bucket, toLowCardinality('') AS tc_bucket_class FROM signal_refusals
         UNION ALL

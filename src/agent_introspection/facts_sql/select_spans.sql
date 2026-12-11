@@ -226,7 +226,8 @@ SELECT
                         'gen_ai.tool.call.arguments', 'gen_ai.tool.call.result',
                         'url.full', 'http.request.header.authorization', 'db.connection_string',
                         'access', 'refresh', 'access_token', 'refresh_token',
-                        'id_token', 'authorization', 'api_key', 'secret', 'password'
+                        'id_token', 'authorization', 'api_key', 'secret', 'password',
+                        'x.command_preview', 'command_preview', 'agy.command.preview'
                     ) AND NOT endsWith(k, '.tool.call.intent'),
                     mapApply((k, v) -> (replaceRegexpOne(k, '^omp\\.gen_ai\\.', 'pi.gen_ai.'), v), attributes_string)
                 )

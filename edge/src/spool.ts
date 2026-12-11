@@ -1,0 +1,865 @@
+/**
+ * Lock-free atomic disk spool, bounded ring buffer, and single-flight
+ * detached background flusher for `edge.mjs`.
+ */
+
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import {
+  EDGE_INGEST_SCHEMA,
+  HOOK_EVENT_SCHEMA,
+  SPOOL_STATUS_SCHEMA,
+  type EdgeSpoolItem,
+  type EdgeSpoolItemKind,
+} from "./canonical";
+import { EDGE_VERSION, resolveAuthToken, type EdgeConfig } from "./config";
+import {
+  httpPost,
+  HttpTransportError,
+  type HttpPostOptions,
+  type HttpResponse,
+} from "./http-client";
+import { sha256Hex } from "./redact-edge";
+
+export const MAX_BATCH_FILES = 50;
+export const DRAIN_BUDGET_MS = 15_000;
+const STALE_LOCK_MS = 60_000;
+
+export interface SpoolState {
+  sent_total: Record<string, number>;
+  last_error_class: string;
+  last_flush_ts: string;
+}
+
+export interface SpoolSummary {
+  pending: number;
+  rejected: number;
+  pendingBytes: number;
+  oldestPendingSeconds: number | null;
+  sentTotal: Record<string, number>;
+  lastErrorClass: string;
+  lastFlushTs: string;
+}
+
+export interface FlushOutcome {
+  sent: number;
+  rejected: number;
+  batches: number;
+  busy: boolean;
+  errorClass: string;
+}
+
+export type HttpPoster = (options: HttpPostOptions) => Promise<HttpResponse>;
+
+export function spoolDir(stateDir: string): string {
+  return join(stateDir, "spool");
+}
+
+export function rejectedDir(stateDir: string): string {
+  return join(stateDir, "spool", "rejected");
+}
+
+function lockFilePath(stateDir: string): string {
+  return join(stateDir, "flush.lock");
+}
+
+function stateFilePath(stateDir: string): string {
+  return join(stateDir, "spool-state.json");
+}
+
+export function atomicWriteFile(
+  destination: string,
+  content: string,
+  mode = 0o600,
+): void {
+  const dir = join(destination, "..");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${destination}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode });
+    renameSync(tmp, destination);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
+}
+
+export function writeSpoolItem(
+  config: EdgeConfig,
+  kind: EdgeSpoolItemKind,
+  payload: Record<string, unknown>,
+  nowMs = Date.now(),
+): string {
+  const dir = spoolDir(config.stateDir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const item: EdgeSpoolItem = {
+    schema: EDGE_INGEST_SCHEMA,
+    kind,
+    created_at: new Date(nowMs).toISOString(),
+    host_id: config.hostId,
+    edge_version: EDGE_VERSION,
+    payload,
+  };
+  const rand = randomBytes(6).toString("hex");
+  const filename = `${String(nowMs).padStart(14, "0")}-${process.pid}-${rand}.json`;
+  const finalPath = join(dir, filename);
+  const tmpPath = join(dir, `.${filename}.tmp`);
+  const serialized = `${JSON.stringify(item)}\n`;
+  try {
+    writeFileSync(tmpPath, serialized, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmpPath, finalPath);
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
+  return finalPath;
+}
+
+interface FileMeta {
+  path: string;
+  size: number;
+  mtimeMs: number;
+}
+
+function listSpoolFiles(dir: string): FileMeta[] {
+  if (!existsSync(dir)) return [];
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const files: FileMeta[] = [];
+  for (const name of names) {
+    if (!name.endsWith(".json") || name.startsWith(".")) continue;
+    const full = join(dir, name);
+    try {
+      const st = statSync(full);
+      if (st.isFile()) {
+        files.push({ path: full, size: st.size, mtimeMs: st.mtimeMs });
+      }
+    } catch {
+      // file may have been removed concurrently by flusher
+    }
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  return files;
+}
+
+export function enforceRingBuffer(
+  config: EdgeConfig,
+  nowMs = Date.now(),
+): number {
+  const files = listSpoolFiles(spoolDir(config.stateDir));
+  const maxAgeMs = config.spoolMaxAgeSeconds * 1000;
+  let totalBytes = 0;
+  let evicted = 0;
+  const kept: FileMeta[] = [];
+
+  for (const file of files) {
+    if (nowMs - file.mtimeMs > maxAgeMs) {
+      try {
+        unlinkSync(file.path);
+        evicted += 1;
+      } catch {
+        // concurrent delete
+      }
+      continue;
+    }
+    totalBytes += file.size;
+    kept.push(file);
+  }
+
+  let idx = 0;
+  while (totalBytes > config.spoolMaxBytes && idx < kept.length) {
+    const oldest = kept[idx];
+    idx += 1;
+    if (!oldest) break;
+    try {
+      unlinkSync(oldest.path);
+      totalBytes -= oldest.size;
+      evicted += 1;
+    } catch {
+      // concurrent delete
+    }
+  }
+  return evicted;
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function isLockStale(lockPath: string, nowMs: number): boolean {
+  try {
+    const st = statSync(lockPath);
+    if (nowMs - st.mtimeMs > STALE_LOCK_MS) return true;
+    const raw = readFileSync(lockPath, "utf8");
+    const parsed = JSON.parse(raw) as { pid?: unknown };
+    if (typeof parsed.pid === "number" && !isProcessAlive(parsed.pid)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function acquireFlushLock(
+  stateDir: string,
+  nowMs = Date.now(),
+): (() => void) | null {
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const lockPath = lockFilePath(stateDir);
+  const body = `${JSON.stringify({ pid: process.pid, ts: nowMs })}\n`;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = openSync(
+        lockPath,
+        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+        0o600,
+      );
+      try {
+        writeFileSync(fd, body, "utf8");
+      } finally {
+        closeSync(fd);
+      }
+      return () => {
+        try {
+          unlinkSync(lockPath);
+        } catch {
+          // ignore unlock race
+        }
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      if (attempt === 0 && isLockStale(lockPath, nowMs)) {
+        try {
+          unlinkSync(lockPath);
+        } catch {
+          return null;
+        }
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+function parseSentTotals(rawSent: unknown): Record<string, number> {
+  const sent: Record<string, number> = {};
+  if (!rawSent || typeof rawSent !== "object" || Array.isArray(rawSent)) {
+    return sent;
+  }
+  for (const [k, v] of Object.entries(rawSent)) {
+    if (typeof v === "number" && Number.isFinite(v)) sent[k] = v;
+  }
+  return sent;
+}
+
+export function readSpoolState(stateDir: string): SpoolState {
+  const empty: SpoolState = {
+    sent_total: {},
+    last_error_class: "",
+    last_flush_ts: "",
+  };
+  const path = stateFilePath(stateDir);
+  if (!existsSync(path)) return empty;
+  try {
+    const doc = JSON.parse(readFileSync(path, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    return {
+      sent_total: parseSentTotals(doc["sent_total"]),
+      last_error_class:
+        typeof doc["last_error_class"] === "string"
+          ? doc["last_error_class"]
+          : "",
+      last_flush_ts:
+        typeof doc["last_flush_ts"] === "string" ? doc["last_flush_ts"] : "",
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function saveSpoolState(stateDir: string, state: SpoolState): void {
+  try {
+    atomicWriteFile(stateFilePath(stateDir), `${JSON.stringify(state)}\n`);
+  } catch {
+    // non-fatal metadata write failure
+  }
+}
+
+export function getSpoolSummary(
+  stateDir: string,
+  nowMs = Date.now(),
+): SpoolSummary {
+  const pending = listSpoolFiles(spoolDir(stateDir));
+  const rejected = listSpoolFiles(rejectedDir(stateDir));
+  let pendingBytes = 0;
+  let oldestMs: number | null = null;
+  for (const file of pending) {
+    pendingBytes += file.size;
+    if (oldestMs === null || file.mtimeMs < oldestMs) oldestMs = file.mtimeMs;
+  }
+  const state = readSpoolState(stateDir);
+  return {
+    pending: pending.length,
+    rejected: rejected.length,
+    pendingBytes,
+    oldestPendingSeconds:
+      oldestMs === null
+        ? null
+        : Math.max(0, Math.floor((nowMs - oldestMs) / 1000)),
+    sentTotal: state.sent_total,
+    lastErrorClass: state.last_error_class,
+    lastFlushTs: state.last_flush_ts,
+  };
+}
+
+export function buildSpoolStatusRecord(
+  config: EdgeConfig,
+  nowMs = Date.now(),
+): Record<string, unknown> {
+  const summary = getSpoolSummary(config.stateDir, nowMs);
+  const reportedAt = new Date(nowMs).toISOString();
+  const eventId = sha256Hex(
+    `${SPOOL_STATUS_SCHEMA}\0${config.hostId}\0${reportedAt}`,
+  );
+  return {
+    schema: SPOOL_STATUS_SCHEMA,
+    event_id: eventId,
+    reported_at: reportedAt,
+    pending: summary.pending,
+    rejected: summary.rejected,
+    oldest_pending_seconds: summary.oldestPendingSeconds,
+    sent_total: { "hook-event": summary.sentTotal["hook_event"] ?? 0 },
+    last_error_class: summary.lastErrorClass,
+    cli_version: `edge-${EDGE_VERSION}`,
+  };
+}
+
+type SendDecision = {
+  action: "delete" | "reject" | "keep";
+  errorClass: string;
+};
+
+function classifySuccessBody(text: string): SendDecision {
+  if (!text) return { action: "delete", errorClass: "" };
+  try {
+    const doc = JSON.parse(text) as Record<string, unknown>;
+    const partial = doc["partialSuccess"];
+    if (partial && typeof partial === "object" && !Array.isArray(partial)) {
+      const rej = Number(
+        (partial as Record<string, unknown>)["rejectedLogRecords"] ?? 0,
+      );
+      if (Number.isFinite(rej) && rej > 0) {
+        return { action: "reject", errorClass: "partial_success" };
+      }
+    }
+    return { action: "delete", errorClass: "" };
+  } catch {
+    return { action: "keep", errorClass: "unparseable_response" };
+  }
+}
+
+function classifyHttpResponse(resp: HttpResponse): SendDecision {
+  if (resp.status >= 200 && resp.status < 300) {
+    return classifySuccessBody(resp.body.toString("utf8").trim());
+  }
+  if (resp.status === 400) {
+    return { action: "reject", errorClass: "rejected_batch" };
+  }
+  return { action: "keep", errorClass: `http_${resp.status}` };
+}
+
+function quarantineFiles(stateDir: string, paths: string[]): void {
+  const dest = rejectedDir(stateDir);
+  mkdirSync(dest, { recursive: true, mode: 0o700 });
+  for (const filePath of paths) {
+    const base = filePath.split(/[\\/]/).pop() ?? `${Date.now()}.json`;
+    try {
+      renameSync(filePath, join(dest, base));
+    } catch {
+      // ignore race
+    }
+  }
+}
+
+function isoToNano(iso: string): string {
+  const ms = Date.parse(iso);
+  const safeMs = Number.isFinite(ms) ? ms : Date.now();
+  return `${BigInt(Math.trunc(safeMs)) * 1_000_000n}`;
+}
+
+function attrStr(key: string, value: string): Record<string, unknown> {
+  return { key, value: { stringValue: value } };
+}
+
+function buildDirectOtlpHookLogs(
+  config: EdgeConfig,
+  items: EdgeSpoolItem[],
+): Buffer {
+  const records = items.map((item) => {
+    const rec = item.payload;
+    const isStatus = rec["schema"] === SPOOL_STATUS_SCHEMA;
+    const eventName = isStatus
+      ? "agent_introspection.spool_status"
+      : "agent_introspection.hook_event";
+    const tsField = isStatus ? "reported_at" : "occurred_at";
+    const ts =
+      typeof rec[tsField] === "string"
+        ? (rec[tsField] as string)
+        : item.created_at;
+    return {
+      timeUnixNano: isoToNano(ts),
+      severityText: "INFO",
+      body: { stringValue: JSON.stringify(rec) },
+      attributes: [
+        attrStr("event.name", eventName),
+        attrStr(
+          "agent_introspection.schema",
+          String(rec["schema"] ?? HOOK_EVENT_SCHEMA),
+        ),
+        attrStr("agent_introspection.event_id", String(rec["event_id"] ?? "")),
+      ],
+    };
+  });
+  const doc = {
+    resourceLogs: [
+      {
+        resource: {
+          attributes: [
+            attrStr("service.name", "agent-introspection"),
+            attrStr("host.name", config.hostId),
+            attrStr("agent_introspection.cli_version", `edge-${EDGE_VERSION}`),
+          ],
+        },
+        scopeLogs: [
+          {
+            scope: { name: "agent-introspection.spool" },
+            logRecords: records,
+          },
+        ],
+      },
+    ],
+  };
+  return Buffer.from(JSON.stringify(doc), "utf8");
+}
+
+function buildDirectOtlpAgyPayload(
+  kind: "agy_span" | "agy_log",
+  items: EdgeSpoolItem[],
+): Buffer {
+  const scope = { name: "agent-introspection.edge", version: EDGE_VERSION };
+  if (kind === "agy_span") {
+    const resourceSpans = items.map((item) => ({
+      resource: item.payload["resource"],
+      scopeSpans: [{ scope, spans: item.payload["items"] }],
+    }));
+    return Buffer.from(JSON.stringify({ resourceSpans }), "utf8");
+  }
+  const resourceLogs = items.map((item) => ({
+    resource: item.payload["resource"],
+    scopeLogs: [{ scope, logRecords: item.payload["items"] }],
+  }));
+  return Buffer.from(JSON.stringify({ resourceLogs }), "utf8");
+}
+
+function authHeaders(
+  config: EdgeConfig,
+  token: string,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    "X-Introspection-Host": config.hostId,
+    "X-Introspection-Edge-Version": EDGE_VERSION,
+  };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  return headers;
+}
+
+interface ParsedBatchItem {
+  path: string;
+  item: EdgeSpoolItem;
+}
+
+function loadBatch(
+  stateDir: string,
+  files: FileMeta[],
+): { valid: ParsedBatchItem[]; invalidCount: number } {
+  const valid: ParsedBatchItem[] = [];
+  const invalidPaths: string[] = [];
+  for (const file of files) {
+    try {
+      const parsed = JSON.parse(
+        readFileSync(file.path, "utf8"),
+      ) as EdgeSpoolItem;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        parsed.schema === EDGE_INGEST_SCHEMA &&
+        typeof parsed.kind === "string" &&
+        parsed.payload &&
+        typeof parsed.payload === "object"
+      ) {
+        valid.push({ path: file.path, item: parsed });
+      } else {
+        invalidPaths.push(file.path);
+      }
+    } catch {
+      invalidPaths.push(file.path);
+    }
+  }
+  if (invalidPaths.length > 0) {
+    quarantineFiles(stateDir, invalidPaths);
+  }
+  return { valid, invalidCount: invalidPaths.length };
+}
+
+async function postOne(
+  poster: HttpPoster,
+  options: HttpPostOptions,
+): Promise<SendDecision> {
+  try {
+    const resp = await poster(options);
+    return classifyHttpResponse(resp);
+  } catch (err) {
+    const code =
+      err instanceof HttpTransportError
+        ? err.code
+        : err instanceof Error
+          ? err.name
+          : "NetworkError";
+    return { action: "keep", errorClass: code };
+  }
+}
+
+async function shipIngestBatch(
+  config: EdgeConfig,
+  batch: ParsedBatchItem[],
+  token: string,
+  poster: HttpPoster,
+): Promise<SendDecision> {
+  const url = config.endpoint.endsWith("/v1/ingest")
+    ? config.endpoint
+    : `${config.endpoint}/v1/ingest`;
+  const envelope = {
+    schema: EDGE_INGEST_SCHEMA,
+    host_id: config.hostId,
+    edge_version: EDGE_VERSION,
+    items: batch.map((entry) => entry.item),
+  };
+  return postOne(poster, {
+    url,
+    body: Buffer.from(JSON.stringify(envelope), "utf8"),
+    contentType: "application/json",
+    headers: authHeaders(config, token),
+    gzip: true,
+    timeoutMs: config.httpTimeoutMs,
+    tls: config.tls,
+  });
+}
+
+function rawOtlpPayloadSpec(
+  kind: EdgeSpoolItemKind,
+  first: Record<string, unknown>,
+): { suffix: string; body: Buffer; contentType: string } {
+  const signal =
+    kind === "otlp_traces"
+      ? "traces"
+      : kind === "otlp_metrics"
+        ? "metrics"
+        : "logs";
+  return {
+    suffix: `/v1/${signal}`,
+    body: Buffer.from(String(first["body_base64"] ?? ""), "base64"),
+    contentType: String(first["content_type"] ?? "application/json"),
+  };
+}
+
+function directPayloadSpec(
+  config: EdgeConfig,
+  kind: EdgeSpoolItemKind,
+  group: ParsedBatchItem[],
+): { suffix: string; body: Buffer; contentType: string } {
+  const items = group.map((g) => g.item);
+  if (kind === "hook_event" || kind === "spool_status") {
+    return {
+      suffix: "/v1/logs",
+      body: buildDirectOtlpHookLogs(config, items),
+      contentType: "application/json",
+    };
+  }
+  if (kind === "agy_span" || kind === "agy_log") {
+    return {
+      suffix: kind === "agy_span" ? "/v1/traces" : "/v1/logs",
+      body: buildDirectOtlpAgyPayload(kind, items),
+      contentType: "application/json",
+    };
+  }
+  if (kind === "omp_prompt") {
+    return {
+      suffix: "/v1/logs",
+      body: Buffer.from(
+        JSON.stringify(items[0]?.payload["otlpBody"] ?? {}),
+        "utf8",
+      ),
+      contentType: "application/json",
+    };
+  }
+  return rawOtlpPayloadSpec(kind, items[0]!.payload);
+}
+
+async function shipDirectGroup(
+  config: EdgeConfig,
+  kind: EdgeSpoolItemKind,
+  group: ParsedBatchItem[],
+  token: string,
+  poster: HttpPoster,
+): Promise<SendDecision> {
+  const base = config.endpoint.replace(
+    /\/v1\/(?:logs|traces|metrics|ingest)$/,
+    "",
+  );
+  const spec = directPayloadSpec(config, kind, group);
+  return postOne(poster, {
+    url: `${base}${spec.suffix}`,
+    body: spec.body,
+    contentType: spec.contentType,
+    headers: authHeaders(config, token),
+    gzip: true,
+    timeoutMs: config.httpTimeoutMs,
+    tls: config.tls,
+  });
+}
+
+function applyDecision(
+  config: EdgeConfig,
+  entries: ParsedBatchItem[],
+  decision: SendDecision,
+  state: SpoolState,
+  outcome: FlushOutcome,
+): boolean {
+  outcome.batches += 1;
+  const paths = entries.map((e) => e.path);
+  if (decision.action === "delete") {
+    for (const entry of entries) {
+      try {
+        unlinkSync(entry.path);
+      } catch {
+        // already deleted
+      }
+      state.sent_total[entry.item.kind] =
+        (state.sent_total[entry.item.kind] ?? 0) + 1;
+    }
+    outcome.sent += entries.length;
+    state.last_error_class = "";
+    state.last_flush_ts = new Date().toISOString();
+    return true;
+  }
+  state.last_error_class = decision.errorClass;
+  if (decision.action === "reject") {
+    quarantineFiles(config.stateDir, paths);
+    outcome.rejected += entries.length;
+    return true;
+  }
+  outcome.errorClass = decision.errorClass;
+  return false;
+}
+
+function splitDirectBatches(
+  batch: ParsedBatchItem[],
+): Array<{ kind: EdgeSpoolItemKind; items: ParsedBatchItem[] }> {
+  const grouped = new Map<EdgeSpoolItemKind, ParsedBatchItem[]>();
+  const singles: Array<{ kind: EdgeSpoolItemKind; items: ParsedBatchItem[] }> =
+    [];
+  for (const entry of batch) {
+    const k = entry.item.kind;
+    if (
+      k === "otlp_logs" ||
+      k === "otlp_traces" ||
+      k === "otlp_metrics" ||
+      k === "omp_prompt"
+    ) {
+      singles.push({ kind: k, items: [entry] });
+      continue;
+    }
+    const list = grouped.get(k) ?? [];
+    list.push(entry);
+    grouped.set(k, list);
+  }
+  const out: Array<{ kind: EdgeSpoolItemKind; items: ParsedBatchItem[] }> = [];
+  for (const [kind, items] of grouped.entries()) {
+    out.push({ kind, items });
+  }
+  return [...out, ...singles];
+}
+
+async function flushDirectBatch(params: {
+  config: EdgeConfig;
+  valid: ParsedBatchItem[];
+  token: string;
+  poster: HttpPoster;
+  state: SpoolState;
+  outcome: FlushOutcome;
+}): Promise<boolean> {
+  for (const group of splitDirectBatches(params.valid)) {
+    const decision = await shipDirectGroup(
+      params.config,
+      group.kind,
+      group.items,
+      params.token,
+      params.poster,
+    );
+    const keepGoing = applyDecision(
+      params.config,
+      group.items,
+      decision,
+      params.state,
+      params.outcome,
+    );
+    saveSpoolState(params.config.stateDir, params.state);
+    if (!keepGoing) return false;
+  }
+  return true;
+}
+
+async function flushOneBatch(params: {
+  config: EdgeConfig;
+  valid: ParsedBatchItem[];
+  token: string;
+  poster: HttpPoster;
+  state: SpoolState;
+  outcome: FlushOutcome;
+}): Promise<boolean> {
+  if (params.config.mode !== "ingest") {
+    return flushDirectBatch(params);
+  }
+  const decision = await shipIngestBatch(
+    params.config,
+    params.valid,
+    params.token,
+    params.poster,
+  );
+  const keepGoing = applyDecision(
+    params.config,
+    params.valid,
+    decision,
+    params.state,
+    params.outcome,
+  );
+  saveSpoolState(params.config.stateDir, params.state);
+  return keepGoing;
+}
+
+function withinDrainBudget(
+  deadline: number,
+  batches: number,
+  maxBatches?: number,
+): boolean {
+  return (
+    Date.now() < deadline && (maxBatches === undefined || batches < maxBatches)
+  );
+}
+
+export async function flushSpool(
+  config: EdgeConfig,
+  options: {
+    poster?: HttpPoster;
+    budgetMs?: number;
+    maxBatches?: number;
+  } = {},
+): Promise<FlushOutcome> {
+  const outcome: FlushOutcome = {
+    sent: 0,
+    rejected: 0,
+    batches: 0,
+    busy: false,
+    errorClass: "",
+  };
+  const release = acquireFlushLock(config.stateDir);
+  if (!release) {
+    outcome.busy = true;
+    return outcome;
+  }
+  const poster = options.poster ?? httpPost;
+  const deadline = Date.now() + (options.budgetMs ?? DRAIN_BUDGET_MS);
+  const token = resolveAuthToken(config);
+  const state = readSpoolState(config.stateDir);
+
+  try {
+    enforceRingBuffer(config);
+    while (withinDrainBudget(deadline, outcome.batches, options.maxBatches)) {
+      const files = listSpoolFiles(spoolDir(config.stateDir)).slice(
+        0,
+        MAX_BATCH_FILES,
+      );
+      if (files.length === 0) break;
+      const { valid, invalidCount } = loadBatch(config.stateDir, files);
+      outcome.rejected += invalidCount;
+      if (valid.length === 0) continue;
+      const keepGoing = await flushOneBatch({
+        config,
+        valid,
+        token,
+        poster,
+        state,
+        outcome,
+      });
+      if (!keepGoing) break;
+    }
+  } finally {
+    release();
+  }
+  return outcome;
+}
+
+export function spawnBackgroundFlush(
+  edgeScriptPath: string,
+  configPath?: string,
+): void {
+  if (!edgeScriptPath) return;
+  const args = [edgeScriptPath, "flush"];
+  if (configPath) args.push("--config", configPath);
+  try {
+    const child = spawn(process.execPath, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+  } catch {
+    // fail-open: spooled events remain safely on disk for the next flush
+  }
+}

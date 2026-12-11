@@ -341,8 +341,8 @@ def test_each_step_is_announced_as_it_starts_and_ends(host: Host, tmp_path: Path
     relayed = lines[5:ended]
     assert relayed
     assert all(line.startswith("facts backfill: ") for line in relayed)
-    assert relayed[0].startswith("facts backfill: spans (table 1 of 3): ")
-    assert relayed[-1].endswith("(table 3 of 3): 100%")
+    assert relayed[0].startswith("facts backfill: spans (table 1 of 4): ")
+    assert relayed[-1].endswith("(table 4 of 4): 100%")
     assert len(lines) == 2 * len(started) + len(relayed)
     assert lines[1].startswith("setup: config: done in ")
 

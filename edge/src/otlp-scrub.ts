@@ -1,0 +1,597 @@
+/**
+ * Deterministic edge scrubber for native OTLP logs and traces (both JSON and
+ * Protobuf representations).
+ *
+ * Inspects `codex.tool_result` (and any tool/prompt/error log or span),
+ * computes safe metadata (`x.arguments_hash`, `x.targets`, `x.command_preview`,
+ * `x.failure_signature`, `x.exposure_kinds`, `x.exposure_snippet`, etc.),
+ * and unconditionally deletes raw `arguments`, `output`, `content`, `body`,
+ * prompts (when `!promptExport`), and credential attributes before bytes leave
+ * the developer laptop.
+ */
+
+import {
+  decodeExportLogsRequest,
+  decodeExportTracesRequest,
+  encodeExportLogsRequest,
+  encodeExportTracesRequest,
+  type ProtoAnyValue,
+  type ProtoKeyValue,
+  type ProtoLogRecord,
+  type ProtoResource,
+  type ProtoSpan,
+} from "./otlp-proto";
+import {
+  buildExposureSnippet,
+  detectExposureKinds,
+  redactCoreSecrets,
+  redactHomePaths,
+} from "./redact-core";
+import {
+  argumentsHash,
+  extractTargets,
+  normalizedFailureLine,
+  scrubCommandPreview,
+  SIGNATURE_CHARS,
+  signatureHash,
+} from "./redact-edge";
+
+const ALWAYS_STRIPPED_KEYS = new Set([
+  "arguments",
+  "output",
+  "content",
+  "body",
+  "response",
+  "user.email",
+  "user.account_id",
+  "user.account_uuid",
+  "user.id",
+  "organization.id",
+  "sessionFile",
+  "rolloutPath",
+  "extensionPath",
+  "error",
+  "errorMessage",
+  "err",
+  "email",
+  "gen_ai.tool.description",
+  "gen_ai.tool.call.arguments",
+  "gen_ai.tool.call.result",
+  "url.full",
+  "http.request.header.authorization",
+  "db.connection_string",
+  "exception.stacktrace",
+  "access",
+  "refresh",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "authorization",
+  "api_key",
+  "secret",
+  "password",
+]);
+
+const PROMPT_KEYS = new Set(["prompt", "prompt_text", "user_prompt"]);
+
+const CRED_ATTR_KEYS = new Set([
+  "access",
+  "refresh",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "authorization",
+  "api_key",
+  "secret",
+  "password",
+]);
+
+const EXIT_CODE_RE = /Process exited with code (-?\d+)/;
+const EXIT_CODE_HEAD_RE = /^Exit code: (-?\d+)/m;
+const CMD_FALLBACK_RE = /["']?cmd["']?\s*:\s*["'`]([^"'`]+)/;
+
+export interface OtlpScrubOptions {
+  hostId: string;
+  promptExport: boolean;
+}
+
+export interface ScrubStats {
+  recordsProcessed: number;
+  fieldsStripped: number;
+  exposuresTagged: number;
+}
+
+function isStrippedKey(key: string, promptExport: boolean): boolean {
+  if (ALWAYS_STRIPPED_KEYS.has(key)) return true;
+  if (!promptExport && PROMPT_KEYS.has(key)) return true;
+  if (key.endsWith(".tool.call.intent")) return true;
+  const lower = key.toLowerCase();
+  if (lower.endsWith("_token") && lower !== "input_token_count") return true;
+  return false;
+}
+
+function anyToString(val: ProtoAnyValue | undefined): string {
+  if (!val) return "";
+  if (typeof val.stringValue === "string") return val.stringValue;
+  if (typeof val.intValue === "string") return val.intValue;
+  if (typeof val.doubleValue === "number") return String(val.doubleValue);
+  if (typeof val.boolValue === "boolean")
+    return val.boolValue ? "true" : "false";
+  return "";
+}
+
+function getAttr(attrs: ProtoKeyValue[], key: string): string {
+  for (const kv of attrs) {
+    if (kv.key === key) return anyToString(kv.value);
+  }
+  return "";
+}
+
+function upsertAttr(
+  attrs: ProtoKeyValue[],
+  key: string,
+  value: ProtoAnyValue,
+): void {
+  for (const kv of attrs) {
+    if (kv.key === key) {
+      kv.value = value;
+      return;
+    }
+  }
+  attrs.push({ key, value });
+}
+
+function ensureHostResource(
+  resource: ProtoResource | undefined,
+  hostId: string,
+): ProtoResource {
+  const res: ProtoResource = resource ?? { attributes: [], unknown: [] };
+  if (hostId && !getAttr(res.attributes, "host.name")) {
+    res.attributes.push({ key: "host.name", value: { stringValue: hostId } });
+  }
+  return res;
+}
+
+function parseJsonObj(raw: string): Record<string, unknown> | null {
+  if (!raw || (!raw.trim().startsWith("{") && !raw.trim().startsWith("["))) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractCommandFromCodexArgs(
+  rawArgs: string,
+  parsed: Record<string, unknown> | null,
+): string {
+  if (parsed) {
+    for (const key of ["cmd", "command"]) {
+      const val = parsed[key];
+      if (typeof val === "string" && val) return val;
+      if (Array.isArray(val) && val.every((v) => typeof v === "string")) {
+        return val.join(" ");
+      }
+    }
+  }
+  const match = CMD_FALLBACK_RE.exec(rawArgs);
+  return match?.[1] ?? "";
+}
+
+function extractExitCode(output: string): number | null {
+  const m1 = EXIT_CODE_RE.exec(output);
+  if (m1?.[1]) return Number(m1[1]);
+  const m2 = EXIT_CODE_HEAD_RE.exec(output);
+  if (m2?.[1]) return Number(m2[1]);
+  return null;
+}
+
+function attachCodexFailureAttrs(
+  attrs: ProtoKeyValue[],
+  rawOutput: string,
+  exitCode: number | null,
+): void {
+  const failed =
+    getAttr(attrs, "success") === "false" ||
+    (exitCode !== null && exitCode !== 0);
+  if (!failed) return;
+  const norm = normalizedFailureLine(rawOutput);
+  const sig = norm.slice(0, SIGNATURE_CHARS);
+  if (!sig) return;
+  upsertAttr(attrs, "x.failure_signature", { stringValue: sig });
+  upsertAttr(attrs, "x.failure_signature_hash", {
+    stringValue: signatureHash(norm),
+  });
+}
+
+function deriveCodexToolAttrs(
+  attrs: ProtoKeyValue[],
+  rawArgs: string,
+  rawOutput: string,
+): void {
+  const parsed = parseJsonObj(rawArgs);
+  const cmd = extractCommandFromCodexArgs(rawArgs, parsed);
+  const workdir =
+    parsed && typeof parsed["workdir"] === "string"
+      ? redactHomePaths(parsed["workdir"])
+      : "";
+  const targets = extractTargets(parsed ?? {}, rawArgs, cmd, 20);
+  const exitCode = extractExitCode(rawOutput);
+
+  upsertAttr(attrs, "x.arguments_hash", {
+    stringValue: argumentsHash(rawArgs),
+  });
+  upsertAttr(attrs, "x.arguments_length", {
+    doubleValue: Buffer.byteLength(rawArgs, "utf8"),
+  });
+  upsertAttr(attrs, "x.output_length", {
+    doubleValue: Buffer.byteLength(rawOutput, "utf8"),
+  });
+  upsertAttr(attrs, "x.output_truncated", {
+    doubleValue: rawOutput.length >= 2086 ? 1 : 0,
+  });
+  if (workdir) upsertAttr(attrs, "x.workdir", { stringValue: workdir });
+  if (targets.length > 0) {
+    upsertAttr(attrs, "x.targets", { stringValue: JSON.stringify(targets) });
+  }
+  if (cmd) {
+    upsertAttr(attrs, "x.command_preview", {
+      stringValue: scrubCommandPreview(cmd),
+    });
+  }
+  if (exitCode !== null) {
+    upsertAttr(attrs, "x.exit_code", { doubleValue: exitCode });
+  }
+  attachCodexFailureAttrs(attrs, rawOutput, exitCode);
+}
+
+function resolveExposureSurface(
+  eventName: string,
+  rawFields: { prompt: string; args: string; output: string; error: string },
+): string {
+  if (rawFields.prompt.trim()) return "prompt";
+  if (eventName === "codex.tool_result") {
+    if (detectExposureKinds(rawFields.args).length > 0) return "tool_arguments";
+    if (rawFields.output) return "tool_output";
+  }
+  return rawFields.error.trim() ? "error_output" : "otel_attr";
+}
+
+function tagLogExposures(
+  attrs: ProtoKeyValue[],
+  eventName: string,
+  rawFields: { prompt: string; args: string; output: string; error: string },
+): boolean {
+  const combined = [
+    rawFields.prompt,
+    rawFields.args,
+    rawFields.output,
+    rawFields.error,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const hasCredAttr = attrs.some((kv) => CRED_ATTR_KEYS.has(kv.key));
+  const kinds = detectExposureKinds(combined);
+  if (hasCredAttr && !kinds.includes("cred_attr")) kinds.push("cred_attr");
+  if (kinds.length === 0) return false;
+
+  upsertAttr(attrs, "x.exposure_kinds", { stringValue: JSON.stringify(kinds) });
+  upsertAttr(attrs, "x.exposure_surface", {
+    stringValue: resolveExposureSurface(eventName, rawFields),
+  });
+  const snippet = buildExposureSnippet(combined);
+  if (snippet) {
+    upsertAttr(attrs, "x.exposure_snippet", { stringValue: snippet });
+  }
+  return true;
+}
+
+function scrubStringValue(key: string, value: string): string {
+  if (key === "agent_name") return value;
+  const cleaned = redactHomePaths(redactCoreSecrets(value, true));
+  if (key === "error.message") return cleaned.slice(0, 120);
+  return cleaned;
+}
+
+function scrubAttributes(
+  attrs: ProtoKeyValue[],
+  promptExport: boolean,
+  stats: ScrubStats,
+): ProtoKeyValue[] {
+  const kept: ProtoKeyValue[] = [];
+  for (const kv of attrs) {
+    if (isStrippedKey(kv.key, promptExport)) {
+      stats.fieldsStripped += 1;
+      continue;
+    }
+    if (kv.value?.stringValue !== undefined) {
+      if (!PROMPT_KEYS.has(kv.key)) {
+        kv.value = {
+          ...kv.value,
+          stringValue: scrubStringValue(kv.key, kv.value.stringValue),
+        };
+      }
+    }
+    kept.push(kv);
+  }
+  return kept;
+}
+
+function scrubLogBody(
+  record: ProtoLogRecord,
+  eventName: string,
+  promptExport: boolean,
+  stats: ScrubStats,
+): void {
+  const bodyText = record.body?.stringValue;
+  if (bodyText === undefined) return;
+  const isPromptEvent =
+    eventName.includes("user_prompt") || eventName === "prompt";
+  if (eventName === "codex.tool_result" || (!promptExport && isPromptEvent)) {
+    record.body = { stringValue: eventName || "redacted" };
+    stats.fieldsStripped += 1;
+    return;
+  }
+  if (eventName !== "agent_introspection.hook_event") {
+    record.body = {
+      stringValue: redactHomePaths(redactCoreSecrets(bodyText, true)),
+    };
+  }
+}
+
+function scrubLogRecord(
+  record: ProtoLogRecord,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  stats.recordsProcessed += 1;
+  const eventName =
+    getAttr(record.attributes, "event.name") || record.eventName || "";
+  const rawArgs = getAttr(record.attributes, "arguments");
+  const rawOutput = getAttr(record.attributes, "output");
+  const rawPrompt = [
+    getAttr(record.attributes, "prompt"),
+    getAttr(record.attributes, "prompt_text"),
+    getAttr(record.attributes, "user_prompt"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const rawError = [
+    getAttr(record.attributes, "error"),
+    getAttr(record.attributes, "errorMessage"),
+    getAttr(record.attributes, "error.message"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  if (eventName === "codex.tool_result" && (rawArgs || rawOutput)) {
+    deriveCodexToolAttrs(record.attributes, rawArgs, rawOutput);
+  }
+  if (
+    tagLogExposures(record.attributes, eventName, {
+      prompt: rawPrompt,
+      args: rawArgs,
+      output: rawOutput,
+      error: rawError,
+    })
+  ) {
+    stats.exposuresTagged += 1;
+  }
+
+  record.attributes = scrubAttributes(
+    record.attributes,
+    options.promptExport,
+    stats,
+  );
+  scrubLogBody(record, eventName, options.promptExport, stats);
+}
+
+function scrubSpan(
+  span: ProtoSpan,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  stats.recordsProcessed += 1;
+  if (span.name !== undefined) {
+    span.name = redactHomePaths(redactCoreSecrets(span.name, false));
+  }
+  if (span.status?.message !== undefined) {
+    const norm = normalizedFailureLine(span.status.message);
+    span.status.message = norm
+      ? norm.slice(0, SIGNATURE_CHARS)
+      : redactHomePaths(redactCoreSecrets(span.status.message, true)).slice(
+          0,
+          SIGNATURE_CHARS,
+        );
+  }
+  span.attributes = scrubAttributes(
+    span.attributes,
+    options.promptExport,
+    stats,
+  );
+}
+
+export function scrubOtlpLogsProtobuf(
+  payload: Buffer,
+  options: OtlpScrubOptions,
+): { body: Buffer; stats: ScrubStats } {
+  const req = decodeExportLogsRequest(payload);
+  const stats: ScrubStats = {
+    recordsProcessed: 0,
+    fieldsStripped: 0,
+    exposuresTagged: 0,
+  };
+  for (const rl of req.resourceLogs) {
+    rl.resource = ensureHostResource(rl.resource, options.hostId);
+    for (const sl of rl.scopeLogs) {
+      for (const lr of sl.logRecords) {
+        scrubLogRecord(lr, options, stats);
+      }
+    }
+  }
+  return { body: encodeExportLogsRequest(req), stats };
+}
+
+export function scrubOtlpTracesProtobuf(
+  payload: Buffer,
+  options: OtlpScrubOptions,
+): { body: Buffer; stats: ScrubStats } {
+  const req = decodeExportTracesRequest(payload);
+  const stats: ScrubStats = {
+    recordsProcessed: 0,
+    fieldsStripped: 0,
+    exposuresTagged: 0,
+  };
+  for (const rs of req.resourceSpans) {
+    rs.resource = ensureHostResource(rs.resource, options.hostId);
+    for (const ss of rs.scopeSpans) {
+      for (const sp of ss.spans) {
+        scrubSpan(sp, options, stats);
+      }
+    }
+  }
+  return { body: encodeExportTracesRequest(req), stats };
+}
+
+function jsonAttrsToProto(raw: unknown): ProtoKeyValue[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProtoKeyValue[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const key = typeof obj["key"] === "string" ? obj["key"] : "";
+    const val = obj["value"] as ProtoAnyValue | undefined;
+    out.push(val ? { key, value: { ...val } } : { key });
+  }
+  return out;
+}
+
+function ensureJsonHost(
+  resource: Record<string, unknown>,
+  hostId: string,
+): void {
+  const attrs = jsonAttrsToProto(resource["attributes"]);
+  if (hostId && !getAttr(attrs, "host.name")) {
+    attrs.push({ key: "host.name", value: { stringValue: hostId } });
+    resource["attributes"] = attrs;
+  }
+}
+
+function asObjectList(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? (value.filter(
+        (x) => x !== null && typeof x === "object" && !Array.isArray(x),
+      ) as Array<Record<string, unknown>>)
+    : [];
+}
+
+function getOrCreateResource(
+  parent: Record<string, unknown>,
+): Record<string, unknown> {
+  const existing = parent["resource"];
+  if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+    return existing as Record<string, unknown>;
+  }
+  const created: Record<string, unknown> = { attributes: [] };
+  parent["resource"] = created;
+  return created;
+}
+
+function scrubJsonLogItem(
+  lr: Record<string, unknown>,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  const protoRec: ProtoLogRecord = {
+    attributes: jsonAttrsToProto(lr["attributes"]),
+    unknown: [],
+  };
+  if (lr["body"] && typeof lr["body"] === "object") {
+    protoRec.body = { ...(lr["body"] as ProtoAnyValue) };
+  }
+  if (typeof lr["eventName"] === "string") protoRec.eventName = lr["eventName"];
+  scrubLogRecord(protoRec, options, stats);
+  lr["attributes"] = protoRec.attributes;
+  if (protoRec.body) lr["body"] = protoRec.body;
+}
+
+export function scrubOtlpLogsJson(
+  payload: Buffer,
+  options: OtlpScrubOptions,
+): { body: Buffer; stats: ScrubStats } {
+  const doc = JSON.parse(payload.toString("utf8")) as Record<string, unknown>;
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new Error("OTLP logs JSON must be an object");
+  }
+  const stats: ScrubStats = {
+    recordsProcessed: 0,
+    fieldsStripped: 0,
+    exposuresTagged: 0,
+  };
+  for (const rl of asObjectList(doc["resourceLogs"])) {
+    ensureJsonHost(getOrCreateResource(rl), options.hostId);
+    for (const sl of asObjectList(rl["scopeLogs"])) {
+      for (const lr of asObjectList(sl["logRecords"])) {
+        scrubJsonLogItem(lr, options, stats);
+      }
+    }
+  }
+  return { body: Buffer.from(JSON.stringify(doc), "utf8"), stats };
+}
+
+function scrubJsonSpanItem(
+  sp: Record<string, unknown>,
+  options: OtlpScrubOptions,
+  stats: ScrubStats,
+): void {
+  const protoSpan: ProtoSpan = {
+    attributes: jsonAttrsToProto(sp["attributes"]),
+    unknown: [],
+  };
+  if (typeof sp["name"] === "string") protoSpan.name = sp["name"];
+  const st = sp["status"];
+  if (st && typeof st === "object") {
+    const stObj = st as Record<string, unknown>;
+    protoSpan.status = {
+      unknown: [],
+      ...(typeof stObj["message"] === "string"
+        ? { message: stObj["message"] }
+        : {}),
+    };
+  }
+  scrubSpan(protoSpan, options, stats);
+  sp["attributes"] = protoSpan.attributes;
+  if (protoSpan.name !== undefined) sp["name"] = protoSpan.name;
+  if (protoSpan.status?.message !== undefined && st && typeof st === "object") {
+    (st as Record<string, unknown>)["message"] = protoSpan.status.message;
+  }
+}
+
+export function scrubOtlpTracesJson(
+  payload: Buffer,
+  options: OtlpScrubOptions,
+): { body: Buffer; stats: ScrubStats } {
+  const doc = JSON.parse(payload.toString("utf8")) as Record<string, unknown>;
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new Error("OTLP traces JSON must be an object");
+  }
+  const stats: ScrubStats = {
+    recordsProcessed: 0,
+    fieldsStripped: 0,
+    exposuresTagged: 0,
+  };
+  for (const rs of asObjectList(doc["resourceSpans"])) {
+    ensureJsonHost(getOrCreateResource(rs), options.hostId);
+    for (const ss of asObjectList(rs["scopeSpans"])) {
+      for (const sp of asObjectList(ss["spans"])) {
+        scrubJsonSpanItem(sp, options, stats);
+      }
+    }
+  }
+  return { body: Buffer.from(JSON.stringify(doc), "utf8"), stats };
+}

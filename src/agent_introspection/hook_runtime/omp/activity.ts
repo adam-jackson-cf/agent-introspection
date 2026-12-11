@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const shimPath =
   process.env["AGENT_INTROSPECTION_SHIM"] ??
@@ -9,6 +10,35 @@ const shimPath =
     homedir(),
     ".local/lib/agent-introspection/activity-hooks-v1/activity-shim.sh",
   );
+
+const edgePath =
+  process.env["AGENT_INTROSPECTION_EDGE"] ??
+  join(homedir(), ".local/lib/agent-introspection/edge.mjs");
+
+interface EdgeDirectApi {
+  emitOmpEventDirect?(
+    event: string,
+    envelope: Record<string, unknown>,
+    options?: { edgeScriptPath?: string; triggerFlush?: boolean },
+  ): number;
+  emitOmpPromptDirect?(
+    sessionId: string,
+    prompt: string,
+    options?: { edgeScriptPath?: string; triggerFlush?: boolean },
+  ): boolean;
+}
+
+let edgeModulePromise: Promise<EdgeDirectApi | null> | null = null;
+
+function loadDirectEdge(): Promise<EdgeDirectApi | null> {
+  if (process.env["AGENT_INTROSPECTION_SHIM"] || !existsSync(edgePath)) {
+    return Promise.resolve(null);
+  }
+  edgeModulePromise ??= import(pathToFileURL(edgePath).href)
+    .then((mod: unknown) => (mod as EdgeDirectApi) ?? null)
+    .catch(() => null);
+  return edgeModulePromise;
+}
 
 const hooksLog = join(homedir(), ".local/share/agent-introspection/hooks.log");
 
@@ -139,22 +169,42 @@ function emit(
 ): void {
   try {
     const session = sessionId(context);
-    if (session === undefined || !existsSync(shimPath)) {
+    if (session === undefined) return;
+    const cwd = typeof context.cwd === "string" ? context.cwd : "";
+    const payload = { session_id: session, cwd, ...fields };
+    if (!process.env["AGENT_INTROSPECTION_SHIM"] && existsSync(edgePath)) {
+      loadDirectEdge()
+        .then((edge) => {
+          if (edge?.emitOmpEventDirect) {
+            edge.emitOmpEventDirect(event, payload, {
+              edgeScriptPath: edgePath,
+            });
+            return;
+          }
+          emitViaShim(event, payload);
+        })
+        .catch((error: unknown) => logFailure(event, "emit", error));
       return;
     }
-    const cwd = typeof context.cwd === "string" ? context.cwd : "";
-    const envelope = JSON.stringify({ session_id: session, cwd, ...fields });
-    const child = spawn("/bin/sh", [shimPath, "omp", event], {
-      detached: true,
-      stdio: ["pipe", "ignore", "ignore"],
-    });
-    child.on("error", (error) => logFailure(event, "spawn", error));
-    child.stdin?.on("error", (error) => logFailure(event, "emit", error));
-    child.stdin?.end(envelope);
-    child.unref();
+    emitViaShim(event, payload);
   } catch (error) {
     logFailure(event, "emit", error);
   }
+}
+
+function emitViaShim(
+  event: ActivityEvent,
+  payload: Record<string, unknown>,
+): void {
+  if (!existsSync(shimPath)) return;
+  const child = spawn("/bin/sh", [shimPath, "omp", event], {
+    detached: true,
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  child.on("error", (error) => logFailure(event, "spawn", error));
+  child.stdin?.on("error", (error) => logFailure(event, "emit", error));
+  child.stdin?.end(JSON.stringify(payload));
+  child.unref();
 }
 
 type OtlpValue = { stringValue: string } | { intValue: string };

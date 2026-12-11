@@ -1,0 +1,749 @@
+/**
+ * Per-harness Anti-Corruption Layer adapters converting incoming hook and OTLP
+ * payloads into the Canonical Event Specification (`agent-introspection/1`).
+ *
+ * Each adapter implements `HarnessAdapter` and uses explicit `NOT_SUPPORTED`
+ * markers for fields a harness genuinely lacks, plus schema-drift warnings
+ * whenever unexpected attribute keys appear.
+ */
+
+import {
+  CANONICAL_SCHEMA,
+  NOT_SUPPORTED,
+  type AdapterContext,
+  type AdapterResult,
+  type CanonicalEvent,
+  type HarnessAdapter,
+  type SafetyEvent,
+} from "../../edge/src/canonical";
+import {
+  classifyExposureTier,
+  commandShape,
+  detectGateBypass,
+} from "./command-shape";
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function strArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((x): x is string => typeof x === "string");
+  }
+  if (typeof value === "string" && value.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed.filter((x): x is string => typeof x === "string");
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function baseEnvelope(params: {
+  harness: string;
+  ts: string;
+  sessionId: string;
+  rootSessionId?: string;
+  turnId?: string;
+  workdir?: string;
+  ctx: AdapterContext;
+}) {
+  return {
+    schema: CANONICAL_SCHEMA,
+    ts: params.ts,
+    harness: params.harness,
+    harness_version: params.ctx.harnessVersion,
+    host_id: params.ctx.hostId,
+    session_id: params.sessionId,
+    root_session_id: params.rootSessionId || params.sessionId,
+    turn_id: params.turnId ?? "",
+    workdir: params.workdir ?? "",
+    source_mode: params.ctx.sourceMode,
+  };
+}
+
+function buildSafetyEvents(params: {
+  base: ReturnType<typeof baseEnvelope>;
+  callId: string;
+  kinds: string[];
+  surface: string;
+  snippet: string;
+  targets: string[];
+  commandHead: string;
+}): SafetyEvent[] {
+  const tier = classifyExposureTier({
+    targets: params.targets,
+    snippet: params.snippet,
+    commandHead: params.commandHead,
+  });
+  const validSurface = (
+    [
+      "prompt",
+      "tool_arguments",
+      "tool_output",
+      "tool_call",
+      "error_output",
+      "otel_attr",
+    ] as const
+  ).includes(params.surface as SafetyEvent["surface"])
+    ? (params.surface as SafetyEvent["surface"])
+    : "tool_arguments";
+
+  return params.kinds.map((kind) => ({
+    ...params.base,
+    event_type: "safety_event",
+    call_id: params.callId,
+    event_family: kind === "email" ? "pii_exposure" : "secret_exposure",
+    kind,
+    surface: validSurface,
+    exposure_tier: tier,
+    snippet: params.snippet,
+    targets: params.targets,
+  }));
+}
+
+export interface HookEventInput {
+  producer: string;
+  session_id: string;
+  event_type: string;
+  occurred_at: string;
+  attrs: Record<string, unknown>;
+}
+
+function normalizeHookToolCall(
+  harness: string,
+  input: HookEventInput,
+  ctx: AdapterContext,
+): CanonicalEvent[] {
+  const attrs = input.attrs;
+  const preview = str(attrs["command_preview"]);
+  const shape = commandShape(preview);
+  const head = str(attrs["command_head"]) || shape.head;
+  const sub = str(attrs["command_sub"]) || shape.sub;
+  const segments =
+    typeof attrs["segments"] === "number" ? attrs["segments"] : shape.segments;
+  const kinds =
+    strArray(attrs["verification_kinds"]).length > 0
+      ? strArray(attrs["verification_kinds"])
+      : shape.verification_kinds;
+  const gateRun =
+    typeof attrs["gate_run"] === "number"
+      ? attrs["gate_run"] === 1
+      : shape.gate_run === 1;
+  const gateBypass =
+    typeof attrs["gate_bypass"] === "number"
+      ? attrs["gate_bypass"] === 1
+      : detectGateBypass(preview, head) === 1;
+  const targets = strArray(attrs["targets"]);
+  const base = baseEnvelope({
+    harness,
+    ts: input.occurred_at,
+    sessionId: input.session_id,
+    workdir: str(attrs["workdir"]),
+    ctx,
+  });
+  const callId = str(attrs["tool_use_id"]);
+  const events: CanonicalEvent[] = [
+    {
+      ...base,
+      event_type: "tool_call",
+      call_id: callId,
+      tool_name: str(attrs["tool_name"]),
+      args_hash: str(attrs["arguments_hash"]),
+      arguments_length: num(attrs["arguments_length"]),
+      targets,
+      command_preview: preview,
+      command_head: head,
+      command_sub: sub,
+      segment_count: segments,
+      verification_kinds: kinds,
+      gate_run: gateRun,
+      gate_bypass: gateBypass,
+    },
+  ];
+  const expKinds = strArray(attrs["exposure_kinds"]);
+  if (expKinds.length > 0) {
+    events.push(
+      ...buildSafetyEvents({
+        base,
+        callId,
+        kinds: expKinds,
+        surface: str(attrs["exposure_surface"]) || "tool_arguments",
+        snippet: str(attrs["exposure_snippet"]),
+        targets,
+        commandHead: head,
+      }),
+    );
+  }
+  return events;
+}
+
+function normalizeHookToolFailure(
+  harness: string,
+  input: HookEventInput,
+  ctx: AdapterContext,
+): CanonicalEvent[] {
+  const attrs = input.attrs;
+  const base = baseEnvelope({
+    harness,
+    ts: input.occurred_at,
+    sessionId: input.session_id,
+    ctx,
+  });
+  const callId = str(attrs["tool_use_id"]);
+  const exitRaw = attrs["exit_code"];
+  const exitCode = typeof exitRaw === "number" ? exitRaw : null;
+  const events: CanonicalEvent[] = [
+    {
+      ...base,
+      event_type: "tool_result",
+      call_id: callId,
+      tool_name: str(attrs["tool_name"]),
+      outcome: attrs["interrupted"] === 1 ? "aborted" : "failed",
+      exit_code: exitCode,
+      duration_ms: NOT_SUPPORTED,
+      error_signature: str(attrs["failure_signature"]),
+      error_signature_hash: str(attrs["failure_signature_hash"]),
+      error_class: "",
+    },
+  ];
+  const expKinds = strArray(attrs["exposure_kinds"]);
+  if (expKinds.length > 0) {
+    events.push(
+      ...buildSafetyEvents({
+        base,
+        callId,
+        kinds: expKinds,
+        surface: str(attrs["exposure_surface"]) || "error_output",
+        snippet: str(attrs["exposure_snippet"]),
+        targets: [],
+        commandHead: "",
+      }),
+    );
+  }
+  return events;
+}
+
+function normalizeHookPromptEvent(
+  base: ReturnType<typeof baseEnvelope>,
+  attrs: Record<string, unknown>,
+): CanonicalEvent[] {
+  const events: CanonicalEvent[] = [
+    {
+      ...base,
+      event_type: "turn",
+      phase: "start",
+      duration_ms: NOT_SUPPORTED,
+      errored: false,
+      interrupted: false,
+      thinking_tokens: NOT_SUPPORTED,
+      prompt_id: str(attrs["prompt_id"]),
+      prompt_hash: "",
+    },
+  ];
+  const expKinds = strArray(attrs["exposure_kinds"]);
+  if (expKinds.length > 0) {
+    events.push(
+      ...buildSafetyEvents({
+        base,
+        callId: "",
+        kinds: expKinds,
+        surface: "prompt",
+        snippet: str(attrs["exposure_snippet"]),
+        targets: [],
+        commandHead: "",
+      }),
+    );
+  }
+  return events;
+}
+
+function normalizeHookTurnEnd(
+  base: ReturnType<typeof baseEnvelope>,
+  eventType: string,
+  attrs: Record<string, unknown>,
+): CanonicalEvent {
+  const latency = attrs["latency_ms"];
+  return {
+    ...base,
+    event_type: "turn",
+    phase: "end",
+    duration_ms: typeof latency === "number" ? latency : NOT_SUPPORTED,
+    errored: eventType === "turn_failure",
+    interrupted: false,
+    thinking_tokens:
+      typeof attrs["reasoning_tokens"] === "number"
+        ? attrs["reasoning_tokens"]
+        : NOT_SUPPORTED,
+    prompt_id: str(attrs["prompt_id"]),
+    prompt_hash: "",
+    response_model: str(attrs["response_model"]),
+    stop_reason: str(attrs["stop_reason"]),
+  };
+}
+
+function normalizeHookOther(
+  harness: string,
+  input: HookEventInput,
+  ctx: AdapterContext,
+): CanonicalEvent[] {
+  const attrs = input.attrs;
+  const base = baseEnvelope({
+    harness,
+    ts: input.occurred_at,
+    sessionId: input.session_id,
+    turnId: str(attrs["prompt_id"]),
+    ctx,
+  });
+  if (input.event_type === "prompt_submitted") {
+    return normalizeHookPromptEvent(base, attrs);
+  }
+  if (input.event_type === "turn_stop" || input.event_type === "turn_failure") {
+    return [normalizeHookTurnEnd(base, input.event_type, attrs)];
+  }
+  if (input.event_type === "steer") {
+    return [
+      {
+        ...base,
+        event_type: "turn",
+        phase: "steer",
+        duration_ms: NOT_SUPPORTED,
+        errored: false,
+        interrupted: false,
+        thinking_tokens: NOT_SUPPORTED,
+        prompt_id: "",
+        prompt_hash: "",
+      },
+    ];
+  }
+  return normalizeHookGovernance(base, input, attrs);
+}
+
+function normalizeHookGovernance(
+  base: ReturnType<typeof baseEnvelope>,
+  input: HookEventInput,
+  attrs: Record<string, unknown>,
+): CanonicalEvent[] {
+  if (input.event_type === "compaction") {
+    const rawTrigger = str(attrs["trigger"]);
+    const trigger =
+      rawTrigger === "auto" || rawTrigger === "manual" ? rawTrigger : "unknown";
+    return [
+      {
+        ...base,
+        event_type: "compaction",
+        trigger,
+        tokens_before: NOT_SUPPORTED,
+        tokens_after: NOT_SUPPORTED,
+      },
+    ];
+  }
+  if (input.event_type === "subagent_start") {
+    return [
+      {
+        ...base,
+        event_type: "subagent",
+        parent_session_id: input.session_id,
+        child_session_id: str(attrs["agent_id"]),
+        agent_type: str(attrs["agent_type"]),
+      },
+    ];
+  }
+  if (input.event_type === "approval") {
+    return [
+      {
+        ...base,
+        event_type: "approval",
+        call_id: str(attrs["tool_use_id"]),
+        tool_name: str(attrs["tool_name"]),
+        decision: attrs["approved"] === 1 ? "approved" : "denied",
+        source: "user",
+        rule_id: "",
+      },
+    ];
+  }
+  return [];
+}
+
+function normalizeHookInput(
+  harness: string,
+  input: HookEventInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  if (input.event_type === "tool_call") {
+    return {
+      events: normalizeHookToolCall(harness, input, ctx),
+      driftWarnings: [],
+    };
+  }
+  if (input.event_type === "tool_failure") {
+    return {
+      events: normalizeHookToolFailure(harness, input, ctx),
+      driftWarnings: [],
+    };
+  }
+  const events = normalizeHookOther(harness, input, ctx);
+  const driftWarnings =
+    events.length === 0 && input.event_type !== "retry"
+      ? [`${harness}: unrecognized hook event_type=${input.event_type}`]
+      : [];
+  return { events, driftWarnings };
+}
+
+export const claudeHookAdapter: HarnessAdapter<HookEventInput> = {
+  harness: "claude-code",
+  normalize: (input, ctx) => normalizeHookInput("claude-code", input, ctx),
+};
+
+export const ompHookAdapter: HarnessAdapter<HookEventInput> = {
+  harness: "oh-my-pi",
+  normalize: (input, ctx) => normalizeHookInput("oh-my-pi", input, ctx),
+};
+
+export interface CodexLogInput {
+  harness: string;
+  ts: string;
+  eventName: string;
+  attrs: Record<string, string | number | boolean>;
+}
+
+const KNOWN_CODEX_EVENTS = new Set([
+  "codex.tool_result",
+  "codex.tool_decision",
+  "codex.sandbox_outcome",
+  "codex.sse_event",
+  "codex.user_prompt",
+  "codex.agent_communication",
+  "codex.startup_phase",
+  "codex.turn_ttft",
+  "codex.skill_invocation",
+]);
+
+function codexToolCallEvent(
+  base: ReturnType<typeof baseEnvelope>,
+  a: Record<string, string | number | boolean>,
+): { event: CanonicalEvent; head: string; targets: string[] } {
+  const preview = str(a["x.command_preview"]);
+  const shape = commandShape(preview);
+  const head = str(a["x.command_head"]) || shape.head;
+  const targets = strArray(a["x.targets"]);
+  const kinds = strArray(a["x.verification_kinds"]);
+  return {
+    head,
+    targets,
+    event: {
+      ...base,
+      event_type: "tool_call",
+      call_id: str(a["call_id"]),
+      tool_name: str(a["tool_name"]),
+      args_hash: str(a["x.arguments_hash"]),
+      arguments_length: num(a["x.arguments_length"]),
+      targets,
+      command_preview: preview,
+      command_head: head,
+      command_sub: str(a["x.command_sub"]) || shape.sub,
+      segment_count: num(a["x.segments"], shape.segments),
+      verification_kinds: kinds.length > 0 ? kinds : shape.verification_kinds,
+      gate_run: num(a["x.gate_run"], shape.gate_run) === 1,
+      gate_bypass:
+        str(a["x.gate_bypass"]) === "1" ||
+        detectGateBypass(preview, head) === 1,
+    },
+  };
+}
+
+function normalizeCodexToolResult(
+  base: ReturnType<typeof baseEnvelope>,
+  a: Record<string, string | number | boolean>,
+): CanonicalEvent[] {
+  const callId = str(a["call_id"]);
+  const toolName = str(a["tool_name"]);
+  const built = codexToolCallEvent(base, a);
+  const exitCode =
+    typeof a["x.exit_code"] === "number" ? a["x.exit_code"] : null;
+  const failed =
+    str(a["success"]) === "false" || (exitCode !== null && exitCode !== 0);
+  const events: CanonicalEvent[] = [
+    built.event,
+    {
+      ...base,
+      event_type: "tool_result",
+      call_id: callId,
+      tool_name: toolName,
+      outcome: failed ? "failed" : "succeeded",
+      exit_code: exitCode,
+      duration_ms:
+        typeof a["duration_ms"] === "number" ? a["duration_ms"] : NOT_SUPPORTED,
+      error_signature: str(a["x.failure_signature"]),
+      error_signature_hash: str(a["x.failure_signature_hash"]),
+      error_class: "",
+    },
+  ];
+  const expKinds = strArray(a["x.exposure_kinds"]);
+  if (expKinds.length > 0) {
+    events.push(
+      ...buildSafetyEvents({
+        base,
+        callId,
+        kinds: expKinds,
+        surface: str(a["x.exposure_surface"]) || "tool_arguments",
+        snippet: str(a["x.exposure_snippet"]),
+        targets: built.targets,
+        commandHead: built.head,
+      }),
+    );
+  }
+  return events;
+}
+
+function normalizeCodexGovernance(
+  base: ReturnType<typeof baseEnvelope>,
+  eventName: string,
+  a: Record<string, string | number | boolean>,
+): CanonicalEvent[] {
+  if (eventName === "codex.tool_decision") {
+    const dec = str(a["decision"]).toLowerCase();
+    return [
+      {
+        ...base,
+        event_type: "approval",
+        call_id: str(a["call_id"]),
+        tool_name: str(a["tool_name"]),
+        decision:
+          dec.includes("approv") || dec === "accept" ? "approved" : "denied",
+        source: str(a["source"]).toLowerCase().includes("config")
+          ? "policy"
+          : "user",
+        rule_id: "",
+      },
+    ];
+  }
+  if (eventName === "codex.sandbox_outcome") {
+    const ok = ["allowed", "ok", "passed", "succeeded", "success"].includes(
+      str(a["outcome"]).toLowerCase(),
+    );
+    return [
+      {
+        ...base,
+        event_type: "approval",
+        call_id: str(a["call_id"]),
+        tool_name: str(a["tool_name"]),
+        decision: ok ? "approved" : "sandbox_denied",
+        source: "sandbox",
+        rule_id: "",
+      },
+    ];
+  }
+  return [];
+}
+
+function normalizeCodexSse(
+  base: ReturnType<typeof baseEnvelope>,
+  a: Record<string, string | number | boolean>,
+): CanonicalEvent[] {
+  if (
+    !("input_token_count" in a) &&
+    str(a["event.kind"]) !== "response.completed"
+  ) {
+    return [];
+  }
+  return [
+    {
+      ...base,
+      event_type: "llm_call",
+      model_requested: str(a["model"]),
+      model_served: NOT_SUPPORTED,
+      reasoning_effort: str(a["model_reasoning_effort"]) || NOT_SUPPORTED,
+      service_tier: str(a["service_tier"]) || NOT_SUPPORTED,
+      input_tokens: num(a["input_token_count"]),
+      cached_input_tokens: num(a["cached_token_count"]),
+      cache_creation_tokens: NOT_SUPPORTED,
+      cache_ttl_tier: NOT_SUPPORTED,
+      output_tokens: num(a["output_token_count"]),
+      reasoning_tokens: num(a["reasoning_token_count"]),
+      ttft_ms: typeof a["ttft_ms"] === "number" ? a["ttft_ms"] : null,
+      duration_ms:
+        typeof a["duration_ms"] === "number" ? a["duration_ms"] : null,
+      attempt: 1,
+      outcome: str(a["error.message"]) ? "failed" : "succeeded",
+      error_class: str(a["error.type"]),
+      stream_disconnected: false,
+    },
+  ];
+}
+
+export const codexOtlpAdapter: HarnessAdapter<CodexLogInput> = {
+  harness: "codex",
+  normalize(input, ctx): AdapterResult {
+    const driftWarnings =
+      input.eventName && !KNOWN_CODEX_EVENTS.has(input.eventName)
+        ? [`codex: unknown event.name=${input.eventName}`]
+        : [];
+    const a = input.attrs;
+    const base = baseEnvelope({
+      harness: input.harness || "codex_cli_rs",
+      ts: input.ts,
+      sessionId: str(a["conversation.id"]),
+      workdir: str(a["x.workdir"]),
+      ctx,
+    });
+    if (input.eventName === "codex.tool_result") {
+      return { events: normalizeCodexToolResult(base, a), driftWarnings };
+    }
+    if (input.eventName === "codex.sse_event") {
+      return { events: normalizeCodexSse(base, a), driftWarnings };
+    }
+    return {
+      events: normalizeCodexGovernance(base, input.eventName, a),
+      driftWarnings,
+    };
+  },
+};
+
+function normalizeAgyToolSpan(
+  base: ReturnType<typeof baseEnvelope>,
+  durationMs: number,
+  a: Record<string, string | number | boolean>,
+): CanonicalEvent[] {
+  const callId = str(a["gen_ai.tool.call.id"]);
+  const toolName = str(a["gen_ai.tool.name"]);
+  const preview = str(a["agy.command.preview"]);
+  const shape = commandShape(preview);
+  const head = str(a["agy.command.head"]) || shape.head;
+  const targets = strArray(a["agy.tool.targets"]);
+  const kinds = strArray(a["agy.command.verification_kinds"]);
+  const events: CanonicalEvent[] = [
+    {
+      ...base,
+      event_type: "tool_call",
+      call_id: callId,
+      tool_name: toolName,
+      args_hash: str(a["agy.tool.args_hash"]),
+      arguments_length: num(a["agy.tool.args_length"]),
+      targets,
+      command_preview: preview,
+      command_head: head,
+      command_sub: str(a["agy.command.sub"]) || shape.sub,
+      segment_count: num(a["agy.command.segments"], shape.segments),
+      verification_kinds: kinds.length > 0 ? kinds : shape.verification_kinds,
+      gate_run: a["agy.command.gate_run"] === true || shape.gate_run === 1,
+      gate_bypass:
+        a["agy.command.gate_bypass"] === true ||
+        detectGateBypass(preview, head) === 1,
+    },
+    {
+      ...base,
+      event_type: "tool_result",
+      call_id: callId,
+      tool_name: toolName,
+      outcome: str(a["agy.tool.status"]) === "error" ? "failed" : "succeeded",
+      exit_code: null,
+      duration_ms: durationMs,
+      error_signature: str(a["agy.error.signature"]),
+      error_signature_hash: str(a["agy.error.signature_hash"]),
+      error_class: "",
+    },
+  ];
+  const expKinds = strArray(a["x.exposure_kinds"]);
+  if (expKinds.length > 0) {
+    events.push(
+      ...buildSafetyEvents({
+        base,
+        callId,
+        kinds: expKinds,
+        surface: str(a["x.exposure_surface"]) || "tool_arguments",
+        snippet: str(a["x.exposure_snippet"]),
+        targets,
+        commandHead: head,
+      }),
+    );
+  }
+  return events;
+}
+
+export interface AgySpanInput {
+  name: string;
+  ts: string;
+  durationMs: number;
+  attrs: Record<string, string | number | boolean>;
+}
+
+export const agyAdapter: HarnessAdapter<AgySpanInput> = {
+  harness: "antigravity-cli",
+  normalize(input, ctx): AdapterResult {
+    const a = input.attrs;
+    const base = baseEnvelope({
+      harness: "antigravity-cli",
+      ts: input.ts,
+      sessionId: str(a["gen_ai.conversation.id"]),
+      rootSessionId:
+        str(a["agy.parent_conversation_id"]) ||
+        str(a["gen_ai.conversation.id"]),
+      workdir: str(a["agy.tool.workdir"]) || str(a["agy.cwd"]),
+      ctx,
+    });
+    if (input.name === "invoke_agent") {
+      return {
+        events: [
+          {
+            ...base,
+            event_type: "turn",
+            phase: "end",
+            duration_ms: input.durationMs,
+            errored: a["agy.errored"] === true,
+            interrupted: a["agy.interrupted"] === true,
+            thinking_tokens: NOT_SUPPORTED,
+            prompt_id: "",
+            prompt_hash: "",
+          },
+        ],
+        driftWarnings: [],
+      };
+    }
+    if (input.name === "chat") {
+      return {
+        events: [
+          {
+            ...base,
+            event_type: "llm_call",
+            model_requested: str(a["gen_ai.request.model"]),
+            model_served: str(a["gen_ai.response.model"]),
+            reasoning_effort: str(a["agy.request.reasoning.effort"]),
+            service_tier: NOT_SUPPORTED,
+            input_tokens: num(a["gen_ai.usage.input_tokens"]),
+            cached_input_tokens: num(a["gen_ai.usage.cache_read.input_tokens"]),
+            cache_creation_tokens: NOT_SUPPORTED,
+            cache_ttl_tier: NOT_SUPPORTED,
+            output_tokens: num(a["gen_ai.usage.output_tokens"]),
+            reasoning_tokens: NOT_SUPPORTED,
+            ttft_ms: NOT_SUPPORTED,
+            duration_ms: input.durationMs,
+            attempt: 1,
+            outcome:
+              str(a["agy.step_status"]).toUpperCase() === "ERROR"
+                ? "failed"
+                : "succeeded",
+            error_class: str(a["agy.step_status"]),
+            stream_disconnected: NOT_SUPPORTED,
+          },
+        ],
+        driftWarnings: [],
+      };
+    }
+    if (input.name.startsWith("execute_tool ")) {
+      return {
+        events: normalizeAgyToolSpan(base, input.durationMs, a),
+        driftWarnings: [],
+      };
+    }
+    return { events: [], driftWarnings: [] };
+  },
+};

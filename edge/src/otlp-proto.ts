@@ -1,0 +1,622 @@
+/**
+ * Zero-dependency OTLP Protobuf wire codec targeting ExportLogsServiceRequest
+ * and ExportTraceServiceRequest. Preserves all unknown fields verbatim so
+ * pass-through spans, logs, and resource metadata never lose fidelity.
+ */
+
+export const WIRE_VARINT = 0;
+export const WIRE_64BIT = 1;
+export const WIRE_LEN = 2;
+export const WIRE_32BIT = 5;
+
+export interface RawField {
+  fieldNumber: number;
+  wireType: number;
+  raw: Buffer;
+}
+
+export interface ProtoAnyValue {
+  stringValue?: string;
+  boolValue?: boolean;
+  intValue?: string;
+  doubleValue?: number;
+  arrayValue?: { values: ProtoAnyValue[] };
+  kvlistValue?: { values: ProtoKeyValue[] };
+  bytesValue?: Buffer;
+  unknown?: RawField[];
+}
+
+export interface ProtoKeyValue {
+  key: string;
+  value?: ProtoAnyValue;
+  unknown?: RawField[];
+}
+
+export interface ProtoResource {
+  attributes: ProtoKeyValue[];
+  unknown: RawField[];
+}
+
+export interface ProtoLogRecord {
+  body?: ProtoAnyValue;
+  attributes: ProtoKeyValue[];
+  eventName?: string;
+  unknown: RawField[];
+}
+
+export interface ProtoScopeLogs {
+  logRecords: ProtoLogRecord[];
+  unknown: RawField[];
+}
+
+export interface ProtoResourceLogs {
+  resource?: ProtoResource;
+  scopeLogs: ProtoScopeLogs[];
+  unknown: RawField[];
+}
+
+export interface ProtoExportLogsRequest {
+  resourceLogs: ProtoResourceLogs[];
+  unknown: RawField[];
+}
+
+export interface ProtoStatus {
+  message?: string;
+  unknown: RawField[];
+}
+
+export interface ProtoSpan {
+  name?: string;
+  attributes: ProtoKeyValue[];
+  status?: ProtoStatus;
+  unknown: RawField[];
+}
+
+export interface ProtoScopeSpans {
+  spans: ProtoSpan[];
+  unknown: RawField[];
+}
+
+export interface ProtoResourceSpans {
+  resource?: ProtoResource;
+  scopeSpans: ProtoScopeSpans[];
+  unknown: RawField[];
+}
+
+export interface ProtoExportTracesRequest {
+  resourceSpans: ProtoResourceSpans[];
+  unknown: RawField[];
+}
+
+class WireReader {
+  private readonly buf: Buffer;
+  pos = 0;
+
+  constructor(buf: Buffer) {
+    this.buf = buf;
+  }
+
+  eof(): boolean {
+    return this.pos >= this.buf.length;
+  }
+
+  readVarint(): bigint {
+    let result = 0n;
+    let shift = 0n;
+    while (this.pos < this.buf.length) {
+      const byte = this.buf[this.pos]!;
+      this.pos += 1;
+      result |= BigInt(byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) return result;
+      shift += 7n;
+      if (shift > 70n) throw new Error("protobuf varint overflow");
+    }
+    throw new Error("truncated protobuf varint");
+  }
+
+  readTag(): { fieldNumber: number; wireType: number } {
+    const tag = this.readVarint();
+    const wireType = Number(tag & 7n);
+    const fieldNumber = Number(tag >> 3n);
+    if (fieldNumber <= 0) throw new Error("invalid protobuf field number");
+    return { fieldNumber, wireType };
+  }
+
+  readBytes(length: number): Buffer {
+    if (length < 0 || this.pos + length > this.buf.length) {
+      throw new Error("truncated protobuf length-delimited field");
+    }
+    const slice = this.buf.subarray(this.pos, this.pos + length);
+    this.pos += length;
+    return slice;
+  }
+
+  readLengthDelimited(): Buffer {
+    const len = Number(this.readVarint());
+    if (!Number.isSafeInteger(len) || len < 0) {
+      throw new Error("invalid protobuf length");
+    }
+    return this.readBytes(len);
+  }
+
+  readRawValue(wireType: number): Buffer {
+    if (wireType === WIRE_VARINT) {
+      const start = this.pos;
+      this.readVarint();
+      return this.buf.subarray(start, this.pos);
+    }
+    if (wireType === WIRE_64BIT) return this.readBytes(8);
+    if (wireType === WIRE_32BIT) return this.readBytes(4);
+    if (wireType === WIRE_LEN) {
+      const start = this.pos;
+      const len = Number(this.readVarint());
+      this.readBytes(len);
+      return this.buf.subarray(start, this.pos);
+    }
+    throw new Error(`unsupported protobuf wire type: ${wireType}`);
+  }
+}
+
+function encodeVarint(value: bigint): Buffer {
+  let v = value < 0n ? BigInt.asUintN(64, value) : value;
+  const bytes: number[] = [];
+  while (v >= 0x80n) {
+    bytes.push(Number((v & 0x7fn) | 0x80n));
+    v >>= 7n;
+  }
+  bytes.push(Number(v));
+  return Buffer.from(bytes);
+}
+
+function encodeTag(fieldNumber: number, wireType: number): Buffer {
+  return encodeVarint((BigInt(fieldNumber) << 3n) | BigInt(wireType));
+}
+
+function encodeLenField(fieldNumber: number, payload: Buffer): Buffer {
+  return Buffer.concat([
+    encodeTag(fieldNumber, WIRE_LEN),
+    encodeVarint(BigInt(payload.length)),
+    payload,
+  ]);
+}
+
+function encodeStringField(fieldNumber: number, text: string): Buffer {
+  return encodeLenField(fieldNumber, Buffer.from(text, "utf8"));
+}
+
+function encodeRawFields(unknown?: RawField[]): Buffer[] {
+  if (!unknown || unknown.length === 0) return [];
+  return unknown.map((f) =>
+    Buffer.concat([encodeTag(f.fieldNumber, f.wireType), f.raw]),
+  );
+}
+
+function readAnyValueField(
+  r: WireReader,
+  fieldNumber: number,
+  wireType: number,
+  out: ProtoAnyValue,
+): boolean {
+  if (fieldNumber === 1 && wireType === WIRE_LEN) {
+    out.stringValue = r.readLengthDelimited().toString("utf8");
+    return true;
+  }
+  if (fieldNumber === 2 && wireType === WIRE_VARINT) {
+    out.boolValue = r.readVarint() !== 0n;
+    return true;
+  }
+  if (fieldNumber === 3 && wireType === WIRE_VARINT) {
+    out.intValue = BigInt.asIntN(64, r.readVarint()).toString();
+    return true;
+  }
+  if (fieldNumber === 4 && wireType === WIRE_64BIT) {
+    out.doubleValue = r.readBytes(8).readDoubleLE(0);
+    return true;
+  }
+  return readAnyCompositeField(r, fieldNumber, wireType, out);
+}
+
+function readAnyCompositeField(
+  r: WireReader,
+  fieldNumber: number,
+  wireType: number,
+  out: ProtoAnyValue,
+): boolean {
+  if (wireType !== WIRE_LEN) return false;
+  if (fieldNumber === 5) {
+    out.arrayValue = decodeArrayValue(r.readLengthDelimited());
+    return true;
+  }
+  if (fieldNumber === 6) {
+    out.kvlistValue = decodeKvList(r.readLengthDelimited());
+    return true;
+  }
+  if (fieldNumber === 7) {
+    out.bytesValue = Buffer.from(r.readLengthDelimited());
+    return true;
+  }
+  return false;
+}
+
+function decodeAnyValue(buf: Buffer): ProtoAnyValue {
+  const r = new WireReader(buf);
+  const out: ProtoAnyValue = {};
+  const unknown: RawField[] = [];
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (!readAnyValueField(r, fieldNumber, wireType, out)) {
+      unknown.push({ fieldNumber, wireType, raw: r.readRawValue(wireType) });
+    }
+  }
+  if (unknown.length > 0) out.unknown = unknown;
+  return out;
+}
+
+function decodeArrayValue(buf: Buffer): { values: ProtoAnyValue[] } {
+  const r = new WireReader(buf);
+  const values: ProtoAnyValue[] = [];
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      values.push(decodeAnyValue(r.readLengthDelimited()));
+    } else {
+      r.readRawValue(wireType);
+    }
+  }
+  return { values };
+}
+
+function decodeKvList(buf: Buffer): { values: ProtoKeyValue[] } {
+  const r = new WireReader(buf);
+  const values: ProtoKeyValue[] = [];
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      values.push(decodeKeyValue(r.readLengthDelimited()));
+    } else {
+      r.readRawValue(wireType);
+    }
+  }
+  return { values };
+}
+
+function decodeKeyValue(buf: Buffer): ProtoKeyValue {
+  const r = new WireReader(buf);
+  const kv: ProtoKeyValue = { key: "" };
+  const unknown: RawField[] = [];
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      kv.key = r.readLengthDelimited().toString("utf8");
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      kv.value = decodeAnyValue(r.readLengthDelimited());
+    } else {
+      unknown.push({ fieldNumber, wireType, raw: r.readRawValue(wireType) });
+    }
+  }
+  if (unknown.length > 0) kv.unknown = unknown;
+  return kv;
+}
+
+function decodeResource(buf: Buffer): ProtoResource {
+  const r = new WireReader(buf);
+  const res: ProtoResource = { attributes: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      res.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else {
+      res.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return res;
+}
+
+function decodeLogRecord(buf: Buffer): ProtoLogRecord {
+  const r = new WireReader(buf);
+  const rec: ProtoLogRecord = { attributes: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 5 && wireType === WIRE_LEN) {
+      rec.body = decodeAnyValue(r.readLengthDelimited());
+    } else if (fieldNumber === 6 && wireType === WIRE_LEN) {
+      rec.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else if (fieldNumber === 12 && wireType === WIRE_LEN) {
+      rec.eventName = r.readLengthDelimited().toString("utf8");
+    } else {
+      rec.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return rec;
+}
+
+function decodeScopeLogs(buf: Buffer): ProtoScopeLogs {
+  const r = new WireReader(buf);
+  const sl: ProtoScopeLogs = { logRecords: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      sl.logRecords.push(decodeLogRecord(r.readLengthDelimited()));
+    } else {
+      sl.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return sl;
+}
+
+function decodeResourceLogs(buf: Buffer): ProtoResourceLogs {
+  const r = new WireReader(buf);
+  const rl: ProtoResourceLogs = { scopeLogs: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      rl.resource = decodeResource(r.readLengthDelimited());
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      rl.scopeLogs.push(decodeScopeLogs(r.readLengthDelimited()));
+    } else {
+      rl.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return rl;
+}
+
+export function decodeExportLogsRequest(buf: Buffer): ProtoExportLogsRequest {
+  const r = new WireReader(buf);
+  const req: ProtoExportLogsRequest = { resourceLogs: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      req.resourceLogs.push(decodeResourceLogs(r.readLengthDelimited()));
+    } else {
+      req.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return req;
+}
+
+function decodeStatus(buf: Buffer): ProtoStatus {
+  const r = new WireReader(buf);
+  const status: ProtoStatus = { unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      status.message = r.readLengthDelimited().toString("utf8");
+    } else {
+      status.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return status;
+}
+
+function decodeSpan(buf: Buffer): ProtoSpan {
+  const r = new WireReader(buf);
+  const span: ProtoSpan = { attributes: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 5 && wireType === WIRE_LEN) {
+      span.name = r.readLengthDelimited().toString("utf8");
+    } else if (fieldNumber === 9 && wireType === WIRE_LEN) {
+      span.attributes.push(decodeKeyValue(r.readLengthDelimited()));
+    } else if (fieldNumber === 15 && wireType === WIRE_LEN) {
+      span.status = decodeStatus(r.readLengthDelimited());
+    } else {
+      span.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return span;
+}
+
+function decodeScopeSpans(buf: Buffer): ProtoScopeSpans {
+  const r = new WireReader(buf);
+  const ss: ProtoScopeSpans = { spans: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      ss.spans.push(decodeSpan(r.readLengthDelimited()));
+    } else {
+      ss.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return ss;
+}
+
+function decodeResourceSpans(buf: Buffer): ProtoResourceSpans {
+  const r = new WireReader(buf);
+  const rs: ProtoResourceSpans = { scopeSpans: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      rs.resource = decodeResource(r.readLengthDelimited());
+    } else if (fieldNumber === 2 && wireType === WIRE_LEN) {
+      rs.scopeSpans.push(decodeScopeSpans(r.readLengthDelimited()));
+    } else {
+      rs.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return rs;
+}
+
+export function decodeExportTracesRequest(
+  buf: Buffer,
+): ProtoExportTracesRequest {
+  const r = new WireReader(buf);
+  const req: ProtoExportTracesRequest = { resourceSpans: [], unknown: [] };
+  while (!r.eof()) {
+    const { fieldNumber, wireType } = r.readTag();
+    if (fieldNumber === 1 && wireType === WIRE_LEN) {
+      req.resourceSpans.push(decodeResourceSpans(r.readLengthDelimited()));
+    } else {
+      req.unknown.push({
+        fieldNumber,
+        wireType,
+        raw: r.readRawValue(wireType),
+      });
+    }
+  }
+  return req;
+}
+
+function encodeAnyValue(val: ProtoAnyValue): Buffer {
+  const parts: Buffer[] = [];
+  if (val.stringValue !== undefined) {
+    parts.push(encodeStringField(1, val.stringValue));
+  } else if (val.boolValue !== undefined) {
+    parts.push(
+      encodeTag(2, WIRE_VARINT),
+      encodeVarint(val.boolValue ? 1n : 0n),
+    );
+  } else if (val.intValue !== undefined) {
+    parts.push(encodeTag(3, WIRE_VARINT), encodeVarint(BigInt(val.intValue)));
+  } else if (val.doubleValue !== undefined) {
+    const b = Buffer.alloc(8);
+    b.writeDoubleLE(val.doubleValue, 0);
+    parts.push(encodeTag(4, WIRE_64BIT), b);
+  } else if (val.arrayValue !== undefined) {
+    const inner = Buffer.concat(
+      val.arrayValue.values.map((v) => encodeLenField(1, encodeAnyValue(v))),
+    );
+    parts.push(encodeLenField(5, inner));
+  } else if (val.kvlistValue !== undefined) {
+    const inner = Buffer.concat(
+      val.kvlistValue.values.map((kv) => encodeLenField(1, encodeKeyValue(kv))),
+    );
+    parts.push(encodeLenField(6, inner));
+  } else if (val.bytesValue !== undefined) {
+    parts.push(encodeLenField(7, val.bytesValue));
+  }
+  parts.push(...encodeRawFields(val.unknown));
+  return Buffer.concat(parts);
+}
+
+function encodeKeyValue(kv: ProtoKeyValue): Buffer {
+  const parts: Buffer[] = [encodeStringField(1, kv.key)];
+  if (kv.value !== undefined) {
+    parts.push(encodeLenField(2, encodeAnyValue(kv.value)));
+  }
+  parts.push(...encodeRawFields(kv.unknown));
+  return Buffer.concat(parts);
+}
+
+function encodeResource(res: ProtoResource): Buffer {
+  const parts: Buffer[] = res.attributes.map((kv) =>
+    encodeLenField(1, encodeKeyValue(kv)),
+  );
+  parts.push(...encodeRawFields(res.unknown));
+  return Buffer.concat(parts);
+}
+
+function encodeLogRecord(rec: ProtoLogRecord): Buffer {
+  const parts: Buffer[] = [...encodeRawFields(rec.unknown)];
+  if (rec.body !== undefined) {
+    parts.push(encodeLenField(5, encodeAnyValue(rec.body)));
+  }
+  for (const kv of rec.attributes) {
+    parts.push(encodeLenField(6, encodeKeyValue(kv)));
+  }
+  if (rec.eventName !== undefined) {
+    parts.push(encodeStringField(12, rec.eventName));
+  }
+  return Buffer.concat(parts);
+}
+
+export function encodeExportLogsRequest(req: ProtoExportLogsRequest): Buffer {
+  const parts: Buffer[] = [];
+  for (const rl of req.resourceLogs) {
+    const rlParts: Buffer[] = [];
+    if (rl.resource) {
+      rlParts.push(encodeLenField(1, encodeResource(rl.resource)));
+    }
+    for (const sl of rl.scopeLogs) {
+      const slParts: Buffer[] = [
+        ...encodeRawFields(sl.unknown),
+        ...sl.logRecords.map((lr) => encodeLenField(2, encodeLogRecord(lr))),
+      ];
+      rlParts.push(encodeLenField(2, Buffer.concat(slParts)));
+    }
+    rlParts.push(...encodeRawFields(rl.unknown));
+    parts.push(encodeLenField(1, Buffer.concat(rlParts)));
+  }
+  parts.push(...encodeRawFields(req.unknown));
+  return Buffer.concat(parts);
+}
+
+function encodeStatus(status: ProtoStatus): Buffer {
+  const parts: Buffer[] = [...encodeRawFields(status.unknown)];
+  if (status.message !== undefined) {
+    parts.push(encodeStringField(2, status.message));
+  }
+  return Buffer.concat(parts);
+}
+
+function encodeSpan(span: ProtoSpan): Buffer {
+  const parts: Buffer[] = [...encodeRawFields(span.unknown)];
+  if (span.name !== undefined) {
+    parts.push(encodeStringField(5, span.name));
+  }
+  for (const kv of span.attributes) {
+    parts.push(encodeLenField(9, encodeKeyValue(kv)));
+  }
+  if (span.status) {
+    parts.push(encodeLenField(15, encodeStatus(span.status)));
+  }
+  return Buffer.concat(parts);
+}
+
+export function encodeExportTracesRequest(
+  req: ProtoExportTracesRequest,
+): Buffer {
+  const parts: Buffer[] = [];
+  for (const rs of req.resourceSpans) {
+    const rsParts: Buffer[] = [];
+    if (rs.resource) {
+      rsParts.push(encodeLenField(1, encodeResource(rs.resource)));
+    }
+    for (const ss of rs.scopeSpans) {
+      const ssParts: Buffer[] = [
+        ...encodeRawFields(ss.unknown),
+        ...ss.spans.map((sp) => encodeLenField(2, encodeSpan(sp))),
+      ];
+      rsParts.push(encodeLenField(2, Buffer.concat(ssParts)));
+    }
+    rsParts.push(...encodeRawFields(rs.unknown));
+    parts.push(encodeLenField(1, Buffer.concat(rsParts)));
+  }
+  parts.push(...encodeRawFields(req.unknown));
+  return Buffer.concat(parts);
+}

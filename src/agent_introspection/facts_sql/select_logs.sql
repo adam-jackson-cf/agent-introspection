@@ -284,7 +284,8 @@ SELECT
                                 'gen_ai.tool.call.arguments', 'gen_ai.tool.call.result',
                                 'url.full', 'http.request.header.authorization', 'db.connection_string',
                                 'access', 'refresh', 'access_token', 'refresh_token',
-                                'id_token', 'authorization', 'api_key', 'secret', 'password'
+                                'id_token', 'authorization', 'api_key', 'secret', 'password',
+                                'x.command_preview', 'command_preview', 'agy.command.preview'
                             ),
                             attributes_string
                         )
@@ -293,8 +294,12 @@ SELECT
                 ),
                 -- A lazy if around the whole map holds the expanded command-shape
                 -- expression during parallel evaluation. Filter its finished entries instead.
+                -- Preserve pre-computed x.* fields when raw arguments/output were scrubbed
+                -- upstream by edge.mjs proxy or introspection-ingest.
                 mapFilter(
-                    (k, v) -> is_codex_tool_result,
+                    (k, v) -> is_codex_tool_result AND (
+                        args != '' OR out != '' OR NOT mapContains(attributes_string, k)
+                    ),
                     map(
                         'x.command_head', command_head,
                         'x.command_sub', command_sub,
@@ -408,7 +413,7 @@ SELECT
         mapUpdate(
             CAST(attributes_number, 'Map(String, Float64)'),
             if(
-                is_codex_tool_result,
+                is_codex_tool_result AND (args != '' OR out != ''),
                 mapUpdate(
                     map('x.arguments_length', toFloat64(length(args)), 'x.output_length', toFloat64(length(out)), 'x.output_truncated', toFloat64(length(out) >= 2086), 'x.gate_run', toFloat64(gate_run), 'x.segments', toFloat64(segments)),
                     if(exit_code IS NULL, CAST(map(), 'Map(String, Float64)'), map('x.exit_code', toFloat64(toInt64(assumeNotNull(exit_code)))))
