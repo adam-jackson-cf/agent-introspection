@@ -1142,6 +1142,10 @@ describe("AE-19 verdict builders", () => {
       expect(drivers).toContain("AS verify_tokens");
       expect(drivers).toContain("AS verify_seconds");
       expect(drivers).toContain("AS prior_verify_seconds");
+      expect(drivers).toContain("eligible_tasks AS (");
+      expect(drivers).toContain(
+        "INNER JOIN eligible_tasks AS t\n        ON t.harness = tc.harness AND t.task_id = tc.task_id",
+      );
     }
 
     expect(VIEW_QUERIES.verification["kpi"]).toContain("AS duration_seconds");
@@ -1164,6 +1168,10 @@ describe("AE-19 verdict builders", () => {
     ]) {
       expect(byProject).toContain(col);
     }
+    expect(byProject).toContain("eligible_tasks AS (");
+    expect(byProject).toContain(
+      "INNER JOIN eligible_tasks AS t\n            ON t.harness = tc.harness AND t.task_id = tc.task_id",
+    );
 
     expect(SESSION_QUERIES["head_counts"]).toContain("AS host_name");
     expect(SESSION_QUERIES["head_counts"]).not.toMatch(
@@ -1177,6 +1185,10 @@ describe("AE-19 verdict builders", () => {
     expect(defaultSafety["scope_totals"]).toContain("AS unfiltered_tasks");
     expect(defaultSafety["by_task_type"]).toContain("AS total_sessions");
     expect(defaultSafety["by_task_type"]).toContain("AS total_calls");
+    expect(defaultSafety["by_task_type"]).toContain(
+      "argMinIf(task_type, start_ts, task_type != '') AS task_type",
+    );
+    expect(defaultSafety["by_task_type"]).toContain("FROM session_meta");
     expect(defaultSafety["by_task_type"]).toContain(
       "round(1000.0 * e.total_events / nullIf(coalesce(d.total_calls, 0), 0), 2) AS rate_per_1k_calls",
     );
