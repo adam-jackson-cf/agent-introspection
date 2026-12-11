@@ -612,7 +612,11 @@ function parseTokenText(raw: string): string[] {
 }
 
 function loadTokensFromFile(filePath: string): string[] {
-  return parseTokenText(readFileSync(filePath, "utf8"));
+  const tokens = parseTokenText(readFileSync(filePath, "utf8"));
+  if (tokens.length === 0) {
+    throw new Error(`auth token file contains no valid tokens: ${filePath}`);
+  }
+  return tokens;
 }
 
 function applyCliArg(
@@ -628,7 +632,10 @@ function applyCliArg(
     cfg.signozCollectorUrl = next;
     return 1;
   }
-  if (arg === "--auth-token-file" && next) {
+  if (arg === "--auth-token-file") {
+    if (!next) {
+      throw new Error("--auth-token-file requires a path");
+    }
     cfg.authTokens.push(...loadTokensFromFile(next));
     return 1;
   }
@@ -637,15 +644,34 @@ function applyCliArg(
   return 0;
 }
 
+function loadEnvAuthTokens(env: NodeJS.ProcessEnv): string[] {
+  const tokens: string[] = [];
+  const rawEnvTokens = env["INTROSPECTION_INGEST_AUTH_TOKENS"];
+  if (rawEnvTokens !== undefined && rawEnvTokens.length > 0) {
+    const parsed = parseTokenText(rawEnvTokens);
+    if (parsed.length === 0) {
+      throw new Error(
+        "INTROSPECTION_INGEST_AUTH_TOKENS contains no valid tokens",
+      );
+    }
+    tokens.push(...parsed);
+  }
+  const rawEnvFile = env["INTROSPECTION_INGEST_AUTH_TOKEN_FILE"];
+  if (rawEnvFile !== undefined && rawEnvFile.length > 0) {
+    const trimmed = rawEnvFile.trim();
+    if (!trimmed) {
+      throw new Error("INTROSPECTION_INGEST_AUTH_TOKEN_FILE is blank");
+    }
+    tokens.push(...loadTokensFromFile(trimmed));
+  }
+  return tokens;
+}
+
 export function parseServerCli(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
 ): IngestServerConfig {
-  const authTokens = parseTokenText(
-    env["INTROSPECTION_INGEST_AUTH_TOKENS"] ?? "",
-  );
-  const envTokenFile = env["INTROSPECTION_INGEST_AUTH_TOKEN_FILE"]?.trim();
-  if (envTokenFile) authTokens.push(...loadTokensFromFile(envTokenFile));
+  const authTokens = loadEnvAuthTokens(env);
   const cfg: IngestServerConfig = {
     listen: env["INTROSPECTION_INGEST_LISTEN"] ?? "127.0.0.1:4320",
     signozCollectorUrl:

@@ -10,6 +10,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 
+export { redactCoreSecrets, redactHomePaths } from "./redact-core";
+
 export const EDGE_VERSION = "0.1.0";
 export const DEFAULT_ENDPOINT = "http://127.0.0.1:4318";
 export const DEFAULT_PROXY_LISTEN = "127.0.0.1:4319";

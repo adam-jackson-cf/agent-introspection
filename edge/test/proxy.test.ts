@@ -354,4 +354,63 @@ describe("edge proxy fail-closed & offline resilience", () => {
       await mockProxy.close();
     }
   });
+
+  test("runLiveProxyCanary detects gzipped unsanitized pass-through and missing capture", async () => {
+    const collector = await createStubCollector();
+    const passthrough = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const raw = Buffer.from(await req.arrayBuffer());
+        await fetch(`${collector.url}/v1/logs`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+          },
+          body: gzipSync(raw),
+        });
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const silent = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        return new Response("{}", { status: 200 });
+      },
+    });
+    try {
+      expect(await runLiveProxyCanary(passthrough.url.origin, collector)).toBe(
+        false,
+      );
+      expect(await runLiveProxyCanary(silent.url.origin, collector)).toBe(
+        false,
+      );
+    } finally {
+      await passthrough.stop(true);
+      await silent.stop(true);
+      await collector.close();
+    }
+  });
+
+  test("edge CLI exits nonzero on proxy startup errors while hooks remain passive", () => {
+    const cliPath = new URL("../src/cli.ts", import.meta.url).pathname;
+    const proxyRes = Bun.spawnSync(
+      [process.execPath, cliPath, "proxy", "--listen", "0.0.0.0:4319"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(proxyRes.exitCode).toBe(1);
+    expect(Buffer.from(proxyRes.stderr).toString("utf8")).toContain("loopback");
+
+    const hookRes = Bun.spawnSync(
+      [process.execPath, cliPath, "hook", "claude-code", "PreToolUse"],
+      {
+        stdin: Buffer.from("not-valid-json", "utf8"),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(hookRes.exitCode).toBe(0);
+  });
 });

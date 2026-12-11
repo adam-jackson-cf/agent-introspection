@@ -1028,6 +1028,50 @@ async function flushIngestSubBatch(params: {
   return keepGoing;
 }
 
+function normalizeEndpointBase(url: string): string {
+  return url
+    .trim()
+    .replace(/\/v1\/(?:logs|traces|metrics|ingest)$/, "")
+    .replace(/\/+$/, "");
+}
+
+function isRawOtlpKind(kind: EdgeSpoolItemKind): boolean {
+  return (
+    kind === "otlp_logs" || kind === "otlp_traces" || kind === "otlp_metrics"
+  );
+}
+
+function splitIngestByDestination(
+  config: EdgeConfig,
+  valid: ParsedBatchItem[],
+): {
+  ingestItems: ParsedBatchItem[];
+  distinctProxyItems: ParsedBatchItem[];
+} {
+  const defaultBase = normalizeEndpointBase(config.endpoint);
+  const ingestItems: ParsedBatchItem[] = [];
+  const distinctProxyItems: ParsedBatchItem[] = [];
+  for (const entry of valid) {
+    if (!isRawOtlpKind(entry.item.kind)) {
+      ingestItems.push(entry);
+      continue;
+    }
+    const savedTarget =
+      typeof entry.item.payload["target_endpoint"] === "string"
+        ? entry.item.payload["target_endpoint"]
+        : "";
+    const targetBase = normalizeEndpointBase(
+      savedTarget || config.otlpProxy.upstream || config.endpoint,
+    );
+    if (targetBase && targetBase !== defaultBase) {
+      distinctProxyItems.push(entry);
+    } else {
+      ingestItems.push(entry);
+    }
+  }
+  return { ingestItems, distinctProxyItems };
+}
+
 async function flushOneBatch(params: {
   config: EdgeConfig;
   valid: ParsedBatchItem[];
@@ -1041,8 +1085,12 @@ async function flushOneBatch(params: {
   if (params.config.mode !== "ingest") {
     return flushDirectBatch(params);
   }
-  const { batches, oversized } = partitionIngestBatches(
+  const { ingestItems, distinctProxyItems } = splitIngestByDestination(
+    params.config,
     params.valid,
+  );
+  const { batches, oversized } = partitionIngestBatches(
+    ingestItems,
     params.maxBatchBytes ?? MAX_INGEST_BATCH_BYTES,
     params.maxSingleItemBytes ?? MAX_SINGLE_ITEM_BYTES,
   );
@@ -1055,6 +1103,7 @@ async function flushOneBatch(params: {
     params.state.last_error_class = "payload_too_large";
     saveSpoolState(params.config.stateDir, params.state);
   }
+  let ingestOk = true;
   for (const batch of batches) {
     const keepGoing = await flushIngestSubBatch({
       config: params.config,
@@ -1064,9 +1113,23 @@ async function flushOneBatch(params: {
       state: params.state,
       outcome: params.outcome,
     });
-    if (!keepGoing) return false;
+    if (!keepGoing) {
+      ingestOk = false;
+      break;
+    }
   }
-  return true;
+  let proxyOk = true;
+  if (distinctProxyItems.length > 0) {
+    proxyOk = await flushDirectBatch({
+      config: params.config,
+      valid: distinctProxyItems,
+      token: params.token,
+      poster: params.poster,
+      state: params.state,
+      outcome: params.outcome,
+    });
+  }
+  return ingestOk && proxyOk;
 }
 
 function withinDrainBudget(
