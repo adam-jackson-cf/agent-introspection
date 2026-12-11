@@ -2710,4 +2710,331 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await proxyCollector.close();
     }
   });
+
+  test("scrubs AGY invoke_subagent Role credentials in ingest and direct_otlp modes", async () => {
+    const canary = "sk-proj-AgySubagentRoleCanary987654321";
+    for (const mode of ["ingest", "direct_otlp"] as const) {
+      for (const promptExport of [false, true]) {
+        const dir = makeTempDir();
+        const collector = await startMockSigNoz();
+        const cfg = makeEdgeConfig(dir, collector.url, { mode, promptExport });
+        processAgyHookEvent(
+          {
+            conversationId: `agy-role-${mode}-${String(promptExport)}`,
+            toolCall: {
+              id: "tc-sub-1",
+              name: "invoke_subagent",
+              args: {
+                TypeName: "research",
+                Role: `Investigate token ${canary} in /Users/alice/repo`,
+                Model: "inherit",
+              },
+            },
+          },
+          cfg,
+          { eventOverride: "PostToolUse" },
+        );
+        try {
+          await flushSpool(cfg);
+          const wire = collector.captured
+            .map((r) =>
+              (r.body[0] === 0x1f && r.body[1] === 0x8b
+                ? gunzipSync(r.body)
+                : r.body
+              ).toString("utf8"),
+            )
+            .join("\n");
+          expect(wire).not.toContain(canary);
+          if (!promptExport) {
+            expect(wire).not.toContain("agy.subagent.role");
+          } else {
+            expect(wire).toContain("agy.subagent.role");
+            expect(wire).not.toContain("/Users/alice/");
+          }
+        } finally {
+          await collector.close();
+        }
+      }
+    }
+  });
+
+  test("strips x.command_preview on live and replayed Codex proxy traffic with mode=ingest and direct proxy upstream", async () => {
+    const dir = makeTempDir();
+    const hookIngest = await startMockSigNoz();
+    const directProxyCollector = await startMockSigNoz();
+    const cfg = makeEdgeConfig(dir, hookIngest.url, {
+      mode: "ingest",
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: directProxyCollector.url,
+        producers: ["codex"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const codexBody = Buffer.from(
+      JSON.stringify({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "codex_cli_rs" } },
+              ],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.tool_result" },
+                      },
+                      {
+                        key: "tool_name",
+                        value: { stringValue: "shell_command" },
+                      },
+                      {
+                        key: "arguments",
+                        value: {
+                          stringValue: JSON.stringify({
+                            command:
+                              "pytest -q && git commit --no-verify -m ok",
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const proxy = await startEdgeProxy(cfg);
+    try {
+      const resp = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: codexBody,
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(resp.status).toBe(200);
+      const liveText = directProxyCollector.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      expect(liveText).not.toContain("x.command_preview");
+      expect(liveText).toContain("x.command_head");
+      expect(liveText).toContain("pytest");
+
+      // Also verify offline replay of a pre-spooled item with x.command_preview strips it before direct collector delivery
+      writeSpoolItem(cfg, "otlp_logs", {
+        content_type: "application/json",
+        target_endpoint: directProxyCollector.url,
+        body_base64: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_cli_rs" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.tool_result" },
+                          },
+                          {
+                            key: "x.command_preview",
+                            value: { stringValue: "echo secret-preview" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ).toString("base64"),
+      });
+      await flushSpool(cfg);
+      const allProxyText = directProxyCollector.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      expect(allProxyText).not.toContain("x.command_preview");
+      expect(allProxyText).not.toContain("secret-preview");
+    } finally {
+      await proxy.close();
+      await hookIngest.close();
+      await directProxyCollector.close();
+    }
+  });
+
+  test("normalizes native OMP root invoke_agent spans to canonical turn events in JSON and Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const jsonResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    { key: "service.name", value: { stringValue: "oh-my-pi" } },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        traceId: "11111111111111111111111111111111",
+                        spanId: "1111111111111111",
+                        name: "invoke_agent",
+                        startTimeUnixNano: "1797007200000000000",
+                        endTimeUnixNano: "1797007202500000000",
+                        status: { code: 2, message: "rate_limited" },
+                        attributes: [
+                          {
+                            key: "gen_ai.operation.name",
+                            value: { stringValue: "invoke_agent" },
+                          },
+                          {
+                            key: "omp.session.id",
+                            value: { stringValue: "omp-turn-json" },
+                          },
+                          {
+                            key: "omp.interrupted",
+                            value: { boolValue: true },
+                          },
+                        ],
+                      },
+                      {
+                        traceId: "11111111111111111111111111111111",
+                        spanId: "2222222222222222",
+                        parentSpanId: "1111111111111111",
+                        name: "invoke_agent",
+                        startTimeUnixNano: "1797007200100000000",
+                        endTimeUnixNano: "1797007200500000000",
+                        attributes: [
+                          {
+                            key: "omp.session.id",
+                            value: { stringValue: "omp-turn-nested" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(jsonResp.status).toBe(200);
+
+      const startBuf = Buffer.alloc(8);
+      startBuf.writeBigUInt64LE(1797007210000000000n, 0);
+      const endBuf = Buffer.alloc(8);
+      endBuf.writeBigUInt64LE(1797007211250000000n, 0);
+      const protoBody = encodeExportTracesRequest({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "oh-my-pi" } },
+              ],
+              unknown: [],
+            },
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    name: "invoke_agent",
+                    attributes: [
+                      {
+                        key: "omp.session.id",
+                        value: { stringValue: "omp-turn-proto" },
+                      },
+                    ],
+                    unknown: [
+                      { fieldNumber: 7, wireType: 1, raw: startBuf },
+                      { fieldNumber: 8, wireType: 1, raw: endBuf },
+                    ],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+      const protoResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: protoBody,
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(protoResp.status).toBe(200);
+
+      const turns = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "turn",
+      );
+      const jsonTurn = turns.find((t) => t["session_id"] === "omp-turn-json");
+      expect(jsonTurn).toBeDefined();
+      expect(jsonTurn?.["harness"]).toBe("oh-my-pi");
+      expect(jsonTurn?.["phase"]).toBe("end");
+      expect(jsonTurn?.["duration_ms"]).toBe(2500);
+      expect(jsonTurn?.["errored"]).toBe(true);
+      expect(jsonTurn?.["interrupted"]).toBe(true);
+      expect(
+        turns.find((t) => t["session_id"] === "omp-turn-nested"),
+      ).toBeUndefined();
+
+      const protoTurn = turns.find((t) => t["session_id"] === "omp-turn-proto");
+      expect(protoTurn).toBeDefined();
+      expect(protoTurn?.["duration_ms"]).toBe(1250);
+      expect(protoTurn?.["errored"]).toBe(false);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });

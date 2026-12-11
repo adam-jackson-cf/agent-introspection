@@ -602,12 +602,14 @@ function attachAgyCommandMeta(
   toolAttrs["agy.command.preview"] = scrubCommandPreview(cmdText);
 }
 
-function attachToolExtras(
-  toolAttrs: Record<string, unknown>,
-  toolName: string,
-  args: Record<string, unknown>,
-  cmdText: string,
-): void {
+function attachToolExtras(params: {
+  toolAttrs: Record<string, unknown>;
+  toolName: string;
+  args: Record<string, unknown>;
+  cmdText: string;
+  promptExport: boolean;
+}): void {
+  const { toolAttrs, toolName, args, cmdText, promptExport } = params;
   if (toolName === "run_command" && cmdText) {
     attachAgyCommandMeta(toolAttrs, cmdText);
   }
@@ -619,9 +621,23 @@ function attachToolExtras(
     const subType = strOf(args["TypeName"]);
     const subRole = strOf(args["Role"]);
     const subModel = strOf(args["Model"]);
-    if (subType) toolAttrs["agy.subagent.type"] = subType;
-    if (subRole) toolAttrs["agy.subagent.role"] = subRole.slice(0, 80);
-    if (subModel) toolAttrs["agy.subagent.model"] = subModel;
+    if (subType) {
+      toolAttrs["agy.subagent.type"] = redactCoreSecrets(subType, true).slice(
+        0,
+        80,
+      );
+    }
+    if (subRole && promptExport) {
+      toolAttrs["agy.subagent.role"] = redactHomePaths(
+        redactCoreSecrets(subRole, true),
+      ).slice(0, 80);
+    }
+    if (subModel) {
+      toolAttrs["agy.subagent.model"] = redactCoreSecrets(subModel, true).slice(
+        0,
+        80,
+      );
+    }
   }
 }
 
@@ -642,6 +658,7 @@ function asObj(value: unknown): Record<string, unknown> {
 }
 
 function handlePostToolUse(params: {
+  config: EdgeConfig;
   payload: Record<string, unknown>;
   state: Record<string, unknown>;
   turn: ActiveTurn;
@@ -685,7 +702,13 @@ function handlePostToolUse(params: {
     toolAttrs["agy.error.signature"] = sig;
     toolAttrs["agy.error.signature_hash"] = signatureHash(normErr);
   }
-  attachToolExtras(toolAttrs, toolName, args, cmdText);
+  attachToolExtras({
+    toolAttrs,
+    toolName,
+    args,
+    cmdText,
+    promptExport: params.config.promptExport,
+  });
   const argExp = detectArgumentExposures(args, canonical, "tool_arguments");
   attachExposureAttrs(
     toolAttrs,
