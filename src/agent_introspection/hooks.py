@@ -60,6 +60,9 @@ _SENSITIVE_BASENAME = re.compile(
 )
 _SHELL_SEG_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
 _LEADING_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_LEADING_BYPASS_ASSIGN = re.compile(
+    r"^(?:(?:env\s+|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|\n]*\s+)*)(?:HUSKY=0(?:\s|$)|SKIP=)"
+)
 _NUMBER = re.compile(r"^[0-9.]+$")
 _TOKEN_QUOTES = (re.compile(r"^[\"']+"), re.compile(r"[\"';,)]+$"))
 _PATCH_FILE = re.compile(r"\*\*\* (?:Update|Add|Delete) File: ([^\n\\]+)")
@@ -226,6 +229,8 @@ def gate_bypass(command: str, command_head: str = "") -> int:
     if not segments:
         return 0
     for seg in segments:
+        if _LEADING_BYPASS_ASSIGN.search(seg) is not None:
+            return 1
         head = _segment_head(seg) or (command_head.lower() if len(segments) == 1 else "")
         if head in _BENIGN_BYPASS_HEADS:
             continue
@@ -329,6 +334,22 @@ def _session(envelope: Envelope) -> str:
     return session_id
 
 
+def _argument_strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, dict):
+        out: list[str] = []
+        for item in value.values():
+            out.extend(_argument_strings(item))
+        return out
+    if isinstance(value, list | tuple):
+        out = []
+        for item in value:
+            out.extend(_argument_strings(item))
+        return out
+    return []
+
+
 def tool_call_attrs(envelope: Envelope) -> Attrs:
     arguments = envelope.get("tool_input", {})
     canonical = canonical_arguments(arguments)
@@ -353,11 +374,15 @@ def tool_call_attrs(envelope: Envelope) -> Attrs:
         "gate_bypass": gate_bypass(command, shape.head),
         "workdir": redact_home(workdir or _text(envelope, "cwd")),
     }
-    exposure_kinds = redact.detect_exposure_kinds(canonical)
+    decoded_text = "\n".join(_argument_strings(arguments))
+    decoded_kinds = redact.detect_exposure_kinds(decoded_text) if decoded_text else ()
+    canonical_kinds = redact.detect_exposure_kinds(canonical)
+    exposure_kinds = tuple(dict.fromkeys((*decoded_kinds, *canonical_kinds)))
     if exposure_kinds:
         attrs["exposure_kinds"] = list(exposure_kinds)
         attrs["exposure_surface"] = "tool_arguments"
-        snippet = redact.build_exposure_snippet(canonical)
+        snippet_source = decoded_text if decoded_kinds else canonical
+        snippet = redact.build_exposure_snippet(snippet_source)
         if snippet:
             attrs["exposure_snippet"] = snippet
     return attrs

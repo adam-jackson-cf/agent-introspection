@@ -95,7 +95,7 @@ WITH
     substringUTF8(resources_string['host.name'], 1, 128) AS host_name,
     concat(attributes_string['prompt'], ' ', attributes_string['prompt_text']) AS raw_prompt_text,
     concat(attributes_string['error'], ' ', attributes_string['errorMessage'], ' ', attributes_string['error.message']) AS raw_error_text,
-    concat(raw_prompt_text, ' ', args, ' ', out, ' ', raw_error_text) AS raw_exposure_text,
+    concat(raw_prompt_text, ' ', cmd, ' ', JSONExtractString(args, 'command'), ' ', args, ' ', out, ' ', raw_error_text) AS raw_exposure_text,
     hasAny(
         mapKeys(attributes_string),
         ['access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password']
@@ -117,7 +117,7 @@ WITH
     multiIf(
         empty(exposure_kinds), '',
         trimBoth(raw_prompt_text) != '', 'prompt',
-        is_codex_tool_result AND match(args, {exposure_combined_pattern}), 'tool_arguments',
+        is_codex_tool_result AND (match(cmd, {exposure_combined_pattern}) OR match(JSONExtractString(args, 'command'), {exposure_combined_pattern}) OR match(args, {exposure_combined_pattern})), 'tool_arguments',
         is_codex_tool_result AND out != '', 'tool_output',
         trimBoth(raw_error_text) != '', 'error_output',
         'otel_attr'
@@ -207,12 +207,18 @@ SELECT
                             if(
                                 cmd != '',
                                 toUInt8(arrayExists(
-                                    seg -> lowerUTF8(arrayElement(splitByChar('/', arrayFirst(t -> t != '' AND t != 'exec' AND NOT match(t, '^[A-Za-z_][A-Za-z0-9_]*='), splitByRegexp('\\s+', trimBoth(seg)))), -1)) NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile')
-                                        AND match(seg, '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)'),
+                                    seg -> match(trimBoth(seg), '^(?:(?:env\\s+|[A-Za-z_][A-Za-z0-9_]*=[^\\s;&|\\n]*\\s+)*)(?:HUSKY=0(?:\\s|$)|SKIP=)')
+                                        OR (
+                                            lowerUTF8(arrayElement(splitByChar('/', arrayFirst(t -> t != '' AND t != 'exec' AND NOT match(t, '^[A-Za-z_][A-Za-z0-9_]*='), splitByRegexp('\\s+', trimBoth(seg)))), -1)) NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile')
+                                            AND match(seg, '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)')
+                                        ),
                                     splitByRegexp('\\s*(?:&&|\\|\\||;|\\||\\n)\\s*', cmd)
                                 )),
                                 if(
-                                    startsWith(args, '[') AND command_head NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile'),
+                                    startsWith(args, '[') AND (
+                                        match(args, '((^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)')
+                                        OR command_head NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile')
+                                    ),
                                     match(args, '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)'),
                                     0
                                 )
