@@ -144,7 +144,8 @@ describe("buildThemePockets", () => {
     const cal = overviewThemePocketsQuery("calendar");
     const act = overviewThemePocketsQuery("active");
     expect(cal).toContain("FROM introspection.daily_anchor_rollups AS r FINAL");
-    expect(cal).toContain("GROUP BY r.project_bucket");
+    expect(cal).toContain("GROUP BY r.date, r.project_bucket");
+    expect(cal).toContain("GROUP BY dm.project_bucket");
     expect(act).toContain("daily_ranks AS (");
     expect(act).toContain(
       "PARTITION BY (d.th07_den > 0) ORDER BY d.date DESC) <= 14",

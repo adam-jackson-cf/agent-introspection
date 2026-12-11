@@ -409,37 +409,6 @@ def _merge_safety_daily_into_by_day(
         acc["compromise_affected_calls"] += affected
 
 
-def _merge_safety_daily_into_by_bucket(
-    by_bucket: dict[str, dict[str, float]],
-    safety_daily_rows: Sequence[Mapping[str, Any]],
-    *,
-    start_iso: str,
-    end_iso: str,
-) -> None:
-    unified = _has_unified_th13_rows(safety_daily_rows)
-    if unified:
-        for acc in by_bucket.values():
-            acc["_unified_th13"] = 1.0
-    for row in safety_daily_rows:
-        day = str(row.get("date") or row.get("day") or "")[:10]
-        bname = str(row.get("project_bucket") or "").strip()
-        if len(day) != 10 or not (start_iso <= day <= end_iso) or not bname:
-            continue
-        if unified:
-            th13 = max(0.0, float(_sql.as_int(row.get("th13_affected_calls"))))
-            if th13 <= 0.0:
-                continue
-            acc = by_bucket.setdefault(bname, _empty_rollup_acc())
-            acc["_unified_th13"] = 1.0
-            acc["th13_affected_calls"] = acc.get("th13_affected_calls", 0.0) + th13
-            continue
-        affected = _safety_daily_affected_calls(row)
-        if affected <= 0.0:
-            continue
-        acc = by_bucket.setdefault(bname, _empty_rollup_acc())
-        acc["compromise_affected_calls"] = acc.get("compromise_affected_calls", 0.0) + affected
-
-
 def _daily_series_from_rollups(
     bucket_name: str,
     rollup_rows: Sequence[Mapping[str, Any]],
@@ -644,17 +613,21 @@ def _portfolio_theme_pair(d: Mapping[str, float], theme_id: str) -> tuple[float,
             round(d["corrected_next_tasks"]),
         ),
         "TH-13": (
-            th13_num := (
-                d.get("th13_affected_calls", 0.0)
-                if d.get("_unified_th13", 0.0) > 0.0
-                else (
-                    d["policy_blocked_calls"]
-                    + d["gate_bypasses"]
-                    + d.get("compromise_affected_calls", 0.0)
-                )
-            ),
-            max(d["tool_calls"], th13_num),
-            tasks_n,
+            (d.get("_th13_num", 0.0), d["_th13_den"], tasks_n)
+            if "_th13_den" in d
+            else (
+                th13_num := (
+                    d.get("th13_affected_calls", 0.0)
+                    if d.get("_unified_th13", 0.0) > 0.0
+                    else (
+                        d["policy_blocked_calls"]
+                        + d["gate_bypasses"]
+                        + d.get("compromise_affected_calls", 0.0)
+                    )
+                ),
+                max(d["tool_calls"], th13_num),
+                tasks_n,
+            )
         ),
     }
     return pairs[theme_id]
@@ -715,29 +688,67 @@ def _bucket_pocket_summary(
     }
 
 
+def _scope_rows_by_bucket(
+    rows: Sequence[Mapping[str, Any]],
+    start_iso: str,
+    end_iso: str,
+) -> dict[str, list[Mapping[str, Any]]]:
+    scoped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        day = str(row.get("date") or row.get("day") or "")[:10]
+        bname = str(row.get("project_bucket") or "").strip()
+        if len(day) == 10 and start_iso <= day <= end_iso and bname:
+            scoped[bname].append(row)
+    return scoped
+
+
+def _merge_bucket_days(
+    rollup_rows: Sequence[Mapping[str, Any]],
+    safety_rows: Sequence[Mapping[str, Any]],
+    *,
+    unified: bool,
+) -> dict[str, float]:
+    by_day = _aggregate_rollups_by_day(rollup_rows)
+    if unified:
+        for day_vals in by_day.values():
+            day_vals["_unified_th13"] = 1.0
+    if safety_rows:
+        _merge_safety_daily_into_by_day(by_day, safety_rows)
+    merged: dict[str, float] = defaultdict(float)
+    th13_num_total = 0.0
+    th13_den_total = 0.0
+    for day_vals in by_day.values():
+        for key, val in day_vals.items():
+            if key != "_unified_th13":
+                merged[key] += val
+        day_num, day_den, _ = _portfolio_theme_pair(day_vals, "TH-13")
+        th13_num_total += day_num
+        th13_den_total += day_den
+    if unified:
+        merged["_unified_th13"] = 1.0
+    merged["_th13_num"] = th13_num_total
+    merged["_th13_den"] = th13_den_total
+    return dict(merged)
+
+
 def _aggregate_rollups_by_bucket(
     rollup_rows: Sequence[Mapping[str, Any]],
     *,
     start_iso: str,
     end_iso: str,
+    safety_daily_rows: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, dict[str, float]]:
-    scoped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for row in rollup_rows:
-        day = str(row.get("date") or row.get("day") or "")[:10]
-        if len(day) != 10 or not (start_iso <= day <= end_iso):
-            continue
-        bname = str(row.get("project_bucket") or "").strip()
-        if bname:
-            scoped[bname].append(row)
-    totals_by_bucket: dict[str, dict[str, float]] = {}
-    for bname, rows in scoped.items():
-        by_day = _aggregate_rollups_by_day(rows)
-        merged: dict[str, float] = defaultdict(float)
-        for day_vals in by_day.values():
-            for key, val in day_vals.items():
-                merged[key] += val
-        totals_by_bucket[bname] = dict(merged)
-    return totals_by_bucket
+    scoped = _scope_rows_by_bucket(rollup_rows, start_iso, end_iso)
+    scoped_safety = _scope_rows_by_bucket(safety_daily_rows, start_iso, end_iso)
+    unified = _has_unified_th13_rows(safety_daily_rows)
+    return {
+        bname: _merge_bucket_days(
+            scoped.get(bname, ()),
+            scoped_safety.get(bname, ()),
+            unified=unified,
+        )
+        for bname in sorted(set(scoped) | set(scoped_safety))
+    }
 
 
 def _portfolio_daily_points(
@@ -889,15 +900,11 @@ def compute_portfolio_theme_health(  # noqa: PLR0913
         _merge_safety_daily_into_by_day(by_day, safety_daily_rows)
     pocket_start = (end_day - dt.timedelta(days=max(1, pocket_days) - 1)).isoformat()
     by_bucket = _aggregate_rollups_by_bucket(
-        rollup_rows, start_iso=pocket_start, end_iso=end_day.isoformat()
+        rollup_rows,
+        start_iso=pocket_start,
+        end_iso=end_day.isoformat(),
+        safety_daily_rows=safety_daily_rows if safety_daily_available else (),
     )
-    if safety_daily_available and safety_daily_rows:
-        _merge_safety_daily_into_by_bucket(
-            by_bucket,
-            safety_daily_rows,
-            start_iso=pocket_start,
-            end_iso=end_day.isoformat(),
-        )
     pocket_totals: dict[str, float] = defaultdict(float)
     for bname, vals in by_bucket.items():
         if bname == "unattributed":
