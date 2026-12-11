@@ -2587,14 +2587,16 @@ WITH
             ) AS snippet,
             argMax(le.targets, tuple(toUInt8(notEmpty(le.targets)), le.rank_weight)) AS targets,
             min(le.raw_fixture_match) AS is_fixture_match,
-            max(le.raw_segment_count) AS segment_count
+            max(le.raw_segment_count) AS segment_count,
+            argMax(le.raw_call_id, tuple(toUInt8(le.raw_call_id != ''), le.rank_weight)) AS call_id
         FROM (
             SELECT
                 ts,
                 harness,
                 session_id,
                 event_name,
-                call_id,
+                raw_codex_call_id,
+                raw_call_id,
                 surface,
                 dedup_key,
                 rank_weight,
@@ -2613,7 +2615,7 @@ WITH
                 ) AS raw_fixture_match,
                 countIf(
                     event_name = 'codex.tool_result'
-                    AND call_id = ''
+                    AND raw_codex_call_id = ''
                     AND raw_tool_name IN ('exec_command', 'apply_patch')
                 ) OVER (
                     PARTITION BY harness, session_id, kind, surface, toStartOfSecond(ts)
@@ -2628,7 +2630,8 @@ WITH
                         attrs_string['gen_ai.conversation.id']
                     ) AS session_id,
                     event_name,
-                    attrs_string['call_id'] AS call_id,
+                    attrs_string['call_id'] AS raw_codex_call_id,
+                    coalesce(nullIf(attrs_string['call_id'], ''), attrs_string['tool_use_id']) AS raw_call_id,
                     if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'otel_attr') AS surface,
                     multiIf(
                         event_name = 'codex.tool_result' AND attrs_string['call_id'] != '',
@@ -2658,7 +2661,7 @@ WITH
         ) AS le
         WHERE NOT (
             le.event_name = 'codex.tool_result'
-            AND le.call_id = ''
+            AND le.raw_codex_call_id = ''
             AND le.raw_tool_name = 'exec'
             AND le.primary_in_sec > 0
         )
@@ -2686,13 +2689,15 @@ WITH
             ) AS snippet,
             argMax(se.targets, toUInt8(notEmpty(se.targets))) AS targets,
             min(se.raw_fixture_match) AS is_fixture_match,
-            max(se.raw_segment_count) AS segment_count
+            max(se.raw_segment_count) AS segment_count,
+            argMax(se.raw_call_id, toUInt8(se.raw_call_id != '')) AS call_id
         FROM (
             SELECT
                 ts,
                 harness,
                 span_id,
                 session_id,
+                raw_call_id,
                 surface,
                 tool_name,
                 command_head,
@@ -2717,6 +2722,7 @@ WITH
                         nullIf(attrs_string['session.id'], ''),
                         attrs_string['conversation.id']
                     ) AS session_id,
+                    attrs_string['gen_ai.tool.call.id'] AS raw_call_id,
                     if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'error_output') AS surface,
                     attrs_string['gen_ai.tool.name'] AS tool_name,
                     attrs_string['agy.command.head'] AS command_head,
@@ -2770,7 +2776,8 @@ WITH
                     AND match(attrs_string['exposure_snippet'], {exposure_fixture_marker_pattern})
                 )
             ) AS is_fixture_match,
-            toUInt16(if(mapContains(attrs_number, 'segments'), attrs_number['segments'], 0)) AS segment_count
+            toUInt16(if(mapContains(attrs_number, 'segments'), attrs_number['segments'], 0)) AS segment_count,
+            coalesce(nullIf(attrs_string['tool_use_id'], ''), attrs_string['call_id']) AS call_id
         FROM (
             SELECT
                 occurred_at,
@@ -2808,7 +2815,8 @@ WITH
             '' AS snippet,
             CAST([], 'Array(String)') AS targets,
             toUInt8(0) AS is_fixture_match,
-            toUInt16(0) AS segment_count
+            toUInt16(0) AS segment_count,
+            '' AS call_id
         FROM introspection.user_signals AS u
         WHERE (
             u.signal = 'tool_decision'
@@ -2834,6 +2842,7 @@ WITH
             targets AS targets,
             toUInt8(0) AS is_fixture_match,
             toUInt16(coalesce(segments, 0)) AS segment_count,
+            toString(call_id) AS call_id,
             toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
             toLowCardinality(toString(bucket_class)) AS tc_bucket_class
         FROM introspection.tool_calls
@@ -2855,6 +2864,7 @@ WITH
             argMax(sta.targets, tuple(toUInt8(notEmpty(sta.targets)), sta.rank_weight)) AS targets,
             toUInt8(0) AS is_fixture_match,
             max(sta.raw_segment_count) AS segment_count,
+            argMax(sta.raw_call_id, tuple(toUInt8(sta.raw_call_id != ''), sta.rank_weight)) AS call_id,
             toLowCardinality(argMax(toString(sta.project_bucket), sta.rank_weight)) AS tc_project_bucket,
             toLowCardinality(argMax(toString(sta.bucket_class), sta.rank_weight)) AS tc_bucket_class
         FROM (
@@ -2862,7 +2872,7 @@ WITH
                 ts,
                 harness,
                 eff_session_id,
-                call_id,
+                raw_call_id,
                 dedup_key,
                 rank_weight,
                 project_bucket,
@@ -2876,7 +2886,7 @@ WITH
                 access_kind,
                 countIf(
                     harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-                    AND call_id = ''
+                    AND raw_call_id = ''
                     AND toString(raw_tool) IN ('exec_command', 'apply_patch')
                 ) OVER (
                     PARTITION BY harness, eff_session_id, access_kind, toStartOfSecond(ts)
@@ -2886,7 +2896,7 @@ WITH
                     ts,
                     harness,
                     eff_session_id,
-                    call_id,
+                    raw_call_id,
                     dedup_key,
                     rank_weight,
                     project_bucket,
@@ -2903,7 +2913,7 @@ WITH
                         ts,
                         harness,
                         if(root_session_id != '', root_session_id, session_id) AS eff_session_id,
-                        call_id,
+                        toString(call_id) AS raw_call_id,
                         multiIf(
                             harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs') AND call_id != '',
                             concat('codex_call:', call_id),
@@ -2964,7 +2974,7 @@ WITH
         ) AS sta
         WHERE NOT (
             sta.harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-            AND sta.call_id = ''
+            AND sta.raw_call_id = ''
             AND toString(sta.raw_tool) = 'exec'
             AND sta.primary_in_sec > 0
         )
@@ -2999,6 +3009,7 @@ WITH
             e.targets AS targets,
             e.is_fixture_match AS is_fixture_match,
             e.segment_count AS segment_count,
+            e.call_id AS call_id,
             toLowCardinality(multiIf(
                 e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
                 sb.project_bucket != '', toString(sb.project_bucket),
@@ -3064,7 +3075,8 @@ SELECT
         ),
         'test_fixture_warning',
         'compromise'
-    )) AS exposure_tier
+    )) AS exposure_tier,
+    call_id
 FROM attributed;
 
 CREATE OR REPLACE VIEW introspection.pipeline_raw_freshness

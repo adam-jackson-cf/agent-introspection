@@ -646,12 +646,16 @@ def safety_events_snapshot_migration_statements(database: str = DATABASE) -> lis
         "ADD COLUMN IF NOT EXISTS targets Array(String) DEFAULT []",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
         "ADD COLUMN IF NOT EXISTS exposure_tier LowCardinality(String) DEFAULT 'compromise'",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_history "
+        "ADD COLUMN IF NOT EXISTS call_id String DEFAULT ''",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
         "ADD COLUMN IF NOT EXISTS snippet String DEFAULT ''",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
         "ADD COLUMN IF NOT EXISTS targets Array(String) DEFAULT []",
         f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
         "ADD COLUMN IF NOT EXISTS exposure_tier LowCardinality(String) DEFAULT 'compromise'",
+        f"ALTER TABLE IF EXISTS {safe_db}.safety_events_recent "
+        "ADD COLUMN IF NOT EXISTS call_id String DEFAULT ''",
     ]
 
 

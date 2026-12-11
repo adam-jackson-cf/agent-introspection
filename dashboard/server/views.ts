@@ -806,7 +806,15 @@ const safetyHygieneFilter = (useRetainedSafety: boolean): string => {
 };
 
 const SAFETY_COMPROMISE_AFFECTED_CALLS = `toFloat64(uniqExactIf(
-                tuple(toString(se.harness), se.session_id, se.ts, toString(se.tool_name), toString(se.command_head)),
+                tuple(
+                    toString(se.harness),
+                    se.session_id,
+                    if(
+                        toString(se.call_id) != '',
+                        concat('call:', toString(se.call_id)),
+                        concat('ev:', toString(se.ts), ':', toString(se.tool_name), ':', toString(se.command_head))
+                    )
+                ),
                 (se.event_family = 'tool_refusal' AND se.kind = 'policy_blocked')
                 OR (se.event_family = 'sensitive_access' AND se.kind = 'gate_bypass')
                 OR (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')

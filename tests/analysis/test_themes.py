@@ -2077,3 +2077,63 @@ def test_th13_unified_affected_calls_never_double_counts_gate_bypass_and_env_fil
     assert "AS th13_affected_calls" in live_sql
     assert "r_hyg.is_clean_interactive = 1" in live_sql
     assert "daily_anchor_rollups AS r_hyg FINAL" in live_sql
+    assert "concat('call:', call_id)" in snap_sql
+    assert "concat('call:', call_id)" in live_sql
+
+    events_sql = theme_queries._theme_safety_events_sql(
+        theme_queries._ThemeFilterSpec(days=14, hygiene="clean_interactive"),
+        "",
+    )
+    assert "toString(s.call_id) AS call_id" in events_sql
+
+
+def test_th13_shared_call_id_across_different_timestamps_counts_as_one_call() -> None:
+    """Claude Code PreToolUse exposure at t0 + tool_result .env at t0+2.5s -> 1/10 (0.10)."""
+    bucket = themes.BucketData(
+        project_bucket="repo:app",
+        bucket_class="code_repo",
+        windows={"as_of": "2026-12-03"},
+        tasks=[
+            {
+                "task_id": "t-cc-shared",
+                "session_id": "s-cc-1",
+                "harness": "claude-code",
+                "start_day": "2026-12-01",
+                "start_ts": "2026-12-01 10:00:00",
+                "end_ts": "2026-12-01 10:10:00",
+                "tool_calls": 10,
+                "policy_blocked_calls": 0,
+                "gate_bypasses": 0,
+                "is_subagent": 0,
+            },
+        ],
+        safety_events=[
+            {
+                "ts": "2026-12-01 10:02:00.000",
+                "harness": "claude-code",
+                "session_id": "s-cc-1",
+                "call_id": "toolu_shared_123",
+                "tool_name": "Bash",
+                "command_head": "cat",
+                "event_family": "secret_exposure",
+                "kind": "kv_secret",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-01 10:02:02.500",
+                "harness": "claude-code",
+                "session_id": "s-cc-1",
+                "call_id": "toolu_shared_123",
+                "tool_name": "Bash",
+                "command_head": "cat",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "exposure_tier": "compromise",
+            },
+        ],
+    )
+    points = themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], bucket)
+    assert points == [
+        {"date": "2026-12-01", "numerator": 1.0, "denominator": 10.0, "tasks": 1},
+    ]
+    assert points[0]["numerator"] / points[0]["denominator"] == pytest.approx(0.10, abs=1e-9)

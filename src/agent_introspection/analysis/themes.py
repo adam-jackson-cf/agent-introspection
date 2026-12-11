@@ -529,7 +529,7 @@ def _add_th13_safety_events_to_by_day(
     if unified:
         for vals in by_day.values():
             vals[0] = 0.0
-    seen_by_day: dict[str, set[tuple[str, str, str, str, str]]] = defaultdict(set)
+    seen_by_day: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
     for ev in safety_events:
         include = (
             (_is_th13_guardrail_event(ev) or _is_th13_compromise_event(ev))
@@ -541,12 +541,18 @@ def _add_th13_safety_events_to_by_day(
         day = _resolve_safety_event_day(ev, windows)
         if len(day) != 10:
             continue
+        raw_call_id = str(ev.get("call_id") or "").strip()
+        tool_name = str(ev.get("tool_name") or "")
+        command_head = str(ev.get("command_head") or "")
+        event_identity = (
+            f"call:{raw_call_id}"
+            if raw_call_id
+            else f"ev:{_norm_ts(ev.get('ts'))}:{tool_name}:{command_head}"
+        )
         call_key = (
             str(ev.get("harness") or ""),
             str(ev.get("session_id") or ""),
-            _norm_ts(ev.get("ts")),
-            str(ev.get("tool_name") or ""),
-            str(ev.get("command_head") or ""),
+            event_identity,
         )
         seen_by_day[day].add(call_key)
     for day, call_keys in seen_by_day.items():
