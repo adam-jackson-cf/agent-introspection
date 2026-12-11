@@ -496,7 +496,7 @@ def test_diagnose_session_safety_summary_unbounded_and_paginated(
 
     def fake_run(sql: str) -> str:
         captured_sql.append(sql)
-        if "safety_events_snapshot" in sql and "GROUP BY event_family, kind" in sql:
+        if "safety_events_snapshot" in sql and "GROUP BY s.event_family, s.kind" in sql:
             return "\n".join([
                 json.dumps({
                     "event_family": "pii_exposure",
