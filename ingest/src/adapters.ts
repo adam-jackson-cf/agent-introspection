@@ -885,6 +885,64 @@ export function normalizeClaudeApiLog(
   };
 }
 
+const CLAUDE_TOOL_RESULT_EVENTS = new Set([
+  "tool_result",
+  "claude_code.tool_result",
+]);
+
+function isClaudeToolFailed(
+  a: Record<string, string | number | boolean>,
+): boolean {
+  const rawSuccess = a["success"];
+  if (
+    rawSuccess === false ||
+    String(rawSuccess ?? "").toLowerCase() === "false"
+  ) {
+    return true;
+  }
+  return Boolean(str(a["error.type"]) || str(a["error_type"]));
+}
+
+export function normalizeClaudeToolResultLog(
+  input: CodexLogInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  if (!CLAUDE_TOOL_RESULT_EVENTS.has(input.eventName)) {
+    return { events: [], driftWarnings: [] };
+  }
+  const a = input.attrs;
+  // Failed Claude tool calls are emitted by PostToolUseFailure hook with richer signatures.
+  if (isClaudeToolFailed(a)) return { events: [], driftWarnings: [] };
+  const base = baseEnvelope({
+    harness: "claude-code",
+    ts: input.ts,
+    sessionId: str(a["session.id"]) || str(a["conversation.id"]),
+    turnId: str(a["prompt.id"]),
+    workdir: str(a["cwd"]) || str(a["workdir"]),
+    ctx,
+  });
+  return {
+    events: [
+      {
+        ...base,
+        event_type: "tool_result",
+        call_id: str(a["tool_use_id"]) || str(a["call_id"]),
+        tool_name: str(a["tool_name"]),
+        outcome: "succeeded",
+        exit_code: 0,
+        duration_ms:
+          a["duration_ms"] !== undefined
+            ? num(a["duration_ms"])
+            : NOT_SUPPORTED,
+        error_signature: "",
+        error_signature_hash: "",
+        error_class: "",
+      },
+    ],
+    driftWarnings: [],
+  };
+}
+
 export interface NativeModelSpanInput {
   harness: string;
   name: string;
@@ -1065,6 +1123,70 @@ export function normalizeNativeTurnSpan(
         thinking_tokens: modelSpanReasoningTokens(a),
         prompt_id: str(a["prompt.id"]) || str(a["turn.id"]),
         prompt_hash: str(a["prompt.hash"]),
+      },
+    ],
+    driftWarnings: [],
+  };
+}
+
+function isNativeToolSpan(
+  name: string,
+  a: Record<string, string | number | boolean>,
+): boolean {
+  const lower = name.toLowerCase();
+  if (lower.startsWith("execute_tool ")) return true;
+  return str(a["gen_ai.operation.name"]).toLowerCase() === "execute_tool";
+}
+
+function isNativeToolFailed(
+  statusError: string,
+  a: Record<string, string | number | boolean>,
+): boolean {
+  if (statusError || str(a["error.type"])) return true;
+  if (a["is_error"] === true || a["error"] === true) return true;
+  return str(a["omp.tool.status"]).toLowerCase() === "error";
+}
+
+export function normalizeNativeToolSpan(
+  input: NativeModelSpanInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  const a = input.attrs;
+  if (!isNativeToolSpan(input.name, a)) {
+    return { events: [], driftWarnings: [] };
+  }
+  // Failed OMP tool calls are emitted by tool_failure hook with richer signatures.
+  if (isNativeToolFailed(input.statusError, a)) {
+    return { events: [], driftWarnings: [] };
+  }
+  const base = baseEnvelope({
+    harness: input.harness,
+    ts: input.ts,
+    sessionId: modelSpanSessionId(a),
+    turnId: str(a["turn.id"]) || str(a["prompt.id"]),
+    workdir: str(a["cwd"]) || str(a["workdir"]),
+    ctx,
+  });
+  const toolName =
+    str(a["gen_ai.tool.name"]) ||
+    str(a["tool_name"]) ||
+    input.name.replace(/^execute_tool\s+/i, "");
+  return {
+    events: [
+      {
+        ...base,
+        event_type: "tool_result",
+        call_id:
+          str(a["gen_ai.tool.call.id"]) ||
+          str(a["tool_use_id"]) ||
+          str(a["call_id"]),
+        tool_name: toolName,
+        outcome: "succeeded",
+        exit_code: 0,
+        duration_ms: input.durationMs,
+        error_signature: "",
+        error_signature_hash: "",
+        error_class: "",
       },
     ],
     driftWarnings: [],
