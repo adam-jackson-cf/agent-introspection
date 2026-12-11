@@ -1,0 +1,260 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  agyPassiveStdout,
+  processAgyHookEvent,
+  processAgyStatusline,
+} from "../src/adapters/agy";
+import {
+  emitOmpEventDirect,
+  emitOmpPromptDirect,
+  normalizeOmpHook,
+} from "../src/adapters/omp";
+import { loadEdgeConfig, type EdgeConfig } from "../src/config";
+import { runDoctor } from "../src/doctor";
+import {
+  acquireFlushLock,
+  enforceRingBuffer,
+  flushSpool,
+  getSpoolSummary,
+  spoolDir,
+  writeSpoolItem,
+} from "../src/spool";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "edge-spool-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function makeConfig(
+  stateDir: string,
+  overrides: Partial<EdgeConfig> = {},
+): EdgeConfig {
+  const base = loadEdgeConfig({
+    configPath: join(stateDir, "missing-edge.toml"),
+    env: { AGENT_INTROSPECTION_EDGE_STATE_DIR: stateDir },
+    home: stateDir,
+  });
+  return { ...base, stateDir, hostId: "test-laptop", ...overrides };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
+  test("single-flight lock contends cleanly and recovers stale dead-PID locks", async () => {
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir);
+
+    const release = acquireFlushLock(dir);
+    expect(release).not.toBeNull();
+    expect(acquireFlushLock(dir)).toBeNull();
+    const busyRes = await flushSpool(cfg);
+    expect(busyRes.busy).toBe(true);
+    release!();
+
+    writeFileSync(
+      join(dir, "flush.lock"),
+      JSON.stringify({ pid: 999999999, ts: Date.now() }),
+    );
+    const recovered = acquireFlushLock(dir);
+    expect(recovered).not.toBeNull();
+    recovered!();
+  });
+
+  test("ring buffer evicts oldest files by size and age", () => {
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir, { spoolMaxBytes: 500, spoolMaxAgeSeconds: 60 });
+    const now = Date.now();
+    const p1 = writeSpoolItem(
+      cfg,
+      "hook_event",
+      { seq: 1, pad: "a".repeat(250) },
+      now - 2000,
+    );
+    writeSpoolItem(
+      cfg,
+      "hook_event",
+      { seq: 2, pad: "b".repeat(250) },
+      now - 1000,
+    );
+    writeSpoolItem(cfg, "hook_event", { seq: 3, pad: "c".repeat(250) }, now);
+
+    const oldTime = new Date(now - 120_000);
+    utimesSync(p1, oldTime, oldTime);
+
+    expect(enforceRingBuffer(cfg, now)).toBeGreaterThanOrEqual(2);
+    const remaining = readdirSync(spoolDir(dir)).filter((n) =>
+      n.endsWith(".json"),
+    );
+    expect(remaining.length).toBe(1);
+  });
+
+  test("omp direct ESM writes to spool without subprocess fork", () => {
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir, { promptExport: true });
+    expect(
+      emitOmpEventDirect(
+        "tool_call",
+        {
+          session_id: "omp-s1",
+          tool_use_id: "t1",
+          tool_name: "bash",
+          tool_input: { command: "bun test" },
+        },
+        { config: cfg, triggerFlush: false },
+      ),
+    ).toBe(1);
+    expect(
+      emitOmpPromptDirect("omp-s1", "hello world", {
+        config: cfg,
+        triggerFlush: false,
+      }),
+    ).toBe(true);
+    expect(getSpoolSummary(dir).pending).toBe(2);
+    expect(
+      normalizeOmpHook("input", { session_id: "omp-s1", idle: true }),
+    ).toEqual([]);
+  });
+
+  test("agy unified adapter handles transcript, sqlite parent, statusline, passive stdout, and exposures", async () => {
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir, { promptExport: false });
+
+    const brainRoot = join(dir, "brain");
+    const logDir = join(brainRoot, "child-conv-1", ".system_generated", "logs");
+    mkdirSync(logDir, { recursive: true });
+    const dbPath = join(brainRoot, "conversation_summaries.db");
+    try {
+      execFileSync("sqlite3", [
+        dbPath,
+        "CREATE TABLE conversation_parents (conversation_id TEXT, parent_id TEXT);" +
+          "INSERT INTO conversation_parents VALUES ('child-conv-1', 'root-conv-0');",
+      ]);
+    } catch {
+      // sqlite3 optional on minimal runners
+    }
+
+    const transcriptPath = join(logDir, "transcript.jsonl");
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        step_index: 1,
+        model: "gemini-4-neon-high",
+        status: "OK",
+        created_at: "2026-12-11T10:00:00Z",
+        input_tokens: 1200,
+        output_tokens: 300,
+        cache_read_tokens: 800,
+        thinking: "internal thought text NEVER EXPORTED",
+        tool_calls: [{ id: "tc-1" }],
+      })}\n{"partial_trailing_line":`,
+      "utf8",
+    );
+
+    processAgyStatusline(
+      {
+        conversation_id: "child-conv-1",
+        model: { id: "gemini-4-neon", effort: "high" },
+      },
+      cfg,
+    );
+
+    expect(agyPassiveStdout("PreToolUse")).toBe("");
+    expect(agyPassiveStdout("Stop")).toBe('{"decision":""}\n');
+    expect(agyPassiveStdout("SessionStart")).toBe("{}\n");
+
+    const r1 = processAgyHookEvent(
+      {
+        conversationId: "child-conv-1",
+        modelName: "gemini-4-neon",
+        transcriptPath,
+        cwd: "/Users/alice/Projects/app",
+        lastUserInput: "Check token sk-proj-AgyPromptCanary123456",
+      },
+      cfg,
+      { eventOverride: "PreInvocation", serviceVersion: "2.0.0" },
+    );
+    expect(r1.stdout).toBe("{}\n");
+    expect(r1.logsEnqueued).toBe(1);
+
+    const r2 = processAgyHookEvent(
+      {
+        conversationId: "child-conv-1",
+        toolCall: { id: "tc-1", name: "run_command" },
+      },
+      cfg,
+      { eventOverride: "PreToolUse", serviceVersion: "2.0.0" },
+    );
+    expect(r2.stdout).toBe("");
+
+    const r3 = processAgyHookEvent(
+      {
+        conversationId: "child-conv-1",
+        transcriptPath,
+        cwd: "/Users/alice/Projects/app",
+        toolCall: {
+          id: "tc-1",
+          name: "run_command",
+          args: { CommandLine: "curl -u bob:SecretAgyPass99 https://api.corp" },
+        },
+        error: "",
+      },
+      cfg,
+      { eventOverride: "PostToolUse", serviceVersion: "2.0.0" },
+    );
+    expect(r3.spansEnqueued).toBe(2);
+
+    const r4 = processAgyHookEvent(
+      {
+        conversationId: "child-conv-1",
+        transcriptPath,
+        cwd: "/Users/alice/Projects/app",
+        terminationReason: "COMPLETE",
+      },
+      cfg,
+      { eventOverride: "Stop", serviceVersion: "2.0.0" },
+    );
+    expect(r4.stdout).toBe('{"decision":""}\n');
+    expect(r4.spansEnqueued).toBe(1);
+
+    const texts = await Promise.all(
+      readdirSync(spoolDir(dir))
+        .filter((n) => n.endsWith(".json"))
+        .map((n) => Bun.file(join(spoolDir(dir), n)).text()),
+    );
+    const joined = texts.join("\n");
+    expect(joined).not.toContain("SecretAgyPass99");
+    expect(joined).not.toContain("AgyPromptCanary123456");
+    expect(joined).not.toContain("internal thought text");
+    expect(joined).toContain("x.exposure_kinds");
+    expect(joined).toContain("cli_basic_auth");
+    expect(joined).toContain("prefixed_key");
+  });
+
+  test("offline doctor passes runtime, spool, and scrubber canary", async () => {
+    const cfg = makeConfig(makeTempDir());
+    const report = await runDoctor(cfg, { checkNetwork: false });
+    expect(report.passed).toBe(true);
+    expect(
+      report.checks.find((c) => c.name === "scrubber_canary")?.status,
+    ).toBe("pass");
+  });
+});

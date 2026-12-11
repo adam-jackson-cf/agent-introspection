@@ -126,3 +126,24 @@ ENGINE = ReplacingMergeTree(loaded_at)
 PARTITION BY toYYYYMM(ts)
 ORDER BY (suite_version, probe_id, harness, model, run_id);
 ALTER TABLE introspection.probe_runs ADD COLUMN IF NOT EXISTS execution_status LowCardinality(String) DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS introspection.canonical_events
+(
+    event_id String,
+    schema LowCardinality(String),
+    event_type LowCardinality(String),
+    ts DateTime64(6, 'UTC'),
+    harness LowCardinality(String),
+    harness_version LowCardinality(String),
+    host_id LowCardinality(String),
+    session_id String,
+    root_session_id String,
+    turn_id String,
+    workdir String,
+    source_mode LowCardinality(String),
+    payload_json String,
+    loaded_at DateTime64(3, 'UTC') DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(loaded_at)
+PARTITION BY toYYYYMM(ts)
+ORDER BY (harness, event_type, session_id, event_id);

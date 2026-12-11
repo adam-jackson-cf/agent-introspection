@@ -1,0 +1,743 @@
+/**
+ * Central enrichment & defense-in-depth scrubbing pipeline for
+ * `introspection-ingest`.
+ *
+ * - Runs authoritative `command_shape`, `verification_kinds`, `gate_run`,
+ *   `gate_bypass`, and `exposure_tier` enrichment centrally.
+ * - Runs central defense-in-depth scrubbing on native OTLP (for laptops not
+ *   using local `edge.mjs proxy`) AND strips `command_preview` before
+ *   forwarding to SigNoz Collector so zero raw command text enters ClickHouse.
+ * - Produces both backward-compatible OTLP payloads AND Canonical Spec v1
+ *   (`agent-introspection/1`) OTLP log batches.
+ */
+
+import {
+  CANONICAL_SCOPE,
+  HOOK_EVENT_SCHEMA,
+  SPOOL_STATUS_SCHEMA,
+  type CanonicalEvent,
+  type EdgeSpoolItem,
+} from "../../edge/src/canonical";
+import {
+  decodeExportLogsRequest,
+  encodeExportLogsRequest,
+  type ProtoAnyValue,
+  type ProtoKeyValue,
+  type ProtoLogRecord,
+} from "../../edge/src/otlp-proto";
+import {
+  scrubOtlpLogsJson,
+  scrubOtlpLogsProtobuf,
+  scrubOtlpTracesJson,
+  scrubOtlpTracesProtobuf,
+} from "../../edge/src/otlp-scrub";
+import { redactCoreSecrets, redactHomePaths } from "../../edge/src/redact-core";
+import {
+  agyAdapter,
+  claudeHookAdapter,
+  codexOtlpAdapter,
+  ompHookAdapter,
+  type HookEventInput,
+} from "./adapters";
+import {
+  classifyExposureTier,
+  commandShape,
+  detectGateBypass,
+} from "./command-shape";
+
+export interface EnrichBatchResult {
+  otlpLogsPayloads: Array<{ body: Buffer; contentType: string }>;
+  otlpTracesPayloads: Array<{ body: Buffer; contentType: string }>;
+  otlpMetricsPayloads: Array<{ body: Buffer; contentType: string }>;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+  scrubbedCount: number;
+}
+
+function isoToNano(iso: string): string {
+  const ms = Date.parse(iso);
+  const safe = Number.isFinite(ms) ? ms : Date.now();
+  return `${BigInt(Math.trunc(safe)) * 1_000_000n}`;
+}
+
+function attrStr(key: string, value: string): Record<string, unknown> {
+  return { key, value: { stringValue: value } };
+}
+
+function enrichToolCallHookAttrs(rawAttrs: Record<string, unknown>): string {
+  const preview =
+    typeof rawAttrs["command_preview"] === "string"
+      ? rawAttrs["command_preview"]
+      : "";
+  if (preview || !("command_head" in rawAttrs)) {
+    const shape = commandShape(preview);
+    rawAttrs["command_head"] = shape.head;
+    rawAttrs["command_sub"] = shape.sub;
+    rawAttrs["segments"] = shape.segments;
+    rawAttrs["verification_kinds"] = shape.verification_kinds;
+    rawAttrs["gate_run"] = shape.gate_run;
+    rawAttrs["gate_bypass"] = detectGateBypass(preview, shape.head);
+  }
+  if (Array.isArray(rawAttrs["exposure_kinds"])) {
+    rawAttrs["exposure_tier"] = classifyExposureTier({
+      targets: Array.isArray(rawAttrs["targets"])
+        ? (rawAttrs["targets"] as string[])
+        : [],
+      snippet:
+        typeof rawAttrs["exposure_snippet"] === "string"
+          ? rawAttrs["exposure_snippet"]
+          : "",
+      commandHead: String(rawAttrs["command_head"] ?? ""),
+    });
+  }
+  delete rawAttrs["command_preview"];
+  return preview;
+}
+
+function enrichHookRecord(
+  record: Record<string, unknown>,
+  hostId: string,
+): {
+  enriched: Record<string, unknown>;
+  canonical: CanonicalEvent[];
+  driftWarnings: string[];
+} {
+  const producer = String(record["producer"] ?? "");
+  const eventType = String(record["event_type"] ?? "");
+  const rawAttrs =
+    record["attrs"] && typeof record["attrs"] === "object"
+      ? { ...(record["attrs"] as Record<string, unknown>) }
+      : {};
+  const preview =
+    eventType === "tool_call" ? enrichToolCallHookAttrs(rawAttrs) : "";
+  const enriched = { ...record, attrs: rawAttrs };
+  const input: HookEventInput = {
+    producer,
+    session_id: String(record["session_id"] ?? ""),
+    event_type: eventType,
+    occurred_at: String(record["occurred_at"] ?? new Date().toISOString()),
+    attrs: preview ? { ...rawAttrs, command_preview: preview } : rawAttrs,
+  };
+  const adapter = producer === "omp" ? ompHookAdapter : claudeHookAdapter;
+  const res = adapter.normalize(input, {
+    hostId,
+    harnessVersion: "unknown",
+    sourceMode: "edge_hook",
+    promptExport: false,
+  });
+  return { enriched, canonical: res.events, driftWarnings: res.driftWarnings };
+}
+
+function extractOtlpScalar(
+  val: Record<string, unknown>,
+): string | number | boolean | null {
+  if (typeof val["stringValue"] === "string") return val["stringValue"];
+  if (typeof val["boolValue"] === "boolean") return val["boolValue"];
+  if (typeof val["doubleValue"] === "number") return val["doubleValue"];
+  if (typeof val["intValue"] === "string") return Number(val["intValue"]);
+  if (typeof val["intValue"] === "number") return val["intValue"];
+  return null;
+}
+
+function kvListToMap(
+  attrs: unknown,
+): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  if (!Array.isArray(attrs)) return out;
+  for (const item of attrs) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const key = typeof obj["key"] === "string" ? obj["key"] : "";
+    const val = obj["value"] as Record<string, unknown> | undefined;
+    if (!key || !val) continue;
+    const scalar = extractOtlpScalar(val);
+    if (scalar !== null) out[key] = scalar;
+  }
+  return out;
+}
+
+function upsertJsonAttr(
+  attrs: Array<Record<string, unknown>>,
+  key: string,
+  value: Record<string, unknown>,
+): void {
+  for (const item of attrs) {
+    if (item["key"] === key) {
+      item["value"] = value;
+      return;
+    }
+  }
+  attrs.push({ key, value });
+}
+
+function applyAgyCommandShape(
+  rawAttrs: Array<Record<string, unknown>>,
+  preview: string,
+): void {
+  if (!preview) return;
+  const shape = commandShape(preview);
+  if (shape.head) {
+    upsertJsonAttr(rawAttrs, "agy.command.head", { stringValue: shape.head });
+  }
+  if (shape.sub) {
+    upsertJsonAttr(rawAttrs, "agy.command.sub", { stringValue: shape.sub });
+  }
+  upsertJsonAttr(rawAttrs, "agy.command.segments", {
+    intValue: String(shape.segments),
+  });
+  upsertJsonAttr(rawAttrs, "agy.command.gate_bypass", {
+    boolValue: detectGateBypass(preview, shape.head) === 1,
+  });
+  upsertJsonAttr(rawAttrs, "agy.command.gate_run", {
+    boolValue: shape.gate_run === 1,
+  });
+  upsertJsonAttr(rawAttrs, "agy.command.verification_kinds", {
+    stringValue: JSON.stringify(shape.verification_kinds),
+  });
+}
+
+function enrichAgySpanItem(
+  span: Record<string, unknown>,
+  hostId: string,
+): CanonicalEvent[] {
+  const rawAttrs = Array.isArray(span["attributes"])
+    ? (span["attributes"] as Array<Record<string, unknown>>)
+    : [];
+  const map = kvListToMap(rawAttrs);
+  const preview =
+    typeof map["agy.command.preview"] === "string"
+      ? map["agy.command.preview"]
+      : "";
+  applyAgyCommandShape(rawAttrs, preview);
+  span["attributes"] = rawAttrs.filter(
+    (kv) => kv["key"] !== "agy.command.preview",
+  );
+  const enrichedMap = kvListToMap(span["attributes"]);
+  const startNs = BigInt(String(span["startTimeUnixNano"] ?? "0") || "0");
+  const endNs = BigInt(String(span["endTimeUnixNano"] ?? "0") || "0");
+  const durationMs = endNs > startNs ? Number(endNs - startNs) / 1_000_000 : 0;
+  const ts =
+    startNs > 0n
+      ? new Date(Number(startNs / 1_000_000n)).toISOString()
+      : new Date().toISOString();
+  return agyAdapter.normalize(
+    {
+      name: String(span["name"] ?? ""),
+      ts,
+      durationMs,
+      attrs: { ...enrichedMap, "agy.command.preview": preview },
+    },
+    {
+      hostId,
+      harnessVersion: "unknown",
+      sourceMode: "edge_hook",
+      promptExport: false,
+    },
+  ).events;
+}
+
+function buildHookOtlpEnvelope(
+  hostId: string,
+  edgeVersion: string,
+  records: Array<Record<string, unknown>>,
+): Buffer {
+  const entries = records.map((rec) => {
+    const isStatus = rec["schema"] === SPOOL_STATUS_SCHEMA;
+    const eventName = isStatus
+      ? "agent_introspection.spool_status"
+      : "agent_introspection.hook_event";
+    const tsField = isStatus ? "reported_at" : "occurred_at";
+    const ts =
+      typeof rec[tsField] === "string"
+        ? (rec[tsField] as string)
+        : new Date().toISOString();
+    return {
+      timeUnixNano: isoToNano(ts),
+      severityText: "INFO",
+      body: { stringValue: JSON.stringify(rec) },
+      attributes: [
+        attrStr("event.name", eventName),
+        attrStr(
+          "agent_introspection.schema",
+          String(rec["schema"] ?? HOOK_EVENT_SCHEMA),
+        ),
+        attrStr("agent_introspection.event_id", String(rec["event_id"] ?? "")),
+      ],
+    };
+  });
+  return Buffer.from(
+    JSON.stringify({
+      resourceLogs: [
+        {
+          resource: {
+            attributes: [
+              attrStr("service.name", "agent-introspection"),
+              attrStr("host.name", hostId),
+              attrStr("agent_introspection.cli_version", `edge-${edgeVersion}`),
+            ],
+          },
+          scopeLogs: [
+            {
+              scope: { name: "agent-introspection.spool" },
+              logRecords: entries,
+            },
+          ],
+        },
+      ],
+    }),
+    "utf8",
+  );
+}
+
+export function buildCanonicalV1Otlp(events: CanonicalEvent[]): Buffer {
+  const logRecords = events.map((ev) => ({
+    timeUnixNano: isoToNano(ev.ts),
+    severityText: "INFO",
+    body: { stringValue: JSON.stringify(ev) },
+    attributes: [
+      attrStr("event.name", `canonical.${ev.event_type}`),
+      attrStr("agent_introspection.schema", ev.schema),
+      attrStr("agent_introspection.event_type", ev.event_type),
+      attrStr("agent_introspection.harness", ev.harness),
+      attrStr("agent_introspection.session_id", ev.session_id),
+      attrStr("agent_introspection.source_mode", ev.source_mode),
+    ],
+  }));
+  return Buffer.from(
+    JSON.stringify({
+      resourceLogs: [
+        {
+          resource: {
+            attributes: [
+              attrStr("service.name", "agent-introspection-canonical"),
+            ],
+          },
+          scopeLogs: [
+            {
+              scope: { name: CANONICAL_SCOPE },
+              logRecords,
+            },
+          ],
+        },
+      ],
+    }),
+    "utf8",
+  );
+}
+
+interface BatchAccum {
+  result: EnrichBatchResult;
+  hookRecords: Array<Record<string, unknown>>;
+  agyResourceSpans: Array<Record<string, unknown>>;
+  agyResourceLogs: Array<Record<string, unknown>>;
+  scope: { name: string; version: string };
+  promptExport: boolean;
+}
+
+function handleBufferedOtlpItem(
+  item: EdgeSpoolItem,
+  itemHost: string,
+  acc: BatchAccum,
+): void {
+  const raw = Buffer.from(String(item.payload["body_base64"] ?? ""), "base64");
+  const contentType = String(
+    item.payload["content_type"] ?? "application/json",
+  );
+  if (item.kind === "otlp_metrics") {
+    acc.result.otlpMetricsPayloads.push({ body: raw, contentType });
+    return;
+  }
+  if (item.kind === "otlp_traces") {
+    const processed = processIncomingOtlpTraces(raw, contentType, {
+      hostId: itemHost,
+      promptExport: acc.promptExport,
+    });
+    acc.result.otlpTracesPayloads.push({ body: processed.body, contentType });
+    acc.result.scrubbedCount += processed.scrubbedCount;
+    return;
+  }
+  const processed = processIncomingOtlpLogs(raw, contentType, {
+    hostId: itemHost,
+    promptExport: acc.promptExport,
+  });
+  acc.result.otlpLogsPayloads.push({ body: processed.body, contentType });
+  acc.result.canonicalEvents.push(...processed.canonicalEvents);
+  acc.result.driftWarnings.push(...processed.driftWarnings);
+  acc.result.scrubbedCount += processed.scrubbedCount;
+}
+
+function handleAgyBatchItem(
+  item: EdgeSpoolItem,
+  itemHost: string,
+  acc: BatchAccum,
+): void {
+  const list = Array.isArray(item.payload["items"])
+    ? (item.payload["items"] as Array<Record<string, unknown>>)
+    : [];
+  if (item.kind === "agy_span") {
+    for (const sp of list) {
+      acc.result.canonicalEvents.push(...enrichAgySpanItem(sp, itemHost));
+    }
+    acc.agyResourceSpans.push({
+      resource: item.payload["resource"],
+      scopeSpans: [{ scope: acc.scope, spans: list }],
+    });
+    return;
+  }
+  for (const lr of list) {
+    if (Array.isArray(lr["attributes"])) {
+      lr["attributes"] = (
+        lr["attributes"] as Array<Record<string, unknown>>
+      ).filter((kv) => kv["key"] !== "agy.command.preview");
+    }
+  }
+  acc.agyResourceLogs.push({
+    resource: item.payload["resource"],
+    scopeLogs: [{ scope: acc.scope, logRecords: list }],
+  });
+}
+
+function routeIngestItem(
+  item: EdgeSpoolItem,
+  defaultHost: string,
+  acc: BatchAccum,
+): void {
+  const itemHost = item.host_id || defaultHost;
+  if (item.kind === "hook_event") {
+    const { enriched, canonical, driftWarnings } = enrichHookRecord(
+      item.payload,
+      itemHost,
+    );
+    acc.hookRecords.push(enriched);
+    acc.result.canonicalEvents.push(...canonical);
+    acc.result.driftWarnings.push(...driftWarnings);
+  } else if (item.kind === "spool_status") {
+    acc.hookRecords.push(item.payload);
+  } else if (item.kind === "agy_span" || item.kind === "agy_log") {
+    handleAgyBatchItem(item, itemHost, acc);
+  } else if (item.kind === "omp_prompt") {
+    const otlpBody = item.payload["otlpBody"];
+    if (otlpBody && typeof otlpBody === "object") {
+      acc.result.otlpLogsPayloads.push({
+        body: Buffer.from(JSON.stringify(otlpBody), "utf8"),
+        contentType: "application/json",
+      });
+    }
+  } else {
+    handleBufferedOtlpItem(item, itemHost, acc);
+  }
+}
+
+export function processEdgeIngestBatch(params: {
+  hostId: string;
+  edgeVersion: string;
+  items: EdgeSpoolItem[];
+  promptExport: boolean;
+}): EnrichBatchResult {
+  const acc: BatchAccum = {
+    result: {
+      otlpLogsPayloads: [],
+      otlpTracesPayloads: [],
+      otlpMetricsPayloads: [],
+      canonicalEvents: [],
+      driftWarnings: [],
+      scrubbedCount: 0,
+    },
+    hookRecords: [],
+    agyResourceSpans: [],
+    agyResourceLogs: [],
+    scope: { name: "agent-introspection.edge", version: params.edgeVersion },
+    promptExport: params.promptExport,
+  };
+  for (const item of params.items) routeIngestItem(item, params.hostId, acc);
+  if (acc.hookRecords.length > 0) {
+    acc.result.otlpLogsPayloads.push({
+      body: buildHookOtlpEnvelope(
+        params.hostId,
+        params.edgeVersion,
+        acc.hookRecords,
+      ),
+      contentType: "application/json",
+    });
+  }
+  if (acc.agyResourceSpans.length > 0) {
+    acc.result.otlpTracesPayloads.push({
+      body: Buffer.from(
+        JSON.stringify({ resourceSpans: acc.agyResourceSpans }),
+        "utf8",
+      ),
+      contentType: "application/json",
+    });
+  }
+  if (acc.agyResourceLogs.length > 0) {
+    acc.result.otlpLogsPayloads.push({
+      body: Buffer.from(
+        JSON.stringify({ resourceLogs: acc.agyResourceLogs }),
+        "utf8",
+      ),
+      contentType: "application/json",
+    });
+  }
+  return acc.result;
+}
+
+function protoAnyToString(val: ProtoAnyValue | undefined): string {
+  if (!val) return "";
+  if (val.stringValue !== undefined) return val.stringValue;
+  if (val.intValue !== undefined) return val.intValue;
+  if (val.doubleValue !== undefined) return String(val.doubleValue);
+  return val.boolValue !== undefined ? String(val.boolValue) : "";
+}
+
+function getProtoAttr(attrs: ProtoKeyValue[], key: string): string {
+  const found = attrs.find((kv) => kv.key === key);
+  return found ? protoAnyToString(found.value) : "";
+}
+
+function upsertProtoAttr(
+  attrs: ProtoKeyValue[],
+  key: string,
+  value: ProtoAnyValue,
+): void {
+  for (const kv of attrs) {
+    if (kv.key === key) {
+      kv.value = value;
+      return;
+    }
+  }
+  attrs.push({ key, value });
+}
+
+function parseJsonStringArray(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw || "[]") as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function enrichCodexToolResultAttrs(lr: ProtoLogRecord): void {
+  const preview = getProtoAttr(lr.attributes, "x.command_preview");
+  if (preview) {
+    const shape = commandShape(preview);
+    upsertProtoAttr(lr.attributes, "x.command_head", {
+      stringValue: shape.head,
+    });
+    upsertProtoAttr(lr.attributes, "x.command_sub", { stringValue: shape.sub });
+    upsertProtoAttr(lr.attributes, "x.verification_kinds", {
+      stringValue: JSON.stringify(shape.verification_kinds),
+    });
+    upsertProtoAttr(lr.attributes, "x.gate_bypass", {
+      stringValue: String(detectGateBypass(preview, shape.head)),
+    });
+    upsertProtoAttr(lr.attributes, "x.gate_run", {
+      doubleValue: shape.gate_run,
+    });
+    upsertProtoAttr(lr.attributes, "x.segments", {
+      doubleValue: shape.segments,
+    });
+  }
+  if (getProtoAttr(lr.attributes, "x.exposure_kinds")) {
+    const tier = classifyExposureTier({
+      targets: parseJsonStringArray(getProtoAttr(lr.attributes, "x.targets")),
+      snippet: getProtoAttr(lr.attributes, "x.exposure_snippet"),
+      commandHead: getProtoAttr(lr.attributes, "x.command_head"),
+    });
+    upsertProtoAttr(lr.attributes, "x.exposure_tier", { stringValue: tier });
+  }
+  lr.attributes = lr.attributes.filter((kv) => kv.key !== "x.command_preview");
+}
+
+function flattenProtoAttrs(
+  attrs: ProtoKeyValue[],
+): Record<string, string | number | boolean> {
+  const flat: Record<string, string | number | boolean> = {};
+  for (const kv of attrs) {
+    if (kv.value?.stringValue !== undefined)
+      flat[kv.key] = kv.value.stringValue;
+    else if (kv.value?.doubleValue !== undefined)
+      flat[kv.key] = kv.value.doubleValue;
+    else if (kv.value?.intValue !== undefined)
+      flat[kv.key] = Number(kv.value.intValue);
+    else if (kv.value?.boolValue !== undefined)
+      flat[kv.key] = kv.value.boolValue;
+  }
+  return flat;
+}
+
+function enrichCodexProtoLog(
+  lr: ProtoLogRecord,
+  serviceName: string,
+  hostId: string,
+): { canonical: CanonicalEvent[]; driftWarnings: string[] } {
+  const eventName =
+    getProtoAttr(lr.attributes, "event.name") || lr.eventName || "";
+  if (eventName === "codex.tool_result") enrichCodexToolResultAttrs(lr);
+  if (!serviceName.startsWith("codex")) {
+    return { canonical: [], driftWarnings: [] };
+  }
+  const res = codexOtlpAdapter.normalize(
+    {
+      harness: serviceName,
+      ts: new Date().toISOString(),
+      eventName,
+      attrs: flattenProtoAttrs(lr.attributes),
+    },
+    {
+      hostId,
+      harnessVersion: "unknown",
+      sourceMode: "edge_proxy",
+      promptExport: false,
+    },
+  );
+  return { canonical: res.events, driftWarnings: res.driftWarnings };
+}
+
+function enrichProtoLogRequest(
+  scrubbedBody: Buffer,
+  defaultHostId: string,
+): {
+  body: Buffer;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+} {
+  const req = decodeExportLogsRequest(scrubbedBody);
+  const canonicalEvents: CanonicalEvent[] = [];
+  const driftWarnings: string[] = [];
+  for (const rl of req.resourceLogs) {
+    const resAttrs = rl.resource?.attributes ?? [];
+    const svc = getProtoAttr(resAttrs, "service.name");
+    const host = getProtoAttr(resAttrs, "host.name") || defaultHostId;
+    for (const sl of rl.scopeLogs) {
+      for (const lr of sl.logRecords) {
+        const res = enrichCodexProtoLog(lr, svc, host);
+        canonicalEvents.push(...res.canonical);
+        driftWarnings.push(...res.driftWarnings);
+      }
+    }
+  }
+  return {
+    body: encodeExportLogsRequest(req),
+    canonicalEvents,
+    driftWarnings,
+  };
+}
+
+function enrichJsonLogEntry(
+  lr: Record<string, unknown>,
+  svc: string,
+  host: string,
+  canonicalEvents: CanonicalEvent[],
+  driftWarnings: string[],
+): void {
+  const protoRec: ProtoLogRecord = {
+    attributes: Array.isArray(lr["attributes"])
+      ? (lr["attributes"] as ProtoKeyValue[])
+      : [],
+    unknown: [],
+    ...(typeof lr["eventName"] === "string"
+      ? { eventName: lr["eventName"] }
+      : {}),
+  };
+  const res = enrichCodexProtoLog(protoRec, svc, host);
+  lr["attributes"] = protoRec.attributes;
+  canonicalEvents.push(...res.canonical);
+  driftWarnings.push(...res.driftWarnings);
+}
+
+function enrichJsonResourceLogs(
+  rl: Record<string, unknown>,
+  defaultHostId: string,
+  canonicalEvents: CanonicalEvent[],
+  driftWarnings: string[],
+): void {
+  const resObj = rl["resource"] as Record<string, unknown> | undefined;
+  const resAttrs = Array.isArray(resObj?.["attributes"])
+    ? (resObj["attributes"] as ProtoKeyValue[])
+    : [];
+  const svc = getProtoAttr(resAttrs, "service.name");
+  const host = getProtoAttr(resAttrs, "host.name") || defaultHostId;
+  const scopeLogs = Array.isArray(rl["scopeLogs"])
+    ? (rl["scopeLogs"] as Array<Record<string, unknown>>)
+    : [];
+  for (const sl of scopeLogs) {
+    const records = Array.isArray(sl?.["logRecords"])
+      ? (sl["logRecords"] as Array<Record<string, unknown>>)
+      : [];
+    for (const lr of records) {
+      enrichJsonLogEntry(lr, svc, host, canonicalEvents, driftWarnings);
+    }
+  }
+}
+
+function enrichJsonLogRequest(
+  scrubbedBody: Buffer,
+  defaultHostId: string,
+): {
+  body: Buffer;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+} {
+  const doc = JSON.parse(scrubbedBody.toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+  const canonicalEvents: CanonicalEvent[] = [];
+  const driftWarnings: string[] = [];
+  const resourceLogs = Array.isArray(doc["resourceLogs"])
+    ? (doc["resourceLogs"] as Array<Record<string, unknown>>)
+    : [];
+  for (const rl of resourceLogs) {
+    enrichJsonResourceLogs(rl, defaultHostId, canonicalEvents, driftWarnings);
+  }
+  return {
+    body: Buffer.from(JSON.stringify(doc), "utf8"),
+    canonicalEvents,
+    driftWarnings,
+  };
+}
+
+export function processIncomingOtlpLogs(
+  payload: Buffer,
+  contentType: string,
+  options: { hostId: string; promptExport: boolean },
+): {
+  body: Buffer;
+  canonicalEvents: CanonicalEvent[];
+  driftWarnings: string[];
+  scrubbedCount: number;
+} {
+  const isProto = contentType.toLowerCase().includes("protobuf");
+  const scrubbed = isProto
+    ? scrubOtlpLogsProtobuf(payload, options)
+    : scrubOtlpLogsJson(payload, options);
+  const enriched = isProto
+    ? enrichProtoLogRequest(scrubbed.body, options.hostId)
+    : enrichJsonLogRequest(scrubbed.body, options.hostId);
+  return {
+    ...enriched,
+    scrubbedCount: scrubbed.stats.fieldsStripped,
+  };
+}
+
+export function processIncomingOtlpTraces(
+  payload: Buffer,
+  contentType: string,
+  options: { hostId: string; promptExport: boolean },
+): { body: Buffer; scrubbedCount: number } {
+  const isProto = contentType.toLowerCase().includes("protobuf");
+  const scrubbed = isProto
+    ? scrubOtlpTracesProtobuf(payload, options)
+    : scrubOtlpTracesJson(payload, options);
+  return {
+    body: scrubbed.body,
+    scrubbedCount: scrubbed.stats.fieldsStripped,
+  };
+}
+
+export function redactErrorHeader(value: string): string {
+  return redactHomePaths(redactCoreSecrets(value, true)).slice(0, 120);
+}

@@ -201,8 +201,8 @@ def test_facts_backfill_counts_only_requested_window() -> None:
         return ""
 
     result = facts.backfill(run, days=2, now=datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC))
-    assert result["rows"] == {"spans": 0, "logs": 0, "hook_events": 0}
-    assert len(count_queries) == 3
+    assert result["rows"] == {"spans": 0, "logs": 0, "hook_events": 0, "canonical_events": 0}
+    assert len(count_queries) == 4
     for query in count_queries:
         assert "2026-12-06 00:00:00" in query
         assert "2026-12-08 12:00:00" in query
@@ -213,3 +213,7 @@ def test_facts_backfill_counts_only_requested_window() -> None:
         "toDateTime64('2026-12-06 00:00:00', 9, 'UTC')))"
     ) in count_queries[2]
     assert "WHERE occurred_at >=" not in count_queries[2]
+    assert (
+        "observed_timestamp >= toUInt64(toUnixTimestamp64Nano("
+        "toDateTime64('2026-12-06 00:00:00', 9, 'UTC')))"
+    ) in count_queries[3]

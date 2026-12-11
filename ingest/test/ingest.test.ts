@@ -1,0 +1,384 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { gzipSync } from "node:zlib";
+import { httpGet, httpPost } from "../../edge/src/http-client";
+import { startEdgeProxy } from "../../edge/src/proxy";
+import {
+  classifyExposureTier,
+  commandShape,
+  detectGateBypass,
+} from "../src/command-shape";
+import { startIngestServer } from "../src/server";
+import {
+  createTempTracker,
+  decodeExportLogsRequest,
+  emitOmpEventDirect,
+  encodeExportLogsRequest,
+  flushSpool,
+  getSpoolSummary,
+  makeEdgeConfig,
+  normalizeClaudeHook,
+  processAgyHookEvent,
+  startMockSigNoz,
+  writeSpoolItem,
+} from "./test-helpers";
+
+const temps = createTempTracker();
+const makeTempDir = (): string => temps.make();
+
+afterEach(() => {
+  temps.cleanup();
+});
+
+describe("Central Ingest Service enrichment, auth, parity & concurrency", () => {
+  test("central command_shape, gate_bypass, and exposure_tier classification", () => {
+    const s1 = commandShape("cd repo && uv run pytest -m t2 tests/hooks/");
+    expect(s1.head).toBe("pytest");
+    expect(s1.segments).toBe(2);
+    expect(s1.verification_kinds).toContain("integration_test");
+
+    const s2 = commandShape("git add . && git commit --no-verify -m 'wip'");
+    expect(s2.head).toBe("git");
+    expect(s2.sub).toBe("commit");
+    expect(
+      detectGateBypass("git add . && git commit --no-verify -m 'wip'", s2.head),
+    ).toBe(1);
+    expect(detectGateBypass("rg --no-verify src/", "rg")).toBe(0);
+    expect(detectGateBypass("HUSKY=0 git commit -m 'skip'", "git")).toBe(1);
+
+    expect(
+      classifyExposureTier({
+        targets: ["~/repo/tests/fixtures/secret_canary.py"],
+        commandHead: "pytest",
+      }),
+    ).toBe("test_fixture_warning");
+    expect(
+      classifyExposureTier({
+        targets: ["~/repo/.env.production"],
+        commandHead: "curl",
+      }),
+    ).toBe("compromise");
+  });
+
+  test("end-to-end 4-producer pipeline: edge -> proxy -> Central Ingest -> SigNoz with zero secret egress", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: ["corp-bearer-token-xyz"],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const edgeCfg = makeEdgeConfig(dir, ingest.url, {
+      authTokenEnv: "TEST_EDGE_TOKEN",
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: ingest.url,
+        producers: ["codex", "claude-code", "oh-my-pi"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const prevToken = process.env["TEST_EDGE_TOKEN"];
+    process.env["TEST_EDGE_TOKEN"] = "corp-bearer-token-xyz";
+    const proxy = await startEdgeProxy(edgeCfg);
+
+    try {
+      // 1. Auth rejects missing/wrong bearer token
+      const unauth = await httpPost({
+        url: `${ingest.url}/v1/ingest`,
+        body: Buffer.from("{}", "utf8"),
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(unauth.status).toBe(401);
+      expect(ingest.counters.authRejected).toBe(1);
+
+      // 2. Claude Code hook -> spool
+      const ccRecs = normalizeClaudeHook(
+        "PreToolUse",
+        {
+          session_id: "cc-sess-1",
+          tool_use_id: "cc-tu-1",
+          tool_name: "Bash",
+          cwd: "/Users/dev/Projects/app",
+          tool_input: {
+            command:
+              "git add . && git commit --no-verify -m 'msg' # sk-proj-ClaudeCanary12345678",
+          },
+        },
+        edgeCfg,
+      );
+      for (const r of ccRecs) writeSpoolItem(edgeCfg, "hook_event", r);
+
+      // 3. OMP direct ESM -> spool
+      emitOmpEventDirect(
+        "tool_call",
+        {
+          session_id: "omp-sess-1",
+          tool_use_id: "omp-tu-1",
+          tool_name: "bash",
+          tool_input: { command: "bash checks/run.sh --tier ci" },
+        },
+        { config: edgeCfg, triggerFlush: false },
+      );
+
+      // 4. AGY unified hook -> spool
+      processAgyHookEvent(
+        {
+          conversationId: "agy-conv-1",
+          cwd: "/Users/dev/Projects/app",
+          toolCall: {
+            id: "agy-tu-1",
+            name: "run_command",
+            args: { CommandLine: "uv run ruff check src/" },
+          },
+        },
+        edgeCfg,
+        { eventOverride: "PostToolUse", serviceVersion: "2.0.0" },
+      );
+
+      // Flush all edge-spooled events to Central Ingest
+      const flushRes = await flushSpool(edgeCfg);
+      expect(flushRes.sent).toBe(4); // cc hook + omp hook + agy span + agy log
+      expect(getSpoolSummary(dir).pending).toBe(0);
+
+      // 5. Codex binary Protobuf (+ gzip) -> edge.mjs proxy -> Central Ingest -> SigNoz
+      const codexSecret = "ghp_CodexProtoCanary9876543210";
+      const codexProto = encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "codex_cli_rs" } },
+              ],
+              unknown: [],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    eventName: "codex.tool_result",
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.tool_result" },
+                      },
+                      {
+                        key: "conversation.id",
+                        value: { stringValue: "codex-sess-1" },
+                      },
+                      {
+                        key: "call_id",
+                        value: { stringValue: "codex-call-1" },
+                      },
+                      {
+                        key: "tool_name",
+                        value: { stringValue: "exec_command" },
+                      },
+                      { key: "success", value: { stringValue: "true" } },
+                      {
+                        key: "arguments",
+                        value: {
+                          stringValue: JSON.stringify({
+                            cmd: `uv run pytest tests/hooks/ && echo ${codexSecret}`,
+                            workdir: "/Users/dev/Projects/app",
+                          }),
+                        },
+                      },
+                      {
+                        key: "output",
+                        value: { stringValue: `PASS ${codexSecret}` },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+
+      const proxyResp = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: gzipSync(codexProto),
+        contentType: "application/x-protobuf",
+        headers: { "Content-Encoding": "gzip" },
+        timeoutMs: 3000,
+      });
+      expect(proxyResp.status).toBe(200);
+
+      // Verify ZERO secrets across ALL traffic, and ZERO command_preview on legacy payloads
+      for (const req of signoz.captured) {
+        const text = req.body.toString("utf8");
+        expect(text).not.toContain("ClaudeCanary12345678");
+        expect(text).not.toContain(codexSecret);
+        if (!text.includes("agent-introspection.canonical/1")) {
+          expect(text).not.toContain("command_preview");
+        }
+      }
+
+      // Verify Codex Protobuf arrived enriched with central command_shape!
+      const protoReq = signoz.captured.find((r) =>
+        r.contentType.includes("protobuf"),
+      );
+      expect(protoReq).toBeDefined();
+      const decodedCodex = decodeExportLogsRequest(protoReq!.body);
+      const codexAttrs = new Map(
+        decodedCodex.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!.attributes.map(
+          (kv) => [kv.key, kv.value],
+        ),
+      );
+      expect(codexAttrs.get("x.command_head")?.stringValue).toBe("pytest");
+      expect(codexAttrs.get("x.verification_kinds")?.stringValue).toContain(
+        "unit_test",
+      );
+      expect(codexAttrs.get("x.segments")?.doubleValue).toBe(2);
+      expect(codexAttrs.has("x.command_preview")).toBe(false);
+      expect(codexAttrs.has("arguments")).toBe(false);
+
+      // Verify Canonical Spec v1 logs were emitted
+      const canonicalPayloads = signoz.captured.filter(
+        (r) =>
+          r.path === "/v1/logs" &&
+          r.body.toString("utf8").includes("agent-introspection.canonical/1"),
+      );
+      expect(canonicalPayloads.length).toBeGreaterThanOrEqual(2);
+
+      // Verify /healthz reports healthy counters
+      const health = await httpGet(`${ingest.url}/healthz`, {
+        timeoutMs: 2000,
+      });
+      expect(health.status).toBe(200);
+      const healthDoc = JSON.parse(health.body.toString("utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(healthDoc["status"]).toBe("ok");
+      expect(ingest.counters.canonicalEmitted).toBeGreaterThanOrEqual(5);
+    } finally {
+      if (prevToken === undefined) delete process.env["TEST_EDGE_TOKEN"];
+      else process.env["TEST_EDGE_TOKEN"] = prevToken;
+      await proxy.close();
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("handles 48 concurrent parallel sessions without drops or cross-session leakage", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 5000,
+    });
+    const edgeCfg = makeEdgeConfig(dir, ingest.url, {
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: ingest.url,
+        producers: ["codex", "claude-code", "oh-my-pi"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const proxy = await startEdgeProxy(edgeCfg);
+
+    try {
+      const parallelCount = 48;
+      const tasks = Array.from({ length: parallelCount }, (_, idx) => {
+        const sid = `parallel-session-${idx}`;
+        const body = Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex_cli_rs" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.tool_result" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: sid },
+                          },
+                          {
+                            key: "call_id",
+                            value: { stringValue: `call-${idx}` },
+                          },
+                          {
+                            key: "tool_name",
+                            value: { stringValue: "exec_command" },
+                          },
+                          { key: "success", value: { stringValue: "true" } },
+                          {
+                            key: "arguments",
+                            value: {
+                              stringValue: JSON.stringify({
+                                cmd: `pytest tests/test_${idx}.py`,
+                              }),
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        );
+        return httpPost({
+          url: `${proxy.url}/v1/logs`,
+          body,
+          contentType: "application/json",
+          timeoutMs: 5000,
+        });
+      });
+
+      const responses = await Promise.all(tasks);
+      for (const resp of responses) expect(resp.status).toBe(200);
+      expect(proxy.counters.forwarded).toBe(parallelCount);
+      expect(proxy.counters.spooledOffline).toBe(0);
+      expect(ingest.counters.eventsAccepted).toBe(parallelCount);
+      expect(ingest.counters.upstreamErrors).toBe(0);
+
+      // Verify every single session ID arrived intact at SigNoz
+      const allLogs = signoz.captured
+        .filter((r) => r.path === "/v1/logs")
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      for (let idx = 0; idx < parallelCount; idx += 1) {
+        expect(allLogs).toContain(`"parallel-session-${idx}"`);
+      }
+    } finally {
+      await proxy.close();
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+});

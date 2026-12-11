@@ -612,20 +612,33 @@ def claude_hook_command(shim: Path, event: str) -> str:
     return f"/bin/sh {shlex.quote(str(shim))} claude-code {event}"
 
 
-def _entry_runs(entry: object, matcher: str | None, command: str) -> bool:
+def _is_edge_claude_command(command: object, event: str) -> bool:
+    return (
+        isinstance(command, str)
+        and "edge.mjs" in command
+        and f"hook claude-code {event}" in command
+    )
+
+
+def _entry_runs(entry: object, matcher: str | None, command: str, event: str = "") -> bool:
     if not isinstance(entry, Mapping):
         return False
     if matcher is not None and entry.get("matcher") != matcher:
         return False
     hooks = entry.get("hooks")
     return isinstance(hooks, list) and any(
-        isinstance(hook, Mapping) and hook.get("command") == command for hook in hooks
+        isinstance(hook, Mapping)
+        and (
+            hook.get("command") == command
+            or (bool(event) and _is_edge_claude_command(hook.get("command"), event))
+        )
+        for hook in hooks
     )
 
 
-def _runs_shim(entries: object, matcher: str | None, command: str) -> bool:
+def _runs_shim(entries: object, matcher: str | None, command: str, event: str = "") -> bool:
     return isinstance(entries, list) and any(
-        _entry_runs(entry, matcher, command) for entry in entries
+        _entry_runs(entry, matcher, command, event) for entry in entries
     )
 
 
@@ -637,12 +650,18 @@ def claude_hooks_check(
     if settings is None:
         return check("activity_hooks", "fail", "no readable settings.json to hold the hooks", fix)
     shim = home / MANAGED_RUNTIME / SHIM
+    edge_present = (home / ".local/lib/agent-introspection/edge.mjs").is_file()
     hooks = settings.document.get("hooks")
     table = cast(Mapping[str, object], hooks) if isinstance(hooks, Mapping) else {}
     missing = [
         event
         for event, matcher in CLAUDE_HOOK_EVENTS.items()
-        if not _runs_shim(table.get(event), matcher, claude_hook_command(shim, event))
+        if not _runs_shim(
+            table.get(event),
+            matcher,
+            claude_hook_command(shim, event),
+            event if edge_present else "",
+        )
     ]
     if missing:
         return check(
@@ -724,7 +743,14 @@ def pointer_check(home: Path, profile_key: str, config_path: Path | None) -> Che
 
 
 def shim_check(home: Path, profile_key: str, config_path: Path | None = None) -> Check:
+    edge_bundle = home / ".local/lib/agent-introspection/edge.mjs"
     shim = home / MANAGED_RUNTIME / SHIM
+    if edge_bundle.is_file() and not shim.is_file():
+        return check(
+            "activity_shim",
+            "pass",
+            f"{shown_path(edge_bundle, home)} is installed (zero-dep edge runtime)",
+        )
     cmd = cli_command(f"harness configure {profile_key}", config_path)
     fix = f"`{cmd}` installs it"
     if not shim.is_file():
@@ -776,7 +802,8 @@ def _agy_hooks_problems(hooks_path: Path, home: Path) -> list[str]:
         event
         for event in AGY_OTEL_HOOK_EVENTS
         if not any(
-            "agy-otel" in command and f"hook --event {event}" in command
+            ("agy-otel" in command and f"hook --event {event}" in command)
+            or ("edge.mjs" in command and f"hook agy {event}" in command)
             for command in _agy_hook_commands(plugin_hooks.get(event))
         )
     ]
@@ -800,14 +827,19 @@ def _agy_statusline_problems(settings_path: Path, home: Path) -> list[str]:
         if isinstance(statusline, str)
         else None
     )
-    if not isinstance(command, str) or "agy-otel" not in command or "statusline" not in command:
+    valid_cmd = isinstance(command, str) and (
+        ("agy-otel" in command and "statusline" in command)
+        or ("edge.mjs" in command and "statusline agy" in command)
+    )
+    if not valid_cmd:
         return [f"{shown_path(settings_path, home)} statusLine does not run `agy-otel statusline`"]
     return []
 
 
 def agy_otel_problems(home: Path, locate: Which = shutil.which) -> list[str]:
     problems: list[str] = []
-    if locate("agy-otel") is None:
+    has_edge = (home / ".local/lib/agent-introspection/edge.mjs").is_file()
+    if locate("agy-otel") is None and not has_edge:
         problems.append("`agy-otel` is not on PATH")
     plugin_dir = home / AGY_OTEL_PLUGIN_DIR
     plugin_json = plugin_dir / "plugin.json"

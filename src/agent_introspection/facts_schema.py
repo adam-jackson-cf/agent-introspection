@@ -94,6 +94,13 @@ LOADERS = (
         schedule=MINUTE_SCHEDULE,
         window=_RECORD_LOAD_WINDOW,
     ),
+    Loader(
+        name="load_canonical_events",
+        target="canonical_events",
+        select_file="select_canonical_events.sql",
+        schedule=MINUTE_SCHEDULE,
+        window=_RECORD_LOAD_WINDOW,
+    ),
 )
 
 RETIRED_OBJECTS = (
@@ -122,11 +129,13 @@ _BACKFILL_WINDOWS = {
         " AND timestamp < toUInt64(toUnixTimestamp64Nano(toDateTime64('{end}', 9, 'UTC')))"
     ),
     "hook_events": _RECORD_BACKFILL_WINDOW,
+    "canonical_events": _RECORD_BACKFILL_WINDOW,
 }
 _SELECT_FILES = {
     "spans": "select_spans.sql",
     "logs": "select_logs.sql",
     "hook_events": "select_hook_events.sql",
+    "canonical_events": "select_canonical_events.sql",
 }
 
 SNAPSHOT_DAYS = 90

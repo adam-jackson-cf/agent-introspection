@@ -814,18 +814,21 @@ def test_backfill_reports_final_row_counts() -> None:
         run, days=1, now=datetime(2026, 9, 28, 6, tzinfo=UTC), progress=lines.append
     )
 
-    assert result["rows"] == {"spans": 7, "logs": 7, "hook_events": 7}
+    assert result["rows"] == {"spans": 7, "logs": 7, "hook_events": 7, "canonical_events": 7}
     assert lines[:3] == [
-        "facts backfill: spans (table 1 of 3): 20%",
-        "facts backfill: spans (table 1 of 3): 40%",
-        "facts backfill: spans (table 1 of 3): 60%",
+        "facts backfill: spans (table 1 of 4): 20%",
+        "facts backfill: spans (table 1 of 4): 40%",
+        "facts backfill: spans (table 1 of 4): 60%",
     ]
-    assert lines[-1] == "facts backfill: hook_events (table 3 of 3): 100%"
-    assert len(lines) == 3 * 5
+    assert lines[-1] == "facts backfill: canonical_events (table 4 of 4): 100%"
+    assert len(lines) == 4 * 5
     assert result["start"] == "2026-09-27T00:00:00+00:00"
-    assert sum(sql.startswith("INSERT INTO") for sql in executed) == 3 * 5
+    assert sum(sql.startswith("INSERT INTO") for sql in executed) == 4 * 5
     inserted = {sql.split("\n")[0] for sql in executed if sql.startswith("INSERT INTO")}
-    assert inserted == {f"INSERT INTO introspection.{t}" for t in ("spans", "logs", "hook_events")}
+    assert inserted == {
+        f"INSERT INTO introspection.{t}"
+        for t in ("spans", "logs", "hook_events", "canonical_events")
+    }
 
 
 _ATTRIBUTE_FILTER = re.compile(

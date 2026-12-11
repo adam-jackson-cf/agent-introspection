@@ -262,7 +262,8 @@ def test_task_diagnostics_snapshot_ddl_and_memory_settings() -> None:
     assert "introspection.refresh_task_diagnostics_history" in history
     assert (
         "DEPENDS ON introspection.load_spans, introspection.load_logs, "
-        "introspection.load_hook_events, introspection.refresh_usage_events_history, "
+        "introspection.load_hook_events, introspection.load_canonical_events, "
+        "introspection.refresh_usage_events_history, "
         "introspection.refresh_task_outcomes_history, introspection.refresh_tool_calls_history, "
         "introspection.refresh_model_calls_history"
     ) in history
@@ -272,7 +273,8 @@ def test_task_diagnostics_snapshot_ddl_and_memory_settings() -> None:
     assert "introspection.refresh_task_diagnostics_recent" in recent
     assert (
         "DEPENDS ON introspection.load_spans, introspection.load_logs, "
-        "introspection.load_hook_events, introspection.refresh_usage_events_recent, "
+        "introspection.load_hook_events, introspection.load_canonical_events, "
+        "introspection.refresh_usage_events_recent, "
         "introspection.refresh_task_outcomes_recent, introspection.refresh_tool_calls_recent, "
         "introspection.refresh_model_calls_recent"
     ) in recent

@@ -1,0 +1,257 @@
+import { describe, expect, test } from "bun:test";
+import { normalizeClaudeHook } from "../src/adapters/claude";
+import { assertLoopbackListen, loadEdgeConfig } from "../src/config";
+import {
+  decodeExportLogsRequest,
+  decodeExportTracesRequest,
+  encodeExportLogsRequest,
+  encodeExportTracesRequest,
+  WIRE_VARINT,
+} from "../src/otlp-proto";
+import {
+  scrubOtlpLogsJson,
+  scrubOtlpLogsProtobuf,
+  scrubOtlpTracesProtobuf,
+} from "../src/otlp-scrub";
+
+const SECRET_CANARIES: ReadonlyArray<[string, string]> = [
+  ["sk-proj-CanaryOpenAIKey12345678", "CanaryOpenAIKey12345678"],
+  ["ghp_CanaryGitHubToken1234567890", "CanaryGitHubToken1234567890"],
+  ["AKIAIOSFODNN7CANARYKEY", "AKIAIOSFODNN7CANARYKEY"],
+  ["postgres://admin:SecretPass99@db.internal:5432/app", "SecretPass99"],
+  [
+    "Authorization: Bearer CanaryBearerToken987654321",
+    "CanaryBearerToken987654321",
+  ],
+  [
+    "curl -u svcuser:CanaryBasicPass99 https://api.example.com",
+    "CanaryBasicPass99",
+  ],
+  [
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.CanaryJwtSig12345678",
+    "CanaryJwtSig12345678",
+  ],
+  ['password="CanaryKvSecret99"', "CanaryKvSecret99"],
+  [
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEpACanaryPemBody\n-----END RSA PRIVATE KEY-----",
+    "MIIEpACanaryPemBody",
+  ],
+];
+
+describe("edge security & scrubbing", () => {
+  test("strips raw payloads and secret canaries across claude-code hooks", () => {
+    const cfg = loadEdgeConfig({
+      configPath: "/nonexistent/edge.toml",
+      env: {},
+      home: "/Users/alice",
+    });
+    for (const [sample, forbidden] of SECRET_CANARIES) {
+      const records = normalizeClaudeHook(
+        "PreToolUse",
+        {
+          session_id: "sess-sec-1",
+          tool_use_id: "tu-1",
+          tool_name: "Bash",
+          cwd: "/Users/alice/Projects/app",
+          tool_input: {
+            command: sample.startsWith("curl ") ? sample : `echo ${sample}`,
+            content: "RAW_FILE_CONTENT_NEVER_LEAK",
+            old_string: "OLD_SOURCE_NEVER_LEAK",
+            new_string: "NEW_SOURCE_NEVER_LEAK",
+          },
+        },
+        cfg,
+      );
+      const wire = JSON.stringify(records);
+      expect(wire).not.toContain(forbidden);
+      expect(wire).not.toContain("RAW_FILE_CONTENT_NEVER_LEAK");
+      expect(wire).not.toContain("OLD_SOURCE_NEVER_LEAK");
+      expect(wire).not.toContain("NEW_SOURCE_NEVER_LEAK");
+      expect(wire).not.toContain("/Users/alice");
+      const attrs = records[0]?.["attrs"] as Record<string, unknown>;
+      expect(attrs["arguments_hash"]).toBeTruthy();
+      expect(attrs["workdir"]).toBe("~/Projects/app");
+      expect(Array.isArray(attrs["exposure_kinds"])).toBe(true);
+    }
+  });
+
+  test("rejects non-loopback proxy listen addresses", () => {
+    expect(() => assertLoopbackListen("0.0.0.0:4319")).toThrow();
+    expect(() => assertLoopbackListen("192.168.1.50:4319")).toThrow();
+    expect(() => assertLoopbackListen("telemetry.corp:4319")).toThrow();
+    expect(assertLoopbackListen("127.0.0.1:4319")).toEqual({
+      host: "127.0.0.1",
+      port: 4319,
+    });
+    expect(assertLoopbackListen("[::1]:4319")).toEqual({
+      host: "::1",
+      port: 4319,
+    });
+  });
+
+  test("protobuf codec preserves unknown fields and scrubs codex.tool_result", () => {
+    const secret = "sk-proj-ProtoCanarySecret99887766";
+    const rawArgs = JSON.stringify({
+      cmd: `curl -H "Authorization: Bearer ${secret}" https://api.corp/v1/items`,
+      workdir: "/Users/alice/Projects/acme",
+      path: "/Users/alice/Projects/acme/.env",
+    });
+    const rawOutput = `Process exited with code 1\nRuntimeError: token ${secret} rejected for alice@corp.com`;
+
+    const encoded = encodeExportLogsRequest({
+      resourceLogs: [
+        {
+          resource: {
+            attributes: [
+              { key: "service.name", value: { stringValue: "codex_cli_rs" } },
+            ],
+            unknown: [
+              { fieldNumber: 2, wireType: WIRE_VARINT, raw: Buffer.from([7]) },
+            ],
+          },
+          scopeLogs: [
+            {
+              logRecords: [
+                {
+                  body: { stringValue: rawArgs },
+                  eventName: "codex.tool_result",
+                  attributes: [
+                    {
+                      key: "event.name",
+                      value: { stringValue: "codex.tool_result" },
+                    },
+                    { key: "call_id", value: { stringValue: "call-proto-1" } },
+                    {
+                      key: "tool_name",
+                      value: { stringValue: "exec_command" },
+                    },
+                    { key: "success", value: { stringValue: "false" } },
+                    { key: "arguments", value: { stringValue: rawArgs } },
+                    { key: "output", value: { stringValue: rawOutput } },
+                    { key: "api_key", value: { stringValue: secret } },
+                  ],
+                  unknown: [
+                    {
+                      fieldNumber: 2,
+                      wireType: WIRE_VARINT,
+                      raw: Buffer.from([9]),
+                    },
+                  ],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+
+    const { body, stats } = scrubOtlpLogsProtobuf(encoded, {
+      hostId: "laptop-proto",
+      promptExport: false,
+    });
+    expect(stats.recordsProcessed).toBe(1);
+    expect(stats.fieldsStripped).toBeGreaterThanOrEqual(3);
+    expect(body.toString("utf8")).not.toContain(secret);
+    expect(body.toString("utf8")).not.toContain("alice@corp.com");
+    expect(body.toString("utf8")).not.toContain("/Users/alice");
+
+    const decoded = decodeExportLogsRequest(body);
+    expect(decoded.resourceLogs[0]!.resource!.unknown.length).toBe(1);
+    const lr = decoded.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!;
+    expect(lr.unknown.length).toBe(1);
+    const attrMap = new Map(lr.attributes.map((a) => [a.key, a.value]));
+    expect(attrMap.has("arguments")).toBe(false);
+    expect(attrMap.has("output")).toBe(false);
+    expect(attrMap.has("api_key")).toBe(false);
+    expect(attrMap.get("x.workdir")?.stringValue).toBe("~/Projects/acme");
+    expect(attrMap.get("x.exit_code")?.doubleValue).toBe(1);
+    expect(attrMap.get("x.exposure_kinds")?.stringValue).toContain(
+      "prefixed_key",
+    );
+  });
+
+  test("protobuf traces scrubber strips home paths, secrets, and raw tool args", () => {
+    const secret = "ghp_TraceCanarySecret1234567890";
+    const encoded = encodeExportTracesRequest({
+      resourceSpans: [
+        {
+          resource: {
+            attributes: [
+              { key: "service.name", value: { stringValue: "oh-my-pi" } },
+            ],
+            unknown: [],
+          },
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  name: "execute_tool /Users/bob/repo/script.sh",
+                  status: { message: `Error: leaked ${secret}`, unknown: [] },
+                  attributes: [
+                    {
+                      key: "gen_ai.tool.call.arguments",
+                      value: { stringValue: `secret=${secret}` },
+                    },
+                    { key: "gen_ai.tool.name", value: { stringValue: "bash" } },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+
+    const { body } = scrubOtlpTracesProtobuf(encoded, {
+      hostId: "laptop-trace",
+      promptExport: false,
+    });
+    expect(body.toString("utf8")).not.toContain(secret);
+    expect(body.toString("utf8")).not.toContain("/Users/bob");
+    const decoded = decodeExportTracesRequest(body);
+    expect(decoded.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.name).toBe(
+      "execute_tool ~/repo/script.sh",
+    );
+  });
+
+  test("JSON scrubber strips prompt text when promptExport is false", () => {
+    const { body } = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      body: { stringValue: "raw user prompt text" },
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "user_prompt" },
+                        },
+                        {
+                          key: "prompt",
+                          value: { stringValue: "secret user prompt" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+      { hostId: "h1", promptExport: false },
+    );
+    expect(body.toString("utf8")).not.toContain("secret user prompt");
+  });
+});

@@ -11,6 +11,12 @@ from agent_introspection import egress, facts, hooks
 from agent_introspection.classify import SYSTEM_TYPESAFE, TypeSafeAccess
 from agent_introspection.cli.common import SYSTEM_MACHINE, Handler, MachineAccess, diagnostic
 from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
+from agent_introspection.cli.edge import (
+    add_edge_parser,
+    add_ingest_parser,
+    edge_command,
+    ingest_command,
+)
 from agent_introspection.cli.facts import (
     add_facts_parser,
     add_spool_parser,
@@ -49,6 +55,8 @@ def _parser(
     add_spool_parser(commands)
     add_diagnose_parser(commands)
     add_probe_parser(commands)
+    add_edge_parser(commands)
+    add_ingest_parser(commands)
     add_onboarding_parsers(commands)
     hook = commands.add_parser("hook", help="normalize one activity-hook envelope from stdin")
     hook.add_argument("producer", help=" or ".join(hooks.PRODUCERS))
@@ -62,6 +70,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         "spool": spool_command,
         "diagnose": diagnose_command,
         "probe": probe_command,
+        "edge": edge_command,
+        "ingest": ingest_command,
         **ONBOARDING_HANDLERS,
     }
     return commands[args.command](args)
