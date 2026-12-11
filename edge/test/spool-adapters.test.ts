@@ -1,5 +1,5 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   agyPassiveStdout,
+  lookupParentConversationDetailed,
   processAgyHookEvent,
   processAgyStatusline,
 } from "../src/adapters/agy";
@@ -142,15 +143,33 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     const logDir = join(brainRoot, "child-conv-1", ".system_generated", "logs");
     mkdirSync(logDir, { recursive: true });
     const dbPath = join(brainRoot, "conversation_summaries.db");
-    try {
-      execFileSync("sqlite3", [
-        dbPath,
-        "CREATE TABLE conversation_parents (conversation_id TEXT, parent_id TEXT);" +
-          "INSERT INTO conversation_parents VALUES ('child-conv-1', 'root-conv-0');",
-      ]);
-    } catch {
-      // sqlite3 optional on minimal runners
-    }
+    const db = new Database(dbPath);
+    db.run(
+      "CREATE TABLE conversation_parents (conversation_id TEXT, parent_id TEXT);",
+    );
+    db.run(
+      "INSERT INTO conversation_parents VALUES ('child-conv-1', 'root-conv-0');",
+    );
+    db.close();
+
+    // Native SQLite resolves parent linkage without requiring external sqlite3 CLI
+    const nativeHit = lookupParentConversationDetailed(
+      "child-conv-1",
+      join(logDir, "transcript.jsonl"),
+    );
+    expect(nativeHit.parentId).toBe("root-conv-0");
+    expect(nativeHit.checked).toBe(true);
+    expect(nativeHit.backend).toBe("bun:sqlite");
+
+    // Missing SQLite backend reports checked=false instead of poisoning parent_checked
+    const missingBackend = lookupParentConversationDetailed(
+      "child-conv-1",
+      join(logDir, "transcript.jsonl"),
+      { disableNativeSqlite: true, sqliteCli: "/nonexistent/sqlite3" },
+    );
+    expect(missingBackend.parentId).toBe("");
+    expect(missingBackend.checked).toBe(false);
+    expect(missingBackend.backend).toBe("unavailable");
 
     const transcriptPath = join(logDir, "transcript.jsonl");
     writeFileSync(
@@ -248,6 +267,7 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     expect(joined).toContain("x.exposure_kinds");
     expect(joined).toContain("cli_basic_auth");
     expect(joined).toContain("prefixed_key");
+    expect(joined).toContain("root-conv-0");
   });
 
   test("offline doctor passes runtime, spool, and scrubber canary", async () => {

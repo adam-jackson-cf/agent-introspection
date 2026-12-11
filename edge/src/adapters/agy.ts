@@ -41,9 +41,11 @@ import {
 } from "../redact-edge";
 import { atomicWriteFile, writeSpoolItem } from "../spool";
 import {
-  lookupParentConversation,
+  lookupParentConversationDetailed,
   readNewPlannerSteps,
 } from "./agy-transcript";
+
+export { lookupParentConversationDetailed };
 
 const SERVICE_NAME = "antigravity-cli";
 const SPAN_KIND_INTERNAL = 1;
@@ -933,11 +935,14 @@ function resolveParentConvId(
   transcriptPath: string,
 ): string {
   if (conversationId && !state["parent_checked"]) {
-    state["parent_conversation_id"] = lookupParentConversation(
+    const res = lookupParentConversationDetailed(
       conversationId,
       transcriptPath,
     );
-    state["parent_checked"] = true;
+    state["parent_conversation_id"] = res.parentId;
+    if (res.checked) {
+      state["parent_checked"] = true;
+    }
   }
   return strOf(state["parent_conversation_id"]);
 }

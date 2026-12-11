@@ -3087,7 +3087,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
     }
   });
 
-  test("normalizes Codex handle_responses and session_task.turn spans in JSON", async () => {
+  test("deduplicates Codex handle_responses span + response.completed log into one canonical llm_call and normalizes session_task.turn in JSON", async () => {
     const signoz = await startMockSigNoz();
     const ingest = await startIngestServer({
       listen: "127.0.0.1:0",
@@ -3098,7 +3098,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       upstreamTimeoutMs: 3000,
     });
     try {
-      const jsonResp = await httpPost({
+      const traceResp = await httpPost({
         url: `${ingest.url}/v1/traces`,
         body: Buffer.from(
           JSON.stringify({
@@ -3173,30 +3173,129 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         contentType: "application/json",
         timeoutMs: 3000,
       });
-      expect(jsonResp.status).toBe(200);
+      expect(traceResp.status).toBe(200);
+
+      const logResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex-app-server" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.sse_event" },
+                          },
+                          {
+                            key: "event.kind",
+                            value: { stringValue: "response.completed" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "codex-conv-json" },
+                          },
+                          {
+                            key: "model",
+                            value: { stringValue: "gpt-5.4" },
+                          },
+                          {
+                            key: "input_token_count",
+                            value: { intValue: "400" },
+                          },
+                          {
+                            key: "output_token_count",
+                            value: { intValue: "80" },
+                          },
+                        ],
+                      },
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "codex.sse_event" },
+                          },
+                          {
+                            key: "event.kind",
+                            value: { stringValue: "response.failed" },
+                          },
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "codex-disc-json" },
+                          },
+                          { key: "model", value: { stringValue: "gpt-5.4" } },
+                          {
+                            key: "error.message",
+                            value: {
+                              stringValue:
+                                "stream disconnected before completion: reset",
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(logResp.status).toBe(200);
+
       const canonical = extractCanonicalRecords(signoz.captured);
-      const jsonCall = canonical.find(
+      const jsonCalls = canonical.filter(
         (c) =>
           c["event_type"] === "llm_call" &&
           c["session_id"] === "codex-conv-json",
       );
-      expect(jsonCall?.["root_session_id"]).toBe("codex-conv-json");
-      expect(jsonCall?.["input_tokens"]).toBe(400);
-      const jsonTurn = canonical.find(
-        (c) =>
-          c["event_type"] === "turn" && c["session_id"] === "codex-thread-json",
+      expect(jsonCalls).toHaveLength(1);
+      expect(jsonCalls[0]).toMatchObject({
+        input_tokens: 400,
+        output_tokens: 80,
+        duration_ms: 1500,
+        stream_disconnected: false,
+        outcome: "succeeded",
+      });
+      const jsonDisc = canonical.find(
+        (c) => c["session_id"] === "codex-disc-json",
       );
-      expect(jsonTurn?.["turn_id"]).toBe("turn-json-1");
-      expect(jsonTurn?.["duration_ms"]).toBe(4200);
-      expect(jsonTurn?.["thinking_tokens"]).toBe(45);
-      expect(jsonTurn?.["errored"]).toBe(false);
+      expect(jsonDisc).toMatchObject({
+        outcome: "failed",
+        stream_disconnected: true,
+        error_class: "stream_disconnected",
+      });
+      const jsonTurn = canonical.find(
+        (c) => c["session_id"] === "codex-thread-json",
+      );
+      expect(jsonTurn).toMatchObject({
+        event_type: "turn",
+        turn_id: "turn-json-1",
+        duration_ms: 4200,
+        thinking_tokens: 45,
+        errored: false,
+      });
     } finally {
       await ingest.close();
       await signoz.close();
     }
   });
 
-  test("normalizes Codex handle_responses and session_task.turn spans in Protobuf", async () => {
+  test("deduplicates Codex handle_responses + response.completed and normalizes stream_disconnected in JSON and Protobuf", async () => {
     const signoz = await startMockSigNoz();
     const ingest = await startIngestServer({
       listen: "127.0.0.1:0",
@@ -3211,7 +3310,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       startBuf.writeBigUInt64LE(1797007210000000000n, 0);
       const endBuf = Buffer.alloc(8);
       endBuf.writeBigUInt64LE(1797007213000000000n, 0);
-      const protoBody = encodeExportTracesRequest({
+      const protoTrace = encodeExportTracesRequest({
         resourceSpans: [
           {
             resource: {
@@ -3272,20 +3371,120 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         ],
         unknown: [],
       });
-      const protoResp = await httpPost({
-        url: `${ingest.url}/v1/traces`,
-        body: protoBody,
-        contentType: "application/x-protobuf",
-        timeoutMs: 3000,
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/traces`,
+            body: protoTrace,
+            contentType: "application/x-protobuf",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const protoLogs = encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "codex_cli_rs" } },
+              ],
+              unknown: [],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.sse_event" },
+                      },
+                      {
+                        key: "event.kind",
+                        value: { stringValue: "response.completed" },
+                      },
+                      {
+                        key: "conversation.id",
+                        value: { stringValue: "codex-thread-proto" },
+                      },
+                      { key: "model", value: { stringValue: "gpt-5.4" } },
+                      {
+                        key: "input_token_count",
+                        value: { intValue: "250" },
+                      },
+                      {
+                        key: "output_token_count",
+                        value: { intValue: "60" },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                  {
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.sse_event" },
+                      },
+                      {
+                        key: "event.kind",
+                        value: { stringValue: "response.failed" },
+                      },
+                      {
+                        key: "conversation.id",
+                        value: { stringValue: "codex-disc-proto" },
+                      },
+                      { key: "model", value: { stringValue: "gpt-5.4" } },
+                      {
+                        key: "error.message",
+                        value: {
+                          stringValue:
+                            "stream disconnected before completion: unexpected EOF",
+                        },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
       });
-      expect(protoResp.status).toBe(200);
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: protoLogs,
+            contentType: "application/x-protobuf",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
       const canonical = extractCanonicalRecords(signoz.captured);
-      const protoCall = canonical.find(
+      const protoCalls = canonical.filter(
         (c) =>
           c["event_type"] === "llm_call" &&
           c["session_id"] === "codex-thread-proto",
       );
-      expect(protoCall?.["model_requested"]).toBe("gpt-5.4");
+      expect(protoCalls.length).toBe(1);
+      expect(protoCalls[0]?.["input_tokens"]).toBe(250);
+      expect(protoCalls[0]?.["duration_ms"]).toBe(3000);
+      expect(protoCalls[0]?.["stream_disconnected"]).toBe(false);
+
+      const discCall = canonical.find(
+        (c) =>
+          c["event_type"] === "llm_call" &&
+          c["session_id"] === "codex-disc-proto",
+      );
+      expect(discCall?.["outcome"]).toBe("failed");
+      expect(discCall?.["stream_disconnected"]).toBe(true);
+      expect(discCall?.["error_class"]).toBe("stream_disconnected");
+
       const protoTurn = canonical.find(
         (c) =>
           c["event_type"] === "turn" &&
