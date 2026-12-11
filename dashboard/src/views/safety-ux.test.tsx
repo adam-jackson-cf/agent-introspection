@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ViewContext, type ViewContextValue } from "../components";
 import type { Filters, Registry, Row, SessionResponse } from "../contracts";
-import { SESSION_QUERIES, VIEW_QUERIES } from "../../server/views";
+import {
+  SESSION_QUERIES,
+  SESSION_SAFETY_PAGE_QUERIES,
+  VIEW_QUERIES,
+} from "../../server/views";
+import { SessionSafetyTab } from "./session-safety";
 import { THEME_COPY } from "./overview-helpers";
 import { Safety, type SafetyTab } from "./Safety";
 import { Session } from "./Session";
@@ -469,5 +474,38 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(bypassSql).toContain("gate_bypass = 1");
     expect(bypassSql).toContain("tool_family = 'shell'");
     expect(bypassSql).not.toContain("command_head NOT IN");
+  });
+
+  test("SESSION_SAFETY_PAGE_QUERIES applies turn bounds before LIMIT and SessionSafetyTab preserves truncation notice when turn-scoped", () => {
+    const rowsSql = SESSION_SAFETY_PAGE_QUERIES.rows;
+    expect(rowsSql.indexOf("after_ts")).toBeLessThan(rowsSql.indexOf("LIMIT"));
+    expect(rowsSql.indexOf("before_ts")).toBeLessThan(rowsSql.indexOf("LIMIT"));
+    expect(rowsSql).toContain("event_family = {event_family:String}");
+
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <SessionSafetyTab
+          safetyRows={[
+            {
+              at: "2026-12-09 14:22:00",
+              event_family: "secret_exposure",
+              kind: "prefixed_key",
+              surface: "tool_output",
+              tool_name: "exec_command",
+              command_head: "curl",
+              detail: "prefixed_key",
+            },
+          ]}
+          matchedTotal={125}
+          totalSafety={500}
+          selectedTurnLabel="Turn #4"
+          onClearTurn={() => {}}
+          onOffsetChange={() => {}}
+        />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("Scoped to <strong>Turn #4</strong>");
+    expect(html).toContain("Showing 1 of 125 turn safety events");
+    expect(html).toContain("Next");
   });
 });

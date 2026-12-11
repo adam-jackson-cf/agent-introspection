@@ -1613,4 +1613,61 @@ describe("dashboard v2 filters, facets, and views", () => {
       expect(errWire).not.toContain(c.secret);
     }
   });
+
+  test("GET /api/session/safety filters turn bounds and family before server-side pagination", async () => {
+    const seen: { sql: string; params: Record<string, string> | undefined }[] =
+      [];
+    const app = createApp({
+      query: async (sql, params) => {
+        if (
+          sql.includes("introspection.signal") ||
+          sql.startsWith(
+            "SELECT harness, label, enabled FROM introspection.harnesses",
+          )
+        ) {
+          return registryRows(registry(), sql);
+        }
+        if (sql.includes("introspection.safety_events")) {
+          seen.push({ sql, params });
+          if (sql.includes("count() AS total")) return [{ total: 140 }];
+          return [
+            {
+              at: "2026-12-09 14:22:00",
+              event_family: "secret_exposure",
+              kind: "prefixed_key",
+              surface: "tool_output",
+              tool_name: "exec_command",
+              command_head: "curl",
+              detail: "codex.tool_result",
+              snippet: "KEY=[REDACTED]",
+              targets: [".env"],
+            },
+          ];
+        }
+        return [];
+      },
+    });
+    const res = await app(
+      new Request(
+        "http://127.0.0.1:4173/api/session/safety?harness=codex_exec&session=sess-turn-1&after_ts=2026-12-09+14:20:00&before_ts=2026-12-09+14:30:00&event_family=secret_exposure&offset=100&limit=50",
+        { headers: HOST },
+      ),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      total: number;
+      offset: number;
+      limit: number;
+      rows: Row[];
+    };
+    expect(body.total).toBe(140);
+    expect(body.offset).toBe(100);
+    expect(body.limit).toBe(50);
+    expect(body.rows.length).toBe(1);
+    const rowsQuery = seen.find((s) => s.sql.includes("LIMIT {limit:UInt32}"));
+    expect(rowsQuery).toBeDefined();
+    expect(rowsQuery!.params?.["after_ts"]).toBe("2026-12-09 14:20:00");
+    expect(rowsQuery!.params?.["before_ts"]).toBe("2026-12-09 14:30:00");
+    expect(rowsQuery!.params?.["event_family"]).toBe("secret_exposure");
+  });
 });

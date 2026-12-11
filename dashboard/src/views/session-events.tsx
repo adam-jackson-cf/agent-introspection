@@ -745,7 +745,7 @@ type FollowUpLabelItem = {
   target: string;
   correctionKind: string;
   handoffIntent: string;
-  proactiveGap: boolean;
+  proactiveGap: boolean | null;
 };
 
 const trimField = (row: Row, key: string): string =>
@@ -754,15 +754,23 @@ const trimField = (row: Row, key: string): string =>
 const labelOrDash = (value: string): string =>
   value ? humanLabel(value) : "—";
 
+const PROACTIVE_GAP_THRESHOLD = 0.5;
+
+function parseProactiveGap(raw: unknown): boolean | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const score = Number(raw);
+  return Number.isFinite(score) ? score >= PROACTIVE_GAP_THRESHOLD : null;
+}
+
 function taskToFollowUpLabel(task: Row, idx: number): FollowUpLabelItem | null {
   const target = trimField(task, "friction_target_next");
   const correctionKind = trimField(task, "correction_kind");
   const handoffIntent = trimField(task, "handoff_intent_next");
   const corrected = Number(task["corrected_next"] ?? 0) === 1;
-  const proactiveGap = Number(task["proactive_gap_next"] ?? 0) > 0;
+  const proactiveGap = parseProactiveGap(task["proactive_gap_next"]);
   const hasAny =
     corrected ||
-    proactiveGap ||
+    proactiveGap === true ||
     Boolean(target || correctionKind || handoffIntent);
   if (!hasAny) return null;
   return {
@@ -836,7 +844,13 @@ function FollowUpPromptLabelsPanel({
                 <td>{item.target}</td>
                 <td>{item.correctionKind}</td>
                 <td>{item.handoffIntent}</td>
-                <td>{item.proactiveGap ? "Yes" : "No"}</td>
+                <td>
+                  {item.proactiveGap === null
+                    ? "—"
+                    : item.proactiveGap
+                      ? "Yes"
+                      : "No"}
+                </td>
               </tr>
             ))}
           </tbody>

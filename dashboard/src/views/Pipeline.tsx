@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
+import { ViewContext } from "../components";
+import type { DatasetStatus } from "../contracts";
 import { fmtCount, maybe, num } from "../format";
 import { PipelineHealthTab } from "./pipeline-health";
 import {
@@ -20,7 +22,28 @@ import "./pipeline.css";
 
 export { dailyByHarness };
 
-function buildTrustSummary(data: PipelineData): string {
+function sanitizationTrustNote(
+  data: PipelineData,
+  errors: Record<string, string>,
+  datasetStatus: Record<string, DatasetStatus>,
+): string {
+  const sanitizationRows = rowsOf(data, "sanitization");
+  const unavailable =
+    Boolean(errors["sanitization"]) ||
+    datasetStatus["sanitization"] === "error" ||
+    sanitizationRows.length === 0;
+  if (unavailable) return "sanitization check unavailable";
+  const violations = num(sanitizationSummaryRow(data)["violations"]);
+  return violations === 0
+    ? "0 sanitization violations in window"
+    : `${fmtCount(violations)} sanitization violations in window`;
+}
+
+function buildTrustSummary(
+  data: PipelineData,
+  errors: Record<string, string> = {},
+  datasetStatus: Record<string, DatasetStatus> = {},
+): string {
   const loaderSummary = firstRow(data, "loader_summary");
   const ok = num(loaderSummary["ok"]);
   const total = num(loaderSummary["total"]);
@@ -29,7 +52,6 @@ function buildTrustSummary(data: PipelineData): string {
   const maxLag = maybe(freshSummary["max_lag_seconds"]);
   const parityRows = rowsOf(data, "parity");
   const mismatches = parityRows.filter((row) => num(row["ok"]) !== 1).length;
-  const violations = num(sanitizationSummaryRow(data)["violations"]);
 
   const parts: string[] = [];
   if (total > 0) {
@@ -49,11 +71,7 @@ function buildTrustSummary(data: PipelineData): string {
         : `${fmtCount(mismatches)} of ${fmtCount(parityRows.length)} harness parity checks mismatched`,
     );
   }
-  parts.push(
-    violations === 0
-      ? "0 sanitization violations in window"
-      : `${fmtCount(violations)} sanitization violations in window`,
-  );
+  parts.push(sanitizationTrustNote(data, errors, datasetStatus));
   return `Data trust summary: ${parts.join(" · ")}.`;
 }
 
@@ -111,6 +129,9 @@ export function Pipeline({
   initialTab?: PipelineTab | undefined;
   initialLookupSubTab?: LookupSubTab | undefined;
 }) {
+  const ctx = useContext(ViewContext);
+  const errors = ctx?.errors ?? {};
+  const datasetStatus = ctx?.datasetStatus ?? {};
   const [activeTab, setActiveTab] = useState<PipelineTab>(() =>
     readInitialTab(initialTab),
   );
@@ -137,7 +158,7 @@ export function Pipeline({
   return (
     <>
       <p className="pl-trust-summary" role="status">
-        {buildTrustSummary(data)}
+        {buildTrustSummary(data, errors, datasetStatus)}
       </p>
 
       <PipelineHighlights

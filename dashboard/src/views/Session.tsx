@@ -34,8 +34,32 @@ import "./session.css";
 
 export type { SessionTab };
 
+function isInitialPageScope(
+  needsServer: boolean,
+  offset: number,
+  filters: readonly string[],
+): boolean {
+  return !needsServer || (offset === 0 && filters.every((val) => val === ""));
+}
+
+function matchesSafetyRow(
+  row: Row,
+  familyFilter: string,
+  afterTs: string,
+  beforeTs: string,
+): boolean {
+  if (familyFilter && String(row["event_family"] ?? "") !== familyFilter) {
+    return false;
+  }
+  if (!afterTs) return true;
+  const ts = String(row["at"] ?? "").slice(0, 19);
+  if (!ts) return true;
+  if (ts < afterTs) return false;
+  return !beforeTs || ts < beforeTs;
+}
+
 function useSessionPage(args: {
-  kind: "calls" | "signals";
+  kind: "calls" | "signals" | "safety";
   harness: string;
   session: string;
   initialRows: Row[];
@@ -45,6 +69,7 @@ function useSessionPage(args: {
   beforeTs: string;
   outcome?: string;
   signalType?: string;
+  eventFamily?: string;
   clientFiltered: Row[];
 }): PaginatedState {
   const {
@@ -58,6 +83,7 @@ function useSessionPage(args: {
     beforeTs,
     outcome = "",
     signalType = "",
+    eventFamily = "",
     clientFiltered,
   } = args;
   const needsServer = initialTotal > initialRows.length;
@@ -71,11 +97,25 @@ function useSessionPage(args: {
 
   useEffect(() => {
     setOffset(0);
-  }, [harness, session, taskId, outcome, signalType]);
+  }, [
+    harness,
+    session,
+    taskId,
+    afterTs,
+    beforeTs,
+    outcome,
+    signalType,
+    eventFamily,
+  ]);
 
-  const useInitial =
-    !needsServer ||
-    (offset === 0 && taskId === "" && outcome === "" && signalType === "");
+  const useInitial = isInitialPageScope(needsServer, offset, [
+    taskId,
+    afterTs,
+    beforeTs,
+    outcome,
+    signalType,
+    eventFamily,
+  ]);
 
   useEffect(() => {
     if (useInitial) {
@@ -96,6 +136,7 @@ function useSessionPage(args: {
       beforeTs,
       outcome,
       signalType,
+      eventFamily,
     });
     fetch(url, { signal: controller.signal })
       .then(async (res) => {
@@ -123,6 +164,7 @@ function useSessionPage(args: {
     beforeTs,
     outcome,
     signalType,
+    eventFamily,
   ]);
 
   return resolvePaginatedView({
@@ -296,6 +338,7 @@ export function Session({
   );
   const [callOutcomeFilter, setCallOutcomeFilter] = useState<string>("");
   const [signalTypeFilter, setSignalTypeFilter] = useState<string>("");
+  const [safetyFamilyFilter, setSafetyFamilyFilter] = useState<string>("");
 
   const selectTab = (tab: SessionTab) => {
     syncSessionUrlState(tab, selectedTurn);
@@ -356,15 +399,25 @@ export function Session({
   );
 
   const filteredSafety = useMemo(() => {
-    if (selectedTurn === null || !turnBounds.afterTs) return safetyRows;
-    return safetyRows.filter((row) => {
-      const ts = String(row["at"] ?? "").slice(0, 19);
-      if (!ts) return true;
-      if (ts < turnBounds.afterTs) return false;
-      if (turnBounds.beforeTs && ts >= turnBounds.beforeTs) return false;
-      return true;
-    });
-  }, [safetyRows, selectedTurn, turnBounds]);
+    const afterTs = selectedTurn !== null ? turnBounds.afterTs : "";
+    const beforeTs = selectedTurn !== null ? turnBounds.beforeTs : "";
+    return safetyRows.filter((row) =>
+      matchesSafetyRow(row, safetyFamilyFilter, afterTs, beforeTs),
+    );
+  }, [safetyRows, safetyFamilyFilter, selectedTurn, turnBounds]);
+
+  const safetyPage = useSessionPage({
+    kind: "safety",
+    harness: response.harness,
+    session: response.session,
+    initialRows: safetyRows,
+    initialTotal: summary.safetyTotal,
+    taskId: turnBounds.taskId,
+    afterTs: turnBounds.afterTs,
+    beforeTs: turnBounds.beforeTs,
+    eventFamily: safetyFamilyFilter,
+    clientFiltered: filteredSafety,
+  });
 
   const callsPage = useSessionPage({
     kind: "calls",
@@ -472,8 +525,15 @@ export function Session({
         )}
         {activeTab === "safety" && (
           <SessionSafetyTab
-            safetyRows={filteredSafety}
+            safetyRows={safetyPage.rows}
+            matchedTotal={safetyPage.total}
             totalSafety={summary.safetyTotal}
+            familyFilter={safetyFamilyFilter}
+            onFamilyFilterChange={setSafetyFamilyFilter}
+            offset={safetyPage.offset}
+            loading={safetyPage.loading}
+            error={safetyPage.error}
+            onOffsetChange={safetyPage.setOffset}
             selectedTurnLabel={selectedTurnLabel}
             onClearTurn={() => selectTurn(null)}
           />
