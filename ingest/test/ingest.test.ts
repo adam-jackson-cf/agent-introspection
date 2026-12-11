@@ -2272,4 +2272,233 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("normalizes Claude api_error and api_retries_exhausted to failed canonical llm_call in JSON and Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const errJsonResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "claude-code" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "api_error" },
+                          },
+                          {
+                            key: "session.id",
+                            value: { stringValue: "cc-err-json" },
+                          },
+                          {
+                            key: "model",
+                            value: { stringValue: "claude-opus-4-6" },
+                          },
+                          { key: "status_code", value: { stringValue: "429" } },
+                          { key: "attempt", value: { intValue: "2" } },
+                          {
+                            key: "error",
+                            value: {
+                              stringValue: "Raw secret rate limit detail",
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(errJsonResp.status).toBe(200);
+
+      const errProtoResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: encodeExportLogsRequest({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  {
+                    key: "service.name",
+                    value: { stringValue: "claude-code" },
+                  },
+                ],
+                unknown: [],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      eventName: "api_retries_exhausted",
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "api_retries_exhausted" },
+                        },
+                        {
+                          key: "session.id",
+                          value: { stringValue: "cc-err-proto" },
+                        },
+                        {
+                          key: "model",
+                          value: { stringValue: "claude-opus-4-6" },
+                        },
+                        { key: "attempt", value: { intValue: "4" } },
+                        {
+                          key: "error",
+                          value: { stringValue: "Overloaded 529 raw detail" },
+                        },
+                      ],
+                      unknown: [],
+                    },
+                  ],
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        }),
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(errProtoResp.status).toBe(200);
+
+      const wire = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .join("\n");
+      expect(wire).not.toContain("Raw secret rate limit detail");
+      expect(wire).not.toContain("Overloaded 529 raw detail");
+
+      const canonical = extractCanonicalRecords(signoz.captured);
+      const errJson = canonical.find(
+        (ev) =>
+          ev["session_id"] === "cc-err-json" && ev["event_type"] === "llm_call",
+      );
+      const errProto = canonical.find(
+        (ev) =>
+          ev["session_id"] === "cc-err-proto" &&
+          ev["event_type"] === "llm_call",
+      );
+      expect(errJson?.["outcome"]).toBe("failed");
+      expect(errJson?.["error_class"]).toBe("http_429");
+      expect(errJson?.["attempt"]).toBe(2);
+      expect(errProto?.["outcome"]).toBe("failed");
+      expect(errProto?.["error_class"]).toBe("overloaded");
+      expect(errProto?.["attempt"]).toBe(4);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("preserves distinct hook and proxy endpoints across mixed direct_otlp spool replay", async () => {
+    const dir = makeTempDir();
+    const hookCollector = await startMockSigNoz();
+    const proxyCollector = await startMockSigNoz();
+    const cfg = makeEdgeConfig(dir, hookCollector.url, {
+      mode: "direct_otlp",
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: proxyCollector.url,
+        producers: ["codex"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const hookRec = normalizeClaudeHook(
+      "PreToolUse",
+      {
+        session_id: "split-hook-sess",
+        tool_use_id: "tu-split-1",
+        tool_name: "Bash",
+        tool_input: { command: "echo ok" },
+      },
+      cfg,
+    )[0]!;
+    writeSpoolItem(cfg, "hook_event", hookRec);
+    writeSpoolItem(cfg, "otlp_logs", {
+      content_type: "application/json",
+      target_endpoint: proxyCollector.url,
+      body_base64: Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        {
+                          key: "conversation.id",
+                          value: { stringValue: "split-proxy-sess" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ).toString("base64"),
+    });
+    try {
+      await flushSpool(cfg);
+      const hookText = hookCollector.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      const proxyText = proxyCollector.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      expect(hookText).toContain("split-hook-sess");
+      expect(hookText).not.toContain("split-proxy-sess");
+      expect(proxyText).toContain("split-proxy-sess");
+      expect(proxyText).not.toContain("split-hook-sess");
+    } finally {
+      await hookCollector.close();
+      await proxyCollector.close();
+    }
+  });
 });

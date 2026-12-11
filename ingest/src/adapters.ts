@@ -802,14 +802,34 @@ export const agyAdapter: HarnessAdapter<AgySpanInput> = {
   },
 };
 
+const CLAUDE_API_EVENT_NAMES = new Set([
+  "api_request",
+  "api_error",
+  "api_retries_exhausted",
+  "claude_code.api_request",
+  "claude_code.api_error",
+  "claude_code.api_retries_exhausted",
+]);
+
+function resolveClaudeApiErrorClass(
+  attrs: Record<string, unknown>,
+  eventName: string,
+  isErrorEvent: boolean,
+): string {
+  for (const key of ["error.type", "error_type", "x.error_class", "error"]) {
+    const val = str(attrs[key]);
+    if (val) return val;
+  }
+  const statusCode = str(attrs["status_code"]);
+  if (statusCode) return `http_${statusCode}`;
+  return isErrorEvent ? eventName.replace(/^claude_code\./, "") : "";
+}
+
 export function normalizeClaudeApiLog(
   input: CodexLogInput,
   ctx: AdapterContext,
 ): AdapterResult {
-  if (
-    input.eventName !== "api_request" &&
-    input.eventName !== "claude_code.api_request"
-  ) {
+  if (!CLAUDE_API_EVENT_NAMES.has(input.eventName)) {
     return { events: [], driftWarnings: [] };
   }
   const a = input.attrs;
@@ -821,11 +841,15 @@ export function normalizeClaudeApiLog(
     workdir: str(a["cwd"]) || str(a["workdir"]),
     ctx,
   });
-  const errClass = str(a["error"]) || str(a["error_type"]);
+  const isErrorEvent =
+    input.eventName.includes("api_error") ||
+    input.eventName.includes("api_retries_exhausted");
+  const errClass = resolveClaudeApiErrorClass(a, input.eventName, isErrorEvent);
   const model = str(a["model"]);
   const uncachedInput = num(a["input_tokens"]);
   const cacheRead = num(a["cache_read_tokens"]);
   const cacheCreation = num(a["cache_creation_tokens"]);
+  const attempt = Math.max(1, num(a["attempt"], 1));
   return {
     events: [
       {
@@ -843,8 +867,8 @@ export function normalizeClaudeApiLog(
         reasoning_tokens: NOT_SUPPORTED,
         ttft_ms: NOT_SUPPORTED,
         duration_ms: num(a["duration_ms"]),
-        attempt: 1,
-        outcome: errClass ? "failed" : "succeeded",
+        attempt,
+        outcome: isErrorEvent || errClass ? "failed" : "succeeded",
         error_class: errClass,
         stream_disconnected: NOT_SUPPORTED,
       },

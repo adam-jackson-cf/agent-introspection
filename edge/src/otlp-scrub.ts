@@ -50,6 +50,12 @@ const ALWAYS_STRIPPED_KEYS = new Set([
   "content",
   "body",
   "response",
+  "text",
+  "message",
+  "messages",
+  "input",
+  "request_body",
+  "response_body",
   "user.email",
   "user.account_id",
   "user.account_uuid",
@@ -548,14 +554,25 @@ function scrubHookEventLogBody(
   record.body = { stringValue: encoded };
 }
 
+const PAYLOAD_BODY_EVENTS = new Set([
+  "tool_result",
+  "tool_call",
+  "api_request_body",
+  "api_response_body",
+  "assistant_response",
+  "assistant_message",
+  "model_response",
+  "completion",
+  "response",
+  "request_body",
+  "response_body",
+]);
+
 function isToolResultBodyEvent(eventName: string): boolean {
   const lower = eventName.toLowerCase();
-  return (
-    lower === "tool_result" ||
-    lower.endsWith(".tool_result") ||
-    lower === "tool_call" ||
-    lower.endsWith(".tool_call")
-  );
+  const lastDot = lower.lastIndexOf(".");
+  const baseName = lastDot >= 0 ? lower.slice(lastDot + 1) : lower;
+  return PAYLOAD_BODY_EVENTS.has(baseName) || lower.endsWith("_body");
 }
 
 function scrubLogBody(
@@ -625,6 +642,41 @@ function applyDirectCodexEnrichment(record: ProtoLogRecord): void {
   );
 }
 
+const API_ERROR_CLASSIFIERS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/rate.*limit/i, "rate_limit"],
+  [/overloaded|529/i, "overloaded"],
+  [/timeout|timed out/i, "timeout"],
+  [/unauthorized|401/i, "auth_error"],
+  [/forbidden|403/i, "permission_error"],
+  [/connection|econn/i, "connection_error"],
+];
+
+function classifySafeApiError(rawError: string, statusCode: string): string {
+  if (/^\d{3}$/.test(statusCode)) return `http_${statusCode}`;
+  if (!rawError) return "";
+  const match = API_ERROR_CLASSIFIERS.find(([pattern]) =>
+    pattern.test(rawError),
+  );
+  return match ? match[1] : "api_error";
+}
+
+function attachApiErrorClass(
+  attrs: ProtoKeyValue[],
+  eventName: string,
+  rawError: string,
+): void {
+  const lower = eventName.toLowerCase();
+  if (
+    !lower.includes("api_error") &&
+    !lower.includes("api_retries_exhausted")
+  ) {
+    return;
+  }
+  if (getAttr(attrs, "error.type") || getAttr(attrs, "error_type")) return;
+  const cls = classifySafeApiError(rawError, getAttr(attrs, "status_code"));
+  if (cls) upsertAttr(attrs, "x.error_class", { stringValue: cls });
+}
+
 function scrubLogRecord(
   record: ProtoLogRecord,
   options: OtlpScrubOptions,
@@ -653,6 +705,7 @@ function scrubLogRecord(
   if (eventName === "codex.tool_result" && (rawArgs || rawOutput)) {
     deriveCodexToolAttrs(record.attributes, rawArgs, rawOutput);
   }
+  attachApiErrorClass(record.attributes, eventName, rawError);
   if (
     tagLogExposures(record.attributes, eventName, {
       prompt: rawPrompt,
