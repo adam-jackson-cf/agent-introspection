@@ -659,7 +659,11 @@ function enrichCodexProtoLog(
     const res = codexOtlpAdapter.normalize(input, ctx);
     return { canonical: res.events, driftWarnings: res.driftWarnings };
   }
-  if (eventName === "claude_code.api_request") {
+  if (
+    eventName === "claude_code.api_request" ||
+    (eventName === "api_request" &&
+      serviceName.toLowerCase().includes("claude"))
+  ) {
     const res = normalizeClaudeApiLog(input, ctx);
     return { canonical: res.events, driftWarnings: res.driftWarnings };
   }

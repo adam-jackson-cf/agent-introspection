@@ -735,7 +735,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
                         attributes: [
                           {
                             key: "event.name",
-                            value: { stringValue: "claude_code.api_request" },
+                            value: { stringValue: "api_request" },
                           },
                           {
                             key: "session.id",
@@ -867,6 +867,93 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(agyText).toContain("unit_test");
       expect(agyText).not.toContain("agy.command.preview");
     } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("preserves ingest routing and canonical events when proxy replays mixed hook + OTLP backlog", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, {
+      mode: "ingest",
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: ingest.url,
+        producers: ["codex", "claude-code"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/edge.sock`,
+      },
+    });
+    const hookRec = normalizeClaudeHook(
+      "PreToolUse",
+      {
+        session_id: "mixed-hook-sess",
+        tool_use_id: "tu-mix-1",
+        tool_name: "Bash",
+        tool_input: { command: "uv run pytest tests/" },
+      },
+      cfg,
+    )[0]!;
+    writeSpoolItem(cfg, "hook_event", hookRec);
+    writeSpoolItem(cfg, "otlp_logs", {
+      content_type: "application/json",
+      body_base64: Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  { key: "service.name", value: { stringValue: "codex_exec" } },
+                ],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "codex.tool_result" },
+                        },
+                        {
+                          key: "conversation.id",
+                          value: { stringValue: "mixed-codex-sess" },
+                        },
+                        { key: "tool_name", value: { stringValue: "shell" } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ).toString("base64"),
+    });
+    const proxy = await startEdgeProxy(cfg, { replayIntervalMs: 40 });
+    try {
+      await new Promise((r) => setTimeout(r, 180));
+      expect(getSpoolSummary(dir).pending).toBe(0);
+      const canonicalBodies = signoz.captured
+        .map((r) => r.body.toString("utf8"))
+        .filter((t) => t.includes("agent-introspection.canonical/1"))
+        .join("\n");
+      expect(canonicalBodies).toContain("mixed-hook-sess");
+      expect(canonicalBodies).toContain("mixed-codex-sess");
+    } finally {
+      await proxy.close();
       await ingest.close();
       await signoz.close();
     }

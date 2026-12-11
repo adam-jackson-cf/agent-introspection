@@ -416,6 +416,8 @@ def install_service_unit(spec: ServiceUnitSpec) -> dict[str, Any]:
     if plat == "darwin":
         service_path = spec.home / "Library/LaunchAgents" / f"{spec.label}.plist"
         log_dir = spec.home / ".local/state/introspection-edge/logs"
+        if not spec.dry_run:
+            log_dir.mkdir(parents=True, exist_ok=True)
         content = render_launchd_plist(spec.label, spec.program_args, log_dir)
     else:
         service_path = spec.home / ".config/systemd/user" / f"{spec.unit_name}.service"

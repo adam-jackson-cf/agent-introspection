@@ -149,6 +149,7 @@ def test_install_edge_with_proxy_writes_service_and_wires_native_producers(
     assert res_mac["proxy_service"]["state"] == "installed"
     plist = tmp_path / "Library/LaunchAgents/dev.agent-introspection.edge-proxy.plist"
     assert plist.is_file()
+    assert (tmp_path / ".local/state/introspection-edge/logs").is_dir()
     assert "edge.mjs" in plist.read_text("utf-8")
 
     claude_doc = json.loads((tmp_path / ".claude/settings.json").read_text("utf-8"))

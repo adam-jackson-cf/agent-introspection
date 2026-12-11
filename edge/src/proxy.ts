@@ -103,6 +103,7 @@ function scrubBySignal(
   const opts = {
     hostId: config.hostId,
     promptExport: config.otlpProxy.promptExport,
+    directEnrich: config.mode === "direct_otlp",
   };
   if (signal === "logs") {
     return isProtobuf
@@ -379,6 +380,12 @@ function scrubOrDrop(
 
 function buildProxyReplayConfig(config: EdgeConfig): EdgeConfig {
   const upstream = config.otlpProxy.upstream.trim();
+  if (config.mode === "ingest") {
+    return {
+      ...config,
+      endpoint: config.endpoint || upstream,
+    };
+  }
   if (!upstream) return config;
   return {
     ...config,
