@@ -182,6 +182,52 @@ interface HookToolCorrelation {
 
 const MAX_TOOL_CORRELATIONS = 2000;
 const toolCallCorrelations = new Map<string, HookToolCorrelation>();
+const codexSpanDurations = new Map<string, number>();
+
+function extractCodexSpanSession(
+  attrs: Record<string, string | number | boolean>,
+): string {
+  for (const key of [
+    "conversation.id",
+    "thread.id",
+    "gen_ai.conversation.id",
+  ]) {
+    const val = attrs[key];
+    if (typeof val === "string" && val) return val;
+  }
+  return "";
+}
+
+function rememberCodexSpanDuration(
+  harness: string,
+  attrs: Record<string, string | number | boolean>,
+  durationMs: number,
+): void {
+  if (durationMs <= 0) return;
+  const sessionId = extractCodexSpanSession(attrs);
+  const outTokens = Number(attrs["gen_ai.usage.output_tokens"] ?? -1);
+  if (!sessionId || !Number.isFinite(outTokens) || outTokens < 0) return;
+  const key = `${harness}\0${sessionId}\0${outTokens}`;
+  codexSpanDurations.delete(key);
+  codexSpanDurations.set(key, durationMs);
+  if (codexSpanDurations.size > MAX_TOOL_CORRELATIONS) {
+    const oldest = codexSpanDurations.keys().next().value;
+    if (oldest !== undefined) codexSpanDurations.delete(oldest);
+  }
+}
+
+function correlateCodexLlmDurations(
+  events: CanonicalEvent[],
+): CanonicalEvent[] {
+  return events.map((ev) => {
+    if (ev.event_type !== "llm_call" || ev.duration_ms !== null) return ev;
+    const key = `${ev.harness}\0${ev.session_id}\0${ev.output_tokens}`;
+    const durationMs = codexSpanDurations.get(key);
+    if (durationMs === undefined) return ev;
+    codexSpanDurations.delete(key);
+    return { ...ev, duration_ms: durationMs };
+  });
+}
 
 function rememberToolCallCorrelation(events: CanonicalEvent[]): void {
   for (const ev of events) {
@@ -970,7 +1016,10 @@ function enrichCodexProtoLog(params: {
   };
   if (canonicalSvc.startsWith("codex")) {
     const res = codexOtlpAdapter.normalize(input, ctx);
-    return { canonical: res.events, driftWarnings: res.driftWarnings };
+    return {
+      canonical: correlateCodexLlmDurations(res.events),
+      driftWarnings: res.driftWarnings,
+    };
   }
   if (isClaudeApiEvent(eventName, canonicalSvc)) {
     const res = normalizeClaudeApiLog(input, ctx);
@@ -1218,6 +1267,9 @@ function normalizeSpanByService(params: {
     hasParent: params.hasParent,
     attrs: params.attrs,
   };
+  if (canonicalSvc.startsWith("codex") && params.name === "handle_responses") {
+    rememberCodexSpanDuration(canonicalSvc, params.attrs, params.durationMs);
+  }
   const turnRes = normalizeNativeTurnSpan(nativeInput, ctx);
   if (turnRes.events.length > 0) {
     return { canonical: turnRes.events, drift: turnRes.driftWarnings };

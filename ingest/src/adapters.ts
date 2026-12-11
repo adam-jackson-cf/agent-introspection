@@ -557,16 +557,48 @@ function normalizeCodexGovernance(
   return [];
 }
 
+function explicitCodexErrorClass(
+  a: Record<string, string | number | boolean>,
+): string {
+  for (const key of ["error.type", "error_type", "x.error_class"]) {
+    const val = str(a[key]);
+    if (val) return val;
+  }
+  return "";
+}
+
+function classifyCodexSseFailure(
+  a: Record<string, string | number | boolean>,
+): {
+  isResponseEvent: boolean;
+  isDisconnected: boolean;
+  failed: boolean;
+  errorClass: string;
+} {
+  const errMsg = str(a["error.message"]);
+  const explicitErr = explicitCodexErrorClass(a);
+  const isDisconnected = errMsg
+    .toLowerCase()
+    .startsWith("stream disconnected before completion");
+  const kind = str(a["event.kind"]);
+  const isResponseEvent =
+    "input_token_count" in a ||
+    kind === "response.completed" ||
+    kind === "response.failed" ||
+    Boolean(errMsg);
+  const failed = isDisconnected || Boolean(errMsg || explicitErr);
+  let errorClass = explicitErr;
+  if (!errorClass && isDisconnected) errorClass = "stream_disconnected";
+  else if (!errorClass && errMsg) errorClass = "sse_error";
+  return { isResponseEvent, isDisconnected, failed, errorClass };
+}
+
 function normalizeCodexSse(
   base: ReturnType<typeof baseEnvelope>,
   a: Record<string, string | number | boolean>,
 ): CanonicalEvent[] {
-  if (
-    !("input_token_count" in a) &&
-    str(a["event.kind"]) !== "response.completed"
-  ) {
-    return [];
-  }
+  const status = classifyCodexSseFailure(a);
+  if (!status.isResponseEvent) return [];
   return [
     {
       ...base,
@@ -585,9 +617,9 @@ function normalizeCodexSse(
       duration_ms:
         typeof a["duration_ms"] === "number" ? a["duration_ms"] : null,
       attempt: 1,
-      outcome: str(a["error.message"]) ? "failed" : "succeeded",
-      error_class: str(a["error.type"]),
-      stream_disconnected: false,
+      outcome: status.failed ? "failed" : "succeeded",
+      error_class: status.errorClass,
+      stream_disconnected: status.isDisconnected,
     },
   ];
 }
@@ -1193,13 +1225,23 @@ export function normalizeNativeToolSpan(
   };
 }
 
+function isAuthoritativeNativeModelSpan(input: NativeModelSpanInput): boolean {
+  if (input.name === "handle_responses" || input.harness.startsWith("codex")) {
+    return false;
+  }
+  return isModelSpanAttrs(input.name, input.attrs);
+}
+
 export function normalizeNativeModelSpan(
   input: NativeModelSpanInput,
   ctx: AdapterContext,
 ): AdapterResult {
-  const a = input.attrs;
-  if (!isModelSpanAttrs(input.name, a))
+  // Codex llm_call events are authoritatively emitted from codex.sse_event logs
+  // (which carry cached/reasoning token splits, service_tier, and disconnect status).
+  if (!isAuthoritativeNativeModelSpan(input)) {
     return { events: [], driftWarnings: [] };
+  }
+  const a = input.attrs;
   const modelReq = str(a["gen_ai.request.model"]) || str(a["model"]);
   const modelRes = str(a["gen_ai.response.model"]) || str(a["model"]);
   const base = baseEnvelope({
