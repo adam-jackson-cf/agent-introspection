@@ -539,4 +539,27 @@ describe("AE-19 classifyTrend parity", () => {
       tasks: 2800,
     });
   });
+
+  test("classifyTrend preserves safety-only days where tasks=0 but denominator>0", () => {
+    const pts = [
+      { date: "2026-11-10", tasks: 5, numerator: 0, denominator: 50 },
+      { date: "2026-12-01", tasks: 5, numerator: 1, denominator: 50 },
+      { date: "2026-12-03", tasks: 0, numerator: 2, denominator: 2 },
+    ];
+    const cal = classifyTrend(pts, {
+      windowMode: "calendar",
+      asOf: "2026-12-03",
+    });
+    expect(cal.active_days).toBe(3);
+    expect(cal.recent_rate).toBeCloseTo(3 / 52, 5);
+
+    const active = classifyTrend(pts, {
+      windowMode: "active_days",
+      recentDays: 2,
+      priorDays: 1,
+      asOf: "2026-12-03",
+    });
+    expect(active.active_days).toBe(3);
+    expect(active.recent_rate).toBeCloseTo(3 / 52, 5);
+  });
 });

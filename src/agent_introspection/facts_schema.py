@@ -289,7 +289,12 @@ def _redact_sql_parts() -> dict[str, str]:
         "exposure_combined_pattern": _sql_lit(combined_exposure),
         "exposure_snippet_window_pattern": _sql_lit(snippet_window),
         "exposure_exclude_prefixed_key": _sql_lit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
-        "exposure_exclude_cli_basic_auth": _sql_lit(redact.CLI_BASIC_AUTH_EXCLUDE_PATTERN),
+        "exposure_cli_strip_non_dest_pattern": _sql_lit(
+            redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN
+        ),
+        "exposure_cli_url_pattern": _sql_lit(redact.CLI_BASIC_AUTH_URL_PATTERN),
+        "exposure_cli_loopback_url_pattern": _sql_lit(redact.CLI_BASIC_AUTH_LOOPBACK_URL_PATTERN),
+        "exposure_cli_proxy_user_pattern": _sql_lit(redact.CLI_BASIC_AUTH_PROXY_USER_PATTERN),
         "error_diagnostic_redact": _sql_replace_chain(
             "error_window", (*redact.SQL_DIAGNOSTIC_REDACTIONS, *_SQL_HOME_REDACTIONS)
         ),

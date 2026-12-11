@@ -146,9 +146,11 @@ def _point_tasks(point: Mapping[str, Any]) -> int:
 
 
 def _point_is_active(point: Mapping[str, Any]) -> bool:
+    if _finite_nonneg(point.get("denominator")) > 0.0:
+        return True
     if "tasks" in point and point["tasks"] is not None:
         return _point_tasks(point) > 0
-    return _finite_nonneg(point.get("denominator")) > 0.0
+    return False
 
 
 def _point_date(point: Mapping[str, Any]) -> str:

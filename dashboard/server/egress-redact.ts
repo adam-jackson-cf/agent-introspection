@@ -108,7 +108,7 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
   {
     kind: "cli_basic_auth",
     patterns: [
-      /(?:^|(?:[;&|\n]|["'(])\s*)(?:curl|wget|aria2c|http)(?:\s+|\s[^;&|\n]*?[\s"'])(?:-[uU](?:[\s=]+["']?|["'])|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR][\s=]+["']?)(?:[^\s:"'&;|]*[A-Za-z][^\s:"'&;|]*:[^\s"'&;|[][^\s"'&;|]{3,}|[^\s:"'&;|]+:[^\s"'&;|[](?:[^\s"'&;|]*[A-Za-z._~+/=-][^\s"'&;|]{2,}|[^\s"'&;|]{2,}[A-Za-z._~+/=-][^\s"'&;|]*))/,
+      /(?:^|(?:[;&|\n]|["'(])\s*)(?:curl|wget|aria2c|http)(?:\s+|\s[^;&|\n]*?[\s"'])(?:-[uU](?:[\s=]+["']?|["']?)|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR][\s=]+["']?)(?:[^\s:"'&;|]*[A-Za-z][^\s:"'&;|]*:[^\s"'&;|[][^\s"'&;|]{3,}|[^\s:"'&;|]+:[^\s"'&;|[](?:[^\s"'&;|]*[A-Za-z._~+/=-][^\s"'&;|]{2,}|[^\s"'&;|]{2,}[A-Za-z._~+/=-][^\s"'&;|]*))/,
     ],
   },
   {
@@ -130,7 +130,13 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
 ];
 
 const PREFIXED_KEY_EXCLUDE_RE = /(?:example|dummy|fake|xxxx)/i;
-const CLI_BASIC_AUTH_EXCLUDE_RE = /\b(?:localhost|127\.0\.0\.1)\b/i;
+const CLI_BASIC_AUTH_STRIP_NON_DEST_RE =
+  /(?:^|[\s([])(?:(?:-H|-e|-x|--[hH][eE][aA][dD][eE][rR]|--[rR][eE][fF][eE][rR][eE][rR]|--(?:[aA][lL][lL]-|[hH][tT][tT][pP][sS]?-)?[pP][rR][oO][xX][yY]|--[nN][oO][pP][rR][oO][xX][yY])(?:[\s=]+(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'|[^\s"'&;|]+)|(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*')))/g;
+const CLI_BASIC_AUTH_URL_RE = /https?:\/\/[^\s"'&;|]+/gi;
+const CLI_BASIC_AUTH_LOOPBACK_URL_RE =
+  /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|\?|#|$)/i;
+const CLI_BASIC_AUTH_PROXY_USER_RE =
+  /(?:^|[\s"'])(?:-U|--[pP][rR][oO][xX][yY]-[uU][sS][eE][rR](?:\s|=|["']|$))/;
 const CMD_SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||[;&|\n])\s*/;
 
 const PEM_REDACT_RE =
@@ -298,6 +304,16 @@ export function resetEgressScrubCount(): void {
   scrubCounter = 0;
 }
 
+function isLoopbackOnlyCliSegment(segment: string): boolean {
+  if (CLI_BASIC_AUTH_PROXY_USER_RE.test(segment)) return false;
+  const destSeg = segment.replace(CLI_BASIC_AUTH_STRIP_NON_DEST_RE, " ");
+  const destUrls = destSeg.match(CLI_BASIC_AUTH_URL_RE) ?? [];
+  return (
+    destUrls.length > 0 &&
+    destUrls.every((url) => CLI_BASIC_AUTH_LOOPBACK_URL_RE.test(url))
+  );
+}
+
 function matchesDetector(detector: ExposureDetector, text: string): boolean {
   if (detector.kind === "prefixed_key") {
     return detector.patterns.some((pattern) => {
@@ -313,7 +329,7 @@ function matchesDetector(detector: ExposureDetector, text: string): boolean {
     return segments.some(
       (seg) =>
         detector.patterns.some((pattern) => pattern.test(seg)) &&
-        !CLI_BASIC_AUTH_EXCLUDE_RE.test(seg),
+        !isLoopbackOnlyCliSegment(seg),
     );
   }
   return detector.patterns.some((pattern) => pattern.test(text));

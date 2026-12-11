@@ -270,9 +270,10 @@ const pointTasks = (point: Ae19DailyPoint): number => {
 };
 
 const pointIsActive = (point: Ae19DailyPoint): boolean => {
+  if (finiteNonneg(point.denominator) > 0) return true;
   if (point.tasks !== undefined && point.tasks !== null)
     return pointTasks(point) > 0;
-  return finiteNonneg(point.denominator) > 0;
+  return false;
 };
 
 const pointDate = (point: Ae19DailyPoint): string =>
