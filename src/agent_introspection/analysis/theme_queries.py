@@ -381,11 +381,16 @@ def _theme_safety_events(
     run: facts.SqlRunner,
     spec: _ThemeFilterSpec,
     bucket: str,
-) -> dict[str, list[dict[str, Any]]]:
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
     try:
         rows = _sql.query_rows(run, _theme_safety_events_sql(spec, bucket))
-    except (facts.FactsError, OSError, RuntimeError):
-        return {}
+    except (facts.FactsError, OSError, RuntimeError) as exc:
+        caveat = {
+            "code": "safety_events_unavailable",
+            "severity": "warning",
+            "message": themes.sanitize_text(f"Safety events query failed: {exc}"),
+        }
+        return {}, [caveat]
     allowed_families = set(spec.safety_families)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -395,7 +400,7 @@ def _theme_safety_events(
         if spec.exclude_pii and fam == "pii_exposure":
             continue
         grouped[str(row.get("project_bucket") or "unattributed")].append(row)
-    return dict(grouped)
+    return dict(grouped), []
 
 
 def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:

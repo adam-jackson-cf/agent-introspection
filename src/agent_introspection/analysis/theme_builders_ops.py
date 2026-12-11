@@ -873,9 +873,45 @@ def _build_th13(
     tool_calls = sum(
         _int(t.get("tool_calls")) for t in bucket.tasks if not _bool(t.get("is_subagent"))
     )
+    if not bucket.safety_telemetry_available:
+        summary: dict[str, Any] = {
+            "status": "unavailable",
+            "secret_exposures": None,
+            "pii_exposures": None,
+            "tool_refusals": None,
+            "sensitive_access": None,
+            "total_events": None,
+            "flagged_sessions": None,
+            "prompt_exposures": None,
+            "tool_io_exposures": None,
+            "otel_attr_exposures": None,
+            "secret_prompt_exposures": None,
+            "secret_tool_io_exposures": None,
+            "policy_blocked": None,
+            "approval_rejected": None,
+            "sandbox_denied": None,
+            "secret_per_1k_calls": None,
+            "pii_per_1k_calls": None,
+            "refusal_rate": None,
+            "sensitive_per_1k_calls": None,
+            "tool_calls": tool_calls,
+        }
+        return (
+            {
+                "safety_summary": summary,
+                "by_kind_and_surface": [],
+                "by_tool": [],
+                "by_harness": [],
+                "by_model": [],
+                "by_task_type": [],
+            },
+            [],
+            [],
+        )
     session_meta = _th13_session_meta(bucket.tasks)
+    summary = {"status": "ok", **_th13_summary(events, tool_calls)}
     tables: dict[str, Any] = {
-        "safety_summary": _th13_summary(events, tool_calls),
+        "safety_summary": summary,
         "by_kind_and_surface": _th13_grouped_rows(
             events,
             lambda e: (

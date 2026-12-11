@@ -132,6 +132,7 @@ class _ThemeBuildContext:
         default_factory=dict
     )
     safety_events_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
+    safety_telemetry_available: bool = True
     probe_rows: Sequence[Mapping[str, Any]] = ()
     rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     window_rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(
@@ -193,6 +194,7 @@ def _build_bucket_data(
         drift_status=drift_status,
         sidecar_judges=judge_rows,
         safety_events=ctx.safety_events_by_bucket.get(name, ()),
+        safety_telemetry_available=ctx.safety_telemetry_available,
         telemetry_audit=dict(ctx.telemetry_audits.get(name, {})),
         daily_series=_daily_series_from_rollups(name, rollup_rows),
         rollup_rows=ctx.window_rollups_by_bucket.get(name, ()),
@@ -356,8 +358,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     clusters_by_bucket = (
         _theme_error_clusters(run, spec, bucket) if "TH-03" in selected_themes else {}
     )
-    safety_events_by_bucket = (
-        _theme_safety_events(run, spec, bucket) if "TH-13" in selected_themes else {}
+    safety_events_by_bucket, safety_caveats = (
+        _theme_safety_events(run, spec, bucket) if "TH-13" in selected_themes else ({}, [])
     )
     probe_rows = _theme_probe_runs(run, spec, recent_days) if "TH-04" in selected_themes else []
     label_markers = _labeler_version_regime_markers(run, spec, bucket)
@@ -436,10 +438,11 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         observation_date=observation_date,
         extracts_by_bucket=extracts_by_bucket,
         all_extracts=all_extracts,
-        extra_caveats=[*extra_caveats, *judge_caveats, *rollup_caveats],
+        extra_caveats=[*extra_caveats, *judge_caveats, *safety_caveats, *rollup_caveats],
         telemetry_audits=audits_by_bucket,
         error_clusters_by_bucket=clusters_by_bucket,
         safety_events_by_bucket=safety_events_by_bucket,
+        safety_telemetry_available=not safety_caveats,
         probe_rows=probe_rows,
         rollups_by_bucket=rollups_by_bucket,
         window_rollups_by_bucket=window_rollups_by_bucket,

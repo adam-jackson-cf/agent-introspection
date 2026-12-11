@@ -253,4 +253,45 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
       ),
     ).toThrow(EgressSanitizationError);
   });
+
+  test("quoted Basic-auth credentials with spaces and escaped quotes leave no password fragments", () => {
+    const quotedCases = [
+      {
+        text: 'curl -u "alice:first SyntheticSuffix99" https://example.com',
+        fragments: ["first", "SyntheticSuffix99"],
+      },
+      {
+        text: "curl -u 'alice:first SingleSuffix99' https://example.com",
+        fragments: ["first", "SingleSuffix99"],
+      },
+      {
+        text: 'curl --user="alice:first \\"InnerQuote\\" EscapedSuffix99" https://example.com',
+        fragments: ["first", "InnerQuote", "EscapedSuffix99"],
+      },
+      {
+        text: 'curl -u "alice:first UnclosedSuffix99',
+        fragments: ["first", "UnclosedSuffix99"],
+      },
+      {
+        text: '["curl", "-u", "alice:first ArgvBasicSuffix99"]',
+        fragments: ["first", "ArgvBasicSuffix99"],
+      },
+      {
+        text: '[\\"curl\\", \\"-u\\", \\"alice:first JsonEscapedSuffix99\\"]',
+        fragments: ["first", "JsonEscapedSuffix99"],
+      },
+    ];
+
+    const sanitized = sanitizeResponsePayload({
+      rows: quotedCases.map((c) => ({ detail: c.text })),
+    });
+    const wire = JSON.stringify(sanitized);
+    for (const c of quotedCases) {
+      const errOut = redactErrorText(`command failed: ${c.text}`);
+      for (const frag of c.fragments) {
+        expect(wire).not.toContain(frag);
+        expect(errOut).not.toContain(frag);
+      }
+    }
+  });
 });
