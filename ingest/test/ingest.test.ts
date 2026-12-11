@@ -3037,4 +3037,266 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("enforces central promptExport=false on opted-in AGY agy.subagent.role in spans and logs", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, {
+      mode: "ingest",
+      promptExport: true,
+    });
+    processAgyHookEvent(
+      {
+        conversationId: "agy-central-role-strip",
+        toolCall: {
+          id: "tc-sub-central",
+          name: "invoke_subagent",
+          args: {
+            TypeName: "research",
+            Role: "ConfidentialProjectCodenameZeta",
+            Model: "inherit",
+          },
+        },
+      },
+      cfg,
+      { eventOverride: "PostToolUse" },
+    );
+    try {
+      await flushSpool(cfg);
+      const wire = signoz.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      expect(wire).not.toContain("ConfidentialProjectCodenameZeta");
+      expect(wire).not.toContain("agy.subagent.role");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("normalizes Codex handle_responses and session_task.turn spans in JSON", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const jsonResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "codex-app-server" },
+                    },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        spanId: "aaaaaaaaaaaaaaaa",
+                        name: "handle_responses",
+                        startTimeUnixNano: "1797007200000000000",
+                        endTimeUnixNano: "1797007201500000000",
+                        attributes: [
+                          {
+                            key: "conversation.id",
+                            value: { stringValue: "codex-conv-json" },
+                          },
+                          {
+                            key: "gen_ai.request.model",
+                            value: { stringValue: "gpt-5.4" },
+                          },
+                          {
+                            key: "gen_ai.usage.input_tokens",
+                            value: { intValue: "400" },
+                          },
+                          {
+                            key: "gen_ai.usage.output_tokens",
+                            value: { intValue: "80" },
+                          },
+                        ],
+                      },
+                      {
+                        traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        spanId: "bbbbbbbbbbbbbbbb",
+                        parentSpanId: "cccccccccccccccc",
+                        name: "session_task.turn",
+                        startTimeUnixNano: "1797007200000000000",
+                        endTimeUnixNano: "1797007204200000000",
+                        attributes: [
+                          {
+                            key: "thread.id",
+                            value: { stringValue: "codex-thread-json" },
+                          },
+                          {
+                            key: "turn.id",
+                            value: { stringValue: "turn-json-1" },
+                          },
+                          {
+                            key: "codex.turn.token_usage.reasoning_output_tokens",
+                            value: { intValue: "45" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(jsonResp.status).toBe(200);
+      const canonical = extractCanonicalRecords(signoz.captured);
+      const jsonCall = canonical.find(
+        (c) =>
+          c["event_type"] === "llm_call" &&
+          c["session_id"] === "codex-conv-json",
+      );
+      expect(jsonCall?.["root_session_id"]).toBe("codex-conv-json");
+      expect(jsonCall?.["input_tokens"]).toBe(400);
+      const jsonTurn = canonical.find(
+        (c) =>
+          c["event_type"] === "turn" && c["session_id"] === "codex-thread-json",
+      );
+      expect(jsonTurn?.["turn_id"]).toBe("turn-json-1");
+      expect(jsonTurn?.["duration_ms"]).toBe(4200);
+      expect(jsonTurn?.["thinking_tokens"]).toBe(45);
+      expect(jsonTurn?.["errored"]).toBe(false);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("normalizes Codex handle_responses and session_task.turn spans in Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      const startBuf = Buffer.alloc(8);
+      startBuf.writeBigUInt64LE(1797007210000000000n, 0);
+      const endBuf = Buffer.alloc(8);
+      endBuf.writeBigUInt64LE(1797007213000000000n, 0);
+      const protoBody = encodeExportTracesRequest({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "codex_cli_rs" } },
+              ],
+              unknown: [],
+            },
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    name: "handle_responses",
+                    attributes: [
+                      {
+                        key: "thread.id",
+                        value: { stringValue: "codex-thread-proto" },
+                      },
+                      { key: "model", value: { stringValue: "gpt-5.4" } },
+                      {
+                        key: "gen_ai.usage.input_tokens",
+                        value: { intValue: "250" },
+                      },
+                      {
+                        key: "gen_ai.usage.output_tokens",
+                        value: { intValue: "60" },
+                      },
+                    ],
+                    unknown: [
+                      { fieldNumber: 7, wireType: 1, raw: startBuf },
+                      { fieldNumber: 8, wireType: 1, raw: endBuf },
+                    ],
+                  },
+                  {
+                    name: "session_task.turn",
+                    attributes: [
+                      {
+                        key: "thread.id",
+                        value: { stringValue: "codex-thread-proto" },
+                      },
+                      {
+                        key: "turn.id",
+                        value: { stringValue: "turn-proto-1" },
+                      },
+                    ],
+                    status: { message: "stream_error", unknown: [] },
+                    unknown: [
+                      { fieldNumber: 7, wireType: 1, raw: startBuf },
+                      { fieldNumber: 8, wireType: 1, raw: endBuf },
+                    ],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+      const protoResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: protoBody,
+        contentType: "application/x-protobuf",
+        timeoutMs: 3000,
+      });
+      expect(protoResp.status).toBe(200);
+      const canonical = extractCanonicalRecords(signoz.captured);
+      const protoCall = canonical.find(
+        (c) =>
+          c["event_type"] === "llm_call" &&
+          c["session_id"] === "codex-thread-proto",
+      );
+      expect(protoCall?.["model_requested"]).toBe("gpt-5.4");
+      const protoTurn = canonical.find(
+        (c) =>
+          c["event_type"] === "turn" &&
+          c["session_id"] === "codex-thread-proto",
+      );
+      expect(protoTurn?.["turn_id"]).toBe("turn-proto-1");
+      expect(protoTurn?.["duration_ms"]).toBe(3000);
+      expect(protoTurn?.["errored"]).toBe(true);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });
