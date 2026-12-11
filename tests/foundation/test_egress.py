@@ -640,6 +640,22 @@ def test_th13_exposure_tier_ranking_fixture_spike_caveats_and_cli_tier_filters(
         "fixture_warning_spike",
     } <= caveat_codes
 
+    # Short 14d window without 56d baseline MUST report insufficient_baseline (not worsening)
+    short_bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        windows={"days": 14, "as_of": "2026-12-10"},
+        safety_events=recent_fixture_events,
+    )
+    short_pkt = themes.build_bucket_theme_packets(short_bucket, theme_ids=("TH-13",))[0]
+    short_spike = short_pkt["deterministic_tables"]["safety_summary"]["fixture_warning_spike"]
+    assert short_spike["status"] == "insufficient_baseline"
+    assert short_spike["state"] == "insufficient_baseline"
+    assert short_spike["spike_detected"] is False
+    assert short_spike["prior_42d"] is None
+    assert short_spike["ratio"] is None
+    assert not any(c["code"] == "fixture_warning_spike" for c in short_pkt["data_caveats"])
+
     # CLI --tier on diagnose themes and --safety-tier on diagnose session
     cfg = config_file(tmp_path)
     captured_sql: list[str] = []

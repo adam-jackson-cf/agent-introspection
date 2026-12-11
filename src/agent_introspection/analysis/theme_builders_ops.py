@@ -783,57 +783,57 @@ def _th13_event_date(ev: Mapping[str, Any]) -> dt.date | None:
         return None
 
 
-def _th13_fixture_spike(
-    events: Sequence[Mapping[str, Any]],
-    as_of_raw: Any = None,
-) -> dict[str, Any]:
-    fixture_dates = [
-        day
-        for ev in events
-        if _event_tier(ev) == "test_fixture_warning" and (day := _th13_event_date(ev)) is not None
-    ]
-    anchor: dt.date | None = None
-    if isinstance(as_of_raw, str) and len(as_of_raw) >= 10:
+def _parse_iso_day(raw: Any) -> dt.date | None:
+    if isinstance(raw, str) and len(raw) >= 10:
         try:
-            anchor = dt.date.fromisoformat(as_of_raw[:10])
+            return dt.date.fromisoformat(raw[:10])
         except ValueError:
-            anchor = None
-    if anchor is None:
-        all_dates = [d for ev in events if (d := _th13_event_date(ev)) is not None]
-        anchor = max(all_dates) if all_dates else None
-    if anchor is None or not fixture_dates:
-        return {
-            "recent_14d": 0,
-            "prior_42d": 0,
-            "prior_14d_equiv": 0.0,
-            "ratio": None,
-            "state": "stable",
-            "spike_detected": False,
-        }
-    recent_start = anchor - dt.timedelta(days=13)
-    prior_start = anchor - dt.timedelta(days=55)
-    recent_14d = sum(1 for d in fixture_dates if recent_start <= d <= anchor)
-    prior_42d = sum(1 for d in fixture_dates if prior_start <= d < recent_start)
+            return None
+    return None
+
+
+def _spike_payload(
+    state: str,
+    recent_14d: int,
+    prior_42d: int | None = None,
+    ratio: float | None = None,
+    *,
+    spike_detected: bool = False,
+) -> dict[str, Any]:
+    return {
+        "status": state,
+        "state": state,
+        "recent_14d": recent_14d,
+        "prior_42d": prior_42d,
+        "prior_14d_equiv": round(prior_42d / 3.0, 2) if prior_42d is not None else None,
+        "ratio": ratio,
+        "spike_detected": spike_detected,
+    }
+
+
+def _daily_fixture_counts(
+    safety_daily_rows: Sequence[Mapping[str, Any]],
+) -> tuple[dict[dt.date, int], bool]:
+    counts: dict[dt.date, int] = defaultdict(int)
+    has_col = False
+    for row in safety_daily_rows:
+        if "fixture_warnings" not in row:
+            continue
+        has_col = True
+        day = _parse_iso_day(row.get("date") or row.get("day"))
+        if day is not None:
+            counts[day] += max(0, _int(row.get("fixture_warnings")))
+    return counts, has_col
+
+
+def _classify_fixture_counts(recent_14d: int, prior_42d: int) -> dict[str, Any]:
     prior_14d_equiv = round(prior_42d / 3.0, 2)
     total = recent_14d + prior_42d
     if total == 0:
-        return {
-            "recent_14d": 0,
-            "prior_42d": 0,
-            "prior_14d_equiv": 0.0,
-            "ratio": None,
-            "state": "stable",
-            "spike_detected": False,
-        }
+        return _spike_payload("stable", 0, 0)
     if total < 5:
-        return {
-            "recent_14d": recent_14d,
-            "prior_42d": prior_42d,
-            "prior_14d_equiv": prior_14d_equiv,
-            "ratio": round(recent_14d / prior_14d_equiv, 2) if prior_14d_equiv > 0 else None,
-            "state": "low_sample",
-            "spike_detected": False,
-        }
+        ratio = round(recent_14d / prior_14d_equiv, 2) if prior_14d_equiv > 0 else None
+        return _spike_payload("low_sample", recent_14d, prior_42d, ratio)
     ratio = (
         (recent_14d / prior_14d_equiv) if prior_14d_equiv > 0 else (2.0 if recent_14d > 0 else 1.0)
     )
@@ -844,14 +844,76 @@ def _th13_fixture_spike(
         state = "improving"
     else:
         state = "stable"
-    return {
-        "recent_14d": recent_14d,
-        "prior_42d": prior_42d,
-        "prior_14d_equiv": prior_14d_equiv,
-        "ratio": round(ratio, 2),
-        "state": state,
-        "spike_detected": spike_detected,
-    }
+    return _spike_payload(
+        state,
+        recent_14d,
+        prior_42d,
+        round(ratio, 2),
+        spike_detected=spike_detected,
+    )
+
+
+def _th13_fixture_spike(
+    events: Sequence[Mapping[str, Any]],
+    as_of_raw: Any = None,
+    *,
+    safety_daily_rows: Sequence[Mapping[str, Any]] = (),
+    safety_daily_available: bool = True,
+    windows: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compare trailing 14d fixture warnings against the prior 42d baseline.
+
+    Uses the full 56-day longitudinal ``safety_daily_rows`` when available so
+    short display windows like ``--days 14`` do not treat missing prior days as
+    zero and emit false ``worsening`` spikes. Reports ``insufficient_baseline``
+    whenever a full 56-day baseline is unavailable.
+    """
+    win = windows or {}
+    daily_counts, has_daily_col = _daily_fixture_counts(safety_daily_rows)
+    fixture_dates = [
+        day
+        for ev in events
+        if _event_tier(ev) == "test_fixture_warning" and (day := _th13_event_date(ev)) is not None
+    ]
+    all_event_dates = [d for ev in events if (d := _th13_event_date(ev)) is not None]
+    anchor = _parse_iso_day(as_of_raw) or max(
+        [*all_event_dates, *daily_counts.keys()], default=None
+    )
+    if anchor is None:
+        return (
+            _spike_payload("insufficient_baseline", 0)
+            if not safety_daily_available
+            else _spike_payload("stable", 0, 0)
+        )
+
+    baseline_days = _opt_int(win.get("safety_daily_baseline_days"))
+    use_daily = safety_daily_available and (
+        has_daily_col or (baseline_days is not None and baseline_days >= 56 and not fixture_dates)
+    )
+    recent_start = anchor - dt.timedelta(days=13)
+    prior_start = anchor - dt.timedelta(days=55)
+    if use_daily:
+        recent_14d = sum(cnt for d, cnt in daily_counts.items() if recent_start <= d <= anchor)
+        prior_42d = sum(cnt for d, cnt in daily_counts.items() if prior_start <= d < recent_start)
+    else:
+        recent_14d = sum(1 for d in fixture_dates if recent_start <= d <= anchor)
+        prior_42d = sum(1 for d in fixture_dates if prior_start <= d < recent_start)
+
+    window_days = _opt_int(win.get("days"))
+    if (
+        not safety_daily_available
+        or (baseline_days is not None and baseline_days < 56)
+        or (
+            not use_daily
+            and prior_42d == 0
+            and (
+                (window_days is not None and window_days < 56)
+                or (recent_14d > 0 and not any(d < recent_start for d in all_event_dates))
+            )
+        )
+    ):
+        return _spike_payload("insufficient_baseline", recent_14d)
+    return _classify_fixture_counts(recent_14d, prior_42d)
 
 
 def _th13_flagged_sessions(
@@ -919,10 +981,9 @@ def _th13_flagged_sessions(
 
 
 def _th13_summary(
+    bucket: BucketData,
     events: Sequence[Mapping[str, Any]],
     tool_calls: int,
-    *,
-    as_of: Any = None,
 ) -> dict[str, Any]:
     fam = Counter(str(e.get("event_family") or "") for e in events)
     tiers = Counter(_event_tier(e) for e in events)
@@ -982,7 +1043,13 @@ def _th13_summary(
         "secret_per_1k_calls": per_1k(fam["secret_exposure"]),
         "compromise_secret_per_1k_calls": per_1k(compromise_secrets),
         "fixture_warning_per_1k_calls": per_1k(tiers["test_fixture_warning"]),
-        "fixture_warning_spike": _th13_fixture_spike(events, as_of),
+        "fixture_warning_spike": _th13_fixture_spike(
+            events,
+            bucket.windows.get("as_of"),
+            safety_daily_rows=bucket.safety_daily_rows,
+            safety_daily_available=bucket.safety_daily_available,
+            windows=bucket.windows,
+        ),
         "pii_per_1k_calls": per_1k(fam["pii_exposure"]),
         "sensitive_per_1k_calls": per_1k(fam["sensitive_access"]),
         "refusal_rate": _rate(fam["tool_refusal"], tool_calls),
@@ -1041,9 +1108,10 @@ def _build_th13(
         )
     session_meta = _th13_session_meta(bucket.tasks)
     flagged, total_flagged = _th13_flagged_sessions(events, session_meta)
-    summary_body = _th13_summary(events, tool_calls, as_of=bucket.windows.get("as_of"))
+    summary_body = _th13_summary(bucket, events, tool_calls)
     summary = {
         "status": "ok",
+        "trend_status": "ok" if bucket.safety_daily_available else "unavailable",
         **summary_body,
         "flagged_examples_shown": len(flagged),
         "flagged_examples_total": total_flagged,
@@ -1129,6 +1197,19 @@ def _build_th13(
                 severity="warning",
             )
         )
+    if not bucket.safety_daily_available:
+        if bucket.safety_daily_caveats:
+            for item in bucket.safety_daily_caveats:
+                caveats.append(dict(item))
+        else:
+            caveats.append(
+                caveat(
+                    "safety_daily_unavailable",
+                    "Safety daily aggregation query failed; TH-13 trend and 56d fixture baseline "
+                    "are unavailable rather than substituting zero.",
+                    severity="warning",
+                )
+            )
     if len(flagged) < total_flagged:
         caveats.append(
             caveat(

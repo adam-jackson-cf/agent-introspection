@@ -501,8 +501,11 @@ def _theme_safety_daily_sql(
     clauses = [
         *_time_clauses(scan_spec, "s.ts"),
         _harness_clause(effective_spec, "s."),
-        "s.exposure_tier = 'compromise'",
-        "s.event_family IN ('secret_exposure', 'sensitive_access')",
+        (
+            "((s.exposure_tier = 'compromise'"
+            " AND s.event_family IN ('secret_exposure', 'sensitive_access'))"
+            " OR s.exposure_tier = 'test_fixture_warning')"
+        ),
     ]
     if bucket:
         clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
@@ -529,9 +532,17 @@ SELECT
         )
     ) AS date,
     if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
-    toUInt64(countIf(s.event_family = 'secret_exposure')) AS compromise_secret_exposures,
-    toUInt64(countIf(s.event_family = 'sensitive_access' AND s.kind != 'gate_bypass'))
-        AS compromise_sensitive_access
+    toUInt64(
+        countIf(s.exposure_tier = 'compromise' AND s.event_family = 'secret_exposure')
+    ) AS compromise_secret_exposures,
+    toUInt64(
+        countIf(
+            s.exposure_tier = 'compromise'
+            AND s.event_family = 'sensitive_access'
+            AND s.kind != 'gate_bypass'
+        )
+    ) AS compromise_sensitive_access,
+    toUInt64(countIf(s.exposure_tier = 'test_fixture_warning')) AS fixture_warnings
 FROM {spec.database}.safety_events_snapshot AS s
 ASOF LEFT JOIN (
     SELECT harness, session_id, start_ts, end_ts
@@ -554,24 +565,33 @@ def _theme_safety_daily(
     bucket: str,
     *,
     lookback_days: int | None = None,
-) -> dict[str, list[dict[str, Any]]]:
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
     try:
         rows = _sql.query_rows(
             run,
             _theme_safety_daily_sql(spec, bucket, lookback_days=lookback_days),
         )
-    except (facts.FactsError, OSError, RuntimeError):
-        return {}
+    except (facts.FactsError, OSError, RuntimeError) as exc:
+        caveat = {
+            "code": "safety_daily_unavailable",
+            "severity": "warning",
+            "message": themes.sanitize_text(f"Safety daily aggregation query failed: {exc}"),
+        }
+        return {}, [caveat]
     by_bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         day = str(row.get("date") or "")[:10]
         if len(day) != 10:
             continue
-        if "compromise_secret_exposures" not in row and "compromise_sensitive_access" not in row:
+        if (
+            "compromise_secret_exposures" not in row
+            and "compromise_sensitive_access" not in row
+            and "fixture_warnings" not in row
+        ):
             continue
         name = str(row.get("project_bucket") or "unattributed")
         by_bucket[name].append(row)
-    return dict(by_bucket)
+    return dict(by_bucket), []
 
 
 def _theme_sidecar_judges_sql(spec: _ThemeFilterSpec, bucket: str) -> str:

@@ -60,6 +60,8 @@ class BucketData:
     safety_events: Sequence[Mapping[str, Any]] = ()
     safety_daily_rows: Sequence[Mapping[str, Any]] = ()
     safety_telemetry_available: bool = True
+    safety_daily_available: bool = True
+    safety_daily_caveats: Sequence[Mapping[str, Any]] = ()
     telemetry_audit: Mapping[str, Any] = field(default_factory=dict)
     daily_series: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     rollup_rows: Sequence[Mapping[str, Any]] = ()

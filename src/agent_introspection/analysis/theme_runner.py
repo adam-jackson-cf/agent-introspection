@@ -135,6 +135,8 @@ class _ThemeBuildContext:
     safety_events_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     safety_daily_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     safety_telemetry_available: bool = True
+    safety_daily_available: bool = True
+    safety_daily_caveats: Sequence[dict[str, str]] = ()
     probe_rows: Sequence[Mapping[str, Any]] = ()
     rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     window_rollups_by_bucket: Mapping[str, Sequence[Mapping[str, Any]]] = field(
@@ -177,6 +179,17 @@ def _build_bucket_data(
         observation_date=ctx.observation_date,
         probe_rows=ctx.probe_rows,
     )
+    daily_series: dict[str, list[dict[str, Any]]] = (
+        _daily_series_from_rollups(
+            name,
+            rollup_rows,
+            ctx.safety_daily_by_bucket.get(name, ()) if ctx.safety_daily_available else (),
+        )
+        if rollup_rows
+        else {}
+    )
+    if not ctx.safety_daily_available:
+        daily_series.pop("TH-13", None)
     return themes.BucketData(
         project_bucket=name,
         bucket_class=bucket_class,
@@ -198,16 +211,10 @@ def _build_bucket_data(
         safety_events=ctx.safety_events_by_bucket.get(name, ()),
         safety_daily_rows=ctx.safety_daily_by_bucket.get(name, ()),
         safety_telemetry_available=ctx.safety_telemetry_available,
+        safety_daily_available=ctx.safety_daily_available,
+        safety_daily_caveats=ctx.safety_daily_caveats,
         telemetry_audit=dict(ctx.telemetry_audits.get(name, {})),
-        daily_series=(
-            _daily_series_from_rollups(
-                name,
-                rollup_rows,
-                ctx.safety_daily_by_bucket.get(name, ()),
-            )
-            if rollup_rows
-            else {}
-        ),
+        daily_series=daily_series,
         rollup_rows=ctx.window_rollups_by_bucket.get(name, ()),
         jev_candidates=jev_cands,
         extra_caveats=[*ctx.extra_caveats, *extract_caveats],
@@ -313,6 +320,26 @@ def _resolve_theme_selection(
     return selected_themes
 
 
+def _load_safety_daily_state(
+    run: facts.SqlRunner,
+    spec: _ThemeFilterSpec,
+    bucket: str,
+    observation_date: dt.date,
+    lookback_days: int,
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]], bool, int | None]:
+    by_bucket, caveats = _theme_safety_daily(run, spec, bucket, lookback_days=lookback_days)
+    available = not any(c.get("code") == "safety_daily_unavailable" for c in caveats)
+    if not available:
+        return by_bucket, caveats, False, None
+    if spec.since:
+        try:
+            since_day = dt.date.fromisoformat(spec.since[:10])
+            return by_bucket, caveats, True, max(1, (observation_date - since_day).days + 1)
+        except ValueError:
+            return by_bucket, caveats, True, lookback_days
+    return by_bucket, caveats, True, lookback_days
+
+
 def theme_packets(  # noqa: PLR0913, PLR0914
     run: facts.SqlRunner,
     *,
@@ -388,10 +415,15 @@ def theme_packets(  # noqa: PLR0913, PLR0914
     label_markers = _labeler_version_regime_markers(run, spec, bucket)
     exceeds_snapshot = _range_exceeds_snapshot_window(spec, observation_date)
     trend_lookback = max(recent_days + prior_days, _MIN_TREND_LOOKBACK_DAYS)
-    safety_daily_by_bucket = (
-        _theme_safety_daily(run, spec, bucket, lookback_days=max(days, trend_lookback))
+    (
+        safety_daily_by_bucket,
+        safety_daily_caveats,
+        safety_daily_available,
+        safety_daily_baseline_days,
+    ) = (
+        _load_safety_daily_state(run, spec, bucket, observation_date, max(days, trend_lookback))
         if portfolio or "TH-13" in selected_themes
-        else {}
+        else ({}, [], True, None)
     )
     unbounded_active = window_mode == "active_days" and not spec.since
     rollups_by_bucket: dict[str, list[dict[str, Any]]] = {}
@@ -462,6 +494,11 @@ def theme_packets(  # noqa: PLR0913, PLR0914
             "prior_days": prior_days,
             "window_mode": window_mode,
             "as_of": observation_date.isoformat(),
+            **(
+                {"safety_daily_baseline_days": safety_daily_baseline_days}
+                if safety_daily_baseline_days is not None
+                else {}
+            ),
         },
         observation_date=observation_date,
         extracts_by_bucket=extracts_by_bucket,
@@ -474,6 +511,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         safety_telemetry_available=not any(
             c.get("code") == "safety_events_unavailable" for c in safety_caveats
         ),
+        safety_daily_available=safety_daily_available,
+        safety_daily_caveats=safety_daily_caveats,
         probe_rows=probe_rows,
         rollups_by_bucket=rollups_by_bucket,
         window_rollups_by_bucket=window_rollups_by_bucket,
@@ -519,6 +558,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         "bucket_count": len(packets),
         "packets": packets,
     }
+    if safety_daily_caveats:
+        result["data_caveats"] = [dict(c) for c in safety_daily_caveats]
     if portfolio:
         all_rollup_rows = [
             row
@@ -547,6 +588,8 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         result["portfolio_theme_health"] = compute_portfolio_theme_health(
             all_rollup_rows,
             safety_daily_rows=all_safety_daily_rows,
+            safety_daily_available=safety_daily_available,
+            safety_daily_caveats=safety_daily_caveats,
             pocket_days=days,
             window_mode=window_mode,
             recent_days=recent_days,

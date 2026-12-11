@@ -793,10 +793,52 @@ def _portfolio_theme_entry(
     return entry
 
 
+def _unavailable_portfolio_th13_entry(
+    theme_meta: tuple[str, str, str, bool],
+    by_day: Mapping[str, Mapping[str, float]],
+    options: tuple[str, int, int, dt.date, int],
+    caveats: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    theme_id, metric, den_unit, continuous = theme_meta
+    window_mode, recent_days, prior_days, end_day, _ = options
+    points = _portfolio_daily_points(by_day, theme_id, continuous=continuous)
+    recent_win, prior_win = (
+        trends.select_active_day_windows
+        if window_mode == "active_days"
+        else trends._select_calendar_windows
+    )(points, recent_days=recent_days, prior_days=prior_days, as_of=end_day)
+    ordered = [*prior_win, *recent_win]
+    return {
+        "theme_id": theme_id,
+        "title": themes.THEME_REGISTRY[theme_id].title,
+        "metric": metric,
+        "den_unit": den_unit,
+        "status": "unavailable",
+        "state": "unavailable",
+        "priority_route": "hold_low_n",
+        "recent_rate": None,
+        "prior_rate": None,
+        "rate_ratio": None,
+        "recent_tasks": sum(int(pt["tasks"]) for pt in recent_win),
+        "recent_den": round(sum(float(pt["denominator"]) for pt in recent_win), 4),
+        "active_days": len(ordered),
+        "total_tasks": sum(int(pt["tasks"]) for pt in ordered),
+        "qualifying_projects": 0,
+        "best_bucket": None,
+        "best_rate": None,
+        "worst_bucket": None,
+        "worst_rate": None,
+        "spread_pp": None,
+        "data_caveats": [dict(c) for c in caveats],
+    }
+
+
 def compute_portfolio_theme_health(  # noqa: PLR0913
     rollup_rows: Sequence[Mapping[str, Any]],
     *,
     safety_daily_rows: Sequence[Mapping[str, Any]] = (),
+    safety_daily_available: bool = True,
+    safety_daily_caveats: Sequence[Mapping[str, Any]] = (),
     pocket_days: int = 14,
     window_mode: str = "calendar",
     recent_days: int = trends.DEFAULT_RECENT_DAYS,
@@ -807,13 +849,13 @@ def compute_portfolio_theme_health(  # noqa: PLR0913
     """Compute portfolio-wide TH-01..TH-13 health trends and Best/Worst project pockets."""
     end_day = as_of or dt.datetime.now(dt.UTC).date()
     by_day = _aggregate_rollups_by_day(rollup_rows)
-    if safety_daily_rows:
+    if safety_daily_available and safety_daily_rows:
         _merge_safety_daily_into_by_day(by_day, safety_daily_rows)
     pocket_start = (end_day - dt.timedelta(days=max(1, pocket_days) - 1)).isoformat()
     by_bucket = _aggregate_rollups_by_bucket(
         rollup_rows, start_iso=pocket_start, end_iso=end_day.isoformat()
     )
-    if safety_daily_rows:
+    if safety_daily_available and safety_daily_rows:
         _merge_safety_daily_into_by_bucket(
             by_bucket,
             safety_daily_rows,
@@ -827,7 +869,25 @@ def compute_portfolio_theme_health(  # noqa: PLR0913
         for key, val in vals.items():
             pocket_totals[key] += val
     options = (window_mode, recent_days, prior_days, end_day, min_pocket_den)
+    default_caveats = (
+        list(safety_daily_caveats)
+        if safety_daily_caveats
+        else [
+            {
+                "code": "safety_daily_unavailable",
+                "severity": "warning",
+                "message": (
+                    "Safety daily aggregation query failed; TH-13 portfolio trend and pockets "
+                    "are unavailable rather than substituting zero."
+                ),
+            }
+        ]
+    )
     return [
-        _portfolio_theme_entry(meta, by_day, by_bucket, pocket_totals, options)
+        (
+            _unavailable_portfolio_th13_entry(meta, by_day, options, default_caveats)
+            if meta[0] == "TH-13" and not safety_daily_available
+            else _portfolio_theme_entry(meta, by_day, by_bucket, pocket_totals, options)
+        )
         for meta in _PORTFOLIO_THEME_META
     ]

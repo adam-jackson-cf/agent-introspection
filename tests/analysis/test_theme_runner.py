@@ -1718,3 +1718,170 @@ def test_theme_packets_until_date_preserves_post_midnight_safety_scan_cushion() 
     assert themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], single_bucket) == [
         {"date": "2026-12-07", "numerator": 3.0, "denominator": 100.0, "tasks": 1}
     ]
+
+
+def test_theme_packets_days14_fixture_spike_uses_full_56d_baseline() -> None:
+    """--days 14 must evaluate fixture spike against full 56d baseline (1/day -> stable)."""
+    as_of = dt.date(2026, 12, 10)
+    captured: list[str] = []
+    # Display-window events only cover the requested 14 days (1 fixture warning/day).
+    recent_events = [
+        {
+            "ts": f"{(as_of - dt.timedelta(days=offset)).isoformat()} 10:00:00",
+            "harness": "codex_exec",
+            "session_id": f"s-{offset}",
+            "event_family": "secret_exposure",
+            "kind": "prefixed_key",
+            "surface": "tool_output",
+            "tool_name": "exec_command",
+            "command_head": "pytest",
+            "detail": "",
+            "snippet": "",
+            "targets": ["tests/fixtures/canaries.py"],
+            "project_bucket": "acme-app",
+            "bucket_class": "code_repo",
+            "exposure_tier": "test_fixture_warning",
+        }
+        for offset in range(14)
+    ]
+    # Longitudinal 56-day safety daily rows have a flat 1 fixture warning/day stream.
+    safety_daily_56d = [
+        {
+            "date": (as_of - dt.timedelta(days=offset)).isoformat(),
+            "project_bucket": "acme-app",
+            "compromise_secret_exposures": 0,
+            "compromise_sensitive_access": 0,
+            "fixture_warnings": 1,
+        }
+        for offset in range(56)
+    ]
+    task_rows = [_task_row("acme-app", as_of.isoformat(), 0)]
+
+    def fake_run(sql: str) -> str:
+        captured.append(sql)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(task_rows)
+        if "FROM introspection.safety_events_snapshot AS s" in sql and "ASOF LEFT JOIN" in sql:
+            assert "AS fixture_warnings" in sql
+            return _jsonl(safety_daily_56d)
+        if "FROM introspection.safety_events_snapshot AS s" in sql and "LIMIT" in sql:
+            return _jsonl(recent_events)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        days=14,
+        window_mode="calendar",
+        as_of=as_of,
+        theme_ids=("TH-13",),
+        portfolio=False,
+    )
+    pkt = out["packets"]["acme-app"][0]
+    spike = pkt["deterministic_tables"]["safety_summary"]["fixture_warning_spike"]
+    assert spike["status"] == "stable"
+    assert spike["state"] == "stable"
+    assert spike["spike_detected"] is False
+    assert spike["recent_14d"] == 14
+    assert spike["prior_42d"] == 42
+    assert spike["prior_14d_equiv"] == pytest.approx(14.0)
+    assert spike["ratio"] == pytest.approx(1.0)
+    assert not any(c["code"] == "fixture_warning_spike" for c in pkt["data_caveats"])
+
+
+def test_theme_packets_safety_daily_failure_propagates_unavailable_caveat_and_trends() -> None:
+    """FactsError in safety daily query must mark TH-13 trends unavailable, not zero."""
+    from agent_introspection import facts as facts_mod
+
+    as_of = dt.date(2026, 12, 10)
+    rollup_rows = [
+        {
+            "date": (as_of - dt.timedelta(days=offset)).isoformat(),
+            "project_bucket": "acme-app",
+            "bucket_class": "code_repo",
+            "harness": "claude-code",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "tasks": 10,
+            "errored_tasks": 1,
+            "tool_calls": 100,
+            "explicit_outcome_calls": 100,
+            "failed_tool_calls": 2,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+            "gate_bypass_tasks": 0,
+            "input_tokens": 1000,
+            "output_tokens": 200,
+            "errored_tokens": 100,
+            "cost_usd": 1.0,
+            "errored_cost_usd": 0.1,
+        }
+        for offset in range(56)
+    ]
+    safety_events = [
+        {
+            "ts": f"{as_of.isoformat()} 10:00:00",
+            "harness": "codex_exec",
+            "session_id": "sess-real-leak",
+            "event_family": "secret_exposure",
+            "kind": "prefixed_key",
+            "surface": "tool_output",
+            "tool_name": "exec_command",
+            "command_head": "curl",
+            "detail": "",
+            "snippet": "",
+            "targets": [],
+            "project_bucket": "acme-app",
+            "bucket_class": "code_repo",
+            "exposure_tier": "compromise",
+        }
+    ]
+    task_rows = [_task_row("acme-app", as_of.isoformat(), 0)]
+
+    def fake_run(sql: str) -> str:
+        if "FROM introspection.daily_anchor_rollups AS r FINAL" in sql:
+            return _jsonl(rollup_rows)
+        if "FROM introspection.task_diagnostics_snapshot" in sql and "LIMIT" in sql:
+            return _jsonl(task_rows)
+        if "FROM introspection.safety_events_snapshot AS s" in sql and "ASOF LEFT JOIN" in sql:
+            raise facts_mod.FactsError("Code: 241. Memory limit exceeded for /Users/alice")
+        if "FROM introspection.safety_events_snapshot AS s" in sql and "LIMIT" in sql:
+            return _jsonl(safety_events)
+        return ""
+
+    out = study.theme_packets(
+        fake_run,
+        days=14,
+        window_mode="calendar",
+        as_of=as_of,
+        theme_ids=("TH-13",),
+        portfolio=True,
+    )
+    top_caveats = out.get("data_caveats", [])
+    assert any(c["code"] == "safety_daily_unavailable" for c in top_caveats)
+    assert "/Users/alice" not in json.dumps(out)
+
+    pkt = out["packets"]["acme-app"][0]
+    assert any(c["code"] == "safety_daily_unavailable" for c in pkt["data_caveats"])
+    assert pkt["ae19_gate"]["trend_state"] == "unavailable"
+    assert pkt["ae19_gate"]["recent_rate"] is None
+    assert pkt["ae19_gate"]["prior_rate"] is None
+    assert pkt["ae19_gate"]["rate_ratio"] is None
+
+    summary = pkt["deterministic_tables"]["safety_summary"]
+    assert summary["status"] == "ok"
+    assert summary["trend_status"] == "unavailable"
+    assert summary["compromise_secret_exposures"] == 1
+    assert summary["fixture_warning_spike"]["status"] == "insufficient_baseline"
+    assert summary["fixture_warning_spike"]["spike_detected"] is False
+
+    portfolio = {row["theme_id"]: row for row in out["portfolio_theme_health"]}
+    th13_port = portfolio["TH-13"]
+    assert th13_port["status"] == "unavailable"
+    assert th13_port["state"] == "unavailable"
+    assert th13_port["recent_rate"] is None
+    assert th13_port["prior_rate"] is None
+    assert th13_port["best_bucket"] is None
+    assert th13_port["worst_bucket"] is None
+    assert any(c["code"] == "safety_daily_unavailable" for c in th13_port["data_caveats"])
+    # Unrelated portfolio themes still compute normally from rollups.
+    assert portfolio["TH-04"]["recent_rate"] == pytest.approx(0.1)
