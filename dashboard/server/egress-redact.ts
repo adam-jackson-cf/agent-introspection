@@ -140,10 +140,6 @@ const CLI_LONG_NON_DEST_FLAGS = [
   "header",
   "referer",
   "user-agent",
-  "all-proxy",
-  "https-proxy",
-  "http-proxy",
-  "proxy",
   "noproxy",
   "request",
   "data-raw",
@@ -174,17 +170,35 @@ const CLI_LONG_NON_DEST_FLAGS = [
 ]
   .map(ciPattern)
   .join("|");
+const CLI_FAIL_CLOSED_LONG_FLAGS = [
+  "proxy-user",
+  "resolve",
+  "connect-to",
+  "all-proxy",
+  "https-proxy",
+  "http-proxy",
+  "proxy",
+  "preproxy",
+  "socks5-hostname",
+  "socks5",
+  "socks4a",
+  "socks4",
+  "socks",
+]
+  .map(ciPattern)
+  .join("|");
 const CLI_BASIC_AUTH_STRIP_PREFIX_RE =
   /^.*?(?:^|[\s"'([])(?:(?:\/[^\s"'&;|]*\/)?(?:curl|wget|aria2c|http))(?:\s+|$)/s;
 const CLI_BASIC_AUTH_STRIP_NON_DEST_RE = new RegExp(
-  `(?:^|\\s)(?:(?:-[uHexAXdFoDwbcmTK])(?:[\\s=]+${CLI_ARG_VALUE}|${CLI_ARG_VALUE})|--(?:${CLI_LONG_NON_DEST_FLAGS})(?:[\\s=]+${CLI_ARG_VALUE}))`,
+  `(?:^|\\s)(?:(?:-[uHeAXdFoDwbcmTK])(?:[\\s=]+${CLI_ARG_VALUE}|${CLI_ARG_VALUE})|--(?:${CLI_LONG_NON_DEST_FLAGS})(?:[\\s=]+${CLI_ARG_VALUE}))`,
   "g",
 );
 const CLI_BASIC_AUTH_BOOL_FLAG_RE = /^(?:-[A-Za-z0-9]+|--[A-Za-z0-9-]*)$/;
 const CLI_BASIC_AUTH_LOOPBACK_DEST_RE =
   /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|\?|#|$)/i;
-const CLI_BASIC_AUTH_PROXY_USER_RE =
-  /(?:^|[\s"'])(?:-U|--(?:[pP][rR][oO][xX][yY]-[uU][sS][eE][rR]|[rR][eE][sS][oO][lL][vV][eE]|[cC][oO][nN][nN][eE][cC][tT]-[tT][oO])(?:\s|=|["']|$))/;
+const CLI_BASIC_AUTH_PROXY_USER_RE = new RegExp(
+  `(?:^|[\\s"'])(?:-[Ux]|--(?:${CLI_FAIL_CLOSED_LONG_FLAGS})(?:\\s|=|["']|$))`,
+);
 const CMD_SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||[;&|\n])\s*/;
 
 const PEM_REDACT_RE =

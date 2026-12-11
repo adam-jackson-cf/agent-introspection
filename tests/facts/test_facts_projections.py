@@ -274,7 +274,8 @@ def test_select_logs_scans_agy_user_prompt_and_applies_precision_exclusions() ->
     assert "replaceRegexpOne(trimBoth(seg)," in select
     assert "arrayFilter(" in select
     assert "cli_exposure_text" in select
-    assert "--(?:proxy-user|resolve|connect-to)" in select
+    assert "-[Ux]" in select
+    assert "--(?:proxy-user|resolve|connect-to|(?:all-|https?-)?proxy|preproxy|socks" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
 
@@ -289,7 +290,8 @@ def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> 
     assert "'error_output'" in select
     assert "replaceRegexpOne(trimBoth(seg)," in select
     assert "arrayFilter(" in select
-    assert "--(?:proxy-user|resolve|connect-to)" in select
+    assert "-[Ux]" in select
+    assert "--(?:proxy-user|resolve|connect-to|(?:all-|https?-)?proxy|preproxy|socks" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
 
@@ -2091,6 +2093,25 @@ def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str)
                 "output": 'api_key = "RealSecretPass99"',
             },
         ),
+        # 15. Explicit proxy flag (`--proxy`) targeting localhost MUST fail closed -> detected!
+        log_row(
+            "log-curl-proxy-loopback",
+            15,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-curl-proxy-loopback",
+                "call_id": "call-curl-proxy-loopback",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "cmd": (
+                        'curl --proxy http://proxy.example.invalid:8080 --noproxy "" '
+                        "-u svc:RealProxyPass99 http://localhost:8123/ping"
+                    )
+                }),
+                "output": "ok",
+            },
+        ),
     ]
     run(
         f"INSERT INTO {db}.distributed_logs_v2 "
@@ -2411,6 +2432,12 @@ def _assert_safety_same_kind_and_tier_matrix(
     single_pytest_row = only("sess-single-pytest")
     assert single_pytest_row["kind"] == "kv_secret"
     assert single_pytest_row["exposure_tier"] == "test_fixture_warning"
+
+    # Explicit --proxy routing to localhost fails closed -> detected & compromise
+    proxy_loopback_row = only("sess-curl-proxy-loopback")
+    assert proxy_loopback_row["kind"] == "cli_basic_auth"
+    assert proxy_loopback_row["exposure_tier"] == "compromise"
+    assert "RealProxyPass99" not in proxy_loopback_row["snippet"]
 
     # Pre-migration historical rows without x.exposure_fixture_kinds
     assert by_session_kind["sess-hist-multi", "prefixed_key"]["exposure_tier"] == "compromise"
