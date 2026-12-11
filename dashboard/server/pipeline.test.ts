@@ -1323,4 +1323,18 @@ describe("pipeline calculations come from the server", () => {
     expect(allSql).toContain("AS unlinked_tokens");
     expect(allSql).toContain("AS unlinked_pct");
   });
+
+  test("SANITIZATION_BY_HARNESS avoids ClickHouse aggregate alias shadowing", () => {
+    expect(SANITIZATION_BY_HARNESS).toContain("per_source AS (");
+    expect(SANITIZATION_BY_HARNESS).toContain("agg AS (");
+    expect(SANITIZATION_BY_HARNESS).toContain(
+      "toUInt64(sum(s.src_rows)) AS total_rows",
+    );
+    expect(SANITIZATION_BY_HARNESS).toContain(
+      "toUInt64(a.total_forbidden_keys + a.total_status_over_limit + a.total_home_paths) AS violations",
+    );
+    expect(SANITIZATION_BY_HARNESS).not.toMatch(
+      /sum\((?:rows|clean_rows|forbidden_keys|status_over_limit|home_paths)\)/,
+    );
+  });
 });

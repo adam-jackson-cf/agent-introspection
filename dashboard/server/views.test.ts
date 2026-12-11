@@ -1177,6 +1177,9 @@ describe("AE-19 verdict builders", () => {
     expect(SESSION_QUERIES["head_counts"]).not.toMatch(
       /introspection\.(spans|logs)\b/,
     );
+    expect(VIEW_QUERIES.friction["tasks"]).toContain(
+      "SELECT harness, session_id, task_id, turn_index, project_bucket, bucket_class,",
+    );
   });
 
   test("Wave 2D: safetyQueries supports task-type volume normalization, rule_id attribution, window_mode=active, hygiene=interactive, and scope_totals", () => {
