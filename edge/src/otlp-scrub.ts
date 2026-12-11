@@ -11,6 +11,11 @@
  */
 
 import {
+  classifyExposureTier,
+  commandShape,
+  detectGateBypass,
+} from "../../ingest/src/command-shape";
+import {
   decodeExportLogsRequest,
   decodeExportTracesRequest,
   encodeExportLogsRequest,
@@ -93,6 +98,7 @@ const CMD_FALLBACK_RE = /["']?cmd["']?\s*:\s*["'`]([^"'`]+)/;
 export interface OtlpScrubOptions {
   hostId: string;
   promptExport: boolean;
+  directEnrich?: boolean;
 }
 
 export interface ScrubStats {
@@ -388,6 +394,51 @@ function scrubLogBody(
   }
 }
 
+function parseStringArrayJson(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw || "[]") as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function applyDirectCodexEnrichment(record: ProtoLogRecord): void {
+  const preview = getAttr(record.attributes, "x.command_preview");
+  if (preview) {
+    const shape = commandShape(preview);
+    upsertAttr(record.attributes, "x.command_head", {
+      stringValue: shape.head,
+    });
+    upsertAttr(record.attributes, "x.command_sub", { stringValue: shape.sub });
+    upsertAttr(record.attributes, "x.verification_kinds", {
+      stringValue: JSON.stringify(shape.verification_kinds),
+    });
+    upsertAttr(record.attributes, "x.gate_bypass", {
+      stringValue: String(detectGateBypass(preview, shape.head)),
+    });
+    upsertAttr(record.attributes, "x.gate_run", {
+      doubleValue: shape.gate_run,
+    });
+    upsertAttr(record.attributes, "x.segments", {
+      doubleValue: shape.segments,
+    });
+  }
+  if (getAttr(record.attributes, "x.exposure_kinds")) {
+    const tier = classifyExposureTier({
+      targets: parseStringArrayJson(getAttr(record.attributes, "x.targets")),
+      snippet: getAttr(record.attributes, "x.exposure_snippet"),
+      commandHead: getAttr(record.attributes, "x.command_head"),
+    });
+    upsertAttr(record.attributes, "x.exposure_tier", { stringValue: tier });
+  }
+  record.attributes = record.attributes.filter(
+    (kv) => kv.key !== "x.command_preview",
+  );
+}
+
 function scrubLogRecord(
   record: ProtoLogRecord,
   options: OtlpScrubOptions,
@@ -425,6 +476,9 @@ function scrubLogRecord(
     })
   ) {
     stats.exposuresTagged += 1;
+  }
+  if (options.directEnrich && eventName === "codex.tool_result") {
+    applyDirectCodexEnrichment(record);
   }
 
   record.attributes = scrubAttributes(

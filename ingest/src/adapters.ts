@@ -749,7 +749,10 @@ export function normalizeClaudeApiLog(
   input: CodexLogInput,
   ctx: AdapterContext,
 ): AdapterResult {
-  if (input.eventName !== "claude_code.api_request") {
+  if (
+    input.eventName !== "api_request" &&
+    input.eventName !== "claude_code.api_request"
+  ) {
     return { events: [], driftWarnings: [] };
   }
   const a = input.attrs;

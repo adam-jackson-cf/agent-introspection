@@ -189,11 +189,12 @@ describe("edge proxy fail-closed & offline resilience", () => {
     }
   });
 
-  test("automatically replays offline-spooled events once upstream recovers", async () => {
+  test("automatically replays offline-spooled events once upstream recovers and enriches direct_otlp codex logs", async () => {
     const dir = makeTempDir();
     let online = false;
     const delivered: Buffer[] = [];
     const cfg = makeConfig(dir, {
+      mode: "direct_otlp",
       httpTimeoutMs: 500,
       otlpProxy: {
         enabled: true,
@@ -214,9 +215,42 @@ describe("edge proxy fail-closed & offline resilience", () => {
       },
     });
     try {
+      const codexPayload = JSON.stringify({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "codex_exec" } },
+              ],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.tool_result" },
+                      },
+                      {
+                        key: "arguments",
+                        value: {
+                          stringValue: JSON.stringify({
+                            cmd: "uv run pytest -q && git commit --no-verify -m x",
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
       const resp = await httpPost({
         url: `${proxy.url}/v1/logs`,
-        body: Buffer.from('{"resourceLogs":[]}', "utf8"),
+        body: Buffer.from(codexPayload, "utf8"),
         contentType: "application/json",
         timeoutMs: 2000,
       });
@@ -228,6 +262,10 @@ describe("edge proxy fail-closed & offline resilience", () => {
       expect(getSpoolSummary(dir).pending).toBe(0);
       expect(delivered.length).toBe(1);
       expect(proxy.counters.replayedFromSpool).toBe(1);
+      const replayedText = delivered[0]!.toString("utf8");
+      expect(replayedText).toContain("x.command_head");
+      expect(replayedText).toContain("x.gate_bypass");
+      expect(replayedText).not.toContain("x.command_preview");
     } finally {
       await proxy.close();
     }
