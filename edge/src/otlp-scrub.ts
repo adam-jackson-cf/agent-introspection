@@ -117,17 +117,72 @@ function isPromptKey(key: string): boolean {
   return PROMPT_KEYS.has(key) || GEN_AI_PROMPT_INDEXED_RE.test(key);
 }
 
-const CRED_ATTR_KEYS = new Set([
-  "access",
-  "refresh",
-  "access_token",
-  "refresh_token",
-  "id_token",
-  "authorization",
-  "api_key",
+const SECRET_KEY_SEGMENTS = new Set([
   "secret",
   "password",
+  "passwd",
+  "passphrase",
+  "credential",
+  "credentials",
+  "authorization",
+  "apikey",
+  "accesstoken",
+  "refreshtoken",
+  "idtoken",
+  "authtoken",
+  "clientsecret",
+  "privatekey",
+  "cookie",
+  "setcookie",
+  "bearer",
+  "jwt",
 ]);
+
+const SECRET_KEY_PREFIXES = new Set([
+  "api",
+  "private",
+  "signing",
+  "access",
+  "secret",
+  "encryption",
+  "session",
+  "client",
+]);
+
+const SAFE_TOKEN_METRIC_SEGMENTS = new Set([
+  "count",
+  "usage",
+  "limit",
+  "budget",
+  "rate",
+  "window",
+  "size",
+  "cost",
+  "price",
+]);
+
+function splitKeySegments(key: string): string[] {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+export function isCredentialKey(key: string): boolean {
+  const segs = splitKeySegments(key);
+  for (let i = 0; i < segs.length; i += 1) {
+    const seg = segs[i]!;
+    if (SECRET_KEY_SEGMENTS.has(seg)) return true;
+    if (seg === "key" && i > 0 && SECRET_KEY_PREFIXES.has(segs[i - 1]!)) {
+      return true;
+    }
+  }
+  if (segs.includes("token")) {
+    return !segs.some((s) => SAFE_TOKEN_METRIC_SEGMENTS.has(s));
+  }
+  return false;
+}
 
 const EXIT_CODE_RE = /Process exited with code (-?\d+)/;
 const EXIT_CODE_HEAD_RE = /^Exit code: (-?\d+)/m;
@@ -155,9 +210,7 @@ function isStrippedKey(key: string, promptExport: boolean): boolean {
   }
   if (!promptExport && isPromptKey(key)) return true;
   if (key.endsWith(".tool.call.intent")) return true;
-  const lower = key.toLowerCase();
-  if (lower.endsWith("_token") && lower !== "input_token_count") return true;
-  return false;
+  return isCredentialKey(key);
 }
 
 function anyToString(val: ProtoAnyValue | undefined): string {
@@ -341,7 +394,7 @@ function tagLogExposures(
   ]
     .filter(Boolean)
     .join("\n");
-  const hasCredAttr = attrs.some((kv) => CRED_ATTR_KEYS.has(kv.key));
+  const hasCredAttr = attrs.some((kv) => isCredentialKey(kv.key));
   const kinds = detectExposureKinds(combined);
   if (hasCredAttr && !kinds.includes("cred_attr")) kinds.push("cred_attr");
   if (kinds.length === 0) return false;

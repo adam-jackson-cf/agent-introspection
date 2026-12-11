@@ -3299,4 +3299,264 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("strips opaque credential keys from hook envelopes and normalizes Claude tool_result without duplicate failures", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, { mode: "ingest" });
+    const opaqueHookCred = "opaque-hook-secret-value-445566";
+    writeSpoolItem(cfg, "hook_event", {
+      schema: "agent_introspection.hook_event.v1",
+      event_id: "claude-call-ok",
+      producer: "claude-code",
+      session_id: "cl-tool-sess",
+      event_type: "tool_call",
+      occurred_at: "2026-12-11T17:30:00Z",
+      attrs: {
+        tool_use_id: "cl-tu-ok",
+        tool_name: "Bash",
+        workdir: "/repo/claude",
+        apiKey: opaqueHookCred,
+        nested: { client_secret: opaqueHookCred, token: opaqueHookCred },
+      },
+    });
+    writeSpoolItem(cfg, "hook_event", {
+      schema: "agent_introspection.hook_event.v1",
+      event_id: "claude-fail-hook",
+      producer: "claude-code",
+      session_id: "cl-tool-sess",
+      event_type: "tool_failure",
+      occurred_at: "2026-12-11T17:30:01Z",
+      attrs: {
+        tool_use_id: "cl-tu-fail",
+        tool_name: "Bash",
+        failure_signature: "exit status 2",
+        exit_code: 2,
+      },
+    });
+    try {
+      await flushSpool(cfg);
+      const claudeResp = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "claude-code" },
+                    },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    logRecords: [
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "claude_code.tool_result" },
+                          },
+                          {
+                            key: "session.id",
+                            value: { stringValue: "cl-tool-sess" },
+                          },
+                          {
+                            key: "tool_use_id",
+                            value: { stringValue: "cl-tu-ok" },
+                          },
+                          { key: "tool_name", value: { stringValue: "Bash" } },
+                          { key: "success", value: { stringValue: "true" } },
+                          { key: "duration_ms", value: { intValue: "85" } },
+                        ],
+                      },
+                      {
+                        attributes: [
+                          {
+                            key: "event.name",
+                            value: { stringValue: "claude_code.tool_result" },
+                          },
+                          {
+                            key: "session.id",
+                            value: { stringValue: "cl-tool-sess" },
+                          },
+                          {
+                            key: "tool_use_id",
+                            value: { stringValue: "cl-tu-fail" },
+                          },
+                          { key: "tool_name", value: { stringValue: "Bash" } },
+                          { key: "success", value: { stringValue: "false" } },
+                          { key: "duration_ms", value: { intValue: "20" } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(claudeResp.status).toBe(200);
+      const wire = signoz.captured
+        .map((r) =>
+          (r.body[0] === 0x1f && r.body[1] === 0x8b
+            ? gunzipSync(r.body)
+            : r.body
+          ).toString("utf8"),
+        )
+        .join("\n");
+      expect(wire).not.toContain(opaqueHookCred);
+
+      const toolResults = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "tool_result",
+      );
+      const claudeOk = toolResults.filter((r) => r["call_id"] === "cl-tu-ok");
+      const claudeFail = toolResults.filter(
+        (r) => r["call_id"] === "cl-tu-fail",
+      );
+      expect(claudeOk.length).toBe(1);
+      expect(claudeOk[0]?.["outcome"]).toBe("succeeded");
+      expect(claudeOk[0]?.["duration_ms"]).toBe(85);
+      expect(claudeOk[0]?.["workdir"]).toBe("/repo/claude");
+      expect(claudeFail.length).toBe(1);
+      expect(claudeFail[0]?.["outcome"]).toBe("failed");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("normalizes successful OMP execute_tool spans with hook correlation without duplicate failures", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, { mode: "ingest" });
+    writeSpoolItem(cfg, "hook_event", {
+      schema: "agent_introspection.hook_event.v1",
+      event_id: "omp-call-ok",
+      producer: "omp",
+      session_id: "omp-tool-sess",
+      event_type: "tool_call",
+      occurred_at: "2026-12-11T17:30:02Z",
+      attrs: {
+        tool_use_id: "omp-tu-ok",
+        tool_name: "bash",
+        workdir: "/repo/omp",
+      },
+    });
+    writeSpoolItem(cfg, "hook_event", {
+      schema: "agent_introspection.hook_event.v1",
+      event_id: "omp-fail-hook",
+      producer: "omp",
+      session_id: "omp-tool-sess",
+      event_type: "tool_failure",
+      occurred_at: "2026-12-11T17:30:03Z",
+      attrs: {
+        tool_use_id: "omp-tu-fail",
+        tool_name: "bash",
+        failure_signature: "command failed",
+        exit_code: 1,
+      },
+    });
+    try {
+      await flushSpool(cfg);
+      const ompResp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    { key: "service.name", value: { stringValue: "oh-my-pi" } },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        traceId: "12345678123456781234567812345678",
+                        spanId: "1234567812345678",
+                        name: "execute_tool bash",
+                        startTimeUnixNano: "1797007200000000000",
+                        endTimeUnixNano: "1797007200350000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.tool.call.id",
+                            value: { stringValue: "omp-tu-ok" },
+                          },
+                          {
+                            key: "gen_ai.tool.name",
+                            value: { stringValue: "bash" },
+                          },
+                        ],
+                      },
+                      {
+                        traceId: "12345678123456781234567812345678",
+                        spanId: "8765432187654321",
+                        name: "execute_tool bash",
+                        startTimeUnixNano: "1797007201000000000",
+                        endTimeUnixNano: "1797007201100000000",
+                        status: { code: 2, message: "failed" },
+                        attributes: [
+                          {
+                            key: "gen_ai.tool.call.id",
+                            value: { stringValue: "omp-tu-fail" },
+                          },
+                          {
+                            key: "gen_ai.tool.name",
+                            value: { stringValue: "bash" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(ompResp.status).toBe(200);
+      const toolResults = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "tool_result",
+      );
+      const ompOk = toolResults.filter((r) => r["call_id"] === "omp-tu-ok");
+      const ompFail = toolResults.filter((r) => r["call_id"] === "omp-tu-fail");
+      expect(ompOk.length).toBe(1);
+      expect(ompOk[0]?.["outcome"]).toBe("succeeded");
+      expect(ompOk[0]?.["duration_ms"]).toBe(350);
+      expect(ompOk[0]?.["session_id"]).toBe("omp-tool-sess");
+      expect(ompOk[0]?.["workdir"]).toBe("/repo/omp");
+      expect(ompFail.length).toBe(1);
+      expect(ompFail[0]?.["outcome"]).toBe("failed");
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });

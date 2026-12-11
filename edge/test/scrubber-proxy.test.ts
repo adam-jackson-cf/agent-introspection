@@ -1208,4 +1208,110 @@ describe("edge security & scrubbing", () => {
     );
     expect(protoOut.body.toString("utf8")).not.toContain(privateDoc);
   });
+
+  test("strips opaque credential keys (token, client_secret, apiKey, nested) in JSON and Protobuf while keeping token metrics", () => {
+    const opaque1 = "opaque-cred-alpha-99887766";
+    const opaque2 = "opaque-cred-bravo-55443322";
+    const opaque3 = "opaque-cred-charlie-11223344";
+    const opaqueNested = "opaque-cred-nested-77665544";
+    const jsonOut = scrubOtlpLogsJson(
+      Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        { key: "token", value: { stringValue: opaque1 } },
+                        {
+                          key: "client_secret",
+                          value: { stringValue: opaque2 },
+                        },
+                        { key: "apiKey", value: { stringValue: opaque3 } },
+                        {
+                          key: "nested_meta",
+                          value: {
+                            kvlistValue: {
+                              values: [
+                                {
+                                  key: "authToken",
+                                  value: { stringValue: opaqueNested },
+                                },
+                                {
+                                  key: "safe_tag",
+                                  value: { stringValue: "keep-me" },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                        { key: "input_tokens", value: { intValue: "420" } },
+                        {
+                          key: "input_token_count",
+                          value: { intValue: "420" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      ),
+      { hostId: "h-cred1", promptExport: false },
+    );
+    const jsonText = jsonOut.body.toString("utf8");
+    expect(jsonText).not.toContain(opaque1);
+    expect(jsonText).not.toContain(opaque2);
+    expect(jsonText).not.toContain(opaque3);
+    expect(jsonText).not.toContain(opaqueNested);
+    expect(jsonText).toContain("keep-me");
+    expect(jsonText).toContain("input_tokens");
+    expect(jsonText).toContain("input_token_count");
+
+    const protoOut = scrubOtlpLogsProtobuf(
+      encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      { key: "token", value: { stringValue: opaque1 } },
+                      {
+                        key: "client_secret",
+                        value: { stringValue: opaque2 },
+                      },
+                      { key: "apiKey", value: { stringValue: opaque3 } },
+                      {
+                        key: "http.request.header.x-api-key",
+                        value: { stringValue: opaqueNested },
+                      },
+                      { key: "input_tokens", value: { intValue: "420" } },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      }),
+      { hostId: "h-cred2", promptExport: false },
+    );
+    const protoText = protoOut.body.toString("utf8");
+    expect(protoText).not.toContain(opaque1);
+    expect(protoText).not.toContain(opaque2);
+    expect(protoText).not.toContain(opaque3);
+    expect(protoText).not.toContain(opaqueNested);
+    expect(protoText).toContain("input_tokens");
+  });
 });

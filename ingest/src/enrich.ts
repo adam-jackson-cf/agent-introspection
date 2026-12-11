@@ -29,6 +29,7 @@ import {
   type ProtoSpan,
 } from "../../edge/src/otlp-proto";
 import {
+  isCredentialKey,
   scrubOtlpLogsJson,
   scrubOtlpLogsProtobuf,
   scrubOtlpMetricsJson,
@@ -43,7 +44,9 @@ import {
   claudeHookAdapter,
   codexOtlpAdapter,
   normalizeClaudeApiLog,
+  normalizeClaudeToolResultLog,
   normalizeNativeModelSpan,
+  normalizeNativeToolSpan,
   normalizeNativeTurnSpan,
   ompHookAdapter,
   type HookEventInput,
@@ -168,12 +171,50 @@ const UNREDACTED_HASH_KEYS = new Set([
 function isStrippedHookAttrKey(key: string, promptExport: boolean): boolean {
   if (STRIPPED_HOOK_ATTR_KEYS.has(key)) return true;
   if (!promptExport && HOOK_PROMPT_KEYS.has(key)) return true;
-  const lower = key.toLowerCase();
-  return (
-    lower.endsWith("_token") &&
-    !lower.endsWith("_tokens") &&
-    lower !== "input_token_count"
-  );
+  return isCredentialKey(key);
+}
+
+interface HookToolCorrelation {
+  sessionId: string;
+  workdir: string;
+  toolName: string;
+}
+
+const MAX_TOOL_CORRELATIONS = 2000;
+const toolCallCorrelations = new Map<string, HookToolCorrelation>();
+
+function rememberToolCallCorrelation(events: CanonicalEvent[]): void {
+  for (const ev of events) {
+    if (ev.event_type !== "tool_call" || !ev.call_id) continue;
+    const key = `${ev.harness}\0${ev.call_id}`;
+    toolCallCorrelations.delete(key);
+    toolCallCorrelations.set(key, {
+      sessionId: ev.session_id,
+      workdir: ev.workdir,
+      toolName: ev.tool_name,
+    });
+    if (toolCallCorrelations.size > MAX_TOOL_CORRELATIONS) {
+      const oldest = toolCallCorrelations.keys().next().value;
+      if (oldest !== undefined) toolCallCorrelations.delete(oldest);
+    }
+  }
+}
+
+function correlateNativeToolResults(
+  events: CanonicalEvent[],
+): CanonicalEvent[] {
+  return events.map((ev) => {
+    if (ev.event_type !== "tool_result" || !ev.call_id) return ev;
+    const hit = toolCallCorrelations.get(`${ev.harness}\0${ev.call_id}`);
+    if (!hit) return ev;
+    return {
+      ...ev,
+      session_id: ev.session_id || hit.sessionId,
+      root_session_id: ev.root_session_id || hit.sessionId,
+      workdir: ev.workdir || hit.workdir,
+      tool_name: ev.tool_name || hit.toolName,
+    };
+  });
 }
 
 function sanitizeHookAttrValue(
@@ -256,6 +297,7 @@ function enrichHookRecord(
     ...ev,
     event_id: computeCanonicalEventId(ev, sourceEventId),
   }));
+  rememberToolCallCorrelation(stamped);
   return { enriched, canonical: stamped, driftWarnings: res.driftWarnings };
 }
 
@@ -889,6 +931,16 @@ function enrichHookOtlpBody(
   return { canonical, driftWarnings };
 }
 
+function isClaudeToolResultEvent(
+  eventName: string,
+  canonicalSvc: string,
+): boolean {
+  return (
+    eventName === "claude_code.tool_result" ||
+    (canonicalSvc === "claude-code" && eventName === "tool_result")
+  );
+}
+
 function enrichCodexProtoLog(params: {
   lr: ProtoLogRecord;
   serviceName: string;
@@ -923,6 +975,13 @@ function enrichCodexProtoLog(params: {
   if (isClaudeApiEvent(eventName, canonicalSvc)) {
     const res = normalizeClaudeApiLog(input, ctx);
     return { canonical: res.events, driftWarnings: res.driftWarnings };
+  }
+  if (isClaudeToolResultEvent(eventName, canonicalSvc)) {
+    const res = normalizeClaudeToolResultLog(input, ctx);
+    return {
+      canonical: correlateNativeToolResults(res.events),
+      driftWarnings: res.driftWarnings,
+    };
   }
   return { canonical: [], driftWarnings: [] };
 }
@@ -1162,6 +1221,13 @@ function normalizeSpanByService(params: {
   const turnRes = normalizeNativeTurnSpan(nativeInput, ctx);
   if (turnRes.events.length > 0) {
     return { canonical: turnRes.events, drift: turnRes.driftWarnings };
+  }
+  const toolRes = normalizeNativeToolSpan(nativeInput, ctx);
+  if (toolRes.events.length > 0) {
+    return {
+      canonical: correlateNativeToolResults(toolRes.events),
+      drift: toolRes.driftWarnings,
+    };
   }
   const res = normalizeNativeModelSpan(nativeInput, ctx);
   return { canonical: res.events, drift: res.driftWarnings };
