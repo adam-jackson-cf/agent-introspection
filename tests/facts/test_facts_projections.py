@@ -536,7 +536,7 @@ def test_codex_commands_come_from_cmd_or_nested_exec_code_and_bypass_scans_all_a
 def test_gate_bypass_matches_leading_environment_assignments(args: str, bypass: bool) -> None:
     select = facts.render_select("select_logs.sql", "1")
     match = re.search(
-        r"'x\.gate_bypass',\s*toString\(\s*if\(.*?,\s*0,\s*match\(.*?,\s*'(\([^']+)'\)",
+        r"'x\.gate_bypass',\s*toString\(\s*if\(.*?AND match\(seg,\s*'(\([^']+)'\)",
         select,
         flags=re.DOTALL,
     )

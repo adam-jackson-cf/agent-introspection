@@ -3728,16 +3728,22 @@ FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {se
 GROUP BY signal ORDER BY n DESC, signal`,
   signals: `${SESSION_SIGNALS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
 ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
-  safety: `SELECT toString(ts) AS at, event_family, kind, surface,
-    toString(tool_name) AS tool_name,
-    if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
-    detail,
-    toString(snippet) AS snippet,
-    targets
-FROM ${SAFETY_EVENTS_TABLE}
-WHERE harness = {harness:String} AND session_id = {session:String}
-ORDER BY ts ASC
-LIMIT 200`,
+  safety: `WITH ranked AS (
+    SELECT toString(ts) AS at, event_family, kind, surface,
+        toString(tool_name) AS tool_name,
+        if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
+        detail,
+        toString(snippet) AS snippet,
+        targets,
+        row_number() OVER (PARTITION BY event_family ORDER BY ts ASC) AS rn
+    FROM ${SAFETY_EVENTS_TABLE}
+    WHERE harness = {harness:String} AND session_id = {session:String}
+)
+SELECT at, event_family, kind, surface, tool_name, command_head, detail, snippet, targets
+FROM ranked
+WHERE rn <= 100
+ORDER BY at ASC
+LIMIT 400`,
   head_counts: `SELECT
     (SELECT count() FROM ${TASK_DIAGNOSTICS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS tasks,
     (SELECT count() FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}) AS calls,

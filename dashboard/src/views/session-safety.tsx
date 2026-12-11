@@ -207,6 +207,16 @@ export function SessionSafetyTab({
             ))}
           </div>
         </div>
+        {!selectedTurnLabel && totalSafety > safetyRows.length && (
+          <div className="ses-turn-scope-banner" role="note">
+            <span>
+              Showing {fmtCount(safetyRows.length)} of {fmtCount(totalSafety)}{" "}
+              session safety events (balanced up to 100 per family). Use{" "}
+              <code>agent-introspection diagnose session</code> for the full
+              history.
+            </span>
+          </div>
+        )}
         {selectedTurnLabel && (
           <div className="ses-turn-scope-banner">
             <span>

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ViewContext, type ViewContextValue } from "../components";
 import type { Filters, Registry, Row, SessionResponse } from "../contracts";
-import { VIEW_QUERIES } from "../../server/views";
+import { SESSION_QUERIES, VIEW_QUERIES } from "../../server/views";
 import { THEME_COPY } from "./overview-helpers";
 import { Safety, type SafetyTab } from "./Safety";
 import { Session } from "./Session";
@@ -417,5 +417,50 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain("Session safety events");
     expect(html).toContain("Prefixed API key");
     expect(html).toContain("Policy refusal");
+    expect(html).not.toContain("balanced up to 100 per family");
+  });
+
+  test("SESSION_QUERIES.safety balances per family and Session discloses truncation when capped", () => {
+    expect(SESSION_QUERIES["safety"]).toContain(
+      "PARTITION BY event_family ORDER BY ts ASC",
+    );
+    expect(SESSION_QUERIES["safety"]).toContain("WHERE rn <= 100");
+    const response: SessionResponse = {
+      harness: "codex_exec",
+      session: "sess-safety-capped",
+      queriedAt: "2026-12-10T12:00:00Z",
+      source: "snapshot",
+      diagnosticsHorizonDays: 90,
+      data: {
+        tasks: [],
+        usage: [],
+        calls: [],
+        signals: [],
+        model_calls: [],
+        call_outcomes: [],
+        signal_types: [],
+        head_counts: [
+          { tasks: 0, calls: 0, failed: 0, signals: 0, safety_events: 250 },
+        ],
+        safety: [
+          {
+            at: "2026-12-09 14:22:00",
+            event_family: "secret_exposure",
+            kind: "prefixed_key",
+            surface: "tool_output",
+            tool_name: "exec_command",
+            command_head: "curl",
+            detail: "prefixed_key",
+          },
+        ],
+      },
+    };
+    const html = renderToStaticMarkup(
+      <ViewContext.Provider value={CTX}>
+        <Session response={response} initialTab="safety" />
+      </ViewContext.Provider>,
+    );
+    expect(html).toContain("Showing 1 of 250");
+    expect(html).toContain("balanced up to 100 per family");
   });
 });

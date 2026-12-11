@@ -78,6 +78,14 @@ def test_targets_from_edit_write_path_patch_and_command_arguments() -> None:
     assert tool_call("apply_patch", {"input": patch})["targets"] == ["src/b.ts", "~/c.md"]
     command = "cat '/Users/me/x.txt' src/lib 1.2 -v README.md, plain"
     assert tool_call("Bash", {"command": command})["targets"] == ["~/x.txt", "src/lib", "README.md"]
+    sensitive_cmd = "cat .env .env.production .npmrc id_rsa server.pem"
+    assert tool_call("Bash", {"command": sensitive_cmd})["targets"] == [
+        ".env",
+        ".env.production",
+        ".npmrc",
+        "id_rsa",
+        "server.pem",
+    ]
 
 
 def test_targets_are_distinct_and_capped() -> None:
@@ -99,6 +107,9 @@ def test_targets_are_distinct_and_capped() -> None:
         ("grep -n '--no-verify' src/hooks.py", 0),
         ("cat hooks.py | sed 's/--no-verify//'", 0),
         ("bun test --no-verify", 0),
+        ("pytest && git commit --no-verify -m fix", 1),
+        ("uv run pytest && HUSKY=0 git push", 1),
+        ("grep --no-verify hooks.py; cat .env", 0),
     ],
 )
 def test_gate_bypass_variants(command: str, bypass: int) -> None:
