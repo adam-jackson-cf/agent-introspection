@@ -2580,11 +2580,13 @@ WITH
                 le.snippet,
                 tuple(
                     toUInt8(le.snippet != ''),
-                    toUInt8(NOT match(le.snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)')),
+                    toUInt8(le.raw_fixture_match = 0),
+                    toUInt8(NOT match(le.snippet, {exposure_fixture_marker_pattern})),
                     le.rank_weight
                 )
             ) AS snippet,
-            argMax(le.targets, tuple(toUInt8(notEmpty(le.targets)), le.rank_weight)) AS targets
+            argMax(le.targets, tuple(toUInt8(notEmpty(le.targets)), le.rank_weight)) AS targets,
+            min(le.raw_fixture_match) AS is_fixture_match
         FROM (
             SELECT
                 ts,
@@ -2602,6 +2604,11 @@ WITH
                 snippet,
                 targets,
                 kind,
+                if(
+                    fixture_kinds_raw != '',
+                    toUInt8(has(JSONExtract(fixture_kinds_raw, 'Array(String)'), kind)),
+                    toUInt8(kinds_count = 1 AND match(snippet, {exposure_fixture_marker_pattern}))
+                ) AS raw_fixture_match,
                 countIf(
                     event_name = 'codex.tool_result'
                     AND call_id = ''
@@ -2632,6 +2639,8 @@ WITH
                     attrs_string['x.command_sub'] AS command_sub,
                     toString(event_name) AS detail,
                     attrs_string['x.exposure_snippet'] AS snippet,
+                    attrs_string['x.exposure_fixture_kinds'] AS fixture_kinds_raw,
+                    length(JSONExtractArrayRaw(attrs_string['x.exposure_kinds'])) AS kinds_count,
                     if(
                         attrs_string['x.targets'] != '',
                         JSONExtract(attrs_string['x.targets'], 'Array(String)'),
@@ -2654,52 +2663,76 @@ WITH
     ),
     span_exposures AS (
         SELECT
-            min(toDateTime64(ts, 3, 'UTC')) AS ts,
-            toLowCardinality(toString(harness)) AS harness,
-            session_id,
-            toLowCardinality(if(kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
-            toLowCardinality(kind) AS kind,
-            toLowCardinality(any(surface)) AS surface,
-            toLowCardinality(any(tool_name)) AS tool_name,
-            toLowCardinality(any(command_head)) AS command_head,
-            toLowCardinality(any(command_sub)) AS command_sub,
-            toLowCardinality(any(detail)) AS detail,
+            min(toDateTime64(se.ts, 3, 'UTC')) AS ts,
+            toLowCardinality(toString(se.harness)) AS harness,
+            se.session_id AS session_id,
+            toLowCardinality(if(se.kind = 'email', 'pii_exposure', 'secret_exposure')) AS event_family,
+            toLowCardinality(se.kind) AS kind,
+            toLowCardinality(any(se.surface)) AS surface,
+            toLowCardinality(any(se.tool_name)) AS tool_name,
+            toLowCardinality(any(se.command_head)) AS command_head,
+            toLowCardinality(any(se.command_sub)) AS command_sub,
+            toLowCardinality(any(se.detail)) AS detail,
             argMax(
-                snippet,
+                se.snippet,
                 tuple(
-                    toUInt8(snippet != ''),
-                    toUInt8(NOT match(snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)'))
+                    toUInt8(se.snippet != ''),
+                    toUInt8(se.raw_fixture_match = 0),
+                    toUInt8(NOT match(se.snippet, {exposure_fixture_marker_pattern}))
                 )
             ) AS snippet,
-            argMax(targets, toUInt8(notEmpty(targets))) AS targets
+            argMax(se.targets, toUInt8(notEmpty(se.targets))) AS targets,
+            min(se.raw_fixture_match) AS is_fixture_match
         FROM (
             SELECT
                 ts,
                 harness,
                 span_id,
-                coalesce(
-                    nullIf(attrs_string['gen_ai.conversation.id'], ''),
-                    nullIf(attrs_string['session.id'], ''),
-                    attrs_string['conversation.id']
-                ) AS session_id,
-                if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'error_output') AS surface,
-                attrs_string['gen_ai.tool.name'] AS tool_name,
-                attrs_string['agy.command.head'] AS command_head,
-                attrs_string['agy.command.sub'] AS command_sub,
-                name AS detail,
-                attrs_string['x.exposure_snippet'] AS snippet,
+                session_id,
+                surface,
+                tool_name,
+                command_head,
+                command_sub,
+                detail,
+                snippet,
+                targets,
+                kind,
                 if(
-                    attrs_string['agy.tool.targets'] != '',
-                    JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)'),
-                    CAST([], 'Array(String)')
-                ) AS targets,
-                trimBoth(raw_kind, '"') AS kind
-            FROM introspection.spans FINAL
-            ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
-            WHERE attrs_string['x.exposure_kinds'] != ''
-        )
-        WHERE kind != ''
-        GROUP BY harness, session_id, span_id, kind
+                    fixture_kinds_raw != '',
+                    toUInt8(has(JSONExtract(fixture_kinds_raw, 'Array(String)'), kind)),
+                    toUInt8(kinds_count = 1 AND match(snippet, {exposure_fixture_marker_pattern}))
+                ) AS raw_fixture_match
+            FROM (
+                SELECT
+                    ts,
+                    harness,
+                    span_id,
+                    coalesce(
+                        nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                        nullIf(attrs_string['session.id'], ''),
+                        attrs_string['conversation.id']
+                    ) AS session_id,
+                    if(attrs_string['x.exposure_surface'] != '', attrs_string['x.exposure_surface'], 'error_output') AS surface,
+                    attrs_string['gen_ai.tool.name'] AS tool_name,
+                    attrs_string['agy.command.head'] AS command_head,
+                    attrs_string['agy.command.sub'] AS command_sub,
+                    name AS detail,
+                    attrs_string['x.exposure_snippet'] AS snippet,
+                    attrs_string['x.exposure_fixture_kinds'] AS fixture_kinds_raw,
+                    length(JSONExtractArrayRaw(attrs_string['x.exposure_kinds'])) AS kinds_count,
+                    if(
+                        attrs_string['agy.tool.targets'] != '',
+                        JSONExtract(attrs_string['agy.tool.targets'], 'Array(String)'),
+                        CAST([], 'Array(String)')
+                    ) AS targets,
+                    trimBoth(raw_kind, '"') AS kind
+                FROM introspection.spans FINAL
+                ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
+                WHERE attrs_string['x.exposure_kinds'] != ''
+            )
+            WHERE kind != ''
+        ) AS se
+        GROUP BY se.harness, se.session_id, se.span_id, se.kind
     ),
     hook_exposures AS (
         SELECT
@@ -2718,7 +2751,15 @@ WITH
                 attrs_string['targets'] != '',
                 JSONExtract(attrs_string['targets'], 'Array(String)'),
                 CAST([], 'Array(String)')
-            ) AS targets
+            ) AS targets,
+            if(
+                attrs_string['exposure_fixture_kinds'] != '',
+                toUInt8(has(JSONExtract(attrs_string['exposure_fixture_kinds'], 'Array(String)'), kind)),
+                toUInt8(
+                    kinds_count = 1
+                    AND match(attrs_string['exposure_snippet'], {exposure_fixture_marker_pattern})
+                )
+            ) AS is_fixture_match
         FROM (
             SELECT
                 occurred_at,
@@ -2726,6 +2767,7 @@ WITH
                 session_id,
                 event_type,
                 attrs_string,
+                length(JSONExtractArrayRaw(attrs_string['exposure_kinds'])) AS kinds_count,
                 trimBoth(raw_kind, '"') AS kind
             FROM introspection.hook_events FINAL
             ARRAY JOIN JSONExtractArrayRaw(attrs_string['exposure_kinds']) AS raw_kind
@@ -2752,7 +2794,8 @@ WITH
             toLowCardinality('') AS command_sub,
             toLowCardinality(if(u.source != '', toString(u.source), toString(u.detail))) AS detail,
             '' AS snippet,
-            CAST([], 'Array(String)') AS targets
+            CAST([], 'Array(String)') AS targets,
+            toUInt8(0) AS is_fixture_match
         FROM introspection.user_signals AS u
         WHERE (
             u.signal = 'tool_decision'
@@ -2776,6 +2819,7 @@ WITH
             toLowCardinality(toString(action_kind)) AS detail,
             '' AS snippet,
             targets AS targets,
+            toUInt8(0) AS is_fixture_match,
             toLowCardinality(toString(project_bucket)) AS tc_project_bucket,
             toLowCardinality(toString(bucket_class)) AS tc_bucket_class
         FROM introspection.tool_calls
@@ -2795,6 +2839,7 @@ WITH
             toLowCardinality(argMax(toString(sta.action_kind), sta.rank_weight)) AS detail,
             '' AS snippet,
             argMax(sta.targets, tuple(toUInt8(notEmpty(sta.targets)), sta.rank_weight)) AS targets,
+            toUInt8(0) AS is_fixture_match,
             toLowCardinality(argMax(toString(sta.project_bucket), sta.rank_weight)) AS tc_project_bucket,
             toLowCardinality(argMax(toString(sta.bucket_class), sta.rank_weight)) AS tc_bucket_class
         FROM (
@@ -2934,6 +2979,7 @@ WITH
             e.detail AS detail,
             e.snippet AS snippet,
             e.targets AS targets,
+            e.is_fixture_match AS is_fixture_match,
             toLowCardinality(multiIf(
                 e.tc_project_bucket != '' AND e.tc_project_bucket != 'unattributed', toString(e.tc_project_bucket),
                 sb.project_bucket != '', toString(sb.project_bucket),
@@ -2988,7 +3034,7 @@ SELECT
                     notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
                     OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
                     OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
-                    OR match(snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)')
+                    OR is_fixture_match = 1
                 )
             )
         ),

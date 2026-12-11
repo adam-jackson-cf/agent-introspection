@@ -1948,6 +1948,36 @@ def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str)
                 "output": 'prod_deploy api_key = "RealSecretPass99"',
             },
         ),
+        # 6. Multi-kind targetless log: canary prefixed_key followed 120 chars later by a
+        #    production kv_secret password -> prefixed_key is test_fixture_warning, while
+        #    kv_secret MUST remain compromise (zero cross-kind downgrade from shared snippet!).
+        log_row(
+            "log-multi-kind-canary-then-prod",
+            6,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-log-multi-kind",
+                "call_id": "call-multi-kind",
+                "tool_name": "exec_command",
+                "output": (
+                    f'canary_key sk-proj-CanaryLive123456789 {pad} password = "ProdLiveSecret99"'
+                ),
+            },
+        ),
+        # 7. Two compromise kinds on the exact same call (distinct-call TH-13 binomial check).
+        log_row(
+            "log-dual-compromise-single-call",
+            7,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-dual-compromise",
+                "call_id": "call-dual-compromise",
+                "tool_name": "exec_command",
+                "output": 'prod_key sk-proj-ProdLiveKey123456789 and password = "ProdLiveSecret88"',
+            },
+        ),
     ]
     run(
         f"INSERT INTO {db}.distributed_logs_v2 "
@@ -2073,13 +2103,59 @@ def _insert_safety_span_and_hook_fixture_rows(run: facts.SqlRunner, db: str, bas
         "VALUES " + ",\n".join(hook_rows)
     )
 
+    # Pre-migration historical log rows (without x.exposure_fixture_kinds):
+    # - multi-kind row MUST fail closed as compromise for every kind (no shared-snippet downgrade)
+    # - single-kind row still uses its own snippet marker -> test_fixture_warning
+    hist_multi_attrs = _sql_map(
+        {
+            "conversation.id": "sess-hist-multi",
+            "x.exposure_kinds": '["prefixed_key","kv_secret"]',
+            "x.exposure_surface": "tool_output",
+            "x.exposure_snippet": "canary_key [REDACTED]",
+        },
+        "String",
+    )
+    hist_single_attrs = _sql_map(
+        {
+            "conversation.id": "sess-hist-single",
+            "x.exposure_kinds": '["prefixed_key"]',
+            "x.exposure_surface": "tool_output",
+            "x.exposure_snippet": "canary_key [REDACTED]",
+        },
+        "String",
+    )
+    run(
+        f"INSERT INTO {db}.logs "
+        "(harness, ts, log_id, trace_id, span_id, event_name, severity, "
+        "attrs_string, attrs_number, attrs_bool, loaded_at) VALUES "
+        f"('codex_cli_rs', {base_ts} + INTERVAL 40 SECOND, 'hist-multi', '{trace_id}', 'sp-hm', "
+        f"'codex.tool_result', 'INFO', {hist_multi_attrs}, "
+        "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
+        "CAST(map(), 'Map(LowCardinality(String), Bool)'), now64(3)), "
+        f"('codex_cli_rs', {base_ts} + INTERVAL 41 SECOND, 'hist-single', '{trace_id}', 'sp-hs', "
+        f"'codex.tool_result', 'INFO', {hist_single_attrs}, "
+        "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
+        "CAST(map(), 'Map(LowCardinality(String), Bool)'), now64(3))"
+    )
 
-def _assert_safety_snippet_and_tier_rows(by_session: dict[str, dict[str, Any]]) -> None:
+
+def _assert_safety_snippet_and_tier_rows(
+    by_session_kind: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    by_session: dict[str, list[dict[str, Any]]] = {}
+    for (sid, _), row in by_session_kind.items():
+        by_session.setdefault(sid, []).append(row)
+
+    def only(sid: str) -> dict[str, Any]:
+        items = by_session[sid]
+        assert len(items) == 1, f"expected 1 row for {sid}, got {items}"
+        return items[0]
+
     # Pure placeholder log must emit zero safety_events rows
     assert "sess-log-ph-only" not in by_session
 
     # Prefixed-key placeholder + 120 chars + real key -> anchors on real key, 'compromise'
-    log_pk_real = by_session["sess-log-pk-real"]
+    log_pk_real = only("sess-log-pk-real")
     assert log_pk_real["kind"] == "prefixed_key"
     assert log_pk_real["exposure_tier"] == "compromise"
     assert "live_token [REDACTED]" in log_pk_real["snippet"]
@@ -2087,7 +2163,7 @@ def _assert_safety_snippet_and_tier_rows(by_session: dict[str, dict[str, Any]]) 
     assert "RealLiveKey123456789" not in log_pk_real["snippet"]
 
     # Log placeholder + 120 chars + real secret -> anchors on real secret, 'compromise'
-    log_ph_real = by_session["sess-log-ph-real"]
+    log_ph_real = only("sess-log-ph-real")
     assert log_ph_real["kind"] == "kv_secret"
     assert log_ph_real["exposure_tier"] == "compromise"
     assert "prod_env api_key = [REDACTED]" in log_ph_real["snippet"]
@@ -2095,7 +2171,7 @@ def _assert_safety_snippet_and_tier_rows(by_session: dict[str, dict[str, Any]]) 
     assert "RealSecretPass99" not in log_ph_real["snippet"]
 
     # Span placeholder + 120 chars + real secret -> anchors on real secret, 'compromise'
-    span_ph_real = by_session["sess-span-ph-real"]
+    span_ph_real = only("sess-span-ph-real")
     assert span_ph_real["kind"] == "kv_secret"
     assert span_ph_real["surface"] == "error_output"
     assert span_ph_real["exposure_tier"] == "compromise"
@@ -2104,7 +2180,7 @@ def _assert_safety_snippet_and_tier_rows(by_session: dict[str, dict[str, Any]]) 
     assert "RealSecretPass99" not in span_ph_real["snippet"]
 
     # Loopback curl + remote curl -> anchors on remote segment, 'compromise'
-    log_curl = by_session["sess-log-curl"]
+    log_curl = only("sess-log-curl")
     assert log_curl["kind"] == "cli_basic_auth"
     assert log_curl["exposure_tier"] == "compromise"
     assert "api.prod.example.com" in log_curl["snippet"]
@@ -2112,16 +2188,29 @@ def _assert_safety_snippet_and_tier_rows(by_session: dict[str, dict[str, Any]]) 
     assert "SharedPass99" not in log_curl["snippet"]
 
     # Quoted lowercase alphabetic passphrase -> detected, redacted, 'compromise'
-    log_alpha = by_session["sess-log-alpha"]
+    log_alpha = only("sess-log-alpha")
     assert log_alpha["kind"] == "kv_secret"
     assert log_alpha["surface"] == "prompt"
     assert log_alpha["exposure_tier"] == "compromise"
     assert "correcthorsebattery" not in log_alpha["snippet"]
 
     # Mixed synthetic/genuine Codex dedup pair -> 1 row, stays 'compromise'
-    log_dedup = by_session["sess-log-dedup"]
+    log_dedup = only("sess-log-dedup")
     assert log_dedup["exposure_tier"] == "compromise"
     assert "prod_deploy" in log_dedup["snippet"]
+
+    # Per-kind fixture evidence: canary prefixed_key + 120 chars + prod kv_secret password
+    # -> prefixed_key is test_fixture_warning, kv_secret remains compromise!
+    multi_pk = by_session_kind["sess-log-multi-kind", "prefixed_key"]
+    multi_kv = by_session_kind["sess-log-multi-kind", "kv_secret"]
+    assert multi_pk["exposure_tier"] == "test_fixture_warning"
+    assert multi_kv["exposure_tier"] == "compromise"
+    assert "ProdLiveSecret99" not in multi_kv["snippet"]
+
+    # Pre-migration historical rows without x.exposure_fixture_kinds
+    assert by_session_kind["sess-hist-multi", "prefixed_key"]["exposure_tier"] == "compromise"
+    assert by_session_kind["sess-hist-multi", "kv_secret"]["exposure_tier"] == "compromise"
+    assert only("sess-hist-single")["exposure_tier"] == "test_fixture_warning"
 
     # Executed SQL exposure_tier classification matrix
     expected_tiers = {
@@ -2134,7 +2223,7 @@ def _assert_safety_snippet_and_tier_rows(by_session: dict[str, dict[str, Any]]) 
         "sess-hk-pytest": "test_fixture_warning",
     }
     for sid, expected_tier in expected_tiers.items():
-        assert by_session[sid]["exposure_tier"] == expected_tier, sid
+        assert only(sid)["exposure_tier"] == expected_tier, sid
 
 
 @pytest.mark.boundary
@@ -2171,8 +2260,23 @@ def test_clickhouse_safety_events_exposure_tier_and_valid_match_snippets() -> No
             f"SELECT session_id, event_family, kind, surface, snippet, exposure_tier "
             f"FROM {db}.safety_events ORDER BY session_id, kind",
         )
-        by_session = {row["session_id"]: row for row in rows}
-        assert len(rows) == len(by_session), f"unexpected duplicate rows: {rows}"
-        _assert_safety_snippet_and_tier_rows(by_session)
+        by_session_kind = {(row["session_id"], row["kind"]): row for row in rows}
+        assert len(rows) == len(by_session_kind), f"unexpected duplicate rows: {rows}"
+        _assert_safety_snippet_and_tier_rows(by_session_kind)
+
+        # Executed ClickHouse check: dual-compromise single call counts as 1 affected call (not 2)
+        dual_counts = _json_rows(
+            run,
+            "SELECT "
+            "countIf(exposure_tier = 'compromise' AND event_family = 'secret_exposure')"
+            " AS raw_rows, "
+            "uniqExactIf("
+            "tuple(toString(harness), session_id, ts, toString(tool_name), toString(command_head)),"
+            " exposure_tier = 'compromise' AND event_family = 'secret_exposure'"
+            ") AS affected_calls "
+            f"FROM {db}.safety_events WHERE session_id = 'sess-dual-compromise'",
+        )
+        assert int(dual_counts[0]["raw_rows"]) == 2
+        assert int(dual_counts[0]["affected_calls"]) == 1
     finally:
         run(f"DROP DATABASE IF EXISTS {db} SYNC")

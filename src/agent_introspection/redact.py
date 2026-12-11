@@ -302,6 +302,9 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
 PREFIXED_KEY_EXCLUDE_PATTERN = r"(?i)(?:example|dummy|fake|xxxx)"
+EXPOSURE_FIXTURE_MARKER_PATTERN = (
+    r"(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)"
+)
 KV_SECRET_EXCLUDE_PATTERN = (
     r"""(?i)[=:]\s*["']?(?:"""
     r"""\[?redacted\]?"""

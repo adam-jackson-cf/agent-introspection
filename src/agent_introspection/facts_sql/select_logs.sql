@@ -195,35 +195,77 @@ WITH
             raw_error_text,
             raw_exposure_text,
             arrayMap(
-                t -> tuple(
-                    arrayFilter(
-                        x -> x != '',
-                        [
-                            if(t.1 != '', 'prefixed_key', ''),
-                            if(t.2 != '', 'pem_key', ''),
-                            if(t.3 != '', 'uri_password', ''),
-                            if(t.4 != '', 'auth_header', ''),
-                            if(t.5 != '', 'cli_basic_auth', ''),
-                            if(t.6 != '', 'jwt', ''),
-                            if(t.7 != '', 'kv_secret', ''),
-                            if(t.8 != '', 'email', ''),
-                            if(t.9, 'cred_attr', '')
-                        ]
+                t -> arrayMap(
+                    cli_tok -> tuple(
+                        arrayFilter(
+                            x -> x != '',
+                            [
+                                if(t.1 != '', 'prefixed_key', ''),
+                                if(t.2 != '', 'pem_key', ''),
+                                if(t.3 != '', 'uri_password', ''),
+                                if(t.4 != '', 'auth_header', ''),
+                                if(t.5 != '', 'cli_basic_auth', ''),
+                                if(t.6 != '', 'jwt', ''),
+                                if(t.7 != '', 'kv_secret', ''),
+                                if(t.8 != '', 'email', ''),
+                                if(t.9, 'cred_attr', '')
+                            ]
+                        ),
+                        t.1 = '' AND t.2 = '' AND t.3 = '' AND t.4 = '' AND t.5 != '',
+                        multiIf(
+                            t.1 != '', t.1,
+                            t.2 != '', t.2,
+                            t.3 != '', t.3,
+                            t.4 != '', t.4,
+                            t.5 != '', cli_tok,
+                            t.6 != '', t.6,
+                            t.7 != '', t.7,
+                            t.8 != '', t.8,
+                            ''
+                        ),
+                        t.5,
+                        arrayFilter(
+                            k -> k != '',
+                            arrayMap(
+                                item -> if(
+                                    item.2 != '' AND match(
+                                        arrayMap(
+                                            h -> arrayMap(
+                                                p -> if(
+                                                    p > 0,
+                                                    substringUTF8(
+                                                        h,
+                                                        greatest(toInt64(1), toInt64(p) - 24),
+                                                        least(toInt64(p) - 1, toInt64(24))
+                                                            + toInt64(lengthUTF8(item.2))
+                                                            + 24
+                                                    ),
+                                                    ''
+                                                ),
+                                                [positionUTF8(h, item.2)]
+                                            )[1],
+                                            [if(item.1 = 'cli_basic_auth', trimBoth(t.5), t.10)]
+                                        )[1],
+                                        {exposure_fixture_marker_pattern}
+                                    ),
+                                    item.1,
+                                    ''
+                                ),
+                                [
+                                    tuple('prefixed_key', t.1),
+                                    tuple('pem_key', t.2),
+                                    tuple('uri_password', t.3),
+                                    tuple('auth_header', t.4),
+                                    tuple('cli_basic_auth', cli_tok),
+                                    tuple('jwt', t.6),
+                                    tuple('kv_secret', t.7),
+                                    tuple('email', t.8)
+                                ]
+                            )
+                        )
                     ),
-                    t.1 = '' AND t.2 = '' AND t.3 = '' AND t.4 = '' AND t.5 != '',
-                    multiIf(
-                        t.1 != '', t.1,
-                        t.2 != '', t.2,
-                        t.3 != '', t.3,
-                        t.4 != '', t.4,
-                        t.5 != '', extract(trimBoth(t.5), {exposure_pattern_cli_basic_auth}),
-                        t.6 != '', t.6,
-                        t.7 != '', t.7,
-                        t.8 != '', t.8,
-                        ''
-                    ),
-                    t.5
-                ),
+                    [if(t.5 != '', extract(trimBoth(t.5), {exposure_pattern_cli_basic_auth}), '')]
+                )[1],
                 [
                     tuple(
                         valid_prefixed_key_tok,
@@ -234,7 +276,8 @@ WITH
                         valid_jwt_tok,
                         valid_kv_secret_tok,
                         valid_email_tok,
-                        has_cred_attr
+                        has_cred_attr,
+                        raw_exposure_text
                     )
                 ]
             )[1] AS exposure_meta
@@ -362,6 +405,7 @@ SELECT
                     'x.service_version', service_version,
                     'x.host_name', host_name,
                     'x.exposure_kinds', if(notEmpty(exposure_meta.1), toJSONString(exposure_meta.1), ''),
+                    'x.exposure_fixture_kinds', if(notEmpty(exposure_meta.1), toJSONString(exposure_meta.5), ''),
                     'x.exposure_surface', multiIf(
                         empty(exposure_meta.1), '',
                         trimBoth(raw_prompt_text) != '', 'prompt',
