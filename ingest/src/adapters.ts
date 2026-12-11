@@ -823,6 +823,39 @@ function modelSpanSessionId(
   );
 }
 
+function modelSpanReasoningEffort(
+  a: Record<string, string | number | boolean>,
+): string {
+  return (
+    str(a["pi.gen_ai.request.reasoning.effort"]) ||
+    str(a["omp.gen_ai.request.reasoning.effort"]) ||
+    str(a["gen_ai.request.reasoning_effort"])
+  );
+}
+
+function modelSpanReasoningTokens(
+  a: Record<string, string | number | boolean>,
+): number | typeof NOT_SUPPORTED {
+  for (const key of [
+    "gen_ai.usage.reasoning.output_tokens",
+    "pi.gen_ai.usage.reasoning.output_tokens",
+    "omp.gen_ai.usage.reasoning.output_tokens",
+    "gen_ai.usage.reasoning_tokens",
+  ]) {
+    if (a[key] !== undefined) return num(a[key]);
+  }
+  return NOT_SUPPORTED;
+}
+
+function modelSpanTtftMs(
+  a: Record<string, string | number | boolean>,
+): number | typeof NOT_SUPPORTED {
+  const raw = a["gen_ai.response.time_to_first_chunk"];
+  if (raw === undefined) return NOT_SUPPORTED;
+  const seconds = num(raw, -1);
+  return seconds >= 0 ? Math.round(seconds * 1000) : NOT_SUPPORTED;
+}
+
 export function normalizeNativeModelSpan(
   input: NativeModelSpanInput,
   ctx: AdapterContext,
@@ -846,7 +879,7 @@ export function normalizeNativeModelSpan(
         event_type: "llm_call",
         model_requested: modelReq || modelRes,
         model_served: modelRes || modelReq,
-        reasoning_effort: str(a["gen_ai.request.reasoning_effort"]),
+        reasoning_effort: modelSpanReasoningEffort(a),
         service_tier: NOT_SUPPORTED,
         input_tokens: num(a["gen_ai.usage.input_tokens"]),
         cached_input_tokens: num(a["gen_ai.usage.cache_read.input_tokens"]),
@@ -855,8 +888,8 @@ export function normalizeNativeModelSpan(
         ),
         cache_ttl_tier: NOT_SUPPORTED,
         output_tokens: num(a["gen_ai.usage.output_tokens"]),
-        reasoning_tokens: num(a["gen_ai.usage.reasoning_tokens"]),
-        ttft_ms: NOT_SUPPORTED,
+        reasoning_tokens: modelSpanReasoningTokens(a),
+        ttft_ms: modelSpanTtftMs(a),
         duration_ms: input.durationMs,
         attempt: 1,
         outcome: errClass ? "failed" : "succeeded",

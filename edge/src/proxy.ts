@@ -33,6 +33,7 @@ import {
   enforceRingBuffer,
   flushSpool,
   hasPartialSuccessRejections,
+  quarantineSpoolItem,
   writeSpoolItem,
   type HttpPoster,
 } from "./spool";
@@ -44,6 +45,7 @@ export interface ProxyCounters {
   forwarded: number;
   spooledOffline: number;
   replayedFromSpool: number;
+  quarantined: number;
   droppedParseErrors: number;
   recordsScrubbed: number;
   fieldsStripped: number;
@@ -115,23 +117,41 @@ function scrubBySignal(
     : scrubOtlpTracesJson(body, opts);
 }
 
+function signalKind(
+  signal: "logs" | "traces" | "metrics",
+): "otlp_logs" | "otlp_traces" | "otlp_metrics" {
+  if (signal === "traces") return "otlp_traces";
+  if (signal === "metrics") return "otlp_metrics";
+  return "otlp_logs";
+}
+
 function spoolScrubbedOtlp(
   config: EdgeConfig,
   signal: "logs" | "traces" | "metrics",
   body: Buffer,
   contentType: string,
 ): void {
-  const kind =
-    signal === "traces"
-      ? "otlp_traces"
-      : signal === "metrics"
-        ? "otlp_metrics"
-        : "otlp_logs";
-  writeSpoolItem(config, kind, {
+  writeSpoolItem(config, signalKind(signal), {
     content_type: contentType,
     body_base64: body.toString("base64"),
   });
   enforceRingBuffer(config);
+}
+
+function quarantineScrubbedOtlp(
+  config: EdgeConfig,
+  signal: "logs" | "traces" | "metrics",
+  body: Buffer,
+  contentType: string,
+): void {
+  quarantineSpoolItem(config, signalKind(signal), {
+    content_type: contentType,
+    body_base64: body.toString("base64"),
+  });
+}
+
+function shouldRetryStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 429 || status >= 500;
 }
 
 async function forwardOrSpool(params: {
@@ -178,7 +198,7 @@ async function forwardOrSpool(params: {
       params.counters.spooledOffline += 1;
       return;
     }
-    if (resp.status === 429 || resp.status >= 500) {
+    if (shouldRetryStatus(resp.status)) {
       spoolScrubbedOtlp(
         params.config,
         params.signal,
@@ -186,7 +206,15 @@ async function forwardOrSpool(params: {
         params.contentType,
       );
       params.counters.spooledOffline += 1;
+      return;
     }
+    quarantineScrubbedOtlp(
+      params.config,
+      params.signal,
+      params.body,
+      params.contentType,
+    );
+    params.counters.quarantined += 1;
   } catch {
     spoolScrubbedOtlp(
       params.config,
@@ -460,6 +488,7 @@ export async function startEdgeProxy(
     forwarded: 0,
     spooledOffline: 0,
     replayedFromSpool: 0,
+    quarantined: 0,
     droppedParseErrors: 0,
     recordsScrubbed: 0,
     fieldsStripped: 0,

@@ -386,6 +386,26 @@ def wire_claude_proxy_endpoint(
     return _write_managed_file(settings_path, update.text, 0o600, dry_run=dry_run)
 
 
+def wire_omp_proxy_endpoint(
+    omp_env_path: Path,
+    proxy_listen: str,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    before = omp_env_path.read_text("utf-8") if omp_env_path.is_file() else ""
+    existing = config_writers.read_table(before, "dotenv", "") if before else {}
+    base = f"http://{proxy_listen}"
+    values: dict[str, object] = {"OTEL_EXPORTER_OTLP_ENDPOINT": base}
+    if "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in existing:
+        values["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = f"{base}/v1/logs"
+    if "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" in existing:
+        values["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = f"{base}/v1/traces"
+    if "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" in existing:
+        values["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] = f"{base}/v1/metrics"
+    update = config_writers.update_table(before, "dotenv", "", values)
+    return _write_managed_file(omp_env_path, update.text, 0o600, dry_run=dry_run)
+
+
 def wire_codex_proxy_endpoint(
     codex_config_path: Path,
     proxy_listen: str,
@@ -500,6 +520,11 @@ def install_edge(
         if "codex" in harnesses or codex_cfg.is_file():
             harness_results["codex-proxy"] = wire_codex_proxy_endpoint(
                 codex_cfg, options.proxy_listen, dry_run=options.dry_run
+            )
+        omp_env = options.home / ".omp/.env"
+        if "omp" in harnesses or "oh-my-pi" in harnesses or omp_env.is_file():
+            harness_results["omp-proxy"] = wire_omp_proxy_endpoint(
+                omp_env, options.proxy_listen, dry_run=options.dry_run
             )
         proxy_service = install_service_unit(
             ServiceUnitSpec(

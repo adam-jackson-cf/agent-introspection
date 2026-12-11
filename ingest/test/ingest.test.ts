@@ -785,6 +785,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
                         name: "chat claude-sonnet-4-6",
                         startTimeUnixNano: "1735689600000000000",
                         endTimeUnixNano: "1735689602500000000",
+                        status: { code: 2 },
                         attributes: [
                           {
                             key: "gen_ai.operation.name",
@@ -799,12 +800,24 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
                             value: { stringValue: "claude-sonnet-4-6" },
                           },
                           {
+                            key: "pi.gen_ai.request.reasoning.effort",
+                            value: { stringValue: "high" },
+                          },
+                          {
                             key: "gen_ai.usage.input_tokens",
                             value: { intValue: "800" },
                           },
                           {
                             key: "gen_ai.usage.output_tokens",
                             value: { intValue: "210" },
+                          },
+                          {
+                            key: "gen_ai.usage.reasoning.output_tokens",
+                            value: { intValue: "150" },
+                          },
+                          {
+                            key: "gen_ai.response.time_to_first_chunk",
+                            value: { doubleValue: 0.42 },
                           },
                         ],
                       },
@@ -831,6 +844,10 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(allWire).toContain(
         '\\"model_requested\\":\\"claude-sonnet-4-6\\"',
       );
+      expect(allWire).toContain('\\"reasoning_effort\\":\\"high\\"');
+      expect(allWire).toContain('\\"reasoning_tokens\\":150');
+      expect(allWire).toContain('\\"ttft_ms\\":420');
+      expect(allWire).toContain('\\"outcome\\":\\"failed\\"');
 
       // Direct OTLP AGY span enrichment strips agy.command.preview and adds shape/bypass
       const directCfg = makeEdgeConfig(dir, signoz.url, {
