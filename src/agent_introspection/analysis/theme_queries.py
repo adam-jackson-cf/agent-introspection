@@ -390,6 +390,24 @@ def _safety_source_exceeds_snapshot(
     return (now_date - start_date).days > facts.SNAPSHOT_DAYS
 
 
+def _retained_clean_interactive_members(spec: _ThemeFilterSpec, bucket: str) -> str:
+    rollup_clauses = [
+        _harness_clause(spec, "r_hyg."),
+        "r_hyg.is_clean_interactive = 1",
+        "sid != ''",
+    ]
+    if bucket:
+        rollup_clauses.append(f"r_hyg.project_bucket = {facts.sql_string(bucket)}")
+    if rbclass := _bucket_class_clause(spec, "r_hyg.bucket_class"):
+        rollup_clauses.append(rbclass)
+    return (
+        f"SELECT DISTINCT toString(r_hyg.harness), sid "
+        f"FROM {spec.database}.daily_anchor_rollups AS r_hyg FINAL "
+        f"ARRAY JOIN r_hyg.session_ids AS sid "
+        f"WHERE {' AND '.join(rollup_clauses)}"
+    )
+
+
 def _theme_safety_events_sql(
     spec: _ThemeFilterSpec,
     bucket: str,
@@ -415,8 +433,12 @@ def _theme_safety_events_sql(
     if spec.safety_tier in ("compromise", "test_fixture_warning"):
         clauses.append(f"s.exposure_tier = {facts.sql_string(spec.safety_tier)}")
     if _hygiene_clause(spec):
-        members = _filtered_task_members(spec, bucket, "harness, session_id", use_live=live)
-        clauses.append(f"(s.harness, s.session_id) IN ({members})")
+        if live and spec.hygiene in ("clean_only", "clean_interactive"):
+            members = _retained_clean_interactive_members(spec, bucket)
+            clauses.append(f"(toString(s.harness), s.session_id) IN ({members})")
+        else:
+            members = _filtered_task_members(spec, bucket, "harness, session_id", use_live=live)
+            clauses.append(f"(s.harness, s.session_id) IN ({members})")
     where = " AND ".join(clauses)
     return f"""
 SELECT
@@ -450,6 +472,19 @@ def _theme_safety_events(
     *,
     use_live: bool | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+    live = _safety_source_exceeds_snapshot(spec) if use_live is None else use_live
+    if live and spec.hygiene == "structural_clean":
+        return {}, [
+            {
+                "code": "safety_events_unavailable",
+                "severity": "warning",
+                "message": (
+                    "Safety events with --hygiene structural_clean are unavailable beyond "
+                    f"the {facts.SNAPSHOT_DAYS}-day snapshot horizon because retained "
+                    "daily_anchor_rollups do not store structural_clean session membership."
+                ),
+            }
+        ]
     rows: list[dict[str, Any]] = []
     caveats: list[dict[str, str]] = []
     page_size = max(1, int(_SAFETY_EVENTS_PAGE_SIZE))
@@ -590,21 +625,7 @@ def _theme_safety_daily_sql(
     )
     if hygiene:
         if live and effective_spec.hygiene in ("clean_only", "clean_interactive"):
-            rollup_clauses = [
-                _harness_clause(effective_spec, "r_hyg."),
-                "r_hyg.is_clean_interactive = 1",
-                "sid != ''",
-            ]
-            if bucket:
-                rollup_clauses.append(f"r_hyg.project_bucket = {facts.sql_string(bucket)}")
-            if rbclass := _bucket_class_clause(effective_spec, "r_hyg.bucket_class"):
-                rollup_clauses.append(rbclass)
-            members = (
-                f"SELECT DISTINCT toString(r_hyg.harness), sid "
-                f"FROM {spec.database}.daily_anchor_rollups AS r_hyg FINAL "
-                f"ARRAY JOIN r_hyg.session_ids AS sid "
-                f"WHERE {' AND '.join(rollup_clauses)}"
-            )
+            members = _retained_clean_interactive_members(effective_spec, bucket)
             clauses.append(f"(toString(s.harness), s.session_id) IN ({members})")
         else:
             members = _filtered_task_members(
@@ -710,6 +731,39 @@ def _theme_safety_daily(
     lookback_days: int | None = None,
     unbounded_lookback: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+    effective_spec = (
+        _ThemeFilterSpec(
+            days=max(spec.days, lookback_days),
+            database=spec.database,
+            harness=spec.harness,
+            since=spec.since,
+            until=spec.until,
+            hygiene=spec.hygiene,
+            bucket_class=spec.bucket_class,
+            include_unattributed=spec.include_unattributed,
+        )
+        if lookback_days is not None
+        else spec
+    )
+    if (
+        _safety_source_exceeds_snapshot(
+            effective_spec,
+            lookback_days=lookback_days,
+            unbounded_lookback=unbounded_lookback,
+        )
+        and effective_spec.hygiene == "structural_clean"
+    ):
+        return {}, [
+            {
+                "code": "safety_daily_unavailable",
+                "severity": "warning",
+                "message": (
+                    "Safety daily aggregation with --hygiene structural_clean is unavailable "
+                    f"beyond the {facts.SNAPSHOT_DAYS}-day snapshot horizon because retained "
+                    "daily_anchor_rollups do not store structural_clean session membership."
+                ),
+            }
+        ]
     try:
         rows = _sql.query_rows(
             run,

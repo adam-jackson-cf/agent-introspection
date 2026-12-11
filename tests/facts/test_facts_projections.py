@@ -274,7 +274,7 @@ def test_select_logs_scans_agy_user_prompt_and_applies_precision_exclusions() ->
     assert "replaceRegexpOne(trimBoth(seg)," in select
     assert "arrayFilter(" in select
     assert "cli_exposure_text" in select
-    assert "--proxy-user" in select
+    assert "--(?:proxy-user|resolve|connect-to)" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
 
@@ -289,7 +289,7 @@ def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> 
     assert "'error_output'" in select
     assert "replaceRegexpOne(trimBoth(seg)," in select
     assert "arrayFilter(" in select
-    assert "--proxy-user" in select
+    assert "--(?:proxy-user|resolve|connect-to)" in select
     assert "arrayAll(" in select
     assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
 
@@ -321,6 +321,8 @@ def test_select_logs_and_spans_filter_kv_secret_placeholders_and_keep_quoted_pas
         assert "scan_prefixed_key" in select
         assert "scan_kv_secret" in select
         assert "scan_cli_basic_auth" in select
+        assert "proxy-user|resolve|connect-to" in select
+        assert "cert|key|interface|unix-socket" in select
         assert "AS exposure_meta" in select
         assert "'x.exposure_fixture_kinds'" in select
 

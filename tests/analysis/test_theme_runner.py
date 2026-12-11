@@ -2062,3 +2062,142 @@ def test_theme_packets_active_days_unbounded_safety_daily_covers_older_rollup_da
     assert "task_outcomes_snapshot" not in unbounded_sql
     assert "task_diagnostics_snapshot" not in unbounded_sql
     assert "- INTERVAL" not in unbounded_sql
+
+
+def _historical_hygiene_rollup_rows(as_of: dt.date) -> list[dict[str, Any]]:
+    days = [as_of - dt.timedelta(days=i) for i in range(28)]
+    return [
+        {
+            "date": day.isoformat(),
+            "project_bucket": "hist-app",
+            "bucket_class": "code_repo",
+            "harness": "codex_exec",
+            "model": "gpt-5.4",
+            "effort": "medium",
+            "service_tier": "normal",
+            "tasks": 2,
+            "tool_calls": 50,
+            "explicit_outcome_calls": 50,
+            "failed_tool_calls": 0,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+            "gate_bypass_tasks": 0,
+            "input_tokens": 1000,
+            "output_tokens": 200,
+            "errored_tokens": 0,
+            "cost_usd": 0.5,
+            "errored_cost_usd": 0.0,
+        }
+        for day in days
+    ]
+
+
+def test_theme_packets_historical_as_of_clean_interactive_uses_retained_rollups() -> None:
+    """Historical >90d --as-of with --hygiene clean_interactive uses retained rollups."""
+    as_of = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=120)
+    rollup_rows = _historical_hygiene_rollup_rows(as_of)
+    safety_events_rows = [
+        {
+            "ts": f"{as_of.isoformat()} 10:05:00",
+            "harness": "codex_exec",
+            "session_id": "sess-hist-clean",
+            "event_family": "secret_exposure",
+            "kind": "prefixed_key",
+            "surface": "tool_output",
+            "tool_name": "exec_command",
+            "command_head": "cat",
+            "detail": "codex.tool_result",
+            "snippet": "prod_key [REDACTED]",
+            "targets": [],
+            "project_bucket": "hist-app",
+            "bucket_class": "code_repo",
+            "exposure_tier": "compromise",
+        },
+    ]
+    safety_daily_rows = [
+        {
+            "date": as_of.isoformat(),
+            "project_bucket": "hist-app",
+            "th13_affected_calls": 1,
+            "compromise_affected_calls": 1,
+            "compromise_secret_exposures": 1,
+            "compromise_sensitive_access": 0,
+            "fixture_warnings": 0,
+        },
+    ]
+
+    clean_sqls: list[str] = []
+
+    def fake_run_clean(sql: str) -> str:
+        clean_sqls.append(sql)
+        if "FROM introspection.daily_anchor_rollups AS r FINAL" in sql:
+            return _jsonl(rollup_rows)
+        if "AS fixture_warnings" in sql:
+            return _jsonl(safety_daily_rows)
+        if "FROM introspection.safety_events AS s" in sql:
+            return _jsonl(safety_events_rows)
+        return ""
+
+    out = study.theme_packets(
+        fake_run_clean,
+        days=14,
+        as_of=as_of,
+        hygiene="clean_interactive",
+        theme_ids=("TH-13",),
+        portfolio=True,
+    )
+    events_sql = next(
+        q
+        for q in clean_sqls
+        if "FROM introspection.safety_events AS s" in q and "AS fixture_warnings" not in q
+    )
+    daily_sql = next(q for q in clean_sqls if "AS fixture_warnings" in q)
+    for q in (events_sql, daily_sql):
+        assert "daily_anchor_rollups AS r_hyg FINAL" in q
+        assert "r_hyg.is_clean_interactive = 1" in q
+        assert "task_diagnostics" not in q
+
+    pkt = out["packets"]["hist-app"][0]
+    summary = pkt["deterministic_tables"]["safety_summary"]
+    assert summary["compromise_secret_exposures"] == 1
+    assert summary["flagged_sessions"] == 1
+    assert [row["session_id"] for row in pkt["flagged_examples"]] == ["sess-hist-clean"]
+    assert pkt["ae19_gate"]["recent_rate"] == pytest.approx(1 / 700, abs=1e-6)
+    portfolio = {row["theme_id"]: row for row in out["portfolio_theme_health"]}
+    assert portfolio["TH-13"]["recent_rate"] == pytest.approx(1 / 700, abs=1e-6)
+
+
+def test_theme_packets_historical_as_of_structural_clean_flags_unavailable() -> None:
+    """Historical >90d --hygiene structural_clean returns explicit unavailable caveats."""
+    as_of = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=120)
+    rollup_rows = _historical_hygiene_rollup_rows(as_of)
+    struct_sqls: list[str] = []
+
+    def fake_run_structural(sql: str) -> str:
+        struct_sqls.append(sql)
+        if "FROM introspection.daily_anchor_rollups AS r FINAL" in sql:
+            return _jsonl(rollup_rows)
+        return ""
+
+    out_struct = study.theme_packets(
+        fake_run_structural,
+        bucket="hist-app",
+        days=14,
+        as_of=as_of,
+        hygiene="structural_clean",
+        theme_ids=("TH-13",),
+        portfolio=True,
+    )
+    assert not any("FROM introspection.safety_events" in q for q in struct_sqls)
+    assert not any("FROM introspection.task_diagnostics\n" in q for q in struct_sqls)
+    struct_portfolio = {row["theme_id"]: row for row in out_struct["portfolio_theme_health"]}
+    assert struct_portfolio["TH-13"]["status"] == "unavailable"
+    assert any(
+        c["code"] == "safety_daily_unavailable"
+        for c in struct_portfolio["TH-13"].get("data_caveats", [])
+    )
+    pkt = out_struct["packets"]["hist-app"][0]
+    assert pkt["deterministic_tables"]["safety_summary"]["status"] == "unavailable"
+    top_codes = {c["code"] for c in out_struct.get("data_caveats", [])}
+    assert "safety_events_unavailable" in top_codes
+    assert "safety_daily_unavailable" in top_codes
