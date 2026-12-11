@@ -2576,7 +2576,14 @@ WITH
             toLowCardinality(argMax(le.command_head, le.rank_weight)) AS command_head,
             toLowCardinality(argMax(le.command_sub, le.rank_weight)) AS command_sub,
             toLowCardinality(argMax(le.detail, le.rank_weight)) AS detail,
-            argMax(le.snippet, tuple(toUInt8(le.snippet != ''), le.rank_weight)) AS snippet,
+            argMax(
+                le.snippet,
+                tuple(
+                    toUInt8(le.snippet != ''),
+                    toUInt8(NOT match(le.snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)')),
+                    le.rank_weight
+                )
+            ) AS snippet,
             argMax(le.targets, tuple(toUInt8(notEmpty(le.targets)), le.rank_weight)) AS targets
         FROM (
             SELECT
@@ -2657,7 +2664,13 @@ WITH
             toLowCardinality(any(command_head)) AS command_head,
             toLowCardinality(any(command_sub)) AS command_sub,
             toLowCardinality(any(detail)) AS detail,
-            argMax(snippet, toUInt8(snippet != '')) AS snippet,
+            argMax(
+                snippet,
+                tuple(
+                    toUInt8(snippet != ''),
+                    toUInt8(NOT match(snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)'))
+                )
+            ) AS snippet,
             argMax(targets, toUInt8(notEmpty(targets))) AS targets
         FROM (
             SELECT

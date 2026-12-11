@@ -283,11 +283,8 @@ _SQL_ATTR_SECRET_REDACTIONS: tuple[tuple[str, str], ...] = (
 
 def _redact_sql_parts() -> dict[str, str]:
     combined_exposure = "|".join(pattern for _, pattern in redact.EXPOSURE_KIND_PATTERNS)
-    radius = redact.EXPOSURE_SNIPPET_RADIUS
-    snippet_window = f"(?s)(.{{0,{radius}}}(?:{combined_exposure}).{{0,{radius}}})"
     parts: dict[str, str] = {
         "exposure_combined_pattern": _sql_lit(combined_exposure),
-        "exposure_snippet_window_pattern": _sql_lit(snippet_window),
         "exposure_exclude_prefixed_key": _sql_lit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
         "exposure_exclude_kv_secret": _sql_lit(redact.KV_SECRET_EXCLUDE_PATTERN),
         "exposure_cli_strip_prefix_pattern": _sql_lit(redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN),

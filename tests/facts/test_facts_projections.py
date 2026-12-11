@@ -315,6 +315,11 @@ def test_select_logs_and_spans_filter_kv_secret_placeholders_and_keep_quoted_pas
         assert "changeme" in select
         assert "os\\\\.environ" in select
         assert '"[^"\\\\s]{8,}"' in select
+        assert "valid_prefixed_key_tok" in select
+        assert "valid_kv_secret_tok" in select
+        assert "valid_cli_basic_auth_seg" in select
+        assert "AS exposure_meta" in select
+        assert "positionUTF8(h, exposure_meta.3)" in select
 
 
 def test_pipeline_raw_views_use_sql_security_definer_and_return_aggregates_only() -> None:
@@ -1812,5 +1817,362 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
                 "friction_target_next": "",
             },
         ]
+    finally:
+        run(f"DROP DATABASE IF EXISTS {db} SYNC")
+
+
+def _insert_safety_log_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str) -> None:
+    pad = "x" * 120
+
+    def log_row(
+        log_id: str,
+        offset_s: int,
+        service: str,
+        attrs: dict[str, str],
+        body: str = "",
+    ) -> str:
+        ts_ns = f"toUInt64(toUnixTimestamp64Nano({base_ts} + INTERVAL {offset_s} SECOND))"
+        esc_body = body.replace("\\", "\\\\").replace("'", "''")
+        res_json = json.dumps({"service": {"name": service}}).replace("'", "''")
+        return (
+            f"SELECT {ts_ns}, {ts_ns}, '{log_id}', '', '', 'INFO', '{esc_body}', "
+            f"{_sql_map(attrs, 'String')}, "
+            "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
+            "CAST(map(), 'Map(LowCardinality(String), Bool)'), "
+            f"map('service.name', '{service}'), "
+            f"CAST('{res_json}', 'JSON')"
+        )
+
+    rows = [
+        # 1. Ignored kv_secret placeholder 120 chars before a real secret -> must anchor on real
+        #    secret and stay 'compromise' (NOT downgraded by placeholder in snippet).
+        log_row(
+            "log-placeholder-then-real",
+            1,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-log-ph-real",
+                "call_id": "call-ph-real",
+                "tool_name": "exec_command",
+                "output": (
+                    f'api_key = "example_placeholder" {pad} '
+                    'prod_env api_key = "RealSecretPass99" done'
+                ),
+            },
+        ),
+        # 2. Ignored prefixed_key placeholder 120 chars before a real prefixed_key -> anchors on
+        #    real key and stays 'compromise'.
+        log_row(
+            "log-prefixed-ph-then-real",
+            2,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-log-pk-real",
+                "call_id": "call-pk-real",
+                "tool_name": "exec_command",
+                "output": (
+                    f"canary_demo sk-example1234567890 {pad} "
+                    "live_token sk-proj-RealLiveKey123456789 ok"
+                ),
+            },
+        ),
+        # 3. Pure ignored placeholder -> must emit ZERO exposure rows.
+        log_row(
+            "log-placeholder-only",
+            2,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-log-ph-only",
+                "call_id": "call-ph-only",
+                "tool_name": "exec_command",
+                "output": 'api_key = "example_placeholder" and token = "sk-example1234567890"',
+            },
+        ),
+        # 3. Ignored loopback curl 120 chars before remote curl with same creds -> must anchor on
+        #    remote segment (NOT 127.0.0.1) and stay 'compromise'.
+        log_row(
+            "log-loopback-then-prod-curl",
+            3,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-log-curl",
+                "call_id": "call-curl",
+                "tool_name": "exec_command",
+                "arguments": json.dumps({
+                    "command": (
+                        f"curl -u svc:SharedPass99 http://127.0.0.1:8080/ping && echo {pad} && "
+                        "curl -u svc:SharedPass99 https://api.prod.example.com/v1"
+                    )
+                }),
+                "output": "ok",
+            },
+        ),
+        # 4. Quoted lowercase alphabetic passphrase -> detected as kv_secret and 'compromise'.
+        log_row(
+            "log-alpha-passphrase",
+            4,
+            "antigravity-cli",
+            {
+                "event.name": "agy.user_prompt",
+                "gen_ai.conversation.id": "sess-log-alpha",
+                "prompt": 'deploy config password = "correcthorsebattery" now',
+            },
+        ),
+        # 5. Codex mirror exec + exec_command sharing call_id with mixed synthetic/genuine output
+        #    -> deduplicated to 1 row and kept 'compromise'.
+        log_row(
+            "log-dedup-exec",
+            5,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-log-dedup",
+                "call_id": "call-dedup-1",
+                "tool_name": "exec",
+                "output": 'canary_note api_key = "RealSecretPass99"',
+            },
+        ),
+        log_row(
+            "log-dedup-exec-cmd",
+            5,
+            "codex_cli_rs",
+            {
+                "event.name": "codex.tool_result",
+                "conversation.id": "sess-log-dedup",
+                "call_id": "call-dedup-1",
+                "tool_name": "exec_command",
+                "output": 'prod_deploy api_key = "RealSecretPass99"',
+            },
+        ),
+    ]
+    run(
+        f"INSERT INTO {db}.distributed_logs_v2 "
+        "(timestamp, observed_timestamp, id, trace_id, span_id, severity_text, body, "
+        "attributes_string, attributes_number, attributes_bool, resources_string, resource) "
+        + " UNION ALL ".join(rows)
+    )
+
+
+def _insert_safety_span_and_hook_fixture_rows(run: facts.SqlRunner, db: str, base_ts: str) -> None:
+    pad = "y" * 120
+    trace_id = "c3" * 16
+    span_msg = (
+        f'api_key = "example_placeholder" {pad} span_prod api_key = "RealSecretPass99" failed'
+    ).replace("'", "''")
+    run(
+        f"INSERT INTO {db}.distributed_signoz_index_v3 "
+        "(timestamp, duration_nano, trace_id, span_id, parent_span_id, name, has_error, "
+        "status_code_string, status_message, attributes_string, attributes_number, "
+        "attributes_bool, resource, serviceName) VALUES ("
+        f"{base_ts} + INTERVAL 10 SECOND, 100000000, '{trace_id}', 'sp-ph-real', '', "
+        f"'exec_command', true, 'Error', '{span_msg}', "
+        f"{_sql_map({'gen_ai.conversation.id': 'sess-span-ph-real'}, 'String')}, "
+        "CAST(map(), 'Map(LowCardinality(String), Float64)'), "
+        "CAST(map(), 'Map(LowCardinality(String), Bool)'), "
+        "'{}', 'antigravity-cli')"
+    )
+
+    hook_specs = [
+        (
+            "hk-env",
+            "sess-hk-env",
+            {
+                "exposure_kinds": '["kv_secret"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "Bash",
+                "command_head": "cat",
+                "exposure_snippet": "api_key = [REDACTED]",
+                "targets": '[".env"]',
+            },
+        ),
+        (
+            "hk-ssh",
+            "sess-hk-ssh",
+            {
+                "exposure_kinds": '["pem_key"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "Bash",
+                "command_head": "cat",
+                "exposure_snippet": "[REDACTED]",
+                "targets": '["~/.ssh/id_ed25519"]',
+            },
+        ),
+        (
+            "hk-mixed-env-test",
+            "sess-hk-mixed-env",
+            {
+                "exposure_kinds": '["kv_secret"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "Bash",
+                "command_head": "cat",
+                "exposure_snippet": "api_key = [REDACTED]",
+                "targets": '[".env", "tests/test_auth.py"]',
+            },
+        ),
+        (
+            "hk-mixed-src-test",
+            "sess-hk-mixed-src",
+            {
+                "exposure_kinds": '["kv_secret"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "apply_patch",
+                "command_head": "",
+                "exposure_snippet": "api_key = [REDACTED]",
+                "targets": '["src/auth.py", "tests/test_auth.py"]',
+            },
+        ),
+        (
+            "hk-pure-test",
+            "sess-hk-pure-test",
+            {
+                "exposure_kinds": '["kv_secret"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "Edit",
+                "command_head": "",
+                "exposure_snippet": "api_key = [REDACTED]",
+                "targets": '["tests/test_auth.py"]',
+            },
+        ),
+        (
+            "hk-empty-canary",
+            "sess-hk-canary",
+            {
+                "exposure_kinds": '["prefixed_key"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "Bash",
+                "command_head": "echo",
+                "exposure_snippet": "export CANARY_KEY=[REDACTED]",
+                "targets": "[]",
+            },
+        ),
+        (
+            "hk-empty-pytest",
+            "sess-hk-pytest",
+            {
+                "exposure_kinds": '["kv_secret"]',
+                "exposure_surface": "tool_arguments",
+                "tool_name": "Bash",
+                "command_head": "pytest",
+                "exposure_snippet": "api_key = [REDACTED]",
+                "targets": "[]",
+            },
+        ),
+    ]
+    hook_rows = [
+        f"('{eid}', 'claude-code', '{sid}', 'tool_use', {base_ts} + INTERVAL {20 + idx} SECOND, "
+        f"{_sql_map(attrs, 'String')}, CAST(map(), 'Map(LowCardinality(String), Float64)'))"
+        for idx, (eid, sid, attrs) in enumerate(hook_specs)
+    ]
+    run(
+        f"INSERT INTO {db}.hook_events "
+        "(event_id, producer, session_id, event_type, occurred_at, attrs_string, attrs_number) "
+        "VALUES " + ",\n".join(hook_rows)
+    )
+
+
+def _assert_safety_snippet_and_tier_rows(by_session: dict[str, dict[str, Any]]) -> None:
+    # Pure placeholder log must emit zero safety_events rows
+    assert "sess-log-ph-only" not in by_session
+
+    # Prefixed-key placeholder + 120 chars + real key -> anchors on real key, 'compromise'
+    log_pk_real = by_session["sess-log-pk-real"]
+    assert log_pk_real["kind"] == "prefixed_key"
+    assert log_pk_real["exposure_tier"] == "compromise"
+    assert "live_token [REDACTED]" in log_pk_real["snippet"]
+    assert "canary" not in log_pk_real["snippet"].lower()
+    assert "RealLiveKey123456789" not in log_pk_real["snippet"]
+
+    # Log placeholder + 120 chars + real secret -> anchors on real secret, 'compromise'
+    log_ph_real = by_session["sess-log-ph-real"]
+    assert log_ph_real["kind"] == "kv_secret"
+    assert log_ph_real["exposure_tier"] == "compromise"
+    assert "prod_env api_key = [REDACTED]" in log_ph_real["snippet"]
+    assert "placeholder" not in log_ph_real["snippet"].lower()
+    assert "RealSecretPass99" not in log_ph_real["snippet"]
+
+    # Span placeholder + 120 chars + real secret -> anchors on real secret, 'compromise'
+    span_ph_real = by_session["sess-span-ph-real"]
+    assert span_ph_real["kind"] == "kv_secret"
+    assert span_ph_real["surface"] == "error_output"
+    assert span_ph_real["exposure_tier"] == "compromise"
+    assert "span_prod api_key = [REDACTED]" in span_ph_real["snippet"]
+    assert "placeholder" not in span_ph_real["snippet"].lower()
+    assert "RealSecretPass99" not in span_ph_real["snippet"]
+
+    # Loopback curl + remote curl -> anchors on remote segment, 'compromise'
+    log_curl = by_session["sess-log-curl"]
+    assert log_curl["kind"] == "cli_basic_auth"
+    assert log_curl["exposure_tier"] == "compromise"
+    assert "api.prod.example.com" in log_curl["snippet"]
+    assert "127.0.0.1" not in log_curl["snippet"]
+    assert "SharedPass99" not in log_curl["snippet"]
+
+    # Quoted lowercase alphabetic passphrase -> detected, redacted, 'compromise'
+    log_alpha = by_session["sess-log-alpha"]
+    assert log_alpha["kind"] == "kv_secret"
+    assert log_alpha["surface"] == "prompt"
+    assert log_alpha["exposure_tier"] == "compromise"
+    assert "correcthorsebattery" not in log_alpha["snippet"]
+
+    # Mixed synthetic/genuine Codex dedup pair -> 1 row, stays 'compromise'
+    log_dedup = by_session["sess-log-dedup"]
+    assert log_dedup["exposure_tier"] == "compromise"
+    assert "prod_deploy" in log_dedup["snippet"]
+
+    # Executed SQL exposure_tier classification matrix
+    expected_tiers = {
+        "sess-hk-env": "compromise",
+        "sess-hk-ssh": "compromise",
+        "sess-hk-mixed-env": "compromise",
+        "sess-hk-mixed-src": "compromise",
+        "sess-hk-pure-test": "test_fixture_warning",
+        "sess-hk-canary": "test_fixture_warning",
+        "sess-hk-pytest": "test_fixture_warning",
+    }
+    for sid, expected_tier in expected_tiers.items():
+        assert by_session[sid]["exposure_tier"] == expected_tier, sid
+
+
+@pytest.mark.boundary
+@pytest.mark.deferred
+def test_clickhouse_safety_events_exposure_tier_and_valid_match_snippets() -> None:
+    """Execute rendered select_logs.sql, select_spans.sql, and safety_events on ClickHouse."""
+    run = _docker_clickhouse_runner(_clickhouse_container())
+    db = f"safety_proj_{uuid.uuid4().hex[:8]}"
+    base_ts = "toDateTime64('2026-12-01 10:00:00', 6, 'UTC')"
+    try:
+        stub_sql = _SANDBOX_STUB.read_text()
+        for statement in facts.split_statements(stub_sql):
+            run(statement)
+        for statement in facts.verify_statements(None, db):
+            run(statement)
+        for statement in facts.split_statements(stub_sql):
+            if statement.lstrip().upper().startswith("CREATE TABLE"):
+                run(statement.replace("signoz_traces.", f"{db}.").replace("signoz_logs.", f"{db}."))
+
+        _insert_safety_log_fixture_rows(run, db, base_ts)
+        _insert_safety_span_and_hook_fixture_rows(run, db, base_ts)
+
+        span_select = facts.render_select("select_spans.sql", "1").replace(
+            "signoz_traces.distributed_signoz_index_v3", f"{db}.distributed_signoz_index_v3"
+        )
+        log_select = facts.render_select("select_logs.sql", "1").replace(
+            "signoz_logs.distributed_logs_v2", f"{db}.distributed_logs_v2"
+        )
+        run(f"INSERT INTO {db}.spans {span_select}")
+        run(f"INSERT INTO {db}.logs {log_select}")
+
+        rows = _json_rows(
+            run,
+            f"SELECT session_id, event_family, kind, surface, snippet, exposure_tier "
+            f"FROM {db}.safety_events ORDER BY session_id, kind",
+        )
+        by_session = {row["session_id"]: row for row in rows}
+        assert len(rows) == len(by_session), f"unexpected duplicate rows: {rows}"
+        _assert_safety_snippet_and_tier_rows(by_session)
     finally:
         run(f"DROP DATABASE IF EXISTS {db} SYNC")
