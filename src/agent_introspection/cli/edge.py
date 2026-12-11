@@ -54,6 +54,12 @@ def add_ingest_parser(commands: Any) -> None:
     inst.add_argument("--service", action="store_true", help="install LaunchAgent/systemd unit")
     inst.add_argument("--listen", default=edge_install.DEFAULT_INGEST_LISTEN)
     inst.add_argument("--upstream", default=edge_install.DEFAULT_SIGNOZ_UPSTREAM)
+    inst.add_argument("--auth-token-file", type=Path, default=None)
+    inst.add_argument(
+        "--disable-auth",
+        action="store_true",
+        help="explicitly omit --auth-token-file even when a managed token file exists",
+    )
 
     serve = sub.add_parser("serve", help="run the Central Ingest Service in the foreground")
     serve.add_argument("--listen", default=edge_install.DEFAULT_INGEST_LISTEN)
@@ -160,6 +166,8 @@ def ingest_command(args: argparse.Namespace) -> dict[str, Any]:
                 install_service=bool(args.service),
                 listen=args.listen,
                 upstream=args.upstream,
+                auth_token_file=args.auth_token_file,
+                disable_auth=bool(args.disable_auth),
             ),
         )
     if args.ingest_command == "serve":
