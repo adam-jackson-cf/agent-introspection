@@ -63,6 +63,7 @@ class IngestInstallOptions:
     runtime_binary: str | None = None
     platform_name: str | None = None
     auth_token_file: Path | None = None
+    disable_auth: bool = False
     env: Mapping[str, str] | None = None
 
 
@@ -220,6 +221,8 @@ def install_edge_bundle(options: EdgeInstallOptions) -> dict[str, Any]:
 def _resolve_ingest_auth_token_file(
     opts: IngestInstallOptions,
 ) -> tuple[Path | None, dict[str, Any] | None]:
+    if opts.disable_auth:
+        return None, None
     if opts.auth_token_file is not None:
         return opts.auth_token_file, None
     environ = (
@@ -230,15 +233,19 @@ def _resolve_ingest_auth_token_file(
     explicit_file = environ.get("INTROSPECTION_INGEST_AUTH_TOKEN_FILE", "").strip()
     if explicit_file:
         return Path(explicit_file).expanduser(), None
-    raw_tokens = environ.get("INTROSPECTION_INGEST_AUTH_TOKENS", "").strip()
-    if not raw_tokens:
-        return None, None
     token_path = resolve_edge_config_path(opts.home, env=opts.env).parent / "ingest-auth-tokens"
-    tokens = [t.strip() for t in raw_tokens.replace("\n", ",").split(",") if t.strip()]
-    file_res = _write_managed_file(
-        token_path, "\n".join(tokens) + "\n", 0o600, dry_run=opts.dry_run
-    )
-    return token_path, file_res
+    raw_tokens = environ.get("INTROSPECTION_INGEST_AUTH_TOKENS", "").strip()
+    if raw_tokens:
+        tokens = [t.strip() for t in raw_tokens.replace("\n", ",").split(",") if t.strip()]
+        if not tokens:
+            raise ValueError("INTROSPECTION_INGEST_AUTH_TOKENS did not contain any valid tokens")
+        file_res = _write_managed_file(
+            token_path, "\n".join(tokens) + "\n", 0o600, dry_run=opts.dry_run
+        )
+        return token_path, file_res
+    if token_path.is_file() and token_path.read_text("utf-8").strip():
+        return token_path, {"path": str(token_path), "action": "keep", "backup": None}
+    return None, None
 
 
 def install_ingest_bundle(

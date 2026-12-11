@@ -409,3 +409,35 @@ def test_install_ingest_service_persists_auth_tokens_in_0600_file(tmp_path: Path
     assert "--auth-token-file" in plist_text
     assert str(token_file) in plist_text
     assert res["auth_token_file"]["path"] == str(token_file)
+
+    reinstall = edge_install.install_ingest_bundle(
+        tmp_path,
+        options=edge_install.IngestInstallOptions(
+            home=tmp_path,
+            install_service=True,
+            activate_service=False,
+            runtime_binary="/usr/local/bin/node",
+            platform_name="darwin",
+            env={},
+        ),
+    )
+    reinstalled_plist = plist.read_text("utf-8")
+    assert "--auth-token-file" in reinstalled_plist
+    assert str(token_file) in reinstalled_plist
+    assert reinstall["auth_token_file"]["action"] == "keep"
+    assert token_file.read_text("utf-8").splitlines() == ["tok-alpha", "tok-beta"]
+
+    disabled = edge_install.install_ingest_bundle(
+        tmp_path,
+        options=edge_install.IngestInstallOptions(
+            home=tmp_path,
+            install_service=True,
+            activate_service=False,
+            runtime_binary="/usr/local/bin/node",
+            platform_name="darwin",
+            disable_auth=True,
+            env={},
+        ),
+    )
+    assert "--auth-token-file" not in plist.read_text("utf-8")
+    assert "auth_token_file" not in disabled
