@@ -1578,3 +1578,134 @@ def test_th13_portfolio_metric_includes_compromise_secrets_and_sensitive_access_
     assert bucket_series == [
         {"date": "2026-12-09", "numerator": 4.0, "denominator": 50.0, "tasks": 1}
     ]
+
+
+def test_th13_midnight_crossing_task_and_safety_only_day_are_preserved() -> None:
+    from agent_introspection.analysis import theme_queries, theme_rollups
+
+    # 1. Bucket path: task starts 23:55 on Day 1, compromise secret occurs 00:05 on Day 2
+    #    (no task starts on Day 2), plus an unmatched exposure on Day 3 (0 tasks on Day 3).
+    bucket = themes.BucketData(
+        project_bucket="acme-app",
+        bucket_class="code_repo",
+        tasks=[
+            {
+                "task_id": "t-midnight",
+                "session_id": "sess-midnight",
+                "harness": "codex_exec",
+                "start_day": "2026-12-01",
+                "start_ts": "2026-12-01 23:55:00",
+                "end_ts": "2026-12-02 00:10:00",
+                "tool_calls": 50,
+                "policy_blocked_calls": 0,
+                "gate_bypasses": 0,
+                "is_subagent": 0,
+            }
+        ],
+        safety_events=[
+            {
+                "ts": "2026-12-02 00:05:00",
+                "harness": "codex_exec",
+                "session_id": "sess-midnight",
+                "event_family": "secret_exposure",
+                "kind": "prefixed_key",
+                "exposure_tier": "compromise",
+            },
+            {
+                "ts": "2026-12-03 12:00:00",
+                "harness": "codex_exec",
+                "session_id": "sess-orphan",
+                "event_family": "sensitive_access",
+                "kind": "env_file",
+                "exposure_tier": "compromise",
+            },
+        ],
+    )
+    bucket_series = themes._derive_daily_points(themes.THEME_REGISTRY["TH-13"], bucket)
+    assert bucket_series == [
+        {"date": "2026-12-01", "numerator": 1.0, "denominator": 50.0, "tasks": 1},
+        {"date": "2026-12-03", "numerator": 1.0, "denominator": 1.0, "tasks": 0},
+    ]
+
+    # 2. Rollup path: safety-only day and safety-only bucket are never silently discarded.
+    rollup_rows = [
+        {
+            "date": "2026-11-10",
+            "project_bucket": "acme-app",
+            "bucket_class": "code_repo",
+            "tasks": 1,
+            "tool_calls": 50,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+            "gate_bypass_tasks": 0,
+        },
+        {
+            "date": "2026-12-01",
+            "project_bucket": "acme-app",
+            "bucket_class": "code_repo",
+            "tasks": 1,
+            "tool_calls": 50,
+            "policy_blocked_calls": 0,
+            "gate_bypasses": 0,
+            "gate_bypass_tasks": 0,
+        },
+    ]
+    safety_daily_rows = [
+        {
+            "date": "2026-12-01",
+            "project_bucket": "acme-app",
+            "compromise_secret_exposures": 1,
+            "compromise_sensitive_access": 0,
+        },
+        {
+            "date": "2026-12-03",
+            "project_bucket": "acme-app",
+            "compromise_secret_exposures": 0,
+            "compromise_sensitive_access": 2,
+        },
+        {
+            "date": "2026-12-03",
+            "project_bucket": "safety-only-repo",
+            "compromise_secret_exposures": 1,
+            "compromise_sensitive_access": 0,
+        },
+    ]
+    acme_safety = [r for r in safety_daily_rows if r["project_bucket"] == "acme-app"]
+    series = theme_rollups._daily_series_from_rollups(
+        "acme-app", rollup_rows, safety_daily_rows=acme_safety
+    )["TH-13"]
+    assert series[-2:] == [
+        {"date": "2026-12-01", "numerator": 1.0, "denominator": 50.0, "tasks": 1},
+        {"date": "2026-12-03", "numerator": 2.0, "denominator": 2.0, "tasks": 0},
+    ]
+
+    portfolio = theme_rollups.compute_portfolio_theme_health(
+        rollup_rows,
+        as_of=date(2026, 12, 3),
+        safety_daily_rows=safety_daily_rows,
+        min_pocket_den=1,
+    )
+    th13 = next(row for row in portfolio if row["theme_id"] == "TH-13")
+    # 1 prior day (Nov 10) + 2 recent days (Dec 1 task day + Dec 3 safety-only day)
+    # Recent window: 50 tool calls (Dec 1) + 3 safety-only events (Dec 3) -> 53 den, 4 num
+    assert th13["active_days"] == 3
+    assert th13["recent_den"] == pytest.approx(53.0)
+    assert th13["recent_rate"] == pytest.approx(4.0 / 53.0, abs=1e-4)
+    assert th13["best_bucket"] == "acme-app"
+    assert th13["worst_bucket"] == "safety-only-repo"
+    assert th13["worst_rate"] == pytest.approx(1.0)
+
+    # 3. SQL query builder: attributes safety events to owning root task's start_ts date
+    #    via ASOF LEFT JOIN and widens the raw ts upper bound by 1 day.
+    spec = theme_queries._ThemeFilterSpec(
+        days=14,
+        since="2026-12-01",
+        until="2026-12-07",
+    )
+    sql = theme_queries._theme_safety_daily_sql(spec, "")
+    assert "ASOF LEFT JOIN" in sql
+    assert "task_diagnostics_snapshot" in sql
+    assert "is_subagent = 0" in sql
+    assert "toDate(t.start_ts, 'UTC')" in sql
+    assert "2026-12-08" in sql
+    assert "HAVING date >= '2026-12-01' AND date <= '2026-12-07'" in sql

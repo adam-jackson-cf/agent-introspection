@@ -456,19 +456,68 @@ def _th08_daily_points(bucket: BucketData) -> list[dict[str, Any]]:
     ]
 
 
+def _norm_ts(raw: Any) -> str:
+    text = str(raw or "").strip().replace("T", " ").rstrip("Z")
+    return text[:19]
+
+
+def _build_task_windows_by_session(
+    tasks: Sequence[Mapping[str, Any]],
+) -> dict[tuple[str, str], list[tuple[str, str, str]]]:
+    windows: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
+    for task in tasks:
+        if _bool(task.get("is_subagent")):
+            continue
+        harness = str(task.get("harness") or "")
+        session_id = str(task.get("session_id") or "")
+        start_ts = _norm_ts(task.get("start_ts"))
+        end_ts = _norm_ts(task.get("end_ts"))
+        day = _task_day(task)
+        if session_id and start_ts and day != "unknown":
+            windows[harness, session_id].append((start_ts, end_ts or start_ts, day))
+    for spans in windows.values():
+        spans.sort(key=lambda item: item[0])
+    return windows
+
+
+def _resolve_safety_event_day(
+    ev: Mapping[str, Any],
+    windows: Mapping[tuple[str, str], Sequence[tuple[str, str, str]]],
+) -> str:
+    ev_ts = _norm_ts(ev.get("ts"))
+    key = (str(ev.get("harness") or ""), str(ev.get("session_id") or ""))
+    matched_day = ""
+    for start_ts, end_ts, task_day in windows.get(key, ()):
+        if start_ts <= ev_ts:
+            if ev_ts <= end_ts:
+                matched_day = task_day
+        else:
+            break
+    if matched_day:
+        return matched_day
+    day = ev_ts[:10]
+    return day if len(day) == 10 else ""
+
+
 def _add_th13_safety_events_to_by_day(
     by_day: dict[str, list[float]],
     safety_events: Sequence[Mapping[str, Any]],
+    tasks: Sequence[Mapping[str, Any]] = (),
 ) -> None:
+    windows = _build_task_windows_by_session(tasks)
     for ev in safety_events:
         if str(ev.get("exposure_tier") or "compromise") != "compromise":
             continue
         fam = str(ev.get("event_family") or "")
         kind = str(ev.get("kind") or "")
         if fam == "secret_exposure" or (fam == "sensitive_access" and kind != "gate_bypass"):
-            day = str(ev.get("ts") or "")[:10]
-            if len(day) == 10 and day in by_day:
-                by_day[day][0] += 1.0
+            day = _resolve_safety_event_day(ev, windows)
+            if len(day) != 10:
+                continue
+            vals = by_day[day]
+            vals[0] += 1.0
+            if vals[1] <= 0.0:
+                vals[1] = vals[0]
 
 
 def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, Any]]:
@@ -493,7 +542,7 @@ def _derive_daily_points(spec: ThemeSpec, bucket: BucketData) -> list[dict[str, 
         by_day[day][1] += den
         by_day[day][2] += 1.0
     if spec.theme_id == "TH-13" and bucket.safety_events:
-        _add_th13_safety_events_to_by_day(by_day, bucket.safety_events)
+        _add_th13_safety_events_to_by_day(by_day, bucket.safety_events, bucket.tasks)
     extra = {"weight_kind": "continuous"} if spec.weight_kind == "continuous" else {}
     return [
         {

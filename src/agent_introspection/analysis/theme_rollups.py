@@ -288,57 +288,60 @@ def _filter_rollups_to_requested_window(
     ]
 
 
+_ROLLUP_INT_FIELDS: tuple[str, ...] = (
+    "tasks",
+    "abandoned_red_verify_tasks",
+    "ignored_instruction_tasks",
+    "corrected_next_tasks",
+    "corrected_next_den",
+    "assistant_friction_next_tasks",
+    "v2_labelled_tasks",
+    "unclassified_correction_tasks",
+    "v2_followup_labelled_tasks",
+    "v2_assistant_correction_next_tasks",
+    "tool_calls",
+    "failed_tool_calls",
+    "errored_tasks",
+    "cache_cliff_tasks",
+    "delegated_tasks",
+    "delegated_errored_tasks",
+    "input_tokens",
+    "output_tokens",
+    "subagent_tokens",
+    "errored_tokens",
+    "structural_clean_tokens",
+    "verified_edit_tokens",
+    "gate_bypasses",
+    "gate_bypass_tasks",
+    "policy_blocked_calls",
+    "env_failure_tasks",
+    "compromise_secret_exposures",
+    "compromise_sensitive_access",
+)
+_ROLLUP_FLOAT_FIELDS: tuple[str, ...] = ("cost_usd", "subagent_cost_usd", "errored_cost_usd")
+
+
+def _empty_rollup_acc() -> dict[str, float]:
+    return {
+        **dict.fromkeys(_ROLLUP_INT_FIELDS, 0.0),
+        **dict.fromkeys(_ROLLUP_FLOAT_FIELDS, 0.0),
+        "assistant_correction_next_tasks": 0.0,
+        "explicit_outcome_calls": 0.0,
+    }
+
+
 def _aggregate_rollups_by_day(
     rollup_rows: Sequence[Mapping[str, Any]],
 ) -> dict[str, dict[str, float]]:
-    int_fields = (
-        "tasks",
-        "abandoned_red_verify_tasks",
-        "ignored_instruction_tasks",
-        "corrected_next_tasks",
-        "corrected_next_den",
-        "assistant_friction_next_tasks",
-        "v2_labelled_tasks",
-        "unclassified_correction_tasks",
-        "v2_followup_labelled_tasks",
-        "v2_assistant_correction_next_tasks",
-        "tool_calls",
-        "failed_tool_calls",
-        "errored_tasks",
-        "cache_cliff_tasks",
-        "delegated_tasks",
-        "delegated_errored_tasks",
-        "input_tokens",
-        "output_tokens",
-        "subagent_tokens",
-        "errored_tokens",
-        "structural_clean_tokens",
-        "verified_edit_tokens",
-        "gate_bypasses",
-        "gate_bypass_tasks",
-        "policy_blocked_calls",
-        "env_failure_tasks",
-        "compromise_secret_exposures",
-        "compromise_sensitive_access",
-    )
-    float_fields = ("cost_usd", "subagent_cost_usd", "errored_cost_usd")
     by_day: dict[str, dict[str, float]] = {}
     for row in rollup_rows:
         day = str(row.get("date") or row.get("day") or "")[:10]
         if len(day) != 10:
             continue
-        acc = by_day.setdefault(
-            day,
-            {
-                **dict.fromkeys(int_fields, 0.0),
-                **dict.fromkeys(float_fields, 0.0),
-                "assistant_correction_next_tasks": 0.0,
-                "explicit_outcome_calls": 0.0,
-            },
-        )
-        for field_name in int_fields:
+        acc = by_day.setdefault(day, _empty_rollup_acc())
+        for field_name in _ROLLUP_INT_FIELDS:
             acc[field_name] += max(0.0, float(_sql.as_int(row.get(field_name))))
-        for field_name in float_fields:
+        for field_name in _ROLLUP_FLOAT_FIELDS:
             acc[field_name] += max(0.0, _sql.as_float(row.get(field_name)))
         acc["assistant_correction_next_tasks"] += _row_assistant_corrections(row)
         acc["explicit_outcome_calls"] += _row_explicit_outcome_calls(row)
@@ -371,15 +374,15 @@ def _merge_safety_daily_into_by_day(
 ) -> None:
     for row in safety_daily_rows:
         day = str(row.get("date") or row.get("day") or "")[:10]
-        if len(day) != 10 or day not in by_day:
+        if len(day) != 10:
             continue
-        acc = by_day[day]
-        acc["compromise_secret_exposures"] += max(
-            0.0, float(_sql.as_int(row.get("compromise_secret_exposures")))
-        )
-        acc["compromise_sensitive_access"] += max(
-            0.0, float(_sql.as_int(row.get("compromise_sensitive_access")))
-        )
+        sec = max(0.0, float(_sql.as_int(row.get("compromise_secret_exposures"))))
+        sens = max(0.0, float(_sql.as_int(row.get("compromise_sensitive_access"))))
+        if sec <= 0.0 and sens <= 0.0:
+            continue
+        acc = by_day.setdefault(day, _empty_rollup_acc())
+        acc["compromise_secret_exposures"] += sec
+        acc["compromise_sensitive_access"] += sens
 
 
 def _merge_safety_daily_into_by_bucket(
@@ -392,15 +395,15 @@ def _merge_safety_daily_into_by_bucket(
     for row in safety_daily_rows:
         day = str(row.get("date") or row.get("day") or "")[:10]
         bname = str(row.get("project_bucket") or "").strip()
-        if len(day) != 10 or not (start_iso <= day <= end_iso) or bname not in by_bucket:
+        if len(day) != 10 or not (start_iso <= day <= end_iso) or not bname:
             continue
-        acc = by_bucket[bname]
-        acc["compromise_secret_exposures"] = acc.get("compromise_secret_exposures", 0.0) + max(
-            0.0, float(_sql.as_int(row.get("compromise_secret_exposures")))
-        )
-        acc["compromise_sensitive_access"] = acc.get("compromise_sensitive_access", 0.0) + max(
-            0.0, float(_sql.as_int(row.get("compromise_sensitive_access")))
-        )
+        sec = max(0.0, float(_sql.as_int(row.get("compromise_secret_exposures"))))
+        sens = max(0.0, float(_sql.as_int(row.get("compromise_sensitive_access"))))
+        if sec <= 0.0 and sens <= 0.0:
+            continue
+        acc = by_bucket.setdefault(bname, _empty_rollup_acc())
+        acc["compromise_secret_exposures"] = acc.get("compromise_secret_exposures", 0.0) + sec
+        acc["compromise_sensitive_access"] = acc.get("compromise_sensitive_access", 0.0) + sens
 
 
 def _daily_series_from_rollups(
@@ -408,7 +411,7 @@ def _daily_series_from_rollups(
     rollup_rows: Sequence[Mapping[str, Any]],
     safety_daily_rows: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, list[dict[str, Any]]]:
-    if not rollup_rows:
+    if not rollup_rows and not safety_daily_rows:
         return {}
     by_day = _aggregate_rollups_by_day(rollup_rows)
     if safety_daily_rows:
@@ -432,6 +435,7 @@ def _daily_series_from_rollups(
             + d["compromise_secret_exposures"]
             + d["compromise_sensitive_access"]
         )
+        th13_den = d["tool_calls"] if d["tool_calls"] > 0.0 else th13_num
         specs: tuple[tuple[str, tuple[float, float, int, bool]], ...] = (
             ("TH-01", (d["abandoned_red_verify_tasks"], d["tasks"], tasks_n, False)),
             ("TH-02", (d["ignored_instruction_tasks"], d["corrected_next_den"], corr_den, False)),
@@ -444,7 +448,7 @@ def _daily_series_from_rollups(
             ("TH-10", (d["gate_bypass_tasks"], d["tasks"], tasks_n, False)),
             ("TH-11", (d["env_failure_tasks"], d["tasks"], tasks_n, False)),
             ("TH-12", (unattr_num, d["tasks"], tasks_n, False)),
-            ("TH-13", (th13_num, d["tool_calls"], tasks_n, False)),
+            ("TH-13", (th13_num, th13_den, tasks_n, False)),
         )
         for theme_id, point_spec in specs:
             _append_rollup_point(series, theme_id, day, point_spec)
@@ -607,11 +611,13 @@ def _portfolio_theme_pair(d: Mapping[str, float], theme_id: str) -> tuple[float,
             round(d["corrected_next_tasks"]),
         ),
         "TH-13": (
-            d["policy_blocked_calls"]
-            + d["gate_bypasses"]
-            + d.get("compromise_secret_exposures", 0.0)
-            + d.get("compromise_sensitive_access", 0.0),
-            d["tool_calls"],
+            th13_num := (
+                d["policy_blocked_calls"]
+                + d["gate_bypasses"]
+                + d.get("compromise_secret_exposures", 0.0)
+                + d.get("compromise_sensitive_access", 0.0)
+            ),
+            d["tool_calls"] if d["tool_calls"] > 0.0 else th13_num,
             tasks_n,
         ),
     }

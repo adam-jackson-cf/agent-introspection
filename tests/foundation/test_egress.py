@@ -371,9 +371,13 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         assert not re.search(r"\\[1-9]", pattern), f"non-RE2 backref in {kind}"
     for extra_pat in (
         redact.PREFIXED_KEY_EXCLUDE_PATTERN,
-        redact.CLI_BASIC_AUTH_EXCLUDE_PATTERN,
+        redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN,
+        redact.CLI_BASIC_AUTH_URL_PATTERN,
+        redact.CLI_BASIC_AUTH_LOOPBACK_URL_PATTERN,
+        redact.CLI_BASIC_AUTH_PROXY_USER_PATTERN,
     ):
         assert not re.search(r"\(\?[=!<]", extra_pat)
+        assert not re.search(r"\\[1-9]", extra_pat)
 
     # Tightened false-positive exclusions
     safe_samples = (
@@ -389,16 +393,136 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
         "sk-xxxxxxxxxxxxxxxxxxxxxx",
         "curl -u admin:LocalPass123 http://localhost:8080/health",
         "curl -u admin:LocalPass123 http://127.0.0.1:8123/ping",
+        "curl -u admin:LocalPass123 http://[::1]:8123/ping",
+        'curl -u admin:LocalPass123 -H "Origin: https://example.com" http://127.0.0.1:8123/ping',
     )
     for sample in safe_samples:
         assert redact.detect_exposure_kinds(sample) == (), f"unexpected match on {sample!r}"
 
-    # Genuine secrets alongside placeholders or localhost MUST still fire
+    # Genuine secrets alongside placeholders or localhost MUST still fire (fail-closed)
     assert "prefixed_key" in redact.detect_exposure_kinds(
         "sk-example1234567890 and sk-proj-RealLiveKey123456789"
     )
-    assert "cli_basic_auth" in redact.detect_exposure_kinds(
-        "curl -u admin:Local123 http://localhost:8080 && curl -u svc:ProdPass99 https://api.prod.example"
+    must_detect_cli = (
+        "curl -u admin:Local123 http://localhost:8080 && curl -u svc:ProdPass99 https://api.prod.example",
+        'curl -u admin:RealPass99 -H "Origin: http://localhost:3000" https://api.prod.example.com',
+        "curl -x http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
+        "curl --proxy=http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
+        "curl -u admin:RealPass99 http://localhost:8080/a https://api.prod.example.com/b",
+        "curl -U proxyuser:ProxyPass99 -x http://127.0.0.1:8080 http://localhost:8080/api",
+        "curl -Uproxyuser:ProxyPass99 http://localhost:8080/api",
+        "curl -u admin:RealPass99 http://localhost.evil.com/api",
+        "curl -u admin:RealPass99 http://127.0.0.1.nip.io/api",
+        "curl -u admin:RealPass99 prod.internal/api",
+    )
+    for sample in must_detect_cli:
+        assert "cli_basic_auth" in redact.detect_exposure_kinds(sample), (
+            f"expected cli_basic_auth detection on {sample!r}"
+        )
+
+
+def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise() -> None:
+    views_sql = facts.view_file_statements("003_views.sql")[0]
+    safety_stmt = next(
+        s
+        for s in facts.split_statements(views_sql)
+        if "CREATE OR REPLACE VIEW introspection.safety_events" in s
+    )
+    tier_idx = safety_stmt.index("AS exposure_tier")
+    tier_expr = safety_stmt[safety_stmt.rindex("toLowCardinality(if(", 0, tier_idx) : tier_idx]
+    sql_patterns = [
+        m.group(1).replace("\\\\", "\\")
+        for m in re.finditer(r"match\(\s*(?:t|snippet)\s*,\s*'([^']+)'\s*\)", tier_expr)
+    ]
+    assert len(sql_patterns) == 8
+    (
+        env_re,
+        env_example_re,
+        key_re,
+        cred_re,
+        fixture_dir_re,
+        fixture_file_re,
+        fixture_camel_re,
+        snippet_re,
+    ) = (re.compile(p) for p in sql_patterns)
+
+    def classify_tier(
+        *,
+        targets: list[str],
+        command: tuple[str, str] = ("", ""),
+        snippet: str = "",
+        bucket: tuple[str, str] = ("code_repo", "acme-app"),
+    ) -> str:
+        command_head, command_sub = command
+        bucket_class, project_bucket = bucket
+        non_empty = [t for t in targets if t.strip()]
+        has_sensitive = any(
+            (env_re.search(t) and not env_example_re.search(t))
+            or key_re.search(t)
+            or cred_re.search(t)
+            for t in non_empty
+        )
+        if has_sensitive:
+            return "compromise"
+        if bucket_class == "eval_sandbox" or project_bucket.startswith("eval:"):
+            return "test_fixture_warning"
+        all_fixture = all(
+            fixture_dir_re.search(t) or fixture_file_re.search(t) or fixture_camel_re.search(t)
+            for t in non_empty
+        )
+        head = command_head.lower()
+        is_test_runner = head in {
+            "pytest",
+            "py.test",
+            "unittest",
+            "vitest",
+            "jest",
+            "rspec",
+            "phpunit",
+        } or (
+            head in {"go", "cargo", "bun", "mvn", "mvnw", "dotnet"}
+            and command_sub.lower() == "test"
+        )
+        is_fixture_target_or_signal = (
+            bool(non_empty) or is_test_runner or bool(snippet_re.search(snippet))
+        )
+        return (
+            "test_fixture_warning"
+            if (not non_empty or all_fixture) and is_fixture_target_or_signal
+            else "compromise"
+        )
+
+    # Mixed production + test targets MUST stay compromise
+    assert (
+        classify_tier(targets=[".env", "tests/test_auth.py"], command=("cat", "")) == "compromise"
+    )
+    assert (
+        classify_tier(targets=["src/auth.py", "tests/test_auth.py"], command=("apply_patch", ""))
+        == "compromise"
+    )
+    assert (
+        classify_tier(targets=["src/auth.py"], command=("pytest", ""), snippet="canary token")
+        == "compromise"
+    )
+    assert classify_tier(targets=[".env"], bucket=("eval_sandbox", "eval:bench")) == "compromise"
+    assert classify_tier(targets=["tests/.ssh/id_rsa"], command=("cat", "")) == "compromise"
+
+    # Pure test / fixture targets and empty-target test runners remain test_fixture_warning
+    assert classify_tier(targets=["tests/test_auth.py"], command=("cat", "")) == (
+        "test_fixture_warning"
+    )
+    assert classify_tier(
+        targets=["tests/test_auth.py", "fixtures/sample.json"], command=("cat", "")
+    ) == ("test_fixture_warning")
+    assert classify_tier(targets=["tests/.env.example"], command=("cat", "")) == (
+        "test_fixture_warning"
+    )
+    assert classify_tier(targets=[], command=("pytest", "")) == "test_fixture_warning"
+    assert classify_tier(targets=[], command=("curl", ""), snippet="synthetic canary") == (
+        "test_fixture_warning"
+    )
+    assert classify_tier(targets=[], command=("curl", ""), snippet="Bearer [REDACTED]") == (
+        "compromise"
     )
 
 

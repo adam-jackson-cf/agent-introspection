@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -466,8 +467,27 @@ def _theme_safety_daily_sql(
         if lookback_days is not None
         else spec
     )
+    # Widen the raw event upper bound by 1 day so post-midnight safety events
+    # belonging to a task that started before midnight are included, then filter
+    # on the resolved task-start date in HAVING.
+    scan_until = effective_spec.until
+    if scan_until:
+        try:
+            scan_until = (dt.date.fromisoformat(scan_until[:10]) + dt.timedelta(days=1)).isoformat()
+        except ValueError:
+            scan_until = effective_spec.until
+    scan_spec = _ThemeFilterSpec(
+        days=effective_spec.days + 1,
+        database=effective_spec.database,
+        harness=effective_spec.harness,
+        since=effective_spec.since,
+        until=scan_until,
+        hygiene=effective_spec.hygiene,
+        bucket_class=effective_spec.bucket_class,
+        include_unattributed=effective_spec.include_unattributed,
+    )
     clauses = [
-        *_time_clauses(effective_spec, "s.ts"),
+        *_time_clauses(scan_spec, "s.ts"),
         _harness_clause(effective_spec, "s."),
         "s.exposure_tier = 'compromise'",
         "s.event_family IN ('secret_exposure', 'sensitive_access')",
@@ -480,16 +500,37 @@ def _theme_safety_daily_sql(
         members = _filtered_task_members(effective_spec, bucket, "harness, session_id")
         clauses.append(f"(s.harness, s.session_id) IN ({members})")
     where = " AND ".join(clauses)
+    having_clauses: list[str] = []
+    if effective_spec.since:
+        having_clauses.append(f"date >= {facts.sql_string(effective_spec.since[:10])}")
+    if effective_spec.until:
+        having_clauses.append(f"date <= {facts.sql_string(effective_spec.until[:10])}")
+    having = f"\nHAVING {' AND '.join(having_clauses)}" if having_clauses else ""
     return f"""
 SELECT
-    toString(toDate(s.ts, 'UTC')) AS date,
+    toString(
+        if(
+            t.start_ts > toDateTime64(0, 9, 'UTC')
+            AND toDateTime64(s.ts, 9, 'UTC') <= t.end_ts,
+            toDate(t.start_ts, 'UTC'),
+            toDate(s.ts, 'UTC')
+        )
+    ) AS date,
     if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
     toUInt64(countIf(s.event_family = 'secret_exposure')) AS compromise_secret_exposures,
     toUInt64(countIf(s.event_family = 'sensitive_access' AND s.kind != 'gate_bypass'))
         AS compromise_sensitive_access
 FROM {spec.database}.safety_events_snapshot AS s
+ASOF LEFT JOIN (
+    SELECT harness, session_id, start_ts, end_ts
+    FROM {spec.database}.task_diagnostics_snapshot
+    WHERE is_subagent = 0 AND session_id != ''
+) AS t
+    ON t.harness = s.harness
+    AND t.session_id = s.session_id
+    AND toDateTime64(s.ts, 9, 'UTC') >= t.start_ts
 WHERE {where}
-GROUP BY date, project_bucket
+GROUP BY date, project_bucket{having}
 ORDER BY project_bucket ASC, date ASC
 FORMAT JSONEachRow
 """

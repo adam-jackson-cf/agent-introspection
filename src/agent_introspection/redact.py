@@ -285,7 +285,7 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     (
         "cli_basic_auth",
         r"""(?:^|(?:[;&|\n]|["'(])\s*)(?:curl|wget|aria2c|http)(?:\s+|\s[^;&|\n]*?[\s"'])"""
-        r"""(?:-[uU](?:[\s=]+["']?|["'])|(?i:--(?:proxy-)?user)[\s=]+["']?)"""
+        r"""(?:-[uU](?:[\s=]+["']?|["']?)|(?i:--(?:proxy-)?user)[\s=]+["']?)"""
         r"""(?:[^\s:"'&;|]*[A-Za-z][^\s:"'&;|]*:[^\s"'&;|\[][^\s"'&;|]{3,}"""
         r"""|[^\s:"'&;|]+:[^\s"'&;|\[](?:[^\s"'&;|]*[A-Za-z._~+/=-][^\s"'&;|]{2,}"""
         r"""|[^\s"'&;|]{2,}[A-Za-z._~+/=-][^\s"'&;|]*))""",
@@ -306,9 +306,20 @@ EXPOSURE_KIND_PATTERNS: tuple[tuple[str, str], ...] = (
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
 PREFIXED_KEY_EXCLUDE_PATTERN = r"(?i)(?:example|dummy|fake|xxxx)"
-CLI_BASIC_AUTH_EXCLUDE_PATTERN = r"(?i)\b(?:localhost|127\.0\.0\.1)\b"
+CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN = (
+    r"""(?:^|[\s(\[])(?:(?:-H|-e|-x|(?i:--header|--referer|--(?:all-|https?-)?proxy|--noproxy))"""
+    r"""(?:[\s=]+(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'|[^\s"'&;|]+)|(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*')))"""
+)
+CLI_BASIC_AUTH_URL_PATTERN = r"""(?i)https?://[^\s"'&;|]+"""
+CLI_BASIC_AUTH_LOOPBACK_URL_PATTERN = (
+    r"""(?i)^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/|\?|#|$)"""
+)
+CLI_BASIC_AUTH_PROXY_USER_PATTERN = r"""(?:^|[\s"'])(?:-U|(?i:--proxy-user)(?:\s|=|["']|$))"""
 _PREFIXED_KEY_EXCLUDE_RE = re.compile(PREFIXED_KEY_EXCLUDE_PATTERN)
-_CLI_BASIC_AUTH_EXCLUDE_RE = re.compile(CLI_BASIC_AUTH_EXCLUDE_PATTERN)
+_CLI_BASIC_AUTH_STRIP_NON_DEST_RE = re.compile(CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN)
+_CLI_BASIC_AUTH_URL_RE = re.compile(CLI_BASIC_AUTH_URL_PATTERN)
+_CLI_BASIC_AUTH_LOOPBACK_URL_RE = re.compile(CLI_BASIC_AUTH_LOOPBACK_URL_PATTERN)
+_CLI_BASIC_AUTH_PROXY_USER_RE = re.compile(CLI_BASIC_AUTH_PROXY_USER_PATTERN)
 _CMD_SEGMENT_RE = re.compile(r"[^;&|\n]+")
 _EXPOSURE_KIND_RES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (kind, re.compile(pattern)) for kind, pattern in EXPOSURE_KIND_PATTERNS
@@ -470,6 +481,16 @@ def detect_secret_kinds(text: str) -> tuple[str, ...]:
     return tuple(kind for kind, matched in checks if matched)
 
 
+def _is_loopback_only_cli_segment(segment: str) -> bool:
+    if _CLI_BASIC_AUTH_PROXY_USER_RE.search(segment) is not None:
+        return False
+    dest_seg = _CLI_BASIC_AUTH_STRIP_NON_DEST_RE.sub(" ", segment)
+    dest_urls = _CLI_BASIC_AUTH_URL_RE.findall(dest_seg)
+    return bool(dest_urls) and all(
+        _CLI_BASIC_AUTH_LOOPBACK_URL_RE.match(url) is not None for url in dest_urls
+    )
+
+
 def _first_valid_exposure_match(
     kind: str, pattern: re.Pattern[str], text: str
 ) -> re.Match[str] | None:
@@ -485,7 +506,7 @@ def _first_valid_exposure_match(
             if not stripped:
                 continue
             seg_hit = pattern.search(stripped)
-            if seg_hit is not None and _CLI_BASIC_AUTH_EXCLUDE_RE.search(stripped) is None:
+            if seg_hit is not None and not _is_loopback_only_cli_segment(stripped):
                 found = pattern.search(text, max(0, seg_match.start() - 1))
                 return found if found is not None else seg_hit
         return None

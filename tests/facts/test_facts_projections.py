@@ -268,10 +268,13 @@ def test_select_logs_scans_agy_user_prompt_and_applies_precision_exclusions() ->
     assert "attributes_string['agy.prompt']" in select
     assert "'agy.prompt'" in select
     assert "'user_prompt'" in select
-    # Prefixed-key placeholder exclusion & CLI Basic-auth localhost exclusion
+    # Prefixed-key placeholder exclusion & destination-only CLI Basic-auth loopback exclusion
     assert "extractAll(" in select
     assert "example|dummy|fake|xxxx" in select
-    assert "localhost|127\\\\.0\\\\.0\\\\.1" in select
+    assert "replaceRegexpAll(seg," in select
+    assert "--proxy-user" in select
+    assert "arrayAll(" in select
+    assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
 
 
 def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> None:
@@ -282,6 +285,23 @@ def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> 
     assert "'[REDACTED_CONTEXT]'" in select
     assert "serviceName IN ('oh-my-pi', 'antigravity-cli')" in select
     assert "'error_output'" in select
+    assert "replaceRegexpAll(seg," in select
+    assert "--proxy-user" in select
+    assert "arrayAll(" in select
+    assert "localhost|127\\\\.0\\\\.0\\\\.1|\\\\[::1\\\\]" in select
+
+
+def test_safety_events_view_preserves_compromise_for_mixed_and_sensitive_targets() -> None:
+    view = _view_sql("003_views.sql", "safety_events")
+    tier_idx = view.index("AS exposure_tier")
+    tier_expr = view[view.rindex("toLowCardinality(if(", 0, tier_idx) : tier_idx]
+    # Sensitive targets (.env, .ssh, private keys, credential files) must never downgrade
+    assert "NOT arrayExists(" in tier_expr
+    assert ".env" in tier_expr
+    assert ".ssh" in tier_expr
+    # Target-based fixture downgrade requires EVERY non-empty target to be a fixture/test path
+    assert "arrayAll(" in tier_expr
+    assert "empty(arrayFilter(t -> trimBoth(t) != '', targets))" in tier_expr
 
 
 def test_pipeline_raw_views_use_sql_security_definer_and_return_aggregates_only() -> None:

@@ -2949,17 +2949,36 @@ SELECT
     project_bucket,
     bucket_class,
     toLowCardinality(if(
-        arrayExists(
-            t -> match(t, '(?i)(?:^|[/\\\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\\\]|$)')
-                OR match(t, '(?i)(?:^|[/\\\\])(?:test_[^/\\\\]+\\.[^/\\\\]+|[^/\\\\]+(?:_test|\\.test|\\.spec|_spec)\\.[^/\\\\]+|conftest\\.py|[^/\\\\]*(?:fixture|canary|mock)[^/\\\\]*)$')
-                OR match(t, '(?:^|[/\\\\])[^/\\\\]*(?:Tests?|Spec)\\.[^/\\\\]+$'),
-            targets
+        NOT arrayExists(
+            t -> (
+                match(t, '(?i)(?:^|[/\\\\])\\.env(?:\\.[^/\\\\]+)?$')
+                AND NOT match(t, '(?i)\\.env\\.(?:example|sample|template|dist)$')
+            )
+            OR match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\].+|id_(?:rsa|ed25519|ecdsa)(?:\\.pub)?|[^/\\\\]+\\.(?:pem|key|p12|pfx))$')
+            OR match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
+            arrayFilter(t -> trimBoth(t) != '', targets)
         )
-        OR bucket_class = 'eval_sandbox'
-        OR startsWith(toString(project_bucket), 'eval:')
-        OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
-        OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
-        OR match(snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)'),
+        AND (
+            bucket_class = 'eval_sandbox'
+            OR startsWith(toString(project_bucket), 'eval:')
+            OR (
+                (
+                    empty(arrayFilter(t -> trimBoth(t) != '', targets))
+                    OR arrayAll(
+                        t -> match(t, '(?i)(?:^|[/\\\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\\\]|$)')
+                            OR match(t, '(?i)(?:^|[/\\\\])(?:test_[^/\\\\]+\\.[^/\\\\]+|[^/\\\\]+(?:_test|\\.test|\\.spec|_spec)\\.[^/\\\\]+|conftest\\.py|[^/\\\\]*(?:fixture|canary|mock)[^/\\\\]*)$')
+                            OR match(t, '(?:^|[/\\\\])[^/\\\\]*(?:Tests?|Spec)\\.[^/\\\\]+$'),
+                        arrayFilter(t -> trimBoth(t) != '', targets)
+                    )
+                )
+                AND (
+                    notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
+                    OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
+                    OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
+                    OR match(snippet, '(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)')
+                )
+            )
+        ),
         'test_fixture_warning',
         'compromise'
     )) AS exposure_tier

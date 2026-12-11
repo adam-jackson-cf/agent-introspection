@@ -62,8 +62,15 @@ WITH
             if(scan_span_exposure AND match(raw_exposure_text, {exposure_pattern_auth_header}), 'auth_header', ''),
             if(
                 scan_span_exposure AND arrayExists(
-                    seg -> match(seg, {exposure_pattern_cli_basic_auth})
-                        AND NOT match(seg, {exposure_exclude_cli_basic_auth}),
+                    seg -> match(trimBoth(seg), {exposure_pattern_cli_basic_auth})
+                        AND NOT (
+                            NOT match(seg, {exposure_cli_proxy_user_pattern})
+                            AND notEmpty(extractAll(replaceRegexpAll(seg, {exposure_cli_strip_non_dest_pattern}, ' '), {exposure_cli_url_pattern}))
+                            AND arrayAll(
+                                u -> match(u, {exposure_cli_loopback_url_pattern}),
+                                extractAll(replaceRegexpAll(seg, {exposure_cli_strip_non_dest_pattern}, ' '), {exposure_cli_url_pattern})
+                            )
+                        ),
                     splitByRegexp('[;&|\\n]', raw_exposure_text)
                 ),
                 'cli_basic_auth',

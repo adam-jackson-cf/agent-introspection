@@ -125,6 +125,8 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
       "sk-xxxxxxxxxxxxxxxxxxxxxx",
       "curl -u admin:LocalPass123 http://localhost:8080/health",
       "curl -u admin:LocalPass123 http://127.0.0.1:8123/ping",
+      "curl -u admin:LocalPass123 http://[::1]:8123/ping",
+      'curl -u admin:LocalPass123 -H "Origin: https://example.com" http://127.0.0.1:8123/ping',
     ];
     for (const sample of safeSamples) {
       expect(detectExposureKinds(sample)).toEqual([]);
@@ -134,11 +136,21 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
         "sk-example1234567890 and sk-proj-RealLiveKey123456789",
       ),
     ).toContain("prefixed_key");
-    expect(
-      detectExposureKinds(
-        "curl -u admin:Local123 http://localhost:8080 && curl -u svc:ProdPass99 https://api.prod.example",
-      ),
-    ).toContain("cli_basic_auth");
+    const mustDetectCli = [
+      "curl -u admin:Local123 http://localhost:8080 && curl -u svc:ProdPass99 https://api.prod.example",
+      'curl -u admin:RealPass99 -H "Origin: http://localhost:3000" https://api.prod.example.com',
+      "curl -x http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
+      "curl --proxy=http://127.0.0.1:8080 -u admin:RealPass99 https://api.prod.example.com",
+      "curl -u admin:RealPass99 http://localhost:8080/a https://api.prod.example.com/b",
+      "curl -U proxyuser:ProxyPass99 -x http://127.0.0.1:8080 http://localhost:8080/api",
+      "curl -Uproxyuser:ProxyPass99 http://localhost:8080/api",
+      "curl -u admin:RealPass99 http://localhost.evil.com/api",
+      "curl -u admin:RealPass99 http://127.0.0.1.nip.io/api",
+      "curl -u admin:RealPass99 prod.internal/api",
+    ];
+    for (const sample of mustDetectCli) {
+      expect(detectExposureKinds(sample)).toContain("cli_basic_auth");
+    }
   });
 
   test("sanitizeResponsePayload strips all canaries, tracks scrub count, and preserves safe keys", () => {
