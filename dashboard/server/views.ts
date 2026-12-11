@@ -3132,7 +3132,7 @@ WHERE (secret_exposures > 0 AND rn_sec <= 30)
    OR (tool_refusals > 0 AND rn_ref <= 30)
    OR (sensitive_access > 0 AND rn_sens <= 30)
 ORDER BY secret_exposures DESC, sensitive_access DESC, fixture_warnings DESC, pii_exposures DESC, tool_refusals DESC, ts DESC
-LIMIT 120`,
+LIMIT 150`,
   },
 };
 

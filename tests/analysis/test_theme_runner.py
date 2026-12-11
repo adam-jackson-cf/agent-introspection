@@ -1685,9 +1685,14 @@ def test_theme_packets_until_date_preserves_post_midnight_safety_scan_cushion() 
             return _jsonl(task_rows)
         if "FROM introspection.safety_events_snapshot AS s" in sql and "ASOF LEFT JOIN" in sql:
             # Verify scan upper bound preserves full end-of-day time (+1d -> 2026-12-08T23:59:59Z)
-            # so a 2026-12-08 00:05:00 exposure from a 2026-12-07 23:55:00 task is included.
+            # and resolved effective_ts is filtered by the exact normalized until cutoff.
             assert "parseDateTime64BestEffort('2026-12-08T23:59:59Z', 6, 'UTC')" in sql
-            assert "HAVING date >= '2026-12-01' AND date <= '2026-12-07'" in sql
+            assert (
+                "effective_ts >= parseDateTime64BestEffort('2026-12-01T00:00:00Z', 6, 'UTC')" in sql
+            )
+            assert (
+                "effective_ts <= parseDateTime64BestEffort('2026-12-07T23:59:59Z', 6, 'UTC')" in sql
+            )
             return _jsonl(safety_daily)
         return ""
 
@@ -1885,3 +1890,53 @@ def test_theme_packets_safety_daily_failure_propagates_unavailable_caveat_and_tr
     assert any(c["code"] == "safety_daily_unavailable" for c in th13_port["data_caveats"])
     # Unrelated portfolio themes still compute normally from rollups.
     assert portfolio["TH-04"]["recent_rate"] == pytest.approx(0.1)
+
+
+def test_theme_packets_intraday_until_and_historical_as_of_safety_queries() -> None:
+    """Intraday --until filters exact effective_ts; >90d --as-of queries retained live views."""
+    # 1. Intraday --until 2026-12-07T12:00:00Z scans +1d cushion for 11:55->12:05 tasks
+    #    while excluding 17:00 tasks via exact effective_ts <= 2026-12-07T12:00:00Z.
+    intraday_sqls: list[str] = []
+
+    def record_intraday(sql: str) -> str:
+        intraday_sqls.append(sql)
+        return ""
+
+    study.theme_packets(
+        record_intraday,
+        since="2026-12-01T00:00:00Z",
+        until="2026-12-07T12:00:00Z",
+        window_mode="calendar",
+        theme_ids=("TH-13",),
+        portfolio=False,
+    )
+    daily_sql = next(q for q in intraday_sqls if "AS fixture_warnings" in q)
+    assert "s.ts <= parseDateTime64BestEffort('2026-12-08T12:00:00Z', 6, 'UTC')" in daily_sql
+    assert (
+        "effective_ts <= parseDateTime64BestEffort('2026-12-07T12:00:00Z', 6, 'UTC')" in daily_sql
+    )
+
+    # 2. Historical --as-of older than SNAPSHOT_DAYS (90d) switches safety queries to live views.
+    old_as_of = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=120)
+    hist_sqls: list[str] = []
+
+    def record_hist(sql: str) -> str:
+        hist_sqls.append(sql)
+        return ""
+
+    study.theme_packets(
+        record_hist,
+        days=14,
+        as_of=old_as_of,
+        window_mode="calendar",
+        theme_ids=("TH-13",),
+        portfolio=True,
+    )
+    hist_events_sql = next(q for q in hist_sqls if "AS exposure_tier" in q and "LIMIT" in q)
+    hist_daily_sql = next(q for q in hist_sqls if "AS fixture_warnings" in q)
+    assert "FROM introspection.safety_events AS s" in hist_events_sql
+    assert "safety_events_snapshot" not in hist_events_sql
+    assert "FROM introspection.safety_events AS s" in hist_daily_sql
+    assert "FROM introspection.task_diagnostics\n" in hist_daily_sql
+    assert "safety_events_snapshot" not in hist_daily_sql
+    assert "task_diagnostics_snapshot" not in hist_daily_sql

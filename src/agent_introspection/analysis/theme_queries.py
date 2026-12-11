@@ -345,13 +345,45 @@ _SAFETY_EVENTS_PAGE_SIZE = 50_000
 _SAFETY_EVENTS_MAX_PAGES = 20
 
 
+def _parse_bound_date(raw: str | None) -> dt.date | None:
+    if not raw or len(raw.strip()) < 10:
+        return None
+    try:
+        return dt.date.fromisoformat(raw.strip()[:10])
+    except ValueError:
+        return None
+
+
+def _safety_source_exceeds_snapshot(
+    spec: _ThemeFilterSpec,
+    *,
+    lookback_days: int | None = None,
+    observation_date: dt.date | None = None,
+    today: dt.date | None = None,
+) -> bool:
+    """Return True when the safety lookback reaches before the retained snapshot horizon."""
+    now_date = today if today is not None else dt.datetime.now(dt.UTC).date()
+    since_date = _parse_bound_date(spec.since)
+    if since_date is not None:
+        return (now_date - since_date).days > facts.SNAPSHOT_DAYS
+    anchor = _parse_bound_date(spec.until) or observation_date or now_date
+    span = max(spec.days, lookback_days) if lookback_days is not None else spec.days
+    start_date = anchor - dt.timedelta(days=span)
+    return (now_date - start_date).days > facts.SNAPSHOT_DAYS
+
+
 def _theme_safety_events_sql(
     spec: _ThemeFilterSpec,
     bucket: str,
     *,
     limit: int = _SAFETY_EVENTS_PAGE_SIZE,
     offset: int = 0,
+    use_live: bool | None = None,
 ) -> str:
+    live = _safety_source_exceeds_snapshot(spec) if use_live is None else use_live
+    safety_table = (
+        f"{spec.database}.safety_events" if live else f"{spec.database}.safety_events_snapshot"
+    )
     clauses = [*_time_clauses(spec, "s.ts"), _harness_clause(spec, "s.")]
     if bucket:
         clauses.append(f"s.project_bucket = {facts.sql_string(bucket)}")
@@ -384,7 +416,7 @@ SELECT
     if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
     if(s.bucket_class != '', toString(s.bucket_class), 'unattributed') AS bucket_class,
     if(toString(s.exposure_tier) != '', toString(s.exposure_tier), 'compromise') AS exposure_tier
-FROM {spec.database}.safety_events_snapshot AS s
+FROM {safety_table} AS s
 WHERE {where}
 ORDER BY s.ts DESC, s.harness ASC, s.session_id ASC, s.event_family ASC, s.kind ASC
 LIMIT {int(limit)}
@@ -397,6 +429,8 @@ def _theme_safety_events(
     run: facts.SqlRunner,
     spec: _ThemeFilterSpec,
     bucket: str,
+    *,
+    use_live: bool | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
     rows: list[dict[str, Any]] = []
     caveats: list[dict[str, str]] = []
@@ -408,7 +442,11 @@ def _theme_safety_events(
             batch = _sql.query_rows(
                 run,
                 _theme_safety_events_sql(
-                    spec, bucket, limit=page_size, offset=page_idx * page_size
+                    spec,
+                    bucket,
+                    limit=page_size,
+                    offset=page_idx * page_size,
+                    use_live=use_live,
                 ),
             )
             rows.extend(batch)
@@ -466,6 +504,7 @@ def _theme_safety_daily_sql(
     bucket: str,
     *,
     lookback_days: int | None = None,
+    use_live: bool | None = None,
 ) -> str:
     effective_spec = (
         _ThemeFilterSpec(
@@ -481,10 +520,23 @@ def _theme_safety_daily_sql(
         if lookback_days is not None
         else spec
     )
+    live = (
+        _safety_source_exceeds_snapshot(effective_spec, lookback_days=lookback_days)
+        if use_live is None
+        else use_live
+    )
+    safety_table = (
+        f"{spec.database}.safety_events" if live else f"{spec.database}.safety_events_snapshot"
+    )
+    tasks_table = (
+        f"{spec.database}.task_diagnostics"
+        if live
+        else f"{spec.database}.task_diagnostics_snapshot"
+    )
     # Widen the raw event upper bound by 1 full day (preserving time-of-day, e.g.
-    # 2026-12-07 23:59:59 -> 2026-12-08 23:59:59) so post-midnight safety events
-    # belonging to a task that started before midnight are included, then filter
-    # on the resolved task-start date in HAVING.
+    # 2026-12-07T12:00:00Z -> 2026-12-08T12:00:00Z) so exposures after the cutoff
+    # belonging to a task that started before the cutoff are scanned, then filter
+    # on exact resolved effective_ts bounds before grouping by UTC date.
     scan_until = (
         _shift_iso_timestamp_days(effective_spec.until, 1) if effective_spec.until else None
     )
@@ -515,45 +567,48 @@ def _theme_safety_daily_sql(
         members = _filtered_task_members(effective_spec, bucket, "harness, session_id")
         clauses.append(f"(s.harness, s.session_id) IN ({members})")
     where = " AND ".join(clauses)
-    having_clauses: list[str] = []
-    if effective_spec.since:
-        having_clauses.append(f"date >= {facts.sql_string(effective_spec.since[:10])}")
-    if effective_spec.until:
-        having_clauses.append(f"date <= {facts.sql_string(effective_spec.until[:10])}")
-    having = f"\nHAVING {' AND '.join(having_clauses)}" if having_clauses else ""
+    resolved_where = " AND ".join(_time_clauses(effective_spec, "effective_ts"))
     return f"""
-SELECT
-    toString(
+WITH resolved AS (
+    SELECT
         if(
             t.start_ts > toDateTime64(0, 9, 'UTC')
             AND toDateTime64(s.ts, 9, 'UTC') <= t.end_ts,
-            toDate(t.start_ts, 'UTC'),
-            toDate(s.ts, 'UTC')
-        )
-    ) AS date,
-    if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
+            t.start_ts,
+            toDateTime64(s.ts, 9, 'UTC')
+        ) AS effective_ts,
+        if(s.project_bucket != '', toString(s.project_bucket), 'unattributed') AS project_bucket,
+        s.exposure_tier AS exposure_tier,
+        s.event_family AS event_family,
+        s.kind AS kind
+    FROM {safety_table} AS s
+    ASOF LEFT JOIN (
+        SELECT harness, session_id, start_ts, end_ts
+        FROM {tasks_table}
+        WHERE is_subagent = 0 AND session_id != ''
+    ) AS t
+        ON t.harness = s.harness
+        AND t.session_id = s.session_id
+        AND toDateTime64(s.ts, 9, 'UTC') >= t.start_ts
+    WHERE {where}
+)
+SELECT
+    toString(toDate(effective_ts, 'UTC')) AS date,
+    project_bucket,
     toUInt64(
-        countIf(s.exposure_tier = 'compromise' AND s.event_family = 'secret_exposure')
+        countIf(exposure_tier = 'compromise' AND event_family = 'secret_exposure')
     ) AS compromise_secret_exposures,
     toUInt64(
         countIf(
-            s.exposure_tier = 'compromise'
-            AND s.event_family = 'sensitive_access'
-            AND s.kind != 'gate_bypass'
+            exposure_tier = 'compromise'
+            AND event_family = 'sensitive_access'
+            AND kind != 'gate_bypass'
         )
     ) AS compromise_sensitive_access,
-    toUInt64(countIf(s.exposure_tier = 'test_fixture_warning')) AS fixture_warnings
-FROM {spec.database}.safety_events_snapshot AS s
-ASOF LEFT JOIN (
-    SELECT harness, session_id, start_ts, end_ts
-    FROM {spec.database}.task_diagnostics_snapshot
-    WHERE is_subagent = 0 AND session_id != ''
-) AS t
-    ON t.harness = s.harness
-    AND t.session_id = s.session_id
-    AND toDateTime64(s.ts, 9, 'UTC') >= t.start_ts
-WHERE {where}
-GROUP BY date, project_bucket{having}
+    toUInt64(countIf(exposure_tier = 'test_fixture_warning')) AS fixture_warnings
+FROM resolved
+WHERE {resolved_where}
+GROUP BY date, project_bucket
 ORDER BY project_bucket ASC, date ASC
 FORMAT JSONEachRow
 """
@@ -565,11 +620,12 @@ def _theme_safety_daily(
     bucket: str,
     *,
     lookback_days: int | None = None,
+    use_live: bool | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
     try:
         rows = _sql.query_rows(
             run,
-            _theme_safety_daily_sql(spec, bucket, lookback_days=lookback_days),
+            _theme_safety_daily_sql(spec, bucket, lookback_days=lookback_days, use_live=use_live),
         )
     except (facts.FactsError, OSError, RuntimeError) as exc:
         caveat = {

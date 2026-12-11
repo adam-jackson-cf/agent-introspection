@@ -34,6 +34,7 @@ from agent_introspection.analysis.theme_extracts import (
 from agent_introspection.analysis.theme_queries import (
     _attach_task_tool_outcomes,
     _hygiene_clause,
+    _safety_source_exceeds_snapshot,
     _theme_error_clusters,
     _theme_safety_daily,
     _theme_safety_events,
@@ -327,7 +328,12 @@ def _load_safety_daily_state(
     observation_date: dt.date,
     lookback_days: int,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]], bool, int | None]:
-    by_bucket, caveats = _theme_safety_daily(run, spec, bucket, lookback_days=lookback_days)
+    use_live = _safety_source_exceeds_snapshot(
+        spec, lookback_days=lookback_days, observation_date=observation_date
+    )
+    by_bucket, caveats = _theme_safety_daily(
+        run, spec, bucket, lookback_days=lookback_days, use_live=use_live
+    )
     available = not any(c.get("code") == "safety_daily_unavailable" for c in caveats)
     if not available:
         return by_bucket, caveats, False, None
@@ -409,7 +415,14 @@ def theme_packets(  # noqa: PLR0913, PLR0914
         _theme_error_clusters(run, spec, bucket) if "TH-03" in selected_themes else {}
     )
     safety_events_by_bucket, safety_caveats = (
-        _theme_safety_events(run, spec, bucket) if "TH-13" in selected_themes else ({}, [])
+        _theme_safety_events(
+            run,
+            spec,
+            bucket,
+            use_live=_safety_source_exceeds_snapshot(spec, observation_date=observation_date),
+        )
+        if "TH-13" in selected_themes
+        else ({}, [])
     )
     probe_rows = _theme_probe_runs(run, spec, recent_days) if "TH-04" in selected_themes else []
     label_markers = _labeler_version_regime_markers(run, spec, bucket)
