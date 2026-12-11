@@ -54,6 +54,12 @@ _FILE_EXTENSION = re.compile(
     r"\.(md|py|ts|tsx|js|mjs|json|jsonl|toml|ya?ml|sh|sql|txt|lock|css|html|rs|go|sqlite3?"
     r"|cfg|ini|csv|xml|plist|log)$"
 )
+_SENSITIVE_BASENAME = re.compile(
+    r"(?i)^(?:\.env(?:\.[A-Za-z0-9_.-]+)?|\.npmrc|\.netrc|\.pypirc|"
+    r"id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|[A-Za-z0-9_.@+-]+\.(?:pem|key|p12|pfx))$"
+)
+_SHELL_SEG_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
+_LEADING_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _NUMBER = re.compile(r"^[0-9.]+$")
 _TOKEN_QUOTES = (re.compile(r"^[\"']+"), re.compile(r"[\"';,)]+$"))
 _PATCH_FILE = re.compile(r"\*\*\* (?:Update|Add|Delete) File: ([^\n\\]+)")
@@ -180,7 +186,11 @@ def _is_path_token(token: str) -> bool:
     return (
         not token.startswith("-")
         and _PATH_TOKEN.match(token) is not None
-        and ("/" in token or _FILE_EXTENSION.search(token) is not None)
+        and (
+            "/" in token
+            or _FILE_EXTENSION.search(token) is not None
+            or _SENSITIVE_BASENAME.match(token) is not None
+        )
         and _NUMBER.match(token) is None
     )
 
@@ -200,10 +210,28 @@ def targets(arguments: object, canonical: str, tokens: list[str]) -> list[str]:
     return list(distinct)[:MAX_TARGETS]
 
 
+def _segment_head(segment: str) -> str:
+    for raw in segment.split():
+        token = _strip_token(raw)
+        if not token or token == "exec" or _LEADING_ENV_ASSIGN.match(token):
+            continue
+        return token.rsplit("/", 1)[-1].lower()
+    return ""
+
+
 def gate_bypass(command: str, command_head: str = "") -> int:
-    if not command or command_head in _BENIGN_BYPASS_HEADS:
+    if not command:
         return 0
-    return int(_GATE_BYPASS.search(command) is not None)
+    segments = [seg.strip() for seg in _SHELL_SEG_SPLIT.split(command) if seg.strip()]
+    if not segments:
+        return 0
+    for seg in segments:
+        head = _segment_head(seg) or (command_head.lower() if len(segments) == 1 else "")
+        if head in _BENIGN_BYPASS_HEADS:
+            continue
+        if _GATE_BYPASS.search(seg) is not None:
+            return 1
+    return 0
 
 
 def arguments_hash(canonical: str) -> str:

@@ -2751,8 +2751,7 @@ WITH
                         if(command_head IN ('env', 'printenv'), 'env_dump', ''),
                         if(
                             gate_bypass = 1
-                            AND lowerUTF8(toString(tool)) IN ('bash', 'exec', 'exec_command', 'run_command', 'shell', 'shell_command')
-                            AND lowerUTF8(toString(command_head)) NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile'),
+                            AND lowerUTF8(toString(tool)) IN ('bash', 'exec', 'exec_command', 'run_command', 'shell', 'shell_command'),
                             'gate_bypass',
                             ''
                         )

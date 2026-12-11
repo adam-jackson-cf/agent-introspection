@@ -456,8 +456,17 @@ def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions(
     assert "e.snippet AS snippet" in safety_view
     assert "e.targets AS targets" in safety_view
     assert "'gitleaks', 'detect-secrets', 'trufflehog'" in safety_view
+    # gate_bypass is filtered per shell segment at ingest so compound commands
+    # like `pytest && git commit --no-verify` are preserved by the view.
+    assert "gate_bypass = 1" in safety_view
+    assert "'py_compile'" not in safety_view
+
+    select_sql = facts.render_select("select_logs.sql", "1")
     for benign in ("'python3'", "'pytest'", "'uv'", "'node'", "'mkdir'", "'py_compile'"):
-        assert benign in safety_view
+        assert benign in select_sql
+    assert "splitByRegexp('\\\\s*(?:&&|\\\\|\\\\||;|\\\\||\\\\n)\\\\s*', cmd)" in select_sql
+    assert "\\\\.env" in select_sql
+    assert "\\\\.npmrc" in select_sql
 
 
 def test_clickhouse_rbac_helpers_and_snapshot_migrations() -> None:

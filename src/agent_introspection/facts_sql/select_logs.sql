@@ -16,6 +16,7 @@ WITH
             AND (
                 position(t, '/') > 0
                 OR match(t, '\\.(md|py|ts|tsx|js|mjs|json|jsonl|toml|ya?ml|sh|sql|txt|lock|css|html|rs|go|sqlite3?|cfg|ini|csv|xml|plist|log)$')
+                OR match(t, '(?i)^(?:\\.env(?:\\.[A-Za-z0-9_.-]+)?|\\.npmrc|\\.netrc|\\.pypirc|id_(?:rsa|ed25519|ecdsa)(?:\\.pub)?|[A-Za-z0-9_.@+-]+\\.(?:pem|key|p12|pfx))$')
             )
             AND NOT match(t, '^[0-9.]+$'),
         arrayMap(t -> replaceRegexpAll(t, '^["'']+|["'';,)]+$', ''), arraySlice(cmd_tokens, 2))
@@ -204,9 +205,17 @@ SELECT
                         'x.verification_kinds', toJSONString(verification_kinds),
                         'x.gate_bypass', toString(
                             if(
-                                command_head IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile'),
-                                0,
-                                match(if(cmd != '', cmd, if(startsWith(args, '['), args, '')), '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)')
+                                cmd != '',
+                                toUInt8(arrayExists(
+                                    seg -> lowerUTF8(arrayElement(splitByChar('/', arrayFirst(t -> t != '' AND t != 'exec' AND NOT match(t, '^[A-Za-z_][A-Za-z0-9_]*='), splitByRegexp('\\s+', trimBoth(seg)))), -1)) NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile')
+                                        AND match(seg, '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)'),
+                                    splitByRegexp('\\s*(?:&&|\\|\\||;|\\||\\n)\\s*', cmd)
+                                )),
+                                if(
+                                    startsWith(args, '[') AND command_head NOT IN ('grep', 'rg', 'egrep', 'fgrep', 'cat', 'sed', 'awk', 'head', 'tail', 'less', 'more', 'wc', 'bun', 'pytest', 'uv', 'python', 'python3', 'node', 'npm', 'pnpm', 'yarn', 'echo', 'printf', 'jq', 'ls', 'find', 'fd', 'pwd', 'mkdir', 'py_compile'),
+                                    match(args, '(\\bgit\\b[^;&|\\n]*(--no-verify|--no-gpg-sign)|(^|[\\s"\\x27&;|])HUSKY=0|(^|[\\s"\\x27&;|])SKIP=)'),
+                                    0
+                                )
                             )
                         ),
                         'x.workdir', replaceRegexpAll(
