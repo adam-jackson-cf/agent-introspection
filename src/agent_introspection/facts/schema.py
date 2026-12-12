@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cache
 
 from agent_introspection.facts import project_buckets
 from agent_introspection.facts.http import sql_string
@@ -503,18 +504,23 @@ def _redact_sql_parts() -> dict[str, str]:
     return parts
 
 
-def render_select(select_file: str, window: str) -> str:
+@cache
+def _render_select_template(select_file: str) -> str:
     select = _sql(select_file)
     if "{" + "command_shape}" in select:
         select = command_shape.fill(select, {"command_shape": command_shape_sql().rstrip("\n")})
     services = ", ".join(map(sql_string, registry_harnesses()))
     values = {
         "services": services,
-        "window": window,
+        "window": "{window}",
         "canonical_log_service": canonical_service_sql("resource.`service.name`::String"),
         **_redact_sql_parts(),
     }
     return command_shape.fill(select, values)
+
+
+def render_select(select_file: str, window: str) -> str:
+    return _render_select_template(select_file).replace("{window}", window)
 
 
 def loader_ddl(loader: Loader) -> str:
@@ -638,6 +644,7 @@ def _sql_rule_id_expr(
     )
 
 
+@cache
 def render_view_sql(views_file: str) -> str:
     services = ", ".join(map(sql_string, registry_harnesses()))
     values = {

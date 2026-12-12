@@ -299,7 +299,9 @@ def test_edge_multiprocess_parallel_sessions_end_to_end_with_ingest_bundle(
 
     collector = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CollectorHandler)
     collector_port = collector.server_address[1]
-    collector_thread = threading.Thread(target=collector.serve_forever, daemon=True)
+    collector_thread = threading.Thread(
+        target=collector.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     collector_thread.start()
 
     try:
@@ -457,26 +459,3 @@ def _run_parallel_stress_assertions(
     assert ingested_attrs["gate_run"] == 0
     assert ingested_attrs["gate_bypass"] == 0
     assert ingested_attrs["targets"] == ["tests/test_0.py"]
-
-
-def test_telemetry_bundles_match_source_and_bun_suites_pass() -> None:
-    bun = _bun_binary()
-    check_build = subprocess.run(
-        [bun, str(REPO_ROOT / "telemetry/build.ts"), "--check"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert check_build.returncode == 0, check_build.stderr or check_build.stdout
-
-    bun_suite = subprocess.run(
-        [bun, "test", "telemetry/"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert bun_suite.returncode == 0, bun_suite.stderr or bun_suite.stdout

@@ -728,31 +728,47 @@ WITH
             max(toUInt8(r.has_error OR r.attrs_number['status_code'] >= 400)) AS errored
         FROM (
             SELECT
-                s.trace_id AS trace_id,
-                s.span_id AS span_id,
-                argMax(s.parent_span_id, s.loaded_at) AS parent_span_id,
-                argMax(s.ts, s.loaded_at) AS ts,
-                argMax(s.has_error, s.loaded_at) AS has_error,
-                argMax(s.attrs_string, s.loaded_at) AS attrs_string,
-                argMax(s.attrs_number, s.loaded_at) AS attrs_number,
-                argMax(s.attrs_string['session.id'], s.loaded_at) AS session_id
-            FROM introspection.spans AS s
-            WHERE s.harness = 'claude-code' AND s.name = 'claude_code.llm_request'
-            GROUP BY s.harness, s.trace_id, s.span_id
+                raw_r.trace_id AS trace_id,
+                raw_r.parent_span_id AS parent_span_id,
+                raw_r.ts AS ts,
+                raw_r.has_error AS has_error,
+                raw_r.attrs_string AS attrs_string,
+                raw_r.attrs_number AS attrs_number,
+                multiIf(
+                    ci_parent.interaction_span != ''
+                        AND (
+                            raw_r.session_id = ''
+                            OR ci_parent.session_id = ''
+                            OR ci_parent.session_id = raw_r.session_id
+                        ),
+                    ci_parent.interaction_span,
+                    ci_asof.interaction_span != ''
+                        AND raw_r.ts <= ci_asof.interaction_end + INTERVAL 5 SECOND,
+                    ci_asof.interaction_span,
+                    ''
+                ) AS matched_interaction_span
+            FROM (
+                SELECT
+                    s.trace_id AS trace_id,
+                    s.span_id AS span_id,
+                    argMax(s.parent_span_id, s.loaded_at) AS parent_span_id,
+                    argMax(s.ts, s.loaded_at) AS ts,
+                    argMax(s.has_error, s.loaded_at) AS has_error,
+                    argMax(s.attrs_string, s.loaded_at) AS attrs_string,
+                    argMax(s.attrs_number, s.loaded_at) AS attrs_number,
+                    argMax(s.attrs_string['session.id'], s.loaded_at) AS session_id
+                FROM introspection.spans AS s
+                WHERE s.harness = 'claude-code' AND s.name = 'claude_code.llm_request'
+                GROUP BY s.harness, s.trace_id, s.span_id
+            ) AS raw_r
+            LEFT JOIN claude_interactions AS ci_parent
+                ON ci_parent.trace_id = raw_r.trace_id
+                    AND ci_parent.interaction_span = raw_r.parent_span_id
+            ASOF LEFT JOIN claude_interactions AS ci_asof
+                ON ci_asof.trace_id = raw_r.trace_id
+                    AND ci_asof.session_id = raw_r.session_id
+                    AND raw_r.ts >= ci_asof.interaction_ts
         ) AS r
-        LEFT JOIN claude_interactions AS ci_parent
-            ON ci_parent.trace_id = r.trace_id
-                AND ci_parent.interaction_span = r.parent_span_id
-                AND (r.session_id = '' OR ci_parent.session_id = '' OR ci_parent.session_id = r.session_id)
-        ASOF LEFT JOIN claude_interactions AS ci_asof
-            ON ci_asof.trace_id = r.trace_id
-                AND ci_asof.session_id = r.session_id
-                AND r.ts >= ci_asof.interaction_ts
-        WITH multiIf(
-            ci_parent.interaction_span != '', ci_parent.interaction_span,
-            ci_asof.interaction_span != '' AND r.ts <= ci_asof.interaction_end + INTERVAL 5 SECOND, ci_asof.interaction_span,
-            ''
-        ) AS matched_interaction_span
         WHERE matched_interaction_span != ''
         GROUP BY r.trace_id, matched_interaction_span
     ),

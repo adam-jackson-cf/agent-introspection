@@ -45,7 +45,7 @@ SELECT
                     toJSONString(kv.1),
                     ':',
                     if(
-                        kv.1 IN ('payload', 'attrs'),
+                        kv.1 IN ('payload', 'attrs') AND JSONType(kv.2) = 'Object',
                         concat(
                             '{',
                             arrayStringConcat(
@@ -53,18 +53,86 @@ SELECT
                                     pk -> concat(
                                         toJSONString(pk.1),
                                         ':',
-                                        substringUTF8(
-                                            replaceRegexpAll(
-                                                replaceRegexpAll(
-                                                    pk.2,
-                                                    '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
-                                                    '~'
-                                                ),
-                                                '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
-                                                '~\\1'
+                                        multiIf(
+                                            JSONType(pk.2) = 'String',
+                                            toJSONString(
+                                                substringUTF8(
+                                                    replaceRegexpAll(
+                                                        replaceRegexpAll(
+                                                            JSONExtractString(pk.2),
+                                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                                            '~'
+                                                        ),
+                                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                                        '~\\1'
+                                                    ),
+                                                    1,
+                                                    512
+                                                )
                                             ),
-                                            1,
-                                            512
+                                            JSONType(pk.2) = 'Array',
+                                            concat(
+                                                '[',
+                                                arrayStringConcat(
+                                                    arrayMap(
+                                                        el -> multiIf(
+                                                            JSONType(el) = 'String',
+                                                            toJSONString(
+                                                                substringUTF8(
+                                                                    replaceRegexpAll(
+                                                                        replaceRegexpAll(
+                                                                            JSONExtractString(el),
+                                                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                                                            '~'
+                                                                        ),
+                                                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                                                        '~\\1'
+                                                                    ),
+                                                                    1,
+                                                                    300
+                                                                )
+                                                            ),
+                                                            JSONType(el) IN ('Int64', 'UInt64', 'Double', 'Bool', 'Null'),
+                                                            el,
+                                                            toJSONString(
+                                                                substringUTF8(
+                                                                    replaceRegexpAll(
+                                                                        replaceRegexpAll(
+                                                                            el,
+                                                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                                                            '~'
+                                                                        ),
+                                                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                                                        '~\\1'
+                                                                    ),
+                                                                    1,
+                                                                    300
+                                                                )
+                                                            )
+                                                        ),
+                                                        arraySlice(JSONExtractArrayRaw(pk.2), 1, 20)
+                                                    ),
+                                                    ','
+                                                ),
+                                                ']'
+                                            ),
+                                            JSONType(pk.2) IN ('Int64', 'UInt64', 'Double', 'Bool', 'Null'),
+                                            pk.2,
+                                            toJSONString(
+                                                substringUTF8(
+                                                    replaceRegexpAll(
+                                                        replaceRegexpAll(
+                                                            pk.2,
+                                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                                            '~'
+                                                        ),
+                                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                                        '~\\1'
+                                                    ),
+                                                    1,
+                                                    512
+                                                )
+                                            )
                                         )
                                     ),
                                     arrayFilter(
@@ -83,18 +151,86 @@ SELECT
                             ),
                             '}'
                         ),
-                        substringUTF8(
-                            replaceRegexpAll(
-                                replaceRegexpAll(
-                                    kv.2,
-                                    '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
-                                    '~'
-                                ),
-                                '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
-                                '~\\1'
+                        multiIf(
+                            JSONType(kv.2) = 'String',
+                            toJSONString(
+                                substringUTF8(
+                                    replaceRegexpAll(
+                                        replaceRegexpAll(
+                                            JSONExtractString(kv.2),
+                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                            '~'
+                                        ),
+                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                        '~\\1'
+                                    ),
+                                    1,
+                                    512
+                                )
                             ),
-                            1,
-                            512
+                            JSONType(kv.2) = 'Array',
+                            concat(
+                                '[',
+                                arrayStringConcat(
+                                    arrayMap(
+                                        el -> multiIf(
+                                            JSONType(el) = 'String',
+                                            toJSONString(
+                                                substringUTF8(
+                                                    replaceRegexpAll(
+                                                        replaceRegexpAll(
+                                                            JSONExtractString(el),
+                                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                                            '~'
+                                                        ),
+                                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                                        '~\\1'
+                                                    ),
+                                                    1,
+                                                    300
+                                                )
+                                            ),
+                                            JSONType(el) IN ('Int64', 'UInt64', 'Double', 'Bool', 'Null'),
+                                            el,
+                                            toJSONString(
+                                                substringUTF8(
+                                                    replaceRegexpAll(
+                                                        replaceRegexpAll(
+                                                            el,
+                                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                                            '~'
+                                                        ),
+                                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                                        '~\\1'
+                                                    ),
+                                                    1,
+                                                    300
+                                                )
+                                            )
+                                        ),
+                                        arraySlice(JSONExtractArrayRaw(kv.2), 1, 20)
+                                    ),
+                                    ','
+                                ),
+                                ']'
+                            ),
+                            JSONType(kv.2) IN ('Int64', 'UInt64', 'Double', 'Bool', 'Null'),
+                            kv.2,
+                            toJSONString(
+                                substringUTF8(
+                                    replaceRegexpAll(
+                                        replaceRegexpAll(
+                                            kv.2,
+                                            '(?i)[A-Za-z]:(?:\\\\\\\\|\\\\|/)Users(?:\\\\\\\\|\\\\|/)[^\\\\/\\s;:,"'']+',
+                                            '~'
+                                        ),
+                                        '(?:/private)?/(?:Users|home)/[A-Za-z0-9._-]+|/root($|[/\\s;:,"])',
+                                        '~\\1'
+                                    ),
+                                    1,
+                                    512
+                                )
+                            )
                         )
                     )
                 ),

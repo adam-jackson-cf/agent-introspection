@@ -4,7 +4,7 @@ import json
 import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, lru_cache
 from importlib.resources import files
 from typing import Any, Final, cast
 
@@ -284,8 +284,13 @@ def parse_registry(document: dict[str, Any]) -> Registry:
     )
 
 
+@lru_cache(maxsize=4)
+def _parse_registry_text(raw: str) -> Registry:
+    return parse_registry(tomllib.loads(raw))
+
+
 def load_registry() -> Registry:
-    return parse_registry(tomllib.loads(_sql(REGISTRY_FILE)))
+    return _parse_registry_text(_sql(REGISTRY_FILE))
 
 
 def enabled_harnesses(registry: Registry, enabled: Sequence[str] | None) -> tuple[str, ...]:
