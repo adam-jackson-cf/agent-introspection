@@ -2114,7 +2114,10 @@ describe("dashboard v2 filters, facets, and views", () => {
           ) {
             return registryRows(registry(), sql);
           }
-          if (sql.includes("AS oldest_day")) return boundsRow;
+          if (sql.includes("AS oldest_day")) {
+            seen.push(sql);
+            return boundsRow;
+          }
           seen.push(sql);
           return [];
         },
@@ -2129,10 +2132,13 @@ describe("dashboard v2 filters, facets, and views", () => {
       return seen;
     };
 
-    // 56 active days all inside 90d horizon -> fast safety_events_snapshot (avoids OOM on live views)
+    // 56 clean-interactive tool-call active days inside 90d horizon -> fast safety_events_snapshot
     const fastSeen = await runActive([
       { active_days: 56, oldest_day: "2026-10-12" },
     ]);
+    const boundsSql = fastSeen.find((sql) => sql.includes("AS oldest_day"));
+    expect(boundsSql).toContain("r.tool_calls > 0");
+    expect(boundsSql).toContain("r.is_clean_interactive = 1");
     const fastSummary = fastSeen.find((sql) =>
       sql.includes("compare_56d AS ("),
     );
@@ -2142,7 +2148,7 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(fastKind).toContain("FROM introspection.safety_events_snapshot");
     expect(fastTrend).toContain("FROM introspection.safety_events_snapshot");
 
-    // 56th active day predates 90d horizon -> retained safety_events with bounded lower ts & max_threads = 2
+    // 56th active day predates 90d horizon -> retained safety_events preserving event-only days & max_threads = 2
     const retainedSeen = await runActive([
       { active_days: 56, oldest_day: "2026-08-01" },
     ]);
@@ -2154,11 +2160,13 @@ describe("dashboard v2 filters, facets, and views", () => {
       sql.includes("safety_daily AS ("),
     );
     expect(retSummary).toContain("FROM introspection.safety_events AS se");
+    expect(retSummary).toContain("UNION DISTINCT");
     expect(retSummary).toContain("SETTINGS max_threads = 2");
     expect(retSummary).toContain(
       "se.ts >= (SELECT toDateTime64(min(d), 3, 'UTC') FROM active_days_ranked)",
     );
     expect(retKind).toContain("FROM introspection.safety_events AS se");
+    expect(retKind).toContain("UNION DISTINCT");
     expect(retKind).toContain("SETTINGS max_threads = 2");
     expect(retTrend).toContain("FROM introspection.safety_events AS se");
     expect(retTrend).toContain("SETTINGS max_threads = 2");
