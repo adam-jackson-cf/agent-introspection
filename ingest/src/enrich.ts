@@ -160,7 +160,12 @@ const STRIPPED_HOOK_ATTR_KEYS = new Set([
   "command_preview",
 ]);
 
-const HOOK_PROMPT_KEYS = new Set(["prompt", "prompt_text", "user_prompt"]);
+const HOOK_PROMPT_KEYS = new Set([
+  "prompt",
+  "prompt_text",
+  "user_prompt",
+  "agy.prompt",
+]);
 
 const UNREDACTED_HASH_KEYS = new Set([
   "arguments_hash",
