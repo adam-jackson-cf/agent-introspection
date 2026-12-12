@@ -5,21 +5,24 @@ description: Write and maintain deterministic Agent Introspection tests and run 
 
 # Test guidance
 
-| Tier | Selection                                                                                | Resources                                                  |
-| ---- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| T1   | Pytest `not boundary and not deferred`, plus dashboard Bun tests                         | Fake adapters, temporary files, and in-process behavior    |
-| T2   | Pytest `(boundary or deferred) and not (boundary and deferred)`                          | Local builds, subprocesses, sockets, and loopback services |
-| T3   | Pytest `boundary and deferred`, dashboard `*.deferred.ts`, and the lever isolation proof | Docker-backed ClickHouse, launched by `install` or `lever` |
+| Tier | Selection                                                                                                                                                                                                         | Resources                                              |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| T1   | Pytest `not boundary and not deferred`, plus `bun run --cwd dashboard test`                                                                                                                                       | Fake adapters, `tmp_path`, in-process behavior         |
+| T2   | Pytest `(boundary or deferred) and not (boundary and deferred)` (includes `tests/hooks/test_edge_parity_and_resilience.py`, which runs `bun checks/build_edge.ts --check` and `bun test edge/test/ ingest/test/`) | Local builds, subprocesses, sockets, loopback services |
+| T3   | Pytest `boundary and deferred`, `dashboard/**/*.deferred.ts`, and `lever` isolation proof                                                                                                                         | Docker-backed ClickHouse (`install` or `lever`)        |
 
-Use both `boundary` and `deferred` for Python tests requiring Docker-backed ClickHouse (a lone `deferred` marker runs in T2). Use `*.deferred.ts` for ClickHouse-backed dashboard tests so Bun's default discovery excludes them.
+## Isolation rules
 
-Python's `tests/support/home_guard.py` redirects home and XDG directories and rejects writes to real user data. `tests/support/tier_guard.py` blocks process and network access in setup, call, and teardown for unmarked tests. `dashboard/t1-guard.ts` is preloaded by Bun and blocks subprocess, server, and network APIs. Sanitize inherited Git environment when driving a separate test repository, and keep checked-in Python fixtures under `tests/fixtures/` small, synthetic, and free of credentials, personal paths, or real telemetry.
+- Keep T1 tests pure and offline: use fake adapters and `tmp_path`, never real user home/XDG paths, subprocesses, or network sockets.
+- In pytest, every test **without** `@pytest.mark.boundary` is blocked from subprocess/network access by `tier_guard` (including a lone `@pytest.mark.deferred`). Use `@pytest.mark.boundary` for local subprocess/socket/loopback tests, and add `@pytest.mark.deferred` only when Docker-backed ClickHouse is required.
+- In Bun, `dashboard/t1-guard.ts` preloads only when running under `--cwd dashboard` (blocking subprocess/server/network APIs and redirecting `HOME`/`XDG_*`). Name ClickHouse-backed dashboard tests `*.deferred.ts`; `edge/test/` and `ingest/test/` run from repo root under T2.
+- Pytest's autouse `isolated_home` fixture strips inherited `GIT_*` env vars automatically; sanitize `env=` manually only when constructing custom subprocess environments or non-pytest Bun tests.
+- Keep checked-in fixtures under `tests/fixtures/` small, synthetic, and free of credentials, personal paths, or real telemetry.
 
-## Gates
+## Gates & commands
 
-- `bash checks/install.sh` prepares locked dependencies and sets the hook. Stage all changes and clear unstaged and untracked files before committing.
-- `bash checks/run.sh --tier commit` runs static checks, both T1 suites under a 120-second live budget, and affected T2. Runtime or shared infrastructure changes select all T2.
-- `bash checks/run.sh --tier ci` runs static checks, full T1 and T2, and the online dependency audit under a 300-second live budget. Set `CI_GATE_OFFLINE=1` or `UV_OFFLINE=1` for a prepared offline checkout. `--skip-audit` disables the audit without changing test selection.
-- Run `bash checks/run.sh t1`, `t2`, or `install` to target a single tier directly.
-- The Python line coverage floor is 85%. The dashboard floors are 60% functions and 39% lines across Bun's LCOV counters.
-- T3 runs in GitHub Actions on pushes to `main`, a weekly schedule, and manual dispatch.
+- `bash checks/run.sh --tier commit`: staged-only tree check + `static` + budgeted T1 + affected T2 (runtime/shared infra changes select all T2).
+- `bash checks/run.sh --tier ci`: `static` + full T1 & T2 + dependency audit (`CI_GATE_OFFLINE=1` / `UV_OFFLINE=1` for offline checkouts; `--skip-audit` skips the online audit).
+- Single targets: `bash checks/run.sh static`, `t1`, `t2`, `lever`, `install`, or `check <name> [path ...]`.
+- Autofix formatting/lint: `bash checks/fix.sh`.
+- After editing `edge/src/` or `ingest/src/`, rebuild bundles with `bun checks/build_edge.ts` and verify with `bun test edge/test/ ingest/test/`.

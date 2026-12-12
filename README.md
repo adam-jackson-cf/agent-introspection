@@ -1,7 +1,7 @@
 # Agent Introspection
 
-**Read how your coding agents use models and work, across Claude Code, Codex, and omp,
-from one CLI, and find where they fail and where you lose time.**
+**Read how your coding agents use models and work across Claude Code, Codex, omp, and
+Antigravity CLI from one CLI, and pinpoint where they fail, leak data, or lose time.**
 
 ![Version](https://img.shields.io/badge/version-0.1.0-blue.svg?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg?style=flat-square)
@@ -9,20 +9,20 @@ from one CLI, and find where they fail and where you lose time.**
 ![Primary CLI](https://img.shields.io/badge/cli-agent--introspection-orange.svg?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-local%20self--hosted%20SigNoz-purple.svg?style=flat-square)
 
-Everything runs on your own desktop: your agents send telemetry to a SigNoz on the same
-machine, and Agent Introspection turns it into sanitized Facts v2 views and daily anchor
-rollups. The `agent-introspection` CLI returns every diagnostic view and longitudinal
-theme report as JSON (`diagnose`), so you or an agent can pinpoint recurring failures,
-verification gaps, and user friction without a browser. A local 9-view dashboard shows
-the same views interactively.
+Everything runs locally: your agents send telemetry to a self-hosted SigNoz, and Agent
+Introspection turns it into sanitized Facts v2 snapshots and long-horizon daily anchor
+rollups with fail-closed egress redaction. Use `agent-introspection dashboard` to query
+any dashboard view as JSON, `agent-introspection diagnose` for longitudinal theme packets
+(`TH-01`–`TH-13`), drift analysis, and session inspections, or open the interactive
+10-view dashboard.
 
 ## Quick Install
 
 Prerequisites: macOS or Linux, Python 3.12+ with [`uv`](https://docs.astral.sh/uv/),
-[Bun](https://bun.sh), and `~/.local/bin` on your `PATH` (`uv tool update-shell` adds
-it). An existing self-hosted SigNoz
-is optional; the onboarding skill can install one, which needs Docker with Compose
-2.24.4+.
+[Bun](https://bun.sh) (plus Node 18+ or Bun for optional `edge`/`ingest`), and
+`~/.local/bin` on your `PATH` (`uv tool update-shell` adds it). An existing self-hosted
+SigNoz is optional; the onboarding skill can install one (needs Docker with Compose
+2.24.4+).
 
 ```bash
 git clone https://github.com/adam-jackson-cf/agent-introspection.git
@@ -33,19 +33,11 @@ agent-introspection setup --dry-run     # preview every step
 agent-introspection setup               # config, facts, harnesses, sync, dashboard, doctor
 ```
 
-SigNoz on other ports than its defaults (ClickHouse HTTP 8123, OTLP/HTTP 4318)? Add
-`--clickhouse-url <url> --otlp-endpoint <url>` to both `signoz detect` and `setup`.
-`setup` and `doctor` print their JSON report to stdout and a short summary to stderr:
-the files changed (with backups), each check that is not a pass with its fix, and the
-next steps.
-
-`setup` writes the config, builds the facts store, configures Claude Code and Codex
-(export settings and activity hooks; for omp too, pass
-`--harness claude-code --harness codex --harness oh-my-pi`), schedules the
-minute sync, starts the dashboard at <http://127.0.0.1:4173> (`--dashboard-port` picks another), and ends with
-`agent-introspection doctor`. It stops at the first failing step and names it; every
-step is idempotent, so rerun it to reinstall. Restart running agent sessions so they
-pick up their settings.
+Pass `--clickhouse-url` / `--otlp-endpoint` for non-default local SigNoz ports, repeatable
+`--harness` to opt into `oh-my-pi` or `antigravity-cli` alongside the default `claude-code`
+and `codex`, and `--dashboard-port` to change the default `http://127.0.0.1:4173`. Run
+`agent-introspection setup --help` for every option; every step is idempotent, backs up
+modified files, and prints next steps (such as restarting running agent sessions).
 
 ## Quick Start
 
@@ -54,74 +46,85 @@ Open the repository in Claude Code or Codex and ask:
 > Use the introspection-onboarding skill to set up Agent Introspection on this machine.
 
 The [`introspection-onboarding`](.agents/skills/introspection-onboarding/SKILL.md) skill
-finds or installs SigNoz, asks the decisions that are yours (which harnesses, prompt
-export, the prompt-label key), shows `setup --dry-run`, and runs `setup` once you
-confirm. Every file it changes is backed up first.
+finds or installs SigNoz, confirms your choices (harnesses, prompt export, TypeSafe AI
+label key, optional `edge`/`ingest`), previews `setup --dry-run`, and runs `setup` after
+you confirm. If anything looks wrong, run `agent-introspection doctor` and follow the
+`fix` on each `fail` or `warn`.
 
-When it finishes, `agent-introspection doctor` shows `"passed": true` and the dashboard
-shows your agent sessions within a few minutes of use. To do it by hand, run the
-Quick Install commands; `agent-introspection setup --help` lists every option. If
-anything looks wrong, run `agent-introspection doctor` and follow the `fix` on each
-`fail` or `warn`.
+## Architecture
 
-## What Agent Introspection Does
-
-It collects the same signals from every agent harness on the machine, so one person can
-compare model usage and agent process across them and find what goes wrong.
+Agent Introspection collects comparable signals across every enabled harness so you can
+inspect reliability, verification, context efficiency, token economics, and session safety.
 
 ```text
-harnesses ──OTLP──> SigNoz ──sync──> facts store (Facts v2) ──┬──> 9-view dashboard
-(Claude Code,       (local)          (sanitized ClickHouse     │
- Codex, omp,                          snapshots & rollups)     └──> diagnose CLI (JSON)
- Antigravity)
+harnesses ──OTLP / hooks──> [optional edge.mjs + :4319 scrubber proxy]
+(Claude Code, Codex,                        │
+ omp, Antigravity CLI)                      ▼
+                             [optional ingest.mjs :4320 ACL]
+                                            │
+                                            ▼
+                             SigNoz (local ClickHouse)
+                                  │  (ClickHouse refreshable MVs + facts sync)
+                                  ▼
+                             facts store (Facts v2 snapshots & rollups)
+                                  ├──> 10-view dashboard (+ Coverage, Glossary, Session)
+                                  └──> CLI JSON (dashboard / diagnose / probe)
 ```
 
-- `src/agent_introspection/`: the `agent-introspection` CLI, ClickHouse Facts v2 views,
-  daily anchor rollups, and signal registry (`facts_sql/`), Diagnosis v2 theme extractors
-  (`analysis/`), and one profile per producer (`harness_profiles/`).
-- `dashboard/`: a Bun + React 9-view dashboard (`Overview`, `Verification`,
-  `Instruction`, `Tools`, `Models`, `Context`, `Friction`, `Cost`, `Pipeline`, plus
-  `Glossary` and `Session` drill-downs) over the Facts v2 snapshots and rollups.
-- `.agents/skills/`: skills that let a coding agent run the system:
-  - [`introspection-onboarding`](.agents/skills/introspection-onboarding/SKILL.md):
-    install, connect harnesses, assess new producers, add machines.
-  - [`introspection-health`](.agents/skills/introspection-health/SKILL.md): check
-    health before changes and before trusting diagnostic reports or dashboard figures.
+- `src/agent_introspection/`: the `agent-introspection` CLI (`setup`, `doctor`, `facts`,
+  `spool`, `diagnose`, `dashboard`, `harness`, `producers`, `probe`, `edge`, `ingest`),
+  ClickHouse Facts v2 views/rollups and signal registry (`facts_sql/`), Diagnosis v2 theme
+  extractors (`analysis/`), fail-closed egress sanitization (`egress.py`, `redact.py`),
+  and producer profiles (`harness_profiles/`).
+- `edge/` & `ingest/`: opt-in zero-dependency TypeScript/JS edge runtime (`edge.mjs`:
+  local hook runner, bounded disk spool, and loopback `:4319` OTLP scrubber proxy) and
+  Central Ingest ACL (`ingest.mjs` on `:4320` with Bearer `--auth-token-file` auth and
+  `agent-introspection/1` canonical event emission into `introspection.canonical_events`).
+- `dashboard/`: Bun + React 10-view Lab Notebook dashboard (`Overview`, `Verification`,
+  `Instruction`, `Tools`, `Models`, `Context`, `Friction`, `Cost`, `Safety`, `Pipeline`,
+  plus `Coverage grid`, `Glossary`, and `Session` drill-downs) with fail-closed egress
+  scrubbing.
+- `.agents/skills/`: agent workflows for
+  [`introspection-onboarding`](.agents/skills/introspection-onboarding/SKILL.md),
+  [`introspection-health`](.agents/skills/introspection-health/SKILL.md), and
+  [`test-guidance`](.agents/skills/test-guidance/SKILL.md).
 
 ## Core Concepts
 
-- **Producer / harness**: a producer is anything that sends telemetry to SigNoz; a
-  harness is a producer the dashboard supports (Claude Code, Codex, omp).
-- **Facts store**: the `introspection` database inside SigNoz's ClickHouse. It holds
-  sanitized data only: no prompt, command, argument, or output text.
-- **Signal**: one dashboard measure, defined once in
-  [`signal_support.toml`](src/agent_introspection/facts_sql/signal_support.toml) with
-  how each harness reaches it.
-- **Capability**: a kind of producer data a signal needs, such as per-call token usage.
-- **Harness profile**: a producer's TOML file: how to switch on its export and which
-  capabilities it has.
+- **Producer / harness**: a producer is anything sending OTLP to SigNoz; a harness is a
+  registered producer the dashboard supports (`claude-code`, `codex`, `oh-my-pi`,
+  `antigravity-cli`; `opencode` is a candidate profile).
+- **Facts store**: the `introspection` database in SigNoz's ClickHouse (populated by
+  refreshable MVs installed via `facts install`/`backfill`, while `facts sync` drains
+  spools and runs prompt labelling). Stores sanitized telemetry only — never raw prompts,
+  commands, arguments, or output text.
+- **Signal & capability**: each dashboard measure is declared once in
+  [`signal_support.toml`](src/agent_introspection/facts_sql/signal_support.toml) alongside
+  the capabilities it requires and how each harness profile reaches it.
 - **Parity rule**: a signal is shown only if every enabled harness reaches it.
-- **Activity hooks**: small hooks that record what a harness's own telemetry misses.
-- **Prompt labels (Jev v2)**: per-prompt structured judgments (task type, correction kind,
-  friction target, proactive gap, handoff intent, and 0–2 specificity, complexity, and
-  rework severity scores) classified by Jev; only the labels are stored.
-- **Project bucket & bucket class**: canonical repository/workspace key and nine-tier
-  activity class separating clean interactive engineering work from automated or noisy
-  traffic.
-- **Diagnosis v2 (`diagnose`)**: longitudinal theme analysis comparing recent 14-day
-  windows against prior 42-day baselines across telemetry and repository quality themes.
+- **Activity hooks & edge**: small hooks (`hooks.py` or `edge.mjs`) record lifecycle
+  events a harness's native OTLP misses; optional `edge install` + `ingest install` add
+  client-side OTLP scrubbing, lock-free spooling, and authenticated multi-machine ingest.
+- **Prompt labels (Jev v2)**: per-prompt structured judgments via TypeSafe AI
+  (`jev-1.14.0`, `[labels] typesafe_key_command`); only structured labels are stored.
+- **Project bucket & activity category**: canonical workspace key and nine-tier bucket
+  classes grouped into activity categories (`code_generation`, `prose_generation`,
+  `sandbox_automation`) separating clean interactive work from automated traffic.
+- **Diagnosis v2 (`diagnose`)**: longitudinal `TH-01`–`TH-13` theme packets (including
+  `TH-13` Session Safety & Data Exposure) comparing recent 14-day windows against prior
+  42-day baselines, plus `diagnose drift` and `probe` micro-canaries.
 
 ## Go Deeper
 
-- `agent-introspection --help`, and `--help` on each command: every command and option.
-- [tests/sandbox/README.md](tests/sandbox/README.md): the disposable install sandbox.
+- `agent-introspection --help` (and `--help` on any subcommand): full command reference.
+- [tests/sandbox/README.md](tests/sandbox/README.md): disposable Docker install sandbox.
 
 ## Contributing
 
-1. Activate [mise](https://mise.jdx.dev) (`mise trust && mise install`) so `bun`
-   resolves to the pinned version, then run `bash checks/install.sh` once to
-   prepare locked dependencies and install the staged-only commit hook.
+1. Activate [mise](https://mise.jdx.dev) (`mise trust && mise install`) for the pinned
+   `bun` version, then run `bash checks/install.sh` once to prepare locked dependencies
+   and install the staged-only commit hook.
 2. Run `bash checks/run.sh --tier ci` for full static, T1, and T2 checks (see
-   [test guidance](.agents/skills/test-guidance/SKILL.md) for tiers and offline
-   flags), and `bash checks/fix.sh` for autofixes. Docker is needed for the
-   deferred `lever` and `install` modes.
+   [test guidance](.agents/skills/test-guidance/SKILL.md)), `bash checks/fix.sh` for
+   autofixes, and `bun checks/build_edge.ts` after editing `edge/src/` or `ingest/src/`.
+   Docker is needed for the deferred `lever` and `install` modes.

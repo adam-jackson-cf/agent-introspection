@@ -1,126 +1,36 @@
 # Harness configuration workflow
 
-Configure the harnesses the user asks for, and only those, so every dashboard signal
-each can produce reaches the facts: telemetry export, activity hooks, and prompt
-export. Each registered harness has a profile,
-`src/agent_introspection/harness_profiles/<key>.toml`, that names its config files and
-the settings to write, with each setting's purpose; `agent-introspection harness
-configure` writes them. The activity-hook records are defined in
-`src/agent_introspection/hooks.py`, and the hooks themselves ship in
-`src/agent_introspection/hook_runtime/`.
+Configure only the harnesses the user requests so every dashboard signal each can produce reaches the facts store. Each registered harness profile lives in `src/agent_introspection/harness_profiles/<key>.toml` (`claude-code.toml`, `codex.toml`, `omp.toml`, `agy.toml`).
 
 ## Choose the harnesses
 
-1. Ask which harnesses to include. Claude Code and Codex are the default; omp is
-   opt-in. `agent-introspection harness list` (read-only) shows every profile with its status
-   (`registered` or `candidate`), whether it is enabled, whether its binary is on
-   `PATH`, the version that binary prints (`installed_version`, and
-   `version_verified` against the profile's verified versions; `--no-version` runs no
-   binary), and its hook adapter.
-2. Record the choice in the config's `[harnesses] enabled` (the keys of the `[harnesses]`
-   table in `src/agent_introspection/facts_sql/signal_support.toml`; `codex` names the
-   three Codex surfaces; absent means Claude Code and Codex). `doctor` warns when a harness left out still sends rows. Parity is judged over this list: a signal is shown only when
-   every enabled harness reaches it. Before adding a harness to the list, show the user
-   `agent-introspection harness impact <key>`, which lists the signals it would hide.
-3. A **registered** harness (Claude Code, Codex, omp) is configured with the steps
-   below. Any other producer (opencode, or another agent harness) goes through the
-   [producer onboarding workflow](producer-onboarding-workflow.md) first, which checks
-   it against the registry's `[[capability]]` entries;
-   `harness configure` refuses a candidate.
+1. Ask which harnesses to enable (`claude-code` and `codex` are default; `oh-my-pi` and `antigravity-cli` are opt-in). Run `agent-introspection harness list` (read-only; `--no-version` skips invoking binaries) to see status, binaries, and verified versions.
+2. Record choices in `[harnesses] enabled` using registry keys from `src/agent_introspection/facts_sql/signal_support.toml` (`codex` expands to `codex-app-server`, `codex_cli_rs`, and `codex_exec`).
+3. **Parity check:** before adding a harness, show `agent-introspection harness impact <key>` — a signal is shown on the dashboard only if every enabled harness can reach it.
+4. Registered harnesses (`claude-code`, `codex`, `oh-my-pi`, `antigravity-cli`) follow the steps below. Candidate or unknown producers (such as `opencode`) go through the [producer onboarding workflow](producer-onboarding-workflow.md) first; `harness configure` refuses candidates.
 
-## What each registered harness needs
+## Non-obvious profile & runtime details
 
-Each registered harness's config files, export settings, prompt-export settings, and
-activity hooks are defined in `src/agent_introspection/harness_profiles/*.toml`
-(`claude-code.toml`, `codex.toml`, `omp.toml`).
-
-Non-obvious profile details:
-
-- `OTEL_SERVICE_NAME` is set explicitly for Claude Code so a session started from
-  another harness's shell does not inherit that harness's service name.
-- A Codex home is `$CODEX_HOME` when set (configured even before Codex creates it),
-  `~/.codex` when it exists, and every Orca per-account home matching `home_globs` in
-  `codex.toml`. Pass `--root <home>` for any other Codex home.
-- Codex needs no activity hooks (its signals are native).
+- **Claude Code:** `OTEL_SERVICE_NAME` is set explicitly so sessions launched from another harness's shell do not inherit that harness's service name.
+- **Codex:** covers `$CODEX_HOME` (if set), `~/.codex`, and Orca per-account homes matching `home_globs` in `codex.toml` (pass `--root <home>` for others). Codex needs no activity hooks (its signals are native; with `edge install --proxy --harness codex`, native OTLP routes through the loopback scrubber proxy).
+- **omp (`oh-my-pi`):** `harness configure` links the managed activity plugin via `omp plugin link`. If an earlier install left `~/.omp/agent/extensions/agent-introspection-activity.ts` or an `extensions:` entry in `~/.omp/agent/config.yml`, back up `config.yml`, show the diff, and remove both. When `edge.mjs` is installed, `activity.ts` imports `edge.mjs` in-process and reads `prompt_export` from `edge.toml` rather than `AGENT_INTROSPECTION_OMP_PROMPT_EXPORT`.
+- **Antigravity CLI (`antigravity-cli` / `agy`):** via `harness configure agy`, requires the `agy-otel` exporter plugin (`exporter = "agy-otel"` in `agy.toml`). Via `edge install --harness agy`, `edge.mjs` replaces standalone `agy-otel` using native hooks + `statusline agy`.
 
 ## Steps
 
-1. **Check the surface.** `agent-introspection doctor` runs each enabled harness's
-   `binary` check against the profile's `verified_versions`. A newer version is `info`:
-   confirm the event names and payload fields in the installed types or docs, run
-   `agent-introspection doctor --drift` against the saved fingerprints (see the
-   producer onboarding workflow's [Watch](producer-onboarding-workflow.md#watch)
-   step), and check for renamed telemetry attributes.
-2. **Export settings.** Run `agent-introspection harness configure <key> --dry-run`,
-   show the user the result, then run it again without `--dry-run`:
-   - It writes only the profile's `export` settings and prints only those keys, each
-     with an action: `add`, `change`, `unchanged`, or `satisfied`. A nested part it
-     does not manage (such as exporter headers) shows as `(not shown)`; every other
-     key and hook is kept.
-   - **Transport equivalence:** an existing exporter that already reaches the
-     collector by another route (OTLP/gRPC on port 4317, or OTLP/HTTP on port 4318 or
-     the configured port) is `satisfied` and left alone; `--force` rewrites it to the
-     profile's OTLP/HTTP value. It must name the collector's machine: any local name
-     (`127.0.0.1` and `localhost` alike) on the host, the host's own name on an
-     additional machine.
-   - Each changed file is first copied to `<file>.bak-<UTC timestamp>`; the write is
-     atomic and keeps the file's permissions, and a second run changes nothing. A TOML
-     table it cannot edit line by line is rewritten as one table of inline values; its
-     comments move above the key each described, and the file's `notes` say so.
-   - The endpoint is `[signoz] otlp_endpoint` (default `http://127.0.0.1:4318`), or on an
-     additional machine `[machine] export_endpoint`, the host's collector: an OTLP/HTTP
-     base URL, which config refuses on the gRPC port 4317, so every harness is written
-     the same transport.
-   - A set `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names the file to write even before the
-     harness has created it there; a file left at the default location is then not
-     the one that harness reads. `doctor` reads the same files.
-   - `--root PATH …` adds a config directory: another Codex home, beside the existing
-     ones; for a file configured once (Claude Code, omp), it replaces the profile's
-     path. Each must be an existing directory.
-   - It exits 50 for a candidate, an unknown name, a missing root, or a file it cannot
-     parse or change safely; fix that file by hand (diff and back up first), then rerun.
-   - Then it installs the harness's activity hooks (step 3) in the same run.
-   - `next_steps` lists the restart that follows a change.
-3. **Activity hooks.** `harness configure` installs them after the export settings,
-   from the CLI package, so no hook runs a repository path; its `hooks` output reports
-   each action, and `--dry-run` previews them:
-   - the runtime: the shim and omp's plugin package, copied to
-     `~/.local/lib/agent-introspection/activity-hooks-v1/` (each replaced file backed
-     up);
-   - Claude Code: one entry per activity event in the `hooks` of the settings file it
-     writes (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`),
-     keeping every other tool's hooks;
-   - omp: `omp plugin link` of the managed package, recorded in omp's plugin directory,
-     so nothing is added to `~/.omp/agent/extensions/` or `config.yml`. If an earlier
-     install left `~/.omp/agent/extensions/agent-introspection-activity.ts` or its
-     `extensions:` entry in `config.yml`, back up `config.yml`, show the diff, and
-     remove both.
-
-   `agent-introspection harness remove-hooks <key>` takes a harness's hooks out and
-   keeps its export settings.
-
-4. **Prompt export** (only after the user confirms): run
-   `agent-introspection harness configure <key> --prompt-export`, with `--dry-run`
-   first. Without the flag, prompt-export settings are left as they are and reported
-   with `opt_in` and `on`. For Claude Code it writes `OTEL_LOG_USER_PROMPTS=1` with
-   `OTEL_LOG_ASSISTANT_RESPONSES=0`: unset, the second follows the first, and Claude
-   Code would also export each assistant response's text; `doctor` warns when the
-   first is set without the second. It writes `0` over a value set by hand, such as
-   `OTEL_LOG_ASSISTANT_RESPONSES=1`: when the dry run shows such a `change` and the
-   user chose that value, do not run the write. For omp, `activity.ts` sends no prompt text until its
-   setting is on; omp's own content-capture option sends whole conversations, so
-   `activity.ts` sends just the prompt. Labels need a TypeSafe AI API key:
-   `[labels] typesafe_key_command`, a command that prints it, which the scheduled
-   sync runs too. New sessions pick up the change; running ones keep sending
-   `REDACTED`.
-5. **Restart** running sessions of each changed harness: they read their settings at
-   start.
-6. **Check.** `agent-introspection doctor`: for each enabled harness, `config_files`,
-   `export_settings`, `activity_hooks`, and `activity_shim` pass, and
-   `prompt_export` is `pass` or `off`, as the user chose, or `info` for a value they
-   set by hand.
+1. **Check versions & drift:** run `agent-introspection doctor` (add `--drift` to compare against saved fingerprints; see [Watch](producer-onboarding-workflow.md#watch)). If a harness version is newer than `verified_versions` (`info`), verify event/attribute names haven't drifted.
+2. **Configure via `harness configure` (standard Python hook path) or `edge install` (zero-dep Node/Bun edge path):**
+   - **Standard path:** preview with `agent-introspection harness configure <key> --dry-run` (see `harness configure --help` for `--force`, `--root`, `--prompt-export`), confirm with the user, then run without `--dry-run`.
+     - Existing exporters already reaching the target collector over OTLP/gRPC (4317) or OTLP/HTTP (4318 / configured port) report `satisfied` and are preserved unless `--force` is passed.
+     - Removes hooks only (keeping export settings) via `agent-introspection harness remove-hooks <key> [--dry-run] [--root ...]`. Note: `remove-hooks` removes legacy `activity-shim.sh` entries, not `edge.mjs` hooks.
+   - **Edge path (opt-in):** preview with `agent-introspection edge install --harness <key> [--mode ingest|direct_otlp] [--proxy] [--prompt-export] --dry-run`, confirm, then run without `--dry-run`. Installs `~/.local/lib/agent-introspection/edge.mjs` and `~/.config/agent-introspection/edge.toml` (plus LaunchAgent/systemd unit for the loopback scrubber proxy when `--proxy` is passed).
+3. **Prompt export (opt-in only after user confirmation):**
+   - Pass `--prompt-export` with `--dry-run` first.
+   - **Claude Code caveat:** `--prompt-export` writes `OTEL_LOG_USER_PROMPTS=1` and `OTEL_LOG_ASSISTANT_RESPONSES=0`. If `--dry-run` shows changing a user-chosen `OTEL_LOG_ASSISTANT_RESPONSES=1` to `0`, stop and confirm before applying.
+   - Prompt labels also require `[labels] typesafe_key_command`.
+4. **Restart** running sessions of each changed harness (ask the user; never kill sessions).
+5. **Verify:** run `agent-introspection doctor` (and `agent-introspection edge doctor` if using `edge.mjs`) and confirm all enabled-harness checks (`binary`, `config_files`, `export_settings`, `activity_hooks`, `activity_shim`/`hook_config`, `exporter`, `prompt_export`, `hook_otel_parity`, `otel_host_resource`) pass or have an accepted status.
 
 ## Done when
 
-- `doctor` passes for each configured harness, each changed file has a backup, every
-  hook points at a managed path, and the validation workflow passes for the harness.
+- `doctor` (and `edge doctor`, if applicable) passes for each configured harness, changed files have backups, hooks point to managed paths, and the [validation workflow](validation-workflow.md) passes.

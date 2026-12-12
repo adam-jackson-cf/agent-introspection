@@ -1,64 +1,37 @@
 ---
 name: "introspection-health"
-description: "Use when checking health (doctor, preflight, loaders, freshness, parity, sanitization, coverage grid, inbox, prompt labels, producer drift), before changing the facts store, or before trusting diagnostic reports or dashboard figures. Checks the Agent Introspection pipeline without weakening or bypassing a failed check."
+description: "Use when checking health (doctor, edge doctor, preflight, loaders, freshness, parity, sanitization, safety, coverage grid, spool, prompt labels, producer drift), before changing the facts store, or before trusting diagnostic reports or dashboard figures. Checks the Agent Introspection pipeline without weakening or bypassing a failed check."
 ---
 
 # Health
 
-Installing, harness setup, and producer onboarding are `introspection-onboarding`.
-For signal registry and projection changes, follow the facts-store safety rules in
-`AGENTS.md` and `src/agent_introspection/facts_sql/signal_support.toml`.
+Installing, harness setup, and producer onboarding live in `introspection-onboarding`.
+Before changing facts SQL, registry routes, or harnesses, follow the facts-store safety and codegen rules in `AGENTS.md`.
 
-Never weaken or bypass a failed check. Stop at the first failure that makes later checks
-meaningless.
+Never weaken or bypass a failed check.
 
 ## Checks
 
-1. **`agent-introspection doctor`** (read-only) exits 0, and every `warn`, `off`, or
-   `info` has a known reason (see the onboarding validation workflow for status
-   meanings). Add `--drift` to compare enabled harnesses against saved fingerprints;
-   route any `drifted` or `unregistered` service to `introspection-onboarding` (Watch).
-2. **`agent-introspection facts status`**: every loader, snapshot refresher, and rollup
-   refresher (`refresh_daily_anchor_rollups_today` hourly,
-   `refresh_daily_anchor_rollups_history` daily) is `Scheduled` with no exception, and
-   freshness is current. Judge an idle harness by its prompts and tasks, not log volume
-   (Codex polls `/models` constantly). Verify `rollups` reports a non-zero row count and
-   growing date span (`daily_anchor_rollups` retains `365d+` beyond `SNAPSHOT_DAYS = 90`
-   and must never be dropped on re-install alongside `spans`, `logs`, `hook_events`, and
-   `prompt_labels`).
-3. **Schedule and spool**: `agent-introspection facts schedule status` shows `installed`
-   and `loaded`. On macOS, a reported `legacy` job is retired by reinstalling the CLI
-   and running `facts schedule install`. On Linux, the timer must be `enabled` with
-   `linger = true`, or it stops on logout (`loginctl enable-linger "$USER"`). A non-zero
-   backlog in `agent-introspection spool status` (`hook-inbox/*.json`) is a stall only
-   if it persists across syncs; `hook-inbox/rejected/` holds batches rejected by the
-   collector.
-4. **Logs**: in `~/.local/share/agent-introspection/sync.log` (rotated `.1`, `.2`), the
-   latest `facts sync` has no error and `labels` is not `skipped` (for example due to a
-   missing TypeSafe API key). Check scheduler output in `sync-launchd.log` (macOS) or the
-   user journal (Linux), and confirm `hooks.log` has no steady stream of failures.
-5. **Dashboard Pipeline view** (including its Jev Decisions section, plus the Friction view
-   for prompt-label outcomes) for the target window:
-   - source parity (last 7 days) and `All = Σ harnesses` recombination;
-   - sanitization: no forbidden keys, no stored diagnostic text over 160 characters (new
-     rows are capped at 80), no home paths in rows loaded at or after `HOME_PATH_CUTOFF`
-     in `dashboard/server/record-route.ts` (older rows are never rewritten), and no raw
-     text in `hook_events`;
-   - coverage grid: a boundary route with no rows is a possible break; an `events` route
-     with no rows is valid; rows under `not applicable` or unclaimed rows need a
-     registered stray or a fix;
-   - prompt labels: `REDACTED` prompts mean that harness's prompt export is off; failed
-     decisions are `status = 'failed'` rows in `introspection.prompt_labels`;
-   - spool panel (per host): `endpoint_misconfigured` means `[hooks]` points at the
-     wrong URL (must be the collector's OTLP/HTTP logs URL, not gRPC). A host whose
-     latest status is older than 5 minutes is **unknown**, never backlog 0—check its
-     timer or machine before trusting its data. Compare per-host cumulative sent counts
-     against loaded `hook_events` rows (a gap means records lost after collector ack).
-6. **Producer renames**: a boundary route going quiet while a similarly named attribute
-   appears is a producer rename, not idleness—update the route in
-   `src/agent_introspection/facts_sql/signal_support.toml` and `003_views.sql`.
+1. **`agent-introspection doctor`** (read-only; add `--live` for collector reachability and `--drift` for saved-fingerprint comparison):
+   - Exits 0 with no `fail`. Confirm every `warn`, `off`, or `info` has an accepted reason (e.g., `clickhouse_rbac` warns on local default ClickHouse user; `disabled_harnesses` warns if an unenabled harness sent rows).
+   - Route any `drifted` or `unregistered` service from `--drift` to `introspection-onboarding` (Watch).
+2. **Edge & Central Ingest (when installed):**
+   - Run `agent-introspection edge doctor` (checks Node >=18, `edge.toml`, `~/.local/state/introspection-edge/spool` pending/rejected counts, in-process OTLP scrubber canary, upstream `/v1/ingest` or `/v1/logs` auth/reachability, and opt-in loopback scrubber proxy `/healthz`).
+   - If `ingest.mjs` is running, check its `GET /healthz` counters (`eventsQuarantined`, `upstreamErrors`, `authRejected`, `driftWarnings`).
+3. **Facts store & refreshers (`agent-introspection facts status`, optional `facts verify [--compare]`):**
+   - Every loader (`load_*`, `sweep_*`, including `load_canonical_events`/`sweep_canonical_events`), snapshot refresher (including `safety_events`), and rollup refresher has no `exception`, is not `Disabled`, and (for non-`sweep_*` refreshers) has a non-empty `last_success_time`. `Scheduled`, `Running`, and `WaitingForDependencies` (when another refresher is running with a prior success) are healthy.
+   - Freshness is current. Judge an idle harness by prompts and tasks, not log volume (Codex polls `/models` constantly). Note `facts status` freshness queries `spans` and `logs`; inspect `hook_events` / `canonical_events` separately if needed.
+   - `rollups` reports a non-zero row count and growing date span (`daily_anchor_rollups` retains 365d+ beyond `SNAPSHOT_DAYS = 90`).
+   - Check `agent-introspection probe history` if micro-canary probes are in use.
+4. **Spool & logs:**
+   - A non-zero spool backlog (`agent-introspection spool status` for legacy `hook-inbox/*.json`, or `edge doctor` for `~/.local/state/introspection-edge/spool`) is a stall only if it persists across syncs; `rejected/` holds rejected batches.
+   - Check `~/.local/share/agent-introspection/sync.log` (rotated `.1`, `.2`) to confirm the latest `facts sync` succeeded and `labels` is not `skipped` when `[labels] typesafe_key_command` is configured. Check `sync-launchd.log` (macOS) / user journal (Linux), plus `hooks.log` (legacy) or `edge.log` (edge).
+5. **Dashboard Health (`Pipeline` + `Coverage grid`) and `Safety` views:**
+   - **Health checks tab:** verify the 5-dimension trust matrix (coverage, 7d source parity, 24h fact lag, host parity, hook-OTel parity), `All = Σ harnesses` recombination, and zero sanitization violations (no forbidden keys, cap violations, post-cutoff home paths, or raw text in `hook_events`).
+   - **Jev classifier tab:** `REDACTED` prompts mean prompt export is off for that harness; failed judgments appear as `status IN ('failed', 'relabel_failed')` or non-empty `reason` in `introspection.prompt_labels`.
+   - **Spools ledger (Telemetry lookup tab):** any host whose latest status is older than 5 minutes is **unknown**, never backlog 0. A `delivery_gap` classifies the loss stage (`signoz`, `facts_store`, or `signoz_and_facts`). Note: in `ingest` mode, `[edge] endpoint` targets Central Ingest (`/v1/ingest`) rather than SigNoz `/v1/logs`.
+   - **Coverage grid (`/pipeline/coverage`):** a boundary route with no rows is a possible break; an `events` route with no rows is valid; rows under `not applicable` or unclaimed rows need a registered stray or a fix.
+   - **Safety view (`/safety`):** verify `safety_events_snapshot` is populating cleanly and inspect any unexpected `compromise` spikes separately from `test_fixture_warning` rows.
+6. **Producer renames:** a boundary route going quiet while a similarly named attribute appears is a rename, not idleness — update `src/agent_introspection/facts_sql/signal_support.toml`, the affected SQL (`select_spans.sql`, `select_logs.sql`, `003_views.sql`, `005_diagnostics.sql`), and `src/agent_introspection/harness_profiles/*.toml`, then run `uv run python checks/render_harnesses.py`.
 
-## Output
-
-- The checks made, with evidence (command results, Pipeline view state).
-- Each failed check with the view, harness, and signal it affects.
+Report the checks run with command/view evidence and any failure's affected view, harness, and signal.

@@ -2,7 +2,8 @@
 version: alpha
 name: Scientific Lab Notebook
 description: >
-  The visual standard for the Agent Introspection dashboard, adapted from research-blog's Scientific Lab Notebook (`lab`) light editorial design system.
+  The design-token contract and visual standard for the Agent Introspection dashboard,
+  following the Scientific Lab Notebook light editorial design system (`dashboard/src/tokens.css`).
 colors:
   primary: "#16795f"
   ink: "#f6f8f7"
@@ -35,6 +36,7 @@ colors:
   trend-worsening-emerging: "#dc2626"
   trend-episodic-spike: "#b45309"
   trend-insufficient-history: "#516660"
+  chart-idle-bridge: "#516660"
   cat-1: "#16795f"
   cat-2: "#2563eb"
   cat-3: "#7c3aed"
@@ -60,8 +62,10 @@ colors:
   theme-context: "#0284c7"
   theme-friction: "#e11d48"
   theme-cost: "#d97706"
+  theme-safety: "#b91c1c"
   theme-pipeline: "#516660"
 typography:
+  display-family: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
   page-title:
     fontFamily: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
     fontSize: 1.625rem
@@ -84,6 +88,18 @@ typography:
     fontWeight: 600
     lineHeight: 1.15
     letterSpacing: -0.02em
+    fontFeature: '"tnum" 1, "lnum" 1'
+  figure-md:
+    fontFamily: Geist
+    fontSize: 1.125rem
+    fontWeight: 600
+    lineHeight: 1.15
+    fontFeature: '"tnum" 1, "lnum" 1'
+  figure-sm:
+    fontFamily: Geist
+    fontSize: 0.9375rem
+    fontWeight: 600
+    lineHeight: 1.2
     fontFeature: '"tnum" 1, "lnum" 1'
   body-md:
     fontFamily: Geist
@@ -132,7 +148,7 @@ components:
     typography: "{typography.body-md}"
     padding: "{spacing.page-x}"
   top-nav:
-    backgroundColor: "{colors.ink}"
+    backgroundColor: "{colors.chrome}"
     textColor: "{colors.text}"
     typography: "{typography.label}"
     height: 48px
@@ -328,7 +344,7 @@ components:
     backgroundColor: "{colors.axis}"
     height: 1px
   chart-idle-bridge:
-    backgroundColor: "{colors.axis}"
+    backgroundColor: "{colors.chart-idle-bridge}"
     height: 1px
   chart-series-cat-1:
     backgroundColor: "{colors.cat-1}"
@@ -383,224 +399,95 @@ components:
     height: 2px
 ---
 
-# Instrument Panel
+# Scientific Lab Notebook
 
-## Overview
+## Philosophy
 
-A dark, quiet instrument panel for one expert reading telemetry: near-black `ink`, one step of `surface` for
-panels and one of `raised` for overlays, with violet kept for marks, links and focus. Inter carries everything
-at readable sizes, with tabular figures in every number. The data is the only colourful thing on the page:
-harness colours are saturated and fixed, `AE-19` trend tokens call out regressions and improvements immediately,
-and everything else steps back so a trend or a break is the first thing the eye finds.
+A light-paper, editorial telemetry interface built for calm, high-density diagnosis. Pale
+botanical ground (`ink` `#f6f8f7` with a top `ink-wash` gradient), crisp white-paper
+panels (`surface` `#fcfdfc`), hairline `rule` dividers (`#d4dfd9`), and emerald `primary`
+(`#16795f`) keep chrome quiet so trends, breaks, and regressions stand out immediately.
+Display titles use **Iowan Old Style** (serif) for editorial hierarchy; UI copy and
+tabular figures use **Geist**; identifiers and commands use **Geist Mono**.
 
-## Colors
+Token values in the YAML frontmatter above mirror `dashboard/src/tokens.css` (single
+source of truth for CSS variables) and `dashboard/src/tokens.ts`.
 
-- **ink `#090a0d`**: the page, top bar and left sidebar. **surface `#13161c`**: panels and inline metric
-  strips. **raised `#171a20`**: popovers, filter controls, alignment chips and hover states. Depth comes from
-  these steps, not from shadows or gradients.
-- **rule `#292d37`**: hairlines between bands and table rows, panel borders, and chart gridlines.
-- **axis `#3a404c`**: neutral marks that aren't text: chart baselines, crosshairs, reference lines and dashed
-  idle-day continuity bridges.
-- **text `#f2f3f5`**, **text-2 `#c3c7d0`**, **muted `#969cab`**: primary, secondary and supporting text.
-  Muted is the lowest allowed for any text; it passes 4.5:1 on every background.
-- **primary `#8b5cf6`** is the identity colour, for marks only: focus rings, the selected state and
-  highlights. It's never used for body text. **selection `#211a33`** marks the active navigation item.
-- **primary-soft `#a78bfa`** is for links, session IDs, the info `i` marker and the nav numbers.
-- **shadow `#00000073`** is the black at 45% opacity under popovers and chart readouts. It's the only
-  translucent colour.
+## Surface, Color & Semantic Rules
 
-### Status
+- **Ground & surfaces:** `ink` (`#f6f8f7`) / `ink-wash` (`#edf3ef`) for page backdrop,
+  `chrome` (`#eff3f0`) for the top bar, `surface` (`#fcfdfc`) for panels and highlight
+  strips, `paper` (`#f4f7f5`) for subtle inset strips, `raised` (`#e8efe9`) for popovers
+  and filter controls, and `shadow` (`#1726231a`) for floating overlays.
+- **Typography contrast:** `text` (`#172623`), `text-2` (`#2d423c`), and `muted`
+  (`#516660`, minimum allowed text contrast; >=4.5:1 on light surfaces). Minimum font size
+  is `12px` (`caption` / `mono`). All figures use tabular lining numerals (`tnum`, `lnum`).
+  Labels and headers use sentence case (no tracked all-caps).
+- **Status & coverage states:** Always pair color with a monochrome mark and label, never
+  color alone. `STATE_MARK` (`dashboard/src/views/pipeline-coverage-helpers.ts`) defines
+  all 10 coverage states (`healthy`, `no events`, `idle`, `not applicable`, `not emitted`,
+  `stray (explained)`, `possible break`, `stray (unexplained)`, `not in use`, `not in use,
+rows present`).
+- **`AE-19` trend states (`dashboard/src/format.ts`, `dashboard/src/contracts.ts`):**
 
-Status colours always appear with their word and are never decorative. Each passes 4.5:1 on every background.
-
-- **Pipeline coverage** (`STATE_MARK` in `dashboard/src/views/PipelineCoverage.tsx`, states assigned by
-  `CoverageState` in `dashboard/server/pipeline.ts`): healthy (routes produce the expected rows), no events
-  and idle (nothing to expect in the window), not applicable (the harness never produces this signal), stray
-  (explained), possible break (an active harness should have rows but the route has none), stray
-  (unexplained), not in use (this machine does not enable the harness) and not in use, rows present (the
-  harness is not enabled but rows arrive). Each state keeps its mark: ✓, ○, ○, ·, ≈, !, ✕, – and !. Not
-  applicable and not in use use the `status-not-emitted` colour; not in use, rows present uses the warning
-  tone. The source parity and "All = Σ harnesses" checks in `dashboard/src/views/Pipeline.tsx` use healthy and
-  possible break from this scale.
-- **Route alignment** (`Alignment` in `dashboard/src/contracts.ts`): aligned, differs, not applicable and not
-  emitted, shown as pills in the panel info note.
-
-### `AE-19` trend states
-
-Trend badges pair a server-assigned `TrendState` (`dashboard/src/contracts.ts`) with a monochrome mark and its
-sentence-case label (never colour alone). Every token passes 4.5:1 on `surface` and `raised`:
-
+<!-- prettier-ignore -->
 | Server enum            | Label                | Token                        | Hex       | Mark |
 | ---------------------- | -------------------- | ---------------------------- | --------- | ---- |
-| `improving_resolved`   | Improving (resolved) | `trend-improving-resolved`   | `#22c55e` | ✓    |
-| `improving_partial`    | Improving (partial)  | `trend-improving-partial`    | `#4ade80` | ↓    |
-| `persistent_flat`      | Persistent (flat)    | `trend-persistent-flat`      | `#969cab` | →    |
-| `worsening_emerging`   | Worsening (emerging) | `trend-worsening-emerging`   | `#ef5350` | ↑    |
-| `episodic_spike`       | Episodic spike       | `trend-episodic-spike`       | `#fab219` | ▲    |
-| `insufficient_history` | Insufficient history | `trend-insufficient-history` | `#969cab` | ○    |
+| `improving_resolved`   | Improving (resolved) | `trend-improving-resolved`   | `#15803d` | `✓`  |
+| `improving_partial`    | Improving (partial)  | `trend-improving-partial`    | `#15803d` | `↗`  |
+| `persistent_flat`      | Persistent (flat)    | `trend-persistent-flat`      | `#516660` | `=`  |
+| `worsening_emerging`   | Worsening (emerging) | `trend-worsening-emerging`   | `#dc2626` | `▼`  |
+| `episodic_spike`       | Episodic spike       | `trend-episodic-spike`       | `#b45309` | `▲`  |
+| `insufficient_history` | Insufficient history | `trend-insufficient-history` | `#516660` | `○`  |
 
-`insufficient_history` chips carry a dashed `axis` border to distinguish sparse data from `persistent_flat`.
+- **Categorical & sequential palettes:**
+  - `cat-1`..`cat-11` provide high-contrast categorical colors on `surface` (harnesses use
+    fixed registry slots via `HARNESS_COLOR`; theme badges use `--color-theme-*`, including
+    `--color-theme-safety: #b91c1c`).
+  - `seq-effort-1`..`seq-effort-4` run from light sage (`#9eb0a8`) down to deep emerald
+    (`#16795f`) for low -> xhigh reasoning effort, with ochre `effort-mixed` (`#b45309`)
+    for multi-effort tasks and neutral `other` (`#6c827b`) for unset/unknown values.
+  - Never hard-code hex colors in view/chart code; read CSS tokens via `tokens.ts`.
 
-### Charts
+## Information Architecture & Layout
 
-- **Harness identity, categorical `cat-1`…`cat-5`, then `cat-9`…`cat-11`**: one slot per harness in registry
-  order (`HARNESSES` in `dashboard/src/harnesses.generated.ts`): omp, Codex app-server, Codex CLI, Codex exec,
-  Claude Code, Antigravity CLI. `cat-9` (green), `cat-10` (violet) and `cat-11` (red) are spare slots for
-  additional harnesses, taken in that order. The eight slots follow the validated categorical order, so
-  neighbouring slots stay apart in normal vision and under protanopia and deuteranopia (worst neighbouring
-  pair OKLab ΔE 19.3 and 8.4 on `surface`). Slots that are not neighbours can sit close, such as `cat-11`
-  beside `cat-2` and the stray (unexplained) status, so a harness series always keeps its legend entry or chip
-  label. `HARNESS_COLOR` in `dashboard/src/format.ts` assigns the slots by index and is passed to charts as
-  `Series.color`. Colour follows the harness, never its rank.
-- **Parts of a total, categorical `cat-6`…`cat-8`**: series that aren't harnesses, such as cached,
-  cache-creation and fresh uncached input tokens (`dashboard/src/views/Context.tsx`), interrupt and steer
-  (`dashboard/src/views/Friction.tsx`), and verification rates (`dashboard/src/views/Verification.tsx`).
-  They are pale so they never read as a harness. These series take `cat-6`…`cat-8` through `SERIES`
-  (`dashboard/src/format.ts`, built from `PART_TOKENS`), and a test (`dashboard/src/components.test.tsx`) keeps
-  them off the harness slots.
-- **Reasoning effort, ordinal `seq-effort-1`…`seq-effort-4`**: low, medium, high, xhigh, a multi-hue ramp from
-  violet through sky blue and aqua to pale lime, rising in lightness.
-  Neighbouring steps differ in hue as well as lightness so they read apart in a stack (minimum OKLab ΔE 0.157),
-  and every step passes 4:1 on `surface` and `raised`. **effort-mixed** (salmon, a warm hue off the cool ramp)
-  marks tasks with more than one effort level. Effort series still carry a legend entry, and bars are ordered
-  low → xhigh.
-- **Idle-day continuity (`A1` / `D3`):**
-  - _Rate and median series_ plot markers strictly on active days (`tasks > 0` / `den > 0`) and connect across
-    idle calendar days with a 1px dashed `axis` bridge (`chart-idle-bridge`, `stroke-dasharray="3 3"`), never
-    solid interpolation and never fabricated zeros.
-  - _Volume and spend series_ render as calendar bars, leaving idle days cleanly empty.
-- **Legends and chip rows** keep `md` space below a chart legend and `sm` below a contributor chip row, so a
-  key never touches the plot or table it labels.
-- **Neutral `other`**: unset effort (provider default) and any unknown harness, read from `OTHER_TOKEN` in
-  `dashboard/src/tokens.ts`.
+- **3 top-level stages (`dashboard/src/routes.tsx`):**
+  - **Overview:** `Summary` (`/overview`) and `Glossary` (`/glossary`).
+  - **Themes (8 views):** `Verification`, `Instruction`, `Tools`, `Models`, `Context`,
+    `Friction`, `Cost`, `Safety`.
+  - **Health:** `Overview` (`/pipeline`) and `Coverage grid` (`/pipeline/coverage`).
+  - **Drill-down:** `Session` (`/session?harness=...&session=...`) preserves the caller's
+    filters and return-view link.
+- **Centered responsive shell (`dashboard/src/styles.css`):** Top navigation bar (`chrome`
+  background, `<= 64px` high) and `.app-shell` centered at `content-max: 1380px`, with a
+  `168px` left sidebar when the active stage has sub-views. Zero horizontal overflow at
+  `1024px`, `1440px`, and `1920px`. Prose capped at `80ch`.
+- **Filter bar (`dashboard/src/App.tsx`, `app-parts.tsx`):** Rendered inside `<main>`
+  below `<PageHead>` with quick-range segmented pills (`24h`, `7d`, `14d`, `30d`, `90d`,
+  `180d`, `All`, `Custom`) plus a collapsed scope-filter popover (`Category`, `Project`,
+  `Harness`, `Window mode`, `Unattributed` toggle; plus `Hygiene` toggle on Safety). All
+  filter state persists in the URL.
+- **Progressive disclosure (L1 -> L2 -> L3):** Every view opens with `<HighlightsStrip>`
+  headline cards (L1) above tabbed section lenses (`role="tablist"`, L2) and links out to
+  `/session` (L3) or `/pipeline/coverage`.
 
-A chart colour means the same thing on every page. Categorical colours pass 3:1 on the chart background and
-stay distinct from each other. Ordinal ramps keep their lightness order, and a step below 3:1 carries a
-non-colour cue. The neutral `other` colour stays low in saturation and distinct from every categorical colour.
+## Enduring UX & Data-Honesty Invariants
 
-Charts sit on `surface`. Gridlines are `rule`, tick labels are `caption` in `muted`, lines are 2px, and every
-mark has a hover and focus readout in a `popover`. Charts are compact (`200–280px` high; sparklines `32–48px`)
-so tick labels and trends remain readable without inflating vertical negative space.
-
-## Typography
-
-One family: **Inter**, kept from the existing app. It has true tabular lining figures, a large x-height that
-holds at the dense sizes an expert dashboard needs, and needs no second face. Session IDs use the system
-monospace, because they are identifiers a reader compares character by character.
-
-Body text is 14px (`body-md`) at the root, and nothing is smaller than 12px. Labels and
-table headers use sentence case, not tracked capitals.
-
-| Token         | Use                                                                      |
-| ------------- | ------------------------------------------------------------------------ |
-| `page-title`  | The view title                                                           |
-| `band-title`  | Band headings, the sub-questions                                         |
-| `panel-title` | Panel titles                                                             |
-| `figure-lg`   | Headline figures in compact L1 metric strips                             |
-| `body-md`     | The page question, verdict sentence, notices and body text               |
-| `label`       | Figure labels, legends, filter labels, table cells, links                |
-| `caption`     | Panel subtitles, table headers, chart ticks, chips, popovers, info notes |
-| `mono`        | Session IDs and bucket keys                                              |
-
-Numbers always use tabular lining figures (`tnum`, `lnum`), so columns align. Don't highlight one word in a
-sentence with colour or italics.
-
-## Layout
-
-The reference window is **1440 × 900** (standard desktop viewport). The layout must render with zero
-horizontal overflow across **1024**, **1440**, and **1920** widths.
-
-- **Two-level shell.** A compact top navigation bar (`<= 64px` high) holds the 3 diagnostic stages
-  (`Overview | Themes | Reference`) and global filter controls. A left sidebar (`200–220px`) holds
-  the themes or sub-views for the active stage.
-- **Left-anchored content.** The content column starts immediately right of the left sidebar, separated only
-  by the `.content` padding. It is never centred: any width beyond `content-max` (`1440px`) stays open on the
-  right.
-- **Width cap `content-max` (1440px).** Below the cap, content fills the space beside the sidebar. Content
-  runs in **bands** separated by `band-gap` (`24px`) and a hairline `rule`.
-- **A 12-column grid** with a `gutter` (`16px`). Typical spans: primary 8 + drivers 4, two comparisons at 6
-  each, or three at 4 each. Panels in one row always stretch to the row's height, so a row reads as one block;
-  pair panels of similar length rather than shrinking the shorter one.
-- **Prose is capped at `measure` (80ch)** inside whatever column it sits in, including the page question and
-  verdict line.
-- **Fold budget at 900px:** the top bar (`<= 64px`), page header + verdict, compact inline metric strip, and
-  primary visual or exceptions-first table fit cleanly without scrolling. Charts are `200–280px` high and as
-  wide as their span.
-- **At 1024px and below** grids stack cleanly without horizontal overflow, preserving L1-first source order.
-
-Alignment: everything is left-aligned. Numbers are right-aligned in tables.
-
-## Elevation & Depth
-
-Flat: depth comes from the background steps and hairline rules. Panels are flat `surface` with a `rule`
-border (no gradient). Only popovers and chart readouts float, on `raised` with a soft shadow.
-
-## Shapes
-
-The radius follows the hierarchy: `sm` for inputs and bars, `md` for callouts, verdict bars, popovers, buttons
-and nav items, `lg` for panels, and `pill` for chips.
-
-## Components
-
-- **Page.** `ink` background, `text` colour and `body-md` type. The header holds the view title in
-  `page-title`, its question in `body-md` `text-2`, and the server-supplied closed-template `verdict-bar`.
-- **Top navigation (`top-nav`).** `<= 64px` high, housing the 3 stage tabs (`Overview`, `Themes`,
-  `Reference`) with a 2px `primary` active underline and compact URL-persisted filter controls.
-- **Bands.** Each band opens with its sub-question in `band-title`, over a 1px `rule`. When at least one panel
-  in the band has the same contributing-harness chips as the band as a whole, the chip row sits once under the
-  band heading and only panels that differ repeat their own row; otherwise every panel shows its own row.
-- **Panel.** A `surface` container with a `rule` border and `lg` radius: title in `panel-title`, a subtitle in
-  `caption` `muted` that says how to read it, the contributing harnesses, then the chart or table. Chip
-  details (row counts, route start day) live in the panel's info popover, never in a native `title`.
-- **Compact metric strip (`figure`).** Inline horizontal strip divided by 1px `rule` hairlines (avoiding
-  heavy nested card grids for scalar KPIs): `figure-label`, value in `figure-lg` with tabular figures, and one
-  caption line naming the period or `AE-19` baseline comparator.
-- **Exceptions first.** A table whose rows are mostly fine shows a one-line summary computed by the server
-  and only its exception rows at L1, with the full table behind a "Show all N" disclosure in place. The server
-  decides what an exception is; a table with no server rule shows no exception rows, only its summary.
-- **Detail pages.** An L3 page lives at `/<view>/<detail>` and keeps its parent's navigation stage, item,
-  filters and data. Its breadcrumb is Stage / parent / title, with the parent as a link. It opens on its own
-  answer and links back to its parent.
-- **Info marker and popover.** An `i` in `primary-soft` in the panel header opens the registry note as a
-  `popover` anchored to it, over the content rather than pushing it down. Contributor details and coverage-cell
-  details use the same popover, never a native `title` attribute. Opens on hover, focus and tap; closes on
-  Escape.
-- **Links.** `primary-soft`; the text says the destination. Session IDs are links in `mono`.
-- **Navigation.** The active item uses `selection` with a 2px `primary` accent. Icons are monochrome glyphs,
-  not emoji.
-- **Focus.** A 2px `primary` ring on every focusable element.
-- **Filters.** Controls on `raised`, `label` type, sentence-case labels, kept compact (`project_bucket`,
-  `bucket_class`, `harness`, range preset, `window_mode`). Custom range inputs open beside the range select.
-  Explanations of a filter sit in an `i` popover right after its control, never as text under it.
-- **Tables.** Headers in `caption` `muted`, sentence case; cells in `label` `text-2`; numbers right-aligned;
-  `rule` row dividers; sticky header. A capped table says "Showing N of M" above it, and its scroll region is
-  focusable and named after its panel. Every column with values sorts from its header (`aria-sort`, a ↕ / ▲ /
-  ▼ mark): numbers start largest first, text A to Z, a third click restores the server's order, empty cells
-  sort last, and the All row keeps its place.
-- **Rates.** Every rate shows its sample size as " · n=…" in `muted`. Below the server's minimum sample
-  (`minRateN`, 20) the rate itself is `muted` too; it is never hidden.
-- **Status and trend chips.** Pill, caption size, token-coloured mark and sentence-case word. Alignment pills
-  sit on `raised`.
-- **Callout.** Query errors only, on `raised` with a 3px `status-stray-unexplained` left edge.
-- **Not-applicable notice** (`NotApplicableNotice` in `dashboard/src/components.tsx`). A dashed `axis` outline
-  on `surface`, `muted` text.
-- **Charts.** Transparent background, `rule` gridlines, `muted` ticks, `axis` reference lines, `chart-idle-bridge`
-  dashed connectors on rate/median series across idle days, calendar bars on volume/spend series, and hover on
-  every mark. Daily charts are `200–280px` high, fit the axis to the data, and are one tab stop: arrow keys
-  move the day, Escape clears, and a live region reads the day aloud. A chart drops its own legend when the
-  panel's harness chips already name the same series.
-
-## Do's and Don'ts
-
-- **Do** cap prose at 80ch, however wide the column.
-- **Do** use tabular figures and one formatter per kind for every number.
-- **Do** pair every `AE-19` trend chip with its monochrome mark and sentence-case label.
-- **Don't** use emoji as status or navigation icons.
-- **Don't** use status or trend colours decoratively or without their word.
-- **Don't** hard-code colours in pages, components or chart code. Read tokens from the mirror, which follows
-  this file.
-- **Don't** wrap simple scalar KPIs in oversized decorative card grids when an inline metric strip or table
-  fits tighter.
-- **Don't** draw solid interpolation lines or fabricated zero drops across idle days on rate/median charts.
-- **Don't** set any text below 12px, or in tracked all-caps.
-- **Don't** give a non-harness series a harness colour.
+1. **Plain-English direction & polarity:** Headline states and tooltips spell out state,
+   direction, and whether higher is better or worse without requiring internal jargon.
+2. **Idle-day continuity:** Rate and median daily charts plot markers strictly on active
+   days (`den > 0`) and bridge idle days with a `1px` dashed `chart-idle-bridge` connector
+   (`stroke-dasharray="3 3"`), never solid interpolation or fabricated zeros. Volume
+   series render as calendar bars leaving idle days empty.
+3. **Denominator & horizon honesty:** Every rate displays its sample size (`n=...`), dims
+   rates below minimum sample thresholds rather than hiding them, and discloses snapshot
+   (`90d`) vs. rollup (`730d`) horizons and per-harness coverage gaps (`CoverageCaveatStrip`).
+4. **Token-first economics:** Dashboard `Cost` and `Models` quantify token volume
+   (`input_tokens + output_tokens`), cache mix, and duration/rework drag rather than
+   aggregate USD estimates (which misrepresent cached tokens and flat-rate subscriptions).
+5. **Contextual explainers without clutter:** Panels expose top-right icon popovers
+   (`chart` for "How to read this chart", `data` for "About this data") plus underlined
+   `HoverTip` definitions; never rely on native `title` tooltips.
+6. **Layer-1 dashboard -> Layer-2 CLI boundary:** The dashboard handles interactive triage
+   across telemetry; deeper repo-local code-quality extraction (`TH-08`, AST/git churn,
+   W3 Jev actions, multivariate drift) lives in `agent-introspection diagnose`.

@@ -1,65 +1,32 @@
 ---
 name: "introspection-onboarding"
-description: "Use when installing or reinstalling Agent Introspection, onboarding or re-checking a harness, exploring a producer it does not know yet, adding another machine, or proving capture end to end. Connects to the SigNoz on this desktop (installing a new one only when the user asks), runs `agent-introspection setup` (config, facts store, each harness's export and activity hooks, the scheduled sync, the dashboard service) for Claude Code and Codex by default and omp on request, assesses unknown producers (such as opencode) against the dashboard's capabilities, and diagnoses every step with `agent-introspection doctor`."
+description: "Use when installing or reinstalling Agent Introspection, onboarding or re-checking a harness, setting up the edge/ingest runtime, exploring a producer it does not know yet, adding another machine, or proving capture end to end. Connects to the SigNoz on this desktop (installing a new one only when the user asks), runs `agent-introspection setup` or `edge`/`ingest` installs for Claude Code, Codex, omp, and Antigravity CLI, assesses unknown producers (such as opencode), and diagnoses every step with `agent-introspection doctor`."
 ---
 
 # Onboarding
 
 ## Rules
 
-- One machine is the default: SigNoz, the facts store, the scheduled sync, and the
-  harnesses all run on the user's own desktop. Sending records from more machines is
-  an add-on (the additional machines workflow).
-- Never reconfigure an existing SigNoz. Install a new one only when the user asks for
-  it and `agent-introspection signoz detect` finds none: run
-  `scripts/signoz/install-signoz.sh --dry-run` first, then without `--dry-run`.
-  Applying the other files in `scripts/signoz/` is the user's decision.
-- ClickHouse is reached over its HTTP interface at a local address (`[signoz]
-clickhouse_url`, default `http://127.0.0.1:8123`). When `signoz detect` finds it
-  unpublished, publishing it (the opt-in Compose override) is the user's decision.
-- Install with `agent-introspection setup`: ask the user's decisions, run it with
-  `--dry-run` and show the result, then run it after they confirm. Rerun it to
-  reinstall; the single commands it runs are for one step only.
-- Run `agent-introspection doctor` (read-only) first at every step and follow each
-  check's `fix`. Never weaken or skip a failing check.
-- Ask which harnesses to include; Claude Code and Codex are the default, omp is
-  opt-in (`setup --harness oh-my-pi`, its registry key).
-- Keep hostnames, addresses, and user names out of skills and docs: ask the user, use
-  placeholders.
-- Back up every file before changing it, show the diff first, and keep unrelated hooks
-  and settings (for example Orca's and Codex Computer Use's).
-- Never print or write a secret; check presence only.
-- Confirm with the user before turning on prompt export: prompt text is then kept in
-  SigNoz for its retention. The facts store never keeps it. For Claude Code,
-  `--prompt-export` also sets `OTEL_LOG_ASSISTANT_RESPONSES=0`, because without it
-  Claude Code exports each assistant response's text as well.
+- **Single machine by default:** SigNoz, the facts store, scheduled sync, and harnesses run on the user's desktop. Multi-machine forwarding and the zero-dep `edge`/`ingest` path are opt-in add-ons.
+- **SigNoz safety:** Never reconfigure an existing SigNoz. Install a new one only when the user explicitly asks and `agent-introspection signoz detect` finds none (`scripts/signoz/install-signoz.sh --dry-run` first, then without `--dry-run`). Applying `docker-compose.clickhouse-http.yaml` or `otel-collector-opencode-filter.yaml` is always the user's decision.
+- **Local ClickHouse HTTP:** `[signoz] clickhouse_url` (default `http://127.0.0.1:8123`) accepts only loopback, `localhost`, or a local container name (e.g. `*.orb.local`).
+- **Ask decisions before mutating:** Confirm topology (single-machine vs additional machine; standard Python hooks vs `edge`/`ingest` + optional scrubber proxy), harnesses (default: Claude Code and Codex; opt-in: `oh-my-pi` and `antigravity-cli`), prompt export, TypeSafe AI key command, and any non-default endpoints/ports.
+- **Preview & verify:** Run `agent-introspection doctor` (read-only) before and after changes, preview installs/configures with `--dry-run` and confirm before applying, and never weaken or skip a failing check.
+- **Safe edits & privacy:** Back up files and show diffs before manual edits; preserve unrelated hooks and settings (e.g. Orca, Codex Computer Use). Never print or write secrets (check presence only) and never hardcode user hostnames, addresses, or usernames in skills or docs. Ask the user to restart running harness sessions instead of killing them.
+- **Prompt export consent:** Confirm with the user before enabling `--prompt-export`. Prompt text stays in SigNoz for its retention; the facts store never keeps it. For Claude Code, `--prompt-export` also sets `OTEL_LOG_ASSISTANT_RESPONSES=0` so assistant replies are not exported.
 
 ## Workflows
 
-- [Setup](references/setup-workflow.md): the single-machine path: install the CLI,
-  find SigNoz, `setup --dry-run`, then `setup`, the first sync, and validation; also a
-  reinstall.
-- [Harness configuration](references/harness-configuration-workflow.md): choose the
-  harnesses, and configure one on its own with `harness configure` (export settings,
-  activity hooks, opt-in prompt export), such as adding omp later.
-- [Producer onboarding](references/producer-onboarding-workflow.md): identify, explore,
-  and assess a producer that is not a harness yet, preview its parity cost with
-  `harness impact`, and watch known producers for drift.
-- [Validation](references/validation-workflow.md): `doctor` for configuration, then a
-  live session end to end.
-- [Additional machines](references/additional-machines-workflow.md): send another
-  machine's harness telemetry and hook records to this host's
-  collector.
+- [Setup](references/setup-workflow.md): single-machine host install/reinstall (`setup`), optional `edge`/`ingest` setup, first sync, and validation.
+- [Harness configuration](references/harness-configuration-workflow.md): choosing harnesses and configuring one individually (`harness configure` or `edge install`).
+- [Producer onboarding](references/producer-onboarding-workflow.md): discovering, profiling, assessing, and watching unknown/upgraded producers.
+- [Validation](references/validation-workflow.md): `doctor` / `edge doctor` checks and live end-to-end session verification.
+- [Additional machines](references/additional-machines-workflow.md): sending another machine's telemetry and hook records via `edge` + Central Ingest or legacy Python spool sync.
 
-Closing a signal gap with a new hook event, or adding a harness, is a code change:
-update `src/agent_introspection/facts_sql/signal_support.toml`, `harness_profiles/`,
-and `003_views.sql`, then run `uv run python checks/render_harnesses.py`.
+Adding a new harness or closing a signal gap is a code change: follow `AGENTS.md` (update `signal_support.toml`, `src/agent_introspection/harness_profiles/`, SQL views / `hooks.py` or `edge`/`ingest` adapters, then run `uv run python checks/render_harnesses.py` and `bun checks/build_edge.ts` as applicable).
 
 ## Output
 
-- Steps run, with evidence (the `setup` report, `doctor` results, sync results,
-  validation rows).
-- Files changed, with backup paths, and any step the user must do (for example
-  restarting a harness).
-- Per harness: what is captured, and any gap with its reason; per candidate producer,
-  the signals enabling it would hide.
+- Steps run with command evidence (`setup`/`edge`/`doctor`/sync/validation).
+- Files changed with backup paths, and any user actions required (e.g. restarting harness sessions).
+- Per harness: captured signals and any gap with its reason; per candidate producer: signals enabling it would hide.
