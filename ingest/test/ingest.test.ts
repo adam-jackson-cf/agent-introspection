@@ -4029,4 +4029,318 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("maps OMP pi.gen_ai.tool.status error/aborted/blocked and deduplicates error against hook failure", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, { mode: "ingest" });
+    writeSpoolItem(cfg, "hook_event", {
+      schema: "agent_introspection.hook_event.v1",
+      event_id: "omp-pi-fail-hook",
+      producer: "omp",
+      session_id: "omp-pi-sess",
+      event_type: "tool_failure",
+      occurred_at: "2026-12-12T10:30:00Z",
+      attrs: {
+        tool_use_id: "pi-call-dedup",
+        tool_name: "bash",
+        failure_signature: "hook exit 2",
+        exit_code: 2,
+      },
+    });
+    try {
+      await flushSpool(cfg);
+      const resp = await httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    { key: "service.name", value: { stringValue: "oh-my-pi" } },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        traceId: "33333333333333333333333333333333",
+                        spanId: "3333333333333331",
+                        name: "execute_tool bash",
+                        startTimeUnixNano: "1797007200000000000",
+                        endTimeUnixNano: "1797007200100000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.conversation.id",
+                            value: { stringValue: "omp-pi-sess" },
+                          },
+                          {
+                            key: "gen_ai.tool.call.id",
+                            value: { stringValue: "pi-call-dedup" },
+                          },
+                          {
+                            key: "pi.gen_ai.tool.status",
+                            value: { stringValue: "error" },
+                          },
+                        ],
+                      },
+                      {
+                        traceId: "33333333333333333333333333333333",
+                        spanId: "3333333333333332",
+                        name: "execute_tool bash",
+                        startTimeUnixNano: "1797007200200000000",
+                        endTimeUnixNano: "1797007200300000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.conversation.id",
+                            value: { stringValue: "omp-pi-sess" },
+                          },
+                          {
+                            key: "gen_ai.tool.call.id",
+                            value: { stringValue: "pi-call-err-only" },
+                          },
+                          {
+                            key: "pi.gen_ai.tool.status",
+                            value: { stringValue: "error" },
+                          },
+                        ],
+                      },
+                      {
+                        traceId: "33333333333333333333333333333333",
+                        spanId: "3333333333333333",
+                        name: "execute_tool bash",
+                        startTimeUnixNano: "1797007200400000000",
+                        endTimeUnixNano: "1797007200500000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.conversation.id",
+                            value: { stringValue: "omp-pi-sess" },
+                          },
+                          {
+                            key: "gen_ai.tool.call.id",
+                            value: { stringValue: "pi-call-aborted" },
+                          },
+                          {
+                            key: "pi.gen_ai.tool.status",
+                            value: { stringValue: "aborted" },
+                          },
+                        ],
+                      },
+                      {
+                        traceId: "33333333333333333333333333333333",
+                        spanId: "3333333333333334",
+                        name: "execute_tool bash",
+                        startTimeUnixNano: "1797007200600000000",
+                        endTimeUnixNano: "1797007200700000000",
+                        attributes: [
+                          {
+                            key: "gen_ai.conversation.id",
+                            value: { stringValue: "omp-pi-sess" },
+                          },
+                          {
+                            key: "gen_ai.tool.call.id",
+                            value: { stringValue: "pi-call-blocked" },
+                          },
+                          {
+                            key: "pi.gen_ai.tool.status",
+                            value: { stringValue: "blocked" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+      expect(resp.status).toBe(200);
+      const results = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "tool_result",
+      );
+      expect(
+        results.filter((r) => r["call_id"] === "pi-call-dedup"),
+      ).toHaveLength(1);
+      expect(
+        results.find((r) => r["call_id"] === "pi-call-err-only"),
+      ).toMatchObject({ outcome: "failed", exit_code: null });
+      expect(
+        results.find((r) => r["call_id"] === "pi-call-aborted"),
+      ).toMatchObject({ outcome: "aborted", exit_code: null });
+      expect(
+        results.find((r) => r["call_id"] === "pi-call-blocked"),
+      ).toMatchObject({
+        outcome: "refused",
+        error_class: "policy_blocked",
+        exit_code: null,
+      });
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("normalizes Claude tool_decision logs to canonical approval events in JSON and Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: Buffer.from(
+              JSON.stringify({
+                resourceLogs: [
+                  {
+                    resource: {
+                      attributes: [
+                        {
+                          key: "service.name",
+                          value: { stringValue: "claude-code" },
+                        },
+                      ],
+                    },
+                    scopeLogs: [
+                      {
+                        logRecords: [
+                          {
+                            attributes: [
+                              {
+                                key: "event.name",
+                                value: { stringValue: "tool_decision" },
+                              },
+                              {
+                                key: "session.id",
+                                value: { stringValue: "cl-dec-json" },
+                              },
+                              {
+                                key: "tool_use_id",
+                                value: { stringValue: "tu-dec-1" },
+                              },
+                              {
+                                key: "tool_name",
+                                value: { stringValue: "Bash" },
+                              },
+                              {
+                                key: "decision",
+                                value: { stringValue: "accept" },
+                              },
+                              {
+                                key: "source",
+                                value: { stringValue: "user_temporary" },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              "utf8",
+            ),
+            contentType: "application/json",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const protoBody = encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "claude-code" } },
+              ],
+              unknown: [],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "claude_code.tool_decision" },
+                      },
+                      {
+                        key: "session.id",
+                        value: { stringValue: "cl-dec-proto" },
+                      },
+                      {
+                        key: "tool_use_id",
+                        value: { stringValue: "tu-dec-2" },
+                      },
+                      { key: "tool_name", value: { stringValue: "Edit" } },
+                      { key: "decision", value: { stringValue: "reject" } },
+                      { key: "source", value: { stringValue: "config" } },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: protoBody,
+            contentType: "application/x-protobuf",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const approvals = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "approval",
+      );
+      expect(
+        approvals.find((a) => a["session_id"] === "cl-dec-json"),
+      ).toMatchObject({
+        harness: "claude-code",
+        call_id: "tu-dec-1",
+        tool_name: "Bash",
+        decision: "approved",
+        source: "user",
+      });
+      expect(
+        approvals.find((a) => a["session_id"] === "cl-dec-proto"),
+      ).toMatchObject({
+        harness: "claude-code",
+        call_id: "tu-dec-2",
+        tool_name: "Edit",
+        decision: "denied",
+        source: "policy",
+      });
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });

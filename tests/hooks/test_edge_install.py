@@ -441,3 +441,30 @@ def test_install_ingest_service_persists_auth_tokens_in_0600_file(tmp_path: Path
     )
     assert "--auth-token-file" not in plist.read_text("utf-8")
     assert "auth_token_file" not in disabled
+
+
+def test_wire_claude_proxy_endpoint_switches_grpc_protocols_to_http_protobuf(
+    tmp_path: Path,
+) -> None:
+    settings = tmp_path / ".claude/settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps({
+            "env": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4317",
+                "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
+                "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:4317",
+                "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "grpc",
+                "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL": "grpc",
+            }
+        }),
+        encoding="utf-8",
+    )
+    edge_install.wire_claude_proxy_endpoint(settings, "127.0.0.1:4319")
+    updated = json.loads(settings.read_text("utf-8"))["env"]
+    assert updated["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:4319"
+    assert updated["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/protobuf"
+    assert updated["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] == "http://127.0.0.1:4319/v1/logs"
+    assert updated["OTEL_EXPORTER_OTLP_LOGS_PROTOCOL"] == "http/protobuf"
+    assert updated["OTEL_EXPORTER_OTLP_METRICS_PROTOCOL"] == "http/protobuf"
+    assert "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL" not in updated

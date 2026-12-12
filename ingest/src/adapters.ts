@@ -986,6 +986,78 @@ export function normalizeClaudeToolResultLog(
   };
 }
 
+const CLAUDE_TOOL_DECISION_EVENTS = new Set([
+  "tool_decision",
+  "claude_code.tool_decision",
+]);
+
+function mapClaudeDecision(
+  raw: string,
+): "approved" | "denied" | "policy_blocked" | "sandbox_denied" {
+  const lower = raw.toLowerCase();
+  if (lower === "policy_blocked" || lower === "blocked") {
+    return "policy_blocked";
+  }
+  if (lower === "sandbox_denied") return "sandbox_denied";
+  if (
+    lower.startsWith("accept") ||
+    lower.startsWith("approv") ||
+    lower.startsWith("allow")
+  ) {
+    return "approved";
+  }
+  return "denied";
+}
+
+function mapClaudeDecisionSource(
+  raw: string,
+): "user" | "policy" | "sandbox" | "auto" {
+  const lower = raw.toLowerCase();
+  if (lower.startsWith("user")) return "user";
+  if (lower.includes("sandbox")) return "sandbox";
+  if (
+    lower.includes("config") ||
+    lower.includes("policy") ||
+    lower.includes("hook") ||
+    lower.includes("rule")
+  ) {
+    return "policy";
+  }
+  return "auto";
+}
+
+export function normalizeClaudeToolDecisionLog(
+  input: CodexLogInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  if (!CLAUDE_TOOL_DECISION_EVENTS.has(input.eventName)) {
+    return { events: [], driftWarnings: [] };
+  }
+  const a = input.attrs;
+  const base = baseEnvelope({
+    harness: "claude-code",
+    ts: input.ts,
+    sessionId: str(a["session.id"]) || str(a["conversation.id"]),
+    turnId: str(a["prompt.id"]),
+    workdir: str(a["cwd"]) || str(a["workdir"]),
+    ctx,
+  });
+  return {
+    events: [
+      {
+        ...base,
+        event_type: "approval",
+        call_id: str(a["tool_use_id"]) || str(a["call_id"]),
+        tool_name: str(a["tool_name"]),
+        decision: mapClaudeDecision(str(a["decision"])),
+        source: mapClaudeDecisionSource(str(a["source"])),
+        rule_id: str(a["rule_id"]) || str(a["permission_rule"]),
+      },
+    ],
+    driftWarnings: [],
+  };
+}
+
 const NATIVE_USER_PROMPT_EVENTS = new Set([
   "omp.user_prompt",
   "agy.user_prompt",
@@ -1261,13 +1333,40 @@ function isNativeToolSpan(
   return str(a["gen_ai.operation.name"]).toLowerCase() === "execute_tool";
 }
 
-function isNativeToolFailed(
+const REFUSED_TOOL_STATUSES = new Set(["blocked", "policy_blocked", "refused"]);
+const ABORTED_TOOL_STATUSES = new Set(["aborted", "cancelled", "canceled"]);
+const FAILED_TOOL_STATUSES = new Set(["error", "failed"]);
+
+function resolveNativeToolOutcome(
   statusError: string,
   a: Record<string, string | number | boolean>,
-): boolean {
-  if (statusError || str(a["error.type"])) return true;
-  if (a["is_error"] === true || a["error"] === true) return true;
-  return str(a["omp.tool.status"]).toLowerCase() === "error";
+): {
+  outcome: "succeeded" | "failed" | "aborted" | "refused";
+  errorClass: string;
+} {
+  const rawStatus = firstAttrStr(a, [
+    "pi.gen_ai.tool.status",
+    "omp.gen_ai.tool.status",
+    "omp.tool.status",
+  ]).toLowerCase();
+  if (REFUSED_TOOL_STATUSES.has(rawStatus)) {
+    return { outcome: "refused", errorClass: "policy_blocked" };
+  }
+  if (ABORTED_TOOL_STATUSES.has(rawStatus)) {
+    return { outcome: "aborted", errorClass: "aborted" };
+  }
+  const hasErr =
+    FAILED_TOOL_STATUSES.has(rawStatus) ||
+    Boolean(statusError || str(a["error.type"])) ||
+    a["is_error"] === true ||
+    a["error"] === true;
+  if (hasErr) {
+    return {
+      outcome: "failed",
+      errorClass: str(a["error.type"]) || statusError || "tool_error",
+    };
+  }
+  return { outcome: "succeeded", errorClass: "" };
 }
 
 export function normalizeNativeToolSpan(
@@ -1278,7 +1377,10 @@ export function normalizeNativeToolSpan(
   if (!isNativeToolSpan(input.name, a)) {
     return { events: [], driftWarnings: [] };
   }
-  const failed = isNativeToolFailed(input.statusError, a);
+  const { outcome, errorClass } = resolveNativeToolOutcome(
+    input.statusError,
+    a,
+  );
   const base = baseEnvelope({
     harness: input.harness,
     ts: input.ts,
@@ -1301,14 +1403,12 @@ export function normalizeNativeToolSpan(
           "call_id",
         ]),
         tool_name: toolName,
-        outcome: failed ? "failed" : "succeeded",
-        exit_code: failed ? null : 0,
+        outcome,
+        exit_code: outcome === "succeeded" ? 0 : null,
         duration_ms: input.durationMs,
         error_signature: "",
         error_signature_hash: "",
-        error_class: failed
-          ? str(a["error.type"]) || input.statusError || "tool_error"
-          : "",
+        error_class: errorClass,
       },
     ],
     driftWarnings: [],

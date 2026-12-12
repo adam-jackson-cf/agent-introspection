@@ -532,13 +532,23 @@ def wire_claude_proxy_endpoint(
     before = settings_path.read_text("utf-8") if settings_path.is_file() else "{}\n"
     existing = config_writers.read_table(before, "json", "env") if before else {}
     base = f"http://{proxy_listen}"
-    values: dict[str, object] = {"OTEL_EXPORTER_OTLP_ENDPOINT": base}
+    values: dict[str, object] = {
+        "OTEL_EXPORTER_OTLP_ENDPOINT": base,
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    }
     if "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in existing:
         values["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = f"{base}/v1/logs"
     if "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" in existing:
         values["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = f"{base}/v1/traces"
     if "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" in existing:
         values["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] = f"{base}/v1/metrics"
+    for proto_key in (
+        "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
+        "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+        "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+    ):
+        if proto_key in existing:
+            values[proto_key] = "http/protobuf"
     update = config_writers.update_table(before, "json", "env", values)
     return _write_managed_file(settings_path, update.text, 0o600, dry_run=dry_run)
 
