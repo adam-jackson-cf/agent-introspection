@@ -514,6 +514,7 @@ function applyDirectExposureTier(attrs: Record<string, unknown>): void {
   const targets = Array.isArray(attrs["targets"])
     ? attrs["targets"].filter((t): t is string => typeof t === "string")
     : [];
+  const rawSeg = Number(attrs["segments"]);
   attrs["exposure_tier"] = classifyExposureTier({
     targets,
     snippet:
@@ -522,6 +523,9 @@ function applyDirectExposureTier(attrs: Record<string, unknown>): void {
         : "",
     commandHead:
       typeof attrs["command_head"] === "string" ? attrs["command_head"] : "",
+    commandSub:
+      typeof attrs["command_sub"] === "string" ? attrs["command_sub"] : "",
+    ...(Number.isFinite(rawSeg) && rawSeg > 0 ? { segmentCount: rawSeg } : {}),
   });
 }
 

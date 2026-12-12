@@ -88,11 +88,19 @@ function buildSafetyEvents(params: {
   snippet: string;
   targets: string[];
   commandHead: string;
+  commandSub?: string;
+  segmentCount?: number;
 }): SafetyEvent[] {
   const tier = classifyExposureTier({
     targets: params.targets,
     snippet: params.snippet,
     commandHead: params.commandHead,
+    ...(params.commandSub !== undefined
+      ? { commandSub: params.commandSub }
+      : {}),
+    ...(params.segmentCount !== undefined
+      ? { segmentCount: params.segmentCount }
+      : {}),
   });
   const validSurface = (
     [
@@ -189,6 +197,8 @@ function normalizeHookToolCall(
         snippet: str(attrs["exposure_snippet"]),
         targets,
         commandHead: head,
+        commandSub: sub,
+        segmentCount: segments,
       }),
     );
   }
@@ -439,14 +449,24 @@ const KNOWN_CODEX_EVENTS = new Set([
 function codexToolCallEvent(
   base: ReturnType<typeof baseEnvelope>,
   a: Record<string, string | number | boolean>,
-): { event: CanonicalEvent; head: string; targets: string[] } {
+): {
+  event: CanonicalEvent;
+  head: string;
+  sub: string;
+  segments: number;
+  targets: string[];
+} {
   const preview = str(a["x.command_preview"]);
   const shape = commandShape(preview);
   const head = str(a["x.command_head"]) || shape.head;
+  const sub = str(a["x.command_sub"]) || shape.sub;
+  const segments = num(a["x.segments"], shape.segments);
   const targets = strArray(a["x.targets"]);
   const kinds = strArray(a["x.verification_kinds"]);
   return {
     head,
+    sub,
+    segments,
     targets,
     event: {
       ...base,
@@ -457,8 +477,8 @@ function codexToolCallEvent(
       arguments_length: num(a["x.arguments_length"]),
       targets,
       command_head: head,
-      command_sub: str(a["x.command_sub"]) || shape.sub,
-      segment_count: num(a["x.segments"], shape.segments),
+      command_sub: sub,
+      segment_count: segments,
       verification_kinds: kinds.length > 0 ? kinds : shape.verification_kinds,
       gate_run: num(a["x.gate_run"], shape.gate_run) === 1,
       gate_bypass:
@@ -510,6 +530,8 @@ function normalizeCodexToolResult(
         snippet: str(a["x.exposure_snippet"]),
         targets: built.targets,
         commandHead: built.head,
+        commandSub: built.sub,
+        segmentCount: built.segments,
       }),
     );
   }
@@ -769,6 +791,8 @@ function normalizeAgyToolSpan(
         snippet: str(a["x.exposure_snippet"]),
         targets,
         commandHead: head,
+        commandSub: str(a["agy.command.sub"]) || shape.sub,
+        segmentCount: num(a["agy.command.segments"], shape.segments),
       }),
     );
   }
@@ -1482,8 +1506,12 @@ export function normalizeSpanSafetyEvents(
     snippet: str(a["x.exposure_snippet"]),
     targets: strArray(a["x.targets"]).length
       ? strArray(a["x.targets"])
-      : strArray(a["agy.targets"]),
+      : strArray(a["agy.targets"]).length
+        ? strArray(a["agy.targets"])
+        : strArray(a["agy.tool.targets"]),
     commandHead: firstAttrStr(a, ["x.command_head", "agy.command.head"]),
+    commandSub: firstAttrStr(a, ["x.command_sub", "agy.command.sub"]),
+    segmentCount: num(a["x.segments"] ?? a["agy.command.segments"], 1),
   });
 }
 
