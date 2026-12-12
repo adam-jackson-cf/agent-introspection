@@ -1905,7 +1905,11 @@ const safetyTaskHygieneClause = (
   return ` AND ${p}is_clean_interactive = 1`;
 };
 
-export const safetyActiveLookbackBoundsQuery = (): string => `SELECT
+export const safetyActiveLookbackBoundsQuery = (
+  hygiene: SafetyHygiene = "all",
+): string => {
+  const rollupHyg = safetyRollupHygieneClause(hygiene, "r");
+  return `SELECT
     count() AS active_days,
     if(count() > 0, toString(min(d)), '') AS oldest_day
 FROM (
@@ -1914,11 +1918,12 @@ FROM (
     WHERE r.tool_calls > 0
         AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
         AND ${cleanInteractiveScope("r")}
-        AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
+        AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}${rollupHyg}
     GROUP BY r.date
     ORDER BY r.date DESC
     LIMIT ${DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS}
 )`;
+};
 
 const safetyActiveDaysCte = (
   safetyTable: string,

@@ -2100,7 +2100,10 @@ describe("dashboard v2 filters, facets, and views", () => {
 
   test("active-mode Safety uses safety_events_snapshot when 56 active days fit within 90d and throttles retained fallback when older", async () => {
     const fixedNow = new Date("2026-12-10T12:00:00Z");
-    const runActive = async (boundsRow: Row[]) => {
+    const runActive = async (
+      boundsRow: Row[],
+      extraQuery = "&window_mode=active&hygiene=all",
+    ) => {
       const seen: string[] = [];
       const app = createApp({
         now: () => fixedNow,
@@ -2124,7 +2127,7 @@ describe("dashboard v2 filters, facets, and views", () => {
       });
       const res = await app(
         new Request(
-          "http://127.0.0.1:4173/api/view?view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&harness=&window_mode=active&hygiene=all",
+          `http://127.0.0.1:4173/api/view?view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&harness=${extraQuery}`,
           { headers: HOST },
         ),
       );
@@ -2147,6 +2150,27 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(fastSummary).toContain("FROM introspection.safety_events_snapshot");
     expect(fastKind).toContain("FROM introspection.safety_events_snapshot");
     expect(fastTrend).toContain("FROM introspection.safety_events_snapshot");
+
+    // 56 recent automation days under bucket_class=all with interactive history > 90d ->
+    // bounds query enforces explicit `AND r.is_clean_interactive = 1` and routes to retained safety_events
+    const interactiveAllBucketsSeen = await runActive(
+      [{ active_days: 56, oldest_day: "2026-08-01" }],
+      "&window_mode=active&hygiene=interactive&bucket_class=all&include_unattributed=1",
+    );
+    const interactiveBoundsSql = interactiveAllBucketsSeen.find((sql) =>
+      sql.includes("AS oldest_day"),
+    );
+    expect(interactiveBoundsSql).toContain("AND r.is_clean_interactive = 1");
+    const interactiveSummary = interactiveAllBucketsSeen.find((sql) =>
+      sql.includes("compare_56d AS ("),
+    );
+    const interactiveKind = interactiveAllBucketsSeen.find((sql) =>
+      sql.includes("in_win AS ("),
+    );
+    expect(interactiveSummary).toContain(
+      "FROM introspection.safety_events AS se",
+    );
+    expect(interactiveKind).toContain("FROM introspection.safety_events AS se");
 
     // 56th active day predates 90d horizon -> retained safety_events preserving event-only days & max_threads = 2
     const retainedSeen = await runActive([
