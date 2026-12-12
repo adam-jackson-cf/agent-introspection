@@ -562,6 +562,13 @@ def test_task_outcomes_and_diagnostics_retire_legacy_proxy_columns_and_task_labe
     assert "INTERVAL 10 MINUTE" not in diag
 
 
+def test_canonical_events_sql_preserves_valid_json_for_arrays_and_strings() -> None:
+    canonical = facts.render_select("select_canonical_events.sql", "1 = 1")
+    assert "JSONType(pk.2) = 'Array'" in canonical
+    assert "JSONType(kv.2) = 'Array'" in canonical
+    assert "arraySlice(JSONExtractArrayRaw(kv.2), 1, 20)" in canonical
+
+
 def test_p1_views_and_diagnostics_sql_invariants() -> None:
     usage = _view_sql("003_views.sql", "usage_events")
     for col in ("trace_id", "agent_id", "is_subagent"):
@@ -574,6 +581,8 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
     assert "argMin(r.attrs_string['model'], r.ts)" not in outcomes
     assert "p.occurred_at > i.ts + INTERVAL 2 SECOND" in outcomes
     assert "p.prompt_id != cp.prompt_id" in outcomes
+    assert "ASOF LEFT JOIN claude_interactions AS ci_asof" in outcomes
+    assert "WITH multiIf(" not in outcomes
 
     diag = _view_sql("005_diagnostics.sql", "task_diagnostics")
     assert "least(start_ts + INTERVAL 5 SECOND, end_ts) AS label_before" in diag

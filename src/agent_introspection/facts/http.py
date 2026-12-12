@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -19,7 +20,17 @@ from agent_introspection.foundation.config import (
 INSERT_CHUNK_ROWS: Final = 300
 INSERT_CHUNK_BYTES: Final = 192 * 1024
 _QUERY_TIMEOUT_SECONDS = 600.0
-_QUOTES = frozenset("'\"`")
+_SQL_TOKEN = re.compile(
+    r"""
+    --[^\n]*                              # single-line comment
+    | /\*[\s\S]*?(?:\*/|\Z)               # block comment
+    | '(?:\\[\s\S]|''|[^'\\])*(?:'|\Z)    # single-quoted string
+    | "(?:\\[\s\S]|""|[^"\\])*(?:"|\Z)    # double-quoted string
+    | `(?:\\[\s\S]|``|[^`\\])*(?:`|\Z)    # backtick-quoted identifier
+    | ;                                   # statement separator
+    """,
+    re.VERBOSE,
+)
 
 type SqlRunner = Callable[[str], str]
 type LocalCommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -58,48 +69,25 @@ def insert_chunks(lines: Sequence[str]) -> list[list[str]]:
     return chunks
 
 
-def _skip_quoted(sql: str, start: int) -> int:
-    quote = sql[start]
-    index = start + 1
-    while index < len(sql):
-        char = sql[index]
-        if char == "\\" or (char == quote and sql[index + 1 : index + 2] == quote):
-            index += 2
-        elif char == quote:
-            return index + 1
-        else:
-            index += 1
-    return index
-
-
-def _skip_comment(sql: str, start: int) -> int:
-    if sql.startswith("--", start):
-        end = sql.find("\n", start)
-        return len(sql) if end < 0 else end + 1
-    if sql.startswith("/*", start):
-        end = sql.find("*/", start + 2)
-        return len(sql) if end < 0 else end + 2
-    return start
-
-
 def split_statements(sql: str) -> list[str]:
     statements: list[str] = []
-    start = index = 0
+    start = 0
+    pos = 0
     has_code = False
-    while index < len(sql):
-        char = sql[index]
-        skipped = _skip_comment(sql, index)
-        if skipped != index:
-            index = skipped
-            continue
-        if char == ";":
+    for match in _SQL_TOKEN.finditer(sql):
+        mstart, mend = match.span()
+        if not has_code and mstart > pos and not sql[pos:mstart].isspace():
+            has_code = True
+        token = match.group(0)
+        if token == ";":
             if has_code:
-                statements.append(sql[start:index].strip())
-            start, index, has_code = index + 1, index + 1, False
-            continue
-        has_code = has_code or not char.isspace()
-        index = _skip_quoted(sql, index) if char in _QUOTES else index + 1
-    if has_code:
+                statements.append(sql[start:mstart].strip())
+            start = mend
+            has_code = False
+        elif not token.startswith(("--", "/*")):
+            has_code = True
+        pos = mend
+    if has_code or (pos < len(sql) and not sql[pos:].isspace()):
         statements.append(sql[start:].strip())
     return statements
 
