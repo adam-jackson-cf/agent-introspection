@@ -1035,14 +1035,32 @@ GROUP BY dm.project_bucket, dm.bucket_class
 HAVING tasks > 0 OR th09_den > 0 OR th13_den > 0`;
 };
 
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const validActiveFloor = (floor: string | null | undefined): string | null =>
+  floor && ISO_DAY_RE.test(floor) ? floor : null;
+
+const safetyTsFloorClause = (
+  col: string,
+  activeLookbackFloor?: string | null,
+): string => {
+  const floor = validActiveFloor(activeLookbackFloor);
+  return floor
+    ? `${col} >= toDateTime64('${floor} 00:00:00', 3, 'UTC') AND `
+    : "";
+};
+
 const safetyDailyCompromiseCte = (
   windowMode: WindowMode,
   useRetainedSafety: boolean,
+  activeLookbackFloor?: string | null,
 ): string => {
+  const floor = validActiveFloor(activeLookbackFloor);
   const lowerBound =
     windowMode === "calendar"
       ? `toDate(se.ts) >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL ${DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS} DAY\n            AND `
-      : "";
+      : floor
+        ? `toDate(se.ts) >= toDate('${floor}')\n            AND `
+        : "";
   return `    safety_daily AS (
         SELECT
             ${SAFETY_TASK_ATTRIBUTED_DATE} AS date,
@@ -1060,6 +1078,7 @@ const safetyDailyCompromiseCte = (
 export const overviewThemeHealthQuery = (
   windowMode: WindowMode,
   useRetainedSafety = windowMode === "active",
+  activeLookbackFloor?: string | null,
 ): string => {
   const branches = OVERVIEW_THEME_HEALTH_SPECS.map((spec) => {
     const alias = themeAlias(spec.themeId);
@@ -1133,7 +1152,7 @@ ${dailyCols}
         GROUP BY r.date
         HAVING day_tasks > 0 OR th09_den > 0
     ),
-${safetyDailyCompromiseCte(windowMode, useRetainedSafety)}
+${safetyDailyCompromiseCte(windowMode, useRetainedSafety, activeLookbackFloor)}
     daily_th13 AS (
         SELECT
             if(d.date != toDate(0), d.date, se.date) AS date,
@@ -1224,7 +1243,11 @@ const themeTrendDailyCte = (
   spec: ThemeTrendSpec,
   windowMode: WindowMode,
   useRetainedSafety: boolean,
-  sec: { daily: string; passThrough: string },
+  sec: {
+    daily: string;
+    passThrough: string;
+    activeLookbackFloor?: string | null | undefined;
+  },
 ): string => {
   const dailySelect = `        SELECT
             r.date AS date,
@@ -1239,7 +1262,7 @@ const themeTrendDailyCte = (
         HAVING day_tasks > 0 OR day_den > 0`;
   if (view !== "safety") return `    daily AS (\n${dailySelect}\n    ),`;
   return `    daily_base AS (\n${dailySelect}\n    ),
-${safetyDailyCompromiseCte(windowMode, useRetainedSafety)}
+${safetyDailyCompromiseCte(windowMode, useRetainedSafety, sec.activeLookbackFloor)}
     daily AS (
         SELECT
             if(d.date != toDate(0), d.date, se.date) AS date,
@@ -1255,6 +1278,7 @@ export const themeTrendQuery = (
   view: ThemeViewId,
   windowMode: WindowMode,
   useRetainedSafety = windowMode === "active",
+  activeLookbackFloor?: string | null,
 ): string => {
   const spec = THEME_TREND_SPECS[view];
   const secondaries = spec.secondaries ?? [];
@@ -1294,7 +1318,7 @@ export const themeTrendQuery = (
     spec,
     windowMode,
     useRetainedSafety,
-    { daily: secDaily, passThrough: secPassThrough },
+    { daily: secDaily, passThrough: secPassThrough, activeLookbackFloor },
   );
 
   return `WITH
@@ -1700,8 +1724,13 @@ ORDER BY tasks DESC, ${harnessRank("r.harness")}`;
 export const overviewQueries = (
   windowMode: WindowMode,
   useRetainedSafety = windowMode === "active",
+  activeLookbackFloor?: string | null,
 ): ViewQueries => ({
-  theme_health: overviewThemeHealthQuery(windowMode, useRetainedSafety),
+  theme_health: overviewThemeHealthQuery(
+    windowMode,
+    useRetainedSafety,
+    activeLookbackFloor,
+  ),
   theme_pockets: overviewThemePocketsQuery(windowMode, useRetainedSafety),
   trends: overviewTrendsQuery(windowMode),
   daily: OVERVIEW_DAILY,
@@ -1928,9 +1957,11 @@ FROM (
 const safetyActiveDaysCte = (
   safetyTable: string,
   hygiene: SafetyHygiene,
+  activeLookbackFloor?: string | null,
 ): string => {
   const rollupHyg = safetyRollupHygieneClause(hygiene, "r");
   const evHyg = safetyInteractiveEventClause(hygiene);
+  const tsFloor = safetyTsFloorClause("ts", activeLookbackFloor);
   return `    active_days_ranked AS (
         SELECT
             d,
@@ -1949,7 +1980,7 @@ const safetyActiveDaysCte = (
                 UNION DISTINCT
                 SELECT toDate(ts, 'UTC') AS d
                 FROM ${safetyTable}
-                WHERE ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}${evHyg}
+                WHERE ${tsFloor}ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}${evHyg}
                 GROUP BY d
             )
         )
@@ -1961,11 +1992,13 @@ const safetySummaryCompareCtes = (
   safetyTable: string,
   windowMode: WindowMode,
   hygiene: SafetyHygiene,
+  activeLookbackFloor?: string | null,
 ): string => {
   const rollupHyg = safetyRollupHygieneClause(hygiene, "r");
   if (windowMode === "active") {
     const evHygSe = safetyInteractiveEventClause(hygiene, "se");
-    return `${safetyActiveDaysCte(safetyTable, hygiene)}
+    const seFloor = safetyTsFloorClause("se.ts", activeLookbackFloor);
+    return `${safetyActiveDaysCte(safetyTable, hygiene, activeLookbackFloor)}
     compare_56d AS (
         SELECT
             countIf(se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise' AND adr.window_bucket = 'recent') AS recent_14d_secrets,
@@ -1980,8 +2013,7 @@ const safetySummaryCompareCtes = (
             countIf(se.event_family = 'sensitive_access' AND adr.window_bucket = 'prior') AS prior_42d_sensitive
         FROM ${safetyTable} AS se
         INNER JOIN active_days_ranked AS adr ON adr.d = toDate(se.ts, 'UTC')
-        WHERE se.ts >= (SELECT toDateTime64(min(d), 3, 'UTC') FROM active_days_ranked)
-            AND se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${evHygSe}
+        WHERE ${seFloor}se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${evHygSe}
     ),
     compare_rollup_den AS (
         SELECT
@@ -2028,6 +2060,7 @@ export const safetySummaryQuery = (
   useRetainedSafety = false,
   windowMode: WindowMode = "calendar",
   hygiene: SafetyHygiene = "all",
+  activeLookbackFloor?: string | null,
 ): string => {
   const safetyTable = safetyEventsTable(useRetainedSafety);
   const evHyg = safetyInteractiveEventClause(hygiene);
@@ -2070,7 +2103,7 @@ export const safetySummaryQuery = (
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
         WHERE ${rollupWindow}${rollupHyg}
     ),
-${safetySummaryCompareCtes(safetyTable, windowMode, hygiene)}
+${safetySummaryCompareCtes(safetyTable, windowMode, hygiene, activeLookbackFloor)}
 SELECT
     w.secret_exposures AS secret_exposures,
     w.all_secret_exposures AS all_secret_exposures,
@@ -3251,16 +3284,18 @@ LEFT JOIN act ON act.d = days.d
 ORDER BY days.d ASC`;
 };
 
-const safetyByKindQuery = (
+export const safetyByKindQuery = (
   useRetainedSafety: boolean,
   windowMode: WindowMode,
   hygiene: SafetyHygiene,
+  activeLookbackFloor?: string | null,
 ): string => {
   const safetyTable = safetyEventsTable(useRetainedSafety);
   const evHyg = safetyInteractiveEventClause(hygiene);
+  const seFloor = safetyTsFloorClause("se.ts", activeLookbackFloor);
   const cmpCte =
     windowMode === "active"
-      ? `${safetyActiveDaysCte(safetyTable, hygiene)}
+      ? `${safetyActiveDaysCte(safetyTable, hygiene, activeLookbackFloor)}
     cmp AS (
         SELECT
             se.event_family AS event_family,
@@ -3270,8 +3305,7 @@ const safetyByKindQuery = (
             countIf(adr.window_bucket = 'prior') AS prior_42d
         FROM ${safetyTable} AS se
         INNER JOIN active_days_ranked AS adr ON adr.d = toDate(se.ts, 'UTC')
-        WHERE se.ts >= (SELECT toDateTime64(min(d), 3, 'UTC') FROM active_days_ranked)
-            AND se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${safetyInteractiveEventClause(hygiene, "se")}
+        WHERE ${seFloor}se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${safetyInteractiveEventClause(hygiene, "se")}
         GROUP BY se.event_family, se.kind, se.surface
     )`
       : `    cmp AS (
@@ -3637,12 +3671,28 @@ export const safetyQueries = (
   windowMode: WindowMode = "calendar",
   useRetainedSafety = windowMode === "active",
   hygiene: SafetyHygiene = "all",
+  activeLookbackFloor?: string | null,
 ): ViewQueries => ({
-  trend: themeTrendQuery("safety", windowMode, useRetainedSafety),
+  trend: themeTrendQuery(
+    "safety",
+    windowMode,
+    useRetainedSafety,
+    activeLookbackFloor,
+  ),
   scope_totals: WINDOW_SCOPE_TOTALS,
-  summary: safetySummaryQuery(useRetainedSafety, windowMode, hygiene),
+  summary: safetySummaryQuery(
+    useRetainedSafety,
+    windowMode,
+    hygiene,
+    activeLookbackFloor,
+  ),
   daily: safetyDailyQuery(hygiene),
-  by_kind: safetyByKindQuery(useRetainedSafety, windowMode, hygiene),
+  by_kind: safetyByKindQuery(
+    useRetainedSafety,
+    windowMode,
+    hygiene,
+    activeLookbackFloor,
+  ),
   by_project: safetyByProjectQuery(hygiene),
   by_harness: safetyByHarnessQuery(hygiene),
   by_tool: safetyByToolQuery(hygiene),
@@ -3654,20 +3704,27 @@ export const safetyQueries = (
 export const viewQueriesFor = (
   id: AnalyticalViewId,
   windowMode: WindowMode = "calendar",
-  options?: { useRetainedSafety?: boolean; hygiene?: SafetyHygiene },
+  options?: {
+    useRetainedSafety?: boolean;
+    hygiene?: SafetyHygiene;
+    activeLookbackFloor?: string | null;
+  },
 ): ViewQueries => {
   const useRetainedSafety =
     options?.useRetainedSafety ?? windowMode === "active";
-  if (id === "overview") return overviewQueries(windowMode, useRetainedSafety);
+  const floor = options?.activeLookbackFloor ?? null;
+  if (id === "overview")
+    return overviewQueries(windowMode, useRetainedSafety, floor);
   if (id === "safety") {
     return safetyQueries(
       windowMode,
       useRetainedSafety,
       options?.hygiene ?? "all",
+      floor,
     );
   }
   return {
-    trend: themeTrendQuery(id, windowMode, useRetainedSafety),
+    trend: themeTrendQuery(id, windowMode, useRetainedSafety, floor),
     ...STATIC_THEME_QUERIES[id],
   };
 };
