@@ -653,9 +653,7 @@ async function activeLookbackFitsSnapshots(
   nowMs: number,
 ): Promise<boolean> {
   if (!isActiveSafetyView(id, filters, withinSnapshots)) return false;
-  const sql = safetyActiveLookbackBoundsQuery(
-    id === "safety" ? (filters.hygiene ?? "all") : "interactive",
-  );
+  const sql = safetyActiveLookbackBoundsQuery();
   const rows = await query(sql, params(filters, { bounds: sql })).catch(
     () => [],
   );
