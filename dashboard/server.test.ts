@@ -2097,4 +2097,70 @@ describe("dashboard v2 filters, facets, and views", () => {
       pageSeen.some((sql) => sql.includes("toString(rule_id) AS rule_id")),
     ).toBe(true);
   });
+
+  test("active-mode Safety uses safety_events_snapshot when 56 active days fit within 90d and throttles retained fallback when older", async () => {
+    const fixedNow = new Date("2026-12-10T12:00:00Z");
+    const runActive = async (boundsRow: Row[]) => {
+      const seen: string[] = [];
+      const app = createApp({
+        now: () => fixedNow,
+        query: async (sql) => {
+          if (sql.includes("system.view_refreshes")) return [];
+          if (
+            sql.includes("introspection.signal") ||
+            sql.startsWith(
+              "SELECT harness, label, enabled FROM introspection.harnesses",
+            )
+          ) {
+            return registryRows(registry(), sql);
+          }
+          if (sql.includes("AS oldest_day")) return boundsRow;
+          seen.push(sql);
+          return [];
+        },
+      });
+      const res = await app(
+        new Request(
+          "http://127.0.0.1:4173/api/view?view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&harness=&window_mode=active&hygiene=all",
+          { headers: HOST },
+        ),
+      );
+      expect(res.status).toBe(200);
+      return seen;
+    };
+
+    // 56 active days all inside 90d horizon -> fast safety_events_snapshot (avoids OOM on live views)
+    const fastSeen = await runActive([
+      { active_days: 56, oldest_day: "2026-10-12" },
+    ]);
+    const fastSummary = fastSeen.find((sql) =>
+      sql.includes("compare_56d AS ("),
+    );
+    const fastKind = fastSeen.find((sql) => sql.includes("in_win AS ("));
+    const fastTrend = fastSeen.find((sql) => sql.includes("safety_daily AS ("));
+    expect(fastSummary).toContain("FROM introspection.safety_events_snapshot");
+    expect(fastKind).toContain("FROM introspection.safety_events_snapshot");
+    expect(fastTrend).toContain("FROM introspection.safety_events_snapshot");
+
+    // 56th active day predates 90d horizon -> retained safety_events with bounded lower ts & max_threads = 2
+    const retainedSeen = await runActive([
+      { active_days: 56, oldest_day: "2026-08-01" },
+    ]);
+    const retSummary = retainedSeen.find((sql) =>
+      sql.includes("compare_56d AS ("),
+    );
+    const retKind = retainedSeen.find((sql) => sql.includes("in_win AS ("));
+    const retTrend = retainedSeen.find((sql) =>
+      sql.includes("safety_daily AS ("),
+    );
+    expect(retSummary).toContain("FROM introspection.safety_events AS se");
+    expect(retSummary).toContain("SETTINGS max_threads = 2");
+    expect(retSummary).toContain(
+      "se.ts >= (SELECT toDateTime64(min(d), 3, 'UTC') FROM active_days_ranked)",
+    );
+    expect(retKind).toContain("FROM introspection.safety_events AS se");
+    expect(retKind).toContain("SETTINGS max_threads = 2");
+    expect(retTrend).toContain("FROM introspection.safety_events AS se");
+    expect(retTrend).toContain("SETTINGS max_threads = 2");
+  });
 });

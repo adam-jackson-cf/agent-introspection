@@ -65,6 +65,7 @@ import {
   SESSION_QUERIES,
   SESSION_SAFETY_PAGE_QUERIES,
   SESSION_SIGNALS_PAGE_QUERIES,
+  safetyActiveLookbackBoundsQuery,
   viewQueriesFor,
   type ViewQueries,
 } from "./server/views";
@@ -604,17 +605,61 @@ async function loadFacets(
 }
 
 const AE19_CALENDAR_LOOKBACK_DAYS = 56;
+const ACTIVE_LOOKBACK_DAYS = 56;
 
 function needsRetainedSafety(
   filters: Filters,
   withinSnapshots: boolean,
   nowMs: number,
+  activeLookbackWithinSnapshots = false,
 ): boolean {
-  if ((filters.window_mode ?? "calendar") === "active") return true;
   if (!withinSnapshots) return true;
+  if ((filters.window_mode ?? "calendar") === "active")
+    return !activeLookbackWithinSnapshots;
   const horizonMs = nowMs - SNAPSHOT_DAYS * DAY_MS;
   const endMs = Date.parse(filters.end);
   return endMs - AE19_CALENDAR_LOOKBACK_DAYS * DAY_MS < horizonMs;
+}
+
+function activeLookbackRowFitsHorizon(
+  row: Row | undefined,
+  nowMs: number,
+): boolean {
+  if (!row) return false;
+  const activeDays = Number(row["active_days"] ?? 0);
+  const oldest = String(row["oldest_day"] ?? "");
+  if (activeDays < ACTIVE_LOOKBACK_DAYS || !oldest) return false;
+  const oldestMs = Date.parse(`${oldest}T00:00:00Z`);
+  return (
+    Number.isFinite(oldestMs) &&
+    oldestMs >= nowMs - (SNAPSHOT_DAYS - 1) * DAY_MS
+  );
+}
+
+const isActiveSafetyView = (
+  id: Exclude<ViewId, "pipeline">,
+  filters: Filters,
+  withinSnapshots: boolean,
+): boolean =>
+  withinSnapshots &&
+  (filters.window_mode ?? "calendar") === "active" &&
+  (id === "safety" || id === "overview");
+
+async function activeLookbackFitsSnapshots(
+  query: Query,
+  id: Exclude<ViewId, "pipeline">,
+  filters: Filters,
+  withinSnapshots: boolean,
+  nowMs: number,
+): Promise<boolean> {
+  if (!isActiveSafetyView(id, filters, withinSnapshots)) return false;
+  const sql = safetyActiveLookbackBoundsQuery(
+    id === "safety" ? (filters.hygiene ?? "all") : "interactive",
+  );
+  const rows = await query(sql, params(filters, { bounds: sql })).catch(
+    () => [],
+  );
+  return activeLookbackRowFitsHorizon(rows[0], nowMs);
 }
 
 function queriesFor(
@@ -622,9 +667,15 @@ function queriesFor(
   filters: Filters,
   withinSnapshots: boolean,
   nowMs: number,
+  activeLookbackWithinSnapshots = false,
 ): ViewQueries {
   return viewQueriesFor(id, filters.window_mode ?? "calendar", {
-    useRetainedSafety: needsRetainedSafety(filters, withinSnapshots, nowMs),
+    useRetainedSafety: needsRetainedSafety(
+      filters,
+      withinSnapshots,
+      nowMs,
+      activeLookbackWithinSnapshots,
+    ),
     hygiene: filters.hygiene ?? "all",
   });
 }
@@ -1038,7 +1089,20 @@ export function createApp(
   }> {
     const filters = viewScope(id, requested);
     const nowMs = dependencies.now().getTime();
-    const queries = queriesFor(id, filters, withinSnapshots, nowMs);
+    const activeFitsSnapshots = await activeLookbackFitsSnapshots(
+      query,
+      id,
+      filters,
+      withinSnapshots,
+      nowMs,
+    );
+    const queries = queriesFor(
+      id,
+      filters,
+      withinSnapshots,
+      nowMs,
+      activeFitsSnapshots,
+    );
     const useSnapshots = withinSnapshots || LONG_RANGE_VIEWS.has(id);
     const coverage = snapshotCoverageFor(
       id,

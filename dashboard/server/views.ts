@@ -1364,7 +1364,7 @@ SELECT
     s._ae19_tasks AS _ae19_tasks,
     s._ae19_num AS _ae19_num,
     s._ae19_den AS _ae19_den${secOut ? `,\n${secOut}` : ""}
-FROM scored AS s`;
+FROM scored AS s${spec.view === "safety" && useRetainedSafety ? "\nSETTINGS max_threads = 2" : ""}`;
 };
 
 const OVERVIEW_DAILY = `SELECT toString(r.date) AS day,
@@ -1905,12 +1905,40 @@ const safetyTaskHygieneClause = (
   return ` AND ${p}is_clean_interactive = 1`;
 };
 
+export const safetyActiveLookbackBoundsQuery = (
+  hygiene: SafetyHygiene = "all",
+): string => {
+  const rollupHyg = safetyRollupHygieneClause(hygiene, "r");
+  return `SELECT
+    count() AS active_days,
+    if(count() > 0, toString(min(d)), '') AS oldest_day
+FROM (
+    SELECT r.date AS d
+    FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+    WHERE (r.tasks > 0 OR r.tool_calls > 0)
+        AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
+        AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}${rollupHyg}
+    GROUP BY r.date
+    ORDER BY r.date DESC
+    LIMIT ${DEFAULT_RECENT_DAYS + DEFAULT_PRIOR_DAYS}
+)`;
+};
+
 const safetyActiveDaysCte = (
   safetyTable: string,
   hygiene: SafetyHygiene,
+  useRetainedSafety: boolean,
 ): string => {
   const rollupHyg = safetyRollupHygieneClause(hygiene, "r");
   const evHyg = safetyInteractiveEventClause(hygiene);
+  const safetyUnion = useRetainedSafety
+    ? ""
+    : `
+                UNION DISTINCT
+                SELECT toDate(ts, 'UTC') AS d
+                FROM ${safetyTable}
+                WHERE ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}${evHyg}
+                GROUP BY d`;
   return `    active_days_ranked AS (
         SELECT
             d,
@@ -1925,12 +1953,7 @@ const safetyActiveDaysCte = (
                 WHERE (r.tasks > 0 OR r.tool_calls > 0)
                     AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
                     AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}${rollupHyg}
-                GROUP BY r.date
-                UNION DISTINCT
-                SELECT toDate(ts, 'UTC') AS d
-                FROM ${safetyTable}
-                WHERE ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}${evHyg}
-                GROUP BY d
+                GROUP BY r.date${safetyUnion}
             )
         )
         WHERE active_day_rank <= 56
@@ -1941,11 +1964,12 @@ const safetySummaryCompareCtes = (
   safetyTable: string,
   windowMode: WindowMode,
   hygiene: SafetyHygiene,
+  useRetainedSafety: boolean,
 ): string => {
   const rollupHyg = safetyRollupHygieneClause(hygiene, "r");
   if (windowMode === "active") {
     const evHygSe = safetyInteractiveEventClause(hygiene, "se");
-    return `${safetyActiveDaysCte(safetyTable, hygiene)}
+    return `${safetyActiveDaysCte(safetyTable, hygiene, useRetainedSafety)}
     compare_56d AS (
         SELECT
             countIf(se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise' AND adr.window_bucket = 'recent') AS recent_14d_secrets,
@@ -1960,7 +1984,8 @@ const safetySummaryCompareCtes = (
             countIf(se.event_family = 'sensitive_access' AND adr.window_bucket = 'prior') AS prior_42d_sensitive
         FROM ${safetyTable} AS se
         INNER JOIN active_days_ranked AS adr ON adr.d = toDate(se.ts, 'UTC')
-        WHERE se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${evHygSe}
+        WHERE se.ts >= (SELECT toDateTime64(min(d), 3, 'UTC') FROM active_days_ranked)
+            AND se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${evHygSe}
     ),
     compare_rollup_den AS (
         SELECT
@@ -2049,7 +2074,7 @@ export const safetySummaryQuery = (
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
         WHERE ${rollupWindow}${rollupHyg}
     ),
-${safetySummaryCompareCtes(safetyTable, windowMode, hygiene)}
+${safetySummaryCompareCtes(safetyTable, windowMode, hygiene, useRetainedSafety)}
 SELECT
     w.secret_exposures AS secret_exposures,
     w.all_secret_exposures AS all_secret_exposures,
@@ -2097,7 +2122,7 @@ SELECT
 FROM window_events AS w
 CROSS JOIN compare_56d AS c
 CROSS JOIN rollup_den AS d
-CROSS JOIN compare_rollup_den AS p`;
+CROSS JOIN compare_rollup_den AS p${useRetainedSafety ? "\nSETTINGS max_threads = 2" : ""}`;
 };
 
 const STATIC_THEME_QUERIES: Record<
@@ -3239,7 +3264,7 @@ const safetyByKindQuery = (
   const evHyg = safetyInteractiveEventClause(hygiene);
   const cmpCte =
     windowMode === "active"
-      ? `${safetyActiveDaysCte(safetyTable, hygiene)}
+      ? `${safetyActiveDaysCte(safetyTable, hygiene, useRetainedSafety)}
     cmp AS (
         SELECT
             se.event_family AS event_family,
@@ -3249,7 +3274,8 @@ const safetyByKindQuery = (
             countIf(adr.window_bucket = 'prior') AS prior_42d
         FROM ${safetyTable} AS se
         INNER JOIN active_days_ranked AS adr ON adr.d = toDate(se.ts, 'UTC')
-        WHERE se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${safetyInteractiveEventClause(hygiene, "se")}
+        WHERE se.ts >= (SELECT toDateTime64(min(d), 3, 'UTC') FROM active_days_ranked)
+            AND se.ts < ${END} AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}${safetyInteractiveEventClause(hygiene, "se")}
         GROUP BY se.event_family, se.kind, se.surface
     )`
       : `    cmp AS (
@@ -3295,7 +3321,7 @@ SELECT
 FROM in_win AS w
 LEFT JOIN cmp AS c
     ON c.event_family = w.event_family AND c.kind = w.kind AND c.surface = w.surface
-ORDER BY w.compromise_events DESC, w.events DESC, w.event_family ASC, w.kind ASC`;
+ORDER BY w.compromise_events DESC, w.events DESC, w.event_family ASC, w.kind ASC${useRetainedSafety ? "\nSETTINGS max_threads = 2" : ""}`;
 };
 
 const safetyByProjectQuery = (hygiene: SafetyHygiene): string => {
