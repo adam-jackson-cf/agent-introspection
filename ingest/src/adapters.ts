@@ -567,6 +567,18 @@ function explicitCodexErrorClass(
   return "";
 }
 
+function resolveCodexSseErrorClass(params: {
+  explicitErr: string;
+  isDisconnected: boolean;
+  isResponseFailed: boolean;
+  errMsg: string;
+}): string {
+  if (params.explicitErr) return params.explicitErr;
+  if (params.isDisconnected) return "stream_disconnected";
+  if (params.isResponseFailed) return "response_failed";
+  return params.errMsg ? "sse_error" : "";
+}
+
 function classifyCodexSseFailure(
   a: Record<string, string | number | boolean>,
 ): {
@@ -581,16 +593,24 @@ function classifyCodexSseFailure(
     .toLowerCase()
     .startsWith("stream disconnected before completion");
   const kind = str(a["event.kind"]);
+  const isResponseFailed = kind === "response.failed";
   const isResponseEvent =
     "input_token_count" in a ||
     kind === "response.completed" ||
-    kind === "response.failed" ||
+    isResponseFailed ||
     Boolean(errMsg);
-  const failed = isDisconnected || Boolean(errMsg || explicitErr);
-  let errorClass = explicitErr;
-  if (!errorClass && isDisconnected) errorClass = "stream_disconnected";
-  else if (!errorClass && errMsg) errorClass = "sse_error";
-  return { isResponseEvent, isDisconnected, failed, errorClass };
+  const errorClass = resolveCodexSseErrorClass({
+    explicitErr,
+    isDisconnected,
+    isResponseFailed,
+    errMsg,
+  });
+  return {
+    isResponseEvent,
+    isDisconnected,
+    failed: Boolean(errorClass),
+    errorClass,
+  };
 }
 
 function normalizeCodexSse(
@@ -1105,7 +1125,7 @@ export function normalizeNativeUserPromptLog(
     ctx,
   });
   const promptText = ctx.promptExport
-    ? firstAttrStr(a, ["prompt", "prompt_text", "user_prompt"])
+    ? firstAttrStr(a, ["prompt", "prompt_text", "user_prompt", "agy.prompt"])
     : "";
   const events: CanonicalEvent[] = [
     {

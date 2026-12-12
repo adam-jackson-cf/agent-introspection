@@ -93,6 +93,7 @@ const PROMPT_KEYS = new Set([
   "prompt",
   "prompt_text",
   "user_prompt",
+  "agy.prompt",
   "agy.subagent.role",
   "gen_ai.prompt",
   "gen_ai.input.messages",
@@ -734,6 +735,19 @@ function attachApiErrorClass(
   if (cls) upsertAttr(attrs, "x.error_class", { stringValue: cls });
 }
 
+function collectRawPrompt(record: ProtoLogRecord, eventName: string): string {
+  const parts = [
+    getAttr(record.attributes, "prompt"),
+    getAttr(record.attributes, "prompt_text"),
+    getAttr(record.attributes, "user_prompt"),
+    getAttr(record.attributes, "agy.prompt"),
+  ];
+  if (eventName === "agy.user_prompt" && record.body?.stringValue) {
+    parts.push(record.body.stringValue);
+  }
+  return parts.filter(Boolean).join(" ");
+}
+
 function scrubLogRecord(
   record: ProtoLogRecord,
   options: OtlpScrubOptions,
@@ -744,13 +758,7 @@ function scrubLogRecord(
     getAttr(record.attributes, "event.name") || record.eventName || "";
   const rawArgs = getAttr(record.attributes, "arguments");
   const rawOutput = getAttr(record.attributes, "output");
-  const rawPrompt = [
-    getAttr(record.attributes, "prompt"),
-    getAttr(record.attributes, "prompt_text"),
-    getAttr(record.attributes, "user_prompt"),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const rawPrompt = collectRawPrompt(record, eventName);
   const rawError = [
     getAttr(record.attributes, "error"),
     getAttr(record.attributes, "errorMessage"),

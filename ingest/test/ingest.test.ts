@@ -4582,4 +4582,345 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("strips agy.prompt when promptExport=false while tagging secret exposures in JSON and Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const secretVal = "ghp_AgyPromptCanarySecret1234567890abcd";
+    const privateMemo = "super confidential quarterly roadmap memo";
+    const secretPrompt = `deploy with ${secretVal}`;
+    try {
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: Buffer.from(
+              JSON.stringify({
+                resourceLogs: [
+                  {
+                    resource: {
+                      attributes: [
+                        {
+                          key: "service.name",
+                          value: { stringValue: "antigravity-cli" },
+                        },
+                      ],
+                    },
+                    scopeLogs: [
+                      {
+                        logRecords: [
+                          {
+                            body: { stringValue: privateMemo },
+                            attributes: [
+                              {
+                                key: "event.name",
+                                value: { stringValue: "agy.user_prompt" },
+                              },
+                              {
+                                key: "session.id",
+                                value: {
+                                  stringValue: "agy-prompt-private-json",
+                                },
+                              },
+                              {
+                                key: "agy.prompt",
+                                value: { stringValue: privateMemo },
+                              },
+                            ],
+                          },
+                          {
+                            body: { stringValue: secretPrompt },
+                            attributes: [
+                              {
+                                key: "event.name",
+                                value: { stringValue: "agy.user_prompt" },
+                              },
+                              {
+                                key: "session.id",
+                                value: {
+                                  stringValue: "agy-prompt-secret-json",
+                                },
+                              },
+                              {
+                                key: "agy.prompt",
+                                value: { stringValue: secretPrompt },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              "utf8",
+            ),
+            contentType: "application/json",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const protoBody = encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                {
+                  key: "service.name",
+                  value: { stringValue: "antigravity-cli" },
+                },
+              ],
+              unknown: [],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    body: { stringValue: privateMemo },
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "agy.user_prompt" },
+                      },
+                      {
+                        key: "session.id",
+                        value: { stringValue: "agy-prompt-private-proto" },
+                      },
+                      {
+                        key: "agy.prompt",
+                        value: { stringValue: privateMemo },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                  {
+                    body: { stringValue: secretPrompt },
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "agy.user_prompt" },
+                      },
+                      {
+                        key: "session.id",
+                        value: { stringValue: "agy-prompt-secret-proto" },
+                      },
+                      {
+                        key: "agy.prompt",
+                        value: { stringValue: secretPrompt },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: protoBody,
+            contentType: "application/x-protobuf",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      for (const req of signoz.captured) {
+        const text = req.body.toString("utf8");
+        expect(text).not.toContain(privateMemo);
+        expect(text).not.toContain(secretVal);
+        expect(text).not.toContain("agy.prompt");
+      }
+
+      const protoForwarded = signoz.captured.find((r) =>
+        r.contentType.includes("protobuf"),
+      );
+      expect(protoForwarded).toBeDefined();
+      const decoded = decodeExportLogsRequest(protoForwarded!.body);
+      const protoRecs = decoded.resourceLogs[0]!.scopeLogs[0]!.logRecords;
+      const privateProtoAttrs = new Map(
+        protoRecs[0]!.attributes.map((kv) => [kv.key, kv.value]),
+      );
+      expect(privateProtoAttrs.has("agy.prompt")).toBe(false);
+      expect(protoRecs[0]!.body?.stringValue).toBe("agy.user_prompt");
+
+      const secretProtoAttrs = new Map(
+        protoRecs[1]!.attributes.map((kv) => [kv.key, kv.value]),
+      );
+      expect(secretProtoAttrs.has("agy.prompt")).toBe(false);
+      expect(secretProtoAttrs.get("x.exposure_kinds")?.stringValue).toContain(
+        "prefixed_key",
+      );
+
+      const safetyEvents = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "safety_event",
+      );
+      expect(
+        safetyEvents.some((e) => e["session_id"] === "agy-prompt-secret-json"),
+      ).toBe(true);
+      expect(
+        safetyEvents.some((e) => e["session_id"] === "agy-prompt-secret-proto"),
+      ).toBe(true);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("marks Codex response.failed SSE events as failed with fallback error_class in JSON and Protobuf", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: Buffer.from(
+              JSON.stringify({
+                resourceLogs: [
+                  {
+                    resource: {
+                      attributes: [
+                        {
+                          key: "service.name",
+                          value: { stringValue: "codex_cli_rs" },
+                        },
+                      ],
+                    },
+                    scopeLogs: [
+                      {
+                        logRecords: [
+                          {
+                            attributes: [
+                              {
+                                key: "event.name",
+                                value: { stringValue: "codex.sse_event" },
+                              },
+                              {
+                                key: "conversation.id",
+                                value: { stringValue: "codex-rf-json" },
+                              },
+                              {
+                                key: "event.kind",
+                                value: { stringValue: "response.failed" },
+                              },
+                              {
+                                key: "model",
+                                value: { stringValue: "gpt-5.3-codex" },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              "utf8",
+            ),
+            contentType: "application/json",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const protoBody = encodeExportLogsRequest({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                {
+                  key: "service.name",
+                  value: { stringValue: "codex_cli_rs" },
+                },
+              ],
+              unknown: [],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.sse_event" },
+                      },
+                      {
+                        key: "conversation.id",
+                        value: { stringValue: "codex-rf-proto" },
+                      },
+                      {
+                        key: "event.kind",
+                        value: { stringValue: "response.failed" },
+                      },
+                      {
+                        key: "model",
+                        value: { stringValue: "gpt-5.3-codex" },
+                      },
+                    ],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: protoBody,
+            contentType: "application/x-protobuf",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const llmCalls = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "llm_call",
+      );
+      expect(
+        llmCalls.find((c) => c["session_id"] === "codex-rf-json"),
+      ).toMatchObject({
+        harness: "codex_cli_rs",
+        outcome: "failed",
+        error_class: "response_failed",
+      });
+      expect(
+        llmCalls.find((c) => c["session_id"] === "codex-rf-proto"),
+      ).toMatchObject({
+        harness: "codex_cli_rs",
+        outcome: "failed",
+        error_class: "response_failed",
+      });
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });
