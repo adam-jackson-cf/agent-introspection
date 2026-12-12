@@ -19,6 +19,6 @@ SELECT
     now64(3) AS loaded_at
 FROM signoz_logs.distributed_logs_v2
 WHERE resources_string['service.name'] = 'agent-introspection-canonical'
-    AND scope_name = 'agent-introspection.canonical/1'
+    AND attributes_string['agent_introspection.schema'] = 'agent-introspection/1'
     AND JSONExtractString(body, 'schema') = 'agent-introspection/1'
     AND ({window})

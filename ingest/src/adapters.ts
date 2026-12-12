@@ -935,6 +935,18 @@ function isClaudeToolFailed(
   return Boolean(str(a["error.type"]) || str(a["error_type"]));
 }
 
+function claudeToolErrorClass(
+  a: Record<string, string | number | boolean>,
+  failed: boolean,
+): string {
+  if (!failed) return "";
+  for (const key of ["error.type", "error_type", "x.error_class"]) {
+    const val = str(a[key]);
+    if (val) return val;
+  }
+  return "tool_error";
+}
+
 export function normalizeClaudeToolResultLog(
   input: CodexLogInput,
   ctx: AdapterContext,
@@ -943,8 +955,7 @@ export function normalizeClaudeToolResultLog(
     return { events: [], driftWarnings: [] };
   }
   const a = input.attrs;
-  // Failed Claude tool calls are emitted by PostToolUseFailure hook with richer signatures.
-  if (isClaudeToolFailed(a)) return { events: [], driftWarnings: [] };
+  const failed = isClaudeToolFailed(a);
   const base = baseEnvelope({
     harness: "claude-code",
     ts: input.ts,
@@ -960,19 +971,99 @@ export function normalizeClaudeToolResultLog(
         event_type: "tool_result",
         call_id: str(a["tool_use_id"]) || str(a["call_id"]),
         tool_name: str(a["tool_name"]),
-        outcome: "succeeded",
-        exit_code: 0,
+        outcome: failed ? "failed" : "succeeded",
+        exit_code: failed ? null : 0,
         duration_ms:
           a["duration_ms"] !== undefined
             ? num(a["duration_ms"])
             : NOT_SUPPORTED,
         error_signature: "",
         error_signature_hash: "",
-        error_class: "",
+        error_class: claudeToolErrorClass(a, failed),
       },
     ],
     driftWarnings: [],
   };
+}
+
+const NATIVE_USER_PROMPT_EVENTS = new Set([
+  "omp.user_prompt",
+  "agy.user_prompt",
+]);
+
+function resolvePromptHarness(eventName: string, harness: string): string {
+  if (eventName === "omp.user_prompt") return "oh-my-pi";
+  if (eventName === "agy.user_prompt") return "antigravity-cli";
+  return harness;
+}
+
+function firstAttrStr(
+  a: Record<string, string | number | boolean>,
+  keys: readonly string[],
+): string {
+  for (const key of keys) {
+    const val = str(a[key]);
+    if (val) return val;
+  }
+  return "";
+}
+
+export function normalizeNativeUserPromptLog(
+  input: CodexLogInput,
+  ctx: AdapterContext,
+): AdapterResult {
+  if (!NATIVE_USER_PROMPT_EVENTS.has(input.eventName)) {
+    return { events: [], driftWarnings: [] };
+  }
+  const a = input.attrs;
+  const harness = resolvePromptHarness(input.eventName, input.harness);
+  const sessionId = firstAttrStr(a, [
+    "session.id",
+    "gen_ai.conversation.id",
+    "conversation.id",
+  ]);
+  const promptId = firstAttrStr(a, ["prompt_id", "prompt.id"]);
+  const base = baseEnvelope({
+    harness,
+    ts: input.ts,
+    sessionId,
+    rootSessionId: str(a["agy.parent_conversation_id"]) || sessionId,
+    turnId: promptId,
+    workdir: firstAttrStr(a, ["cwd", "workdir", "agy.cwd"]),
+    ctx,
+  });
+  const promptText = ctx.promptExport
+    ? firstAttrStr(a, ["prompt", "prompt_text", "user_prompt"])
+    : "";
+  const events: CanonicalEvent[] = [
+    {
+      ...base,
+      event_type: "turn",
+      phase: "start",
+      duration_ms: NOT_SUPPORTED,
+      errored: false,
+      interrupted: false,
+      thinking_tokens: NOT_SUPPORTED,
+      prompt_id: promptId,
+      prompt_hash: firstAttrStr(a, ["x.prompt_hash", "prompt_hash"]),
+      ...(promptText ? { prompt_text: promptText } : {}),
+    },
+  ];
+  const expKinds = strArray(a["x.exposure_kinds"]);
+  if (expKinds.length > 0) {
+    events.push(
+      ...buildSafetyEvents({
+        base,
+        callId: "",
+        kinds: expKinds,
+        surface: str(a["x.exposure_surface"]) || "prompt",
+        snippet: str(a["x.exposure_snippet"]),
+        targets: [],
+        commandHead: "",
+      }),
+    );
+  }
+  return { events, driftWarnings: [] };
 }
 
 export interface NativeModelSpanInput {
@@ -1187,38 +1278,37 @@ export function normalizeNativeToolSpan(
   if (!isNativeToolSpan(input.name, a)) {
     return { events: [], driftWarnings: [] };
   }
-  // Failed OMP tool calls are emitted by tool_failure hook with richer signatures.
-  if (isNativeToolFailed(input.statusError, a)) {
-    return { events: [], driftWarnings: [] };
-  }
+  const failed = isNativeToolFailed(input.statusError, a);
   const base = baseEnvelope({
     harness: input.harness,
     ts: input.ts,
     sessionId: modelSpanSessionId(a),
-    turnId: str(a["turn.id"]) || str(a["prompt.id"]),
-    workdir: str(a["cwd"]) || str(a["workdir"]),
+    turnId: firstAttrStr(a, ["turn.id", "prompt.id"]),
+    workdir: firstAttrStr(a, ["cwd", "workdir"]),
     ctx,
   });
   const toolName =
-    str(a["gen_ai.tool.name"]) ||
-    str(a["tool_name"]) ||
+    firstAttrStr(a, ["gen_ai.tool.name", "tool_name"]) ||
     input.name.replace(/^execute_tool\s+/i, "");
   return {
     events: [
       {
         ...base,
         event_type: "tool_result",
-        call_id:
-          str(a["gen_ai.tool.call.id"]) ||
-          str(a["tool_use_id"]) ||
-          str(a["call_id"]),
+        call_id: firstAttrStr(a, [
+          "gen_ai.tool.call.id",
+          "tool_use_id",
+          "call_id",
+        ]),
         tool_name: toolName,
-        outcome: "succeeded",
-        exit_code: 0,
+        outcome: failed ? "failed" : "succeeded",
+        exit_code: failed ? null : 0,
         duration_ms: input.durationMs,
         error_signature: "",
         error_signature_hash: "",
-        error_class: "",
+        error_class: failed
+          ? str(a["error.type"]) || input.statusError || "tool_error"
+          : "",
       },
     ],
     driftWarnings: [],

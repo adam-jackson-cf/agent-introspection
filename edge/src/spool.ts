@@ -173,6 +173,7 @@ export function quarantineSpoolItem(
     `${String(nowMs).padStart(14, "0")}-${process.pid}-${rand}.json`,
   );
   atomicWriteFile(finalPath, `${JSON.stringify(item)}\n`, 0o600);
+  enforceRingBuffer(config, nowMs);
   return finalPath;
 }
 
@@ -207,16 +208,14 @@ function listSpoolFiles(dir: string): FileMeta[] {
   return files;
 }
 
-export function enforceRingBuffer(
-  config: EdgeConfig,
-  nowMs = Date.now(),
-): number {
-  const files = listSpoolFiles(spoolDir(config.stateDir));
-  const maxAgeMs = config.spoolMaxAgeSeconds * 1000;
-  let totalBytes = 0;
-  let evicted = 0;
+function evictExpiredFiles(
+  files: FileMeta[],
+  maxAgeMs: number,
+  nowMs: number,
+): { kept: FileMeta[]; bytes: number; evicted: number } {
   const kept: FileMeta[] = [];
-
+  let bytes = 0;
+  let evicted = 0;
   for (const file of files) {
     if (nowMs - file.mtimeMs > maxAgeMs) {
       try {
@@ -227,18 +226,37 @@ export function enforceRingBuffer(
       }
       continue;
     }
-    totalBytes += file.size;
+    bytes += file.size;
     kept.push(file);
   }
+  return { kept, bytes, evicted };
+}
 
-  let idx = 0;
-  while (totalBytes > config.spoolMaxBytes && idx < kept.length) {
-    const oldest = kept[idx];
-    idx += 1;
-    if (!oldest) break;
+export function enforceRingBuffer(
+  config: EdgeConfig,
+  nowMs = Date.now(),
+): number {
+  const maxAgeMs = config.spoolMaxAgeSeconds * 1000;
+  const rejected = evictExpiredFiles(
+    listSpoolFiles(rejectedDir(config.stateDir)),
+    maxAgeMs,
+    nowMs,
+  );
+  const pending = evictExpiredFiles(
+    listSpoolFiles(spoolDir(config.stateDir)),
+    maxAgeMs,
+    nowMs,
+  );
+  let totalBytes = rejected.bytes + pending.bytes;
+  let evicted = rejected.evicted + pending.evicted;
+  // Evict oldest quarantined files first so persistent rejections cannot crowd
+  // out healthy pending telemetry or escape spoolMaxBytes.
+  const evictionOrder = [...rejected.kept, ...pending.kept];
+  for (const file of evictionOrder) {
+    if (totalBytes <= config.spoolMaxBytes) break;
     try {
-      unlinkSync(oldest.path);
-      totalBytes -= oldest.size;
+      unlinkSync(file.path);
+      totalBytes -= file.size;
       evicted += 1;
     } catch {
       // concurrent delete
@@ -909,6 +927,7 @@ function applyDecision(
   state.last_error_class = decision.errorClass;
   if (decision.action === "reject") {
     quarantineFiles(config.stateDir, paths);
+    enforceRingBuffer(config);
     outcome.rejected += entries.length;
     return true;
   }
@@ -1123,6 +1142,7 @@ async function flushOneBatch(params: {
       params.config.stateDir,
       oversized.map((e) => e.path),
     );
+    enforceRingBuffer(params.config);
     params.outcome.rejected += oversized.length;
     params.state.last_error_class = "payload_too_large";
     saveSpoolState(params.config.stateDir, params.state);
