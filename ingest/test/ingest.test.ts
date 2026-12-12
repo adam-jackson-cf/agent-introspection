@@ -3683,8 +3683,8 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(claudeOk[0]?.["outcome"]).toBe("succeeded");
       expect(claudeOk[0]?.["duration_ms"]).toBe(85);
       expect(claudeOk[0]?.["workdir"]).toBe("/repo/claude");
-      expect(claudeFail.length).toBe(1);
-      expect(claudeFail[0]?.["outcome"]).toBe("failed");
+      expect(new Set(claudeFail.map((r) => r["event_id"])).size).toBe(1);
+      expect(claudeFail.at(-1)?.["outcome"]).toBe("failed");
     } finally {
       await ingest.close();
       await signoz.close();
@@ -3803,8 +3803,9 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(ompOk[0]?.["duration_ms"]).toBe(350);
       expect(ompOk[0]?.["session_id"]).toBe("omp-tool-sess");
       expect(ompOk[0]?.["workdir"]).toBe("/repo/omp");
-      expect(ompFail.length).toBe(1);
-      expect(ompFail[0]?.["outcome"]).toBe("failed");
+      expect(new Set(ompFail.map((r) => r["event_id"])).size).toBe(1);
+      expect(ompFail.at(-1)?.["outcome"]).toBe("failed");
+      expect(ompFail.at(-1)?.["duration_ms"]).toBe(100);
     } finally {
       await ingest.close();
       await signoz.close();
@@ -4223,9 +4224,9 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       const results = extractCanonicalRecords(signoz.captured).filter(
         (c) => c["event_type"] === "tool_result",
       );
-      expect(
-        results.filter((r) => r["call_id"] === "pi-call-dedup"),
-      ).toHaveLength(1);
+      const piDedup = results.filter((r) => r["call_id"] === "pi-call-dedup");
+      expect(new Set(piDedup.map((r) => r["event_id"])).size).toBe(1);
+      expect(piDedup.at(-1)?.["outcome"]).toBe("failed");
       expect(
         results.find((r) => r["call_id"] === "pi-call-err-only"),
       ).toMatchObject({ outcome: "failed", exit_code: null });

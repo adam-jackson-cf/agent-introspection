@@ -285,12 +285,22 @@ function normalizeHookPromptEvent(
   return events;
 }
 
+function optionalNonNegInt(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  const n = Math.trunc(raw);
+  return n >= 0 ? n : undefined;
+}
+
 function normalizeHookTurnEnd(
   base: ReturnType<typeof baseEnvelope>,
   eventType: string,
   attrs: Record<string, unknown>,
 ): CanonicalEvent {
   const latency = attrs["latency_ms"];
+  const assistantTextChars = optionalNonNegInt(attrs["assistant_text_chars"]);
+  const thinkingChars = optionalNonNegInt(attrs["thinking_chars"]);
+  const endsWithQuestion = optionalNonNegInt(attrs["ends_with_question"]);
+  const assistantMessages = optionalNonNegInt(attrs["assistant_messages"]);
   return {
     ...base,
     event_type: "turn",
@@ -306,6 +316,16 @@ function normalizeHookTurnEnd(
     prompt_hash: "",
     response_model: str(attrs["response_model"]),
     stop_reason: str(attrs["stop_reason"]),
+    ...(assistantTextChars !== undefined
+      ? { assistant_text_chars: assistantTextChars }
+      : {}),
+    ...(thinkingChars !== undefined ? { thinking_chars: thinkingChars } : {}),
+    ...(endsWithQuestion !== undefined
+      ? { ends_with_question: endsWithQuestion ? 1 : 0 }
+      : {}),
+    ...(assistantMessages !== undefined
+      ? { assistant_messages: assistantMessages }
+      : {}),
   };
 }
 
