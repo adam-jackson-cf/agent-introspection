@@ -1442,6 +1442,39 @@ function isAuthoritativeNativeModelSpan(input: NativeModelSpanInput): boolean {
   return isModelSpanAttrs(input.name, input.attrs);
 }
 
+export function normalizeSpanSafetyEvents(
+  input: NativeModelSpanInput,
+  ctx: AdapterContext,
+): SafetyEvent[] {
+  const a = input.attrs;
+  const expKinds = strArray(a["x.exposure_kinds"]);
+  if (expKinds.length === 0) return [];
+  const base = baseEnvelope({
+    harness: input.harness,
+    ts: input.ts,
+    sessionId: modelSpanSessionId(a),
+    turnId: firstAttrStr(a, ["turn.id", "prompt.id", "agy.turn.id"]),
+    workdir: firstAttrStr(a, ["cwd", "workdir", "agy.cwd"]),
+    ctx,
+  });
+  return buildSafetyEvents({
+    base,
+    callId: firstAttrStr(a, [
+      "gen_ai.tool.call.id",
+      "tool_use_id",
+      "call_id",
+      "agy.call_id",
+    ]),
+    kinds: expKinds,
+    surface: str(a["x.exposure_surface"]) || "error_output",
+    snippet: str(a["x.exposure_snippet"]),
+    targets: strArray(a["x.targets"]).length
+      ? strArray(a["x.targets"])
+      : strArray(a["agy.targets"]),
+    commandHead: firstAttrStr(a, ["x.command_head", "agy.command.head"]),
+  });
+}
+
 export function normalizeNativeModelSpan(
   input: NativeModelSpanInput,
   ctx: AdapterContext,

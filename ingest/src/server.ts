@@ -647,7 +647,7 @@ function applyCliArg(
 function loadEnvAuthTokens(env: NodeJS.ProcessEnv): string[] {
   const tokens: string[] = [];
   const rawEnvTokens = env["INTROSPECTION_INGEST_AUTH_TOKENS"];
-  if (rawEnvTokens !== undefined && rawEnvTokens.length > 0) {
+  if (rawEnvTokens !== undefined) {
     const parsed = parseTokenText(rawEnvTokens);
     if (parsed.length === 0) {
       throw new Error(
@@ -657,7 +657,7 @@ function loadEnvAuthTokens(env: NodeJS.ProcessEnv): string[] {
     tokens.push(...parsed);
   }
   const rawEnvFile = env["INTROSPECTION_INGEST_AUTH_TOKEN_FILE"];
-  if (rawEnvFile !== undefined && rawEnvFile.length > 0) {
+  if (rawEnvFile !== undefined) {
     const trimmed = rawEnvFile.trim();
     if (!trimmed) {
       throw new Error("INTROSPECTION_INGEST_AUTH_TOKEN_FILE is blank");

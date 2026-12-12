@@ -810,12 +810,104 @@ function scrubSpanStatus(span: ProtoSpan): void {
       );
 }
 
+const SPAN_ERROR_KEYS = new Set([
+  "error",
+  "error.message",
+  "errorMessage",
+  "agy.error.signature",
+  "exception.message",
+  "exception.stacktrace",
+]);
+
+function scanAttrsForSpanExposure(
+  attrs: ProtoKeyValue[],
+  parts: string[],
+  errorParts?: string[],
+): boolean {
+  let hasCredAttr = false;
+  for (const kv of attrs) {
+    if (kv.key.startsWith("x.exposure_")) continue;
+    if (isCredentialKey(kv.key)) hasCredAttr = true;
+    const text = anyToString(kv.value);
+    if (!text) continue;
+    parts.push(text);
+    if (errorParts && SPAN_ERROR_KEYS.has(kv.key)) errorParts.push(text);
+  }
+  return hasCredAttr;
+}
+
+function collectSpanExposureText(span: ProtoSpan): {
+  combined: string;
+  errorText: string;
+  hasCredAttr: boolean;
+} {
+  const parts: string[] = [];
+  const errorParts: string[] = [];
+  if (span.status?.message) {
+    parts.push(span.status.message);
+    errorParts.push(span.status.message);
+  }
+  let hasCredAttr = scanAttrsForSpanExposure(
+    span.attributes,
+    parts,
+    errorParts,
+  );
+  for (const ev of span.events ?? []) {
+    if (scanAttrsForSpanExposure(ev.attributes, parts)) hasCredAttr = true;
+  }
+  return {
+    combined: parts.join("\n"),
+    errorText: errorParts.join("\n"),
+    hasCredAttr,
+  };
+}
+
+function attachSpanExposureTier(attrs: ProtoKeyValue[], snippet: string): void {
+  const tier = classifyExposureTier({
+    targets: parseStringArrayJson(
+      getAttr(attrs, "x.targets") || getAttr(attrs, "agy.targets"),
+    ),
+    snippet,
+    commandHead:
+      getAttr(attrs, "x.command_head") || getAttr(attrs, "agy.command.head"),
+  });
+  upsertAttr(attrs, "x.exposure_tier", { stringValue: tier });
+}
+
+function tagSpanExposures(
+  span: ProtoSpan,
+  directEnrich: boolean,
+  stats: ScrubStats,
+): void {
+  if (getAttr(span.attributes, "x.exposure_kinds")) return;
+  const { combined, errorText, hasCredAttr } = collectSpanExposureText(span);
+  const kinds = detectExposureKinds(combined);
+  if (hasCredAttr && !kinds.includes("cred_attr")) kinds.push("cred_attr");
+  if (kinds.length === 0) return;
+
+  const errorMatched =
+    Boolean(errorText) && detectExposureKinds(errorText).length > 0;
+  upsertAttr(span.attributes, "x.exposure_kinds", {
+    stringValue: JSON.stringify(kinds),
+  });
+  upsertAttr(span.attributes, "x.exposure_surface", {
+    stringValue: errorMatched ? "error_output" : "otel_attr",
+  });
+  const snippet = buildExposureSnippet(combined);
+  if (snippet) {
+    upsertAttr(span.attributes, "x.exposure_snippet", { stringValue: snippet });
+  }
+  if (directEnrich) attachSpanExposureTier(span.attributes, snippet);
+  stats.exposuresTagged += 1;
+}
+
 function scrubSpan(
   span: ProtoSpan,
   options: OtlpScrubOptions,
   stats: ScrubStats,
 ): void {
   stats.recordsProcessed += 1;
+  tagSpanExposures(span, Boolean(options.directEnrich), stats);
   if (span.name !== undefined) {
     span.name = redactHomePaths(redactCoreSecrets(span.name, false));
   }
