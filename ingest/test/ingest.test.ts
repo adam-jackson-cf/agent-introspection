@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { runDoctor } from "../../edge/src/doctor";
 import { httpGet, httpPost } from "../../edge/src/http-client";
@@ -52,6 +52,58 @@ function extractCanonicalRecords(
           out.push(JSON.parse(lr.body.stringValue) as Record<string, unknown>);
         }
       }
+    }
+  }
+  return out;
+}
+
+interface CapturedHookBody {
+  session_id?: string;
+  event?: string;
+  attrs?: Record<string, unknown>;
+}
+
+interface OtlpLogRecordLike {
+  body?: { stringValue?: string };
+  attributes?: Array<{ key: string; value: { stringValue?: string } }>;
+}
+
+function parseLegacyHookLogRecord(
+  rec: OtlpLogRecordLike,
+): CapturedHookBody | null {
+  const isHook = (rec.attributes ?? []).some(
+    (a) =>
+      a.key === "event.name" &&
+      a.value.stringValue === "agent_introspection.hook_event",
+  );
+  if (!isHook || !rec.body?.stringValue) return null;
+  return JSON.parse(rec.body.stringValue) as CapturedHookBody;
+}
+
+function collectOtlpLogRecords(body: Buffer): OtlpLogRecordLike[] {
+  const parsed = JSON.parse(body.toString("utf8")) as {
+    resourceLogs?: Array<{
+      scopeLogs?: Array<{ logRecords?: OtlpLogRecordLike[] }>;
+    }>;
+  };
+  const recs: OtlpLogRecordLike[] = [];
+  for (const rl of parsed.resourceLogs ?? []) {
+    for (const sl of rl.scopeLogs ?? []) {
+      recs.push(...(sl.logRecords ?? []));
+    }
+  }
+  return recs;
+}
+
+function extractLegacyHookBodies(
+  captured: ReadonlyArray<{ path: string; body: Buffer }>,
+): CapturedHookBody[] {
+  const out: CapturedHookBody[] = [];
+  for (const c of captured) {
+    if (c.path !== "/v1/logs") continue;
+    for (const rec of collectOtlpLogRecords(c.body)) {
+      const parsed = parseLegacyHookLogRecord(rec);
+      if (parsed) out.push(parsed);
     }
   }
   return out;
@@ -4337,6 +4389,193 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         tool_name: "Edit",
         decision: "denied",
         source: "policy",
+      });
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("classifyExposureTier preserves sensitive-target compromise classification beneath test directories", () => {
+    const sensitiveUnderTests = [
+      "tests/.env",
+      "tests/.env.production",
+      "tests/fixtures/.env.local",
+      "tests/fixtures/client.key",
+      "tests/fixtures/server.pem",
+      "tests/fixtures/bundle.p12",
+      "tests/fixtures/id_ed25519",
+      "tests/fixtures/.ssh/config",
+      "tests/fixtures/.aws/credentials",
+      "tests/fixtures/.npmrc",
+      "tests/fixtures/secrets.json",
+      "tests/fixtures/secret.yaml",
+      "tests/fixtures/app_secrets.toml",
+      "tests/fixtures/service_credentials.json",
+    ];
+    for (const target of sensitiveUnderTests) {
+      expect(
+        classifyExposureTier({ targets: [target], commandHead: "pytest" }),
+      ).toBe("compromise");
+    }
+
+    expect(
+      classifyExposureTier({
+        targets: ["tests/.env.example"],
+        commandHead: "cat",
+      }),
+    ).toBe("test_fixture_warning");
+    expect(
+      classifyExposureTier({
+        targets: ["tests/fixtures/secret_canary.py"],
+        commandHead: "pytest",
+      }),
+    ).toBe("test_fixture_warning");
+    expect(
+      classifyExposureTier({
+        targets: ["tests/test_auth.py", "src/auth.py"],
+        commandHead: "pytest",
+        snippet: "canary token",
+      }),
+    ).toBe("compromise");
+  });
+
+  test("commandShape matches shared Python fixture corpus and shell-wrapper / grouping normalization end-to-end", async () => {
+    const fixturePath = `${import.meta.dir}/../../tests/fixtures/command_shape.json`;
+    const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as Array<{
+      command: string;
+      head: string;
+      sub: string;
+      segments: number;
+      verification_kinds: string[];
+      gate_run: number;
+    }>;
+    expect(cases.length).toBeGreaterThan(50);
+    for (const c of cases) {
+      expect(commandShape(c.command)).toEqual({
+        head: c.head,
+        sub: c.sub,
+        segments: c.segments,
+        verification_kinds: c.verification_kinds,
+        gate_run: c.gate_run,
+      });
+    }
+
+    const wrapperCases: Array<[string, string, string, string[]]> = [
+      ["cd repo && bash -lc 'uv run pytest -q'", "pytest", "", ["unit_test"]],
+      ["env CI=1 bash -lc 'bun test'", "bun", "test", ["unit_test"]],
+      ['bash -l -c "uv run pytest -q"', "pytest", "", ["unit_test"]],
+      ["(cd /app && pytest -q)", "pytest", "", ["unit_test"]],
+      ["{ cd /app && git status; }", "git", "status", []],
+      ["timeout -k 5 30 pytest -q", "pytest", "", ["unit_test"]],
+      ["timeout -s TERM --preserve-status 10s git push", "git", "push", []],
+      ["nice -n 10 pytest -q", "pytest", "", ["unit_test"]],
+      ["exec -a mygit git status", "git", "status", []],
+      ["command -v pytest", "command", "", []],
+      ['nice -n 10 zsh -lc "git status"', "git", "status", []],
+      [
+        "TMPDIR=$(mktemp -d /tmp/foo.XXXXXX) && pytest -q",
+        "pytest",
+        "",
+        ["unit_test"],
+      ],
+      ["VAR=$(echo a && echo b); pytest -q", "pytest", "", ["unit_test"]],
+    ];
+    for (const [cmd, head, sub, kinds] of wrapperCases) {
+      const shape = commandShape(cmd);
+      expect(shape.head).toBe(head);
+      expect(shape.sub).toBe(sub);
+      expect(shape.verification_kinds).toEqual(kinds);
+    }
+
+    for (const malformed of [
+      "VAR=$(mktemp -d /tmp/foo.XXXXXX)",
+      "-d /tmp/foo",
+      "_",
+      ")",
+      "foo)",
+    ]) {
+      expect(commandShape(malformed).head).toBe("");
+    }
+
+    // End-to-end: edge Claude hook -> Central Ingest -> canonical tool_call retains verification_kinds
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, { promptExport: false });
+    try {
+      const hooks = [
+        ...normalizeClaudeHook(
+          "PreToolUse",
+          {
+            session_id: "sess-shell-wrap-1",
+            tool_name: "Bash",
+            tool_use_id: "tu-wrap-1",
+            tool_input: { command: "cd repo && bash -lc 'uv run pytest -q'" },
+          },
+          cfg,
+        ),
+        ...normalizeClaudeHook(
+          "PreToolUse",
+          {
+            session_id: "sess-shell-wrap-2",
+            tool_name: "Bash",
+            tool_use_id: "tu-wrap-2",
+            tool_input: { command: "env CI=1 bash -lc 'bun test'" },
+          },
+          cfg,
+        ),
+      ];
+      expect(hooks).toHaveLength(2);
+      for (const h of hooks) {
+        writeSpoolItem(
+          cfg,
+          "hook_event",
+          h as unknown as Record<string, unknown>,
+        );
+      }
+      await flushSpool(cfg);
+
+      const legacyHookBodies = extractLegacyHookBodies(signoz.captured);
+      expect(legacyHookBodies).toHaveLength(2);
+      expect(
+        legacyHookBodies.find((b) => b.session_id === "sess-shell-wrap-1")
+          ?.attrs,
+      ).toMatchObject({
+        command_head: "pytest",
+        verification_kinds: ["unit_test"],
+      });
+      expect(
+        legacyHookBodies.find((b) => b.session_id === "sess-shell-wrap-2")
+          ?.attrs,
+      ).toMatchObject({
+        command_head: "bun",
+        command_sub: "test",
+        verification_kinds: ["unit_test"],
+      });
+
+      const canonical = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "tool_call",
+      );
+      expect(
+        canonical.find((c) => c["session_id"] === "sess-shell-wrap-1"),
+      ).toMatchObject({
+        command_head: "pytest",
+        verification_kinds: ["unit_test"],
+      });
+      expect(
+        canonical.find((c) => c["session_id"] === "sess-shell-wrap-2"),
+      ).toMatchObject({
+        command_head: "bun",
+        command_sub: "test",
+        verification_kinds: ["unit_test"],
       });
     } finally {
       await ingest.close();

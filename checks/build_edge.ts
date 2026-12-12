@@ -22,8 +22,7 @@ import {
 import { join, relative, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
-const IMPORT_RE =
-  /\bfrom\s*["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)/g;
+const JS_SCANNER = new Bun.Transpiler({ loader: "js" });
 
 interface BundleTarget {
   name: string;
@@ -102,8 +101,9 @@ function computeSourceSha256(roots: readonly string[]): string {
 }
 
 function verifyZeroExternalImports(name: string, content: string): void {
-  for (const match of content.matchAll(IMPORT_RE)) {
-    const spec = match[1] ?? match[2] ?? "";
+  const source = content.replace(/^#![^\n]*\n/, "");
+  for (const imp of JS_SCANNER.scanImports(source)) {
+    const spec = imp.path;
     if (spec && !spec.startsWith("node:")) {
       throw new Error(`${name} contains non-stdlib import: ${spec}`);
     }
