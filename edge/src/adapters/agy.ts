@@ -408,6 +408,7 @@ function emitPlannerStep(params: {
   state: Record<string, unknown>;
   turn: ActiveTurn;
   conversationId: string;
+  parentConvId: string;
   modelName: string;
   spansOut: Array<Record<string, unknown>>;
   logsOut: Array<Record<string, unknown>>;
@@ -445,6 +446,9 @@ function emitPlannerStep(params: {
     "agy.has_thinking": step.hasThinking,
     "agy.tool_call_count": step.toolCallCount,
   };
+  if (params.parentConvId) {
+    attrs["agy.parent_conversation_id"] = params.parentConvId;
+  }
   params.spansOut.push(
     makeSpan({
       traceId: params.turn.trace_id,
@@ -476,6 +480,7 @@ function drainTranscriptSteps(params: {
   state: Record<string, unknown>;
   turn: ActiveTurn;
   conversationId: string;
+  parentConvId: string;
   modelName: string;
   transcriptPath: string;
   nowNs: bigint;
@@ -665,6 +670,7 @@ function handlePostToolUse(params: {
   state: Record<string, unknown>;
   turn: ActiveTurn;
   conversationId: string;
+  parentConvId: string;
   cwd: string;
   isSubagent: boolean;
   tsNs: bigint;
@@ -697,6 +703,9 @@ function handlePostToolUse(params: {
     "agy.tool.workdir": params.cwd,
     "agy.is_subagent": params.isSubagent,
   };
+  if (params.parentConvId) {
+    toolAttrs["agy.parent_conversation_id"] = params.parentConvId;
+  }
   if (targetPaths.length > 0) {
     toolAttrs["agy.tool.targets"] = JSON.stringify(targetPaths);
   }
@@ -776,6 +785,9 @@ function handlePreInvocation(ctx: AgyEventContext): void {
     "agy.invocation_num": intOf(ctx.payload["invocationNum"], 1),
     "agy.is_subagent": ctx.isSubagent,
   };
+  if (ctx.parentConvId) {
+    promptAttrs["agy.parent_conversation_id"] = ctx.parentConvId;
+  }
   attachExposureAttrs(promptAttrs, detectTextExposures(lastInput, "prompt"));
   if (ctx.config.promptExport && lastInput) {
     promptAttrs["prompt"] = redactHomePaths(redactCoreSecrets(lastInput, true));

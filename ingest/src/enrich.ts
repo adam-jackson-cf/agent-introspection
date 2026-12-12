@@ -14,10 +14,13 @@
 import {
   CANONICAL_SCOPE,
   HOOK_EVENT_SCHEMA,
+  NOT_SUPPORTED,
   SPOOL_STATUS_SCHEMA,
   type AdapterContext,
   type CanonicalEvent,
   type EdgeSpoolItem,
+  type LlmCallEvent,
+  type TurnEvent,
 } from "../../edge/src/canonical";
 import {
   decodeExportLogsRequest,
@@ -45,6 +48,7 @@ import {
   claudeHookAdapter,
   codexOtlpAdapter,
   normalizeClaudeApiLog,
+  normalizeClaudeLlmSpan,
   normalizeClaudeToolDecisionLog,
   normalizeClaudeToolResultLog,
   normalizeNativeModelSpan,
@@ -193,6 +197,225 @@ const MAX_TOOL_CORRELATIONS = 2000;
 const toolCallCorrelations = new Map<string, HookToolCorrelation>();
 const hookToolFailures = new Set<string>();
 const codexSpanDurations = new Map<string, number>();
+const claudeLlmSpanCache = new Map<string, LlmCallEvent>();
+const claudeApiLogCache = new Map<string, LlmCallEvent>();
+const claudeTurnSpanCache = new Map<string, TurnEvent>();
+const claudeTurnHookCache = new Map<string, TurnEvent>();
+
+function putBounded<V>(map: Map<string, V>, key: string, val: V): void {
+  map.delete(key);
+  map.set(key, val);
+  if (map.size > MAX_TOOL_CORRELATIONS) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
+function claudeLlmKey(
+  sessionId: string,
+  model: string,
+  outputTokens: number,
+): string {
+  return `${sessionId}\0${model}\0${outputTokens}`;
+}
+
+function pickClaudeTtft(
+  spanVal: LlmCallEvent["ttft_ms"],
+  logVal: LlmCallEvent["ttft_ms"],
+): LlmCallEvent["ttft_ms"] {
+  return spanVal !== NOT_SUPPORTED && spanVal !== null ? spanVal : logVal;
+}
+
+function pickClaudeDuration(
+  spanVal: LlmCallEvent["duration_ms"],
+  logVal: LlmCallEvent["duration_ms"],
+): LlmCallEvent["duration_ms"] {
+  return typeof logVal === "number" && logVal > 0 ? logVal : spanVal;
+}
+
+function mergeClaudeLlmFields(
+  spanEv: LlmCallEvent,
+  logEv: LlmCallEvent,
+  eventId: string,
+): LlmCallEvent {
+  const failed = logEv.outcome === "failed" || spanEv.outcome === "failed";
+  return {
+    ...logEv,
+    event_id: eventId,
+    reasoning_effort: spanEv.reasoning_effort || logEv.reasoning_effort,
+    service_tier:
+      logEv.service_tier !== NOT_SUPPORTED
+        ? logEv.service_tier
+        : spanEv.service_tier,
+    ttft_ms: pickClaudeTtft(spanEv.ttft_ms, logEv.ttft_ms),
+    duration_ms: pickClaudeDuration(spanEv.duration_ms, logEv.duration_ms),
+    attempt: Math.max(spanEv.attempt, logEv.attempt),
+    outcome: failed ? "failed" : logEv.outcome,
+    error_class: logEv.error_class || spanEv.error_class,
+  };
+}
+
+function correlateClaudeLlmSpan(events: CanonicalEvent[]): CanonicalEvent[] {
+  return events.map((ev) => {
+    if (ev.event_type !== "llm_call" || ev.harness !== "claude-code") return ev;
+    const key = claudeLlmKey(
+      ev.session_id,
+      ev.model_requested,
+      ev.output_tokens,
+    );
+    const hit = claudeApiLogCache.get(key);
+    if (hit) {
+      claudeApiLogCache.delete(key);
+      return mergeClaudeLlmFields(
+        ev,
+        hit,
+        hit.event_id || computeCanonicalEventId(hit),
+      );
+    }
+    const stamped: LlmCallEvent = {
+      ...ev,
+      event_id: ev.event_id || computeCanonicalEventId(ev),
+    };
+    putBounded(claudeLlmSpanCache, key, stamped);
+    return stamped;
+  });
+}
+
+function correlateClaudeApiLog(events: CanonicalEvent[]): CanonicalEvent[] {
+  return events.map((ev) => {
+    if (ev.event_type !== "llm_call" || ev.harness !== "claude-code") return ev;
+    const key = claudeLlmKey(
+      ev.session_id,
+      ev.model_requested,
+      ev.output_tokens,
+    );
+    const hit = claudeLlmSpanCache.get(key);
+    if (hit) {
+      claudeLlmSpanCache.delete(key);
+      return mergeClaudeLlmFields(
+        hit,
+        ev,
+        hit.event_id || computeCanonicalEventId(hit),
+      );
+    }
+    const stamped: LlmCallEvent = {
+      ...ev,
+      event_id: ev.event_id || computeCanonicalEventId(ev),
+    };
+    putBounded(claudeApiLogCache, key, stamped);
+    return stamped;
+  });
+}
+
+function takeClaudeTurnMatch(
+  cache: Map<string, TurnEvent>,
+  sessionId: string,
+  promptId: string,
+): TurnEvent | undefined {
+  const keys = promptId
+    ? [`${sessionId}\0${promptId}`, `${sessionId}\0`]
+    : [`${sessionId}\0`];
+  for (const key of keys) {
+    const hit = cache.get(key);
+    if (hit) {
+      cache.delete(key);
+      cache.delete(`${sessionId}\0`);
+      if (hit.prompt_id) cache.delete(`${sessionId}\0${hit.prompt_id}`);
+      return hit;
+    }
+  }
+  return undefined;
+}
+
+function storeClaudeTurn(cache: Map<string, TurnEvent>, ev: TurnEvent): void {
+  if (!ev.session_id) return;
+  if (ev.prompt_id) putBounded(cache, `${ev.session_id}\0${ev.prompt_id}`, ev);
+  putBounded(cache, `${ev.session_id}\0`, ev);
+}
+
+function mergeClaudeTurnFields(
+  spanEv: TurnEvent,
+  hookEv: TurnEvent,
+  eventId: string,
+): TurnEvent {
+  return {
+    ...hookEv,
+    event_id: eventId,
+    duration_ms:
+      spanEv.duration_ms !== NOT_SUPPORTED
+        ? spanEv.duration_ms
+        : hookEv.duration_ms,
+    errored: hookEv.errored || spanEv.errored,
+    interrupted: hookEv.interrupted || spanEv.interrupted,
+    thinking_tokens:
+      hookEv.thinking_tokens !== NOT_SUPPORTED
+        ? hookEv.thinking_tokens
+        : spanEv.thinking_tokens,
+    prompt_id: hookEv.prompt_id || spanEv.prompt_id,
+    turn_id: hookEv.turn_id || spanEv.turn_id,
+    workdir: hookEv.workdir || spanEv.workdir,
+  };
+}
+
+function correlateClaudeTurnSpan(events: CanonicalEvent[]): CanonicalEvent[] {
+  return events.map((ev) => {
+    if (
+      ev.event_type !== "turn" ||
+      ev.phase !== "end" ||
+      ev.harness !== "claude-code"
+    ) {
+      return ev;
+    }
+    const hit = takeClaudeTurnMatch(
+      claudeTurnHookCache,
+      ev.session_id,
+      ev.prompt_id,
+    );
+    if (hit) {
+      return mergeClaudeTurnFields(
+        ev,
+        hit,
+        hit.event_id || computeCanonicalEventId(hit),
+      );
+    }
+    const stamped: TurnEvent = {
+      ...ev,
+      event_id: ev.event_id || computeCanonicalEventId(ev),
+    };
+    storeClaudeTurn(claudeTurnSpanCache, stamped);
+    return stamped;
+  });
+}
+
+function correlateClaudeTurnHook(events: CanonicalEvent[]): CanonicalEvent[] {
+  return events.map((ev) => {
+    if (
+      ev.event_type !== "turn" ||
+      ev.phase !== "end" ||
+      ev.harness !== "claude-code"
+    ) {
+      return ev;
+    }
+    const hit = takeClaudeTurnMatch(
+      claudeTurnSpanCache,
+      ev.session_id,
+      ev.prompt_id,
+    );
+    if (hit) {
+      return mergeClaudeTurnFields(
+        hit,
+        ev,
+        hit.event_id || computeCanonicalEventId(hit),
+      );
+    }
+    const stamped: TurnEvent = {
+      ...ev,
+      event_id: ev.event_id || computeCanonicalEventId(ev),
+    };
+    storeClaudeTurn(claudeTurnHookCache, stamped);
+    return stamped;
+  });
+}
 
 function toolFailureKey(
   harness: string,
@@ -404,10 +627,12 @@ function enrichHookRecord(
   });
   const sourceEventId =
     typeof record["event_id"] === "string" ? record["event_id"] : "";
-  const stamped = res.events.map((ev) => ({
-    ...ev,
-    event_id: computeCanonicalEventId(ev, sourceEventId),
-  }));
+  const stamped = correlateClaudeTurnHook(
+    res.events.map((ev) => ({
+      ...ev,
+      event_id: computeCanonicalEventId(ev, sourceEventId),
+    })),
+  );
   rememberToolCallCorrelation(stamped);
   return { enriched, canonical: stamped, driftWarnings: res.driftWarnings };
 }
@@ -1119,7 +1344,10 @@ function dispatchNativeLog(
   }
   if (isClaudeApiEvent(input.eventName, input.harness)) {
     const res = normalizeClaudeApiLog(input, ctx);
-    return { canonical: res.events, driftWarnings: res.driftWarnings };
+    return {
+      canonical: correlateClaudeApiLog(res.events),
+      driftWarnings: res.driftWarnings,
+    };
   }
   if (isClaudeToolResultEvent(input.eventName, input.harness)) {
     const res = normalizeClaudeToolResultLog(input, ctx);
@@ -1437,8 +1665,23 @@ function normalizeSpanByService(params: {
   const turnRes = normalizeNativeTurnSpan(nativeInput, ctx);
   if (turnRes.events.length > 0) {
     return {
-      canonical: appendSpanSafetyEvents(turnRes.events, nativeInput, ctx),
+      canonical: appendSpanSafetyEvents(
+        correlateClaudeTurnSpan(turnRes.events),
+        nativeInput,
+        ctx,
+      ),
       drift: turnRes.driftWarnings,
+    };
+  }
+  const claudeLlmRes = normalizeClaudeLlmSpan(nativeInput, ctx);
+  if (claudeLlmRes.events.length > 0) {
+    return {
+      canonical: appendSpanSafetyEvents(
+        correlateClaudeLlmSpan(claudeLlmRes.events),
+        nativeInput,
+        ctx,
+      ),
+      drift: claudeLlmRes.driftWarnings,
     };
   }
   const toolRes = normalizeNativeToolSpan(nativeInput, ctx);
