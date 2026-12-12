@@ -1,9 +1,24 @@
 [signoz]
 clickhouse_url = "http://127.0.0.1:8123"
 clickhouse_user = "default"
+# otlp_endpoint = "http://127.0.0.1:4318"
+# clickhouse_password_env = "SIGNOZ_CLICKHOUSE_PASSWORD"
+# clickhouse_password_command = ["security", "find-generic-password", "-s", "clickhouse", "-w"]
 
 [dashboard]
 port = 4173
 
 [harnesses]
 enabled = ["claude-code", "codex"]
+# Optional registered harnesses: "oh-my-pi", "antigravity-cli"
+# Individual Codex surfaces: "codex-app-server", "codex_cli_rs", "codex_exec"
+
+# [labels]
+# typesafe_key_command = ["security", "find-generic-password", "-s", "typesafe", "-w"]
+
+# [hooks]
+# otlp_logs_endpoint = "http://127.0.0.1:4318/v1/logs"
+
+# [machine]
+# role = "additional"
+# export_endpoint = "http://<host>:4318"
