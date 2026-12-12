@@ -3758,4 +3758,275 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("preserves native-only failed Claude tool_result and OMP execute_tool when no hook failure exists", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    try {
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: Buffer.from(
+              JSON.stringify({
+                resourceLogs: [
+                  {
+                    resource: {
+                      attributes: [
+                        {
+                          key: "service.name",
+                          value: { stringValue: "claude-code" },
+                        },
+                      ],
+                    },
+                    scopeLogs: [
+                      {
+                        logRecords: [
+                          {
+                            attributes: [
+                              {
+                                key: "event.name",
+                                value: {
+                                  stringValue: "claude_code.tool_result",
+                                },
+                              },
+                              {
+                                key: "session.id",
+                                value: { stringValue: "cl-native-only" },
+                              },
+                              {
+                                key: "tool_use_id",
+                                value: { stringValue: "cl-native-fail-1" },
+                              },
+                              {
+                                key: "tool_name",
+                                value: { stringValue: "Bash" },
+                              },
+                              {
+                                key: "success",
+                                value: { stringValue: "false" },
+                              },
+                              {
+                                key: "error_type",
+                                value: { stringValue: "command_failed" },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              "utf8",
+            ),
+            contentType: "application/json",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/traces`,
+            body: Buffer.from(
+              JSON.stringify({
+                resourceSpans: [
+                  {
+                    resource: {
+                      attributes: [
+                        {
+                          key: "service.name",
+                          value: { stringValue: "oh-my-pi" },
+                        },
+                      ],
+                    },
+                    scopeSpans: [
+                      {
+                        spans: [
+                          {
+                            traceId: "99999999999999999999999999999999",
+                            spanId: "9999999999999999",
+                            name: "execute_tool bash",
+                            startTimeUnixNano: "1797007200000000000",
+                            endTimeUnixNano: "1797007200120000000",
+                            status: { code: 2, message: "exit_1" },
+                            attributes: [
+                              {
+                                key: "omp.session.id",
+                                value: { stringValue: "omp-native-only" },
+                              },
+                              {
+                                key: "gen_ai.tool.call.id",
+                                value: { stringValue: "omp-native-fail-1" },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              "utf8",
+            ),
+            contentType: "application/json",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const toolResults = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "tool_result",
+      );
+      expect(
+        toolResults.find((r) => r["call_id"] === "cl-native-fail-1"),
+      ).toMatchObject({
+        harness: "claude-code",
+        outcome: "failed",
+        error_class: "command_failed",
+      });
+      expect(
+        toolResults.find((r) => r["call_id"] === "omp-native-fail-1"),
+      ).toMatchObject({
+        harness: "oh-my-pi",
+        outcome: "failed",
+        error_class: "exit_1",
+      });
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("normalizes omp.user_prompt and agy.user_prompt (including agy_log batch) into canonical turn start and safety events", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const cfg = makeEdgeConfig(dir, ingest.url, {
+      mode: "ingest",
+      promptExport: true,
+    });
+    processAgyHookEvent(
+      {
+        conversationId: "agy-prompt-canon-1",
+        modelName: "gemini-3-pro",
+        cwd: "/repo/agy",
+        lastUserInput: "Use token sk-proj-AgyPromptCanonCanary999999",
+      },
+      cfg,
+      { eventOverride: "PreInvocation" },
+    );
+    try {
+      await flushSpool(cfg);
+      expect(
+        (
+          await httpPost({
+            url: `${ingest.url}/v1/logs`,
+            body: Buffer.from(
+              JSON.stringify({
+                resourceLogs: [
+                  {
+                    resource: {
+                      attributes: [
+                        {
+                          key: "service.name",
+                          value: { stringValue: "oh-my-pi" },
+                        },
+                      ],
+                    },
+                    scopeLogs: [
+                      {
+                        logRecords: [
+                          {
+                            attributes: [
+                              {
+                                key: "event.name",
+                                value: { stringValue: "omp.user_prompt" },
+                              },
+                              {
+                                key: "session.id",
+                                value: { stringValue: "omp-prompt-canon-1" },
+                              },
+                              {
+                                key: "prompt",
+                                value: {
+                                  stringValue:
+                                    "Deploy with ghp_OmpPromptCanonCanary123456",
+                                },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              "utf8",
+            ),
+            contentType: "application/json",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const canonical = extractCanonicalRecords(signoz.captured);
+      const agyTurn = canonical.find(
+        (c) =>
+          c["event_type"] === "turn" &&
+          c["session_id"] === "agy-prompt-canon-1",
+      );
+      expect(agyTurn).toMatchObject({
+        harness: "antigravity-cli",
+        phase: "start",
+      });
+      expect(agyTurn?.["prompt_text"]).toBeUndefined();
+      expect(
+        canonical.some(
+          (c) =>
+            c["event_type"] === "safety_event" &&
+            c["session_id"] === "agy-prompt-canon-1" &&
+            c["kind"] === "prefixed_key",
+        ),
+      ).toBe(true);
+
+      const ompTurn = canonical.find(
+        (c) =>
+          c["event_type"] === "turn" &&
+          c["session_id"] === "omp-prompt-canon-1",
+      );
+      expect(ompTurn).toMatchObject({
+        harness: "oh-my-pi",
+        phase: "start",
+      });
+      expect(ompTurn?.["prompt_text"]).toBeUndefined();
+      expect(
+        canonical.some(
+          (c) =>
+            c["event_type"] === "safety_event" &&
+            c["session_id"] === "omp-prompt-canon-1" &&
+            c["kind"] === "prefixed_key",
+        ),
+      ).toBe(true);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });

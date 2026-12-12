@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -29,6 +30,7 @@ import {
   flushSpool,
   getSpoolSummary,
   hasPartialSuccessRejections,
+  quarantineSpoolItem,
   spoolDir,
   writeSpoolItem,
 } from "../src/spool";
@@ -406,5 +408,48 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     expect(getSpoolSummary(dir).pending).toBe(0);
     expect(getSpoolSummary(dir).rejected).toBe(1);
     expect(seenBatchSizes.some((n) => n === 1)).toBe(true);
+  });
+
+  test("enforceRingBuffer bounds spool/rejected by age and size, evicting rejected files before pending items", () => {
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir, {
+      spoolMaxBytes: 1500,
+      spoolMaxAgeSeconds: 60,
+    });
+    const now = Date.now();
+    const expiredPath = quarantineSpoolItem(
+      cfg,
+      "hook_event",
+      { id: "old-rej", pad: "x".repeat(400) },
+      now - 10_000,
+    );
+    const oldSec = (now - 120_000) / 1000;
+    utimesSync(expiredPath, oldSec, oldSec);
+
+    quarantineSpoolItem(
+      cfg,
+      "hook_event",
+      { id: "rej-1", pad: "a".repeat(600) },
+      now - 3000,
+    );
+    quarantineSpoolItem(
+      cfg,
+      "hook_event",
+      { id: "rej-2", pad: "b".repeat(600) },
+      now - 2000,
+    );
+    writeSpoolItem(
+      cfg,
+      "hook_event",
+      { id: "pending-keep", pad: "p".repeat(600) },
+      now - 1000,
+    );
+
+    const evicted = enforceRingBuffer(cfg, now);
+    expect(evicted).toBeGreaterThanOrEqual(1);
+    expect(existsSync(expiredPath)).toBe(false);
+    const summary = getSpoolSummary(dir);
+    expect(summary.pending).toBe(1);
+    expect(summary.rejected).toBeLessThanOrEqual(1);
   });
 });

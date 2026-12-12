@@ -15,6 +15,7 @@ import {
   CANONICAL_SCOPE,
   HOOK_EVENT_SCHEMA,
   SPOOL_STATUS_SCHEMA,
+  type AdapterContext,
   type CanonicalEvent,
   type EdgeSpoolItem,
 } from "../../edge/src/canonical";
@@ -48,6 +49,7 @@ import {
   normalizeNativeModelSpan,
   normalizeNativeToolSpan,
   normalizeNativeTurnSpan,
+  normalizeNativeUserPromptLog,
   ompHookAdapter,
   type HookEventInput,
 } from "./adapters";
@@ -182,7 +184,41 @@ interface HookToolCorrelation {
 
 const MAX_TOOL_CORRELATIONS = 2000;
 const toolCallCorrelations = new Map<string, HookToolCorrelation>();
+const hookToolFailures = new Set<string>();
 const codexSpanDurations = new Map<string, number>();
+
+function toolFailureKey(
+  harness: string,
+  sessionId: string,
+  callId: string,
+): string {
+  return `${harness}\0${sessionId}\0${callId}`;
+}
+
+function rememberHookToolFailure(ev: CanonicalEvent): void {
+  if (
+    ev.event_type !== "tool_result" ||
+    ev.outcome !== "failed" ||
+    !ev.call_id
+  ) {
+    return;
+  }
+  const key = toolFailureKey(ev.harness, ev.session_id, ev.call_id);
+  hookToolFailures.delete(key);
+  hookToolFailures.add(key);
+  if (hookToolFailures.size > MAX_TOOL_CORRELATIONS) {
+    const oldest = hookToolFailures.keys().next().value;
+    if (oldest !== undefined) hookToolFailures.delete(oldest);
+  }
+  const corrKey = `${ev.harness}\0${ev.call_id}`;
+  if (!toolCallCorrelations.has(corrKey)) {
+    toolCallCorrelations.set(corrKey, {
+      sessionId: ev.session_id,
+      workdir: ev.workdir,
+      toolName: ev.tool_name,
+    });
+  }
+}
 
 function extractCodexSpanSession(
   attrs: Record<string, string | number | boolean>,
@@ -231,6 +267,7 @@ function correlateCodexLlmDurations(
 
 function rememberToolCallCorrelation(events: CanonicalEvent[]): void {
   for (const ev of events) {
+    rememberHookToolFailure(ev);
     if (ev.event_type !== "tool_call" || !ev.call_id) continue;
     const key = `${ev.harness}\0${ev.call_id}`;
     toolCallCorrelations.delete(key);
@@ -246,21 +283,42 @@ function rememberToolCallCorrelation(events: CanonicalEvent[]): void {
   }
 }
 
+function enrichToolResultFromHook(ev: CanonicalEvent): CanonicalEvent {
+  if (ev.event_type !== "tool_result" || !ev.call_id) return ev;
+  const hit = toolCallCorrelations.get(`${ev.harness}\0${ev.call_id}`);
+  if (!hit) return ev;
+  return {
+    ...ev,
+    session_id: ev.session_id || hit.sessionId,
+    root_session_id: ev.root_session_id || hit.sessionId,
+    workdir: ev.workdir || hit.workdir,
+    tool_name: ev.tool_name || hit.toolName,
+  };
+}
+
+function isDuplicateHookFailure(ev: CanonicalEvent): boolean {
+  if (
+    ev.event_type !== "tool_result" ||
+    ev.outcome !== "failed" ||
+    !ev.call_id
+  ) {
+    return false;
+  }
+  return hookToolFailures.has(
+    toolFailureKey(ev.harness, ev.session_id, ev.call_id),
+  );
+}
+
 function correlateNativeToolResults(
   events: CanonicalEvent[],
 ): CanonicalEvent[] {
-  return events.map((ev) => {
-    if (ev.event_type !== "tool_result" || !ev.call_id) return ev;
-    const hit = toolCallCorrelations.get(`${ev.harness}\0${ev.call_id}`);
-    if (!hit) return ev;
-    return {
-      ...ev,
-      session_id: ev.session_id || hit.sessionId,
-      root_session_id: ev.root_session_id || hit.sessionId,
-      workdir: ev.workdir || hit.workdir,
-      tool_name: ev.tool_name || hit.toolName,
-    };
-  });
+  const out: CanonicalEvent[] = [];
+  for (const ev of events) {
+    const enriched = enrichToolResultFromHook(ev);
+    if (isDuplicateHookFailure(enriched)) continue;
+    out.push(enriched);
+  }
+  return out;
 }
 
 function sanitizeHookAttrValue(
@@ -565,6 +623,24 @@ export function computeCanonicalEventId(
   ev: CanonicalEvent,
   sourceEventId = "",
 ): string {
+  // Share a deterministic ID across hook and native failure tool_result events
+  // for the same call so ReplacingMergeTree collapses out-of-order arrivals.
+  if (
+    ev.event_type === "tool_result" &&
+    ev.outcome === "failed" &&
+    ev.call_id
+  ) {
+    const key = [
+      ev.schema,
+      ev.event_type,
+      ev.harness,
+      ev.host_id,
+      ev.session_id,
+      ev.call_id,
+      "failed",
+    ].join("\0");
+    return `canon_${sha256Hex(key).slice(0, 32)}`;
+  }
   const rec = ev as unknown as Record<string, unknown>;
   const parts: string[] = [
     ev.schema,
@@ -794,18 +870,21 @@ export function processEdgeIngestBatch(params: {
     });
   }
   if (acc.agyResourceLogs.length > 0) {
-    const scrubbed = scrubOtlpLogsJson(
+    const processed = processIncomingOtlpLogs(
       Buffer.from(
         JSON.stringify({ resourceLogs: acc.agyResourceLogs }),
         "utf8",
       ),
+      "application/json",
       { hostId: params.hostId, promptExport: params.promptExport },
     );
-    acc.result.scrubbedCount += scrubbed.stats.fieldsStripped;
+    acc.result.scrubbedCount += processed.scrubbedCount;
     acc.result.otlpLogsPayloads.push({
-      body: scrubbed.body,
+      body: processed.body,
       contentType: "application/json",
     });
+    acc.result.canonicalEvents.push(...processed.canonicalEvents);
+    acc.result.driftWarnings.push(...processed.driftWarnings);
   }
   return acc.result;
 }
@@ -987,6 +1066,40 @@ function isClaudeToolResultEvent(
   );
 }
 
+function dispatchNativeLog(
+  input: {
+    harness: string;
+    ts: string;
+    eventName: string;
+    attrs: Record<string, string | number | boolean>;
+  },
+  ctx: AdapterContext,
+): { canonical: CanonicalEvent[]; driftWarnings: string[] } {
+  if (input.harness.startsWith("codex")) {
+    const res = codexOtlpAdapter.normalize(input, ctx);
+    return {
+      canonical: correlateCodexLlmDurations(res.events),
+      driftWarnings: res.driftWarnings,
+    };
+  }
+  if (isClaudeApiEvent(input.eventName, input.harness)) {
+    const res = normalizeClaudeApiLog(input, ctx);
+    return { canonical: res.events, driftWarnings: res.driftWarnings };
+  }
+  if (isClaudeToolResultEvent(input.eventName, input.harness)) {
+    const res = normalizeClaudeToolResultLog(input, ctx);
+    return {
+      canonical: correlateNativeToolResults(res.events),
+      driftWarnings: res.driftWarnings,
+    };
+  }
+  const promptRes = normalizeNativeUserPromptLog(input, ctx);
+  return {
+    canonical: promptRes.events,
+    driftWarnings: promptRes.driftWarnings,
+  };
+}
+
 function enrichCodexProtoLog(params: {
   lr: ProtoLogRecord;
   serviceName: string;
@@ -1002,37 +1115,20 @@ function enrichCodexProtoLog(params: {
     return enrichHookOtlpBody(lr, hostId, promptExport);
   }
   if (eventName === "codex.tool_result") enrichCodexToolResultAttrs(lr);
-  const ctx = {
-    hostId,
-    harnessVersion: "unknown",
-    sourceMode: "edge_proxy" as const,
-    promptExport,
-  };
-  const input = {
-    harness: canonicalSvc,
-    ts: eventTs || protoLogTimestamp(lr),
-    eventName,
-    attrs: flattenProtoAttrs(lr.attributes),
-  };
-  if (canonicalSvc.startsWith("codex")) {
-    const res = codexOtlpAdapter.normalize(input, ctx);
-    return {
-      canonical: correlateCodexLlmDurations(res.events),
-      driftWarnings: res.driftWarnings,
-    };
-  }
-  if (isClaudeApiEvent(eventName, canonicalSvc)) {
-    const res = normalizeClaudeApiLog(input, ctx);
-    return { canonical: res.events, driftWarnings: res.driftWarnings };
-  }
-  if (isClaudeToolResultEvent(eventName, canonicalSvc)) {
-    const res = normalizeClaudeToolResultLog(input, ctx);
-    return {
-      canonical: correlateNativeToolResults(res.events),
-      driftWarnings: res.driftWarnings,
-    };
-  }
-  return { canonical: [], driftWarnings: [] };
+  return dispatchNativeLog(
+    {
+      harness: canonicalSvc,
+      ts: eventTs || protoLogTimestamp(lr),
+      eventName,
+      attrs: flattenProtoAttrs(lr.attributes),
+    },
+    {
+      hostId,
+      harnessVersion: "unknown",
+      sourceMode: "edge_proxy",
+      promptExport,
+    },
+  );
 }
 
 function enrichProtoLogRequest(
