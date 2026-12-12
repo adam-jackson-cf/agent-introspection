@@ -8,9 +8,26 @@
 
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SUBCOMMAND_RE = /^[a-z][a-z0-9:_.-]*$/;
+const VALID_HEAD_RE = /^(?:[A-Za-z0-9]|_[A-Za-z0-9])[A-Za-z0-9_.+-]*$/;
 const SEPARATOR_RE = /\s*(?:&&|\|\||;|\||\n)\s*/;
 const WHITESPACE_RE = /\s+/;
-const SHELL_C_RE = /^\s*(?:\S*\/)?(?:bash|sh|zsh)\s+-[a-z]*c\s+([\s\S]*?)\s*$/;
+const WRAPPER_PREFIX_TOKENS =
+  "(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"(?:[^\"\\\\]|\\\\.)*\"|\\$\\([^()]*\\)|\\S*)|" +
+  "(?:\\S*/)?(?:env|timeout|nice|nohup|time|sudo|caffeinate|command|builtin|exec)|" +
+  "(?:-[uCsSkngafo]|--(?:unset|chdir|signal|kill-after|user|group|adjustment|format|output))\\s+\\S+|" +
+  "-[A-Za-z0-9_.-]+|[0-9.]+[smhd]?)";
+const SHELL_C_PREFIX =
+  `((?:^|&&|\\|\\||;|\\||\\n)\\s*)(?:${WRAPPER_PREFIX_TOKENS}\\s+)*` +
+  "(?:\\S*/)?(?:bash|sh|zsh)\\s+(?:-[a-zA-Z]+\\s+)*-[a-zA-Z]*c\\s+";
+const SHELL_C_DBL_RE = new RegExp(
+  `${SHELL_C_PREFIX}"((?:[^"\\\\]|\\\\.)*)"`,
+  "gs",
+);
+const SHELL_C_SGL_RE = new RegExp(`${SHELL_C_PREFIX}'([^']*)'`, "gs");
+const SHELL_C_RE = new RegExp(
+  `^\\s*(?:${WRAPPER_PREFIX_TOKENS}\\s+)*(?:\\S*/)?(?:bash|sh|zsh)\\s+(?:-[a-zA-Z]+\\s+)*-[a-zA-Z]*c\\s+(.*?)\\s*$`,
+  "s",
+);
 const OUTER_QUOTES_RE = /^["']|["']$/g;
 const HEREDOC_TAGS =
   "EOF|END|EOT|PY|PYTHON|SH|SQL|JSON|MD|TXT|YAML|TOML|HEREDOC|SCRIPT|CODE|MARKER|BODY|MSG|COMMIT|PATCH|DIFF";
@@ -20,7 +37,17 @@ const HEREDOC_NAMED_RE = new RegExp(
 );
 const HEREDOC_TAIL_RE =
   /<<-?\s*['"]?[A-Za-z_][A-Za-z0-9_-]*['"]?[^\n]*\n[\s\S]*$/g;
+const QUOTED_HEAD_RE =
+  /((?:^|&&|\|\||;|\||\n)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)["']([^"'\s;&|\n()]+)["'](\s|$)/g;
 const QUOTED_TEXT_RE = /'(?:[^']*)'|"(?:[^"\\]|\\.)*"/g;
+const ARITH_SUB_RE = /\$\(\([^()]*\)\)/g;
+const CMD_SUB_RE = /\$\([^()]*\)/g;
+const CMD_SUB_UNCLOSED_RE = /\$\([^)]*$/g;
+const BACKTICK_SUB_RE = /`[^`]*`/g;
+const ARRAY_ASSIGN_RE = /([A-Za-z_][A-Za-z0-9_]*=)\([^()]*\)/g;
+const GROUP_OPEN_RE = /^[({\s]+/;
+const GROUP_CLOSE_RE = /[)}\s]+$/;
+const COMMAND_LOOKUP_FLAG_RE = /^-[a-zA-Z]*[vV][a-zA-Z]*$/;
 const PYTHON_RE = /^python[0-9.]*$/;
 const DURATION_RE = /^[0-9.]+[smhd]?$/;
 
@@ -36,6 +63,28 @@ const ENV_VALUE_FLAGS = new Set([
   "-S",
   "--split-string",
 ]);
+const TIMEOUT_VALUE_FLAGS = new Set(["-k", "--kill-after", "-s", "--signal"]);
+const NICE_VALUE_FLAGS = new Set(["-n", "--adjustment"]);
+const EXEC_VALUE_FLAGS = new Set(["-a"]);
+const SUDO_VALUE_FLAGS = new Set([
+  "-u",
+  "--user",
+  "-g",
+  "--group",
+  "-C",
+  "--close-from",
+  "-h",
+  "--host",
+  "-p",
+  "--prompt",
+]);
+const TIME_VALUE_FLAGS = new Set(["-f", "--format", "-o", "--output"]);
+const WRAPPER_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
+  nice: NICE_VALUE_FLAGS,
+  exec: EXEC_VALUE_FLAGS,
+  sudo: SUDO_VALUE_FLAGS,
+  time: TIME_VALUE_FLAGS,
+};
 const SKIPPED_HEADS = new Set([
   "cd",
   "pushd",
@@ -87,6 +136,9 @@ const SIMPLE_WRAPPERS = new Set([
   "nohup",
   "sudo",
   "caffeinate",
+  "nice",
+  "builtin",
+  "exec",
 ]);
 const PAIR_WRAPPERS = new Set([
   "uv run",
@@ -288,8 +340,28 @@ const BENIGN_BYPASS_HEADS = new Set([
 const TOKEN_LEADING_QUOTE_RE = /^["']+/;
 const TOKEN_TRAILING_QUOTE_RE = /["';,)]+$/;
 
-const TEST_FIXTURE_RE =
+const SENSITIVE_ENV_RE = /(?:^|[/\\])\.env(?:\.[^/\\]+)?$/i;
+const SAFE_ENV_EXAMPLE_RE = /\.env\.(?:example|sample|template|dist)$/i;
+const SENSITIVE_KEY_RE =
+  /(?:^|[/\\])(?:\.ssh[/\\].+|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|[^/\\]+\.(?:pem|key|p12|pfx))$/i;
+const SENSITIVE_CREDENTIAL_FILE_RE =
+  /(?:^|[/\\])(?:\.aws[/\\]credentials|\.npmrc|\.netrc|\.pypirc|\.docker[/\\]config\.json|[^/\\]*credentials[^/\\]*\.json|[^/\\]*secrets?[^/\\]*\.(?:json|ya?ml|toml))$/i;
+const TEST_FIXTURE_DIR_RE =
+  /(?:^|[/\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\]|$)/i;
+const TEST_FIXTURE_FILE_RE =
+  /(?:^|[/\\])(?:test_[^/\\]+\.[^/\\]+|[^/\\]+(?:_test|\.test|\.spec|_spec)\.[^/\\]+|conftest\.py|[^/\\]*(?:fixture|canary|mock)[^/\\]*)$/i;
+const TEST_FIXTURE_CAMEL_RE = /(?:^|[/\\])[^/\\]*(?:Tests?|Spec)\.[^/\\]+$/;
+const TEST_FIXTURE_SNIPPET_RE =
   /(?:^|[/\\])(?:tests?|__tests__|fixtures?|mocks?|specs?|testdata|examples?|samples?)(?:[/\\]|$)|(?:\.test\.|\.spec\.|_test\.py$|test_[^/\\]+\.py$|canary|dummy|example|fake|placeholder)/i;
+const TEST_RUNNER_HEADS = new Set([
+  "pytest",
+  "py.test",
+  "unittest",
+  "vitest",
+  "jest",
+  "rspec",
+  "phpunit",
+]);
 
 export interface CommandShape {
   head: string;
@@ -309,6 +381,18 @@ function stripFlags(tokens: string[]): string[] {
   return idx >= 0 ? tokens.slice(idx) : [];
 }
 
+function stripWrapperFlags(
+  tokens: string[],
+  valueFlags?: ReadonlySet<string>,
+): string[] {
+  let rest = tokens;
+  for (let i = 0; i < MAX_ENV_FLAG_SKIPS; i += 1) {
+    if (rest.length === 0 || !rest[0]!.startsWith("-")) break;
+    rest = rest.slice(valueFlags?.has(rest[0]!) ? 2 : 1);
+  }
+  return rest;
+}
+
 function scriptSkip(tokens: string[]): number {
   for (let i = 1; i < tokens.length; i += 1) {
     const tok = tokens[i]!;
@@ -317,51 +401,83 @@ function scriptSkip(tokens: string[]): number {
   return 0;
 }
 
-function pythonModuleSkip(head: string, tokens: string[]): number {
-  return PYTHON_RE.test(head) && tokens[1] === "-m" && tokens.length > 2
-    ? 2
-    : 0;
-}
-
-function wrapperSkip(tokens: string[]): number {
-  const head = basename(tokens[0] ?? "");
-  const second = tokens[1] ?? "";
-  if (SIMPLE_WRAPPERS.has(head)) return 1;
-  if (PAIR_WRAPPERS.has(`${head} ${second}`)) return 2;
-  if (head === "timeout") return DURATION_RE.test(second) ? 2 : 1;
-  return (
-    pythonModuleSkip(head, tokens) ||
-    (SHELLS.has(head) ? scriptSkip(tokens) : 0)
-  );
-}
-
-function unwrap(tokens: string[]): string[] {
-  let current = tokens;
-  for (let i = 0; i < MAX_UNWRAPS; i += 1) {
-    const skip = wrapperSkip(current);
-    const rest = skip ? stripFlags(current.slice(skip)) : [];
-    if (rest.length === 0) break;
-    current = rest;
-  }
-  return current;
-}
-
-function unwrapEnv(tokens: string[]): string[] {
-  if (tokens.length === 0 || basename(tokens[0]!) !== "env") return tokens;
-  let rest = tokens.slice(1);
+function unwrapEnvRest(tokens: string[]): string[] {
+  let rest = tokens;
   for (let i = 0; i < MAX_ENV_FLAG_SKIPS && rest.length > 0; i += 1) {
     const first = rest[0]!;
-    if (
-      ENV_ASSIGNMENT_RE.test(first) ||
-      first === "exec" ||
-      first.startsWith("-")
-    ) {
+    if (ENV_ASSIGNMENT_RE.test(first) || first.startsWith("-")) {
       rest = rest.slice(ENV_VALUE_FLAGS.has(first) ? 2 : 1);
     } else {
       break;
     }
   }
+  return rest;
+}
+
+function unwrapEnv(tokens: string[]): string[] {
+  if (tokens.length === 0 || basename(tokens[0]!) !== "env") return tokens;
+  const rest = unwrapEnvRest(tokens.slice(1));
   return rest.length > 0 ? rest : [tokens[0]!];
+}
+
+function unwrapTimeout(tokens: string[]): string[] {
+  const after = stripWrapperFlags(tokens.slice(1), TIMEOUT_VALUE_FLAGS);
+  return after.length > 0 && DURATION_RE.test(after[0]!)
+    ? stripFlags(after.slice(1))
+    : after;
+}
+
+function isSimpleOrCommandWrapper(head: string, second: string): boolean {
+  return (
+    SIMPLE_WRAPPERS.has(head) ||
+    (head === "command" && !COMMAND_LOOKUP_FLAG_RE.test(second))
+  );
+}
+
+function isPairOrPythonModuleWrapper(
+  head: string,
+  second: string,
+  length: number,
+): boolean {
+  return (
+    PAIR_WRAPPERS.has(`${head} ${second}`) ||
+    (PYTHON_RE.test(head) && second === "-m" && length > 2)
+  );
+}
+
+function unwrapOnce(tokens: string[]): string[] {
+  if (tokens.length === 0) return tokens;
+  const head = basename(tokens[0]!);
+  const second = tokens[1] ?? "";
+  let rest: string[] = [];
+  if (head === "env") {
+    rest = unwrapEnvRest(tokens.slice(1));
+  } else if (head === "timeout") {
+    rest = unwrapTimeout(tokens);
+  } else if (isSimpleOrCommandWrapper(head, second)) {
+    rest = stripWrapperFlags(tokens.slice(1), WRAPPER_VALUE_FLAGS[head]);
+  } else if (isPairOrPythonModuleWrapper(head, second, tokens.length)) {
+    rest = stripFlags(tokens.slice(2));
+  } else if (SHELLS.has(head)) {
+    const skip = scriptSkip(tokens);
+    rest = skip ? stripFlags(tokens.slice(skip)) : [];
+  }
+  return rest.length > 0 ? rest : tokens;
+}
+
+function unwrap(tokens: string[]): string[] {
+  let current = tokens;
+  for (let i = 0; i < MAX_UNWRAPS; i += 1) {
+    const next = unwrapOnce(current);
+    if (
+      next.length === current.length &&
+      next.every((tok, idx) => tok === current[idx])
+    ) {
+      break;
+    }
+    current = next;
+  }
+  return current;
 }
 
 function stripGitFlags(tokens: string[]): string[] {
@@ -376,24 +492,46 @@ function stripGitFlags(tokens: string[]): string[] {
   return [head, ...rest];
 }
 
-function extractSegments(command: string): string[][] {
-  const shellMatch = SHELL_C_RE.exec(command);
-  let text = shellMatch?.[1]
-    ? shellMatch[1].replace(OUTER_QUOTES_RE, "")
-    : command;
-  text = text
+function stripHeredocsAndQuotes(text: string): string {
+  return text
     .replace(HEREDOC_NAMED_RE, "\n")
     .replace(HEREDOC_TAIL_RE, " ")
-    .replace(QUOTED_TEXT_RE, "_");
+    .replace(QUOTED_HEAD_RE, "$1$2$3")
+    .replace(QUOTED_TEXT_RE, "_")
+    .replace(ARITH_SUB_RE, "_")
+    .replace(CMD_SUB_RE, "_")
+    .replace(CMD_SUB_RE, "_")
+    .replace(CMD_SUB_UNCLOSED_RE, "_")
+    .replace(BACKTICK_SUB_RE, "_")
+    .replace(ARRAY_ASSIGN_RE, "$1_");
+}
+
+function extractSegments(command: string): string[][] {
+  let text = command
+    .replace(SHELL_C_DBL_RE, "$1$2")
+    .replace(SHELL_C_SGL_RE, "$1$2");
+  const shellMatch = SHELL_C_RE.exec(text);
+  if (shellMatch?.[1] !== undefined) {
+    text = shellMatch[1].replace(OUTER_QUOTES_RE, "");
+  }
+  text = stripHeredocsAndQuotes(text);
+  const hasGroup = text.includes("(") || text.includes("{");
 
   const found: string[][] = [];
   for (const piece of text.split(SEPARATOR_RE)) {
-    const tokens = piece.split(WHITESPACE_RE).filter(Boolean);
-    const lead = tokens.findIndex(
-      (t) => !ENV_ASSIGNMENT_RE.test(t) && t !== "exec",
-    );
+    let cleaned = piece.replace(GROUP_OPEN_RE, "");
+    if (hasGroup) {
+      cleaned = cleaned.replace(GROUP_CLOSE_RE, "");
+    }
+    const tokens = cleaned.split(WHITESPACE_RE).filter(Boolean);
+    const lead = tokens.findIndex((t) => !ENV_ASSIGNMENT_RE.test(t));
     if (lead >= 0) {
-      found.push(stripGitFlags(unwrap(unwrapEnv(tokens.slice(lead)))));
+      const shaped = stripGitFlags(
+        unwrapEnv(unwrap(unwrapEnv(tokens.slice(lead)))),
+      );
+      if (shaped.length > 0 && VALID_HEAD_RE.test(basename(shaped[0]!))) {
+        found.push(shaped);
+      }
     }
   }
   return found;
@@ -508,20 +646,44 @@ export function detectGateBypass(command: string, commandHead = ""): number {
   return 0;
 }
 
+function isSensitiveExposureTarget(target: string): boolean {
+  const trimmed = target.trim();
+  if (!trimmed) return false;
+  if (SENSITIVE_ENV_RE.test(trimmed) && !SAFE_ENV_EXAMPLE_RE.test(trimmed)) {
+    return true;
+  }
+  return (
+    SENSITIVE_KEY_RE.test(trimmed) || SENSITIVE_CREDENTIAL_FILE_RE.test(trimmed)
+  );
+}
+
+function isTestFixtureTarget(target: string): boolean {
+  return (
+    TEST_FIXTURE_DIR_RE.test(target) ||
+    TEST_FIXTURE_FILE_RE.test(target) ||
+    TEST_FIXTURE_CAMEL_RE.test(target)
+  );
+}
+
 export function classifyExposureTier(params: {
   targets?: string[];
   snippet?: string;
   commandHead?: string;
 }): "compromise" | "test_fixture_warning" {
-  const targets = params.targets ?? [];
-  if (targets.length > 0 && targets.every((t) => TEST_FIXTURE_RE.test(t))) {
-    return "test_fixture_warning";
+  const targets = (params.targets ?? []).map((t) => t.trim()).filter(Boolean);
+  if (targets.some(isSensitiveExposureTarget)) {
+    return "compromise";
+  }
+  if (targets.length > 0) {
+    return targets.every(isTestFixtureTarget)
+      ? "test_fixture_warning"
+      : "compromise";
   }
   const head = (params.commandHead ?? "").toLowerCase();
   if (
-    (head === "pytest" || head === "vitest" || head === "jest") &&
+    TEST_RUNNER_HEADS.has(head) &&
     params.snippet &&
-    TEST_FIXTURE_RE.test(params.snippet)
+    TEST_FIXTURE_SNIPPET_RE.test(params.snippet)
   ) {
     return "test_fixture_warning";
   }
