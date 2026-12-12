@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from agent_introspection.cli import main
-from agent_introspection.cli.common import MachineAccess
+from agent_introspection.cli.context import MachineAccess
 from agent_introspection.cli.dashboard import URL_VARIABLE
 from tests.support.http_response import CannedResponse
 
@@ -60,13 +60,54 @@ SESSION = {
     "session": "s-1",
     "data": {"events": [{"seq": index} for index in range(4)]},
 }
+FACETS = {
+    "project_buckets": [{"project_bucket": "agent-introspection", "bucket_class": "code_repo"}],
+    "bucket_classes": ["code_repo", "prose_writing"],
+}
+SESSION_CALLS_PAGE = {
+    "harness": "claude-code",
+    "session": "s-1",
+    "offset": 100,
+    "limit": 50,
+    "total": 125,
+    "rows": [{"at": "2026-11-01 10:00:00", "tool": "Bash", "outcome": "failed"}],
+}
+SESSION_SIGNALS_PAGE = {
+    "harness": "claude-code",
+    "session": "s-1",
+    "offset": 10,
+    "limit": 25,
+    "total": 12,
+    "rows": [{"at": "2026-11-01 10:01:00", "signal": "interrupt", "turn_id": "t-1"}],
+}
+SESSION_SAFETY_PAGE = {
+    "harness": "oh-my-pi",
+    "session": "s-2",
+    "offset": 0,
+    "limit": 20,
+    "total": 2,
+    "rows": [
+        {
+            "at": "2026-11-01 10:02:00",
+            "event_family": "policy_block",
+            "exposure_tier": "compromise",
+            "rule_id": "PN",
+        }
+    ],
+}
 
 
 def _route(url_path: str, query: dict[str, str], registry: dict[str, Any]) -> tuple[int, object]:
-    if url_path == "/api/registry":
-        return 200, registry
-    if url_path == "/api/session":
-        return 200, SESSION
+    static_routes: dict[str, object] = {
+        "/api/registry": registry,
+        "/api/facets": FACETS,
+        "/api/session": SESSION,
+        "/api/session/calls": SESSION_CALLS_PAGE,
+        "/api/session/signals": SESSION_SIGNALS_PAGE,
+        "/api/session/safety": SESSION_SAFETY_PAGE,
+    }
+    if url_path in static_routes:
+        return 200, static_routes[url_path]
     if query.get("view") == "friction":
         return 200, FRICTION
     if query.get("view") == "work":
@@ -349,6 +390,198 @@ def test_a_negative_row_limit_is_refused_before_any_request(
     assert raised.value.code == 2
     assert "--rows must be 0 or more" in capsys.readouterr().err
     assert fake.seen == []
+
+
+def test_facets_and_views_refresh_hit_expected_endpoints(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeDashboard()
+    result = _run(capsys, "facets", machine=fake.machine)
+    assert result == FACETS
+    assert fake.seen[-1] == {"path": "/api/facets", "host": "127.0.0.1:4173"}
+
+    _run(capsys, "facets", "--refresh", machine=fake.machine)
+    assert fake.seen[-1] == {
+        "path": "/api/facets",
+        "host": "127.0.0.1:4173",
+        "refresh": "1",
+    }
+
+    _run(capsys, "views", "--refresh", machine=fake.machine)
+    assert fake.seen[-1] == {
+        "path": "/api/registry",
+        "host": "127.0.0.1:4173",
+        "refresh": "1",
+    }
+
+
+def test_view_and_overview_forward_include_unattributed_hygiene_and_refresh(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeDashboard()
+    _run(
+        capsys,
+        "view",
+        "friction",
+        "--days",
+        "14",
+        "--include-unattributed",
+        "--hygiene",
+        "interactive",
+        "--refresh",
+        machine=fake.machine,
+    )
+    req = fake.seen[-1]
+    assert req["include_unattributed"] == "1"
+    assert req["hygiene"] == "interactive"
+    assert req["refresh"] == "1"
+
+    _run(
+        capsys,
+        "view",
+        "friction",
+        "--days",
+        "14",
+        "--no-include-unattributed",
+        "--hygiene",
+        "all",
+        machine=fake.machine,
+    )
+    req_excl = fake.seen[-1]
+    assert req_excl["include_unattributed"] == "0"
+    assert req_excl["hygiene"] == "all"
+    assert "refresh" not in req_excl
+
+    fake.seen.clear()
+    overview_res = _run(
+        capsys,
+        "overview",
+        "--days",
+        "14",
+        "--include-unattributed",
+        "--hygiene",
+        "interactive",
+        "--refresh",
+        machine=fake.machine,
+    )
+    assert overview_res["window"]["include_unattributed"] is True
+    assert overview_res["window"]["hygiene"] == "interactive"
+    reg_req = next(r for r in fake.seen if r["path"] == "/api/registry")
+    assert reg_req["refresh"] == "1"
+    view_reqs = [r for r in fake.seen if r["path"] == "/api/view"]
+    assert view_reqs
+    for view_req in view_reqs:
+        assert view_req["include_unattributed"] == "1"
+        assert view_req["hygiene"] == "interactive"
+        assert view_req["refresh"] == "1"
+
+
+def test_paginated_session_subcommands_forward_filters_and_pagination(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeDashboard()
+    calls_res = _run(
+        capsys,
+        "session-calls",
+        "claude-code",
+        "s-1",
+        "--offset",
+        "100",
+        "--limit",
+        "50",
+        "--task-id",
+        "task-9",
+        "--outcome",
+        "failed",
+        "--after-ts",
+        "2026-11-01 09:00:00",
+        "--before-ts",
+        "2026-11-01 11:00:00",
+        machine=fake.machine,
+    )
+    assert calls_res == SESSION_CALLS_PAGE
+    assert fake.seen[-1] == {
+        "path": "/api/session/calls",
+        "host": "127.0.0.1:4173",
+        "harness": "claude-code",
+        "session": "s-1",
+        "offset": "100",
+        "limit": "50",
+        "task_id": "task-9",
+        "outcome": "failed",
+        "after_ts": "2026-11-01 09:00:00",
+        "before_ts": "2026-11-01 11:00:00",
+    }
+
+    signals_res = _run(
+        capsys,
+        "session-signals",
+        "claude-code",
+        "s-1",
+        "--offset",
+        "10",
+        "--limit",
+        "25",
+        "--turn-id",
+        "t-1",
+        "--signal",
+        "interrupt",
+        machine=fake.machine,
+    )
+    assert signals_res == SESSION_SIGNALS_PAGE
+    assert fake.seen[-1] == {
+        "path": "/api/session/signals",
+        "host": "127.0.0.1:4173",
+        "harness": "claude-code",
+        "session": "s-1",
+        "offset": "10",
+        "limit": "25",
+        "turn_id": "t-1",
+        "signal": "interrupt",
+    }
+
+    safety_res = _run(
+        capsys,
+        "session-safety",
+        "oh-my-pi",
+        "s-2",
+        "--offset",
+        "0",
+        "--limit",
+        "20",
+        "--family",
+        "policy_block",
+        "--exposure-tier",
+        "compromise",
+        machine=fake.machine,
+    )
+    assert safety_res == SESSION_SAFETY_PAGE
+    assert fake.seen[-1] == {
+        "path": "/api/session/safety",
+        "host": "127.0.0.1:4173",
+        "harness": "oh-my-pi",
+        "session": "s-2",
+        "offset": "0",
+        "limit": "20",
+        "event_family": "policy_block",
+        "exposure_tier": "compromise",
+    }
+
+
+def test_session_page_bounds_are_validated_before_any_request(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeDashboard()
+    for argv in (
+        ["session-calls", "claude-code", "s-1", "--offset", "-1"],
+        ["session-calls", "claude-code", "s-1", "--limit", "0"],
+        ["session-safety", "oh-my-pi", "s-2", "--limit", "251"],
+    ):
+        with pytest.raises(SystemExit) as raised:
+            main(["dashboard", *argv], machine=fake.machine)
+        assert raised.value.code == 2
+    assert fake.seen == []
+    assert capsys.readouterr().err
 
 
 @pytest.mark.parametrize("url", ["http://localhost:4173", "http://[::1]:4173"])

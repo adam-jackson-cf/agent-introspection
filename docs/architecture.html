@@ -1,0 +1,1993 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-tab="overview">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Introspection — Solution Architecture</title>
+<style>
+  /* Scientific Lab Notebook (imported from dashboard/src/tokens.css & docs/ux/DESIGN.md) */
+  :root {
+    --bg: #f6f8f7; --chrome: #eff3f0; --surface: #fcfdfc; --surface2: #f4f7f5; --raised: #e8efe9; --selection: #e6f2ec;
+    --line: #d4dfd9; --line2: #9eb0a8; --rule-strong: #6c827b;
+    --fg: #172623; --text2: #2d423c; --muted: #516660; --dim: #6c827b;
+    --cat-edge: #16795f; --cat-net: #2563eb; --cat-svc: #7c3aed; --cat-store: #15803d; --cat-sec: #b45309; --cat-hum: #c2410c;
+    --det: #16795f; --model: #7c3aed; --llm: #d97706; --human: #e11d48; --gate: #15803d; --store: #516660; --warn: #b45309; --block: #b91c1c;
+    --spot: #0284c7;
+    --shadow: 0 12px 32px rgba(23, 38, 35, 0.12);
+    --serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+    --sans: "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, sans-serif;
+    --mono: "Geist Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
+    --r-sm: 2px; --r-md: 3px; --r-lg: 4px;
+  }
+  [data-theme="dark"] {
+    --bg: #101514; --chrome: #151c1a; --surface: #18201e; --surface2: #1e2825; --raised: #24302c; --selection: #1c352d;
+    --line: #2a3733; --line2: #41544e; --rule-strong: #6c827b;
+    --fg: #e7efec; --text2: #c5d4cf; --muted: #95aaa3; --dim: #6f857e;
+    --cat-edge: #4fb3a9; --cat-net: #60a5fa; --cat-svc: #a78bfa; --cat-store: #7bc96f; --cat-sec: #f2b84b; --cat-hum: #e07a5f;
+    --det: #4fb3a9; --model: #a78bfa; --llm: #e0a458; --human: #e07a5f; --gate: #7bc96f; --store: #8b9e98; --warn: #f2c94c; --block: #ef6b6b;
+    --spot: #38bdf8;
+    --shadow: 0 20px 48px rgba(0, 0, 0, 0.52);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; color-scheme: light; overflow-y: scroll; scrollbar-gutter: stable; }
+  html[data-theme="dark"] { color-scheme: dark; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14.5px/1.6 var(--sans); font-feature-settings: "tnum" 1, "lnum" 1; -webkit-font-smoothing: antialiased; }
+  code { font-family: var(--mono); font-size: 12px; color: var(--text2); background: var(--raised); border: 1px solid var(--line); padding: 1px 5px; border-radius: var(--r-sm); }
+
+  /* Subtle dotted-underlined conceptual hover/focus explainers (G03) */
+  .tip { border-bottom: 1px dotted var(--rule-strong); cursor: help; color: inherit; transition: color .12s, border-color .12s; }
+  .tip:hover, .tip:focus-visible { color: var(--det); border-bottom-color: var(--det); outline: none; }
+  .tip-pop { position: fixed; z-index: 90; max-width: 340px; background: var(--surface); color: var(--fg);
+             border: 1px solid var(--line2); border-top: 2px solid var(--det); border-radius: var(--r-lg);
+             box-shadow: var(--shadow); padding: 11px 13px; pointer-events: none; opacity: 0; transform: translateY(3px);
+             transition: opacity .12s ease, transform .12s ease; }
+  .tip-pop.show { opacity: 1; transform: translateY(0); }
+  .tip-pop-title { font: 600 11.5px var(--mono); color: var(--det); margin: 0 0 5px; letter-spacing: .02em; }
+  .tip-pop-body { font: 12.5px/1.5 var(--sans); color: var(--text2); margin: 0; }
+  .tip-pop-impl { font: 11.5px/1.45 var(--mono); color: var(--dim); margin: 7px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); }
+
+  /* Sticky Topbar — Lab Notebook chrome */
+  .topbar-wrap { position: sticky; top: 0; z-index: 40; background: color-mix(in srgb, var(--chrome) 94%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .topbar { max-width: 1320px; margin: 0 auto; padding: 10px 40px; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; }
+  .brand { display: flex; align-items: center; gap: 22px; }
+  .brand h1 { margin: 0; font-family: var(--serif); font-size: 17px; font-weight: 500; letter-spacing: -.015em; white-space: nowrap; color: var(--fg); }
+
+  .seg { display: inline-flex; align-items: center; background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 2px; gap: 2px; height: 32px; }
+  .seg button { appearance: none; border: 0; background: transparent; color: var(--muted); font: 500 12.5px var(--sans); padding: 0 12px; height: 26px; border-radius: var(--r-sm); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .seg button:hover { color: var(--fg); }
+  .seg button[aria-pressed="true"],
+  .seg button[aria-selected="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(23,38,35,.08); border: 1px solid var(--line); }
+  button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--det); outline-offset: 2px; }
+
+  .controls { display: flex; align-items: center; gap: 10px; }
+
+  .search-wrap { position: relative; }
+  .search-input { width: 215px; height: 32px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); color: var(--fg); font: 12.5px var(--sans); padding: 0 12px 0 30px; }
+  .search-input::placeholder { color: var(--dim); }
+  .search-ico { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); width: 13px; height: 13px; color: var(--dim); pointer-events: none; }
+  .search-pop { position: absolute; right: 0; top: calc(100% + 6px); width: 360px; max-height: 380px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line2); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 6px; display: none; z-index: 60; }
+  .search-pop.open { display: block; }
+  .sr-item { width: 100%; text-align: left; appearance: none; border: 0; background: transparent; color: var(--fg); padding: 8px 10px; border-radius: var(--r-md); cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+  .sr-item:hover { background: var(--selection); }
+  .sr-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; }
+  .sr-ctx { font: 11px var(--mono); color: var(--dim); }
+  .sr-snip { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .icon-btn { appearance: none; border: 1px solid var(--line); background: var(--surface); color: var(--text2); height: 32px; padding: 0 12px; border-radius: var(--r-lg); font: 500 12.5px var(--sans); cursor: pointer; }
+  .icon-btn:hover { color: var(--fg); border-color: var(--line2); background: var(--selection); }
+
+  /* Open Lab Notebook Editorial Canvas */
+  main { max-width: 1320px; margin: 0 auto; padding: 48px 40px 104px; }
+  .tab-pane { display: none; }
+  [data-tab="overview"] #pane-overview,
+  [data-tab="architecture"] #pane-architecture { display: block; }
+
+  .band { padding: 44px 0; border-top: 1px solid var(--line); scroll-margin-top: 76px; }
+  .band.first { padding-top: 0; border-top: 0; }
+  .band.hero-band { padding: 0 0 20px; border-top: 0; }
+  .band-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 24px; }
+  .band-eyebrow { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .09em; color: var(--det); margin-bottom: 6px; display: block; }
+  .band-head h2 { margin: 0; font-family: var(--serif); font-size: 22px; font-weight: 500; letter-spacing: -.018em; line-height: 1.25; color: var(--fg); }
+  .band-sub { margin: 8px 0 0; color: var(--muted); font-size: 14px; max-width: none; line-height: 1.58; }
+
+  /* Overview Hero */
+  .hero-title { margin: 0 0 14px; font-family: var(--serif); font-size: 36px; font-weight: 500; letter-spacing: -.024em; line-height: 1.12; color: var(--fg); display: inline-flex; align-items: center; gap: 16px; }
+  .hero-title .hero-arrow { width: 34px; height: 18px; color: var(--det); flex: 0 0 auto; transform: translateY(1px); }
+  .hero-title .hero-em { font-style: italic; color: var(--det); }
+  .hero-lead { margin: 0 0 24px; font-size: 15.5px; color: var(--text2); max-width: none; line-height: 1.65; }
+  .hero-lead span.line2 { display: block; margin-top: 5px; color: var(--muted); }
+
+  /* Open SVG figure frames — crisp Lab Notebook chart paper */
+  .svg-stage { width: 100%; overflow-x: auto; padding: 20px 22px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  .svg-stage svg { display: block; min-width: 900px; width: 100%; height: auto; }
+  svg text { font-family: var(--sans); fill: var(--fg); }
+  svg .t-hd { font-size: 13px; font-weight: 600; fill: var(--fg); }
+  svg .t-sm { font-size: 11.8px; fill: var(--muted); }
+  svg .t-xs { font-size: 10.5px; fill: var(--dim); }
+  svg .t-mono { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
+
+  /* Numbered architectural principles — open hairline 2-column grid */
+  .principles-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; border-top: 1px solid var(--line); }
+  .prin-row { display: grid; grid-template-columns: 36px 1fr; gap: 14px; padding: 18px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+  .prin-num { font: 600 12px var(--mono); color: var(--det); }
+  .prin-body h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--fg); }
+  .prin-body p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+
+  /* Hairline 2-column analysis themes ledger */
+  .ledger-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 56px; }
+  .ledger-group h3 { margin: 0 0 10px; font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+  .ledger-row { display: grid; grid-template-columns: 175px 1fr; gap: 16px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .ledger-row:first-of-type { border-top: 1px solid var(--line); }
+  .ledger-name { font-weight: 600; font-size: 13.5px; color: var(--fg); display: flex; align-items: center; gap: 9px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: var(--k, var(--det)); }
+  .ledger-desc { font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+
+  /* Overview section tabs — Scientific Lab Notebook hairline underline bar */
+  .ov-tabs-wrap { padding-top: 4px; }
+  .ov-tablist { display: flex; align-items: stretch; gap: 32px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .ov-tab { appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+            padding: 10px 2px 13px; cursor: pointer; display: inline-flex; align-items: baseline; gap: 9px;
+            color: var(--muted); font: 500 14px var(--sans); transition: color .14s, border-color .14s; }
+  .ov-tab:hover { color: var(--fg); }
+  .ov-tab-num { font: 600 11px var(--mono); color: var(--dim); transition: color .14s; }
+  .ov-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--det); }
+  .ov-tab[aria-selected="true"] .ov-tab-num { color: var(--det); }
+  .ov-panels { display: grid; }
+  .ov-panel { grid-area: 1 / 1; padding-top: 28px; visibility: hidden; pointer-events: none; opacity: 0; }
+  .ov-panel.active { visibility: visible; pointer-events: auto; opacity: 1; }
+  .ov-panel .band-head { margin-bottom: 24px; }
+  .ov-panel .band-sub { max-width: none; }
+
+  /* ==================== ARCHITECTURE (TABBED SECTIONS) ==================== */
+  .arch-hero { padding: 0 0 20px; }
+  .arch-title { margin: 0 0 14px; font-family: var(--serif); font-size: 34px; font-weight: 500; letter-spacing: -.022em; line-height: 1.14; color: var(--fg); }
+  .arch-hero .hero-lead { margin-bottom: 0; }
+  .arch-panel { display: none; padding-top: 28px; }
+  .arch-panel.active { display: block; }
+  .arch-panel .band-head { margin-bottom: 24px; }
+
+  /* Topology boards — clean Scientific Lab Notebook columns, zero rainbow icon clutter */
+  .topo-grid { display: grid; gap: 36px; }
+  .topo-board { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 22px 26px 28px; }
+  .topo-board.hidden { display: none; }
+  .topo-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding-bottom: 16px; margin-bottom: 22px; border-bottom: 1px solid var(--line); }
+  .topo-title { display: flex; align-items: center; gap: 10px; font-family: var(--serif); font-weight: 500; font-size: 16.5px; color: var(--fg); }
+  .topo-pill { font: 600 10.5px var(--mono); padding: 2px 9px; border-radius: var(--r-sm); border: 1px solid var(--line2); color: var(--muted); background: var(--surface2); letter-spacing: .04em; }
+  .topo-pill.ent { color: var(--det); border-color: color-mix(in srgb, var(--det) 40%, var(--line)); background: var(--selection); }
+  .topo-legend { display: inline-flex; align-items: center; gap: 18px; font: 11.5px var(--mono); color: var(--dim); }
+  .line-key { display: inline-flex; align-items: center; gap: 7px; }
+  .line-key i { display: inline-block; width: 20px; height: 0; border-top: 1.5px solid var(--dim); }
+  .line-key i.dash { border-top-style: dashed; }
+
+  .canvas-wrap { position: relative; padding: 2px 0; }
+  .conn-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 2; }
+  .conn-label-bg { fill: var(--surface); stroke: var(--line); stroke-width: 1; rx: 2; }
+  .conn-label { font: 600 10px var(--mono); fill: var(--text2); letter-spacing: .03em; }
+
+  .zones-row { display: grid; gap: 88px; position: relative; z-index: 1; align-items: stretch; }
+  .zones-row.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .zones-row.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .zone { position: relative; background: var(--surface2); border: 1px solid var(--line); border-top: 2px solid var(--k, var(--det)); border-radius: var(--r-md); padding: 16px 18px 18px; display: flex; flex-direction: column; }
+  .zone-hd { display: flex; flex-direction: column; gap: 2px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .zone-k { font: 600 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--k, var(--det)); }
+  .zone-title { font: 600 14px/1.3 var(--sans); color: var(--fg); }
+  .zone-kids { display: grid; gap: 18px; }
+
+  .node { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 13px 15px; transition: border-color .12s; }
+  .node:hover { border-color: var(--line2); }
+  .node-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .node-name { display: inline-flex; align-items: center; gap: 8px; }
+  .node-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; background: var(--k, var(--det)); }
+  .node-title { color: var(--fg); font: 600 13.5px/1.25 var(--sans); }
+  .node-role { font: 500 10px var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--dim); background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 1px 6px; white-space: nowrap; }
+  .node-meta { font: 11.5px var(--mono); color: var(--dim); margin-top: 4px; }
+
+  .node-bullets { list-style: none; margin: 10px 0 0; padding: 9px 0 0; border-top: 1px solid var(--line); display: grid; gap: 5px; }
+  .node-bullets li { position: relative; padding-left: 11px; font: 12.5px/1.42 var(--sans); color: var(--muted); }
+  .node-bullets li::before { content: ""; position: absolute; left: 0; top: 7px; width: 3.5px; height: 3.5px; border-radius: 50%; background: var(--rule-strong); }
+
+  .spotlight { border-color: var(--spot) !important; box-shadow: 0 0 0 2px var(--spot), 0 0 0 5px color-mix(in srgb, var(--spot) 20%, transparent); animation: pulse 1.1s ease-out 1; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 2px var(--spot), 0 0 0 12px color-mix(in srgb, var(--spot) 32%, transparent); } 100% { box-shadow: 0 0 0 2px var(--spot), 0 0 0 5px color-mix(in srgb, var(--spot) 20%, transparent); } }
+
+  /* Hoverable SVG stages */
+  .stage-hit { cursor: default; }
+  .stage-hit .box { fill: transparent; stroke: transparent; stroke-width: 1.5; rx: 4; transition: fill .12s, stroke .12s; }
+  .stage-hit:hover .box { fill: var(--selection); stroke: color-mix(in srgb, var(--det) 55%, transparent); }
+  .stage-hit.spotlight-svg .box { fill: color-mix(in srgb, var(--spot) 10%, transparent); stroke: var(--spot); stroke-width: 2; }
+  .stage-hit:focus-visible { outline: none; }
+  .stage-hit:focus-visible .box { stroke: var(--spot); stroke-width: 2; }
+
+  /* Unified Hairline Matrix (two separate Guardrails tables + hover detail overlay) */
+  .matrix-stack { display: grid; gap: 32px; }
+  .matrix-group-title { margin: 0 0 12px; font: 600 11.5px var(--mono); letter-spacing: .07em; text-transform: uppercase; color: var(--det); }
+  .matrix-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 6px 18px 8px; }
+  table.umx { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.umx th, table.umx td { padding: 15px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; line-height: 1.5; }
+  table.umx tbody tr:last-child td { border-bottom: 0; }
+  table.umx thead th { color: var(--dim); font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid var(--line2); padding-bottom: 12px; }
+  table.umx th:first-child, table.umx td:first-child { padding-left: 4px; }
+  table.umx th:last-child, table.umx td:last-child { padding-right: 4px; }
+  table.umx tbody tr.data-row { cursor: default; transition: background .12s; }
+  table.umx tbody tr.data-row:hover, table.umx tbody tr.data-row:focus-visible { background: var(--selection); outline: none; }
+  table.umx tbody tr.data-row.spotlight { outline: 2px solid var(--spot); outline-offset: -2px; }
+  .row-title { font: 600 13.5px var(--sans); color: var(--fg); }
+  .req-mark { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--mono); color: var(--text2); background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 1px 6px; margin-right: 6px; white-space: nowrap; }
+  .req-mark svg { width: 11px; height: 11px; color: var(--det); }
+
+  .stage-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 1px; }
+  .stage-tag { font: 500 10.5px var(--mono); color: var(--det); background: var(--selection); border: 1px solid color-mix(in srgb, var(--det) 30%, var(--line)); border-radius: var(--r-sm); padding: 1px 7px; white-space: nowrap; }
+  .meter-note { font: 11.5px var(--mono); color: var(--dim); margin-top: 6px; }
+
+  /* Unified hover detail overlay (pipeline stages, rationale items, guardrails rows) */
+  .row-pop { position: fixed; z-index: 85; width: min(500px, calc(100vw - 24px)); background: var(--surface); color: var(--fg);
+             border: 1px solid var(--line2); border-top: 2.5px solid var(--det); border-radius: var(--r-lg);
+             box-shadow: var(--shadow); padding: 14px 16px 15px; pointer-events: none; opacity: 0; transform: translateY(4px);
+             transition: opacity .12s ease, transform .12s ease; }
+  .row-pop.show { opacity: 1; transform: translateY(0); }
+  .row-pop.pinned { pointer-events: auto; }
+  .row-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .row-pop-title { font: 500 15px var(--serif); color: var(--fg); margin: 0; }
+  .row-pop-meta { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .row-pop-crumb { font: 500 10.5px var(--mono); color: var(--dim); white-space: nowrap; }
+  .row-pop-close { display: none; appearance: none; border: 1px solid var(--line2); background: var(--surface2); color: var(--text2); border-radius: var(--r-sm); width: 22px; height: 22px; font: 600 13px/1 var(--mono); cursor: pointer; }
+  .row-pop-close:hover { color: var(--fg); border-color: var(--fg); }
+  .row-pop.pinned .row-pop-close { display: inline-grid; place-items: center; }
+  .row-pop-svg { background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; margin-bottom: 10px; }
+  .row-pop-svg svg { width: 100%; height: auto; display: block; }
+  .row-pop-grid { display: grid; gap: 8px; }
+  .row-pop-item { font: 12.5px/1.48 var(--sans); color: var(--text2); margin: 0; }
+  .row-pop-item strong { font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--det); margin-right: 6px; }
+  .row-pop-item.prob strong { color: var(--block); }
+  .row-pop-item.pay strong { color: var(--gate); }
+  .row-pop-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .row-pop-chips code { font-size: 10.5px; padding: 1px 6px; }
+
+  @media (max-width: 1080px) {
+    .topbar { padding: 10px 20px; }
+    main { padding: 28px 20px 72px; }
+    .ledger-cols, .principles-grid { grid-template-columns: 1fr; }
+    .ov-tablist { gap: 18px; }
+    .zones-row.cols-3, .zones-row.cols-2 { grid-template-columns: 1fr; gap: 36px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============================ STICKY TOPBAR ============================ -->
+<div class="topbar-wrap" data-zone="topbar">
+  <div class="topbar">
+    <div class="brand">
+      <h1>Agent Introspection</h1>
+      <div class="seg" role="tablist" aria-label="Document view">
+        <button type="button" id="tab-overview" role="tab" aria-selected="true" data-switch-tab="overview">Overview</button>
+        <button type="button" id="tab-architecture" role="tab" aria-selected="false" data-switch-tab="architecture">Architecture</button>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="search-wrap">
+        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14.2 14.2"/></svg>
+        <input class="search-input" id="search-input" type="search" placeholder="Jump to component..." aria-label="Jump to component">
+        <div class="search-pop" id="search-pop" role="listbox" aria-label="Search matches"></div>
+      </div>
+      <button class="icon-btn" id="theme-btn" type="button" aria-label="Toggle colour theme">Dark</button>
+    </div>
+  </div>
+</div>
+
+<main>
+  <!-- ====================================================================== -->
+  <!-- TAB 1: OVERVIEW (CONCEPTUAL FIRST + HOVER EXPLAINERS)                  -->
+  <!-- ====================================================================== -->
+  <div class="tab-pane" id="pane-overview">
+
+    <!-- 1. Open Hero + High-Level Producer-to-Consumer Flow -->
+    <section class="band hero-band">
+      <h2 class="hero-title">
+        <span>Observe</span>
+        <svg class="hero-arrow" viewBox="0 0 36 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="2" y1="9" x2="32" y2="9"/>
+          <polyline points="25,3 32,9 25,15"/>
+        </svg>
+        <span class="hero-em">Improve</span>
+      </h2>
+      <p class="hero-lead">
+        Collects <span class="tip" tabindex="0" data-tip="otlp">OTLP telemetry</span> and <span class="tip" tabindex="0" data-tip="hooks">hook events</span> into a <span class="tip" tabindex="0" data-tip="facts">sanitized ClickHouse fact store</span> via <span class="tip" tabindex="0" data-tip="signoz">SigNoz</span>.
+        <span class="line2">Analyse across 13 agentic engineering themes surfaced via diagnostic web based dashboard and CLI.</span>
+      </p>
+
+      <div class="svg-stage">
+        <svg viewBox="0 0 1120 206" role="img" aria-label="High-level process flow from coding agents to dashboard and CLI">
+          <defs>
+            <marker id="hfa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--det)"/></marker>
+            <marker id="hfg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--gate)"/></marker>
+          </defs>
+
+          <text x="12" y="16" class="t-xs" style="fill:var(--cat-edge)">ENDPOINT (DEVELOPER LAPTOP)</text>
+          <text x="404" y="16" class="t-xs" style="fill:var(--cat-svc)">OBSERVABILITY &amp; ANALYTICS HOST (LOCAL OR ENTERPRISE)</text>
+          <text x="1110" y="16" text-anchor="end" class="t-mono" style="fill:var(--dim)">(hover for detail)</text>
+          <line x1="382" y1="8" x2="382" y2="184" stroke="var(--line2)" stroke-dasharray="4 4"/>
+          <text x="382" y="196" text-anchor="middle" class="t-xs">scrubbed HTTPS or local loopback</text>
+
+          <line x1="28" y1="74" x2="1096" y2="74" stroke="var(--line2)" stroke-width="2"/>
+
+          <g class="stage-hit" data-node-id="ent-harnesses" tabindex="0">
+            <rect class="box" x="6" y="34" width="166" height="96"/>
+            <circle cx="28" cy="74" r="8" fill="var(--det)"/>
+            <text x="16" y="54" class="t-hd">Coding Agents</text>
+            <text x="16" y="102" class="t-sm">Hooks &amp; native OTLP</text>
+            <text x="16" y="118" class="t-xs">different vendor formats</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-1" tabindex="0">
+            <rect class="box" x="192" y="34" width="174" height="96"/>
+            <circle cx="214" cy="74" r="8" fill="var(--cat-sec)"/>
+            <text x="202" y="54" class="t-hd">Local Edge Layer</text>
+            <text x="202" y="102" class="t-sm">Scrub &amp; offline buffer</text>
+            <text x="202" y="118" class="t-xs">single auditable file</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-2" tabindex="0">
+            <rect class="box" x="400" y="34" width="174" height="96"/>
+            <circle cx="422" cy="74" r="8" fill="var(--det)"/>
+            <text x="410" y="54" class="t-hd">Telemetry Gateway</text>
+            <text x="410" y="102" class="t-sm">Auth &amp; translation layer</text>
+            <text x="410" y="118" class="t-xs">one shared event schema</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-3" tabindex="0">
+            <rect class="box" x="588" y="34" width="172" height="96"/>
+            <circle cx="610" cy="74" r="8" fill="var(--gate)"/>
+            <text x="598" y="54" class="t-hd">SigNoz → ClickHouse</text>
+            <text x="598" y="102" class="t-sm">Sanitized fact store</text>
+            <text x="598" y="118" class="t-xs">long-term views &amp; parity</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-5" tabindex="0">
+            <rect class="box" x="774" y="34" width="164" height="96"/>
+            <circle cx="796" cy="74" r="8" fill="var(--model)"/>
+            <text x="784" y="54" class="t-hd">Theme Analysis</text>
+            <text x="784" y="102" class="t-sm">13 themes &amp; baselines</text>
+            <text x="784" y="118" class="t-xs">SQL · NLP · opt-in model</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-6" tabindex="0">
+            <rect class="box" x="950" y="34" width="162" height="96"/>
+            <circle cx="972" cy="74" r="10" fill="none" stroke="var(--gate)" stroke-width="3"/>
+            <line x1="984" y1="74" x2="1104" y2="74" stroke="var(--gate)" stroke-width="2" marker-end="url(#hfg)"/>
+            <text x="960" y="54" class="t-hd">Dashboard &amp; CLI</text>
+            <text x="960" y="102" class="t-sm">Web views &amp; JSON CLI</text>
+            <text x="960" y="118" class="t-xs">redacted on read</text>
+          </g>
+
+          <path d="M214,132 L214,152" stroke="var(--dim)" stroke-dasharray="3 3" fill="none"/>
+          <text x="214" y="165" text-anchor="middle" class="t-xs">local buffer survives offline periods</text>
+
+          <path d="M610,132 L610,152" stroke="var(--dim)" stroke-dasharray="3 3" fill="none"/>
+          <text x="610" y="165" text-anchor="middle" class="t-xs">retains history past short collector expiry</text>
+        </svg>
+      </div>
+    </section>
+
+    <!-- Tabbed Overview Sections (starts directly under initial flow diagram) -->
+    <section class="ov-tabs-wrap" aria-label="Overview details">
+      <div class="ov-tablist" role="tablist" aria-label="Overview topics">
+        <button type="button" class="ov-tab" role="tab" id="ov-tab-rationale" aria-controls="ov-panel-rationale" aria-selected="true" data-ov-tab="rationale">
+          <span class="ov-tab-num">01</span><span>Rationale</span>
+        </button>
+        <button type="button" class="ov-tab" role="tab" id="ov-tab-principles" aria-controls="ov-panel-principles" aria-selected="false" data-ov-tab="principles">
+          <span class="ov-tab-num">02</span><span>Principles</span>
+        </button>
+        <button type="button" class="ov-tab" role="tab" id="ov-tab-scope" aria-controls="ov-panel-scope" aria-selected="false" data-ov-tab="scope">
+          <span class="ov-tab-num">03</span><span>Themes</span>
+        </button>
+        <button type="button" class="ov-tab" role="tab" id="ov-tab-diagnosis" aria-controls="ov-panel-diagnosis" aria-selected="false" data-ov-tab="diagnosis">
+          <span class="ov-tab-num">04</span><span>Diagnose</span>
+        </button>
+      </div>
+
+      <div class="ov-panels">
+      <!-- TAB 01: Rationale -->
+      <div class="ov-panel active" id="ov-panel-rationale" role="tabpanel" aria-labelledby="ov-tab-rationale" data-ov-panel="rationale">
+        <div class="band-head">
+          <div>
+            <span class="band-eyebrow">Design Rationale</span>
+            <h2>Address OTLP gaps</h2>
+            <p class="band-sub">Each boundary solves a telemetry or rollout challenge — hover any choice for detail.</p>
+          </div>
+        </div>
+
+        <div class="svg-stage">
+          <svg viewBox="0 0 1120 340" role="img" aria-label="Problem to solve, design choice, and benefit">
+            <defs>
+              <marker id="oa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--det)"/></marker>
+              <marker id="og" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--gate)"/></marker>
+            </defs>
+            <text x="10" y="18" class="t-xs" style="fill:var(--block)">PROBLEM TO SOLVE</text>
+            <text x="415" y="18" class="t-xs" style="fill:var(--det)">DESIGN CHOICE</text>
+            <text x="820" y="18" class="t-xs" style="fill:var(--gate)">BENEFIT</text>
+
+            <circle cx="16" cy="64" r="5" fill="var(--block)"/>
+            <text x="32" y="60" class="t-hd">Unstandardized agent telemetry</text>
+            <text x="32" y="77" class="t-sm">Each agent emits different fields and event shapes</text>
+            <path d="M352,64 L408,64" stroke="var(--det)" stroke-width="1.6" fill="none" marker-end="url(#oa)"/>
+            <g class="stage-hit" data-node-id="stage-2" tabindex="0">
+              <rect class="box" x="412" y="38" width="328" height="52"/>
+              <line x1="416" y1="64" x2="424" y2="64" stroke="var(--det)" stroke-width="3"/>
+              <text x="434" y="60" class="t-hd">Central Translation Layer + Shared Schema</text>
+              <text x="434" y="77" class="t-sm">Vendor formats convert into one stable model</text>
+            </g>
+            <path d="M744,64 L812,64" stroke="var(--gate)" stroke-width="1.6" fill="none" marker-end="url(#og)"/>
+            <text x="820" y="60" class="t-hd" style="fill:var(--gate)">Server-side harness onboarding</text>
+            <text x="820" y="77" class="t-sm">Add agents without rewriting queries or UI</text>
+
+            <line x1="10" y1="106" x2="1110" y2="106" stroke="var(--line)"/>
+
+            <circle cx="16" cy="144" r="5" fill="var(--block)"/>
+            <text x="32" y="140" class="t-hd">Sensitive payloads in native streams</text>
+            <text x="32" y="157" class="t-sm">Tool arguments, file edits, and secrets appear in raw logs</text>
+            <path d="M352,144 L408,144" stroke="var(--det)" stroke-width="1.6" fill="none" marker-end="url(#oa)"/>
+            <g class="stage-hit" data-node-id="e-privacy" tabindex="0">
+              <rect class="box" x="412" y="118" width="328" height="52"/>
+              <line x1="416" y1="144" x2="424" y2="144" stroke="var(--cat-sec)" stroke-width="3"/>
+              <text x="434" y="140" class="t-hd">Local Scrubbing Proxy + Layered Redaction</text>
+              <text x="434" y="157" class="t-sm">Strips raw content on the laptop before transit</text>
+            </g>
+            <path d="M744,144 L812,144" stroke="var(--gate)" stroke-width="1.6" fill="none" marker-end="url(#og)"/>
+            <text x="820" y="140" class="t-hd" style="fill:var(--gate)">No raw payload egress</text>
+            <text x="820" y="157" class="t-sm">Keeps latency, retry, and sandbox metrics intact</text>
+
+            <line x1="10" y1="186" x2="1110" y2="186" stroke="var(--line)"/>
+
+            <circle cx="16" cy="224" r="5" fill="var(--block)"/>
+            <text x="32" y="220" class="t-hd">Endpoint audit and rollout overhead</text>
+            <text x="32" y="237" class="t-sm">Python, npm trees, and unsigned binaries stall approval</text>
+            <path d="M352,224 L408,224" stroke="var(--det)" stroke-width="1.6" fill="none" marker-end="url(#oa)"/>
+            <g class="stage-hit" data-node-id="e-audit" tabindex="0">
+              <rect class="box" x="412" y="198" width="328" height="52"/>
+              <line x1="416" y1="224" x2="424" y2="224" stroke="var(--det)" stroke-width="3"/>
+              <text x="434" y="220" class="t-hd">Stateless Single-File Node.js ≥18 Bundle</text>
+              <text x="434" y="237" class="t-sm">TypeScript → 1 ESM file · built-in node:* imports only</text>
+            </g>
+            <path d="M744,224 L812,224" stroke="var(--gate)" stroke-width="1.6" fill="none" marker-end="url(#og)"/>
+            <text x="820" y="220" class="t-hd" style="fill:var(--gate)">Single-file security review</text>
+            <text x="820" y="237" class="t-sm">Stateless hook runs · uses Node already on laptops</text>
+
+            <line x1="10" y1="266" x2="1110" y2="266" stroke="var(--line)"/>
+
+            <circle cx="16" cy="304" r="5" fill="var(--block)"/>
+            <text x="32" y="300" class="t-hd">Network faults and parallel sessions</text>
+            <text x="32" y="317" class="t-sm">Outages or concurrent agents can stall live work</text>
+            <path d="M352,304 L408,304" stroke="var(--det)" stroke-width="1.6" fill="none" marker-end="url(#oa)"/>
+            <g class="stage-hit" data-node-id="e-fault" tabindex="0">
+              <rect class="box" x="412" y="278" width="328" height="52"/>
+              <line x1="416" y1="304" x2="424" y2="304" stroke="var(--warn)" stroke-width="3"/>
+              <text x="434" y="300" class="t-hd">Non-Blocking Hooks + Offline Local Buffer</text>
+              <text x="434" y="317" class="t-sm">Atomic file queue with background batch upload</text>
+            </g>
+            <path d="M744,304 L812,304" stroke="var(--gate)" stroke-width="1.6" fill="none" marker-end="url(#og)"/>
+            <text x="820" y="300" class="t-hd" style="fill:var(--gate)">Isolated from network faults</text>
+            <text x="820" y="317" class="t-sm">Bounded local storage with automatic replay</text>
+          </svg>
+        </div>
+      </div>
+
+      <!-- TAB 02: Constraints & Principles -->
+      <div class="ov-panel" id="ov-panel-principles" role="tabpanel" aria-labelledby="ov-tab-principles" data-ov-panel="principles">
+        <div class="band-head">
+          <div>
+            <span class="band-eyebrow">Constraints &amp; Guardrails</span>
+            <h2>Work within Enterprise constraints</h2>
+            <p class="band-sub">Hard guardrails for endpoint footprint, data handling, and fault isolation across local and enterprise setups.</p>
+          </div>
+        </div>
+
+        <div class="principles-grid">
+          <div class="prin-row">
+            <span class="prin-num">01</span>
+            <div class="prin-body">
+              <h3><span class="tip" tabindex="0" data-tip="edge">Zero-dependency Node.js ≥18 adapter</span></h3>
+              <p>Written in TypeScript and bundled into one stateless ESM file using built-in <code>node:*</code> modules only — avoiding Python, npm trees, and binary signing for straightforward security audits and <span class="tip" tabindex="0" data-tip="mdm">managed deployment</span>.</p>
+            </div>
+          </div>
+          <div class="prin-row">
+            <span class="prin-num">02</span>
+            <div class="prin-body">
+              <h3>Strip before egress to prevent <span class="tip" tabindex="0" data-tip="second-order">second-order ingestion</span></h3>
+              <p>Source edits, tool outputs, credentials, and non-opted-in prompts are removed on the laptop so downstream databases, classifiers, and LLM tools cannot ingest sensitive data.</p>
+            </div>
+          </div>
+          <div class="prin-row">
+            <span class="prin-num">03</span>
+            <div class="prin-body">
+              <h3><span class="tip" tabindex="0" data-tip="fail-closed">Fail-closed</span> read-time redaction</h3>
+              <p>Every CLI response and dashboard API call passes a final <span class="tip" tabindex="0" data-tip="egress">egress gate</span> that aborts rather than emitting residual secret patterns.</p>
+            </div>
+          </div>
+          <div class="prin-row">
+            <span class="prin-num">04</span>
+            <div class="prin-body">
+              <h3>Central ownership of schema and evolving logic</h3>
+              <p>Vendor telemetry differences stop inside the <span class="tip" tabindex="0" data-tip="acl">translation layer</span>; <span class="tip" tabindex="0" data-tip="enrichment">command classification</span> and new harnesses deploy once on the server.</p>
+            </div>
+          </div>
+          <div class="prin-row">
+            <span class="prin-num">05</span>
+            <div class="prin-body">
+              <h3><span class="tip" tabindex="0" data-tip="fail-open">Fail-open</span> under faults and high concurrency</h3>
+              <p>Hooks never block agent approvals and buffer to an <span class="tip" tabindex="0" data-tip="spool">offline local queue</span>, isolating active sessions from outages and parallel bursts.</p>
+            </div>
+          </div>
+          <div class="prin-row">
+            <span class="prin-num">06</span>
+            <div class="prin-body">
+              <h3>Preserve native signals and historical continuity</h3>
+              <p>Native OTel streams are scrubbed in place to keep <span class="tip" tabindex="0" data-tip="ttft">response latency</span> and retry metrics, while <span class="tip" tabindex="0" data-tip="dual-read">additive fact tables</span> outlive short collector retention.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 03: Analytical Scope (moved above Diagnosis Workflow) -->
+      <div class="ov-panel" id="ov-panel-scope" role="tabpanel" aria-labelledby="ov-tab-scope" data-ov-panel="scope">
+        <div class="band-head">
+          <div>
+            <span class="band-eyebrow">Analytical Scope</span>
+            <h2>Where does my process fail, what costs and what works?</h2>
+            <p class="band-sub">Expand beyond provider and model metrics to workflow and user friction</p>
+          </div>
+        </div>
+
+        <div class="ledger-cols">
+          <div class="ledger-group">
+            <h3>Agent Execution &amp; Code Quality</h3>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--gate)"></i>Verification &amp; Testing</span><span class="ledger-desc">Whether agents verify edits, skip checks, hit flaky suites, or trigger rework.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--det)"></i>Instructions &amp; Rules</span><span class="ledger-desc">Context cost of loaded rules versus error reduction and retention after <span class="tip" tabindex="0" data-tip="compaction">compaction</span>.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--det)"></i>Tooling &amp; <span class="tip" tabindex="0" data-tip="mcp">MCP</span></span><span class="ledger-desc">Failing tools and external tool servers, clustered errors, and blind retry loops.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--model)"></i>Models &amp; Harnesses</span><span class="ledger-desc"><span class="tip" tabindex="0" data-tip="ttft">Response latency</span>, retries, effort tradeoffs, failure patterns, and <span class="tip" tabindex="0" data-tip="probes">drift probes</span>.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--cat-net)"></i>Context &amp; Caching</span><span class="ledger-desc">Prompt cache reuse, sudden <span class="tip" tabindex="0" data-tip="cache-cliff">cache cliffs</span>, unredeemed writes, and duplicate file reads.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--llm)"></i>Multi-Agent Topology</span><span class="ledger-desc">Subagent delegation depth, parallel fan-out, total trace spend, and file collisions.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--gate)"></i>Codebase Health</span><span class="ledger-desc">Structural complexity changes, test maintenance drag, and file churn on edited repos.</span></div>
+          </div>
+          <div class="ledger-group">
+            <h3>Workflow, Cost, Safety &amp; Trust</h3>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--human)"></i>Friction &amp; Handoff</span><span class="ledger-desc">User interrupts, course corrections, abandoned turns, and prompt clarity.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--llm)"></i>Cost &amp; Spend</span><span class="ledger-desc">Token share by workflow, full-trace spend, and cache or service-tier efficiency.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--cat-sec)"></i>Guardrails &amp; Hooks</span><span class="ledger-desc">Hook latency, blocks, and whether pre-commit checks catch real defects.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--cat-net)"></i>Env &amp; Sandbox</span><span class="ledger-desc">Missing local dependencies, sandbox denials, and environment error cascades.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--store)"></i>Telemetry Integrity</span><span class="ledger-desc">Cross-host completeness, <span class="tip" tabindex="0" data-tip="parity">harness signal parity</span>, classifier health, and automated judge yield.</span></div>
+            <div class="ledger-row"><span class="ledger-name"><i class="dot" style="--k:var(--block)"></i>Session Safety</span><span class="ledger-desc">Pre-redacted secret and PII detections (real vs test fixture), sensitive targets, and refusals.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 04: Diagnosis Workflow -->
+      <div class="ov-panel" id="ov-panel-diagnosis" role="tabpanel" aria-labelledby="ov-tab-diagnosis" data-ov-panel="diagnosis">
+        <div class="band-head">
+          <div>
+            <span class="band-eyebrow">Diagnosis Workflow</span>
+            <h2>Pair user and agent analysis</h2>
+            <p class="band-sub">Users zoom out (dashboard) and pair with agents who can zoom in (CLI)</p>
+          </div>
+        </div>
+
+        <div class="svg-stage">
+          <svg viewBox="0 0 1120 296" role="img" aria-label="Four-step diagnosis loop and analysis tiers">
+            <defs>
+              <marker id="wa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--det)"/></marker>
+              <marker id="wg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--gate)"/></marker>
+            </defs>
+
+            <line x1="28" y1="54" x2="1080" y2="54" stroke="var(--line2)" stroke-width="2"/>
+
+            <circle cx="28" cy="54" r="8" fill="var(--det)"/>
+            <text x="16" y="28" class="t-xs" style="fill:var(--det)">1 · CAPTURE</text>
+            <text x="16" y="84" class="t-hd">Session telemetry collected</text>
+            <text x="16" y="102" class="t-sm">Scrubbed and buffered in the background</text>
+
+            <circle cx="310" cy="54" r="8" fill="var(--det)"/>
+            <text x="298" y="28" class="t-xs" style="fill:var(--det)">2 · BASELINE COMPARISON</text>
+            <text x="298" y="84" class="t-hd">Recent 14d vs prior 42d</text>
+            <text x="298" y="102" class="t-sm">Separates active regressions from old totals</text>
+
+            <circle cx="615" cy="54" r="8" fill="var(--model)"/>
+            <text x="603" y="28" class="t-xs" style="fill:var(--model)">3 · DIAGNOSE (UI OR CLI)</text>
+            <text x="603" y="84" class="t-hd">Inspect root cause</text>
+            <text x="603" y="102" class="t-sm">Review sessions, error clusters, or CLI JSON</text>
+
+            <circle cx="920" cy="54" r="10" fill="none" stroke="var(--gate)" stroke-width="3"/>
+            <line x1="932" y1="54" x2="1080" y2="54" stroke="var(--gate)" stroke-width="2" marker-end="url(#wg)"/>
+            <text x="908" y="28" class="t-xs" style="fill:var(--gate)">4 · INTERVENE &amp; VERIFY</text>
+            <text x="908" y="84" class="t-hd">Apply fix and measure</text>
+            <text x="908" y="102" class="t-sm">Update rules, tools, gates, or probes</text>
+
+            <path d="M920,114 L920,140 L28,140 L28,114" fill="none" stroke="var(--dim)" stroke-dasharray="4 4" marker-end="url(#wa)"/>
+            <text x="474" y="134" text-anchor="middle" class="t-xs">Subsequent sessions verify whether the change resolved the trend across sibling repositories</text>
+
+            <text x="16" y="184" class="t-xs">ANALYSIS TIERS · EXECUTION ORDER AND SCOPE</text>
+
+            <g data-tip="tier1">
+              <rect x="16" y="198" width="520" height="32" rx="3" fill="color-mix(in srgb, var(--det) 18%, var(--surface))" stroke="var(--det)"/>
+              <text x="28" y="218" class="t-hd" style="fill:var(--det)">Tier 1 · Deterministic SQL &amp; Code Analysis</text>
+              <text x="16" y="250" class="t-sm">Counts, rates, rework, cache drops, and trend gates</text>
+              <text x="16" y="266" class="t-xs">Default · reproducible · deterministic</text>
+            </g>
+
+            <g data-tip="nlp">
+              <rect x="544" y="198" width="215" height="32" rx="3" fill="color-mix(in srgb, var(--cat-net) 16%, var(--surface))" stroke="var(--cat-net)"/>
+              <text x="556" y="218" class="t-hd" style="fill:var(--cat-net)">Tier 1.5 · Local Clustering</text>
+              <text x="544" y="250" class="t-sm">Groups recurring error text</text>
+              <text x="544" y="266" class="t-xs">Local · pre-redacted signatures</text>
+            </g>
+
+            <g data-tip="decision-model">
+              <rect x="767" y="198" width="188" height="32" rx="3" fill="color-mix(in srgb, var(--model) 16%, var(--surface))" stroke="var(--model)"/>
+              <text x="779" y="218" class="t-hd" style="fill:var(--model)">Tier 2 · Decision Model</text>
+              <text x="767" y="250" class="t-sm">Opt-in prompt classification</text>
+              <text x="767" y="266" class="t-xs">Stores structured labels only</text>
+            </g>
+
+            <g data-tip="tier3">
+              <rect x="963" y="198" width="142" height="32" rx="3" fill="color-mix(in srgb, var(--llm) 16%, var(--surface))" stroke="var(--llm)"/>
+              <text x="975" y="218" class="t-hd" style="fill:var(--llm)">Tier 3 · LLM</text>
+              <text x="963" y="250" class="t-sm">Compact slices only</text>
+              <text x="963" y="266" class="t-xs">Not used for row counts</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- TAB 2: ARCHITECTURE (TABBED SECTIONS MATCHING OVERVIEW)                -->
+  <!-- ====================================================================== -->
+  <div class="tab-pane" id="pane-architecture">
+
+    <header class="arch-hero">
+      <h2 class="arch-title">System Architecture</h2>
+      <p class="hero-lead">
+        One zero-dependency <span class="tip" tabindex="0" data-tip="edge">endpoint runtime</span>, a central <span class="tip" tabindex="0" data-tip="acl">translation layer</span>, and a sanitized <span class="tip" tabindex="0" data-tip="facts">ClickHouse fact store</span>.
+        <span class="line2">Same code and <span class="tip" tabindex="0" data-tip="canonical">canonical schema</span> locally or across an enterprise fleet — switching topology is a config change.</span>
+      </p>
+    </header>
+
+    <section class="ov-tabs-wrap" aria-label="Architecture sections">
+      <div class="ov-tablist" role="tablist" aria-label="Architecture topics">
+        <button type="button" class="ov-tab" role="tab" id="arch-tab-topology" aria-controls="topology" aria-selected="true" data-arch-tab="topology">
+          <span class="ov-tab-num">01</span><span>Deployment</span>
+        </button>
+        <button type="button" class="ov-tab" role="tab" id="arch-tab-flow" aria-controls="flow" aria-selected="false" data-arch-tab="flow">
+          <span class="ov-tab-num">02</span><span>Pipeline</span>
+        </button>
+        <button type="button" class="ov-tab" role="tab" id="arch-tab-policy" aria-controls="policy" aria-selected="false" data-arch-tab="policy">
+          <span class="ov-tab-num">03</span><span>Guardrails</span>
+        </button>
+      </div>
+
+      <!-- TAB 01: DEPLOYMENT (ENTERPRISE SELECTED BY DEFAULT) -->
+      <div class="arch-panel active" id="topology" role="tabpanel" aria-labelledby="arch-tab-topology" data-arch-panel="topology" data-zone="topology" data-q="Enterprise fleet versus local workstation deployment">
+        <div class="band-head">
+          <div>
+            <span class="band-eyebrow">01 · Deployment</span>
+            <h2>One runtime, local or enterprise</h2>
+            <p class="band-sub">Switch between local loopback and a shared central host without changing endpoint code or analytics.</p>
+          </div>
+          <div class="seg" role="group" aria-label="Topology view">
+            <button type="button" class="topo-tab" data-topo="enterprise" aria-pressed="true">Enterprise</button>
+            <button type="button" class="topo-tab" data-topo="local" aria-pressed="false">Local dev</button>
+            <button type="button" class="topo-tab" data-topo="both" aria-pressed="false">Compare both</button>
+          </div>
+        </div>
+
+      <div class="topo-grid">
+        <!-- ENTERPRISE (DEFAULT) -->
+        <div class="topo-board" data-topo-panel="enterprise">
+          <div class="topo-bar">
+            <div class="topo-title"><span class="topo-pill ent">ENTERPRISE</span> Managed Developer Fleet → Corporate Gateway → Central Telemetry Host</div>
+            <div class="topo-legend">
+              <span class="line-key"><i></i>Sync transfer</span>
+              <span class="line-key"><i class="dash"></i>Async / buffered</span>
+            </div>
+          </div>
+          <div class="canvas-wrap" data-canvas="ent">
+            <svg class="conn-svg" aria-hidden="true"></svg>
+            <div class="zones-row cols-3">
+
+              <div class="zone" style="--k:var(--det)">
+                <div class="zone-hd">
+                  <span class="zone-k">01 · Endpoint</span>
+                  <span class="zone-title">Managed Developer Laptop</span>
+                </div>
+                <div class="zone-kids">
+                  <div class="node" style="--k:var(--det)" data-node-id="ent-harnesses">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Coding Agents</span></span>
+                      <span class="node-role">Producers</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Claude Code, Codex, Oh-My-Pi, Antigravity</li>
+                      <li>Zero Python or npm toolchain on laptops</li>
+                    </ul>
+                  </div>
+
+                  <div class="node" style="--k:var(--det)" data-node-id="ent-edge">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Local Edge Scrubber</span></span>
+                      <span class="node-role">relay.mjs</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Stateless TS → Node.js ≥18 file (~122 KB)</li>
+                      <li>Strips raw payloads &amp; secrets pre-egress</li>
+                      <li>Zero external deps · canary self-tested</li>
+                    </ul>
+                  </div>
+
+                  <div class="node" style="--k:var(--gate)" data-node-id="ent-spool">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Offline Local Buffer</span></span>
+                      <span class="node-role">Spool</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Passive hooks exit 0 — never stalls work</li>
+                      <li>Lock-free queue survives VPN drops</li>
+                      <li>50 MB / 24h cap · batched HTTPS replay</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <div class="zone" style="--k:var(--cat-svc)">
+                <div class="zone-hd">
+                  <span class="zone-k">02 · Central Host</span>
+                  <span class="zone-title">Central Telemetry Host</span>
+                </div>
+                <div class="zone-kids">
+                  <div class="node" style="--k:var(--cat-net)" data-node-id="ent-gw">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">TLS Gateway</span></span>
+                      <span class="node-role">Network</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Terminates internal HTTPS / TLS</li>
+                      <li>Honours corporate proxies &amp; custom CAs</li>
+                    </ul>
+                  </div>
+
+                  <div class="node" style="--k:var(--cat-svc)" data-node-id="ent-ingest">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Telemetry Gateway</span></span>
+                      <span class="node-role">gateway.mjs</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Verifies Bearer / mTLS auth per request</li>
+                      <li>Normalizes vendors to Canonical Spec v1</li>
+                      <li>Runs command &amp; exposure classifiers</li>
+                    </ul>
+                  </div>
+
+                  <div class="node" style="--k:var(--gate)" data-node-id="ent-facts">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">SigNoz + ClickHouse</span></span>
+                      <span class="node-role">Fact Store</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Additive tables outlive collector expiry</li>
+                      <li>Backward-compatible views across schema versions</li>
+                      <li>Hourly 3-day sweep prevents silent gaps</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <div class="zone" style="--k:var(--store)">
+                <div class="zone-hd">
+                  <span class="zone-k">03 · Consumers</span>
+                  <span class="zone-title">Consumers &amp; Optional Models</span>
+                </div>
+                <div class="zone-kids">
+                  <div class="node" style="--k:var(--gate)" data-node-id="ent-dash">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Web Dashboard &amp; CLI</span></span>
+                      <span class="node-role">Egress Gate</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>10 web views + agent-friendly JSON CLI</li>
+                      <li>Fail-closed read redaction + strict CSP</li>
+                      <li>Shared metric contracts across UI &amp; CLI</li>
+                    </ul>
+                  </div>
+
+                  <div class="node" style="--k:var(--cat-svc)" data-node-id="ent-model">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Optional Models &amp; LLM</span></span>
+                      <span class="node-role">Opt-In</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Off by default — opt-in prompt policy</li>
+                      <li>Stores structured labels, never raw text</li>
+                      <li>LLM summarizes compact slices only</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+
+        <!-- LOCAL DEV (HIDDEN UNTIL SELECTED) -->
+        <div class="topo-board hidden" data-topo-panel="local">
+          <div class="topo-bar">
+            <div class="topo-title"><span class="topo-pill">LOCAL DEV</span> Single Workstation (Loopback Only · No External Services)</div>
+            <div class="topo-legend">
+              <span class="line-key"><i></i>Loopback transfer</span>
+              <span class="line-key"><i class="dash"></i>Local buffer</span>
+            </div>
+          </div>
+          <div class="canvas-wrap" data-canvas="loc">
+            <svg class="conn-svg" aria-hidden="true"></svg>
+            <div class="zones-row cols-2">
+
+              <div class="zone" style="--k:var(--det)">
+                <div class="zone-hd">
+                  <span class="zone-k">01 · Endpoint</span>
+                  <span class="zone-title">Workstation · Agents &amp; Edge</span>
+                </div>
+                <div class="zone-kids">
+                  <div class="node" style="--k:var(--det)" data-node-id="loc-agents">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Local Coding Agents</span></span>
+                      <span class="node-role">Producers</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Backs up existing agent configs before wiring</li>
+                      <li>Supports all four harnesses out of the box</li>
+                    </ul>
+                  </div>
+
+                  <div class="node" style="--k:var(--det)" data-node-id="loc-edge">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Local Edge Layer</span></span>
+                      <span class="node-role">relay.mjs</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Direct collector or loopback scrubbing proxy</li>
+                      <li>Local buffer absorbs container restarts cleanly</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <div class="zone" style="--k:var(--gate)">
+                <div class="zone-hd">
+                  <span class="zone-k">02 · Local Stack</span>
+                  <span class="zone-title">Workstation · Observability Stack</span>
+                </div>
+                <div class="zone-kids">
+                  <div class="node" style="--k:var(--gate)" data-node-id="loc-signoz">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">SigNoz + ClickHouse</span></span>
+                      <span class="node-role">Fact Store</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Runs on localhost containers with minute sync</li>
+                      <li>Identical fact views, parity rules &amp; rollups</li>
+                    </ul>
+                  </div>
+
+                  <div class="node" style="--k:var(--gate)" data-node-id="loc-ui">
+                    <div class="node-top">
+                      <span class="node-name"><i class="node-dot"></i><span class="node-title">Dashboard &amp; JSON CLI</span></span>
+                      <span class="node-role">Egress Gate</span>
+                    </div>
+                    <ul class="node-bullets">
+                      <li>Same 10-view UI and redacted JSON CLI locally</li>
+                      <li>Moving to an enterprise host is config-only</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      </div>
+      </div>
+
+      <!-- TAB 02: PIPELINE -->
+      <div class="arch-panel" id="flow" role="tabpanel" aria-labelledby="arch-tab-flow" data-arch-panel="flow" data-zone="flow">
+      <div class="band-head">
+        <div>
+          <span class="band-eyebrow">02 · Pipeline</span>
+          <h2>From laptop capture to diagnostic views</h2>
+          <p class="band-sub">Scrubs payloads at the edge, normalizes vendor streams centrally, and redacts every read before egress.</p>
+        </div>
+      </div>
+
+      <div class="svg-stage">
+        <svg viewBox="0 0 1180 436" role="img" aria-label="Agent Introspection end-to-end run flow">
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--dim)"/></marker>
+            <marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--gate)"/></marker>
+          </defs>
+          <text x="10" y="20" class="t-xs">TRIGGER</text>
+          <text x="190" y="20" class="t-xs" style="fill:var(--cat-edge)">ENDPOINT (LAPTOP)</text>
+          <text x="340" y="20" class="t-xs" style="fill:var(--cat-svc)">SERVER OR LOCAL HOST</text>
+          <text x="1168" y="20" text-anchor="end" class="t-mono" style="fill:var(--dim)">(hover stage for detail)</text>
+          <line x1="316" y1="26" x2="316" y2="274" stroke="var(--line)" stroke-dasharray="4 4"/>
+
+          <line x1="10" y1="50" x2="120" y2="50" stroke="var(--line)"/>
+          <text x="10" y="44" class="t-hd">Agent hooks</text>
+          <text x="10" y="65" class="t-sm">tool · prompt · stop</text>
+          <path d="M122,50 C150,50 150,120 175,120" fill="none" stroke="var(--dim)" marker-end="url(#ar)"/>
+
+          <line x1="10" y1="100" x2="120" y2="100" stroke="var(--line)"/>
+          <text x="10" y="94" class="t-hd">Native OTLP</text>
+          <text x="10" y="115" class="t-sm">logs · traces · metrics</text>
+          <path d="M122,100 C150,100 150,120 175,120" fill="none" stroke="var(--dim)" marker-end="url(#ar)"/>
+
+          <line x1="10" y1="150" x2="120" y2="150" stroke="var(--line)"/>
+          <text x="10" y="144" class="t-hd">Scheduled sync</text>
+          <text x="10" y="165" class="t-sm">minute + recovery sync</text>
+          <path d="M122,150 C150,150 150,120 175,120" fill="none" stroke="var(--dim)" marker-end="url(#ar)"/>
+
+          <line x1="10" y1="200" x2="120" y2="200" stroke="var(--line)"/>
+          <text x="10" y="194" class="t-hd">CLI command</text>
+          <text x="10" y="215" class="t-sm">diagnose · health check</text>
+          <path d="M122,200 C150,200 150,120 175,120" fill="none" stroke="var(--dim)" marker-end="url(#ar)"/>
+
+          <line x1="10" y1="250" x2="120" y2="250" stroke="var(--line)"/>
+          <text x="10" y="244" class="t-hd">Dashboard UI</text>
+          <text x="10" y="265" class="t-sm">web views &amp; drill-down</text>
+          <path d="M122,250 C150,250 150,120 175,120" fill="none" stroke="var(--dim)" marker-end="url(#ar)"/>
+
+          <line x1="180" y1="120" x2="1165" y2="120" stroke="var(--line)" stroke-width="2"/>
+
+          <g class="stage-hit" data-node-id="stage-1" tabindex="0" aria-label="Stage 1: Local edge scrub and buffer">
+            <rect class="box" x="178" y="72" width="132" height="110"/>
+            <circle cx="200" cy="120" r="7" fill="var(--det)"/>
+            <text x="190" y="96" class="t-hd">1 · Edge scrub</text>
+            <text x="190" y="144" class="t-sm">single-file scrubber</text>
+            <text x="190" y="159" class="t-sm">offline local buffer</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-2" tabindex="0" aria-label="Stage 2: Telemetry gateway and translation">
+            <rect class="box" x="328" y="72" width="142" height="110"/>
+            <circle cx="350" cy="120" r="7" fill="var(--det)"/>
+            <text x="340" y="96" class="t-hd">2 · Gateway</text>
+            <text x="340" y="144" class="t-sm">auth &amp; translation</text>
+            <text x="340" y="159" class="t-sm">shared event schema</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-3" tabindex="0" aria-label="Stage 3: SigNoz and ClickHouse fact store">
+            <rect class="box" x="478" y="72" width="142" height="110"/>
+            <circle cx="500" cy="120" r="7" fill="var(--gate)"/>
+            <text x="490" y="96" class="t-hd">3 · Fact store</text>
+            <text x="490" y="144" class="t-sm">SigNoz → ClickHouse</text>
+            <text x="490" y="159" class="t-sm">long-term + parity</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-4" tabindex="0" aria-label="Stage 4: Decision model">
+            <rect class="box" x="628" y="72" width="142" height="110"/>
+            <circle cx="650" cy="120" r="7" fill="var(--model)"/>
+            <text x="640" y="96" class="t-hd">4 · Decision model</text>
+            <text x="640" y="144" class="t-sm">◇ opt-in classifier</text>
+            <text x="640" y="159" class="t-sm">stores labels only</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-5" tabindex="0" aria-label="Stage 5: Diagnostics and probes">
+            <rect class="box" x="778" y="72" width="142" height="110"/>
+            <circle cx="800" cy="120" r="7" fill="var(--det)"/>
+            <text x="790" y="96" class="t-hd">5 · Diagnostics</text>
+            <text x="790" y="144" class="t-sm">baselines · clusters</text>
+            <text x="790" y="159" class="t-sm">probes · ◇ LLM slice</text>
+          </g>
+
+          <g class="stage-hit" data-node-id="stage-6" tabindex="0" aria-label="Stage 6: Dashboard and CLI">
+            <rect class="box" x="928" y="72" width="130" height="110"/>
+            <circle cx="950" cy="120" r="9" fill="none" stroke="var(--gate)" stroke-width="3"/>
+            <text x="940" y="96" class="t-hd">6 · UI &amp; CLI</text>
+            <text x="940" y="144" class="t-sm">10 views · JSON CLI</text>
+            <text x="940" y="159" class="t-sm">redacted on read</text>
+          </g>
+
+          <line x1="960" y1="120" x2="1165" y2="120" stroke="var(--gate)" stroke-width="2" marker-end="url(#arg)"/>
+          <text x="1062" y="111" class="t-xs">JSON · Web UI</text>
+
+          <path d="M332,184 L332,248" stroke="var(--det)" stroke-dasharray="4 3" fill="none"/>
+          <text x="342" y="218" class="t-sm" style="fill:var(--det)">◇ direct collector mode:</text>
+          <text x="342" y="233" class="t-sm" style="fill:var(--det)">central scrub + drift alert</text>
+
+          <rect x="180" y="286" width="985" height="52" rx="4" fill="var(--surface2)" stroke="var(--line2)"/>
+          <text x="196" y="307" class="t-hd">Persisted state · Endpoint offline buffer + Sanitized ClickHouse fact store</text>
+          <text x="196" y="326" class="t-sm">local ring buffer · canonical events · historical spans/logs/hooks · prompt labels · probes · daily rollups</text>
+
+          <path d="M200,184 L200,284" stroke="var(--store)" fill="none" marker-end="url(#ar)"/>
+          <text x="208" y="250" class="t-xs">offline buffer</text>
+          <path d="M500,184 L500,284" stroke="var(--store)" fill="none" marker-end="url(#ar)"/>
+          <text x="508" y="250" class="t-xs">facts &amp; rollups</text>
+          <path d="M650,184 L650,284" stroke="var(--store)" fill="none" marker-end="url(#ar)"/>
+          <text x="658" y="250" class="t-xs">labels (opt-in)</text>
+          <path d="M800,284 L800,186" stroke="var(--store)" fill="none" marker-end="url(#ar)"/>
+          <text x="808" y="250" class="t-xs">read rollups</text>
+          <path d="M950,284 L950,186" stroke="var(--store)" fill="none" marker-end="url(#ar)"/>
+          <text x="958" y="250" class="t-xs">read views</text>
+
+          <path d="M800,338 L800,382" stroke="var(--human)" fill="none" marker-start="url(#ar)"/>
+          <text x="740" y="400" class="t-hd" style="fill:var(--human)">Engineers &amp; Security</text>
+          <text x="740" y="418" class="t-sm">inspect dashboard &amp; CLI · audit single edge file · govern opt-in prompt policy</text>
+        </svg>
+      </div>
+      </div>
+
+      <!-- TAB 03: GUARDRAILS -->
+      <div class="arch-panel" id="policy" role="tabpanel" aria-labelledby="arch-tab-policy" data-arch-panel="policy" data-zone="policy">
+      <div class="band-head">
+        <div>
+          <span class="band-eyebrow">03 · Guardrails</span>
+          <h2>Normalizing agent gaps and security controls</h2>
+          <p class="band-sub">How unstandardized agent telemetry and enterprise constraints are handled at each stage of the pipeline.</p>
+        </div>
+      </div>
+
+      <div class="matrix-stack">
+        <div>
+          <h3 class="matrix-group-title">Enterprise Security, Audit &amp; Operational Readiness</h3>
+          <div class="matrix-wrap">
+            <table class="umx">
+              <colgroup><col style="width:18%"><col style="width:27%"><col style="width:29%"><col style="width:26%"></colgroup>
+              <thead>
+                <tr>
+                  <th>Control</th>
+                  <th>Adoption Barrier</th>
+                  <th>Architectural Offset</th>
+                  <th>Enforced At</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="data-row" tabindex="0" data-node-id="e-audit">
+                  <td><div class="row-title">Security Auditability</div><div class="node-meta">Node.js ≥18 · single-file TS</div></td>
+                  <td>Security teams block Python runtimes, npm dependency trees, and unsigned native binaries on laptops.</td>
+                  <td><span class="req-mark tip" tabindex="0" data-tip="edge"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6,1 L10,2.7 V6.2 C10,8.6 8.2,10.2 6,11 C3.8,10.2 2,8.6 2,6.2 V2.7 Z"/></svg>zero-dep</span> Written in TypeScript, bundled into one stateless Node.js ≥18 ESM file using built-in <code>node:*</code> imports only + SHA-256.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Edge</span><span class="stage-tag">Gateway</span></div>
+                    <div class="meter-note">stateless single-file TS→ESM · Node ≥18</div>
+                  </td>
+                </tr>
+
+                <tr class="data-row" tabindex="0" data-node-id="e-privacy">
+                  <td><div class="row-title">Zero-Secret Egress</div><div class="node-meta">3-layer protection</div></td>
+                  <td>Source code, tool output, and credentials must not cross the network or leak on read.</td>
+                  <td><span class="req-mark tip" tabindex="0" data-tip="fail-closed"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6,1 L10,2.7 V6.2 C10,8.6 8.2,10.2 6,11 C3.8,10.2 2,8.6 2,6.2 V2.7 Z"/></svg>fail-closed</span> Local proxy → Central auth &amp; scrub → Read-time redaction gates.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Edge</span><span class="stage-tag">Net</span><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span><span class="stage-tag">Egress</span></div>
+                    <div class="meter-note">enforced end-to-end · fail-closed</div>
+                  </td>
+                </tr>
+
+                <tr class="data-row" tabindex="0" data-node-id="e-fault">
+                  <td><div class="row-title">Fault &amp; Scale Safety</div><div class="node-meta">offline · parallel sessions</div></td>
+                  <td>VPN drops or parallel agent sessions must never stall active developer work.</td>
+                  <td><span class="req-mark tip" tabindex="0" data-tip="fail-open"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6,1 L10,2.7 V6.2 C10,8.6 8.2,10.2 6,11 C3.8,10.2 2,8.6 2,6.2 V2.7 Z"/></svg>fail-open</span> Non-blocking hooks + lock-free local buffer + background batch upload.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Edge</span><span class="stage-tag">Net</span><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span></div>
+                    <div class="meter-note">offline buffer + 3-day write recovery</div>
+                  </td>
+                </tr>
+
+                <tr class="data-row" tabindex="0" data-node-id="e-change">
+                  <td><div class="row-title">Centralized Evolution</div><div class="node-meta">low-churn rollout</div></td>
+                  <td>Shipping classifier updates across a fleet of laptops causes version skew.</td>
+                  <td><span class="req-mark tip" tabindex="0" data-tip="enrichment"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6,1 L10,2.7 V6.2 C10,8.6 8.2,10.2 6,11 C3.8,10.2 2,8.6 2,6.2 V2.7 Z"/></svg>server-side</span> Command parsing, verification tagging, and exposure rules deploy centrally.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span><span class="stage-tag">Egress</span></div>
+                    <div class="meter-note">server-side deploy · zero laptop churn</div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="matrix-group-title">Unstandardized Native Harness Telemetry</h3>
+          <div class="matrix-wrap">
+            <table class="umx">
+              <colgroup><col style="width:18%"><col style="width:27%"><col style="width:29%"><col style="width:26%"></colgroup>
+              <thead>
+                <tr>
+                  <th>Harness</th>
+                  <th>Native Telemetry Gap</th>
+                  <th>Architectural Offset</th>
+                  <th>Enforced At</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="data-row" tabindex="0" data-node-id="h-codex">
+                  <td><div class="row-title">Codex</div><div class="node-meta">native OTLP only</div></td>
+                  <td>Sends raw tool arguments, outputs, and prompts with no hook layer to scrub locally.</td>
+                  <td><span class="tip" tabindex="0" data-tip="proxy">Local proxy</span> strips raw payloads before transit; central layer correlates durations.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Edge</span><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span><span class="stage-tag">Egress</span></div>
+                    <div class="meter-note">native OTLP kept · scrubbed on laptop</div>
+                  </td>
+                </tr>
+
+                <tr class="data-row" tabindex="0" data-node-id="h-claude">
+                  <td><div class="row-title">Claude Code</div><div class="node-meta">hooks + native OTLP</div></td>
+                  <td>Native OTel omits argument hashes; hooks lack per-call latency and retry counts.</td>
+                  <td>Combines passive hooks with scrubbed OTel; central layer merges retries and failures.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Edge</span><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span><span class="stage-tag">Egress</span></div>
+                    <div class="meter-note">passive hooks + scrubbed OTLP merged</div>
+                  </td>
+                </tr>
+
+                <tr class="data-row" tabindex="0" data-node-id="h-omp">
+                  <td><div class="row-title">Oh-My-Pi</div><div class="node-meta">TS extension + OTLP</div></td>
+                  <td>Exposes an in-process TypeScript extension API alongside native OTel rather than shell hooks alone.</td>
+                  <td>Imports the edge scrubber <span class="tip" tabindex="0" data-tip="in-process">in-process</span> (zero subprocess fork) while routing OTel through the loopback proxy.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Edge</span><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span><span class="stage-tag">Egress</span></div>
+                    <div class="meter-note">in-process extension + scrubbed OTLP</div>
+                  </td>
+                </tr>
+
+                <tr class="data-row" tabindex="0" data-node-id="h-agy">
+                  <td><div class="row-title">Antigravity CLI</div><div class="node-meta">v1.5.x · no native OTLP</div></td>
+                  <td>Does not ship a native OpenTelemetry exporter in v1.5.x; session data lives across hooks, local transcripts, and SQLite.</td>
+                  <td>Relay captures hooks, parses local transcripts, and reads SQLite subagent links via built-in <code>node:sqlite</code>.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Edge</span><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span><span class="stage-tag">Egress</span></div>
+                    <div class="meter-note">hooks + local transcript &amp; SQLite capture</div>
+                  </td>
+                </tr>
+
+                <tr class="data-row" tabindex="0" data-node-id="h-future">
+                  <td><div class="row-title">Future Harnesses</div><div class="node-meta">Cursor · OpenCode · etc.</div></td>
+                  <td>Every new coding agent ships its own telemetry format; tight coupling forces SQL, endpoint, and UI rewrites.</td>
+                  <td>Add one gateway normalizer and capability profile; ClickHouse views and UI stay unchanged.</td>
+                  <td>
+                    <div class="stage-tags"><span class="stage-tag">Gateway</span><span class="stage-tag">Store</span><span class="stage-tag">Egress</span></div>
+                    <div class="meter-note">1 server adapter · 0 laptop or SQL churn</div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    </section>
+  </div>
+</main>
+
+<!-- Floating hover/focus explainer overlay -->
+<div class="tip-pop" id="tip-pop" role="tooltip" aria-hidden="true">
+  <div class="tip-pop-title" id="tip-title"></div>
+  <p class="tip-pop-body" id="tip-body"></p>
+  <p class="tip-pop-impl" id="tip-impl"></p>
+</div>
+
+<!-- Unified hover detail overlay -->
+<div class="row-pop" id="row-pop" role="tooltip" aria-hidden="true">
+  <div class="row-pop-head">
+    <h4 class="row-pop-title" id="row-pop-title"></h4>
+    <div class="row-pop-meta">
+      <span class="row-pop-crumb" id="row-pop-crumb"></span>
+      <button type="button" class="row-pop-close" id="row-pop-close" aria-label="Close detail">×</button>
+    </div>
+  </div>
+  <div class="row-pop-svg" id="row-pop-svg" style="display:none"></div>
+  <div class="row-pop-grid" id="row-pop-grid"></div>
+  <div class="row-pop-chips" id="row-pop-chips"></div>
+</div>
+
+<script>
+(() => {
+  /* ==================== HOVER EXPLAINER GLOSSARY (CONCEPT + IMPLEMENTATION) ==================== */
+  const TIPS = {
+    otlp: {
+      title: 'OTLP Telemetry (OpenTelemetry Protocol)',
+      body: 'Standard wire protocol used by tools to export structured logs, distributed traces, and metrics over HTTP (JSON or binary Protobuf).',
+      impl: 'Implemented via telemetry/protocol/otlp-proto.ts and telemetry/gateway/server.ts (/v1/logs, /v1/traces, /v1/metrics).'
+    },
+    hooks: {
+      title: 'Agent Hook Events',
+      body: 'Lifecycle callbacks fired by coding agents before/after tool calls, on prompt submission, or when a turn stops—capturing context missing from native OTel.',
+      impl: 'Handled passively (always exit 0) by relay.mjs hook <harness> <event> in telemetry/relay/capture/.'
+    },
+    facts: {
+      title: 'Sanitized ClickHouse Fact Store',
+      body: 'A persistent analytical database holding structured, cleaned session facts—never raw source code, tool output, or secrets—so long-term trends outlive short collector retention.',
+      impl: 'ClickHouse introspection.* ReplacingMergeTree tables synced every minute with hourly 3-day sweeps.'
+    },
+    signoz: {
+      title: 'SigNoz Observability Bus',
+      body: 'Self-hosted OpenTelemetry collector and backend that receives normalized OTLP streams and writes raw collector tables before ClickHouse materializes facts.',
+      impl: 'Telemetry Gateway forwards clean Canonical Spec v1 OTLP to SigNoz Collector on loopback.'
+    },
+    harnesses: {
+      title: 'Coding Agent Harnesses',
+      body: 'CLI and IDE coding assistants (such as Claude Code, Codex, Oh-My-Pi, and Antigravity) that each emit different native telemetry schemas and hook formats.',
+      impl: 'Configured via idempotent setup/edge install with automatic timestamped config backups.'
+    },
+    edge: {
+      title: 'Zero-Dependency Node.js ≥18 Relay (relay.mjs)',
+      body: 'Authored in strict TypeScript and compiled into one stateless ESM file targeting Node.js ≥18 (already present on developer laptops)—using strictly built-in node:* modules (including node:sqlite on Node ≥22.5) with no Python, npm tree, or native binary signing.',
+      impl: '~122 KB bundle (+ SHA-256 + source SHA stamp) verified on every build by AST import scanning (telemetry/build.ts).'
+    },
+    proxy: {
+      title: 'Local Loopback Scrubbing Proxy',
+      body: 'A localhost-only listener that intercepts native OTLP streams (JSON or binary Protobuf) on the developer laptop, hashes arguments, and strips raw payloads before transit.',
+      impl: 'relay.mjs proxy binds strictly to 127.0.0.1 with fail_closed = true and a synthetic canary in relay doctor.'
+    },
+    acl: {
+      title: 'Central Translation Layer (Anti-Corruption Layer)',
+      body: 'A boundary service that absorbs incompatible vendor telemetry formats and converts them into one owner-controlled schema so vendor updates never break downstream SQL.',
+      impl: 'gateway.mjs runs golden-tested per-harness normalizers (telemetry/gateway/normalizers/) and logs driftWarnings.'
+    },
+    canonical: {
+      title: 'Canonical Event Schema (v1)',
+      body: 'One stable, vendor-independent 8-event contract (turn, llm_call, tool_call, tool_result, approval, compaction, subagent, safety_event) targeted by all views and analytics.',
+      impl: 'Defined in telemetry/protocol/canonical.ts and stored in introspection.canonical_events.'
+    },
+    mdm: {
+      title: 'Managed Enterprise Deployment (MDM)',
+      body: 'Deploying one static file plus checksum via standard IT tools (Jamf, Intune, Homebrew, or artifact registry) without local build tools or OS code-signing hurdles.',
+      impl: 'Paired with a single per-host relay.toml and mode-0600 auth token loaded via auth_token_command.'
+    },
+    'second-order': {
+      title: 'Preventing Second-Order Ingestion',
+      body: 'Raw secrets or code leaked into telemetry get re-ingested downstream by databases, dashboards, classifiers, and LLM tools. Stripping at the endpoint eliminates that risk at the source.',
+      impl: 'telemetry/protocol/otlp-scrub.ts drops raw arguments, outputs, file contents, and opt-out prompts pre-egress.'
+    },
+    'fail-closed': {
+      title: 'Fail-Closed Security Gate',
+      body: 'When a payload cannot be parsed or a secret pattern survives redaction, the gate drops or aborts the payload rather than allowing unredacted data through.',
+      impl: 'Enforced at the edge proxy (fail_closed = true) and on CLI/Dashboard read egress (egress.py, egress-redact.ts).'
+    },
+    'fail-open': {
+      title: 'Fail-Open Agent Isolation',
+      body: 'Telemetry failures, VPN drops, or server outages must never block or slow down active coding sessions; hooks always succeed passively and buffer locally.',
+      impl: 'relay.mjs hook exits 0 with passive stdout and writes atomically to disk before spawning a detached flusher.'
+    },
+    egress: {
+      title: 'Read-Time Egress Redaction Gate',
+      body: 'A final check on every JSON CLI print and dashboard HTTP response that scrubs and verifies no residual credential patterns appear in output.',
+      impl: 'Shared regex suite across telemetry/protocol/redact.ts, egress-redact.ts (HTTP 500 on leak), and foundation/egress.py (exit 70).'
+    },
+    enrichment: {
+      title: 'Server-Side Classification & Enrichment',
+      body: 'Deriving command structure, verification intent, gate bypasses, and exposure tiers centrally so rule improvements ship in one server release without touching developer laptops.',
+      impl: 'telemetry/protocol/command-shape.ts and telemetry/gateway/enrich.ts run centrally before SigNoz ingestion.'
+    },
+    spool: {
+      title: 'Lock-Free Offline Local Buffer',
+      body: 'Each event writes to its own temp file and renames atomically into a bounded local disk queue, avoiding lock contention across parallel agent sessions.',
+      impl: '~/.local/state/introspection-edge/spool/ (50 MB / 24h ring buffer); single-flight detached gzip flusher.'
+    },
+    ttft: {
+      title: 'Time to First Token (TTFT) & Native Signals',
+      body: 'Per-API-call latency, silent HTTP retries, service tier, and sandbox outcomes exist only in native OTel streams—not in hooks or transcripts—so we scrub them rather than drop them.',
+      impl: 'Preserved through relay.mjs proxy and correlated in telemetry/gateway/normalizers/.'
+    },
+    'dual-read': {
+      title: 'Additive Storage & Backward-Compatible Views',
+      body: 'Canonical event tables sit alongside raw signal tables without dropping prior history, and SQL views query across schema versions cleanly.',
+      impl: 'ClickHouse ReplacingMergeTree tables + version-tolerant views in facts/sql/003_views.sql.'
+    },
+    'trend-gate': {
+      title: '14-Day vs 42-Day Longitudinal Trend Gate',
+      body: 'Compares recent 14-day rates against the prior 42-day baseline to separate live regressions from issues that were already solved months ago.',
+      impl: 'Deterministic rolling window gate computed across daily_anchor_rollups.'
+    },
+    cohort: {
+      title: 'Canonical Repository Cohort',
+      body: 'Groups telemetry by normalized repository and activity class (interactive engineering repo vs automated, scratch, or eval traffic) so comparisons stay fair.',
+      impl: 'Computed via project_buckets.py and bucket_class filters in dashboard and CLI.'
+    },
+    tier1: {
+      title: 'Tier 1 · Deterministic SQL & Code Analysis',
+      body: 'All counts, rates, rework windows, cache metrics, and trend classifications are computed deterministically—reproducible and independent of LLM variability.',
+      impl: 'ClickHouse Facts v2 views, daily rollups, and Python/AST extractors.'
+    },
+    nlp: {
+      title: 'Tier 1.5 · Local Error Clustering',
+      body: 'Fast local text similarity groups recurring tool failure messages into clusters after stripping credentials, URIs, and home paths—no external model needed.',
+      impl: 'Deterministic TF-IDF and MinHash clustering in src/agent_introspection/error_clustering.py.'
+    },
+    'decision-model': {
+      title: 'Tier 2 · Opt-In Bounded Decision Model',
+      body: 'An optional small classification model that labels opted-in user prompts into fixed categories (task type, correction kind, friction target) without storing raw prompt text.',
+      impl: 'Pinned versioned classifier in classify.py writing structured enums to introspection.prompt_labels.'
+    },
+    tier3: {
+      title: 'Tier 3 · On-Demand LLM Synthesis',
+      body: 'Reasoning LLMs run only on compact, pre-aggregated diagnostic slices to explain root causes and propose concrete fixes—never to count rows or scan raw telemetry.',
+      impl: 'Consumes structured JSON output from agent-introspection diagnose.'
+    },
+    diagnosis: {
+      title: 'Theme Analysis & Diagnostics',
+      body: 'Structured investigation across 13 operational themes combining deterministic baselines, local error clusters, synthetic probes, and optional prompt labels.',
+      impl: 'Available interactively in the 10-view dashboard and programmatically via agent-introspection diagnose.'
+    },
+    compaction: {
+      title: 'Context Compaction',
+      body: 'When a coding agent summarizes or trims a long session to stay inside the model context window—often causing it to forget earlier rules or re-read files.',
+      impl: 'Tracked via compaction events joined against subsequent rule violations and duplicate file reads.'
+    },
+    mcp: {
+      title: 'Model Context Protocol (MCP)',
+      body: 'Standard interface allowing coding agents to call external tool servers (databases, APIs, issue trackers).',
+      impl: 'Tracks per-server call volume, connection failures, latency, and clustered error signatures.'
+    },
+    probes: {
+      title: 'Synthetic Drift Probes',
+      body: 'Controlled, repeatable benchmark tasks run periodically against models and harnesses to detect silent quality or latency drift independent of changing user repos.',
+      impl: 'Stored in introspection.probe_runs via agent-introspection probe.'
+    },
+    'cache-cliff': {
+      title: 'Prompt Cache Cliff',
+      body: 'A sudden drop in cached prompt reuse mid-session—typically caused by changing tool lists, injected rules, compaction, or idle gaps exceeding cache TTL.',
+      impl: 'Matched deterministically against preceding session events in ClickHouse views.'
+    },
+    parity: {
+      title: 'Cross-Harness Signal Parity',
+      body: 'Tracks which telemetry capabilities each agent supports and hides unsupported signals so cross-harness charts never compare missing data against zero.',
+      impl: 'Declared in signal_support.toml and enforced by dashboard/src/harness-scope.ts.'
+    },
+    'in-process': {
+      title: 'Direct In-Process Import',
+      body: 'Instead of spawning a new OS subprocess on every tool hook, the extension imports the edge scrubber module directly in memory.',
+      impl: 'Oh-My-Pi activity.ts imports relay.mjs directly as an ESM module.'
+    }
+  };
+
+  /* ==================== FLOATING HOVER / FOCUS TOOLTIP ENGINE ==================== */
+  const tipPop = document.getElementById('tip-pop');
+  const tipTitle = document.getElementById('tip-title');
+  const tipBody = document.getElementById('tip-body');
+  const tipImpl = document.getElementById('tip-impl');
+  let tipHideTimer = null;
+
+  const rowPop = document.getElementById('row-pop');
+  const rowPopTitle = document.getElementById('row-pop-title');
+  const rowPopCrumb = document.getElementById('row-pop-crumb');
+  const rowPopSvg = document.getElementById('row-pop-svg');
+  const rowPopGrid = document.getElementById('row-pop-grid');
+  const rowPopChips = document.getElementById('row-pop-chips');
+  const rowPopClose = document.getElementById('row-pop-close');
+  let rowHideTimer = null;
+  let rowPopPinned = false;
+
+  function hideRowPop(immediate) {
+    if (rowPopPinned && !immediate) return;
+    clearTimeout(rowHideTimer);
+    const close = () => {
+      rowPopPinned = false;
+      rowPop.classList.remove('show', 'pinned');
+      rowPop.setAttribute('aria-hidden', 'true');
+    };
+    if (immediate) close();
+    else rowHideTimer = setTimeout(close, 60);
+  }
+
+  function showRowPop(anchorEl, pinned) {
+    const rec = RECORDS[anchorEl.dataset.nodeId];
+    if (!rec) return;
+    clearTimeout(rowHideTimer);
+    hideTip();
+    rowPopPinned = Boolean(pinned);
+    rowPop.classList.toggle('pinned', rowPopPinned);
+    rowPopTitle.textContent = rec.title;
+    rowPopCrumb.textContent = rec.crumb.replace(/^Matrix\s*›\s*/, '');
+    if (rec.miniSvg) {
+      rowPopSvg.innerHTML = rec.miniSvg;
+      rowPopSvg.style.display = 'block';
+    } else {
+      rowPopSvg.innerHTML = '';
+      rowPopSvg.style.display = 'none';
+    }
+    rowPopGrid.innerHTML =
+      `<p class="row-pop-item prob"><strong>Problem</strong>${rec.problem[0]}</p>` +
+      `<p class="row-pop-item"><strong>Choice</strong>${rec.choice[0]}</p>` +
+      `<p class="row-pop-item pay"><strong>Outcome</strong>${rec.payoff[0]}</p>`;
+    rowPopChips.innerHTML = (rec.chips || []).map((c) => `<code>${c}</code>`).join('');
+    rowPopChips.style.display = (rec.chips && rec.chips.length) ? 'flex' : 'none';
+    rowPop.classList.add('show');
+    rowPop.setAttribute('aria-hidden', 'false');
+
+    const r = anchorEl.getBoundingClientRect();
+    const pw = rowPop.offsetWidth || 480;
+    const ph = rowPop.offsetHeight || 200;
+    let left = r.left + r.width * 0.5 - pw * 0.5;
+    left = Math.max(12, Math.min(left, window.innerWidth - pw - 12));
+    let top = r.bottom + 10;
+    if (top + ph > window.innerHeight - 12) {
+      top = Math.max(12, r.top - ph - 10);
+    }
+    rowPop.style.left = `${Math.round(left)}px`;
+    rowPop.style.top = `${Math.round(top)}px`;
+  }
+
+  rowPopClose.addEventListener('click', () => {
+    hideRowPop(true);
+    clearSpotlight();
+  });
+
+  function showTip(el) {
+    const key = el.dataset.tip;
+    const data = TIPS[key];
+    if (!data) return;
+    clearTimeout(tipHideTimer);
+    hideRowPop(true);
+    tipTitle.textContent = data.title;
+    tipBody.textContent = data.body;
+    tipImpl.textContent = data.impl;
+    tipPop.classList.add('show');
+    tipPop.setAttribute('aria-hidden', 'false');
+
+    const r = el.getBoundingClientRect();
+    const pw = tipPop.offsetWidth || 320;
+    const ph = tipPop.offsetHeight || 110;
+    let left = r.left + r.width / 2 - pw / 2;
+    left = Math.max(12, Math.min(left, window.innerWidth - pw - 12));
+    let top = r.bottom + 10;
+    if (top + ph > window.innerHeight - 12) {
+      top = Math.max(12, r.top - ph - 10);
+    }
+    tipPop.style.left = `${Math.round(left)}px`;
+    tipPop.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideTip() {
+    tipHideTimer = setTimeout(() => {
+      tipPop.classList.remove('show');
+      tipPop.setAttribute('aria-hidden', 'true');
+    }, 60);
+  }
+
+  document.querySelectorAll('[data-tip]').forEach((el) => {
+    el.addEventListener('mouseenter', () => showTip(el));
+    el.addEventListener('mouseleave', () => {
+      hideTip();
+      const row = el.closest('tr.data-row');
+      if (row && row.matches(':hover')) showRowPop(row);
+    });
+    el.addEventListener('focus', () => showTip(el));
+    el.addEventListener('blur', hideTip);
+  });
+
+  window.addEventListener('scroll', () => hideRowPop(true), { passive: true });
+
+  /* ==================== CANONICAL COMPONENT RECORDS (INSPECTOR) ==================== */
+  const RECORDS = {
+    'ent-harnesses': {
+      crumb: 'Enterprise › Developer Laptop', title: 'Coding Agents (Heterogeneous Producers)', container: 'ent-laptop',
+      problem: ['Each coding agent ships a different telemetry model: Codex emits raw OTLP protobuf with no hooks; Claude Code and Oh-My-Pi split signals across hooks/extensions and OTel; Antigravity CLI (v1.5.x) has no native OTLP exporter yet and writes hooks, transcripts, and SQLite locally.'],
+      choice: ['Preserve native OTLP where it supplies irreplaceable metrics (time to first token, retries, sandbox outcomes) while routing every agent through one unified local edge layer.'],
+      payoff: ['Zero Python, package managers, or build tools on managed laptops; consistent rollout across macOS, Linux, and Windows.'],
+      chips: ['Claude Code', 'Codex', 'Oh-My-Pi', 'Antigravity CLI v1.5.x']
+    },
+    'ent-edge': {
+      crumb: 'Enterprise › Developer Laptop', title: 'Local Relay Scrubber (relay.mjs)', container: 'ent-laptop',
+      problem: ['Security teams struggle to audit sprawling Python venvs or transitive npm dependency trees, while raw native OTLP payloads (especially Codex) carry source edits, tool stdout, and inline credentials.'],
+      choice: ['Ship one pre-bundled ~122 KB stateless ESM file targeting Node.js ≥18 using strictly built-in node:* modules (CI-verified zero external imports) plus a loopback-only OTLP JSON/protobuf scrubber running fail-closed.'],
+      payoff: ['Auditable as one readable file + SHA-256 checksum, deployable via Jamf, Intune, or Homebrew, and self-verified by a synthetic secret canary check.'],
+      chips: ['telemetry/relay/cli.ts', 'telemetry/relay/proxy.ts', 'telemetry/protocol/otlp-scrub.ts', 'telemetry/build.ts']
+    },
+    'ent-spool': {
+      crumb: 'Enterprise › Developer Laptop', title: 'Offline Local Buffer & Background Flusher', container: 'ent-laptop',
+      problem: ['Offline travel, corporate VPN drops, collector restarts, or 10+ concurrent agent sessions firing hooks simultaneously must never stall developer work or corrupt shared state.'],
+      choice: ['Passive hooks exit 0 immediately after writing immutable temp-file + atomic rename events into a bounded 50 MB / 24h ring buffer; a detached single-flight flusher sends gzipped batches with 60s stale-lock recovery.'],
+      payoff: ['Zero lock contention across parallel sessions and offline buffering for both hooks and native OTLP streams.'],
+      chips: ['telemetry/relay/spool.ts', 'atomic renameSync', '50 MB / 24h cap']
+    },
+    'ent-gw': {
+      crumb: 'Enterprise › Central Host', title: 'Corporate TLS Gateway / Reverse Proxy', container: 'ent-central',
+      problem: ['Raw unauthenticated OTLP collectors allow any host on the network to write telemetry and clash with corporate TLS inspection or outbound proxy policies.'],
+      choice: ['Keep the Telemetry Gateway bound to loopback behind an enterprise reverse proxy or private mesh HTTPS gateway; the relay runtime respects HTTPS_PROXY, NO_PROXY, and NODE_EXTRA_CA_CERTS natively.'],
+      payoff: ['Works with standard corporate HTTPS proxies and custom CA bundles without public port exposure.'],
+      chips: ['HTTPS + Bearer / mTLS', 'HTTPS_PROXY', 'NODE_EXTRA_CA_CERTS']
+    },
+    'ent-ingest': {
+      crumb: 'Enterprise › Central Host', title: 'Telemetry Gateway & Normalization Layer (ACL)', container: 'ent-central',
+      problem: ['Coding agents lack standardized OTel schemas and change attribute names on every release; leaking vendor dialects into ClickHouse SQL or laptop scripts creates fleet-wide maintenance drag.'],
+      choice: ['Enforce timing-safe Bearer/mTLS auth (HTTP 401 unauth), terminate every vendor dialect in golden-tested server adapters emitting one 8-type Canonical Event Schema (v1), and run command/safety enrichment centrally.'],
+      payoff: ['New harnesses (Cursor, OpenCode) or updated command rules ship via one central server deploy; unknown vendor attributes trigger schema-drift warnings automatically.'],
+      chips: ['telemetry/gateway/server.ts', 'telemetry/gateway/normalizers/', 'telemetry/gateway/enrich.ts', 'Canonical Spec v1']
+    },
+    'ent-facts': {
+      crumb: 'Enterprise › Central Host', title: 'SigNoz Bus + ClickHouse Fact Store', container: 'ent-central',
+      problem: ['Raw observability collectors age out telemetry on short retention windows, breaking longitudinal trends, while schema upgrades risk losing historical data.'],
+      choice: ['Keep SigNoz as the single OTel bus while syncing sanitized facts every minute (+ hourly 3-day sweeps) into additive, never-dropped ReplacingMergeTree tables with dual-read views and daily rollups.'],
+      payoff: ['Raw signal tables and evolving Canonical Spec tables query side-by-side so long-range trend charts stay continuous across schema upgrades.'],
+      chips: ['facts/sql/001_tables.sql', 'select_canonical_events.sql', 'signal_support.toml']
+    },
+    'ent-dash': {
+      crumb: 'Enterprise › Consumers', title: 'Web Dashboard & JSON CLI', container: 'ent-out',
+      problem: ['Browser-only analytics exclude coding agents from diagnosing their own failures, and read APIs still need a last line of defence against residual secret patterns.'],
+      choice: ['Serve identical sanitized ClickHouse snapshots over both a 10-view React dashboard (strict CSP, no-store) and a structured JSON CLI, both gated by shared fail-closed read-time egress redaction.'],
+      payoff: ['Engineers and coding agents inspect one shared source of truth; any surviving secret pattern aborts fail-closed rather than leaking.'],
+      chips: ['dashboard/server.ts', 'egress-redact.ts', 'cli/app.py', 'egress.py']
+    },
+    'ent-model': {
+      crumb: 'Enterprise › Optional Models', title: 'Opt-In Decision Model & Reasoning LLM', container: 'ent-out',
+      problem: ['Deterministic counts cannot always tell why a developer intervened (e.g., ignored instruction vs wrong scope), yet running a general LLM over bulk telemetry is expensive and non-deterministic.'],
+      choice: ['Keep deterministic SQL and local NLP first; optionally run a fast, pinned bounded decision model on opted-in prompts (storing enum labels only—never raw text) and reserve reasoning LLMs strictly for compact diagnostic slices.'],
+      payoff: ['Can be disabled completely per organization or host (prompt_export = false) with zero effect on deterministic metrics or facts storage.'],
+      chips: ['src/agent_introspection/classify.py', 'opt-in per host', 'labels only']
+    },
+    'loc-agents': {
+      crumb: 'Local Dev › Workstation', title: 'Local Coding Agents', container: 'loc-prod',
+      problem: ['Hand-editing configuration files across multiple agent harnesses is fragile and risks overwriting existing user hooks.'],
+      choice: ['Idempotent setup and edge-install commands automatically create timestamped backups before wiring hooks and loopback OTLP settings.'],
+      payoff: ['Single-command onboarding with safe rollback and zero disruption to existing workflows.'],
+      chips: ['src/agent_introspection/edge_install.py', 'setup_flow.py']
+    },
+    'loc-edge': {
+      crumb: 'Local Dev › Workstation', title: 'Local Relay Layer (relay.mjs)', container: 'loc-prod',
+      problem: ['Individual developers evaluating or running locally should not need corporate TLS gateways, tokens, or MDM packaging.'],
+      choice: ['The exact same relay.mjs artifact supports direct-to-collector loopback delivery or a local gateway process, with optional loopback scrubbing and the same offline buffer.'],
+      payoff: ['Zero code fork between local dev and enterprise—migrating to an enterprise server is purely a configuration change.'],
+      chips: ['relay.toml', 'direct_otlp or gateway mode']
+    },
+    'loc-signoz': {
+      crumb: 'Local Dev › Workstation', title: 'Local SigNoz & ClickHouse Facts', container: 'loc-stack',
+      problem: ['Local users want complete data privacy with all telemetry staying strictly on their own workstation.'],
+      choice: ['Self-hosted SigNoz and ClickHouse run strictly on loopback (127.0.0.1) using the exact same schemas, minute loaders, and parity rules as the enterprise host.'],
+      payoff: ['Everything verified locally translates 1:1 to a shared enterprise deployment.'],
+      chips: ['127.0.0.1 loopback', 'facts_schema.py']
+    },
+    'loc-ui': {
+      crumb: 'Local Dev › Workstation', title: 'Local Dashboard & JSON CLI', container: 'loc-stack',
+      problem: ['Developers want interactive charts in a browser plus scriptable JSON health and diagnosis checks in the terminal.'],
+      choice: ['Local web server binds strictly to 127.0.0.1 with strict CSP; CLI returns fail-closed redacted JSON with deterministic exit codes.'],
+      payoff: ['Works identically for solo engineers and automated coding-agent health checks.'],
+      chips: ['dashboard/server.ts', 'agent-introspection diagnose']
+    },
+    'stage-1': {
+      crumb: 'Pipeline › Stage 1', title: '1 · Local Edge Scrub & Offline Buffer', container: 'flow-sec',
+      miniSvg: '<svg viewBox="0 0 360 66"><rect x="2" y="12" width="76" height="40" rx="3" fill="var(--surface)" stroke="var(--line2)"/><text x="10" y="30" class="t-hd" style="font-size:10px">Hook/Proxy</text><text x="10" y="43" class="t-xs" style="font-size:9px">localhost/stdin</text><path d="M78,32 L96,32" stroke="var(--det)"/><rect x="98" y="12" width="84" height="40" rx="3" fill="var(--surface)" stroke="var(--det)"/><text x="106" y="30" class="t-hd" style="font-size:10px">Scrubber</text><text x="106" y="43" class="t-xs" style="font-size:9px">fail-closed</text><path d="M182,32 L200,32" stroke="var(--det)"/><rect x="202" y="12" width="70" height="40" rx="3" fill="var(--surface)" stroke="var(--store)"/><text x="210" y="30" class="t-hd" style="font-size:10px">Buffer</text><text x="210" y="43" class="t-xs" style="font-size:9px">lock-free</text><path d="M272,32 L290,32" stroke="var(--gate)"/><rect x="292" y="12" width="66" height="40" rx="3" fill="var(--surface)" stroke="var(--gate)"/><text x="299" y="30" class="t-hd" style="font-size:10px">Uploader</text><text x="299" y="43" class="t-xs" style="font-size:9px">gzip HTTPS</text></svg>',
+      problem: ['Raw native OTLP (especially Codex) and hooks carry source code, tool output, and secrets; offline laptops or high concurrency must never block live agents.'],
+      choice: ['One ~122 KB zero-dep relay.mjs strips raw payloads locally, hashes arguments, buffers lock-free on disk, and exits 0 passively.'],
+      payoff: ['Single-file InfoSec review; developer laptops stay static while server analytics evolve.'],
+      chips: ['telemetry/relay/cli.ts', 'telemetry/relay/proxy.ts', 'telemetry/protocol/otlp-scrub.ts', 'telemetry/relay/spool.ts']
+    },
+    'stage-2': {
+      crumb: 'Pipeline › Stage 2', title: '2 · Telemetry Gateway & Normalization Layer', container: 'flow-sec',
+      miniSvg: '<svg viewBox="0 0 360 66"><rect x="2" y="12" width="70" height="40" rx="3" fill="var(--surface)" stroke="var(--block)"/><text x="10" y="30" class="t-hd" style="font-size:10px">Auth 401</text><text x="10" y="43" class="t-xs" style="font-size:9px">Bearer/mTLS</text><path d="M72,32 L90,32" stroke="var(--det)"/><rect x="92" y="12" width="84" height="40" rx="3" fill="var(--surface)" stroke="var(--det)"/><text x="100" y="30" class="t-hd" style="font-size:10px">Adapters</text><text x="100" y="43" class="t-xs" style="font-size:9px">per harness</text><path d="M176,32 L194,32" stroke="var(--det)"/><rect x="196" y="12" width="78" height="40" rx="3" fill="var(--surface)" stroke="var(--det)"/><text x="204" y="30" class="t-hd" style="font-size:10px">Enrich</text><text x="204" y="43" class="t-xs" style="font-size:9px">shape/tiers</text><path d="M274,32 L292,32" stroke="var(--gate)"/><rect x="294" y="12" width="64" height="40" rx="3" fill="var(--surface)" stroke="var(--gate)"/><text x="301" y="30" class="t-hd" style="font-size:10px">Spec v1</text><text x="301" y="43" class="t-xs" style="font-size:9px">→ OTel bus</text></svg>',
+      problem: ['Native harness OTel support is unstandardized and changes independently per vendor, causing brittle downstream SQL if consumed raw.'],
+      choice: ['Terminate all vendor dialects inside golden-tested server adapters emitting one owner-controlled 8-type Canonical Schema (v1), plus central command parsing and defense-in-depth scrubbing.'],
+      payoff: ['One central deploy updates analytics or onboards new harnesses with zero ClickHouse or laptop churn; unknown fields surface as drift warnings.'],
+      chips: ['telemetry/gateway/server.ts', 'telemetry/gateway/normalizers/', 'telemetry/gateway/enrich.ts', 'telemetry/protocol/command-shape.ts']
+    },
+    'stage-3': {
+      crumb: 'Pipeline › Stage 3', title: '3 · SigNoz Bus & ClickHouse Fact Store', container: 'flow-sec',
+      miniSvg: '<svg viewBox="0 0 360 66"><rect x="2" y="12" width="78" height="40" rx="3" fill="var(--surface)" stroke="var(--line2)"/><text x="10" y="30" class="t-hd" style="font-size:10px">SigNoz</text><text x="10" y="43" class="t-xs" style="font-size:9px">OTel bus</text><path d="M80,32 L98,32" stroke="var(--gate)"/><rect x="100" y="12" width="84" height="40" rx="3" fill="var(--surface)" stroke="var(--gate)"/><text x="108" y="30" class="t-hd" style="font-size:10px">Minute sync</text><text x="108" y="43" class="t-xs" style="font-size:9px">+ 3d sweeps</text><path d="M184,32 L202,32" stroke="var(--gate)"/><rect x="204" y="12" width="80" height="40" rx="3" fill="var(--surface)" stroke="var(--store)"/><text x="212" y="30" class="t-hd" style="font-size:10px">Fact Store</text><text x="212" y="43" class="t-xs" style="font-size:9px">dual-read</text><path d="M284,32 L300,32" stroke="var(--det)"/><rect x="302" y="12" width="56" height="40" rx="3" fill="var(--surface)" stroke="var(--det)"/><text x="309" y="30" class="t-hd" style="font-size:10px">Parity</text><text x="309" y="43" class="t-xs" style="font-size:9px">registry</text></svg>',
+      problem: ['Raw observability collectors expire data quickly, and evolving to a canonical schema must never orphan months of historical telemetry.'],
+      choice: ['Sync every minute (+ hourly 3-day sweeps) into additive, never-dropped ReplacingMergeTree tables with dual-read views and a declarative capability registry.'],
+      payoff: ['Long-range trend rollups stay continuous across schema upgrades while hiding unsupported cross-harness metrics honestly.'],
+      chips: ['facts/sql/001_tables.sql', 'select_canonical_events.sql', 'signal_support.toml']
+    },
+    'stage-4': {
+      crumb: 'Pipeline › Stage 4', title: '4 · Bounded Decision Model (Opt-In)', container: 'flow-sec',
+      problem: ['Deterministic telemetry cannot distinguish routine follow-ups from user corrections, yet bulk LLM labeling is expensive and inconsistent.'],
+      choice: ['When a host opts into prompt export, a fast pinned decision model scores each prompt into structured task, correction, and friction enums—persisting labels only and never raw prompt text.'],
+      payoff: ['Can be toggled off cleanly for strict privacy environments with zero impact on deterministic facts.'],
+      chips: ['src/agent_introspection/classify.py', 'labels-only storage']
+    },
+    'stage-5': {
+      crumb: 'Pipeline › Stage 5', title: '5 · Trend Diagnostics, Clustering & Probes', container: 'flow-sec',
+      problem: ['Lifetime totals highlight already-solved issues and confound repo types when comparing models or harnesses.'],
+      choice: ['Follow a strict hierarchy: deterministic SQL baselines (recent 14d vs prior 42d) stratified by repo cohort > local NLP error clustering > bounded decision model labels > optional LLM synthesis on compact slices, plus synthetic drift probes.'],
+      payoff: ['Pinpoints active regressions and silent model drift reproducibly without relying on non-deterministic LLM counting.'],
+      chips: ['diagnosis/summary.py', 'facts/error_clustering.py', 'facts/probes.py', 'docs/analysis/analysis-themes.md']
+    },
+    'stage-6': {
+      crumb: 'Pipeline › Stage 6', title: '6 · Web Dashboard & JSON CLI', container: 'flow-sec',
+      problem: ['Browser-only tools shut out coding agents, and any read interface needs a final guard against unexpected secret leakage.'],
+      choice: ['One shared query contract powers both the 10-view interactive React dashboard (strict CSP) and the structured JSON CLI, wrapped in shared fail-closed egress sanitization.'],
+      payoff: ['Humans and agents read identical figures; any surviving secret pattern aborts fail-closed.'],
+      chips: ['dashboard/server.ts', 'egress-redact.ts', 'cli/app.py', 'egress.py']
+    },
+    'h-codex': {
+      crumb: 'Guardrails › Harnesses', title: 'Codex (Native OTLP Only)', container: 'policy-sec',
+      problem: ['Codex has no hook interface and its default OTLP protobuf exporter sends raw tool arguments, command outputs, and prompts straight across the network.'],
+      choice: ['Route Codex OTLP through the loopback relay.mjs proxy with a zero-dep protobuf codec that hashes arguments, tags exposures, and deletes raw payloads locally; Telemetry Gateway deduplicates calls and correlates span/log durations.'],
+      payoff: ['Keeps irreplaceable native OTel signals (time to first token, service tier, sandbox outcomes, stream disconnects) while guaranteeing zero raw secret egress and offline buffer resilience.'],
+      chips: ['telemetry/protocol/otlp-proto.ts', 'telemetry/protocol/otlp-scrub.ts', 'telemetry/gateway/normalizers/codex.ts']
+    },
+    'h-claude': {
+      crumb: 'Guardrails › Harnesses', title: 'Claude Code', container: 'policy-sec',
+      problem: ['Claude Code OTel omits canonical tool argument hashes and turn-end transcript metrics, while hooks lack per-API-call latency and retry counts.'],
+      choice: ['Combine passive relay hooks with scrubbed OTLP protobuf export; Telemetry Gateway correlates retry queues and merges hook + native failure diagnostics under deterministic IDs.'],
+      payoff: ['Complete parity across arguments, failures, retries, tokens, and turn metrics without stalling tool execution.'],
+      chips: ['telemetry/relay/capture/claude.ts', 'telemetry/gateway/normalizers/claude.ts']
+    },
+    'h-omp': {
+      crumb: 'Guardrails › Harnesses', title: 'Oh-My-Pi', container: 'policy-sec',
+      problem: ['Oh-My-Pi exposes an in-process TypeScript extension API alongside native OTel; spawning shell subprocesses per hook event would add avoidable latency and split scrubbing logic.'],
+      choice: ['Extension imports relay.mjs directly in-process as an ESM module (zero fork) while native OTLP routes through the loopback proxy into Telemetry Gateway.'],
+      payoff: ['In-process execution with no subprocess overhead, sharing the exact same scrubber and Canonical Spec v1 pipeline.'],
+      chips: ['telemetry/relay/capture/omp.ts', 'telemetry/gateway/normalizers/']
+    },
+    'h-agy': {
+      crumb: 'Guardrails › Harnesses', title: 'Antigravity CLI (v1.5.x)', container: 'policy-sec',
+      problem: ['Antigravity CLI (v1.5.x) does not yet ship a native OpenTelemetry exporter; session activity, token counts, and subagent parent links live across lifecycle hooks, local transcripts, and a local SQLite index.'],
+      choice: ['Capture lifecycle hooks, incrementally parse local transcripts, resolve subagent parent links via built-in node:sqlite (with sqlite3 CLI fallback), and scrub payloads locally inside relay.mjs.'],
+      payoff: ['Delivers full Canonical Spec v1 parity for Antigravity without waiting for native OTLP support or requiring extra endpoint runtimes.'],
+      chips: ['telemetry/relay/capture/agy.ts', 'telemetry/relay/capture/agy-transcript.ts', 'node:sqlite']
+    },
+    'h-future': {
+      crumb: 'Guardrails › Harnesses', title: 'Future Harnesses (e.g. Cursor · OpenCode)', container: 'policy-sec',
+      problem: ['Without a central translation layer, every new coding agent forces ClickHouse SQL rewrites, new laptop toolchains, and dashboard changes.'],
+      choice: ['Map the new vendor format into Canonical Spec v1 inside one golden-tested Telemetry Gateway normalizer and declare capabilities in the signal registry.'],
+      payoff: ['Zero SQL rewrites, zero dashboard forks, and automatic drift warnings if vendor fields change later.'],
+      chips: ['telemetry/gateway/normalizers/', 'signal_support.toml', 'host/harness_profiles/']
+    },
+    'e-audit': {
+      crumb: 'Guardrails › Enterprise', title: 'Security Code Audit & Node.js ≥18 Single-File Approach', container: 'policy-sec',
+      problem: ['Enterprise security reviews stall when endpoint agents require Python interpreters, hundreds of transitive npm packages, or compiled native binaries needing OS code-signing.'],
+      choice: ['Author in strict TypeScript and deterministically bundle into one stateless ~122 KB Node.js ≥18 ESM file (relay.mjs + SHA-256) using strictly built-in node:* modules (including node:sqlite on Node ≥22.5, verified in CI via AST import scanning).'],
+      payoff: ['Stateless per-hook execution in one readable file makes security review straightforward; IT deploys via Jamf, Intune, or Homebrew onto Node ≥18 already installed on developer laptops.'],
+      chips: ['telemetry/build.ts', 'Node.js ≥18 (node:sqlite ≥22.5)', 'zero non-node:* imports']
+    },
+    'e-privacy': {
+      crumb: 'Guardrails › Enterprise', title: '3-Layer Fail-Closed Zero-Secret Egress', container: 'policy-sec',
+      problem: ['Credentials, source edits, tool output, and non-opted-in prompts must never leave developer laptops or leak through dashboards/CLIs.'],
+      choice: ['Layer 1: Fail-closed laptop scrubber + loopback proxy verified by synthetic canary. Layer 2: Central Bearer/mTLS auth (401) + defense-in-depth scrubbing. Layer 3: Fail-closed read egress gates on CLI and Dashboard.'],
+      payoff: ['Zero raw secret bytes cross the network or reach stored facts; tokens load via command/Keychain and are never hardcoded.'],
+      chips: ['telemetry/protocol/otlp-scrub.ts', 'telemetry/gateway/server.ts', 'egress-redact.ts', 'foundation/egress.py']
+    },
+    'e-fault': {
+      crumb: 'Guardrails › Enterprise', title: 'Non-Blocking Fault Tolerance & Scale', container: 'policy-sec',
+      problem: ['VPN drops, central outages, or 10+ parallel agent sessions firing simultaneously must never stall in-flight developer sessions.'],
+      choice: ['Passive exit 0 hooks + lock-free atomic disk buffer (50 MB / 24h ring) + detached single-flight uploader + 3-day ClickHouse recovery sweeps.'],
+      payoff: ['Resilient under offline, 503, slow upstream, and high-concurrency bursts; optional warm local socket path ready if bursts grow further.'],
+      chips: ['telemetry/relay/spool.ts', 'detached flusher', '3-day sweeps']
+    },
+    'e-change': {
+      crumb: 'Guardrails › Enterprise', title: 'Centralized Evolution & Zero-Loss Upgrades', container: 'policy-sec',
+      problem: ['Pushing analytics or classifier tweaks across hundreds of developer laptops causes version skew and high operational overhead.'],
+      choice: ['Keep relay.mjs thin (transport + scrubbing only) while command parsing, verification tagging, and exposure tiers deploy centrally on the gateway server behind additive ClickHouse views.'],
+      payoff: ['Logic updates roll out via one server deploy with zero laptop churn and preserved historical data.'],
+      chips: ['telemetry/protocol/command-shape.ts', 'telemetry/gateway/enrich.ts', 'additive DDL']
+    }
+  };
+
+  function clearUrlState() {
+    if (location.hash || location.search) {
+      try { history.replaceState(null, '', location.pathname); } catch (_) {}
+    }
+  }
+
+  function setTab(tab, scrollTargetId) {
+    document.documentElement.dataset.tab = tab;
+    document.querySelectorAll('[data-switch-tab]').forEach((b) => {
+      b.setAttribute('aria-selected', String(b.dataset.switchTab === tab));
+    });
+    hideTip();
+    hideRowPop(true);
+    if (tab === 'overview') {
+      clearSpotlight();
+      clearUrlState();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      if (scrollTargetId && (scrollTargetId === 'topology' || scrollTargetId === 'flow' || scrollTargetId === 'policy')) {
+        setArchTab(scrollTargetId);
+      } else {
+        redrawAll();
+      }
+    }
+  }
+
+  document.querySelectorAll('[data-switch-tab]').forEach((b) => {
+    b.addEventListener('click', () => setTab(b.dataset.switchTab));
+  });
+
+  const archTabs = [...document.querySelectorAll('[data-arch-tab]')];
+  const archPanels = [...document.querySelectorAll('[data-arch-panel]')];
+  function setArchTab(name) {
+    hideTip();
+    hideRowPop(true);
+    clearSpotlight();
+    archTabs.forEach((t) => {
+      const active = t.dataset.archTab === name;
+      t.setAttribute('aria-selected', String(active));
+      t.tabIndex = active ? 0 : -1;
+    });
+    archPanels.forEach((p) => {
+      const active = p.dataset.archPanel === name;
+      p.classList.toggle('active', active);
+      p.setAttribute('aria-hidden', String(!active));
+    });
+    if (name === 'topology') redrawAll();
+  }
+  archTabs.forEach((t, idx) => {
+    t.addEventListener('click', () => setArchTab(t.dataset.archTab));
+    t.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const next = archTabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + archTabs.length) % archTabs.length];
+      setArchTab(next.dataset.archTab);
+      next.focus();
+    });
+  });
+
+  const ovTabs = [...document.querySelectorAll('[data-ov-tab]')];
+  const ovPanels = [...document.querySelectorAll('[data-ov-panel]')];
+  function setOverviewTab(name) {
+    hideTip();
+    ovTabs.forEach((t) => {
+      const active = t.dataset.ovTab === name;
+      t.setAttribute('aria-selected', String(active));
+      t.tabIndex = active ? 0 : -1;
+    });
+    ovPanels.forEach((p) => {
+      const active = p.dataset.ovPanel === name;
+      p.classList.toggle('active', active);
+      p.setAttribute('aria-hidden', String(!active));
+    });
+  }
+  ovTabs.forEach((t, idx) => {
+    t.addEventListener('click', () => setOverviewTab(t.dataset.ovTab));
+    t.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const next = ovTabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + ovTabs.length) % ovTabs.length];
+      setOverviewTab(next.dataset.ovTab);
+      next.focus();
+    });
+  });
+
+  const EDGES = {
+    ent: [
+      { from: 'ent-harnesses', to: 'ent-edge', label: '', dash: false },
+      { from: 'ent-edge', to: 'ent-spool', label: '', dash: true },
+      { from: 'ent-edge', to: 'ent-gw', label: 'OTLP', dash: false },
+      { from: 'ent-spool', to: 'ent-gw', label: 'HTTPS', dash: true },
+      { from: 'ent-gw', to: 'ent-ingest', label: '', dash: false },
+      { from: 'ent-ingest', to: 'ent-facts', label: '', dash: false },
+      { from: 'ent-facts', to: 'ent-dash', label: 'SQL', dash: false },
+      { from: 'ent-facts', to: 'ent-model', label: 'opt-in', dash: true }
+    ],
+    loc: [
+      { from: 'loc-agents', to: 'loc-edge', label: '', dash: false },
+      { from: 'loc-edge', to: 'loc-signoz', label: 'loopback', dash: false },
+      { from: 'loc-signoz', to: 'loc-ui', label: '', dash: false }
+    ]
+  };
+
+  function drawConnectors(canvasKey) {
+    const wrap = document.querySelector(`[data-canvas="${canvasKey}"]`);
+    if (!wrap || wrap.offsetParent === null) return;
+    const svg = wrap.querySelector('.conn-svg');
+    const wr = wrap.getBoundingClientRect();
+    const edges = EDGES[canvasKey] || [];
+    const ns = 'http://www.w3.org/2000/svg';
+    svg.innerHTML = '';
+
+    const defs = document.createElementNS(ns, 'defs');
+    const mk = document.createElementNS(ns, 'marker');
+    mk.setAttribute('id', `m-${canvasKey}`);
+    mk.setAttribute('viewBox', '0 0 10 10');
+    mk.setAttribute('refX', '9'); mk.setAttribute('refY', '5');
+    mk.setAttribute('markerWidth', '6'); mk.setAttribute('markerHeight', '6');
+    mk.setAttribute('orient', 'auto-start-reverse');
+    const mp = document.createElementNS(ns, 'path');
+    mp.setAttribute('d', 'M0,0 L10,5 L0,10 z');
+    mp.setAttribute('fill', 'var(--dim)');
+    mk.appendChild(mp); defs.appendChild(mk); svg.appendChild(defs);
+
+    const horizCount = {};
+    edges.forEach((e) => {
+      const a = wrap.querySelector(`[data-node-id="${e.from}"]`);
+      const b = wrap.querySelector(`[data-node-id="${e.to}"]`);
+      if (!a || !b) return;
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      let d = '', lx = 0, ly = 0;
+
+      const sameCol = Math.abs(ra.left - rb.left) < 40;
+      if (sameCol) {
+        const x = ra.left - wr.left + ra.width * 0.5;
+        const y1 = ra.bottom - wr.top;
+        const y2 = rb.top - wr.top;
+        d = `M${x},${y1} L${x},${y2}`;
+      } else {
+        const key = `${Math.round(ra.right / 40)}-${Math.round(rb.left / 40)}`;
+        horizCount[key] = (horizCount[key] || 0) + 1;
+        const idx = horizCount[key];
+        const x1 = ra.right - wr.left;
+        const y1 = ra.top - wr.top + ra.height * 0.5 + (idx === 2 && e.from === 'ent-facts' ? 12 : 0);
+        const x2 = rb.left - wr.left;
+        const y2 = rb.top - wr.top + rb.height * 0.5 + (e.to === 'ent-gw' ? (idx === 1 ? -12 : 12) : 0);
+        const midX = x1 + (x2 - x1) * (idx === 1 ? 0.44 : 0.62);
+        const r = 8;
+        if (Math.abs(y1 - y2) < 4) {
+          d = `M${x1},${y1} L${x2},${y2}`;
+        } else {
+          const dir = y2 > y1 ? 1 : -1;
+          d = `M${x1},${y1} L${midX - r},${y1} Q${midX},${y1} ${midX},${y1 + dir * r} L${midX},${y2 - dir * r} Q${midX},${y2} ${midX + r},${y2} L${x2},${y2}`;
+        }
+        lx = midX;
+        ly = idx === 1 ? Math.min(y1, y2) - 10 : Math.max(y1, y2) + 15;
+      }
+
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', 'var(--dim)');
+      path.setAttribute('stroke-width', '1.4');
+      if (e.dash) path.setAttribute('stroke-dasharray', '4 3');
+      path.setAttribute('marker-end', `url(#m-${canvasKey})`);
+      svg.appendChild(path);
+
+      if (!sameCol && e.label) {
+        const g = document.createElementNS(ns, 'g');
+        const txt = document.createElementNS(ns, 'text');
+        txt.setAttribute('x', String(lx));
+        txt.setAttribute('y', String(ly));
+        txt.setAttribute('text-anchor', 'middle');
+        txt.setAttribute('class', 'conn-label');
+        txt.textContent = e.label;
+        g.appendChild(txt);
+        svg.appendChild(g);
+        const bb = txt.getBBox();
+        const bg = document.createElementNS(ns, 'rect');
+        bg.setAttribute('x', String(bb.x - 5));
+        bg.setAttribute('y', String(bb.y - 2));
+        bg.setAttribute('width', String(bb.width + 10));
+        bg.setAttribute('height', String(bb.height + 4));
+        bg.setAttribute('class', 'conn-label-bg');
+        g.insertBefore(bg, txt);
+      }
+    });
+  }
+
+  function redrawAll() {
+    requestAnimationFrame(() => { drawConnectors('ent'); drawConnectors('loc'); });
+  }
+
+  document.querySelectorAll('.topo-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const mode = tab.dataset.topo;
+      document.querySelectorAll('.topo-tab').forEach((t) => t.setAttribute('aria-pressed', String(t === tab)));
+      document.querySelectorAll('[data-topo-panel]').forEach((p) => {
+        p.classList.toggle('hidden', mode !== 'both' && p.dataset.topoPanel !== mode);
+      });
+      redrawAll();
+    });
+  });
+
+  function clearSpotlight() {
+    document.querySelectorAll('.spotlight, .spotlight-svg').forEach((el) => el.classList.remove('spotlight', 'spotlight-svg'));
+  }
+
+  function jumpToComponent(id) {
+    const rec = RECORDS[id];
+    if (!rec) return;
+    hideTip();
+    hideRowPop(true);
+    if (document.documentElement.dataset.tab !== 'architecture') {
+      setTab('architecture');
+    }
+    clearSpotlight();
+
+    const target = document.querySelector(`#pane-architecture [data-node-id="${id}"]`);
+    if (!target) return;
+
+    const archPanel = target.closest('[data-arch-panel]');
+    if (archPanel && !archPanel.classList.contains('active')) {
+      setArchTab(archPanel.dataset.archPanel);
+    }
+    const topoPanel = target.closest('[data-topo-panel]');
+    if (topoPanel && topoPanel.classList.contains('hidden')) {
+      document.querySelector('.topo-tab[data-topo="both"]').click();
+    }
+
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const box = target.closest('.node, tr.data-row, .stage-hit') || target;
+    box.classList.add(box.classList.contains('stage-hit') ? 'spotlight-svg' : 'spotlight');
+
+    if (!box.classList.contains('node')) {
+      requestAnimationFrame(() => showRowPop(box, true));
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      clearSpotlight();
+      searchPop.classList.remove('open');
+      hideTip();
+      hideRowPop(true);
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search-wrap')) searchPop.classList.remove('open');
+    if (rowPopPinned && !e.target.closest('#row-pop') && !e.target.closest('.search-wrap')) {
+      hideRowPop(true);
+      clearSpotlight();
+    }
+  });
+
+  document.querySelectorAll('.stage-hit[data-node-id], tr.data-row[data-node-id]').forEach((el) => {
+    el.addEventListener('mouseenter', (e) => {
+      if (!e.target.closest('.tip')) showRowPop(el, false);
+    });
+    el.addEventListener('mouseleave', () => hideRowPop(false));
+    el.addEventListener('focus', () => showRowPop(el, false));
+    el.addEventListener('blur', () => hideRowPop(false));
+  });
+
+  const searchInput = document.getElementById('search-input');
+  const searchPop = document.getElementById('search-pop');
+  const index = Object.entries(RECORDS).map(([id, r]) => ({
+    id, title: r.title, crumb: r.crumb,
+    body: [...r.problem, ...r.choice, ...r.payoff, ...(r.chips || [])].join(' ').toLowerCase(),
+    snippet: r.choice[0]
+  }));
+
+  function runSearch(q) {
+    const term = q.trim().toLowerCase();
+    if (!term) { searchPop.classList.remove('open'); return; }
+    const hits = index
+      .map((item) => {
+        const tl = item.title.toLowerCase();
+        const score = tl.startsWith(term) ? 3 : tl.includes(term) ? 2 : item.body.includes(term) ? 1 : 0;
+        return { ...item, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8);
+
+    searchPop.innerHTML = hits.length
+      ? hits.map((h) => `<button type="button" class="sr-item" data-jump="${h.id}"><span class="sr-top"><span>${h.title}</span><span class="sr-ctx">${h.crumb}</span></span><span class="sr-snip">${h.snippet}</span></button>`).join('')
+      : `<div class="sr-item" style="cursor:default;color:var(--dim)">No matching component</div>`;
+    searchPop.classList.add('open');
+    searchPop.querySelectorAll('[data-jump]').forEach((b) => {
+      b.addEventListener('click', () => {
+        searchPop.classList.remove('open');
+        searchInput.value = '';
+        jumpToComponent(b.dataset.jump);
+      });
+    });
+  }
+
+  searchInput.addEventListener('input', (e) => runSearch(e.target.value));
+
+  const themeBtn = document.getElementById('theme-btn');
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    themeBtn.textContent = next === 'dark' ? 'Light' : 'Dark';
+    redrawAll();
+  });
+
+  const ro = new ResizeObserver(() => redrawAll());
+  document.querySelectorAll('.canvas-wrap').forEach((w) => ro.observe(w));
+  window.addEventListener('resize', redrawAll);
+  redrawAll();
+
+  const params = new URLSearchParams(location.search);
+  const tabParam = params.get('tab');
+  if (tabParam === 'architecture') {
+    setTab('architecture', params.get('section') || null);
+  } else {
+    document.documentElement.dataset.tab = 'overview';
+    document.querySelectorAll('[data-switch-tab]').forEach((b) => {
+      b.setAttribute('aria-selected', String(b.dataset.switchTab === 'overview'));
+    });
+    setOverviewTab('rationale');
+    if (location.hash) clearUrlState();
+  }
+})();
+</script>
+</body>
+</html>

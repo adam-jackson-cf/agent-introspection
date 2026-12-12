@@ -2,7 +2,7 @@
  * Fail-closed read-time egress sanitization gate for the Dashboard HTTP API.
  *
  * Shares the secret/PII regex core directly with `edge/src/redact-core.ts`
- * and mirrors `src/agent_introspection/redact.py` + `egress.py` so zero raw
+ * and mirrors `src/agent_introspection/foundation/redact.py` + `egress.py` so zero raw
  * secrets can leave any `/api/*` endpoint or error notice.
  */
 
@@ -16,7 +16,7 @@ import {
   redactHomePaths,
   SECRET_EXPOSURE_KINDS,
   type ExposureDetector,
-} from "../../edge/src/redact-core";
+} from "../../telemetry/protocol/redact";
 
 export {
   detectExposureKinds,
@@ -115,7 +115,7 @@ function sanitizeLeaf(
   }
   const scrubEmails =
     includeEmails || (key !== null && FREE_TEXT_EMAIL_KEYS.has(key));
-  const cleaned = redactCoreSecrets(text, scrubEmails);
+  const cleaned = redactHomePaths(redactCoreSecrets(text, scrubEmails));
   return { value: cleaned, scrubbed: cleaned !== text };
 }
 

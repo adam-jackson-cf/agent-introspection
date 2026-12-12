@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from agent_introspection import facts
+from agent_introspection.facts import store as facts
 
 
 def _task_diagnostics_sql() -> str:

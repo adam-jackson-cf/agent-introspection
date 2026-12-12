@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s static|t1|t2|lever|install|hook|prepare\n       %s check <name> [path ...]\n' "$0" "$0"
+  printf 'Usage: %s static|t1|t2|lever|install|prepare\n       %s check <name> [path ...]\n' "$0" "$0"
   printf '       %s --prepare-only\n       %s --tier commit|ci [--skip-audit]\n' "$0" "$0"
 }
 
@@ -19,7 +19,6 @@ if [[ "${CI_GATE_OFFLINE:-0}" == 1 || "${UV_OFFLINE:-0}" == 1 ]]; then
   uv_options=(--offline --no-sync)
 fi
 
-hook_modes=(static t1 t2)
 t1_tier='not boundary and not deferred'
 t2_tier='(boundary or deferred) and not (boundary and deferred)'
 deferred_tier='boundary and deferred'
@@ -36,6 +35,8 @@ static_checks=(
   ruff
   mypy
   architecture
+  render_harnesses
+  telemetry_bundles
   oxlint
   markdownlint
   prettier
@@ -134,6 +135,8 @@ gate_mypy() {
 }
 
 gate_architecture() { uv_run python -m checks.architecture "$@"; }
+gate_render_harnesses() { uv_run python checks/render_harnesses.py --check; }
+gate_telemetry_bundles() { bun telemetry/build.ts --check; }
 
 gate_oxlint() {
   local files=("$@")
@@ -197,6 +200,8 @@ gate_shfmt() {
 
 gate_dashboard_format() { bun run --cwd dashboard format:check; }
 gate_dashboard_build() { bun run --cwd dashboard build; }
+# shellcheck disable=SC2120
+gate_bombadil() { bun run --cwd dashboard test:bombadil "$@"; }
 
 bun_lock_digest() {
   if command -v sha256sum >/dev/null; then
@@ -273,6 +278,13 @@ run_t1() { run_covered_tests "${t1_selection[@]}"; }
 
 run_t2() {
   uv_run pytest -p no:cacheprovider "${t2_selection[@]}" "$@"
+  if (($# == 0)); then
+    bun test telemetry/
+    if [[ "${SKIP_BOMBADIL:-0}" != 1 ]]; then
+      # shellcheck disable=SC2119
+      gate_bombadil
+    fi
+  fi
 }
 
 staged_changes() { git diff --cached --name-only --no-renames -z --; }
@@ -321,12 +333,15 @@ run_commit() {
   fi
   run_static
   uv_run python -m checks.budget 120 T1 bash "${BASH_SOURCE[0]}" --run-t1
-  run_affected_t2
+  SKIP_BOMBADIL=1 run_affected_t2
 }
 
 run_ci() {
   run_static
   run_covered_tests -m "not ($deferred_tier)"
+  bun test telemetry/
+  # shellcheck disable=SC2119
+  gate_bombadil
   if ((offline == 0)) && [[ "${1:-}" != --skip-audit ]]; then
     bash checks/audit.sh
   fi
@@ -439,19 +454,6 @@ case "$mode" in
       exit 2
     fi
     prepare
-    if [[ "$mode" == prepare ]] && ! git config --get core.hooksPath >/dev/null; then
-      uv_run pre-commit install
-    fi
-    ;;
-  hook)
-    (($# == 0)) || {
-      usage >&2
-      exit 2
-    }
-    prepare_if_online
-    for mode in "${hook_modes[@]}"; do
-      "run_$mode"
-    done
     ;;
   check)
     (($#)) || {

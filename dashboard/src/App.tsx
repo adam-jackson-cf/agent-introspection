@@ -29,7 +29,7 @@ import {
 } from "./app-state";
 import { enabledHarnesses } from "./harness-scope";
 import { locationPath, stageOfLocation, VIEWS, type Location } from "./routes";
-import { readCoverageStateFilter } from "./views/PipelineCoverage";
+import { readCoverageStateFilter } from "./views/pipeline/Coverage";
 
 const locationTitle = (location: Location) => {
   if (location.kind === "view")

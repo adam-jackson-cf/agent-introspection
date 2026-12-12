@@ -232,7 +232,9 @@ def _workflow_problems(workflow: Path, pins: dict[str, str]) -> list[str]:
 
 
 def _listed(paths: Sequence[str], excludes: Sequence[str]) -> list[Path]:
-    return [Path(item) for item in listed_paths(Path.cwd(), [*paths, *excludes])]
+    return [
+        Path(item) for item in listed_paths(Path.cwd(), [*paths, *excludes]) if Path(item).is_file()
+    ]
 
 
 def _is_workflow(path: Path) -> bool:

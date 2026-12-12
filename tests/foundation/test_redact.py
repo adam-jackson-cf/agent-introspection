@@ -5,8 +5,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import classify, error_clustering, facts, hooks, redact
-from agent_introspection.analysis import jev_actions
+from agent_introspection.diagnosis import jev_actions
+from agent_introspection.facts import classify, error_clustering, store as facts
+from agent_introspection.foundation import redact
 
 SYNTHETIC_CASES: tuple[tuple[str, str, str, str], ...] = (
     (
@@ -105,7 +106,6 @@ def test_all_python_redaction_boundaries_strip_synthetic_secrets(
         "classify.redact": classify.redact(sample),
         "jev_actions.sanitize_text": jev_actions.sanitize_text(sample),
         "error_clustering": error_clustering._sanitize_untruncated(sample),
-        "hooks.normalized_failure_line": hooks.normalized_failure_line(sample),
     }
     for boundary, result in outputs.items():
         assert forbidden not in result, f"{boundary} leaked {name}: {result!r}"
@@ -264,27 +264,6 @@ def test_select_logs_exposure_patterns_match_shared_redact_registry() -> None:
         assert sql_lit(pattern) in sql
     assert "'x.exposure_kinds'" in sql
     assert "'x.exposure_surface'" in sql
-
-
-def test_hooks_stamp_metadata_only_exposure_tags_without_retaining_secrets() -> None:
-    secret_val = "Sup3rSecretHookVal99"
-    attrs = hooks.tool_call_attrs({
-        "tool_use_id": "tu-1",
-        "tool_name": "Bash",
-        "tool_input": {"command": f"curl -u admin:{secret_val} https://api.example.com"},
-        "cwd": "/Users/alice/repo",
-    })
-    assert "cli_basic_auth" in attrs["exposure_kinds"]
-    assert attrs["exposure_surface"] == "tool_arguments"
-    assert secret_val not in str(attrs)
-
-    clean_attrs = hooks.tool_call_attrs({
-        "tool_use_id": "tu-2",
-        "tool_name": "Bash",
-        "tool_input": {"command": "pytest tests/"},
-        "cwd": "/Users/alice/repo",
-    })
-    assert "exposure_kinds" not in clean_attrs
 
 
 @pytest.mark.parametrize("template", ["select_logs.sql", "select_spans.sql"])

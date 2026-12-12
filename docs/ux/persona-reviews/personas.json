@@ -1,6 +1,6 @@
 {
   "app_name": "Agent Introspection Dashboard",
-  "base_url": "http://127.0.0.1:4175",
+  "base_url": "{{DASHBOARD_URL}}",
   "personas": [
     {
       "id": "alex",
@@ -11,7 +11,7 @@
         "Does not know what harnesses, cache cliffs, compactions, AE-19, Jev, TTFT, policy denials, spool, or OTel mean unless the UI explains them clearly",
         "Does not know how the underlying telemetry or facts store is structured"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -33,7 +33,7 @@
       "blind_spots": [
         "Does not know how prompt labels, 14d vs. 42d trend gates, bucket classes, or 90-day snapshot horizons work internally unless explained on screen"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -55,7 +55,7 @@
       "blind_spots": [
         "Does not know which signals are intentionally excluded or which harnesses lack specific capture routes unless the UI clarifies it"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -72,7 +72,7 @@
       "blind_spots": [
         "Does not know what harness-specific hook events, AE-19, Jev, cache cliffs, or internal rollup schemas mean unless explained on screen"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -94,7 +94,7 @@
       "blind_spots": [
         "Does not know how instruction-load attribution, context character counts, or prompt-label classification work internally unless the UI explains them"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -111,7 +111,7 @@
       "blind_spots": [
         "Does not know what cache cliffs, compactions, subagents, harnesses, 5m/1h TTL writes, or snapshot horizons mean unless explained clearly in plain English"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -128,7 +128,7 @@
       "blind_spots": [
         "Does not know what bucket classes, unattributed work, active vs. calendar window modes, or 14d vs. 42d gates mean unless the filter and Overview UI explain them clearly"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -150,7 +150,7 @@
       "blind_spots": [
         "Does not know which harnesses support sandbox policies, approval logs, or lifecycle hooks unless explicitly clarified in the UI"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -167,7 +167,7 @@
       "blind_spots": [
         "Does not know how structural clean share, delegation topology, or harness-specific timing caveats work in this app unless explained on screen"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -184,7 +184,7 @@
       "blind_spots": [
         "Does not know how prompt labels, friction regimes, or AE-19 trend gating work unless explained on screen"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -201,7 +201,7 @@
       "blind_spots": [
         "Does not know virtually any AI-agent or telemetry jargon (harnesses, cache cliffs, compactions, OTel, Jev, TTFT, bucket classes, active vs. calendar, AE-19) unless immediately explained in plain English"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -218,7 +218,7 @@
       "blind_spots": [
         "Does not know which harnesses omit specific telemetry signals (e.g. exit codes, cache writes, steers, durations) or how capture coverage differs unless the UI makes it clear"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -240,7 +240,7 @@
       "blind_spots": [
         "Does not know the app's exact trend-gate thresholds, 90-day snapshot cutoff, or prompt-classifier pipeline unless the UI discloses them"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -257,7 +257,7 @@
       "blind_spots": [
         "Does not know how this platform redacts telemetry before persistence, what codex_exec vs oh-my-pi mean, what bucket_class or 14d vs 42d mean, or why routine home paths are excluded unless explained on screen"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -279,7 +279,7 @@
       "blind_spots": [
         "Does not know which harnesses emit policy blocks, approval rejections, or sandbox denials — or which harnesses omit them — unless the dashboard makes coverage gaps unmistakable"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",
@@ -301,7 +301,7 @@
       "blind_spots": [
         "Does not know security acronyms (PEM, JWT, CLI Basic auth -u, PII, OTel, sandbox denial) or internal harness names unless clearly explained in plain English"
       ],
-      "start_url": "http://127.0.0.1:4175/overview",
+      "start_url": "{{DASHBOARD_URL}}/overview",
       "tasks": [
         {
           "id": "T1",

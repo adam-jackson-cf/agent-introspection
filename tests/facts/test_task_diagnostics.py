@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import diagnose, facts, probe_fixtures, probes
-from agent_introspection.analysis import theme_runner
+from agent_introspection.diagnosis import summary as diagnose, theme_runner
+from agent_introspection.facts import probe_fixtures, probes, store as facts
 from tests.support.repo_paths import REPO_ROOT
 
 
@@ -569,7 +569,7 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
 
     outcomes = _view_sql("003_views.sql", "task_outcomes")
     assert "topK(1)(attrs_string['model'])" not in outcomes
-    assert "r.parent_span_id = ci.interaction_span" in outcomes
+    assert "r.parent_span_id = matched_interaction_span" in outcomes
     assert "r.attrs_string['agent_id'] = ''" in outcomes
     assert "argMin(r.attrs_string['model'], r.ts)" not in outcomes
     assert "p.occurred_at > i.ts + INTERVAL 2 SECOND" in outcomes
@@ -3056,7 +3056,7 @@ def _assert_v2_theme_task_rows(run: facts.SqlRunner) -> None:
 
 
 def _assert_v2_extract_clickhouse(run: facts.SqlRunner) -> None:
-    from agent_introspection.analysis import extract as analysis_extract
+    from agent_introspection.diagnosis import extract as analysis_extract
 
     win_rows, telemetry_events, task_rows, ch_ok, ch_caveats = (
         analysis_extract._fetch_extract_clickhouse(

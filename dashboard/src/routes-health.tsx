@@ -1,10 +1,10 @@
 import type { ViewSpec } from "./routes";
-import { Context } from "./views/Context";
-import Cost from "./views/Cost";
-import { Models } from "./views/Models";
-import Overview from "./views/Overview";
-import { Pipeline } from "./views/Pipeline";
-import { PipelineCoverage } from "./views/PipelineCoverage";
+import { Context } from "./views/context";
+import Cost from "./views/cost";
+import { Models } from "./views/models";
+import Overview from "./views/overview";
+import { Pipeline } from "./views/pipeline";
+import { PipelineCoverage } from "./views/pipeline/Coverage";
 
 export const HEALTH_VIEWS: ViewSpec[] = [
   {

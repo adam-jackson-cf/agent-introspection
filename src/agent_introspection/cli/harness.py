@@ -4,9 +4,9 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import harness_config
-from agent_introspection.cli.common import app_config
-from agent_introspection.doctor_harness import VERSION_TIMEOUT_SECONDS
+from agent_introspection.cli.context import app_config
+from agent_introspection.host import harness_config
+from agent_introspection.host.doctor_harness import VERSION_TIMEOUT_SECONDS
 
 
 def add_harness_parser(commands: Any) -> None:

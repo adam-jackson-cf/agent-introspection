@@ -435,6 +435,10 @@ function diamondPoints(cx: number, cy: number, radius: number): string {
   return `${cx},${cy - radius} ${cx + radius},${cy} ${cx},${cy + radius} ${cx - radius},${cy}`;
 }
 
+function upTrianglePoints(cx: number, cy: number, radius: number): string {
+  return `${cx},${cy - radius} ${cx + radius},${cy + radius} ${cx - radius},${cy + radius}`;
+}
+
 function ActivePoints(props: {
   entry: Series;
   rows: Row[];
@@ -444,12 +448,33 @@ function ActivePoints(props: {
   showAllDots: boolean;
 }) {
   const { entry, rows, points, plot, markers, showAllDots } = props;
-  if (!markers && !showAllDots) return null;
+  const hasOffscale = points.some(
+    ([, amount]) => amount !== null && amount > plot.top,
+  );
+  if (!markers && !showAllDots && !hasOffscale) return null;
   return points.map(([index, amount]) => {
     if (amount === null) return null;
+    const cx = plot.x(index);
+    if (amount > plot.top) {
+      const cy = PAD.top + 3.5;
+      return (
+        <g key={`offscale-${index}`} className="point-offscale-group">
+          <polygon
+            className="point point-offscale"
+            data-offscale="true"
+            points={upTrianglePoints(cx, cy, 4.5)}
+            fill="var(--color-surface)"
+            stroke={entry.color}
+            strokeWidth={1.6}
+          >
+            <title>{`Off-scale (${amount.toFixed(1)} > ceiling ${plot.top})`}</title>
+          </polygon>
+        </g>
+      );
+    }
+    if (!markers && !showAllDots) return null;
     const n = markers ? sampleOf(rows[index]!, entry) : null;
     const thin = markers !== undefined && n !== null && n < markers.minN;
-    const cx = plot.x(index);
     const cy = plot.y(amount);
     if (thin) {
       return (

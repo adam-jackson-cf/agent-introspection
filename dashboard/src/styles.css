@@ -3264,8 +3264,7 @@ select:focus-visible {
   text-align: right;
   white-space: nowrap;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
 }
 .highlight-dl {
   margin: auto 0 0;
@@ -3286,8 +3285,7 @@ select:focus-visible {
 .highlight-dl-row dt {
   flex-shrink: 0;
   max-width: 56%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
 }
 .highlight-tag-btn {
   cursor: pointer;
@@ -3302,6 +3300,16 @@ select:focus-visible {
 }
 .aa-filter-popover .hover-tip-bubble {
   max-width: 224px;
+}
+.aa-filter-grid > .filter:nth-child(odd) .hover-tip-bubble {
+  left: 0;
+  right: auto;
+  transform: none;
+}
+.aa-filter-grid > .filter:nth-child(even) .hover-tip-bubble {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 .coverage-caveat-strip {
   display: flex;

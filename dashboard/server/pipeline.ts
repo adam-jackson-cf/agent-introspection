@@ -215,7 +215,11 @@ function coverageState(
   cell: CellCounts,
 ): CoverageState {
   if (support.alignment === "not applicable") return notApplicableState(cell);
-  if (support.alignment === "not emitted") return "not emitted";
+  if (support.alignment === "not emitted") {
+    if (cell.own > 0 || cell.unexplained > 0) return "stray (unexplained)";
+    if (cell.foreign > 0) return "stray (explained)";
+    return "not emitted";
+  }
   if (cell.own > 0)
     return cell.unexplained > 0 ? "stray (unexplained)" : "healthy";
   return silentState(registry, support, harness, active);
@@ -357,7 +361,7 @@ export const unroutedTotalsQuery = (registry: Registry): string =>
   `SELECT harness, count() AS names, sum(n) AS rows, countIf(active_7d = 1) AS active_names, sumIf(n, active_7d = 1) AS active_rows FROM (${unroutedParts(registry)}) GROUP BY harness`;
 
 const LOADER_STALE =
-  "exception != '' OR (status NOT IN ('Running', 'WaitingForDependencies') AND next_refresh_time > toDateTime('1970-01-02 00:00:00', 'UTC') AND now() > next_refresh_time + INTERVAL 2 MINUTE)";
+  "exception != '' OR (next_refresh_time > toDateTime('1970-01-02 00:00:00', 'UTC') AND ((status NOT IN ('Running', 'WaitingForDependencies') AND now() > next_refresh_time + INTERVAL 2 MINUTE) OR (status IN ('Running', 'WaitingForDependencies') AND last_success_time > toDateTime('1970-01-02 00:00:00', 'UTC') AND now() > next_refresh_time + INTERVAL 5 MINUTE)))";
 
 export const LOADERS = `SELECT view, toString(status) AS status, toString(last_success_time) AS last_success,
     dateDiff('second', last_success_time, now()) AS age_seconds,
@@ -382,8 +386,15 @@ const FRESHNESS_CTES = `WITH
         SELECT 'logs', harness, max(ts), toUInt8(1) FROM introspection.logs
         WHERE ts > now() - INTERVAL 1 DAY GROUP BY harness
         UNION ALL
-        SELECT 'hooks', 'agent-introspection', max(occurred_at), toUInt8(1) FROM introspection.hook_events
-        WHERE occurred_at > now() - INTERVAL 1 DAY HAVING count() > 0
+        SELECT 'hooks',
+            multiIf(producer = 'omp', 'oh-my-pi', producer = 'agy', 'antigravity-cli', producer != '', producer, 'agent-introspection'),
+            max(occurred_at),
+            toUInt8(1)
+        FROM introspection.hook_events
+        WHERE occurred_at > now() - INTERVAL 1 DAY GROUP BY 2
+        UNION ALL
+        SELECT 'canonical_events', harness, max(ts), toUInt8(1) FROM introspection.canonical_events
+        WHERE ts > now() - INTERVAL 1 DAY AND harness != '' GROUP BY harness
     ),
     raw AS (
         SELECT source, harness, latest
@@ -579,16 +590,24 @@ const HOOK_LONG_STATUS_PRED =
   "lengthUTF8(attrs_string['failure_signature']) > 160 OR arrayExists((k, v) -> k != 'targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))";
 const HOOK_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(attrs_string['workdir'], ${HOME_PATH}) OR match(attrs_string['targets'], ${HOME_PATH}) OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
 
+const CANONICAL_FORBIDDEN_PRED = `hasAny(arrayConcat(JSONExtractKeys(payload_json), JSONExtractKeys(payload_json, 'payload'), JSONExtractKeys(payload_json, 'attrs')), ${HOOK_FORBIDDEN_KEYS})`;
+const CANONICAL_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(workdir, ${HOME_PATH}) OR match(payload_json, ${HOME_PATH}))`;
+
 const sanitizationTables = (windowed: boolean): string => {
+  const harnessPred = `({harness:String} = '' OR harness = {harness:String})`;
+  const hookHarnessPred = `({harness:String} = '' OR multiIf(producer = 'omp', 'oh-my-pi', producer = 'agy', 'antigravity-cli', producer) = {harness:String})`;
   const spansWhere = windowed
-    ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
-    : "";
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND ${harnessPred}`
+    : `WHERE ${harnessPred}`;
   const logsWhere = windowed
-    ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
-    : "";
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND ${harnessPred}`
+    : `WHERE ${harnessPred}`;
   const hooksWhere = windowed
-    ? `WHERE occurred_at >= ${START} AND occurred_at < ${END_PARAM}`
-    : "";
+    ? `WHERE occurred_at >= ${START} AND occurred_at < ${END_PARAM} AND ${hookHarnessPred}`
+    : `WHERE ${hookHarnessPred}`;
+  const canonicalWhere = windowed
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND ${harnessPred}`
+    : `WHERE ${harnessPred}`;
   const rawSanitizationWhere = windowed
     ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
     : "";
@@ -596,20 +615,26 @@ const sanitizationTables = (windowed: boolean): string => {
     countIf(${SPAN_FORBIDDEN_PRED}) AS forbidden_keys,
     countIf(${SPAN_LONG_STATUS_PRED}) AS long_status,
     countIf(${SPAN_HOME_PATH_PRED}) AS home_paths
-FROM introspection.spans
+FROM introspection.spans FINAL
 ${spansWhere}
 UNION ALL
 SELECT 'logs', count(), countIf(${LOG_FORBIDDEN_PRED}),
     countIf(${LOG_LONG_STATUS_PRED}),
     countIf(${LOG_HOME_PATH_PRED})
-FROM introspection.logs
+FROM introspection.logs FINAL
 ${logsWhere}
 UNION ALL
 SELECT 'hook_events', count(), countIf(${HOOK_FORBIDDEN_PRED}),
     countIf(${HOOK_LONG_STATUS_PRED}),
     countIf(${HOOK_HOME_PATH_PRED})
-FROM introspection.hook_events
+FROM introspection.hook_events FINAL
 ${hooksWhere}
+UNION ALL
+SELECT 'canonical_events', count(), countIf(${CANONICAL_FORBIDDEN_PRED}),
+    toUInt64(0),
+    countIf(${CANONICAL_HOME_PATH_PRED})
+FROM introspection.canonical_events FINAL
+${canonicalWhere}
 UNION ALL
 -- Aggregate-only SQL SECURITY DEFINER view over raw SigNoz hook/spool logs (zero raw bodies exposed).
 SELECT 'signoz_hook_logs',
@@ -630,7 +655,7 @@ FROM (
         forbidden_keys + long_status + home_paths AS violations
     FROM (${sanitizationTables(windowed)})
 ) GROUP BY ROLLUP(source)
-ORDER BY indexOf(['spans', 'logs', 'hook_events', 'signoz_hook_logs'], source)
+ORDER BY indexOf(['spans', 'logs', 'hook_events', 'canonical_events', 'signoz_hook_logs'], source)
 SETTINGS max_threads = 2`;
 
 const SANITIZATION = sanitizationQuery(false);
@@ -639,7 +664,7 @@ const SANITIZATION_WINDOWED = sanitizationQuery(true);
 export const SANITIZATION_BY_HARNESS = `WITH
     codex_hook_harnesses AS (
         SELECT attrs_string['conversation.id'] AS session_id, any(harness) AS codex_harness
-        FROM introspection.logs
+        FROM introspection.logs FINAL
         WHERE ts >= ${START} AND ts < ${END_PARAM}
             AND harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
             AND attrs_string['conversation.id'] != ''
@@ -653,7 +678,7 @@ export const SANITIZATION_BY_HARNESS = `WITH
             countIf(${SPAN_FORBIDDEN_PRED}) AS src_forbidden_keys,
             countIf(${SPAN_LONG_STATUS_PRED}) AS src_status_over_limit,
             countIf(${SPAN_HOME_PATH_PRED}) AS src_home_paths
-        FROM introspection.spans
+        FROM introspection.spans FINAL
         WHERE ts >= ${START} AND ts < ${END_PARAM}
         GROUP BY harness
         UNION ALL
@@ -664,7 +689,7 @@ export const SANITIZATION_BY_HARNESS = `WITH
             countIf(${LOG_FORBIDDEN_PRED}) AS src_forbidden_keys,
             countIf(${LOG_LONG_STATUS_PRED}) AS src_status_over_limit,
             countIf(${LOG_HOME_PATH_PRED}) AS src_home_paths
-        FROM introspection.logs
+        FROM introspection.logs FINAL
         WHERE ts >= ${START} AND ts < ${END_PARAM}
         GROUP BY harness
         UNION ALL
@@ -682,10 +707,21 @@ export const SANITIZATION_BY_HARNESS = `WITH
             countIf(${HOOK_FORBIDDEN_PRED}) AS src_forbidden_keys,
             countIf(${HOOK_LONG_STATUS_PRED}) AS src_status_over_limit,
             countIf(${HOOK_HOME_PATH_PRED}) AS src_home_paths
-        FROM introspection.hook_events AS h
+        FROM introspection.hook_events AS h FINAL
         LEFT JOIN codex_hook_harnesses AS c
             ON h.producer = 'codex' AND c.session_id = h.session_id
         WHERE h.occurred_at >= ${START} AND h.occurred_at < ${END_PARAM}
+        GROUP BY harness
+        UNION ALL
+        SELECT
+            if(harness != '', harness, 'unresolved') AS harness,
+            count() AS src_rows,
+            countIf(NOT ((${CANONICAL_FORBIDDEN_PRED}) OR (${CANONICAL_HOME_PATH_PRED}))) AS src_clean_rows,
+            countIf(${CANONICAL_FORBIDDEN_PRED}) AS src_forbidden_keys,
+            toUInt64(0) AS src_status_over_limit,
+            countIf(${CANONICAL_HOME_PATH_PRED}) AS src_home_paths
+        FROM introspection.canonical_events FINAL
+        WHERE ts >= ${START} AND ts < ${END_PARAM}
         GROUP BY harness
     ),
     agg AS (
@@ -884,6 +920,8 @@ type PipelineVerdictInputs = {
   freshness: Row[];
   hostParity: Row[];
   hookOtelParity?: Row[];
+  activeDisabledHarnesses?: number;
+  unregisteredServices?: number;
   unavailable: string[];
 };
 
@@ -1034,6 +1072,17 @@ function collectSystemCriticalIssues(
     critical.push(pluralWord(inputs.spoolExceptions, "hook spool exception"));
 }
 
+function collectOperationalWarnings(
+  inputs: PipelineVerdictInputs,
+  warnings: string[],
+): void {
+  const disabled = inputs.activeDisabledHarnesses ?? 0;
+  if (disabled > 0)
+    warnings.push(pluralWord(disabled, "active disabled harness"));
+  const unreg = inputs.unregisteredServices ?? 0;
+  if (unreg > 0) warnings.push(pluralWord(unreg, "unregistered service"));
+}
+
 export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
   const critical: string[] = [];
   const warnings: string[] = [];
@@ -1046,6 +1095,7 @@ export function buildPipelineVerdict(inputs: PipelineVerdictInputs): Row {
     warnings,
   );
   collectHookOtelIssues(inputs.hookOtelParity ?? [], critical, warnings);
+  collectOperationalWarnings(inputs, warnings);
   const unavailable = inputs.unavailable.map((name) => `${name} check`);
   if (critical.length > 0) {
     const failedToRun =
@@ -1206,7 +1256,22 @@ const JEV_DECISIONS = `WITH
         WHERE ${WINDOW} AND ${HARNESS_FILTER} AND pl.status != 'relabel_failed' AND position(pl.prompt_key, '#attempt:') = 0
     ),
     prompts AS (
-        SELECT count() AS prompt_logs
+        SELECT
+            count() AS prompt_logs,
+            uniqExactIf(
+                tuple(
+                    harness,
+                    coalesce(nullIf(attrs_string['session.id'], ''), nullIf(attrs_string['conversation.id'], ''), attrs_string['gen_ai.conversation.id']),
+                    coalesce(nullIf(attrs_string['prompt.id'], ''), nullIf(attrs_string['prompt_id'], ''), nullIf(attrs_string['x.prompt_hash'], ''), log_id)
+                ),
+                attrs_string['x.prompt_redacted'] != '1'
+                    AND upper(attrs_string['prompt_status']) != 'REDACTED'
+                    AND (
+                        event_name != 'agy.user_prompt'
+                        OR attrs_number['prompt_length'] > 0
+                        OR attrs_string['x.prompt_hash'] != ''
+                    )
+            ) AS eligible_prompts
         FROM introspection.logs FINAL
         WHERE ${WINDOW} AND ${HARNESS_FILTER}
             AND event_name IN ('user_prompt', 'codex.user_prompt', 'omp.user_prompt', 'agy.user_prompt')
@@ -1233,11 +1298,11 @@ SELECT
     d.v1_rows AS v1_rows,
     d.question_versions AS question_versions,
     p.prompt_logs AS prompt_logs,
-    p.prompt_logs AS eligible_prompts,
+    greatest(p.eligible_prompts, d.labelled) AS eligible_prompts,
     d.labelled AS labelled_prompts,
-    toUInt64(greatest(0, toInt64(p.prompt_logs) - toInt64(d.labelled))) AS unlabelled_prompts,
-    if(p.prompt_logs > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(p.prompt_logs)), 2), NULL) AS label_coverage_rate,
-    if(p.prompt_logs > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(p.prompt_logs)), 2), NULL) AS coverage_pct,
+    toUInt64(greatest(0, toInt64(greatest(p.eligible_prompts, d.labelled)) - toInt64(d.labelled))) AS unlabelled_prompts,
+    if(greatest(p.eligible_prompts, d.labelled) > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(greatest(p.eligible_prompts, d.labelled))), 2), NULL) AS label_coverage_rate,
+    if(greatest(p.eligible_prompts, d.labelled) > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(greatest(p.eligible_prompts, d.labelled))), 2), NULL) AS coverage_pct,
     t.root_tasks AS root_tasks,
     t.labelled_tasks AS labelled_tasks,
     if(t.root_tasks > 0, round(100.0 * toFloat64(t.labelled_tasks) / toFloat64(t.root_tasks), 2), NULL) AS task_label_coverage_rate
@@ -1403,7 +1468,10 @@ ${JEV_JUDGMENT_SPECS.map(jevJudgmentMetrics).join(",\n")}
 FROM introspection.prompt_labels FINAL
 WHERE ${WINDOW} AND ${HARNESS_FILTER} AND status != 'relabel_failed' AND position(prompt_key, '#attempt:') = 0
 )
-${JEV_JUDGMENT_SPECS.map(jevJudgmentProjection).join("\nUNION ALL\n")}`;
+SELECT * FROM (
+${JEV_JUDGMENT_SPECS.map(jevJudgmentProjection).join("\nUNION ALL\n")}
+)
+ORDER BY indexOf([${JEV_JUDGMENT_SPECS.map((s) => `'${s.judgment}'`).join(", ")}], judgment)`;
 
 const JEV_FAILURES = `SELECT
     if(pl.reason != '', pl.reason, pl.status) AS reason,
@@ -1449,8 +1517,15 @@ const HOST_PARITY = `SELECT
     countIf(host_name != '') AS with_host,
     if(calls > 0, 100 * with_host / calls, NULL) AS fill_rate,
     uniqExactIf(host_name, host_name != '') AS distinct_hosts
-FROM introspection.tool_calls_snapshot
-WHERE ${inWindow("ts")}
+FROM (
+    SELECT harness, toString(host_name) AS host_name
+    FROM introspection.tool_calls_snapshot
+    WHERE ${inWindow("ts")}
+    UNION ALL
+    SELECT harness, toString(host_name) AS host_name
+    FROM introspection.usage_events_snapshot
+    WHERE ${inWindow("ts")}
+)
 GROUP BY ROLLUP(harness)
 ORDER BY harness`;
 
@@ -1583,6 +1658,15 @@ WHERE ${inWindow("ts")}
 GROUP BY ROLLUP(harness)
 ORDER BY harness`;
 
+const UNREGISTERED_SERVICES = `SELECT
+    service_name,
+    spans,
+    logs,
+    last_seen
+FROM introspection.pipeline_raw_unregistered_services
+ORDER BY (spans + logs) DESC, service_name ASC
+LIMIT 20`;
+
 export const sanitizationRows = (
   query: Query,
   params?: Params,
@@ -1591,8 +1675,9 @@ export const sanitizationRows = (
     ? query(SANITIZATION_WINDOWED, {
         start: params["start"],
         end: params["end"],
+        harness: params["harness"] ?? "",
       })
-    : query(SANITIZATION);
+    : query(SANITIZATION, { harness: params?.["harness"] ?? "" });
 
 export type Unrouted = { list: Row[]; totals: Row[] };
 
@@ -1655,6 +1740,12 @@ function assemblePipelineData(args: {
   const sanitizationRowsOut = sanitization ?? [];
   const coverageSummaryRow = coverageSummary(coverage);
   const spoolExceptionRows = spoolExceptions(spool);
+  const unregisteredServices = rowsOrEmpty(results, "unregistered_services");
+  const activeDisabledHarnesses = new Set(
+    coverage
+      .filter((row) => row["state"] === "not in use, rows present")
+      .map((row) => String(row["harness"])),
+  ).size;
   const verdict = buildPipelineVerdict({
     unexplained: Number(coverageSummaryRow["unexplained"] ?? 0),
     parity: results["parity"]!,
@@ -1664,6 +1755,8 @@ function assemblePipelineData(args: {
     freshness,
     hostParity,
     hookOtelParity: results["hook_otel_parity"]!,
+    activeDisabledHarnesses,
+    unregisteredServices: unregisteredServices.length,
     unavailable: unavailableChecks(
       settledErrors,
       routes,
@@ -1705,6 +1798,7 @@ function assemblePipelineData(args: {
     spool_status: spool,
     spool_exceptions: spoolExceptionRows,
     spool_summary: [spoolSummary(spool)],
+    unregistered_services: unregisteredServices,
     strays: selected(registry.strays.map((entry) => ({ ...entry }))),
     exclusions: registry.exclusions.map((entry) => ({ ...entry })),
     hidden: registry.hidden.map((entry) => ({ ...entry })),
@@ -1738,6 +1832,7 @@ export async function pipelineData(
     hook_otel_parity: hookOtelParityQuery(registry),
     output_length_parity: OUTPUT_LENGTH_PARITY,
     spool_status: PIPELINE_RAW_SPOOL,
+    unregistered_services: UNREGISTERED_SERVICES,
     ...recombinationQueries(),
   };
   const failed: Record<string, string> = {};
@@ -1748,8 +1843,14 @@ export async function pipelineData(
     settle(shared.unrouted, "unrouted", failed),
   ]);
   const errors: Record<string, string> = { ...failed };
-  for (const [key, message] of Object.entries(settled.errors))
+  for (const [key, message] of Object.entries(settled.errors)) {
+    if (
+      key === "unregistered_services" &&
+      /UNKNOWN_TABLE|Unknown table|Code:\s*60|doesn't exist/i.test(message)
+    )
+      continue;
     errors[/:(all|harness)$/.test(key) ? "recombination" : key] = message;
+  }
   const parts = Object.keys(queries).length + 3;
   if (Object.keys(settled.errors).length + Object.keys(failed).length === parts)
     throw new Error(Object.values(errors)[0]);

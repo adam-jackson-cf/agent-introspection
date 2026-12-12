@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection.config import (
+from agent_introspection.foundation.config import (
     DEFAULT_DASHBOARD_PORT,
     ConfigurationError,
     MachineRole,
@@ -212,30 +212,9 @@ def test_enabled_harnesses_reject_malformed_lists(
         parse_config({"harnesses": harnesses})
 
 
-def test_the_hooks_endpoint_is_optional_and_may_be_a_remote_host() -> None:
-    assert parse_config({}).hooks_otlp_logs_endpoint is None
-    url = "http://100.80.132.50:4318/v1/logs"
-    assert parse_config({"hooks": {"otlp_logs_endpoint": url}}).hooks_otlp_logs_endpoint == url
-    secure = "https://collector.example.net/v1/logs"
-    config = parse_config({"hooks": {"otlp_logs_endpoint": secure}})
-    assert config.hooks_otlp_logs_endpoint == secure
-
-
-@pytest.mark.parametrize(
-    ("hooks", "message"),
-    [
-        ({"otlp_logs_endpoint": "grpc://host:4317"}, "http:// or https://"),
-        ({"otlp_logs_endpoint": "http://user:pw@host/v1/logs"}, "must not embed credentials"),
-        ({"otlp_logs_endpoint": "http://user@host/v1/logs"}, "must not embed credentials"),
-        ({"otlp_logs_endpoint": ""}, "non-empty string"),
-        ({"endpoint": "http://host"}, "unsupported keys in hooks"),
-    ],
-)
-def test_the_hooks_endpoint_rejects_bad_urls_and_unknown_keys(
-    hooks: dict[str, object], message: str
-) -> None:
-    with pytest.raises(ConfigurationError, match=message):
-        parse_config({"hooks": hooks})
+def test_the_retired_hooks_table_is_ignored() -> None:
+    config = parse_config({"hooks": {"otlp_logs_endpoint": "http://100.80.132.50:4318/v1/logs"}})
+    assert config.otlp_logs_endpoint == "http://127.0.0.1:4318/v1/logs"
 
 
 def test_a_machine_is_the_signoz_host_unless_it_says_it_is_additional() -> None:
@@ -308,7 +287,6 @@ def test_a_collector_endpoint_on_the_otlp_grpc_port_is_refused(
             {"machine": {"role": "additional", "export_endpoint": "http://host.local:4318"}},
             "http://host.local:4318/v1/logs",
         ),
-        ({"hooks": {"otlp_logs_endpoint": "http://cfg:4318/custom"}}, "http://cfg:4318/custom"),
     ],
 )
 def test_records_go_to_the_configured_logs_url_else_the_collectors(
@@ -318,7 +296,7 @@ def test_records_go_to_the_configured_logs_url_else_the_collectors(
 
 
 def test_the_dashboard_defaults_to_the_clickhouse_url_the_cli_does() -> None:
-    from agent_introspection.config import DEFAULT_CLICKHOUSE_URL
+    from agent_introspection.foundation.config import DEFAULT_CLICKHOUSE_URL
 
     source = (REPO_ROOT / "dashboard/server/clickhouse.ts").read_text()
     assert f'export const DEFAULT_CLICKHOUSE_URL = "{DEFAULT_CLICKHOUSE_URL}";' in source

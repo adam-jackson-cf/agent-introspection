@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_introspection.cli.common import Handler
+from agent_introspection.cli.context import Handler
 from agent_introspection.cli.dashboard import add_dashboard_parser, dashboard_command
 from agent_introspection.cli.doctor import add_doctor_parser, doctor_command
 from agent_introspection.cli.harness import add_harness_parser, harness_command

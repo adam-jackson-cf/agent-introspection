@@ -4,30 +4,25 @@ import argparse
 import http.client
 import os
 import subprocess
-from pathlib import Path
 from typing import Any, NoReturn
 
-from agent_introspection import egress, facts, hooks
-from agent_introspection.classify import SYSTEM_TYPESAFE, TypeSafeAccess
-from agent_introspection.cli.common import SYSTEM_MACHINE, Handler, MachineAccess, diagnostic
+from agent_introspection.cli.context import SYSTEM_MACHINE, Handler, MachineAccess, diagnostic
 from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
-from agent_introspection.cli.edge import (
-    add_edge_parser,
-    add_ingest_parser,
-    edge_command,
-    ingest_command,
-)
-from agent_introspection.cli.facts import (
-    add_facts_parser,
-    add_spool_parser,
-    facts_command,
-    spool_command,
-)
+from agent_introspection.cli.facts import add_facts_parser, facts_command
 from agent_introspection.cli.onboarding import ONBOARDING_HANDLERS, add_onboarding_parsers
 from agent_introspection.cli.probe import add_probe_parser, probe_command
-from agent_introspection.config import ConfigurationError
-from agent_introspection.hook_install import SYSTEM_OMP, OmpProgram
-from agent_introspection.schedule import SYSTEM_HOST, SchedulerHost, log_line
+from agent_introspection.cli.telemetry import (
+    add_gateway_parser,
+    add_relay_parser,
+    gateway_command,
+    relay_command,
+)
+from agent_introspection.facts import store as facts
+from agent_introspection.facts.classify import SYSTEM_TYPESAFE, TypeSafeAccess
+from agent_introspection.foundation import egress
+from agent_introspection.foundation.config import ConfigurationError
+from agent_introspection.host.schedule import SYSTEM_HOST, SchedulerHost, log_line
+from agent_introspection.host.telemetry_install import SYSTEM_OMP, OmpProgram
 
 EXIT_CONFIG = 10
 EXIT_FACTS = 30
@@ -52,26 +47,21 @@ def _parser(
     parser.add_argument("--config", default=os.environ.get("AGENT_INTROSPECTION_CONFIG"))
     commands = parser.add_subparsers(dest="command", required=True)
     add_facts_parser(commands)
-    add_spool_parser(commands)
     add_diagnose_parser(commands)
     add_probe_parser(commands)
-    add_edge_parser(commands)
-    add_ingest_parser(commands)
+    add_relay_parser(commands)
+    add_gateway_parser(commands)
     add_onboarding_parsers(commands)
-    hook = commands.add_parser("hook", help="normalize one activity-hook envelope from stdin")
-    hook.add_argument("producer", help=" or ".join(hooks.PRODUCERS))
-    hook.add_argument("event", help="the native hook event name")
     return parser
 
 
 def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
     commands: dict[str, Handler] = {
         "facts": facts_command,
-        "spool": spool_command,
         "diagnose": diagnose_command,
         "probe": probe_command,
-        "edge": edge_command,
-        "ingest": ingest_command,
+        "relay": relay_command,
+        "gateway": gateway_command,
         **ONBOARDING_HANDLERS,
     }
     return commands[args.command](args)
@@ -94,10 +84,6 @@ def main(
     machine: MachineAccess = SYSTEM_MACHINE,
 ) -> int:
     args = _parser(omp, scheduler, typesafe, machine).parse_args(argv)
-    if args.command == "hook":
-        return hooks.main(
-            args.producer, args.event, Path(args.config) if args.config is not None else None
-        )
     log = bool(getattr(args, "log", False))
     try:
         result = _dispatch(args)
@@ -120,7 +106,7 @@ def main(
     checked = (
         args.command in ("doctor", "setup")
         or getattr(args, "facts_command", None) == "verify"
-        or (args.command == "edge" and getattr(args, "edge_command", None) == "doctor")
+        or (args.command == "relay" and getattr(args, "relay_command", None) == "doctor")
     )
     failed = checked and not result.get("passed", False)
     return EXIT_FACTS if failed else 0

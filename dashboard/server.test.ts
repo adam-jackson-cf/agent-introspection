@@ -184,7 +184,7 @@ describe("snapshot horizon", () => {
       live({ q: "SELECT 1 FROM introspection.tool_calls_snapshot AS c" }),
     ).toEqual({ q: "SELECT 1 FROM introspection.tool_calls AS c" });
     const factsSchema = await Bun.file(
-      `${import.meta.dir}/../src/agent_introspection/facts_schema.py`,
+      `${import.meta.dir}/../src/agent_introspection/facts/schema.py`,
     ).text();
     expect(factsSchema).toContain(`SNAPSHOT_DAYS = ${SNAPSHOT_DAYS}\n`);
   });
@@ -331,19 +331,20 @@ describe("snapshot horizon", () => {
     expect(runs(SANITIZATION)).toBe(2);
     expect(runs(UNROUTED)).toBe(1);
 
-    // Selecting a specific harness uses a distinct unrouted cache entry
+    // Selecting a specific harness uses distinct unrouted and sanitization cache entries
     expect(await load("oh-my-pi")).toEqual({ status: 200, failed: [] });
     expect(runs(UNROUTED)).toBe(2);
+    expect(runs(SANITIZATION)).toBe(3);
 
     // Explicit refresh=1 invalidates sanitization, unrouted, and refreshers caches
     expect(await load("", "&refresh=1")).toEqual({ status: 200, failed: [] });
-    expect(runs(SANITIZATION)).toBe(3);
+    expect(runs(SANITIZATION)).toBe(4);
     expect(runs(UNROUTED)).toBe(3);
 
     // After 10-minute TTL expires, caches reload again
     now = new Date("2026-09-30T12:25:00.000Z");
     expect((await load()).status).toBe(200);
-    expect(runs(SANITIZATION)).toBe(4);
+    expect(runs(SANITIZATION)).toBe(5);
     expect(runs(UNROUTED)).toBe(4);
   });
 });
@@ -1083,7 +1084,6 @@ describe("dashboard v2 filters, facets, and views", () => {
         "bypass_calls",
         "policy_denials",
         "decisions",
-        "by_project",
       ],
       canRestoreByClearingFilters: false,
     });
@@ -1092,8 +1092,9 @@ describe("dashboard v2 filters, facets, and views", () => {
     );
     expect(verOld.body.datasetStatus?.["kpi"]).toBe("available");
     expect(verOld.body.datasetStatus?.["daily"]).toBe("available");
+    expect(verOld.body.datasetStatus?.["by_project"]).toBe("available");
     expect(
-      verOld.seen.some((sql) => sql.includes("introspection.task_diagnostics")),
+      verOld.seen.some((sql) => sql.includes("abandoned_red_verify = 1")),
     ).toBe(false);
     expect(
       verOld.seen.some((sql) =>
@@ -1459,7 +1460,10 @@ describe("dashboard v2 filters, facets, and views", () => {
     const app = createApp({
       now: () => new Date("2026-09-26T00:00:00.000Z"),
       query: async (sql) => {
-        if (sql.includes("AS _ae19_dates") && sql.includes("'tools' AS view")) {
+        if (
+          sql.includes("AS _trend_dates") &&
+          sql.includes("'tools' AS view")
+        ) {
           return [
             {
               view: "tools",
@@ -1476,10 +1480,10 @@ describe("dashboard v2 filters, facets, and views", () => {
               prior_rate: 10.0,
               rate_ratio: 1.2,
               trend_state: "insufficient_history",
-              _ae19_dates: dates,
-              _ae19_tasks: tasks,
-              _ae19_num: nums,
-              _ae19_den: dens,
+              _trend_dates: dates,
+              _trend_tasks: tasks,
+              _trend_num: nums,
+              _trend_den: dens,
             },
           ];
         }
@@ -1495,7 +1499,7 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as ViewResponse;
     expect(body.data["trend"]?.[0]?.["trend_state"]).toBe("worsening_emerging");
-    expect(body.data["trend"]?.[0]).not.toHaveProperty("_ae19_dates");
+    expect(body.data["trend"]?.[0]).not.toHaveProperty("_trend_dates");
     expect(body.verdict).toMatchObject({
       tone: "worsening",
       trend_state: "worsening_emerging",
@@ -1717,9 +1721,9 @@ describe("dashboard v2 filters, facets, and views", () => {
       ),
     );
     expect(emptyRes.status).toBe(200);
+    // Bounded snapshot query does not fall back to OOMing live safety_events on 0-row sessions
     expect(probeParams.map((p) => p?.["exposure_tier"])).toEqual([
       "test_fixture_warning",
-      "",
     ]);
   });
 
@@ -1765,10 +1769,10 @@ describe("dashboard v2 filters, facets, and views", () => {
                 rate_ratio: 0.5,
                 prior_verify_rate: null,
                 trend_state: "persistent_flat",
-                _ae19_dates: [],
-                _ae19_tasks: [],
-                _ae19_num: [],
-                _ae19_den: [],
+                _trend_dates: [],
+                _trend_tasks: [],
+                _trend_num: [],
+                _trend_den: [],
               },
             ];
           }
@@ -1838,15 +1842,20 @@ describe("dashboard v2 filters, facets, and views", () => {
         sql.includes("safety_daily_proj AS (") &&
         sql.includes("FULL OUTER JOIN"),
     );
-    expect(histHealthSql).toContain("FROM introspection.safety_events AS se");
-    expect(histHealthSql).toContain("FROM introspection.task_outcomes\n");
-    expect(histHealthSql).not.toContain("_snapshot");
-    expect(histHealthSql).not.toContain("task_diagnostics");
-    expect(histPocketsSql).toContain("FROM introspection.safety_events AS se");
-    expect(histPocketsSql).toContain("FROM introspection.task_outcomes\n");
-    expect(histPocketsSql).not.toContain("_snapshot");
+    expect(histHealthSql).toContain(
+      "FROM introspection.safety_events_snapshot AS se",
+    );
+    expect(histHealthSql).toContain(
+      "FROM introspection.task_diagnostics_snapshot",
+    );
+    expect(histPocketsSql).toContain(
+      "FROM introspection.safety_events_snapshot AS se",
+    );
+    expect(histPocketsSql).toContain(
+      "FROM introspection.task_diagnostics_snapshot",
+    );
 
-    // 2. Sparse active-day overview & safety (even with end = now): uses retained unbounded views
+    // 2. Sparse active-day overview & safety: uses bounded safety_events_snapshot (never OOMs live safety_events)
     const activeOverview = await run(
       "view=overview&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=active&harness=&bucket_class=all&include_unattributed=1",
     );
@@ -1856,15 +1865,13 @@ describe("dashboard v2 filters, facets, and views", () => {
     const activePocketsSql = activeOverview.seen.find((sql) =>
       sql.includes("safety_daily_proj AS ("),
     );
-    expect(activeHealthSql).toContain("FROM introspection.safety_events AS se");
-    expect(activeHealthSql).toContain("FROM introspection.task_outcomes\n");
-    expect(activeHealthSql).not.toContain("_snapshot");
-    expect(activeHealthSql).not.toContain("toDate(se.ts) >=");
-    expect(activePocketsSql).toContain(
-      "FROM introspection.safety_events AS se",
+    expect(activeHealthSql).toContain(
+      "FROM introspection.safety_events_snapshot AS se",
     );
-    expect(activePocketsSql).toContain("FROM introspection.task_outcomes\n");
-    expect(activePocketsSql).not.toContain("_snapshot");
+    expect(activeHealthSql).not.toContain("FROM introspection.safety_events\n");
+    expect(activePocketsSql).toContain(
+      "FROM introspection.safety_events_snapshot AS se",
+    );
 
     const activeSafety = await run(
       "view=safety&start=2026-11-26T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=active&harness=&bucket_class=all&include_unattributed=1",
@@ -1874,10 +1881,10 @@ describe("dashboard v2 filters, facets, and views", () => {
         sql.includes("safety_daily AS (") &&
         sql.includes("FULL OUTER JOIN safety_daily"),
     );
-    expect(activeTrendSql).toContain("FROM introspection.safety_events AS se");
-    expect(activeTrendSql).toContain("FROM introspection.task_outcomes\n");
-    expect(activeTrendSql).not.toContain("_snapshot");
-    expect(activeTrendSql).not.toContain("toDate(se.ts) >=");
+    expect(activeTrendSql).toContain(
+      "FROM introspection.safety_events_snapshot AS se",
+    );
+    expect(activeTrendSql).not.toContain("FROM introspection.safety_events\n");
 
     // 3. Recent calendar overview within 90d snapshot horizon keeps fast materialized snapshots
     const recentCalendar = await run(
@@ -1944,42 +1951,30 @@ describe("dashboard v2 filters, facets, and views", () => {
       return { body, seen };
     };
 
-    // Safety ending 60d ago (end - 56d = 116d ago > 90d snapshot horizon):
-    // summary MUST query retained introspection.safety_events (not snapshot) so prior-42d
-    // fixture rate matches retained daily_anchor_rollups without a false surge!
+    // Safety ending 60d ago and horizon-crossing 178d ranges ALWAYS stay on bounded
+    // safety_events_snapshot (avoiding ClickHouse OOM on unpushed live safety_events).
     const hist = await runSafety(
       "view=safety&start=2026-09-27T00:00:00Z&end=2026-10-11T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
     );
     const summary60dSql = hist.seen.find((sql) =>
       sql.includes("compare_56d AS ("),
     );
-    expect(summary60dSql).toContain("FROM introspection.safety_events\n");
-    expect(summary60dSql).not.toContain("safety_events_snapshot");
-    expect(summary60dSql).not.toContain("now64(3) - INTERVAL 90 DAY");
+    expect(summary60dSql).toContain(
+      "FROM introspection.safety_events_snapshot\n",
+    );
+    expect(summary60dSql).toContain("now64(3) - INTERVAL 90 DAY");
     expect(hist.body.datasetStatus["summary"]).toBe("available");
-    const summaryRow = hist.body.data["summary"]?.[0];
-    expect(summaryRow?.["recent_14d_fixture_warnings"]).toBe(14);
-    expect(summaryRow?.["prior_42d_fixture_warnings"]).toBe(42);
-    // Steady rate (10.0 vs 10.0 per 1k calls -> ratio 1.0, no false surge)
-    const recentRate =
-      (1000 * Number(summaryRow?.["recent_14d_fixture_warnings"])) /
-      Number(summaryRow?.["recent_14d_tool_calls"]);
-    const priorRate =
-      (1000 * Number(summaryRow?.["prior_42d_fixture_warnings"])) /
-      Number(summaryRow?.["prior_42d_tool_calls"]);
-    expect(recentRate / priorRate).toBeCloseTo(1.0, 6);
 
-    // Horizon-crossing Safety window (178d spanning before and after the 90d snapshot horizon):
-    // summary MUST use retained safety_events and unclamped rollup_den over the full [start, end)
     const crossing = await runSafety(
       "view=safety&start=2026-06-15T00:00:00Z&end=2026-12-10T00:00:00Z&window_mode=calendar&harness=&bucket_class=all&include_unattributed=1",
     );
     const crossingSummarySql = crossing.seen.find((sql) =>
       sql.includes("compare_56d AS ("),
     );
-    expect(crossingSummarySql).toContain("FROM introspection.safety_events\n");
-    expect(crossingSummarySql).not.toContain("safety_events_snapshot");
-    expect(crossingSummarySql).not.toContain("now64(3) - INTERVAL 90 DAY");
+    expect(crossingSummarySql).toContain(
+      "FROM introspection.safety_events_snapshot\n",
+    );
+    expect(crossingSummarySql).toContain("now64(3) - INTERVAL 90 DAY");
     expect(crossing.body.datasetStatus["summary"]).toBe("available");
 
     // Recent calendar Safety window within 90d keeps fast safety_events_snapshot for summary
@@ -2040,12 +2035,12 @@ describe("dashboard v2 filters, facets, and views", () => {
     );
     expect(summarySql).toContain("active_days_ranked AS (");
     expect(summarySql).toContain("r.is_clean_interactive = 1");
-    expect(summarySql).toContain("r_hyg.is_clean_interactive = 1");
+    expect(summarySql).toContain("td_hyg.is_clean_interactive = 1");
     const byKindSql = interactive.seen.find((sql) =>
       sql.includes("in_win AS ("),
     );
     expect(byKindSql).toContain("active_days_ranked AS (");
-    expect(byKindSql).toContain("r_hyg.is_clean_interactive = 1");
+    expect(byKindSql).toContain("td_hyg.is_clean_interactive = 1");
     expect(
       interactive.seen.some((sql) => sql.includes("AS unfiltered_tool_calls")),
     ).toBe(true);
@@ -2151,8 +2146,7 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(fastKind).toContain("FROM introspection.safety_events_snapshot");
     expect(fastTrend).toContain("FROM introspection.safety_events_snapshot");
 
-    // 56 recent automation days under bucket_class=all with interactive history > 90d ->
-    // bounds query enforces explicit `AND r.is_clean_interactive = 1` and routes to retained safety_events
+    // Bounded safety_events_snapshot is used even when active lookback predates 90d (prevents OOM)
     const interactiveAllBucketsSeen = await runActive(
       [{ active_days: 56, oldest_day: "2026-08-01" }],
       "&window_mode=active&hygiene=interactive&bucket_class=all&include_unattributed=1",
@@ -2168,12 +2162,12 @@ describe("dashboard v2 filters, facets, and views", () => {
       sql.includes("in_win AS ("),
     );
     expect(interactiveSummary).toContain(
-      "FROM introspection.safety_events AS se",
+      "FROM introspection.safety_events_snapshot",
     );
-    expect(interactiveKind).toContain("FROM introspection.safety_events AS se");
+    expect(interactiveKind).toContain(
+      "FROM introspection.safety_events_snapshot",
+    );
 
-    // 56th active day predates 90d horizon -> retained safety_events with independent constant
-    // floor pushed into BOTH active_days_ranked discovery and compare scans (zero circular CTE re-eval)
     const retainedSeen = await runActive([
       { active_days: 56, oldest_day: "2026-08-01" },
     ]);
@@ -2184,28 +2178,8 @@ describe("dashboard v2 filters, facets, and views", () => {
     const retTrend = retainedSeen.find((sql) =>
       sql.includes("safety_daily AS ("),
     );
-    expect(retSummary).toContain("FROM introspection.safety_events AS se");
-    expect(retSummary).toContain("UNION DISTINCT");
-    expect(retSummary).toContain(
-      "WHERE ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND ts <",
-    );
-    expect(retSummary).toContain(
-      "WHERE se.ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND se.ts <",
-    );
-    expect(retSummary).not.toContain("SELECT toDateTime64(min(d)");
-    expect(retSummary).toContain("SETTINGS max_threads = 2");
-    expect(retKind).toContain("FROM introspection.safety_events AS se");
-    expect(retKind).toContain("UNION DISTINCT");
-    expect(retKind).toContain(
-      "WHERE ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND ts <",
-    );
-    expect(retKind).toContain(
-      "WHERE se.ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND se.ts <",
-    );
-    expect(retKind).not.toContain("SELECT toDateTime64(min(d)");
-    expect(retKind).toContain("SETTINGS max_threads = 2");
-    expect(retTrend).toContain("FROM introspection.safety_events AS se");
-    expect(retTrend).toContain("toDate(se.ts) >= toDate('2026-08-01')");
-    expect(retTrend).toContain("SETTINGS max_threads = 2");
+    expect(retSummary).toContain("FROM introspection.safety_events_snapshot");
+    expect(retKind).toContain("FROM introspection.safety_events_snapshot");
+    expect(retTrend).toContain("FROM introspection.safety_events_snapshot");
   });
 });

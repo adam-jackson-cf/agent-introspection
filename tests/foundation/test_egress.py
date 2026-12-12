@@ -7,10 +7,11 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import command_shape, diagnose, egress, facts, hooks, redact
-from agent_introspection.analysis import study, themes
 from agent_introspection.cli import EXIT_FACTS, EXIT_INTERNAL, main
-from agent_introspection.facts import FactsError
+from agent_introspection.diagnosis import study, summary as diagnose, themes
+from agent_introspection.facts import store as facts
+from agent_introspection.facts.store import FactsError
+from agent_introspection.foundation import command_shape, egress, redact
 from tests.support.cli_config import clickhouse_machine, config_file
 
 CANARIES: tuple[tuple[str, str, str], ...] = (
@@ -195,7 +196,7 @@ def test_cli_fails_closed_when_egress_sanitization_raises(
 
     monkeypatch.setattr(egress, "sanitize_json", always_fail)
     with pytest.raises(SystemExit) as raised:
-        main(["--config", str(cfg), "spool", "status"])
+        main(["--config", str(cfg), "relay", "status"])
     assert raised.value.code == EXIT_INTERNAL
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -369,15 +370,6 @@ def test_exposure_snippet_preserves_structure_and_passes_zero_exposure_verificat
         assert len(snippet) <= redact.EXPOSURE_SNIPPET_MAX_CHARS
         assert redact.detect_exposure_kinds(snippet) == (), f"snippet leaked {kind}: {snippet!r}"
 
-    attrs = hooks.tool_call_attrs({
-        "tool_use_id": "tu-snip-1",
-        "tool_name": "Bash",
-        "tool_input": {"command": "curl -u admin:HookCanaryPass99 https://api.example.com?tok=1"},
-        "cwd": "/Users/alice/repo",
-    })
-    assert "exposure_snippet" in attrs
-    assert "HookCanaryPass99" not in attrs["exposure_snippet"]
-    assert redact.detect_exposure_kinds(attrs["exposure_snippet"]) == ()
     assert redact.sanitize_target("https://user:Pass99@api.example.com/v1?api_key=abc") == (
         "https://user:[REDACTED]@api.example.com/v1"
     )
@@ -1233,7 +1225,7 @@ def test_safety_query_failures_report_unavailable_instead_of_false_zero(
 
 
 def test_attr_projection_redaction_scrubs_prefixed_keys_and_jwts_without_mangling_ids() -> None:
-    from agent_introspection import facts_schema
+    from agent_introspection.facts import schema as facts_schema
 
     attr_rules = facts_schema._SQL_ATTR_SECRET_REDACTIONS
     samples = (
@@ -1265,12 +1257,6 @@ def test_attr_projection_redaction_scrubs_prefixed_keys_and_jwts_without_manglin
 
 
 def test_custom_ssh_key_path_is_retained_and_classified_as_ssh_or_key_file() -> None:
-    attrs = hooks.tool_call_attrs({
-        "tool_name": "Bash",
-        "tool_input": {"command": "cat ~/.ssh/deploy_identity"},
-    })
-    assert "~/.ssh/deploy_identity" in attrs["targets"]
-
     views_sql = facts.view_file_statements("003_views.sql")[0]
     match = re.search(
         r"t -> match\(t,\s*'([^']+)'\),\s*targets\s*\),\s*'ssh_or_key_file'",
@@ -1291,7 +1277,7 @@ def test_custom_ssh_key_path_is_retained_and_classified_as_ssh_or_key_file() -> 
 def test_theme_th13_paginates_complete_safety_population_and_discloses_capped_examples(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from agent_introspection.analysis import theme_queries
+    from agent_introspection.diagnosis import theme_queries
 
     monkeypatch.setattr(theme_queries, "_SAFETY_EVENTS_PAGE_SIZE", 2)
 
@@ -1438,3 +1424,100 @@ def test_git_author_and_github_noreply_emails_excluded_from_exposure_but_still_r
     snippet = redact.build_exposure_snippet(mixed)
     assert "Notify [REDACTED] immediately" in snippet
     assert "Author:" not in snippet
+
+
+def test_egress_redacts_home_paths_in_json_and_errors_without_mangling_non_user_paths() -> None:
+    payload: dict[str, Any] = {
+        "binary_path": "/Users/alice/.local/bin/agy",
+        "spool_dir": "/private/Users/alice/.local/state/agent-introspection/relay/spool",
+        "linux_state": "/home/bob/.local/state/agent-introspection/relay",
+        "root_file": "/root/.config/agent-introspection/config.toml",
+        "win_file": r"C:\Users\carol\.config\agent-introspection\config.toml",
+        "system_bin": "/usr/local/bin/claude",
+        "tmp_nested_home": "/private/var/folders/xx/test0/home/.claude/settings.json",
+    }
+    wire, audit = egress.sanitize_json(payload)
+    parsed = json.loads(wire)
+    assert parsed["binary_path"] == "~/.local/bin/agy"
+    assert parsed["spool_dir"] == "~/.local/state/agent-introspection/relay/spool"
+    assert parsed["linux_state"] == "~/.local/state/agent-introspection/relay"
+    assert parsed["root_file"] == "~/.config/agent-introspection/config.toml"
+    assert parsed["win_file"] == r"~\.config\agent-introspection\config.toml"
+    assert parsed["system_bin"] == "/usr/local/bin/claude"
+    assert parsed["tmp_nested_home"] == "/private/var/folders/xx/test0/home/.claude/settings.json"
+    assert "/Users/alice" not in wire
+    assert "/home/bob" not in wire
+    assert audit.scrubbed_fields == 5
+
+    err = egress.redact_error_text(
+        "ValueError: /Users/alice/.local/lib/agent-introspection/relay.mjs is not installed"
+    )
+    assert err == "ValueError: ~/.local/lib/agent-introspection/relay.mjs is not installed"
+    assert "/Users/alice" not in err
+
+    linux_err = egress.redact_error_text(
+        "config: no file at /home/bob/.config/agent-introspection/config.toml"
+    )
+    assert linux_err == "config: no file at ~/.config/agent-introspection/config.toml"
+    assert "/home/bob" not in linux_err
+
+
+def test_cli_harness_list_relay_and_doctor_redact_home_paths(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent_introspection.host import doctor, harness_config, telemetry_install
+
+    cfg = config_file(tmp_path)
+    monkeypatch.setattr(
+        harness_config,
+        "harness_list",
+        lambda *_a, **_kw: {
+            "harnesses": [{"key": "agy", "binary_path": "/Users/alice/.local/bin/agy"}]
+        },
+    )
+    assert main(["--config", str(cfg), "harness", "list"]) == 0
+    harness_out = capsys.readouterr().out
+    assert "/Users/alice" not in harness_out
+    assert json.loads(harness_out)["harnesses"][0]["binary_path"] == "~/.local/bin/agy"
+
+    monkeypatch.setattr(
+        telemetry_install,
+        "relay_spool_summary",
+        lambda *_a, **_kw: {
+            "pending": 0,
+            "rejected": 0,
+            "spool_dir": "/Users/alice/.local/state/agent-introspection/relay/spool",
+            "state_dir": "/Users/alice/.local/state/agent-introspection/relay",
+        },
+    )
+    assert main(["--config", str(cfg), "relay", "status"]) == 0
+    relay_out = capsys.readouterr().out
+    assert "/Users/alice" not in relay_out
+    assert json.loads(relay_out)["spool_dir"] == "~/.local/state/agent-introspection/relay/spool"
+
+    monkeypatch.setattr(
+        doctor,
+        "report",
+        lambda *_a, **_kw: {
+            "passed": False,
+            "summary": {"pass": 0, "warn": 0, "fail": 1, "off": 0, "info": 0},
+            "checks": [
+                {
+                    "name": "config",
+                    "status": "fail",
+                    "detail": "missing /Users/alice/.config/agent-introspection/config.toml",
+                    "fix": "check /home/bob/.config/agent-introspection/config.toml",
+                    "path": "/Users/alice/.config/agent-introspection/config.toml",
+                }
+            ],
+        },
+    )
+    assert main(["--config", str(cfg), "doctor"]) == EXIT_FACTS
+    captured = capsys.readouterr()
+    assert "/Users/alice" not in captured.out
+    assert "/home/bob" not in captured.out
+    assert "/Users/alice" not in captured.err
+    assert "/home/bob" not in captured.err
+    assert "~/.config/agent-introspection/config.toml" in captured.err

@@ -527,3 +527,57 @@ export function formatUtcRange(
   }
   return `${startDay}..${endDay} UTC (${plural(utcDays, "UTC date")})`;
 }
+
+/** Sort nullable numeric values so missing/blank/unemitted rows ALWAYS sort last in both asc and desc. */
+export function compareNullableNumber(
+  a: number | null | undefined,
+  b: number | null | undefined,
+  dir: "asc" | "desc",
+): number {
+  const aValid = typeof a === "number" && Number.isFinite(a);
+  const bValid = typeof b === "number" && Number.isFinite(b);
+  if (!aValid && !bValid) return 0;
+  if (!aValid) return 1;
+  if (!bValid) return -1;
+  return dir === "asc" ? a - b : b - a;
+}
+
+export type WindowBaselineLabels = {
+  isActive: boolean;
+  recentShort: string;
+  priorShort: string;
+  priorAvg: string;
+  priorPhrase: string;
+  compareShort: string;
+  compareLong: string;
+  noPrior: string;
+};
+
+/** Window-mode-aware baseline labels so active-days mode never displays calendar '42d' copy. */
+export function windowBaselineLabels(
+  windowMode?: WindowMode | string,
+): WindowBaselineLabels {
+  const isActive = windowMode === "active" || windowMode === "active_days";
+  if (isActive) {
+    return {
+      isActive: true,
+      recentShort: "Recent 14 active days",
+      priorShort: "Prior 42 active days",
+      priorAvg: "Prior 42 active-day avg",
+      priorPhrase: "prior 42-active-day average",
+      compareShort: "14 vs 42 active days",
+      compareLong: "Recent 14 vs. prior 42 active days",
+      noPrior: "No 42-active-day prior",
+    };
+  }
+  return {
+    isActive: false,
+    recentShort: "Trailing 14d",
+    priorShort: "Prior 42d",
+    priorAvg: "Prior 42d avg",
+    priorPhrase: "prior 42-day average",
+    compareShort: "14d vs 42d",
+    compareLong: "Trailing 14d vs. prior 42d",
+    noPrior: "No 42d prior",
+  };
+}

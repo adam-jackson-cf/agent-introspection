@@ -9,14 +9,10 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import (
-    config,
-    doctor,
-    facts,
-    preflight,
-    producers,
-)
 from agent_introspection.cli import EXIT_FACTS, main
+from agent_introspection.facts import store as facts
+from agent_introspection.foundation import config
+from agent_introspection.host import doctor, preflight, producers
 from tests.support.doctor_machine import (
     CLAUDE_ENV,
     CODEX_HTTP,
@@ -24,7 +20,6 @@ from tests.support.doctor_machine import (
     HOST,
     SECRET,
     SERVICES,
-    SPOOL_SYNC,
     Machine,
     find,
     one,
@@ -74,7 +69,7 @@ def test_secret_values_never_appear_in_the_report(
     machine: Machine,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    inbox: Path,
+    relay_state: Path,
 ) -> None:
     endpoint = f"https://user:{SECRET}@collector.example:4318/?t={SECRET}"
     replace_settings(machine, {**CLAUDE_ENV, "OTEL_EXPORTER_OTLP_ENDPOINT": endpoint})
@@ -193,11 +188,6 @@ def test_failing_preflight_checks_are_named(machine: Machine) -> None:
 
 
 def test_closed_collector_ports_and_a_missing_hooks_endpoint(machine: Machine) -> None:
-    machine.config.write_text(
-        machine.config.read_text().replace(
-            '[hooks]\notlp_logs_endpoint = "http://127.0.0.1:4318/v1/logs"\n', ""
-        )
-    )
     probes = replace(machine.probes, tcp_open=lambda _host, _port: False)
 
     result = machine.report(probes)
@@ -208,7 +198,7 @@ def test_closed_collector_ports_and_a_missing_hooks_endpoint(machine: Machine) -
     assert "export over OTLP/gRPC" in grpc["fix"]
     hooks_endpoint = one(result, "hooks_endpoint")
     assert hooks_endpoint["status"] == "fail"
-    assert "otlp_logs_endpoint" in hooks_endpoint["fix"]
+    assert "otlp_endpoint" in hooks_endpoint["fix"]
 
 
 def test_the_collector_checks_dial_the_configured_otlp_http_port(machine: Machine) -> None:
@@ -290,20 +280,20 @@ def test_an_unknown_enabled_harness_fails_the_harness_block(machine: Machine) ->
     assert find(result, "binary", "omp") == []
 
 
-def test_the_spool_warns_on_rejections_and_a_misconfigured_endpoint(machine: Machine) -> None:
-    write(machine.inbox / "rejected/a.json", "{}")
-    write(machine.inbox / "b.json", "{}")
+def test_the_spool_warns_on_rejections_and_reports_last_error(machine: Machine) -> None:
+    write(machine.relay_state / "spool/rejected/a.json", "{}")
+    write(machine.relay_state / "spool/b.json", "{}")
     write(
-        machine.inbox.parent / "spool-state.json",
-        json.dumps({"sent_total": {}, "last_error_class": "endpoint_misconfigured"}),
+        machine.relay_state / "spool-state.json",
+        json.dumps({"sent_total": {}, "last_error_class": "http_400"}),
     )
 
     spool = one(machine.report(), "spool")
 
     assert spool["status"] == "warn"
-    assert spool["detail"] == "1 pending, 1 rejected; last send error endpoint_misconfigured"
+    assert spool["detail"] == "1 pending, 1 rejected; last send error http_400"
     assert "move them back" in spool["fix"]
-    assert "/v1/logs" in spool["fix"]
+    assert "relay flush" in spool["fix"]
 
 
 @pytest.mark.parametrize(
@@ -580,7 +570,9 @@ def test_a_config_that_does_not_load_fails_and_the_defaults_carry_on(
 ) -> None:
     missing = machine.config.with_name("missing.toml")
 
-    result = doctor.report(doctor.Options(config_path=missing, inbox=machine.inbox), machine.probes)
+    result = doctor.report(
+        doctor.Options(config_path=missing, relay_state=machine.relay_state), machine.probes
+    )
 
     config_check = one(result, "config")
     assert config_check["status"] == "fail"
@@ -591,7 +583,7 @@ def test_a_config_that_does_not_load_fails_and_the_defaults_carry_on(
 def test_an_absent_default_config_means_the_defaults(machine: Machine) -> None:
     assert not config.default_config_path().exists()
 
-    result = doctor.report(doctor.Options(inbox=machine.inbox), machine.probes)
+    result = doctor.report(doctor.Options(relay_state=machine.relay_state), machine.probes)
 
     assert one(result, "config")["status"] == "info"
     assert one(result, "hooks_endpoint")["detail"] == "127.0.0.1:4318 accepts connections"
@@ -600,7 +592,7 @@ def test_an_absent_default_config_means_the_defaults(machine: Machine) -> None:
 def test_the_command_prints_one_json_report_and_exits_by_its_result(
     machine: Machine,
     capsys: pytest.CaptureFixture[str],
-    inbox: Path,
+    relay_state: Path,
 ) -> None:
     scheduler, access = through_seams(machine)
     argv = ["--config", str(machine.config), "doctor"]
@@ -723,8 +715,6 @@ def test_an_additional_machine_checks_the_host_collector_and_leaves_signoz_to_th
         "disabled_harnesses",
         "spool",
         "schedule",
-        "spool_sync",
-        "schedule_linger",
         "prompt_labels",
         "dashboard",
         "daily_anchor_rollups",
@@ -763,9 +753,6 @@ def test_live_posts_the_empty_request_to_the_hosts_collector(
 
 
 def test_records_and_exports_that_miss_the_host_are_named(additional_machine: Machine) -> None:
-    additional_machine.config.write_text(
-        additional_machine.config.read_text().replace(_HOST_LOGS, "http://127.0.0.1:4318/v1/logs")
-    )
     replace_settings(additional_machine, CLAUDE_ENV)
     probes = replace(additional_machine.probes, tcp_open=lambda host, _port: host != HOST)
 
@@ -776,9 +763,7 @@ def test_records_and_exports_that_miss_the_host_are_named(additional_machine: Ma
     assert collector["status"] == "fail"
     assert "[machine] export_endpoint" in collector["fix"]
     hooks = one(result, "hooks_endpoint")
-    assert hooks["status"] == "warn"
-    assert hooks["detail"].startswith("127.0.0.1:4318 accepts connections but is not the host's")
-    assert hooks["fix"] == _HOOKS_FIX
+    assert hooks["status"] == "fail"
     claude = settings_of(one(result, "export_settings", "claude-code"))
     assert claude["OTEL_EXPORTER_OTLP_ENDPOINT"] == (
         "fail",
@@ -789,58 +774,10 @@ def test_records_and_exports_that_miss_the_host_are_named(additional_machine: Ma
 def test_without_a_hooks_endpoint_records_go_to_the_hosts_logs_url(
     additional_machine: Machine,
 ) -> None:
-    additional_machine.config.write_text(
-        additional_machine.config.read_text().replace(
-            f'[hooks]\notlp_logs_endpoint = "{_HOST_LOGS}"\n', ""
-        )
-    )
-
     result = additional_machine.report(live=True)
 
     assert one(result, "hooks_endpoint")["status"] == "pass"
     assert additional_machine.posted == [(_HOST_LOGS, doctor.EMPTY_LOGS_REQUEST)]
-
-
-@pytest.mark.parametrize(
-    ("status", "expected", "fix"),
-    [
-        (SPOOL_SYNC, {"spool_sync": "pass", "schedule_linger": "pass"}, ""),
-        (
-            {**SPOOL_SYNC, "linger": False},
-            {"spool_sync": "pass", "schedule_linger": "warn"},
-            "",
-        ),
-        (
-            {**SPOOL_SYNC, "loaded": False},
-            {"spool_sync": "fail", "schedule_linger": "pass"},
-            "systemctl --user enable --now agent-introspection-spool-sync.timer",
-        ),
-        (
-            {**SPOOL_SYNC, "installed": False, "loaded": False},
-            {"spool_sync": "fail", "schedule_linger": "pass"},
-            "install the onboarding skill's agent-introspection-spool-sync units",
-        ),
-        (
-            {"scheduler": None, "platform": "darwin"},
-            {"spool_sync": "info"},
-            "run `agent-introspection --config ",
-        ),
-    ],
-)
-def test_the_spool_sync_timer_stands_in_for_the_hosts_schedule(
-    additional_machine: Machine, status: dict[str, Any], expected: dict[str, str], fix: str
-) -> None:
-    result = additional_machine.report(
-        replace(additional_machine.probes, spool_sync_status=lambda: status)
-    )
-
-    found = {item["name"]: item for item in result["checks"]}
-    assert {
-        name: found[name]["status"] for name in ("spool_sync", "schedule_linger") if name in found
-    } == expected
-    assert found["spool_sync"]["fix"].startswith(fix)
-    assert one(result, "schedule")["status"] == "info"
-    assert find(result, "schedule_legacy") == []
 
 
 def _rollup_doctor(
@@ -1301,3 +1238,238 @@ def test_doctor_reader_mode_distinguishes_isolated_reader_from_admin_preflight_f
     monkeypatch.setattr(preflight, "report", missing_select_preflight)
     missing_select_report = machine.report(probes)
     assert one(missing_select_report, "signoz")["status"] == "fail"
+
+
+def test_doctor_spool_surfaces_cross_host_pipeline_raw_spool_exceptions_and_legacy_versions(
+    machine: Machine,
+) -> None:
+    base_run = machine.run_sql()
+    fleet_rows = [
+        {
+            "host": "host-mac",
+            "reported_at": "2026-12-12 17:20:00",
+            "age_seconds": 45,
+            "state": "reporting",
+            "pending": 0,
+            "rejected": 0,
+            "oldest_pending_seconds": 0,
+            "last_error_class": "",
+            "cli_version": "0.1.0",
+            "hooks_sent": 100,
+            "hooks_received": 100,
+            "hooks_loaded": 100,
+        },
+        {
+            "host": "host-linux",
+            "reported_at": "2026-12-12 17:19:00",
+            "age_seconds": 120,
+            "state": "reporting",
+            "pending": 0,
+            "rejected": 2,
+            "oldest_pending_seconds": 0,
+            "last_error_class": "http_400",
+            "cli_version": "edge-0.1.0",
+            "hooks_sent": 200,
+            "hooks_received": 150,
+            "hooks_loaded": 150,
+        },
+        {
+            "host": "host-stale",
+            "reported_at": "2026-12-12 16:00:00",
+            "age_seconds": 4800,
+            "state": "unknown",
+            "pending": None,
+            "rejected": None,
+            "oldest_pending_seconds": None,
+            "last_error_class": "",
+            "cli_version": "relay-0.1.0",
+            "hooks_sent": None,
+            "hooks_received": None,
+            "hooks_loaded": None,
+        },
+    ]
+
+    def run_with_fleet(sql: str) -> str:
+        if "FROM introspection.pipeline_raw_spool" in sql:
+            return "\n".join(json.dumps(row) for row in fleet_rows)
+        return base_run(sql)
+
+    report = machine.report(replace(machine.probes, connect=lambda _cfg: run_with_fleet))
+    spool = one(report, "spool")
+    assert spool["status"] == "warn"
+    assert "host-mac" in spool["detail"]
+    assert "legacy cli_version 0.1.0" in spool["detail"]
+    assert "host-linux" in spool["detail"]
+    assert "delivery_gap (signoz)" in spool["detail"]
+    assert "2 rejected" in spool["detail"]
+    assert "last error http_400" in spool["detail"]
+    assert "legacy cli_version edge-0.1.0" in spool["detail"]
+    assert "host-stale" in spool["detail"]
+    assert "heartbeat stale (unknown)" in spool["detail"]
+    assert "relay install" in spool["fix"]
+    assert "relay doctor" in spool["fix"]
+    assert len(spool["fleet_exceptions"]) == 3
+
+    healthy_fleet = [
+        {
+            "host": "host-new",
+            "reported_at": "2026-12-12 17:20:00",
+            "age_seconds": 20,
+            "state": "reporting",
+            "pending": 0,
+            "rejected": 0,
+            "oldest_pending_seconds": 0,
+            "last_error_class": "",
+            "cli_version": "relay-0.1.0",
+            "hooks_sent": 100,
+            "hooks_received": 100,
+            "hooks_loaded": 100,
+        }
+    ]
+
+    def run_healthy_fleet(sql: str) -> str:
+        if "FROM introspection.pipeline_raw_spool" in sql:
+            return "\n".join(json.dumps(row) for row in healthy_fleet)
+        return base_run(sql)
+
+    healthy_spool = one(
+        machine.report(replace(machine.probes, connect=lambda _cfg: run_healthy_fleet)), "spool"
+    )
+    assert healthy_spool["status"] == "pass"
+    assert "1 fleet host(s) reporting" in healthy_spool["detail"]
+    assert "fleet_exceptions" not in healthy_spool
+
+    def run_spool_error(sql: str) -> str:
+        if "FROM introspection.pipeline_raw_spool" in sql:
+            raise facts.FactsError("Code: 60. DB::Exception: UNKNOWN_TABLE")
+        return base_run(sql)
+
+    skipped_spool = one(
+        machine.report(replace(machine.probes, connect=lambda _cfg: run_spool_error)), "spool"
+    )
+    assert skipped_spool["status"] == "pass"
+    assert skipped_spool["detail"] == "0 pending, 0 rejected"
+
+
+def test_doctor_hook_freshness_flags_active_hook_harness_outage_and_handles_healthy_or_error(
+    machine: Machine,
+) -> None:
+    base_run = machine.run_sql()
+    span_epoch = 1_797_092_007
+    stale_hook_epoch = span_epoch - 9 * 86_400
+
+    def run_omp_outage(sql: str) -> str:
+        if "FROM introspection.hook_events FINAL" in sql and "count_24h" in sql:
+            return "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        {
+                            "source": "spans",
+                            "key": "oh-my-pi",
+                            "count_24h": "1260",
+                            "count_7d": "19756",
+                            "latest_epoch": str(span_epoch),
+                            "latest": "2026-12-12 16:13:27.000000000",
+                        },
+                        {
+                            "source": "spans",
+                            "key": "claude-code",
+                            "count_24h": "400",
+                            "count_7d": "2800",
+                            "latest_epoch": str(span_epoch),
+                            "latest": "2026-12-12 16:13:27.000000000",
+                        },
+                        {
+                            "source": "hook_events",
+                            "key": "omp",
+                            "count_24h": "0",
+                            "count_7d": "0",
+                            "latest_epoch": str(stale_hook_epoch),
+                            "latest": "2026-12-03 10:45:36.000000",
+                        },
+                        {
+                            "source": "hook_events",
+                            "key": "claude-code",
+                            "count_24h": "350",
+                            "count_7d": "2400",
+                            "latest_epoch": str(span_epoch - 60),
+                            "latest": "2026-12-12 16:12:27.000000",
+                        },
+                    ],
+                )
+            )
+        return base_run(sql)
+
+    outage_check = one(
+        machine.report(replace(machine.probes, connect=lambda _cfg: run_omp_outage)),
+        "hook_freshness",
+    )
+    assert outage_check["status"] == "warn"
+    assert "oh-my-pi (omp)" in outage_check["detail"]
+    assert "1260 spans in 24h" in outage_check["detail"]
+    assert "9 d behind latest span" in outage_check["detail"]
+    assert "harness configure omp" in outage_check["fix"]
+    assert len(outage_check["outages"]) == 1
+    assert outage_check["outages"][0]["producer"] == "omp"
+
+    def run_all_fresh(sql: str) -> str:
+        if "FROM introspection.hook_events FINAL" in sql and "count_24h" in sql:
+            return "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        {
+                            "source": "spans",
+                            "key": "oh-my-pi",
+                            "count_24h": "100",
+                            "count_7d": "500",
+                            "latest_epoch": str(span_epoch),
+                            "latest": "2026-12-12 16:13:27.000000000",
+                        },
+                        {
+                            "source": "hook_events",
+                            "key": "omp",
+                            "count_24h": "95",
+                            "count_7d": "480",
+                            "latest_epoch": str(span_epoch - 30),
+                            "latest": "2026-12-12 16:12:57.000000",
+                        },
+                    ],
+                )
+            )
+        return base_run(sql)
+
+    fresh_check = one(
+        machine.report(replace(machine.probes, connect=lambda _cfg: run_all_fresh)),
+        "hook_freshness",
+    )
+    assert fresh_check["status"] == "pass"
+    assert "oh-my-pi" in fresh_check["detail"]
+
+    def run_hook_query_error(sql: str) -> str:
+        if "FROM introspection.hook_events FINAL" in sql and "count_24h" in sql:
+            raise facts.FactsError("Code: 60. DB::Exception: UNKNOWN_TABLE")
+        return base_run(sql)
+
+    errored_check = one(
+        machine.report(replace(machine.probes, connect=lambda _cfg: run_hook_query_error)),
+        "hook_freshness",
+    )
+    assert errored_check["status"] == "info"
+    assert errored_check["detail"] == "not checked: FactsError"
+
+
+def test_doctor_config_check_uses_tilde_for_home_config_path(machine: Machine) -> None:
+    home_cfg = write(
+        machine.home / ".config/agent-introspection/config.toml",
+        machine.config.read_text(),
+    )
+    result = doctor.report(
+        doctor.Options(config_path=home_cfg, relay_state=machine.relay_state),
+        machine.probes,
+    )
+    cfg = one(result, "config")
+    assert cfg["status"] == "pass"
+    assert cfg["path"] == "~/.config/agent-introspection/config.toml"
+    assert cfg["detail"] == "loaded ~/.config/agent-introspection/config.toml"

@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import facts, facts_rollups
-from agent_introspection.analysis import theme_queries, theme_rollups
+from agent_introspection.diagnosis import theme_queries, theme_rollups
+from agent_introspection.facts import rollups as facts_rollups, store as facts
 from tests.support.repo_paths import REPO_ROOT
 
 CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"

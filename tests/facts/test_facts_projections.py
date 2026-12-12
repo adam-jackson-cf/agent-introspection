@@ -17,9 +17,10 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import classify, facts, hooks, redact
-from agent_introspection.config import AppConfig, ConfigurationError, parse_config
-from agent_introspection.facts import FactsError
+from agent_introspection.facts import classify, store as facts
+from agent_introspection.facts.store import FactsError
+from agent_introspection.foundation import redact
+from agent_introspection.foundation.config import AppConfig, ConfigurationError, parse_config
 from tests.support.http_response import CannedResponse
 
 
@@ -263,6 +264,7 @@ def test_every_fact_view_has_a_snapshot_split_into_replaced_history_and_recent_p
         "pipeline_raw_parity",
         "pipeline_raw_sanitization",
         "pipeline_raw_spool",
+        "pipeline_raw_unregistered_services",
         "session_buckets",
         "sidecar_judges",
     }
@@ -319,7 +321,7 @@ def test_safety_events_view_preserves_compromise_for_mixed_and_sensitive_targets
 
 
 def test_safety_events_rule_id_extraction_validates_short_tokens_and_rejects_payloads() -> None:
-    from agent_introspection import facts_schema
+    from agent_introspection.facts import schema as facts_schema
 
     view = _view_sql("003_views.sql", "safety_events")
     assert "policy_span_rules AS (" in view
@@ -710,6 +712,7 @@ def test_pipeline_raw_views_use_sql_security_definer_and_return_aggregates_only(
         "pipeline_raw_parity",
         "pipeline_raw_sanitization",
         "pipeline_raw_spool",
+        "pipeline_raw_unregistered_services",
     ):
         assert name in stmts
         sql = stmts[name]
@@ -1143,7 +1146,10 @@ def test_tool_calls_view_unifies_old_and_new_signature_rows_for_every_source() -
         assert stored in view
     assert "substringUTF8(windowed_signature, 1, 80) AS failure_signature" in view
     assert "length(stored_signature) < 160" in view
-    assert "* EXCEPT (stored_signature, stored_hash, windowed_signature)" in view
+    assert (
+        "* EXCEPT (stored_signature, stored_hash, windowed_signature,"
+        " gate_bypass, verification_kinds)" in view
+    )
 
 
 def test_split_statements_ignores_semicolons_in_literals_identifiers_and_comments() -> None:
@@ -1243,7 +1249,7 @@ def test_projection_redacts_credentials_before_normalizing_diagnostics(template:
         return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
 
     position = -1
-    for pattern, repl in hooks.REDACTIONS:
+    for pattern, repl in redact.SQL_DIAGNOSTIC_REDACTIONS:
         found = select.find(sql_literal(pattern), position + 1)
         assert found > position, pattern
         assert sql_literal(repl) in select[found:]

@@ -1,9 +1,9 @@
 import type { ViewSpec } from "./routes";
-import { Friction } from "./views/Friction";
-import Instruction from "./views/Instruction";
-import { Safety } from "./views/Safety";
-import Tools from "./views/Tools";
-import Verification from "./views/Verification";
+import { Friction } from "./views/friction";
+import Instruction from "./views/instruction";
+import { Safety } from "./views/safety";
+import Tools from "./views/tools";
+import Verification from "./views/verification";
 
 export const OUTCOME_VIEWS: ViewSpec[] = [
   {

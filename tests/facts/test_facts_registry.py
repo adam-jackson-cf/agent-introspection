@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import facts
-from agent_introspection.config import ConfigurationError
+from agent_introspection.facts import store as facts
+from agent_introspection.foundation.config import ConfigurationError
 
 
 def _document(**support: dict[str, str]) -> dict[str, Any]:
@@ -442,7 +442,7 @@ def test_omp_chat_and_sidecar_judge_routes_are_disjoint_across_harnesses() -> No
 
 
 def test_canonical_service_helpers_and_health_glossary_alignment() -> None:
-    from agent_introspection import facts_registry
+    from agent_introspection.facts import registry as facts_registry
 
     assert facts_registry.SERVICE_ALIASES == {"Codex Desktop": "codex-app-server"}
     assert facts_registry.canonical_service_name("Codex Desktop") == "codex-app-server"

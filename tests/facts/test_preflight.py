@@ -11,9 +11,15 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import facts, preflight
-from agent_introspection.config import AppConfig, ConfigurationError, load_config, parse_config
-from agent_introspection.facts import FactsError
+from agent_introspection.facts import store as facts
+from agent_introspection.facts.store import FactsError
+from agent_introspection.foundation.config import (
+    AppConfig,
+    ConfigurationError,
+    load_config,
+    parse_config,
+)
+from agent_introspection.host import preflight
 from tests.support.preflight_clickhouse import fake_clickhouse
 
 

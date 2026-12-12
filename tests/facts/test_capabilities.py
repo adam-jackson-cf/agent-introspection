@@ -6,8 +6,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import capabilities, facts, profiles
-from agent_introspection.capabilities import CapabilityClaim
+from agent_introspection.facts import capabilities, store as facts
+from agent_introspection.facts.capabilities import CapabilityClaim
+from agent_introspection.host import profiles
 
 
 @dataclass(frozen=True)

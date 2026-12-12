@@ -9,9 +9,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
-from agent_introspection import doctor, doctor_harness, facts, profiles
-from agent_introspection.cli.common import MachineAccess
-from agent_introspection.schedule import SchedulerHost
+from agent_introspection.cli.context import MachineAccess
+from agent_introspection.facts import store as facts
+from agent_introspection.host import doctor, doctor_harness, profiles
+from agent_introspection.host.schedule import SchedulerHost
 from tests.support.clickhouse_http import clickhouse_access
 from tests.support.http_response import CannedResponse
 from tests.support.preflight_clickhouse import fake_clickhouse

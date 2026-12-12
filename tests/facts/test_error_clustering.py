@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection.error_clustering import (
+from agent_introspection.facts.error_clustering import (
     ErrorRecord,
     normalize_signature,
     summarize_error_clusters,

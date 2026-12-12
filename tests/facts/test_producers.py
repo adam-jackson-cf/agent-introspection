@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_introspection import capabilities, facts, producers, profiles
+from agent_introspection.facts import capabilities, store as facts
+from agent_introspection.host import producers, profiles
 from tests.support.producer_clickhouse import (
     FakeClickHouse,
     FakeService,
@@ -505,3 +506,25 @@ def test_discover_recognizes_aliased_codex_desktop_as_registered() -> None:
     assert "codex-app-server" not in result["enabled_not_seen"]
     assert "codex_cli_rs" in result["enabled_not_seen"]
     assert producers.service_class("Codex Desktop", facts.load_registry()) == "registered"
+
+
+def test_discover_and_drift_classify_canonical_service_as_internal(tmp_path: Path) -> None:
+    registry = facts.load_registry()
+    assert producers.service_class("agent-introspection-canonical", registry) == "internal"
+
+    run = FakeClickHouse({
+        "agent-introspection": FakeService(log_rows=10),
+        "agent-introspection-canonical": FakeService(log_rows=32_415),
+        "toolbox": tool_producer(),
+    })
+
+    result = producers.discover(run, registry, None, 7)
+    by_service = {entry["service"]: entry for entry in result["services"]}
+    canonical = by_service["agent-introspection-canonical"]
+    assert canonical["class"] == "internal"
+    assert canonical["enabled"] is None
+    assert canonical["profile"] is None
+
+    drift = producers.drift_report(run, tmp_path, [])
+    assert "agent-introspection-canonical" not in drift["unregistered"]
+    assert drift["unregistered"] == ["toolbox"]

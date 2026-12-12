@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_introspection import producers
+from agent_introspection.host import producers
 
 _DAY_NS = 86_400 * 1_000_000_000
 _FIRST_NS = 1_791_000_000 * 1_000_000_000

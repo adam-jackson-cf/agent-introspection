@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from agent_introspection import facts
+from agent_introspection.facts import store as facts
 from tests.support.repo_paths import REPO_ROOT
 
 pytestmark = [pytest.mark.boundary, pytest.mark.deferred]

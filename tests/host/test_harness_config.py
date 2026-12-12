@@ -14,9 +14,10 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import doctor_harness, facts, harness_config, hook_install, profiles
 from agent_introspection.cli import main
-from agent_introspection.cli.common import MachineAccess
+from agent_introspection.cli.context import MachineAccess
+from agent_introspection.facts import store as facts
+from agent_introspection.host import doctor_harness, harness_config, profiles, telemetry_install
 from tests.conftest import FakeOmp
 from tests.support.harness_commands import config_file, fake_binary, run_harness
 
@@ -92,7 +93,7 @@ def test_configure_claude_code_sets_only_managed_keys_with_a_backup(
     assert written["env"] == {"OPENROUTER_API_KEY": _SENTINEL, **_CLAUDE_EXPORT}
     assert written["theme"] == "dark"
     assert written["hooks"]["Stop"][0] == json.loads(original)["hooks"]["Stop"][0]
-    assert hook_install.is_owned(written["hooks"]["Stop"][1])
+    assert telemetry_install.is_managed_claude_entry(written["hooks"]["Stop"][1])
     assert settings.read_text().startswith('{\n    "theme": "dark",')
     assert settings.stat().st_mode & 0o777 == 0o640
     assert Path(item["backup"]).read_text() == original
@@ -750,12 +751,20 @@ def test_impact_reads_a_draft_profile_file(
     assert "no profile file at" in missing
 
 
-def _install_fake_agy_otel(
+def _install_fake_agy_relay(
     home: Path,
     *,
     events: Sequence[str] = doctor_harness.AGY_OTEL_HOOK_EVENTS,
-    statusline_command: str = "/usr/local/bin/agy-otel statusline",
+    statusline_command: str = (
+        "/usr/local/bin/node ~/.local/lib/agent-introspection/relay.mjs statusline agy"
+    ),
+    with_relay: bool = True,
 ) -> None:
+    if with_relay:
+        relay = home / doctor_harness.MANAGED_RUNTIME / doctor_harness.RELAY_BUNDLE
+        relay.parent.mkdir(parents=True, exist_ok=True)
+        relay.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        relay.chmod(0o755)
     plugin_dir = home / doctor_harness.AGY_OTEL_PLUGIN_DIR
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "plugin.json").write_text('{"name": "agy-otel"}\n', encoding="utf-8")
@@ -763,7 +772,9 @@ def _install_fake_agy_otel(
     for event in events:
         entry = {
             "type": "command",
-            "command": f"/usr/local/bin/agy-otel hook --event {event}",
+            "command": (
+                f"/usr/local/bin/node ~/.local/lib/agent-introspection/relay.mjs hook agy {event}"
+            ),
             "timeout": 10,
         }
         hook_map[event] = (
@@ -780,28 +791,28 @@ def _install_fake_agy_otel(
     )
 
 
-def test_configure_agy_requires_agy_otel_plugin_and_statusline(home: Path) -> None:
-    missing_locator = hook_install.OmpProgram(locate=lambda _name: None)
-    found_locator = hook_install.OmpProgram(
-        locate=lambda name: f"/usr/local/bin/{name}" if name == "agy-otel" else None
-    )
+def test_configure_agy_requires_agy_relay_plugin_and_statusline(home: Path) -> None:
+    missing_locator = telemetry_install.OmpProgram(locate=lambda _name: None)
+    found_locator = telemetry_install.OmpProgram(locate=lambda name: f"/usr/local/bin/{name}")
     config_path = home / ".config/agy-otel/config.toml"
 
-    with pytest.raises(hook_install.HookInstallError, match="agy-otel install --with-statusline"):
+    with pytest.raises(
+        telemetry_install.TelemetryInstallError, match="relay install --harness agy"
+    ):
         harness_config.configure("agy", None, harness_config.ConfigureOptions(omp=missing_locator))
     assert not config_path.exists()
 
-    _install_fake_agy_otel(home, events=doctor_harness.AGY_OTEL_HOOK_EVENTS[:-1])
-    with pytest.raises(hook_install.HookInstallError, match="missing hooks for Stop"):
+    _install_fake_agy_relay(home, events=doctor_harness.AGY_OTEL_HOOK_EVENTS[:-1])
+    with pytest.raises(telemetry_install.TelemetryInstallError, match="missing hooks for Stop"):
         harness_config.configure("agy", None, harness_config.ConfigureOptions(omp=found_locator))
     assert not config_path.exists()
 
-    _install_fake_agy_otel(home, statusline_command="echo custom")
-    with pytest.raises(hook_install.HookInstallError, match="statusLine does not run"):
+    _install_fake_agy_relay(home, statusline_command="echo custom")
+    with pytest.raises(telemetry_install.TelemetryInstallError, match="statusLine does not run"):
         harness_config.configure("agy", None, harness_config.ConfigureOptions(omp=found_locator))
     assert not config_path.exists()
 
-    _install_fake_agy_otel(home)
+    _install_fake_agy_relay(home)
     result = harness_config.configure(
         "agy", "http://127.0.0.1:4318", harness_config.ConfigureOptions(omp=found_locator)
     )
@@ -820,8 +831,8 @@ def test_configure_agy_requires_agy_otel_plugin_and_statusline(home: Path) -> No
     ok_checks = doctor_harness.exporter_checks(profiles.resolve("agy"), probes)
     assert [(item["name"], item["status"]) for item in ok_checks] == [("exporter", "pass")]
 
-    _install_fake_agy_otel(home, statusline_command="echo other")
+    _install_fake_agy_relay(home, statusline_command="echo other")
     bad_checks = doctor_harness.exporter_checks(profiles.resolve("agy"), probes)
     assert [(item["name"], item["status"]) for item in bad_checks] == [("exporter", "fail")]
     assert "statusLine does not run" in bad_checks[0]["detail"]
-    assert "agy-otel install --with-statusline" in bad_checks[0]["fix"]
+    assert "relay install --harness agy" in bad_checks[0]["fix"]

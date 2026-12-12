@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import facts, project_buckets
+from agent_introspection.facts import project_buckets, store as facts
 from tests.support.repo_paths import REPO_ROOT
 
 _CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE"
@@ -291,7 +291,7 @@ def test_canonical_constants_and_sql_parts_have_no_dead_keys() -> None:
 
 
 def test_p5_privacy_no_personal_usernames_or_hardcoded_home_paths() -> None:
-    source = (REPO_ROOT / "src" / "agent_introspection" / "project_buckets.py").read_text(
+    source = (REPO_ROOT / "src" / "agent_introspection" / "facts" / "project_buckets.py").read_text(
         encoding="utf-8"
     )
     rendered_views = "\n".join(facts.render_view_sql(name) for name in facts.VIEW_FILES)

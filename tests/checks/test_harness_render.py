@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from agent_introspection import facts
+from agent_introspection.facts import store as facts
 from checks.render_harnesses import HARNESSES_MODULE, render_harnesses
 
 _REGISTRY = facts.Registry(signals=[], routes=[], support=[], strays=[], excluded=[])

@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import facts, schedule
 from agent_introspection.cli import (
     EXIT_CONFIG,
     EXIT_FACTS,
@@ -15,13 +14,15 @@ from agent_introspection.cli import (
     EXIT_VALIDATION,
     main,
 )
-from agent_introspection.facts import ClickHouseAccess, FactsError
-from agent_introspection.schedule import SchedulerHost
+from agent_introspection.facts import store as facts
+from agent_introspection.facts.store import ClickHouseAccess, FactsError
+from agent_introspection.host import schedule
+from agent_introspection.host.schedule import SchedulerHost
 from tests.support.cli_config import clickhouse_machine, config_file
 
 
 def test_cli_emits_structured_json(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    assert main(["--config", str(config_file(tmp_path)), "spool", "status"]) == 0
+    assert main(["--config", str(config_file(tmp_path)), "relay", "status"]) == 0
 
     captured = capsys.readouterr()
     result = json.loads(captured.out)
@@ -35,7 +36,7 @@ def test_cli_emits_diagnostics_on_stderr_with_stable_exit_codes(
     retired = tmp_path / "retired.toml"
     retired.write_text("[scheduler]\ninterval_seconds = 300\n")
     with pytest.raises(SystemExit) as raised:
-        main(["--config", str(retired), "spool", "sync"])
+        main(["--config", str(retired), "relay", "install", "--dry-run"])
     assert raised.value.code == EXIT_CONFIG
     assert "ConfigurationError" in capsys.readouterr().err
 

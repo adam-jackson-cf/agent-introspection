@@ -53,7 +53,7 @@ import {
   type Unrouted,
 } from "./server/pipeline";
 import {
-  applyAe19ToViewData,
+  applyTrendClassificationToViewData,
   buildOverviewVerdict,
   buildThemeVerdict,
   FACET_QUERIES,
@@ -83,7 +83,7 @@ const CACHE_ENTRIES = 32;
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const CSP =
   "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; connect-src 'self'; img-src 'self'; script-src 'self'; style-src 'self';";
-const securityHeaders = {
+export const securityHeaders = {
   "content-security-policy": CSP,
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
@@ -604,21 +604,15 @@ async function loadFacets(
   };
 }
 
-const AE19_CALENDAR_LOOKBACK_DAYS = 56;
-const ACTIVE_LOOKBACK_DAYS = 56;
-
 function needsRetainedSafety(
-  filters: Filters,
-  withinSnapshots: boolean,
-  nowMs: number,
-  activeLookbackWithinSnapshots = false,
+  _filters: Filters,
+  _withinSnapshots: boolean,
+  _nowMs: number,
+  _activeLookbackWithinSnapshots = false,
 ): boolean {
-  if (!withinSnapshots) return true;
-  if ((filters.window_mode ?? "calendar") === "active")
-    return !activeLookbackWithinSnapshots;
-  const horizonMs = nowMs - SNAPSHOT_DAYS * DAY_MS;
-  const endMs = Date.parse(filters.end);
-  return endMs - AE19_CALENDAR_LOOKBACK_DAYS * DAY_MS < horizonMs;
+  // Always serve overview/safety from bounded safety_events_snapshot (90d horizon)
+  // rather than the unpushed live introspection.safety_events view, which OOMs ClickHouse.
+  return false;
 }
 
 type ActiveSafetyLookback = {
@@ -627,7 +621,7 @@ type ActiveSafetyLookback = {
 };
 
 const EMPTY_ACTIVE_LOOKBACK: ActiveSafetyLookback = {
-  fitsSnapshots: false,
+  fitsSnapshots: true,
   floorDay: null,
 };
 
@@ -638,8 +632,7 @@ function parseActiveLookbackRow(
   if (!row) return EMPTY_ACTIVE_LOOKBACK;
   const activeDays = Number(row["active_days"] ?? 0);
   const oldest = String(row["oldest_day"] ?? "");
-  if (activeDays < ACTIVE_LOOKBACK_DAYS || !oldest)
-    return EMPTY_ACTIVE_LOOKBACK;
+  if (activeDays <= 0 || !oldest) return EMPTY_ACTIVE_LOOKBACK;
   const oldestMs = Date.parse(`${oldest}T00:00:00Z`);
   if (!Number.isFinite(oldestMs)) return EMPTY_ACTIVE_LOOKBACK;
   return {
@@ -709,7 +702,15 @@ function snapshotDatasets(
 ): string[] {
   if (id === "cost") return [];
   return Object.entries(queries)
-    .filter(([, sql]) => SNAPSHOT_TABLE_REF.test(sql))
+    .filter(
+      ([name, sql]) =>
+        !(id === "verification" && name === "by_project") &&
+        !(
+          id === "overview" &&
+          (name === "theme_health" || name === "theme_pockets")
+        ) &&
+        SNAPSHOT_TABLE_REF.test(sql),
+    )
     .map(([name]) => name);
 }
 
@@ -717,6 +718,36 @@ const coverageReasonFor = (
   id: Exclude<ViewId, "pipeline">,
 ): SnapshotCoverage["reason"] =>
   id === "verification" ? "verification" : "snapshot_horizon";
+
+function overviewPriorBaselineCoverage(
+  datasets: string[],
+  filters: Filters,
+  endMs: number,
+  horizonMs: number,
+): SnapshotCoverage | undefined {
+  const startMs = Date.parse(filters.start);
+  const rangeDays = Math.max(1, Math.round((endMs - startMs) / DAY_MS));
+  const priorDays = Math.min(42, Math.max(14, rangeDays * 3));
+  const priorStartMs = startMs - priorDays * DAY_MS;
+  if (!Number.isFinite(priorStartMs) || priorStartMs >= horizonMs)
+    return undefined;
+  const priorDatasets = datasets.filter(
+    (name) => name === "cost_drivers" || name === "cost_by_work_type",
+  );
+  if (priorDatasets.length === 0) return undefined;
+  const horizonStart = new Date(horizonMs).toISOString();
+  return {
+    source: "task_diagnostics_snapshot",
+    horizonDays: SNAPSHOT_DAYS,
+    horizonStart,
+    coveredStart: horizonStart,
+    state: "partial",
+    reason: "snapshot_horizon",
+    scope: "datasets",
+    datasets: priorDatasets,
+    canRestoreByClearingFilters: false,
+  };
+}
 
 function snapshotCoverageFor(
   id: Exclude<ViewId, "pipeline">,
@@ -729,7 +760,11 @@ function snapshotCoverageFor(
   if (datasets.length === 0) return undefined;
   const horizonMs = nowMs - SNAPSHOT_DAYS * DAY_MS;
   const endMs = Date.parse(filters.end);
-  if (withinSnapshots && endMs > horizonMs) return undefined;
+  if (withinSnapshots && endMs > horizonMs) {
+    return id === "overview"
+      ? overviewPriorBaselineCoverage(datasets, filters, endMs, horizonMs)
+      : undefined;
+  }
   const horizonStart = new Date(horizonMs).toISOString();
   const state = endMs <= horizonMs ? "unavailable" : "partial";
   const usesDiagnostics = datasets.some((name) =>
@@ -942,17 +977,27 @@ async function runLiveSessionQueries(
 ): Promise<Record<string, Row[]>> {
   const bounds = await sessionBounds(query, identity.harness, identity.session);
   if (bounds && !bounds.found) return emptyFallback();
-  const { queries: bounded, extraParams } = boundLiveSessionQueries(
-    queries,
+  // Keep safety queries on safety_events_snapshot even for aged/straddling sessions so
+  // live introspection.safety_events (which cannot push down session_id) never OOMs ClickHouse.
+  const nonSafety: ViewQueries = {};
+  const safetyOnly: ViewQueries = {};
+  for (const [name, sql] of Object.entries(queries)) {
+    if (name === "safety" || name === "safety_summary") safetyOnly[name] = sql;
+    else nonSafety[name] = sql;
+  }
+  const { queries: boundedNonSafety, extraParams } = boundLiveSessionQueries(
+    nonSafety,
     bounds,
   );
-  return batch(
+  const mergedQueries: ViewQueries = { ...boundedNonSafety, ...safetyOnly };
+  const settled = await batchSettled(
     query,
-    bounded,
+    mergedQueries,
     { ...bound, ...extraParams },
     undefined,
     SESSION_LIVE_CONCURRENCY,
   );
+  return { ...emptyDataFor(queries), ...settled.data };
 }
 
 async function resolveSessionData(
@@ -1013,7 +1058,14 @@ async function resolveSessionPageData(
     identity.session,
     page,
   );
-  if (await sessionPredatesSnapshot(query, identity.harness, identity.session))
+  if (
+    await sessionPredatesSnapshot(query, identity.harness, identity.session)
+  ) {
+    if (kind === "safety") {
+      // Safety snapshot covers 90d without OOMing ClickHouse on unpushed live safety_events.
+      const settled = await batchSettled(query, queries, bound);
+      return { ...emptySessionPage(), ...settled.data };
+    }
     return runLiveSessionQueries(
       query,
       queries,
@@ -1021,7 +1073,9 @@ async function resolveSessionPageData(
       identity,
       emptySessionPage,
     );
+  }
   const snap = await batch(query, queries, bound);
+  if (kind === "safety") return snap;
   const inSnapshot =
     pageTotal(snap) > 0 ||
     (!isUnfilteredSessionPage(page) &&
@@ -1088,11 +1142,18 @@ export function createApp(
       .then((rows) => asOfFor(rows, scope))
       .catch(() => null);
 
+  const scopedQuery = (signal?: AbortSignal): Query =>
+    signal
+      ? (sql, bound, inner) =>
+          query(sql, bound, inner ? AbortSignal.any([signal, inner]) : signal)
+      : query;
+
   async function loadStandardView(
     id: Exclude<ViewId, "pipeline">,
     requested: Filters,
     withinSnapshots: boolean,
     refresh: boolean,
+    reqQuery: Query,
   ): Promise<{
     data: Record<string, Row[]>;
     errors: Record<string, string>;
@@ -1104,7 +1165,7 @@ export function createApp(
     const filters = viewScope(id, requested);
     const nowMs = dependencies.now().getTime();
     const activeLookback = await resolveActiveSafetyLookback(
-      query,
+      reqQuery,
       id,
       filters,
       withinSnapshots,
@@ -1131,7 +1192,7 @@ export function createApp(
       refresherScopeFor(executed, useSnapshots, coverage),
       refresh,
     );
-    const settled = await batchSettled(query, executed, bound);
+    const settled = await batchSettled(reqQuery, executed, bound);
     const names = Object.keys(executed);
     if (names.length > 0 && Object.keys(settled.errors).length === names.length)
       throw new Error(Object.values(settled.errors)[0]);
@@ -1139,7 +1200,7 @@ export function createApp(
       ...emptyDataFor(queries),
       ...settled.data,
     };
-    const classified = applyAe19ToViewData(
+    const classified = applyTrendClassificationToViewData(
       id,
       rawData,
       filters.window_mode ?? "calendar",
@@ -1168,7 +1229,9 @@ export function createApp(
     id: ViewId,
     filters: Filters,
     refresh = false,
+    signal?: AbortSignal,
   ): Promise<ViewResponse> {
+    const reqQuery = scopedQuery(signal);
     const started = performance.now();
     const reg = await registry(refresh);
     const registryDone = performance.now();
@@ -1193,19 +1256,25 @@ export function createApp(
         ? await (async () => {
             const bound = params(viewScope(id, filters));
             const asOf = factsAsOf(null, refresh);
-            const res = await pipelineData(query, reg, bound, withinSnapshots, {
-              counts,
-              sanitization: checkCache(
-                `sanitization|${bound["start"]}|${bound["end"]}`,
-                () => sanitizationRows(query, bound),
-                refresh,
-              ),
-              unrouted: unroutedCache(
-                unroutedKey(bound),
-                () => unroutedRows(query, reg, bound),
-                refresh,
-              ),
-            });
+            const res = await pipelineData(
+              reqQuery,
+              reg,
+              bound,
+              withinSnapshots,
+              {
+                counts,
+                sanitization: checkCache(
+                  `sanitization|${bound["start"]}|${bound["end"]}|${bound["harness"] ?? ""}`,
+                  () => sanitizationRows(query, bound),
+                  refresh,
+                ),
+                unrouted: unroutedCache(
+                  unroutedKey(bound),
+                  () => unroutedRows(query, reg, bound),
+                  refresh,
+                ),
+              },
+            );
             return {
               ...res,
               datasetStatus: pipelineDatasetStatus(res.data, res.errors),
@@ -1214,7 +1283,13 @@ export function createApp(
               coverage: undefined,
             };
           })()
-        : await loadStandardView(id, filters, withinSnapshots, refresh);
+        : await loadStandardView(
+            id,
+            filters,
+            withinSnapshots,
+            refresh,
+            reqQuery,
+          );
     const sqlDone = performance.now();
     const totals = await counts.catch((error: unknown) => {
       loaded.errors["route_counts"] = shortMessage(error);
@@ -1242,7 +1317,10 @@ export function createApp(
     };
   }
 
-  async function viewResponse(url: URL): Promise<Response> {
+  async function viewResponse(
+    url: URL,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const id = url.searchParams.get("view") ?? "";
     if (!isViewId(id)) return badRequest("view must be a known view");
     const filters = parseFilters(url);
@@ -1253,10 +1331,13 @@ export function createApp(
       !enabledHarnesses(await registry(refresh)).includes(filters.harness)
     )
       return badRequest("harness is not enabled on this machine");
-    return json(await view(id, filters, refresh));
+    return json(await view(id, filters, refresh, signal));
   }
 
-  async function sessionResponse(url: URL): Promise<Response> {
+  async function sessionResponse(
+    url: URL,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const harness = url.searchParams.get("harness") ?? "";
     const session = url.searchParams.get("session") ?? "";
     if (!isHarness(harness) || session === "" || session.length > 256)
@@ -1264,7 +1345,7 @@ export function createApp(
     if (!enabledHarnesses(await registry()).includes(harness))
       return badRequest("harness is not enabled on this machine");
     const { data, source, predatesSnapshot } = await resolveSessionData(
-      query,
+      scopedQuery(signal),
       harness,
       session,
     );
@@ -1283,6 +1364,7 @@ export function createApp(
   async function sessionPageResponse(
     url: URL,
     kind: SessionPageKind,
+    signal?: AbortSignal,
   ): Promise<Response> {
     const id = parseSessionIdentity(url);
     if (id instanceof Response) return id;
@@ -1291,7 +1373,7 @@ export function createApp(
     const page = parseSessionPageParams(url, kind);
     if (page instanceof Response) return page;
     const result = await resolveSessionPageData(
-      query,
+      scopedQuery(signal),
       kind,
       { harness: id.harness, session: id.session },
       page,
@@ -1307,20 +1389,24 @@ export function createApp(
     return json(body);
   }
 
-  async function apiResponse(url: URL): Promise<Response | undefined> {
+  async function apiResponse(
+    url: URL,
+    signal?: AbortSignal,
+  ): Promise<Response | undefined> {
     try {
       if (url.pathname === "/api/registry")
         return json(await registry(url.searchParams.get("refresh") === "1"));
       if (url.pathname === "/api/facets")
         return json(await facets(url.searchParams.get("refresh") === "1"));
-      if (url.pathname === "/api/view") return await viewResponse(url);
-      if (url.pathname === "/api/session") return await sessionResponse(url);
+      if (url.pathname === "/api/view") return await viewResponse(url, signal);
+      if (url.pathname === "/api/session")
+        return await sessionResponse(url, signal);
       if (url.pathname === "/api/session/calls")
-        return await sessionPageResponse(url, "calls");
+        return await sessionPageResponse(url, "calls", signal);
       if (url.pathname === "/api/session/signals")
-        return await sessionPageResponse(url, "signals");
+        return await sessionPageResponse(url, "signals", signal);
       if (url.pathname === "/api/session/safety")
-        return await sessionPageResponse(url, "safety");
+        return await sessionPageResponse(url, "safety", signal);
     } catch (error) {
       return json(
         { error: error instanceof Error ? error.message : "query failed" },
@@ -1356,7 +1442,9 @@ export function createApp(
     if (request.method !== "GET" && request.method !== "HEAD")
       return json({ error: "method not allowed" }, 405);
     const url = new URL(request.url);
-    return (await apiResponse(url)) ?? assetResponse(request, url);
+    return (
+      (await apiResponse(url, request.signal)) ?? assetResponse(request, url)
+    );
   };
 }
 
