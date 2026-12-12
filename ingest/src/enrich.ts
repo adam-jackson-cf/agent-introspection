@@ -51,6 +51,7 @@ import {
   normalizeNativeToolSpan,
   normalizeNativeTurnSpan,
   normalizeNativeUserPromptLog,
+  normalizeSpanSafetyEvents,
   ompHookAdapter,
   type HookEventInput,
 } from "./adapters";
@@ -1366,6 +1367,29 @@ function protoSpanHasParent(span: ProtoSpan): boolean {
   );
 }
 
+function appendSpanSafetyEvents(
+  canonical: CanonicalEvent[],
+  nativeInput: {
+    harness: string;
+    name: string;
+    ts: string;
+    durationMs: number;
+    statusError: string;
+    hasParent: boolean;
+    attrs: Record<string, string | number | boolean>;
+  },
+  ctx: {
+    hostId: string;
+    harnessVersion: string;
+    sourceMode: "edge_proxy";
+    promptExport: boolean;
+  },
+): CanonicalEvent[] {
+  if (canonical.some((e) => e.event_type === "safety_event")) return canonical;
+  const safety = normalizeSpanSafetyEvents(nativeInput, ctx);
+  return safety.length > 0 ? [...canonical, ...safety] : canonical;
+}
+
 function normalizeSpanByService(params: {
   svc: string;
   name: string;
@@ -1383,6 +1407,15 @@ function normalizeSpanByService(params: {
     promptExport: false,
   };
   const canonicalSvc = canonicalServiceName(params.svc);
+  const nativeInput = {
+    harness: canonicalSvc,
+    name: params.name,
+    ts: params.ts,
+    durationMs: params.durationMs,
+    statusError: params.statusError,
+    hasParent: params.hasParent,
+    attrs: params.attrs,
+  };
   if (canonicalSvc === "antigravity-cli" || canonicalSvc === "agy") {
     const agyRes = agyAdapter.normalize(
       {
@@ -1393,33 +1426,37 @@ function normalizeSpanByService(params: {
       },
       ctx,
     );
-    return { canonical: agyRes.events, drift: agyRes.driftWarnings };
+    return {
+      canonical: appendSpanSafetyEvents(agyRes.events, nativeInput, ctx),
+      drift: agyRes.driftWarnings,
+    };
   }
-  const nativeInput = {
-    harness: canonicalSvc,
-    name: params.name,
-    ts: params.ts,
-    durationMs: params.durationMs,
-    statusError: params.statusError,
-    hasParent: params.hasParent,
-    attrs: params.attrs,
-  };
   if (canonicalSvc.startsWith("codex") && params.name === "handle_responses") {
     rememberCodexSpanDuration(canonicalSvc, params.attrs, params.durationMs);
   }
   const turnRes = normalizeNativeTurnSpan(nativeInput, ctx);
   if (turnRes.events.length > 0) {
-    return { canonical: turnRes.events, drift: turnRes.driftWarnings };
+    return {
+      canonical: appendSpanSafetyEvents(turnRes.events, nativeInput, ctx),
+      drift: turnRes.driftWarnings,
+    };
   }
   const toolRes = normalizeNativeToolSpan(nativeInput, ctx);
   if (toolRes.events.length > 0) {
     return {
-      canonical: correlateNativeToolResults(toolRes.events),
+      canonical: appendSpanSafetyEvents(
+        correlateNativeToolResults(toolRes.events),
+        nativeInput,
+        ctx,
+      ),
       drift: toolRes.driftWarnings,
     };
   }
   const res = normalizeNativeModelSpan(nativeInput, ctx);
-  return { canonical: res.events, drift: res.driftWarnings };
+  return {
+    canonical: appendSpanSafetyEvents(res.events, nativeInput, ctx),
+    drift: res.driftWarnings,
+  };
 }
 
 const SPAN_PREVIEW_KEYS = new Set([
@@ -1458,22 +1495,59 @@ function enrichAndStripProtoSpanPreviews(sp: ProtoSpan): void {
       stringValue: JSON.stringify(shape.verification_kinds),
     });
   }
+  if (getProtoAttr(sp.attributes, "x.exposure_kinds")) {
+    const tier = classifyExposureTier({
+      targets: parseJsonStringArray(
+        getProtoAttr(sp.attributes, "x.targets") ||
+          getProtoAttr(sp.attributes, "agy.targets"),
+      ),
+      snippet: getProtoAttr(sp.attributes, "x.exposure_snippet"),
+      commandHead:
+        getProtoAttr(sp.attributes, "x.command_head") ||
+        getProtoAttr(sp.attributes, "agy.command.head"),
+    });
+    upsertProtoAttr(sp.attributes, "x.exposure_tier", { stringValue: tier });
+  }
   sp.attributes = sp.attributes.filter((kv) => !SPAN_PREVIEW_KEYS.has(kv.key));
+}
+
+function firstMapString(
+  map: Record<string, string | number | boolean>,
+  keys: readonly string[],
+): string {
+  for (const key of keys) {
+    const val = map[key];
+    if (typeof val === "string" && val) return val;
+  }
+  return "";
+}
+
+function enrichJsonSpanExposureTier(
+  rawAttrs: Array<Record<string, unknown>>,
+  map: Record<string, string | number | boolean>,
+): void {
+  if (!firstMapString(map, ["x.exposure_kinds"])) return;
+  const tier = classifyExposureTier({
+    targets: parseJsonStringArray(
+      firstMapString(map, ["x.targets", "agy.targets"]),
+    ),
+    snippet: firstMapString(map, ["x.exposure_snippet"]),
+    commandHead: firstMapString(map, ["x.command_head", "agy.command.head"]),
+  });
+  upsertJsonAttr(rawAttrs, "x.exposure_tier", { stringValue: tier });
 }
 
 function enrichAndStripJsonSpanPreviews(sp: Record<string, unknown>): void {
   if (!Array.isArray(sp["attributes"])) return;
   const rawAttrs = sp["attributes"] as Array<Record<string, unknown>>;
   const map = kvListToMap(rawAttrs);
-  const preview =
-    (typeof map["agy.command.preview"] === "string"
-      ? map["agy.command.preview"]
-      : "") ||
-    (typeof map["x.command_preview"] === "string"
-      ? map["x.command_preview"]
-      : "") ||
-    (typeof map["command_preview"] === "string" ? map["command_preview"] : "");
+  const preview = firstMapString(map, [
+    "agy.command.preview",
+    "x.command_preview",
+    "command_preview",
+  ]);
   applyAgyCommandShape(rawAttrs, preview);
+  enrichJsonSpanExposureTier(rawAttrs, map);
   sp["attributes"] = rawAttrs.filter(
     (kv) => !SPAN_PREVIEW_KEYS.has(String(kv["key"] ?? "")),
   );

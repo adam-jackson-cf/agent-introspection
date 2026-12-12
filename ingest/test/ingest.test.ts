@@ -4923,4 +4923,192 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("rejects explicitly empty auth env vars while allowing unset env vars", () => {
+    expect(() =>
+      parseServerCli([], { INTROSPECTION_INGEST_AUTH_TOKENS: "" }),
+    ).toThrow(/no valid tokens/i);
+    expect(() =>
+      parseServerCli([], { INTROSPECTION_INGEST_AUTH_TOKEN_FILE: "" }),
+    ).toThrow(/blank/i);
+    expect(parseServerCli([], {}).authTokens).toEqual([]);
+  });
+
+  test("detects OMP error span exposures before redaction and emits canonical safety events in JSON and Protobuf through proxy and ingest", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const edgeCfg = makeEdgeConfig(dir, ingest.url, {
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: ingest.url,
+        producers: ["codex", "omp"],
+        promptExport: false,
+        failClosed: false,
+        socketPath: "",
+      },
+    });
+    const proxy = await startEdgeProxy(edgeCfg);
+    const spanSecret = "ghp_OmpSpanCanarySecret1234567890abcd";
+    try {
+      expect(
+        (
+          await httpPost({
+            url: `${proxy.url}/v1/traces`,
+            body: Buffer.from(
+              JSON.stringify({
+                resourceSpans: [
+                  {
+                    resource: {
+                      attributes: [
+                        {
+                          key: "service.name",
+                          value: { stringValue: "oh-my-pi" },
+                        },
+                      ],
+                    },
+                    scopeSpans: [
+                      {
+                        spans: [
+                          {
+                            traceId: "11111111111111111111111111111111",
+                            spanId: "2222222222222222",
+                            name: "execute_tool bash",
+                            startTimeUnixNano: "1700000000000000000",
+                            endTimeUnixNano: "1700000000500000000",
+                            status: {
+                              code: 2,
+                              message: `Auth failed using token ${spanSecret}`,
+                            },
+                            attributes: [
+                              {
+                                key: "session.id",
+                                value: { stringValue: "omp-span-exp-json" },
+                              },
+                              {
+                                key: "gen_ai.tool.call.id",
+                                value: { stringValue: "call-omp-exp-json" },
+                              },
+                              {
+                                key: "gen_ai.tool.name",
+                                value: { stringValue: "bash" },
+                              },
+                              {
+                                key: "pi.gen_ai.tool.status",
+                                value: { stringValue: "error" },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              "utf8",
+            ),
+            contentType: "application/json",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      const protoTraceBody = encodeExportTracesRequest({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "oh-my-pi" } },
+              ],
+              unknown: [],
+            },
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    name: "omp.background_error",
+                    status: {
+                      message: `Fatal error with ${spanSecret}`,
+                      unknown: [],
+                    },
+                    attributes: [
+                      {
+                        key: "session.id",
+                        value: { stringValue: "omp-span-exp-proto" },
+                      },
+                      {
+                        key: "error.message",
+                        value: { stringValue: `Rejected ${spanSecret}` },
+                      },
+                    ],
+                    events: [],
+                    links: [],
+                    unknown: [],
+                  },
+                ],
+                unknown: [],
+              },
+            ],
+            unknown: [],
+          },
+        ],
+        unknown: [],
+      });
+      expect(
+        (
+          await httpPost({
+            url: `${proxy.url}/v1/traces`,
+            body: protoTraceBody,
+            contentType: "application/x-protobuf",
+            timeoutMs: 3000,
+          })
+        ).status,
+      ).toBe(200);
+
+      for (const req of signoz.captured) {
+        expect(req.body.toString("utf8")).not.toContain(spanSecret);
+      }
+
+      const traceJsons = signoz.captured.filter(
+        (r) => r.path === "/v1/traces" && r.contentType.includes("json"),
+      );
+      expect(traceJsons.length).toBeGreaterThanOrEqual(1);
+      const traceJsonStr = traceJsons[0]!.body.toString("utf8");
+      expect(traceJsonStr).toContain("x.exposure_kinds");
+      expect(traceJsonStr).toContain("prefixed_key");
+      expect(traceJsonStr).toContain("x.exposure_surface");
+      expect(traceJsonStr).toContain("error_output");
+      expect(traceJsonStr).toContain("x.exposure_snippet");
+
+      const safetyEvents = extractCanonicalRecords(signoz.captured).filter(
+        (c) => c["event_type"] === "safety_event",
+      );
+      expect(
+        safetyEvents.find((e) => e["session_id"] === "omp-span-exp-json"),
+      ).toMatchObject({
+        harness: "oh-my-pi",
+        kind: "prefixed_key",
+        surface: "error_output",
+      });
+      expect(
+        safetyEvents.find((e) => e["session_id"] === "omp-span-exp-proto"),
+      ).toMatchObject({
+        harness: "oh-my-pi",
+        kind: "prefixed_key",
+        surface: "error_output",
+      });
+    } finally {
+      await proxy.close();
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });
