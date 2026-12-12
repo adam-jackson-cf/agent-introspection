@@ -2172,7 +2172,8 @@ describe("dashboard v2 filters, facets, and views", () => {
     );
     expect(interactiveKind).toContain("FROM introspection.safety_events AS se");
 
-    // 56th active day predates 90d horizon -> retained safety_events preserving event-only days & max_threads = 2
+    // 56th active day predates 90d horizon -> retained safety_events with independent constant
+    // floor pushed into BOTH active_days_ranked discovery and compare scans (zero circular CTE re-eval)
     const retainedSeen = await runActive([
       { active_days: 56, oldest_day: "2026-08-01" },
     ]);
@@ -2185,14 +2186,26 @@ describe("dashboard v2 filters, facets, and views", () => {
     );
     expect(retSummary).toContain("FROM introspection.safety_events AS se");
     expect(retSummary).toContain("UNION DISTINCT");
-    expect(retSummary).toContain("SETTINGS max_threads = 2");
     expect(retSummary).toContain(
-      "se.ts >= (SELECT toDateTime64(min(d), 3, 'UTC') FROM active_days_ranked)",
+      "WHERE ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND ts <",
     );
+    expect(retSummary).toContain(
+      "WHERE se.ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND se.ts <",
+    );
+    expect(retSummary).not.toContain("SELECT toDateTime64(min(d)");
+    expect(retSummary).toContain("SETTINGS max_threads = 2");
     expect(retKind).toContain("FROM introspection.safety_events AS se");
     expect(retKind).toContain("UNION DISTINCT");
+    expect(retKind).toContain(
+      "WHERE ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND ts <",
+    );
+    expect(retKind).toContain(
+      "WHERE se.ts >= toDateTime64('2026-08-01 00:00:00', 3, 'UTC') AND se.ts <",
+    );
+    expect(retKind).not.toContain("SELECT toDateTime64(min(d)");
     expect(retKind).toContain("SETTINGS max_threads = 2");
     expect(retTrend).toContain("FROM introspection.safety_events AS se");
+    expect(retTrend).toContain("toDate(se.ts) >= toDate('2026-08-01')");
     expect(retTrend).toContain("SETTINGS max_threads = 2");
   });
 });
