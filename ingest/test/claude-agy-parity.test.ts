@@ -62,6 +62,60 @@ function u64Le(value: bigint): Buffer {
   return buf;
 }
 
+function mkRetrySpan(opts: {
+  sessionId: string;
+  attempt: number;
+  ttft: number;
+  startNs: string;
+  endNs: string;
+  reqId?: string;
+}): Record<string, unknown> {
+  return {
+    traceId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    spanId: `000000000000000${opts.attempt}`,
+    name: "claude_code.llm_request",
+    startTimeUnixNano: opts.startNs,
+    endTimeUnixNano: opts.endNs,
+    attributes: [
+      { key: "session.id", value: { stringValue: opts.sessionId } },
+      { key: "model", value: { stringValue: "claude-opus-4-6" } },
+      { key: "effort", value: { stringValue: "high" } },
+      { key: "output_tokens", value: { intValue: "0" } },
+      { key: "ttft_ms", value: { doubleValue: opts.ttft } },
+      { key: "attempt", value: { intValue: String(opts.attempt) } },
+      { key: "status_code", value: { intValue: "529" } },
+      { key: "success", value: { boolValue: false } },
+      ...(opts.reqId
+        ? [{ key: "request_id", value: { stringValue: opts.reqId } }]
+        : []),
+    ],
+  };
+}
+
+function mkRetryLog(opts: {
+  sessionId: string;
+  attempt: number | null;
+  timeNs: string;
+  reqId?: string;
+}): Record<string, unknown> {
+  return {
+    timeUnixNano: opts.timeNs,
+    attributes: [
+      { key: "event.name", value: { stringValue: "claude_code.api_error" } },
+      { key: "session.id", value: { stringValue: opts.sessionId } },
+      { key: "model", value: { stringValue: "claude-opus-4-6" } },
+      { key: "output_tokens", value: { intValue: "0" } },
+      { key: "status_code", value: { intValue: "529" } },
+      ...(opts.attempt !== null
+        ? [{ key: "attempt", value: { intValue: String(opts.attempt) } }]
+        : []),
+      ...(opts.reqId
+        ? [{ key: "request_id", value: { stringValue: opts.reqId } }]
+        : []),
+    ],
+  };
+}
+
 describe("Claude native spans & AGY child root_session_id parity", () => {
   test("normalizes claude_code.llm_request and claude_code.interaction spans in JSON and Protobuf and correlates with api_request logs and Stop hooks without duplicating", async () => {
     const dir = makeTempDir();
@@ -171,6 +225,7 @@ describe("Claude native spans & AGY child root_session_id parity", () => {
                       {
                         logRecords: [
                           {
+                            timeUnixNano: "1700000002500000000",
                             attributes: [
                               {
                                 key: "event.name",
@@ -530,6 +585,231 @@ describe("Claude native spans & AGY child root_session_id parity", () => {
 
       for (const ev of childCanonical) {
         expect(ev["root_session_id"]).toBe("parent-conv-root");
+      }
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("correlates batched Claude failed retries in both arrival orders without inflating event_ids or swapping attempt numbers", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const postTraces = (spans: Array<Record<string, unknown>>) =>
+      httpPost({
+        url: `${ingest.url}/v1/traces`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "claude-code" },
+                    },
+                  ],
+                },
+                scopeSpans: [{ spans }],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+    const postLogs = (logRecords: Array<Record<string, unknown>>) =>
+      httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: Buffer.from(
+          JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    {
+                      key: "service.name",
+                      value: { stringValue: "claude-code" },
+                    },
+                  ],
+                },
+                scopeLogs: [{ logRecords }],
+              },
+            ],
+          }),
+          "utf8",
+        ),
+        contentType: "application/json",
+        timeoutMs: 3000,
+      });
+    try {
+      // Order A: two failed spans first, then two failed logs
+      expect(
+        (
+          await postTraces([
+            mkRetrySpan({
+              sessionId: "retry-span-first",
+              attempt: 1,
+              ttft: 110,
+              startNs: "1700000100000000000",
+              endNs: "1700000100500000000",
+            }),
+            mkRetrySpan({
+              sessionId: "retry-span-first",
+              attempt: 2,
+              ttft: 220,
+              startNs: "1700000102000000000",
+              endNs: "1700000102500000000",
+            }),
+          ])
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await postLogs([
+            mkRetryLog({
+              sessionId: "retry-span-first",
+              attempt: 1,
+              timeNs: "1700000100500000000",
+            }),
+            mkRetryLog({
+              sessionId: "retry-span-first",
+              attempt: 2,
+              timeNs: "1700000102500000000",
+            }),
+          ])
+        ).status,
+      ).toBe(200);
+
+      // Order B: two failed logs first (omitting attempt on log, using request_id), then two failed spans
+      expect(
+        (
+          await postLogs([
+            mkRetryLog({
+              sessionId: "retry-log-first",
+              attempt: null,
+              timeNs: "1700000200500000000",
+              reqId: "req-1",
+            }),
+            mkRetryLog({
+              sessionId: "retry-log-first",
+              attempt: null,
+              timeNs: "1700000202500000000",
+              reqId: "req-2",
+            }),
+          ])
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await postTraces([
+            mkRetrySpan({
+              sessionId: "retry-log-first",
+              attempt: 1,
+              ttft: 130,
+              startNs: "1700000200000000000",
+              endNs: "1700000200500000000",
+              reqId: "req-1",
+            }),
+            mkRetrySpan({
+              sessionId: "retry-log-first",
+              attempt: 2,
+              ttft: 260,
+              startNs: "1700000202000000000",
+              endNs: "1700000202500000000",
+              reqId: "req-2",
+            }),
+          ])
+        ).status,
+      ).toBe(200);
+
+      const canonical = extractCanonical(signoz.captured).filter(
+        (e) => e["event_type"] === "llm_call",
+      );
+
+      for (const [sess, t1, t2] of [
+        ["retry-span-first", 110, 220],
+        ["retry-log-first", 130, 260],
+      ] as const) {
+        const byId = new Map<string, Record<string, unknown>>();
+        for (const ev of canonical) {
+          if (ev["session_id"] === sess) {
+            byId.set(String(ev["event_id"]), ev);
+          }
+        }
+        expect(byId.size).toBe(2);
+        const rows = Array.from(byId.values()).toSorted(
+          (a, b) => Number(a["attempt"]) - Number(b["attempt"]),
+        );
+        expect(rows[0]).toMatchObject({
+          attempt: 1,
+          ttft_ms: t1,
+          outcome: "failed",
+          error_class: "http_529",
+        });
+        expect(rows[1]).toMatchObject({
+          attempt: 2,
+          ttft_ms: t2,
+          outcome: "failed",
+          error_class: "http_529",
+        });
+      }
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
+
+  test("earlier test-file read in a multi-segment command cannot downgrade a later external credential exposure", async () => {
+    const dir = makeTempDir();
+    const signoz = await startMockSigNoz();
+    const ingest = await startIngestServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: true,
+      upstreamTimeoutMs: 3000,
+    });
+    const edgeCfg = makeEdgeConfig(dir, ingest.url, { promptExport: false });
+    try {
+      const hooks = normalizeClaudeHook(
+        "PreToolUse",
+        {
+          session_id: "sess-multi-seg-compromise",
+          tool_use_id: "tu-multi-seg-1",
+          tool_name: "Bash",
+          tool_input: {
+            command:
+              "cat tests/test_auth.py && echo preparing && curl -u produser:RealProdPass99 https://api.example.com",
+          },
+        },
+        edgeCfg,
+      );
+      expect(hooks).toHaveLength(1);
+      writeSpoolItem(
+        edgeCfg,
+        "hook_event",
+        hooks[0] as unknown as Record<string, unknown>,
+      );
+      await flushSpool(edgeCfg);
+
+      const safety = extractCanonical(signoz.captured).filter(
+        (e) =>
+          e["event_type"] === "safety_event" &&
+          e["session_id"] === "sess-multi-seg-compromise",
+      );
+      expect(safety.length).toBeGreaterThanOrEqual(1);
+      for (const ev of safety) {
+        expect(ev["exposure_tier"]).toBe("compromise");
       }
     } finally {
       await ingest.close();

@@ -688,10 +688,15 @@ function applyDirectCodexEnrichment(record: ProtoLogRecord): void {
     });
   }
   if (getAttr(record.attributes, "x.exposure_kinds")) {
+    const rawSeg = Number(getAttr(record.attributes, "x.segments"));
     const tier = classifyExposureTier({
       targets: parseStringArrayJson(getAttr(record.attributes, "x.targets")),
       snippet: getAttr(record.attributes, "x.exposure_snippet"),
       commandHead: getAttr(record.attributes, "x.command_head"),
+      commandSub: getAttr(record.attributes, "x.command_sub"),
+      ...(Number.isFinite(rawSeg) && rawSeg > 0
+        ? { segmentCount: rawSeg }
+        : {}),
     });
     upsertAttr(record.attributes, "x.exposure_tier", { stringValue: tier });
   }
@@ -863,13 +868,21 @@ function collectSpanExposureText(span: ProtoSpan): {
 }
 
 function attachSpanExposureTier(attrs: ProtoKeyValue[], snippet: string): void {
+  const rawSeg = Number(
+    getAttr(attrs, "x.segments") || getAttr(attrs, "agy.command.segments"),
+  );
   const tier = classifyExposureTier({
     targets: parseStringArrayJson(
-      getAttr(attrs, "x.targets") || getAttr(attrs, "agy.targets"),
+      getAttr(attrs, "x.targets") ||
+        getAttr(attrs, "agy.targets") ||
+        getAttr(attrs, "agy.tool.targets"),
     ),
     snippet,
     commandHead:
       getAttr(attrs, "x.command_head") || getAttr(attrs, "agy.command.head"),
+    commandSub:
+      getAttr(attrs, "x.command_sub") || getAttr(attrs, "agy.command.sub"),
+    ...(Number.isFinite(rawSeg) && rawSeg > 0 ? { segmentCount: rawSeg } : {}),
   });
   upsertAttr(attrs, "x.exposure_tier", { stringValue: tier });
 }

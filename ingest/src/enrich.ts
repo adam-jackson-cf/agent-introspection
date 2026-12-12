@@ -92,6 +92,23 @@ function attrStr(key: string, value: string): Record<string, unknown> {
   return { key, value: { stringValue: value } };
 }
 
+function attachHookExposureTier(rawAttrs: Record<string, unknown>): void {
+  if (!Array.isArray(rawAttrs["exposure_kinds"])) return;
+  const rawSeg = Number(rawAttrs["segments"]);
+  rawAttrs["exposure_tier"] = classifyExposureTier({
+    targets: Array.isArray(rawAttrs["targets"])
+      ? (rawAttrs["targets"] as string[])
+      : [],
+    snippet:
+      typeof rawAttrs["exposure_snippet"] === "string"
+        ? rawAttrs["exposure_snippet"]
+        : "",
+    commandHead: String(rawAttrs["command_head"] ?? ""),
+    commandSub: String(rawAttrs["command_sub"] ?? ""),
+    ...(Number.isFinite(rawSeg) && rawSeg > 0 ? { segmentCount: rawSeg } : {}),
+  });
+}
+
 function enrichToolCallHookAttrs(rawAttrs: Record<string, unknown>): string {
   const preview =
     typeof rawAttrs["command_preview"] === "string"
@@ -109,18 +126,7 @@ function enrichToolCallHookAttrs(rawAttrs: Record<string, unknown>): string {
     rawAttrs["gate_run"] = shape.gate_run;
     rawAttrs["gate_bypass"] = detectGateBypass(preview, shape.head);
   }
-  if (Array.isArray(rawAttrs["exposure_kinds"])) {
-    rawAttrs["exposure_tier"] = classifyExposureTier({
-      targets: Array.isArray(rawAttrs["targets"])
-        ? (rawAttrs["targets"] as string[])
-        : [],
-      snippet:
-        typeof rawAttrs["exposure_snippet"] === "string"
-          ? rawAttrs["exposure_snippet"]
-          : "",
-      commandHead: String(rawAttrs["command_head"] ?? ""),
-    });
-  }
+  attachHookExposureTier(rawAttrs);
   delete rawAttrs["command_preview"];
   return preview;
 }
@@ -193,12 +199,21 @@ interface HookToolCorrelation {
   toolName: string;
 }
 
+interface ClaudeLlmCandidate {
+  event: LlmCallEvent;
+  requestId: string;
+  explicitAttempt: boolean;
+  tsMs: number;
+}
+
 const MAX_TOOL_CORRELATIONS = 2000;
+const CLAUDE_CORR_WINDOW_MS = 60_000;
+const CLAUDE_MAX_BUCKET_ITEMS = 64;
 const toolCallCorrelations = new Map<string, HookToolCorrelation>();
 const hookToolFailures = new Set<string>();
 const codexSpanDurations = new Map<string, number>();
-const claudeLlmSpanCache = new Map<string, LlmCallEvent>();
-const claudeApiLogCache = new Map<string, LlmCallEvent>();
+const claudeLlmSpanCache = new Map<string, ClaudeLlmCandidate[]>();
+const claudeApiLogCache = new Map<string, ClaudeLlmCandidate[]>();
 const claudeTurnSpanCache = new Map<string, TurnEvent>();
 const claudeTurnHookCache = new Map<string, TurnEvent>();
 
@@ -217,6 +232,113 @@ function claudeLlmKey(
   outputTokens: number,
 ): string {
   return `${sessionId}\0${model}\0${outputTokens}`;
+}
+
+function extractClaudeRequestId(
+  attrs?: Record<string, string | number | boolean>,
+): string {
+  if (!attrs) return "";
+  for (const key of [
+    "request_id",
+    "request.id",
+    "anthropic.request_id",
+    "gen_ai.response.id",
+  ]) {
+    const val = attrs[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return "";
+}
+
+function parseTsMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
+function withinCorrWindow(aMs: number, bMs: number): boolean {
+  if (!Number.isFinite(aMs) || !Number.isFinite(bMs)) return true;
+  return Math.abs(aMs - bMs) <= CLAUDE_CORR_WINDOW_MS;
+}
+
+function pushClaudeCandidate(
+  cache: Map<string, ClaudeLlmCandidate[]>,
+  key: string,
+  cand: ClaudeLlmCandidate,
+): void {
+  const list = cache.get(key) ?? [];
+  list.push(cand);
+  if (list.length > CLAUDE_MAX_BUCKET_ITEMS) list.shift();
+  cache.delete(key);
+  cache.set(key, list);
+  if (cache.size > MAX_TOOL_CORRELATIONS) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
+
+function candidateTimeDelta(candMs: number, targetMs: number): number {
+  return Number.isFinite(candMs) && Number.isFinite(targetMs)
+    ? Math.abs(candMs - targetMs)
+    : 0;
+}
+
+function findBestCandidate(
+  list: ClaudeLlmCandidate[],
+  target: { attempt: number; explicitAttempt: boolean; tsMs: number },
+  exactOnly: boolean,
+): number {
+  let bestIdx = -1;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < list.length; i += 1) {
+    const cand = list[i]!;
+    if (!withinCorrWindow(cand.tsMs, target.tsMs)) continue;
+    const isExact = cand.event.attempt === target.attempt;
+    if (exactOnly ? !isExact : cand.explicitAttempt && target.explicitAttempt) {
+      continue;
+    }
+    const delta = candidateTimeDelta(cand.tsMs, target.tsMs);
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function pickCandidateIndex(
+  list: ClaudeLlmCandidate[],
+  target: {
+    requestId: string;
+    attempt: number;
+    explicitAttempt: boolean;
+    tsMs: number;
+  },
+): number {
+  if (target.requestId) {
+    const byReq = list.findIndex((c) => c.requestId === target.requestId);
+    if (byReq >= 0) return byReq;
+  }
+  const exact = findBestCandidate(list, target, true);
+  return exact >= 0 ? exact : findBestCandidate(list, target, false);
+}
+
+function takeClaudeCandidate(
+  cache: Map<string, ClaudeLlmCandidate[]>,
+  key: string,
+  target: {
+    requestId: string;
+    attempt: number;
+    explicitAttempt: boolean;
+    tsMs: number;
+  },
+): ClaudeLlmCandidate | undefined {
+  const list = cache.get(key);
+  if (!list || list.length === 0) return undefined;
+  const idx = pickCandidateIndex(list, target);
+  if (idx < 0) return undefined;
+  const [hit] = list.splice(idx, 1);
+  if (list.length === 0) cache.delete(key);
+  return hit;
 }
 
 function pickClaudeTtft(
@@ -255,7 +377,12 @@ function mergeClaudeLlmFields(
   };
 }
 
-function correlateClaudeLlmSpan(events: CanonicalEvent[]): CanonicalEvent[] {
+function correlateClaudeLlmSpan(
+  events: CanonicalEvent[],
+  attrs?: Record<string, string | number | boolean>,
+): CanonicalEvent[] {
+  const requestId = extractClaudeRequestId(attrs);
+  const explicitAttempt = attrs !== undefined && "attempt" in attrs;
   return events.map((ev) => {
     if (ev.event_type !== "llm_call" || ev.harness !== "claude-code") return ev;
     const key = claudeLlmKey(
@@ -263,25 +390,40 @@ function correlateClaudeLlmSpan(events: CanonicalEvent[]): CanonicalEvent[] {
       ev.model_requested,
       ev.output_tokens,
     );
-    const hit = claudeApiLogCache.get(key);
+    const tsMs = parseTsMs(ev.ts);
+    const hit = takeClaudeCandidate(claudeApiLogCache, key, {
+      requestId,
+      attempt: ev.attempt,
+      explicitAttempt,
+      tsMs,
+    });
     if (hit) {
-      claudeApiLogCache.delete(key);
       return mergeClaudeLlmFields(
         ev,
-        hit,
-        hit.event_id || computeCanonicalEventId(hit),
+        hit.event,
+        hit.event.event_id || computeCanonicalEventId(hit.event),
       );
     }
     const stamped: LlmCallEvent = {
       ...ev,
       event_id: ev.event_id || computeCanonicalEventId(ev),
     };
-    putBounded(claudeLlmSpanCache, key, stamped);
+    pushClaudeCandidate(claudeLlmSpanCache, key, {
+      event: stamped,
+      requestId,
+      explicitAttempt,
+      tsMs,
+    });
     return stamped;
   });
 }
 
-function correlateClaudeApiLog(events: CanonicalEvent[]): CanonicalEvent[] {
+function correlateClaudeApiLog(
+  events: CanonicalEvent[],
+  attrs?: Record<string, string | number | boolean>,
+): CanonicalEvent[] {
+  const requestId = extractClaudeRequestId(attrs);
+  const explicitAttempt = attrs !== undefined && "attempt" in attrs;
   return events.map((ev) => {
     if (ev.event_type !== "llm_call" || ev.harness !== "claude-code") return ev;
     const key = claudeLlmKey(
@@ -289,20 +431,30 @@ function correlateClaudeApiLog(events: CanonicalEvent[]): CanonicalEvent[] {
       ev.model_requested,
       ev.output_tokens,
     );
-    const hit = claudeLlmSpanCache.get(key);
+    const tsMs = parseTsMs(ev.ts);
+    const hit = takeClaudeCandidate(claudeLlmSpanCache, key, {
+      requestId,
+      attempt: ev.attempt,
+      explicitAttempt,
+      tsMs,
+    });
     if (hit) {
-      claudeLlmSpanCache.delete(key);
       return mergeClaudeLlmFields(
-        hit,
+        hit.event,
         ev,
-        hit.event_id || computeCanonicalEventId(hit),
+        hit.event.event_id || computeCanonicalEventId(hit.event),
       );
     }
     const stamped: LlmCallEvent = {
       ...ev,
       event_id: ev.event_id || computeCanonicalEventId(ev),
     };
-    putBounded(claudeApiLogCache, key, stamped);
+    pushClaudeCandidate(claudeApiLogCache, key, {
+      event: stamped,
+      requestId,
+      explicitAttempt,
+      tsMs,
+    });
     return stamped;
   });
 }
@@ -1182,10 +1334,15 @@ function enrichCodexToolResultAttrs(lr: ProtoLogRecord): void {
     });
   }
   if (getProtoAttr(lr.attributes, "x.exposure_kinds")) {
+    const rawSeg = Number(getProtoAttr(lr.attributes, "x.segments"));
     const tier = classifyExposureTier({
       targets: parseJsonStringArray(getProtoAttr(lr.attributes, "x.targets")),
       snippet: getProtoAttr(lr.attributes, "x.exposure_snippet"),
       commandHead: getProtoAttr(lr.attributes, "x.command_head"),
+      commandSub: getProtoAttr(lr.attributes, "x.command_sub"),
+      ...(Number.isFinite(rawSeg) && rawSeg > 0
+        ? { segmentCount: rawSeg }
+        : {}),
     });
     upsertProtoAttr(lr.attributes, "x.exposure_tier", { stringValue: tier });
   }
@@ -1345,7 +1502,7 @@ function dispatchNativeLog(
   if (isClaudeApiEvent(input.eventName, input.harness)) {
     const res = normalizeClaudeApiLog(input, ctx);
     return {
-      canonical: correlateClaudeApiLog(res.events),
+      canonical: correlateClaudeApiLog(res.events, input.attrs),
       driftWarnings: res.driftWarnings,
     };
   }
@@ -1677,7 +1834,7 @@ function normalizeSpanByService(params: {
   if (claudeLlmRes.events.length > 0) {
     return {
       canonical: appendSpanSafetyEvents(
-        correlateClaudeLlmSpan(claudeLlmRes.events),
+        correlateClaudeLlmSpan(claudeLlmRes.events, params.attrs),
         nativeInput,
         ctx,
       ),
@@ -1707,6 +1864,30 @@ const SPAN_PREVIEW_KEYS = new Set([
   "x.command_preview",
   "command_preview",
 ]);
+
+function enrichProtoSpanExposureTier(attrs: ProtoKeyValue[]): void {
+  if (!getProtoAttr(attrs, "x.exposure_kinds")) return;
+  const rawSeg = Number(
+    getProtoAttr(attrs, "x.segments") ||
+      getProtoAttr(attrs, "agy.command.segments"),
+  );
+  const tier = classifyExposureTier({
+    targets: parseJsonStringArray(
+      getProtoAttr(attrs, "x.targets") ||
+        getProtoAttr(attrs, "agy.targets") ||
+        getProtoAttr(attrs, "agy.tool.targets"),
+    ),
+    snippet: getProtoAttr(attrs, "x.exposure_snippet"),
+    commandHead:
+      getProtoAttr(attrs, "x.command_head") ||
+      getProtoAttr(attrs, "agy.command.head"),
+    commandSub:
+      getProtoAttr(attrs, "x.command_sub") ||
+      getProtoAttr(attrs, "agy.command.sub"),
+    ...(Number.isFinite(rawSeg) && rawSeg > 0 ? { segmentCount: rawSeg } : {}),
+  });
+  upsertProtoAttr(attrs, "x.exposure_tier", { stringValue: tier });
+}
 
 function enrichAndStripProtoSpanPreviews(sp: ProtoSpan): void {
   const preview =
@@ -1738,19 +1919,7 @@ function enrichAndStripProtoSpanPreviews(sp: ProtoSpan): void {
       stringValue: JSON.stringify(shape.verification_kinds),
     });
   }
-  if (getProtoAttr(sp.attributes, "x.exposure_kinds")) {
-    const tier = classifyExposureTier({
-      targets: parseJsonStringArray(
-        getProtoAttr(sp.attributes, "x.targets") ||
-          getProtoAttr(sp.attributes, "agy.targets"),
-      ),
-      snippet: getProtoAttr(sp.attributes, "x.exposure_snippet"),
-      commandHead:
-        getProtoAttr(sp.attributes, "x.command_head") ||
-        getProtoAttr(sp.attributes, "agy.command.head"),
-    });
-    upsertProtoAttr(sp.attributes, "x.exposure_tier", { stringValue: tier });
-  }
+  enrichProtoSpanExposureTier(sp.attributes);
   sp.attributes = sp.attributes.filter((kv) => !SPAN_PREVIEW_KEYS.has(kv.key));
 }
 
@@ -1770,12 +1939,15 @@ function enrichJsonSpanExposureTier(
   map: Record<string, string | number | boolean>,
 ): void {
   if (!firstMapString(map, ["x.exposure_kinds"])) return;
+  const rawSeg = Number(map["x.segments"] ?? map["agy.command.segments"] ?? 0);
   const tier = classifyExposureTier({
     targets: parseJsonStringArray(
-      firstMapString(map, ["x.targets", "agy.targets"]),
+      firstMapString(map, ["x.targets", "agy.targets", "agy.tool.targets"]),
     ),
     snippet: firstMapString(map, ["x.exposure_snippet"]),
     commandHead: firstMapString(map, ["x.command_head", "agy.command.head"]),
+    commandSub: firstMapString(map, ["x.command_sub", "agy.command.sub"]),
+    ...(Number.isFinite(rawSeg) && rawSeg > 0 ? { segmentCount: rawSeg } : {}),
   });
   upsertJsonAttr(rawAttrs, "x.exposure_tier", { stringValue: tier });
 }

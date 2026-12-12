@@ -352,7 +352,7 @@ const TEST_FIXTURE_FILE_RE =
   /(?:^|[/\\])(?:test_[^/\\]+\.[^/\\]+|[^/\\]+(?:_test|\.test|\.spec|_spec)\.[^/\\]+|conftest\.py|[^/\\]*(?:fixture|canary|mock)[^/\\]*)$/i;
 const TEST_FIXTURE_CAMEL_RE = /(?:^|[/\\])[^/\\]*(?:Tests?|Spec)\.[^/\\]+$/;
 const TEST_FIXTURE_SNIPPET_RE =
-  /(?:^|[/\\])(?:tests?|__tests__|fixtures?|mocks?|specs?|testdata|examples?|samples?)(?:[/\\]|$)|(?:\.test\.|\.spec\.|_test\.py$|test_[^/\\]+\.py$|canary|dummy|example|fake|placeholder)/i;
+  /(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)/i;
 const TEST_RUNNER_HEADS = new Set([
   "pytest",
   "py.test",
@@ -361,6 +361,14 @@ const TEST_RUNNER_HEADS = new Set([
   "jest",
   "rspec",
   "phpunit",
+]);
+const TEST_SUB_RUNNERS = new Set([
+  "go",
+  "cargo",
+  "bun",
+  "mvn",
+  "mvnw",
+  "dotnet",
 ]);
 
 export interface CommandShape {
@@ -665,27 +673,45 @@ function isTestFixtureTarget(target: string): boolean {
   );
 }
 
+function isTestRunnerCommand(head: string, sub: string): boolean {
+  const h = head.toLowerCase();
+  if (TEST_RUNNER_HEADS.has(h)) return true;
+  return TEST_SUB_RUNNERS.has(h) && sub.toLowerCase() === "test";
+}
+
+function hasFixtureEvidence(params: {
+  snippet?: string;
+  isFixtureMatch?: boolean;
+}): boolean {
+  return (
+    params.isFixtureMatch === true ||
+    Boolean(params.snippet && TEST_FIXTURE_SNIPPET_RE.test(params.snippet))
+  );
+}
+
+function normalizedSegmentCount(raw?: number): number {
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 1;
+}
+
+function areTargetsSafeForFixtureDowngrade(targets: string[]): boolean {
+  if (targets.some(isSensitiveExposureTarget)) return false;
+  return targets.every(isTestFixtureTarget);
+}
+
 export function classifyExposureTier(params: {
   targets?: string[];
   snippet?: string;
   commandHead?: string;
+  commandSub?: string;
+  segmentCount?: number;
+  isFixtureMatch?: boolean;
 }): "compromise" | "test_fixture_warning" {
   const targets = (params.targets ?? []).map((t) => t.trim()).filter(Boolean);
-  if (targets.some(isSensitiveExposureTarget)) {
-    return "compromise";
-  }
-  if (targets.length > 0) {
-    return targets.every(isTestFixtureTarget)
-      ? "test_fixture_warning"
-      : "compromise";
-  }
-  const head = (params.commandHead ?? "").toLowerCase();
-  if (
-    TEST_RUNNER_HEADS.has(head) &&
-    params.snippet &&
-    TEST_FIXTURE_SNIPPET_RE.test(params.snippet)
-  ) {
-    return "test_fixture_warning";
-  }
-  return "compromise";
+  if (!areTargetsSafeForFixtureDowngrade(targets)) return "compromise";
+  if (hasFixtureEvidence(params)) return "test_fixture_warning";
+  if (normalizedSegmentCount(params.segmentCount) > 1) return "compromise";
+  return targets.length > 0 ||
+    isTestRunnerCommand(params.commandHead ?? "", params.commandSub ?? "")
+    ? "test_fixture_warning"
+    : "compromise";
 }
