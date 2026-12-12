@@ -45,6 +45,7 @@ import {
   claudeHookAdapter,
   codexOtlpAdapter,
   normalizeClaudeApiLog,
+  normalizeClaudeToolDecisionLog,
   normalizeClaudeToolResultLog,
   normalizeNativeModelSpan,
   normalizeNativeToolSpan,
@@ -1066,6 +1067,34 @@ function isClaudeToolResultEvent(
   );
 }
 
+function isClaudeToolDecisionEvent(
+  eventName: string,
+  canonicalSvc: string,
+): boolean {
+  return (
+    eventName === "claude_code.tool_decision" ||
+    (canonicalSvc === "claude-code" && eventName === "tool_decision")
+  );
+}
+
+function enrichCallEventFromHook(ev: CanonicalEvent): CanonicalEvent {
+  if (
+    (ev.event_type !== "tool_result" && ev.event_type !== "approval") ||
+    !ev.call_id
+  ) {
+    return ev;
+  }
+  const hit = toolCallCorrelations.get(`${ev.harness}\0${ev.call_id}`);
+  if (!hit) return ev;
+  return {
+    ...ev,
+    session_id: ev.session_id || hit.sessionId,
+    root_session_id: ev.root_session_id || hit.sessionId,
+    workdir: ev.workdir || hit.workdir,
+    tool_name: ev.tool_name || hit.toolName,
+  };
+}
+
 function dispatchNativeLog(
   input: {
     harness: string;
@@ -1090,6 +1119,13 @@ function dispatchNativeLog(
     const res = normalizeClaudeToolResultLog(input, ctx);
     return {
       canonical: correlateNativeToolResults(res.events),
+      driftWarnings: res.driftWarnings,
+    };
+  }
+  if (isClaudeToolDecisionEvent(input.eventName, input.harness)) {
+    const res = normalizeClaudeToolDecisionLog(input, ctx);
+    return {
+      canonical: res.events.map(enrichCallEventFromHook),
       driftWarnings: res.driftWarnings,
     };
   }
