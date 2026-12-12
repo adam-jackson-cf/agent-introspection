@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import setup_flow
 from agent_introspection.cli import EXIT_FACTS, main
-from agent_introspection.config import load_config
-from agent_introspection.dashboard_service import BunProgram
-from agent_introspection.setup_flow import SetupOptions
+from agent_introspection.foundation.config import load_config
+from agent_introspection.host import setup as setup_flow
+from agent_introspection.host.dashboard_service import BunProgram
+from agent_introspection.host.setup import SetupOptions
 from tests.conftest import FakeOmp
 from tests.support.clickhouse_http import clickhouse_access
 from tests.support.host_probes import fake_machine_access, fake_systemd

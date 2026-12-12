@@ -83,7 +83,7 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
   test("Python <-> TS parity: covers every kind defined in redact.EXPOSURE_KIND_PATTERNS", () => {
     const pyPath = resolve(
       import.meta.dir,
-      "../../src/agent_introspection/redact.py",
+      "../../src/agent_introspection/foundation/redact.py",
     );
     const pySource = readFileSync(pyPath, "utf8");
     const blockMatch =

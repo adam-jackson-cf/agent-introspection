@@ -11,7 +11,8 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import capabilities, facts, profiles
+from agent_introspection.facts import capabilities, store as facts
+from agent_introspection.host import profiles
 
 _ALIGNMENT_OUTCOMES = {
     "aligned": capabilities.REACHABLE,

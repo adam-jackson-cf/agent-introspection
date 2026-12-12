@@ -1,9 +1,10 @@
 .DS_Store
 .enaible/
 .tmp/
-docs/ux/reviews/captures/
+docs/ux/reviews/
+docs/ux/persona-reviews/runs/
 docs/ux/persona-reviews/captures/
-docs/ux/qa-reviews/captures/
+docs/ux/qa-reviews/
 .mypy_cache/
 .pytest_cache/
 pytest-of-*/

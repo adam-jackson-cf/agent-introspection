@@ -46,8 +46,8 @@ import {
   VIEWS,
   type Location,
 } from "./routes";
-import { Glossary } from "./views/Glossary";
-import { Session, SessionMissingState } from "./views/Session";
+import { Glossary } from "./views/glossary";
+import { Session, SessionMissingState } from "./views/session";
 
 export type Navigate = (path: string, next: Filters) => void;
 
@@ -1399,7 +1399,24 @@ export function PageBody(props: {
       </ViewContext.Provider>
     );
   }
-  if (location.kind === "glossary") return <Glossary registry={registry} />;
+  if (location.kind === "glossary") {
+    return (
+      <ViewContext.Provider
+        value={{
+          registry,
+          contributions: {},
+          filters,
+          sessionHref,
+          minRateN: 0,
+          viewHref,
+          navigate,
+          errors: {},
+        }}
+      >
+        <Glossary registry={registry} />
+      </ViewContext.Provider>
+    );
+  }
   if (location.kind === "session") {
     return (
       <SessionPageBody

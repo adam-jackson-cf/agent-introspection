@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from agent_introspection import signoz_detect
 from agent_introspection.cli import main
-from agent_introspection.cli.common import MachineAccess
-from agent_introspection.signoz_detect import DetectAccess
+from agent_introspection.cli.context import MachineAccess
+from agent_introspection.host import signoz as signoz_detect
+from agent_introspection.host.signoz import DetectAccess
 from tests.support.signoz_machine import CLICKHOUSE, SIGNOZ_UI, UNRELATED, fake_detect_access
 
 

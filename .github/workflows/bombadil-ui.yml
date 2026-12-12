@@ -1,0 +1,41 @@
+name: Bombadil UI property tests (manual / disabled by default)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_run:
+        description: "Set true to enable this disabled-by-default Bombadil UI sweep"
+        type: boolean
+        default: false
+      time_limit:
+        description: "Bombadil exploration duration (e.g. 2m)"
+        type: string
+        default: "2m"
+
+permissions:
+  contents: read
+
+jobs:
+  bombadil:
+    if: ${{ inputs.confirm_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: dashboard/package.json
+      - run: bun install --cwd dashboard --frozen-lockfile
+      - run: bun run --cwd dashboard build
+      - name: Run Bombadil UI property tests
+        run: >
+          bun run --cwd dashboard test:bombadil
+          --time-limit "${{ inputs.time_limit }}"
+          --output-path /tmp/bombadil-dashboard.trace
+      - name: Upload trace on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bombadil-trace
+          path: /tmp/bombadil-dashboard.trace
+          if-no-files-found: ignore

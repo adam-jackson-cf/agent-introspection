@@ -5,8 +5,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import hooks
-
 OCCURRED = "2026-09-30T12:00:00.123456Z"
 _BLOCK_TIMEOUT_SECONDS = 30.0
 
@@ -65,17 +63,6 @@ class Collector:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
-
-
-def hook_record(index: int) -> dict[str, Any]:
-    return hooks.record(("claude-code", "s1", "tool_call"), OCCURRED, f"key-{index}", {"n": index})
-
-
-def spool_records(inbox: Path, count: int) -> list[dict[str, Any]]:
-    items = [hook_record(index) for index in range(count)]
-    for item in items:
-        hooks.write(item, inbox)
-    return items
 
 
 def names(directory: Path) -> set[str]:

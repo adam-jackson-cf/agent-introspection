@@ -9,9 +9,10 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import doctor, doctor_harness, facts, hook_install, hooks, schedule
-from agent_introspection.cli.common import MachineAccess
-from agent_introspection.schedule import SchedulerHost
+from agent_introspection.cli.context import MachineAccess
+from agent_introspection.facts import store as facts
+from agent_introspection.host import doctor, doctor_harness, schedule, telemetry_install
+from agent_introspection.host.schedule import SchedulerHost
 from tests.support.host_probes import fake_machine_access, fake_systemd, verified_versions
 from tests.support.preflight_clickhouse import fake_clickhouse
 
@@ -84,7 +85,7 @@ def telemetry_rows(counts: Mapping[str, tuple[int, int]], last_seen: int) -> str
 class Machine:
     home: Path
     config: Path
-    inbox: Path
+    relay_state: Path
     orca: Path
     executed: list[str] = field(default_factory=list)
     posted: list[tuple[str, bytes]] = field(default_factory=list)
@@ -118,7 +119,7 @@ class Machine:
 
     def report(self, probes: doctor.Probes | None = None, **options: Any) -> dict[str, Any]:
         return doctor.report(
-            doctor.Options(config_path=self.config, inbox=self.inbox, **options),
+            doctor.Options(config_path=self.config, relay_state=self.relay_state, **options),
             probes or self.probes,
         )
 
@@ -147,7 +148,6 @@ def fake_probes(machine: Machine) -> doctor.Probes:
             "loaded": True,
             "legacy": None,
         },
-        spool_sync_status=lambda: pytest.fail("only an additional machine has a spool-sync timer"),
         dashboard_status=lambda: {"scheduler": "launchd", "installed": True, "loaded": True},
         detect=lambda: pytest.fail("signoz detect runs only when ClickHouse is unreachable"),
         drift_report=lambda _run, _saved, services: {
@@ -177,15 +177,20 @@ def build_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     ):
         monkeypatch.delenv(name, raising=False)
     runtime = home / doctor_harness.MANAGED_RUNTIME
-    shim = write(runtime / doctor_harness.SHIM, hook_install.packaged(doctor_harness.SHIM))
-    shim.chmod(0o755)
+    relay = write(
+        runtime / doctor_harness.RELAY_BUNDLE,
+        telemetry_install.packaged_bundle(doctor_harness.RELAY_BUNDLE),
+    )
+    relay.chmod(0o755)
     for name in doctor_harness.OMP_PLUGIN_FILES:
-        write(runtime / "omp" / name, hook_install.packaged(f"omp/{name}"))
+        write(runtime / "omp" / name, telemetry_install.packaged_bundle(f"omp/{name}"))
     link = home / doctor_harness.OMP_PLUGIN_LINK
     link.parent.mkdir(parents=True)
     link.symlink_to(runtime / "omp")
-    settings = hook_install.with_claude_hooks({"env": dict(CLAUDE_ENV)}, shim)
-    write(home / ".claude/settings.json", json.dumps(settings, indent=2))
+    settings_path = write(
+        home / ".claude/settings.json", json.dumps({"env": dict(CLAUDE_ENV)}, indent=2)
+    )
+    telemetry_install.wire_claude_relay_hooks(settings_path, "/usr/local/bin/node", relay)
     write(home / ".omp/.env", OMP_ENV)
     write(home / ".codex/config.toml", CODEX_GRPC)
     orca = home / "Library/Application Support/orca/codex-accounts/account-1/home"
@@ -193,11 +198,14 @@ def build_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     config_path = write(
         tmp_path / "config.toml",
         f"[harnesses]\nenabled = {json.dumps(list(ENABLED))}\n"
-        '[hooks]\notlp_logs_endpoint = "http://127.0.0.1:4318/v1/logs"\n'
         '[labels]\ntypesafe_key_command = ["security", "find-generic-password", "-w"]\n',
     )
-    write(runtime / doctor_harness.CONFIG_POINTER, f"{config_path.resolve()}\n")
-    built = Machine(home=home, config=config_path, inbox=hooks.inbox_dir(), orca=orca)
+    built = Machine(
+        home=home,
+        config=config_path,
+        relay_state=telemetry_install.resolve_relay_state_dir(home),
+        orca=orca,
+    )
     built.probes = fake_probes(built)
     return built
 
@@ -232,20 +240,11 @@ def replace_settings(machine: Machine, env: Mapping[str, str]) -> None:
 
 
 HOST = "signoz-host.example"
-SPOOL_SYNC = {
-    "scheduler": "systemd",
-    "unit": "agent-introspection-spool-sync.timer",
-    "installed": True,
-    "enabled": True,
-    "loaded": True,
-    "linger": True,
-}
 
 
 def make_additional(machine: Machine) -> None:
-    hooks = "http://127.0.0.1:4318/v1/logs"
     machine.config.write_text(
-        machine.config.read_text().replace(hooks, f"http://{HOST}:4318/v1/logs")
+        machine.config.read_text()
         + f'[machine]\nrole = "additional"\nexport_endpoint = "http://{HOST}:4318"\n'
     )
     for path in (
@@ -265,7 +264,6 @@ def make_additional(machine: Machine) -> None:
         schedule_status=host_only,
         http_get=host_only,
         drift_report=host_only,
-        spool_sync_status=lambda: dict(SPOOL_SYNC),
         dashboard_status=host_only,
     )
 

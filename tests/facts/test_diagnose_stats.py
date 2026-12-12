@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import diagnose_stats as stats
+from agent_introspection.foundation import stats as stats
 
 
 def test_wilson_interval_handles_empty_extremes_and_midpoint() -> None:

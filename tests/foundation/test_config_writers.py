@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_introspection import config_writers
-from agent_introspection.config_writers import ConfigFileError
+from agent_introspection.foundation import config_writers
+from agent_introspection.foundation.config_writers import ConfigFileError
 
 _HTTP_LOGS = {"otlp-http": {"endpoint": "http://localhost:4318/v1/logs", "protocol": "binary"}}
 

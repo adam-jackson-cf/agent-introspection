@@ -6,16 +6,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import (
+from agent_introspection.cli.context import app_config, diagnostic
+from agent_introspection.facts import (
+    backup as facts_backup,
     classify,
     error_clustering,
-    facts,
-    facts_backup,
-    schedule,
-    spool,
+    store as facts,
 )
-from agent_introspection.cli.common import app_config, diagnostic
-from agent_introspection.config import AppConfig, load_config
+from agent_introspection.foundation import egress
+from agent_introspection.foundation.config import AppConfig, load_config
+from agent_introspection.host import schedule
 
 
 def _schedule_command(args: argparse.Namespace) -> dict[str, Any]:
@@ -118,7 +118,7 @@ def _labels(
             retry_failed=retry_failed,
         )
     except classify.JevUnavailableError as exc:
-        diagnostic(f"prompt labels skipped: {exc}")
+        diagnostic(egress.redact_error_text(f"prompt labels skipped: {exc}"))
         return {"status": "skipped", "reason": str(exc)}
 
 
@@ -132,13 +132,11 @@ def _load_spooled(run: facts.SqlRunner) -> None:
 
 def _sync(args: argparse.Namespace, run: facts.SqlRunner) -> dict[str, Any]:
     config = app_config(args)
-    shipped = spool.sync(config, access=args.machine.spool)
     _load_spooled(run)
     labels = _labels(
         run, config, args.typesafe, retry_failed=bool(getattr(args, "retry_failed", False))
     )
     return {
-        "spool": shipped,
         "labels": labels,
     }
 
@@ -228,21 +226,3 @@ def add_facts_parser(commands: Any) -> None:
         "--threshold", type=float, default=error_clustering.DEFAULT_SIMILARITY_THRESHOLD
     )
     cluster_parser.add_argument("--all-categories", action="store_true")
-
-
-def add_spool_parser(commands: Any) -> None:
-    spool_parser = commands.add_parser(
-        "spool", help="ship this machine's records to the OTLP route"
-    ).add_subparsers(dest="spool_command", required=True)
-    spool_parser.add_parser("sync", help="record spool status and send the spool")
-    spool_parser.add_parser("status", help="count pending and rejected spool files (read-only)")
-
-
-def spool_command(args: argparse.Namespace) -> dict[str, Any]:
-    if args.spool_command == "status":
-        return {
-            "pending": spool.backlog(),
-            "rejected": spool.rejected_count(),
-            **spool.read_state(),
-        }
-    return spool.sync(app_config(args), access=args.machine.spool)

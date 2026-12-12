@@ -1,0 +1,105 @@
+/* Overview view-scoped layout & responsive overrides (uses tokens.css custom properties only) */
+
+.pm-radar-svg {
+  max-width: 560px;
+}
+
+.overview-highlights-notice {
+  margin-bottom: 14px;
+}
+
+.key-offscale-svg {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* Theme cost drivers (#222): widen label column & allow clean wrapping so long driver titles never mid-word truncate at 1024px */
+.aa-driver-head,
+.aa-driver-row {
+  grid-template-columns:
+    minmax(256px, 1.45fr) 98px minmax(185px, 1.25fr)
+    104px minmax(128px, 0.9fr);
+}
+
+.aa-driver-row .theme-label-inline {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  column-gap: 7px;
+}
+
+.aa-driver-row .theme-label-inline .view-link {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Cross-harness scorecard (#220): fit cleanly at 1024px + clear scroll cue if viewport narrows further */
+.scorecard-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background:
+    linear-gradient(to right, var(--color-surface) 30%, transparent),
+    linear-gradient(to left, var(--color-surface) 30%, transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--color-text) 14%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--color-text) 14%, transparent),
+      transparent
+    );
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    24px 100%,
+    24px 100%,
+    10px 100%,
+    10px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+@media (max-width: 1180px) {
+  .scorecard-table {
+    font-size: var(--type-caption-size);
+  }
+
+  .scorecard-table th {
+    padding: 6px 5px;
+    white-space: normal;
+    line-height: 1.2;
+  }
+
+  .scorecard-table td {
+    padding: 7px 5px;
+  }
+
+  .scorecard-table .spark-sort-btn {
+    gap: 2px;
+    padding: 2px;
+    margin: -2px;
+    white-space: normal;
+    line-height: 1.2;
+  }
+
+  .scorecard-harness-cell {
+    gap: 6px;
+  }
+
+  .scorecard-rate-main {
+    font-size: var(--type-caption-size);
+  }
+
+  .scorecard-rate-sub,
+  .scorecard-rate-alert,
+  .scorecard-na-chip {
+    font-size: 0.6875rem;
+  }
+}

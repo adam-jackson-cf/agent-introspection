@@ -7,7 +7,7 @@ import {
   VERIFY_DEPTHS,
 } from "../src/contracts";
 import {
-  applyAe19ToViewData,
+  applyTrendClassificationToViewData,
   BUCKET_CLASS_FILTER,
   BUCKET_FILTER,
   buildOverviewVerdict,
@@ -126,6 +126,7 @@ describe("Facts v2 9-view queries", () => {
       "daily",
       "env_by_host",
       "error_categories",
+      "error_clusters",
       "kpi",
       "mcp_connections",
       "repeated_calls",
@@ -138,6 +139,7 @@ describe("Facts v2 9-view queries", () => {
       "daily",
       "delegation_summary",
       "kpi",
+      "model_drift",
       "probe_summary",
       "provider_errors",
       "provider_latency",
@@ -238,10 +240,10 @@ describe("Facts v2 9-view queries", () => {
         "r.date <= toDate({end:DateTime64(3, 'UTC')} - INTERVAL 1 SECOND)",
       );
       expect(sql).not.toContain("now()");
-      expect(sql).toContain("AS _ae19_dates");
-      expect(sql).toContain("AS _ae19_tasks");
-      expect(sql).toContain("AS _ae19_num");
-      expect(sql).toContain("AS _ae19_den");
+      expect(sql).toContain("AS _trend_dates");
+      expect(sql).toContain("AS _trend_tasks");
+      expect(sql).toContain("AS _trend_num");
+      expect(sql).toContain("AS _trend_den");
       expect(sql).not.toContain("window_spike_day_share");
       expect(sql).toContain(
         "(r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0)",
@@ -282,7 +284,7 @@ describe("Facts v2 9-view queries", () => {
         "toLowCardinality('active_days') AS window_mode",
       );
       expect(actTheme).toContain("active_day_rank <= 56");
-      expect(calTheme).toContain("AS _ae19_dates");
+      expect(calTheme).toContain("AS _trend_dates");
       expect(viewQueriesFor(view, "active")["trend"]).toContain(
         "active_day_rank <= 56",
       );
@@ -480,7 +482,7 @@ describe("Facts v2 9-view queries", () => {
     expect(m["provider_retries"]).toContain(
       "FROM introspection.model_call_attempts_snapshot",
     );
-    expect(m["provider_retries"]).not.toContain("{bucket_class:String}");
+    expect(m["provider_retries"]).toContain("{bucket_class:String}");
     expect(m["delegation_summary"]).toContain(
       "FROM introspection.delegation_events",
     );
@@ -906,9 +908,9 @@ describe("AE-19 verdict builders", () => {
       "attrs_string['thread.id'] = {session:String}",
     );
 
-    // R2-T3-K3: per-row EXPLICIT_OUTCOME_DEN fallback before summing
+    // R2-T3-K3: per-row EXPLICIT_OUTCOME_DEN fallback before summing (respecting 100%-policy-blocked rows)
     const expectedExplicitDen =
-      "sum(if(r.explicit_outcome_calls > 0, r.explicit_outcome_calls, r.tool_calls))";
+      "sum(if(r.explicit_outcome_calls > 0 OR r.policy_blocked_calls > 0, r.explicit_outcome_calls, r.tool_calls))";
     expect(VIEW_QUERIES.tools["kpi"]).toContain(expectedExplicitDen);
     expect(VIEW_QUERIES.tools["daily"]).toContain(expectedExplicitDen);
     expect(VIEW_QUERIES.overview["daily"]).toContain(expectedExplicitDen);
@@ -970,11 +972,9 @@ describe("AE-19 verdict builders", () => {
     expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
       "toFloat64(coalesce(d.subagent_tokens, 0))",
     );
-    expect(VIEW_QUERIES.cost["tail_summary"]).toContain(
-      "AND d.is_subagent = 0",
-    );
+    expect(VIEW_QUERIES.cost["tail_summary"]).toContain("codex_spawn_sessions");
     expect(VIEW_QUERIES.cost["tail_sessions"]).toContain(
-      "AND d.is_subagent = 0",
+      "codex_spawn_sessions",
     );
 
     // #45: friction detail queries filter is_subagent = 0
@@ -1089,7 +1089,7 @@ describe("AE-19 verdict builders", () => {
       expect(sql).not.toContain("{bucket_class:String}");
     }
 
-    const propagated = applyAe19ToViewData(
+    const propagated = applyTrendClassificationToViewData(
       "tools",
       {
         trend: [{ trend_state: "persistent_flat", tasks: 100 }],
@@ -1209,18 +1209,18 @@ describe("AE-19 verdict builders", () => {
       "r.is_clean_interactive = 1",
     );
     expect(activeInteractive["summary"]).toContain(
-      "r_hyg.is_clean_interactive = 1",
+      "td_hyg.is_clean_interactive = 1",
     );
     expect(activeInteractive["by_kind"]).toContain("active_days_ranked AS (");
     expect(activeInteractive["by_kind"]).toContain(
-      "r_hyg.is_clean_interactive = 1",
+      "td_hyg.is_clean_interactive = 1",
     );
     expect(activeInteractive["daily"]).toContain("r.is_clean_interactive = 1");
     expect(activeInteractive["by_task_type"]).toContain(
       "is_clean_interactive = 1",
     );
     expect(activeInteractive["by_tool"]).toContain(
-      "r_hyg.is_clean_interactive = 1",
+      "td_hyg.is_clean_interactive = 1",
     );
     expect(activeInteractive["sessions"]).toContain("is_clean_interactive = 1");
 

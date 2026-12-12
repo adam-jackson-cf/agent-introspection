@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import classify
-from agent_introspection.classify import TypeSafeAccess
 from agent_introspection.cli import main
+from agent_introspection.facts import classify
+from agent_introspection.facts.classify import TypeSafeAccess
 from tests.support.cli_config import clickhouse_machine, config_file
 from tests.support.http_response import CannedResponse
 
@@ -557,7 +557,7 @@ def test_correction_kind_excludes_none_and_is_gated_by_correction_threshold() ->
 
 
 def test_cli_classify_relabel_flag_and_inbox_schema_parity(tmp_path: Path) -> None:
-    from agent_introspection import inbox
+    from agent_introspection.facts import inbox
 
     assert inbox._STRUCTURES["prompt_labels"] == classify._PROMPT_LABELS_STRUCTURE
 
@@ -786,7 +786,7 @@ def test_question_version_is_deterministic_and_sensitive_to_friction_target() ->
 
 
 def test_prompt_labels_schema_parity_across_sql_inbox_and_classify() -> None:
-    from agent_introspection import facts, inbox
+    from agent_introspection.facts import inbox, store as facts
 
     tables_sql = facts.install_statements()[0]
     assert not re.search(

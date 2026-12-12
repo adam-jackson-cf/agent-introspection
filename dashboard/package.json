@@ -6,8 +6,11 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "bun test",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" \"*.ts\" package.json tsconfig.json index.html && prettier --write --parser html \"public/**/*.svg\"",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" \"*.ts\" package.json tsconfig.json index.html && prettier --check --parser html \"public/**/*.svg\"",
+    "test:bombadil": "bun bombadil/run.ts",
+    "test:bombadil:fuzz": "bun bombadil/run.ts --mode fuzz --swarm --parallelism 4 --time-limit 3m --time-limit-run 45s",
+    "test:bombadil:live": "bombadil browser test --headless --exit-on-violation --time-limit 60s --width 1280 --height 900 http://127.0.0.1:4173 ./bombadil/properties.ts",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" \"bombadil/**/*.ts\" \"*.ts\" package.json tsconfig.json index.html && prettier --write --parser html \"public/**/*.svg\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\" \"bombadil/**/*.ts\" \"*.ts\" package.json tsconfig.json index.html && prettier --check --parser html \"public/**/*.svg\"",
     "build": "bun build.ts",
     "start": "bun server.ts"
   },
@@ -16,6 +19,7 @@
     "react-dom": "19.1.1"
   },
   "devDependencies": {
+    "@antithesishq/bombadil": "0.8.1",
     "@types/bun": "1.2.22",
     "@types/react": "19.1.12",
     "@types/react-dom": "19.1.9",

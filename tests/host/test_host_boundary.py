@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import doctor, doctor_harness, signoz_detect
 from agent_introspection.cli import main
-from agent_introspection.cli.common import MachineAccess
+from agent_introspection.cli.context import MachineAccess
+from agent_introspection.host import doctor, doctor_harness, signoz as signoz_detect
 from tests.support.doctor_machine import Machine, one
 from tests.support.harness_commands import config_file, fake_binary, run_harness
 from tests.support.otlp_collector import Collector
@@ -62,7 +62,7 @@ def test_live_posts_one_empty_logs_request_to_the_hooks_endpoint(
     machine: Machine, collector: Collector
 ) -> None:
     machine.config.write_text(
-        machine.config.read_text().replace("http://127.0.0.1:4318/v1/logs", collector.url)
+        f'{machine.config.read_text()}\n[signoz]\notlp_endpoint = "{collector.base}"\n'
     )
     port = int(collector.base.rsplit(":", 1)[1])
     probes = replace(

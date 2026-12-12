@@ -16,8 +16,8 @@ import {
   stableRateCeiling,
   valueText,
 } from "./charts";
-import Overview from "./views/Overview";
-import { ToolsDailySection } from "./views/tools-daily";
+import Overview from "./views/overview";
+import { ToolsDailySection } from "./views/tools/daily";
 
 const columns = [
   { key: "subject", label: "Subject" },
@@ -474,6 +474,6 @@ describe("Overview P2-3 Token volume copy and daily volume context", () => {
     expect(html).toContain("Daily denominator volume (root tool calls)");
     expect(html).toContain("chart-volume-strip");
     expect(html).toContain("Explicit tool failure rate (0–5%)");
-    expect(html).toContain("Environment failure rate (0–2%)");
+    expect(html).toContain("Environment failure call rate (0–2%)");
   });
 });

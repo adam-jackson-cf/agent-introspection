@@ -4,8 +4,9 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import doctor, report_summary
-from agent_introspection.cli.common import diagnostic
+from agent_introspection.cli.context import diagnostic
+from agent_introspection.foundation import egress
+from agent_introspection.host import doctor, report_summary
 
 
 def add_doctor_parser(commands: Any) -> None:
@@ -37,5 +38,5 @@ def doctor_command(args: argparse.Namespace) -> dict[str, Any]:
     )
     report = doctor.report(options, doctor.default_probes(args.scheduler, args.machine))
     for line in report_summary.doctor_lines(report):
-        diagnostic(line)
+        diagnostic(egress.redact_error_text(line))
     return report

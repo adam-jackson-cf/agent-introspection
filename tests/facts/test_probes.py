@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import probe_fixtures, probes
 from agent_introspection.cli.probe import add_probe_parser, probe_command
+from agent_introspection.facts import probe_fixtures, probes
 from tests.support.cli_config import clickhouse_machine, config_file
 
 
@@ -614,7 +614,7 @@ def test_run_probes_dry_run_and_live_storage_matches_ddl_and_privacy(tmp_path: P
     row = stored_rows[0]
 
     # Verify inserted columns exactly match introspection.probe_runs DDL + execution_status
-    ddl = Path("src/agent_introspection/facts_sql/001_tables.sql").read_text(encoding="utf-8")
+    ddl = Path("src/agent_introspection/facts/sql/001_tables.sql").read_text(encoding="utf-8")
     table_block = ddl.split("CREATE TABLE IF NOT EXISTS introspection.probe_runs", 1)[1].split(
         "ENGINE =", 1
     )[0]

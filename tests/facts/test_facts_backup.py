@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import doctor, facts, facts_backup
 from agent_introspection.cli import EXIT_CONFIG, EXIT_VALIDATION, main
+from agent_introspection.facts import backup as facts_backup, store as facts
+from agent_introspection.host import doctor
 from tests.support.cli_config import clickhouse_machine, config_file
 from tests.support.doctor_machine import build_machine, one
 
@@ -492,7 +493,11 @@ def test_doctor_warns_when_history_exceeds_90_days_without_recent_backup(
     machine = build_machine(tmp_path, monkeypatch)
     now = datetime.now(UTC)
     backup_dir = tmp_path / "doctor-backups"
-    options = doctor.Options(config_path=machine.config, inbox=machine.inbox, backup_dir=backup_dir)
+    options = doctor.Options(
+        config_path=machine.config,
+        relay_state=machine.relay_state,
+        backup_dir=backup_dir,
+    )
 
     def run_doctor(bounds_json: str | Exception) -> dict[str, Any]:
         base_run = machine.run_sql()
@@ -585,7 +590,7 @@ def test_backup_status_flags_stale_when_backfill_adds_rows_in_protected_range(
         return base_run(sql)
 
     options = doctor.Options(
-        config_path=machine.config, inbox=machine.inbox, backup_dir=doctor_backup_dir
+        config_path=machine.config, relay_state=machine.relay_state, backup_dir=doctor_backup_dir
     )
     check_result = one(
         doctor.report(options, replace(machine.probes, connect=lambda _cfg: gap_run)),
@@ -678,7 +683,7 @@ def test_clickhouse_backup_truncate_and_restore_round_trip(tmp_path: Path) -> No
 
     run("DROP DATABASE IF EXISTS introspection SYNC")
     try:
-        tables_sql = files("agent_introspection.facts_sql").joinpath("001_tables.sql").read_text()
+        tables_sql = files("agent_introspection.facts.sql").joinpath("001_tables.sql").read_text()
         run(tables_sql)
 
         # Insert 2 old (>90d) and 1 recent (<90d) row into each raw table

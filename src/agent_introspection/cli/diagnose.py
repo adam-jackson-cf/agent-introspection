@@ -7,9 +7,17 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import classify, diagnose, egress, facts, project_buckets
-from agent_introspection.analysis import _sql, extract_bridges, jev_actions, study, themes
-from agent_introspection.cli.common import app_config
+from agent_introspection.cli.context import app_config
+from agent_introspection.diagnosis import (
+    _sql,
+    extract_bridges,
+    jev_actions,
+    study,
+    summary as diagnose,
+    themes,
+)
+from agent_introspection.facts import classify, project_buckets, store as facts
+from agent_introspection.foundation import egress
 
 _HYGIENE_CHOICES: tuple[str, ...] = ("structural_clean", "clean_interactive")
 _WINDOW_MODE_CHOICES: tuple[str, ...] = ("calendar", "active", "active_days")
@@ -332,6 +340,9 @@ def diagnose_command(args: argparse.Namespace) -> dict[str, Any]:
             bucket_class=args.bucket_class or "",
             include_unattributed=args.include_unattributed,
             include_all_classes=args.include_all_classes,
+            window_mode=_normalize_themes_window_mode(
+                getattr(args, "window_mode", "calendar") or "calendar"
+            ),
         ),
         "drift": lambda: diagnose.drift(
             run,
@@ -484,6 +495,12 @@ def add_diagnose_parser(commands: Any) -> None:
     )
     summary_parser.add_argument("--days", type=int, default=30)
     summary_parser.add_argument("--harness", default="")
+    summary_parser.add_argument(
+        "--window-mode",
+        choices=_WINDOW_MODE_CHOICES,
+        default="calendar",
+        help="trend window mode (calendar or active/active_days)",
+    )
     _add_bucket_filter_args(summary_parser)
 
     drift_parser = parser.add_parser(

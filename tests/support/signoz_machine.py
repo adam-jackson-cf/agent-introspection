@@ -6,7 +6,7 @@ import subprocess
 import urllib.error
 from collections.abc import Callable, Sequence
 
-from agent_introspection.signoz_detect import DetectAccess
+from agent_introspection.host.signoz import DetectAccess
 from tests.support.http_response import CannedResponse
 
 UNRELATED = {"Names": "paperclip-1", "Image": "ghcr.io/paperclip:1", "Ports": "3100/tcp"}

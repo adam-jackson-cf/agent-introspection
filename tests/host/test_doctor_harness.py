@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import doctor_harness, facts, producers, profiles
-from agent_introspection.config import ConfigurationError
+from agent_introspection.facts import store as facts
+from agent_introspection.foundation.config import ConfigurationError
+from agent_introspection.host import doctor_harness, producers, profiles
 from tests.support.doctor_machine import (
     CLAUDE_ENV,
     CODEX_HTTP,
@@ -306,13 +307,13 @@ def test_unreadable_config_files_fail_and_skip_their_settings(machine: Machine) 
     assert omp["fix"] == doctor_harness.cli_command("harness configure omp", machine.config)
 
 
-def test_missing_hooks_a_bare_shim_and_a_foreign_plugin_link_fail(machine: Machine) -> None:
+def test_missing_hooks_a_bare_relay_and_a_foreign_plugin_link_fail(machine: Machine) -> None:
     path = machine.home / ".claude/settings.json"
     settings = json.loads(path.read_text())
     del settings["hooks"]["Stop"]
     settings["hooks"]["PreToolUse"][-1]["matcher"] = "Bash"
     path.write_text(json.dumps(settings))
-    (machine.home / doctor_harness.MANAGED_RUNTIME / doctor_harness.SHIM).chmod(0o644)
+    (machine.home / doctor_harness.MANAGED_RUNTIME / doctor_harness.RELAY_BUNDLE).chmod(0o644)
     link = machine.home / doctor_harness.OMP_PLUGIN_LINK
     link.unlink()
     link.symlink_to(machine.home)
@@ -321,12 +322,12 @@ def test_missing_hooks_a_bare_shim_and_a_foreign_plugin_link_fail(machine: Machi
 
     claude = one(result, "activity_hooks", "claude-code")
     assert claude["status"] == "fail"
-    assert claude["detail"].endswith("events do not run the managed shim: PreToolUse, Stop")
+    assert claude["detail"].endswith("events do not run the managed relay: PreToolUse, Stop")
     assert claude["fix"] == (
         f"`{doctor_harness.cli_command('harness configure claude-code', machine.config)}` "
         "(with --dry-run first)"
     )
-    assert one(result, "activity_shim", "omp")["detail"].endswith("is not executable")
+    assert one(result, "relay_runtime", "omp")["detail"].endswith("is not executable")
     omp = one(result, "activity_hooks", "omp")
     assert "does not resolve to ~/.local/lib/agent-introspection" in omp["detail"]
     assert omp["fix"] == (
@@ -370,13 +371,13 @@ def test_an_omp_plugin_older_than_the_cli_warns(machine: Machine) -> None:
     )
 
 
-def test_a_missing_shim_fails_both_hook_adapters(machine: Machine) -> None:
-    (machine.home / doctor_harness.MANAGED_RUNTIME / doctor_harness.SHIM).unlink()
+def test_a_missing_relay_fails_both_hook_adapters(machine: Machine) -> None:
+    (machine.home / doctor_harness.MANAGED_RUNTIME / doctor_harness.RELAY_BUNDLE).unlink()
 
     result = machine.report()
 
-    assert one(result, "activity_shim", "claude-code")["status"] == "fail"
-    assert one(result, "activity_shim", "omp")["detail"].endswith("does not exist")
+    assert one(result, "relay_runtime", "claude-code")["status"] == "fail"
+    assert one(result, "relay_runtime", "omp")["detail"].endswith("does not exist")
 
 
 @pytest.mark.parametrize(

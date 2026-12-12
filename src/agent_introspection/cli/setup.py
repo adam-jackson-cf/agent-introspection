@@ -5,8 +5,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import report_summary, setup_flow
-from agent_introspection.cli.common import diagnostic
+from agent_introspection.cli.context import diagnostic
+from agent_introspection.host import report_summary, setup as setup_flow
 
 
 def _argv(text: str) -> tuple[str, ...]:

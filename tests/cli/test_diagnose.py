@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import classify, diagnose, facts
-from agent_introspection.analysis import scope, study, themes
 from agent_introspection.cli.diagnose import add_diagnose_parser, diagnose_command
+from agent_introspection.diagnosis import scope, study, summary as diagnose, themes
+from agent_introspection.facts import classify, store as facts
 from tests.support.cli_config import clickhouse_machine, config_file
 
 
@@ -257,7 +257,7 @@ def test_summary_aggregates_rollups_ae19_trends_pca_alerts_and_gates_low_n() -> 
     assert len(rollup_sqls) == 4
     assert all("is_clean_interactive = 1" in q for q in rollup_sqls)
     assert all("'eval_sandbox'" in q and "'unattributed'" in q for q in rollup_sqls)
-    assert any("INTERVAL 180 DAY" in q for q in rollup_sqls)
+    assert any("INTERVAL 179 DAY" in q for q in rollup_sqls)
     assert any("harnesses WHERE enabled = 1" in q for q in seen_sql)
 
     # Explicit --bucket / --bucket-class / --include-all-classes bypass default class exclusion.
@@ -1659,7 +1659,8 @@ def test_diagnose_themes_cli_inherits_and_validates_historical_extract_window(
     assert themed["windows"]["as_of"] == "2026-10-15"
     assert all("now() - INTERVAL" not in sql for sql in captured)
     assert any(
-        "parseDateTime64BestEffort('2026-10-15T08:00:00Z', 6, 'UTC') - INTERVAL 30 DAY" in sql
+        "toStartOfDay(parseDateTime64BestEffort('2026-10-15T08:00:00Z', 6, 'UTC'), 'UTC')"
+        " - INTERVAL 29 DAY" in sql
         for sql in captured
     )
 
@@ -2433,10 +2434,10 @@ def test_themes_th11_counts_non_env_missing_failures_and_th06_collisions_unknown
                 })
 
     def fake_run(sql: str) -> str:
-        if "FROM introspection.task_diagnostics_snapshot" in sql:
-            return _jsonl(rows)
         if "AS env_failure_calls" in sql:
             return _jsonl(env_failures)
+        if "FROM introspection.task_diagnostics_snapshot" in sql:
+            return _jsonl(rows)
         return ""
 
     res = study.theme_packets(
@@ -3264,7 +3265,7 @@ def test_extract_attributes_targetless_failures_and_user_corrections_to_edited_f
 
 
 def test_theme_test_snapshots_use_latest_revision_and_drop_deleted_files() -> None:
-    from agent_introspection.analysis import theme_runner
+    from agent_introspection.diagnosis import theme_runner
 
     def delta(path: str, ts: str, zero: int | None) -> dict[str, Any]:
         after = None if zero is None else {"test_count": 2, "zero_assertion_tests": zero}
@@ -3286,7 +3287,7 @@ def test_theme_test_snapshots_use_latest_revision_and_drop_deleted_files() -> No
 
 
 def test_theme_sidecar_judges_sql_applies_harness_dates_bucket_and_hygiene_filters() -> None:
-    from agent_introspection.analysis import theme_runner
+    from agent_introspection.diagnosis import theme_runner
 
     default_spec = theme_runner._ThemeFilterSpec(days=30, database="introspection")
     default_sql = theme_runner._theme_sidecar_judges_sql(default_spec, "")
@@ -3948,7 +3949,7 @@ def test_git_extract_and_scope_pass_canonical_utc_bounds_to_git_log(
 ) -> None:
     from types import SimpleNamespace
 
-    from agent_introspection.analysis import git_extract, scope_ae18
+    from agent_introspection.diagnosis import git_extract, scope_baseline
 
     git_calls: list[list[str]] = []
 
@@ -3957,7 +3958,7 @@ def test_git_extract_and_scope_pass_canonical_utc_bounds_to_git_log(
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(git_extract, "_run_git", fake_run_git)
-    monkeypatch.setattr(scope_ae18, "_run_git", fake_run_git)
+    monkeypatch.setattr(scope_baseline, "_run_git", fake_run_git)
 
     git_extract._list_commit_headers(
         tmp_path, since="2026-03-01", until="2026-03-31", max_commits=50
@@ -3966,7 +3967,7 @@ def test_git_extract_and_scope_pass_canonical_utc_bounds_to_git_log(
     assert "--until=2026-03-31T23:59:59Z" in git_calls[-1]
 
     git_calls.clear()
-    scope_ae18.extract_ae18_timeline(tmp_path, since="2026-03-01", until="2026-03-31")
+    scope_baseline.extract_ae18_timeline(tmp_path, since="2026-03-01", until="2026-03-31")
     assert any(
         "--since=2026-03-01T00:00:00Z" in call and "--until=2026-03-31T23:59:59Z" in call
         for call in git_calls
@@ -4143,13 +4144,16 @@ def test_summary_explicit_calls_assistant_correction_ghost_filter_horizon_and_th
 
 
 def test_diagnose_filters_clean_interactive_scope_alignment() -> None:
-    from agent_introspection.analysis.diagnose_filters import _FilterSpec, _rollup_where
+    from agent_introspection.diagnosis.filters import _FilterSpec, _rollup_where
 
     for bclass in ("", "code_generation", "prose_generation"):
         where = _rollup_where(_FilterSpec(days=14, bucket_class=bclass))
         assert "is_clean_interactive = 1" in where
+    assert "is_clean_interactive = 1" in _rollup_where(
+        _FilterSpec(days=14, bucket="agent-introspection", bucket_class="code_generation")
+    )
     for kwargs in (
-        {"bucket": "agent-introspection", "bucket_class": "code_generation"},
+        {"bucket": "unattributed", "bucket_class": "code_generation"},
         {"bucket_class": "sandbox_automation"},
         {"bucket_class": "code_generation", "include_unattributed": True},
         {"bucket_class": "code_generation", "include_all_classes": True},
@@ -4186,13 +4190,13 @@ def test_session_discloses_predates_and_straddles_snapshot_horizon() -> None:
 
 
 def test_drift_sql_and_call_error_rate_align_with_models_definitions() -> None:
-    from agent_introspection.analysis.diagnose_drift_sql import (
+    from agent_introspection.diagnosis.drift_sql import (
         _drift_calls_sql,
         _drift_daily_calls_sql,
         _drift_daily_tasks_sql,
         _drift_task_strata_sql,
     )
-    from agent_introspection.analysis.diagnose_filters import _DriftSpec
+    from agent_introspection.diagnosis.filters import _DriftSpec
 
     cfg = _DriftSpec(database="introspection", baseline_days=60, recent_days=14)
     assert "is_subagent = 0" in _drift_task_strata_sql(cfg)

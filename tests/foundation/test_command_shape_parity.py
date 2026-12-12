@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from agent_introspection import facts
+from agent_introspection.facts import store as facts
 from tests.support.repo_paths import REPO_ROOT
 
 CASES = json.loads((REPO_ROOT / "tests/fixtures/command_shape.json").read_text())

@@ -11,13 +11,18 @@ from pathlib import Path
 import pytest
 
 import agent_introspection
-from agent_introspection import facts
-from agent_introspection.config import AppConfig, ConfigurationError, SigNozConfig, parse_config
+from agent_introspection.facts import store as facts
+from agent_introspection.foundation.config import (
+    AppConfig,
+    ConfigurationError,
+    SigNozConfig,
+    parse_config,
+)
 from tests.support.clickhouse_http import ClickHouseHttp, Received
 
 pytestmark = pytest.mark.boundary
 
-PACKAGE = Path(facts.__file__).parent
+PACKAGE = Path(agent_introspection.__file__).parent
 _IMPORT_CLI_FROM = """
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -89,7 +94,11 @@ def test_password_command_output_is_the_password_and_never_in_errors() -> None:
 
 def _run_registry_probe(package_root: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-c", "from agent_introspection import facts; facts.registry_harnesses()"],
+        [
+            sys.executable,
+            "-c",
+            "from agent_introspection.facts import store as facts; facts.registry_harnesses()",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -101,7 +110,7 @@ def _run_registry_probe(package_root: Path) -> subprocess.CompletedProcess[str]:
 def test_a_registry_without_harnesses_is_refused(tmp_path: Path) -> None:
     copy = tmp_path / "agent_introspection"
     shutil.copytree(PACKAGE, copy, ignore=shutil.ignore_patterns("__pycache__"))
-    (copy / "facts_sql" / facts.REGISTRY_FILE).write_text("[harnesses]\n", encoding="utf-8")
+    (copy / "facts" / "sql" / facts.REGISTRY_FILE).write_text("[harnesses]\n", encoding="utf-8")
     completed = _run_registry_probe(tmp_path)
     assert completed.returncode == 1
     assert "RegistryError: registry needs [harnesses]" in completed.stderr
@@ -121,7 +130,7 @@ def _package_with_broken_registry(parent: Path) -> Path:
     package = parent / "agent_introspection"
     source = Path(agent_introspection.__file__).parent
     shutil.copytree(source, package, ignore=shutil.ignore_patterns("__pycache__"))
-    (package / "facts_sql" / facts.REGISTRY_FILE).write_text("[[broken\n")
+    (package / "facts" / "sql" / facts.REGISTRY_FILE).write_text("[[broken\n")
     return package
 
 

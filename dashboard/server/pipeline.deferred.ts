@@ -106,7 +106,7 @@ const extractViewBody = (viewName: string): string => {
   const viewsFile = readFileSync(
     resolve(
       import.meta.dir,
-      "../../src/agent_introspection/facts_sql/003_views.sql",
+      "../../src/agent_introspection/facts/sql/003_views.sql",
     ),
     "utf8",
   );
@@ -243,7 +243,7 @@ describe("source parity against a ClickHouse server", () => {
     const viewsFile = readFileSync(
       resolve(
         import.meta.dir,
-        "../../src/agent_introspection/facts_sql/003_views.sql",
+        "../../src/agent_introspection/facts/sql/003_views.sql",
       ),
       "utf8",
     );

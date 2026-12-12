@@ -31,7 +31,7 @@ On first run, any command automatically instantiates `<repo-root>/.qa/` and `.qa
     --expected "Expected count, layout, or behaviour." \
     --observed "Actual observed output or defect." \
     --evidence "docs/ux/qa-reviews/captures/step-01.png" \
-    --suspected-file "dashboard/src/views/Overview.tsx"
+    --suspected-file "dashboard/src/views/overview/index.tsx"
   ```
 
   - Always pass a deterministic `--fingerprint` (`<role>:<surface>:<defect-slug>`) so repeat sightings touch `last_seen_at` (and reopen `fixed`/`verified` issues if they regress) instead of creating duplicates.

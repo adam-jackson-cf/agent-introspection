@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 
-from agent_introspection import facts, preflight
-from agent_introspection.facts import FactsError
+from agent_introspection.facts import store as facts
+from agent_introspection.facts.store import FactsError
+from agent_introspection.host import preflight
 
 ALL_GRANTS = "GRANT SELECT, INSERT, ALTER, CREATE, DROP ON *.* TO default\n"
 

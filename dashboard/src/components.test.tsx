@@ -22,12 +22,12 @@ import {
 import { HARNESSES, type Filters, type Registry } from "./contracts";
 import { HARNESS_COLOR, SERIES } from "./format";
 import { HARNESS_TOKENS, PART_TOKENS } from "./tokens";
-import { FrictionHandoffsTab } from "./views/friction-handoffs";
+import { FrictionHandoffsTab } from "./views/friction/handoffs";
 import {
   describeActiveGuardrailScope,
   isGuardrailsScopeNarrowed,
   VerificationGuardrailsSection,
-} from "./views/verification-guardrails";
+} from "./views/verification/guardrails";
 
 const chip = (state: string, rows = 0, from: string | null = null) =>
   ({ state, rows, from }) as never;

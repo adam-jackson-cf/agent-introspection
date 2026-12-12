@@ -3,8 +3,8 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agent_introspection import facts, probes
-from agent_introspection.cli.common import app_config
+from agent_introspection.cli.context import app_config
+from agent_introspection.facts import probes, store as facts
 
 
 def add_probe_parser(commands: Any) -> None:

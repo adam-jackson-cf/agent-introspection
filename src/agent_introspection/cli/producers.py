@@ -5,9 +5,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from agent_introspection import facts, hooks, producers
-from agent_introspection.cli.common import app_config, diagnostic
-from agent_introspection.config import AppConfig
+from agent_introspection.cli.context import app_config, diagnostic
+from agent_introspection.facts import store as facts
+from agent_introspection.foundation import redact
+from agent_introspection.foundation.config import AppConfig
+from agent_introspection.host import producers
 
 
 def _days(text: str) -> int:
@@ -107,7 +109,7 @@ def _fingerprint(
     return {
         "days": args.days,
         "fingerprints": records,
-        "saved": [hooks.redact_home(str(path)) for path in saved],
+        "saved": [redact.redact_home_paths(str(path)) for path in saved],
     }
 
 

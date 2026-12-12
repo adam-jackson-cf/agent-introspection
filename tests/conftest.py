@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_introspection.hook_install import OmpProgram
+from agent_introspection.host.telemetry_install import OmpProgram
 from tests.support import home_guard, tier_guard
 from tests.support.otlp_collector import Collector
 
@@ -39,7 +39,7 @@ class FakeOmp:
         return OmpProgram(locate=lambda name: f"/fake/bin/{name}", run=self)
 
     def __call__(self, command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        from agent_introspection import doctor_harness
+        from agent_introspection.host import doctor_harness
 
         self.calls.append(list(command[1:]))
         link = Path.home() / doctor_harness.OMP_PLUGIN_LINK
@@ -64,8 +64,8 @@ def collector() -> Iterator[Collector]:
 
 
 @pytest.fixture
-def inbox(monkeypatch: pytest.MonkeyPatch) -> Path:
-    from agent_introspection import hooks
+def relay_state(monkeypatch: pytest.MonkeyPatch) -> Path:
+    from agent_introspection.host import telemetry_install
 
     for name in (
         "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -74,4 +74,4 @@ def inbox(monkeypatch: pytest.MonkeyPatch) -> Path:
         "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
     ):
         monkeypatch.delenv(name, raising=False)
-    return hooks.inbox_dir()
+    return telemetry_install.resolve_relay_state_dir()

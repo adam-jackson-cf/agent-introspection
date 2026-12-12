@@ -436,13 +436,15 @@ describe("pipeline checks", () => {
 
   test("freshness, parity, sanitization, and spool read SQL SECURITY DEFINER views with zero direct raw SigNoz access", async () => {
     const { sql, sent } = await run();
-    expect(sql).toContain(
-      "SELECT 'hooks', 'agent-introspection', max(occurred_at)",
-    );
+    expect(sql).toContain("FROM introspection.hook_events FINAL");
+    expect(sql).toContain("FROM introspection.canonical_events FINAL");
     expect(sql).toContain("FROM introspection.pipeline_raw_freshness");
     expect(sql).toContain("FROM introspection.pipeline_raw_parity");
     expect(sql).toContain("FROM introspection.pipeline_raw_sanitization");
     expect(sql).toContain("FROM introspection.pipeline_raw_spool");
+    expect(sql).toContain(
+      "FROM introspection.pipeline_raw_unregistered_services",
+    );
     expect(sql).not.toContain("session_project");
     // Layer 3 RBAC isolation: reader queries NEVER touch raw signoz_logs or signoz_traces directly.
     for (const q of sent) {
@@ -501,7 +503,7 @@ describe("pipeline checks", () => {
     const spoolView = readFileSync(
       resolve(
         import.meta.dir,
-        "../../src/agent_introspection/facts_sql/003_views.sql",
+        "../../src/agent_introspection/facts/sql/003_views.sql",
       ),
       "utf8",
     ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
@@ -575,7 +577,7 @@ describe("spool delivery: sent counters against records received", () => {
     const spoolView = readFileSync(
       resolve(
         import.meta.dir,
-        "../../src/agent_introspection/facts_sql/003_views.sql",
+        "../../src/agent_introspection/facts/sql/003_views.sql",
       ),
       "utf8",
     ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
@@ -589,8 +591,9 @@ describe("spool delivery: sent counters against records received", () => {
       "arrayMap(beat -> beat.2, arraySort(groupArray((produced_ns, sent_total))))",
     );
     expect(spoolView).toContain(
-      "arrayMap((cur, prev) -> if(cur >= prev, cur - prev, cur), arrayPopFront(b.totals), arrayPopBack(b.totals))",
+      "arrayMap((cur, prev) -> if(cur >= prev, cur - prev, cur), arrayPopFront(totals), arrayPopBack(totals))",
     );
+    expect(spoolView).toContain("GROUP BY host, cli_version");
     expect(spoolView).toContain("INTERVAL 5 MINUTE");
     expect(spoolView).toContain(
       "a.observed_ns > b.first_ns AND a.observed_ns <= b.last_ns",
@@ -632,7 +635,7 @@ describe("spool delivery: sent counters against records received", () => {
     const spoolView = readFileSync(
       resolve(
         import.meta.dir,
-        "../../src/agent_introspection/facts_sql/003_views.sql",
+        "../../src/agent_introspection/facts/sql/003_views.sql",
       ),
       "utf8",
     ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;

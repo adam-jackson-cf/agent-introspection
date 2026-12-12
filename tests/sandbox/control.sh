@@ -369,7 +369,7 @@ dashboard_views_clean() {
   since="$(date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   window="start=$since&end=$now"
-  for view in overview verification instruction tools models context friction cost pipeline; do
+  for view in overview verification instruction tools models context friction cost safety pipeline; do
     curl -fsS -m 30 "http://127.0.0.1:$port/api/view?view=$view&$window" >"$ROOT/state/verify/view-$view.json" || return 1
     python3 -I -c 'import json, sys; sys.exit(1 if json.load(open(sys.argv[1])).get("errors") else 0)' \
       "$ROOT/state/verify/view-$view.json" || {
@@ -402,9 +402,9 @@ cmd_verify() {
   setup_log=$logs/$(printf '%02d' "$STEP")-setup.log
   check "setup: every step ran" json_field "$setup_log" 'd.get("stopped_at") is None or sys.exit(1)'
   check "config written" test -f "$home/.config/agent-introspection/config.toml"
-  check "claude-code hooks registered" grep -q activity-shim.sh "$home/.claude/settings.json"
+  check "claude-code hooks registered" grep -q relay.mjs "$home/.claude/settings.json"
   check "codex export configured" grep -q otel "$home/.codex/config.toml"
-  check "shim installed executable" test -x "$home/.local/lib/agent-introspection/activity-hooks-v1/activity-shim.sh"
+  check "relay installed executable" test -x "$home/.local/lib/agent-introspection/relay.mjs"
   local system
   system="$(uname -s)"
   if [ "$system" = Darwin ]; then
@@ -420,7 +420,7 @@ cmd_verify() {
   check "dashboard config names port $port" grep -q "^port = $port$" "$home/.config/agent-introspection/config.toml"
   check "dashboard service answers on $port" wait_for_dashboard
   check "every dashboard view queries cleanly" dashboard_views_clean
-  step hook-event 0 "printf '%s' '{\"session_id\":\"fresh-1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"},\"tool_use_id\":\"fresh-tool-1\",\"cwd\":\"/srv/work\"}' | /bin/sh \"\$HOME/.local/lib/agent-introspection/activity-hooks-v1/activity-shim.sh\" claude-code PreToolUse; sleep 3"
+  step hook-event 0 "printf '%s' '{\"session_id\":\"fresh-1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"},\"tool_use_id\":\"fresh-tool-1\",\"cwd\":\"/srv/work\"}' | node \"\$HOME/.local/lib/agent-introspection/relay.mjs\" hook claude-code PreToolUse; sleep 3"
   step facts-sync 0 'agent-introspection facts sync'
   check "hook record reached the facts store" fresh_hook_recorded
   step doctor any 'agent-introspection doctor'
@@ -429,7 +429,7 @@ cmd_verify() {
   check "doctor: no failing check" json_field "$doctor_log" 'd["summary"].get("fail", 0) == 0 or sys.exit(1)'
   step setup-rerun 0 "agent-introspection setup $options"
   step remove-hooks 0 'agent-introspection harness remove-hooks claude-code'
-  check "hooks removed, export kept" sh -c "! grep -q activity-shim.sh '$home/.claude/settings.json' && grep -q OTEL '$home/.claude/settings.json'"
+  check "hooks removed, export kept" sh -c "! grep -q relay.mjs '$home/.claude/settings.json' && grep -q OTEL '$home/.claude/settings.json'"
   step dashboard-remove 0 'agent-introspection dashboard remove'
   step schedule-remove 0 'agent-introspection facts schedule remove'
   echo

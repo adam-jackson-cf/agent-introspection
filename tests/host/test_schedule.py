@@ -4,16 +4,15 @@ import plistlib
 import re
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from agent_introspection import schedule
-from agent_introspection.config import AppConfig, ConfigurationError, SigNozConfig
-from agent_introspection.schedule import SchedulerCommand, SchedulerHost
-from tests.support.repo_paths import REPO_ROOT
+from agent_introspection.foundation.config import AppConfig, ConfigurationError, SigNozConfig
+from agent_introspection.host import schedule
+from agent_introspection.host.schedule import SchedulerCommand, SchedulerHost
 
 EXECUTABLE = Path("/venv/bin/agent-introspection")
 
@@ -78,7 +77,7 @@ class Systemd:
 
 
 @pytest.fixture
-def home(tmp_path: Path, inbox: Path) -> Path:
+def home(tmp_path: Path, relay_state: Path) -> Path:
     (tmp_path / "agent-introspection").write_text("")
     (tmp_path / "config.toml").write_text('[labels]\ntypesafe_key_command = ["tool", "key"]\n')
     return tmp_path
@@ -141,16 +140,6 @@ def test_systemd_units_run_the_same_sync_every_minute_with_the_same_path_and_con
     assert "Persistent=true\n" in timer
     assert f"Unit={schedule.SERVICE_NAME}\n" in timer
     assert "WantedBy=timers.target\n" in timer
-
-
-def test_host_units_do_not_collide_with_the_spool_sync_units_of_other_machines() -> None:
-    bundled = REPO_ROOT / ".agents/skills/introspection-onboarding/scripts"
-    names = {path.name for path in bundled.glob("*.service")} | {
-        path.name for path in bundled.glob("*.timer")
-    }
-
-    assert names == {schedule.spool_sync_service_file().name, schedule.spool_sync_timer_file().name}
-    assert not names & {schedule.SERVICE_NAME, schedule.TIMER_NAME}
 
 
 def test_scheduled_job_path_follows_the_password_and_key_sources() -> None:
@@ -429,13 +418,14 @@ def test_launchd_remove_unloads_and_retires_both_jobs(home: Path) -> None:
     assert Path(result["legacy"]["backup"]).read_bytes() == _legacy_plist()
 
 
-def test_launchd_status_reports_the_job_and_any_legacy_job(home: Path, inbox: Path) -> None:
+def test_launchd_status_reports_the_job_and_any_legacy_job(home: Path, relay_state: Path) -> None:
     host = _on(home, "darwin", Launchd(loaded={schedule.LEGACY_LABEL}))
     schedule.legacy_plist_file().parent.mkdir(parents=True)
     schedule.legacy_plist_file().write_bytes(_legacy_plist())
+    spool_dir = relay_state / "spool"
     for name in ("a.json", "b.json", "rejected/c.json"):
-        (inbox / name).parent.mkdir(parents=True, exist_ok=True)
-        (inbox / name).write_text("{}")
+        (spool_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (spool_dir / name).write_text("{}")
 
     status = schedule.schedule_status(host)
 
@@ -673,31 +663,3 @@ def test_an_unwritable_sync_log_falls_back_to_stderr(
     schedule.log_line("kept", blocked / "sync.log")
 
     assert "kept" in capsys.readouterr().err
-
-
-def test_the_spool_sync_timer_of_an_additional_machine_is_bundled_for_linux_only(
-    home: Path,
-) -> None:
-    systemd = Systemd(active=True)
-    host = _on(home, "linux", systemd)
-    timer = schedule.spool_sync_timer_file().name
-
-    assert schedule.spool_sync_status(host) == {
-        "scheduler": "systemd",
-        "unit": timer,
-        "installed": False,
-        "enabled": True,
-        "loaded": True,
-        "linger": False,
-    }
-    schedule.systemd_units_dir().mkdir(parents=True)
-    schedule.spool_sync_service_file().write_text("service")
-    schedule.spool_sync_timer_file().write_text("timer")
-    (home / "linger").mkdir()
-    (home / "linger" / getpass.getuser()).write_text("")
-    status = schedule.spool_sync_status(host)
-    assert (status["installed"], status["linger"]) == (True, True)
-    assert systemd.calls == [("is-enabled", timer), ("is-active", timer)] * 2
-
-    darwin = replace(host, platform="darwin")
-    assert schedule.spool_sync_status(darwin) == {"scheduler": None, "platform": "darwin"}

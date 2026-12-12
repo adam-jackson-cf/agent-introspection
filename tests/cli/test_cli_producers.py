@@ -7,8 +7,9 @@ from typing import Any
 
 import pytest
 
-from agent_introspection import facts, producers
 from agent_introspection.cli import EXIT_VALIDATION, main
+from agent_introspection.facts import store as facts
+from agent_introspection.host import producers
 from tests.support.cli_config import clickhouse_machine
 from tests.support.producer_clickhouse import FakeClickHouse, FakeService, fake_services
 

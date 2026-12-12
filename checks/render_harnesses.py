@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 
-from agent_introspection import facts
+from agent_introspection.facts import store as facts
 
 HARNESSES_MODULE = (
     Path(__file__).resolve().parents[1] / "dashboard" / "src" / "harnesses.generated.ts"

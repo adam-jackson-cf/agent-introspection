@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from agent_introspection import facts
+from agent_introspection.facts import store as facts
 
 
 def test_history_refreshers_run_one_at_a_time_off_the_shared_ten_minute_marks() -> None:

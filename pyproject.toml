@@ -36,7 +36,7 @@ packages = ["src/agent_introspection"]
 addopts = "-ra --strict-markers"
 markers = [
   "boundary: T2 test that drives a local process, build, socket or loopback seam",
-  "deferred: test that runs only in the install mode",
+  "deferred: T3 marker combined with boundary for Docker-backed ClickHouse install tests",
 ]
 testpaths = ["tests"]
 norecursedirs = ["tests/fixtures"]

@@ -3,8 +3,8 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agent_introspection import signoz_detect
-from agent_introspection.cli.common import Handler
+from agent_introspection.cli.context import Handler
+from agent_introspection.host import signoz as signoz_detect
 
 _HANDLERS: dict[str, Handler] = {
     "detect": lambda args: signoz_detect.detect(

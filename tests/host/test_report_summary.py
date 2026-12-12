@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_introspection import report_summary
+from agent_introspection.host import report_summary
 
 DOCTOR: dict[str, Any] = {
     "passed": True,

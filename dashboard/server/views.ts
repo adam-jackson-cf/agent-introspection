@@ -30,8 +30,8 @@ import {
   classifyTrendWindows,
   DEFAULT_PRIOR_DAYS,
   DEFAULT_RECENT_DAYS,
-  type Ae19DailyPoint,
-} from "./ae19";
+  type TrendDailyPoint,
+} from "./trend-classifier";
 import {
   buildOverviewHighlights,
   buildThemePockets,
@@ -91,16 +91,41 @@ export const bucketScope = (alias = ""): string => {
 const BUCKET_UNSET =
   "({project_bucket:String} = '' AND ({bucket_class:String} = '' OR {bucket_class:String} = 'all') AND {include_unattributed:String} = '1')";
 const CLEAN_DEFAULT_SCOPE =
-  "({bucket_class:String} IN ('', 'code_generation', 'prose_generation') AND {include_unattributed:String} != '1')";
+  "({bucket_class:String} IN ('', 'code_generation', 'prose_generation') AND {include_unattributed:String} != '1' AND {project_bucket:String} != 'unattributed')";
 export const cleanInteractiveScope = (alias = ""): string => {
   const prefix = alias ? `${alias}.` : "";
   return `(NOT ${CLEAN_DEFAULT_SCOPE} OR ${prefix}is_clean_interactive = 1)`;
 };
+const cleanSessionGuard = (harnessExpr: string, sessionExpr: string): string =>
+  `(NOT ${CLEAN_DEFAULT_SCOPE} OR (${harnessExpr}, ${sessionExpr}) IN (
+        SELECT td.harness, td.session_id
+        FROM ${TASK_DIAGNOSTICS_TABLE} AS td
+        WHERE ${harnessFilter("td.harness")} AND td.is_clean_interactive = 1 AND td.session_id != ''
+    ))`;
 
 export const inWindow = (ts: string): string =>
   `${ts} >= ${START} AND ${ts} < ${END} AND ${HARNESS_FILTER}`;
 const inBucketWindow = (ts: string): string =>
   `${inWindow(ts)} AND ${bucketScope()}`;
+const cleanRollupSessionGuard = (
+  harnessExpr: string,
+  sessionExpr: string,
+): string =>
+  `(NOT ${CLEAN_DEFAULT_SCOPE} OR (${sessionExpr} != '' AND (toString(${harnessExpr}), ${sessionExpr}) IN (
+        SELECT toString(r.harness), arrayJoin(r.session_ids)
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE r.date >= toDate(${START}) - INTERVAL 1 DAY
+            AND r.date <= toDate(${END}) + INTERVAL 1 DAY
+            AND ${harnessFilter("r.harness")}
+            AND r.is_clean_interactive = 1
+    )))`;
+
+const inCleanBucketWindow = (
+  ts: string,
+  harnessCol = "harness",
+  sessionCol = "session_id",
+): string =>
+  `${inBucketWindow(ts)} AND ${cleanSessionGuard(harnessCol, sessionCol)}`;
 const inRollupWindow = (alias = "r"): string =>
   `${alias}.date >= toDate(${START}) AND ${alias}.date <= toDate(${END} - INTERVAL 1 SECOND) AND ${harnessFilter(`${alias}.harness`)} AND ${bucketScope(alias)}`;
 const inCleanRollupWindow = (alias = "r"): string =>
@@ -135,7 +160,7 @@ const inSessionWindow = (table: string): string =>
                 uniqExact(td.project_bucket) AS distinct_buckets,
                 uniqExact(td.bucket_class) AS distinct_classes
             FROM ${TASK_DIAGNOSTICS_TABLE} AS td
-            WHERE ${harnessFilter("td.harness")} AND td.session_id != '' AND td.start_ts < ${END} AND NOT ${BUCKET_UNSET}
+            WHERE ${harnessFilter("td.harness")} AND ${cleanInteractiveScope("td")} AND td.session_id != '' AND td.start_ts < ${END} AND NOT ${BUCKET_UNSET}
             GROUP BY td.harness, td.session_id
             HAVING distinct_buckets = 1 AND distinct_classes = 1
         ) AS sb
@@ -146,7 +171,7 @@ const inSessionWindow = (table: string): string =>
             WHERE ${inWindow("ts")} AND session_id != '' AND NOT ${BUCKET_UNSET}) AS x
         ASOF INNER JOIN (SELECT harness, session_id, toDateTime64(start_ts, 9, 'UTC') AS start_at,
                 toDateTime64(end_ts, 9, 'UTC') AS end_at, project_bucket, bucket_class
-            FROM ${TASK_DIAGNOSTICS_TABLE} WHERE ${HARNESS_FILTER} AND session_id != '' AND start_ts < ${END}) AS w
+            FROM ${TASK_DIAGNOSTICS_TABLE} WHERE ${HARNESS_FILTER} AND ${cleanInteractiveScope()} AND session_id != '' AND start_ts < ${END}) AS w
             ON w.harness = x.harness AND w.session_id = x.session_id AND x.at >= w.start_at
         WHERE x.at <= w.end_at AND ${bucketScope("w")}) OR (harness, session_id) IN (
         WITH codex_edges AS (${CODEX_SPAWN_EDGES})
@@ -243,7 +268,7 @@ type ThemeTrendSpec = {
 };
 
 const EXPLICIT_OUTCOME_DEN =
-  "sum(if(r.explicit_outcome_calls > 0, r.explicit_outcome_calls, r.tool_calls))";
+  "sum(if(r.explicit_outcome_calls > 0 OR r.policy_blocked_calls > 0, r.explicit_outcome_calls, r.tool_calls))";
 const EXPLICIT_OUTCOME_DEN_F64 = `toFloat64(${EXPLICIT_OUTCOME_DEN})`;
 const INTERRUPT_OBSERVED_DEN =
   "sum(if(r.interrupt_observed_tasks > 0, r.interrupt_observed_tasks, if(r.interrupted_tasks > 0, r.tasks, toUInt64(0))))";
@@ -307,7 +332,12 @@ export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
       {
         alias: "env_failure_rate",
         numExpr: "toFloat64(sum(r.env_failure_calls))",
-        denExpr: "toFloat64(sum(r.tool_calls))",
+        denExpr: EXPLICIT_OUTCOME_DEN_F64,
+      },
+      {
+        alias: "env_failure_task_rate",
+        numExpr: "toFloat64(sum(r.env_failure_tasks))",
+        denExpr: "toFloat64(sum(r.tasks))",
       },
     ],
   },
@@ -448,7 +478,7 @@ export const OVERVIEW_THEME_HEALTH_SPECS: readonly ThemeTrendSpec[] = [
     themeId: "TH-11",
     themeLabel: "Workspace & Environment",
     metric: "env_failure_rate",
-    metricLabel: "Environment failure rate",
+    metricLabel: "Environment failure task rate",
     numExpr: "toFloat64(sum(r.env_failure_tasks))",
     denExpr: "toFloat64(sum(r.tasks))",
   },
@@ -468,7 +498,7 @@ const OVERVIEW_THEME_IDS: readonly string[] = OVERVIEW_THEME_HEALTH_SPECS.map(
   (spec) => spec.themeId,
 );
 
-const ae19WindowCte = (
+const trendWindowCte = (
   windowMode: WindowMode,
   partitionBy?: string,
   activeWhere?: string,
@@ -550,7 +580,7 @@ export const overviewTrendsQuery = (windowMode: WindowMode): string => `WITH
         GROUP BY r.project_bucket, r.bucket_class, r.date
         HAVING day_tasks > 0
     ),
-${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class", "d.day_explicit_outcome_calls > 0")},
+${trendWindowCte(windowMode, "d.project_bucket, d.bucket_class", "d.day_explicit_outcome_calls > 0")},
     agg AS (
         SELECT
             w.project_bucket AS project_bucket,
@@ -577,10 +607,10 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class", "d.day_explicit_
             toUInt64(sum(w.day_total_tokens)) AS total_tokens,
             toUInt64(sumIf(w.day_total_tokens, w.window_bucket = 'recent')) AS recent_total_tokens,
             toUInt64(sumIf(w.day_total_tokens, w.window_bucket = 'prior')) AS prior_total_tokens,
-            groupArray(toString(w.date)) AS _ae19_dates,
-            groupArray(toUInt64(w.day_tasks)) AS _ae19_tasks,
-            groupArray(toFloat64(w.day_failed_tool_calls)) AS _ae19_num,
-            groupArray(toFloat64(w.day_explicit_outcome_calls)) AS _ae19_den
+            groupArray(toString(w.date)) AS _trend_dates,
+            groupArray(toUInt64(w.day_tasks)) AS _trend_tasks,
+            groupArray(toFloat64(w.day_failed_tool_calls)) AS _trend_num,
+            groupArray(toFloat64(w.day_explicit_outcome_calls)) AS _trend_den
         FROM windowed AS w
         GROUP BY w.project_bucket, w.bucket_class
     ),
@@ -646,10 +676,10 @@ ${ae19WindowCte(windowMode, "d.project_bucket, d.bucket_class", "d.day_explicit_
                 ),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS rate_ratio,
-            a._ae19_dates AS _ae19_dates,
-            a._ae19_tasks AS _ae19_tasks,
-            a._ae19_num AS _ae19_num,
-            a._ae19_den AS _ae19_den
+            a._trend_dates AS _trend_dates,
+            a._trend_tasks AS _trend_tasks,
+            a._trend_num AS _trend_num,
+            a._trend_den AS _trend_den
         FROM agg AS a
     )
 SELECT
@@ -676,10 +706,10 @@ SELECT
     s.prior_tokens_per_task AS prior_tokens_per_task,
     s.rate_ratio AS rate_ratio,
     toLowCardinality('insufficient_history') AS trend_state,
-    s._ae19_dates AS _ae19_dates,
-    s._ae19_tasks AS _ae19_tasks,
-    s._ae19_num AS _ae19_num,
-    s._ae19_den AS _ae19_den
+    s._trend_dates AS _trend_dates,
+    s._trend_tasks AS _trend_tasks,
+    s._trend_num AS _trend_num,
+    s._trend_den AS _trend_den
 FROM scored AS s
 ORDER BY s.tasks DESC, s.project_bucket ASC`;
 
@@ -742,10 +772,10 @@ const themeHealthBranch = (
             toFloat64(sumIf(w.${denCol}, w.window_bucket = 'recent')) AS recent_den,
             toFloat64(sumIf(w.${numCol}, w.window_bucket = 'prior')) AS prior_num,
             toFloat64(sumIf(w.${denCol}, w.window_bucket = 'prior')) AS prior_den,
-            groupArray(toString(w.date)) AS _ae19_dates,
-            groupArray(toUInt64(w.day_tasks)) AS _ae19_tasks,
-            groupArray(toFloat64(w.${numCol})) AS _ae19_num,
-            groupArray(toFloat64(w.${denCol})) AS _ae19_den
+            groupArray(toString(w.date)) AS _trend_dates,
+            groupArray(toUInt64(w.day_tasks)) AS _trend_tasks,
+            groupArray(toFloat64(w.${numCol})) AS _trend_num,
+            groupArray(toFloat64(w.${denCol})) AS _trend_den
         FROM ${source} AS w`;
 };
 
@@ -789,21 +819,18 @@ const safetyTaskAsofJoin = (useRetainedSafety: boolean): string =>
             AND t.session_id = se.session_id
             AND toDateTime64(se.ts, 9, 'UTC') >= t.start_ts`;
 
-const safetyHygieneFilter = (useRetainedSafety: boolean): string => {
-  const excludedSessions = `SELECT toString(r_hyg.harness), sid
-                FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r_hyg FINAL
-                ARRAY JOIN r_hyg.session_ids AS sid
-                WHERE ${harnessFilter("r_hyg.harness")} AND sid != ''
-                GROUP BY r_hyg.harness, sid
-                HAVING max(r_hyg.is_clean_interactive) = 0`;
-  return useRetainedSafety
-    ? `(NOT ${CLEAN_DEFAULT_SCOPE} OR (toString(se.harness), se.session_id) NOT IN (${excludedSessions}))`
-    : `(NOT ${CLEAN_DEFAULT_SCOPE} OR if(
-                t.start_ts > toDateTime64(0, 9, 'UTC')
-                AND toDateTime64(se.ts, 9, 'UTC') <= t.end_ts,
-                t.is_clean_interactive = 1,
-                (toString(se.harness), se.session_id) NOT IN (${excludedSessions})
-            ))`;
+const safetyHygieneFilter = (
+  _useRetainedSafety: boolean,
+  hygiene?: SafetyHygiene,
+): string => {
+  if (hygiene === "all") return "1";
+  const cleanSessions = `SELECT toString(td_hyg.harness), td_hyg.session_id
+                FROM ${TASK_DIAGNOSTICS_TABLE} AS td_hyg
+                WHERE ${harnessFilter("td_hyg.harness")} AND td_hyg.is_clean_interactive = 1 AND td_hyg.session_id != ''`;
+  if (hygiene === "interactive") {
+    return `(se.session_id != '' AND (toString(se.harness), se.session_id) IN (${cleanSessions}))`;
+  }
+  return `(NOT ${CLEAN_DEFAULT_SCOPE} OR (se.session_id != '' AND (toString(se.harness), se.session_id) IN (${cleanSessions})))`;
 };
 
 const SAFETY_COMPROMISE_AFFECTED_CALLS = `toFloat64(uniqExactIf(
@@ -1053,6 +1080,7 @@ const safetyDailyCompromiseCte = (
   windowMode: WindowMode,
   useRetainedSafety: boolean,
   activeLookbackFloor?: string | null,
+  hygiene?: SafetyHygiene,
 ): string => {
   const floor = validActiveFloor(activeLookbackFloor);
   const lowerBound =
@@ -1069,7 +1097,7 @@ const safetyDailyCompromiseCte = (
         ${safetyTaskAsofJoin(useRetainedSafety)}
         WHERE ${lowerBound}toDate(se.ts) <= toDate(${END} - INTERVAL 1 SECOND) + INTERVAL 1 DAY
             AND ${harnessFilter("se.harness")} AND ${bucketScope("se")}
-            AND ${safetyHygieneFilter(useRetainedSafety)}
+            AND ${safetyHygieneFilter(useRetainedSafety, hygiene)}
         GROUP BY date
         HAVING date <= toDate(${END} - INTERVAL 1 SECOND) AND safety_compromise_events > 0
     ),`;
@@ -1117,7 +1145,7 @@ export const overviewThemeHealthQuery = (
         ) AS w
         WHERE w.active_day_rank <= 56
     ),`
-      : `${ae19WindowCte(windowMode)},
+      : `${trendWindowCte(windowMode)},
     windowed_th13 AS (
         SELECT
             d.*,
@@ -1191,10 +1219,10 @@ ${windowCte}
                 toNullable((a.recent_num / a.recent_den) / (a.prior_num / a.prior_den)),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS rate_ratio,
-            a._ae19_dates AS _ae19_dates,
-            a._ae19_tasks AS _ae19_tasks,
-            a._ae19_num AS _ae19_num,
-            a._ae19_den AS _ae19_den
+            a._trend_dates AS _trend_dates,
+            a._trend_tasks AS _trend_tasks,
+            a._trend_num AS _trend_num,
+            a._trend_den AS _trend_den
         FROM agg AS a
     )
 SELECT
@@ -1220,10 +1248,10 @@ SELECT
     s.rate_ratio AS rate_ratio,
     if(s.theme_id = 'TH-01', vp.prior_verify_rate, CAST(NULL, 'Nullable(Float64)')) AS prior_verify_rate,
     toLowCardinality('insufficient_history') AS trend_state,
-    s._ae19_dates AS _ae19_dates,
-    s._ae19_tasks AS _ae19_tasks,
-    s._ae19_num AS _ae19_num,
-    s._ae19_den AS _ae19_den
+    s._trend_dates AS _trend_dates,
+    s._trend_tasks AS _trend_tasks,
+    s._trend_num AS _trend_num,
+    s._trend_den AS _trend_den
 FROM scored AS s
 CROSS JOIN verify_prior AS vp
 ORDER BY ${orderRank(OVERVIEW_THEME_IDS, "theme_id")}`;
@@ -1235,7 +1263,7 @@ const secArrays = (
   source: (part: "num" | "den") => string,
 ): string =>
   sec.trendGate
-    ? `,\n${indent}${source("num")} AS _ae19_${sec.alias}_num,\n${indent}${source("den")} AS _ae19_${sec.alias}_den`
+    ? `,\n${indent}${source("num")} AS _trend_${sec.alias}_num,\n${indent}${source("den")} AS _trend_${sec.alias}_den`
     : "";
 
 const themeTrendDailyCte = (
@@ -1247,6 +1275,7 @@ const themeTrendDailyCte = (
     daily: string;
     passThrough: string;
     activeLookbackFloor?: string | null | undefined;
+    hygiene?: SafetyHygiene | undefined;
   },
 ): string => {
   const dailySelect = `        SELECT
@@ -1255,14 +1284,22 @@ const themeTrendDailyCte = (
             ${spec.numExpr} AS day_num,
             ${spec.denExpr} AS day_den${sec.daily ? `,\n${sec.daily}` : ""}
         FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${cleanInteractiveScope("r")}
+        WHERE (r.tasks > 0 OR r.input_tokens > 0 OR r.output_tokens > 0) AND ${
+          view === "safety"
+            ? sec.hygiene === "interactive"
+              ? "r.is_clean_interactive = 1"
+              : sec.hygiene === "all"
+                ? "1"
+                : cleanInteractiveScope("r")
+            : cleanInteractiveScope("r")
+        }
             AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
             AND ${harnessFilter("r.harness")} AND ${bucketScope("r")}
         GROUP BY r.date
         HAVING day_tasks > 0 OR day_den > 0`;
   if (view !== "safety") return `    daily AS (\n${dailySelect}\n    ),`;
   return `    daily_base AS (\n${dailySelect}\n    ),
-${safetyDailyCompromiseCte(windowMode, useRetainedSafety, sec.activeLookbackFloor)}
+${safetyDailyCompromiseCte(windowMode, useRetainedSafety, sec.activeLookbackFloor, sec.hygiene)}
     daily AS (
         SELECT
             if(d.date != toDate(0), d.date, se.date) AS date,
@@ -1279,6 +1316,7 @@ export const themeTrendQuery = (
   windowMode: WindowMode,
   useRetainedSafety = windowMode === "active",
   activeLookbackFloor?: string | null,
+  hygiene?: SafetyHygiene,
 ): string => {
   const spec = THEME_TREND_SPECS[view];
   const secondaries = spec.secondaries ?? [];
@@ -1297,13 +1335,13 @@ export const themeTrendQuery = (
   const secScored = secondaries
     .map(
       (sec) =>
-        `            if(a.recent_${sec.alias}_den > 0, toNullable(100.0 * a.recent_${sec.alias}_num / a.recent_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS recent_${sec.alias},\n            if(a.prior_${sec.alias}_den > 0, toNullable(100.0 * a.prior_${sec.alias}_num / a.prior_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS prior_${sec.alias}${secArrays(sec, "            ", (part) => `a._ae19_${sec.alias}_${part}`)}`,
+        `            if(a.recent_${sec.alias}_den > 0, toNullable(100.0 * a.recent_${sec.alias}_num / a.recent_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS recent_${sec.alias},\n            if(a.prior_${sec.alias}_den > 0, toNullable(100.0 * a.prior_${sec.alias}_num / a.prior_${sec.alias}_den), CAST(NULL, 'Nullable(Float64)')) AS prior_${sec.alias}${secArrays(sec, "            ", (part) => `a._trend_${sec.alias}_${part}`)}`,
     )
     .join(",\n");
   const secOut = secondaries
     .map(
       (sec) =>
-        `    s.recent_${sec.alias} AS recent_${sec.alias},\n    s.prior_${sec.alias} AS prior_${sec.alias}${secArrays(sec, "    ", (part) => `s._ae19_${sec.alias}_${part}`)}`,
+        `    s.recent_${sec.alias} AS recent_${sec.alias},\n    s.prior_${sec.alias} AS prior_${sec.alias}${secArrays(sec, "    ", (part) => `s._trend_${sec.alias}_${part}`)}`,
     )
     .join(",\n");
 
@@ -1318,12 +1356,17 @@ export const themeTrendQuery = (
     spec,
     windowMode,
     useRetainedSafety,
-    { daily: secDaily, passThrough: secPassThrough, activeLookbackFloor },
+    {
+      daily: secDaily,
+      passThrough: secPassThrough,
+      activeLookbackFloor,
+      hygiene,
+    },
   );
 
   return `WITH
 ${dailyCte}
-${ae19WindowCte(windowMode, undefined, "d.day_den > 0")},
+${trendWindowCte(windowMode, undefined, "d.day_den > 0")},
     agg AS (
         SELECT
             toUInt64(count()) AS active_days,
@@ -1336,10 +1379,10 @@ ${ae19WindowCte(windowMode, undefined, "d.day_den > 0")},
             toFloat64(sumIf(w.day_den, w.window_bucket = 'recent')) AS recent_den,
             toFloat64(sumIf(w.day_num, w.window_bucket = 'prior')) AS prior_num,
             toFloat64(sumIf(w.day_den, w.window_bucket = 'prior')) AS prior_den,
-            groupArray(toString(w.date)) AS _ae19_dates,
-            groupArray(toUInt64(w.day_tasks)) AS _ae19_tasks,
-            groupArray(toFloat64(w.day_num)) AS _ae19_num,
-            groupArray(toFloat64(w.day_den)) AS _ae19_den${secAgg ? `,\n${secAgg}` : ""}
+            groupArray(toString(w.date)) AS _trend_dates,
+            groupArray(toUInt64(w.day_tasks)) AS _trend_tasks,
+            groupArray(toFloat64(w.day_num)) AS _trend_num,
+            groupArray(toFloat64(w.day_den)) AS _trend_den${secAgg ? `,\n${secAgg}` : ""}
         FROM windowed AS w
     ),
     scored AS (
@@ -1359,10 +1402,10 @@ ${ae19WindowCte(windowMode, undefined, "d.day_den > 0")},
                 toNullable((a.recent_num / a.recent_den) / (a.prior_num / a.prior_den)),
                 CAST(NULL, 'Nullable(Float64)')
             ) AS rate_ratio,
-            a._ae19_dates AS _ae19_dates,
-            a._ae19_tasks AS _ae19_tasks,
-            a._ae19_num AS _ae19_num,
-            a._ae19_den AS _ae19_den${secScored ? `,\n${secScored}` : ""}
+            a._trend_dates AS _trend_dates,
+            a._trend_tasks AS _trend_tasks,
+            a._trend_num AS _trend_num,
+            a._trend_den AS _trend_den${secScored ? `,\n${secScored}` : ""}
         FROM agg AS a
     )
 SELECT
@@ -1384,10 +1427,10 @@ SELECT
     s.prior_rate * 100.0 AS prior_rate,
     s.rate_ratio AS rate_ratio,
     toLowCardinality('insufficient_history') AS trend_state,
-    s._ae19_dates AS _ae19_dates,
-    s._ae19_tasks AS _ae19_tasks,
-    s._ae19_num AS _ae19_num,
-    s._ae19_den AS _ae19_den${secOut ? `,\n${secOut}` : ""}
+    s._trend_dates AS _trend_dates,
+    s._trend_tasks AS _trend_tasks,
+    s._trend_num AS _trend_num,
+    s._trend_den AS _trend_den${secOut ? `,\n${secOut}` : ""}
 FROM scored AS s${spec.view === "safety" && useRetainedSafety ? "\nSETTINGS max_threads = 2" : ""}`;
 };
 
@@ -1618,10 +1661,13 @@ const overviewCostDriversQuery = (windowMode: WindowMode): string => {
     )
 ),
 windowed AS (
-    SELECT d.*, if(rd.rn <= 14, 1, 0) AS is_rec
+    SELECT
+        d.*,
+        if(rd.rn <= greatest(1, least(90, dateDiff('day', toDate(${START}), toDate(${END})))), 1, 0) AS is_rec
     FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
     INNER JOIN ranked_days AS rd ON toDate(d.start_ts) = rd.d_date
-    WHERE rd.rn <= 56
+    WHERE rd.rn <= greatest(1, least(90, dateDiff('day', toDate(${START}), toDate(${END}))))
+        + least(42, greatest(14, dateDiff('day', toDate(${START}), toDate(${END})) * 3))
         AND d.start_ts < ${END}
         AND ${cleanInteractiveScope("d")}
         AND ${harnessFilter("d.harness")}
@@ -1660,7 +1706,7 @@ const OVERVIEW_PROJECT_PROFILES = `SELECT r.project_bucket AS project_bucket,
     if(sum(r.tasks) > 0, toFloat64(sum(r.input_tokens + r.output_tokens)) / toFloat64(sum(r.tasks)), NULL) AS tokens_per_task,
     if(sum(r.tasks) > 0, sum(r.duration_seconds) / toFloat64(sum(r.tasks)), NULL) AS seconds_per_task,
     ${rateOf("sum(r.failed_tool_calls)", EXPLICIT_OUTCOME_DEN)} AS tool_failure_rate,
-    ${rateOf("sum(r.env_failure_calls)", "sum(r.tool_calls)")} AS env_failure_rate,
+    ${rateOf("sum(r.env_failure_calls)", EXPLICIT_OUTCOME_DEN)} AS env_failure_rate,
     ${rateOf("sum(r.verified_tasks)", "sum(r.edited_source_tasks)")} AS verify_rate,
     ${rateOf("sum(r.abandoned_red_verify_tasks + r.gate_bypass_tasks)", "sum(r.tasks)")} AS verify_issue_rate,
     ${rateOf("sum(r.ignored_instruction_tasks)", "sum(r.corrected_next_den)")} AS ignored_instruction_rate,
@@ -1743,26 +1789,39 @@ export const overviewQueries = (
   scope_totals: WINDOW_SCOPE_TOTALS,
 });
 
-const COST_SESSION_ROLLUP = `SELECT d.harness AS harness, d.session_id AS session_id,
-    argMax(d.project_bucket, d.start_ts) AS project_bucket,
-    argMax(d.bucket_class, d.start_ts) AS bucket_class,
-    argMax(d.model, d.start_ts) AS model,
-    count() AS tasks,
-    sum(coalesce(d.duration_seconds, 0.0)) AS duration_seconds,
+const COST_SESSION_ROLLUP = `SELECT
+    d.harness AS harness,
+    if(d.is_subagent = 1 AND cs.parent_session_id != '', cs.parent_session_id, d.session_id) AS session_id,
+    argMaxIf(d.project_bucket, d.start_ts, d.is_subagent = 0) AS root_project_bucket,
+    argMax(d.project_bucket, d.start_ts) AS any_project_bucket,
+    if(root_project_bucket != '', root_project_bucket, any_project_bucket) AS project_bucket,
+    argMaxIf(d.bucket_class, d.start_ts, d.is_subagent = 0) AS root_bucket_class,
+    argMax(d.bucket_class, d.start_ts) AS any_bucket_class,
+    if(root_bucket_class != '', root_bucket_class, any_bucket_class) AS bucket_class,
+    argMaxIf(d.model, d.start_ts, d.is_subagent = 0) AS root_model,
+    argMax(d.model, d.start_ts) AS any_model,
+    if(root_model != '', root_model, any_model) AS model,
+    countIf(d.is_subagent = 0) AS tasks,
+    sumIf(coalesce(d.duration_seconds, 0.0), d.is_subagent = 0) AS duration_seconds,
     toUInt64(sum(toFloat64(coalesce(d.input_tokens, 0)))) AS input_tokens,
     toUInt64(sum(toFloat64(coalesce(d.output_tokens, 0)))) AS output_tokens,
     toUInt64(sum(toFloat64(coalesce(d.input_tokens, 0)) + toFloat64(coalesce(d.output_tokens, 0)))) AS total_tokens,
     toUInt64(sum(coalesce(d.cached_input, 0.0))) AS cached_input,
     toString(min(d.start_ts)) AS started
 FROM ${TASK_DIAGNOSTICS_TABLE} AS d
+LEFT JOIN (
+    SELECT harness, child_session_id, any(parent_session_id) AS parent_session_id
+    FROM ${CODEX_SPAWN_SESSIONS_TABLE}
+    GROUP BY harness, child_session_id
+) AS cs ON d.is_subagent = 1 AND cs.harness = d.harness AND cs.child_session_id = d.session_id
 WHERE d.start_ts >= ${TAIL_START}
     AND d.start_ts < ${END}
-    AND d.is_subagent = 0
     AND ${harnessFilter("d.harness")}
     AND ${bucketScope("d")}
     AND ${cleanInteractiveScope("d")}
     AND d.session_id != ''
-GROUP BY d.harness, d.session_id`;
+GROUP BY d.harness, session_id
+HAVING tasks > 0 OR total_tokens > 0`;
 
 const COMPACTION_ROLLUP_COLS = `toUInt64(sum(r.compaction_count)) AS total_compactions,
     toUInt64(greatest(0, toInt64(sum(r.compaction_count)) - toInt64(sum(r.inferred_compaction_count)))) AS explicit_compactions,
@@ -1781,6 +1840,7 @@ const INSTRUCTION_LOADS_CTE = `instruction_task_windows AS (
     WHERE td.start_ts >= ${TAIL_START} - INTERVAL 1 DAY
         AND td.start_ts < ${END} + INTERVAL 1 DAY
         AND ${harnessFilter("td.harness")}
+        AND ${cleanInteractiveScope("td")}
         AND td.session_id != ''
         AND td.project_bucket != ''
 ),
@@ -1885,24 +1945,32 @@ instruction_events AS (
         ON wp.harness = l.harness AND wp.session_id = l.session_id AND l.at >= wp.start_at
     ASOF LEFT JOIN instruction_task_windows AS wn
         ON wn.harness = l.harness AND wn.session_id = l.session_id AND l.at <= wn.start_at
+    WHERE ${cleanSessionGuard("l.harness", "l.session_id")}
     UNION ALL
     SELECT tc.harness AS harness, tc.session_id AS session_id, tc.ts AS ts,
         tc.project_bucket AS project_bucket, tc.bucket_class AS bucket_class,
         toLowCardinality(multiIf(
-            match(target, '(?i)(^|/)SKILL\\\\.md$'), 'skill_doc',
-            match(target, '(?i)(^|/)AGENTS\\\\.md$'), 'agents_doc',
-            match(target, '(?i)(^|/)CLAUDE\\\\.md$'), 'claude_doc',
+            match(first_instr_target, '(?i)(^|/)SKILL\\\\.md$'), 'skill_doc',
+            match(first_instr_target, '(?i)(^|/)AGENTS\\\\.md$'), 'agents_doc',
+            match(first_instr_target, '(?i)(^|/)CLAUDE\\\\.md$'), 'claude_doc',
             'reference_doc'
         )) AS load_kind,
-        target AS target_name,
+        first_instr_target AS target_name,
         toUInt64(greatest(0.0, coalesce(tc.output_length, 0.0))) AS context_chars
-    FROM ${TOOL_CALLS_TABLE} AS tc
-    ARRAY JOIN tc.targets AS target
-    WHERE tc.ts >= ${TAIL_START} AND tc.ts < ${END} AND ${harnessFilter("tc.harness")} AND ${bucketScope("tc")} AND tc.action_kind = 'explore_read'
-        AND (
-            match(target, '(?i)(^|/)(SKILL|AGENTS|CLAUDE)\\\\.md$')
-            OR match(target, '(?i)(^|/)references/.*\\\\.md$')
-        )
+    FROM (
+        SELECT tc.*,
+            arrayFirst(
+                t -> match(t, '(?i)(^|/)(SKILL|AGENTS|CLAUDE)\\\\.md$') OR match(t, '(?i)(^|/)references/.*\\\\.md$'),
+                tc.targets
+            ) AS first_instr_target
+        FROM ${TOOL_CALLS_TABLE} AS tc
+        WHERE tc.ts >= ${TAIL_START} AND tc.ts < ${END}
+            AND ${harnessFilter("tc.harness")}
+            AND ${bucketScope("tc")}
+            AND ${cleanSessionGuard("tc.harness", "tc.session_id")}
+            AND tc.action_kind = 'explore_read'
+    ) AS tc
+    WHERE tc.first_instr_target != ''
 )`;
 
 const safetyInteractiveEventClause = (
@@ -1912,10 +1980,9 @@ const safetyInteractiveEventClause = (
   if (hygiene !== "interactive") return "";
   const p = alias ? `${alias}.` : "";
   return ` AND ${p}session_id != '' AND (toString(${p}harness), ${p}session_id) IN (
-            SELECT toString(r_hyg.harness), sid
-            FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r_hyg FINAL
-            ARRAY JOIN r_hyg.session_ids AS sid
-            WHERE ${harnessFilter("r_hyg.harness")} AND r_hyg.is_clean_interactive = 1 AND sid != ''
+            SELECT toString(td_hyg.harness), td_hyg.session_id
+            FROM ${TASK_DIAGNOSTICS_TABLE} AS td_hyg
+            WHERE ${harnessFilter("td_hyg.harness")} AND td_hyg.is_clean_interactive = 1 AND td_hyg.session_id != ''
         )`;
 };
 
@@ -2076,9 +2143,9 @@ export const safetySummaryQuery = (
             countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
             countIf(event_family = 'secret_exposure' AND exposure_tier = 'test_fixture_warning') AS fixture_warning_secrets,
             countIf(exposure_tier = 'compromise') AS compromise_events,
-            countIf(event_family = 'pii_exposure') AS pii_exposures,
+            countIf(event_family = 'pii_exposure' AND exposure_tier = 'compromise') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
-            countIf(event_family = 'sensitive_access') AS sensitive_access,
+            countIf(event_family = 'sensitive_access' AND exposure_tier = 'compromise') AS sensitive_access,
             count() AS total_events,
             uniqExactIf(session_id, session_id != '') AS flagged_sessions,
             countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise' AND surface = 'prompt') AS secret_prompt_exposures,
@@ -2231,7 +2298,7 @@ FROM (
         round(sum(greatest(0.0, coalesce(duration_ms, 0.0))) / 1000.0, 1) AS total_duration_s,
         uniqExactIf(task_id, task_id != '') AS tasks, toString(max(ts)) AS last_seen
     FROM ${TOOL_CALLS_TABLE} ARRAY JOIN verification_kinds AS kind
-    WHERE ${inBucketWindow("ts")} AND ${VERIFIED}
+    WHERE ${inCleanBucketWindow("ts")} AND ${VERIFIED}
     GROUP BY harness, kind
 ) AS r
 LEFT JOIN caught AS k ON k.harness = r.harness AND k.kind = r.kind
@@ -2259,18 +2326,32 @@ LIMIT 30`,
     trimBoth(concat(command_head, ' ', command_sub)) AS command, outcome,
     count() OVER () AS total_rows
 FROM ${TOOL_CALLS_TABLE}
-WHERE ${inBucketWindow("ts")} AND gate_bypass = 1
+WHERE ${inCleanBucketWindow("ts")} AND gate_bypass = 1
     AND tool_family = 'shell'
     AND trimBoth(concat(command_head, ' ', command_sub)) != ''
 ORDER BY ts DESC
 LIMIT 25`,
-    policy_denials: `SELECT harness, tool, project_bucket, bucket_class,
+    policy_denials: `SELECT
+    tc.harness AS harness,
+    tc.tool AS tool,
+    if(td.task_id != '' AND td.project_bucket != '', td.project_bucket, tc.project_bucket) AS project_bucket,
+    if(td.task_id != '' AND td.bucket_class != '', td.bucket_class, tc.bucket_class) AS bucket_class,
     count() AS denied,
-    uniqExactIf(task_id, task_id != '') AS tasks,
-    toString(max(ts)) AS last_seen,
+    uniqExactIf(tc.task_id, tc.task_id != '') AS tasks,
+    toString(max(tc.ts)) AS last_seen,
     count() OVER () AS total_rows
-FROM ${TOOL_CALLS_TABLE}
-WHERE ${inBucketWindow("ts")} AND outcome = 'policy_blocked'
+FROM ${TOOL_CALLS_TABLE} AS tc
+LEFT JOIN (
+    SELECT harness, task_id, any(project_bucket) AS project_bucket, any(bucket_class) AS bucket_class, max(is_clean_interactive) AS is_clean_interactive
+    FROM ${TASK_DIAGNOSTICS_TABLE}
+    WHERE ${HARNESS_FILTER} AND task_id != ''
+    GROUP BY harness, task_id
+) AS td ON td.harness = tc.harness AND td.task_id = tc.task_id AND tc.task_id != ''
+WHERE tc.ts >= ${START} AND tc.ts < ${END} AND ${harnessFilter("tc.harness")}
+    AND tc.outcome = 'policy_blocked'
+    AND ${bucketFilter("if(td.task_id != '' AND td.project_bucket != '', td.project_bucket, tc.project_bucket)")}
+    AND ${bucketClassFilter("if(td.task_id != '' AND td.bucket_class != '', td.bucket_class, tc.bucket_class)")}
+    AND (NOT ${CLEAN_DEFAULT_SCOPE} OR if(td.task_id != '', td.is_clean_interactive = 1, ${cleanSessionGuard("tc.harness", "tc.session_id")}))
 GROUP BY harness, tool, project_bucket, bucket_class
 ORDER BY denied DESC, tool ASC
 LIMIT 30`,
@@ -2284,7 +2365,7 @@ LIMIT 30`,
     toUInt64(sum(additional_context_chars + system_message_chars)) AS context_chars,
     count() OVER () AS total_rows
 FROM ${HOOK_EXECUTIONS_TABLE}
-WHERE ${inBucketWindow("ts")}
+WHERE ${inBucketWindow("ts")} AND ${cleanRollupSessionGuard("harness", "session_id")}
 GROUP BY harness, hook_name, hook_event
 ORDER BY (blocks + errors + cancels) DESC, context_chars DESC, calls DESC, hook_name ASC
 LIMIT 50`,
@@ -2456,7 +2537,8 @@ LIMIT 30`,
     round(sum(r.failure_recovery_tokens), 1) AS failure_recovery_tokens,
     toUInt64(sum(r.env_failure_calls)) AS env_failure_calls,
     toUInt64(sum(r.env_failure_tasks)) AS env_failure_tasks,
-    ${rateOf("sum(r.env_failure_calls)", "sum(r.tool_calls)")} AS env_failure_rate,
+    ${rateOf("sum(r.env_failure_calls)", EXPLICIT_OUTCOME_DEN)} AS env_failure_rate,
+    ${rateOf("sum(r.env_failure_tasks)", "sum(r.tasks)")} AS env_failure_task_rate,
     toUInt64(sum(r.env_friction_next_tasks)) AS env_friction_next_tasks,
     toUInt64(sum(r.build_compile_errors)) AS build_compile_errors
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
@@ -2471,7 +2553,7 @@ ORDER BY harness`,
     toUInt64(sum(r.env_failure_calls)) AS env_failure_calls,
     toUInt64(sum(r.build_compile_errors)) AS build_compile_errors,
     ${rateOf("sum(r.failed_tool_calls)", EXPLICIT_OUTCOME_DEN)} AS failure_rate,
-    ${rateOf("sum(r.env_failure_calls)", "sum(r.tool_calls)")} AS env_failure_rate
+    ${rateOf("sum(r.env_failure_calls)", EXPLICIT_OUTCOME_DEN)} AS env_failure_rate
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
 WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.date
@@ -2484,9 +2566,42 @@ ORDER BY r.date ASC`,
     arrayStringConcat(arraySort(groupUniqArray(harness)), ', ') AS harnesses,
     toString(max(ts)) AS last_seen
 FROM ${TOOL_CALLS_TABLE}
-WHERE ${inBucketWindow("ts")} AND outcome = 'failed' AND error_category != ''
+WHERE ${inCleanBucketWindow("ts")} AND outcome = 'failed' AND error_category != ''
 GROUP BY error_category
 ORDER BY failures DESC, ${orderRank(ERROR_CATEGORIES, "error_category")}`,
+    error_clusters: `WITH
+    raw_sigs AS (
+        SELECT
+            error_category,
+            if(
+                failure_signature_hash != '',
+                toString(failure_signature_hash),
+                lower(substringUTF8(trimBoth(failure_signature), 1, 64))
+            ) AS cluster_key,
+            any(substringUTF8(trimBoth(failure_signature), 1, 140)) AS representative,
+            topK(1)(if(command_head != '', toString(command_head), toString(tool)))[1] AS top_command,
+            arrayStringConcat(arraySort(groupUniqArray(harness)), ', ') AS harnesses,
+            count() AS calls,
+            uniqExactIf(task_id, task_id != '') AS tasks,
+            toString(max(ts)) AS last_seen
+        FROM ${TOOL_CALLS_TABLE}
+        WHERE ${inCleanBucketWindow("ts")} AND outcome = 'failed' AND failure_signature != ''
+        GROUP BY error_category, cluster_key
+    )
+SELECT
+    cluster_key,
+    error_category,
+    representative,
+    top_command,
+    harnesses,
+    calls,
+    tasks,
+    ${shareOfTotal("calls")} AS share_rate,
+    last_seen
+FROM raw_sigs
+WHERE calls >= 2
+ORDER BY calls DESC, cluster_key ASC
+LIMIT 15`,
     by_tool: `SELECT harness, tool, mcp_server_name,
     count() AS calls, countIf(${EXPLICIT}) AS explicit,
     countIf(outcome = 'failed') AS failed,
@@ -2495,7 +2610,7 @@ ORDER BY failures DESC, ${orderRank(ERROR_CATEGORIES, "error_category")}`,
     quantileExactIf(0.95)(duration_ms, duration_ms IS NOT NULL) AS p95_duration_ms,
     count() OVER () AS total_rows
 FROM ${TOOL_CALLS_TABLE}
-WHERE ${inBucketWindow("ts")} AND NOT (mcp_server_name != '' OR startsWith(tool, 'mcp__') OR startsWith(tool, 'mcp:'))
+WHERE ${inCleanBucketWindow("ts")} AND NOT (mcp_server_name != '' OR startsWith(tool, 'mcp__') OR startsWith(tool, 'mcp:'))
 GROUP BY harness, tool, mcp_server_name
 ORDER BY failed DESC, calls DESC
 LIMIT 30`,
@@ -2515,6 +2630,7 @@ LIMIT 30`,
             tc.duration_ms AS duration_ms
         FROM ${TOOL_CALLS_TABLE} AS tc
         WHERE tc.ts >= ${START} AND tc.ts < ${END} AND ${harnessFilter("tc.harness")} AND ${bucketScope("tc")}
+            AND ${cleanSessionGuard("tc.harness", "tc.session_id")}
             AND (tc.mcp_server_name != '' OR startsWith(tc.tool, 'mcp__') OR startsWith(tc.tool, 'mcp:'))
     ),
     per_tool AS (
@@ -2574,7 +2690,7 @@ LIMIT 30`,
     if(failure_signature_hash != '', failure_signature_hash, failure_signature) AS signature_key,
     count() OVER () AS total_rows
 FROM ${TOOL_CALLS_TABLE}
-WHERE ${inBucketWindow("ts")} AND outcome = 'failed' AND failure_signature != ''
+WHERE ${inCleanBucketWindow("ts")} AND outcome = 'failed' AND failure_signature != ''
 GROUP BY harness, tool, signature_key
 ORDER BY occurrences DESC
 LIMIT 30`,
@@ -2585,7 +2701,7 @@ LIMIT 30`,
             lagInFrame(call_key, 1, '') OVER (
                 PARTITION BY harness, task_id ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
             ) AS previous
-        FROM ${TOOL_CALLS_TABLE} WHERE ${inBucketWindow("ts")} AND task_id != '' AND ${NOT_POLLING}
+        FROM ${TOOL_CALLS_TABLE} WHERE ${inCleanBucketWindow("ts")} AND task_id != '' AND ${NOT_POLLING}
     ),
     runs AS (
         SELECT *, sum(toUInt32(call_key = '' OR call_key != previous)) OVER (
@@ -2625,7 +2741,7 @@ ORDER BY failed DESC, longest_run DESC, attempts DESC`,
             countIf(outcome = 'failed' AND error_category = 'timeout_oom') AS timeout_oom,
             countIf(outcome = 'failed' AND error_category = 'build_compile') AS build_compile
         FROM ${TOOL_CALLS_TABLE}
-        WHERE ${inBucketWindow("ts")}
+        WHERE ${inCleanBucketWindow("ts")}
         GROUP BY host_name, project_bucket, bucket_class
     ),
     sandbox_by_host AS (
@@ -2785,11 +2901,11 @@ SELECT r.harness AS harness, if(r.model = '', 'unknown', r.model) AS model, r.ef
     toUInt64(sumIf(r.model_steps, in_clean_scope)) AS model_steps,
     count() OVER () AS total_rows
 FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
-WHERE ${inRollupWindow("r")}
+WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.harness, model, r.effort, service_tier
-HAVING structural_tasks > 0
-ORDER BY tasks DESC, structural_tasks DESC, harness, model, ${EFFORT_RANK}, effort
-LIMIT 50`,
+HAVING structural_tasks > 0 OR total_tokens > 0
+ORDER BY tasks DESC, structural_tasks DESC, total_tokens DESC, harness, model, ${EFFORT_RANK}, effort
+LIMIT 200`,
     provider_latency: `WITH
     (duration_seconds IS NOT NULL AND duration_seconds >= 0.1 AND output_tokens IS NOT NULL) AS timed,
     (duration_seconds IS NOT NULL AND duration_seconds >= 0.1 AND output_tokens IS NOT NULL AND output_tokens >= 50) AS qualified,
@@ -2834,10 +2950,51 @@ LIMIT 25`,
     toString(max(ts)) AS last_seen,
     count() OVER () AS total_rows
 FROM ${MODEL_CALL_ATTEMPTS_TABLE}
-WHERE ${inWindow("ts")}
+WHERE ${inSessionWindow(MODEL_CALL_ATTEMPTS_TABLE)}
 GROUP BY harness, model, kind
 ORDER BY events DESC, harness, model, kind
 LIMIT 30`,
+    model_drift: `WITH
+    windowed AS (
+        SELECT
+            r.harness AS harness,
+            r.model AS model,
+            toUInt64(sumIf(r.tasks, r.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS recent_tasks,
+            toUInt64(sumIf(r.tasks, r.date < toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS prior_tasks,
+            toUInt64(sumIf(r.errored_tasks, r.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS recent_errored,
+            toUInt64(sumIf(r.errored_tasks, r.date < toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS prior_errored,
+            toUInt64(sumIf(r.failed_tool_calls, r.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS recent_failed_tools,
+            toUInt64(sumIf(r.failed_tool_calls, r.date < toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS prior_failed_tools,
+            toUInt64(sumIf(if(r.explicit_outcome_calls > 0 OR r.policy_blocked_calls > 0, r.explicit_outcome_calls, r.tool_calls), r.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS recent_explicit_calls,
+            toUInt64(sumIf(if(r.explicit_outcome_calls > 0 OR r.policy_blocked_calls > 0, r.explicit_outcome_calls, r.tool_calls), r.date < toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 13 DAY)) AS prior_explicit_calls
+        FROM ${DAILY_ANCHOR_ROLLUPS_TABLE} AS r FINAL
+        WHERE r.date >= toDate(${END} - INTERVAL 1 SECOND) - INTERVAL 55 DAY
+            AND r.date <= toDate(${END} - INTERVAL 1 SECOND)
+            AND ${harnessFilter("r.harness")}
+            AND ${bucketScope("r")}
+            AND ${cleanInteractiveScope("r")}
+            AND r.model != ''
+        GROUP BY r.harness, r.model
+    )
+SELECT
+    harness,
+    model,
+    recent_tasks,
+    prior_tasks,
+    ${rateOf("recent_errored", "recent_tasks")} AS recent_error_rate,
+    ${rateOf("prior_errored", "prior_tasks")} AS prior_error_rate,
+    ${rateOf("recent_failed_tools", "recent_explicit_calls")} AS recent_tool_fail_rate,
+    ${rateOf("prior_failed_tools", "prior_explicit_calls")} AS prior_tool_fail_rate,
+    toUInt8(
+        recent_tasks >= 20 AND prior_tasks >= 20 AND (
+            (recent_error_rate IS NOT NULL AND prior_error_rate IS NOT NULL AND recent_error_rate >= prior_error_rate + 3.0 AND recent_error_rate >= prior_error_rate * 1.5)
+            OR (recent_tool_fail_rate IS NOT NULL AND prior_tool_fail_rate IS NOT NULL AND recent_tool_fail_rate >= prior_tool_fail_rate + 3.0 AND recent_tool_fail_rate >= prior_tool_fail_rate * 1.5)
+        )
+    ) AS drift_alert
+FROM windowed
+WHERE recent_tasks >= 10 AND prior_tasks >= 10
+ORDER BY drift_alert DESC, (coalesce(recent_error_rate, 0) - coalesce(prior_error_rate, 0)) DESC, recent_tasks DESC
+LIMIT 20`,
     delegation_summary: `SELECT harness, project_bucket, bucket_class,
     uniqExact(root_session_id) AS sessions,
     toUInt64(count()) AS delegation_calls,
@@ -2846,6 +3003,11 @@ LIMIT 30`,
     count() OVER () AS total_rows
 FROM ${DELEGATION_EVENTS_TABLE}
 WHERE ts >= ${START} AND ts < ${END} AND ${HARNESS_FILTER} AND ${bucketScope()}
+    AND ${cleanSessionGuard("harness", "root_session_id")}
+    AND (harness != 'claude-code' OR root_session_id IN (
+        SELECT DISTINCT session_id FROM ${TASK_DIAGNOSTICS_TABLE}
+        WHERE harness = 'claude-code' AND is_subagent = 0 AND session_id != ''
+    ))
 GROUP BY harness, project_bucket, bucket_class
 ORDER BY delegation_calls DESC, child_sessions DESC
 LIMIT 30`,
@@ -3227,9 +3389,9 @@ const safetyDailyQuery = (hygiene: SafetyHygiene): string => {
             toDate(ts, 'UTC') AS d,
             countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
             countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
-            countIf(event_family = 'pii_exposure') AS pii_exposures,
+            countIf(event_family = 'pii_exposure' AND exposure_tier = 'compromise') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
-            countIf(event_family = 'sensitive_access') AS sensitive_access,
+            countIf(event_family = 'sensitive_access' AND exposure_tier = 'compromise') AS sensitive_access,
             countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'prompt') AS prompt_exposures,
             countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface IN ('tool_arguments', 'tool_output', 'error_output')) AS tool_io_exposures,
             countIf(event_family IN ('secret_exposure', 'pii_exposure') AND surface = 'otel_attr') AS otel_attr_exposures,
@@ -3364,9 +3526,9 @@ const safetyByProjectQuery = (hygiene: SafetyHygiene): string => {
             bucket_class,
             countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
             countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
-            countIf(event_family = 'pii_exposure') AS pii_exposures,
+            countIf(event_family = 'pii_exposure' AND exposure_tier = 'compromise') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
-            countIf(event_family = 'sensitive_access') AS sensitive_access,
+            countIf(event_family = 'sensitive_access' AND exposure_tier = 'compromise') AS sensitive_access,
             count() AS total_events,
             uniqExactIf(session_id, session_id != '') AS flagged_sessions
         FROM ${SAFETY_EVENTS_TABLE}
@@ -3411,9 +3573,9 @@ const safetyByHarnessQuery = (hygiene: SafetyHygiene): string => {
             harness,
             countIf(event_family = 'secret_exposure' AND exposure_tier = 'compromise') AS secret_exposures,
             countIf(exposure_tier = 'test_fixture_warning') AS fixture_warnings,
-            countIf(event_family = 'pii_exposure') AS pii_exposures,
+            countIf(event_family = 'pii_exposure' AND exposure_tier = 'compromise') AS pii_exposures,
             countIf(event_family = 'tool_refusal') AS tool_refusals,
-            countIf(event_family = 'sensitive_access') AS sensitive_access,
+            countIf(event_family = 'sensitive_access' AND exposure_tier = 'compromise') AS sensitive_access,
             count() AS total_events,
             uniqExactIf(session_id, session_id != '') AS flagged_sessions
         FROM ${SAFETY_EVENTS_TABLE}
@@ -3678,6 +3840,7 @@ export const safetyQueries = (
     windowMode,
     useRetainedSafety,
     activeLookbackFloor,
+    hygiene,
   ),
   scope_totals: WINDOW_SCOPE_TOTALS,
   summary: safetySummaryQuery(
@@ -3919,12 +4082,12 @@ const arrayColumn = (row: Row, key: string): unknown[] => {
   return Array.isArray(value) ? value : [];
 };
 
-type Ae19Bucket = "recent" | "prior" | "";
+type TrendBucket = "recent" | "prior" | "";
 
 function activeDayBuckets(
-  buckets: Ae19Bucket[],
+  buckets: TrendBucket[],
   order: readonly number[],
-): Ae19Bucket[] {
+): TrendBucket[] {
   for (let rank = 0; rank < order.length; rank += 1) {
     const idx = order[order.length - 1 - rank]!;
     if (rank < DEFAULT_RECENT_DAYS) buckets[idx] = "recent";
@@ -3934,11 +4097,11 @@ function activeDayBuckets(
 }
 
 function calendarBuckets(
-  buckets: Ae19Bucket[],
+  buckets: TrendBucket[],
   days: readonly string[],
   order: readonly number[],
   endDay: string,
-): Ae19Bucket[] {
+): TrendBucket[] {
   const endMs = Date.parse(`${endDay}T00:00:00.000Z`);
   const recentStartMs = endMs - (DEFAULT_RECENT_DAYS - 1) * AE19_DAY_MS;
   const priorStartMs = endMs - (AE19_WINDOW_DAYS - 1) * AE19_DAY_MS;
@@ -3951,29 +4114,29 @@ function calendarBuckets(
   return buckets;
 }
 
-function ae19SqlBuckets(
+function trendSqlBuckets(
   days: readonly string[],
   order: readonly number[],
   windowMode: WindowMode,
   asOf: string | undefined,
-): Ae19Bucket[] {
-  const buckets: Ae19Bucket[] = days.map(() => "");
+): TrendBucket[] {
+  const buckets: TrendBucket[] = days.map(() => "");
   if (order.length === 0) return buckets;
   if (windowMode === "active") return activeDayBuckets(buckets, order);
   const endDay = asOf ?? days[order[order.length - 1]!]!;
   return calendarBuckets(buckets, days, order, endDay);
 }
 
-function extractAe19Windows(
+function extractTrendWindows(
   row: Row,
   series: string,
   clampTasksToDen: boolean,
   windowMode: WindowMode,
   asOf: string | undefined,
-): [Ae19DailyPoint[], Ae19DailyPoint[]] | null {
-  const dates = row["_ae19_dates"];
+): [TrendDailyPoint[], TrendDailyPoint[]] | null {
+  const dates = row["_trend_dates"];
   if (!Array.isArray(dates)) return null;
-  const tasks = arrayColumn(row, "_ae19_tasks");
+  const tasks = arrayColumn(row, "_trend_tasks");
   const nums = arrayColumn(row, `${series}_num`);
   const dens = arrayColumn(row, `${series}_den`);
   const days = dates.map((value) => {
@@ -3984,9 +4147,9 @@ function extractAe19Windows(
     .map((_, idx) => idx)
     .filter((idx) => days[idx] !== "")
     .toSorted((a, b) => days[a]!.localeCompare(days[b]!));
-  const buckets = ae19SqlBuckets(days, order, windowMode, asOf);
-  const recent: Ae19DailyPoint[] = [];
-  const prior: Ae19DailyPoint[] = [];
+  const buckets = trendSqlBuckets(days, order, windowMode, asOf);
+  const recent: TrendDailyPoint[] = [];
+  const prior: TrendDailyPoint[] = [];
   for (const idx of order) {
     const bucket = buckets[idx];
     if (bucket === "") continue;
@@ -4005,21 +4168,21 @@ function extractAe19Windows(
   return [recent, prior];
 }
 
-const sumAe19Tasks = (pts: readonly Ae19DailyPoint[]): number =>
+const sumTrendTasks = (pts: readonly TrendDailyPoint[]): number =>
   pts.reduce(
     (sum, pt) => sum + Math.max(0, Math.trunc(Number(pt.tasks ?? 0))),
     0,
   );
 
-function stripAe19Internal(row: Row): Row {
+function stripTrendInternal(row: Row): Row {
   const clean: Row = {};
   for (const [key, value] of Object.entries(row)) {
-    if (!key.startsWith("_ae19_")) clean[key] = value;
+    if (!key.startsWith("_trend_")) clean[key] = value;
   }
   return clean;
 }
 
-type Ae19RowOptions = {
+type TrendRowOptions = {
   clampTasksToDen: boolean;
   continuousWeights: boolean;
   gatedSecondaries: readonly string[];
@@ -4027,8 +4190,8 @@ type Ae19RowOptions = {
 };
 
 function buildSparklineArrays(
-  priorWin: readonly Ae19DailyPoint[],
-  recentWin: readonly Ae19DailyPoint[],
+  priorWin: readonly TrendDailyPoint[],
+  recentWin: readonly TrendDailyPoint[],
 ): Row {
   const combined = [
     ...priorWin.map((pt) => ({ pt, recent: 0 })),
@@ -4054,9 +4217,9 @@ function secondaryTrendStates(
 ): Row {
   const states: Row = {};
   for (const alias of aliases) {
-    const windows = extractAe19Windows(
+    const windows = extractTrendWindows(
       row,
-      `_ae19_${alias}`,
+      `_trend_${alias}`,
       true,
       windowMode,
       asOf,
@@ -4070,16 +4233,16 @@ function secondaryTrendStates(
   return states;
 }
 
-function buildAe19TaskUpdates(
+function buildTrendTaskUpdates(
   clean: Row,
   totalTasks: number,
-  recentWin: readonly Ae19DailyPoint[],
-  priorWin: readonly Ae19DailyPoint[],
+  recentWin: readonly TrendDailyPoint[],
+  priorWin: readonly TrendDailyPoint[],
 ): Row {
   const out: Row = {};
   if ("tasks" in clean) out["tasks"] = totalTasks;
-  if ("recent_tasks" in clean) out["recent_tasks"] = sumAe19Tasks(recentWin);
-  if ("prior_tasks" in clean) out["prior_tasks"] = sumAe19Tasks(priorWin);
+  if ("recent_tasks" in clean) out["recent_tasks"] = sumTrendTasks(recentWin);
+  if ("prior_tasks" in clean) out["prior_tasks"] = sumTrendTasks(priorWin);
   return out;
 }
 
@@ -4089,6 +4252,8 @@ function insufficientHistoryOverrides(clean: Row, trendState: string): Row {
   for (const key of [
     "recent_failure_rate",
     "prior_failure_rate",
+    "recent_rate",
+    "prior_rate",
     "rate_ratio",
   ]) {
     if (key in clean) overrides[key] = null;
@@ -4109,7 +4274,7 @@ function activeDayUpdates(
   return updates;
 }
 
-function classifyAe19Row(
+function classifyTrendRow(
   row: Row,
   windowMode: WindowMode,
   asOf: string | undefined,
@@ -4118,11 +4283,11 @@ function classifyAe19Row(
     continuousWeights,
     gatedSecondaries,
     includeSparkline,
-  }: Ae19RowOptions,
+  }: TrendRowOptions,
 ): Row {
-  const windows = extractAe19Windows(
+  const windows = extractTrendWindows(
     row,
-    "_ae19",
+    "_trend",
     clampTasksToDen,
     windowMode,
     asOf,
@@ -4134,15 +4299,13 @@ function classifyAe19Row(
     weightKind: continuousWeights ? "continuous" : "auto",
     lowerIsBetter: true,
   });
-  const clean = stripAe19Internal(row);
+  const clean = stripTrendInternal(row);
   return {
     ...clean,
     trend_state: result.trend_state,
     ...secondaryTrendStates(row, gatedSecondaries, windowMode, asOf),
     ...(includeSparkline ? buildSparklineArrays(priorWin, recentWin) : {}),
-    ...(clampTasksToDen
-      ? buildAe19TaskUpdates(clean, result.total_tasks, recentWin, priorWin)
-      : {}),
+    ...buildTrendTaskUpdates(clean, result.total_tasks, recentWin, priorWin),
     ...activeDayUpdates(
       clean,
       result.active_days,
@@ -4153,11 +4316,11 @@ function classifyAe19Row(
   };
 }
 
-const ae19RowOptions = (
+const trendRowOptions = (
   viewId: AnalyticalViewId,
   dataset: "trends" | "theme_health" | "trend",
   row: Row,
-): Ae19RowOptions => ({
+): TrendRowOptions => ({
   clampTasksToDen: isTaskSubsetDenominated(viewId, dataset, row),
   continuousWeights: isTokenDenominated(viewId, dataset, row),
   includeSparkline: viewId === "overview",
@@ -4193,7 +4356,7 @@ const asOfFromEndIso = (endIso: string): string | undefined => {
     : undefined;
 };
 
-export function applyAe19ToViewData(
+export function applyTrendClassificationToViewData(
   id: AnalyticalViewId,
   data: Record<string, Row[]>,
   windowMode: WindowMode,
@@ -4203,20 +4366,20 @@ export function applyAe19ToViewData(
   if (id === "overview") {
     const trends = sortOverviewTrends(
       (data["trends"] ?? []).map((row) =>
-        classifyAe19Row(
+        classifyTrendRow(
           row,
           windowMode,
           asOf,
-          ae19RowOptions(id, "trends", row),
+          trendRowOptions(id, "trends", row),
         ),
       ),
     );
     const themeHealth = (data["theme_health"] ?? []).map((row) =>
-      classifyAe19Row(
+      classifyTrendRow(
         row,
         windowMode,
         asOf,
-        ae19RowOptions(id, "theme_health", row),
+        trendRowOptions(id, "theme_health", row),
       ),
     );
     const themePockets =
@@ -4240,11 +4403,11 @@ export function applyAe19ToViewData(
   }
   const scopeRow = data["scope_totals"]?.[0];
   const trend = (data["trend"] ?? []).map((row, idx) => {
-    const classified = classifyAe19Row(
+    const classified = classifyTrendRow(
       row,
       windowMode,
       asOf,
-      ae19RowOptions(id, "trend", row),
+      trendRowOptions(id, "trend", row),
     );
     if (idx !== 0 || !scopeRow) return classified;
     return {
@@ -4273,7 +4436,7 @@ export function buildOverviewVerdict(
   const { counts, tasks, recentTasks, maxActiveDays } = countTrends(trends);
   const themeActiveDays = countTrends(themeHealth).maxActiveDays;
   const comparatorActiveDays =
-    maxActiveDays > 0 ? maxActiveDays : themeActiveDays;
+    themeActiveDays > 0 ? themeActiveDays : maxActiveDays;
   const windowLabel = windowLabelFor(windowMode);
   const bucketVerdict = verdictSummary(counts, trends.length, windowLabel);
   const themeVerdict = themeSummaryForVerdict(themeHealth);
@@ -4393,7 +4556,7 @@ export const SESSION_PREDATES_SNAPSHOT_QUERY = `SELECT toUInt8(
     exists(
         SELECT 1 FROM introspection.spans
         WHERE harness = {harness:String}
-            AND ts < now64(9) - INTERVAL ${SNAPSHOT_DAYS - 1} DAY
+            AND ts < now64(9) - INTERVAL ${SNAPSHOT_DAYS} DAY
             AND (
                 attrs_string['gen_ai.conversation.id'] = {session:String}
                 OR attrs_string['session.id'] = {session:String}
@@ -4405,7 +4568,7 @@ export const SESSION_PREDATES_SNAPSHOT_QUERY = `SELECT toUInt8(
     OR exists(
         SELECT 1 FROM introspection.logs
         WHERE harness = {harness:String}
-            AND ts < now64(9) - INTERVAL ${SNAPSHOT_DAYS - 1} DAY
+            AND ts < now64(9) - INTERVAL ${SNAPSHOT_DAYS} DAY
             AND (
                 attrs_string['session.id'] = {session:String}
                 OR attrs_string['conversation.id'] = {session:String}
@@ -4417,7 +4580,7 @@ export const SESSION_PREDATES_SNAPSHOT_QUERY = `SELECT toUInt8(
     OR exists(
         SELECT 1 FROM introspection.hook_rows
         WHERE harness = {harness:String}
-            AND ts < now64(6) - INTERVAL ${SNAPSHOT_DAYS - 1} DAY
+            AND ts < now64(6) - INTERVAL ${SNAPSHOT_DAYS} DAY
             AND session_id = {session:String}
         LIMIT 1
     )
@@ -4476,10 +4639,14 @@ const SESSION_USAGE_MATCH = `(
         FROM ${TOOL_CALLS_TABLE}
         WHERE harness = {harness:String} AND root_session_id = {session:String} AND session_id != ''
     )
-    OR trace_id IN (
-        SELECT DISTINCT trace_id
-        FROM ${USAGE_EVENTS_TABLE}
-        WHERE harness = {harness:String} AND session_id = {session:String} AND trace_id != ''
+    OR (
+        session_id = ''
+        AND trace_id != ''
+        AND trace_id IN (
+            SELECT DISTINCT trace_id
+            FROM ${USAGE_EVENTS_TABLE}
+            WHERE harness = {harness:String} AND session_id = {session:String} AND trace_id != ''
+        )
     )
 )`;
 
@@ -4523,7 +4690,7 @@ const SESSION_SAFETY_FILTER = `harness = {harness:String} AND session_id = {sess
     AND ({after_ts:String} = '' OR substring(toString(ts), 1, 19) >= {after_ts:String})
     AND ({before_ts:String} = '' OR substring(toString(ts), 1, 19) < {before_ts:String})
     AND ({event_family:String} = '' OR event_family = {event_family:String})
-    AND ({exposure_tier:String} = '' OR if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') = {exposure_tier:String})`;
+    AND ({exposure_tier:String} IN ('', 'all') OR if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') = {exposure_tier:String})`;
 
 export const SESSION_CALLS_PAGE_QUERIES = {
   rows: `${SESSION_CALLS_SELECT} WHERE ${SESSION_CALLS_FILTER} ORDER BY ts LIMIT {limit:UInt32} OFFSET {offset:UInt32}`,
@@ -4553,7 +4720,8 @@ export const SESSION_QUERIES: ViewQueries = {
     behavioral_regime, outcome_state, is_structural_clean, is_clean_interactive,
     interrupted, steered, errored, ended_on_failed_tool,
     task_type, corrected_next, correction_kind_next AS correction_kind,
-    friction_target_next, proactive_gap_next, handoff_intent_next, rework_severity_next
+    friction_target_next, proactive_gap_next, handoff_intent_next, rework_severity_next,
+    sentiment_next, cost_usd, subagent_cost_usd, blind_edited_files, read_edit_ratio
 FROM ${TASK_DIAGNOSTICS_TABLE}
 WHERE harness = {harness:String} AND session_id = {session:String}
 ORDER BY start_ts`,
@@ -4575,24 +4743,17 @@ FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {se
 GROUP BY signal ORDER BY n DESC, signal`,
   signals: `${SESSION_SIGNALS_SELECT} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt'
 ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,
-  safety: `WITH ranked AS (
-    SELECT toString(ts) AS at, event_family, kind, surface,
-        toString(tool_name) AS tool_name,
-        if(command_head != '' AND NOT startsWith(toString(command_head), '-') AND toString(command_head) != '_' AND NOT endsWith(toString(command_head), ')'), toString(command_head), '') AS command_head,
-        detail,
-        toString(snippet) AS snippet,
-        targets,
-        if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') AS exposure_tier,
-        toString(rule_id) AS rule_id,
-        row_number() OVER (PARTITION BY event_family ORDER BY ts ASC) AS rn
-    FROM ${SAFETY_EVENTS_TABLE}
-    WHERE harness = {harness:String} AND session_id = {session:String}
-)
-SELECT at, event_family, kind, surface, tool_name, command_head, detail, snippet, targets, exposure_tier, rule_id
-FROM ranked
-WHERE rn <= 100
-ORDER BY at ASC
-LIMIT 400`,
+  safety: `${SESSION_SAFETY_SELECT}
+WHERE harness = {harness:String} AND session_id = {session:String}
+ORDER BY ts ASC
+LIMIT ${SESSION_PAGE_SIZE}`,
+  safety_summary: `SELECT
+    event_family,
+    if(toString(exposure_tier) != '', toString(exposure_tier), 'compromise') AS exposure_tier,
+    count() AS n
+FROM ${SAFETY_EVENTS_TABLE}
+WHERE harness = {harness:String} AND session_id = {session:String}
+GROUP BY event_family, exposure_tier`,
   head_counts: `SELECT
     (SELECT count() FROM ${TASK_DIAGNOSTICS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS tasks,
     (SELECT count() FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}) AS calls,

@@ -11,7 +11,7 @@ from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
-from agent_introspection import facts
+from agent_introspection.facts import store as facts
 from tests.support.http_response import CannedResponse
 
 PRINTED_PASSWORD = "printed-password"

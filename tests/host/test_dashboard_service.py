@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_introspection import dashboard_service
-from agent_introspection.config import (
+from agent_introspection.foundation.config import (
     AppConfig,
     ConfigurationError,
     DashboardConfig,
@@ -18,8 +17,9 @@ from agent_introspection.config import (
     SigNozConfig,
     parse_config,
 )
-from agent_introspection.dashboard_service import BunProgram
-from agent_introspection.schedule import SchedulerHost
+from agent_introspection.host import dashboard_service
+from agent_introspection.host.dashboard_service import BunProgram
+from agent_introspection.host.schedule import SchedulerHost
 from tests.support.repo_paths import REPO_ROOT
 
 REPO = REPO_ROOT
