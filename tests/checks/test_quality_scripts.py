@@ -74,7 +74,7 @@ def _uv_run_prefix() -> str:
 
 def _make_gate_repo(root: Path) -> Path:
     (root / "checks").mkdir(parents=True)
-    for script in ("run.sh", "fix.sh"):
+    for script in ("run.sh", "static_gates.sh", "tier_runners.sh", "fix.sh"):
         shutil.copy(_CHECKS / script, root / "checks")
     stubs = root.parent / f"{root.name}-bin"
     stubs.mkdir()
