@@ -1,4 +1,4 @@
-import type { Row } from "../src/contracts";
+import type { Row } from "../../src/contracts";
 import {
   FIXTURE_DAYS,
   SCOPE_TOTALS_ROW,

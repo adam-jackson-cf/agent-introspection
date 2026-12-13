@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadAssets } from "../server/assets";
-import { createApp, securityHeaders } from "../server";
+import { loadAssets } from "../../server/assets";
+import { createApp, securityHeaders } from "../../server";
 import { createFixtureQuery } from "./fixtures";
 import { FIXTURE_NOW_ISO } from "./fixtures-core";
 
-const DASHBOARD_DIR = resolve(import.meta.dir, "..");
+const DASHBOARD_DIR = resolve(import.meta.dir, "../..");
 const BOMBADIL_BIN = join(DASHBOARD_DIR, "node_modules", ".bin", "bombadil");
 const SPEC_PATH = join(import.meta.dir, "properties.ts");
 

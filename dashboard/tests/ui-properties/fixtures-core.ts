@@ -3,9 +3,9 @@ import {
   type Harness,
   type Registry,
   type Row,
-} from "../src/contracts";
-import { HARNESS_LABEL } from "../src/harnesses.generated";
-import { hiddenSignals } from "../src/harness-scope";
+} from "../../src/contracts";
+import { HARNESS_LABEL } from "../../src/harnesses.generated";
+import { hiddenSignals } from "../../src/harness-scope";
 
 export const FIXTURE_NOW_ISO = "2026-12-12T12:00:00.000Z";
 export const FIXTURE_DAYS = Array.from({ length: 15 }, (_, i) => {

@@ -4,9 +4,9 @@ import {
   type Row,
   type SafetyHygiene,
   type WindowMode,
-} from "../src/contracts";
-import { live, type Query } from "../server/clickhouse";
-import { REFRESHERS } from "../server/refreshers";
+} from "../../src/contracts";
+import { live, type Query } from "../../server/clickhouse";
+import { REFRESHERS } from "../../server/refreshers";
 import {
   FACET_QUERIES,
   SESSION_BOUNDS_QUERY,
@@ -16,7 +16,7 @@ import {
   SESSION_SAFETY_PAGE_QUERIES,
   SESSION_SIGNALS_PAGE_QUERIES,
   viewQueriesFor,
-} from "../server/views";
+} from "../../server/views";
 import {
   buildFacetData,
   buildFixtureRegistry,

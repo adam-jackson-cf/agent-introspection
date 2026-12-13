@@ -83,9 +83,9 @@ run_t2() {
   uv_run pytest -p no:cacheprovider "${t2_selection[@]}" "$@"
   if (($# == 0)); then
     bun test telemetry/
-    if [[ "${SKIP_BOMBADIL:-0}" != 1 ]]; then
+    if [[ "${SKIP_UI_PROPERTIES:-0}" != 1 ]]; then
       # shellcheck disable=SC2119
-      gate_bombadil
+      gate_ui_properties
     fi
   fi
 }
@@ -136,7 +136,7 @@ run_commit() {
   fi
   run_static
   uv_run python -m checks.budget 120 T1 bash "${run_script:-checks/run.sh}" --run-t1
-  SKIP_BOMBADIL=1 run_affected_t2
+  SKIP_UI_PROPERTIES=1 run_affected_t2
 }
 
 run_ci() {
