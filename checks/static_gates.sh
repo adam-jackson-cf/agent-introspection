@@ -179,7 +179,7 @@ gate_shfmt() {
 gate_dashboard_format() { bun run --cwd dashboard format:check; }
 gate_dashboard_build() { bun run --cwd dashboard build; }
 # shellcheck disable=SC2120
-gate_bombadil() { bun run --cwd dashboard test:bombadil "$@"; }
+gate_ui_properties() { bun run --cwd dashboard test:ui-properties "$@"; }
 
 run_static() {
   local name

@@ -1,4 +1,4 @@
-import type { Registry, Row } from "../src/contracts";
+import type { Registry, Row } from "../../src/contracts";
 import { FIXTURE_DAYS, SYNTH_HARNESSES } from "./fixtures-core";
 
 export function matchPipelineQuery(
