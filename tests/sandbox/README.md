@@ -17,13 +17,13 @@ Without local Docker, `create --docker-ssh USER@HOST` runs the ClickHouse contai
 
 Run `verify` and `agent` on separate sandboxes, and commit first because the sandbox clones `HEAD`. GitHub Actions runs these T3 gates on Linux on pushes to `main`, a weekly schedule, and manual dispatch (GitHub's macOS runners have no Docker): `lever` runs `bash checks/run.sh lever` (`check lever_isolation`), and `install` runs `bash checks/run.sh install` (`pytest -m "boundary and deferred"` plus `dashboard/**/*.deferred.ts`).
 
-## The lever
+## The lever (host-isolation proof)
 
-`bash tests/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR [--docker-ssh USER@HOST]` runs `create`, `verify` (including `facts verify` against the sandbox ClickHouse), and `destroy` in one command. Missing tools or Docker exit 3 (`LEVER DOCTOR FAILED: <reason>`), which counts as blocked infrastructure rather than a test failure. Evidence (`create`/`verify`/`destroy` logs, `state/`, and `ports`) stays in `--evidence-dir` after cleanup.
+`bash tests/sandbox/control.sh lever --data-dir DIR --evidence-dir DIR [--docker-ssh USER@HOST]` runs `create`, `verify` (including `facts verify` against the sandbox ClickHouse), and `destroy` in one command so `checks/run.sh lever` can prove the full install lifecycle leaves no leftover processes, ports, or files on the host. Missing tools or Docker exit 3 (`LEVER DOCTOR FAILED: <reason>`), which counts as blocked infrastructure rather than a test failure. Evidence (`create`/`verify`/`destroy` logs, `state/`, and `ports`) stays in `--evidence-dir` after cleanup.
 
 ## Isolation caveats
 
-Nothing touches this machine's launchd, systemd, Docker, or harness configs, except that `uv` and `bun` share their usual caches and the network is not isolated: `verify` passes random loopback ports, and `agent` refuses to start while a SigNoz answers on `127.0.0.1:8123` or `:4318` unless given `--allow-local-signoz`.
+Commands run inside the sandbox cannot touch this machine's launchd, systemd, Docker, or harness configs (`create` itself starts a disposable `ai-sandbox-*` ClickHouse container on this machine's Docker daemon unless `--docker-ssh` is used, and `destroy` removes it). `uv` and `bun` share their usual caches and the network is not isolated: `verify` passes random loopback ports, and `agent` refuses to start while a SigNoz answers on `127.0.0.1:8123` or `:4318` unless given `--allow-local-signoz`.
 
 ## What it cannot show
 

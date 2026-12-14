@@ -1,72 +1,44 @@
 # SigNoz files
 
-Opt-in files for the SigNoz on this machine. Agent Introspection never applies them on
-its own and never reconfigures an existing SigNoz: connect to the one you have instead
-(`agent-introspection signoz detect`, then `agent-introspection doctor`).
+Opt-in files for a local Foundry-managed SigNoz. Agent Introspection never applies them automatically and never reconfigures an existing SigNoz: connect to the one you have instead (`agent-introspection signoz detect`, then `agent-introspection doctor`).
 
 | File                                  | Purpose                                                                           |
 | ------------------------------------- | --------------------------------------------------------------------------------- |
-| `install-signoz.sh`                   | guided install of a new SigNoz, run only when the user asks for one               |
+| `install-signoz.sh`                   | guided install of a new SigNoz (Foundry), run only when the user asks for one     |
 | `docker-compose.clickhouse-http.yaml` | Compose override publishing ClickHouse HTTP, OTLP, and the UI on `127.0.0.1` only |
 | `otel-collector-opencode-filter.yaml` | collector processors dropping opencode's plumbing spans and its SQL text          |
 
-## install-signoz.sh
+## `install-signoz.sh`
 
-- `--dry-run` runs every check and prints the plan without changing anything. Run it
-  first.
-- It refuses (exit 3) when `signoz detect` or its own checks find a SigNoz or
-  ClickHouse container (running or stopped), a `signoz` Compose project, a `signoz-*`
-  volume, or any of ports 4317, 4318, 8123, and 8080 in use. It stops (exit 1) on a
-  missing requirement (including Docker Compose older than 2.24.4), a Docker daemon on
-  another machine, or a non-empty `--dir`.
-- It installs through Foundry, SigNoz's supported installer; the old `deploy/` Compose
-  files are deprecated. foundryctl, the SigNoz image (`--tag`), and the collector image
-  are pinned, and foundryctl is checked against a pinned SHA-256. The stack starts with
-  the override, so SigNoz listens on `127.0.0.1` only (UI 8080, OTLP 4317 and 4318,
-  ClickHouse HTTP 8123), where the config's `[signoz]` defaults reach it.
-- `--dir` (default `${XDG_DATA_HOME:-~/.local/share}/agent-introspection/signoz`) holds
-  `casting.yaml`, the generated Compose files, and foundryctl. Stop the stack with
-  `docker compose -f <dir>/pours/deployment/compose.yaml down`; adding `-v` deletes its
-  data.
+- Run with `--dry-run` first; it checks prerequisites and prints the plan without changing anything.
+- Refuses (`exit 3`) if a SigNoz/ClickHouse container, `signoz` Compose project, `signoz-*` volume, or any of ports `4317`, `4318`, `8123`, `8080` is already present. Exits `1` on missing requirements (needs Docker Compose `2.24.4+`), remote Docker daemon, or non-empty `--dir`.
+- Installs via Foundry with pinned images and SHA-256-verified `foundryctl`, applying `docker-compose.clickhouse-http.yaml` so SigNoz binds strictly to `127.0.0.1`.
+- `--dir` (default `${XDG_DATA_HOME:-~/.local/share}/agent-introspection/signoz`) holds `casting.yaml`, `pours/`, and `bin/foundryctl`. Stop with `docker compose -f <dir>/pours/deployment/compose.yaml down` (`-v` deletes data).
 
 ## The override and the filter
 
-Both change a SigNoz, so applying either is the user's decision. The steps below apply
-and revert each one, including for a SigNoz installed from the deprecated
-`deploy/docker` files.
+Both modify SigNoz, so applying either is the user's decision.
 
 ### Applying the override
 
-`install-signoz.sh` starts a new SigNoz with it. For a SigNoz you already run, decide
-first, then recreate the stack with the file added after its own:
-`docker compose -f compose.yaml -f docker-compose.clickhouse-http.yaml up -d`. Revert by
-running the same command without the file; data stays in its volumes. The service
-names are Foundry's (`pours/deployment/compose.yaml`). A SigNoz installed from the
-deprecated `deploy/docker` files (`docker-compose.yaml`) names them `clickhouse`,
-`otel-collector` and `signoz`: rename the three keys to match, or Compose rejects a
-service with no image. Keep it on loopback: in a Foundry install, ClickHouse's default
-user has no password.
+`install-signoz.sh` starts new installs with it. On an existing Foundry install, recreate with:
+
+```bash
+docker compose -f pours/deployment/compose.yaml -f pours/deployment/docker-compose.clickhouse-http.yaml up -d
+```
+
+Revert by running the same command without the override file (data stays in volumes). Keep ClickHouse HTTP on loopback — Foundry's default ClickHouse user has no password.
 
 ### Applying the filter
 
-1. Add its two processors to the collector config's `processors:`. For a Foundry
-   install, put them in `casting.yaml` under
-   `spec.ingester.spec.config.data."ingester.yaml"` (Foundry merges that fragment onto
-   the generated `pours/deployment/ingester/ingester.yaml`, which `forge` rewrites). For
-   a `deploy/docker` install, edit `otel-collector-config.yaml`.
-2. Put them first in `service.pipelines.traces.processors`, so dropped spans make no
-   span metrics. A list is replaced whole, so restate the existing processors: Foundry
-   v0.3.0 `[transform/opencode-db-text, filter/opencode-plumbing, signozspanmetrics/delta, signozspanmapper, signozllmpricing, batch]`;
-   `deploy/docker` `[transform/opencode-db-text, filter/opencode-plumbing, signozspanmetrics/delta, batch]`.
-3. Recreate the collector: for Foundry, `foundryctl forge -f casting.yaml`, then
-   `docker compose -f pours/deployment/compose.yaml up -d --force-recreate`; for
-   `deploy/docker`, `docker compose up -d --force-recreate otel-collector`.
+1. Add the two processors from `otel-collector-opencode-filter.yaml` to `casting.yaml` under `spec.ingester.spec.config.data."ingester.yaml"` (`processors:` and first in `service.pipelines.traces.processors`, preserving existing processors since YAML lists replace whole).
+2. Re-forge and recreate **with the loopback override preserved**:
 
-To revert, remove both processors from the traces pipeline and from `processors:`,
-then recreate the collector the same way. Spans already dropped are not recovered.
+   ```bash
+   <dir>/bin/foundryctl forge -f casting.yaml -p pours --no-ledger --no-updater
+   docker compose -f pours/deployment/compose.yaml -f pours/deployment/docker-compose.clickhouse-http.yaml up -d --force-recreate
+   ```
 
-The override serves a single machine, the default: SigNoz publishes its OTLP and UI
-ports on every interface, and the override replaces those port lists with `127.0.0.1`
-ones through Compose's `!override` tag (Docker Compose 2.24.4 or later). An additional
-machine that sends hook records to this one needs the collector's OTLP/HTTP port 4318
-reachable: delete the override's collector entry, then recreate the stack.
+Revert by removing both processors and recreating the same way (already-dropped spans are not recovered).
+
+The override binds OTLP and UI ports to `127.0.0.1` via Compose `!override` (Docker Compose `2.24.4+`). For additional machines using the **direct-OTLP** path (not needed for the recommended Telemetry Gateway `:4320` path), delete the override's collector entry so `:4318` is reachable, then recreate the stack.

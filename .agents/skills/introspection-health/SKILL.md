@@ -5,33 +5,29 @@ description: "Use when checking health (doctor, relay doctor, preflight, loaders
 
 # Health
 
-Installing, harness setup, and producer onboarding live in `introspection-onboarding`.
-Before changing facts SQL, registry routes, or harnesses, follow the facts-store safety and codegen rules in `AGENTS.md`.
-
-Never weaken or bypass a failed check.
+Setup, harness configuration, and producer onboarding live in `introspection-onboarding`. Before changing facts SQL, registry routes, or harnesses, follow `AGENTS.md`. Never weaken or bypass a failed check.
 
 ## Checks
 
-1. **`agent-introspection doctor`** (read-only; add `--live` for collector reachability and `--drift` for saved-fingerprint comparison):
-   - Exits 0 with no `fail`. Confirm every `warn`, `off`, or `info` has an accepted reason (e.g., `clickhouse_rbac` warns on local default ClickHouse user; `disabled_harnesses` warns if an unenabled harness sent rows).
+1. **Doctor (`agent-introspection doctor`, add `--live` for collector reachability and `--drift` for schema-drift comparison):**
+   - Must exit `0` with no `fail`. Confirm every `warn`, `off`, or `info` has an accepted reason (e.g., `clickhouse_rbac` on local default ClickHouse user; `disabled_harnesses` if an unenabled harness sent rows).
    - Route any `drifted` or `unregistered` service from `--drift` to `introspection-onboarding` (Watch).
 2. **Telemetry Relay & Gateway:**
-   - Run `agent-introspection relay doctor` (checks Node >=18, `relay.toml`, `~/.local/state/agent-introspection/relay/spool` pending/rejected counts, in-process OTLP scrubber canary, upstream `/v1/events` or `/v1/logs` auth/reachability, and opt-in loopback scrubber proxy `/healthz`).
-   - If `gateway.mjs` is running, check its `GET /healthz` counters (`eventsQuarantined`, `upstreamErrors`, `authRejected`, `driftWarnings`).
-3. **Facts store & refreshers (`agent-introspection facts status`, optional `facts verify [--compare]`):**
-   - Every loader (`load_*`, `sweep_*`, including `load_canonical_events`/`sweep_canonical_events`), snapshot refresher (including `safety_events`), and rollup refresher has no `exception`, is not `Disabled`, and (for non-`sweep_*` refreshers) has a non-empty `last_success_time`. `Scheduled`, `Running`, and `WaitingForDependencies` (when another refresher is running with a prior success) are healthy.
-   - Freshness is current. Judge an idle harness by prompts and tasks, not log volume (Codex polls `/models` constantly). Note `facts status` freshness queries `spans` and `logs`; inspect `hook_events` / `canonical_events` separately if needed.
-   - `rollups` reports a non-zero row count and growing date span (`daily_anchor_rollups` retains 365d+ beyond `SNAPSHOT_DAYS = 90`).
-   - Check `agent-introspection probe history` if micro-canary probes are in use.
+   - Run `agent-introspection relay doctor` (Node ≥18, `relay.toml`, spool backlog/rejections, scrubber canary, upstream reachability/auth, and opt-in proxy `/healthz`).
+   - If `gateway.mjs` is running, check `GET /healthz` for quarantined events, upstream errors, auth rejections, or drift warnings.
+3. **Facts store (`agent-introspection facts status`, optional `facts verify [--compare]`):**
+   - No loader, snapshot refresher, or rollup refresher has an `exception` or is `Disabled`; every non-`sweep_*` refresher has a `last_success_time`.
+   - Freshness (covers `spans`, `logs`, `hook_events`, `canonical_events`, and `prompt_labels`) is current. Judge idle harnesses by prompts/tasks rather than raw log volume (Codex polls `/models`).
+   - `rollups` has non-zero rows and a growing date span. Check `agent-introspection probe history` if probes are enabled.
 4. **Spool & logs:**
-   - A non-zero spool backlog (`agent-introspection relay doctor` for `~/.local/state/agent-introspection/relay/spool`) is a stall only if it persists across syncs; `rejected/` holds rejected batches.
-   - Check `~/.local/share/agent-introspection/sync.log` (rotated `.1`, `.2`) to confirm the latest `facts sync` succeeded and `labels` is not `skipped` when `[labels] typesafe_key_command` is configured. Check `sync-launchd.log` (macOS) / user journal (Linux), plus `relay.log`.
-5. **Dashboard Health (`Pipeline` + `Coverage grid`) and `Safety` views:**
-   - **Health checks tab:** verify the 5-dimension trust matrix (coverage, 7d source parity, 24h fact lag, host parity, hook-OTel parity), `All = Σ harnesses` recombination, and zero sanitization violations (no forbidden keys, cap violations, post-cutoff home paths, or raw text in `hook_events`).
-   - **Jev classifier tab:** `REDACTED` prompts mean prompt export is off for that harness; failed judgments appear as `status IN ('failed', 'relabel_failed')` or non-empty `reason` in `introspection.prompt_labels`.
-   - **Spools ledger (Telemetry lookup tab):** any host whose latest status is older than 5 minutes is **unknown**, never backlog 0. A `delivery_gap` classifies the loss stage (`signoz`, `facts_store`, or `signoz_and_facts`). Note: in `gateway` mode, `[relay] endpoint` targets the Telemetry Gateway (`/v1/events`) rather than SigNoz `/v1/logs`.
-   - **Coverage grid (`/pipeline/coverage`):** a boundary route with no rows is a possible break; an `events` route with no rows is valid; rows under `not applicable` or unclaimed rows need a registered stray or a fix.
-   - **Safety view (`/safety`):** verify `safety_events_snapshot` is populating cleanly and inspect any unexpected `compromise` spikes separately from `test_fixture_warning` rows.
-6. **Producer renames:** a boundary route going quiet while a similarly named attribute appears is a rename, not idleness — update `src/agent_introspection/facts/sql/signal_support.toml`, the affected SQL (`select_spans.sql`, `select_logs.sql`, `003_views.sql`, `005_diagnostics.sql`), and `src/agent_introspection/host/harness_profiles/*.toml`, then run `uv run python checks/render_harnesses.py`.
+   - A non-zero spool backlog (`~/.local/state/agent-introspection/relay/spool`) is a stall only if it persists across syncs; inspect `rejected/` for failed batches and `~/.local/state/agent-introspection/relay/relay.log` for errors.
+   - Check `~/.local/share/agent-introspection/sync.log` (and `sync-launchd.log` on macOS / user journal on Linux) to confirm `facts sync` succeeded and prompt labels were not `skipped` when `[labels] typesafe_key_command` is configured.
+5. **Dashboard (`Pipeline`, `/pipeline/coverage`, `Safety`):**
+   - **Health checks tab:** verify trust matrix dimensions and zero sanitization violations.
+   - **Telemetry lookup tab:** verify `All = Σ harnesses` recombination (**Parity** sub-tab) and spool status (**Hook spools** sub-tab — hosts older than 5m are `unknown`, never backlog 0; delivery gaps indicate where loss occurred).
+   - **Jev classifier tab (TypeSafe AI prompt labeling):** `REDACTED` prompts mean prompt export is off; inspect failed judgments.
+   - **Coverage grid (`/pipeline/coverage`):** an `expect = "rows"` boundary route with no rows indicates a break; `expect = "events"` with no rows is valid; rows under `not applicable` or unclaimed rows need a `[[stray]]` entry or a fix.
+   - **Safety (`/safety`):** verify safety events populate cleanly and separate real exposure spikes from test-fixture warnings.
+6. **Producer renames:** a boundary route going quiet while a similarly named attribute appears is a rename, not idleness — follow `introspection-onboarding` (Watch) and `AGENTS.md`.
 
 Report the checks run with command/view evidence and any failure's affected view, harness, and signal.
