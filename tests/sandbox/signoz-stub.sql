@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS signoz_traces.distributed_signoz_index_v3
     attributes_bool Map(LowCardinality(String), Bool),
     resource JSON(max_dynamic_paths = 100),
     serviceName LowCardinality(String),
+    `resource_string_service$$name` LowCardinality(String) ALIAS serviceName,
     traceID FixedString(32) ALIAS trace_id,
     spanID String ALIAS span_id,
     parentSpanID String ALIAS parent_span_id

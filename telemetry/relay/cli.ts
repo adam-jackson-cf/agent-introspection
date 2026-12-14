@@ -3,6 +3,8 @@
  * Single-file zero-dependency host relay entrypoint (`relay.mjs`).
  *
  * Subcommands:
+ *   relay.mjs install [--endpoint <url>] [--mode gateway|direct_otlp] [--harness <key>] [--proxy] [--dry-run]
+ *   relay.mjs uninstall [--dry-run]
  *   relay.mjs hook <claude-code|omp|agy> <event> [--config <path>] [--no-flush]
  *   relay.mjs statusline agy [--config <path>]
  *   relay.mjs flush [--config <path>] [--heartbeat]
@@ -15,8 +17,6 @@
  * so Oh-My-Pi's extension can import `relay.mjs` in-process without forking.
  */
 
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   agyPassiveStdout,
@@ -37,6 +37,13 @@ import {
   type RelayConfig,
 } from "../protocol/config";
 import { runDoctor } from "./doctor";
+import {
+  logRelayError,
+  parseJsonPayload,
+  readBoundedStdin,
+  runInstallCli,
+  runUninstallCli,
+} from "./install-args";
 import { startRelayProxy } from "./proxy";
 import {
   buildSpoolStatusRecord,
@@ -47,9 +54,6 @@ import {
 } from "./spool";
 
 export { emitOmpEventDirect, emitOmpPromptDirect, loadRelayConfig };
-
-const MAX_STDIN_BYTES = 2 * 1024 * 1024;
-const STDIN_TIMEOUT_MS = 1500;
 
 interface ParsedArgs {
   positionals: string[];
@@ -82,70 +86,6 @@ function parseArgs(argv: string[]): ParsedArgs {
     flags[key] = true;
   }
   return { positionals, flags };
-}
-
-function readBoundedStdin(
-  maxBytes = MAX_STDIN_BYTES,
-  timeoutMs = STDIN_TIMEOUT_MS,
-): Promise<string> {
-  return new Promise((resolve) => {
-    if (process.stdin.isTTY) {
-      resolve("");
-      return;
-    }
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      process.stdin.removeAllListeners();
-      process.stdin.pause();
-      resolve(Buffer.concat(chunks).toString("utf8"));
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    process.stdin.on("data", (chunk: Buffer | string) => {
-      const buf =
-        typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-      if (total < maxBytes) {
-        const take = Math.min(buf.length, maxBytes - total);
-        chunks.push(take === buf.length ? buf : buf.subarray(0, take));
-        total += take;
-      }
-      if (total >= maxBytes) finish();
-    });
-    process.stdin.on("end", finish);
-    process.stdin.on("error", finish);
-    process.stdin.resume();
-  });
-}
-
-function parseJsonPayload(raw: string): Record<string, unknown> {
-  const trimmed = raw.trim();
-  if (!trimmed) return {};
-  try {
-    const parsed = JSON.parse(trimmed) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function logRelayError(config: RelayConfig, scope: string, err: unknown): void {
-  try {
-    const logPath = join(config.stateDir, "relay.log");
-    mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
-    const name = err instanceof Error ? err.name : "Error";
-    appendFileSync(logPath, `${new Date().toISOString()} ${scope} ${name}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-  } catch {
-    // never block or throw from hook logging
-  }
 }
 
 function currentScriptPath(): string {
@@ -318,6 +258,15 @@ async function dispatchAdminCommand(
 export async function main(
   argv: string[] = process.argv.slice(2),
 ): Promise<void> {
+  const first = argv[0] ?? "";
+  if (first === "install") {
+    runInstallCli(argv.slice(1), currentScriptPath());
+    return;
+  }
+  if (first === "uninstall") {
+    runUninstallCli(argv.slice(1));
+    return;
+  }
   const { positionals, flags } = parseArgs(argv);
   const configPath =
     typeof flags["config"] === "string" ? flags["config"] : undefined;
@@ -330,7 +279,7 @@ export async function main(
   );
   if (!handled) {
     process.stderr.write(
-      "Usage: relay.mjs <hook|statusline|flush|spool status|proxy|doctor|version>\n",
+      "Usage: relay.mjs <install|uninstall|hook|statusline|flush|spool status|proxy|doctor|version>\n",
     );
     process.exitCode = 2;
   }

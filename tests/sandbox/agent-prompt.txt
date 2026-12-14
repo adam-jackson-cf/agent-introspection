@@ -10,7 +10,7 @@ so, then find a way forward and note what you had to work out.
 
 About this machine (you would know these as its owner):
 
-- uv, bun, Python 3.12, and git are installed. Claude Code and Codex are installed
+- Node.js >=18, uv, bun, Python 3.12, and git are installed. Claude Code and Codex are installed
   and have each been run once.
 - SigNoz already runs here, on non-default ports: its ClickHouse HTTP interface is at
   {{CLICKHOUSE_URL}} (user `default`, no password) and its OTLP/HTTP collector at

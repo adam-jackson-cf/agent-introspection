@@ -1,6 +1,7 @@
 [signoz]
 clickhouse_url = "http://127.0.0.1:8123"
 clickhouse_user = "default"
+# allow_remote_clickhouse = true   # opt in for remote enterprise or container-network ClickHouse
 # otlp_endpoint = "http://127.0.0.1:4318"
 # clickhouse_password_env = "SIGNOZ_CLICKHOUSE_PASSWORD"
 # clickhouse_password_command = ["security", "find-generic-password", "-s", "clickhouse", "-w"]

@@ -275,6 +275,25 @@ def test_a_collector_endpoint_on_the_otlp_grpc_port_is_refused(
         parse_config(document)
 
 
+def test_allow_remote_clickhouse_opt_in_permits_enterprise_and_container_urls() -> None:
+    with pytest.raises(ConfigurationError, match="must point at this machine"):
+        parse_config({"signoz": {"clickhouse_url": "https://ch.corp.internal:8443"}})
+
+    cfg = parse_config({
+        "signoz": {
+            "clickhouse_url": "https://ch.corp.internal:8443",
+            "otlp_endpoint": "http://collector:4318",
+            "allow_remote_clickhouse": True,
+        }
+    })
+    assert cfg.signoz.allow_remote_clickhouse is True
+    assert cfg.signoz.clickhouse_url == "https://ch.corp.internal:8443"
+    assert cfg.signoz.otlp_endpoint == "http://collector:4318"
+
+    with pytest.raises(ConfigurationError, match="must be a boolean"):
+        parse_config({"signoz": {"allow_remote_clickhouse": "yes"}})
+
+
 @pytest.mark.parametrize(
     ("document", "expected"),
     [

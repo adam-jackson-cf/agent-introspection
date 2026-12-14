@@ -78,11 +78,23 @@ def dashboard_directory(repo: Path) -> Path:
     return directory
 
 
-def _bun(program: BunProgram) -> Path:
-    found = program.locate("bun")
-    if found is None:
-        raise RuntimeError("bun not found on PATH: install Bun (https://bun.sh) first")
-    return Path(found)
+def _runtime(directory: Path, program: BunProgram) -> tuple[Path, str, bool]:
+    """Return `(executable, entry_arg, needs_build)` for the dashboard service.
+
+    Uses `bun` + source build when Bun is on PATH; falls back cleanly to
+    `node` + pre-built `dist/server.mjs` when Bun is absent.
+    """
+    bun = program.locate("bun")
+    if bun is not None:
+        return Path(bun), "server.ts", True
+    prebuilt = directory / "dist" / "server.mjs"
+    node = program.locate("node")
+    if prebuilt.is_file() and (directory / "dist" / "index.html").is_file() and node is not None:
+        return Path(node), "dist/server.mjs", False
+    raise RuntimeError(
+        "bun not found on PATH and no pre-built dashboard/dist/server.mjs + node available: "
+        "install Node.js >=18 with a pre-built dashboard bundle or install Bun (https://bun.sh)"
+    )
 
 
 def _require_no_password(config: AppConfig) -> None:
@@ -114,10 +126,17 @@ def _environment(settings: AppConfig, bun: Path, config: Path | None) -> dict[st
     return environment
 
 
-def plist(settings: AppConfig, directory: Path, bun: Path, config: Path | None = None) -> bytes:
+def plist(
+    settings: AppConfig,
+    directory: Path,
+    bun: Path,
+    config: Path | None = None,
+    *,
+    entry: str = "server.ts",
+) -> bytes:
     return plistlib.dumps({
         "Label": LABEL,
-        "ProgramArguments": [str(bun), "server.ts"],
+        "ProgramArguments": [str(bun), entry],
         "WorkingDirectory": str(directory),
         "RunAtLoad": True,
         "KeepAlive": True,
@@ -128,7 +147,12 @@ def plist(settings: AppConfig, directory: Path, bun: Path, config: Path | None =
 
 
 def service_unit(
-    settings: AppConfig, directory: Path, bun: Path, config: Path | None = None
+    settings: AppConfig,
+    directory: Path,
+    bun: Path,
+    config: Path | None = None,
+    *,
+    entry: str = "server.ts",
 ) -> str:
     quote = schedule.unit_quote
     environment = "".join(
@@ -143,7 +167,7 @@ def service_unit(
         "Type=simple\n"
         f"WorkingDirectory={str(directory).replace('%', '%%')}\n"
         f"{environment}"
-        f"ExecStart={quote(str(bun)).replace('$', '$$')} server.ts\n"
+        f"ExecStart={quote(str(bun)).replace('$', '$$')} {entry}\n"
         "Restart=on-failure\n"
         "\n"
         "[Install]\n"
@@ -285,7 +309,9 @@ def wait_http_ready(
 
 def prepare_build(config: AppConfig, repo: Path, program: BunProgram) -> tuple[Path, Path]:
     require_host(config, "the dashboard reads the host's ClickHouse")
-    return dashboard_directory(repo), _bun(program)
+    directory = dashboard_directory(repo)
+    runtime, _entry, _needs_build = _runtime(directory, program)
+    return directory, runtime
 
 
 def manual_start_command(
@@ -320,12 +346,14 @@ def install(  # noqa: PLR0913
     ready_timeout: float = INSTALL_READY_WAIT_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    scheduler, directory, bun = check(config, repo, host, program)
-    build(directory, bun, program)
+    scheduler, directory, _runtime_path = check(config, repo, host, program)
+    runtime, entry, needs_build = _runtime(directory, program)
+    if needs_build:
+        build(directory, runtime, program)
     if scheduler == "launchd":
-        _start_launchd(plist(config, directory, bun, config_path), host)
+        _start_launchd(plist(config, directory, runtime, config_path, entry=entry), host)
     else:
-        _start_systemd(service_unit(config, directory, bun, config_path), host)
+        _start_systemd(service_unit(config, directory, runtime, config_path, entry=entry), host)
     readiness = wait_http_ready(config.dashboard.port, http_get, timeout=ready_timeout, sleep=sleep)
     if not readiness["ready"]:
         raise RuntimeError(

@@ -10,6 +10,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 
+import { parseSimpleToml, type TomlDoc, type TomlSection } from "./toml-parse";
+
+export { parseSimpleToml, type TomlDoc } from "./toml-parse";
 export { redactCoreSecrets, redactHomePaths } from "./redact";
 
 export const TELEMETRY_VERSION = "0.1.0";
@@ -44,6 +47,7 @@ export interface RelayConfig {
   stateDir: string;
   promptExport: boolean;
   authTokenEnv: string;
+  authTokenFile: string;
   authTokenCommand: string[];
   tls: TlsConfig;
   spoolMaxBytes: number;
@@ -51,119 +55,6 @@ export interface RelayConfig {
   httpTimeoutMs: number;
   otlpProxy: OtlpProxyConfig;
   configPath: string;
-}
-
-type TomlSection = Record<string, unknown>;
-export type TomlDoc = Record<string, TomlSection>;
-
-interface QuoteState {
-  inSingle: boolean;
-  inDouble: boolean;
-  escaped: boolean;
-}
-
-function stepQuoteState(state: QuoteState, ch: string): boolean {
-  if (state.escaped) {
-    state.escaped = false;
-    return true;
-  }
-  if (ch === "\\" && state.inDouble) {
-    state.escaped = true;
-    return true;
-  }
-  if (ch === "'" && !state.inDouble) state.inSingle = !state.inSingle;
-  else if (ch === '"' && !state.inSingle) state.inDouble = !state.inDouble;
-  return false;
-}
-
-function stripTomlComment(line: string): string {
-  const state: QuoteState = {
-    inSingle: false,
-    inDouble: false,
-    escaped: false,
-  };
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i]!;
-    if (stepQuoteState(state, ch)) continue;
-    if (ch === "#" && !state.inSingle && !state.inDouble)
-      return line.slice(0, i);
-  }
-  return line;
-}
-
-function parseTomlString(raw: string): string | null {
-  if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
-    try {
-      return JSON.parse(raw) as string;
-    } catch {
-      return raw.slice(1, -1);
-    }
-  }
-  if (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2) {
-    return raw.slice(1, -1);
-  }
-  return null;
-}
-
-function splitArrayItems(inner: string): string[] {
-  const items: string[] = [];
-  let current = "";
-  const state: QuoteState = {
-    inSingle: false,
-    inDouble: false,
-    escaped: false,
-  };
-  for (const ch of inner) {
-    if (stepQuoteState(state, ch)) {
-      current += ch;
-      continue;
-    }
-    if (ch === "," && !state.inSingle && !state.inDouble) {
-      if (current.trim()) items.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) items.push(current.trim());
-  return items;
-}
-
-function parseTomlValue(raw: string): unknown {
-  const trimmed = raw.trim();
-  const str = parseTomlString(trimmed);
-  if (str !== null) return str;
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    const inner = trimmed.slice(1, -1).trim();
-    if (!inner) return [];
-    return splitArrayItems(inner).map((item) => parseTomlValue(item));
-  }
-  return trimmed;
-}
-
-export function parseSimpleToml(text: string): TomlDoc {
-  const doc: TomlDoc = { "": {} };
-  let currentSection = "";
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = stripTomlComment(rawLine).trim();
-    if (!line) continue;
-    const sectionMatch = /^\[([^\]]+)\]$/.exec(line);
-    if (sectionMatch?.[1]) {
-      currentSection = sectionMatch[1].trim();
-      doc[currentSection] ??= {};
-      continue;
-    }
-    const eq = line.indexOf("=");
-    if (eq <= 0) continue;
-    const key = line.slice(0, eq).trim();
-    const val = line.slice(eq + 1).trim();
-    const section = (doc[currentSection] ??= {});
-    section[key] = parseTomlValue(val);
-  }
-  return doc;
 }
 
 function asString(value: unknown, fallback = ""): string {
@@ -209,18 +100,14 @@ export function parseListenAddress(listen: string): {
 } {
   const trimmed = listen.trim();
   const ipv6Match = /^\[([^\]]+)\]:(\d+)$/.exec(trimmed);
-  if (ipv6Match?.[1] && ipv6Match[2]) {
+  if (ipv6Match?.[1] && ipv6Match[2])
     return { host: ipv6Match[1], port: Number(ipv6Match[2]) };
-  }
   const idx = trimmed.lastIndexOf(":");
-  if (idx <= 0) {
-    throw new Error(`invalid listen address: ${listen}`);
-  }
+  if (idx <= 0) throw new Error(`invalid listen address: ${listen}`);
   const host = trimmed.slice(0, idx);
   const port = Number(trimmed.slice(idx + 1));
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error(`invalid listen port: ${listen}`);
-  }
   return { host, port };
 }
 
@@ -395,6 +282,7 @@ export function loadRelayConfig(
     stateDir,
     promptExport,
     authTokenEnv: asString(relaySec["auth_token_env"]),
+    authTokenFile: expandHomePath(asString(relaySec["auth_token_file"]), home),
     authTokenCommand: asStringArray(relaySec["auth_token_command"], []),
     tls: buildTlsConfig(getSection(relayDoc, "relay.tls"), home),
     spoolMaxBytes: asPositiveInt(
@@ -420,28 +308,37 @@ export function loadRelayConfig(
   };
 }
 
+function readAuthTokenFile(path: string): string {
+  if (!path || !existsSync(path)) return "";
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function runAuthTokenCommand(argv: string[]): string {
+  const [cmd, ...args] = argv;
+  if (!cmd) return "";
+  try {
+    return execFileSync(cmd, args, {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
 export function resolveAuthToken(
   config: RelayConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const directEnv = env["AGENT_INTROSPECTION_RELAY_AUTH_TOKEN"]?.trim();
-  if (directEnv) return directEnv;
-  if (config.authTokenEnv) {
-    const val = env[config.authTokenEnv]?.trim();
-    if (val) return val;
-  }
-  if (config.authTokenCommand.length > 0) {
-    const [cmd, ...args] = config.authTokenCommand;
-    if (!cmd) return "";
-    try {
-      return execFileSync(cmd, args, {
-        encoding: "utf8",
-        timeout: 2000,
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    } catch {
-      return "";
-    }
-  }
-  return "";
+  return (
+    env["AGENT_INTROSPECTION_RELAY_AUTH_TOKEN"]?.trim() ||
+    (config.authTokenEnv ? env[config.authTokenEnv]?.trim() : "") ||
+    readAuthTokenFile(config.authTokenFile) ||
+    runAuthTokenCommand(config.authTokenCommand)
+  );
 }

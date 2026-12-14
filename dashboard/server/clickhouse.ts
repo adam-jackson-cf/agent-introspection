@@ -1,8 +1,28 @@
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type { Row } from "../src/contracts";
 import { redactErrorText } from "./egress-redact";
+import {
+  allowRemoteClickHouse,
+  clickhouseUrl,
+  configPath,
+  credentialsFromEnv,
+  dashboardPort,
+  DEFAULT_PORT,
+  readConfigFile,
+  type Credentials,
+} from "./toml";
+
+export const DEFAULT_CLICKHOUSE_URL = "http://127.0.0.1:8123";
+
+export {
+  allowRemoteClickHouse,
+  clickhouseUrl,
+  configPath,
+  credentialsFromEnv,
+  dashboardPort,
+  DEFAULT_PORT,
+  readConfigFile,
+  type Credentials,
+};
 
 export type Query = (
   sql: string,
@@ -54,72 +74,38 @@ function createSemaphore(limit: number) {
   return { acquire, release };
 }
 
-export type Credentials = { user: string; password: string };
-
-export function credentialsFromEnv(
-  env: Record<string, string | undefined> = process.env,
-): Credentials | undefined {
-  const user = env["INTROSPECTION_CLICKHOUSE_USER"];
-  const password = env["INTROSPECTION_CLICKHOUSE_PASSWORD"];
-  if (!user && !password) return undefined;
-  return { user: user || "default", password: password ?? "" };
-}
-
-export const readConfigFile = (path: string): string | undefined =>
-  existsSync(path) ? readFileSync(path, "utf8") : undefined;
-
-export function configPath(env: Record<string, string | undefined>): string {
+function isLocalHostname(host: string): boolean {
   return (
-    env["AGENT_INTROSPECTION_CONFIG"] ||
-    join(env["HOME"] ?? homedir(), ".config/agent-introspection/config.toml")
-  );
-}
-
-function configuredUrl(text: string | undefined): unknown {
-  if (text === undefined) return undefined;
-  const config = Bun.TOML.parse(text) as ConfigDocument;
-  if (config.dashboard?.clickhouse_url !== undefined)
-    throw new Error(
-      "[dashboard] clickhouse_url is retired: move it to [signoz] clickhouse_url",
-    );
-  return config.signoz?.clickhouse_url;
-}
-
-export const DEFAULT_CLICKHOUSE_URL = "http://127.0.0.1:8123";
-
-export function assertLocalAddress(baseUrl: string): void {
-  let host: string;
-  try {
-    host = new URL(baseUrl).hostname.toLowerCase();
-  } catch {
-    throw new Error(`ClickHouse address is not a valid URL: ${baseUrl}`);
-  }
-  const local =
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".orb.local") ||
     host === "[::1]" ||
-    /^127(\.\d{1,3}){3}$/.test(host);
-  if (!local)
+    /^127(\.\d{1,3}){3}$/.test(host)
+  );
+}
+
+export function assertLocalAddress(
+  baseUrl: string,
+  allowRemote = allowRemoteClickHouse(),
+): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error(`ClickHouse address is not a valid URL: ${baseUrl}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `ClickHouse address must use http:// or https://: ${baseUrl}`,
+    );
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!allowRemote && !isLocalHostname(host)) {
     throw new Error(
       `ClickHouse address ${host} is not local (loopback, localhost, or *.orb.local)`,
     );
+  }
 }
-
-export function clickhouseUrl(
-  env: Record<string, string | undefined> = process.env,
-  readConfig: (path: string) => string | undefined = readConfigFile,
-): string {
-  if (env["INTROSPECTION_CLICKHOUSE_URL"])
-    return env["INTROSPECTION_CLICKHOUSE_URL"];
-  const url = configuredUrl(readConfig(configPath(env)));
-  return typeof url === "string" && url !== "" ? url : DEFAULT_CLICKHOUSE_URL;
-}
-
-type ConfigDocument = {
-  signoz?: { clickhouse_url?: unknown };
-  dashboard?: { clickhouse_url?: unknown };
-};
 
 const isTransientSocketReset = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false;
@@ -270,32 +256,4 @@ export async function batch(
   const failed = Object.values(errors)[0];
   if (failed !== undefined) throw new ClickHouseError(failed);
   return data;
-}
-
-export const DEFAULT_PORT = 4173;
-const MAX_PORT = 65_535;
-
-type PortDocument = { dashboard?: { port?: unknown } };
-
-export function dashboardPort(
-  env: Record<string, string | undefined> = process.env,
-  readConfig: (path: string) => string | undefined = readConfigFile,
-): number {
-  const path = configPath(env);
-  const text = readConfig(path);
-  const port =
-    text === undefined
-      ? undefined
-      : (Bun.TOML.parse(text) as PortDocument).dashboard?.["port"];
-  if (port === undefined) return DEFAULT_PORT;
-  if (
-    typeof port !== "number" ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > MAX_PORT
-  )
-    throw new Error(
-      `[dashboard] port in ${path} must be a TCP port from 1 to ${MAX_PORT}`,
-    );
-  return port;
 }

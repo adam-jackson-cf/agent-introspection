@@ -38,6 +38,11 @@ def add_setup_parser(commands: Any) -> None:
     )
     parser.add_argument("--otlp-endpoint", help="[signoz] otlp_endpoint (default 127.0.0.1:4318)")
     parser.add_argument(
+        "--allow-remote-clickhouse",
+        action="store_true",
+        help="set [signoz] allow_remote_clickhouse = true for enterprise or container ClickHouse",
+    )
+    parser.add_argument(
         "--harness",
         action="append",
         default=None,
@@ -57,6 +62,11 @@ def add_setup_parser(commands: Any) -> None:
     )
     parser.add_argument(
         "--backfill-days", type=int, default=setup_flow.DEFAULT_BACKFILL_DAYS, metavar="N"
+    )
+    parser.add_argument(
+        "--no-schedule",
+        action="store_true",
+        help="do not install the OS sync timer (ClickHouse views still refresh on schedule)",
     )
     parser.add_argument(
         "--no-dashboard", action="store_true", help="do not install the dashboard service"
@@ -79,10 +89,12 @@ def setup_command(args: argparse.Namespace) -> dict[str, Any]:
         clickhouse_user=args.clickhouse_user,
         clickhouse_password_command=args.clickhouse_password_command,
         otlp_endpoint=args.otlp_endpoint,
+        allow_remote_clickhouse=args.allow_remote_clickhouse,
         harnesses=tuple(args.harness) if args.harness else None,
         prompt_export=args.prompt_export,
         typesafe_key_command=args.typesafe_key_command,
         backfill_days=args.backfill_days,
+        install_schedule=not args.no_schedule,
         dashboard=not args.no_dashboard,
         dashboard_port=args.dashboard_port,
         repo=Path(args.repo),

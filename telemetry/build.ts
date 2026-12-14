@@ -56,7 +56,7 @@ const TARGETS: readonly BundleTarget[] = [
   },
   {
     name: "gateway.mjs",
-    entry: join(REPO_ROOT, "telemetry", "gateway", "server.ts"),
+    entry: join(REPO_ROOT, "telemetry", "gateway", "cli.ts"),
     sourceDirs: [
       join(REPO_ROOT, "telemetry", "protocol"),
       join(REPO_ROOT, "telemetry", "gateway"),

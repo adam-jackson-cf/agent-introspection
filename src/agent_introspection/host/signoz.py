@@ -125,11 +125,21 @@ def endpoint_open(url: str, access: DetectAccess = SYSTEM_DETECT) -> bool:
 
 def _docker_state(access: DetectAccess) -> tuple[dict[str, Any], list[Container]]:
     docker = access.locate("docker")
+    runtime = "docker"
+    if docker is None:
+        docker = access.locate("podman")
+        runtime = "podman"
     if docker is None:
         return {"cli": False, "context": None, "reachable": False}, []
-    context = (_docker_output(access, docker, "context", "show") or "").strip() or None
+    context = (
+        (_docker_output(access, docker, "context", "show") or "").strip() or None
+        if runtime == "docker"
+        else "podman"
+    )
     listing = _docker_output(access, docker, "ps", "--format", "{{json .}}")
-    state = {"cli": True, "context": context, "reachable": listing is not None}
+    state: dict[str, Any] = {"cli": True, "context": context, "reachable": listing is not None}
+    if runtime != "docker":
+        state["runtime"] = runtime
     return state, signoz_containers(listing or "")
 
 
@@ -138,8 +148,9 @@ def _docker_notes(docker: dict[str, Any]) -> list[str]:
         return ["Docker CLI not found: container checks were skipped."]
     if not docker["reachable"]:
         context = docker["context"] or "the current context"
+        cli_name = docker.get("runtime", "docker")
         return [
-            f"The Docker daemon ({context}) did not answer `docker ps`: "
+            f"The {cli_name.capitalize()} daemon ({context}) did not answer `{cli_name} ps`: "
             "container checks were skipped."
         ]
     return []

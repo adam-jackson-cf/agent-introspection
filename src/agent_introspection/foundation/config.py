@@ -37,6 +37,7 @@ class SigNozConfig:
     clickhouse_password_env: str | None = None
     clickhouse_password_command: tuple[str, ...] | None = None
     otlp_endpoint: str | None = None
+    allow_remote_clickhouse: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +97,7 @@ _SIGNOZ_KEYS = frozenset({
     "clickhouse_password_env",
     "clickhouse_password_command",
     "otlp_endpoint",
+    "allow_remote_clickhouse",
 })
 _RETIRED_KEYS = {
     "configuration": frozenset({
@@ -140,18 +142,18 @@ def _argv(value: object, *, field: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _http_url(value: object, *, field: str) -> str:
+def _http_url(value: object, *, field: str, allow_remote: bool = False) -> str:
     url = _non_empty_string(value, field=field).rstrip("/")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ConfigurationError(f"{field} must be an http:// or https:// URL")
     if parts.username is not None or parts.password is not None:
         raise ConfigurationError(f"{field} must not embed credentials; use clickhouse_user")
-    if not is_local_host(parts.hostname):
+    if not allow_remote and not is_local_host(parts.hostname):
         raise ConfigurationError(
             f"{field} must point at this machine (loopback, localhost, or a local "
-            "container name such as OrbStack's *.orb.local): "
-            "Agent Introspection runs only against a local SigNoz"
+            "container name such as OrbStack's *.orb.local), unless "
+            "signoz.allow_remote_clickhouse = true is set"
         )
     return url
 
@@ -238,9 +240,16 @@ def _signoz(signoz: dict[str, Any]) -> SigNozConfig:
         raise ConfigurationError(
             "signoz: set clickhouse_password_env or clickhouse_password_command, not both"
         )
+    allow_remote = signoz.get("allow_remote_clickhouse", False)
+    if not isinstance(allow_remote, bool):
+        raise ConfigurationError("signoz.allow_remote_clickhouse must be a boolean")
     return SigNozConfig(
         clickhouse_url=(
-            _http_url(signoz["clickhouse_url"], field="signoz.clickhouse_url")
+            _http_url(
+                signoz["clickhouse_url"],
+                field="signoz.clickhouse_url",
+                allow_remote=allow_remote,
+            )
             if "clickhouse_url" in signoz
             else defaults.clickhouse_url
         ),
@@ -253,12 +262,17 @@ def _signoz(signoz: dict[str, Any]) -> SigNozConfig:
         clickhouse_password_command=command,
         otlp_endpoint=(
             _collector_url(
-                _http_url(signoz["otlp_endpoint"], field="signoz.otlp_endpoint"),
+                _http_url(
+                    signoz["otlp_endpoint"],
+                    field="signoz.otlp_endpoint",
+                    allow_remote=allow_remote,
+                ),
                 field="signoz.otlp_endpoint",
             )
             if "otlp_endpoint" in signoz
             else None
         ),
+        allow_remote_clickhouse=allow_remote,
     )
 
 

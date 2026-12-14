@@ -30,3 +30,7 @@ Commands run inside the sandbox cannot touch this machine's launchd, systemd, Do
 - A real SigNoz: the stub holds only the columns the facts store reads and receives no real producer telemetry, so `doctor`'s `telemetry` checks warn.
 - A real launchd or systemd: the schedule never fires, and stand-ins check job quoting only as far as they mimic the real tools.
 - A live harness: hook delivery is exercised with one synthetic event.
+
+## Portable producer/gateway journey (no Docker required)
+
+`tests/journeys/test_producer_node_only_journey.py` (T2 `boundary`) tests the Node-only enterprise producer flow without Docker or Python on `PATH`: starts `gateway.mjs` with Bearer auth, installs `relay.mjs` from a single file into a clean `HOME`, starts the loopback scrubber proxy, runs `relay.mjs doctor`, delivers scrubbed hook and native OTLP payloads with secret canaries through the gateway, verifies zero canary leakage, and runs `relay.mjs uninstall`.
