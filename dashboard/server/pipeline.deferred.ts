@@ -356,7 +356,7 @@ beforeAll(async () => {
   ]
     .map(
       ([session, task, start, end, bucket, input, output]) =>
-        `('codex_exec', '${session}', '${task}', toDateTime64('${start}', 9, 'UTC'), toDateTime64('${end}', 9, 'UTC'), '${bucket}', 'code_repo', 'm', 60.0, 0.0, 0.0, ${input}, ${output}, 0, 1, 0)`,
+        `('codex_exec', '${session}', '${task}', toDateTime64('${start}', 9, 'UTC'), toDateTime64('${end}', 9, 'UTC'), '${bucket}', 'code_repo', 'm', 60.0, 0.0, 0.0, ${input}, ${output}, 0, 1, 0, 0)`,
     )
     .join(", ");
   const usage = [
@@ -383,7 +383,7 @@ beforeAll(async () => {
   for (const sql of [
     `CREATE DATABASE ${DB}`,
     `CREATE TABLE ${DB}.harnesses ENGINE = Memory AS SELECT 'codex_exec' AS harness, toUInt8(1) AS enabled`,
-    `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64), input_tokens UInt64, output_tokens Nullable(Float64), cached_input UInt64, is_clean_interactive UInt8, is_subagent UInt8', ${diagnostics})`,
+    `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = ReplacingMergeTree ORDER BY (harness, start_ts) AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64), input_tokens UInt64, output_tokens Nullable(Float64), cached_input UInt64, is_clean_interactive UInt8, is_subagent UInt8, cache_cliff UInt8', ${diagnostics})`,
     `CREATE TABLE ${DB}.usage_events_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, model String, ts DateTime64(9, \\'UTC\\'), input_tokens UInt64, cached_input UInt64, cache_creation_input Nullable(UInt64), output_tokens UInt64', ${usage})`,
     `CREATE TABLE ${DB}.codex_spawn_sessions ENGINE = Memory AS SELECT * FROM values('harness String, child_session_id String, parent_session_id String, spawn_ts DateTime64(9, \\'UTC\\')', ${spawnedFromAlphaTask})`,
   ])
@@ -450,42 +450,26 @@ describe("cost tail coverage against a ClickHouse server", () => {
 
 describe("SANITIZATION_BY_HARNESS against a ClickHouse server", () => {
   test("executes without ClickHouse alias shadowing and aggregates violations and clean_rate per harness", async () => {
-    const emptySpans = `(
-      SELECT
-        toDateTime64('2026-12-01 10:00:00.000', 9, 'UTC') AS ts,
-        'claude-code' AS harness,
-        CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string,
-        'ok' AS status_message
-      UNION ALL
-      SELECT
-        toDateTime64('2026-12-01 10:05:00.000', 9, 'UTC'),
-        'claude-code',
-        CAST(map('prompt', 'secret'), 'Map(LowCardinality(String), String)'),
-        'ok'
-    )`;
-    const emptyLogs = `(
-      SELECT
-        toDateTime64('2026-12-01 10:01:00.000', 9, 'UTC') AS ts,
-        'oh-my-pi' AS harness,
-        CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string,
-        'ok' AS body
-    )`;
-    const emptyHooks = `(
-      SELECT
-        toDateTime64('2026-12-01 10:02:00.000', 9, 'UTC') AS occurred_at,
-        'omp' AS producer,
-        'sess-1' AS session_id,
-        'ok' AS event_name,
-        '' AS error_code,
-        '' AS command_head,
-        '' AS command_sub,
-        '' AS file_ext,
-        '' AS detail
-    )`;
+    const tLoaded = "toDateTime64('2026-12-01 10:10:00.000', 3, 'UTC')";
+    for (const ddl of [
+      `CREATE TABLE ${DB}.spans ENGINE = ReplacingMergeTree(loaded_at) ORDER BY (harness, ts) AS
+        SELECT toDateTime64('2026-12-01 10:00:00.000', 9, 'UTC') AS ts, 'claude-code' AS harness, 'ok' AS name,
+          CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string, 'ok' AS status_message, ${tLoaded} AS loaded_at
+        UNION ALL
+        SELECT toDateTime64('2026-12-01 10:05:00.000', 9, 'UTC'), 'claude-code', 'ok',
+          CAST(map('prompt', 'secret'), 'Map(LowCardinality(String), String)'), 'ok', ${tLoaded}`,
+      `CREATE TABLE ${DB}.logs ENGINE = ReplacingMergeTree(loaded_at) ORDER BY (harness, ts) AS
+        SELECT toDateTime64('2026-12-01 10:01:00.000', 9, 'UTC') AS ts, 'oh-my-pi' AS harness,
+          CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string, ${tLoaded} AS loaded_at`,
+      `CREATE TABLE ${DB}.hook_events ENGINE = ReplacingMergeTree(loaded_at) ORDER BY (session_id, occurred_at) AS
+        SELECT toDateTime64('2026-12-01 10:02:00.000', 6, 'UTC') AS occurred_at, 'omp' AS producer, 'sess-1' AS session_id,
+          CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string, ${tLoaded} AS loaded_at`,
+      `CREATE TABLE ${DB}.canonical_events (ts DateTime64(9, 'UTC'), harness String, workdir String, payload_json String, loaded_at DateTime64(3, 'UTC'))
+        ENGINE = ReplacingMergeTree(loaded_at) ORDER BY (harness, ts)`,
+    ])
+      await clickhouse(ddl);
     const sql =
-      SANITIZATION_BY_HARNESS.replaceAll("introspection.spans", emptySpans)
-        .replaceAll("introspection.logs", emptyLogs)
-        .replaceAll("introspection.hook_events", emptyHooks) +
+      SANITIZATION_BY_HARNESS.replaceAll("introspection.", `${DB}.`) +
       " FORMAT JSONEachRow";
     const out = await clickhouse(sql, {
       start: "2026-12-01 09:00:00.000",
@@ -496,26 +480,38 @@ describe("SANITIZATION_BY_HARNESS against a ClickHouse server", () => {
       .trim()
       .split("\n")
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as Row);
+      .map((line) => {
+        const r = JSON.parse(line) as Row;
+        return {
+          harness: r["harness"],
+          rows: Number(r["rows"]),
+          clean_rows: Number(r["clean_rows"]),
+          forbidden_keys: Number(r["forbidden_keys"]),
+          status_over_limit: Number(r["status_over_limit"]),
+          home_paths: Number(r["home_paths"]),
+          violations: Number(r["violations"]),
+          clean_rate: Number(r["clean_rate"]),
+        };
+      });
     expect(rows).toEqual([
       {
         harness: "claude-code",
-        rows: "2",
-        clean_rows: "1",
-        forbidden_keys: "1",
-        status_over_limit: "0",
-        home_paths: "0",
-        violations: "1",
+        rows: 2,
+        clean_rows: 1,
+        forbidden_keys: 1,
+        status_over_limit: 0,
+        home_paths: 0,
+        violations: 1,
         clean_rate: 50,
       },
       {
         harness: "oh-my-pi",
-        rows: "2",
-        clean_rows: "2",
-        forbidden_keys: "0",
-        status_over_limit: "0",
-        home_paths: "0",
-        violations: "0",
+        rows: 2,
+        clean_rows: 2,
+        forbidden_keys: 0,
+        status_over_limit: 0,
+        home_paths: 0,
+        violations: 0,
         clean_rate: 100,
       },
     ]);
