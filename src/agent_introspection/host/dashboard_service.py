@@ -335,7 +335,7 @@ def check(
     return schedule.platform_scheduler(host), directory, bun
 
 
-def install(  # noqa: PLR0913
+def install(  # ruff: ignore[too-many-parameters]
     config: AppConfig,
     repo: Path,
     config_path: Path | None = None,

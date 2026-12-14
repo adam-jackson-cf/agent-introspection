@@ -1600,6 +1600,17 @@ describe("Friction view", () => {
   });
 });
 
+function renderCostTail(tail: Row): string {
+  return renderToStaticMarkup(
+    <ViewContext.Provider value={viewContext}>
+      <Cost
+        data={{ tail_summary: [tail], tail_sessions: [] }}
+        initialTab="tail"
+      />
+    </ViewContext.Provider>,
+  );
+}
+
 describe("Cost view", () => {
   test("renders 4-up highlight strip, daily shares/volume, bucket/class/tier breakdowns, and tail sessions with server token thresholds", () => {
     const costData = {
@@ -1772,16 +1783,7 @@ describe("Cost view", () => {
   });
 
   test("discloses tail coverage and server threshold copy when range precedes or crosses the snapshot horizon", () => {
-    const renderTail = (tail: Row) =>
-      renderToStaticMarkup(
-        <ViewContext.Provider value={viewContext}>
-          <Cost
-            data={{ tail_summary: [tail], tail_sessions: [] }}
-            initialTab="tail"
-          />
-        </ViewContext.Provider>,
-      );
-    const unavailable = renderTail({
+    const unavailable = renderCostTail({
       sessions: 0,
       tail_sessions: 0,
       token_threshold: 5_000_000,
@@ -1796,7 +1798,7 @@ describe("Cost view", () => {
     expect(unavailable).toContain("At least 5M tokens or 30 min duration");
     expect(unavailable).not.toContain("No long-tail sessions");
 
-    const partial = renderTail({
+    const partial = renderCostTail({
       sessions: 3,
       tail_sessions: 0,
       token_threshold: 2_500_000,

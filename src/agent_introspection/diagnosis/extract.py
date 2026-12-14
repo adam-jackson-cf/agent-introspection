@@ -456,7 +456,7 @@ def _fault_linkage_block(
     return block
 
 
-def extract(  # noqa: PLR0913, PLR0914
+def extract(  # ruff: ignore[too-many-parameters, too-many-locals]
     repo: Path,
     *,
     bucket: str = "",

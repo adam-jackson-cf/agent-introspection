@@ -36,11 +36,7 @@ import {
 } from "./model";
 
 type MatrixCheckId =
-  | "coverage"
-  | "parity"
-  | "freshness"
-  | "host_parity"
-  | "hook_otel";
+  "coverage" | "parity" | "freshness" | "host_parity" | "hook_otel";
 
 type MatrixMarkKind = "good" | "warning" | "critical" | "no-events" | "na";
 type MatrixSelection = { check: MatrixCheckId; harness: Harness } | null;

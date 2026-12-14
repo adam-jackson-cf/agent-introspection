@@ -19,12 +19,7 @@ import "./styles.css";
 type CrosshairLens = "execution" | "context";
 
 type PillarId =
-  | "verification"
-  | "instruction"
-  | "tools"
-  | "context"
-  | "friction"
-  | "cost";
+  "verification" | "instruction" | "tools" | "context" | "friction" | "cost";
 
 type PillarDef = {
   id: PillarId;

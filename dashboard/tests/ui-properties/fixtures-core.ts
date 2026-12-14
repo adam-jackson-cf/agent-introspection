@@ -160,8 +160,7 @@ export function buildFixtureRegistry(): Registry {
       unit,
       formula: `sum(${signal.replace(".", "_")}) / nullIf(count(), 0)`,
       scope: (view === "pipeline" ? "system" : "harness") as
-        | "system"
-        | "harness",
+        "system" | "harness",
     }),
   );
   const routes = SYNTH_HARNESSES.map((harness) => ({

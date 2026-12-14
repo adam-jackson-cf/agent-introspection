@@ -35,9 +35,7 @@ import {
 } from "./model";
 
 type HandoffDimension =
-  | "handoff_intent"
-  | "prompt_specificity"
-  | "rework_severity";
+  "handoff_intent" | "prompt_specificity" | "rework_severity";
 type DimSortKey = "label" | "sharePct" | "tasks" | "correctedRate";
 type TaskSortKey =
   | "session"

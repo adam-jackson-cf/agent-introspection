@@ -494,7 +494,7 @@ def _pending_query(
     )
 
 
-def _row(  # noqa: PLR0913
+def _row(  # ruff: ignore[too-many-parameters]
     prompt: dict[str, Any],
     key: str,
     post: Poster,
@@ -536,7 +536,7 @@ def _row(  # noqa: PLR0913
     return base | {"status": "labelled", "reason": ""} | labels
 
 
-def run(  # noqa: PLR0913
+def run(  # ruff: ignore[too-many-parameters]
     run_sql: facts.SqlRunner,
     *,
     days: int = 2,

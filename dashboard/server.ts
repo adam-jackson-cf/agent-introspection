@@ -925,8 +925,7 @@ const LIVE_SESSION_WHERE =
   /(FROM introspection\.(?:usage_events|tool_calls|model_calls|user_signals|safety_events)\s+WHERE\s+)(harness = \{harness:String\})/g;
 
 type SessionBounds =
-  | { found: false }
-  | { found: true; minTs: string; maxTs: string };
+  { found: false } | { found: true; minTs: string; maxTs: string };
 
 async function sessionBounds(
   query: Query,

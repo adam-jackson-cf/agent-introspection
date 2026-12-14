@@ -1373,9 +1373,8 @@ def _analyze_brace_body(
                     control_depth += 1
                     metrics.max_nesting = max(metrics.max_nesting, control_depth)
                     pending_control = False
-            elif ch == "}":
-                if stack and stack.pop():
-                    control_depth = max(0, control_depth - 1)
+            elif ch == "}" and stack and stack.pop():
+                control_depth = max(0, control_depth - 1)
     return metrics
 
 

@@ -3886,7 +3886,7 @@ def test_extract_canonicalizes_date_only_bounds_identically_for_git_and_telemetr
     captured_ae18: dict[str, str | None] = {}
     captured_sql: list[str] = []
 
-    def fake_git(  # noqa: PLR0913
+    def fake_git(  # ruff: ignore[too-many-parameters]
         repo_path: Path,
         project_bucket: str,
         *,

@@ -27,11 +27,7 @@ import {
 import { SortHeader, SortTh } from "./sort";
 
 type CatSortKey =
-  | "label"
-  | "shareRate"
-  | "failures"
-  | "tasks"
-  | "harnessesCount";
+  "label" | "shareRate" | "failures" | "tasks" | "harnessesCount";
 type HarnessSortKey =
   | "label"
   | "failureRate"

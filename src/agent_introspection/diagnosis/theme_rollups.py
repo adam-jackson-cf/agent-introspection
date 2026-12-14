@@ -943,7 +943,7 @@ def _unavailable_portfolio_th13_entry(
     }
 
 
-def compute_portfolio_theme_health(  # noqa: PLR0913
+def compute_portfolio_theme_health(  # ruff: ignore[too-many-parameters]
     rollup_rows: Sequence[Mapping[str, Any]],
     *,
     safety_daily_rows: Sequence[Mapping[str, Any]] = (),

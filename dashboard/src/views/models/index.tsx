@@ -280,7 +280,7 @@ export function Models({
   const expectedDays = expectedDaysInRange(filters);
   const bucketFiltered = Boolean(
     filters.project_bucket ||
-      (filters.bucket_class && filters.bucket_class !== "all"),
+    (filters.bucket_class && filters.bucket_class !== "all"),
   );
   const totalRootTasks = num(kpi["tasks"]);
   const rollupDelegations = num(kpi["delegations"]);

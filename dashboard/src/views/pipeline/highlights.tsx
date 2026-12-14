@@ -50,12 +50,7 @@ export function StatusBadge({
 }
 
 export type HighlightDotTone =
-  | "ok"
-  | "warn"
-  | "bad"
-  | "context"
-  | "models"
-  | "neutral";
+  "ok" | "warn" | "bad" | "context" | "models" | "neutral";
 
 export function HighlightTag({
   dot,

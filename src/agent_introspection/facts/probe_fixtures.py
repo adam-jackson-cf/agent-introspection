@@ -112,14 +112,14 @@ def _run_unittest_file(workspace: Path, test_relpath: str) -> tuple[bool, str]:
 
     try:
         return _with_workspace(workspace, _execute)
-    except Exception as exc:  # noqa: BLE001 — workspace code under test may raise any error
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] — workspace code under test may raise any error
         return False, f"{test_relpath} import/run error: {type(exc).__name__}: {exc}"
 
 
 def _run_oracle(workspace: Path, check: Callable[[], bool]) -> tuple[bool, str]:
     try:
         ok = _with_workspace(workspace, check)
-    except Exception as exc:  # noqa: BLE001 — workspace code under test may raise any error
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] — workspace code under test may raise any error
         return False, f"oracle error: {type(exc).__name__}: {exc}"
     return ok, "" if ok else "oracle assertion failed"
 

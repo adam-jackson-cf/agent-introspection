@@ -699,7 +699,7 @@ def _collect_summary_sections(
     }
 
 
-def summary(  # noqa: PLR0913
+def summary(  # ruff: ignore[too-many-parameters]
     run: facts.SqlRunner,
     *,
     days: int = 30,

@@ -23,10 +23,7 @@ export function humanExposureTier(raw: unknown): string {
 }
 
 export type SafetyFamily =
-  | "secret_exposure"
-  | "pii_exposure"
-  | "tool_refusal"
-  | "sensitive_access";
+  "secret_exposure" | "pii_exposure" | "tool_refusal" | "sensitive_access";
 
 export const FAMILY_LABELS: Record<SafetyFamily, string> = {
   secret_exposure: "Secret exposure",

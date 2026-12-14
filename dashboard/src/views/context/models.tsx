@@ -34,11 +34,7 @@ type ModelSortKey =
   | "rereads";
 type MixMode = "harness" | "model";
 type MixSortKey =
-  | "label"
-  | "sharePct"
-  | "uncachedTokens"
-  | "cacheWrites"
-  | "hitRate";
+  "label" | "sharePct" | "uncachedTokens" | "cacheWrites" | "hitRate";
 type SortDir = "asc" | "desc";
 
 const MODELS_GUIDE = (

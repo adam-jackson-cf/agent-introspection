@@ -545,7 +545,7 @@ def _resolve_trend_state(
     return base_state
 
 
-def classify_trend(  # noqa: PLR0913
+def classify_trend(  # ruff: ignore[too-many-parameters]
     daily_points: Sequence[Mapping[str, Any]],
     *,
     metric_kind: str = "rate",

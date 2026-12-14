@@ -470,7 +470,7 @@ def test_all_three_w3_jev_actions_extracted_and_wired_with_p5_safety(tmp_path: P
         encoding="utf-8",
     )
 
-    def fake_git(  # noqa: PLR0913
+    def fake_git(  # ruff: ignore[too-many-parameters]
         repo_path: Path,
         project_bucket: str,
         *,

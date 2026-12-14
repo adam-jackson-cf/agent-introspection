@@ -294,7 +294,7 @@ def test_edge_multiprocess_parallel_sessions_end_to_end_with_ingest_bundle(
             self.end_headers()
             self.wfile.write(b'{"partialSuccess":{}}')
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: object) -> None:  # ruff: ignore[builtin-parameter-shadowing]
             return
 
     collector = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CollectorHandler)

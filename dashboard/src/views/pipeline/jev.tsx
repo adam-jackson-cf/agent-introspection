@@ -281,12 +281,7 @@ function JevCoverageStrip({ jev }: { jev: Row }) {
 }
 
 type JevSortKey =
-  | "judgment"
-  | "primitive"
-  | "fired_rate"
-  | "populated_rate"
-  | "cases"
-  | "mean";
+  "judgment" | "primitive" | "fired_rate" | "populated_rate" | "cases" | "mean";
 
 function compareNullableNum(
   a: number | null,
