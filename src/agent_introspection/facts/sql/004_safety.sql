@@ -573,7 +573,7 @@ WITH
                 'unattributed'
             )) AS bucket_class
         FROM all_safety AS e
-        LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.session_id
+        LEFT JOIN introspection.session_buckets_cache AS sb ON sb.session_id = e.session_id
     )
 SELECT
     ts,

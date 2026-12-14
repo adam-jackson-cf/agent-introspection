@@ -66,12 +66,13 @@ describe("refreshers feeding a view", () => {
     );
   });
 
-  test("windows past the snapshot horizon depend on the minute and rollup loaders only", () => {
+  test("windows past the snapshot horizon depend on the minute, session bucket, and rollup loaders", () => {
     expect(refreshersFor(VIEW_QUERIES.models, false)).toEqual([
       "load_spans",
       "sweep_spans",
       "load_logs",
       "sweep_logs",
+      "refresh_session_buckets",
       "refresh_daily_anchor_rollups_today",
       "refresh_daily_anchor_rollups_history",
     ]);

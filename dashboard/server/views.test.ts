@@ -39,15 +39,16 @@ describe("Facts v2 9-view queries", () => {
     for (const [view, queries] of Object.entries(VIEW_QUERIES)) {
       for (const [key, sql] of Object.entries(queries)) {
         if (view === "tools" && key === "mcp_connections") {
-          expect(sql).toContain("FROM introspection.logs FINAL");
+          expect(sql).toContain("FROM introspection.logs AS raw_l");
           expect(sql).toContain("event_name = 'mcp_server_connection'");
+          expect(sql).toContain("FROM introspection.session_buckets_cache");
         } else if (
           view === "instruction" &&
           (key === "loads_by_kind" || key === "top_targets")
         ) {
           expect(sql).toContain("FROM introspection.task_diagnostics_snapshot");
-          expect(sql).toContain("FROM introspection.logs FINAL");
-          expect(sql).toContain("FROM introspection.spans FINAL");
+          expect(sql).toContain("FROM introspection.logs AS raw_l");
+          expect(sql).toContain("FROM introspection.spans AS raw_s");
         } else {
           expect(sql).not.toMatch(/introspection\.(spans|logs)\b/);
         }

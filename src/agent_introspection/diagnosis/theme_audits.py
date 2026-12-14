@@ -112,7 +112,7 @@ WITH
             hr.harness AS harness,
             hr.session_id AS session_id
         FROM {spec.database}.hook_rows AS hr
-        LEFT JOIN {spec.database}.session_buckets AS sb
+        LEFT JOIN {spec.database}.session_buckets_cache AS sb
             ON sb.session_id = hr.session_id
         WHERE {hook_where}
     ),

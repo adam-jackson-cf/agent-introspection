@@ -148,6 +148,7 @@ def test_install_refreshes_loaders_then_histories_then_recents_one_at_a_time() -
     composite = [s for s in facts.SNAPSHOTS if len(s.upstream_views()) > 1]
     names = [
         *(loader.name for loader in facts.LOADERS if loader.schedule == facts.MINUTE_SCHEDULE),
+        facts.SESSION_BUCKETS_REFRESHER,
         *(facts.snapshot_refreshers(s)[0] for s in primary),
         *(facts.snapshot_refreshers(s)[1] for s in primary),
         *(facts.snapshot_refreshers(s)[0] for s in composite),

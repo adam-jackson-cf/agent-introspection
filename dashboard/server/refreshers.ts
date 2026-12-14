@@ -15,6 +15,10 @@ const LOADERS = ["load_spans", "sweep_spans", "load_logs", "sweep_logs"];
 const RECORD_LOADERS: Array<[RegExp, string[]]> = [
   [/introspection\.hook_rows\b/, ["load_hook_events", "sweep_hook_events"]],
   [
+    /introspection\.(?:session_buckets_cache|hook_executions|delegation_events|delegation_topology|instruction_loads)\b/,
+    ["refresh_session_buckets"],
+  ],
+  [
     /introspection\.daily_anchor_rollups\b/,
     [
       "refresh_daily_anchor_rollups_today",

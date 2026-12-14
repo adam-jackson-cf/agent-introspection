@@ -183,7 +183,7 @@ def test_verify_builds_only_a_scratch_store_that_never_refreshes() -> None:
     database = scratch.group(1)
     assert not [s for s in statements if re.search(r"\bintrospection[.;]", s)]
     assert len(refreshers) == (
-        len(facts.LOADERS) + 2 * len(facts.SNAPSHOTS) + len(facts.ROLLUP_REFRESHERS)
+        len(facts.LOADERS) + 1 + 2 * len(facts.SNAPSHOTS) + len(facts.ROLLUP_REFRESHERS)
     )
     for refresher in refreshers:
         assert "REFRESH EVERY 1 YEAR" in refresher
@@ -742,6 +742,11 @@ def test_pipeline_raw_views_use_sql_security_definer_and_return_aggregates_only(
     assert "AS hooks_sent" in spool
     assert "AS hooks_received" in spool
     assert "AS hooks_loaded" in spool
+
+    sanit = stmts["pipeline_raw_sanitization"]
+    assert "has(JSONExtractKeys(body, 'attrs'), 'prompt_text')" in sanit
+    assert "JSONExtractString(body, 'event_type') = 'turn'" in sanit
+    assert "JSONExtractString(body, 'phase') = 'start'" in sanit
 
 
 def test_compare_rebuilds_sources_first_and_fails_on_any_mismatch() -> None:
@@ -1432,7 +1437,7 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
     assert "toLowCardinality(host)" in _view_sql("003_views.sql", "user_signals")
     assert "anyIf(host, host != '') AS hc_host" in _view_sql("003_views.sql", "hook_tool_calls")
 
-    instr = _view_sql("003_views.sql", "instruction_loads")
+    instr = _view_sql("004_derived.sql", "instruction_loads")
     for col in (
         "harness",
         "session_id",
@@ -1457,7 +1462,7 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
     ):
         assert token in instr
 
-    hooks_v = _view_sql("003_views.sql", "hook_executions")
+    hooks_v = _view_sql("004_derived.sql", "hook_executions")
     for col in (
         "harness",
         "session_id",
@@ -1503,7 +1508,7 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
     assert "omp_steer_hooks" in signals
     assert "WHERE producer = 'omp' AND event_type = 'steer'" in signals
 
-    deleg = _view_sql("003_views.sql", "delegation_topology")
+    deleg = _view_sql("004_derived.sql", "delegation_topology")
     for col in (
         "harness",
         "session_id",
@@ -1520,7 +1525,7 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
     assert "event_type = 'subagent_start'" in deleg
     assert "FROM claude_hook_del_agg" in deleg
 
-    deleg_events = _view_sql("003_views.sql", "delegation_events")
+    deleg_events = _view_sql("004_derived.sql", "delegation_events")
     for col in (
         "harness",
         "root_session_id",
@@ -1533,8 +1538,9 @@ def test_host_name_and_v2_helper_views_in_003_views() -> None:
         assert f"AS {col}" in deleg_events
     assert "introspection.codex_spawn_sessions" in deleg_events
     assert "event_type = 'subagent_start'" in deleg_events
-    assert "LEFT JOIN introspection.session_buckets AS sb ON sb.session_id = e.root_session_id" in (
-        deleg_events
+    assert (
+        "LEFT JOIN introspection.session_buckets_cache AS sb ON sb.session_id = e.root_session_id"
+        in (deleg_events)
     )
 
     table_ddl = facts.install_statements()[0]
@@ -3012,6 +3018,7 @@ def test_clickhouse_safety_events_exposure_tier_and_valid_match_snippets() -> No
         )
         run(f"INSERT INTO {db}.spans {span_select}")
         run(f"INSERT INTO {db}.logs {log_select}")
+        run(f"INSERT INTO {db}.session_buckets_cache SELECT * FROM {db}.session_buckets")
         run(f"INSERT INTO {db}.tool_calls_history SELECT * FROM {db}.tool_calls")
         run(f"INSERT INTO {db}.tool_calls_recent SELECT * FROM {db}.tool_calls")
 

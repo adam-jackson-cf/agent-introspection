@@ -146,11 +146,31 @@ _REFRESH_SCHEDULE = re.compile(
 )
 REFRESH_WAIT_BUDGET_SECONDS = 30 * 60
 REFRESH_RETRY_PAUSE_SECONDS = 20
+SESSION_BUCKETS_REFRESHER = "refresh_session_buckets"
+
+
+def session_buckets_cache_statements() -> list[str]:
+    waits = ", ".join(
+        f"{DATABASE}.{loader.name}" for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE
+    )
+    return [
+        f"DROP VIEW IF EXISTS {DATABASE}.{SESSION_BUCKETS_REFRESHER}",
+        f"DROP TABLE IF EXISTS {DATABASE}.session_buckets_cache",
+        f"CREATE TABLE {DATABASE}.session_buckets_cache ENGINE = MergeTree ORDER BY session_id "
+        f"EMPTY AS SELECT * FROM {DATABASE}.session_buckets",
+        f"CREATE MATERIALIZED VIEW {DATABASE}.{SESSION_BUCKETS_REFRESHER}\n"
+        f"REFRESH EVERY {RECENT_PERIOD_MINUTES} MINUTE OFFSET 0 MINUTE DEPENDS ON {waits}\n"
+        f"SETTINGS {RECENT_RETRY_SETTINGS}\n"
+        f"TO {DATABASE}.session_buckets_cache EMPTY\n"
+        f"AS SELECT * FROM {DATABASE}.session_buckets\n"
+        f"SETTINGS {REFRESH_SETTINGS}",
+    ]
 
 
 def install_statements(enabled: Sequence[str] | None = None) -> list[str]:
     registry = load_registry()
     harnesses = enabled_harnesses(registry, enabled)
+    primary_views, *dependent_views = VIEW_FILES
     return [
         _sql("001_tables.sql"),
         *(
@@ -162,10 +182,17 @@ def install_statements(enabled: Sequence[str] | None = None) -> list[str]:
             for snapshot in reversed(SNAPSHOTS)
             for name in (*snapshot_refreshers(snapshot), f"refresh_{snapshot.view}")
         ),
+        f"DROP VIEW IF EXISTS {DATABASE}.{SESSION_BUCKETS_REFRESHER}",
         *(f"DROP VIEW IF EXISTS {DATABASE}.{loader.name}" for loader in LOADERS),
         *RETIRED_OBJECTS,
         *(loader_ddl(loader) for loader in LOADERS),
-        *(statement for views_file in VIEW_FILES for statement in view_file_statements(views_file)),
+        *view_file_statements(primary_views),
+        *session_buckets_cache_statements(),
+        *(
+            statement
+            for views_file in dependent_views
+            for statement in view_file_statements(views_file)
+        ),
         *rollup_statements(),
         *route_check_statements(registry),
         _sql("002_registry.sql"),
@@ -279,9 +306,9 @@ def _snapshot_plan_deps(
 
 
 def refresh_plan() -> list[tuple[str, tuple[str, ...]]]:
-    plan: list[tuple[str, tuple[str, ...]]] = [
-        (loader.name, ()) for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE
-    ]
+    minute_loaders = tuple(loader.name for loader in LOADERS if loader.schedule == MINUTE_SCHEDULE)
+    plan: list[tuple[str, tuple[str, ...]]] = [(name, ()) for name in minute_loaders]
+    plan.append((SESSION_BUCKETS_REFRESHER, minute_loaders))
     by_view = {snapshot.view: snapshot for snapshot in SNAPSHOTS}
     # Primary snapshots run per-part; composite snapshots reading multiple *_snapshot views
     # (task_diagnostics) wait for both parts of all upstreams.
@@ -305,6 +332,7 @@ def refresh_plan() -> list[tuple[str, tuple[str, ...]]]:
 def refresh_known_names() -> list[str]:
     return [
         *(loader.name for loader in LOADERS),
+        SESSION_BUCKETS_REFRESHER,
         *(name for snapshot in SNAPSHOTS for name in snapshot_refreshers(snapshot)),
         *(refresher.name for refresher in ROLLUP_REFRESHERS),
     ]

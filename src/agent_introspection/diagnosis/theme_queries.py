@@ -852,7 +852,7 @@ SELECT
     sum(sj.cost_usd) AS cost_usd,
     sum(sj.non_noop_fired) AS fire_count
 FROM {spec.database}.sidecar_judges AS sj
-LEFT JOIN {spec.database}.session_buckets AS sb
+LEFT JOIN {spec.database}.session_buckets_cache AS sb
     ON sb.session_id = sj.session_id
 WHERE {where}
 GROUP BY project_bucket, judge_name
