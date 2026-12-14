@@ -52,6 +52,90 @@ def _insert_json_rows(run: facts.SqlRunner, table: str, rows: list[dict[str, Any
     run(f"INSERT INTO introspection.{table} FORMAT JSONEachRow\n{payload}")
 
 
+def _assert_orphan_task_outcomes(run: facts.SqlRunner, ts_now: str) -> None:
+    _insert_json_rows(
+        run,
+        "logs",
+        [
+            {
+                "harness": "codex_exec",
+                "ts": ts_now,
+                "log_id": "orphan-cx-log-1",
+                "trace_id": "",
+                "event_name": "codex.sse_event",
+                "attrs_string": {
+                    "event.kind": "response.completed",
+                    "conversation.id": "sess-orphan-cx",
+                    "model": "gpt-5.4",
+                    "model_reasoning_effort": "high",
+                },
+                "attrs_number": {"output_token_count": 320, "reasoning_token_count": 40},
+            },
+            {
+                "harness": "codex_exec",
+                "ts": ts_now,
+                "log_id": "child-cx-spawn-1",
+                "trace_id": "",
+                "event_name": "codex.agent_communication",
+                "attrs_string": {
+                    "kind": "spawn",
+                    "sender_thread_id": "sess-parent-cx",
+                    "receiver_thread_id": "sess-spawned-child-cx",
+                },
+            },
+            {
+                "harness": "codex_exec",
+                "ts": ts_now,
+                "log_id": "child-cx-sse-1",
+                "trace_id": "",
+                "event_name": "codex.sse_event",
+                "attrs_string": {
+                    "event.kind": "response.completed",
+                    "conversation.id": "sess-spawned-child-cx",
+                    "model": "gpt-5.4",
+                },
+                "attrs_number": {"output_token_count": 100},
+            },
+        ],
+    )
+    _insert_json_rows(
+        run,
+        "spans",
+        [
+            {
+                "harness": "oh-my-pi",
+                "ts": ts_now,
+                "trace_id": "trace-orphan-omp",
+                "span_id": "chat-orphan-omp-1",
+                "parent_span_id": "missing-root-omp-1",
+                "name": "chat claude-haiku-5-5",
+                "duration_ns": 2_500_000_000,
+                "attrs_string": {
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.conversation.id": "sess-orphan-omp",
+                    "gen_ai.provider.name": "anthropic",
+                    "gen_ai.request.model": "claude-haiku-5-5",
+                },
+                "attrs_number": {"gen_ai.usage.output_tokens": 250},
+            }
+        ],
+    )
+    query = (
+        "SELECT harness, session_id, task_id, interrupted, model_steps "
+        "FROM introspection.task_outcomes "
+        "WHERE session_id IN ("
+        "'sess-orphan-cx', 'sess-spawned-child-cx', 'sess-orphan-omp'"
+        ") ORDER BY session_id FORMAT JSONEachRow"
+    )
+    orphan_rows = [json.loads(line) for line in run(query).splitlines() if line.strip()]
+    assert len(orphan_rows) == 2, orphan_rows
+    by_sess = {r["session_id"]: r for r in orphan_rows}
+    assert by_sess["sess-orphan-cx"]["task_id"] == "orphan:sess-orphan-cx"
+    assert by_sess["sess-orphan-omp"]["task_id"] == "missing-root-omp-1"
+    assert by_sess["sess-orphan-omp"]["interrupted"] == 1
+    assert "sess-spawned-child-cx" not in by_sess
+
+
 def test_cli_summary_themes_and_session_reconcile_against_real_clickhouse() -> None:
     run = _clickhouse_runner()
     signoz_stub = (REPO_ROOT / "tests" / "sandbox" / "signoz-stub.sql").read_text(encoding="utf-8")
@@ -232,5 +316,8 @@ def test_cli_summary_themes_and_session_reconcile_against_real_clickhouse() -> N
         inv = facts_invariants.verify_invariants(run, days=14)
         assert inv["status"] == "pass", inv
         assert len(inv["checks"]) == 5
+
+        # 5) Orphan codex_exec logs and unclosed oh-my-pi chat traces synthesize task_outcomes
+        _assert_orphan_task_outcomes(run, ts_now)
     finally:
         run("DROP DATABASE IF EXISTS introspection SYNC")

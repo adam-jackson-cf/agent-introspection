@@ -43,6 +43,7 @@ import {
   scrubOtlpTracesProtobuf,
 } from "../protocol/otlp-scrub";
 import { redactCoreSecrets, redactHomePaths } from "../protocol/redact";
+import { fillCanonicalWorkdirs } from "./session-workdir";
 import { sha256Hex } from "../protocol/metadata";
 import {
   agyNormalizer,
@@ -1127,7 +1128,7 @@ export function computeCanonicalEventId(
 }
 
 export function buildCanonicalV1Otlp(events: CanonicalEvent[]): Buffer {
-  const logRecords = events.map((ev) => {
+  const logRecords = fillCanonicalWorkdirs(events).map((ev) => {
     const eventId = ev.event_id || computeCanonicalEventId(ev);
     const stamped = ev.event_id ? ev : { ...ev, event_id: eventId };
     return {
@@ -1145,23 +1146,13 @@ export function buildCanonicalV1Otlp(events: CanonicalEvent[]): Buffer {
       ],
     };
   });
+  const resource = {
+    attributes: [attrStr("service.name", "agent-introspection-canonical")],
+  };
+  const scope = { name: CANONICAL_SCOPE };
   return Buffer.from(
     JSON.stringify({
-      resourceLogs: [
-        {
-          resource: {
-            attributes: [
-              attrStr("service.name", "agent-introspection-canonical"),
-            ],
-          },
-          scopeLogs: [
-            {
-              scope: { name: CANONICAL_SCOPE },
-              logRecords,
-            },
-          ],
-        },
-      ],
+      resourceLogs: [{ resource, scopeLogs: [{ scope, logRecords }] }],
     }),
     "utf8",
   );

@@ -124,6 +124,7 @@ export function buildOmpPromptOtlp(params: {
   hostId: string;
   serviceName?: string;
   promptExport: boolean;
+  cwd?: string;
   nowMs?: number;
 }): Record<string, unknown> {
   const nowNano = `${BigInt(Math.trunc(params.nowMs ?? Date.now())) * 1_000_000n}`;
@@ -132,6 +133,12 @@ export function buildOmpPromptOtlp(params: {
     { key: "session.id", value: { stringValue: params.sessionId } },
     { key: "prompt_length", value: { intValue: String(params.prompt.length) } },
   ];
+  if (params.cwd) {
+    attrs.push({
+      key: "cwd",
+      value: { stringValue: redactHomePaths(params.cwd) },
+    });
+  }
   if (params.promptExport && params.prompt) {
     const safePrompt = redactHomePaths(redactCoreSecrets(params.prompt, true));
     attrs.push({ key: "prompt", value: { stringValue: safePrompt } });
@@ -227,6 +234,7 @@ export function emitOmpPromptDirect(
     relayScriptPath?: string;
     promptExport?: boolean;
     serviceName?: string;
+    cwd?: string;
     triggerFlush?: boolean;
   } = {},
 ): boolean {
@@ -242,6 +250,7 @@ export function emitOmpPromptDirect(
       hostId: config.hostId,
       serviceName,
       promptExport: true,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
     });
     writeSpoolItem(config, "omp_prompt", { otlpBody });
     maybeTriggerFlush(config, options);

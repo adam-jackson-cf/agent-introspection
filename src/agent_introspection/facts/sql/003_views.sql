@@ -557,10 +557,67 @@ WITH
         LEFT JOIN codex_spawns AS sp ON sp.task_id = t.task_id
         LEFT JOIN codex_last_response AS lr ON lr.task_id = t.task_id
     ),
+    codex_spawned_children AS (
+        SELECT DISTINCT harness, attrs_string['receiver_thread_id'] AS child_session_id
+        FROM introspection.logs
+        WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+            AND event_name = 'codex.agent_communication'
+            AND attrs_string['kind'] = 'spawn'
+            AND attrs_string['receiver_thread_id'] != ''
+    ),
+    codex_orphan_tasks AS (
+        SELECT
+            min(r.ts) AS start_ts,
+            max(r.ts) AS end_ts,
+            r.harness AS harness,
+            r.session_id AS session_id,
+            concat('orphan:', r.session_id) AS task_id,
+            'OpenAI' AS provider,
+            anyIf(r.model, r.model != '') AS model,
+            '' AS response_model,
+            if(anyIf(r.effort, r.effort != '') = '', 'unset', anyIf(r.effort, r.effort != '')) AS effort,
+            greatest(0.0, dateDiff('millisecond', min(r.ts), max(r.ts)) / 1000.0) AS duration_seconds,
+            toNullable(sum(r.output_tokens)) AS output_tokens,
+            toNullable(sum(r.reasoning_tokens)) AS reasoning_tokens,
+            toUInt64(count()) AS model_steps,
+            toUInt64(0) AS delegations,
+            if(r.harness = 'codex_exec', NULL, toNullable(toUInt8(1))) AS interrupted,
+            toNullable(toUInt8(max(r.failed))) AS errored,
+            if(r.harness = 'codex_exec', NULL, toNullable(toUInt8(0))) AS steered,
+            '' AS trace_id,
+            toLowCardinality(anyIf(r.service_tier, r.service_tier != '')) AS raw_service_tier
+        FROM (
+            SELECT
+                harness,
+                argMax(ts, loaded_at) AS ts,
+                argMax(attrs_string['conversation.id'], loaded_at) AS session_id,
+                argMax(attrs_string['model'], loaded_at) AS model,
+                argMax(attrs_string['model_reasoning_effort'], loaded_at) AS effort,
+                argMax(attrs_string['service_tier'], loaded_at) AS service_tier,
+                argMax(toUInt8(attrs_string['error.message'] != ''), loaded_at) AS failed,
+                argMax(if(mapContains(attrs_number, 'output_token_count'), attrs_number['output_token_count'], toFloat64OrZero(attrs_string['output_token_count'])), loaded_at) AS output_tokens,
+                argMax(if(mapContains(attrs_number, 'reasoning_token_count'), attrs_number['reasoning_token_count'], toFloat64OrZero(attrs_string['reasoning_token_count'])), loaded_at) AS reasoning_tokens
+            FROM introspection.logs
+            WHERE harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
+                AND event_name = 'codex.sse_event'
+                AND attrs_string['event.kind'] = 'response.completed'
+                AND attrs_string['conversation.id'] != ''
+                AND attrs_string['model'] NOT IN ('', 'codex-auto-review')
+            GROUP BY harness, log_id
+        ) AS r
+        WHERE (r.harness, r.session_id) NOT IN (SELECT harness, session_id FROM codex_tasks)
+            AND (r.harness, r.session_id) NOT IN (SELECT harness, child_session_id FROM codex_spawned_children)
+        GROUP BY r.harness, r.session_id
+    ),
     omp_chats AS (
         SELECT
             trace_id,
             parent_span_id,
+            ts,
+            duration_ns,
+            attrs_string['gen_ai.conversation.id'] AS session_id,
+            attrs_string['gen_ai.provider.name'] AS provider_raw,
+            attrs_string['gen_ai.request.model'] AS model,
             attrs_string['gen_ai.response.model'] AS response_model,
             attrs_string['pi.gen_ai.request.reasoning.effort'] AS effort_raw,
             attrs_string['openai.request.service_tier'] AS service_tier,
@@ -569,6 +626,8 @@ WITH
         FROM (
             SELECT
                 s.trace_id AS trace_id,
+                argMax(s.ts, s.loaded_at) AS ts,
+                argMax(s.duration_ns, s.loaded_at) AS duration_ns,
                 argMax(s.parent_span_id, s.loaded_at) AS parent_span_id,
                 argMax(s.attrs_string, s.loaded_at) AS attrs_string,
                 argMax(s.attrs_number, s.loaded_at) AS attrs_number
@@ -675,6 +734,50 @@ WITH
         LEFT JOIN omp_run_effort AS e ON e.trace_id = r.trace_id AND e.parent_span_id = r.span_id
         LEFT JOIN omp_delegations AS d ON d.trace_id = r.trace_id
         LEFT JOIN omp_steers AS st ON st.task_id = r.span_id
+    ),
+    omp_invoke_traces AS (
+        SELECT DISTINCT trace_id
+        FROM introspection.spans
+        WHERE harness = 'oh-my-pi' AND (name = 'invoke_agent' OR name LIKE 'invoke_agent %')
+    ),
+    omp_orphan_tasks AS (
+        SELECT
+            min(c.ts) AS start_ts,
+            max(c.ts + toIntervalNanosecond(c.duration_ns)) AS end_ts,
+            toLowCardinality('oh-my-pi') AS harness,
+            c.session_id AS session_id,
+            coalesce(nullIf(anyIf(c.parent_span_id, c.parent_span_id != ''), ''), concat('orphan:', c.trace_id)) AS task_id,
+            multiIf(
+                lower(anyIf(c.provider_raw, c.provider_raw != '')) LIKE '%anthropic%', 'Anthropic',
+                lower(anyIf(c.provider_raw, c.provider_raw != '')) LIKE '%openai%', 'OpenAI',
+                anyIf(c.provider_raw, c.provider_raw != '')
+            ) AS provider,
+            anyIf(c.model, c.model != '') AS model,
+            anyIf(c.response_model, c.response_model != '') AS response_model,
+            multiIf(
+                length(groupUniqArrayIf(c.effort_raw, c.effort_raw != '')) = 0, 'unset',
+                length(groupUniqArrayIf(c.effort_raw, c.effort_raw != '')) > 1, 'mixed',
+                groupUniqArrayIf(c.effort_raw, c.effort_raw != '')[1]
+            ) AS effort,
+            greatest(0.0, dateDiff('millisecond', min(c.ts), max(c.ts + toIntervalNanosecond(c.duration_ns))) / 1000.0) AS duration_seconds,
+            toNullable(sum(c.output_tokens)) AS output_tokens,
+            toNullable(sum(c.reasoning_tokens)) AS reasoning_tokens,
+            toUInt64(count()) AS model_steps,
+            toUInt64(0) AS delegations,
+            toNullable(toUInt8(1)) AS interrupted,
+            toNullable(toUInt8(0)) AS errored,
+            if(
+                c.session_id IN (SELECT session_id FROM omp_hook_sessions),
+                toNullable(toUInt8(0)),
+                NULL
+            ) AS steered,
+            c.trace_id AS trace_id,
+            toLowCardinality(anyIf(c.service_tier, c.service_tier != '')) AS raw_service_tier
+        FROM omp_chats AS c
+        WHERE c.session_id != ''
+            AND c.model != ''
+            AND c.trace_id NOT IN (SELECT trace_id FROM omp_invoke_traces)
+        GROUP BY c.trace_id, c.session_id
     ),
     claude_interactions AS (
         SELECT
@@ -1000,7 +1103,9 @@ WITH
     ),
     tasks AS (
         SELECT * FROM codex_tasks
+        UNION ALL SELECT * FROM codex_orphan_tasks
         UNION ALL SELECT * FROM omp_tasks
+        UNION ALL SELECT * FROM omp_orphan_tasks
         UNION ALL SELECT * FROM claude_tasks
         UNION ALL SELECT * FROM agy_tasks
     )

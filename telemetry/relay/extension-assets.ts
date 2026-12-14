@@ -35,7 +35,11 @@ interface RelayDirectApi {
   emitOmpPromptDirect?(
     sessionId: string,
     prompt: string,
-    options?: { relayScriptPath?: string; triggerFlush?: boolean },
+    options?: {
+      relayScriptPath?: string;
+      cwd?: string;
+      triggerFlush?: boolean;
+    },
   ): boolean;
 }
 
@@ -197,10 +201,12 @@ function dispatchPromptExport(prompt: unknown, context: OmpContext): void {
   if (session === undefined || typeof prompt !== "string" || prompt === "") {
     return;
   }
+  const cwd = typeof context.cwd === "string" ? context.cwd : "";
   loadDirectRelay()
     .then((relay) => {
       relay?.emitOmpPromptDirect?.(session, prompt, {
         relayScriptPath: relayPath,
+        cwd,
       });
     })
     .catch((error: unknown) => logFailure("before_agent_start", error));

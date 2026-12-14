@@ -252,6 +252,11 @@ function attachCodexFailureAttrs(
   });
 }
 
+function extractWorkdir(parsed: Record<string, unknown> | null): string {
+  const raw = parsed?.["workdir"] ?? parsed?.["cwd"];
+  return typeof raw === "string" ? redactHomePaths(raw) : "";
+}
+
 function deriveCodexToolAttrs(
   attrs: ProtoKeyValue[],
   rawArgs: string,
@@ -259,13 +264,9 @@ function deriveCodexToolAttrs(
 ): void {
   const parsed = parseJsonObj(rawArgs);
   const cmd = extractCommandFromCodexArgs(rawArgs, parsed);
-  const workdir =
-    parsed && typeof parsed["workdir"] === "string"
-      ? redactHomePaths(parsed["workdir"])
-      : "";
+  const workdir = extractWorkdir(parsed);
   const targets = extractTargets(parsed ?? {}, rawArgs, cmd, 20);
   const exitCode = extractExitCode(rawOutput);
-
   upsertAttr(attrs, "x.arguments_hash", {
     stringValue: argumentsHash(rawArgs),
   });
