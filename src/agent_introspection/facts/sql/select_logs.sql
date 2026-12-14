@@ -1,5 +1,5 @@
 WITH
-    base AS (
+    prep AS (
         WITH
             attributes_string['event.name'] AS event,
             event = 'codex.tool_result' AS is_codex_tool_result,
@@ -7,10 +7,82 @@ WITH
             if(is_codex_tool_result, attributes_string['output'], '') AS out,
             JSONExtractString(args, 'cmd') AS json_cmd,
             if(json_cmd != '', json_cmd, extract(args, '["'']?cmd["'']?\\s*:\\s*["''`]([^"''`]+)')) AS cmd,
+            coalesce(
+                nullIf(extract(out, 'Process exited with code (-?\\d+)'), ''),
+                nullIf(extract(out, '^Exit code: (-?\\d+)'), '')
+            ) AS exit_code,
+            concat(
+                attributes_string['prompt'],
+                ' ',
+                attributes_string['prompt_text'],
+                ' ',
+                attributes_string['user_prompt'],
+                ' ',
+                if(event = 'agy.user_prompt', concat(attributes_string['agy.prompt'], ' ', body), '')
+            ) AS raw_prompt_text,
+            concat(attributes_string['error'], ' ', attributes_string['errorMessage'], ' ', attributes_string['error.message']) AS raw_error_text,
+            concat(raw_prompt_text, '\n', cmd, '\n', JSONExtractString(args, 'command'), '\n', args, '\n', out, '\n', raw_error_text) AS raw_exposure_text
+        SELECT
+            {canonical_log_service} AS harness,
+            timestamp,
+            id,
+            trace_id,
+            span_id,
+            event,
+            severity_text,
+            attributes_string,
+            attributes_number,
+            attributes_bool,
+            is_codex_tool_result,
+            args,
+            out,
+            cmd,
             arrayFilter(
                 t -> t != '' AND NOT match(t, '^[A-Za-z_][A-Za-z0-9_]*='),
                 splitByRegexp('\\s+', cmd)
             ) AS cmd_tokens,
+            exit_code,
+            arrayFilter(
+                l -> l != '' AND NOT match(
+                    l,
+                    '^(Chunk ID|Wall time|Process exited|Exit code|Original token count|Output:|Script completed|Script running)'
+                ),
+                splitByChar('\n', out)
+            ) AS output_lines,
+            is_codex_tool_result AND (
+                attributes_string['success'] = 'false' OR (exit_code IS NOT NULL AND exit_code != '0')
+            ) AS failed,
+            substringUTF8(resources_string['service.version'], 1, 64) AS service_version,
+            substringUTF8(resources_string['host.name'], 1, 128) AS host_name,
+            raw_prompt_text,
+            raw_error_text,
+            raw_exposure_text,
+            if(
+                is_codex_tool_result AND (cmd != '' OR JSONExtractString(args, 'command') != ''),
+                concat(raw_prompt_text, '\n', cmd, '\n', JSONExtractString(args, 'command'), '\n', out, '\n', raw_error_text),
+                raw_exposure_text
+            ) AS cli_exposure_text,
+            hasAny(
+                mapKeys(attributes_string),
+                ['access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password']
+            ) AS has_cred_attr
+        FROM signoz_logs.distributed_logs_v2
+        WHERE harness IN ({services})
+            AND event IN (
+                'codex.sse_event', 'codex.tool_result', 'codex.tool_decision',
+                'codex.sandbox_outcome', 'codex.agent_communication', 'codex.user_prompt',
+                'codex.skill_invocation', 'codex.turn_ttft', 'codex.startup_phase',
+                'api_request', 'tool_result', 'tool_decision',
+                'api_error', 'api_retries_exhausted', 'user_prompt', 'compaction',
+                'skill_activated', 'plugin_loaded',
+                'hook_execution_start', 'hook_execution_complete', 'hook_registered',
+                'mcp_server_connection', 'internal_error',
+                'omp.user_prompt', 'agy.user_prompt'
+            )
+            AND ({window})
+    ),
+    base AS (
+        WITH
 {command_shape}
             arrayFilter(
                 t -> NOT startsWith(t, '-')
@@ -57,17 +129,6 @@ WITH
                 1,
                 20
             ) AS targets,
-            coalesce(
-                nullIf(extract(out, 'Process exited with code (-?\\d+)'), ''),
-                nullIf(extract(out, '^Exit code: (-?\\d+)'), '')
-            ) AS exit_code,
-            arrayFilter(
-                l -> l != '' AND NOT match(
-                    l,
-                    '^(Chunk ID|Wall time|Process exited|Exit code|Original token count|Output:|Script completed|Script running)'
-                ),
-                splitByChar('\n', out)
-            ) AS output_lines,
             arrayLast(
                 l -> match(l, '^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Exit|Interrupt)(\\s*\\[[A-Z_]+\\])?(:|$)'),
                 output_lines
@@ -90,31 +151,6 @@ WITH
                 error_line,
                 extract(error_line, '(?i)((error|fail|denied|not permitted|no such|traceback|exception|cannot|can''t|invalid|not found).*)')
             ) AS error_window,
-            is_codex_tool_result AND (
-                attributes_string['success'] = 'false' OR (exit_code IS NOT NULL AND exit_code != '0')
-            ) AS failed,
-            substringUTF8(resources_string['service.version'], 1, 64) AS service_version,
-            substringUTF8(resources_string['host.name'], 1, 128) AS host_name,
-            concat(
-                attributes_string['prompt'],
-                ' ',
-                attributes_string['prompt_text'],
-                ' ',
-                attributes_string['user_prompt'],
-                ' ',
-                if(event = 'agy.user_prompt', concat(attributes_string['agy.prompt'], ' ', body), '')
-            ) AS raw_prompt_text,
-            concat(attributes_string['error'], ' ', attributes_string['errorMessage'], ' ', attributes_string['error.message']) AS raw_error_text,
-            concat(raw_prompt_text, '\n', cmd, '\n', JSONExtractString(args, 'command'), '\n', args, '\n', out, '\n', raw_error_text) AS raw_exposure_text,
-            if(
-                is_codex_tool_result AND (cmd != '' OR JSONExtractString(args, 'command') != ''),
-                concat(raw_prompt_text, '\n', cmd, '\n', JSONExtractString(args, 'command'), '\n', out, '\n', raw_error_text),
-                raw_exposure_text
-            ) AS cli_exposure_text,
-            hasAny(
-                mapKeys(attributes_string),
-                ['access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password']
-            ) AS has_cred_attr,
             {exposure_scan_prefixed_key} AS scan_prefixed_key,
             {exposure_scan_pem_key} AS scan_pem_key,
             {exposure_scan_uri_password} AS scan_uri_password,
@@ -124,7 +160,7 @@ WITH
             {exposure_scan_kv_secret} AS scan_kv_secret,
             {exposure_scan_email} AS scan_email
         SELECT
-            {canonical_log_service} AS harness,
+            harness,
             timestamp,
             id,
             trace_id,
@@ -234,20 +270,7 @@ WITH
                     )
                 ]
             )[1] AS exposure_meta
-        FROM signoz_logs.distributed_logs_v2
-        WHERE harness IN ({services})
-            AND event IN (
-                'codex.sse_event', 'codex.tool_result', 'codex.tool_decision',
-                'codex.sandbox_outcome', 'codex.agent_communication', 'codex.user_prompt',
-                'codex.skill_invocation', 'codex.turn_ttft', 'codex.startup_phase',
-                'api_request', 'tool_result', 'tool_decision',
-                'api_error', 'api_retries_exhausted', 'user_prompt', 'compaction',
-                'skill_activated', 'plugin_loaded',
-                'hook_execution_start', 'hook_execution_complete', 'hook_registered',
-                'mcp_server_connection', 'internal_error',
-                'omp.user_prompt', 'agy.user_prompt'
-            )
-            AND ({window})
+        FROM prep
     )
 SELECT
     harness,

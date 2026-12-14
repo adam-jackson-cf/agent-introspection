@@ -1,18 +1,45 @@
-name: T3 ClickHouse quality gates
+name: Quality gates
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   schedule:
     - cron: "21 4 * * 1"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
-  lever:
+  ci:
+    name: CI quality gates (static, T1, headless T2, audit)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: dashboard/package.json
+      - run: bash checks/run.sh prepare
+      - run: bash checks/run.sh --tier ci
+
+  lever:
+    name: T3 sandbox lever isolation
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +52,10 @@ jobs:
         with:
           bun-version-file: dashboard/package.json
       - run: bash checks/run.sh lever
+
   install:
+    name: T3 ClickHouse deferred tests
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

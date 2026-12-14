@@ -3,6 +3,9 @@
     "MD001": false,
     "MD013": {
       "line_length": 900
+    },
+    "MD033": {
+      "allowed_elements": ["details", "summary"]
     }
   }
 }
