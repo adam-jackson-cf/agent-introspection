@@ -147,19 +147,24 @@ function credentialsFromConfig(
   return cfgUser !== "default" ? { user: cfgUser, password: "" } : undefined;
 }
 
+function envPassword(
+  env: Record<string, string | undefined>,
+): string | undefined {
+  const directPw = env["INTROSPECTION_CLICKHOUSE_PASSWORD"];
+  if (directPw) return directPw;
+  const pwFile = env["INTROSPECTION_CLICKHOUSE_PASSWORD_FILE"]?.trim();
+  return pwFile ? readPasswordFile(pwFile) : undefined;
+}
+
 export function credentialsFromEnv(
   env: Record<string, string | undefined> = process.env,
   readConfig: (path: string) => string | undefined = readConfigFile,
 ): Credentials | undefined {
   const user = env["INTROSPECTION_CLICKHOUSE_USER"];
-  const password = env["INTROSPECTION_CLICKHOUSE_PASSWORD"];
-  if (user || password) {
+  const password = envPassword(env);
+  if (user || password !== undefined) {
     return { user: user || "default", password: password ?? "" };
   }
-  const filePw = readPasswordFile(
-    env["INTROSPECTION_CLICKHOUSE_PASSWORD_FILE"]?.trim() ?? "",
-  );
-  if (filePw !== undefined) return { user: "default", password: filePw };
   return credentialsFromConfig(env, readConfig);
 }
 

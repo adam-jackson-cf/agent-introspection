@@ -23,6 +23,7 @@ services:
       INTROSPECTION_CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
       INTROSPECTION_CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       INTROSPECTION_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      INTROSPECTION_HARNESSES: ${INTROSPECTION_HARNESSES:-claude-code,codex}
     command:
       - python3
       - -c

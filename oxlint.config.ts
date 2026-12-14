@@ -17,4 +17,12 @@ export default {
     "typescript/ban-ts-comment": "error",
     "typescript/no-explicit-any": "error",
   },
+  overrides: [
+    {
+      files: ["telemetry/**/*.ts"],
+      rules: {
+        "unicorn/no-array-sort": "off",
+      },
+    },
+  ],
 };

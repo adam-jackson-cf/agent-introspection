@@ -13,12 +13,20 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadRelayConfig, resolveAuthToken } from "../protocol/config";
+import { updateTomlSection } from "../protocol/toml-edit";
 import { OMP_ACTIVITY_TS, OMP_PACKAGE_JSON } from "./extension-assets";
 import { installRelaySelf, uninstallRelaySelf } from "./install";
 import { parseRelayInstallArgs } from "./install-args";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const RELAY_DIST = join(REPO_ROOT, "telemetry", "dist", "relay.mjs");
+const RELAY_DIST = join(
+  REPO_ROOT,
+  "src",
+  "agent_introspection",
+  "host",
+  "runtime",
+  "relay.mjs",
+);
 
 function makeTempHome(): string {
   return mkdtempSync(join(tmpdir(), "relay-install-test-"));
@@ -300,5 +308,26 @@ describe("relay.mjs self-installer", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it("stops [otel] updates before following [[array]] TOML tables", () => {
+    const before = [
+      "[otel]",
+      'environment = "dev"',
+      "",
+      "[[skills.config]]",
+      'name = "demo"',
+      "",
+      "[[skills.config]]",
+      'name = "second"',
+      "",
+    ].join("\n");
+    const after = updateTomlSection(before, "otel", {
+      exporter: { "otlp-http": { endpoint: "http://127.0.0.1:4319/v1/logs" } },
+    });
+    const exporterPos = after.indexOf("exporter =");
+    const skillsPos = after.indexOf("[[skills.config]]");
+    expect(exporterPos).toBeGreaterThan(after.indexOf("[otel]"));
+    expect(exporterPos).toBeLessThan(skillsPos);
   });
 });

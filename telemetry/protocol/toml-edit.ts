@@ -31,6 +31,15 @@ interface TomlSectionSpan {
   name: string;
 }
 
+function isTomlArrayHeader(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("[[")) return false;
+  const close = trimmed.indexOf("]]", 2);
+  if (close <= 2) return false;
+  const rest = trimmed.slice(close + 2).trim();
+  return !rest || rest.startsWith("#");
+}
+
 function parseTomlHeaderName(line: string): string | null {
   const trimmed = line.trim();
   if (!trimmed.startsWith("[") || trimmed.startsWith("[[")) return null;
@@ -44,10 +53,16 @@ function parseTomlHeaderName(line: string): string | null {
 function findTomlSections(lines: string[]): TomlSectionSpan[] {
   const sections: TomlSectionSpan[] = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const name = parseTomlHeaderName(lines[i]!);
+    const line = lines[i]!;
+    if (isTomlArrayHeader(line)) {
+      const prev = sections[sections.length - 1];
+      if (prev && prev.endIndex === lines.length) prev.endIndex = i;
+      continue;
+    }
+    const name = parseTomlHeaderName(line);
     if (name === null) continue;
     const prev = sections[sections.length - 1];
-    if (prev) prev.endIndex = i;
+    if (prev && prev.endIndex === lines.length) prev.endIndex = i;
     sections.push({ headerIndex: i, endIndex: lines.length, name });
   }
   return sections;

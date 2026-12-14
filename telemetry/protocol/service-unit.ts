@@ -50,7 +50,7 @@ export function renderLaunchdPlist(options: {
     .map((arg) => `        <string>${xmlEscape(arg)}</string>`)
     .join("\n");
   let envBlock = "";
-  const envEntries = Object.entries(options.env ?? {}).toSorted(([a], [b]) =>
+  const envEntries = Object.entries(options.env ?? {}).sort(([a], [b]) =>
     a.localeCompare(b),
   );
   if (envEntries.length > 0) {
@@ -90,7 +90,7 @@ export function renderSystemdUnit(options: {
 }): string {
   const cmd = options.execStart.map(shellQuote).join(" ");
   const envLines = Object.entries(options.env ?? {})
-    .toSorted(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `Environment="${k}=${v}"`);
   return [
     "[Unit]",
