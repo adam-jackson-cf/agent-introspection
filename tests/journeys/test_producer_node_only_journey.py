@@ -234,7 +234,7 @@ def _start_gateway(
     collector_port: int,
     env: dict[str, str],
 ) -> subprocess.Popen[str]:
-    gateway_dist = REPO_ROOT / "telemetry" / "dist" / "gateway.mjs"
+    gateway_dist = REPO_ROOT / "src" / "agent_introspection" / "host" / "runtime" / "gateway.mjs"
     assert gateway_dist.is_file()
     token_file = tmp_path / "gateway-auth-tokens"
     token_file.write_text(f"{_TOKEN}\n", encoding="utf-8")
@@ -266,7 +266,7 @@ def _install_staged_relay(
     proxy_port: int,
     env: dict[str, str],
 ) -> Path:
-    relay_dist = REPO_ROOT / "telemetry" / "dist" / "relay.mjs"
+    relay_dist = REPO_ROOT / "src" / "agent_introspection" / "host" / "runtime" / "relay.mjs"
     assert relay_dist.is_file()
     staged_relay = tmp_path / "stage" / "relay.mjs"
     staged_relay.parent.mkdir(exist_ok=True)

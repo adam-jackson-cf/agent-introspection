@@ -137,7 +137,7 @@ async function buildTarget(
   if (!output) throw new Error(`${target.name} produced no output`);
   const raw = await output.text();
   const sourceSha = computeSourceSha256(target.sourceDirs);
-  const stamp = `// SOURCE_SHA256=${sourceSha}`;
+  const stamp = `export const SOURCE_SHA256 = "${sourceSha}";`;
   const body = raw.startsWith("#!") ? raw.replace(/^#![^\n]*\n/, "") : raw;
   const content = `#!/usr/bin/env node\n${stamp}\n${body}`;
   verifyZeroExternalImports(target.name, content);

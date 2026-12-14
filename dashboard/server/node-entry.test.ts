@@ -56,6 +56,17 @@ describe("Node dashboard runtime & enterprise ClickHouse helpers", () => {
         () => undefined,
       );
       expect(creds).toEqual({ user: "default", password: "super-secret-pw" });
+      const namedCreds = credentialsFromEnv(
+        {
+          INTROSPECTION_CLICKHOUSE_USER: "analytics",
+          INTROSPECTION_CLICKHOUSE_PASSWORD_FILE: pwFile,
+        },
+        () => undefined,
+      );
+      expect(namedCreds).toEqual({
+        user: "analytics",
+        password: "super-secret-pw",
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

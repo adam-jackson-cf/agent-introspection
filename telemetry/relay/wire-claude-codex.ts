@@ -143,7 +143,7 @@ export function discoverCodexConfigPaths(
   );
   if (existsSync(orcaRoot)) {
     try {
-      for (const entry of readdirSync(orcaRoot).toSorted()) {
+      for (const entry of readdirSync(orcaRoot).sort()) {
         const cfg = join(orcaRoot, entry, "home", "config.toml");
         if (existsSync(cfg)) paths.push(cfg);
       }
