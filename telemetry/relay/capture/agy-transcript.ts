@@ -9,6 +9,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+export { resolvePlannerStepTimings } from "./agy-step-timing";
 
 export interface AgyPlannerStep {
   stepIndex: number;

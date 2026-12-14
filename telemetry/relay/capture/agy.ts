@@ -43,6 +43,7 @@ import { atomicWriteFile, writeSpoolItem } from "../spool";
 import {
   lookupParentConversationDetailed,
   readNewPlannerSteps,
+  resolvePlannerStepTimings,
 } from "./agy-transcript";
 
 export { lookupParentConversationDetailed };
@@ -362,6 +363,7 @@ interface ActiveTurn {
   invocation_count: number;
   tool_count: number;
   last_invocation_start_ns: string;
+  last_invocation_end_ns?: string;
   prompt_logged: boolean;
 }
 
@@ -402,22 +404,25 @@ function toBigInt(value: unknown, fallback: bigint): bigint {
   return fallback;
 }
 
-function emitPlannerStep(params: {
-  step: ReturnType<typeof readNewPlannerSteps>["steps"][number];
-  prevStart: bigint;
+interface StepBaseContext {
   state: Record<string, unknown>;
-  turn: ActiveTurn;
   conversationId: string;
   parentConvId: string;
   modelName: string;
   spansOut: Array<Record<string, unknown>>;
   logsOut: Array<Record<string, unknown>>;
-}): bigint {
-  const { step } = params;
+}
+
+function emitPlannerStep(
+  params: StepBaseContext & {
+    turn: ActiveTurn;
+    step: ReturnType<typeof readNewPlannerSteps>["steps"][number];
+    startNs: bigint;
+    endNs: bigint;
+  },
+): void {
+  const { step, startNs, endNs } = params;
   const spanId = newHex(8);
-  const startNs =
-    params.prevStart <= step.createdAtNs ? params.prevStart : step.createdAtNs;
-  const endNs = step.createdAtNs >= startNs ? step.createdAtNs : startNs;
   const upper = step.status.toUpperCase();
   const isError =
     upper === "ERROR" || upper === "FAILED" || upper === "CANCELED";
@@ -473,21 +478,16 @@ function emitPlannerStep(params: {
       isError,
     }),
   );
-  return endNs;
 }
 
-function drainTranscriptSteps(params: {
-  state: Record<string, unknown>;
-  turn: ActiveTurn;
-  conversationId: string;
-  parentConvId: string;
-  modelName: string;
-  transcriptPath: string;
-  nowNs: bigint;
-  spansOut: Array<Record<string, unknown>>;
-  logsOut: Array<Record<string, unknown>>;
-}): void {
-  if (!params.transcriptPath) return;
+function drainTranscriptSteps(
+  params: StepBaseContext & {
+    turn: ActiveTurn;
+    transcriptPath: string;
+    nowNs: bigint;
+  },
+): number {
+  if (!params.transcriptPath) return 0;
   const offset = intOf(params.state["transcript_offset"], 0);
   const rawSeen = params.state["seen_planner_steps"];
   const seen = new Set<number>(
@@ -502,14 +502,29 @@ function drainTranscriptSteps(params: {
     params.nowNs,
   );
   params.state["transcript_offset"] = newOffset;
-  const seenList = Array.from(seen);
-  seenList.sort((a, b) => a - b);
-  params.state["seen_planner_steps"] = seenList.slice(-500);
-
-  let prevStart = toBigInt(params.turn.last_invocation_start_ns, params.nowNs);
-  for (const step of steps) {
-    prevStart = emitPlannerStep({ ...params, step, prevStart });
+  params.state["seen_planner_steps"] = Array.from(seen)
+    .sort((a, b) => a - b)
+    .slice(-500);
+  if (steps.length === 0) return 0;
+  const prevStart = toBigInt(
+    params.turn.last_invocation_start_ns,
+    params.nowNs,
+  );
+  const effectiveEndNs = params.turn.last_invocation_end_ns
+    ? toBigInt(params.turn.last_invocation_end_ns, params.nowNs)
+    : params.nowNs;
+  const timings = resolvePlannerStepTimings({
+    createdAtList: steps.map((s) => s.createdAtNs),
+    prevStart,
+    effectiveEndNs,
+  });
+  for (let i = 0; i < steps.length; i += 1) {
+    emitPlannerStep({ ...params, step: steps[i]!, ...timings[i]! });
   }
+  params.turn.last_invocation_start_ns =
+    timings[timings.length - 1]!.endNs.toString();
+  delete params.turn.last_invocation_end_ns;
+  return steps.length;
 }
 
 function extractStatuslineModel(payload: Record<string, unknown>): {
@@ -753,26 +768,21 @@ function handlePostToolUse(params: {
   );
 }
 
-interface AgyEventContext {
+interface AgyEventContext extends StepBaseContext {
   eventName: string;
   payload: Record<string, unknown>;
   config: RelayConfig;
-  state: Record<string, unknown>;
-  conversationId: string;
-  modelName: string;
   transcriptPath: string;
   cwd: string;
-  parentConvId: string;
   isSubagent: boolean;
   tsNs: bigint;
-  spansOut: Array<Record<string, unknown>>;
-  logsOut: Array<Record<string, unknown>>;
 }
 
 function handlePreInvocation(ctx: AgyEventContext): void {
   const turn = ensureTurn(ctx.state, ctx.tsNs, ctx.modelName);
   turn.invocation_count += 1;
   turn.last_invocation_start_ns = ctx.tsNs.toString();
+  delete turn.last_invocation_end_ns;
   if (ctx.modelName) turn.model_name = ctx.modelName;
   if (turn.prompt_logged) return;
   turn.prompt_logged = true;
@@ -804,7 +814,9 @@ function handlePreInvocation(ctx: AgyEventContext): void {
 }
 
 function handlePreToolUse(ctx: AgyEventContext): void {
-  ensureTurn(ctx.state, ctx.tsNs, ctx.modelName);
+  const turn = ensureTurn(ctx.state, ctx.tsNs, ctx.modelName);
+  if (!turn.last_invocation_end_ns)
+    turn.last_invocation_end_ns = ctx.tsNs.toString();
   const tc = asObj(ctx.payload["toolCall"]);
   const callId = strOf(tc["id"]);
   if (!callId) return;
@@ -922,7 +934,9 @@ function dispatchAgyEvent(ctx: AgyEventContext): void {
     handlePreInvocation(ctx);
   } else if (ctx.eventName === "PostInvocation") {
     const turn = ensureTurn(ctx.state, ctx.tsNs, ctx.modelName);
-    drainTranscriptSteps({ ...ctx, turn, nowNs: ctx.tsNs });
+    if (drainTranscriptSteps({ ...ctx, turn, nowNs: ctx.tsNs }) === 0) {
+      turn.last_invocation_end_ns = ctx.tsNs.toString();
+    }
   } else if (ctx.eventName === "PreToolUse") {
     handlePreToolUse(ctx);
   } else if (ctx.eventName === "PostToolUse") {
