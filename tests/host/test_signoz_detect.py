@@ -165,3 +165,30 @@ def test_endpoint_open_defaults_https_to_443() -> None:
 
     assert opened is True
     assert dialled == [("collector.local", 443)]
+
+
+def test_detect_falls_back_to_podman_when_docker_is_absent() -> None:
+    import io
+    import subprocess
+    from collections.abc import Sequence
+
+    def run_podman(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        assert command[0] == "/usr/bin/podman"
+        return subprocess.CompletedProcess(
+            list(command),
+            0,
+            json.dumps(CLICKHOUSE) + "\n",
+            "",
+        )
+
+    access = DetectAccess(
+        locate=lambda name: "/usr/bin/podman" if name == "podman" else None,
+        run_docker=run_podman,
+        connect=lambda _h, _p: contextlib.nullcontext(),
+        open_local=lambda _u: contextlib.closing(io.BytesIO(b"Ok.")),
+    )
+    result = signoz_detect.detect(access=access)
+    assert result["docker"]["cli"] is True
+    assert result["docker"]["runtime"] == "podman"
+    assert result["docker"]["reachable"] is True
+    assert [c["name"] for c in result["containers"]] == ["signoz-telemetrystore-clickhouse-0-0"]

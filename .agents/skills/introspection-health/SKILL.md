@@ -13,7 +13,7 @@ Setup, harness configuration, and producer onboarding live in `introspection-onb
    - Must exit `0` with no `fail`. Confirm every `warn`, `off`, or `info` has an accepted reason (e.g., `clickhouse_rbac` on local default ClickHouse user; `disabled_harnesses` if an unenabled harness sent rows).
    - Route any `drifted` or `unregistered` service from `--drift` to `introspection-onboarding` (Watch).
 2. **Telemetry Relay & Gateway:**
-   - Run `agent-introspection relay doctor` (Node ≥18, `relay.toml`, spool backlog/rejections, scrubber canary, upstream reachability/auth, and opt-in proxy `/healthz`).
+   - Run `node ~/.local/lib/agent-introspection/relay.mjs doctor` (or `agent-introspection relay doctor` on hosts with the CLI; checks Node ≥18, `relay.toml`, spool backlog/rejections, scrubber canary, upstream reachability/auth, and opt-in proxy `/healthz`).
    - If `gateway.mjs` is running, check `GET /healthz` for quarantined events, upstream errors, auth rejections, or drift warnings.
 3. **Facts store (`agent-introspection facts status`, optional `facts verify [--compare]`):**
    - No loader, snapshot refresher, or rollup refresher has an `exception` or is `Disabled`; every non-`sweep_*` refresher has a `last_success_time`.

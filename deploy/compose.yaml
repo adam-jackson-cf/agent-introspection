@@ -1,0 +1,90 @@
+# Containerized Analytics Host stack for Agent Introspection.
+# Works with both `docker compose` and `podman compose`.
+#
+# Runs:
+#   - gateway:    zero-dep Node.js >=18 Telemetry Gateway (`telemetry/dist/gateway.mjs`)
+#   - dashboard:  zero-dep Node.js >=18 pre-built Web Dashboard (`dashboard/dist/server.mjs`)
+#   - facts-init: one-shot Python 3.12 stdlib schema install into SigNoz ClickHouse
+#
+# Prerequisites:
+#   - Built bundles: `bun telemetry/build.ts && bun run --cwd dashboard build`
+#   - Reachable SigNoz OTel collector (`OTLP_UPSTREAM`, default http://host.docker.internal:4318)
+#     and ClickHouse HTTP (`CLICKHOUSE_URL`, default http://host.docker.internal:8123)
+#   - Set `INTROSPECTION_GATEWAY_AUTH_TOKENS` before exposing port 4320 beyond loopback.
+
+services:
+  facts-init:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes:
+      - ..:/app:ro
+    environment:
+      PYTHONPATH: /app/src
+      INTROSPECTION_CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
+      INTROSPECTION_CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      INTROSPECTION_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+    command:
+      - python3
+      - -c
+      - |
+        import os, tempfile
+        from pathlib import Path
+        from agent_introspection.cli import main
+        ch_url = os.environ["INTROSPECTION_CLICKHOUSE_URL"]
+        ch_user = os.environ.get("INTROSPECTION_CLICKHOUSE_USER", "default")
+        has_pw = bool(os.environ.get("INTROSPECTION_CLICKHOUSE_PASSWORD"))
+        harnesses = os.environ.get("INTROSPECTION_HARNESSES", "claude-code,codex").split(",")
+        harnesses_toml = ", ".join(f'"{h.strip()}"' for h in harnesses if h.strip())
+        lines = [
+            "[signoz]",
+            f'clickhouse_url = "{ch_url}"',
+            f'clickhouse_user = "{ch_user}"',
+            "allow_remote_clickhouse = true",
+        ]
+        if has_pw:
+            lines.append('clickhouse_password_env = "INTROSPECTION_CLICKHOUSE_PASSWORD"')
+        lines += ["", "[harnesses]", f"enabled = [{harnesses_toml}]", ""]
+        cfg = Path(tempfile.mkdtemp()) / "config.toml"
+        cfg.write_text("\n".join(lines), encoding="utf-8")
+        raise SystemExit(main(["--config", str(cfg), "facts", "install"]))
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: "no"
+
+  gateway:
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - ../telemetry/dist/gateway.mjs:/app/gateway.mjs:ro
+    environment:
+      INTROSPECTION_GATEWAY_LISTEN: 0.0.0.0:4320
+      INTROSPECTION_GATEWAY_UPSTREAM: ${OTLP_UPSTREAM:-http://host.docker.internal:4318}
+      INTROSPECTION_GATEWAY_AUTH_TOKENS: ${INTROSPECTION_GATEWAY_AUTH_TOKENS:-}
+      INTROSPECTION_GATEWAY_PROMPT_EXPORT: ${INTROSPECTION_GATEWAY_PROMPT_EXPORT:-0}
+    command: ["node", "/app/gateway.mjs"]
+    ports:
+      - "${GATEWAY_BIND:-127.0.0.1:4320}:4320"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  dashboard:
+    image: node:22-alpine
+    working_dir: /app
+    depends_on:
+      facts-init:
+        condition: service_completed_successfully
+    volumes:
+      - ../dashboard/dist:/app:ro
+    environment:
+      INTROSPECTION_DASHBOARD_HOST: 0.0.0.0
+      INTROSPECTION_CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
+      INTROSPECTION_CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      INTROSPECTION_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      INTROSPECTION_ALLOW_REMOTE_CLICKHOUSE: "1"
+    command: ["node", "/app/server.mjs"]
+    ports:
+      - "${DASHBOARD_BIND:-127.0.0.1:4173}:4173"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

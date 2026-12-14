@@ -346,3 +346,33 @@ def test_launchd_install_creates_log_directory_before_bootstrap(recorder: Record
         http_get=recorder.http_get,
     )
     assert seen_exists == [True]
+
+
+def test_install_uses_node_prebuilt_bundle_when_bun_is_absent(
+    recorder: Recorder, tmp_path: Path
+) -> None:
+    fake_repo = tmp_path / "repo"
+    dist = fake_repo / "dashboard" / "dist"
+    dist.mkdir(parents=True)
+    (fake_repo / "dashboard" / "package.json").write_text("{}\n", encoding="utf-8")
+    (fake_repo / "dashboard" / "server.ts").write_text("\n", encoding="utf-8")
+    (dist / "server.mjs").write_text("console.log('ok');\n", encoding="utf-8")
+    (dist / "index.html").write_text("<html></html>\n", encoding="utf-8")
+
+    node_only = BunProgram(
+        locate=lambda name: "/usr/bin/node" if name == "node" else None,
+        run=recorder.run_bun,
+    )
+    result = dashboard_service.install(
+        AppConfig(),
+        fake_repo,
+        host=recorder.host("linux"),
+        program=node_only,
+        http_get=recorder.http_get,
+        ready_timeout=0.0,
+    )
+
+    assert result["installed"] is True
+    assert recorder.bun == []
+    unit = dashboard_service.service_file().read_text()
+    assert 'ExecStart="/usr/bin/node" dist/server.mjs\n' in unit

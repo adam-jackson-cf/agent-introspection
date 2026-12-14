@@ -45,10 +45,12 @@ class SetupOptions:
     clickhouse_user: str | None = None
     clickhouse_password_command: tuple[str, ...] | None = None
     otlp_endpoint: str | None = None
+    allow_remote_clickhouse: bool = False
     harnesses: tuple[str, ...] | None = None
     prompt_export: bool = False
     typesafe_key_command: tuple[str, ...] | None = None
     backfill_days: int = DEFAULT_BACKFILL_DAYS
+    install_schedule: bool = True
     dashboard: bool = True
     dashboard_port: int | None = None
     repo: Path = Path()
@@ -75,6 +77,7 @@ def _settings(options: SetupOptions) -> dict[str, dict[str, object]]:
             else None
         ),
         "otlp_endpoint": options.otlp_endpoint,
+        "allow_remote_clickhouse": True if options.allow_remote_clickhouse else None,
     }
     tables: dict[str, dict[str, object]] = {
         "signoz": {key: value for key, value in signoz.items() if value is not None},
@@ -190,11 +193,29 @@ def _harnesses(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
     }
 
 
+_NO_SCHEDULER_BUS = (
+    "failed to connect to bus",
+    "system has not been booted with systemd",
+    "no medium found",
+    "not found",
+)
+
+
 def _schedule(config: AppConfig, options: SetupOptions) -> dict[str, Any]:
+    if not options.install_schedule:
+        return {"skipped": "--no-schedule (ClickHouse refreshable views run on schedule)"}
     if options.dry_run:
         schedule.check(config, options.scheduler)
         return {"planned": "facts schedule install"}
-    return schedule.schedule_install(options.config_path, options.scheduler)
+    try:
+        return schedule.schedule_install(options.config_path, options.scheduler)
+    except (OSError, RuntimeError) as exc:
+        detail = str(exc).lower()
+        if config.labels_typesafe_key_command is None and any(
+            marker in detail for marker in _NO_SCHEDULER_BUS
+        ):
+            return {"skipped": "no active user scheduler bus; ClickHouse views refresh on schedule"}
+        raise
 
 
 def _dashboard(config: AppConfig, options: SetupOptions) -> dict[str, Any]:

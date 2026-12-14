@@ -59,6 +59,25 @@ if (!result.success) {
     );
     await Bun.write(join(stage, "index.html"), builtIndex);
     await cp(publicDir, stage, { recursive: true });
+    const serverBuild = await Bun.build({
+      entrypoints: [join(root, "server/node-entry.ts")],
+      target: "node",
+      format: "esm",
+      minify: true,
+      sourcemap: "none",
+    });
+    if (!serverBuild.success || !serverBuild.outputs[0]) {
+      for (const log of serverBuild.logs) console.error(log);
+      throw new Error("dashboard Node server bundle failed");
+    }
+    const serverBody = (await serverBuild.outputs[0].text()).replace(
+      /^#![^\n]*\n/,
+      "",
+    );
+    await Bun.write(
+      join(stage, "server.mjs"),
+      `#!/usr/bin/env node\n${serverBody}`,
+    );
     await swapDist(stage, dist);
   } catch (error) {
     await rm(stage, { force: true, recursive: true });

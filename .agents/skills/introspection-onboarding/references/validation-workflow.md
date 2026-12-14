@@ -1,6 +1,6 @@
 # Validation workflow
 
-Prove capture end to end: check configuration with `agent-introspection doctor` and `agent-introspection relay doctor`, then run a short live session when end-to-end proof is needed.
+Prove capture end to end: check configuration with `agent-introspection doctor` (on the host) and `node ~/.local/lib/agent-introspection/relay.mjs doctor`, then run a short live session when end-to-end proof is needed.
 
 ## Configuration check
 
@@ -18,13 +18,13 @@ Key checks `doctor` cannot decide for you:
 
 - **`prompt_export`:** `doctor` inspects harness config files (not `relay.toml`); leave user-set companion flags (such as `OTEL_LOG_ASSISTANT_RESPONSES`) alone if `info`.
 - **Backups:** confirm backups exist for every modified config file.
-- **Relay:** run `agent-introspection relay doctor` (verifies `relay.toml`, spool, scrubber canary, upstream reachability/auth, and optional proxy `/healthz`).
+- **Relay:** run `node ~/.local/lib/agent-introspection/relay.mjs doctor` (or `agent-introspection relay doctor` on hosts with the CLI; verifies `relay.toml`, spool, scrubber canary, upstream reachability/auth, and optional proxy `/healthz`).
 
 ## Live check
 
 1. In each enabled harness, start a fresh session, submit a harmless prompt, trigger one failing command (e.g., reading a missing file), and let the turn complete. For Codex exec, run one `codex exec` prompt.
-2. After the next sync (or after `agent-introspection facts sync` / `agent-introspection relay flush`):
-   - **Spool drains to 0** with no rejected files (`agent-introspection relay doctor`) and no new errors in `~/.local/state/agent-introspection/relay/relay.log`.
+2. After the next refresh (or after `agent-introspection facts sync` / `node ~/.local/lib/agent-introspection/relay.mjs flush`):
+   - **Spool drains to 0** with no rejected files (`node ~/.local/lib/agent-introspection/relay.mjs doctor`) and no new errors in `~/.local/state/agent-introspection/relay/relay.log`.
    - **Records land in ClickHouse** under this machine's host name: `spans`/`logs` for native OTLP harnesses, `hook_events` for hook-backed harnesses (`claude-code`, `oh-my-pi`), and `canonical_events` when running in `gateway` mode.
    - **Prompt export & labels (only if enabled):** prompt event reaches SigNoz while `introspection.logs` stores no raw prompt; if `[labels] typesafe_key_command` is set, `introspection.prompt_labels` gains a `labelled` row.
    - **Sanitization:** no stored hook or facts row contains raw prompt, argument, or output text.
