@@ -8,6 +8,7 @@ import {
   type ViewPath,
 } from "../../contracts";
 import {
+  compareNullableNumber,
   fmtCount,
   fmtPct,
   fmtPp,
@@ -540,9 +541,13 @@ function compareHealthThenCoverage(
   a: HarnessCoverageStats,
   b: HarnessCoverageStats,
 ): number {
-  const shareDiff = (b.share ?? -1) - (a.share ?? -1);
+  const shareDiff = compareNullableNumber(a.share, b.share, "desc");
   if (shareDiff !== 0) return shareDiff;
-  const covDiff = (b.measuredShare ?? -1) - (a.measuredShare ?? -1);
+  const covDiff = compareNullableNumber(
+    a.measuredShare,
+    b.measuredShare,
+    "desc",
+  );
   if (covDiff !== 0) return covDiff;
   if (b.measured !== a.measured) return b.measured - a.measured;
   return harnessOrderRank(a.harness) - harnessOrderRank(b.harness);

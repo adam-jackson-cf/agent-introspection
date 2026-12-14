@@ -26,6 +26,11 @@ import {
 } from "./fixtures-core";
 import { matchPipelineQuery } from "./fixtures-pipeline";
 import {
+  augmentStressDatasets,
+  augmentStressSessionRows,
+  shouldInjectFault,
+} from "./fixtures-stress";
+import {
   buildCostAndSafetyData,
   buildInstructionData,
   buildModelsContextFrictionData,
@@ -103,7 +108,7 @@ function registerSql(
 function buildViewDatasets(): Record<string, Record<string, Row[]>> {
   const { models, context, friction } = buildModelsContextFrictionData();
   const { cost, safety } = buildCostAndSafetyData();
-  return {
+  return augmentStressDatasets({
     overview: buildOverviewData(),
     verification: buildVerificationData(),
     instruction: buildInstructionData(),
@@ -113,7 +118,7 @@ function buildViewDatasets(): Record<string, Record<string, Row[]>> {
     friction,
     cost,
     safety,
-  };
+  });
 }
 
 function registerViewVariant(
@@ -200,14 +205,16 @@ function registerSessionQueries(table: Map<string, Handler>): void {
         params["harness"] ?? "oh-my-pi",
         params["session"] ?? "",
       );
-      return filterSessionPage(data[key] ?? [], params);
+      const stressed = augmentStressSessionRows(data[key] ?? [], key);
+      return filterSessionPage(stressed, params);
     });
     registerSql(table, queries.total, (params) => {
       const data = buildSessionData(
         params["harness"] ?? "oh-my-pi",
         params["session"] ?? "",
       );
-      return [{ n: (data[key] ?? []).length }];
+      const stressed = augmentStressSessionRows(data[key] ?? [], key);
+      return [{ n: stressed.length }];
     });
   }
 }
@@ -242,6 +249,9 @@ export function createFixtureQuery(): Query {
   registerSessionQueries(table);
 
   return async (sql, params = {}) => {
+    if (shouldInjectFault(sql)) {
+      throw new Error("Synthetic fault injection timeout");
+    }
     const regRows = matchRegistry(registry, sql);
     if (regRows !== null) return regRows;
     const exact = table.get(sql);

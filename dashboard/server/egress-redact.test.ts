@@ -12,17 +12,31 @@ import {
   sanitizeResponsePayload,
 } from "./egress-redact";
 
+interface SharedCanary {
+  name: string;
+  parts: string[];
+  forbidden_parts: string[];
+  exposure_kind: string | null;
+}
+
+const SHARED_CORPUS = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dir, "../../tests/fixtures/sanitization_canaries.json"),
+    "utf8",
+  ),
+) as { positive_canaries: SharedCanary[]; benign_lookalikes: string[] };
+
 const CANARIES: readonly { kind: string; text: string; secret: string }[] = [
-  {
-    kind: "prefixed_key",
-    text: "key sk-proj-CanaryOpenAIKey123456 failed",
-    secret: "CanaryOpenAIKey123456",
-  },
-  {
-    kind: "prefixed_key",
-    text: "token ghp_CanaryGitHubToken12345678 failed",
-    secret: "CanaryGitHubToken12345678",
-  },
+  ...SHARED_CORPUS.positive_canaries
+    .filter(
+      (entry): entry is SharedCanary & { exposure_kind: string } =>
+        entry.exposure_kind !== null,
+    )
+    .map((entry) => ({
+      kind: entry.exposure_kind,
+      text: entry.parts.join(""),
+      secret: entry.forbidden_parts.join(""),
+    })),
   {
     kind: "prefixed_key",
     text: "aws AKIAIOSFODNN7CANARYKEY rejected",
@@ -37,41 +51,6 @@ const CANARIES: readonly { kind: string; text: string; secret: string }[] = [
     kind: "prefixed_key",
     text: "hf_CanaryHuggingFace12345678 rejected",
     secret: "CanaryHuggingFace12345678",
-  },
-  {
-    kind: "pem_key",
-    text: "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEACanaryKeyBody\n-----END RSA PRIVATE KEY-----",
-    secret: "CanaryKeyBody",
-  },
-  {
-    kind: "uri_password",
-    text: "connect postgres://admin:SecretPass99@db.internal:5432/app",
-    secret: "SecretPass99",
-  },
-  {
-    kind: "auth_header",
-    text: "Authorization: Bearer CanaryBearerToken987654321",
-    secret: "CanaryBearerToken987654321",
-  },
-  {
-    kind: "cli_basic_auth",
-    text: "curl -u svcuser:CanaryBasicPass99 https://api.example.com",
-    secret: "CanaryBasicPass99",
-  },
-  {
-    kind: "jwt",
-    text: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.CanaryJwtSignature1234567890",
-    secret: "CanaryJwtSignature1234567890",
-  },
-  {
-    kind: "kv_secret",
-    text: 'config password="CanaryKvSecret99" loaded',
-    secret: "CanaryKvSecret99",
-  },
-  {
-    kind: "email",
-    text: "notify alice.canary@example.com on failure",
-    secret: "alice.canary@example.com",
   },
 ];
 
@@ -102,22 +81,7 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () =
 
   test("tightened precision excludes routine prose, code expressions, and numeric uid:gid", () => {
     const safeSamples = [
-      "basic authentication is enabled",
-      "basic configuration for local dev",
-      "SELECT * FROM pk_session_events",
-      "api_key = os.environ.get('API_KEY')",
-      "secret = process.env.MY_SECRET",
-      "password = settings.db_password",
-      "password = config.password",
-      "api_key: Optional[str]",
-      "private_key = /etc/ssl/key.pem",
-      "private_key = ./certs/dev.pem",
-      "docker run --user 1000:1000 alpine id",
-      "curl -u 1000:1000 https://example.com",
-      "basic config.yaml settings",
-      'password="REDACTED"',
-      'password="placeholder"',
-      'api_key="your_api_key"',
+      ...SHARED_CORPUS.benign_lookalikes,
       'api_key="your-api-key-here"',
       'password="changeme123"',
       'password="sample_token"',

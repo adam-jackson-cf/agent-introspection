@@ -22,7 +22,14 @@ import {
   type Column,
   type TrackedBarRow,
 } from "../../charts";
-import { fmtCount, fmtPct, formatUtcRange, maybe, num } from "../../format";
+import {
+  fmtCount,
+  fmtPct,
+  formatUtcRange,
+  maybe,
+  num,
+  windowBaselineLabels,
+} from "../../format";
 import { SafetyDailyTab } from "./daily";
 import {
   describeActiveSafetyScope,
@@ -228,10 +235,7 @@ function TabContextNote({
   windowMode: WindowMode;
   summaryUnavailable?: boolean | undefined;
 }) {
-  const baseline =
-    windowMode === "active"
-      ? "14 active days vs. prior 42"
-      : "Trailing 14d vs. prior 42d";
+  const baseline = windowBaselineLabels(windowMode).compareLong;
   if (summaryUnavailable) {
     return (
       <span className="toolbar-scope-note">

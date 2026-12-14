@@ -1,7 +1,7 @@
 import type { Filters, Row, TrendState } from "../../contracts";
 import { toTrendState } from "../../contracts";
 import type { ComparatorLabels } from "../../components";
-import { fmtCount, maybe } from "../../format";
+import { compareNullableNumber, fmtCount, maybe } from "../../format";
 
 const DAY_MS = 86_400_000;
 const RATE_STEPS = [5, 10, 20, 30, 50, 75, 100] as const;
@@ -142,7 +142,11 @@ export function sortThemeHealthRows(rows: Row[]): Row[] {
   return rows.toSorted((a, b) => {
     const rankDiff = themeUrgencyRank(a) - themeUrgencyRank(b);
     if (rankDiff !== 0) return rankDiff;
-    return (maybe(b["recent_rate"]) ?? -1) - (maybe(a["recent_rate"]) ?? -1);
+    return compareNullableNumber(
+      maybe(a["recent_rate"]),
+      maybe(b["recent_rate"]),
+      "desc",
+    );
   });
 }
 
@@ -165,9 +169,10 @@ export function sortEligibleBuckets(rows: Row[]): Row[] {
         BUCKET_PRIORITY_ORDER[toTrendState(a["trend_state"])] -
         BUCKET_PRIORITY_ORDER[toTrendState(b["trend_state"])];
       if (stateDiff !== 0) return stateDiff;
-      return (
-        (maybe(b["recent_failure_rate"]) ?? -1) -
-        (maybe(a["recent_failure_rate"]) ?? -1)
+      return compareNullableNumber(
+        maybe(a["recent_failure_rate"]),
+        maybe(b["recent_failure_rate"]),
+        "desc",
       );
     });
 }

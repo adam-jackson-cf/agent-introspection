@@ -16,7 +16,13 @@ import {
   useView,
   ViewLink,
 } from "../../components";
-import { fmtCount, fmtPct, num, plural } from "../../format";
+import {
+  compareNullableNumber,
+  fmtCount,
+  fmtPct,
+  num,
+  plural,
+} from "../../format";
 import { VIEWS } from "../../routes";
 import {
   buildCellLookup,
@@ -1584,16 +1590,15 @@ function HarnessViewDrawer({
   );
 }
 
-const metricNum = (value: number | null): number => value ?? -1;
-
 function compareSummaryMetrics(
   a: HarnessCoverageStats,
   b: HarnessCoverageStats,
   key: "share" | "measuredShare",
+  dir: "asc" | "desc",
 ): number {
-  const shareDiff = metricNum(a.share) - metricNum(b.share);
-  const covDiff = metricNum(a.measuredShare) - metricNum(b.measuredShare);
-  const countDiff = a.measured - b.measured;
+  const shareDiff = compareNullableNumber(a.share, b.share, dir);
+  const covDiff = compareNullableNumber(a.measuredShare, b.measuredShare, dir);
+  const countDiff = (a.measured - b.measured) * (dir === "desc" ? -1 : 1);
   if (key === "share") return shareDiff || covDiff || countDiff;
   return covDiff || countDiff || shareDiff;
 }
@@ -1604,10 +1609,11 @@ function compareHarnessStats(
   sort: { key: HarnessSortKey; desc: boolean },
 ): number {
   const dir = sort.desc ? -1 : 1;
+  const sortDir = sort.desc ? "desc" : "asc";
   if (sort.key === "label") return a.label.localeCompare(b.label) * dir;
   if (sort.key === "share" || sort.key === "measuredShare") {
     return (
-      compareSummaryMetrics(a, b, sort.key) * dir ||
+      compareSummaryMetrics(a, b, sort.key, sortDir) ||
       harnessOrderRank(a.harness) - harnessOrderRank(b.harness)
     );
   }

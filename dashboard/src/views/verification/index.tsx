@@ -1408,9 +1408,9 @@ export default function Verification({
       <CoverageCaveatStrip
         signals={[
           "verification.depth",
-          "verification.policy_denial",
-          "verification.tool_decision",
-          "verification.hook_execution",
+          "guard.policy_blocked",
+          "guard.decisions",
+          "verification.hooks",
         ]}
         extraNotes={
           showAntigravityNote

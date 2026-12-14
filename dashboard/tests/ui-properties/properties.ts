@@ -26,6 +26,23 @@ export {
   noUncaughtExceptions,
   noUnhandledPromiseRejections,
 };
+export {
+  activeModeHasNoCalendarCopy,
+  noCardBorderOverflow,
+  noSiblingOverlap,
+  noSvgTextClipOrDuplicateTicks,
+  noUiTextHygieneLeaks,
+  noVerticalPopoverOrTooltipClip,
+  tableSortAndRollupInvariants,
+} from "./invariants.ts";
+export {
+  exploreDeepLinksAndEdgeScopes,
+  exploreDisplayLabelSearch,
+  exploreExpandHighlights,
+  exploreInfoPopovers,
+  exploreKeyboardCharts,
+  exploreSortHeaders,
+} from "./generators.ts";
 
 const HOME_PATH_RE = /\/(?:Users|home)\/[A-Za-z0-9._-]+\//;
 const RAW_DB_ERROR_RE =
@@ -34,7 +51,6 @@ const LEGACY_AE19_RE = /\bAE-19\b/;
 const RAW_THEME_ID_RE = /\bTH-(?:0[1-9]|1[0-5])\b/;
 const BROKEN_SVG_COORD_RE = /\b(?:NaN|Infinity)\b/;
 
-const SEARCH_TOKENS = ["bash", "claude", "omp", "env", "synth", ""] as const;
 const VIEWPORTS: readonly [number, number][] = [
   [1024, 900],
   [1440, 900],
@@ -131,27 +147,6 @@ const selectOption = registerCustomAction(
     if (!(el instanceof HTMLSelectElement)) return;
     const setter = Object.getOwnPropertyDescriptor(
       HTMLSelectElement.prototype,
-      "value",
-    )?.set;
-    if (setter) {
-      setter.call(el, value);
-    } else {
-      el.value = value;
-    }
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  },
-);
-
-const typeSearch = registerCustomAction(
-  "typeSearch",
-  async (document, _window, index: number, value: string) => {
-    const el = document.querySelectorAll(
-      'input[type="search"], main input[type="text"]',
-    )[index];
-    if (!(el instanceof HTMLInputElement)) return;
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
       "value",
     )?.set;
     if (setter) {
@@ -368,20 +363,6 @@ const visibleSelectChoices = extract((state): SelectChoice[] => {
   return [...popoverChoices, ...pageChoices].slice(0, 24);
 });
 
-const visibleSearchIndices = extract((state): number[] => {
-  const out: number[] = [];
-  const inputs = state.document.querySelectorAll(
-    'input[type="search"], main input[type="text"]',
-  );
-  for (let index = 0; index < inputs.length; index += 1) {
-    const el = inputs[index];
-    if (!(el instanceof HTMLInputElement) || el.disabled) continue;
-    if (!visiblePoint(el.getBoundingClientRect(), state.window)) continue;
-    out.push(index);
-  }
-  return out.slice(0, 6);
-});
-
 const currentViewportWidth = extract((state) => state.window.innerWidth);
 
 const visitedPaths = new Set<string>();
@@ -441,16 +422,6 @@ export const exploreSelects = actions<ActionTemplate>(() => {
     visitedSelects.add(choice.key);
   }
   return pool.map((c) => selectOption(c.index, c.value));
-}).when(isReady);
-
-export const exploreSearch = actions<ActionTemplate>(() => {
-  const templates: ActionTemplate[] = [];
-  for (const index of visibleSearchIndices.current) {
-    for (const token of SEARCH_TOKENS) {
-      templates.push(typeSearch(index, token));
-    }
-  }
-  return templates;
 }).when(isReady);
 
 let stepsSinceViewportFlip = 0;

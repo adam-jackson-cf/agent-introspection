@@ -8,6 +8,7 @@ import {
   ViewLink,
 } from "../../components";
 import {
+  compareNullableNumber,
   fmtCount,
   fmtPct,
   fmtSeconds,
@@ -941,8 +942,12 @@ function compareSanHarness(
   const dir = sort.desc ? -1 : 1;
   if (sort.key === "harness") return a.label.localeCompare(b.label) * dir;
   if (sort.key === "clean_rate") {
-    const diff = ((a.cleanRate ?? -1) - (b.cleanRate ?? -1)) * dir;
-    return diff || b.rows - a.rows || a.label.localeCompare(b.label);
+    const d = compareNullableNumber(
+      a.cleanRate,
+      b.cleanRate,
+      sort.desc ? "desc" : "asc",
+    );
+    return d || b.rows - a.rows || a.label.localeCompare(b.label);
   }
   const field = SAN_HARNESS_NUM_FIELD[sort.key] ?? "rows";
   return (a[field] - b[field]) * dir;

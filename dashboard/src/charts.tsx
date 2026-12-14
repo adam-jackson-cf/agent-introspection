@@ -382,18 +382,21 @@ function DayLabels({ rows, plot }: { rows: Row[]; plot: Plot }) {
       rows.length / Math.max(1, (plot.width - PAD.left - plot.padRight) / 70),
     ),
   );
-  return rows.map((row, index) =>
-    index % labelEvery === 0 ? (
+  return rows.map((row, index) => {
+    if (index % labelEvery !== 0) return null;
+    const x = plot.x(index);
+    const anchor = x > plot.width - 28 ? "end" : x < 28 ? "start" : "middle";
+    return (
       <text
         key={`label-${String(row["day"])}`}
-        x={plot.x(index)}
+        x={x}
         y={plot.height - 6}
-        textAnchor="middle"
+        textAnchor={anchor}
       >
         {String(row["day"]).slice(5)}
       </text>
-    ) : null,
-  );
+    );
+  });
 }
 
 function DayColumn(props: {

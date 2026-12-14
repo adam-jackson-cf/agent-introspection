@@ -414,9 +414,7 @@ function proactiveGapTag(
   }
   const delta = recentGap - priorGap;
   const absPp = Math.abs(delta).toFixed(1);
-  const priorLabel = baseline.isActive
-    ? "prior 42-active-day baseline"
-    : "prior 42-day baseline";
+  const priorLabel = baseline.priorBaseline;
   if (delta <= -2) {
     return {
       label: `Drop −${absPp} pp`,

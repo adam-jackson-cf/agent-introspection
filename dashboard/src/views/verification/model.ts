@@ -226,13 +226,10 @@ export function classifySecondaryShift(opts: {
     : "Lower is better ↓.";
   const wl = windowBaselineLabels(opts.windowMode);
   if (opts.prior === null) {
-    const baselineDesc = wl.isActive
-      ? "prior 42-active-day baseline"
-      : "prior 42-day baseline";
     return {
       tone: "stable",
       label: "No prior",
-      tip: `${opts.metricName}: ${dirText} No ${baselineDesc} available.`,
+      tip: `${opts.metricName}: ${dirText} No ${wl.priorBaseline} available.`,
     };
   }
   if (opts.recent === null) {

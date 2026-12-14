@@ -23,6 +23,7 @@ FOUNDATION_INTERNAL_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({("egress"
 _TS_IMPORT_RE = re.compile(
     r"""(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']"""
 )
+_RAW_CLI_JSON_PRINT_RE = re.compile(r"\bprint\s*\(\s*json\.dumps\s*\(")
 
 
 def _imported_modules(tree: ast.AST, package: str) -> Iterator[tuple[str, int]]:
@@ -73,7 +74,16 @@ def _violations(path: Path, package_root: Path = PACKAGE_ROOT) -> Iterator[str]:
         )
         return
     package = ".".join((PACKAGE, *parts[:-1]))
-    for name, line in _imported_modules(ast.parse(path.read_bytes(), filename=str(path)), package):
+    raw = path.read_bytes()
+    if parts[0] == "cli" and parts[1] != "app":
+        text = raw.decode("utf-8")
+        for match in _RAW_CLI_JSON_PRINT_RE.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            yield (
+                f"{path}:{line}: CLI module must return payloads via cli/app.py egress gate "
+                "instead of raw print(json.dumps(...))"
+            )
+    for name, line in _imported_modules(ast.parse(raw, filename=str(path)), package):
         root, _, remainder = name.partition(".")
         if root != PACKAGE or not remainder:
             continue

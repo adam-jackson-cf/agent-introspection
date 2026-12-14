@@ -14,7 +14,14 @@ import {
   unavailableDataset,
   useView,
 } from "../../components";
-import { fmtCount, fmtPct, maybe, num, plural } from "../../format";
+import {
+  compareNullableNumber,
+  fmtCount,
+  fmtPct,
+  maybe,
+  num,
+  plural,
+} from "../../format";
 import { buildDepthTierRows, type DepthTierRow } from "./model";
 
 type DepthSortKey = "label" | "sharePct" | "correctedRate";
@@ -236,9 +243,7 @@ function compareDepthRows(
   const mult = dir === "asc" ? 1 : -1;
   if (key === "label") return a.label.localeCompare(b.label) * mult;
   if (key === "correctedRate") {
-    const av = a.correctedRate ?? -1;
-    const bv = b.correctedRate ?? -1;
-    return (av - bv) * mult;
+    return compareNullableNumber(a.correctedRate, b.correctedRate, dir);
   }
   return (a.sharePct - b.sharePct) * mult;
 }

@@ -11,6 +11,7 @@ from agent_introspection.facts import (
     backup as facts_backup,
     classify,
     error_clustering,
+    invariants as facts_invariants,
     store as facts,
 )
 from agent_introspection.foundation import egress
@@ -37,7 +38,11 @@ def facts_command(args: argparse.Namespace) -> dict[str, Any]:
     run = facts.runner(config, args.machine.clickhouse)
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
         "verify": lambda: (
-            facts.compare(run) if args.compare else facts.verify(run, config.harnesses_enabled)
+            facts_invariants.verify_invariants(run, days=args.days)
+            if args.invariants
+            else (
+                facts.compare(run) if args.compare else facts.verify(run, config.harnesses_enabled)
+            )
         ),
         "install": lambda: facts.install(run, config.harnesses_enabled),
         "refresh": lambda: facts.refresh_named(run, args.refresher),
@@ -151,6 +156,12 @@ def add_facts_parser(commands: Any) -> None:
         action="store_true",
         help="rebuild the live snapshots and check each matches a full read of its view",
     )
+    verify.add_argument(
+        "--invariants",
+        action="store_true",
+        help="run read-only live data-invariant checks across snapshots and rollups",
+    )
+    verify.add_argument("--days", type=int, default=facts_invariants.DEFAULT_INVARIANT_DAYS)
     facts_parser.add_parser("install")
     refresh = facts_parser.add_parser(
         "refresh", help="refresh and wait for one loader or snapshot refresher now"

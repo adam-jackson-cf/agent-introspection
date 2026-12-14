@@ -61,8 +61,8 @@ check_dashboard_coverage() {
       }
       functions = 100 * total["FNH"] / total["FNF"]
       lines = 100 * total["LH"] / total["LF"]
-      printf "Dashboard coverage: %.2f%% functions (floor 60%%), %.2f%% lines (floor 39%%)\n", functions, lines
-      exit (functions < 60 || lines < 39)
+      printf "Dashboard coverage: %.2f%% functions (floor 74%%), %.2f%% lines (floor 84%%)\n", functions, lines
+      exit (functions < 74 || lines < 84)
     }
   ' "$1"
 }

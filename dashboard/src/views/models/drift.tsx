@@ -38,7 +38,7 @@ type DriftItem = {
   driftAlert: boolean;
 };
 
-const DRIFT_GUIDE = (
+const driftGuide = (wl: ReturnType<typeof windowBaselineLabels>) => (
   <ul className="popover-bullets">
     <li>
       <strong>Drift alert rule:</strong> flags a harness · model cohort when
@@ -47,7 +47,7 @@ const DRIFT_GUIDE = (
     </li>
     <li>
       <strong>Minimum history:</strong> evaluates cohorts with ≥ 10 tasks in
-      both the recent 14-day and prior 42-day comparison windows.
+      both {wl.recentShort.toLowerCase()} and the {wl.priorBaseline}.
     </li>
     <li>
       <strong>Lower is better ↓:</strong> negative shifts indicate fewer errors
@@ -201,14 +201,14 @@ export function ModelDriftPanel({
   return (
     <Panel
       title="Model reliability drift"
-      titleTip="Compares recent 14-day task error and tool-failure rates against the prior 42-day baseline per harness and model, flagging active drift alerts."
+      titleTip={`Compares ${baseline.recentShort.toLowerCase()} task error and tool-failure rates against the ${baseline.priorBaseline} per harness and model, flagging active drift alerts.`}
       source="model_drift"
       signals={["task.count", "tools.failure_rate"]}
       span={12}
       zone="breakdown"
       dataQ="Q14"
       hideContributors
-      chartGuide={DRIFT_GUIDE}
+      chartGuide={driftGuide(baseline)}
       headerAction={
         <span
           className={
@@ -300,7 +300,7 @@ export function ModelDriftPanel({
               {item.driftAlert ? (
                 <HoverTip
                   align="left"
-                  tip="Active drift alert: ≥ +3.0 pp and ≥ 1.5× rise in task error or tool failure rate over the prior 42-day baseline."
+                  tip={`Active drift alert: ≥ +3.0 pp and ≥ 1.5× rise in task error or tool failure rate over the ${baseline.priorBaseline}.`}
                 >
                   <span
                     className="trend-chip trend-chip-compact trend-worsening_emerging"

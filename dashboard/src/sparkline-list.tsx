@@ -342,35 +342,35 @@ function ExpandedGridAndAxes({
         y2={PLOT_BOT}
         className="spark-split-line"
       />
-      <text
-        x={Math.max(PAD_L + 4, splitX - 8)}
-        y={PAD_T - 7}
-        textAnchor="end"
-        className="spark-chart-band-label"
-      >
-        {priorLabel}
-      </text>
-      <text
-        x={Math.min(PLOT_RIGHT - 4, splitX + 8)}
-        y={PAD_T - 7}
-        textAnchor="start"
-        className="spark-chart-band-label spark-chart-band-recent"
-      >
-        {recentLabel}
-      </text>
-      {dateTicks.map((tick) => (
+      {splitX >= 130 && (
         <text
-          key={tick.key}
-          x={tick.x}
-          y={SVG_H - 4}
-          textAnchor={tick.anchor}
-          className={
-            tick.emphasis
-              ? "spark-chart-axis-text spark-chart-axis-split"
-              : "spark-chart-axis-text"
-          }
+          x={splitX - 8}
+          y={PAD_T - 7}
+          textAnchor="end"
+          className="spark-chart-band-label"
         >
-          {tick.label}
+          {priorLabel}
+        </text>
+      )}
+      {splitX <= SVG_W - 130 && (
+        <text
+          x={Math.min(PLOT_RIGHT - 4, splitX + 8)}
+          y={PAD_T - 7}
+          textAnchor="start"
+          className="spark-chart-band-label spark-chart-band-recent"
+        >
+          {recentLabel}
+        </text>
+      )}
+      {dateTicks.map((t) => (
+        <text
+          key={t.key}
+          x={t.x}
+          y={SVG_H - 4}
+          textAnchor={t.anchor}
+          className={`spark-chart-axis-text${t.emphasis ? " spark-chart-axis-split" : ""}`}
+        >
+          {t.label}
         </text>
       ))}
     </>

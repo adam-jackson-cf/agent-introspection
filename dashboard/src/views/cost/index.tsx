@@ -118,10 +118,10 @@ export default function Cost({
 
       <CoverageCaveatStrip
         signals={[
-          "tokens.total",
-          "cost.subagent_share",
-          "cost.errored_share",
-          "cost.service_tier",
+          "cost.trace_spend",
+          "models.delegation",
+          "cost.errored_spend",
+          "provider.service_tier",
         ]}
         extraNotes={
           filters.harness === "" || filters.harness === "antigravity-cli"

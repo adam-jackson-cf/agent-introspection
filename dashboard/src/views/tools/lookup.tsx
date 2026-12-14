@@ -11,6 +11,7 @@ import {
 } from "../../components";
 import {
   bucketClassLabel,
+  compareNullableNumber,
   errorCategoryLabel,
   fmtCount,
   fmtPct,
@@ -680,13 +681,19 @@ function toHostItem(row: Row, idx: number, minRateN: number): HostItem {
   };
 }
 
-function compareHost(a: HostItem, b: HostItem, key: HostSortKey): number {
-  if (key === "hostLabel") return a.hostLabel.localeCompare(b.hostLabel);
-  if (key === "project") return a.project.localeCompare(b.project);
-  if (key === "bucketClass") return a.bucketClass.localeCompare(b.bucketClass);
-  const av = a[key] ?? -1;
-  const bv = b[key] ?? -1;
-  return av - bv;
+function compareHost(
+  a: HostItem,
+  b: HostItem,
+  key: HostSortKey,
+  dir: SortDir,
+): number {
+  const factor = dir === "desc" ? -1 : 1;
+  if (key === "hostLabel")
+    return a.hostLabel.localeCompare(b.hostLabel) * factor;
+  if (key === "project") return a.project.localeCompare(b.project) * factor;
+  if (key === "bucketClass")
+    return a.bucketClass.localeCompare(b.bucketClass) * factor;
+  return compareNullableNumber(a[key], b[key], dir);
 }
 
 function HostNameCell({ item }: { item: HostItem }) {
@@ -737,10 +744,9 @@ function HostsTable({ rows, showAll }: { rows: Row[]; showAll: boolean }) {
   });
   const onSort = (key: HostSortKey, defaultDir: SortDir = "desc") =>
     setSort((cur) => nextSortState(cur, key, defaultDir));
-  const factor = sort.dir === "desc" ? -1 : 1;
   const sorted = rows
     .map((row, idx) => toHostItem(row, idx, minRateN))
-    .toSorted((a, b) => compareHost(a, b, sort.key) * factor);
+    .toSorted((a, b) => compareHost(a, b, sort.key, sort.dir));
   const visible = showAll ? sorted : sorted.slice(0, PAGE_LIMIT);
 
   if (visible.length === 0) {

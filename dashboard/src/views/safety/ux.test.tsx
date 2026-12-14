@@ -661,7 +661,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(expandedHtml).not.toContain(
       "Include all categories &amp; unattributed",
     );
-    expect(expandedHtml).toContain("14 active days vs. prior 42");
+    expect(expandedHtml).toContain("Recent 14 vs. prior 42 active days");
     expect(expandedHtml).toContain("14 vs 42 active");
     expect(expandedHtml).toContain("Prior 42 active-day rate");
 

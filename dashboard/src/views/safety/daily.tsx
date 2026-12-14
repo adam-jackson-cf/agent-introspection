@@ -9,7 +9,13 @@ import {
 } from "../../charts";
 import type { Row, SignalSupport, WindowMode } from "../../contracts";
 import { HoverTip, Panel, Section, ViewLink } from "../../components";
-import { fmtCount, fmtPct, maybe, num } from "../../format";
+import {
+  fmtCount,
+  fmtPct,
+  maybe,
+  num,
+  windowBaselineLabels,
+} from "../../format";
 import {
   compare14dVs42d,
   DELTA_TO_CHIP,
@@ -588,7 +594,7 @@ export function buildKindColumns(
   totalCalls: number,
   windowMode: WindowMode,
 ): Column[] {
-  const cmpHeader = windowMode === "active" ? "14 vs 42 active" : "14d vs 42d";
+  const cmpHeader = windowBaselineLabels(windowMode).compareCompact;
   return [
     {
       key: "kind",
@@ -730,8 +736,7 @@ function ExposuresPanel({
   const daysCount = Math.max(1, rows.length);
   const priorCalls = num(summary["prior_42d_tool_calls"]);
   const volPeak = maxField(rows, "tool_calls");
-  const priorLegend =
-    windowMode === "active" ? "Prior 42 active-day rate" : "Prior 42d rate";
+  const priorLegend = windowBaselineLabels(windowMode).priorRate;
 
   return (
     <Panel
@@ -922,8 +927,7 @@ function GuardrailLegend({
       </>
     );
   }
-  const priorLegend =
-    windowMode === "active" ? "Prior 42 active-day rate" : "Prior 42d rate";
+  const priorLegend = windowBaselineLabels(windowMode).priorRate;
   return (
     <span>
       <i className="key-line dotted daily-key-ref" aria-hidden="true" />

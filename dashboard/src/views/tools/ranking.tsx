@@ -10,6 +10,7 @@ import {
 } from "../../components";
 import {
   allRow,
+  compareNullableNumber,
   fmtCount,
   fmtMs,
   fmtPct,
@@ -170,7 +171,8 @@ function sortTools(
   const factor = sort.dir === "desc" ? -1 : 1;
   return items.toSorted((a, b) => {
     if (sort.key === "label") return a.label.localeCompare(b.label) * factor;
-    if (sort.key === "p95") return ((a.p95 ?? -1) - (b.p95 ?? -1)) * factor;
+    if (sort.key === "p95")
+      return compareNullableNumber(a.p95, b.p95, sort.dir);
     return (a[sort.key] - b[sort.key]) * factor;
   });
 }
@@ -786,18 +788,22 @@ function compareMcpConn(
   a: McpConnItem,
   b: McpConnItem,
   key: McpConnSortKey,
+  dir: SortDir,
 ): number {
-  if (key === "harness") return a.harnessLabel.localeCompare(b.harnessLabel);
-  if (key === "serverLabel") return a.serverLabel.localeCompare(b.serverLabel);
-  if (key === "transportLabel") {
-    return a.transportLabel.localeCompare(b.transportLabel);
-  }
-  if (key === "scopeLabel") return a.scopeLabel.localeCompare(b.scopeLabel);
-  if (key === "lastError") return a.lastError.localeCompare(b.lastError);
-  if (key === "lastSeenRaw") return a.lastSeenRaw.localeCompare(b.lastSeenRaw);
-  const av = a[key] ?? -1;
-  const bv = b[key] ?? -1;
-  return av - bv;
+  const factor = dir === "desc" ? -1 : 1;
+  if (key === "harness")
+    return a.harnessLabel.localeCompare(b.harnessLabel) * factor;
+  if (key === "serverLabel")
+    return a.serverLabel.localeCompare(b.serverLabel) * factor;
+  if (key === "transportLabel")
+    return a.transportLabel.localeCompare(b.transportLabel) * factor;
+  if (key === "scopeLabel")
+    return a.scopeLabel.localeCompare(b.scopeLabel) * factor;
+  if (key === "lastError")
+    return a.lastError.localeCompare(b.lastError) * factor;
+  if (key === "lastSeenRaw")
+    return a.lastSeenRaw.localeCompare(b.lastSeenRaw) * factor;
+  return compareNullableNumber(a[key], b[key], dir);
 }
 
 function McpConnectionsTable({ rows }: { rows: Row[] }) {
@@ -811,9 +817,8 @@ function McpConnectionsTable({ rows }: { rows: Row[] }) {
 
   const items = rows.map((row, idx) => toMcpConnItem(row, idx, minRateN));
   const hasLastError = items.some((item) => item.lastError !== "");
-  const factor = sort.dir === "desc" ? -1 : 1;
-  const sorted = items.toSorted(
-    (a, b) => compareMcpConn(a, b, sort.key) * factor,
+  const sorted = items.toSorted((a, b) =>
+    compareMcpConn(a, b, sort.key, sort.dir),
   );
 
   if (sorted.length === 0) {

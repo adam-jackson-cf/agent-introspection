@@ -1127,17 +1127,17 @@ export function buildCostAndSafetyData(): {
     trend: [
       makeTrendRow(
         {
-          theme_id: "TH-07",
+          theme_id: "TH-09",
           theme_label: "Cost",
           view: "cost",
-          metric: "tokens_per_task",
-          metric_label: "Tokens per task",
+          metric: "errored_token_share",
+          metric_label: "Errored token share",
         },
         {
-          recent_rate: 35_000,
-          prior_rate: 33_500,
-          recent_subagent_token_share: 0.125,
-          prior_subagent_token_share: 0.118,
+          recent_rate: 4.2,
+          prior_rate: 3.8,
+          recent_subagent_token_share: 12.5,
+          prior_subagent_token_share: 11.8,
           trend_state: "persistent_flat",
         },
       ),

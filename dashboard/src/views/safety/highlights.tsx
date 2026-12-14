@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import type { Harness, Row, SignalSupport, WindowMode } from "../../contracts";
 import { HighlightsStrip, HoverTip, ViewLink } from "../../components";
-import { fmtCount, fmtPct, num, plural } from "../../format";
+import {
+  fmtCount,
+  fmtPct,
+  num,
+  plural,
+  windowBaselineLabels,
+} from "../../format";
 import {
   compareRate14dVs42d,
   DELTA_TO_CARD_STATE,
@@ -602,7 +608,7 @@ export function SafetyHighlights({
       </section>
     );
   }
-  const trendLabel = windowMode === "active" ? "14 vs 42 active" : "14d vs 42d";
+  const trendLabel = windowBaselineLabels(windowMode).compareCompact;
   return (
     <HighlightsStrip
       className="highlights-strip highlights-strip-5 safety-highlights"

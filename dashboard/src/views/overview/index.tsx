@@ -46,6 +46,8 @@ import {
   num,
   orDash,
   ppDelta,
+  windowBaselineLabels,
+  type WindowBaselineLabels,
 } from "../../format";
 import {
   OverviewCostDragSection,
@@ -166,7 +168,7 @@ const trendWindowTip = (
   </>
 );
 
-const SPARKLINE_GUIDE = (
+const sparklineGuide = (wl: WindowBaselineLabels) => (
   <ul className="popover-bullets">
     <li>
       <strong>Expand any row (▸)</strong> to open its recessed 56-day daily
@@ -174,8 +176,8 @@ const SPARKLINE_GUIDE = (
     </li>
     <li>
       <strong>Prior vs. recent:</strong> slate line and dotted reference show
-      the prior 42-day baseline; shaded emerald band and line show the trailing
-      14 days consistently across all views.
+      the {wl.priorBaseline}; shaded emerald band and line show{" "}
+      {wl.recentShort.toLowerCase()} consistently across all views.
     </li>
     <li>
       <strong>Theme markers:</strong> solid coloured squares before each measure
@@ -190,7 +192,7 @@ const SPARKLINE_GUIDE = (
   </ul>
 );
 
-const DAILY_RATES_GUIDE = (
+const dailyRatesGuide = (wl: WindowBaselineLabels) => (
   <ul className="popover-bullets">
     <li>
       <strong>Three separate tracks</strong> keep low-rate series (like tool
@@ -198,8 +200,7 @@ const DAILY_RATES_GUIDE = (
     </li>
     <li>
       <strong>Direction hints:</strong> each track marks whether lower (↓) or
-      higher (↑) is better; dotted reference line marks the prior 42-day
-      average.
+      higher (↑) is better; dotted reference line marks the {wl.priorPhrase}.
     </li>
     <li>
       <strong>Data markers:</strong> hollow diamonds (◇) flag days below the
@@ -576,7 +577,7 @@ function sparkKeyItems(
       : `Last ${labels.recentDays}d`;
   const priorLabel =
     labels.mode === "active"
-      ? `Prior ${labels.priorDays}d avg`
+      ? `Prior ${labels.priorDays} active-day avg`
       : `Prior ${labels.priorDays}d avg`;
   return [
     ...states.map((state) => ({
@@ -678,10 +679,15 @@ function renderDailyPriorBadge(
   prior: number | null,
   overlapsPrior: boolean,
   higherIsBetter: boolean,
+  priorShort: string,
 ): ReactNode {
   if (prior === null) return null;
   if (overlapsPrior) {
-    return <span className="daily-stat-flat">· Prior 42d {fmtPct(prior)}</span>;
+    return (
+      <span className="daily-stat-flat">
+        · {priorShort} {fmtPct(prior)}
+      </span>
+    );
   }
   const diff = avg - prior;
   return (
@@ -698,6 +704,7 @@ function summarizeDailyRate(opts: {
   nKey: string;
   prior: number | null;
   minRateN: number;
+  priorShort: string;
   overlapsPrior?: boolean;
   higherIsBetter?: boolean;
 }): ReactNode {
@@ -707,6 +714,7 @@ function summarizeDailyRate(opts: {
     nKey,
     prior,
     minRateN,
+    priorShort,
     overlapsPrior = false,
     higherIsBetter = false,
   } = opts;
@@ -716,7 +724,13 @@ function summarizeDailyRate(opts: {
   return (
     <>
       <strong className="daily-stat-val">{fmtPct(stats.avg)}</strong>
-      {renderDailyPriorBadge(stats.avg, prior, overlapsPrior, higherIsBetter)}
+      {renderDailyPriorBadge(
+        stats.avg,
+        prior,
+        overlapsPrior,
+        higherIsBetter,
+        priorShort,
+      )}
       {stats.peakDay && (
         <span className="daily-stat-peak">
           · Peak {fmtPct(stats.peakVal)} ({fmtShortIsoDay(stats.peakDay)}
@@ -824,6 +838,7 @@ function DailyRatesTopBar({
   totalCalls,
   totalEdited,
   syncRow,
+  priorAvgLabel,
 }: {
   dailyRates: Row[];
   minRateN: number;
@@ -835,6 +850,7 @@ function DailyRatesTopBar({
   totalCalls: number;
   totalEdited: number;
   syncRow: Row | undefined;
+  priorAvgLabel: string;
 }) {
   const showLow = hasDailyLowSample(dailyRates, minRateN);
   const showGap = hasDailySeriesGap(dailyRates, expectedDays);
@@ -844,7 +860,7 @@ function DailyRatesTopBar({
         {hasBaseline && (
           <span>
             <i className="key-line dotted daily-key-ref" aria-hidden="true" />
-            Prior 42d avg
+            {priorAvgLabel}
           </span>
         )}
         {totalTasks > 0 && (
@@ -1015,6 +1031,8 @@ function DailySection({
   verifyPrior: number | null;
   corrPrior: number | null;
 }) {
+  const { filters } = useView();
+  const wl = windowBaselineLabels(filters.window_mode);
   const [syncDay, setSyncDay] = useState<string | null>(null);
   const dailyRates: Row[] = enrichDailyRateRowsWithNumerators(daily);
   const volumeRows: Row[] = buildDailyVolumeRows(daily);
@@ -1082,7 +1100,7 @@ function DailySection({
             unit="tasks"
           />
         }
-        chartGuide={DAILY_RATES_GUIDE}
+        chartGuide={dailyRatesGuide(wl)}
       >
         <DailyRatesTopBar
           dailyRates={dailyRates}
@@ -1095,6 +1113,7 @@ function DailySection({
           totalCalls={totalCalls}
           totalEdited={totalEdited}
           syncRow={syncRateRow}
+          priorAvgLabel={wl.priorAvg}
         />
         <div className="daily-track-stack">
           <DailyChart
@@ -1118,6 +1137,7 @@ function DailySection({
               nKey: "failure_rate_n",
               prior: toolPrior,
               minRateN,
+              priorShort: wl.priorShort,
               overlapsPrior,
             })}
             polarityHint="Lower is better ↓"
@@ -1144,6 +1164,7 @@ function DailySection({
               nKey: "verify_rate_n",
               prior: verifyPrior,
               minRateN,
+              priorShort: wl.priorShort,
               overlapsPrior,
               higherIsBetter: true,
             })}
@@ -1171,6 +1192,7 @@ function DailySection({
               nKey: "assistant_correction_rate_n",
               prior: corrPrior,
               minRateN,
+              priorShort: wl.priorShort,
               overlapsPrior,
             })}
             polarityHint="Lower is better ↓"
@@ -1988,6 +2010,8 @@ function FailureTrendsTabPanel({
   showPockets: boolean;
   errors: Record<string, string>;
 }) {
+  const { filters } = useView();
+  const wl = windowBaselineLabels(filters.window_mode);
   const themeHealthErrors = failedSources(errors, "theme_health");
   const themePocketErrors = failedSources(errors, "theme_pockets");
   const themeSparkRows = model.themeHealth.map((row) =>
@@ -2019,7 +2043,7 @@ function FailureTrendsTabPanel({
           zone="map"
           dataQ="Q1"
           hideContributors
-          chartGuide={SPARKLINE_GUIDE}
+          chartGuide={sparklineGuide(wl)}
           infoExtra={
             <ul className="popover-bullets">
               <li>
@@ -2263,7 +2287,9 @@ export default function Overview({
         errors={errors}
       />
 
-      <CoverageCaveatStrip signals={["cost.spend", "tools.failure_rate"]} />
+      <CoverageCaveatStrip
+        signals={["cost.trace_spend", "tools.failure_rate"]}
+      />
 
       <div className="overview-toolbar">
         <OverviewTabBar active={activeTab} onSelect={selectTab} />

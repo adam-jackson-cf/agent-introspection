@@ -1,0 +1,150 @@
+{
+  "positive_canaries": [
+    {
+      "name": "json_quoted_password",
+      "parts": ["error {\"password\": \"", "Sup3rSecretJsonVal99", "\"}"],
+      "forbidden_parts": ["Sup3rSecretJsonVal99"],
+      "python_kind": "kv_secret",
+      "exposure_kind": "kv_secret"
+    },
+    {
+      "name": "spaced_password",
+      "parts": ["error connect failed with password ", "my_spaced_secret_99", " on db"],
+      "forbidden_parts": ["my_spaced_secret_99"],
+      "python_kind": "kv_secret",
+      "exposure_kind": null
+    },
+    {
+      "name": "uri_userinfo_password",
+      "parts": ["error connect postgres://admin:", "PgUriSecret99", "@db.internal:5432/app failed"],
+      "forbidden_parts": ["PgUriSecret99"],
+      "python_kind": "uri_password",
+      "exposure_kind": "uri_password"
+    },
+    {
+      "name": "basic_auth_header",
+      "parts": ["error Authorization: Basic ", "dXNlcjpwYXNzMTIzNDU2Nzg5", " failed"],
+      "forbidden_parts": ["dXNlcjpwYXNzMTIzNDU2Nzg5"],
+      "python_kind": "kv_secret",
+      "exposure_kind": "auth_header"
+    },
+    {
+      "name": "bearer_auth_header",
+      "parts": ["Authorization: Bearer ", "CanaryBearerToken987654321"],
+      "forbidden_parts": ["CanaryBearerToken987654321"],
+      "python_kind": "kv_secret",
+      "exposure_kind": "auth_header"
+    },
+    {
+      "name": "cli_basic_u",
+      "parts": ["curl -u admin:", "CliBasicPass99", " https://api.example.com"],
+      "forbidden_parts": ["CliBasicPass99"],
+      "python_kind": "cli_secret",
+      "exposure_kind": "cli_basic_auth"
+    },
+    {
+      "name": "cli_basic_quoted",
+      "parts": ["curl --user \"admin:", "QuotedBasicPass99", "\" https://api.example.com"],
+      "forbidden_parts": ["QuotedBasicPass99"],
+      "python_kind": "cli_secret",
+      "exposure_kind": "cli_basic_auth"
+    },
+    {
+      "name": "aws_asia_key",
+      "parts": ["error token ", "ASIA", "IOSFODNN7TESTKEY rejected"],
+      "forbidden_parts": ["ASIA", "IOSFODNN7TESTKEY"],
+      "python_kind": "prefixed_secret",
+      "exposure_kind": "prefixed_key"
+    },
+    {
+      "name": "slack_xoxb_token",
+      "parts": ["error token ", "xoxb-", "1234567890-testtokenvalue rejected"],
+      "forbidden_parts": ["xoxb-", "1234567890-testtokenvalue"],
+      "python_kind": "prefixed_secret",
+      "exposure_kind": "prefixed_key"
+    },
+    {
+      "name": "openai_sk_proj_key",
+      "parts": ["key ", "sk-proj-", "CanaryOpenAIKey123456 failed"],
+      "forbidden_parts": ["CanaryOpenAIKey123456"],
+      "python_kind": "prefixed_secret",
+      "exposure_kind": "prefixed_key"
+    },
+    {
+      "name": "github_ghp_token",
+      "parts": ["token ", "ghp_", "CanaryGitHubToken12345678 failed"],
+      "forbidden_parts": ["CanaryGitHubToken12345678"],
+      "python_kind": "prefixed_secret",
+      "exposure_kind": "prefixed_key"
+    },
+    {
+      "name": "incomplete_pem_block",
+      "parts": ["error ", "-----BEGIN RSA ", "PRIVATE KEY----- MIIEpAIBAAKCAQEATestKeyBody"],
+      "forbidden_parts": ["MIIEpAIBAAKCAQEATestKeyBody"],
+      "python_kind": "pem_private_key",
+      "exposure_kind": "pem_key"
+    },
+    {
+      "name": "jwt_token",
+      "parts": ["eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.", "CanaryJwtSignature1234567890"],
+      "forbidden_parts": ["CanaryJwtSignature1234567890"],
+      "python_kind": "opaque_token",
+      "exposure_kind": "jwt"
+    },
+    {
+      "name": "opaque_mixed_token",
+      "parts": ["error rejected ", "K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8"],
+      "forbidden_parts": ["K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8"],
+      "python_kind": "opaque_token",
+      "exposure_kind": null
+    },
+    {
+      "name": "posix_home_path",
+      "parts": ["error reading ", "/Users/alice", "/projects/app.toml failed"],
+      "forbidden_parts": ["/Users/alice"],
+      "python_kind": "home_path",
+      "exposure_kind": null
+    },
+    {
+      "name": "private_posix_home_path",
+      "parts": ["error reading ", "/private/Users/alice", "/projects/app.toml failed"],
+      "forbidden_parts": ["/private/Users/alice"],
+      "python_kind": "home_path",
+      "exposure_kind": null
+    },
+    {
+      "name": "windows_home_path",
+      "parts": ["error reading ", "C:\\Users\\alice", "\\projects\\app.toml failed"],
+      "forbidden_parts": ["C:\\Users\\alice"],
+      "python_kind": "home_path",
+      "exposure_kind": null
+    },
+    {
+      "name": "email_address",
+      "parts": ["error contact ", "alice.smith@example.com", " for access"],
+      "forbidden_parts": ["alice.smith@example.com"],
+      "python_kind": "email",
+      "exposure_kind": "email"
+    }
+  ],
+  "benign_lookalikes": [
+    "basic authentication is enabled",
+    "basic configuration for local dev",
+    "SELECT * FROM pk_session_events",
+    "api_key = os.environ.get('API_KEY')",
+    "secret = process.env.MY_SECRET",
+    "password = settings.db_password",
+    "password = config.password",
+    "api_key: Optional[str]",
+    "private_key = /etc/ssl/key.pem",
+    "private_key = ./certs/dev.pem",
+    "docker run --user 1000:1000 alpine id",
+    "curl -u 1000:1000 https://example.com",
+    "mktemp -d /tmp/scb-wave3-mocked-http-dir.XXXXXX -u",
+    "agent_name='/root'",
+    "basic config.yaml settings",
+    "password=\"REDACTED\"",
+    "password=\"placeholder\"",
+    "api_key=\"your_api_key\""
+  ]
+}

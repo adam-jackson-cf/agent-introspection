@@ -1,100 +1,31 @@
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_introspection.diagnosis import jev_actions
 from agent_introspection.facts import classify, error_clustering, store as facts
-from agent_introspection.foundation import redact
+from agent_introspection.foundation import egress, redact
 
-SYNTHETIC_CASES: tuple[tuple[str, str, str, str], ...] = (
-    (
-        "json_quoted_password",
-        'error {"password": "Sup3rSecretJsonVal99"}',
-        "Sup3rSecretJsonVal99",
-        "kv_secret",
-    ),
-    (
-        "spaced_password",
-        "error connect failed with password my_spaced_secret_99 on db",
-        "my_spaced_secret_99",
-        "kv_secret",
-    ),
-    (
-        "uri_userinfo_password",
-        "error connect postgres://admin:PgUriSecret99@db.internal:5432/app failed",
-        "PgUriSecret99",
-        "uri_password",
-    ),
-    (
-        "basic_auth_header",
-        "error Authorization: Basic dXNlcjpwYXNzMTIzNDU2Nzg5 failed",
-        "dXNlcjpwYXNzMTIzNDU2Nzg5",
-        "kv_secret",
-    ),
-    (
-        "cli_basic_u",
-        "error curl -u admin:CliBasicPass99 https://api.example.com failed",
-        "CliBasicPass99",
-        "cli_secret",
-    ),
-    (
-        "cli_basic_quoted",
-        'error curl --user "admin:QuotedBasicPass99" https://api.example.com failed',
-        "QuotedBasicPass99",
-        "cli_secret",
-    ),
-    (
-        "aws_asia_key",
-        "error token " + "ASIA" + "IOSFODNN7TESTKEY rejected",
-        "ASIA" + "IOSFODNN7TESTKEY",
-        "prefixed_secret",
-    ),
-    (
-        "slack_xoxb_token",
-        "error token " + "xoxb-" + "1234567890-testtokenvalue rejected",
-        "xoxb-" + "1234567890-testtokenvalue",
-        "prefixed_secret",
-    ),
-    (
-        "incomplete_pem_block",
-        "error " + "-----BEGIN RSA " + "PRIVATE KEY----- MIIEpAIBAAKCAQEATestKeyBody",
-        "MIIEpAIBAAKCAQEATestKeyBody",
-        "pem_private_key",
-    ),
-    (
-        "opaque_mixed_token",
-        "error rejected K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8",
-        "K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8",
-        "opaque_token",
-    ),
-    (
-        "posix_home_path",
-        "error reading /Users/alice/projects/app.toml failed",
-        "/Users/alice",
-        "home_path",
-    ),
-    (
-        "private_posix_home_path",
-        "error reading /private/Users/alice/projects/app.toml failed",
-        "/private/Users/alice",
-        "home_path",
-    ),
-    (
-        "windows_home_path",
-        r"error reading C:\Users\alice\projects\app.toml failed",
-        r"C:\Users\alice",
-        "home_path",
-    ),
-    (
-        "email_address",
-        "error contact alice.smith@example.com for access",
-        "alice.smith@example.com",
-        "email",
-    ),
+_CORPUS = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "sanitization_canaries.json").read_text(
+        encoding="utf-8"
+    )
 )
+SYNTHETIC_CASES: tuple[tuple[str, str, str, str], ...] = tuple(
+    (
+        entry["name"],
+        "".join(entry["parts"]),
+        "".join(entry["forbidden_parts"]),
+        entry["python_kind"],
+    )
+    for entry in _CORPUS["positive_canaries"]
+)
+BENIGN_LOOKALIKES: tuple[str, ...] = tuple(_CORPUS["benign_lookalikes"])
 
 
 @pytest.mark.parametrize(("name", "sample", "forbidden", "expected_kind"), SYNTHETIC_CASES)
@@ -106,10 +37,18 @@ def test_all_python_redaction_boundaries_strip_synthetic_secrets(
         "classify.redact": classify.redact(sample),
         "jev_actions.sanitize_text": jev_actions.sanitize_text(sample),
         "error_clustering": error_clustering._sanitize_untruncated(sample),
+        "egress.redact_error_text": egress.redact_error_text(sample),
     }
     for boundary, result in outputs.items():
+        if boundary == "egress.redact_error_text" and expected_kind == "opaque_token":
+            continue
         assert forbidden not in result, f"{boundary} leaked {name}: {result!r}"
     assert expected_kind in redact.detect_secret_kinds(sample), name
+
+
+@pytest.mark.parametrize("sample", BENIGN_LOOKALIKES)
+def test_shared_benign_lookalikes_trigger_zero_exposure_detections(sample: str) -> None:
+    assert redact.detect_exposure_kinds(sample) == ()
 
 
 def test_egress_redaction_preserves_safe_prose_urls_uuids_and_commit_shas() -> None:

@@ -73,9 +73,7 @@ export function classifySubagentShift(
     return {
       kind: "low_history",
       label: "Low history",
-      tip: baseline.isActive
-        ? "Not enough prior 42-active-day token history to compare subagent share."
-        : "Not enough prior 42-day token history to compare subagent share.",
+      tip: `Not enough ${baseline.priorShort.toLowerCase()} token history to compare subagent share.`,
     };
   }
   const diff = recent - prior;
