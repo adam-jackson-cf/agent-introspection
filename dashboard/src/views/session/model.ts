@@ -19,11 +19,7 @@ import {
 } from "../../format";
 
 export type SessionTab =
-  | "trajectory"
-  | "usage"
-  | "calls"
-  | "signals"
-  | "safety";
+  "trajectory" | "usage" | "calls" | "signals" | "safety";
 export type TrajectoryMetric = "tokens" | "duration" | "calls";
 export type UsageGrouping = "kind" | "model";
 export type SortDir = "asc" | "desc";

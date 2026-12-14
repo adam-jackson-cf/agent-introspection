@@ -40,19 +40,10 @@ import {
 } from "./metrics";
 
 type LatencySortKey =
-  | "model"
-  | "ttftP50"
-  | "outputRate"
-  | "errorRate"
-  | "calls";
+  "model" | "ttftP50" | "outputRate" | "errorRate" | "calls";
 export type IncidentTab = "retries" | "errors";
 type RetrySortKey =
-  | "harness"
-  | "model"
-  | "kind"
-  | "events"
-  | "p50"
-  | "lastSeen";
+  "harness" | "model" | "kind" | "events" | "p50" | "lastSeen";
 type ErrorSortKey = "harness" | "model" | "errorClass" | "n" | "lastSeen";
 
 const SCATTER_GUIDE = (

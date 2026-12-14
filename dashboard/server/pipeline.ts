@@ -874,11 +874,7 @@ export const HOST_PARITY_GOOD_PCT = 95;
 export const HOST_PARITY_WARN_PCT = 50;
 
 export type ThresholdStatus =
-  | "healthy"
-  | "warning"
-  | "critical"
-  | "missing"
-  | "empty";
+  "healthy" | "warning" | "critical" | "missing" | "empty";
 
 export function classifyFactLag(row: Row): ThresholdStatus {
   if (Number(row["facts_missing"] ?? 0) === 1) return "missing";

@@ -85,7 +85,7 @@ def _normalize_window_mode(mode: str | None) -> str:
     return "active" if mode == "active_days" else mode
 
 
-def window_for(  # noqa: PLR0913
+def window_for(  # ruff: ignore[too-many-parameters]
     days: int | None,
     start: str | None,
     end: str | None,

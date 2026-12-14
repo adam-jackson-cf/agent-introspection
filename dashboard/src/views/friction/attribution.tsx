@@ -29,11 +29,7 @@ import {
 
 type TargetScope = "all" | "friction_only";
 type TargetSortKey =
-  | "label"
-  | "sharePct"
-  | "tasks"
-  | "correctedN"
-  | "frustratedN";
+  "label" | "sharePct" | "tasks" | "correctedN" | "frustratedN";
 type KindSortKey = "label" | "sharePct" | "severity" | "tasks";
 type RegimeSortKey = "regime" | "sharePct" | "tasks" | "correctedRate";
 type SortDir = "asc" | "desc";

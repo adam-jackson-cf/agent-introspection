@@ -13,12 +13,7 @@ export type PipelineData = Record<string, Row[]>;
 export type PipelineTab = "health" | "jev" | "ingest" | "lookup";
 
 export type LookupSubTab =
-  | "loaders"
-  | "spools"
-  | "freshness"
-  | "parity"
-  | "judges"
-  | "registry";
+  "loaders" | "spools" | "freshness" | "parity" | "judges" | "registry";
 
 export const PIPELINE_TABS: readonly { id: PipelineTab; label: string }[] = [
   { id: "health", label: "Health checks" },

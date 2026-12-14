@@ -225,46 +225,54 @@ describe("InfoNote route row counts", () => {
   });
 });
 
-describe("Panel error state", () => {
-  const renderPanel = (
-    errors: Record<string, string>,
-    source: string | string[],
-  ) =>
-    renderToStaticMarkup(
-      <ViewContext.Provider
-        value={{
-          ...view,
-          registry: { signals: [] } as unknown as Registry,
-          contributions: {},
-          errors,
-        }}
-      >
-        <Panel title="Latency" signals={[]} source={source}>
-          <p>panel body</p>
-        </Panel>
-      </ViewContext.Provider>,
-    );
+function renderErrorPanel(
+  errors: Record<string, string>,
+  source: string | string[],
+): string {
+  return renderToStaticMarkup(
+    <ViewContext.Provider
+      value={{
+        ...view,
+        registry: { signals: [] } as unknown as Registry,
+        contributions: {},
+        errors,
+      }}
+    >
+      <Panel title="Latency" signals={[]} source={source}>
+        <p>panel body</p>
+      </Panel>
+    </ViewContext.Provider>,
+  );
+}
 
+describe("Panel error state", () => {
   test("a panel whose dataset failed shows the failure instead of its body", () => {
-    const html = renderPanel({ latency: "Code: 241. Memory limit" }, "latency");
+    const html = renderErrorPanel(
+      { latency: "Code: 241. Memory limit" },
+      "latency",
+    );
     expect(html).toContain('role="alert"');
     expect(html).toContain("Code: 241. Memory limit");
     expect(html).not.toContain("panel body");
   });
 
   test("panels on other datasets, or with no source, render normally", () => {
-    expect(renderPanel({ latency: "failed" }, "daily")).toContain("panel body");
-    expect(renderPanel({ latency: "failed" }, [])).toContain("panel body");
+    expect(renderErrorPanel({ latency: "failed" }, "daily")).toContain(
+      "panel body",
+    );
+    expect(renderErrorPanel({ latency: "failed" }, [])).toContain("panel body");
   });
 
   test("any failed dataset of several fails the panel, each message once", () => {
     expect(
       failedSources({ a: "x", b: "x", c: "y" }, ["a", "b", "c", "missing"]),
     ).toEqual(["x", "y"]);
-    const html = renderPanel({ a: "x", b: "x", c: "y" }, ["a", "b", "c"]);
+    const html = renderErrorPanel({ a: "x", b: "x", c: "y" }, ["a", "b", "c"]);
     expect(html).not.toContain("panel body");
     expect(html).toContain("<span>x · y</span>");
-    expect(renderPanel({ b: "x" }, ["a", "b"])).not.toContain("panel body");
+    expect(renderErrorPanel({ b: "x" }, ["a", "b"])).not.toContain(
+      "panel body",
+    );
   });
 });
 
@@ -336,32 +344,33 @@ describe("Panel partial signal support", () => {
   });
 });
 
-describe("ViewLink", () => {
-  const link = (
-    filters: Filters,
-    destination:
-      | "tools"
-      | "verification"
-      | "cost"
-      | "overview"
-      | "pipeline" = "tools",
-  ) =>
-    renderToStaticMarkup(
-      <ViewContext.Provider
-        value={{
-          ...view,
-          registry: { signals: [] } as unknown as Registry,
-          contributions: {},
-          filters,
-          viewHref: (id, next) => `/${id}?${filterQuery(next ?? filters)}`,
-        }}
-      >
-        <ViewLink view={destination}>Open {destination}</ViewLink>
-      </ViewContext.Provider>,
-    );
+function renderViewLink(
+  filters: Filters,
+  destination:
+    "tools" | "verification" | "cost" | "overview" | "pipeline" = "tools",
+): string {
+  return renderToStaticMarkup(
+    <ViewContext.Provider
+      value={{
+        ...view,
+        registry: { signals: [] } as unknown as Registry,
+        contributions: {},
+        filters,
+        viewHref: (id, next) => `/${id}?${filterQuery(next ?? filters)}`,
+      }}
+    >
+      <ViewLink view={destination}>Open {destination}</ViewLink>
+    </ViewContext.Provider>,
+  );
+}
 
+describe("ViewLink", () => {
   test("keeps the preset range and the harness, and names its destination", () => {
-    const html = link({ ...lastDays(30), range: 30, harness: "claude-code" });
+    const html = renderViewLink({
+      ...lastDays(30),
+      range: 30,
+      harness: "claude-code",
+    });
     expect(html).toContain('href="/tools?range=30&amp;harness=claude-code"');
     expect(html).toContain("Open tools");
   });
@@ -377,20 +386,24 @@ describe("ViewLink", () => {
       range: ALL_TIME_DAYS,
       harness: "" as const,
     };
-    expect(link(long180, "pipeline")).toContain(
+    expect(renderViewLink(long180, "pipeline")).toContain(
       'href="/pipeline?range=90&amp;harness=oh-my-pi"',
     );
-    expect(link(allTime, "pipeline")).toContain('href="/pipeline?range=90"');
-    expect(link(long180, "tools")).toContain(
+    expect(renderViewLink(allTime, "pipeline")).toContain(
+      'href="/pipeline?range=90"',
+    );
+    expect(renderViewLink(long180, "tools")).toContain(
       'href="/tools?range=180&amp;harness=oh-my-pi"',
     );
-    expect(link(allTime, "verification")).toContain(
+    expect(renderViewLink(allTime, "verification")).toContain(
       'href="/verification?range=all"',
     );
-    expect(link(long180, "cost")).toContain(
+    expect(renderViewLink(long180, "cost")).toContain(
       'href="/cost?range=180&amp;harness=oh-my-pi"',
     );
-    expect(link(allTime, "overview")).toContain('href="/overview?range=all"');
+    expect(renderViewLink(allTime, "overview")).toContain(
+      'href="/overview?range=all"',
+    );
   });
 });
 
@@ -513,18 +526,8 @@ describe("FoldSection dataset status and VerdictBanner comparator labels", () =>
   });
 
   test("SnapshotHorizonNote renders disclosure when coverage is partial or unavailable for matching dataset", () => {
-    const renderNote = (coverage: ViewContextValue["coverage"]) =>
-      renderToStaticMarkup(
-        <ViewContext.Provider value={{ ...view, coverage }}>
-          <SnapshotHorizonNote
-            dataset="cost_by_work_type"
-            subject="Token usage by work type"
-          />
-        </ViewContext.Provider>,
-      );
-
-    expect(renderNote(undefined)).toBe("");
-    const partialHtml = renderNote({
+    expect(renderHorizonNote(undefined)).toBe("");
+    const partialHtml = renderHorizonNote({
       source: "task_diagnostics_snapshot",
       horizonDays: 90,
       horizonStart: "2026-09-11T00:00:00.000Z",
@@ -540,7 +543,7 @@ describe("FoldSection dataset status and VerdictBanner comparator labels", () =>
     );
     expect(partialHtml).toContain("2026-09-11");
 
-    const unmatchedHtml = renderNote({
+    const unmatchedHtml = renderHorizonNote({
       source: "task_diagnostics_snapshot",
       horizonDays: 90,
       horizonStart: "2026-09-11T00:00:00.000Z",
@@ -554,20 +557,32 @@ describe("FoldSection dataset status and VerdictBanner comparator labels", () =>
   });
 });
 
-describe("SessionLink context-preserving drill-down", () => {
-  const renderLink = (
-    props: Parameters<typeof SessionLink>[0],
-    sessionHref: ViewContextValue["sessionHref"] = (h, s) =>
-      `/session?harness=${h}&session=${s}`,
-  ) =>
-    renderToStaticMarkup(
-      <ViewContext.Provider value={{ ...view, sessionHref }}>
-        <SessionLink {...props} />
-      </ViewContext.Provider>,
-    );
+function renderHorizonNote(coverage: ViewContextValue["coverage"]): string {
+  return renderToStaticMarkup(
+    <ViewContext.Provider value={{ ...view, coverage }}>
+      <SnapshotHorizonNote
+        dataset="cost_by_work_type"
+        subject="Token usage by work type"
+      />
+    </ViewContext.Provider>,
+  );
+}
 
+function renderSessionLink(
+  props: Parameters<typeof SessionLink>[0],
+  sessionHref: ViewContextValue["sessionHref"] = (h, s) =>
+    `/session?harness=${h}&session=${s}`,
+): string {
+  return renderToStaticMarkup(
+    <ViewContext.Provider value={{ ...view, sessionHref }}>
+      <SessionLink {...props} />
+    </ViewContext.Provider>,
+  );
+}
+
+describe("SessionLink context-preserving drill-down", () => {
   test("appends tab, turn, from, and outcome query params cleanly", () => {
-    const html = renderLink({
+    const html = renderSessionLink({
       harness: "claude-code",
       session: "sess-1234-5678",
       tab: "calls",
@@ -581,7 +596,7 @@ describe("SessionLink context-preserving drill-down", () => {
   });
 
   test("replaces existing from param cleanly and ignores non-positive or non-integer turn values", () => {
-    const html = renderLink(
+    const html = renderSessionLink(
       {
         harness: "oh-my-pi",
         session: "sess-abcd",
@@ -594,7 +609,7 @@ describe("SessionLink context-preserving drill-down", () => {
     expect(html).toContain("from=verification");
     expect(html).not.toContain("from=%2Foverview");
     expect(html).not.toContain("turn=");
-    expect(renderLink({ harness: "oh-my-pi", session: "" })).toBe(
+    expect(renderSessionLink({ harness: "oh-my-pi", session: "" })).toBe(
       "<span>—</span>",
     );
   });

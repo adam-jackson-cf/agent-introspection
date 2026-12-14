@@ -318,7 +318,7 @@ def _ewma_latest(valid: list[tuple[str, float]], baseline_mean: float, lam: floa
     return round(z, 4)
 
 
-def lift_row(  # noqa: PLR0913
+def lift_row(  # ruff: ignore[too-many-parameters]
     group_name: str,
     group_n: int,
     group_den: int,
@@ -787,7 +787,7 @@ def _fit_pca_mewma_model(
     )
 
 
-def pca_q_mewma_detect(  # noqa: PLR0913
+def pca_q_mewma_detect(  # ruff: ignore[too-many-parameters]
     baseline_rows: Sequence[Sequence[float]],
     observed_rows: Sequence[Sequence[float]],
     *,

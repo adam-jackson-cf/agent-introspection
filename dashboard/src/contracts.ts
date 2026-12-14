@@ -53,9 +53,7 @@ export const snapToUtcDays = <W extends { start: string; end: string }>(
 export const DETAIL_PATHS = ["pipeline/coverage"] as const;
 export const PAGE_PATHS = ["glossary"] as const;
 export type ViewPath =
-  | ViewId
-  | (typeof DETAIL_PATHS)[number]
-  | (typeof PAGE_PATHS)[number];
+  ViewId | (typeof DETAIL_PATHS)[number] | (typeof PAGE_PATHS)[number];
 
 export const isViewId = (value: unknown): value is ViewId =>
   typeof value === "string" && (VIEW_IDS as readonly string[]).includes(value);
@@ -120,10 +118,7 @@ export const BUCKET_CLASS_FILTER_SPECIAL = ["all_attributed", "all"] as const;
 export type BucketClassFilterSpecial =
   (typeof BUCKET_CLASS_FILTER_SPECIAL)[number];
 export type BucketClassFilter =
-  | ActivityCategory
-  | BucketClass
-  | BucketClassFilterSpecial
-  | "";
+  ActivityCategory | BucketClass | BucketClassFilterSpecial | "";
 
 export const isBucketClassFilter = (
   value: unknown,
@@ -283,10 +278,7 @@ export type Scalar = string | number | boolean | null;
 export type Row = Record<string, Scalar | Scalar[] | undefined>;
 
 export type Alignment =
-  | "aligned"
-  | "differs"
-  | "not applicable"
-  | "not emitted";
+  "aligned" | "differs" | "not applicable" | "not emitted";
 export type RouteSource = "spans" | "logs" | "hooks";
 
 export type SignalDefinition = {
@@ -370,11 +362,7 @@ export type FacetsResponse = {
 };
 
 export type VerdictTone =
-  | "worsening"
-  | "episodic"
-  | "improving"
-  | "flat"
-  | "insufficient";
+  "worsening" | "episodic" | "improving" | "flat" | "insufficient";
 
 export type ViewVerdict = {
   tone: VerdictTone;
@@ -413,11 +401,7 @@ export type OverviewVerdict = ViewVerdict & {
 };
 
 export type ContributionState =
-  | "rows"
-  | "route missing"
-  | "no activity"
-  | "no events"
-  | "not applicable";
+  "rows" | "route missing" | "no activity" | "no events" | "not applicable";
 export type Contribution = {
   state: ContributionState;
   rows: number;

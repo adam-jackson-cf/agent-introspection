@@ -576,10 +576,7 @@ const DIM_META_RESOLVERS: Record<
 
 export function handoffDimensionMeta(
   dimension:
-    | "handoff_intent"
-    | "task_type"
-    | "prompt_specificity"
-    | "rework_severity",
+    "handoff_intent" | "task_type" | "prompt_specificity" | "rework_severity",
   rawValue: string,
   idx: number,
 ): { label: string; color: string; desc: string; meaning?: string } {

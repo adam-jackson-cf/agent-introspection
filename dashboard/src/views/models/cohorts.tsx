@@ -40,17 +40,9 @@ import {
 import { ModelDriftPanel } from "./drift";
 
 type MixSortKey =
-  | "label"
-  | "tasks"
-  | "tokens"
-  | "tokensPerTask"
-  | "topCompanion";
+  "label" | "tasks" | "tokens" | "tokensPerTask" | "topCompanion";
 type CohortSortKey =
-  | "label"
-  | "tokensPerTask"
-  | "cleanRate"
-  | "errorRate"
-  | "tasks";
+  "label" | "tokensPerTask" | "cleanRate" | "errorRate" | "tasks";
 
 const MIX_GUIDE = (
   <ul className="popover-bullets">

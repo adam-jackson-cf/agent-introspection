@@ -425,7 +425,7 @@ def _teardown_rollup_archive(run: SqlRunner, *, suppress_errors: bool) -> None:
                 raise
 
 
-def backfill_daily_rollups(  # noqa: PLR0913
+def backfill_daily_rollups(  # ruff: ignore[too-many-parameters]
     run: SqlRunner,
     *,
     days: int | None = None,

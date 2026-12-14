@@ -38,12 +38,7 @@ import {
 } from "../../format";
 
 export type AuditSubTab =
-  | "abandoned"
-  | "bypasses"
-  | "denials"
-  | "kinds"
-  | "hooks"
-  | "decisions";
+  "abandoned" | "bypasses" | "denials" | "kinds" | "hooks" | "decisions";
 
 type AuditRenderContext = {
   minRateN: number;

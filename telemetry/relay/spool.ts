@@ -640,8 +640,7 @@ function enrichDirectAgySpan(
   );
   const previewItem = attrs.find((kv) => kv["key"] === "agy.command.preview");
   const previewVal = previewItem?.["value"] as
-    | Record<string, unknown>
-    | undefined;
+    Record<string, unknown> | undefined;
   const preview =
     typeof previewVal?.["stringValue"] === "string"
       ? previewVal["stringValue"]

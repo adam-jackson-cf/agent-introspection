@@ -20,11 +20,7 @@ import {
 } from "./metrics";
 
 type DriftSortKey =
-  | "model"
-  | "status"
-  | "errorShift"
-  | "toolFailShift"
-  | "recentTasks";
+  "model" | "status" | "errorShift" | "toolFailShift" | "recentTasks";
 
 type DriftItem = {
   key: string;

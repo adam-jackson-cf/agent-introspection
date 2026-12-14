@@ -159,11 +159,7 @@ function candidateSummaryDbs(transcriptPath: string): string[] {
 }
 
 export type SqliteBackend =
-  | "bun:sqlite"
-  | "node:sqlite"
-  | "sqlite3"
-  | "unavailable"
-  | "no_db";
+  "bun:sqlite" | "node:sqlite" | "sqlite3" | "unavailable" | "no_db";
 
 export interface ParentLookupResult {
   parentId: string;

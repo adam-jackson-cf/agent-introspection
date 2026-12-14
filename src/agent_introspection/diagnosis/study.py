@@ -74,7 +74,7 @@ def _load_extracts_by_bucket(
     return indexed, unkeyed
 
 
-def theme_packets(  # noqa: PLR0913
+def theme_packets(  # ruff: ignore[too-many-parameters]
     run: facts.SqlRunner,
     *,
     bucket: str = "",

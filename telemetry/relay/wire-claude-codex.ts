@@ -14,10 +14,7 @@ import {
 import { updateTomlSection } from "../protocol/toml-edit";
 
 export type CanonicalHarness =
-  | "claude-code"
-  | "codex"
-  | "oh-my-pi"
-  | "antigravity-cli";
+  "claude-code" | "codex" | "oh-my-pi" | "antigravity-cli";
 
 export const ALL_HARNESSES: readonly CanonicalHarness[] = [
   "claude-code",

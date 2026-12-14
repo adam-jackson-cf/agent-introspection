@@ -11,7 +11,7 @@ from agent_introspection.diagnosis import git_extract, jev_actions, scope
 
 
 class GitExtractorFn(Protocol):
-    def __call__(  # noqa: PLR0913
+    def __call__(  # ruff: ignore[too-many-parameters]
         self,
         repo_path: Path,
         project_bucket: str,

@@ -1373,12 +1373,7 @@ function CoverageMatrixPanel({
 }
 
 type HarnessSortKey =
-  | "label"
-  | "share"
-  | "measuredShare"
-  | "noEvents"
-  | "unexplained"
-  | "omitted";
+  "label" | "share" | "measuredShare" | "noEvents" | "unexplained" | "omitted";
 
 type ViewBreakdownCounts = {
   healthy: number;

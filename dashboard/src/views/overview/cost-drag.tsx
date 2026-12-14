@@ -19,12 +19,7 @@ type CostFocus = "work" | "drivers" | "drag";
 type WorkMetric = "tokens" | "time";
 type WorkScope = "all" | "classified";
 type CostTrendKind =
-  | "worsening"
-  | "improving"
-  | "rising"
-  | "falling"
-  | "stable"
-  | "low_history";
+  "worsening" | "improving" | "rising" | "falling" | "stable" | "low_history";
 
 type CostTrend = {
   kind: CostTrendKind;

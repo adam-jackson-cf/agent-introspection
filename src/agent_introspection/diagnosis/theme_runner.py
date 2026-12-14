@@ -383,7 +383,7 @@ def _default_theme_hygiene(
     return ""
 
 
-def theme_packets(  # noqa: PLR0913, PLR0914
+def theme_packets(  # ruff: ignore[too-many-parameters, too-many-locals]
     run: facts.SqlRunner,
     *,
     bucket: str = "",

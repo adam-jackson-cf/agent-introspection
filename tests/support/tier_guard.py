@@ -55,7 +55,7 @@ class TierGuard:
         raise TierIsolationError(message)
 
     @contextmanager
-    def _guarded(self, item: pytest.Item, phase: str) -> Iterator[None]:
+    def _guarded(self, item: pytest.Item, phase: str) -> Generator[None, None, None]:
         if any(item.get_closest_marker(name) for name in UNGUARDED_MARKERS):
             yield
             return

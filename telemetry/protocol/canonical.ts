@@ -15,10 +15,7 @@ export type NotSupported = typeof NOT_SUPPORTED;
 export type SupportedOrMissing<T> = T | NotSupported;
 
 export type SourceMode =
-  | "native_otel"
-  | "relay_hook"
-  | "relay_proxy"
-  | "relay_transcript";
+  "native_otel" | "relay_hook" | "relay_proxy" | "relay_transcript";
 
 export type CanonicalEventType =
   | "turn"
@@ -138,10 +135,7 @@ export interface SafetyEvent extends CanonicalEnvelopeBase {
   event_type: "safety_event";
   call_id: string;
   event_family:
-    | "secret_exposure"
-    | "pii_exposure"
-    | "tool_refusal"
-    | "sensitive_access";
+    "secret_exposure" | "pii_exposure" | "tool_refusal" | "sensitive_access";
   kind: string;
   surface:
     | "prompt"

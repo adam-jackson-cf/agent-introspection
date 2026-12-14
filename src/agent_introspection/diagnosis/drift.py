@@ -486,7 +486,7 @@ def _multivariate_drift_scan(
     )
 
 
-def drift(  # noqa: PLR0913
+def drift(  # ruff: ignore[too-many-parameters]
     run: facts.SqlRunner,
     *,
     model: str = "",

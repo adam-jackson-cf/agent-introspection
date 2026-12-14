@@ -598,7 +598,7 @@ def _extract_commits_with_cochange(
     return commit_rows, symbol_deltas, test_deltas, cochange_edges
 
 
-def extract_repo_commits(  # noqa: PLR0913
+def extract_repo_commits(  # ruff: ignore[too-many-parameters]
     repo_path: Path,
     project_bucket: str,
     *,
