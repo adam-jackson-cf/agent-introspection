@@ -234,7 +234,7 @@ class Snapshot:
         return (self.reads,) if isinstance(self.reads, str) else self.reads
 
 
-VIEW_FILES = ("003_views.sql", "005_diagnostics.sql")
+VIEW_FILES = ("003_views.sql", "004_safety.sql", "005_diagnostics.sql")
 SNAPSHOTS = (
     Snapshot("usage_events", "(harness, ts)"),
     Snapshot("task_outcomes", "(harness, start_ts)", "start_ts"),
@@ -253,7 +253,7 @@ SNAPSHOTS = (
         "safety_events",
         "(harness, ts)",
         "ts",
-        "003_views.sql",
+        "004_safety.sql",
         ("tool_calls", "user_signals"),
     ),
 )

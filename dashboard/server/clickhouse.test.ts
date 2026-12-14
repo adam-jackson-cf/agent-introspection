@@ -244,14 +244,18 @@ describe("batch", () => {
 });
 
 describe("live query rewrite", () => {
-  test("rewrites snapshot tables to live views except task_diagnostics_snapshot", () => {
+  test("rewrites snapshot tables to live views except task_diagnostics_snapshot and safety_events_snapshot", () => {
     const rewritten = live({
       raw: "SELECT * FROM introspection.usage_events_snapshot JOIN introspection.task_diagnostics_snapshot USING (session_id)",
       tools: "SELECT * FROM introspection.tool_calls_snapshot",
+      safety: "SELECT count() FROM introspection.safety_events_snapshot",
     });
     expect(rewritten["raw"]).toBe(
       "SELECT * FROM introspection.usage_events JOIN introspection.task_diagnostics_snapshot USING (session_id)",
     );
     expect(rewritten["tools"]).toBe("SELECT * FROM introspection.tool_calls");
+    expect(rewritten["safety"]).toBe(
+      "SELECT count() FROM introspection.safety_events_snapshot",
+    );
   });
 });

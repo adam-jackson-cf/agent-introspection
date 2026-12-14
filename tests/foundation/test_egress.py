@@ -504,7 +504,7 @@ def test_re2_compatibility_and_placeholder_localhost_precision_exclusions() -> N
 
 
 def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise() -> None:
-    views_sql = facts.view_file_statements("003_views.sql")[0]
+    views_sql = facts.view_file_statements("004_safety.sql")[0]
     safety_stmt = next(
         s
         for s in facts.split_statements(views_sql)
@@ -915,7 +915,7 @@ def test_th13_sort_order_and_family_filters() -> None:
 
 
 def test_safety_events_view_sql_has_codex_dedup_snippets_and_scanner_exclusions() -> None:
-    views_sql = facts.view_file_statements("003_views.sql")[0]
+    views_sql = facts.view_file_statements("004_safety.sql")[0]
     safety_view = next(
         s
         for s in facts.split_statements(views_sql)
@@ -1257,7 +1257,7 @@ def test_attr_projection_redaction_scrubs_prefixed_keys_and_jwts_without_manglin
 
 
 def test_custom_ssh_key_path_is_retained_and_classified_as_ssh_or_key_file() -> None:
-    views_sql = facts.view_file_statements("003_views.sql")[0]
+    views_sql = facts.view_file_statements("004_safety.sql")[0]
     match = re.search(
         r"t -> match\(t,\s*'([^']+)'\),\s*targets\s*\),\s*'ssh_or_key_file'",
         views_sql,

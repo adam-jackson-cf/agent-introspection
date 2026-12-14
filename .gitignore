@@ -4,7 +4,8 @@
 docs/ux/reviews/
 docs/ux/persona-reviews/runs/
 docs/ux/persona-reviews/captures/
-.ux-explore/runs/
+.ux-explore/*
+!.ux-explore/personas.json
 docs/ux/qa-reviews/
 .mypy_cache/
 .pytest_cache/

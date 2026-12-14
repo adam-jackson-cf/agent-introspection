@@ -169,7 +169,7 @@ exit 0"
 
 link_tools() {
   mkdir -p "$ROOT/tools"
-  for name in uv uvx bun python3 python3.12 git curl; do
+  for name in uv uvx bun node python3 python3.12 git curl; do
     found=$(command -v "$name" 2>/dev/null) || continue
     ln -sf "$found" "$ROOT/tools/$name"
   done
@@ -420,7 +420,7 @@ cmd_verify() {
   check "dashboard config names port $port" grep -q "^port = $port$" "$home/.config/agent-introspection/config.toml"
   check "dashboard service answers on $port" wait_for_dashboard
   check "every dashboard view queries cleanly" dashboard_views_clean
-  step hook-event 0 "printf '%s' '{\"session_id\":\"fresh-1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"},\"tool_use_id\":\"fresh-tool-1\",\"cwd\":\"/srv/work\"}' | node \"\$HOME/.local/lib/agent-introspection/relay.mjs\" hook claude-code PreToolUse; sleep 3"
+  step hook-event 0 "printf '%s' '{\"session_id\":\"fresh-1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"},\"tool_use_id\":\"fresh-tool-1\",\"cwd\":\"/srv/work\"}' | node \"\$HOME/.local/lib/agent-introspection/relay.mjs\" hook claude-code PreToolUse --no-flush && node \"\$HOME/.local/lib/agent-introspection/relay.mjs\" flush"
   step facts-sync 0 'agent-introspection facts sync'
   check "hook record reached the facts store" fresh_hook_recorded
   step doctor any 'agent-introspection doctor'

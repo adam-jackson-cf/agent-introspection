@@ -191,8 +191,8 @@ def test_session_aged_uses_bounded_live_views_and_keeps_safety_on_snapshot() -> 
         if re.search(r"FROM introspection\.tool_calls\b", q)
         and not re.search(r"FROM introspection\.usage_events\b", q)
     )
-    assert "toDateTime64('2026-08-10 08:00:00.000000000', 9, 'UTC')" in live_tool_sql
-    assert "toDateTime64('2026-08-10 12:00:00.000000000', 9, 'UTC')" in live_tool_sql
+    assert "tc.ts >= toDateTime64('2026-08-10 08:00:00.000000000', 9, 'UTC')" in live_tool_sql
+    assert "tc.ts <= toDateTime64('2026-08-10 12:00:00.000000000', 9, 'UTC')" in live_tool_sql
     assert not any(re.search(r"FROM introspection\.safety_events\b", q) for q in aged_sql)
     assert not any(re.search(r"FROM introspection\.task_diagnostics\b", q) for q in aged_sql)
     assert any("FROM introspection.safety_events_snapshot" in q for q in aged_sql)

@@ -308,7 +308,7 @@ def test_select_spans_tags_omp_and_agy_error_exposures_without_raw_secrets() -> 
 
 
 def test_safety_events_view_preserves_compromise_for_mixed_and_sensitive_targets() -> None:
-    view = _view_sql("003_views.sql", "safety_events")
+    view = _view_sql("004_safety.sql", "safety_events")
     tier_idx = view.index("AS exposure_tier")
     tier_expr = view[view.rindex("toLowCardinality(if(", 0, tier_idx) : tier_idx]
     # Sensitive targets (.env, .ssh, private keys, credential files) must never downgrade
@@ -323,7 +323,7 @@ def test_safety_events_view_preserves_compromise_for_mixed_and_sensitive_targets
 def test_safety_events_rule_id_extraction_validates_short_tokens_and_rejects_payloads() -> None:
     from agent_introspection.facts import schema as facts_schema
 
-    view = _view_sql("003_views.sql", "safety_events")
+    view = _view_sql("004_safety.sql", "safety_events")
     assert "policy_span_rules AS (" in view
     assert "coalesce(psr.rule_id, '') AS rule_id" in view
     assert "AS exposure_tier,\n    call_id,\n    rule_id\nFROM attributed" in view
@@ -2157,9 +2157,10 @@ def test_clickhouse_antigravity_cli_prompt_labels_attach_to_tasks() -> None:
                         else {"0": 0.9, "1": 0.1, "2": 0.0},
                         "confidence": 0.8,
                     },
+                    "has_friction": {"type": "noul", "noul": 0.9 if is_stop else 0.05},
                     "friction_target": {
                         "type": "choice",
-                        "choice": "assistant" if is_stop else "none",
+                        "choice": "assistant",
                         "confidence": 0.9,
                     },
                 },
@@ -3011,6 +3012,8 @@ def test_clickhouse_safety_events_exposure_tier_and_valid_match_snippets() -> No
         )
         run(f"INSERT INTO {db}.spans {span_select}")
         run(f"INSERT INTO {db}.logs {log_select}")
+        run(f"INSERT INTO {db}.tool_calls_history SELECT * FROM {db}.tool_calls")
+        run(f"INSERT INTO {db}.tool_calls_recent SELECT * FROM {db}.tool_calls")
 
         rows = _json_rows(
             run,

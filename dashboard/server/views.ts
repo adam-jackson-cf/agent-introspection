@@ -4756,15 +4756,14 @@ WHERE harness = {harness:String} AND session_id = {session:String}
 GROUP BY event_family, exposure_tier`,
   head_counts: `SELECT
     (SELECT count() FROM ${TASK_DIAGNOSTICS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS tasks,
-    (SELECT count() FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}) AS calls,
-    (SELECT countIf(outcome = 'failed') FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}) AS failed,
-    (SELECT count() FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND signal != 'prompt') AS signals,
+    tc.calls AS calls, tc.failed AS failed, us.signals AS signals,
     (SELECT count() FROM ${SAFETY_EVENTS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS safety_events,
     coalesce(
-        nullIf((SELECT anyIf(toString(host_name), host_name != '') FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}), ''),
+        nullIf(tc.host_name, ''),
         nullIf((SELECT anyIf(toString(host_name), host_name != '') FROM ${USAGE_EVENTS_TABLE} WHERE harness = {harness:String} AND ${SESSION_USAGE_MATCH}), ''),
         nullIf((SELECT anyIf(toString(host_name), host_name != '') FROM ${MODEL_CALLS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}), ''),
-        nullIf((SELECT anyIf(toString(host_name), host_name != '') FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}), ''),
-        ''
-    ) AS host_name`,
+        nullIf(us.host_name, ''), ''
+    ) AS host_name
+FROM (SELECT count() AS calls, countIf(outcome = 'failed') AS failed, anyIf(toString(host_name), host_name != '') AS host_name FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH}) AS tc
+CROSS JOIN (SELECT countIf(signal != 'prompt') AS signals, anyIf(toString(host_name), host_name != '') AS host_name FROM ${USER_SIGNALS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String}) AS us`,
 };

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import sys
 import urllib.parse
@@ -88,6 +89,8 @@ def main(port: int, clickhouse: str, state: Path) -> None:
             counts[self.path] = counts.get(self.path, 0) + 1
             status = 200
             if self.path == "/v1/logs":
+                if self.headers.get("Content-Encoding", "").lower() == "gzip":
+                    payload = gzip.decompress(payload)
                 lines = "\n".join(json.dumps(row) for row in rows(json.loads(payload or b"{}")))
                 if lines:
                     query = urllib.parse.quote(INSERT)

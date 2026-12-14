@@ -400,7 +400,7 @@ def _session_tool_calls(
         run,
         f"""
 SELECT
-    toString(ts) AS ts,
+    toString(tc.ts) AS ts,
     task_id,
     tool,
     tool_family,
@@ -412,10 +412,10 @@ SELECT
     failure_class,
     exit_code,
     duration_ms
-FROM {scope.table("tool_calls")}
-WHERE {scope.ts_prefix}harness = {scope.h_lit}
+FROM {scope.table("tool_calls")} AS tc
+WHERE {scope.ts_prefix.replace("ts ", "tc.ts ")}harness = {scope.h_lit}
     AND (root_session_id = {scope.s_lit} OR session_id = {scope.s_lit}{task_id_clause})
-ORDER BY ts ASC
+ORDER BY tc.ts ASC
 FORMAT JSONEachRow
 """,
     )
