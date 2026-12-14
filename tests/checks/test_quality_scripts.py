@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import select
 import shutil
@@ -165,6 +166,26 @@ def test_the_fix_script_formats_tracked_typescript_outside_the_dashboard(gate_re
     assert (
         _calls(gate_repo)[-1] == "bun dashboard/node_modules/.bin/prettier --write checks/lister.ts"
     )
+
+
+def test_edit_tier_allows_unstaged_edits_and_runs_static_and_t1(gate_repo: Path) -> None:
+    (gate_repo / "dashboard" / "node_modules").mkdir(parents=True)
+    lock = gate_repo / "dashboard" / "bun.lock"
+    lock.write_text("{}\n")
+    (gate_repo / "notes.md").write_text("# Notes\n")
+    (gate_repo / "app.ts").write_text("export const x = 1;\n")
+    _git(gate_repo, "add", "dashboard/bun.lock", "notes.md", "app.ts")
+    _git(gate_repo, "commit", "-qm", "add fixture files")
+    digest = f"{hashlib.sha256(lock.read_bytes()).hexdigest()}  -\n"
+    (gate_repo / "dashboard" / "node_modules" / ".bun-lock.sha256").write_text(digest)
+    (gate_repo / "module.py").write_text("x=2\n")
+
+    result = _run(gate_repo, "run.sh", "--tier", "edit")
+
+    assert result.returncode == 0, result.stderr
+    calls = _calls(gate_repo)
+    assert any("checks.budget 120 T1" in call for call in calls), calls
+    assert not any("pytest" in call and "boundary" in call for call in calls), calls
 
 
 def test_budget_sigterm_reaps_worker_and_kills_remaining_group() -> None:

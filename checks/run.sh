@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s static|t1|t2|lever|install|prepare\n       %s check <name> [path ...]\n' "$0" "$0"
-  printf '       %s --prepare-only\n       %s --tier commit|ci [--skip-audit]\n' "$0" "$0"
+  printf '       %s --prepare-only\n       %s --tier edit|commit|ci [--skip-audit]\n' "$0" "$0"
 }
 
 checks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,6 +43,10 @@ case "$mode" in
       uv_options=(--locked --no-sync)
     fi
     case "$tier" in
+      edit)
+        verify_prepared
+        run_edit
+        ;;
       commit)
         verify_prepared
         run_commit

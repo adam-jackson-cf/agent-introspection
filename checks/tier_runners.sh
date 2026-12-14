@@ -126,6 +126,11 @@ run_affected_t2() {
   fi
 }
 
+run_edit() {
+  run_static
+  uv_run python -m checks.budget 120 T1 bash "${run_script:-checks/run.sh}" --run-t1
+}
+
 run_commit() {
   local untracked
   untracked="$(git ls-files --others --exclude-standard)"
