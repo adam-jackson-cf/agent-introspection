@@ -58,6 +58,7 @@ def jev_response(**overrides: Any) -> dict[str, Any]:
                 "probabilities": {"0": 0.15, "1": 0.65, "2": 0.2},
                 "confidence": 0.7,
             },
+            "has_friction": {"type": "noul", "noul": 0.91},
             "friction_target": {
                 "type": "choice",
                 "choice": "assistant",
@@ -157,7 +158,6 @@ def test_failed_decisions_are_recorded_with_a_reason_and_retried_later() -> None
 
 def test_decide_records_latency_ms_on_success() -> None:
     result = classify.decide(
-        "claude-code",
         PROMPT,
         "k",
         lambda _body, _key: jev_response(),
@@ -166,7 +166,6 @@ def test_decide_records_latency_ms_on_success() -> None:
     assert result["latency_ms"] == 246
 
     clamped = classify.decide(
-        "claude-code",
         PROMPT,
         "k",
         lambda _body, _key: jev_response(),
@@ -200,7 +199,6 @@ def test_decide_records_latency_ms_on_failure(
 
     with pytest.raises(classify.DecisionError) as raised:
         classify.decide(
-            "claude-code",
             PROMPT,
             "k",
             post,
@@ -417,7 +415,7 @@ def test_usage_cost_supports_direct_typesafe_tokens_and_rejects_invalid_values()
         "answers": jev_response()["answers"],
         "usage": {"input_tokens": 500, "output_tokens": 20},
     }
-    labelled = classify.decide("claude-code", "fix the test", "k", lambda _b, _k: direct_resp)
+    labelled = classify.decide("fix the test", "k", lambda _b, _k: direct_resp)
     assert labelled["cost_usd"] == pytest.approx(500 * classify.JEV_INPUT_USD_PER_MTOK / 1_000_000)
 
 
@@ -442,7 +440,7 @@ def test_v2_fields_and_deterministic_question_version_are_stored() -> None:
         json.dumps(
             {
                 "model": classify.JEV_PINNED_MODEL,
-                "state_keys": ["harness", "message"],
+                "state_keys": ["message"],
                 "questions": classify.QUESTIONS,
             },
             sort_keys=True,
@@ -451,10 +449,10 @@ def test_v2_fields_and_deterministic_question_version_are_stored() -> None:
         ).encode("utf-8")
     ).hexdigest()[:16]
 
-    assert classify.CLASSIFIER_VERSION == 2
+    assert classify.CLASSIFIER_VERSION == 3
     assert expected_hash == classify.QUESTION_VERSION
     assert re.fullmatch(r"[0-9a-f]{16}", row["question_version"])
-    assert row["classifier_version"] == 2
+    assert row["classifier_version"] == 3
     assert row["question_version"] == expected_hash
     assert row["proactive_gap"] == pytest.approx(0.2)
     assert row["handoff_intent"] == "redirect_fix"
@@ -470,15 +468,16 @@ def test_v2_fields_and_deterministic_question_version_are_stored() -> None:
 
 
 def test_handoff_intent_is_gated_by_handoff_any_fits_never_confidence() -> None:
+    below_val = round(classify.HANDOFF_FIT_THRESHOLD - 0.01, 4)
     below = jev_response()["answers"]
-    below["handoff_any_fits"] = {"type": "noul", "noul": 0.49}
+    below["handoff_any_fits"] = {"type": "noul", "noul": below_val}
     below["handoff_intent"] = {"type": "choice", "choice": "new_task", "confidence": 0.99}
     labelled_below = classify.label(below, cost=0.0)
     assert labelled_below["handoff_intent"] == ""
-    assert labelled_below["handoff_any_fits"] == pytest.approx(0.49)
+    assert labelled_below["handoff_any_fits"] == pytest.approx(below_val)
 
     at_threshold = jev_response()["answers"]
-    at_threshold["handoff_any_fits"] = {"type": "noul", "noul": 0.5}
+    at_threshold["handoff_any_fits"] = {"type": "noul", "noul": classify.HANDOFF_FIT_THRESHOLD}
     at_threshold["handoff_intent"] = {
         "type": "choice",
         "choice": "nudge_finish",
@@ -486,7 +485,7 @@ def test_handoff_intent_is_gated_by_handoff_any_fits_never_confidence() -> None:
     }
     labelled_at = classify.label(at_threshold, cost=0.0)
     assert labelled_at["handoff_intent"] == "nudge_finish"
-    assert labelled_at["handoff_any_fits"] == pytest.approx(0.5)
+    assert labelled_at["handoff_any_fits"] == pytest.approx(classify.HANDOFF_FIT_THRESHOLD)
 
 
 @pytest.mark.parametrize("kind", ["missed_context", "passive_punt", "hallucinated_claim"])
@@ -537,22 +536,23 @@ def test_relabel_query_includes_antigravity_cli_matching_pending_query() -> None
 def test_correction_kind_excludes_none_and_is_gated_by_correction_threshold() -> None:
     assert "none" not in classify.CORRECTION_KINDS
 
+    below_val = round(classify.CORRECTION_THRESHOLD - 0.01, 4)
     below = jev_response()["answers"]
-    below["correction"] = {"type": "noul", "noul": 0.49}
+    below["correction"] = {"type": "noul", "noul": below_val}
     below["correction_kind"] = {
         "type": "choice",
         "choice": "wrong_approach",
         "confidence": 0.95,
     }
     labelled_below = classify.label(below, cost=0.0)
-    assert labelled_below["correction"] == pytest.approx(0.49)
+    assert labelled_below["correction"] == pytest.approx(below_val)
     assert labelled_below["correction_kind"] == ""
 
     at = jev_response()["answers"]
-    at["correction"] = {"type": "noul", "noul": 0.5}
+    at["correction"] = {"type": "noul", "noul": classify.CORRECTION_THRESHOLD}
     at["correction_kind"] = {"type": "choice", "choice": "missed_context", "confidence": 0.3}
     labelled_at = classify.label(at, cost=0.0)
-    assert labelled_at["correction"] == pytest.approx(0.5)
+    assert labelled_at["correction"] == pytest.approx(classify.CORRECTION_THRESHOLD)
     assert labelled_at["correction_kind"] == "missed_context"
 
 
@@ -576,7 +576,8 @@ def test_questions_satisfy_jev_q1_to_q20_invariants() -> None:
     forbidden_q3 = re.compile(r"\b(?:unless|except|other than)\b", re.IGNORECASE)
     compound_q2 = re.compile(r"\b(?:and|or)\b", re.IGNORECASE)
 
-    assert len(classify.QUESTIONS) == 11
+    assert len(classify.QUESTIONS) == 12
+    assert "has_friction" in classify.QUESTIONS
     assert "friction_target" in classify.QUESTIONS
 
     for qid, question in classify.QUESTIONS.items():
@@ -718,16 +719,16 @@ def test_retry_failed_bypasses_and_resets_exhausted_request_failed_attempts(
 
 @pytest.mark.parametrize(
     "target",
-    ["assistant", "environment_or_tooling", "external_or_user", "none"],
+    ["assistant", "environment_or_tooling", "external_or_user"],
 )
 def test_friction_target_options_are_sorted_and_accepted(target: str) -> None:
     assert list(classify.FRICTION_TARGETS) == [
         "assistant",
         "environment_or_tooling",
         "external_or_user",
-        "none",
     ]
     answers = jev_response()["answers"]
+    answers["has_friction"] = {"type": "noul", "noul": classify.HAS_FRICTION_THRESHOLD}
     answers["friction_target"] = {"type": "choice", "choice": target, "confidence": 0.77}
     assert classify._answers_match(answers) is True
     labelled = classify.label(answers, cost=0.0)
@@ -747,7 +748,6 @@ def test_friction_target_missing_confidence_fails_closed() -> None:
     del response["answers"]["friction_target"]["confidence"]
     with pytest.raises(classify.DecisionError) as raised:
         classify.decide(
-            "claude-code",
             PROMPT,
             "k",
             lambda _body, _key: response,
@@ -777,7 +777,7 @@ def test_question_version_is_deterministic_and_sensitive_to_friction_target() ->
         **classify.QUESTIONS["friction_target"],
         "criteria": {
             **classify.FRICTION_TARGETS,
-            "none": f"{classify.FRICTION_TARGETS['none']} Revised.",
+            "assistant": f"{classify.FRICTION_TARGETS['assistant']} Revised.",
         },
     }
     mutated_version = classify._question_version(modified)

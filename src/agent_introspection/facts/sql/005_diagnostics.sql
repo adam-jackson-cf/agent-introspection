@@ -1590,11 +1590,11 @@ WITH
             if(o.session_id != '' AND o.label_ts >= t.start_ts - INTERVAL 5 SECOND, o.sentiment, '') AS sentiment,
             if(
                 ls.session_id != '' AND n.has_label = 1 AND n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE,
-                toNullable(toUInt8(n.correction >= 0.5)),
+                toNullable(toUInt8(if(n.classifier_version >= 3, n.correction >= 0.6, n.correction >= 0.5))),
                 CAST(NULL, 'Nullable(UInt8)')
             ) AS corrected_next,
             if(
-                n.has_label = 1 AND n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE AND n.correction >= 0.5,
+                n.has_label = 1 AND n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE AND if(n.classifier_version >= 3, n.correction >= 0.6, n.correction >= 0.5),
                 if(n.correction_kind IN ('', 'none'), 'unclassified_correction', n.correction_kind),
                 ''
             ) AS correction_kind_next,
@@ -1603,7 +1603,7 @@ WITH
                 AND n.has_label = 1
                 AND n.session_id != ''
                 AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE
-                AND n.correction >= 0.5
+                AND if(n.classifier_version >= 3, n.correction >= 0.6, n.correction >= 0.5)
                 AND n.correction_kind IN ('', 'none', 'unclassified_correction')
             ) AS unclassified_correction_next,
             if(n.has_label = 1 AND n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE, n.sentiment, '') AS sentiment_next,
@@ -1637,7 +1637,7 @@ WITH
                 CAST(NULL, 'Nullable(UInt8)')
             ) AS complexity,
             if(
-                n.has_label = 1 AND n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE AND n.classifier_version >= 2 AND n.correction >= 0.5,
+                n.has_label = 1 AND n.session_id != '' AND n.label_ts <= t.end_ts + INTERVAL 60 MINUTE AND n.classifier_version >= 2 AND if(n.classifier_version >= 3, n.correction >= 0.6, n.correction >= 0.5),
                 toNullable(toUInt8(n.rework_severity)),
                 CAST(NULL, 'Nullable(UInt8)')
             ) AS rework_severity_next,

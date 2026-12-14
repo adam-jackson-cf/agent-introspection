@@ -174,7 +174,8 @@ def _canned_classify_response() -> dict[str, Any]:
                 "score": 0.0,
                 "probabilities": {"0": 0.9, "1": 0.05, "2": 0.05},
             },
-            "friction_target": {"type": "choice", "choice": "none", "confidence": 0.9},
+            "has_friction": {"type": "noul", "noul": 0.1},
+            "friction_target": {"type": "choice", "choice": "assistant", "confidence": 0.9},
         },
         "usage": {"input_tokens": 120},
     }
@@ -188,7 +189,7 @@ def test_classify_decide_serialized_egress_body_contains_zero_synthetic_secrets(
         return _canned_classify_response()
 
     combined = "\n".join(sample for _, sample, _, _ in SYNTHETIC_CASES)
-    classify.decide("claude-code", combined, "fake-key", fake_post)
+    classify.decide(combined, "fake-key", fake_post)
 
     assert len(captured) == 1
     wire = captured[0].decode("utf-8")

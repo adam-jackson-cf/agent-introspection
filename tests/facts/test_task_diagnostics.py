@@ -687,7 +687,8 @@ def test_p1_views_and_diagnostics_sql_invariants() -> None:
             diag,
         )
     assert re.search(
-        r"n\.classifier_version >= 2 AND n\.correction >= 0\.5,\s*"
+        r"n\.classifier_version >= 2 AND if\(n\.classifier_version >= 3, "
+        r"n\.correction >= 0\.6, n\.correction >= 0\.5\),\s*"
         r"toNullable\(toUInt8\(n\.rework_severity\)\),\s*"
         r"CAST\(NULL, 'Nullable\(UInt8\)'\)",
         diag,
