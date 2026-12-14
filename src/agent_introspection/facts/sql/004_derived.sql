@@ -155,45 +155,51 @@ SELECT
     l.additional_context_chars AS additional_context_chars,
     l.system_message_chars AS system_message_chars
 FROM (
+    -- Extract scalar attributes inside argMax instead of aggregating full attrs_string/attrs_number
+    -- maps across hundreds of thousands of hook_execution_complete rows.
     SELECT
-        harness,
-        coalesce(
-            nullIf(attrs_string['session.id'], ''),
-            nullIf(attrs_string['conversation.id'], ''),
-            nullIf(attrs_string['gen_ai.conversation.id'], ''),
-            attrs_string['thread.id']
+        raw_l.harness AS harness,
+        argMax(
+            coalesce(
+                nullIf(attrs_string['session.id'], ''),
+                nullIf(attrs_string['conversation.id'], ''),
+                nullIf(attrs_string['gen_ai.conversation.id'], ''),
+                attrs_string['thread.id']
+            ),
+            raw_l.loaded_at
         ) AS session_id,
-        trace_id,
-        ts,
-        coalesce(nullIf(attrs_string['hook_name'], ''), attrs_string['hook.name']) AS hook_name,
-        coalesce(nullIf(attrs_string['hook_event'], ''), attrs_string['hook.event']) AS hook_event,
-        multiIf(
-            mapContains(attrs_number, 'total_duration_ms'),
-            toNullable(greatest(0.0, attrs_number['total_duration_ms'])),
-            mapContains(attrs_number, 'duration_ms'),
-            toNullable(greatest(0.0, attrs_number['duration_ms'])),
-            isNotNull(toFloat64OrNull(attrs_string['total_duration_ms'])),
-            toNullable(greatest(0.0, coalesce(toFloat64OrNull(attrs_string['total_duration_ms']), 0.0))),
-            isNotNull(toFloat64OrNull(attrs_string['duration_ms'])),
-            toNullable(greatest(0.0, coalesce(toFloat64OrNull(attrs_string['duration_ms']), 0.0))),
-            CAST(NULL, 'Nullable(Float64)')
+        argMax(raw_l.trace_id, raw_l.loaded_at) AS trace_id,
+        argMax(raw_l.ts, raw_l.loaded_at) AS ts,
+        argMax(
+            coalesce(nullIf(attrs_string['hook_name'], ''), attrs_string['hook.name']),
+            raw_l.loaded_at
+        ) AS hook_name,
+        argMax(
+            coalesce(nullIf(attrs_string['hook_event'], ''), attrs_string['hook.event']),
+            raw_l.loaded_at
+        ) AS hook_event,
+        argMax(
+            multiIf(
+                mapContains(attrs_number, 'total_duration_ms'),
+                toNullable(greatest(0.0, attrs_number['total_duration_ms'])),
+                mapContains(attrs_number, 'duration_ms'),
+                toNullable(greatest(0.0, attrs_number['duration_ms'])),
+                isNotNull(toFloat64OrNull(attrs_string['total_duration_ms'])),
+                toNullable(greatest(0.0, coalesce(toFloat64OrNull(attrs_string['total_duration_ms']), 0.0))),
+                isNotNull(toFloat64OrNull(attrs_string['duration_ms'])),
+                toNullable(greatest(0.0, coalesce(toFloat64OrNull(attrs_string['duration_ms']), 0.0))),
+                CAST(NULL, 'Nullable(Float64)')
+            ),
+            raw_l.loaded_at
         ) AS duration_ms,
-        toUInt64(greatest(0.0, if(mapContains(attrs_number, 'num_blocking'), attrs_number['num_blocking'], toFloat64OrZero(attrs_string['num_blocking'])))) AS num_blocking,
-        toUInt64(greatest(0.0, if(mapContains(attrs_number, 'num_non_blocking_error'), attrs_number['num_non_blocking_error'], toFloat64OrZero(attrs_string['num_non_blocking_error'])))) AS num_non_blocking_error,
-        toUInt64(greatest(0.0, if(mapContains(attrs_number, 'num_cancelled'), attrs_number['num_cancelled'], toFloat64OrZero(attrs_string['num_cancelled'])))) AS num_cancelled,
-        toUInt64(greatest(0.0, if(mapContains(attrs_number, 'additional_context_chars'), attrs_number['additional_context_chars'], toFloat64OrZero(attrs_string['additional_context_chars'])))) AS additional_context_chars,
-        toUInt64(greatest(0.0, if(mapContains(attrs_number, 'system_message_chars'), attrs_number['system_message_chars'], toFloat64OrZero(attrs_string['system_message_chars'])))) AS system_message_chars
-    FROM (
-        SELECT
-            raw_l.harness AS harness,
-            argMax(raw_l.trace_id, raw_l.loaded_at) AS trace_id,
-            argMax(raw_l.ts, raw_l.loaded_at) AS ts,
-            argMax(raw_l.attrs_string, raw_l.loaded_at) AS attrs_string,
-            argMax(raw_l.attrs_number, raw_l.loaded_at) AS attrs_number
-        FROM introspection.logs AS raw_l
-        WHERE raw_l.event_name = 'hook_execution_complete'
-        GROUP BY raw_l.harness, raw_l.log_id
-    )
+        argMax(toUInt64(greatest(0.0, if(mapContains(attrs_number, 'num_blocking'), attrs_number['num_blocking'], toFloat64OrZero(attrs_string['num_blocking'])))), raw_l.loaded_at) AS num_blocking,
+        argMax(toUInt64(greatest(0.0, if(mapContains(attrs_number, 'num_non_blocking_error'), attrs_number['num_non_blocking_error'], toFloat64OrZero(attrs_string['num_non_blocking_error'])))), raw_l.loaded_at) AS num_non_blocking_error,
+        argMax(toUInt64(greatest(0.0, if(mapContains(attrs_number, 'num_cancelled'), attrs_number['num_cancelled'], toFloat64OrZero(attrs_string['num_cancelled'])))), raw_l.loaded_at) AS num_cancelled,
+        argMax(toUInt64(greatest(0.0, if(mapContains(attrs_number, 'additional_context_chars'), attrs_number['additional_context_chars'], toFloat64OrZero(attrs_string['additional_context_chars'])))), raw_l.loaded_at) AS additional_context_chars,
+        argMax(toUInt64(greatest(0.0, if(mapContains(attrs_number, 'system_message_chars'), attrs_number['system_message_chars'], toFloat64OrZero(attrs_string['system_message_chars'])))), raw_l.loaded_at) AS system_message_chars
+    FROM introspection.logs AS raw_l
+    WHERE raw_l.event_name = 'hook_execution_complete'
+    GROUP BY raw_l.harness, raw_l.log_id
 ) AS l
 LEFT JOIN introspection.session_buckets_cache AS sb ON sb.session_id = l.session_id;
 
