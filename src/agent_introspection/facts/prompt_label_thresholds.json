@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "model": "jev-1.14.0",
+  "classifier_version": 3,
+  "question_version": "1797bd6ea1360d94",
+  "unit_rule": "sha256(session_id)[:12]",
+  "score_space": "raw",
+  "questions": {
+    "has_friction": {
+      "approach": "Gate",
+      "overlays": ["Face-value", "Place"],
+      "primitive": "noul",
+      "evidence_unit": "item",
+      "combination": "jev_only",
+      "action": "log",
+      "policy_area": "friction-attribution",
+      "mode": "enforced",
+      "decision": { "threshold": 0.6 },
+      "metric": "f0.5",
+      "precision_target": {
+        "value": 0.75,
+        "set_by": "default",
+        "reason": "usefulness floor"
+      },
+      "starting_cutoff": 0.8,
+      "score_space": "raw",
+      "eval_summary": {
+        "dev_n": 128,
+        "dev_pos": 43,
+        "dev_units_pos": 25,
+        "dev_auc": 0.974,
+        "dev_auc_ci95": [0.946, 0.994],
+        "dev_cv_precision": 0.965,
+        "dev_cv_recall": 0.767,
+        "dev_brier": 0.0636,
+        "test_n": 51,
+        "test_pos": 18,
+        "test_auc": 0.954,
+        "test_precision": 0.875,
+        "test_recall": 0.778,
+        "test_brier": 0.0864
+      },
+      "shortfalls": [
+        "raw probability calibration gaps exceed 0.10 in mid-probability bins; keep scores internal for single-threshold gating rather than displaying calibrated likelihoods"
+      ]
+    },
+    "correction": {
+      "approach": "Gate",
+      "overlays": ["Face-value"],
+      "primitive": "noul",
+      "evidence_unit": "item",
+      "combination": "jev_only",
+      "action": "log",
+      "policy_area": "user-correction",
+      "mode": "enforced",
+      "decision": { "threshold": 0.6 },
+      "metric": "f0.5",
+      "precision_target": {
+        "value": 0.75,
+        "set_by": "default",
+        "reason": "usefulness floor"
+      },
+      "starting_cutoff": 0.8,
+      "score_space": "raw",
+      "eval_summary": {
+        "dev_n": 110,
+        "dev_pos": 20,
+        "dev_units_pos": 12,
+        "dev_auc": 0.981,
+        "dev_auc_ci95": [0.95, 0.998],
+        "dev_cv_precision": 0.839,
+        "dev_cv_recall": 0.78,
+        "dev_brier": 0.0622,
+        "test_n": 47,
+        "test_pos": 12,
+        "test_auc": 0.923,
+        "test_precision": 0.714,
+        "test_recall": 0.833,
+        "test_brier": 0.1071
+      },
+      "shortfalls": [
+        "dev positive count is 20 (about 10 more positive dev cases needed to reach the 30-label floor); sealed test precision was 0.714 across 14 flags while dev CV precision was 0.839",
+        "prior-turn questions are deterministically skipped on turn_index == 1"
+      ]
+    },
+    "handoff_any_fits": {
+      "approach": "Place",
+      "overlays": ["Face-value"],
+      "primitive": "noul",
+      "evidence_unit": "item",
+      "combination": "jev_only",
+      "action": "route",
+      "policy_area": "handoff-intent",
+      "mode": "enforced",
+      "decision": { "threshold": 0.35 },
+      "metric": "f0.5",
+      "precision_target": {
+        "value": 0.75,
+        "set_by": "default",
+        "reason": "usefulness floor"
+      },
+      "starting_cutoff": 0.8,
+      "score_space": "raw",
+      "eval_summary": {
+        "dev_n": 129,
+        "dev_pos": 112,
+        "dev_units_neg": 12,
+        "dev_auc": 0.98,
+        "dev_auc_ci95": [0.954, 0.998],
+        "dev_cv_precision": 0.981,
+        "dev_cv_recall": 0.943,
+        "dev_brier": 0.1017,
+        "test_n": 51,
+        "test_pos": 50,
+        "test_auc": 1.0,
+        "test_precision": 1.0,
+        "test_recall": 0.94,
+        "test_brier": 0.0745
+      },
+      "shortfalls": [
+        "dev negative count is 17 and sealed test negative count is 1 (non-fitting prompts are rare in interactive sessions; about 13 more negative dev cases needed for the 30-label floor)"
+      ]
+    },
+    "proactive_gap": {
+      "approach": "Gate",
+      "overlays": ["Face-value"],
+      "primitive": "noul",
+      "evidence_unit": "item",
+      "combination": "jev_only",
+      "action": "log",
+      "policy_area": "proactive-followthrough",
+      "mode": "enforced",
+      "decision": { "threshold": 0.8 },
+      "metric": "f0.5",
+      "precision_target": {
+        "value": 0.75,
+        "set_by": "default",
+        "reason": "usefulness floor"
+      },
+      "starting_cutoff": 0.8,
+      "score_space": "raw",
+      "eval_summary": {
+        "dev_n": 112,
+        "dev_pos": 5,
+        "dev_units_pos": 5,
+        "dev_auc": 0.816,
+        "dev_auc_ci95": [0.559, 1.0],
+        "dev_brier": 0.0297,
+        "test_n": 47,
+        "test_pos": 3,
+        "test_auc": 0.97,
+        "test_precision": 1.0,
+        "test_recall": 0.333,
+        "test_brier": 0.0339
+      },
+      "shortfalls": [
+        "dev positive count is 5 (about 25 more positive dev cases needed before tuning away from the 0.80 cost-rule default); kept enforced at cost-rule default 0.80 where dev and sealed test precision are both 1.000",
+        "prior-turn questions are deterministically skipped on turn_index == 1"
+      ]
+    }
+  }
+}
