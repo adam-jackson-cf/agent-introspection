@@ -852,8 +852,7 @@ WITH
                             OR ci_parent.session_id = raw_r.session_id
                         ),
                     ci_parent.interaction_span,
-                    ci_asof.interaction_span != ''
-                        AND raw_r.ts <= ci_asof.interaction_end + INTERVAL 5 SECOND,
+                    ci_asof.interaction_span != '',
                     ci_asof.interaction_span,
                     ''
                 ) AS matched_interaction_span
@@ -924,7 +923,6 @@ WITH
                 AND ci.session_id = l.session_id
                 AND l.ts >= ci.interaction_ts
         WHERE ci.interaction_span != ''
-            AND l.ts <= ci.interaction_end + INTERVAL 5 SECOND
         GROUP BY l.trace_id, ci.interaction_span
     ),
     claude_hooks AS (
@@ -1873,7 +1871,18 @@ FROM (
         if(l.attrs_string['success'] = 'false' AND hf.hf_signature != '', hf.hf_signature_hash, ''),
         hc.hc_arguments_hash,
         '',
-        if(i.interaction_span != '' AND l.ts <= i.interaction_end + INTERVAL 5 SECOND, i.interaction_span, ''),
+        multiIf(
+            ci_parent.interaction_span != ''
+                AND (
+                    l.attrs_string['session.id'] = ''
+                    OR ci_parent.interaction_session = ''
+                    OR ci_parent.interaction_session = l.attrs_string['session.id']
+                ),
+            ci_parent.interaction_span,
+            i.interaction_span != '',
+            i.interaction_span,
+            ''
+        ),
         hc.hc_workdir,
         JSONExtract(if(hc.hc_verification_kinds = '', '[]', hc.hc_verification_kinds), 'Array(String)'),
         hc.hc_gate_run,
@@ -1901,19 +1910,30 @@ FROM (
     LEFT JOIN (
         SELECT
             attrs_string['tool_use_id'] AS tool_use_id,
+            any(trace_id) AS tool_trace_id,
+            any(parent_span_id) AS tool_parent_span_id,
             any(attrs_string['bash_argv0']) AS bash_argv0,
             any(attrs_string['bash_command_class']) AS bash_command_class
         FROM introspection.spans FINAL
         WHERE harness = 'claude-code' AND name = 'claude_code.tool'
         GROUP BY tool_use_id
     ) AS s ON s.tool_use_id = l.attrs_string['tool_use_id']
+    LEFT JOIN (
+        SELECT
+            trace_id AS interaction_trace,
+            span_id AS interaction_span,
+            any(attrs_string['session.id']) AS interaction_session
+        FROM introspection.spans FINAL
+        WHERE harness = 'claude-code' AND name = 'claude_code.interaction'
+        GROUP BY trace_id, span_id
+    ) AS ci_parent ON ci_parent.interaction_trace = s.tool_trace_id
+        AND ci_parent.interaction_span = s.tool_parent_span_id
     ASOF LEFT JOIN (
         SELECT
             trace_id AS interaction_trace,
             attrs_string['session.id'] AS interaction_session,
             span_id AS interaction_span,
-            ts AS interaction_ts,
-            ts + toIntervalNanosecond(duration_ns) AS interaction_end
+            ts AS interaction_ts
         FROM introspection.spans FINAL
         WHERE harness = 'claude-code' AND name = 'claude_code.interaction'
     ) AS i ON i.interaction_trace = l.trace_id
