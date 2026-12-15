@@ -1402,6 +1402,14 @@ WITH
     codex_subagent_sessions AS (
         SELECT DISTINCT harness, child_session_id
         FROM introspection.codex_spawn_sessions
+        UNION DISTINCT
+        SELECT DISTINCT
+            harness,
+            attrs_string['gen_ai.conversation.id'] AS child_session_id
+        FROM introspection.spans
+        WHERE harness = 'antigravity-cli'
+            AND attrs_bool['agy.is_subagent']
+            AND attrs_string['gen_ai.conversation.id'] != ''
     ),
     codex_spawn_parent_bucket AS (
         SELECT

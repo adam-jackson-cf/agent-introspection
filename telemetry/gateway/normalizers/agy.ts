@@ -17,6 +17,31 @@ import {
   strArray,
 } from "./envelope";
 
+function agyToolResultEvent(
+  base: ReturnType<typeof baseEnvelope>,
+  durationMs: number,
+  a: Record<string, string | number | boolean>,
+): CanonicalEvent {
+  const rawExit = a["agy.command.exit_code"];
+  const exitCode =
+    typeof rawExit === "number" && Number.isFinite(rawExit) ? rawExit : null;
+  const failed =
+    str(a["agy.tool.status"]) === "error" ||
+    (exitCode !== null && exitCode !== 0);
+  return {
+    ...base,
+    event_type: "tool_result",
+    call_id: str(a["gen_ai.tool.call.id"]),
+    tool_name: str(a["gen_ai.tool.name"]),
+    outcome: failed ? "failed" : "succeeded",
+    exit_code: exitCode,
+    duration_ms: durationMs,
+    error_signature: str(a["agy.error.signature"]),
+    error_signature_hash: str(a["agy.error.signature_hash"]),
+    error_class: "",
+  };
+}
+
 function normalizeAgyToolSpan(
   base: ReturnType<typeof baseEnvelope>,
   durationMs: number,
@@ -27,6 +52,8 @@ function normalizeAgyToolSpan(
   const preview = str(a["agy.command.preview"]);
   const shape = commandShape(preview);
   const head = str(a["agy.command.head"]) || shape.head;
+  const sub = str(a["agy.command.sub"]) || shape.sub;
+  const segments = num(a["agy.command.segments"], shape.segments);
   const targets = strArray(a["agy.tool.targets"]);
   const kinds = strArray(a["agy.command.verification_kinds"]);
   const events: CanonicalEvent[] = [
@@ -39,26 +66,15 @@ function normalizeAgyToolSpan(
       arguments_length: num(a["agy.tool.args_length"]),
       targets,
       command_head: head,
-      command_sub: str(a["agy.command.sub"]) || shape.sub,
-      segment_count: num(a["agy.command.segments"], shape.segments),
+      command_sub: sub,
+      segment_count: segments,
       verification_kinds: kinds.length > 0 ? kinds : shape.verification_kinds,
       gate_run: a["agy.command.gate_run"] === true || shape.gate_run === 1,
       gate_bypass:
         a["agy.command.gate_bypass"] === true ||
         detectGateBypass(preview, head) === 1,
     },
-    {
-      ...base,
-      event_type: "tool_result",
-      call_id: callId,
-      tool_name: toolName,
-      outcome: str(a["agy.tool.status"]) === "error" ? "failed" : "succeeded",
-      exit_code: null,
-      duration_ms: durationMs,
-      error_signature: str(a["agy.error.signature"]),
-      error_signature_hash: str(a["agy.error.signature_hash"]),
-      error_class: "",
-    },
+    agyToolResultEvent(base, durationMs, a),
   ];
   const expKinds = strArray(a["x.exposure_kinds"]);
   if (expKinds.length > 0) {
@@ -71,8 +87,8 @@ function normalizeAgyToolSpan(
         snippet: str(a["x.exposure_snippet"]),
         targets,
         commandHead: head,
-        commandSub: str(a["agy.command.sub"]) || shape.sub,
-        segmentCount: num(a["agy.command.segments"], shape.segments),
+        commandSub: sub,
+        segmentCount: segments,
       }),
     );
   }

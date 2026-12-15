@@ -1948,18 +1948,40 @@ FROM (
         attrs_string['gen_ai.tool.call.id'],
         attrs_string['gen_ai.tool.name'],
         multiIf(
-            has_error OR attrs_string['agy.tool.status'] = 'error', 'failed',
+            has_error
+                OR attrs_string['agy.tool.status'] = 'error'
+                OR (mapContains(attrs_number, 'agy.command.exit_code') AND attrs_number['agy.command.exit_code'] != 0), 'failed',
             attrs_string['agy.tool.status'] = 'ok', 'succeeded',
             'unknown'
         ),
-        CAST(NULL, 'Nullable(Float64)'),
+        if(mapContains(attrs_number, 'agy.command.exit_code'), toNullable(toFloat64(attrs_number['agy.command.exit_code'])), CAST(NULL, 'Nullable(Float64)')),
         toNullable(duration_ns / 1e6),
         attrs_string['agy.command.head'],
         attrs_string['agy.command.sub'],
         toUInt8(attrs_bool['agy.command.gate_bypass']),
         JSONExtract(if(attrs_string['agy.tool.targets'] = '', '[]', attrs_string['agy.tool.targets']), 'Array(String)'),
-        if(has_error OR attrs_string['agy.tool.status'] = 'error', coalesce(nullIf(attrs_string['agy.error.signature'], ''), status_message), ''),
-        if(has_error OR attrs_string['agy.tool.status'] = 'error', coalesce(nullIf(attrs_string['agy.error.signature_hash'], ''), attrs_string['x.status_hash']), ''),
+        if(
+            has_error
+                OR attrs_string['agy.tool.status'] = 'error'
+                OR (mapContains(attrs_number, 'agy.command.exit_code') AND attrs_number['agy.command.exit_code'] != 0),
+            coalesce(
+                nullIf(attrs_string['agy.error.signature'], ''),
+                nullIf(status_message, ''),
+                if(
+                    mapContains(attrs_number, 'agy.command.exit_code') AND attrs_number['agy.command.exit_code'] != 0,
+                    concat('exit_code=', toString(toInt64(attrs_number['agy.command.exit_code']))),
+                    ''
+                )
+            ),
+            ''
+        ),
+        if(
+            has_error
+                OR attrs_string['agy.tool.status'] = 'error'
+                OR (mapContains(attrs_number, 'agy.command.exit_code') AND attrs_number['agy.command.exit_code'] != 0),
+            coalesce(nullIf(attrs_string['agy.error.signature_hash'], ''), attrs_string['x.status_hash']),
+            ''
+        ),
         attrs_string['agy.tool.args_hash'],
         attrs_string['agy.tool.mcp_server'],
         r.root_span,
@@ -2238,6 +2260,22 @@ FROM (
         AND attrs_string['kind'] = 'spawn'
         AND attrs_string['sender_thread_id'] != ''
         AND (attrs_string['receiver_thread_id'] != '' OR attrs_string['target_thread_id'] != '')
+    UNION ALL
+    SELECT
+        harness,
+        coalesce(
+            nullIf(attrs_string['agy.parent_conversation_id'], ''),
+            attrs_string['agy.parent_conversation.id']
+        ) AS parent_thread_id,
+        attrs_string['gen_ai.conversation.id'] AS child_thread_id,
+        ts
+    FROM introspection.spans
+    WHERE harness = 'antigravity-cli'
+        AND attrs_string['gen_ai.conversation.id'] != ''
+        AND (
+            attrs_string['agy.parent_conversation_id'] != ''
+            OR attrs_string['agy.parent_conversation.id'] != ''
+        )
 ) AS a
 WHERE a.child_thread_id != a.parent_thread_id
 GROUP BY a.harness, a.child_thread_id;

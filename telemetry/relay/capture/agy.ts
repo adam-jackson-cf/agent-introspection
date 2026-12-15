@@ -41,10 +41,12 @@ import {
 } from "../../protocol/metadata";
 import { atomicWriteFile, writeSpoolItem } from "../spool";
 import {
+  evaluateToolOutcome,
   lookupParentConversationDetailed,
   readNewPlannerSteps,
+  recordToolExits,
   resolvePlannerStepTimings,
-} from "./agy-transcript";
+} from "./agy-tool-exit";
 
 export { lookupParentConversationDetailed };
 
@@ -495,7 +497,7 @@ function drainTranscriptSteps(
       ? rawSeen.filter((s): s is number => typeof s === "number")
       : [],
   );
-  const { steps, newOffset } = readNewPlannerSteps(
+  const { steps, toolExits, newOffset } = readNewPlannerSteps(
     params.transcriptPath,
     offset,
     seen,
@@ -505,6 +507,7 @@ function drainTranscriptSteps(
   params.state["seen_planner_steps"] = Array.from(seen)
     .sort((a, b) => a - b)
     .slice(-500);
+  recordToolExits(params.state, toolExits);
   if (steps.length === 0) return 0;
   const prevStart = toBigInt(
     params.turn.last_invocation_start_ns,
@@ -679,27 +682,16 @@ function asObj(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function handlePostToolUse(params: {
-  config: RelayConfig;
-  payload: Record<string, unknown>;
-  state: Record<string, unknown>;
-  turn: ActiveTurn;
-  conversationId: string;
-  parentConvId: string;
-  cwd: string;
-  isSubagent: boolean;
-  tsNs: bigint;
-  spansOut: Array<Record<string, unknown>>;
-  logsOut: Array<Record<string, unknown>>;
-}): void {
+function handlePostToolUse(
+  params: AgyEventContext & { turn: ActiveTurn },
+): void {
   const postTool = asObj(params.payload["toolCall"]);
   const callId = strOf(postTool["id"]);
   const toolName = strOf(postTool["name"]) || "unknown";
   const args = asObj(postTool["args"]);
+  const stepIdx = intOf(params.payload["stepIdx"], -1);
   const rawError = strOf(params.payload["error"]);
-  const isError = rawError.trim().length > 0;
-  const normErr = isError ? normalizedFailureLine(rawError) : "";
-  const sig = normErr.slice(0, SIGNATURE_CHARS);
+  const outcome = evaluateToolOutcome({ ...params, stepIdx, rawError });
   const startNs = popPendingStartNs(params.state, callId, params.tsNs);
 
   const canonical = canonicalArguments(args);
@@ -711,22 +703,25 @@ function handlePostToolUse(params: {
     "gen_ai.conversation.id": params.conversationId,
     "gen_ai.tool.name": toolName,
     "gen_ai.tool.call.id": callId,
-    "agy.step_idx": intOf(params.payload["stepIdx"], -1),
-    "agy.tool.status": isError ? "error" : "ok",
+    "agy.step_idx": stepIdx,
+    "agy.tool.status": outcome.isError ? "error" : "ok",
     "agy.tool.args_hash": argumentsHash(canonical),
     "agy.tool.args_length": Buffer.byteLength(canonical, "utf8"),
     "agy.tool.workdir": params.cwd,
     "agy.is_subagent": params.isSubagent,
   };
+  if (outcome.exitCode !== null) {
+    toolAttrs["agy.command.exit_code"] = outcome.exitCode;
+  }
   if (params.parentConvId) {
     toolAttrs["agy.parent_conversation_id"] = params.parentConvId;
   }
   if (targetPaths.length > 0) {
     toolAttrs["agy.tool.targets"] = JSON.stringify(targetPaths);
   }
-  if (isError) {
-    toolAttrs["agy.error.signature"] = sig;
-    toolAttrs["agy.error.signature_hash"] = signatureHash(normErr);
+  if (outcome.isError) {
+    toolAttrs["agy.error.signature"] = outcome.sig;
+    toolAttrs["agy.error.signature_hash"] = outcome.sigHash;
   }
   attachToolExtras({
     toolAttrs,
@@ -738,7 +733,8 @@ function handlePostToolUse(params: {
   const argExp = detectArgumentExposures(args, canonical, "tool_arguments");
   attachExposureAttrs(
     toolAttrs,
-    argExp ?? (isError ? detectTextExposures(rawError, "error_output") : null),
+    argExp ??
+      (rawError.trim() ? detectTextExposures(rawError, "error_output") : null),
   );
 
   const spanId = newHex(8);
@@ -752,8 +748,8 @@ function handlePostToolUse(params: {
       endNs: params.tsNs,
       attributes: toolAttrs,
       kind: SPAN_KIND_INTERNAL,
-      isError,
-      errorMessage: sig,
+      isError: outcome.isError,
+      errorMessage: outcome.sig,
     }),
   );
   params.logsOut.push(
@@ -763,7 +759,7 @@ function handlePostToolUse(params: {
       traceId: params.turn.trace_id,
       spanId,
       attributes: toolAttrs,
-      isError,
+      isError: outcome.isError,
     }),
   );
 }

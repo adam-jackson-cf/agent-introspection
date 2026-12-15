@@ -1,14 +1,17 @@
 /**
  * Antigravity CLI (`agy`) local readers:
- * - Incremental `transcript.jsonl` `PLANNER_RESPONSE` reader (never retains raw text/thinking/args)
- * - Read-only `conversation_summaries.db` parent-conversation linker (zero third-party deps)
+ * - Incremental `transcript.jsonl` `PLANNER_RESPONSE` + tool exit reader (never retains raw text/thinking/args/output)
+ * - Re-exports step timing resolution and read-only `conversation_summaries.db` parent linker
  */
 
-import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+export {
+  lookupParentConversation,
+  lookupParentConversationDetailed,
+  type ParentLookupOptions,
+  type ParentLookupResult,
+  type SqliteBackend,
+} from "./agy-parent-db";
 export { resolvePlannerStepTimings } from "./agy-step-timing";
 
 export interface AgyPlannerStep {
@@ -22,6 +25,18 @@ export interface AgyPlannerStep {
   hasThinking: boolean;
   toolCallCount: number;
 }
+
+export interface AgyToolExit {
+  stepIndex: number;
+  exitCode: number;
+  errorSummary: string;
+}
+
+const EXIT_SUMMARY_RAW_CHARS = 400;
+const LOOKUP_TAIL_BYTES = 65_536;
+const COMMAND_OUTPUT_MARKER = "Command output:";
+const EXIT_HEADER_RE = /^Command exited with code\b/i;
+const DIVIDER_LINE_RE = /^[-=_*#]{3,}$/;
 
 function nonNegInt(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return 0;
@@ -72,16 +87,36 @@ function parsePlannerObj(rawLine: string): Record<string, unknown> | null {
   }
 }
 
-function parsePlannerStepLine(
-  rawLine: string,
+export function extractExitErrorSummary(
+  content: unknown,
+  exitCode: number,
+): string {
+  if (exitCode === 0 || typeof content !== "string" || !content) return "";
+  const markerIdx = content.indexOf(COMMAND_OUTPUT_MARKER);
+  const tail =
+    markerIdx >= 0
+      ? content.slice(markerIdx + COMMAND_OUTPUT_MARKER.length)
+      : content;
+  for (const raw of tail.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || EXIT_HEADER_RE.test(line) || DIVIDER_LINE_RE.test(line)) {
+      continue;
+    }
+    return line.slice(0, EXIT_SUMMARY_RAW_CHARS);
+  }
+  return "";
+}
+
+function parsePlannerStepObj(
+  obj: Record<string, unknown>,
   seenStepIndices: Set<number>,
   fallbackNs: bigint,
 ): AgyPlannerStep | null {
-  const obj = parsePlannerObj(rawLine);
-  if (!obj || obj["type"] !== "PLANNER_RESPONSE") return null;
+  if (obj["type"] !== "PLANNER_RESPONSE") return null;
   const stepIndex = obj["step_index"];
-  if (typeof stepIndex !== "number" || !Number.isInteger(stepIndex))
+  if (typeof stepIndex !== "number" || !Number.isInteger(stepIndex)) {
     return null;
+  }
   if (seenStepIndices.has(stepIndex)) return null;
   seenStepIndices.add(stepIndex);
   const thinking = obj["thinking"];
@@ -99,6 +134,24 @@ function parsePlannerStepLine(
   };
 }
 
+function parseToolExitObj(obj: Record<string, unknown>): AgyToolExit | null {
+  const stepIndex = obj["step_index"];
+  const exitCode = obj["exit_code"];
+  if (
+    typeof stepIndex !== "number" ||
+    !Number.isInteger(stepIndex) ||
+    typeof exitCode !== "number" ||
+    !Number.isInteger(exitCode)
+  ) {
+    return null;
+  }
+  return {
+    stepIndex,
+    exitCode,
+    errorSummary: extractExitErrorSummary(obj["content"], exitCode),
+  };
+}
+
 function safeFileSize(path: string): number | null {
   if (!path || !existsSync(path)) return null;
   try {
@@ -108,238 +161,73 @@ function safeFileSize(path: string): number | null {
   }
 }
 
+function collectTranscriptChunk(
+  text: string,
+  seenStepIndices: Set<number>,
+  fallbackNs: bigint,
+): { steps: AgyPlannerStep[]; toolExits: AgyToolExit[] } {
+  const steps: AgyPlannerStep[] = [];
+  const toolExits: AgyToolExit[] = [];
+  for (const rawLine of text.split("\n")) {
+    const obj = parsePlannerObj(rawLine);
+    if (!obj) continue;
+    const step = parsePlannerStepObj(obj, seenStepIndices, fallbackNs);
+    if (step) steps.push(step);
+    const exit = parseToolExitObj(obj);
+    if (exit) toolExits.push(exit);
+  }
+  return { steps, toolExits };
+}
+
 export function readNewPlannerSteps(
   transcriptPath: string,
   offset: number,
   seenStepIndices: Set<number>,
   fallbackNs: bigint,
-): { steps: AgyPlannerStep[]; newOffset: number } {
+): { steps: AgyPlannerStep[]; toolExits: AgyToolExit[]; newOffset: number } {
   const size = safeFileSize(transcriptPath);
-  if (size === null) return { steps: [], newOffset: offset };
+  if (size === null) return { steps: [], toolExits: [], newOffset: offset };
   const startOffset = offset < 0 || offset > size ? 0 : offset;
-  if (startOffset === size) return { steps: [], newOffset: startOffset };
+  if (startOffset === size) {
+    return { steps: [], toolExits: [], newOffset: startOffset };
+  }
   const buf = readSliceFromOffset(transcriptPath, startOffset, size);
   const lastNewline = buf ? buf.lastIndexOf(0x0a) : -1;
-  if (!buf || lastNewline < 0) return { steps: [], newOffset: startOffset };
-  const steps: AgyPlannerStep[] = [];
-  for (const rawLine of buf
-    .subarray(0, lastNewline + 1)
-    .toString("utf8")
-    .split("\n")) {
-    const step = parsePlannerStepLine(rawLine, seenStepIndices, fallbackNs);
-    if (step) steps.push(step);
+  if (!buf || lastNewline < 0) {
+    return { steps: [], toolExits: [], newOffset: startOffset };
   }
-  return { steps, newOffset: startOffset + lastNewline + 1 };
-}
-
-function candidateSummaryDbs(transcriptPath: string): string[] {
-  const candidates: string[] = [];
-  if (transcriptPath) {
-    let cur = dirname(transcriptPath);
-    for (let depth = 0; depth < 8; depth += 1) {
-      const db = join(cur, "conversation_summaries.db");
-      if (existsSync(db)) {
-        candidates.push(db);
-        break;
-      }
-      const parent = dirname(cur);
-      if (parent === cur) break;
-      cur = parent;
-    }
-  }
-  const fallback = join(
-    homedir(),
-    ".gemini",
-    "antigravity-cli",
-    "conversation_summaries.db",
+  const { steps, toolExits } = collectTranscriptChunk(
+    buf.subarray(0, lastNewline + 1).toString("utf8"),
+    seenStepIndices,
+    fallbackNs,
   );
-  if (existsSync(fallback) && !candidates.includes(fallback)) {
-    candidates.push(fallback);
+  return { steps, toolExits, newOffset: startOffset + lastNewline + 1 };
+}
+
+function findMatchingStepExit(
+  text: string,
+  stepIdx: number,
+): AgyToolExit | null {
+  let match: AgyToolExit | null = null;
+  for (const rawLine of text.split("\n")) {
+    const obj = parsePlannerObj(rawLine);
+    const exit = obj ? parseToolExitObj(obj) : null;
+    if (exit?.stepIndex === stepIdx) match = exit;
   }
-  return candidates;
+  return match;
 }
 
-export type SqliteBackend =
-  "bun:sqlite" | "node:sqlite" | "sqlite3" | "unavailable" | "no_db";
-
-export interface ParentLookupResult {
-  parentId: string;
-  checked: boolean;
-  backend: SqliteBackend;
-}
-
-export interface ParentLookupOptions {
-  disableNativeSqlite?: boolean;
-  sqliteCli?: string;
-}
-
-const PARENT_QUERIES = [
-  "SELECT parent_id AS pid FROM conversation_parents WHERE conversation_id = ? LIMIT 1",
-  "SELECT parent_conversation_id AS pid FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
-] as const;
-
-interface QueryHandle {
-  backend: "bun:sqlite" | "node:sqlite";
-  get(sql: string, param: string): Record<string, unknown> | null | undefined;
-  close(): void;
-}
-
-function openNativeSqlite(dbPath: string): QueryHandle | null {
-  const req = createRequire(import.meta.url);
-  const bunSpec = `bun:${"sqlite"}`;
-  try {
-    const mod = req(bunSpec) as {
-      Database?: new (
-        p: string,
-        opts: { readonly: boolean },
-      ) => {
-        query(sql: string): {
-          get(param: string): Record<string, unknown> | null;
-        };
-        close(): void;
-      };
-    };
-    if (typeof mod.Database === "function") {
-      const db = new mod.Database(dbPath, { readonly: true });
-      return {
-        backend: "bun:sqlite",
-        get: (sql, param) => db.query(sql).get(param),
-        close: () => db.close(),
-      };
-    }
-  } catch {
-    // not running under Bun
-  }
-  const nodeSpec = `node:${"sqlite"}`;
-  try {
-    const mod = req(nodeSpec) as {
-      DatabaseSync?: new (
-        p: string,
-        opts: { readOnly: boolean },
-      ) => {
-        prepare(sql: string): {
-          get(param: string): Record<string, unknown> | undefined;
-        };
-        close(): void;
-      };
-    };
-    if (typeof mod.DatabaseSync === "function") {
-      const db = new mod.DatabaseSync(dbPath, { readOnly: true });
-      return {
-        backend: "node:sqlite",
-        get: (sql, param) => db.prepare(sql).get(param),
-        close: () => db.close(),
-      };
-    }
-  } catch {
-    // Node < 22.5 without node:sqlite
-  }
-  return null;
-}
-
-function queryNativeSqlite(
-  dbPath: string,
-  conversationId: string,
-): ParentLookupResult | null {
-  const handle = openNativeSqlite(dbPath);
-  if (!handle) return null;
-  try {
-    for (const sql of PARENT_QUERIES) {
-      try {
-        const row = handle.get(sql, conversationId);
-        const pid = typeof row?.["pid"] === "string" ? row["pid"].trim() : "";
-        if (pid)
-          return { parentId: pid, checked: true, backend: handle.backend };
-      } catch {
-        // table may not exist in this DB version; try next schema
-      }
-    }
-    return { parentId: "", checked: true, backend: handle.backend };
-  } finally {
-    try {
-      handle.close();
-    } catch {
-      // ignore close errors
-    }
-  }
-}
-
-function sqlQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
-function querySqliteCli(
-  dbPath: string,
-  conversationId: string,
-  sqliteCli = "sqlite3",
-): ParentLookupResult {
-  const safeId = sqlQuote(conversationId);
-  const queries = [
-    `SELECT parent_id FROM conversation_parents WHERE conversation_id = ${safeId} LIMIT 1;`,
-    `SELECT parent_conversation_id FROM conversation_summaries WHERE conversation_id = ${safeId} LIMIT 1;`,
-  ];
-  let ranCli = false;
-  for (const sql of queries) {
-    try {
-      const out = execFileSync(sqliteCli, ["-readonly", dbPath, sql], {
-        encoding: "utf8",
-        timeout: 400,
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-      ranCli = true;
-      const first = out.split(/\r?\n/)[0]?.trim() ?? "";
-      if (first) return { parentId: first, checked: true, backend: "sqlite3" };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code === "ENOENT") {
-        return { parentId: "", checked: false, backend: "unavailable" };
-      }
-    }
-  }
-  return {
-    parentId: "",
-    checked: ranCli,
-    backend: ranCli ? "sqlite3" : "unavailable",
-  };
-}
-
-export function lookupParentConversationDetailed(
-  conversationId: string,
+export function lookupStepExitInTranscript(
   transcriptPath: string,
-  options: ParentLookupOptions = {},
-): ParentLookupResult {
-  if (!conversationId) {
-    return { parentId: "", checked: true, backend: "no_db" };
+  stepIdx: number,
+): AgyToolExit | null {
+  if (!transcriptPath || !Number.isInteger(stepIdx) || stepIdx < 0) {
+    return null;
   }
-  const dbs = candidateSummaryDbs(transcriptPath);
-  if (dbs.length === 0) {
-    return { parentId: "", checked: true, backend: "no_db" };
-  }
-  let anyChecked = false;
-  let lastBackend: SqliteBackend = "unavailable";
-  for (const dbPath of dbs) {
-    const nativeRes = options.disableNativeSqlite
-      ? null
-      : queryNativeSqlite(dbPath, conversationId);
-    const res =
-      nativeRes ?? querySqliteCli(dbPath, conversationId, options.sqliteCli);
-    if (res.parentId) return res;
-    if (res.checked) {
-      anyChecked = true;
-      lastBackend = res.backend;
-    }
-  }
-  return {
-    parentId: "",
-    checked: anyChecked,
-    backend: anyChecked ? lastBackend : "unavailable",
-  };
-}
-
-export function lookupParentConversation(
-  conversationId: string,
-  transcriptPath: string,
-): string {
-  return lookupParentConversationDetailed(conversationId, transcriptPath)
-    .parentId;
+  const size = safeFileSize(transcriptPath);
+  if (!size) return null;
+  const startOffset = Math.max(0, size - LOOKUP_TAIL_BYTES);
+  const buf = readSliceFromOffset(transcriptPath, startOffset, size);
+  if (!buf?.length) return null;
+  return findMatchingStepExit(buf.toString("utf8"), stepIdx);
 }

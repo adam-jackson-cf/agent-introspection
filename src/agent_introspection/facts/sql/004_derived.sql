@@ -330,7 +330,7 @@ WITH
             root_session_id AS session_id,
             min(spawn_ts) AS first_ts,
             max(spawn_ts) AS last_ts,
-            toUInt64(count()) AS delegation_calls,
+            toUInt64(if(harness = 'antigravity-cli', 0, count())) AS delegation_calls,
             toUInt64(uniqExact(child_session_id)) AS spawned_child_sessions,
             toUInt8(max(depth)) AS max_depth,
             toFloat64(0.0) AS span_cost_usd
@@ -551,6 +551,7 @@ WITH
             parent_session_id,
             spawn_ts
         FROM introspection.codex_spawn_sessions
+        WHERE harness != 'antigravity-cli'
     ),
     codex_del_events AS (
         SELECT
