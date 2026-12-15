@@ -294,7 +294,7 @@ describe("Cost UX rendering", () => {
       'hover-tip-underline"><span class="highlight-kicker"',
     );
     expect(dailyHtml).toContain("Daily trajectories");
-    expect(dailyHtml).toContain("Token volume breakdown");
+    expect(dailyHtml).toContain("Cost breakdown");
     expect(dailyHtml).toContain("Total token volume");
     expect(dailyHtml).toContain("Unit token volume");
     expect(dailyHtml).toContain("Why tokens, not USD");

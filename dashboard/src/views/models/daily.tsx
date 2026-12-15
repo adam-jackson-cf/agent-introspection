@@ -449,6 +449,7 @@ export function ModelsDailyTab({
   return (
     <Section zone="series" dataQ="Q13" hideContributors>
       <Panel
+        id="models-daily-reliability"
         title="Daily reliability rates"
         titleTip="Daily root task error rate, delegated task error rate, and structural clean share (UTC days)."
         source="daily"
@@ -488,7 +489,7 @@ export function ModelsDailyTab({
             rows={rows}
             series={ROOT_ERROR_SERIES}
             seriesKind="rate"
-            height={132}
+            height={148}
             max={rootMax}
             fixed
             areaFill
@@ -514,7 +515,7 @@ export function ModelsDailyTab({
             rows={rows}
             series={DELEGATED_ERROR_SERIES}
             seriesKind="rate"
-            height={132}
+            height={148}
             max={delMax}
             fixed
             areaFill
@@ -551,7 +552,7 @@ export function ModelsDailyTab({
               rows={rows}
               series={STRUCTURAL_CLEAN_SERIES}
               seriesKind="rate"
-              height={138}
+              height={148}
               max={100}
               fixed
               areaFill
@@ -607,7 +608,7 @@ export function ModelsDailyTab({
             rows={rows}
             series={DAILY_TASK_SERIES}
             seriesKind="volume"
-            height={132}
+            height={148}
             hideLegend
             syncDay={syncDay}
             onHoverDay={setSyncDay}
@@ -628,7 +629,7 @@ export function ModelsDailyTab({
             rows={rows}
             series={DAILY_REASONING_SERIES}
             seriesKind="volume"
-            height={128}
+            height={148}
             hideLegend
             syncDay={syncDay}
             onHoverDay={setSyncDay}

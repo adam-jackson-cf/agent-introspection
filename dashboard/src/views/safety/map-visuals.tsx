@@ -1,0 +1,266 @@
+import { useEffect, useState } from "react";
+import type { Row, SignalSupport } from "../../contracts";
+import { Panel, useView, ViewLink } from "../../components";
+import { fmtCount } from "../../format";
+import { ComparisonRadar } from "../../visualizations/ComparisonRadar";
+import { DonutBreakdown } from "../../visualizations/DonutBreakdown";
+import {
+  QuadrantScatter,
+  type QuadrantPoint,
+} from "../../visualizations/QuadrantScatter";
+import {
+  buildSafetyMixSlices,
+  buildSafetyRadarSpokes,
+  toSafetyProjectStats,
+} from "./map-model";
+
+const SAFETY_MIX_GUIDE = (
+  <ul className="popover-bullets">
+    <li>
+      <strong>Exposure family share:</strong> breaks down all safety events in
+      scope across secrets, fixture warnings, PII/email, tool refusals, and
+      sensitive file access.
+    </li>
+    <li>
+      <strong>Hover any slice or row</strong> to inspect exact counts and share
+      of total events.
+    </li>
+  </ul>
+);
+
+const SAFETY_MAP_GUIDE = (
+  <ul className="popover-bullets">
+    <li>
+      <strong>4-Quadrant Safety Map:</strong> plots projects with recorded tool
+      calls using <strong>fewer exposures up and right</strong>. Dashed lines
+      mark active medians; dot shade and size scale with session count.
+    </li>
+    <li>
+      <strong>Click any dot</strong> to inspect its 5-pillar safety profile
+      below against the active median.
+    </li>
+  </ul>
+);
+
+const SAFETY_RADAR_GUIDE = (
+  <ul className="popover-bullets">
+    <li>
+      <strong>5-axis safety profile:</strong> compares the selected project
+      (solid polygon) against the active-filter median (dashed ring) on a 0–100
+      scale (outward = fewer exposures &amp; cleaner sessions).
+    </li>
+    <li>
+      <strong>Hover or click any vertex</strong> for observed rates and delta
+      versus median.
+    </li>
+  </ul>
+);
+
+function resolveMixSource(summary: Row | undefined, byProject: Row[]): Row[] {
+  return summary && Object.keys(summary).length > 0 ? [summary] : byProject;
+}
+
+function buildSafetyFilterAction(
+  selectedBucket: string | undefined,
+  activeBucket: string | undefined,
+) {
+  if (!selectedBucket) return undefined;
+  const filteredToSelected = activeBucket === selectedBucket;
+  return (
+    <ViewLink
+      view="safety"
+      filterPatch={{
+        project_bucket: filteredToSelected ? undefined : selectedBucket,
+      }}
+      ariaLabel={
+        filteredToSelected
+          ? "Clear project filter to compare all projects"
+          : `Filter Safety to ${selectedBucket}`
+      }
+    >
+      {filteredToSelected
+        ? "Compare all projects"
+        : `Filter to ${selectedBucket} →`}
+    </ViewLink>
+  );
+}
+
+function safetyRadarMeta(projectCount: number) {
+  if (projectCount > 1) {
+    return {
+      baselineLabel: "Active median",
+      stageTitle: "Selected project vs safety median · 0–100",
+    };
+  }
+  return {
+    baselineLabel: "Single project",
+    stageTitle:
+      "Single-project scope · click Compare all projects for peer median",
+  };
+}
+
+function resolveSafetySelection(
+  stats: ReturnType<typeof toSafetyProjectStats>,
+  points: QuadrantPoint[],
+  selectedId: string,
+  filterBucket: string | undefined,
+) {
+  const firstPoint = points[0];
+  const firstStat = stats[0];
+  const defaultId = firstPoint
+    ? firstPoint.id
+    : firstStat
+      ? firstStat.bucket
+      : "";
+  const selected = stats.find((s) => s.bucket === selectedId) ?? firstStat;
+  const selectedBucket = selected ? selected.bucket : undefined;
+  return {
+    defaultId,
+    selected,
+    selectedBucket,
+    subjectLabel: selectedBucket ?? filterBucket ?? "Active scope",
+    emptyHint:
+      points.length === 0
+        ? "No project-level safety records with tool calls in the active scope."
+        : undefined,
+  };
+}
+
+export function SafetyMapVisuals({
+  byProject,
+  summary,
+  toolRefusalsMissing,
+  panelSignals,
+}: {
+  byProject: Row[];
+  summary?: Row | undefined;
+  toolRefusalsMissing: SignalSupport[] | null;
+  panelSignals: string[];
+}) {
+  const { filters } = useView();
+  const stats = toSafetyProjectStats(byProject);
+  const { slices, total } = buildSafetyMixSlices(
+    resolveMixSource(summary, byProject),
+    toolRefusalsMissing,
+  );
+  const points: QuadrantPoint[] = stats.map((s) => ({
+    id: s.bucket,
+    label: s.bucket,
+    x: s.ratePer1k,
+    y: s.secrets + s.pii,
+    tasks: s.sessions,
+    lowHistory: s.sessions < 5,
+    detail: `${fmtCount(s.calls)} calls · ${fmtCount(s.secrets)} secrets`,
+  }));
+
+  const [selectedId, setSelectedId] = useState<string>(
+    () => points[0]?.id ?? stats[0]?.bucket ?? "",
+  );
+  const sel = resolveSafetySelection(
+    stats,
+    points,
+    selectedId,
+    filters.project_bucket,
+  );
+  useEffect(() => {
+    if (!stats.some((s) => s.bucket === selectedId)) {
+      setSelectedId(sel.defaultId);
+    }
+  }, [sel.defaultId, selectedId, stats]);
+
+  const filterAction = buildSafetyFilterAction(
+    sel.selectedBucket,
+    filters.project_bucket,
+  );
+  const radarMeta = safetyRadarMeta(stats.length);
+
+  return (
+    <>
+      {slices.length > 0 && (
+        <Panel
+          id="safety-exposure-mix"
+          title="Safety event mix"
+          titleTip="Distribution of recorded safety events by exposure family in the active scope."
+          signals={panelSignals}
+          source="by_project"
+          span={12}
+          zone="breakdown"
+          dataQ="TH-13"
+          hideContributors
+          chartGuide={SAFETY_MIX_GUIDE}
+        >
+          <DonutBreakdown
+            slices={slices}
+            centerValue={fmtCount(total)}
+            centerCaption="safety events"
+            itemHeader="Exposure family"
+            secondaryHeader="Share"
+            ariaLabel="Safety events breakdown by exposure family"
+          />
+        </Panel>
+      )}
+      <Panel
+        id="safety-map-quadrant"
+        title="Safety map"
+        titleTip="Compare project safety event density against secret & PII exposure count. Click any dot to inspect its 5-pillar radar below."
+        signals={panelSignals}
+        source="by_project"
+        span={12}
+        zone="breakdown"
+        dataQ="TH-13"
+        hideContributors
+        chartGuide={SAFETY_MAP_GUIDE}
+      >
+        <QuadrantScatter
+          points={points}
+          selectedId={sel.selectedBucket}
+          onSelect={setSelectedId}
+          unitLabel="sessions"
+          ariaLabel="Project safety event density versus secret and PII exposures quadrant"
+          subtitle="Projects by safety event density vs. secret + PII count (click any dot to inspect below)"
+          emptyHint={sel.emptyHint}
+          xAxis={{
+            label: "Safety events per 1k calls (cleaner right →)",
+            lowerRight: true,
+            format: (v) => `${v.toFixed(1)}/1k`,
+          }}
+          yAxis={{
+            label: "Secret + PII exposures (fewer up ↑)",
+            higherUp: false,
+            format: (v) => fmtCount(Math.round(v)),
+          }}
+          quadrants={{
+            topRight: "Clean posture",
+            topLeft: "Frequent blocks, low leak",
+            bottomRight: "Isolated leaks",
+            bottomLeft: "High exposure risk",
+          }}
+        />
+      </Panel>
+      <Panel
+        id="safety-map-radar"
+        title="Project vs median"
+        titleTip="5-axis safety profile for the selected project against the active-filter median (0–100, outward = cleaner)."
+        signals={panelSignals}
+        source="by_project"
+        span={12}
+        zone="breakdown"
+        dataQ="TH-13"
+        hideContributors
+        chartGuide={SAFETY_RADAR_GUIDE}
+        headerAction={filterAction}
+      >
+        <ComparisonRadar
+          spokes={buildSafetyRadarSpokes(
+            sel.selected,
+            stats,
+            toolRefusalsMissing,
+          )}
+          subjectLabel={sel.subjectLabel}
+          baselineLabel={radarMeta.baselineLabel}
+          stageTitle={radarMeta.stageTitle}
+        />
+      </Panel>
+    </>
+  );
+}

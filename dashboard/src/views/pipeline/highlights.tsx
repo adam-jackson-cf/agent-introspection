@@ -207,7 +207,12 @@ function LoadersHighlightCard({
       <div className="highlight-title">
         <span className="theme-label-inline">
           <ThemeIconBadge theme="pipeline" />
-          <span>Scheduled refresh</span>
+          <HoverTip
+            align="left"
+            tip="Scheduled telemetry loaders meeting their freshness threshold out of all monitored loaders. Higher is better ↑."
+          >
+            <span tabIndex={0}>Scheduled refresh</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -354,7 +359,12 @@ function ParityHighlightCard({
       <div className="highlight-title">
         <span className="theme-label-inline">
           <ThemeIconBadge theme="verification" />
-          <span>Raw vs. facts</span>
+          <HoverTip
+            align="left"
+            tip="Checks whether raw telemetry row counts agree with the facts store across monitored harnesses."
+          >
+            <span tabIndex={0}>Raw vs. facts</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -445,7 +455,12 @@ function CoverageHighlightCard({ data }: { data: PipelineData }) {
       <div className="highlight-title">
         <span className="theme-label-inline">
           <ThemeIconBadge theme="tools" />
-          <span>Route matrix</span>
+          <HoverTip
+            align="left"
+            tip="Share of applicable signal-by-harness pairs with healthy telemetry capture. Higher is better ↑."
+          >
+            <span tabIndex={0}>Route matrix</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -584,7 +599,12 @@ function IngestHygieneHighlightCard({
       <div className="highlight-title">
         <span className="theme-label-inline">
           <ThemeIconBadge theme="context" />
-          <span>Window ingest</span>
+          <HoverTip
+            align="right"
+            tip="Telemetry rows ingested during the selected window alongside sanitization and routing checks."
+          >
+            <span tabIndex={0}>Window ingest</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">

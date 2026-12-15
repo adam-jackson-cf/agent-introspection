@@ -1,6 +1,11 @@
 import { useState, type ReactNode } from "react";
 import type { Row } from "../../contracts";
-import { comparatorWindowLabels, HoverTip, useView } from "../../components";
+import {
+  comparatorWindowLabels,
+  HoverTip,
+  useSyncUrlParam,
+  useView,
+} from "../../components";
 import { formatUtcRange } from "../../format";
 import { ToolsBreakdownSection } from "./breakdown";
 import { ToolsDailySection } from "./daily";
@@ -10,11 +15,11 @@ import { ToolsLookupSection, type LookupSubTab } from "./lookup";
 import { ToolsRankingSection } from "./ranking";
 import "./styles.css";
 
-let rememberedToolsTab: ToolsTab = "daily";
+let rememberedToolsTab: ToolsTab = "tools";
 
 function readInitialToolsTab(override?: ToolsTab): ToolsTab {
   if (override) return override;
-  if (typeof window === "undefined") return "daily";
+  if (typeof window === "undefined") return "tools";
   const raw = new URLSearchParams(window.location.search).get("tab");
   if (
     raw === "daily" ||
@@ -31,7 +36,7 @@ function readInitialToolsTab(override?: ToolsTab): ToolsTab {
 function syncToolsTabUrl(tab: ToolsTab) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "daily") {
+  if (tab === "tools") {
     url.searchParams.delete("tab");
   } else {
     url.searchParams.set("tab", tab);
@@ -89,6 +94,14 @@ export default function Tools({
   const { filters } = useView();
   const [activeTab, setActiveTab] = useState<ToolsTab>(() =>
     readInitialToolsTab(initialTab),
+  );
+  useSyncUrlParam(
+    "tab",
+    ["daily", "errors", "tools", "lookup"] as const,
+    (next) => {
+      rememberedToolsTab = next;
+      setActiveTab(next);
+    },
   );
   const selectTab = (tab: ToolsTab) => {
     rememberedToolsTab = tab;

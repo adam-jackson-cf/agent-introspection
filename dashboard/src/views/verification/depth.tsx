@@ -1,10 +1,5 @@
 import { useState, type ReactNode } from "react";
-import {
-  ChartScopeBadge,
-  DEFAULT_CEILING_MIN_N,
-  formatChartScope,
-  stableRateCeiling,
-} from "../../charts";
+import { DEFAULT_CEILING_MIN_N, stableRateCeiling } from "../../charts";
 import type { Row } from "../../contracts";
 import {
   failedSources,
@@ -251,11 +246,13 @@ function compareDepthRows(
 function DepthTiersPanel({
   rows,
   totalAbandonedRed,
-  totalRootTasks,
+  filteredTasks,
+  unfilteredTasks,
 }: {
   rows: Row[];
   totalAbandonedRed: number;
-  totalRootTasks: number;
+  filteredTasks: number;
+  unfilteredTasks: number | null;
 }) {
   const view = useView();
   const { minRateN } = view;
@@ -297,14 +294,10 @@ function DepthTiersPanel({
       zone="breakdown"
       dataQ="Q5"
       hideContributors
-      headerAction={
-        hideScopeBadge ? undefined : (
-          <ChartScopeBadge
-            filteredTotal={totalEdited}
-            unfilteredTotal={totalRootTasks}
-            unit="edited-source tasks"
-          />
-        )
+      scope={
+        hideScopeBadge
+          ? false
+          : { filtered: filteredTasks, unfiltered: unfilteredTasks }
       }
       chartGuide={DEPTH_GUIDE}
       infoExtra={DEPTH_DATA_NOTE}
@@ -341,13 +334,7 @@ function DepthTiersPanel({
                 </span>
               ) : (
                 <span className="pm-readout-hint">
-                  Scope:{" "}
-                  {formatChartScope(
-                    totalEdited,
-                    "edited-source tasks",
-                    totalRootTasks,
-                  )}{" "}
-                  · hover any tier to inspect
+                  Hover or click any tier to inspect
                 </span>
               )}
             </div>
@@ -500,11 +487,13 @@ function DepthTiersPanel({
 function DiffAdoptionPanel({
   rows,
   totalAbandonedRed,
-  totalRootTasks,
+  filteredTasks,
+  unfilteredTasks,
 }: {
   rows: Row[];
   totalAbandonedRed: number;
-  totalRootTasks: number;
+  filteredTasks: number;
+  unfilteredTasks: number | null;
 }) {
   const view = useView();
   const { minRateN } = view;
@@ -573,14 +562,10 @@ function DiffAdoptionPanel({
       zone="breakdown"
       dataQ="Q5"
       hideContributors
-      headerAction={
-        hideScopeBadge ? undefined : (
-          <ChartScopeBadge
-            filteredTotal={total}
-            unfilteredTotal={totalRootTasks}
-            unit="edited-source tasks"
-          />
-        )
+      scope={
+        hideScopeBadge
+          ? false
+          : { filtered: filteredTasks, unfiltered: unfilteredTasks }
       }
       chartGuide={DIFF_GUIDE}
       infoExtra={
@@ -632,13 +617,7 @@ function DiffAdoptionPanel({
                 </span>
               ) : (
                 <span className="pm-readout-hint">
-                  Scope:{" "}
-                  {formatChartScope(
-                    total,
-                    "edited-source tasks",
-                    totalRootTasks,
-                  )}{" "}
-                  · hover any cohort to inspect
+                  Hover or click any cohort to inspect
                 </span>
               )}
             </div>
@@ -818,19 +797,21 @@ export function VerificationDepthSection({
 }) {
   const totalAbandonedRed = num(kpi["abandoned_red_verify"]);
   const scopeRow = data["scope_totals"]?.[0];
-  const unfilteredEdited = maybe(scopeRow?.["unfiltered_edited_source_tasks"]);
-  const totalRootTasks = unfilteredEdited ?? num(kpi["tasks"]);
+  const filteredTasks = num(kpi["tasks"]);
+  const unfilteredTasks = maybe(scopeRow?.["unfiltered_tasks"]);
   return (
     <Section zone="breakdown" dataQ="Q5" hideContributors>
       <DepthTiersPanel
         rows={data["verify_depth"] ?? []}
         totalAbandonedRed={totalAbandonedRed}
-        totalRootTasks={totalRootTasks}
+        filteredTasks={filteredTasks}
+        unfilteredTasks={unfilteredTasks}
       />
       <DiffAdoptionPanel
         rows={data["vcs_diff"] ?? []}
         totalAbandonedRed={totalAbandonedRed}
-        totalRootTasks={totalRootTasks}
+        filteredTasks={filteredTasks}
+        unfilteredTasks={unfilteredTasks}
       />
     </Section>
   );

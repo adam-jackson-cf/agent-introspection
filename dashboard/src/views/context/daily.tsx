@@ -516,6 +516,7 @@ function DailyVolumePanel({
 
   return (
     <Panel
+      id="context-daily-volume"
       title="Daily token volume and compactions"
       titleTip="Daily root-task prompt input tokens, uncached token split (cache writes vs. fresh/unsplit), and explicit vs. inferred compactions (UTC days)."
       source="daily"
@@ -552,7 +553,7 @@ function DailyVolumePanel({
           rows={rows}
           series={INPUT_VOLUME_SERIES}
           seriesKind="volume"
-          height={128}
+          height={148}
           hideLegend
           syncDay={syncDay}
           onHoverDay={setSyncDay}
@@ -570,7 +571,7 @@ function DailyVolumePanel({
               : UNCACHED_UNSPLIT_SERIES
           }
           seriesKind="volume"
-          height={128}
+          height={148}
           hideLegend
           syncDay={syncDay}
           onHoverDay={setSyncDay}
@@ -593,7 +594,7 @@ function DailyVolumePanel({
           rows={rows}
           series={COMPACTION_SERIES}
           seriesKind="volume"
-          height={124}
+          height={148}
           hideLegend
           syncDay={syncDay}
           onHoverDay={setSyncDay}
@@ -667,6 +668,7 @@ export function ContextDailyTab({
   return (
     <Section zone="series" dataQ="Q16" hideContributors>
       <Panel
+        id="context-daily-cache"
         title="Daily cache efficiency rates"
         titleTip="Daily cache cliff incidence and uncached input rate (100% − cache hit rate) across root tasks (UTC days). Lower is better on both tracks."
         source="daily"
@@ -710,7 +712,7 @@ export function ContextDailyTab({
             rows={rows}
             series={CLIFF_SERIES}
             seriesKind="rate"
-            height={145}
+            height={148}
             max={cliffMax}
             fixed
             areaFill
@@ -729,7 +731,7 @@ export function ContextDailyTab({
             rows={rows}
             series={UNCACHED_RATE_SERIES}
             seriesKind="rate"
-            height={138}
+            height={148}
             max={uncachedMax}
             fixed
             areaFill

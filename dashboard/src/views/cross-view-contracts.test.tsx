@@ -98,9 +98,17 @@ function renderView(
   id: ViewId,
   data: Record<string, Row[]>,
   ctxOverrides: Partial<ViewContextValue> = {},
+  initialTab?: string,
 ): string {
-  const Component = VIEWS.find((view) => view.id === id)!.component;
-  const node: ReactElement = <Component data={data} />;
+  const Component = VIEWS.find((view) => view.id === id)!.component as (props: {
+    data: Record<string, Row[]>;
+    initialTab?: string;
+  }) => ReactElement;
+  const node: ReactElement = initialTab ? (
+    <Component data={data} initialTab={initialTab} />
+  ) : (
+    <Component data={data} />
+  );
   return renderToStaticMarkup(
     <ViewContext.Provider value={makeCtx(ctxOverrides)}>
       {node}
@@ -321,45 +329,50 @@ describe("Cross-view routing, metrics, and disclosure contracts", () => {
     });
     expect(overviewHtml).toContain("Daily trajectories");
 
-    const ctxHtml = renderView("context", {
-      kpi: [
-        {
-          harness: "",
-          tasks: 20,
-          input_tokens: 2000,
-          cached_input: 1000,
-          uncached_input: 1000,
-          cache_creation_input: 200,
-          cache_write_observed_tasks: 10,
-          cache_hit_rate: 50,
-          cache_cliff_rate: 5,
-        },
-      ],
-      daily: [
-        {
-          day: "2026-12-01",
-          tasks: 10,
-          input_tokens: 1000,
-          cached_input: 500,
-          uncached_input: 500,
-          cache_creation_input: 200,
-          cache_write_observed_tasks: 10,
-          cache_hit_rate: 50,
-          cache_cliff_rate: 0,
-        },
-        {
-          day: "2026-12-02",
-          tasks: 10,
-          input_tokens: 1000,
-          cached_input: 500,
-          uncached_input: 500,
-          cache_creation_input: 0,
-          cache_write_observed_tasks: 0,
-          cache_hit_rate: 50,
-          cache_cliff_rate: 0,
-        },
-      ],
-    });
+    const ctxHtml = renderView(
+      "context",
+      {
+        kpi: [
+          {
+            harness: "",
+            tasks: 20,
+            input_tokens: 2000,
+            cached_input: 1000,
+            uncached_input: 1000,
+            cache_creation_input: 200,
+            cache_write_observed_tasks: 10,
+            cache_hit_rate: 50,
+            cache_cliff_rate: 5,
+          },
+        ],
+        daily: [
+          {
+            day: "2026-12-01",
+            tasks: 10,
+            input_tokens: 1000,
+            cached_input: 500,
+            uncached_input: 500,
+            cache_creation_input: 200,
+            cache_write_observed_tasks: 10,
+            cache_hit_rate: 50,
+            cache_cliff_rate: 0,
+          },
+          {
+            day: "2026-12-02",
+            tasks: 10,
+            input_tokens: 1000,
+            cached_input: 500,
+            uncached_input: 500,
+            cache_creation_input: 0,
+            cache_write_observed_tasks: 0,
+            cache_hit_rate: 50,
+            cache_cliff_rate: 0,
+          },
+        ],
+      },
+      {},
+      "daily",
+    );
     expect(ctxHtml).toContain(
       "1 of 2 UTC days had zero cache-write observations (uncached split unmeasured on those days).",
     );

@@ -59,8 +59,8 @@ const TAIL_GUIDE = (
     </li>
     <li>
       <strong>Inspect sessions:</strong> click any abbreviated UUIDv7 link to
-      open its turn-by-turn Session timeline, click Copy to copy the full ID, or
-      expand ▸ for model, UTC start time, and input/output token splits.
+      open its turn-by-turn Session timeline, or expand ▸ for model, UTC start
+      time, and input/output token splits.
     </li>
   </ul>
 );
@@ -261,6 +261,7 @@ function TailSessionRow({
           <SessionLink
             harness={item.harness}
             session={item.sessionId}
+            tab="usage"
             showCopy
           />
         </td>

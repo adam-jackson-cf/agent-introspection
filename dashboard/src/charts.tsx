@@ -4,12 +4,15 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
 import type { Row, Scalar } from "./contracts";
 import { fmtCount, HARNESS_LABEL, num } from "./format";
+import {
+  DAY_KEY_MOVES,
+  useDayInteraction,
+} from "./visualizations/useChartInspection";
 
 export type Series = {
   key: string;
@@ -597,8 +600,9 @@ function HitTargets(props: {
   rows: Row[];
   plot: Plot;
   setHover: (index: number | null) => void;
+  onSelect: (index: number) => void;
 }) {
-  const { rows, plot, setHover } = props;
+  const { rows, plot, setHover, onSelect } = props;
   return rows.map((row, index) => (
     <rect
       key={`hit-${String(row["day"])}`}
@@ -608,6 +612,7 @@ function HitTargets(props: {
       width={plot.band}
       height={plot.innerHeight}
       onMouseEnter={() => setHover(index)}
+      onClick={() => onSelect(index)}
     />
   ));
 }
@@ -674,6 +679,7 @@ function DailySvg(props: {
   baselineRef?: BaselineRef | undefined;
   areaFill?: boolean | undefined;
   setHover: (index: number | null) => void;
+  onSelect: (index: number) => void;
 }) {
   const {
     rows,
@@ -687,7 +693,9 @@ function DailySvg(props: {
     baselineRef,
     areaFill,
     setHover,
+    onSelect,
   } = props;
+  const focusIdx = active ?? (kind === "stack" ? shown : null);
   return (
     <svg
       width={plot.width}
@@ -698,15 +706,6 @@ function DailySvg(props: {
       <Gridlines plot={plot} format={format} />
       <DayLabels rows={rows} plot={plot} />
       {kind === "line" && <IdleTicks rows={rows} series={series} plot={plot} />}
-      {shown !== null && kind === "stack" && (
-        <rect
-          className="day-focus"
-          x={PAD.left + plot.band * shown}
-          y={PAD.top}
-          width={plot.band}
-          height={plot.innerHeight}
-        />
-      )}
       {kind === "stack"
         ? rows.map((row, index) => (
             <DayColumn
@@ -729,7 +728,7 @@ function DailySvg(props: {
             />
           ))}
       <BaselineRefLine refLine={baselineRef} plot={plot} />
-      {shown !== null && kind === "line" && (
+      {shown !== null && kind === "line" && shown !== focusIdx && (
         <line
           className="crosshair"
           x1={plot.x(shown)}
@@ -738,16 +737,21 @@ function DailySvg(props: {
           y2={PAD.top + plot.innerHeight}
         />
       )}
-      {active !== null && (
+      {focusIdx !== null && (
         <rect
           className="day-focus"
-          x={PAD.left + plot.band * active}
+          x={PAD.left + plot.band * focusIdx}
           y={PAD.top}
           width={plot.band}
           height={plot.innerHeight}
         />
       )}
-      <HitTargets rows={rows} plot={plot} setHover={setHover} />
+      <HitTargets
+        rows={rows}
+        plot={plot}
+        setHover={setHover}
+        onSelect={onSelect}
+      />
     </svg>
   );
 }
@@ -794,51 +798,7 @@ function DayTooltip(props: {
   );
 }
 
-export const DAY_KEYS: Record<
-  string,
-  (current: number | null, last: number) => number
-> = {
-  ArrowLeft: (current) => (current === null ? 0 : Math.max(0, current - 1)),
-  ArrowRight: (current, last) =>
-    current === null ? 0 : Math.min(last, current + 1),
-  Home: () => 0,
-  End: (_current, last) => last,
-};
-
-function useDayFocus(
-  days: number,
-  clearHover: () => void,
-  onActiveChange?: (index: number | null) => void,
-) {
-  const [active, setActive] = useState<number | null>(null);
-  const updateActive = (next: number | null) => {
-    setActive(next);
-    onActiveChange?.(next);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      updateActive(null);
-      clearHover();
-      return;
-    }
-    const move = DAY_KEYS[event.key];
-    if (!move || days === 0) return;
-    event.preventDefault();
-    updateActive(move(active, days - 1));
-  };
-  return {
-    active,
-    handlers: {
-      tabIndex: days > 0 ? 0 : undefined,
-      onKeyDown,
-      onFocus: () => {
-        const next = active ?? 0;
-        if (next !== active) updateActive(next);
-      },
-      onBlur: () => updateActive(null),
-    },
-  };
-}
+export const DAY_KEYS = DAY_KEY_MOVES;
 
 export const seriesAreHarnesses = (series: Series[]): boolean =>
   series.every((entry) => entry.key in HARNESS_LABEL);
@@ -967,12 +927,6 @@ const resolveSyncedIndex = (
   return idx >= 0 ? idx : null;
 };
 
-const dayAtIndex = (rows: Row[], index: number | null): string | null => {
-  if (index === null) return null;
-  const day = String(rows[index]?.["day"] ?? "");
-  return day || null;
-};
-
 const padRightFor = (baselineRef: BaselineRef | undefined): number =>
   baselineRef ? 98 : PAD.right;
 
@@ -984,7 +938,7 @@ const srReadout = (
 ): string => (activeRow ? readout(activeRow, series, format, markers) : "");
 
 const chartContainerClass = (kind: "stack" | "line", height: number): string =>
-  kind === "stack" && height <= 96 ? "chart chart-volume-strip" : "chart";
+  kind === "stack" && height <= 124 ? "chart chart-volume-strip" : "chart";
 
 export function DailyChart({
   rows: sparse,
@@ -1005,6 +959,8 @@ export function DailyChart({
   areaFill,
   syncDay,
   onHoverDay,
+  pinnedDay,
+  onPinDay,
   hideLegend,
 }: {
   rows: Row[];
@@ -1025,6 +981,8 @@ export function DailyChart({
   areaFill?: boolean;
   syncDay?: string | null | undefined;
   onHoverDay?: ((day: string | null) => void) | undefined;
+  pinnedDay?: string | null | undefined;
+  onPinDay?: ((day: string | null) => void) | undefined;
   hideLegend?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1032,19 +990,8 @@ export function DailyChart({
   const measuredWidth = useWidth(ref, rows.length > 0);
   const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
-  const [hover, setHover] = useState<number | null>(null);
-  const emitDay = (index: number | null) =>
-    onHoverDay?.(dayAtIndex(rows, index));
-  const handleHover = (index: number | null) => {
-    setHover(index);
-    emitDay(index);
-  };
   const resolvedKind = resolveChartKind(seriesKind, kind);
-  const { active, handlers } = useDayFocus(
-    rows.length,
-    () => handleHover(null),
-    emitDay,
-  );
+  const dayUi = useDayInteraction({ rows, onHoverDay, pinnedDay, onPinDay });
   const plot = makePlot(
     rows,
     series,
@@ -1052,10 +999,15 @@ export function DailyChart({
     { max, fixed, height, padRight: padRightFor(baselineRef) },
     width,
   );
-  const shown = resolveSyncedIndex(rows, hover, active, syncDay);
-  const localShown = hover ?? active;
+  const shown = resolveSyncedIndex(
+    rows,
+    dayUi.hoverIdx,
+    dayUi.activeIdx,
+    syncDay,
+  );
+  const localShown = dayUi.hoverIdx ?? dayUi.activeIdx;
   const tooltipRow = rowAt(rows, localShown);
-  const activeRow = rowAt(rows, active);
+  const activeRow = rowAt(rows, dayUi.activeIdx);
   const { name, legend } = chartNaming(panel, series);
   const showLegend = shouldShowLegend(hideLegend, panel.hasKeyStrip, legend);
   const showThinNote = shouldShowThinNote({
@@ -1080,7 +1032,7 @@ export function DailyChart({
       ref={ref}
       role="group"
       aria-label={`${name} daily chart`}
-      {...handlers}
+      {...dayUi.handlers}
     >
       <ChartTrackHeader
         title={trackTitle}
@@ -1097,11 +1049,12 @@ export function DailyChart({
           format={format}
           plot={plot}
           shown={shown}
-          active={active}
+          active={dayUi.activeIdx}
           markers={markers}
           baselineRef={baselineRef}
           areaFill={areaFill}
-          setHover={handleHover}
+          setHover={dayUi.setHoverIndex}
+          onSelect={dayUi.selectIndex}
         />
       )}
       <ThinMarkerNote show={showThinNote} markers={markers} />

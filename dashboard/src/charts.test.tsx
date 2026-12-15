@@ -428,9 +428,8 @@ describe("Overview P2-3 Token volume copy and daily volume context", () => {
     );
     expect(html).toContain("Daily token volume (root + subagent)");
     expect(html).not.toContain("Daily token spend");
-    expect(html).toContain("of token volume");
     expect(html).not.toContain("of spend");
-    expect(html).toContain("USD is omitted");
+    expect(html).not.toContain("highlights-strip");
     expect(html).toContain("chart-scope-badge");
     expect(html).toContain("124 tasks");
     expect(html).toContain("Daily activity volume (root tasks denominator)");
@@ -470,7 +469,7 @@ describe("Overview P2-3 Token volume copy and daily volume context", () => {
       </ViewContext.Provider>,
     );
     expect(html).toContain("chart-scope-badge");
-    expect(html).toContain("1,986 of 2,006 tool calls");
+    expect(html).toContain("112 tasks");
     expect(html).toContain("Daily denominator volume (root tool calls)");
     expect(html).toContain("chart-volume-strip");
     expect(html).toContain("Explicit tool failure rate (0–5%)");

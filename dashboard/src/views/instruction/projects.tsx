@@ -10,6 +10,7 @@ import {
   num,
   plural,
 } from "../../format";
+import { InstructionMapVisuals } from "./map-visuals";
 import {
   INSTR_COLORS,
   medianOf,
@@ -695,7 +696,9 @@ export function InstructionProjectsTab({
 
   return (
     <Section zone="breakdown" dataQ="Q9" hideContributors>
+      <InstructionMapVisuals items={filtered} minRateN={minRateN} />
       <Panel
+        id="instr-projects"
         title="Project instruction compliance"
         titleTip="Compare instruction load intensity and prompt-labelled compliance rates across project buckets on shared scales."
         source="by_bucket"

@@ -237,6 +237,7 @@ function LoadMixPanel({
 
   return (
     <Panel
+      id="instr-load-mix"
       title="Instruction load mix"
       titleTip="100% composition of raw instruction, skill, plugin, and hook load events across all sessions in scope."
       source="loads_by_kind"

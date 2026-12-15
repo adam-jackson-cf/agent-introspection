@@ -10,6 +10,7 @@ import {
   orDash,
   plural,
 } from "../../format";
+import { ContextModelsQuadrant } from "../../visualizations/theme-quadrants";
 import {
   aggregateUncachedMix,
   CTX_COLORS,
@@ -730,6 +731,7 @@ function ModelComparisonPanel({
 
   return (
     <Panel
+      id="context-models"
       title="Model cache comparison"
       titleTip="Compare cache hit rate, cache cliff incidence, write volume, compactions, and duplicate re-reads across harness and model cohorts."
       source="by_model"
@@ -786,6 +788,7 @@ function ModelComparisonPanel({
         <p className="empty">No model cache rows in the selected range.</p>
       ) : (
         <>
+          <ContextModelsQuadrant items={filtered} minRateN={minRateN} />
           <ModelComparisonControls
             totalCount={items.length}
             visibleCount={visible.length}

@@ -10,6 +10,11 @@ import {
   plural,
 } from "../../format";
 import {
+  CostClassDonut,
+  CostTierDonut,
+} from "../../visualizations/theme-donuts";
+import { CostMapVisuals } from "./map-visuals";
+import {
   ariaSortFor,
   BUCKET_SWATCHES,
   buildBucketDonutSlices,
@@ -550,6 +555,7 @@ function ProjectBucketsPanel({
 
   return (
     <Panel
+      id="cost-breakdown"
       title="Token volume by project bucket"
       titleTip="Share of total tokens (input + output) across project buckets in scope, with subagent share and structural clean-task efficiency."
       source="by_bucket"
@@ -762,6 +768,7 @@ function BucketClassesPanel({ rows }: { rows: Row[] }) {
         </p>
       ) : (
         <div className="cost-comp-block">
+          <CostClassDonut items={sorted} />
           <div
             className="aa-drag-table"
             role="table"
@@ -984,6 +991,7 @@ function ServiceTiersPanel({ rows }: { rows: Row[] }) {
         </p>
       ) : (
         <div className="cost-comp-block">
+          <CostTierDonut items={sorted} />
           <div
             className="aa-drag-table"
             role="table"
@@ -1174,6 +1182,7 @@ export function CostBreakdownSection({
   const scopeTotalTokens = maybe(data["kpi"]?.[0]?.["total_tokens"]);
   return (
     <Section zone="breakdown" dataQ="Q23" hideContributors>
+      <CostMapVisuals rows={data["by_bucket"] ?? []} />
       <ProjectBucketsPanel
         rows={data["by_bucket"] ?? []}
         scopeTotalTokens={scopeTotalTokens}

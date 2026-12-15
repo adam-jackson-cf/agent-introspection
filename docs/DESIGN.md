@@ -467,9 +467,12 @@ rows present`).
   `180d`, `All`, `Custom`) plus a collapsed scope-filter popover (`Category`, `Project`,
   `Harness`, `Window mode`, `Unattributed` toggle; plus `Hygiene` toggle on Safety). All
   filter state persists in the URL.
-- **Progressive disclosure (L1 -> L2 -> L3):** Every view opens with `<HighlightsStrip>`
-  headline cards (L1) above tabbed section lenses (`role="tablist"`, L2) and links out to
-  `/session` (L3) or `/pipeline/coverage`.
+- **Progressive disclosure (L1 -> L2 -> L3):** Theme and Health views open with uniform
+  `<HighlightsStrip>` headline cards (L1 — identical padding, gap, and figure sizing in
+  collapsed and expanded states) above tabbed section lenses (`role="tablist"`, L2) and
+  links out to `/session` (L3) or `/pipeline/coverage`. Overview omits the 4-card ticker
+  strip and opens directly into comparative tabbed lenses (`Portfolio map`, `By harness`,
+  `Failure trends`, `Cost & drag`, `Daily trajectories`).
 
 ## Enduring UX & Data-Honesty Invariants
 
@@ -479,15 +482,29 @@ rows present`).
    days (`den > 0`) and bridge idle days with a `1px` dashed `chart-idle-bridge` connector
    (`stroke-dasharray="3 3"`), never solid interpolation or fabricated zeros. Volume
    series render as calendar bars leaving idle days empty.
-3. **Denominator & horizon honesty:** Every rate displays its sample size (`n=...`), dims
-   rates below minimum sample thresholds rather than hiding them, and discloses snapshot
-   (`90d`) vs. rollup (`730d`) horizons and per-harness coverage gaps (`CoverageCaveatStrip`).
-4. **Token-first economics:** Dashboard `Cost` and `Models` quantify token volume
+3. **Denominator, scope & horizon honesty:** Every analytical chart panel displays a
+   universal `Scope: X of Y tasks` pill in the top-right header beside the `[Chart]` and
+   `[Data]` info icons (using additive root tasks as the common denominator). Every rate
+   displays its sample size (`n=...`), dims rates below minimum sample thresholds rather
+   than hiding them, and discloses snapshot (`90d`) vs. rollup (`730d`) horizons and
+   per-harness coverage gaps (`CoverageCaveatStrip`).
+4. **Evidence-depth grayscale on quadrants & null-honest radars:** All quadrant scatter
+   plots encode historical evidence depth via a neutral grayscale ramp + radius (darker and
+   larger dots sit in the foreground; low-history dots render hollow in the periphery) so
+   green is never overloaded with non-good meaning. Comparison radars keep semantic
+   green/slate/red vertex dots vs. median and leave edges strictly open across missing or
+   `Not emitted` spokes rather than imputing zero or median.
+5. **Token-first economics:** Dashboard `Cost` and `Models` quantify token volume
    (`input_tokens + output_tokens`), cache mix, and duration/rework drag rather than
    aggregate USD estimates (which misrepresent cached tokens and flat-rate subscriptions).
-5. **Contextual explainers without clutter:** Panels expose top-right icon popovers
-   (`chart` for "How to read this chart", `data` for "About this data") plus underlined
-   `HoverTip` definitions; never rely on native `title` tooltips.
-6. **Layer-1 dashboard -> Layer-2 CLI boundary:** The dashboard handles interactive triage
+6. **Contextual explainers without clutter:** Panels expose top-right icon popovers
+   (`chart` for "How to read this chart", `data` for "About this data") plus dotted-underline
+   `HoverTip` definitions on every text trigger with a hover explanation; never rely on
+   native `title` tooltips.
+7. **Unclipped charts & reliable inspection:** Never trap charts or tables in fixed-height
+   vertical scroll containers. Daily and breakdown charts support hover preview plus
+   click-to-pin (`Escape` or re-click to clear), and cross-page drill-down links carry
+   typed `?tab=`, `?sub=`, and `?focus=` targets with a brief arrival highlight.
+8. **Layer-1 dashboard -> Layer-2 CLI boundary:** The dashboard handles interactive triage
    across telemetry; deeper repo-local code-quality extraction (`TH-08`, AST/git churn,
    W3 Jev actions, multivariate drift) lives in `agent-introspection diagnose`.

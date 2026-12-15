@@ -19,6 +19,7 @@ import {
   shortTime,
   toolNameLabel,
 } from "../../format";
+import { ToolsRankingQuadrant } from "../../visualizations/theme-quadrants";
 import {
   fmtTinyPct,
   formatMcpScope,
@@ -732,15 +733,18 @@ function StandardToolsPanel({
           {visible.length === 0 ? (
             <p className="empty">No tools match &ldquo;{query}&rdquo;.</p>
           ) : (
-            <RankedToolList
-              items={visible}
-              lens={lens}
-              sort={sort}
-              baselineRate={baselineRate}
-              isMcp={false}
-              onSort={onSort}
-              initialExpandedKeys={initialExpandedKeys}
-            />
+            <>
+              <ToolsRankingQuadrant items={sorted} />
+              <RankedToolList
+                items={visible}
+                lens={lens}
+                sort={sort}
+                baselineRate={baselineRate}
+                isMcp={false}
+                onSort={onSort}
+                initialExpandedKeys={initialExpandedKeys}
+              />
+            </>
           )}
           <StandardToolsFooter
             visibleCount={visible.length}

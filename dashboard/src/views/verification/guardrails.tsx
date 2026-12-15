@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   DEFAULT_BUCKET_CLASS,
   type Filters,
@@ -14,10 +14,12 @@ import {
   NotApplicableNotice,
   Panel,
   PanelError,
+  readUrlParam,
   Section,
   SessionLink,
   unavailableDataset,
   UnavailableCoverageNotice,
+  useSyncUrlParam,
   useView,
 } from "../../components";
 import {
@@ -36,6 +38,7 @@ import {
   toolNameLabel,
   VERIFICATION_LABEL,
 } from "../../format";
+import { SubTabBar } from "../../subtab-header";
 
 export type AuditSubTab =
   "abandoned" | "bypasses" | "denials" | "kinds" | "hooks" | "decisions";
@@ -851,13 +854,17 @@ function GuardrailsComplianceScopeBanner() {
 
 export function VerificationGuardrailsSection({
   data,
-  initialSubTab = "abandoned",
+  initialSubTab,
 }: {
   data: Record<string, Row[]>;
   initialSubTab?: AuditSubTab | undefined;
 }) {
   const view = useView();
-  const [subTab, setSubTab] = useState<AuditSubTab>(initialSubTab);
+  const auditIds = AUDIT_SPECS.map((t) => t.id);
+  const [subTab, setSubTab] = useState<AuditSubTab>(
+    () => initialSubTab ?? readUrlParam("sub", auditIds, "abandoned"),
+  );
+  useSyncUrlParam("sub", auditIds, setSubTab);
   const spec = SPEC_BY_ID.get(subTab) ?? AUDIT_SPECS[0]!;
   const rows = data[spec.dataKey] ?? [];
   const totalTaskDurationSec = num(
@@ -868,22 +875,10 @@ export function VerificationGuardrailsSection({
     unavailableDataset(view, spec.source) === null &&
     !(subTab === "denials" && notApplicable(view, ["guard.policy_blocked"]));
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const idx = AUDIT_SPECS.findIndex((t) => t.id === subTab);
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      setSubTab(AUDIT_SPECS[(idx + 1) % AUDIT_SPECS.length]!.id);
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      setSubTab(
-        AUDIT_SPECS[(idx - 1 + AUDIT_SPECS.length) % AUDIT_SPECS.length]!.id,
-      );
-    }
-  };
-
   return (
     <Section zone="breakdown" dataQ="Q6" hideContributors>
       <Panel
+        id="verif-guardrails"
         title="Guardrails and audit tables"
         titleTip="Inspect abandoned red sessions, gate bypass calls, policy denials, verification kinds, lifecycle hooks, and approval decisions."
         signals={[
@@ -899,37 +894,19 @@ export function VerificationGuardrailsSection({
         infoExtra={AUDIT_DATA_NOTE}
       >
         <GuardrailsComplianceScopeBanner />
-        <div className="verif-audit-bar">
-          <div
-            className="aa-subtabs"
-            role="tablist"
-            aria-label="Guardrail audit tables"
-            onKeyDown={onKeyDown}
-          >
-            {AUDIT_SPECS.map((tab) => {
-              const selected = subTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  tabIndex={selected ? 0 : -1}
-                  data-label={tab.label}
-                  className={selected ? "aa-subtab active" : "aa-subtab"}
-                  onClick={() => setSubTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-          {showMeta && (
-            <span className="verif-audit-meta">
-              {rowCountSummary(rows, spec.noun, spec.poolNote)}
-            </span>
-          )}
-        </div>
+        <SubTabBar
+          tabs={AUDIT_SPECS}
+          active={subTab}
+          ariaLabel="Guardrail audit tables"
+          onSelect={setSubTab}
+          right={
+            showMeta ? (
+              <span className="verif-audit-meta">
+                {rowCountSummary(rows, spec.noun, spec.poolNote)}
+              </span>
+            ) : undefined
+          }
+        />
         <AuditSubTabContent
           subTab={subTab}
           spec={spec}

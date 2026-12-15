@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import {
-  ChartScopeBadge,
   DailyChart,
   DEFAULT_CEILING_MIN_N,
   formatChartScope,
@@ -329,20 +328,15 @@ function computeVolumeSummary(
 function RatesReadout({
   syncRow,
   steerMissing,
-  totalLabelled,
-  totalTasks,
 }: {
   syncRow: Row | undefined;
   steerMissing: boolean;
-  totalLabelled: number;
-  totalTasks: number;
+  totalLabelled?: number;
+  totalTasks?: number;
 }) {
   if (!syncRow) {
     return (
-      <span className="pm-readout-hint">
-        Scope: {formatChartScope(totalLabelled, "labelled tasks", totalTasks)} ·
-        hover any day to inspect
-      </span>
+      <span className="pm-readout-hint">Hover or click any day to inspect</span>
     );
   }
   const dayLabel = fmtShortIsoDay(String(syncRow["day"] ?? ""));
@@ -459,13 +453,11 @@ function RatesTopBar({
 function SignalsTopBar({
   syncRow,
   steerMissing,
-  totalTasks,
-  unfilteredTasks,
 }: {
   syncRow: Row | undefined;
   steerMissing: boolean;
-  totalTasks: number;
-  unfilteredTasks: number | null;
+  totalTasks?: number;
+  unfilteredTasks?: number | null;
 }) {
   return (
     <div className="pm-top-bar">
@@ -512,11 +504,9 @@ function SignalsTopBar({
           </span>
         ) : (
           <span className="pm-readout-hint">
-            Scope: {formatChartScope(totalTasks, "root tasks", unfilteredTasks)}{" "}
-            ·{" "}
             {steerMissing
-              ? "hover any day to inspect interrupts and walk-aways"
-              : "hover any day to inspect interrupts, steers, and walk-aways"}
+              ? "Hover or click any day to inspect interrupts and walk-aways"
+              : "Hover or click any day to inspect interrupts, steers, and walk-aways"}
           </span>
         )}
       </div>
@@ -660,6 +650,7 @@ export function FrictionDailyTab({
   return (
     <Section zone="series" dataQ="Q19" hideContributors>
       <Panel
+        id="friction-daily-rates"
         title="Daily correction rates"
         titleTip="Daily share of labelled follow-up prompts targeting the assistant vs. all causes (UTC days). Lower is better."
         source="daily"
@@ -668,13 +659,7 @@ export function FrictionDailyTab({
         zone="series"
         dataQ="Q19"
         hideContributors
-        headerAction={
-          <ChartScopeBadge
-            filteredTotal={totalLabelled}
-            unfilteredTotal={labelledScopePool}
-            unit="labelled tasks"
-          />
-        }
+        scope={{ filtered: totalTasks, unfiltered: unfilteredTasks }}
         chartGuide={ratesGuide(baseline)}
         infoExtra={
           <ul className="popover-bullets">
@@ -708,7 +693,7 @@ export function FrictionDailyTab({
             rows={rateRows}
             series={ASSISTANT_SERIES}
             seriesKind="rate"
-            height={118}
+            height={148}
             max={assistMax}
             fixed
             areaFill
@@ -736,7 +721,7 @@ export function FrictionDailyTab({
             rows={rateRows}
             series={ALL_CORRECTION_SERIES}
             seriesKind="rate"
-            height={110}
+            height={148}
             max={allCorrMax}
             fixed
             areaFill
@@ -764,7 +749,7 @@ export function FrictionDailyTab({
               rows={rateRows}
               series={DENOM_PROMPTS_SERIES}
               seriesKind="volume"
-              height={88}
+              height={120}
               hideLegend
               syncDay={syncDay}
               onHoverDay={setSyncDay}
@@ -801,13 +786,7 @@ export function FrictionDailyTab({
         zone="series"
         dataQ="Q19"
         hideContributors
-        headerAction={
-          <ChartScopeBadge
-            filteredTotal={totalTasks}
-            unfilteredTotal={unfilteredTasks}
-            unit="root tasks"
-          />
-        }
+        scope={{ filtered: totalTasks, unfiltered: unfilteredTasks }}
         chartGuide={SIGNALS_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -835,7 +814,7 @@ export function FrictionDailyTab({
             rows={daily}
             series={midTurnCfg.series}
             seriesKind="volume"
-            height={132}
+            height={148}
             max={midTurnMax}
             fixed
             hideLegend
@@ -852,7 +831,7 @@ export function FrictionDailyTab({
             rows={daily}
             series={WALK_AWAY_SERIES}
             seriesKind="volume"
-            height={124}
+            height={148}
             max={walkAwayMax}
             fixed
             hideLegend

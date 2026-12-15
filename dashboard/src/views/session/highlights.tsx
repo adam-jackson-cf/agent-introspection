@@ -314,7 +314,12 @@ function TurnsHighlightCard({
             data-theme="models"
             aria-hidden="true"
           />
-          <span>Session trajectory</span>
+          <HoverTip
+            align="left"
+            tip="Recorded user-prompt turns in this session, broken down by clean vs. problematic outcomes."
+          >
+            <span tabIndex={0}>Session trajectory</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -428,7 +433,12 @@ function TokenSpendHighlightCard({ summary }: { summary: SessionSummary }) {
             data-theme="context"
             aria-hidden="true"
           />
-          <span>Usage efficiency</span>
+          <HoverTip
+            align="left"
+            tip="Total input and output tokens in this session and how much input was reused from prompt cache."
+          >
+            <span tabIndex={0}>Usage efficiency</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -575,7 +585,12 @@ function ToolReliabilityHighlightCard({
             data-theme="tools"
             aria-hidden="true"
           />
-          <span>Execution &amp; calls</span>
+          <HoverTip
+            align="left"
+            tip="Tool calls executed during this session and how many ended in failure or refusal."
+          >
+            <span tabIndex={0}>Execution &amp; calls</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -698,7 +713,12 @@ function VerificationFrictionHighlightCard({
             data-theme="verification"
             aria-hidden="true"
           />
-          <span>Quality &amp; handoffs</span>
+          <HoverTip
+            align="right"
+            tip="Share of source-editing turns verified green after the final edit, or user friction signals when no edits occurred."
+          >
+            <span tabIndex={0}>Quality &amp; handoffs</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">

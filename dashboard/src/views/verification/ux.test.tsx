@@ -431,8 +431,7 @@ describe("Verification UX views", () => {
     );
     expect(html).toContain("Verification depth tiers");
     expect(html).toContain("chart-scope-badge");
-    expect(html).toContain("204 of 1,126 edited-source tasks");
-    expect(html).toContain("390 of 1,126 edited-source tasks");
+    expect(html).toContain("1,126 tasks");
     expect(html).toContain("edited tasks");
     expect(html).toContain("Corrected (labelled)");
     expect(html).toContain("Lower correction rate is better ↓");
@@ -476,7 +475,7 @@ describe("Verification UX views", () => {
       </ViewContext.Provider>,
     );
     expect(html).toContain("30% corr. ↓");
-    expect(html).toContain("200 of 1,126 edited-source tasks");
+    expect(html).toContain("1,126 tasks");
   });
 
   test("renders Guardrails & audits tab with active sort, row folding, and Policy denials N/A", () => {
@@ -655,7 +654,7 @@ describe("Verification UX views", () => {
         <Verification data={richData} initialTab="depth" />
       </ViewContext.Provider>,
     );
-    expect(depthHtml).toContain("204 of 800 edited-source tasks");
+    expect(depthHtml).toContain("1,126 of 2,500 tasks");
 
     const dailyHtml = renderToStaticMarkup(
       <ViewContext.Provider value={makeCtx()}>

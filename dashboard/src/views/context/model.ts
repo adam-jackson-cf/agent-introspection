@@ -18,12 +18,12 @@ import {
   plural,
 } from "../../format";
 
-export type ContextTab = "daily" | "models" | "sessions";
+export type ContextTab = "models" | "sessions" | "daily";
 
 export const CONTEXT_TABS: readonly ContextTab[] = [
-  "daily",
   "models",
   "sessions",
+  "daily",
 ];
 
 export const CTX_COLORS = {
@@ -62,11 +62,11 @@ const DAY_MS = 86_400_000;
 const RATE_CEILING_STEPS = [10, 15, 20, 25, 30, 40, 50, 75, 100] as const;
 const CACHE_WRITE_SIGNALS = ["usage.cache_creation"];
 
-let rememberedContextTab: ContextTab = "daily";
+let rememberedContextTab: ContextTab = "models";
 
 export function readInitialContextTab(override?: ContextTab): ContextTab {
   if (override) return override;
-  if (typeof window === "undefined") return "daily";
+  if (typeof window === "undefined") return "models";
   const raw = new URLSearchParams(window.location.search).get("tab");
   if (raw === "daily" || raw === "models" || raw === "sessions") {
     rememberedContextTab = raw;
@@ -79,7 +79,7 @@ export function syncContextTabUrl(tab: ContextTab): void {
   rememberedContextTab = tab;
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "daily") {
+  if (tab === "models") {
     url.searchParams.delete("tab");
   } else {
     url.searchParams.set("tab", tab);

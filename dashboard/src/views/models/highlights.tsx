@@ -245,7 +245,6 @@ function RootErrorCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of root tasks in the selected UTC range ending in an unhandled model or provider error. Lower is better ↓."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -295,8 +294,7 @@ function delegatedTokenSummary(opts: {
 }): { tip: string; display: string } {
   const { activeHarness, delegatedTasks, subTokens, subTokShare } = opts;
   const notSplit =
-    activeHarness === "antigravity-cli" ||
-    (activeHarness !== "" && (subTokens ?? 0) === 0 && delegatedTasks > 0);
+    activeHarness !== "" && (subTokens ?? 0) === 0 && delegatedTasks > 0;
   if (notSplit) {
     return {
       tip: `${displayHarnessLabel(activeHarness as Harness)} records delegation events without splitting subagent tokens separately from root token totals.`,
@@ -358,7 +356,6 @@ function DelegatedErrorCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of delegated root tasks whose subagent execution errored in the selected UTC range. Lower is better ↓."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -472,7 +469,6 @@ function StructuralCleanCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="All-task structural clean rate (ignores tool errors and verification outcomes). Headless Codex exec tasks are not scored for interactive hygiene, which lowers the aggregate when batch runs are active."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -574,7 +570,6 @@ function WorkloadCard({
       <div className="highlight-title">
         <HoverTip
           align="right"
-          underline={false}
           tip="Total input + output tokens (root + subagent), model request/response turns, and average root-task duration in the selected UTC range (neutral workload volume)."
         >
           <span className="theme-label-inline" tabIndex={0}>

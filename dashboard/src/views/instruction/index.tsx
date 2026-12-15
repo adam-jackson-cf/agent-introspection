@@ -4,6 +4,7 @@ import {
   comparatorWindowLabels,
   CoverageCaveatStrip,
   HoverTip,
+  useSyncUrlParam,
   useView,
 } from "../../components";
 import { allRow, formatUtcRange, num } from "../../format";
@@ -14,19 +15,19 @@ import { InstructionTargetsTab } from "./targets";
 import { InstructionProjectsTab } from "./projects";
 import "./styles.css";
 
-export type InstructionTab = "compliance" | "targets" | "projects";
+export type InstructionTab = "projects" | "targets" | "compliance";
 
 const INSTRUCTION_TABS: readonly InstructionTab[] = [
-  "compliance",
-  "targets",
   "projects",
+  "targets",
+  "compliance",
 ];
 
-let rememberedInstructionTab: InstructionTab = "compliance";
+let rememberedInstructionTab: InstructionTab = "projects";
 
 function readInitialInstructionTab(override?: InstructionTab): InstructionTab {
   if (override) return override;
-  if (typeof window === "undefined") return "compliance";
+  if (typeof window === "undefined") return "projects";
   const raw = new URLSearchParams(window.location.search).get("tab");
   if (raw === "compliance" || raw === "targets" || raw === "projects") {
     rememberedInstructionTab = raw;
@@ -38,7 +39,7 @@ function readInitialInstructionTab(override?: InstructionTab): InstructionTab {
 function syncInstructionTabUrl(tab: InstructionTab) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "compliance") {
+  if (tab === "projects") {
     url.searchParams.delete("tab");
   } else {
     url.searchParams.set("tab", tab);
@@ -73,16 +74,16 @@ function InstructionTabBar({
       );
     } else if (event.key === "Home") {
       event.preventDefault();
-      moveToTab("compliance");
+      moveToTab("projects");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("projects");
+      moveToTab("compliance");
     }
   };
   const tabs: { id: InstructionTab; label: string }[] = [
-    { id: "compliance", label: "Compliance & activity" },
+    { id: "projects", label: "Instruction map" },
     { id: "targets", label: "Load mix & targets" },
-    { id: "projects", label: "Projects" },
+    { id: "compliance", label: "Daily trajectories" },
   ];
   return (
     <div
@@ -214,6 +215,10 @@ export default function Instruction({
   const [activeTab, setActiveTab] = useState<InstructionTab>(() =>
     readInitialInstructionTab(initialTab),
   );
+  useSyncUrlParam("tab", INSTRUCTION_TABS, (next) => {
+    rememberedInstructionTab = next;
+    setActiveTab(next);
+  });
   const selectTab = (tab: InstructionTab) => {
     rememberedInstructionTab = tab;
     syncInstructionTabUrl(tab);

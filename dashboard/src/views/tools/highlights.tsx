@@ -246,7 +246,12 @@ function FailureHighlightCard(props: {
             style={{ background: "var(--color-theme-tools)" }}
             aria-hidden="true"
           />
-          <span>Explicit outcomes</span>
+          <HoverTip
+            align="left"
+            tip="Failed tool calls as a share of calls with a recorded success or failure outcome. Lower is better ↓."
+          >
+            <span tabIndex={0}>Explicit outcomes</span>
+          </HoverTip>
         </span>
       </div>
       <div
@@ -346,7 +351,12 @@ function EnvironmentHighlightCard({
             style={{ background: "var(--color-cat-3)" }}
             aria-hidden="true"
           />
-          <span>Host &amp; sandbox (calls)</span>
+          <HoverTip
+            align="left"
+            tip="Share of explicit-outcome calls failing due to host, permission, or sandbox restrictions. Lower is better ↓."
+          >
+            <span tabIndex={0}>Host &amp; sandbox (calls)</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">{fmtPct(kpiEnvRate)}</div>
@@ -433,7 +443,12 @@ function BurstsHighlightCard({
             style={{ background: "var(--color-theme-context)" }}
             aria-hidden="true"
           />
-          <span>Bursting tasks</span>
+          <HoverTip
+            align="left"
+            tip="Share of root tasks containing a rapid burst of repeated tool errors. Lower is better ↓."
+          >
+            <span tabIndex={0}>Bursting tasks</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">{fmtPct(burstRate)}</div>
@@ -529,7 +544,12 @@ function RecoveryHighlightCard({
             style={{ background: "var(--color-theme-cost)" }}
             aria-hidden="true"
           />
-          <span>Post-failure total</span>
+          <HoverTip
+            align="right"
+            tip="Total recorded wall time spent recovering after failed tool calls across the active window."
+          >
+            <span tabIndex={0}>Post-failure total</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -658,17 +678,17 @@ export function ToolsTabBar({
       moveToTab(TOOLS_TABS[(idx - 1 + TOOLS_TABS.length) % TOOLS_TABS.length]!);
     } else if (event.key === "Home") {
       event.preventDefault();
-      moveToTab("daily");
+      moveToTab("tools");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("lookup");
+      moveToTab("daily");
     }
   };
   const tabs: { id: ToolsTab; label: string }[] = [
-    { id: "daily", label: "Daily trends" },
+    { id: "tools", label: "Tools map" },
     { id: "errors", label: "Errors & harnesses" },
-    { id: "tools", label: "Tools & MCP" },
     { id: "lookup", label: "Signatures & hosts" },
+    { id: "daily", label: "Daily trajectories" },
   ];
   return (
     <div

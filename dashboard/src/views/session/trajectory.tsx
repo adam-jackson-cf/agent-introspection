@@ -1,12 +1,11 @@
 import { Fragment, useMemo, useState } from "react";
 import type { Row } from "../../contracts";
+import { HoverTip, Panel, Section, ViewLink } from "../../components";
 import {
-  CopyIdButton,
-  HoverTip,
-  Panel,
-  Section,
-  ViewLink,
-} from "../../components";
+  resolveWindowStart,
+  TRAJECTORY_WINDOW_SIZE,
+  TrajectoryWindowBar,
+} from "./trajectory-window";
 import {
   bucketClassLabel,
   correctionKindLabel,
@@ -579,6 +578,10 @@ function TrajectorySvgChart({
   const railY = 164;
 
   const values = turns.map((t) => metricValueOf(t, metric));
+  const [windowStart, setWindowStart] = useState(0);
+  const start = resolveWindowStart(turns.length, windowStart, selectedTurn);
+  const visibleTurns = turns.slice(start, start + TRAJECTORY_WINDOW_SIZE);
+  const visibleValues = visibleTurns.map((t) => metricValueOf(t, metric));
   const ceil =
     metric === "duration"
       ? niceDurationCeiling(values)
@@ -591,16 +594,26 @@ function TrajectorySvgChart({
     Math.min(barBottom - 4, avgY + 4),
   );
 
-  const slotW = plotW / Math.max(1, turns.length);
-  const barW = Math.max(3, Math.min(28, slotW * 0.64));
-  const nodeR = Math.max(2.4, Math.min(4.2, slotW * 0.34));
-  const ticks = computeXTickIndices(turns.length, plotW);
+  const slotW = plotW / Math.max(1, visibleTurns.length);
+  const barW = Math.max(1.5, Math.min(28, slotW * 0.64));
+  const nodeR = Math.max(2, Math.min(4.2, slotW * 0.34));
+  const ticks = computeXTickIndices(visibleTurns.length, plotW);
 
   const metricColor = METRIC_BAR_COLORS[metric];
 
   return (
     <div className="ses-chart-frame">
       <TrajectoryCaptionBar metric={metric} />
+      <TrajectoryWindowBar
+        start={start}
+        end={start + visibleTurns.length}
+        total={turns.length}
+        turnName={turnName}
+        onPrev={() =>
+          setWindowStart(Math.max(0, start - TRAJECTORY_WINDOW_SIZE))
+        }
+        onNext={() => setWindowStart(start + TRAJECTORY_WINDOW_SIZE)}
+      />
       <svg
         className="ses-chart-svg"
         viewBox={`0 0 ${W} ${H}`}
@@ -650,11 +663,11 @@ function TrajectorySvgChart({
           </g>
         )}
 
-        {turns.length > 1 && (
+        {visibleTurns.length > 1 && (
           <line
             x1={padL + slotW / 2}
             y1={railY}
-            x2={padL + (turns.length - 1) * slotW + slotW / 2}
+            x2={padL + (visibleTurns.length - 1) * slotW + slotW / 2}
             y2={railY}
             className="ses-svg-rail"
           />
@@ -669,10 +682,10 @@ function TrajectorySvgChart({
           Outcome
         </text>
 
-        {turns.map((turn, idx) => {
-          const val = values[idx]!;
-          const isSelected = selectedTurn === idx;
-          const isHovered = hoveredTurn === idx;
+        {visibleTurns.map((turn, localIdx) => {
+          const val = visibleValues[localIdx]!;
+          const isSelected = selectedTurn === turn.idx;
+          const isHovered = hoveredTurn === turn.idx;
           const h = val > 0 ? Math.max(2, (val / ceil) * barH) : 0;
           const hasFailedCap = metric === "calls" && turn.failedCalls > 0;
           const failH =
@@ -681,11 +694,11 @@ function TrajectorySvgChart({
               : 0;
           return (
             <TrajectorySlotSvg
-              key={turn.taskId || idx}
+              key={turn.taskId || turn.idx}
               turn={turn}
               slot={{
-                x: padL + idx * slotW,
-                cx: padL + idx * slotW + slotW / 2,
+                x: padL + localIdx * slotW,
+                cx: padL + localIdx * slotW + slotW / 2,
                 slotW,
                 barW,
                 nodeR,
@@ -696,7 +709,7 @@ function TrajectorySvgChart({
                 failH,
                 hasFailedCap,
                 metricColor,
-                showTick: ticks.has(idx),
+                showTick: ticks.has(localIdx),
                 labelText: `${turnName} ${turn.turnNumber}: ${formatTrajectoryMetric(val, metric)}, ${turn.outcomeText || "recorded"}`,
               }}
               state={{
@@ -705,7 +718,7 @@ function TrajectorySvgChart({
                 dimmed: selectedTurn !== null && !isSelected && !isHovered,
               }}
               onHover={onHoverTurn}
-              onSelect={() => onSelectTurn(isSelected ? null : idx)}
+              onSelect={() => onSelectTurn(isSelected ? null : turn.idx)}
             />
           );
         })}
@@ -742,8 +755,7 @@ function DrawerProvenanceGroup({ turn }: { turn: TurnDatum }) {
           <div className="ses-drawer-dl-row">
             <dt>Task ID</dt>
             <dd data-kind="id">
-              <code>{shortUuid7(turn.taskId)}</code>{" "}
-              <CopyIdButton value={turn.taskId} />
+              <code>{shortUuid7(turn.taskId)}</code>
             </dd>
           </div>
         )}
@@ -1120,7 +1132,7 @@ function TurnTableRow({
     .join(" ");
   return (
     <Fragment>
-      <tr className={rowCls}>
+      <tr id={`session-turn-${turn.turnNumber}`} className={rowCls}>
         <td>
           <span className="ses-turn-cell">
             <button

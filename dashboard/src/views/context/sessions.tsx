@@ -44,9 +44,8 @@ const SESSIONS_GUIDE = (
       are better).
     </li>
     <li>
-      <strong>Inspect &amp; copy:</strong> click any abbreviated session ID to
-      open its turn-by-turn Session timeline, or click <strong>Copy</strong> for
-      the full UUID.
+      <strong>Inspect sessions:</strong> click any abbreviated session ID to
+      open its turn-by-turn Session timeline.
     </li>
     <li>
       <strong>Expand any row (▸)</strong> for models used, cached input, output
@@ -234,6 +233,7 @@ function SessionLookupRow({
           <SessionLink
             harness={item.harness}
             session={item.sessionId}
+            tab="usage"
             showCopy
           />
         </div>

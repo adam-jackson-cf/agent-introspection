@@ -218,11 +218,18 @@ const renderView = (
   id: ViewId,
   data: Record<string, Row[]>,
   ctx: ViewContextValue = viewContext,
+  initialTab?: string,
 ) => {
-  const Component = viewOf(id);
+  const Component = viewOf(id) as (
+    props: ViewProps,
+  ) => ReturnType<typeof Overview>;
   return renderToStaticMarkup(
     <ViewContext.Provider value={ctx}>
-      <Component data={data} />
+      {initialTab ? (
+        <Component data={data} initialTab={initialTab} />
+      ) : (
+        <Component data={data} />
+      )}
     </ViewContext.Provider>,
   );
 };
@@ -435,10 +442,7 @@ describe("Overview view", () => {
         />
       </ViewContext.Provider>,
     );
-    expect(html).toContain("highlights-strip");
-    expect(html).toContain("Needs attention");
-    expect(html).toContain("Biggest improvement");
-    expect(html).toContain("Replication gap");
+    expect(html).not.toContain("highlights-strip");
     expect(html).toContain("Portfolio map");
     expect(html).toContain("Failure trends");
     expect(html).toContain("Cost &amp; drag");
@@ -592,13 +596,12 @@ describe("Overview view", () => {
         />
       </ViewContext.Provider>,
     );
-    expect(costTabHtml).toContain("highlights-strip-4");
-    expect(costTabHtml).toContain("Top cost driver");
-    expect(costTabHtml).toContain("Cache cliffs");
+    expect(costTabHtml).not.toContain("highlights-strip-4");
     expect(costTabHtml).toContain("Token volume by work type");
     expect(costTabHtml).toContain("Why tokens, not USD");
     expect(costTabHtml).toContain("Time &amp; rework drag");
     expect(costTabHtml).toContain("Theme cost drivers");
+    expect(costTabHtml).toContain("Intensity vs. drag");
     expect(costTabHtml.indexOf("Time &amp; rework drag")).toBeLessThan(
       costTabHtml.indexOf("Theme cost drivers"),
     );
@@ -695,9 +698,8 @@ describe("Overview view", () => {
         />
       </ViewContext.Provider>,
     );
-    expect(html).toContain("verdict-insufficient");
-    expect(html).toContain("Insufficient history");
-    expect(html).toContain("14 active days vs. prior 42 active days");
+    expect(html).not.toContain("verdict-insufficient");
+    expect(html).toContain("Baseline: 14 active d vs. prior 42 active d");
     expect(html).toContain("No failure trend rows in the selected scope.");
   });
 });
@@ -979,11 +981,16 @@ describe("Instruction view", () => {
         },
       ],
     };
-    const html = renderView("instruction", sampleData);
+    const html = renderView(
+      "instruction",
+      sampleData,
+      viewContext,
+      "compliance",
+    );
     expect(html).toContain("highlights-strip highlights-strip-4");
-    expect(html).toContain("Compliance &amp; activity");
+    expect(html).toContain("Instruction map");
     expect(html).toContain("Load mix &amp; targets");
-    expect(html).toContain("Projects");
+    expect(html).toContain("Daily trajectories");
     expect(html).toContain("3 / 46 prompts");
     expect(html).toContain("46 of 90 tasks");
     expect(html).toContain("51.1%");
@@ -1157,7 +1164,7 @@ describe("Tools view", () => {
         },
       ],
     };
-    const dailyHtml = renderView("tools", toolsData);
+    const dailyHtml = renderView("tools", toolsData, viewContext, "daily");
     const errorsHtml = renderToStaticMarkup(
       <ViewContext.Provider value={viewContext}>
         <Tools data={toolsData} initialTab="errors" />
@@ -1391,7 +1398,7 @@ describe("Models view", () => {
         },
       ],
     };
-    const html = renderView("models", payload);
+    const html = renderView("models", payload, viewContext, "daily");
     expect(html).toContain("highlights-strip-4");
     expect(html).toContain("Root task error");
     expect(html).toContain("Delegated error");
@@ -1399,7 +1406,7 @@ describe("Models view", () => {
     expect(html).toContain("Model volume");
     expect(html).toContain("Daily reliability rates");
     expect(html).toContain("Daily task volume &amp; reasoning");
-    expect(html).toContain("Models, effort &amp; harness");
+    expect(html).toContain("Models map");
     expect(html).toContain("Provider &amp; latency");
     expect(html).toContain("Subagents &amp; probes");
     expect(html).not.toContain("Under the default Clean interactive scope");
@@ -1410,87 +1417,92 @@ describe("Models view", () => {
 
 describe("Context view", () => {
   test("renders 4-up highlight strip, 5m/1h cache writes, compactions, duplicate re-reads, and daily rates", () => {
-    const html = renderView("context", {
-      trend: [
-        {
-          trend_state: "episodic_spike",
-          window_mode: "calendar",
-          recent_rate: 8.2,
-          prior_rate: 5.8,
-          rate_ratio: 1.42,
-          recent_tasks: 50,
-          active_days: 14,
-          prior_cache_hit_rate: 87.0,
-        },
-      ],
-      kpi: [
-        {
-          harness: "",
-          tasks: 110,
-          input_tokens: 9200000,
-          uncached_input: 1200000,
-          cached_input: 8000000,
-          cache_hit_rate: 87.0,
-          cache_cliff_tasks: 9,
-          cache_cliff_rate: 8.2,
-          cache_creation_input: 750000,
-          cache_creation_5m_tokens: 500000,
-          cache_creation_1h_tokens: 250000,
-          cache_write_observed_tasks: 110,
-          total_compactions: 16,
-          explicit_compactions: 11,
-          inferred_compactions: 5,
-          duplicate_exact_rereads: 23,
-        },
-      ],
-      daily: [
-        {
-          day: "2026-09-27",
-          tasks: 22,
-          input_tokens: 1500000,
-          cached_input: 1300000,
-          cache_creation_input: 120000,
-          cache_write_observed_tasks: 22,
-          uncached_input: 200000,
-          cache_hit_rate: 86.7,
-          cache_cliff_tasks: 2,
-          cache_cliff_rate: 9.1,
-          total_compactions: 16,
-          explicit_compactions: 11,
-          inferred_compactions: 5,
-        },
-      ],
-      by_model: [
-        {
-          harness: "claude-code",
-          model: "claude-opus-4",
-          tasks: 80,
-          input_tokens: 7100000,
-          cache_hit_rate: 88.5,
-          uncached_input: 815000,
-          cache_creation_5m_tokens: 410000,
-          cache_creation_1h_tokens: 190000,
-          cache_cliff_rate: 42.5,
-          total_compactions: 8,
-          explicit_compactions: 5,
-          inferred_compactions: 3,
-          duplicate_exact_rereads: 14,
-        },
-      ],
-      uncached_sessions: [
-        {
-          harness: "claude-code",
-          session_id: "ctx-session-87654321",
-          models: "claude-opus-4",
-          uncached: 420000,
-          cache_rate: 51.2,
-          creation: 310000,
-          output: 24000,
-          operations: 38,
-          last_seen: "2026-09-27T16:15:00Z",
-        },
-      ],
-    });
+    const html = renderView(
+      "context",
+      {
+        trend: [
+          {
+            trend_state: "episodic_spike",
+            window_mode: "calendar",
+            recent_rate: 8.2,
+            prior_rate: 5.8,
+            rate_ratio: 1.42,
+            recent_tasks: 50,
+            active_days: 14,
+            prior_cache_hit_rate: 87.0,
+          },
+        ],
+        kpi: [
+          {
+            harness: "",
+            tasks: 110,
+            input_tokens: 9200000,
+            uncached_input: 1200000,
+            cached_input: 8000000,
+            cache_hit_rate: 87.0,
+            cache_cliff_tasks: 9,
+            cache_cliff_rate: 8.2,
+            cache_creation_input: 750000,
+            cache_creation_5m_tokens: 500000,
+            cache_creation_1h_tokens: 250000,
+            cache_write_observed_tasks: 110,
+            total_compactions: 16,
+            explicit_compactions: 11,
+            inferred_compactions: 5,
+            duplicate_exact_rereads: 23,
+          },
+        ],
+        daily: [
+          {
+            day: "2026-09-27",
+            tasks: 22,
+            input_tokens: 1500000,
+            cached_input: 1300000,
+            cache_creation_input: 120000,
+            cache_write_observed_tasks: 22,
+            uncached_input: 200000,
+            cache_hit_rate: 86.7,
+            cache_cliff_tasks: 2,
+            cache_cliff_rate: 9.1,
+            total_compactions: 16,
+            explicit_compactions: 11,
+            inferred_compactions: 5,
+          },
+        ],
+        by_model: [
+          {
+            harness: "claude-code",
+            model: "claude-opus-4",
+            tasks: 80,
+            input_tokens: 7100000,
+            cache_hit_rate: 88.5,
+            uncached_input: 815000,
+            cache_creation_5m_tokens: 410000,
+            cache_creation_1h_tokens: 190000,
+            cache_cliff_rate: 42.5,
+            total_compactions: 8,
+            explicit_compactions: 5,
+            inferred_compactions: 3,
+            duplicate_exact_rereads: 14,
+          },
+        ],
+        uncached_sessions: [
+          {
+            harness: "claude-code",
+            session_id: "ctx-session-87654321",
+            models: "claude-opus-4",
+            uncached: 420000,
+            cache_rate: 51.2,
+            creation: 310000,
+            output: 24000,
+            operations: 38,
+            last_seen: "2026-09-27T16:15:00Z",
+          },
+        ],
+      },
+      viewContext,
+      "daily",
+    );
     expect(html).toContain("highlights-strip-4");
     expect(html).toContain("Spike");
     expect(html).toContain("Daily cache efficiency rates");
@@ -1510,74 +1522,79 @@ describe("Context view", () => {
 
 describe("Friction view", () => {
   test("renders 4-up highlight strip, tabbed lenses, and daily rates without snake_case leaks", () => {
-    const html = renderView("friction", {
-      trend: [
-        {
-          trend_state: "worsening_emerging",
-          window_mode: "calendar",
-          recent_rate: 14.0,
-          prior_rate: 7.5,
-          rate_ratio: 1.87,
-          tasks: 100,
-          recent_tasks: 45,
-          recent_den: 50,
-          active_days: 14,
-          prior_proactive_gap_rate: 30.0,
-        },
-      ],
-      kpi: [
-        {
-          harness: "",
-          tasks: 100,
-          structural_clean_tasks: 86,
-          structural_clean_rate: 86.0,
-          corrected_next_den: 50,
-          assistant_correction_next_tasks: 7,
-          assistant_correction_den: 50,
-          assistant_correction_rate: 14.0,
-          env_friction_rate: 4.0,
-          proactive_gap_next_den: 40,
-          proactive_gap_next_tasks: 5,
-          proactive_gap_rate: 12.5,
-          interrupted_tasks: 6,
-          interrupted_rate: 6.0,
-          steered_tasks: 9,
-          steered_rate: 9.0,
-          ended_on_failed_tool_tasks: 3,
-          ended_on_failed_tool_rate: 3.0,
-          frustrated_next_tasks: 2,
-          frustrated_rate: 4.0,
-        },
-      ],
-      daily: [
-        {
-          day: "2026-09-27",
-          tasks: 25,
-          corrected_next_tasks: 3,
-          corrected_next_den: 12,
-          assistant_correction_next_tasks: 2,
-          assistant_correction_den: 12,
-          assistant_correction_rate: 16.7,
-          correction_rate: 25.0,
-          interrupted_tasks: 2,
-          steered_tasks: 3,
-          ended_on_failed_tool_tasks: 1,
-        },
-      ],
-      friction_targets: [
-        {
-          friction_target: "environment_or_tooling",
-          tasks: 9,
-          share_rate: 18.0,
-          corrected_n: 3,
-          frustrated_n: 1,
-        },
-      ],
-    });
+    const html = renderView(
+      "friction",
+      {
+        trend: [
+          {
+            trend_state: "worsening_emerging",
+            window_mode: "calendar",
+            recent_rate: 14.0,
+            prior_rate: 7.5,
+            rate_ratio: 1.87,
+            tasks: 100,
+            recent_tasks: 45,
+            recent_den: 50,
+            active_days: 14,
+            prior_proactive_gap_rate: 30.0,
+          },
+        ],
+        kpi: [
+          {
+            harness: "",
+            tasks: 100,
+            structural_clean_tasks: 86,
+            structural_clean_rate: 86.0,
+            corrected_next_den: 50,
+            assistant_correction_next_tasks: 7,
+            assistant_correction_den: 50,
+            assistant_correction_rate: 14.0,
+            env_friction_rate: 4.0,
+            proactive_gap_next_den: 40,
+            proactive_gap_next_tasks: 5,
+            proactive_gap_rate: 12.5,
+            interrupted_tasks: 6,
+            interrupted_rate: 6.0,
+            steered_tasks: 9,
+            steered_rate: 9.0,
+            ended_on_failed_tool_tasks: 3,
+            ended_on_failed_tool_rate: 3.0,
+            frustrated_next_tasks: 2,
+            frustrated_rate: 4.0,
+          },
+        ],
+        daily: [
+          {
+            day: "2026-09-27",
+            tasks: 25,
+            corrected_next_tasks: 3,
+            corrected_next_den: 12,
+            assistant_correction_next_tasks: 2,
+            assistant_correction_den: 12,
+            assistant_correction_rate: 16.7,
+            correction_rate: 25.0,
+            interrupted_tasks: 2,
+            steered_tasks: 3,
+            ended_on_failed_tool_tasks: 1,
+          },
+        ],
+        friction_targets: [
+          {
+            friction_target: "environment_or_tooling",
+            tasks: 9,
+            share_rate: 18.0,
+            corrected_n: 3,
+            frustrated_n: 1,
+          },
+        ],
+      },
+      viewContext,
+      "trends",
+    );
     expect(html).toContain("highlights-strip highlights-strip-4");
-    expect(html).toContain("Trends &amp; signals");
     expect(html).toContain("Attribution &amp; regimes");
     expect(html).toContain("Handoffs &amp; tasks");
+    expect(html).toContain("Daily trajectories");
     expect(html).toContain("Assistant corrections");
     expect(html).toContain("7 / 50 prompts");
     expect(html).toContain("Proactive gaps");
@@ -2153,10 +2170,15 @@ describe("Snapshot coverage disclosure", () => {
         },
       ],
     };
-    const dailyHtml = renderView("verification", payload, {
-      ...viewContext,
-      coverage: unavailableCoverage,
-    });
+    const dailyHtml = renderView(
+      "verification",
+      payload,
+      {
+        ...viewContext,
+        coverage: unavailableCoverage,
+      },
+      "daily",
+    );
     const denialsHtml = renderToStaticMarkup(
       <ViewContext.Provider
         value={{ ...viewContext, coverage: unavailableCoverage }}
@@ -2328,31 +2350,36 @@ describe("Snapshot coverage disclosure", () => {
     expect(overviewActive).toContain("Recent 14 active days:");
     expect(overviewActive).not.toContain("14d vs 42d");
 
-    const contextUnmeasured = renderView("context", {
-      kpi: [
-        {
-          harness: "",
-          tasks: 40,
-          input_tokens: 500_000,
-          cached_input: 300_000,
-          uncached_input: 200_000,
-          cache_hit_rate: 60,
-          cache_creation_input: 0,
-          cache_write_observed_tasks: 0,
-        },
-      ],
-      daily: [
-        {
-          day: "2026-09-27",
-          tasks: 10,
-          input_tokens: 100_000,
-          cached_input: 60_000,
-          uncached_input: 40_000,
-          cache_creation_input: 0,
-          cache_write_observed_tasks: 0,
-        },
-      ],
-    });
+    const contextUnmeasured = renderView(
+      "context",
+      {
+        kpi: [
+          {
+            harness: "",
+            tasks: 40,
+            input_tokens: 500_000,
+            cached_input: 300_000,
+            uncached_input: 200_000,
+            cache_hit_rate: 60,
+            cache_creation_input: 0,
+            cache_write_observed_tasks: 0,
+          },
+        ],
+        daily: [
+          {
+            day: "2026-09-27",
+            tasks: 10,
+            input_tokens: 100_000,
+            cached_input: 60_000,
+            uncached_input: 40_000,
+            cache_creation_input: 0,
+            cache_write_observed_tasks: 0,
+          },
+        ],
+      },
+      viewContext,
+      "daily",
+    );
     expect(contextUnmeasured).toContain("Unmeasured");
     expect(contextUnmeasured).toContain(
       "Daily uncached input (write split unmeasured)",

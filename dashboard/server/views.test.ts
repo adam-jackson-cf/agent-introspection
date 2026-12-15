@@ -145,12 +145,14 @@ describe("Facts v2 9-view queries", () => {
       "provider_errors",
       "provider_latency",
       "provider_retries",
+      "scope_totals",
       "trend",
     ]);
     expect(Object.keys(VIEW_QUERIES.context).toSorted()).toEqual([
       "by_model",
       "daily",
       "kpi",
+      "scope_totals",
       "trend",
       "uncached_sessions",
     ]);
@@ -171,6 +173,7 @@ describe("Facts v2 9-view queries", () => {
       "by_tier_ttl",
       "daily",
       "kpi",
+      "scope_totals",
       "tail_sessions",
       "tail_summary",
       "trend",
@@ -563,7 +566,7 @@ describe("Facts v2 9-view queries", () => {
     expect(f["tasks"]).toContain("outcome_state");
     expect(f["tasks"]).toContain("behavioral_regime");
     expect(f["tasks"]).toContain(
-      "ORDER BY (coalesce(corrected_next, 0) = 1 OR friction_target_next != '') DESC, start_ts DESC",
+      "ORDER BY (coalesce(corrected_next, 0) = 1 OR friction_target_next NOT IN ('', 'none')) DESC, start_ts DESC",
     );
   });
 
@@ -965,7 +968,10 @@ describe("AE-19 verdict builders", () => {
       "AND d.is_subagent = 0",
     );
     expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
-      "AND d.is_subagent = 0)) AS total_tokens",
+      "AND d.is_subagent = 0)) AS total_tasks",
+    );
+    expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
+      "if(d.is_subagent = 1,",
     );
     expect(VIEW_QUERIES.overview["cost_drivers"]).toContain(
       "AND d.is_subagent = 0 AND d.errored = 1)) AS errored_tokens",

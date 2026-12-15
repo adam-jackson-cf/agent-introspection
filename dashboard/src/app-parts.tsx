@@ -15,7 +15,6 @@ import {
   type Harness,
   type Registry,
   type SessionResponse,
-  type SnapshotCoverage,
   type ViewId,
   type ViewPath,
   type ViewResponse,
@@ -40,12 +39,14 @@ import {
 import { DayRangeContext } from "./charts";
 import { bucketClassLabel, fmtMs, shortTime, windowModeLabel } from "./format";
 import {
-  groupOf,
-  NAV_STAGES,
-  stageOfLocation,
-  VIEWS,
-  type Location,
-} from "./routes";
+  CoverageNotice,
+  extractViewTaskScope,
+  FilterPopoverScopeBanner,
+  FilterSplitTrigger,
+  type TaskScope,
+} from "./filter-scope";
+export { CoverageNotice, extractViewTaskScope };
+import { NAV_STAGES, stageOfLocation, VIEWS, type Location } from "./routes";
 import { Glossary } from "./views/glossary";
 import { Session, SessionMissingState } from "./views/session";
 
@@ -361,17 +362,9 @@ export function PageHead(props: {
   titleAction?: ReactNode;
 }) {
   const { location, title, heading } = props;
-  const eyebrow =
-    location.kind === "view"
-      ? groupOf(location.view.id)
-      : location.kind === "glossary"
-        ? "Overview"
-        : "Drill-down";
-  const showEyebrow = eyebrow !== title;
   return (
     <div className="head" data-zone="header">
       <div className="head-main">
-        {showEyebrow && <div className="eyebrow">{eyebrow}</div>}
         <div className="head-title-row">
           <h1 ref={heading} tabIndex={-1}>
             {title}
@@ -678,11 +671,11 @@ function FilterActions(props: {
     <div className="filter-actions">
       <button
         type="button"
-        className="filter-clear"
+        className="filter-clear aa-bar-reset"
         disabled={!props.isDirty}
         onClick={props.onClear}
       >
-        Clear
+        Reset
       </button>
       {props.unbucketed && (
         <p className="scope" data-scope="unbucketed">
@@ -776,24 +769,6 @@ function buildScopeSummary(
   return parts.join(" · ");
 }
 
-function FilterIconSvg() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2.5 3.5H13.5L9.5 8.2V12.5L6.5 11V8.2L2.5 3.5Z" />
-    </svg>
-  );
-}
-
 function QuickRangePills({
   presets,
   rangeLabel,
@@ -822,7 +797,7 @@ function QuickRangePills({
                 type="button"
                 className={active ? "aa-seg-btn active" : "aa-seg-btn"}
                 aria-pressed={active}
-                title={label}
+                aria-label={label}
                 onClick={() => onSelect(presets[label]!)}
               >
                 {SHORT_RANGE_LABEL[label] ?? label}
@@ -919,6 +894,7 @@ function ScopeFilterPopover(props: {
   onClassChange: (nextClass: BucketClassFilter) => void;
   onUnattributedChange: (include: boolean) => void;
   onClear: () => void;
+  taskScope?: TaskScope | undefined;
 }) {
   const bucketClass = props.filters.bucket_class ?? DEFAULT_BUCKET_CLASS;
   const includeUnattributed = Boolean(props.filters.include_unattributed);
@@ -931,6 +907,7 @@ function ScopeFilterPopover(props: {
       aria-label="Scope filters"
       hidden={!props.open}
     >
+      <FilterPopoverScopeBanner taskScope={props.taskScope} />
       <div className="aa-filter-grid">
         <RangePresetSelect
           presets={props.presets}
@@ -990,7 +967,7 @@ function ScopeFilterPopover(props: {
           disabled={!props.isDirty}
           onClick={props.onClear}
         >
-          Reset to default
+          Reset
         </button>
         <button
           type="button"
@@ -1010,6 +987,7 @@ export function FilterBar(props: {
   harnesses: readonly Harness[];
   facets: FacetsResponse;
   facetsError?: string;
+  taskScope?: TaskScope | undefined;
   custom: boolean;
   setCustom: (custom: boolean) => void;
   setRange: (days: number) => void;
@@ -1021,6 +999,7 @@ export function FilterBar(props: {
     harnesses,
     facets,
     facetsError = "",
+    taskScope,
     custom,
     setCustom,
     setRange,
@@ -1104,22 +1083,15 @@ export function FilterBar(props: {
           onClear={handleClear}
         />
         <div className="aa-filter-anchor">
-          <button
-            type="button"
-            className={open ? "aa-filter-trigger open" : "aa-filter-trigger"}
-            aria-expanded={open}
-            aria-haspopup="dialog"
-            onClick={() => setOpen((v) => !v)}
-          >
-            <FilterIconSvg />
-            <span className="aa-filter-summary">{scopeSummary}</span>
-            {activeCount > 0 && (
-              <span className="aa-filter-badge">{activeCount}</span>
-            )}
-            <span className="aa-filter-caret" aria-hidden="true">
-              ▾
-            </span>
-          </button>
+          <FilterSplitTrigger
+            open={open}
+            scopeSummary={scopeSummary}
+            activeCount={activeCount}
+            filters={filters}
+            supportsBuckets={caps.supportsBuckets}
+            taskScope={taskScope}
+            onToggle={() => setOpen((v) => !v)}
+          />
           <ScopeFilterPopover
             open={open}
             onClose={() => setOpen(false)}
@@ -1139,6 +1111,7 @@ export function FilterBar(props: {
             onClassChange={handleClassChange}
             onUnattributedChange={handleUnattributedChange}
             onClear={handleClear}
+            taskScope={taskScope}
           />
         </div>
       </div>
@@ -1176,86 +1149,6 @@ export function Notices(props: {
   );
 }
 
-const canClearFiltersToRestore = (coverage: SnapshotCoverage): boolean =>
-  coverage.canRestoreByClearingFilters === true ||
-  (coverage.reason === "bucket_filter" &&
-    coverage.canRestoreByClearingFilters !== false);
-
-const DATASET_LABELS: Record<string, string> = {
-  cost_by_work_type: "Token volume by work type",
-  cost_drivers: "Theme cost drivers",
-  regimes: "Behavioral regimes",
-  friction_targets: "Friction attribution",
-  correction_kinds: "Correction kinds",
-  handoff_and_specificity: "Handoff intent & specificity",
-  tasks: "Recent tasks",
-  policy_denials: "Policy denials",
-  bypass_calls: "Gate bypass calls",
-  abandoned_tasks: "Abandoned red-check tasks",
-  verify_depth: "Verification depth",
-  vcs_diff: "Post-edit VCS diff",
-  verification_kinds: "Verification kinds",
-  provider_latency: "Provider latency",
-  provider_retries: "Provider retries",
-  delegation_summary: "Subagent delegation",
-  probe_summary: "Probe summary",
-  uncached_sessions: "Uncached sessions",
-  long_tail: "Long-tail sessions",
-  by_tier_ttl: "Service tier & cache TTL",
-  repeated_calls: "Repeated tool calls",
-  error_categories: "Error categories",
-  env_by_host: "Environment failures by host",
-  mcp_servers: "MCP server reliability",
-  instruction_loads: "Instruction loads",
-};
-
-function formatDatasetList(datasets: readonly string[]): string {
-  return datasets
-    .map((key) => DATASET_LABELS[key] ?? key.replaceAll("_", " "))
-    .join(", ");
-}
-
-function coverageMessage(coverage: SnapshotCoverage): string {
-  const since = coverage.horizonStart.slice(0, 10);
-  const days = coverage.horizonDays;
-  const datasetNames = formatDatasetList(coverage.datasets);
-  if (coverage.reason === "verification")
-    return coverage.state === "unavailable"
-      ? coverage.datasets.includes("policy_denials")
-        ? `Verification diagnostics use the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics and policy denials are unavailable; rollup KPIs and daily trends remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
-        : `Verification diagnostics use the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so task verification metrics are unavailable; policy denials remain available. Choose a range ending after ${since}, or open Overview or Cost for older history.`
-      : `Verification diagnostics cover ${since} onward only (${days}-day live snapshot horizon); tasks earlier in the selected range are excluded.`;
-  if (coverage.reason === "snapshot_horizon")
-    return coverage.state === "unavailable"
-      ? `Detailed tables (${datasetNames}) use the ${days}-day live snapshot (from ${since}) and are unavailable for ranges ending before that horizon; rollup KPIs and daily trends remain available.`
-      : `Detailed tables (${datasetNames}) cover ${since} onward only (${days}-day live snapshot horizon); rollup KPIs and daily trends cover the full selected range.`;
-  const restoreHint = canClearFiltersToRestore(coverage)
-    ? " Clear the project or category filter for unfiltered history, or open Overview or Cost for project-scoped history."
-    : "";
-  if (coverage.state === "partial")
-    return `Snapshot-backed data on this view covers ${since} onward only (${days}-day live snapshot horizon); earlier activity in the selected range is excluded.${restoreHint}`;
-  if (coverage.scope === "datasets")
-    return `Snapshot-backed panels (${datasetNames}) use the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so those panels are unavailable; other panels remain available.${restoreHint}`;
-  return `Snapshot-backed data on this view uses the ${days}-day live snapshot (from ${since}). The selected range ends before that horizon, so those metrics are unavailable.${restoreHint}`;
-}
-
-export function CoverageNotice({
-  response,
-}: {
-  response: ViewResponse | null;
-}) {
-  if (!response?.coverage) return null;
-  return (
-    <p
-      className="range-notice"
-      role="status"
-      data-coverage={response.coverage.state}
-    >
-      {coverageMessage(response.coverage)}
-    </p>
-  );
-}
-
 export function RangeNotice({ response }: { response: ViewResponse | null }) {
   if (
     !response ||
@@ -1282,16 +1175,18 @@ export function PartialNotice({ response }: { response: ViewResponse | null }) {
   );
 }
 
-export function LoadingSkeleton() {
+export function LoadingSkeleton({ hideKpis = false }: { hideKpis?: boolean }) {
   return (
     <div className="skeleton" role="status">
       <p className="skeleton-label">Loading the view…</p>
-      <div className="skeleton-kpis">
-        <i />
-        <i />
-        <i />
-        <i />
-      </div>
+      {!hideKpis && (
+        <div className="skeleton-kpis">
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
+      )}
       <i className="skeleton-chart" />
       <i className="skeleton-table" />
     </div>
@@ -1384,6 +1279,7 @@ export function PageBody(props: {
           navigate,
           coverage: viewResponse.coverage,
           datasetStatus: viewResponse.datasetStatus,
+          taskScope: extractViewTaskScope(viewResponse.data),
         }}
       >
         <DayRangeContext.Provider value={responseFilters}>

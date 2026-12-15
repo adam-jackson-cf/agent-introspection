@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import {
-  ChartScopeBadge,
   DailyChart,
   DEFAULT_CEILING_MIN_N,
   formatChartScope,
@@ -273,7 +272,6 @@ function ComplianceTopBar({
   hasBaseline,
   priorAvgLabel,
   totalLabelled,
-  totalTasks,
   syncRow,
 }: {
   rateRows: Row[];
@@ -282,7 +280,7 @@ function ComplianceTopBar({
   hasBaseline: boolean;
   priorAvgLabel: string;
   totalLabelled: number;
-  totalTasks: number;
+  totalTasks?: number;
   syncRow: Row | undefined;
 }) {
   const showLow = hasLowSampleDay(rateRows, minRateN);
@@ -359,9 +357,7 @@ function ComplianceTopBar({
           )
         ) : (
           <span className="pm-readout-hint">
-            Scope:{" "}
-            {formatChartScope(totalLabelled, "labelled tasks", totalTasks)} ·
-            hover any day to inspect
+            Hover or click any day to inspect
           </span>
         )}
       </div>
@@ -371,13 +367,11 @@ function ComplianceTopBar({
 
 function VolumeTopBar({
   syncRow,
-  totalTasks,
-  unfilteredTasks,
   totalLoads,
 }: {
   syncRow: Row | undefined;
-  totalTasks: number;
-  unfilteredTasks: number | null;
+  totalTasks?: number;
+  unfilteredTasks?: number | null;
   totalLoads: number;
 }) {
   return (
@@ -418,8 +412,7 @@ function VolumeTopBar({
           </span>
         ) : (
           <span className="pm-readout-hint">
-            Scope: {formatChartScope(totalTasks, "root tasks", unfilteredTasks)}{" "}
-            · {fmtCount(totalLoads)} loads · hover any day to inspect
+            {fmtCount(totalLoads)} loads · hover or click any day to inspect
           </span>
         )}
       </div>
@@ -518,6 +511,7 @@ export function InstructionDailyTab({
   return (
     <Section zone="series" dataQ="Q7" hideContributors>
       <Panel
+        id="instr-daily-compliance"
         title="Daily compliance rates"
         titleTip="Daily share of labelled follow-up prompts flagged for ignored instructions or missed context (UTC days). Lower is better."
         source="daily"
@@ -526,13 +520,7 @@ export function InstructionDailyTab({
         zone="series"
         dataQ="Q7"
         hideContributors
-        headerAction={
-          <ChartScopeBadge
-            filteredTotal={totalLabelled}
-            unfilteredTotal={labelledScopePool}
-            unit="labelled tasks"
-          />
-        }
+        scope={{ filtered: totalTasks, unfiltered: unfilteredTasks }}
         chartGuide={complianceGuide(wl)}
         infoExtra={
           <ul className="popover-bullets">
@@ -565,7 +553,7 @@ export function InstructionDailyTab({
             rows={rateRows}
             series={IGNORED_SERIES}
             seriesKind="rate"
-            height={145}
+            height={148}
             max={ignoredMax}
             fixed
             areaFill
@@ -589,7 +577,7 @@ export function InstructionDailyTab({
             rows={rateRows}
             series={MISSED_SERIES}
             seriesKind="rate"
-            height={128}
+            height={148}
             max={missedMax}
             fixed
             areaFill
@@ -614,7 +602,7 @@ export function InstructionDailyTab({
               rows={rateRows}
               series={DENOM_PROMPTS_SERIES}
               seriesKind="volume"
-              height={88}
+              height={120}
               hideLegend
               syncDay={syncDay}
               onHoverDay={setSyncDay}
@@ -651,13 +639,7 @@ export function InstructionDailyTab({
         zone="series"
         dataQ="Q7"
         hideContributors
-        headerAction={
-          <ChartScopeBadge
-            filteredTotal={totalTasks}
-            unfilteredTotal={unfilteredTasks}
-            unit="root tasks"
-          />
-        }
+        scope={{ filtered: totalTasks, unfiltered: unfilteredTasks }}
         chartGuide={VOLUME_GUIDE}
         infoExtra={
           <ul className="popover-bullets">
@@ -684,7 +666,7 @@ export function InstructionDailyTab({
             rows={daily}
             series={LOADS_SERIES}
             seriesKind="volume"
-            height={138}
+            height={148}
             hideLegend
             syncDay={syncDay}
             onHoverDay={setSyncDay}
@@ -698,7 +680,7 @@ export function InstructionDailyTab({
             rows={daily}
             series={COMPACTION_SERIES}
             seriesKind="volume"
-            height={138}
+            height={148}
             hideLegend
             syncDay={syncDay}
             onHoverDay={setSyncDay}

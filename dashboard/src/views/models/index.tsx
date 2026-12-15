@@ -4,6 +4,7 @@ import {
   comparatorWindowLabels,
   CoverageCaveatStrip,
   HoverTip,
+  useSyncUrlParam,
   useView,
 } from "../../components";
 import { allRow, formatUtcRange, num } from "../../format";
@@ -17,7 +18,7 @@ import "./styles.css";
 
 export type { ModelsTab };
 
-let rememberedModelsTab: ModelsTab = "daily";
+let rememberedModelsTab: ModelsTab = "cohorts";
 
 function isModelsTab(raw: string | null): raw is ModelsTab {
   return (
@@ -30,7 +31,7 @@ function isModelsTab(raw: string | null): raw is ModelsTab {
 
 function readInitialModelsTab(override?: ModelsTab): ModelsTab {
   if (override) return override;
-  if (typeof window === "undefined") return "daily";
+  if (typeof window === "undefined") return "cohorts";
   const raw = new URLSearchParams(window.location.search).get("tab");
   if (isModelsTab(raw)) {
     rememberedModelsTab = raw;
@@ -42,7 +43,7 @@ function readInitialModelsTab(override?: ModelsTab): ModelsTab {
 function syncModelsTabUrl(tab: ModelsTab) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "daily") {
+  if (tab === "cohorts") {
     url.searchParams.delete("tab");
   } else {
     url.searchParams.set("tab", tab);
@@ -75,17 +76,17 @@ function ModelsTabBar({
       );
     } else if (event.key === "Home") {
       event.preventDefault();
-      moveToTab("daily");
+      moveToTab("cohorts");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("orchestration");
+      moveToTab("daily");
     }
   };
   const tabs: { id: ModelsTab; label: string }[] = [
-    { id: "daily", label: "Daily reliability" },
-    { id: "cohorts", label: "Models, effort & harness" },
+    { id: "cohorts", label: "Models map" },
     { id: "provider", label: "Provider & latency" },
     { id: "orchestration", label: "Subagents & probes" },
+    { id: "daily", label: "Daily trajectories" },
   ];
   return (
     <div
@@ -148,7 +149,7 @@ function TabContextNote({
             };
   return (
     <span className="toolbar-scope-note">
-      <HoverTip align="right" underline={false} tip={copy.tip}>
+      <HoverTip align="right" tip={copy.tip}>
         <span tabIndex={0}>{copy.label}</span>
       </HoverTip>
     </span>
@@ -266,6 +267,10 @@ export function Models({
   const [activeTab, setActiveTab] = useState<ModelsTab>(() =>
     readInitialModelsTab(initialTab),
   );
+  useSyncUrlParam("tab", MODELS_TABS, (next) => {
+    rememberedModelsTab = next;
+    setActiveTab(next);
+  });
   const selectTab = (tab: ModelsTab) => {
     rememberedModelsTab = tab;
     syncModelsTabUrl(tab);
@@ -317,13 +322,7 @@ export function Models({
           "models.delegation",
           "task.delegations",
         ]}
-        extraNotes={
-          filters.harness === "" || filters.harness === "antigravity-cli"
-            ? [
-                "Subagent token share is Not split on Antigravity CLI; TTFT & retry events depend on harness emission",
-              ]
-            : []
-        }
+        extraNotes={["TTFT & retry events depend on harness emission"]}
       />
 
       <ModelsActivePanel

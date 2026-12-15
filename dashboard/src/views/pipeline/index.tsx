@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { ViewContext } from "../../components";
+import { useSyncUrlParam, ViewContext } from "../../components";
 import type { DatasetStatus } from "../../contracts";
 import { fmtCount, maybe, num } from "../../format";
 import { PipelineHealthTab } from "./health";
@@ -138,6 +138,8 @@ export function Pipeline({
   const [lookupSubTab, setLookupSubTab] = useState<LookupSubTab>(() =>
     readInitialSubTab(initialLookupSubTab),
   );
+  useSyncUrlParam("tab", [...VALID_TABS], setActiveTab);
+  useSyncUrlParam("sub", [...VALID_SUBTABS], setLookupSubTab);
 
   const selectTab = (tab: PipelineTab) => {
     setActiveTab(tab);

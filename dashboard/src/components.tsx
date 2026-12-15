@@ -42,10 +42,34 @@ import {
   shortUuid7,
   TREND_STATE_MARKS,
 } from "./format";
-import { PanelContext, type Column, type Series } from "./charts";
+import {
+  ChartScopeBadge,
+  PanelContext,
+  type Column,
+  type Series,
+} from "./charts";
 import { clampFiltersForView } from "./app-state";
 import { enabledHarnesses, isHidden } from "./harness-scope";
-
+import {
+  mergeDrilldownFilters,
+  readUrlParam,
+  useSyncUrlParam,
+  themeDrilldownQuery,
+  driverDrilldown,
+  pillarDrilldownQuery,
+} from "./navigation/drilldown";
+import {
+  hasScopeBadgeNode,
+  TaskScopeBadge,
+  type TaskScope,
+} from "./visualizations/chart-scope";
+export {
+  readUrlParam,
+  useSyncUrlParam,
+  themeDrilldownQuery,
+  driverDrilldown,
+  pillarDrilldownQuery,
+};
 export type { DatasetStatus };
 
 export type ViewContextValue = {
@@ -59,6 +83,7 @@ export type ViewContextValue = {
   errors: Record<string, string>;
   coverage?: SnapshotCoverage | undefined;
   datasetStatus?: Record<string, DatasetStatus> | undefined;
+  taskScope?: TaskScope | undefined;
 };
 export const ViewContext = createContext<ViewContextValue | null>(null);
 export const useView = (): ViewContextValue => {
@@ -371,39 +396,40 @@ export function NotApplicableNotice({ entries }: { entries: SignalSupport[] }) {
 export function HoverTip({
   tip,
   align = "center",
-  underline = false,
+  underline = true,
+  variant = "text",
   dismissOnClick = false,
   children,
 }: {
   tip: ReactNode;
   align?: "left" | "center" | "right";
   underline?: boolean;
+  variant?: "text" | "badge" | "mark";
   dismissOnClick?: boolean;
   children: ReactNode;
 }) {
   const tipId = useId();
   const [dismissed, setDismissed] = useState(false);
+  const dotted = underline && variant === "text";
   return (
     <span
       className={
         dismissed ? "hover-tip-wrap hover-tip-dismissed" : "hover-tip-wrap"
       }
       onMouseLeave={() => setDismissed(false)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
-          setDismissed(false);
-        }
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setDismissed(false);
       }}
       onClick={() => {
         if (dismissOnClick) setDismissed(true);
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") setDismissed(true);
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setDismissed(true);
       }}
     >
       <span
         className={
-          underline ? "hover-tip-trigger hover-tip-dotted" : "hover-tip-trigger"
+          dotted ? "hover-tip-trigger hover-tip-dotted" : "hover-tip-trigger"
         }
         aria-describedby={tipId}
       >
@@ -455,43 +481,6 @@ function DataInfoIcon() {
       <ellipse cx="7" cy="3.6" rx="4.2" ry="1.6" />
       <path d="M2.8 3.6V10.4C2.8 11.3 4.7 12 7 12C9.3 12 11.2 11.3 11.2 10.4V3.6" />
       <path d="M2.8 7C2.8 7.9 4.7 8.6 7 8.6C9.3 8.6 11.2 7.9 11.2 7" />
-    </svg>
-  );
-}
-
-function CopyClipIcon() {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.35"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="4.6" y="4.6" width="7.2" height="7.2" rx="1.4" />
-      <path d="M9.4 4.6V3.1C9.4 2.4 8.8 1.8 8.1 1.8H3.1C2.4 1.8 1.8 2.4 1.8 3.1V8.1C1.8 8.8 2.4 9.4 3.1 9.4H4.6" />
-    </svg>
-  );
-}
-
-function CheckMarkIcon() {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2.8 7.4L5.6 10.2L11.2 3.8" />
     </svg>
   );
 }
@@ -702,6 +691,7 @@ function PanelHead({
   titleTip,
   subtitle,
   headerAction,
+  scopeBadge,
   chartGuide,
   infoExtra,
   shown,
@@ -710,6 +700,7 @@ function PanelHead({
   titleTip?: ReactNode;
   subtitle?: string | undefined;
   headerAction?: ReactNode;
+  scopeBadge?: TaskScope | undefined;
   chartGuide?: ReactNode;
   infoExtra?: ReactNode;
   shown: string[];
@@ -728,15 +719,18 @@ function PanelHead({
       </div>
       <div className="panel-head-actions">
         {headerAction}
-        {chartGuide && (
-          <InfoPopover icon="chart" label={`How to read ${title}`}>
-            <div className="info-extra">{chartGuide}</div>
+        <div className="panel-scope-group">
+          {scopeBadge && <TaskScopeBadge scope={scopeBadge} />}
+          {chartGuide && (
+            <InfoPopover icon="chart" label={`How to read ${title}`}>
+              <div className="info-extra">{chartGuide}</div>
+            </InfoPopover>
+          )}
+          <InfoPopover icon="data" label={`About the data in ${title}`}>
+            {infoExtra && <div className="info-extra">{infoExtra}</div>}
+            <InfoNote signals={shown} />
           </InfoPopover>
-        )}
-        <InfoPopover icon="data" label={`About the data in ${title}`}>
-          {infoExtra && <div className="info-extra">{infoExtra}</div>}
-          <InfoNote signals={shown} />
-        </InfoPopover>
+        </div>
       </div>
     </header>
   );
@@ -750,6 +744,19 @@ const hasKeyStripChild = (children: ReactNode): boolean =>
     return false;
   });
 
+const resolvePanelScope = (
+  scope: TaskScope | false | undefined,
+  blocked: boolean,
+  headerAction: ReactNode,
+  stickyBarScope: TaskScope | undefined,
+): TaskScope | undefined =>
+  stickyBarScope ||
+  scope === false ||
+  blocked ||
+  hasScopeBadgeNode(headerAction, ChartScopeBadge)
+    ? undefined
+    : scope;
+
 export function Panel({
   title,
   titleTip,
@@ -762,6 +769,7 @@ export function Panel({
   dataQ,
   hideContributors = false,
   headerAction,
+  scope,
   chartGuide,
   infoExtra,
   children,
@@ -777,6 +785,7 @@ export function Panel({
   dataQ?: string | undefined;
   hideContributors?: boolean;
   headerAction?: ReactNode;
+  scope?: TaskScope | false | undefined;
   chartGuide?: ReactNode;
   infoExtra?: ReactNode;
   children: ReactNode;
@@ -796,6 +805,12 @@ export function Panel({
   const unavailable = unavailableDataset(context, source);
   const ownRow = showOwnContributorRow(band, chips, parts, hideContributors);
   const hasKeyStrip = hasKeyStripChild(children);
+  const resolvedScope = resolvePanelScope(
+    scope,
+    Boolean(missing || failed.length > 0 || unavailable),
+    headerAction,
+    context.taskScope,
+  );
   return (
     <article
       className="panel"
@@ -809,6 +824,7 @@ export function Panel({
         titleTip={titleTip}
         subtitle={subtitle}
         headerAction={headerAction}
+        scopeBadge={resolvedScope}
         chartGuide={chartGuide}
         infoExtra={infoExtra}
         shown={supported}
@@ -911,6 +927,7 @@ export function Kpi({
       span={span}
       dataQ={dataQ}
       hideContributors
+      scope={false}
       infoExtra={infoExtra}
     >
       <KpiBody
@@ -1032,54 +1049,12 @@ export function ThemeIconBadge({
   );
 }
 
-export function CopyIdButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className="copy-id"
-      aria-label={`Copy full identifier ${value}`}
-      onClick={(event) => {
-        event.stopPropagation();
-        navigator.clipboard?.writeText(value).catch(() => undefined);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1500);
-      }}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
-  );
+export function CopyIdButton(_props: { value: string }) {
+  return null;
 }
 
-export function CopyIconButton({
-  value,
-  label,
-}: {
-  value: string;
-  label: string;
-}) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <span className="copy-icon-wrap">
-      <button
-        type="button"
-        className={copied ? "copy-icon-btn copied" : "copy-icon-btn"}
-        aria-label={copied ? `Copied: ${label}` : label}
-        title={copied ? "Copied to clipboard" : label}
-        onClick={(event) => {
-          event.stopPropagation();
-          navigator.clipboard?.writeText(value).catch(() => undefined);
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? <CheckMarkIcon /> : <CopyClipIcon />}
-      </button>
-      <span className="copy-icon-status" role="status" aria-live="polite">
-        {copied ? "Copied" : ""}
-      </span>
-    </span>
-  );
+export function CopyIconButton(_props: { value: string; label: string }) {
+  return null;
 }
 
 export function HeadContext({
@@ -1313,7 +1288,7 @@ export function SessionLink({
   turn,
   from,
   outcome,
-  showCopy = false,
+  showCopy: _showCopy = false,
   children,
 }: {
   harness: unknown;
@@ -1348,7 +1323,6 @@ export function SessionLink({
       >
         {children ?? `Inspect ${shortUuid7(id)}`}
       </a>
-      {showCopy && <CopyIdButton value={id} />}
     </span>
   );
 }
@@ -1395,8 +1369,10 @@ export function ViewLink({
   children: ReactNode;
 }) {
   const { viewHref, navigate, filters } = useView();
-  const merged = filterPatch ? { ...filters, ...filterPatch } : filters;
-  const next = clampFiltersForView(merged, view);
+  const next = clampFiltersForView(
+    mergeDrilldownFilters(filters, filterPatch),
+    view,
+  );
   const href = appendExtraQuery(viewHref(view, next), query);
   return (
     <a

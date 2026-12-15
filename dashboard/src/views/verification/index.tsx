@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChartScopeBadge, DailyChart, type Series } from "../../charts";
+import { DailyChart, type Series } from "../../charts";
 import {
   TREND_STATE_LABELS,
   type Filters,
@@ -17,6 +17,7 @@ import {
   notApplicable,
   Panel,
   Section,
+  useSyncUrlParam,
   useView,
   ViewLink,
 } from "../../components";
@@ -60,33 +61,21 @@ import {
 } from "./model";
 import "./styles.css";
 
-export type VerificationViewTab = VerificationTab | "projects";
+export type VerificationViewTab = VerificationTab;
 
 const ALL_VERIFICATION_TABS: readonly VerificationViewTab[] = [
-  "daily",
-  "depth",
   "projects",
+  "depth",
   "guardrails",
+  "daily",
 ];
 
 function readInitialTab(override?: VerificationViewTab): VerificationViewTab {
-  if (override) return override;
-  if (typeof window !== "undefined") {
-    const raw = new URLSearchParams(window.location.search).get("tab");
-    if (raw === "projects") return "projects";
-  }
-  return readInitialVerificationTab();
+  return readInitialVerificationTab(override);
 }
 
 function syncTabUrl(tab: VerificationViewTab): void {
-  if (tab !== "projects") {
-    syncVerificationTabUrl(tab);
-    return;
-  }
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  url.searchParams.set("tab", "projects");
-  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  syncVerificationTabUrl(tab);
 }
 
 const VERIFY_SERIES: Series[] = [
@@ -362,7 +351,12 @@ function AbandonedRedCard({
             style={{ background: "var(--color-cat-3)" }}
             aria-hidden="true"
           />
-          <span>Ended on red checks</span>
+          <HoverTip
+            align="left"
+            tip="Share of root tasks that ended while verification checks were still failing. Lower is better ↓."
+          >
+            <span tabIndex={0}>Ended on red checks</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">{fmtPct(heroRate)}</div>
@@ -437,7 +431,12 @@ function VerifiedAfterEditCard({
             style={{ background: "var(--color-theme-verification)" }}
             aria-hidden="true"
           />
-          <span>Verified after edit</span>
+          <HoverTip
+            align="left"
+            tip="Share of source-editing tasks with a passing verification check after the final edit. Higher is better ↑."
+          >
+            <span tabIndex={0}>Verified after edit</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">{fmtPct(selectedRate)}</div>
@@ -515,7 +514,12 @@ function PostEditDiffCard({
             style={{ background: "var(--color-cat-1)" }}
             aria-hidden="true"
           />
-          <span>Post-edit diff</span>
+          <HoverTip
+            align="left"
+            tip="Share of source-editing tasks where the agent inspected the version-control diff after editing. Higher indicates more review activity ↑."
+          >
+            <span tabIndex={0}>Post-edit diff</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -592,7 +596,12 @@ function GateBypassesCard({
             style={{ background: "var(--color-cat-4)" }}
             aria-hidden="true"
           />
-          <span>Gate bypasses</span>
+          <HoverTip
+            align="right"
+            tip="Share of root tasks using flags (such as --no-verify) that bypass pre-commit or quality gates. Lower is better ↓."
+          >
+            <span tabIndex={0}>Gate bypasses</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">{fmtPct(selectedRate)}</div>
@@ -793,17 +802,17 @@ function VerificationTabBar({
       );
     } else if (event.key === "Home") {
       event.preventDefault();
-      moveToTab("daily");
+      moveToTab("projects");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("guardrails");
+      moveToTab("daily");
     }
   };
   const tabs: { id: VerificationViewTab; label: string }[] = [
-    { id: "daily", label: "Daily trajectories" },
+    { id: "projects", label: "Verification map" },
     { id: "depth", label: "Depth & adoption" },
-    { id: "projects", label: "Projects" },
     { id: "guardrails", label: "Guardrails & audits" },
+    { id: "daily", label: "Daily trajectories" },
   ];
   return (
     <div className="verif-toolbar" data-zone="filters" data-q="Q4 Q5 Q6">
@@ -1069,13 +1078,7 @@ function VerificationDailyPanel({
           zone="series"
           dataQ="Q4"
           hideContributors
-          headerAction={
-            <ChartScopeBadge
-              filteredTotal={tasks}
-              unfilteredTotal={unfilteredTasks}
-              unit="tasks"
-            />
-          }
+          scope={{ filtered: tasks, unfiltered: unfilteredTasks }}
           chartGuide={dailyRatesGuide(wl)}
           infoExtra={
             <ul className="popover-bullets">
@@ -1106,7 +1109,7 @@ function VerificationDailyPanel({
               rows={daily.dailyRates}
               series={VERIFY_SERIES}
               seriesKind="rate"
-              height={140}
+              height={148}
               max={100}
               fixed
               areaFill
@@ -1131,7 +1134,7 @@ function VerificationDailyPanel({
               rows={daily.dailyRates}
               series={DIFF_SERIES}
               seriesKind="rate"
-              height={140}
+              height={148}
               max={100}
               fixed
               areaFill
@@ -1155,7 +1158,7 @@ function VerificationDailyPanel({
               rows={daily.dailyRates}
               series={ABANDONED_SERIES}
               seriesKind="rate"
-              height={140}
+              height={148}
               max={daily.abandonedMax}
               fixed
               areaFill
@@ -1218,7 +1221,7 @@ function VerificationDailyPanel({
               rows={daily.dailyRates}
               series={VERIFY_CALLS_SERIES}
               seriesKind="volume"
-              height={140}
+              height={148}
               hideLegend
               syncDay={syncDay}
               onHoverDay={onHoverDay}
@@ -1232,7 +1235,7 @@ function VerificationDailyPanel({
               rows={daily.dailyRates}
               series={GUARDRAIL_CALLS_SERIES}
               seriesKind="volume"
-              height={140}
+              height={148}
               hideLegend
               syncDay={syncDay}
               onHoverDay={onHoverDay}
@@ -1352,8 +1355,8 @@ export default function Verification({
   const [activeTab, setActiveTab] = useState<VerificationViewTab>(() =>
     readInitialTab(initialTab),
   );
+  useSyncUrlParam("tab", ALL_VERIFICATION_TABS, setActiveTab);
   const [syncDay, setSyncDay] = useState<string | null>(null);
-
   const selectTab = (tab: VerificationViewTab) => {
     syncTabUrl(tab);
     setActiveTab(tab);

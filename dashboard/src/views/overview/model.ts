@@ -280,7 +280,8 @@ export function extractSparkPoints(row: Row): SparkPointData[] {
 
 export function buildDailyRateRows(daily: Row[]): Row[] {
   return daily.map((row) => {
-    const explicitCalls = Number(row["explicit_outcome_calls"] ?? 0);
+    const rawExplicit = row["explicit_outcome_calls"];
+    const explicitCalls = rawExplicit == null ? null : Number(rawExplicit);
     const totalCalls = Number(row["tool_calls"] ?? 0);
     const hasAssistantRate = row["assistant_correction_rate"] !== undefined;
     const assistantDen = Number(
@@ -288,7 +289,7 @@ export function buildDailyRateRows(daily: Row[]): Row[] {
     );
     return {
       ...row,
-      failure_rate_n: explicitCalls > 0 ? explicitCalls : totalCalls,
+      failure_rate_n: explicitCalls ?? totalCalls,
       verify_rate_n: Number(row["edited_source_tasks"] ?? 0),
       assistant_correction_rate: hasAssistantRate
         ? row["assistant_correction_rate"]

@@ -22,23 +22,29 @@ import {
 const DAY_MS = 86_400_000;
 const RATE_STEPS = [5, 10, 20, 30, 50, 75, 100] as const;
 
-export type VerificationTab = "daily" | "depth" | "guardrails";
+export type VerificationTab = "projects" | "depth" | "guardrails" | "daily";
 
 export const VERIFICATION_TABS: readonly VerificationTab[] = [
-  "daily",
+  "projects",
   "depth",
   "guardrails",
+  "daily",
 ];
 
-let rememberedVerificationTab: VerificationTab = "daily";
+let rememberedVerificationTab: VerificationTab = "projects";
 
 export function readInitialVerificationTab(
   override?: VerificationTab,
 ): VerificationTab {
   if (override) return override;
-  if (typeof window === "undefined") return "daily";
+  if (typeof window === "undefined") return "projects";
   const raw = new URLSearchParams(window.location.search).get("tab");
-  if (raw === "daily" || raw === "depth" || raw === "guardrails") {
+  if (
+    raw === "projects" ||
+    raw === "depth" ||
+    raw === "guardrails" ||
+    raw === "daily"
+  ) {
     rememberedVerificationTab = raw;
     return raw;
   }
@@ -49,7 +55,7 @@ export function syncVerificationTabUrl(tab: VerificationTab): void {
   rememberedVerificationTab = tab;
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "daily") {
+  if (tab === "projects") {
     url.searchParams.delete("tab");
   } else {
     url.searchParams.set("tab", tab);

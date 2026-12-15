@@ -4,6 +4,7 @@ import {
   comparatorWindowLabels,
   HoverTip,
   notApplicable,
+  useSyncUrlParam,
   useView,
 } from "../../components";
 import {
@@ -20,19 +21,19 @@ import { FrictionAttributionTab } from "./attribution";
 import { FrictionHandoffsTab } from "./handoffs";
 import "./styles.css";
 
-export type FrictionTab = "trends" | "attribution" | "handoffs";
+export type FrictionTab = "attribution" | "handoffs" | "trends";
 
 const FRICTION_TABS: readonly FrictionTab[] = [
-  "trends",
   "attribution",
   "handoffs",
+  "trends",
 ];
 
-let rememberedFrictionTab: FrictionTab = "trends";
+let rememberedFrictionTab: FrictionTab = "attribution";
 
 function readInitialFrictionTab(override?: FrictionTab): FrictionTab {
   if (override) return override;
-  if (typeof window === "undefined") return "trends";
+  if (typeof window === "undefined") return "attribution";
   const raw = new URLSearchParams(window.location.search).get("tab");
   if (raw === "trends" || raw === "attribution" || raw === "handoffs") {
     rememberedFrictionTab = raw;
@@ -44,7 +45,7 @@ function readInitialFrictionTab(override?: FrictionTab): FrictionTab {
 function syncFrictionTabUrl(tab: FrictionTab) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "trends") {
+  if (tab === "attribution") {
     url.searchParams.delete("tab");
   } else {
     url.searchParams.set("tab", tab);
@@ -77,16 +78,16 @@ function FrictionTabBar({
       );
     } else if (event.key === "Home") {
       event.preventDefault();
-      moveToTab("trends");
+      moveToTab("attribution");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("handoffs");
+      moveToTab("trends");
     }
   };
   const tabs: { id: FrictionTab; label: string }[] = [
-    { id: "trends", label: "Trends & signals" },
     { id: "attribution", label: "Attribution & regimes" },
     { id: "handoffs", label: "Handoffs & tasks" },
+    { id: "trends", label: "Daily trajectories" },
   ];
   return (
     <div
@@ -250,6 +251,10 @@ export function Friction({
   const [activeTab, setActiveTab] = useState<FrictionTab>(() =>
     readInitialFrictionTab(initialTab),
   );
+  useSyncUrlParam("tab", FRICTION_TABS, (next) => {
+    rememberedFrictionTab = next;
+    setActiveTab(next);
+  });
   const selectTab = (tab: FrictionTab) => {
     rememberedFrictionTab = tab;
     syncFrictionTabUrl(tab);

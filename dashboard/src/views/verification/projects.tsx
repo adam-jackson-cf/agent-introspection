@@ -10,6 +10,7 @@ import {
   maybe,
   num,
 } from "../../format";
+import { VerificationMapVisuals } from "./map-visuals";
 
 type ProjectSortKey =
   | "project_bucket"
@@ -358,7 +359,9 @@ export function VerificationProjectsSection({
 
   return (
     <Section zone="breakdown" dataQ="Q4 Q6" hideContributors>
+      <VerificationMapVisuals rows={rows} minRateN={minRateN} />
       <Panel
+        id="verif-projects"
         title="Project compliance and bypass matrix"
         titleTip="Per-project verification discipline, abandoned red checks, gate bypasses, policy denials, and verification runtime."
         source="by_project"
@@ -392,8 +395,6 @@ export function VerificationProjectsSection({
           <>
             <div className="verif-audit-bar">
               <span className="verif-audit-meta">
-                {fmtCount(sorted.length)}{" "}
-                {sorted.length === 1 ? "project" : "projects"} ·{" "}
                 {fmtCount(totalBypasses)} gate{" "}
                 {totalBypasses === 1 ? "bypass" : "bypasses"}
                 {totalVerifySec > 0

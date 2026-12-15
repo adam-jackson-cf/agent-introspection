@@ -201,7 +201,12 @@ function ErroredWasteCard({
             style={{ background: "var(--color-theme-cost)" }}
             aria-hidden="true"
           />
-          <span>Errored token share</span>
+          <HoverTip
+            align="left"
+            tip="Share of input and output tokens spent on root tasks that ended in error. Lower is better ↓."
+          >
+            <span tabIndex={0}>Errored token share</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">{fmtPct(shownRate)}</div>
@@ -292,7 +297,12 @@ function TotalSpendCard({
             style={{ background: "var(--color-text-2)" }}
             aria-hidden="true"
           />
-          <span>Total token volume</span>
+          <HoverTip
+            align="left"
+            tip="Total input plus output tokens recorded in this scope (neutral workload volume)."
+          >
+            <span tabIndex={0}>Total token volume</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -391,7 +401,12 @@ function SubagentShareCard({
             style={{ background: "var(--color-theme-models)" }}
             aria-hidden="true"
           />
-          <span>Subagent token share</span>
+          <HoverTip
+            align="left"
+            tip="Share of total token volume consumed by delegated subagent workers."
+          >
+            <span tabIndex={0}>Subagent token share</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">{fmtPct(shownShare)}</div>
@@ -507,7 +522,12 @@ function UnitEfficiencyCard({
             style={{ background: "var(--color-cat-1)" }}
             aria-hidden="true"
           />
-          <span>Tokens / clean task</span>
+          <HoverTip
+            align="right"
+            tip="Average input plus output tokens per structurally clean root task."
+          >
+            <span tabIndex={0}>Tokens / clean task</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -635,16 +655,16 @@ export function CostTabBar({
       moveToTab(COST_TABS[(idx - 1 + COST_TABS.length) % COST_TABS.length]!);
     } else if (event.key === "Home") {
       event.preventDefault();
-      moveToTab("daily");
+      moveToTab("breakdown");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("tail");
+      moveToTab("daily");
     }
   };
   const tabs: { id: CostTab; label: string }[] = [
-    { id: "daily", label: "Daily trajectories" },
-    { id: "breakdown", label: "Token volume breakdown" },
+    { id: "breakdown", label: "Cost breakdown" },
     { id: "tail", label: "Long-tail sessions" },
+    { id: "daily", label: "Daily trajectories" },
   ];
   return (
     <div

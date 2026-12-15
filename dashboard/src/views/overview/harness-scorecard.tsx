@@ -22,6 +22,7 @@ import {
   maybe,
   num,
 } from "../../format";
+import { OverviewHarnessVisuals } from "./harness-visuals";
 
 type ScorecardSortKey =
   | "harness"
@@ -227,9 +228,13 @@ function RateCell(opts: {
 function HarnessCell({
   rawHarness,
   isSelected,
+  isInspected,
+  onInspect,
 }: {
   rawHarness: string;
   isSelected: boolean;
+  isInspected: boolean;
+  onInspect: (h: string) => void;
 }) {
   const validHarness: Harness | null = isHarness(rawHarness)
     ? rawHarness
@@ -260,6 +265,14 @@ function HarnessCell({
       ) : (
         <span>{label}</span>
       )}
+      <button
+        type="button"
+        className={isInspected ? "hs-inspect-btn is-active" : "hs-inspect-btn"}
+        aria-pressed={isInspected}
+        onClick={() => onInspect(rawHarness)}
+      >
+        {isInspected ? "Inspecting" : "Inspect"}
+      </button>
       {isSelected && <span className="scorecard-active-pill">Filtered</span>}
     </div>
   );
@@ -348,21 +361,35 @@ function ScorecardRow({
   registry,
   minRateN,
   activeHarness,
+  inspectedHarness,
+  onInspect,
 }: {
   row: Row;
   registry: Registry;
   minRateN: number;
   activeHarness: Harness | "";
+  inspectedHarness: string;
+  onInspect: (h: string) => void;
 }) {
   const rawHarness = String(row["harness"] ?? "");
   const isSelected = activeHarness !== "" && activeHarness === rawHarness;
+  const isInspected = inspectedHarness === rawHarness;
   const abandonedRed = num(row["abandoned_red_verify_tasks"]);
   const redNote =
     abandonedRed > 0 ? `${fmtCount(abandonedRed)} red` : undefined;
   return (
-    <tr className={isSelected ? "scorecard-row-selected" : undefined}>
+    <tr
+      className={
+        isSelected || isInspected ? "scorecard-row-selected" : undefined
+      }
+    >
       <td>
-        <HarnessCell rawHarness={rawHarness} isSelected={isSelected} />
+        <HarnessCell
+          rawHarness={rawHarness}
+          isSelected={isSelected}
+          isInspected={isInspected}
+          onInspect={onInspect}
+        />
       </td>
       <td className="num">
         <div className="scorecard-rate-cell">
@@ -461,16 +488,25 @@ function ScorecardRow({
 
 export function OverviewHarnessScorecardSection({
   rows,
-  scopeLabel,
-  scopedBucket,
 }: {
   rows: Row[];
-  scopeLabel: string;
-  scopedBucket: string;
+  scopeLabel?: string;
+  scopedBucket?: string;
 }) {
   const { registry, minRateN, filters } = useView();
   const [sortKey, setSortKey] = useState<ScorecardSortKey>("tasks");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const defaultHarness = String(
+    rows.toSorted((a, b) => num(b["tasks"]) - num(a["tasks"]))[0]?.[
+      "harness"
+    ] ?? "",
+  );
+  const [inspected, setInspected] = useState<string>(() => defaultHarness);
+  const activeInspected = rows.some(
+    (r) => String(r["harness"] ?? "") === inspected,
+  )
+    ? inspected
+    : defaultHarness;
 
   const toggleSort = (col: ScorecardColSpec) => {
     if (sortKey === col.key) {
@@ -484,86 +520,92 @@ export function OverviewHarnessScorecardSection({
   const sorted = rows.toSorted((a, b) =>
     compareScorecardRows(a, b, sortKey, sortDir),
   );
-  const totalTasks = rows.reduce((sum, r) => sum + num(r["tasks"]), 0);
-  const scopeText = scopedBucket ? `project ${scopedBucket}` : scopeLabel;
 
   return (
-    <Section zone="breakdown" dataQ="Q1 Q2" hideContributors>
-      <Panel
-        title="Cross-harness scorecard"
-        titleTip="Side-by-side reliability, verification, friction, and token efficiency across enabled harnesses in the active date and project scope."
-        source="by_harness"
-        signals={[
-          "tools.failure_rate",
-          "verification.depth",
-          "intent.corrected",
-          "instruction.ignored",
-          "context.cache_cliff",
-        ]}
-        span={12}
-        zone="breakdown"
-        dataQ="Q1 Q2"
-        hideContributors
-        chartGuide={SCORECARD_GUIDE}
-        headerAction={
-          filters.harness ? (
-            <ViewLink
-              view="overview"
-              filterPatch={{ harness: "" }}
-              ariaLabel="Clear harness filter to show all harnesses"
-            >
-              Show all harnesses
-            </ViewLink>
-          ) : undefined
-        }
-      >
-        {sorted.length === 0 ? (
-          <p className="empty">
-            No harness activity recorded in the selected date and project scope.
-          </p>
-        ) : (
-          <>
-            <div className="scorecard-bar">
-              <span className="scorecard-meta">
-                {fmtCount(sorted.length)} active{" "}
-                {sorted.length === 1 ? "harness" : "harnesses"} ·{" "}
-                {fmtCount(totalTasks)} root tasks in {scopeText}
-              </span>
-              <span className="scorecard-meta">
-                ◇ Low sample (&lt; {minRateN}) · Click any harness to filter
-              </span>
-            </div>
-            <div
-              className="scorecard-table-wrap"
-              tabIndex={0}
-              role="region"
-              aria-label="Cross-harness comparison scorecard"
-            >
-              <table
-                className="scorecard-table"
+    <>
+      <OverviewHarnessVisuals
+        rows={rows}
+        selectedHarness={activeInspected}
+        onSelectHarness={setInspected}
+        registry={registry}
+        minRateN={minRateN}
+      />
+      <Section zone="breakdown" dataQ="Q1 Q2" hideContributors>
+        <Panel
+          title="Cross-harness scorecard"
+          titleTip="Side-by-side reliability, verification, friction, and token efficiency across enabled harnesses in the active date and project scope."
+          source="by_harness"
+          signals={[
+            "tools.failure_rate",
+            "verification.depth",
+            "intent.corrected",
+            "instruction.ignored",
+            "context.cache_cliff",
+          ]}
+          span={12}
+          zone="breakdown"
+          dataQ="Q1 Q2"
+          hideContributors
+          chartGuide={SCORECARD_GUIDE}
+          headerAction={
+            filters.harness ? (
+              <ViewLink
+                view="overview"
+                filterPatch={{ harness: "" }}
+                ariaLabel="Clear harness filter to show all harnesses"
+              >
+                Show all harnesses
+              </ViewLink>
+            ) : undefined
+          }
+        >
+          {sorted.length === 0 ? (
+            <p className="empty">
+              No harness activity recorded in the selected date and project
+              scope.
+            </p>
+          ) : (
+            <>
+              <div className="scorecard-bar">
+                <span className="scorecard-meta">
+                  ◇ Low sample (&lt; {minRateN}) · Click Inspect to compare on
+                  radar or harness name to filter
+                </span>
+              </div>
+              <div
+                className="scorecard-table-wrap"
+                tabIndex={0}
+                role="region"
                 aria-label="Cross-harness comparison scorecard"
               >
-                <ScorecardHead
-                  sortKey={sortKey}
-                  sortDir={sortDir}
-                  onToggle={toggleSort}
-                />
-                <tbody>
-                  {sorted.map((row) => (
-                    <ScorecardRow
-                      key={String(row["harness"] ?? "")}
-                      row={row}
-                      registry={registry}
-                      minRateN={minRateN}
-                      activeHarness={filters.harness}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </Panel>
-    </Section>
+                <table
+                  className="scorecard-table"
+                  aria-label="Cross-harness comparison scorecard"
+                >
+                  <ScorecardHead
+                    sortKey={sortKey}
+                    sortDir={sortDir}
+                    onToggle={toggleSort}
+                  />
+                  <tbody>
+                    {sorted.map((row) => (
+                      <ScorecardRow
+                        key={String(row["harness"] ?? "")}
+                        row={row}
+                        registry={registry}
+                        minRateN={minRateN}
+                        activeHarness={filters.harness}
+                        inspectedHarness={activeInspected}
+                        onInspect={setInspected}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </Panel>
+      </Section>
+    </>
   );
 }

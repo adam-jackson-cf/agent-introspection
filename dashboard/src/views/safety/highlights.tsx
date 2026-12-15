@@ -130,7 +130,7 @@ function CardTitle({
 }) {
   return (
     <div className="highlight-title">
-      <HoverTip align="left" underline={false} tip={tip}>
+      <HoverTip align="left" tip={tip}>
         <span className="theme-label-inline" tabIndex={0}>
           <span
             className="safety-swatch"

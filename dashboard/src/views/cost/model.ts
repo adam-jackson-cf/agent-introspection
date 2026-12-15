@@ -12,11 +12,11 @@ import {
   windowBaselineLabels,
 } from "../../format";
 
-export type CostTab = "daily" | "breakdown" | "tail";
+export type CostTab = "breakdown" | "tail" | "daily";
 export type SortDir = "asc" | "desc";
 export type TailTriggerFilter = "all" | "both" | "tokens" | "duration";
 
-export const COST_TABS: readonly CostTab[] = ["daily", "breakdown", "tail"];
+export const COST_TABS: readonly CostTab[] = ["breakdown", "tail", "daily"];
 
 export const DAY_MS = 86_400_000;
 

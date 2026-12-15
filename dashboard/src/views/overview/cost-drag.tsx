@@ -1,6 +1,7 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import type { Row, ViewId } from "../../contracts";
 import {
+  driverDrilldown,
   failedSources,
   HoverTip,
   Panel,
@@ -14,8 +15,10 @@ import {
   ViewLink,
 } from "../../components";
 import { fmtCount, fmtPct, fmtPp, fmtTokens, num } from "../../format";
+import { SubTabBar, SubTabContextBar } from "../../subtab-header";
+import { CostDragQuadrant } from "./cost-drag-quadrant";
 
-type CostFocus = "work" | "drivers" | "drag";
+type CostFocus = "work" | "drivers" | "drag" | "quadrant";
 type WorkMetric = "tokens" | "time";
 type WorkScope = "all" | "classified";
 type CostTrendKind =
@@ -406,7 +409,7 @@ function buildDriverCandidates(
       id: "compactions",
       label: "Context compactions",
       meaning: "Tasks requiring explicit or inferred context compaction.",
-      theme: "instruction",
+      theme: "context",
       tokens: num(summary["compacted_tokens"]),
       priorTokens: num(summary["prior_compacted_tokens"]),
       tasks: num(summary["compacted_tasks"]),
@@ -578,90 +581,6 @@ function summarizePortfolioCost(driverRows: Row[], projectRows: Row[]) {
     ? num(s["recovery_tokens"])
     : sumField(projectRows, "failure_recovery_tokens");
   return { totalTokens, totalTasks, totalSec, recSec, recTok };
-}
-
-function CostWholeSummary({
-  driverRows,
-  projectRows,
-}: {
-  driverRows: Row[];
-  projectRows: Row[];
-}) {
-  const { totalTokens, totalTasks, totalSec, recSec, recTok } =
-    summarizePortfolioCost(driverRows, projectRows);
-  const topDriver = pickHighlightCostDriver(driverRows, projectRows);
-  if (totalTokens <= 0 && totalSec <= 0) return null;
-  const tokPerTask = totalTasks > 0 ? totalTokens / totalTasks : 0;
-  const secPerTask = totalTasks > 0 ? totalSec / totalTasks : 0;
-  const recPct = totalSec > 0 ? (recSec / totalSec) * 100 : 0;
-  return (
-    <div className="aa-whole-strip" aria-label="Portfolio cost summary">
-      <div className="aa-whole-stat">
-        <HoverTip
-          align="left"
-          underline
-          tip="Total input + output tokens (including cache reads and writes) across all completed tasks in the selected range and filters."
-        >
-          <span className="aa-whole-kicker" tabIndex={0}>
-            Total token volume
-          </span>
-        </HoverTip>
-        <strong className="aa-whole-val">
-          {fmtTokens(totalTokens)} tokens
-        </strong>
-        <span className="aa-drag-sub">
-          {fmtCount(totalTasks)} tasks · {fmtTokens(tokPerTask)}/task
-        </span>
-      </div>
-      <div className="aa-whole-stat">
-        <HoverTip
-          align="left"
-          underline
-          tip="Total elapsed wall-clock duration across all tasks in scope, plus average wall time per task."
-        >
-          <span className="aa-whole-kicker" tabIndex={0}>
-            Total wall time
-          </span>
-        </HoverTip>
-        <strong className="aa-whole-val">{fmtDuration(totalSec)}</strong>
-        <span className="aa-drag-sub">{fmtDuration(secPerTask)}/task avg</span>
-      </div>
-      <div className="aa-whole-stat">
-        <HoverTip
-          align="left"
-          underline
-          tip="Largest non-baseline theme cost driver as a share of total token volume. Excludes normal instruction & skill loads."
-        >
-          <span className="aa-whole-kicker" tabIndex={0}>
-            Top actionable lever
-          </span>
-        </HoverTip>
-        <strong className="aa-whole-val">
-          {topDriver ? fmtPct(topDriver.sharePct) : "—"}
-        </strong>
-        <span className="aa-drag-sub">
-          {topDriver
-            ? `${topDriver.label} (${fmtTokens(topDriver.tokens)}) · excl.\u00a0baseline`
-            : "No theme drivers in scope"}
-        </span>
-      </div>
-      <div className="aa-whole-stat">
-        <HoverTip
-          align="right"
-          underline
-          tip="Wall time and tokens spent recovering immediately after failed tool calls before normal progress resumes."
-        >
-          <span className="aa-whole-kicker" tabIndex={0}>
-            Failure recovery drag
-          </span>
-        </HoverTip>
-        <strong className="aa-whole-val">{fmtDuration(recSec)}</strong>
-        <span className="aa-drag-sub">
-          {fmtPct(recPct)} of time · {fmtTokens(recTok)} tokens
-        </span>
-      </div>
-    </div>
-  );
 }
 
 type WorkSlice = {
@@ -977,57 +896,67 @@ function WorkTypeSpendView({ rows }: { rows: Row[] }) {
   });
   return (
     <div className="aa-drag-block">
-      <div className="aa-work-toolbar">
-        <span className="aa-drag-sub">{subtitle}</span>
-        <div className="aa-work-controls">
-          {hasUnlabelled && (
+      <SubTabContextBar
+        summary={subtitle}
+        controls={
+          <>
+            {hasUnlabelled && (
+              <div
+                className="aa-segmented"
+                role="group"
+                aria-label="Token volume scope"
+              >
+                <button
+                  type="button"
+                  className={
+                    scope === "all" ? "aa-seg-btn active" : "aa-seg-btn"
+                  }
+                  aria-pressed={scope === "all"}
+                  onClick={() => setScope("all")}
+                >
+                  All token volume
+                </button>
+                <button
+                  type="button"
+                  className={
+                    scope === "classified" ? "aa-seg-btn active" : "aa-seg-btn"
+                  }
+                  aria-pressed={scope === "classified"}
+                  onClick={() => setScope("classified")}
+                >
+                  Classified only
+                </button>
+              </div>
+            )}
             <div
               className="aa-segmented"
               role="group"
-              aria-label="Token volume scope"
+              aria-label="Weight metric"
             >
               <button
                 type="button"
-                className={scope === "all" ? "aa-seg-btn active" : "aa-seg-btn"}
-                aria-pressed={scope === "all"}
-                onClick={() => setScope("all")}
+                className={
+                  metric === "tokens" ? "aa-seg-btn active" : "aa-seg-btn"
+                }
+                aria-pressed={metric === "tokens"}
+                onClick={() => setMetric("tokens")}
               >
-                All token volume
+                By tokens
               </button>
               <button
                 type="button"
                 className={
-                  scope === "classified" ? "aa-seg-btn active" : "aa-seg-btn"
+                  metric === "time" ? "aa-seg-btn active" : "aa-seg-btn"
                 }
-                aria-pressed={scope === "classified"}
-                onClick={() => setScope("classified")}
+                aria-pressed={metric === "time"}
+                onClick={() => setMetric("time")}
               >
-                Classified only
+                By time
               </button>
             </div>
-          )}
-          <div className="aa-segmented" role="group" aria-label="Weight metric">
-            <button
-              type="button"
-              className={
-                metric === "tokens" ? "aa-seg-btn active" : "aa-seg-btn"
-              }
-              aria-pressed={metric === "tokens"}
-              onClick={() => setMetric("tokens")}
-            >
-              By tokens
-            </button>
-            <button
-              type="button"
-              className={metric === "time" ? "aa-seg-btn active" : "aa-seg-btn"}
-              aria-pressed={metric === "time"}
-              onClick={() => setMetric("time")}
-            >
-              By time
-            </button>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
       <div className="aa-work-layout">
         <WorkDonutSvg
           slices={slices}
@@ -1084,10 +1013,9 @@ function ThemeDriversView({
   }
   return (
     <div className="aa-drag-block">
-      <div className="aa-driver-note">
-        Share of {fmtTokens(totalTokens)} total tokens — drivers can overlap on
-        the same task, so percentages do not sum to 100%.
-      </div>
+      <SubTabContextBar
+        summary={`Share of ${fmtTokens(totalTokens)} total tokens — drivers can overlap on the same task, so percentages do not sum to 100%.`}
+      />
       <div className="aa-drag-table" role="list">
         <div className="aa-drag-head aa-driver-head">
           <span>Theme driver</span>
@@ -1116,88 +1044,96 @@ function ThemeDriversView({
           <span className="num">Token volume</span>
           <span>Top project</span>
         </div>
-        {drivers.map((d) => (
-          <div key={d.id} className="aa-drag-row aa-driver-row" role="listitem">
-            <div className="aa-drag-label">
-              <HoverTip align="left" tip={d.meaning}>
-                <span className="theme-label-inline">
-                  <ThemeIconBadge theme={d.theme} />
-                  <ViewLink view={d.theme}>
-                    <span title={d.label}>{d.label}</span>
-                  </ViewLink>
-                  {d.id === "instructions" && (
-                    <span className="aa-baseline-tag">Baseline</span>
-                  )}
-                </span>
-              </HoverTip>
-              <span className="aa-driver-desc">{d.meaning}</span>
-            </div>
-            <span className="comet-col-state">
-              <CostTrendBadge trend={d.trend} />
-            </span>
-            <div className="aa-conc-cell">
-              <div className="aa-scale-track">
-                <i className="aa-scale-tick" style={{ left: "25%" }} />
-                <i className="aa-scale-tick" style={{ left: "50%" }} />
-                <i className="aa-scale-tick" style={{ left: "75%" }} />
-                <span
-                  className="aa-scale-bar"
-                  style={{
-                    width: `${Math.max(1.5, d.sharePct)}%`,
-                    background: THEME_BAR_COLOR[d.theme],
-                  }}
-                />
+        {drivers.map((d) => {
+          const drill = driverDrilldown(d.id, d.theme);
+          return (
+            <div
+              key={d.id}
+              className="aa-drag-row aa-driver-row"
+              role="listitem"
+            >
+              <div className="aa-drag-label">
+                <HoverTip align="left" tip={d.meaning}>
+                  <span className="theme-label-inline">
+                    <ThemeIconBadge theme={drill.view} />
+                    <ViewLink view={drill.view} query={drill.query}>
+                      <span title={d.label}>{d.label}</span>
+                    </ViewLink>
+                    {d.id === "instructions" && (
+                      <span className="aa-baseline-tag">Baseline</span>
+                    )}
+                  </span>
+                </HoverTip>
+                <span className="aa-driver-desc">{d.meaning}</span>
               </div>
-              <div className="aa-driver-bar-meta">
-                <span className="aa-drag-sub">
-                  {fmtPct(d.sharePct)}
-                  {d.priorSharePct !== null
-                    ? ` (prior ${fmtPct(d.priorSharePct)})`
-                    : " of token volume"}
+              <span className="comet-col-state">
+                <CostTrendBadge trend={d.trend} />
+              </span>
+              <div className="aa-conc-cell">
+                <div className="aa-scale-track">
+                  <i className="aa-scale-tick" style={{ left: "25%" }} />
+                  <i className="aa-scale-tick" style={{ left: "50%" }} />
+                  <i className="aa-scale-tick" style={{ left: "75%" }} />
+                  <span
+                    className="aa-scale-bar"
+                    style={{
+                      width: `${Math.max(1.5, d.sharePct)}%`,
+                      background: THEME_BAR_COLOR[drill.view],
+                    }}
+                  />
+                </div>
+                <div className="aa-driver-bar-meta">
+                  <span className="aa-drag-sub">
+                    {fmtPct(d.sharePct)}
+                    {d.priorSharePct !== null
+                      ? ` (prior ${fmtPct(d.priorSharePct)})`
+                      : " of token volume"}
+                  </span>
+                  {d.multiplier && (
+                    <HoverTip
+                      align="right"
+                      tip={`Tasks with ${d.label.toLowerCase()} average ${d.multiplier.toFixed(1)}× the tokens of tasks without it.`}
+                    >
+                      <span className="aa-lift-tag" tabIndex={0}>
+                        {d.multiplier.toFixed(1)}× vs clean
+                      </span>
+                    </HoverTip>
+                  )}
+                </div>
+              </div>
+              <div className="aa-drag-val-stack">
+                <span className="aa-drag-val">
+                  {d.tokens > 0
+                    ? fmtTokens(d.tokens)
+                    : fmtDuration(d.durationSeconds ?? 0)}
                 </span>
-                {d.multiplier && (
-                  <HoverTip
-                    align="right"
-                    tip={`Tasks with ${d.label.toLowerCase()} average ${d.multiplier.toFixed(1)}× the tokens of tasks without it.`}
-                  >
-                    <span className="aa-lift-tag" tabIndex={0}>
-                      {d.multiplier.toFixed(1)}× vs clean
-                    </span>
-                  </HoverTip>
+                <span className="aa-drag-sub">
+                  {d.id === "verification" || d.tasks <= 0
+                    ? d.detailText
+                    : `${fmtCount(d.tasks)} tasks`}
+                </span>
+              </div>
+              <div className="aa-drag-label">
+                {d.topBucket ? (
+                  <>
+                    <ViewLink
+                      view={drill.view}
+                      filterPatch={{ project_bucket: d.topBucket }}
+                      query={drill.query}
+                    >
+                      {d.topBucket}
+                    </ViewLink>
+                    {d.topDetail && (
+                      <span className="aa-drag-sub">{d.topDetail}</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="pocket-empty">—</span>
                 )}
               </div>
             </div>
-            <div className="aa-drag-val-stack">
-              <span className="aa-drag-val">
-                {d.tokens > 0
-                  ? fmtTokens(d.tokens)
-                  : fmtDuration(d.durationSeconds ?? 0)}
-              </span>
-              <span className="aa-drag-sub">
-                {d.id === "verification" || d.tasks <= 0
-                  ? d.detailText
-                  : `${fmtCount(d.tasks)} tasks`}
-              </span>
-            </div>
-            <div className="aa-drag-label">
-              {d.topBucket ? (
-                <>
-                  <ViewLink
-                    view={d.theme}
-                    filterPatch={{ project_bucket: d.topBucket }}
-                  >
-                    {d.topBucket}
-                  </ViewLink>
-                  {d.topDetail && (
-                    <span className="aa-drag-sub">{d.topDetail}</span>
-                  )}
-                </>
-              ) : (
-                <span className="pocket-empty">—</span>
-              )}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -1489,20 +1425,19 @@ function TimeBottlenecksView({
 
   return (
     <div className="aa-drag-block">
-      <div className="aa-work-toolbar">
-        <span className="aa-drag-sub">
-          100% of portfolio wall time ({fmtDuration(totalSec)} ·{" "}
-          {fmtDuration(totalRec)} failure recovery drag)
-        </span>
-        <div className="aa-dot-legend">
-          <span>
-            <i className="seg-primary" /> Wall time / task
-          </span>
-          <span>
-            <i className="seg-recovery" /> Failure recovery share
-          </span>
-        </div>
-      </div>
+      <SubTabContextBar
+        summary={`100% of portfolio wall time (${fmtDuration(totalSec)} · ${fmtDuration(totalRec)} failure recovery drag)`}
+        controls={
+          <div className="aa-dot-legend">
+            <span>
+              <i className="seg-primary" /> Wall time / task
+            </span>
+            <span>
+              <i className="seg-recovery" /> Failure recovery share
+            </span>
+          </div>
+        }
+      />
       <div className="aa-work-layout">
         <WallTimeDonutSvg
           slices={slices}
@@ -1570,12 +1505,11 @@ function TimeBottlenecksView({
   );
 }
 
-const COST_FOCUS_ORDER: readonly CostFocus[] = ["work", "drag", "drivers"];
-
 const COST_FOCUS_SOURCE: Record<CostFocus, string> = {
   work: "cost_by_work_type",
   drag: "cost_drag",
   drivers: "cost_drivers",
+  quadrant: "cost_drag",
 };
 
 function CostSubPanelBody({
@@ -1610,6 +1544,8 @@ function CostSubPanelBody({
       </>
     );
   }
+  if (focus === "quadrant")
+    return <CostDragQuadrant projectRows={projectRows} />;
   if (focus === "drag") {
     return (
       <TimeBottlenecksView
@@ -1626,7 +1562,6 @@ function CostSubPanelBody({
         dataset="cost_drivers"
         subject="Theme cost drivers"
       />
-      <CostWholeSummary driverRows={driverRows} projectRows={projectRows} />
       <ThemeDriversView driverRows={driverRows} projectRows={projectRows} />
     </>
   );
@@ -1648,33 +1583,8 @@ export function OverviewCostDragSection({
     { id: "work", label: "Token volume by work type" },
     { id: "drag", label: "Time & rework drag" },
     { id: "drivers", label: "Theme cost drivers" },
+    { id: "quadrant", label: "Intensity vs. drag" },
   ];
-  const moveTo = (next: CostFocus) => {
-    setFocus(next);
-    if (typeof document !== "undefined") {
-      document.getElementById(`cost-subtab-${next}`)?.focus();
-    }
-  };
-  const onSubtabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const idx = COST_FOCUS_ORDER.indexOf(focus);
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      moveTo(COST_FOCUS_ORDER[(idx + 1) % COST_FOCUS_ORDER.length]!);
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      moveTo(
-        COST_FOCUS_ORDER[
-          (idx - 1 + COST_FOCUS_ORDER.length) % COST_FOCUS_ORDER.length
-        ]!,
-      );
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      moveTo("work");
-    } else if (event.key === "End") {
-      event.preventDefault();
-      moveTo("drivers");
-    }
-  };
   const summary = summarizePortfolioCost(driverRows, projectRows);
   return (
     <Section zone="summary" dataQ="Q2" hideContributors>
@@ -1702,32 +1612,13 @@ export function OverviewCostDragSection({
             per-session USD estimates.
           </span>
         </div>
-        <div
-          className="aa-subtabs"
-          role="tablist"
-          aria-label="Cost and drag focus"
-          onKeyDown={onSubtabKeyDown}
-        >
-          {subTabs.map((tab) => {
-            const active = focus === tab.id;
-            return (
-              <button
-                key={tab.id}
-                id={`cost-subtab-${tab.id}`}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-controls={`cost-subpanel-${tab.id}`}
-                tabIndex={active ? 0 : -1}
-                data-label={tab.label}
-                className={active ? "aa-subtab active" : "aa-subtab"}
-                onClick={() => setFocus(tab.id)}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+        <SubTabBar
+          tabs={subTabs}
+          active={focus}
+          ariaLabel="Cost and drag focus"
+          idPrefix="cost"
+          onSelect={setFocus}
+        />
         <div
           id={`cost-subpanel-${focus}`}
           role="tabpanel"

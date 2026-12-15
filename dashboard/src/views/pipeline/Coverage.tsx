@@ -407,7 +407,12 @@ function ApplicableCoverageCard({
       <div className="highlight-title">
         <span className="theme-label-inline">
           <ThemeIconBadge theme="tools" />
-          <span>Healthy capture</span>
+          <HoverTip
+            align="left"
+            tip="Healthy capture cells as a share of all applicable signal-by-harness combinations. Higher is better ↑."
+          >
+            <span tabIndex={0}>Healthy capture</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -557,7 +562,12 @@ function HarnessParityCard({
       <div className="highlight-title">
         <span className="theme-label-inline">
           <ThemeIconBadge theme="models" />
-          <span>Harness spread</span>
+          <HoverTip
+            align="right"
+            tip="Difference in healthy capture rate between highest and lowest enabled harnesses. Lower is more consistent ↓."
+          >
+            <span tabIndex={0}>Harness spread</span>
+          </HoverTip>
         </span>
       </div>
       <div className="highlight-hero">
@@ -672,7 +682,12 @@ function CoverageHighlights({
         <div className="highlight-title">
           <span className="theme-label-inline">
             <ThemeIconBadge theme="context" />
-            <span>Visible signals</span>
+            <HoverTip
+              align="right"
+              tip="Signals currently visible in this coverage matrix before local state filtering."
+            >
+              <span tabIndex={0}>Visible signals</span>
+            </HoverTip>
           </span>
         </div>
         <div className="highlight-hero">

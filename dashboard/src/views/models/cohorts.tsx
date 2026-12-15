@@ -21,6 +21,7 @@ import {
   plural,
   serviceTierLabel,
 } from "../../format";
+import { ModelsCohortsQuadrant } from "../../visualizations/theme-quadrants";
 import {
   aggregateWorkloadMix,
   ariaSortFor,
@@ -995,6 +996,7 @@ function CohortsComparisonPanel({
         </p>
       ) : (
         <>
+          <ModelsCohortsQuadrant items={filtered} minRateN={minRateN} />
           <div className="models-list-controls">
             <div className="models-list-inputs">
               <input

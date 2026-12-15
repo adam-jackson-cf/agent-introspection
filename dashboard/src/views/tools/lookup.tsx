@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 import type { Row, ViewId } from "../../contracts";
 import {
   HarnessName,
@@ -28,14 +28,15 @@ import {
   totalRowsOf,
   type SortDir,
 } from "./model";
+import { SubTabBar } from "../../subtab-header";
 import { SortTh } from "./sort";
 
 export type LookupSubTab = "signatures" | "loops" | "hosts";
 export type LoopScope = "failed_only" | "all";
-const LOOKUP_SUBTABS: readonly LookupSubTab[] = [
-  "signatures",
-  "loops",
-  "hosts",
+const LOOKUP_SUBTAB_ITEMS: readonly { id: LookupSubTab; label: string }[] = [
+  { id: "signatures", label: "Recurring signatures" },
+  { id: "loops", label: "Repeated call loops" },
+  { id: "hosts", label: "Workspace environments" },
 ];
 const PAGE_LIMIT = 10;
 
@@ -146,57 +147,19 @@ function SessionCell({
   );
 }
 
-function CopySignatureButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className="copy-id"
-      aria-label="Copy full signature"
-      onClick={(event) => {
-        event.stopPropagation();
-        navigator.clipboard?.writeText(value).catch(() => undefined);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1500);
-      }}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
-  );
-}
-
-function SignatureCell({
-  signature,
-  expanded,
-  onToggle,
-}: {
-  signature: string;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
+function SignatureCell({ signature }: { signature: string }) {
   if (!signature) return null;
   return (
     <div className="tools-sig-cell">
-      <span
-        className={expanded ? "tools-sig-text is-expanded" : "tools-sig-text"}
-        title={expanded ? undefined : signature}
+      <HoverTip
+        align="left"
+        underline
+        tip={<span className="tools-sig-tip">{signature}</span>}
       >
-        {signature}
-      </span>
-      <span className="tools-sig-actions">
-        <button
-          type="button"
-          className="tools-sig-btn"
-          aria-expanded={expanded}
-          aria-label={
-            expanded ? "Collapse full signature" : "Expand full signature"
-          }
-          onClick={onToggle}
-        >
-          {expanded ? "Collapse" : "Expand"}
-        </button>
-        <CopySignatureButton value={signature} />
-      </span>
+        <span className="tools-sig-text" tabIndex={0}>
+          {signature}
+        </span>
+      </HoverTip>
     </div>
   );
 }
@@ -251,7 +214,6 @@ function compareSig(a: SigItem, b: SigItem, key: SigSortKey): number {
 function SignaturesTable({
   rows,
   showAll,
-  initialExpandedKeys = [],
 }: {
   rows: Row[];
   showAll: boolean;
@@ -261,18 +223,8 @@ function SignaturesTable({
     key: "occurrences",
     dir: "desc",
   });
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
-    () => new Set(initialExpandedKeys),
-  );
   const onSort = (key: SigSortKey, defaultDir: SortDir = "desc") =>
     setSort((cur) => nextSortState(cur, key, defaultDir));
-  const toggleSignature = (key: string) =>
-    setExpandedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
   const factor = sort.dir === "desc" ? -1 : 1;
   const sorted = rows
     .map(toSigItem)
@@ -288,7 +240,7 @@ function SignaturesTable({
   }
 
   return (
-    <div className="tools-table-wrap">
+    <div className="tools-table-wrap tools-sig-wrap">
       <table
         className="tools-lookup-table tools-sig-table"
         aria-label="Recurring signatures"
@@ -375,11 +327,7 @@ function SignaturesTable({
                 </span>
               </td>
               <td className="tools-sig-td">
-                <SignatureCell
-                  signature={item.signature}
-                  expanded={expandedKeys.has(item.key)}
-                  onToggle={() => toggleSignature(item.key)}
-                />
+                <SignatureCell signature={item.signature} />
               </td>
               <td className="tools-num">{fmtCount(item.occurrences)}</td>
               <td className="tools-num">{fmtCount(item.tasks)}</td>
@@ -930,6 +878,7 @@ function signatureSearchCandidates(row: Row): string[] {
     niceHarnessName(harness),
     tool,
     toolNameLabel(tool),
+    String(row["mcp_server_name"] ?? ""),
     category,
     errorCategoryLabel(category),
     String(row["signature"] ?? ""),
@@ -971,57 +920,6 @@ function filterHostRows(rows: Row[], hostFilter: string, query: string): Row[] {
       })
     : rows;
   return filterRowsByCandidates(byHost, query, hostSearchCandidates);
-}
-
-function LookupSubTabs({
-  active,
-  onSelect,
-}: {
-  active: LookupSubTab;
-  onSelect: (tab: LookupSubTab) => void;
-}) {
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const idx = LOOKUP_SUBTABS.indexOf(active);
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      onSelect(LOOKUP_SUBTABS[(idx + 1) % LOOKUP_SUBTABS.length]!);
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      onSelect(
-        LOOKUP_SUBTABS[
-          (idx - 1 + LOOKUP_SUBTABS.length) % LOOKUP_SUBTABS.length
-        ]!,
-      );
-    }
-  };
-  const items: { id: LookupSubTab; label: string }[] = [
-    { id: "signatures", label: "Recurring signatures" },
-    { id: "loops", label: "Repeated call loops" },
-    { id: "hosts", label: "Workspace environments" },
-  ];
-  return (
-    <div
-      className="aa-subtabs"
-      role="tablist"
-      aria-label="Diagnostic lookup tables"
-      onKeyDown={onKeyDown}
-    >
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="tab"
-          aria-selected={active === item.id}
-          tabIndex={active === item.id ? 0 : -1}
-          data-label={item.label}
-          className={active === item.id ? "aa-subtab active" : "aa-subtab"}
-          onClick={() => onSelect(item.id)}
-        >
-          {item.label}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 const SUBTAB_CONFIG: Record<
@@ -1392,22 +1290,27 @@ export function ToolsLookupSection({
         }
       >
         <div className="aa-drag-block">
-          <div className="tools-panel-toolbar">
-            <LookupSubTabs active={subTab} onSelect={switchSubTab} />
-            <LookupToolbarControls
-              subTab={subTab}
-              failingLoopCount={state.failingLoopCount}
-              effectiveLoopScope={state.effectiveLoopScope}
-              onLoopScopeChange={setLoopScope}
-              hostOptions={state.hostOptions}
-              hostFilter={hostFilter}
-              onHostFilterChange={setHostFilter}
-              query={query}
-              onQueryChange={updateQuery}
-              ariaLabel={cfg.ariaLabel}
-              placeholder={cfg.placeholder}
-            />
-          </div>
+          <SubTabBar
+            tabs={LOOKUP_SUBTAB_ITEMS}
+            active={subTab}
+            ariaLabel="Diagnostic lookup tables"
+            onSelect={switchSubTab}
+            right={
+              <LookupToolbarControls
+                subTab={subTab}
+                failingLoopCount={state.failingLoopCount}
+                effectiveLoopScope={state.effectiveLoopScope}
+                onLoopScopeChange={setLoopScope}
+                hostOptions={state.hostOptions}
+                hostFilter={hostFilter}
+                onHostFilterChange={setHostFilter}
+                query={query}
+                onQueryChange={updateQuery}
+                ariaLabel={cfg.ariaLabel}
+                placeholder={cfg.placeholder}
+              />
+            }
+          />
 
           <ActiveLookupTable
             subTab={subTab}

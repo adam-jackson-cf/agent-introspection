@@ -891,7 +891,7 @@ describe("Verification view", () => {
         { harness: "claude-code", label: "Claude Code", enabled: 1 },
       ],
     } as unknown as Registry;
-    const html = renderWith(<Verification data={{}} />, {
+    const html = renderWith(<Verification data={{}} initialTab="daily" />, {
       registry: codexClaudeRegistry,
       filters: { ...viewContext.filters, harness: "" },
     });

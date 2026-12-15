@@ -606,25 +606,66 @@
   vertical-align: bottom;
 }
 
+.tools-sig-wrap {
+  overflow: visible;
+}
+
+.tools-sig-table {
+  table-layout: fixed;
+}
+
+.tools-sig-table th:nth-child(1) {
+  width: 112px;
+}
+
+.tools-sig-table th:nth-child(2) {
+  width: 92px;
+}
+
+.tools-sig-table th:nth-child(3) {
+  width: 116px;
+}
+
+.tools-sig-table th:nth-child(5) {
+  width: 66px;
+}
+
+.tools-sig-table th:nth-child(6) {
+  width: 58px;
+}
+
+.tools-sig-table th:nth-child(7) {
+  width: 74px;
+}
+
+.tools-sig-table th:nth-child(8) {
+  width: 136px;
+}
+
 .tools-lookup-table td.tools-sig-td {
-  white-space: normal;
-  min-width: 240px;
-  max-width: 480px;
+  white-space: nowrap;
+  overflow: visible;
 }
 
 .tools-sig-cell {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+  display: block;
   min-width: 0;
+  max-width: 100%;
+}
+
+.tools-sig-cell > .hover-tip-wrap {
+  display: block;
+  max-width: 100%;
+}
+
+.tools-sig-cell .hover-tip-trigger {
+  display: inline-block;
+  max-width: 100%;
 }
 
 .tools-sig-text {
-  display: inline-block;
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 260px;
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -632,39 +673,12 @@
   color: var(--color-text);
 }
 
-.tools-sig-text.is-expanded {
-  max-width: none;
-  overflow: visible;
-  text-overflow: clip;
+.tools-sig-tip {
+  display: block;
+  font-family: var(--type-mono-family);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.45;
-}
-
-.tools-sig-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.tools-sig-btn {
-  padding: 1px 6px;
-  border: 1px solid var(--color-rule);
-  border-radius: var(--rounded-sm);
-  background: var(--color-surface);
-  color: var(--color-text-2);
-  font-family: var(--type-label-family);
-  font-size: var(--type-caption-size);
-  line-height: 1.35;
-  cursor: pointer;
-}
-
-.tools-sig-btn:hover,
-.tools-sig-btn:focus-visible {
-  border-color: var(--color-primary);
-  background: var(--color-selection);
-  color: var(--color-text);
 }
 
 .tools-loop-fallback-note {

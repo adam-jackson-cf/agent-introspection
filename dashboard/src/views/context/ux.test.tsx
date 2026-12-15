@@ -317,7 +317,7 @@ describe("Context view Lab Notebook UX", () => {
     expect(html).not.toContain("ctx-dl-note");
     expect(html).not.toContain("ctx-card-hint");
     expect(html).toContain("Daily trajectories");
-    expect(html).toContain("Models &amp; cache mix");
+    expect(html).toContain("Context &amp; cache mix");
     expect(html).toContain("Uncached sessions");
     expect(html).toContain("Daily cache efficiency rates");
     expect(html).toContain("Daily token volume and compactions");

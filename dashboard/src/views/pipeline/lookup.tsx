@@ -31,6 +31,8 @@ import {
   type LookupSubTab,
   type PipelineData,
 } from "./model";
+import { SubTabBar } from "../../subtab-header";
+import { CHART_GUIDES } from "../chart-guides";
 import { StatusBadge } from "./highlights";
 
 const LOOKUP_INFO = (
@@ -1193,33 +1195,10 @@ export function PipelineLookupTab({
   const sidecarJudges = rowsOf(data, "sidecar_judges");
   const probeRuns = rowsOf(data, "probe_runs");
 
-  const headerControl = (
-    <div
-      className="aa-segmented pl-panel-segmented"
-      role="tablist"
-      aria-label="Telemetry lookup tables"
-    >
-      {LOOKUP_SUBTABS.map((item) => {
-        const active = subTab === item.id;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            className={active ? "aa-seg-btn active" : "aa-seg-btn"}
-            onClick={() => onSelectSubTab(item.id)}
-          >
-            {item.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-
   return (
     <Section zone="parity-l2" dataQ="Q25 Q27" hideContributors>
       <Panel
+        id="pipeline-lookup"
         title="Pipeline telemetry lookup"
         signals={[
           "pipeline.loader_refresh",
@@ -1244,9 +1223,15 @@ export function PipelineLookupTab({
         zone="parity-l2"
         dataQ="Q25 Q27"
         hideContributors
-        headerAction={headerControl}
+        chartGuide={CHART_GUIDES["pipelineLookup"]}
         infoExtra={LOOKUP_INFO}
       >
+        <SubTabBar
+          tabs={LOOKUP_SUBTABS}
+          active={subTab}
+          ariaLabel="Telemetry lookup tables"
+          onSelect={onSelectSubTab}
+        />
         {subTab === "loaders" && (
           <div id="loader-refresh">
             <PipelineSortTable

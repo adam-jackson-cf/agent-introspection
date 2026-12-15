@@ -234,9 +234,7 @@ function IgnoredHighlightCard({
   const labelledDen = num(kpi["corrected_next_den"]);
   const ignoredCount = num(kpi["ignored_instruction_tasks"]);
   const selectedRate =
-    labelledDen > 0
-      ? maybe(kpi["ignored_instruction_rate"])
-      : maybe(trend?.["recent_rate"]);
+    labelledDen > 0 ? maybe(kpi["ignored_instruction_rate"]) : null;
   const prior = maybe(trend?.["prior_rate"]);
   const trendRecent = maybe(trend?.["recent_rate"]);
   const trendDen = num(trend?.["recent_den"]);
@@ -257,7 +255,6 @@ function IgnoredHighlightCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of labelled follow-up prompts in the selected range where the agent ignored an explicit rule or skill step. Lower is better."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -365,7 +362,6 @@ function MissedContextHighlightCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of labelled follow-up prompts where the agent missed context already available in repo files or earlier turns. Lower is better."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -454,7 +450,6 @@ function LoadsHighlightCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Skill, hook, and instruction file loads recorded on root tasks in the selected UTC range. Higher load volume is neutral workload context."
         >
           <span className="theme-label-inline" tabIndex={0}>

@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useState } from "react";
 import type { Harness, Row } from "../../contracts";
 import {
   HoverTip,
@@ -32,14 +32,18 @@ import {
   sanitizationSummaryRow,
   type HarnessCoverageStat,
   type HarnessFreshnessStat,
-  type LagSeverity,
   type PipelineData,
 } from "./model";
+import {
+  isHookOtelNotApplicable,
+  LAG_SPEC,
+  MarkDisc,
+  renderMatrixCell,
+  type MatrixCheckId,
+  type MatrixLookupMaps,
+  type MatrixMarkKind,
+} from "./matrix-cells";
 
-type MatrixCheckId =
-  "coverage" | "parity" | "freshness" | "host_parity" | "hook_otel";
-
-type MatrixMarkKind = "good" | "warning" | "critical" | "no-events" | "na";
 type MatrixSelection = { check: MatrixCheckId; harness: Harness } | null;
 
 const MATRIX_GUIDE = (
@@ -76,75 +80,6 @@ const SANITIZATION_GUIDE = (
     </li>
   </ul>
 );
-
-const LAG_SPEC: Record<
-  LagSeverity,
-  { kind: MatrixMarkKind; mark: string; desc: string }
-> = {
-  missing: { kind: "critical", mark: "✕", desc: "Missing facts" },
-  critical: { kind: "critical", mark: "✕", desc: "Critical (> 6 h lag)" },
-  warning: { kind: "warning", mark: "!", desc: "Delayed (> 1 h lag)" },
-  healthy: { kind: "good", mark: "✓", desc: "Healthy (<= 1 h lag)" },
-};
-
-function MarkDisc({ kind, glyph }: { kind: MatrixMarkKind; glyph: string }) {
-  return (
-    <span className={`pl-mark-disc pl-mark-${kind}`} aria-hidden="true">
-      {glyph}
-    </span>
-  );
-}
-
-function MatrixCellButton({
-  selected,
-  ariaLabel,
-  onClick,
-  children,
-}: {
-  selected: boolean;
-  ariaLabel: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className={selected ? "pl-cell-btn is-selected" : "pl-cell-btn"}
-      aria-expanded={selected}
-      aria-label={ariaLabel}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
-}
-
-function IdleCell({ label }: { label: string }) {
-  return (
-    <span className="pl-cell-static">
-      <MarkDisc kind="na" glyph="·" />
-      <span className="pl-cell-val">{label}</span>
-    </span>
-  );
-}
-
-type MatrixLookupMaps = {
-  coverageByHarness: Map<Harness, HarnessCoverageStat>;
-  parityByHarness: Map<Harness, Row>;
-  freshnessByHarness: Map<Harness, HarnessFreshnessStat>;
-  hostByHarness: Map<Harness, Row>;
-  hookOtelByHarness: Map<Harness, Row>;
-  parityWindow: string;
-};
-
-function isHookOtelNotApplicable(row: Row): boolean {
-  return (
-    num(row["not_applicable"]) === 1 ||
-    row["status"] === "not_applicable" ||
-    row["parity_applicability"] === "not_applicable" ||
-    maybe(row["parity_rate"]) === null
-  );
-}
 
 function hostMarkKind(host: Row | undefined): MatrixMarkKind {
   if (!host || num(host["calls"]) <= 0) return "na";
@@ -186,131 +121,6 @@ function collectPresentMatrixMarks(
     for (const k of markKindForHarness(h, maps)) seen.add(k);
   }
   return seen;
-}
-
-function renderCoverageCell(args: {
-  harness: Harness;
-  stat: HarnessCoverageStat | undefined;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  const { harness, stat, selected, onToggle } = args;
-  if (!stat || stat.total === 0) return <IdleCell label="Idle" />;
-  const bad = stat.unexplained > 0;
-  const label = displayHarnessName(harness);
-  return (
-    <MatrixCellButton
-      selected={selected}
-      ariaLabel={`${label} coverage: ${bad ? `${stat.unexplained} unexplained` : `${stat.healthy} of ${stat.applicable} applicable healthy`}`}
-      onClick={onToggle}
-    >
-      <MarkDisc kind={bad ? "critical" : "good"} glyph={bad ? "✕" : "✓"} />
-      <span className="pl-cell-val">
-        {bad
-          ? `${fmtCount(stat.unexplained)} unexpl.`
-          : `${fmtCount(stat.healthy)}/${fmtCount(stat.applicable)}`}
-      </span>
-    </MatrixCellButton>
-  );
-}
-
-function renderParityCell(args: {
-  harness: Harness;
-  row: Row | undefined;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  const { harness, row, selected, onToggle } = args;
-  if (!row) return <IdleCell label="Idle" />;
-  const ok = num(row["ok"]) === 1;
-  const label = displayHarnessName(harness);
-  return (
-    <MatrixCellButton
-      selected={selected}
-      ariaLabel={`${label} source parity: ${ok ? "aligned" : "mismatch"}`}
-      onClick={onToggle}
-    >
-      <MarkDisc kind={ok ? "good" : "warning"} glyph={ok ? "✓" : "!"} />
-      <span className="pl-cell-val">{ok ? "Match" : "Differs"}</span>
-    </MatrixCellButton>
-  );
-}
-
-function renderFreshnessCell(args: {
-  harness: Harness;
-  entry: HarnessFreshnessStat | undefined;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  const { harness, entry, selected, onToggle } = args;
-  if (!entry) return <IdleCell label="Idle" />;
-  const severity = resolveLagSeverity(entry);
-  const spec = LAG_SPEC[severity];
-  const lagText = entry.missing > 0 ? "No facts" : fmtLag(entry.maxLag);
-  const label = displayHarnessName(harness);
-  return (
-    <MatrixCellButton
-      selected={selected}
-      ariaLabel={`${label} fact lag: ${lagText} (${spec.desc})`}
-      onClick={onToggle}
-    >
-      <MarkDisc kind={spec.kind} glyph={spec.mark} />
-      <span className="pl-cell-val">{lagText}</span>
-    </MatrixCellButton>
-  );
-}
-
-function renderHostParityCell(args: {
-  harness: Harness;
-  row: Row | undefined;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  const { harness, row, selected, onToggle } = args;
-  if (!row || num(row["calls"]) <= 0) return <IdleCell label="Idle" />;
-  const rate = maybe(row["fill_rate"]);
-  const tone = hostParityTone(rate, row["parity_status"]);
-  const kind: MatrixMarkKind =
-    tone === "healthy" ? "good" : tone === "warning" ? "warning" : "critical";
-  const glyph = tone === "healthy" ? "✓" : tone === "warning" ? "!" : "✕";
-  return (
-    <MatrixCellButton
-      selected={selected}
-      ariaLabel={`${displayHarnessName(harness)} host attribution: ${fmtPct(rate)}`}
-      onClick={onToggle}
-    >
-      <MarkDisc kind={kind} glyph={glyph} />
-      <span className="pl-cell-val">{fmtPct(rate)}</span>
-    </MatrixCellButton>
-  );
-}
-
-function renderHookOtelCell(args: {
-  harness: Harness;
-  row: Row | undefined;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  const { harness, row, selected, onToggle } = args;
-  if (!row) return <IdleCell label="Idle" />;
-  if (isHookOtelNotApplicable(row)) {
-    return <IdleCell label="N/A" />;
-  }
-  const rate = maybe(row["parity_rate"])!;
-  const aligned = rate >= 90;
-  return (
-    <MatrixCellButton
-      selected={selected}
-      ariaLabel={`${displayHarnessName(harness)} hook vs OpenTelemetry parity: ${fmtPct(rate)}`}
-      onClick={onToggle}
-    >
-      <MarkDisc
-        kind={aligned ? "good" : "warning"}
-        glyph={aligned ? "✓" : "!"}
-      />
-      <span className="pl-cell-val">{fmtPct(rate)}</span>
-    </MatrixCellButton>
-  );
 }
 
 function CoverageDrawerBody({
@@ -648,54 +458,6 @@ function buildMatrixLookupMaps(
   };
 }
 
-function renderMatrixCell(args: {
-  check: MatrixCheckId;
-  harness: Harness;
-  maps: MatrixLookupMaps;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  const { check, harness, maps, selected, onToggle } = args;
-  if (check === "coverage") {
-    return renderCoverageCell({
-      harness,
-      stat: maps.coverageByHarness.get(harness),
-      selected,
-      onToggle,
-    });
-  }
-  if (check === "parity") {
-    return renderParityCell({
-      harness,
-      row: maps.parityByHarness.get(harness),
-      selected,
-      onToggle,
-    });
-  }
-  if (check === "freshness") {
-    return renderFreshnessCell({
-      harness,
-      entry: maps.freshnessByHarness.get(harness),
-      selected,
-      onToggle,
-    });
-  }
-  if (check === "host_parity") {
-    return renderHostParityCell({
-      harness,
-      row: maps.hostByHarness.get(harness),
-      selected,
-      onToggle,
-    });
-  }
-  return renderHookOtelCell({
-    harness,
-    row: maps.hookOtelByHarness.get(harness),
-    selected,
-    onToggle,
-  });
-}
-
 function MatrixKeyBar({ presentMarks }: { presentMarks: Set<MatrixMarkKind> }) {
   return (
     <div className="pl-key-bar">
@@ -821,12 +583,18 @@ function PerHarnessHealthMatrix({ data }: { data: PipelineData }) {
     >
       <MatrixKeyBar presentMarks={presentMarks} />
 
-      <div className="pl-table-wrap">
+      <div className="pl-table-wrap pl-matrix-wrap">
         <table
-          className="pl-table"
+          className="pl-table pl-table-fixed pl-matrix-table"
           role="grid"
           aria-label="Per-harness pipeline health matrix"
         >
+          <colgroup>
+            <col className="pl-matrix-check-col" />
+            {selected.map((harness) => (
+              <col className="pl-matrix-harness-col" key={harness} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th scope="col">Check</th>
@@ -850,13 +618,19 @@ function PerHarnessHealthMatrix({ data }: { data: PipelineData }) {
                         </span>
                       </HoverTip>
                     </td>
-                    {selected.map((harness) => (
+                    {selected.map((harness, colIdx) => (
                       <td className="pl-td-center" key={harness}>
                         {renderMatrixCell({
                           check: check.id,
                           harness,
                           maps,
                           selected: rowOpen && selection?.harness === harness,
+                          align:
+                            colIdx >= selected.length - 2
+                              ? "right"
+                              : colIdx === 0
+                                ? "left"
+                                : "center",
                           onToggle: () => toggle(check.id, harness),
                         })}
                       </td>

@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import {
-  ChartScopeBadge,
   DailyChart,
   DataTable,
   type BaselineRef,
@@ -9,6 +8,7 @@ import {
 } from "../../charts";
 import type { Row, SignalSupport, WindowMode } from "../../contracts";
 import { HoverTip, Panel, Section, ViewLink } from "../../components";
+import { CHART_GUIDES } from "../chart-guides";
 import {
   fmtCount,
   fmtPct,
@@ -422,7 +422,7 @@ function metricTrackProps(spec: MetricTrackSpec) {
   const { peak, ref, extraProps } = resolveTrackScale(spec, total);
   return {
     rows: spec.rows,
-    height: 138,
+    height: 148,
     hideLegend: true,
     syncDay: spec.syncDay,
     onHoverDay: spec.onHoverDay,
@@ -482,21 +482,16 @@ function ModeToggle({
 
 function ExposureReadout({
   syncRow,
-  totalCalls,
-  totalTasks,
   mode,
 }: {
   syncRow: Row | undefined;
-  totalCalls: number;
-  totalTasks: number;
+  totalCalls?: number;
+  totalTasks?: number;
   mode: DailyMode;
 }) {
   if (!syncRow) {
     return (
-      <span className="pm-readout-hint">
-        Scope: {fmtCount(totalCalls)} tool calls · {fmtCount(totalTasks)} tasks
-        · hover any day to inspect
-      </span>
+      <span className="pm-readout-hint">Hover or click any day to inspect</span>
     );
   }
   const day = fmtShortIsoDay(String(syncRow["day"] ?? ""));
@@ -717,7 +712,7 @@ function ExposuresPanel({
   syncRow,
   totalCalls,
   totalTasks,
-  unfilteredCalls,
+  unfilteredTasks,
   windowMode,
 }: {
   rows: Row[];
@@ -731,6 +726,7 @@ function ExposuresPanel({
   totalCalls: number;
   totalTasks: number;
   unfilteredCalls?: number | null | undefined;
+  unfilteredTasks?: number | null | undefined;
   windowMode: WindowMode;
 }) {
   const daysCount = Math.max(1, rows.length);
@@ -740,6 +736,7 @@ function ExposuresPanel({
 
   return (
     <Panel
+      id="safety-daily-exposures"
       title="Daily exposures & volume context"
       titleTip="Pre-sanitization credential and email hits (UTC days), paired with daily tool-call activity so spikes are read against real workload volume."
       signals={["safety.secret_exposures", "safety.pii_exposures"]}
@@ -748,13 +745,9 @@ function ExposuresPanel({
       zone="series"
       dataQ="TH-13 AE-20"
       hideContributors
+      scope={{ filtered: totalTasks, unfiltered: unfilteredTasks ?? null }}
       headerAction={
         <div className="safety-panel-actions">
-          <ChartScopeBadge
-            filteredTotal={totalCalls}
-            unfilteredTotal={unfilteredCalls}
-            unit="tool calls"
-          />
           <ModeToggle
             mode={mode}
             hasVolume={hasVolume}
@@ -862,7 +855,7 @@ function ExposuresPanel({
             rows={rows}
             series={VOLUME_SERIES}
             seriesKind="volume"
-            height={92}
+            height={120}
             hideLegend
             syncDay={syncDay}
             onHoverDay={onHoverDay}
@@ -944,7 +937,8 @@ function GuardrailsPanel({
   onHoverDay,
   syncRow,
   totalCalls,
-  unfilteredCalls,
+  totalTasks,
+  unfilteredTasks,
   toolRefusalsMissing,
   windowMode,
 }: {
@@ -955,7 +949,9 @@ function GuardrailsPanel({
   onHoverDay: (day: string | null) => void;
   syncRow: Row | undefined;
   totalCalls: number;
+  totalTasks: number;
   unfilteredCalls?: number | null | undefined;
+  unfilteredTasks?: number | null | undefined;
   toolRefusalsMissing: SignalSupport[] | null;
   windowMode: WindowMode;
 }) {
@@ -979,13 +975,7 @@ function GuardrailsPanel({
       zone="series"
       dataQ="TH-13 AE-20"
       hideContributors
-      headerAction={
-        <ChartScopeBadge
-          filteredTotal={totalCalls}
-          unfilteredTotal={unfilteredCalls}
-          unit="tool calls"
-        />
-      }
+      scope={{ filtered: totalTasks, unfiltered: unfilteredTasks ?? null }}
       chartGuide={GUARDRAILS_GUIDE}
     >
       <div className="pm-top-bar">
@@ -1068,6 +1058,7 @@ export function SafetyDailyTab({
   byKind,
   toolRefusalsMissing,
   unfilteredCalls,
+  unfilteredTasks,
   windowMode = "calendar",
 }: {
   daily: Row[];
@@ -1075,6 +1066,7 @@ export function SafetyDailyTab({
   byKind: Row[];
   toolRefusalsMissing: SignalSupport[] | null;
   unfilteredCalls?: number | null | undefined;
+  unfilteredTasks?: number | null | undefined;
   windowMode?: WindowMode | undefined;
 }) {
   const rows = daily.map(enrichDailyRow);
@@ -1110,6 +1102,7 @@ export function SafetyDailyTab({
         totalCalls={totalCalls}
         totalTasks={totalTasks}
         unfilteredCalls={unfilteredCalls}
+        unfilteredTasks={unfilteredTasks}
         windowMode={windowMode}
       />
 
@@ -1121,7 +1114,9 @@ export function SafetyDailyTab({
         onHoverDay={setSyncDay}
         syncRow={syncRow}
         totalCalls={totalCalls}
+        totalTasks={totalTasks}
         unfilteredCalls={unfilteredCalls}
+        unfilteredTasks={unfilteredTasks}
         toolRefusalsMissing={toolRefusalsMissing}
         windowMode={windowMode}
       />
@@ -1140,6 +1135,7 @@ export function SafetyDailyTab({
         zone="breakdown"
         dataQ="TH-13 AE-20"
         hideContributors
+        chartGuide={CHART_GUIDES["safetyCategories"]}
       >
         <div className="safety-table-compact safety-kind-table">
           <DataTable

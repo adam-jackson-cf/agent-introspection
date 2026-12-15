@@ -512,7 +512,7 @@ describe("Tools UX rendering", () => {
     expect(zeroFailingHtml).toContain("sess-benign-poll");
   });
 
-  test("Recurring signatures renders Expand/Collapse toggle, Copy button, smart session links, and supports initial query filter", () => {
+  test("Recurring signatures truncates with full-message HoverTip, omits Expand/Copy buttons, and supports initial query filter", () => {
     const longSig =
       "ModuleNotFoundError: No module named 'pydantic_settings' while importing app.config.loader";
     const sigData: Record<string, Row[]> = {
@@ -543,31 +543,20 @@ describe("Tools UX rendering", () => {
       ],
     };
 
-    const collapsedHtml = renderToStaticMarkup(
+    const sigHtml = renderToStaticMarkup(
       <ViewContext.Provider value={ctx}>
         <ToolsLookupSection data={sigData} initialSubTab="signatures" />
       </ViewContext.Provider>,
     );
-    expect(collapsedHtml).toContain("tools-sig-cell");
-    expect(collapsedHtml).toContain('aria-expanded="false"');
-    expect(collapsedHtml).toContain(">Expand<");
-    expect(collapsedHtml).toContain('aria-label="Copy full signature"');
-    expect(collapsedHtml).toContain(
+    expect(sigHtml).toContain("tools-sig-cell");
+    expect(sigHtml).toContain("tools-sig-tip");
+    expect(sigHtml).toContain("while importing app.config.loader");
+    expect(sigHtml).not.toContain(">Expand<");
+    expect(sigHtml).not.toContain(">Copy<");
+    expect(sigHtml).not.toContain('aria-label="Copy full signature"');
+    expect(sigHtml).toContain(
       'href="/session?harness=oh-my-pi&amp;session=f7507d2a-380a-404d-8774-35dd21fdba3a&amp;tab=calls&amp;from=tools&amp;outcome=failed"',
     );
-
-    const expandedHtml = renderToStaticMarkup(
-      <ViewContext.Provider value={ctx}>
-        <ToolsLookupSection
-          data={sigData}
-          initialSubTab="signatures"
-          initialExpandedSignatures={["oh-my-pi-bash-0"]}
-        />
-      </ViewContext.Provider>,
-    );
-    expect(expandedHtml).toContain('aria-expanded="true"');
-    expect(expandedHtml).toContain(">Collapse<");
-    expect(expandedHtml).toContain("tools-sig-text is-expanded");
 
     expect(readInitialLookupQuery(undefined, "?tab=lookup&q=bash")).toBe(
       "bash",
@@ -632,12 +621,13 @@ describe("Tools UX rendering", () => {
     expect(html).toContain('href="/tools?tab=lookup&amp;q=github"');
   });
 
-  test("Daily trajectories renders window-matched unfiltered tool calls in ChartScopeBadge", () => {
+  test("Daily trajectories renders window-matched unfiltered tasks in universal Scope pill", () => {
     const scopedData: Record<string, Row[]> = {
       ...sampleData,
       trend: [
         {
           ...sampleData["trend"]![0],
+          unfiltered_tasks: 500,
           unfiltered_tool_calls: 120_000,
         },
       ],
@@ -659,7 +649,7 @@ describe("Tools UX rendering", () => {
         <Tools data={scopedData} initialTab="daily" />
       </ViewContext.Provider>,
     );
-    expect(html).toContain("3,900 of 120K tool calls");
+    expect(html).toContain("120 of 500 tasks");
   });
 
   test("#141 #142 #161 #207 #209: env task rate, outcome='failed' copy, error clusters, active-day labels, and pinned minor categories", () => {

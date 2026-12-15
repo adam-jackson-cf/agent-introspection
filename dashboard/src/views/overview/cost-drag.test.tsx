@@ -346,7 +346,7 @@ describe("overview-cost-drag buildWorkSlices", () => {
         <Overview data={{}} initialTab="failures" />
       </ViewContext.Provider>,
     );
-    expect(html).toContain("Portfolio trend highlights could not be loaded.");
+    expect(html).toContain("Portfolio trend data could not be loaded.");
     expect(html).toContain("Failure trends could not be loaded.");
     expect(html).toContain("exceeded memory limits");
     expect(html).not.toContain("Code: 241");

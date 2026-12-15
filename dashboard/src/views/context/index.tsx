@@ -4,6 +4,7 @@ import {
   comparatorWindowLabels,
   CoverageCaveatStrip,
   HoverTip,
+  useSyncUrlParam,
   useView,
 } from "../../components";
 import { allRow, formatUtcRange } from "../../format";
@@ -50,16 +51,16 @@ function ContextTabBar({
       );
     } else if (event.key === "Home") {
       event.preventDefault();
-      moveToTab("daily");
+      moveToTab("models");
     } else if (event.key === "End") {
       event.preventDefault();
-      moveToTab("sessions");
+      moveToTab("daily");
     }
   };
   const tabs: { id: ContextTab; label: string }[] = [
-    { id: "daily", label: "Daily trajectories" },
-    { id: "models", label: "Models & cache mix" },
+    { id: "models", label: "Context & cache mix" },
     { id: "sessions", label: "Uncached sessions" },
+    { id: "daily", label: "Daily trajectories" },
   ];
   return (
     <div
@@ -117,7 +118,7 @@ function TabContextNote({
           };
   return (
     <span className="toolbar-scope-note">
-      <HoverTip align="right" underline={false} tip={copy.tip}>
+      <HoverTip align="right" tip={copy.tip}>
         <span tabIndex={0}>{copy.label}</span>
       </HoverTip>
     </span>
@@ -200,6 +201,7 @@ export function Context({
   const [activeTab, setActiveTab] = useState<ContextTab>(() =>
     readInitialContextTab(initialTab),
   );
+  useSyncUrlParam("tab", CONTEXT_TABS, setActiveTab);
   const selectTab = (tab: ContextTab) => {
     syncContextTabUrl(tab);
     setActiveTab(tab);

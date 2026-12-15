@@ -41,11 +41,11 @@ export type SparkRow = {
 };
 
 const SVG_W = 1080;
-const SVG_H = 148;
+const SVG_H = 222;
 const PAD_L = 52;
 const PAD_R = 96;
-const PAD_T = 22;
-const PAD_B = 26;
+const PAD_T = 30;
+const PAD_B = 36;
 const PLOT_W = SVG_W - PAD_L - PAD_R;
 const PLOT_H = SVG_H - PAD_T - PAD_B;
 const PLOT_RIGHT = SVG_W - PAD_R;
@@ -591,6 +591,7 @@ function ExpandedPlotBody({
   minRateN,
   activePt,
   onHover,
+  onPin,
 }: {
   row: SparkRow;
   plotted: PlottedPt[];
@@ -600,6 +601,7 @@ function ExpandedPlotBody({
   minRateN: number;
   activePt: PlottedPt | null;
   onHover: (idx: number) => void;
+  onPin: (idx: number) => void;
 }) {
   return (
     <>
@@ -646,12 +648,14 @@ function ExpandedPlotBody({
         return (
           <rect
             key={pt.day}
+            className="hit"
             x={prevX}
             y={PAD_T}
             width={Math.max(4, nextX - prevX)}
             height={PLOT_H}
             fill="transparent"
             onMouseEnter={() => onHover(idx)}
+            onClick={() => onPin(idx)}
           />
         );
       })}
@@ -673,19 +677,26 @@ function ExpandedTrendChart({
   windowLabels: { prior: string; recent: string };
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const yMax =
     fixedYMax ?? niceSparkMax(row.points, row.priorRate, row.recentRate);
   const { plotted, splitX } = calendarWindow
     ? layoutCalendarPoints(row.points, yMax, calendarWindow)
     : layoutIndexPoints(row.points, yMax);
-  const activePt = hoverIdx !== null ? (plotted[hoverIdx] ?? null) : null;
+  const shownIdx = hoverIdx ?? pinnedIdx;
+  const activePt = shownIdx !== null ? (plotted[shownIdx] ?? null) : null;
   const lastPt = plotted.at(-1);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = nextSparkHoverIndex(event.key, hoverIdx, plotted.length);
+    if (event.key === "Escape") {
+      setHoverIdx(null);
+      setPinnedIdx(null);
+      return;
+    }
+    const next = nextSparkHoverIndex(event.key, shownIdx, plotted.length);
     if (next === undefined) return;
     event.preventDefault();
-    setHoverIdx(next);
+    setPinnedIdx(next);
   };
 
   return (
@@ -709,7 +720,6 @@ function ExpandedTrendChart({
         role="group"
         aria-label={`${row.ariaLabel} daily trend chart, recent ${fmtPct(row.recentRate)}, prior ${fmtPct(row.priorRate)}, scale 0 to ${yMax}%. Use left and right arrow keys to inspect daily points.`}
         onMouseLeave={() => setHoverIdx(null)}
-        onBlur={() => setHoverIdx(null)}
         onKeyDown={handleKeyDown}
       >
         <svg
@@ -740,6 +750,7 @@ function ExpandedTrendChart({
             minRateN={minRateN}
             activePt={activePt}
             onHover={setHoverIdx}
+            onPin={(idx) => setPinnedIdx((prev) => (prev === idx ? null : idx))}
           />
         </svg>
       </div>

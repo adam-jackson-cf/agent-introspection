@@ -636,7 +636,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
         <Safety data={dataWithScope} initialTab="trends" />
       </ViewContext.Provider>,
     );
-    expect(trendsHtml).toContain("12K of 30K tool calls");
+    expect(trendsHtml).toContain("420 of 900 tasks");
     expect(trendsHtml).toContain("All sessions");
     expect(trendsHtml).toContain("Interactive only");
     expect(trendsHtml).toContain("Compliance scope");

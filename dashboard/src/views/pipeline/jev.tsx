@@ -15,6 +15,8 @@ import {
   sentenceCase,
   shortTime,
 } from "../../format";
+import { PipelineJevDonut } from "../../visualizations/theme-donuts";
+import { CHART_GUIDES } from "../chart-guides";
 import { fmtLatencyMs, rowsOf, type PipelineData } from "./model";
 
 const CORRECTION_SCOPED_JUDGMENTS = new Set([
@@ -592,87 +594,90 @@ function JevJudgmentPanel({ data }: { data: PipelineData }) {
           No Jev judgment evaluations in the selected range.
         </p>
       ) : (
-        <div className="pl-table-wrap">
-          <table className="pl-table" aria-label="Jev judgment breakdown">
-            <thead>
-              <tr>
-                <th scope="col" aria-sort={ariaSort("judgment")}>
-                  <button
-                    type="button"
-                    className="pl-sort-btn"
-                    onClick={() => toggleSort("judgment")}
-                  >
-                    Judgment{" "}
-                    <span className="pl-sort-mark" aria-hidden="true">
-                      {glyph("judgment")}
-                    </span>
-                  </button>
-                </th>
-                <JevSortTipHeader
-                  label="Primitive"
-                  tip="Binary: 0–1 probability (reports Fired % at >= 0.5). Choice: categorical label (reports Populated %). Score: 0–2 rubric rating (reports Populated %)."
-                  sortKey="primitive"
-                  sort={sort}
-                  onToggle={toggleSort}
-                />
-                <JevSortTipHeader
-                  label="Fired %"
-                  tip="Binary judgments only: share of evaluated prompts where probability >= 0.5. Shows — for Choice and Score primitives."
-                  sortKey="fired_rate"
-                  sort={sort}
-                  onToggle={toggleSort}
-                />
-                <JevSortTipHeader
-                  label="Populated %"
-                  tip="Choice and Score judgments only: share of evaluated items returning a non-empty label or non-zero rubric score. Shows — for Binary primitives."
-                  sortKey="populated_rate"
-                  sort={sort}
-                  onToggle={toggleSort}
-                />
-                <th
-                  scope="col"
-                  className="pl-th-num"
-                  aria-sort={ariaSort("cases")}
-                >
-                  <button
-                    type="button"
-                    className="pl-sort-btn"
-                    onClick={() => toggleSort("cases")}
-                  >
-                    Base{" "}
-                    <span className="pl-sort-mark" aria-hidden="true">
-                      {glyph("cases")}
-                    </span>
-                  </button>
-                </th>
-                <JevSortTipHeader
-                  label="Mean value"
-                  tip="Mean probability (0–1), label confidence (0–1), or rubric score (0–2); — when not emitted."
-                  align="right"
-                  numeric
-                  sortKey="mean"
-                  sort={sort}
-                  onToggle={toggleSort}
-                />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => {
-                const key = String(row["judgment"] ?? "");
-                return (
-                  <JevJudgmentRow
-                    key={key}
-                    row={row}
-                    isOpen={expanded === key}
-                    onToggle={() =>
-                      setExpanded((cur) => (cur === key ? null : key))
-                    }
+        <>
+          <PipelineJevDonut rows={rows} />
+          <div className="pl-table-wrap">
+            <table className="pl-table" aria-label="Jev judgment breakdown">
+              <thead>
+                <tr>
+                  <th scope="col" aria-sort={ariaSort("judgment")}>
+                    <button
+                      type="button"
+                      className="pl-sort-btn"
+                      onClick={() => toggleSort("judgment")}
+                    >
+                      Judgment{" "}
+                      <span className="pl-sort-mark" aria-hidden="true">
+                        {glyph("judgment")}
+                      </span>
+                    </button>
+                  </th>
+                  <JevSortTipHeader
+                    label="Primitive"
+                    tip="Binary: 0–1 probability (reports Fired % at >= 0.5). Choice: categorical label (reports Populated %). Score: 0–2 rubric rating (reports Populated %)."
+                    sortKey="primitive"
+                    sort={sort}
+                    onToggle={toggleSort}
                   />
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                  <JevSortTipHeader
+                    label="Fired %"
+                    tip="Binary judgments only: share of evaluated prompts where probability >= 0.5. Shows — for Choice and Score primitives."
+                    sortKey="fired_rate"
+                    sort={sort}
+                    onToggle={toggleSort}
+                  />
+                  <JevSortTipHeader
+                    label="Populated %"
+                    tip="Choice and Score judgments only: share of evaluated items returning a non-empty label or non-zero rubric score. Shows — for Binary primitives."
+                    sortKey="populated_rate"
+                    sort={sort}
+                    onToggle={toggleSort}
+                  />
+                  <th
+                    scope="col"
+                    className="pl-th-num"
+                    aria-sort={ariaSort("cases")}
+                  >
+                    <button
+                      type="button"
+                      className="pl-sort-btn"
+                      onClick={() => toggleSort("cases")}
+                    >
+                      Base{" "}
+                      <span className="pl-sort-mark" aria-hidden="true">
+                        {glyph("cases")}
+                      </span>
+                    </button>
+                  </th>
+                  <JevSortTipHeader
+                    label="Mean value"
+                    tip="Mean probability (0–1), label confidence (0–1), or rubric score (0–2); — when not emitted."
+                    align="right"
+                    numeric
+                    sortKey="mean"
+                    sort={sort}
+                    onToggle={toggleSort}
+                  />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const key = String(row["judgment"] ?? "");
+                  return (
+                    <JevJudgmentRow
+                      key={key}
+                      row={row}
+                      isOpen={expanded === key}
+                      onToggle={() =>
+                        setExpanded((cur) => (cur === key ? null : key))
+                      }
+                    />
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </Panel>
   );
@@ -730,6 +735,7 @@ function JevAuditPanel({ data }: { data: PipelineData }) {
       zone="summary"
       dataQ="Q26"
       hideContributors
+      chartGuide={CHART_GUIDES["pipelineJev"]}
       infoExtra={AUDIT_INFO}
     >
       <div className="pl-audit-grid">

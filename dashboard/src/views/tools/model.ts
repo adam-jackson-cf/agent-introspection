@@ -15,14 +15,14 @@ import {
 } from "../../format";
 import { COMPACT_TREND_LABELS } from "../overview/model";
 
-export type ToolsTab = "daily" | "errors" | "tools" | "lookup";
+export type ToolsTab = "tools" | "errors" | "lookup" | "daily";
 export type SortDir = "asc" | "desc";
 
 export const TOOLS_TABS: readonly ToolsTab[] = [
-  "daily",
-  "errors",
   "tools",
+  "errors",
   "lookup",
+  "daily",
 ];
 
 const FINE_RATE_STEPS = [
@@ -205,7 +205,7 @@ export function buildToolsDailyRows(daily: Row[]): Row[] {
   return daily.map((row) => {
     const explicit = maybe(row["explicit_outcome_calls"]);
     const total = num(row["tool_calls"]);
-    const explicitDen = explicit !== null && explicit > 0 ? explicit : total;
+    const explicitDen = explicit !== null ? explicit : total;
     return {
       ...row,
       failure_rate_n: explicitDen,

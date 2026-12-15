@@ -298,6 +298,7 @@ function DelegationPanel({
 
   return (
     <Panel
+      id="models-delegation"
       title="Delegation topology"
       titleTip="Multi-agent delegation event volume, root sessions, child subagent sessions, and max nesting depth per project bucket and harness."
       source="delegation_summary"
@@ -608,6 +609,7 @@ function ProbesPanel({ rows, minRateN }: { rows: Row[]; minRateN: number }) {
           </div>
           <ViewLink
             view="pipeline"
+            query={{ tab: "lookup", sub: "judges", focus: "pipeline-lookup" }}
             ariaLabel="Open Health overview to inspect canary probes"
           >
             Open Health overview →

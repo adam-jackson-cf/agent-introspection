@@ -302,9 +302,7 @@ function AssistantCorrectionCard({
     "Selected harness has no follow-up prompts.",
   );
   const selectedRate =
-    corrDen > 0
-      ? maybe(kpi["assistant_correction_rate"])
-      : maybe(trend?.["recent_rate"]);
+    corrDen > 0 ? maybe(kpi["assistant_correction_rate"]) : null;
   const prior = maybe(trend?.["prior_rate"]);
   const trendRecent = maybe(trend?.["recent_rate"]);
   const trendDen = num(trend?.["recent_den"]);
@@ -337,7 +335,6 @@ function AssistantCorrectionCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of labelled follow-up prompts with a non-environment correction (includes explicit Assistant target plus untargeted corrections; excludes environment/tooling friction). Best/Worst rank harnesses with >= 20 prompts. Lower is better."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -532,7 +529,6 @@ function ProactiveGapCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of labelled follow-up prompts where the user had to nudge the assistant to finish obvious next steps (such as running checks or completing edits). Lower is better."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -758,7 +754,6 @@ function MidTurnSignalsCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Explicit user interrupts and mid-turn steering messages across tasks on harnesses that emit each signal (tracked = tasks on supporting harnesses). Lower is better."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -946,11 +941,7 @@ function FrustrationAttributionFooter({
     <dl className="highlight-dl">
       <div className="highlight-dl-row">
         <dt className="pocket-tag pocket-tag-only">
-          <HoverTip
-            align="right"
-            underline={false}
-            tip={isNa ? naNote : assistantTip}
-          >
+          <HoverTip align="right" tip={isNa ? naNote : assistantTip}>
             <span tabIndex={0}>Assistant</span>
           </HoverTip>
         </dt>
@@ -962,11 +953,7 @@ function FrustrationAttributionFooter({
       </div>
       <div className="highlight-dl-row">
         <dt className="pocket-tag pocket-tag-only">
-          <HoverTip
-            align="right"
-            underline={false}
-            tip={isNa ? naNote : envTip}
-          >
+          <HoverTip align="right" tip={isNa ? naNote : envTip}>
             <span tabIndex={0}>Env / tooling</span>
           </HoverTip>
         </dt>
@@ -1033,7 +1020,6 @@ function FrustrationAttributionCard({
       <div className="highlight-title">
         <HoverTip
           align="right"
-          underline={false}
           tip="Share of labelled follow-up prompts expressing user frustration in the selected UTC range. Lower is better."
         >
           <span className="theme-label-inline" tabIndex={0}>

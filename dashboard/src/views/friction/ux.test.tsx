@@ -662,8 +662,7 @@ describe("Friction view tabs (Lab Notebook exemplar)", () => {
         <Friction data={scopedData} initialTab="trends" />
       </ViewContext.Provider>,
     );
-    expect(html).toContain("82 of 620 labelled tasks");
-    expect(html).toContain("765 of 2,400 root tasks");
+    expect(html).toContain("765 of 2,400 tasks");
   });
 
   test("#198: Behavioral regimes footer suppresses UTC boundary mismatch note when totals match identically", () => {

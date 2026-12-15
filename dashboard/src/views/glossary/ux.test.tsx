@@ -314,20 +314,10 @@ describe("Glossary UX rendering and lineage provenance", () => {
     const html = renderToStaticMarkup(
       <Glossary registry={sampleRegistry} initialTab="signals" />,
     );
-    expect(html).toContain('data-zone="head"');
+    expect(html).not.toContain("highlights-strip");
+    expect(html).not.toContain("highlight-card");
     expect(html).toContain('data-zone="filters"');
     expect(html).toContain('data-zone="lookup"');
-    expect(html).toContain('data-q="Q30"');
-    expect(html).toContain("highlights-strip highlights-strip-4");
-    expect(html).toContain("highlight-card");
-    expect(html).toContain("highlight-head");
-    expect(html).toContain("highlight-title");
-    expect(html).toContain("highlight-hero");
-    expect(html).toContain("highlight-meta-dl");
-    expect(html).toContain("highlight-dl");
-    expect(html).toContain("Active signals");
-    expect(html).toContain("Harness coverage");
-    expect(html).toContain("Pair alignment");
     expect(html).toContain("Core concepts");
     expect(html).not.toContain("gl-summary-");
     expect(html).toContain("How to read signal definitions");
@@ -335,7 +325,6 @@ describe("Glossary UX rendering and lineage provenance", () => {
     expect(html).toContain("Cache cliffs");
     expect(html).toContain("Health");
     expect(html).toContain("Alignment (2 harnesses)");
-    expect(html).toContain("Full registry");
     expect(html).toContain("Not applicable");
     expect(html).toContain("Not emitted");
     expect(html).not.toContain('data-zone="lineage"');

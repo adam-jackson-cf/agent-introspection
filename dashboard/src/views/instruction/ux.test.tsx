@@ -466,8 +466,7 @@ describe("Instruction view tabs (Lab Notebook exemplar)", () => {
         <Instruction data={scopedData} initialTab="compliance" />
       </ViewContext.Provider>,
     );
-    expect(html).toContain("81 of 500 labelled tasks");
-    expect(html).toContain("403 of 1,200 root tasks");
+    expect(html).toContain("403 of 1,200 tasks");
   });
 
   test("#152 surfaces context.compaction caveats in CoverageCaveatStrip", () => {

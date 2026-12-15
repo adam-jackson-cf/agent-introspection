@@ -1,9 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  ChartScopeBadge,
   DailyChart,
   DEFAULT_CEILING_MIN_N,
-  formatChartScope,
   stableRateCeiling,
 } from "../../charts";
 import {
@@ -24,14 +22,14 @@ import {
   comparatorWindowLabels,
   CoverageCaveatStrip,
   failedSources,
-  HighlightsStrip,
   HoverTip,
   KeyStrip,
   Panel,
   Section,
   ThemeIconBadge,
+  themeDrilldownQuery,
+  useSyncUrlParam,
   useView,
-  VerdictBanner,
   verdictFromData,
   ViewLink,
   type ComparatorLabels,
@@ -45,15 +43,10 @@ import {
   maybe,
   num,
   orDash,
-  ppDelta,
   windowBaselineLabels,
   type WindowBaselineLabels,
 } from "../../format";
-import {
-  OverviewCostDragSection,
-  pickHighlightCostDriver,
-  type ThemeDriverRow,
-} from "./cost-drag";
+import { OverviewCostDragSection } from "./cost-drag";
 import { OverviewHarnessScorecardSection } from "./harness-scorecard";
 import { OverviewPortfolioMapSection } from "./portfolio-map";
 import {
@@ -254,6 +247,7 @@ function PocketLink({
   tag,
   kind,
   view,
+  query,
   bucket,
   rate,
   numCount,
@@ -263,6 +257,7 @@ function PocketLink({
   tag: "Best" | "Worst" | "Only";
   kind: "best" | "worst" | "only";
   view: ViewId;
+  query?: Record<string, string | undefined> | undefined;
   bucket: string;
   rate: number | null;
   numCount: number | null;
@@ -290,6 +285,7 @@ function PocketLink({
         <ViewLink
           view={view}
           filterPatch={{ project_bucket: bucket }}
+          query={query}
           ariaLabel={`Open ${destLabel} for ${bucket} (${fmtPct(rate)})`}
         >
           <span className="pocket-bucket">{bucket}</span>
@@ -335,7 +331,15 @@ function pocketLinkProps(pocket: Row, prefix: "best" | "worst", unit: string) {
   };
 }
 
-function PocketUniformBest({ pocket, view }: { pocket: Row; view: ViewId }) {
+function PocketUniformBest({
+  pocket,
+  view,
+  query,
+}: {
+  pocket: Row;
+  view: ViewId;
+  query?: Record<string, string | undefined> | undefined;
+}) {
   const bucket = String(pocket["best_bucket"] ?? "");
   const qualifying = num(pocket["qualifying_projects"]);
   const rateText = fmtPct(maybe(pocket["uniform_rate"]));
@@ -355,9 +359,7 @@ function PocketUniformBest({ pocket, view }: { pocket: Row; view: ViewId }) {
       )}
     </>
   );
-  if (!bucket) {
-    return <PocketEmptyLine tag="Best" kind="best" tip={tip} />;
-  }
+  if (!bucket) return <PocketEmptyLine tag="Best" kind="best" tip={tip} />;
   return (
     <span className="pocket-line pocket-line-clean">
       <span className="pocket-tag pocket-tag-best">Best</span>
@@ -365,6 +367,7 @@ function PocketUniformBest({ pocket, view }: { pocket: Row; view: ViewId }) {
         <ViewLink
           view={view}
           filterPatch={{ project_bucket: bucket }}
+          query={query}
           ariaLabel={`Open ${destLabel} for ${bucket} (${rateText})`}
         >
           <span className="pocket-bucket">{bucket}</span>
@@ -393,18 +396,19 @@ function pocketMinTip(pocket: Row, unit: string, isSingle: boolean) {
 function PocketCell({
   pocket,
   view,
+  query,
 }: {
   pocket: Row | undefined;
   view: ViewId;
+  query?: Record<string, string | undefined>;
 }) {
-  if (!pocket) {
+  if (!pocket)
     return (
       <>
         <PocketEmptyLine tag="Best" kind="best" />
         <PocketEmptyLine tag="Worst" kind="worst" />
       </>
     );
-  }
   const state = String(pocket["pocket_state"] ?? "empty");
   const unit = String(pocket["den_unit"] ?? "tasks");
   if (state === "spread") {
@@ -414,12 +418,14 @@ function PocketCell({
           tag="Best"
           kind="best"
           view={view}
+          query={query}
           {...pocketLinkProps(pocket, "best", unit)}
         />
         <PocketLink
           tag="Worst"
           kind="worst"
           view={view}
+          query={query}
           {...pocketLinkProps(pocket, "worst", unit)}
         />
       </>
@@ -432,6 +438,7 @@ function PocketCell({
           tag="Best"
           kind="best"
           view={view}
+          query={query}
           {...pocketLinkProps(pocket, "best", unit)}
         />
         <PocketEmptyLine
@@ -447,7 +454,7 @@ function PocketCell({
     const rateText = fmtPct(maybe(pocket["uniform_rate"]));
     return (
       <>
-        <PocketUniformBest pocket={pocket} view={view} />
+        <PocketUniformBest pocket={pocket} view={view} query={query} />
         <PocketEmptyLine
           tag="Worst"
           kind="worst"
@@ -501,6 +508,7 @@ function buildThemeRow(
   showPockets: boolean,
 ): SparkRow {
   const meta = themeRowMeta(row);
+  const drillQuery = themeDrilldownQuery(String(row["theme_id"] ?? ""));
   const state = toTrendState(row["trend_state"]);
   const targetView: ViewId = meta.view ?? "overview";
   const recentDen = maybe(row["recent_den"]);
@@ -521,7 +529,9 @@ function buildThemeRow(
       <span className="theme-label-inline">
         <ThemeIconBadge theme={targetView} label={meta.themeTag} />
         {meta.view ? (
-          <ViewLink view={meta.view}>{meta.name}</ViewLink>
+          <ViewLink view={meta.view} query={drillQuery}>
+            {meta.name}
+          </ViewLink>
         ) : (
           <span>{meta.name}</span>
         )}
@@ -556,7 +566,7 @@ function buildThemeRow(
       </>
     ),
     trailing: showPockets ? (
-      <PocketCell pocket={pocket} view={targetView} />
+      <PocketCell pocket={pocket} view={targetView} query={drillQuery} />
     ) : (
       <span className="pocket-uniform">Filtered to 1 project</span>
     ),
@@ -806,7 +816,8 @@ function enrichDailyRateRowsWithNumerators(daily: Row[]): Row[] {
       Math.max(0, num(row["verify_rate_n"])),
     ),
     assistant_correction_rate_num: resolveRateNumerator(
-      maybe(row["assistant_correction_next_tasks"]) ??
+      maybe(row["assistant_correction_tasks"]) ??
+        maybe(row["assistant_correction_next_tasks"]) ??
         maybe(row["corrected_next_tasks"]),
       maybe(row["assistant_correction_rate"]),
       Math.max(0, num(row["assistant_correction_rate_n"])),
@@ -827,6 +838,10 @@ function formatReadoutRatio(
   return fmtPct(rate, digits);
 }
 
+function dailyRatesHint(): string {
+  return "Hover or click any day to inspect";
+}
+
 function DailyRatesTopBar({
   dailyRates,
   minRateN,
@@ -834,9 +849,6 @@ function DailyRatesTopBar({
   hasBaseline,
   showOffscale,
   totalTasks,
-  unfilteredTasks,
-  totalCalls,
-  totalEdited,
   syncRow,
   priorAvgLabel,
 }: {
@@ -846,9 +858,6 @@ function DailyRatesTopBar({
   hasBaseline: boolean;
   showOffscale: boolean;
   totalTasks: number;
-  unfilteredTasks: number | null;
-  totalCalls: number;
-  totalEdited: number;
   syncRow: Row | undefined;
   priorAvgLabel: string;
 }) {
@@ -940,12 +949,7 @@ function DailyRatesTopBar({
             <span>{fmtCount(num(syncRow["tasks"]))} tasks</span>
           </span>
         ) : (
-          <span className="pm-readout-hint">
-            Scope: {formatChartScope(totalTasks, "tasks", unfilteredTasks)}
-            {totalCalls > 0 ? ` · ${fmtCount(totalCalls)} calls` : ""}
-            {totalEdited > 0 ? ` · ${fmtCount(totalEdited)} edited` : ""} ·
-            hover any day to inspect
-          </span>
+          <span className="pm-readout-hint">{dailyRatesHint()}</span>
         )}
       </div>
     </div>
@@ -961,7 +965,6 @@ function DailyVolumeTopBar({
   syncRow: Row | undefined;
   hasIdleSlot: boolean;
 }) {
-  const totalTasks = volumeRows.reduce((s, r) => s + num(r["tasks"]), 0);
   const totalTok = volumeRows.reduce((s, r) => s + num(r["total_tokens"]), 0);
   const subTok = volumeRows.reduce((s, r) => s + num(r["subagent_tokens"]), 0);
   const subPct = totalTok > 0 ? (subTok / totalTok) * 100 : 0;
@@ -1000,11 +1003,10 @@ function DailyVolumeTopBar({
             {fmtTokens(num(syncRow["subagent_tokens"]))} subagent)
           </>
         ) : (
-          <>
-            <strong>{fmtCount(totalTasks)}</strong> tasks ·{" "}
+          <span className="pm-readout-hint">
             <strong>{fmtTokens(totalTok)}</strong> tokens ({fmtPct(subPct, 0)}{" "}
-            subagent)
-          </>
+            subagent) · hover or click any day to inspect
+          </span>
         )}
       </div>
     </div>
@@ -1034,12 +1036,15 @@ function DailySection({
   const { filters } = useView();
   const wl = windowBaselineLabels(filters.window_mode);
   const [syncDay, setSyncDay] = useState<string | null>(null);
+  const [pinnedDay, setPinnedDay] = useState<string | null>(null);
+  const activeSyncDay = syncDay ?? pinnedDay;
   const dailyRates: Row[] = enrichDailyRateRowsWithNumerators(daily);
   const volumeRows: Row[] = buildDailyVolumeRows(daily);
   const unfilteredTasks = maybe(scopeTotals?.["unfiltered_tasks"]);
   const overlapsPrior = expectedDays > 15;
-  const hasBaseline =
-    toolPrior !== null || verifyPrior !== null || corrPrior !== null;
+  const hasBaseline = [toolPrior, verifyPrior, corrPrior].some(
+    (v) => v !== null,
+  );
   const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
   const toolMax = stableRateCeiling(
     dailyRates,
@@ -1061,20 +1066,12 @@ function DailySection({
     (s, r) => s + Math.max(0, num(r["tasks"])),
     0,
   );
-  const totalCalls = dailyRates.reduce(
-    (s, r) => s + Math.max(0, num(r["failure_rate_n"])),
-    0,
-  );
-  const totalEdited = dailyRates.reduce(
-    (s, r) => s + Math.max(0, num(r["verify_rate_n"])),
-    0,
-  );
   const hasIdleSlot = hasDailyIdleSlot(daily, expectedDays);
-  const syncRateRow = syncDay
-    ? dailyRates.find((r) => String(r["day"] ?? "") === syncDay)
+  const syncRateRow = activeSyncDay
+    ? dailyRates.find((r) => String(r["day"] ?? "") === activeSyncDay)
     : undefined;
-  const syncVolRow = syncDay
-    ? volumeRows.find((r) => String(r["day"] ?? "") === syncDay)
+  const syncVolRow = activeSyncDay
+    ? volumeRows.find((r) => String(r["day"] ?? "") === activeSyncDay)
     : undefined;
   const taskSummary = summarizeDailyVolume(volumeRows, "tasks", fmtCount);
   const tokSummary = summarizeDailyVolume(
@@ -1093,13 +1090,7 @@ function DailySection({
         zone="trend-l2"
         dataQ="Q3"
         hideContributors
-        headerAction={
-          <ChartScopeBadge
-            filteredTotal={totalTasks}
-            unfilteredTotal={unfilteredTasks}
-            unit="tasks"
-          />
-        }
+        scope={{ filtered: totalTasks, unfiltered: unfilteredTasks }}
         chartGuide={dailyRatesGuide(wl)}
       >
         <DailyRatesTopBar
@@ -1109,9 +1100,6 @@ function DailySection({
           hasBaseline={hasBaseline}
           showOffscale={showOffscale}
           totalTasks={totalTasks}
-          unfilteredTasks={unfilteredTasks}
-          totalCalls={totalCalls}
-          totalEdited={totalEdited}
           syncRow={syncRateRow}
           priorAvgLabel={wl.priorAvg}
         />
@@ -1120,13 +1108,15 @@ function DailySection({
             rows={dailyRates}
             series={TOOL_FAIL_SERIES}
             seriesKind="rate"
-            height={145}
+            height={148}
             max={toolMax}
             fixed
             areaFill
             hideLegend
-            syncDay={syncDay}
+            syncDay={activeSyncDay}
             onHoverDay={setSyncDay}
+            pinnedDay={pinnedDay}
+            onPinDay={setPinnedDay}
             markers={{ minN: minRateN }}
             format={fmtRateAxis}
             trackSwatch="var(--color-theme-tools)"
@@ -1147,13 +1137,15 @@ function DailySection({
             rows={dailyRates}
             series={VERIFY_SERIES}
             seriesKind="rate"
-            height={140}
+            height={148}
             max={100}
             fixed
             areaFill
             hideLegend
-            syncDay={syncDay}
+            syncDay={activeSyncDay}
             onHoverDay={setSyncDay}
+            pinnedDay={pinnedDay}
+            onPinDay={setPinnedDay}
             markers={{ minN: minRateN }}
             format={(value) => fmtPct(value, 0)}
             trackSwatch="var(--color-theme-verification)"
@@ -1175,13 +1167,15 @@ function DailySection({
             rows={dailyRates}
             series={CORRECTION_SERIES}
             seriesKind="rate"
-            height={140}
+            height={148}
             max={corrMax}
             fixed
             areaFill
             hideLegend
-            syncDay={syncDay}
+            syncDay={activeSyncDay}
             onHoverDay={setSyncDay}
+            pinnedDay={pinnedDay}
+            onPinDay={setPinnedDay}
             markers={{ minN: minRateN }}
             format={fmtRateAxis}
             trackSwatch="var(--color-theme-friction)"
@@ -1203,10 +1197,12 @@ function DailySection({
               rows={volumeRows}
               series={DAILY_DENOM_TASK_SERIES}
               seriesKind="volume"
-              height={88}
+              height={120}
               hideLegend
-              syncDay={syncDay}
+              syncDay={activeSyncDay}
               onHoverDay={setSyncDay}
+              pinnedDay={pinnedDay}
+              onPinDay={setPinnedDay}
               format={fmtCount}
               trackSwatch="var(--color-muted)"
               trackTitle="Daily activity volume (root tasks denominator)"
@@ -1234,13 +1230,7 @@ function DailySection({
         zone="trend-l2"
         dataQ="Q3"
         hideContributors
-        headerAction={
-          <ChartScopeBadge
-            filteredTotal={totalTasks}
-            unfilteredTotal={unfilteredTasks}
-            unit="tasks"
-          />
-        }
+        scope={{ filtered: totalTasks, unfiltered: unfilteredTasks }}
         chartGuide={DAILY_VOLUME_GUIDE}
       >
         <DailyVolumeTopBar
@@ -1253,10 +1243,12 @@ function DailySection({
             rows={volumeRows}
             series={DAILY_TASK_SERIES}
             seriesKind="volume"
-            height={145}
+            height={148}
             hideLegend
-            syncDay={syncDay}
+            syncDay={activeSyncDay}
             onHoverDay={setSyncDay}
+            pinnedDay={pinnedDay}
+            onPinDay={setPinnedDay}
             format={fmtCount}
             trackSwatch="var(--color-primary)"
             trackTitle="Daily root tasks"
@@ -1274,7 +1266,7 @@ function DailySection({
             rows={volumeRows}
             series={DAILY_TOKEN_SERIES}
             seriesKind="volume"
-            height={145}
+            height={148}
             hideLegend
             syncDay={syncDay}
             onHoverDay={setSyncDay}
@@ -1338,540 +1330,23 @@ function buildOverviewModel(data: Record<string, Row[]>) {
   };
 }
 
-function highlightThemeDisplay(row: Row) {
-  const themeId = String(row["theme_id"] ?? "");
-  const copy = THEME_COPY[themeId];
-  const view: ViewId = isViewId(row["view"]) ? row["view"] : "overview";
-  const unit = String(row["den_unit"] ?? "tasks");
-  return {
-    name: copy?.name ?? orDash(themeId),
-    view,
-    destLabel: VIEW_DISPLAY_NAME[view],
-    unit,
-  };
-}
-
-function HighlightPocketRows({
-  row,
-  view,
-  destLabel,
-  showPockets,
-}: {
-  row: Row;
-  view: ViewId;
-  destLabel: string;
-  showPockets: boolean;
-}) {
-  if (!showPockets) return null;
-  const worst = String(row["worst_bucket"] ?? "");
-  const best = String(row["best_bucket"] ?? "");
-  if (!worst && !best) return null;
-  const ordered = [
-    best
-      ? {
-          dt: "Best",
-          kind: "best" as const,
-          bucket: best,
-          rate: fmtPct(maybe(row["best_rate"])),
-        }
-      : null,
-    worst
-      ? {
-          dt: "Worst",
-          kind: "worst" as const,
-          bucket: worst,
-          rate: fmtPct(maybe(row["worst_rate"])),
-        }
-      : null,
-  ].filter((x): x is NonNullable<typeof x> => x !== null);
-  return (
-    <dl className="highlight-dl">
-      {ordered.map((item) => (
-        <div key={item.dt} className="highlight-dl-row">
-          <dt className={`pocket-tag pocket-tag-${item.kind}`}>{item.dt}</dt>
-          <dd>
-            <ViewLink
-              view={view}
-              filterPatch={{ project_bucket: item.bucket }}
-              ariaLabel={`Open ${destLabel} for ${item.bucket}`}
-            >
-              {item.bucket}
-            </ViewLink>
-            <span className="highlight-dl-rate">{item.rate}</span>
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function priorDeltaText(recent: number | null, prior: number | null): string {
-  const diff = ppDelta(recent, prior);
-  if (diff === null) return fmtPct(prior);
-  if (Math.abs(diff) < 0.05) return `${fmtPct(prior)} (0.0 pp)`;
-  const sign = diff > 0 ? "+" : "−";
-  return `${fmtPct(prior)} (${sign}${Math.abs(diff).toFixed(1)} pp)`;
-}
-
-function HighlightStatList({
-  rows,
-}: {
-  rows: { label: string; value: string }[];
-}) {
-  return (
-    <dl className="highlight-meta-dl">
-      {rows.map((r) => (
-        <div key={r.label} className="highlight-dl-row">
-          <dt className="highlight-meta-dt">{r.label}</dt>
-          <dd className="highlight-meta-dd">{r.value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function AttentionHighlightCard({
-  row,
-  showPockets,
-}: {
-  row: Row | undefined;
-  showPockets: boolean;
-}) {
-  const targetKind = String(row?.["target_kind"] ?? "calm");
-  if (row && targetKind === "theme") {
-    const info = highlightThemeDisplay(row);
-    const state = toTrendState(row["trend_state"]);
-    const recent = maybe(row["recent_rate"]);
-    const prior = maybe(row["prior_rate"]);
-    return (
-      <article className="highlight-card" data-state={state}>
-        <div className="highlight-head">
-          <span className="highlight-kicker">Needs attention</span>
-          <CompactTrendBadge state={state} />
-        </div>
-        <div className="highlight-title">
-          <span className="theme-label-inline">
-            <ThemeIconBadge theme={info.view} label={info.destLabel} />
-            <ViewLink view={info.view}>{info.name}</ViewLink>
-          </span>
-        </div>
-        <div className="highlight-hero">{fmtPct(recent)}</div>
-        <HighlightStatList
-          rows={[
-            { label: "Prior", value: priorDeltaText(recent, prior) },
-            {
-              label: "Sample",
-              value: formatRecentSample(maybe(row["recent_den"]), info.unit),
-            },
-          ]}
-        />
-        <HighlightPocketRows
-          row={row}
-          view={info.view}
-          destLabel={info.destLabel}
-          showPockets={showPockets}
-        />
-      </article>
-    );
-  }
-  if (row && targetKind === "project") {
-    const bucket = String(row["project_bucket"] ?? "");
-    const state = toTrendState(row["trend_state"]);
-    return (
-      <article className="highlight-card" data-state={state}>
-        <div className="highlight-head">
-          <span className="highlight-kicker">Needs attention</span>
-          <CompactTrendBadge state={state} />
-        </div>
-        <div className="highlight-title">
-          <span className="theme-label-inline">
-            <ThemeIconBadge theme="tools" label="Tools" />
-            <ViewLink
-              view="tools"
-              filterPatch={{ project_bucket: bucket }}
-              ariaLabel={`Open Tools for ${bucket}`}
-            >
-              {bucket}
-            </ViewLink>
-          </span>
-        </div>
-        <div className="highlight-hero">
-          {fmtPct(maybe(row["recent_rate"]))}
-        </div>
-        <HighlightStatList
-          rows={[
-            { label: "Prior", value: fmtPct(maybe(row["prior_rate"])) },
-            { label: "Basis", value: "Explicit calls" },
-          ]}
-        />
-      </article>
-    );
-  }
-  return (
-    <article className="highlight-card" data-state="persistent_flat">
-      <div className="highlight-head">
-        <span className="highlight-kicker">Needs attention</span>
-        <CompactTrendBadge state="persistent_flat" />
-      </div>
-      <div className="highlight-title">No active regressions</div>
-      <div className="highlight-hero">0</div>
-      <HighlightStatList
-        rows={[{ label: "Status", value: "All themes stable" }]}
-      />
-    </article>
-  );
-}
-
-function WinHighlightCard({
-  row,
-  showPockets,
-}: {
-  row: Row | undefined;
-  showPockets: boolean;
-}) {
-  if (!row || String(row["target_kind"] ?? "calm") !== "theme") {
-    return (
-      <article className="highlight-card" data-state="persistent_flat">
-        <div className="highlight-head">
-          <span className="highlight-kicker">Biggest improvement</span>
-          <CompactTrendBadge state="persistent_flat" />
-        </div>
-        <div className="highlight-title">Holding stable</div>
-        <div className="highlight-hero">0</div>
-        <HighlightStatList
-          rows={[{ label: "Status", value: "No verified drops yet" }]}
-        />
-      </article>
-    );
-  }
-  const info = highlightThemeDisplay(row);
-  const state = toTrendState(row["trend_state"]);
-  const recent = maybe(row["recent_rate"]);
-  const prior = maybe(row["prior_rate"]);
-  return (
-    <article className="highlight-card" data-state={state}>
-      <div className="highlight-head">
-        <span className="highlight-kicker">Biggest improvement</span>
-        <CompactTrendBadge state={state} />
-      </div>
-      <div className="highlight-title">
-        <span className="theme-label-inline">
-          <ThemeIconBadge theme={info.view} label={info.destLabel} />
-          <ViewLink view={info.view}>{info.name}</ViewLink>
-        </span>
-      </div>
-      <div className="highlight-hero">{fmtPct(recent)}</div>
-      <HighlightStatList
-        rows={[
-          { label: "Prior", value: priorDeltaText(recent, prior) },
-          {
-            label: "Sample",
-            value: formatRecentSample(maybe(row["recent_den"]), info.unit),
-          },
-        ]}
-      />
-      <HighlightPocketRows
-        row={row}
-        view={info.view}
-        destLabel={info.destLabel}
-        showPockets={showPockets}
-      />
-    </article>
-  );
-}
-
-function ScopedProjectHighlightCard({
-  topBucket,
-  scopedBucket,
-}: {
-  topBucket: Row | undefined;
-  scopedBucket: string;
-}) {
-  const bucketLabel = topBucket
-    ? String(topBucket["project_bucket"] ?? (scopedBucket || "Scoped"))
-    : scopedBucket || "Scoped";
-  const rateText = topBucket
-    ? fmtPct(maybe(topBucket["recent_failure_rate"]))
-    : "—";
-  return (
-    <article className="highlight-card" data-state="persistent_flat">
-      <div className="highlight-head">
-        <span className="highlight-kicker">Project scope</span>
-        <span className="highlight-tag">Single project</span>
-      </div>
-      <div className="highlight-title">{bucketLabel}</div>
-      <div className="highlight-hero">{rateText}</div>
-      <HighlightStatList
-        rows={[{ label: "Basis", value: "Explicit tool calls" }]}
-      />
-    </article>
-  );
-}
-
-function ReplicationHighlightCard({
-  row,
-  scopedRow,
-  scopedBucket,
-  showPockets,
-}: {
-  row: Row | undefined;
-  scopedRow: Row | undefined;
-  scopedBucket: string;
-  showPockets: boolean;
-}) {
-  if (!showPockets || !row || String(row["target_kind"] ?? "") !== "theme") {
-    return (
-      <ScopedProjectHighlightCard
-        topBucket={scopedRow}
-        scopedBucket={scopedBucket}
-      />
-    );
-  }
-  const info = highlightThemeDisplay(row);
-  const best = String(row["best_bucket"] ?? "");
-  const worst = String(row["worst_bucket"] ?? "");
-  const spread = maybe(row["spread_pp"]);
-  const rangeText = `${fmtPct(maybe(row["best_rate"]))} – ${fmtPct(maybe(row["worst_rate"]))}`;
-  const spreadText = spread !== null ? fmtPp(spread) : rangeText;
-  const aboveBest = num(row["projects_above_best"]);
-  const benefitLabel =
-    aboveBest === 1
-      ? "1 project behind"
-      : `${fmtCount(aboveBest)} projects behind`;
-  return (
-    <article className="highlight-card" data-tone="opportunity">
-      <div className="highlight-head">
-        <span className="highlight-kicker">Replication gap</span>
-        <HoverTip
-          align="right"
-          tip="Largest best-to-worst project spread among projects with at least 10 denominator units in the recent window."
-        >
-          <span className="highlight-tag" tabIndex={0}>
-            <span
-              className="highlight-dot highlight-dot-opportunity"
-              aria-hidden="true"
-            />
-            Widest gap
-          </span>
-        </HoverTip>
-      </div>
-      <div className="highlight-title">
-        <span className="theme-label-inline">
-          <ThemeIconBadge theme={info.view} label={info.destLabel} />
-          <ViewLink view={info.view}>{info.name}</ViewLink>
-        </span>
-      </div>
-      <div className="highlight-hero">{spreadText}</div>
-      <HighlightStatList
-        rows={[
-          { label: "Range", value: rangeText },
-          { label: "Lagging", value: benefitLabel },
-        ]}
-      />
-      <dl className="highlight-dl">
-        <div className="highlight-dl-row">
-          <dt className="pocket-tag pocket-tag-best">Best</dt>
-          <dd>
-            <ViewLink
-              view={info.view}
-              filterPatch={{ project_bucket: best }}
-              ariaLabel={`Open ${info.destLabel} for ${best}`}
-            >
-              {best}
-            </ViewLink>
-            <span className="highlight-dl-rate">
-              {fmtPct(maybe(row["best_rate"]))}
-            </span>
-          </dd>
-        </div>
-        <div className="highlight-dl-row">
-          <dt className="pocket-tag pocket-tag-worst">Worst</dt>
-          <dd>
-            <ViewLink
-              view={info.view}
-              filterPatch={{ project_bucket: worst }}
-              ariaLabel={`Open ${info.destLabel} for ${worst}`}
-            >
-              {worst}
-            </ViewLink>
-            <span className="highlight-dl-rate">
-              {fmtPct(maybe(row["worst_rate"]))}
-            </span>
-          </dd>
-        </div>
-      </dl>
-    </article>
-  );
-}
-
-function CostDriverHighlightCard({
-  driver,
-  showPockets,
-}: {
-  driver: ThemeDriverRow;
-  showPockets: boolean;
-}) {
-  const destLabel = VIEW_DISPLAY_NAME[driver.theme];
-  return (
-    <article className="highlight-card" data-tone="cost">
-      <div className="highlight-head">
-        <span className="highlight-kicker">Top cost driver</span>
-        <HoverTip
-          align="right"
-          tip="Highest token-volume actionable theme driver across tasks in the selected range. USD is omitted because subscription and tier pricing varies."
-        >
-          <span className="highlight-tag" tabIndex={0}>
-            <span
-              className="highlight-dot highlight-dot-cost"
-              aria-hidden="true"
-            />
-            Cost lever
-          </span>
-        </HoverTip>
-      </div>
-      <div className="highlight-title">
-        <span className="theme-label-inline">
-          <ThemeIconBadge theme={driver.theme} label={destLabel} />
-          <ViewLink view={driver.theme}>{driver.label}</ViewLink>
-        </span>
-      </div>
-      <div className="highlight-hero">
-        {fmtTokens(driver.tokens)}{" "}
-        <span className="highlight-hero-unit">tokens</span>
-      </div>
-      <HighlightStatList
-        rows={[
-          {
-            label: "Share",
-            value: `${fmtPct(driver.sharePct)} of token volume`,
-          },
-          {
-            label: driver.multiplier ? "Cost lift" : "Affected",
-            value: driver.multiplier
-              ? `${driver.multiplier.toFixed(1)}× vs. clean`
-              : `${fmtCount(driver.tasks)} tasks`,
-          },
-        ]}
-      />
-      {showPockets && driver.topBucket && (
-        <dl className="highlight-dl">
-          <div className="highlight-dl-row">
-            <dt className="pocket-tag pocket-tag-worst">Top</dt>
-            <dd>
-              <ViewLink
-                view={driver.theme}
-                filterPatch={{ project_bucket: driver.topBucket }}
-                ariaLabel={`Open ${destLabel} for ${driver.topBucket}`}
-              >
-                {driver.topBucket}
-              </ViewLink>
-              {driver.topDetail && (
-                <span className="highlight-dl-rate">{driver.topDetail}</span>
-              )}
-            </dd>
-          </div>
-          <div className="highlight-dl-row">
-            <dt className="pocket-tag pocket-tag-only">Scope</dt>
-            <dd>
-              <span className="highlight-dl-rate">
-                {fmtCount(driver.tasks)} tasks affected
-              </span>
-            </dd>
-          </div>
-        </dl>
-      )}
-    </article>
-  );
-}
-
-function PortfolioHighlights({
-  highlights,
-  trends,
-  costDrivers,
-  costDrag,
-  scopedBucket,
-  verdict,
-  showPockets,
-  errors,
-}: {
-  highlights: Row[];
-  trends: Row[];
-  costDrivers: Row[];
-  costDrag: Row[];
-  scopedBucket: string;
-  verdict: Row | undefined;
-  showPockets: boolean;
-  errors: Record<string, string>;
-}) {
+function PortfolioErrorNotice({ errors }: { errors: Record<string, string> }) {
   const trendErrors = failedSources(errors, [
     "highlights",
     "theme_health",
     "theme_pockets",
   ]);
-  if (highlights.length === 0) {
-    if (trendErrors.length > 0) {
-      return (
-        <div
-          className="state-notice overview-highlights-notice"
-          role="alert"
-          data-zone="head"
-          data-q="Q1 Q2"
-        >
-          <b>Portfolio trend highlights could not be loaded.</b>
-          <span>{friendlyOverviewError(trendErrors)}</span>
-        </div>
-      );
-    }
-    return (
-      <VerdictBanner
-        verdict={verdict}
-        dataQ="Q1 Q2"
-        hideFacts
-        infoExtra={
-          <p>
-            Scope covers {fmtCount(num(verdict?.["buckets_total"]))} projects
-            and {fmtCount(num(verdict?.["tasks"]))} tasks across{" "}
-            {fmtCount(num(verdict?.["comparator_active_days"]))} active days in
-            the combined comparison window.
-          </p>
-        }
-      />
-    );
-  }
-  const byKind = new Map(
-    highlights.map((row) => [String(row["kind"] ?? ""), row]),
-  );
-  const scopedRow =
-    (scopedBucket
-      ? trends.find(
-          (row) => String(row["project_bucket"] ?? "") === scopedBucket,
-        )
-      : undefined) ?? trends[0];
-  const topDriver = pickHighlightCostDriver(costDrivers, costDrag);
+  if (trendErrors.length === 0) return null;
   return (
-    <HighlightsStrip
-      className={
-        topDriver ? "highlights-strip highlights-strip-4" : "highlights-strip"
-      }
-      dataZone="head"
-      dataQ="Q1 Q2"
-      ariaLabel="Portfolio highlights"
+    <div
+      className="state-notice overview-highlights-notice"
+      role="alert"
+      data-zone="head"
+      data-q="Q1 Q2"
     >
-      <AttentionHighlightCard
-        row={byKind.get("attention")}
-        showPockets={showPockets}
-      />
-      <WinHighlightCard row={byKind.get("win")} showPockets={showPockets} />
-      <ReplicationHighlightCard
-        row={byKind.get("opportunity")}
-        scopedRow={scopedRow}
-        scopedBucket={scopedBucket}
-        showPockets={showPockets}
-      />
-      {topDriver && (
-        <CostDriverHighlightCard driver={topDriver} showPockets={showPockets} />
-      )}
-    </HighlightsStrip>
+      <b>Portfolio trend data could not be loaded.</b>
+      <span>{friendlyOverviewError(trendErrors)}</span>
+    </div>
   );
 }
 
@@ -2248,6 +1723,15 @@ export default function Overview({
   const [activeTab, setActiveTab] = useState<OverviewTab>(() =>
     readInitialOverviewTab(initialTab),
   );
+  useSyncUrlParam(
+    "tab",
+    OVERVIEW_TABS,
+    (next) => {
+      rememberedOverviewTab = next;
+      setActiveTab(next);
+    },
+    OVERVIEW_TAB_ALIASES,
+  );
   const selectTab = (tab: OverviewTab) => {
     rememberedOverviewTab = tab;
     syncOverviewTabUrl(tab);
@@ -2276,16 +1760,7 @@ export default function Overview({
 
   return (
     <>
-      <PortfolioHighlights
-        highlights={model.highlights}
-        trends={model.trends}
-        costDrivers={model.costDrivers}
-        costDrag={model.costDrag}
-        scopedBucket={scopedBucket}
-        verdict={verdict}
-        showPockets={showPockets}
-        errors={errors}
-      />
+      <PortfolioErrorNotice errors={errors} />
 
       <CoverageCaveatStrip
         signals={["cost.trace_spend", "tools.failure_rate"]}

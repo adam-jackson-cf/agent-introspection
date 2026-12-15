@@ -778,7 +778,9 @@ function snapshotCoverageFor(
     state,
     reason: coverageReasonFor(id),
     scope:
-      datasets.length === Object.keys(queries).length ? "view" : "datasets",
+      id === "safety" || datasets.length === Object.keys(queries).length
+        ? "view"
+        : "datasets",
     datasets,
     canRestoreByClearingFilters: false,
   };

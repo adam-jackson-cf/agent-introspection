@@ -16,6 +16,7 @@ import {
   plural,
   regimeLabel,
 } from "../../format";
+import { FrictionKindsQuadrant } from "../../visualizations/theme-quadrants";
 import {
   buildTargetSlices,
   correctionKindMeta,
@@ -287,6 +288,7 @@ function FrictionTargetsPanel({
 
   return (
     <Panel
+      id="friction-targets"
       title="Friction targets"
       titleTip="Separates explicit assistant-targeted friction from environment/tooling or external causes across labelled follow-up tasks."
       source="friction_targets"
@@ -708,6 +710,7 @@ function CorrectionKindsPanel({
         <p className="empty">No corrected tasks in the selected range.</p>
       ) : (
         <>
+          <FrictionKindsQuadrant items={sorted} minRateN={minRateN} />
           <div className="aa-dot-legend">
             <span>
               <i style={{ background: FRICTION_COLORS.shareBar }} />

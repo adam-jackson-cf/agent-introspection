@@ -607,8 +607,8 @@ const sanitizationTables = (windowed: boolean): string => {
     : `WHERE ${hookHarnessPred}`;
   const canonicalWhere = spansWhere;
   const rawSanitizationWhere = windowed
-    ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
-    : "";
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND {harness:String} = ''`
+    : `WHERE {harness:String} = ''`;
   return `SELECT 'spans' AS source, count() AS rows,
     countIf(${SPAN_FORBIDDEN_PRED}) AS forbidden_keys,
     countIf(${SPAN_LONG_STATUS_PRED}) AS long_status,
@@ -1262,7 +1262,7 @@ const JEV_DECISIONS = `WITH
                     AND upper(attrs_string['prompt_status']) != 'REDACTED'
                     AND (
                         event_name != 'agy.user_prompt'
-                        OR attrs_number['prompt_length'] > 0
+                        OR attrs_number['agy.prompt_length'] > 0 OR attrs_number['prompt_length'] > 0
                         OR attrs_string['x.prompt_hash'] != ''
                     )
             ) AS eligible_prompts
@@ -1292,11 +1292,11 @@ SELECT
     d.v1_rows AS v1_rows,
     d.question_versions AS question_versions,
     p.prompt_logs AS prompt_logs,
-    greatest(p.eligible_prompts, d.labelled) AS eligible_prompts,
+    p.eligible_prompts AS eligible_prompts,
     d.labelled AS labelled_prompts,
-    toUInt64(greatest(0, toInt64(greatest(p.eligible_prompts, d.labelled)) - toInt64(d.labelled))) AS unlabelled_prompts,
-    if(greatest(p.eligible_prompts, d.labelled) > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(greatest(p.eligible_prompts, d.labelled))), 2), NULL) AS label_coverage_rate,
-    if(greatest(p.eligible_prompts, d.labelled) > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(greatest(p.eligible_prompts, d.labelled))), 2), NULL) AS coverage_pct,
+    toUInt64(greatest(0, toInt64(p.eligible_prompts) - toInt64(d.labelled))) AS unlabelled_prompts,
+    if(p.eligible_prompts > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(p.eligible_prompts)), 2), NULL) AS label_coverage_rate,
+    if(p.eligible_prompts > 0, round(least(100.0, 100.0 * toFloat64(d.labelled) / toFloat64(p.eligible_prompts)), 2), NULL) AS coverage_pct,
     t.root_tasks AS root_tasks,
     t.labelled_tasks AS labelled_tasks,
     if(t.root_tasks > 0, round(100.0 * toFloat64(t.labelled_tasks) / toFloat64(t.root_tasks), 2), NULL) AS task_label_coverage_rate

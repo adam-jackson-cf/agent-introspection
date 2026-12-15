@@ -4,6 +4,7 @@ import {
   comparatorWindowLabels,
   CoverageCaveatStrip,
   HoverTip,
+  useSyncUrlParam,
   useView,
 } from "../../components";
 import { CostBreakdownSection } from "./breakdown";
@@ -13,11 +14,11 @@ import { CostHighlights, CostTabBar } from "./highlights";
 import { CostTailSection } from "./tail";
 import "./styles.css";
 
-let rememberedCostTab: CostTab = "daily";
+let rememberedCostTab: CostTab = "breakdown";
 
 function readInitialCostTab(override?: CostTab): CostTab {
   if (override) return override;
-  if (typeof window === "undefined") return "daily";
+  if (typeof window === "undefined") return "breakdown";
   const raw = new URLSearchParams(window.location.search).get("tab");
   if (raw === "daily" || raw === "breakdown" || raw === "tail") {
     rememberedCostTab = raw;
@@ -29,7 +30,7 @@ function readInitialCostTab(override?: CostTab): CostTab {
 function syncCostTabUrl(tab: CostTab) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "daily") {
+  if (tab === "breakdown") {
     url.searchParams.delete("tab");
   } else {
     url.searchParams.set("tab", tab);
@@ -95,6 +96,10 @@ export default function Cost({
   const [activeTab, setActiveTab] = useState<CostTab>(() =>
     readInitialCostTab(initialTab),
   );
+  useSyncUrlParam("tab", ["daily", "breakdown", "tail"] as const, (next) => {
+    rememberedCostTab = next;
+    setActiveTab(next);
+  });
   const selectTab = (tab: CostTab) => {
     rememberedCostTab = tab;
     syncCostTabUrl(tab);
@@ -123,13 +128,6 @@ export default function Cost({
           "cost.errored_spend",
           "provider.service_tier",
         ]}
-        extraNotes={
-          filters.harness === "" || filters.harness === "antigravity-cli"
-            ? [
-                "Antigravity CLI records subagent delegations without splitting subagent tokens separately from root totals",
-              ]
-            : []
-        }
       />
 
       <div

@@ -355,6 +355,7 @@ export function CostDailySection({
   return (
     <Section zone="series" dataQ="Q22" hideContributors>
       <Panel
+        id="cost-daily-shares"
         title="Daily token shares"
         titleTip={`Errored token share (lower is better) and subagent delegation share per day with ${baseline.priorShort.toLowerCase()} baselines (UTC days).`}
         source="daily"
@@ -394,7 +395,7 @@ export function CostDailySection({
               rows={rows}
               series={ERRORED_SHARE_SERIES}
               seriesKind="rate"
-              height={104}
+              height={148}
               max={errMax}
               fixed
               areaFill
@@ -419,7 +420,7 @@ export function CostDailySection({
               rows={rows}
               series={SUBAGENT_SHARE_SERIES}
               seriesKind="rate"
-              height={106}
+              height={148}
               max={subMax}
               fixed
               areaFill
@@ -473,7 +474,7 @@ export function CostDailySection({
               rows={rows}
               series={DAILY_TOKEN_SERIES}
               seriesKind="volume"
-              height={150}
+              height={148}
               max={tokenMax}
               fixed
               hideLegend

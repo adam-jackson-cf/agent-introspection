@@ -17,18 +17,22 @@ import {
   readFilters,
 } from "./app-state";
 import { readLocation, type Location } from "./routes";
+import { notifyUrlSync } from "./navigation/arrival-focus";
 
 type AppResponse = ViewResponse | SessionResponse;
 
 export function useRouting() {
   const [location, setLocation] = useState<Location>(readLocation);
   const [filters, setFilters] = useState<Filters>(readFilters);
+  const [navSeq, setNavSeq] = useState(0);
   const navigate = useCallback(
     (path: string, next: Filters, replace = false) => {
       const normalized = clampFiltersForView(next, path);
       window.history[replace ? "replaceState" : "pushState"]({}, "", path);
       setFilters(normalized);
       setLocation(readLocation());
+      setNavSeq((seq) => seq + 1);
+      notifyUrlSync();
     },
     [],
   );
@@ -36,11 +40,12 @@ export function useRouting() {
     const onPop = () => {
       setLocation(readLocation());
       setFilters(readFilters());
+      setNavSeq((seq) => seq + 1);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  return { location, filters, navigate };
+  return { location, filters, navigate, navSeq };
 }
 
 export const requestUrl = (
@@ -78,6 +83,7 @@ const filterKey = (filters: Filters): string =>
     filters.bucket_class ?? "",
     filters.include_unattributed ? "1" : "0",
     filters.window_mode ?? "calendar",
+    filters.hygiene ?? "",
   ].join("\0");
 
 const sameFilters = (a: Filters, b: Filters) => filterKey(a) === filterKey(b);

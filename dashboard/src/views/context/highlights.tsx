@@ -258,7 +258,6 @@ function CacheCliffCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of root tasks experiencing a sharp mid-session drop in prompt cache reuse across the selected UTC range. Lower is better ↓."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -345,7 +344,6 @@ function CacheHitCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Share of total root-task prompt input tokens served from prompt cache in the selected UTC range. Higher is better ↑."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -512,7 +510,6 @@ function CacheWritesCard({
       <div className="highlight-title">
         <HoverTip
           align="left"
-          underline={false}
           tip="Prompt cache creation tokens recorded across emitting harnesses in the selected UTC range. Non-emitting harnesses are excluded rather than counted as zero. Lower repeated cache-write churn reduces prompt rebuild cost."
         >
           <span className="theme-label-inline" tabIndex={0}>
@@ -622,7 +619,6 @@ function CompactionsCard({
       <div className="highlight-title">
         <HoverTip
           align="right"
-          underline={false}
           tip="Total explicit harness compaction events and inferred mid-session prompt-size drops across root tasks in the selected UTC range. Lower is better ↓."
         >
           <span className="theme-label-inline" tabIndex={0}>

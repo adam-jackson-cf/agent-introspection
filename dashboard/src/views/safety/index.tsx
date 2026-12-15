@@ -13,6 +13,7 @@ import {
   Panel,
   Section,
   SessionLink,
+  useSyncUrlParam,
   useView,
   ViewLink,
 } from "../../components";
@@ -30,6 +31,8 @@ import {
   num,
   windowBaselineLabels,
 } from "../../format";
+import { SafetyMapVisuals } from "./map-visuals";
+import { CHART_GUIDES } from "../chart-guides";
 import { SafetyDailyTab } from "./daily";
 import {
   describeActiveSafetyScope,
@@ -49,12 +52,12 @@ import {
 import { SafetyHighlights } from "./highlights";
 import "./styles.css";
 
-export type SafetyTab = "trends" | "causes" | "sessions";
+export type SafetyTab = "causes" | "sessions" | "trends";
 
 const SAFETY_TABS: readonly { id: SafetyTab; label: string }[] = [
-  { id: "trends", label: "Trends & exposures" },
-  { id: "causes", label: "Root causes & patterns" },
+  { id: "causes", label: "Safety map" },
   { id: "sessions", label: "Flagged sessions" },
+  { id: "trends", label: "Daily trajectories" },
 ];
 
 const SAFETY_SIGNALS = [
@@ -64,11 +67,11 @@ const SAFETY_SIGNALS = [
   "safety.sensitive_access",
 ];
 
-let rememberedSafetyTab: SafetyTab = "trends";
+let rememberedSafetyTab: SafetyTab = "causes";
 
 function readInitialSafetyTab(override?: SafetyTab): SafetyTab {
   if (override) return override;
-  if (typeof window === "undefined") return "trends";
+  if (typeof window === "undefined") return "causes";
   const raw = new URLSearchParams(window.location.search).get("tab");
   if (raw === "trends" || raw === "causes" || raw === "sessions") {
     rememberedSafetyTab = raw;
@@ -80,7 +83,7 @@ function readInitialSafetyTab(override?: SafetyTab): SafetyTab {
 function syncSafetyTabUrl(tab: SafetyTab) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (tab === "trends") url.searchParams.delete("tab");
+  if (tab === "causes") url.searchParams.delete("tab");
   else url.searchParams.set("tab", tab);
   window.history.replaceState(null, "", url.pathname + url.search + url.hash);
 }
@@ -387,12 +390,14 @@ function modelRefusalCell(
 
 function CausesTab({
   byProject,
+  summary,
   byTool,
   byTaskType,
   byModel,
   toolRefusalsMissing,
 }: {
   byProject: Row[];
+  summary: Row;
   byTool: Row[];
   byTaskType: Row[];
   byModel: Row[];
@@ -676,6 +681,12 @@ function CausesTab({
 
   return (
     <Section zone="breakdown" dataQ="TH-13" hideContributors>
+      <SafetyMapVisuals
+        byProject={byProject}
+        summary={summary}
+        toolRefusalsMissing={toolRefusalsMissing}
+        panelSignals={panelSignals}
+      />
       <Panel
         title="Projects with exposures & refusals"
         titleTip="Which repositories concentrate secret exposures, PII, tool blocks, or sensitive file touches, alongside interactive tool-call volume."
@@ -685,6 +696,7 @@ function CausesTab({
         zone="breakdown"
         dataQ="TH-13"
         hideContributors
+        chartGuide={CHART_GUIDES["safetyProjects"]}
       >
         <DataTable
           rows={byProject}
@@ -706,6 +718,7 @@ function CausesTab({
         zone="breakdown"
         dataQ="TH-13"
         hideContributors
+        chartGuide={CHART_GUIDES["safetyTable"]}
         headerAction={
           <ToolSortControl mode={toolSort} onChange={setToolSort} />
         }
@@ -757,6 +770,7 @@ function CausesTab({
         zone="breakdown"
         dataQ="TH-13"
         hideContributors
+        chartGuide={CHART_GUIDES["safetyProjects"]}
       >
         <div className="safety-table-compact safety-task-table">
           <DataTable
@@ -776,6 +790,7 @@ function CausesTab({
         zone="breakdown"
         dataQ="TH-13"
         hideContributors
+        chartGuide={CHART_GUIDES["safetyProjects"]}
       >
         <DataTable
           rows={byModel}
@@ -984,6 +999,7 @@ function SessionsTab({ sessions }: { sessions: Row[] }) {
         zone="breakdown"
         dataQ="TH-13 AE-20"
         hideContributors
+        chartGuide={CHART_GUIDES["safetyTable"]}
       >
         <div className="safety-session-controls">
           <div
@@ -1054,6 +1070,9 @@ function SafetyTabBody({
   windowMode: WindowMode;
 }) {
   if (activeTab === "trends") {
+    const unfilteredTasks =
+      maybe(rowsOf(data, "scope_totals")[0]?.["unfiltered_tasks"]) ??
+      maybe(rowsOf(data, "trend")[0]?.["unfiltered_tasks"]);
     return (
       <SafetyDailyTab
         daily={rowsOf(data, "daily")}
@@ -1061,6 +1080,7 @@ function SafetyTabBody({
         byKind={rowsOf(data, "by_kind")}
         toolRefusalsMissing={toolRefusalsMissing}
         unfilteredCalls={unfilteredCalls}
+        unfilteredTasks={unfilteredTasks}
         windowMode={windowMode}
       />
     );
@@ -1069,6 +1089,7 @@ function SafetyTabBody({
     return (
       <CausesTab
         byProject={rowsOf(data, "by_project")}
+        summary={summary}
         byTool={rowsOf(data, "by_tool")}
         byTaskType={rowsOf(data, "by_task_type")}
         byModel={rowsOf(data, "by_model")}
@@ -1111,6 +1132,10 @@ export function Safety({
   const [activeTab, setActiveTab] = useState<SafetyTab>(() =>
     readInitialSafetyTab(initialTab),
   );
+  useSyncUrlParam("tab", ["trends", "causes", "sessions"] as const, (next) => {
+    rememberedSafetyTab = next;
+    setActiveTab(next);
+  });
   const handleSelectTab = (tab: SafetyTab) => {
     rememberedSafetyTab = tab;
     setActiveTab(tab);

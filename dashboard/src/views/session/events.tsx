@@ -695,7 +695,9 @@ export function SessionCallsTab({
             error={callsPage.error}
             onChangeOffset={callsPage.setOffset}
           />
-          <ViewLink view="tools">Open Tools →</ViewLink>
+          <ViewLink view="tools" query={{ tab: "lookup" }}>
+            Open Tools →
+          </ViewLink>
         </div>
       </Panel>
     </Section>
@@ -1138,7 +1140,9 @@ export function SessionSignalsTab({
             error={signalsPage.error}
             onChangeOffset={signalsPage.setOffset}
           />
-          <ViewLink view="friction">Open Friction →</ViewLink>
+          <ViewLink view="friction" query={{ tab: "handoffs" }}>
+            Open Friction →
+          </ViewLink>
         </div>
       </Panel>
       <FollowUpPromptLabelsPanel

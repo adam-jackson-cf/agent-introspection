@@ -20,14 +20,14 @@ import {
   sentenceCase,
 } from "../../format";
 
-export type ModelsTab = "daily" | "cohorts" | "provider" | "orchestration";
+export type ModelsTab = "cohorts" | "provider" | "orchestration" | "daily";
 export type SortDir = "asc" | "desc";
 
 export const MODELS_TABS: readonly ModelsTab[] = [
-  "daily",
   "cohorts",
   "provider",
   "orchestration",
+  "daily",
 ];
 
 export const MODEL_COLORS = {

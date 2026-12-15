@@ -331,6 +331,7 @@ function ErrorCategoryPanel({ rows }: { rows: Row[] }) {
 
   return (
     <Panel
+      id="tools-error-share"
       title="Error category share"
       titleTip="Share of classified failed tool calls (outcome = 'failed' only, including subagent calls; policy-blocked refusals are tracked under Guardrails) by deterministic error category."
       source="error_categories"

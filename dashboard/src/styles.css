@@ -288,14 +288,9 @@ a {
   background: var(--color-raised);
   color: var(--color-text);
 }
-.eyebrow {
-  color: var(--color-primary-soft);
-  font-size: var(--type-caption-size);
-  font-weight: 600;
-}
 .head h1 {
   outline: none;
-  margin: 4px 0 6px;
+  margin: 0 0 6px;
   font-family: var(--type-page-title-family);
   font-size: var(--type-page-title-size);
   font-weight: var(--type-page-title-weight);
@@ -2923,13 +2918,13 @@ select:focus-visible {
   right: 0;
 }
 .hover-tip-wrap:hover > .hover-tip-bubble,
-.hover-tip-wrap:focus-within > .hover-tip-bubble {
+.hover-tip-wrap:has(:focus-visible) > .hover-tip-bubble {
   opacity: 1;
   visibility: visible;
   transition-delay: 0.16s;
 }
 .hover-tip-dismissed:hover > .hover-tip-bubble,
-.hover-tip-dismissed:focus-within > .hover-tip-bubble {
+.hover-tip-dismissed:has(:focus-visible) > .hover-tip-bubble {
   opacity: 0;
   visibility: hidden;
   transition-delay: 0s;
@@ -3325,6 +3320,11 @@ select:focus-visible {
   color: var(--color-text-2);
   line-height: 1.4;
 }
+.coverage-caveat-strip:has(.coverage-caveat-item) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
 .coverage-caveat-label {
   font-family: var(--type-mono-family);
   font-weight: 600;
@@ -3332,13 +3332,15 @@ select:focus-visible {
   white-space: nowrap;
 }
 .coverage-caveat-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
 }
 .coverage-caveat-dot {
   width: 6px;
   height: 6px;
+  margin-top: 0.45em;
   border-radius: 999px;
   background: var(--color-status-possible-break);
   flex-shrink: 0;

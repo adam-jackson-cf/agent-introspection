@@ -4,6 +4,7 @@ import { useAppData, useRouting } from "./app-data";
 import { isPlainClick } from "./components";
 import {
   CoverageNotice,
+  extractViewTaskScope,
   FilterBar,
   LiveStatus,
   LoadingSkeleton,
@@ -30,6 +31,7 @@ import {
 import { enabledHarnesses } from "./harness-scope";
 import { locationPath, stageOfLocation, VIEWS, type Location } from "./routes";
 import { readCoverageStateFilter } from "./views/pipeline/Coverage";
+import { readFocusParam, useArrivalFocus } from "./navigation/arrival-focus";
 
 const locationTitle = (location: Location) => {
   if (location.kind === "view")
@@ -118,70 +120,50 @@ function HeadActionLink(props: {
   );
 }
 
+const returnViewTitle = (target: ViewPath): string => {
+  if (target === "glossary") return "Glossary";
+  const [baseId, detailId] = target.split("/");
+  const view = VIEWS.find((entry) => entry.id === baseId);
+  if (!view) return "Overview";
+  return (
+    (detailId
+      ? view.details?.find((d) => d.id === detailId)?.title
+      : undefined) ??
+    view.navTitle ??
+    view.title
+  );
+};
+
 const pageTitleAction = (
   location: Location,
-  stage: ReturnType<typeof stageOfLocation>,
+  _stage: ReturnType<typeof stageOfLocation>,
   activeFilters: Filters,
   viewHref: (id: ViewPath, next?: Filters) => string,
   navigate: (url: string, next: Filters, replace?: boolean) => void,
 ): ReactNode => {
-  const linkTo = (target: ViewPath, label: string) => {
-    const next = clampFiltersForView(activeFilters, target);
-    const href = viewHref(target, next);
-    return (
-      <HeadActionLink href={href} onOpen={() => navigate(href, next)}>
-        {label}
-      </HeadActionLink>
-    );
-  };
-  if (location.kind === "view") {
-    if (location.view.id === "overview")
-      return linkTo("pipeline", "Open Health →");
-    if (stage.id === "themes") {
-      const next = clampFiltersForView(activeFilters, "glossary");
-      const base = viewHref("glossary", next);
-      const sep = base.includes("?") ? "&" : "?";
-      const href = `${base}${sep}view=${encodeURIComponent(location.view.id)}`;
-      return (
-        <HeadActionLink href={href} onOpen={() => navigate(href, next)}>
-          Open Glossary →
-        </HeadActionLink>
-      );
-    }
-    if (location.view.id === "pipeline") {
-      return location.detail
-        ? linkTo("pipeline", "Back to Health overview →")
-        : linkTo("pipeline/coverage", "Open Coverage grid →");
-    }
-  }
-  if (location.kind === "glossary") {
-    return linkTo("pipeline", "Open Health →");
-  }
-  if (location.kind === "session") {
-    const returnView = readReturnViewPath();
-    const target: ViewPath = returnView ?? "overview";
-    const next = clampFiltersForView(activeFilters, target);
-    const href = viewHref(target, next);
-    return (
-      <HeadActionLink
-        href={href}
-        onOpen={() => {
-          if (
-            !returnView &&
-            window.history.length > 1 &&
-            document.referrer.startsWith(window.location.origin)
-          ) {
-            window.history.back();
-            return;
-          }
-          navigate(href, next);
-        }}
-      >
-        Back →
-      </HeadActionLink>
-    );
-  }
-  return undefined;
+  if (location.kind !== "session") return undefined;
+  const returnView = readReturnViewPath();
+  const target: ViewPath = returnView ?? "overview";
+  const next = clampFiltersForView(activeFilters, target);
+  const href = viewHref(target, next);
+  return (
+    <HeadActionLink
+      href={href}
+      onOpen={() => {
+        if (
+          !returnView &&
+          window.history.length > 1 &&
+          document.referrer.startsWith(window.location.origin)
+        ) {
+          window.history.back();
+          return;
+        }
+        navigate(href, next);
+      }}
+    >
+      {`← Back to ${returnViewTitle(target)}`}
+    </HeadActionLink>
+  );
 };
 
 const isSameTargetView = (
@@ -235,14 +217,15 @@ const shellClasses = (showSidebar: boolean) => ({
 });
 
 export default function App() {
-  const { location, filters, navigate } = useRouting();
+  const { location, filters, navigate, navSeq } = useRouting();
   const activeFilters = effectiveViewFilters(location, filters);
   const [custom, setCustom] = useState(() =>
     isCustomRange(location, readFilters()),
   );
-  useEffect(() => {
-    setCustom(isCustomRange(location, activeFilters));
-  }, [activeFilters, location]);
+  useEffect(
+    () => setCustom(isCustomRange(location, activeFilters)),
+    [activeFilters, location],
+  );
   const data = useAppData(location, activeFilters);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -259,8 +242,9 @@ export default function App() {
   const title = locationTitle(location);
   useEffect(() => {
     document.title = `${title} · Agent introspection`;
-    heading.current?.focus();
+    if (!readFocusParam()) heading.current?.focus();
   }, [title]);
+  useArrivalFocus(!data.awaiting, `${title}:${navSeq}`);
 
   const change = (next: Filters) => {
     if (location.kind !== "view") return;
@@ -335,6 +319,7 @@ export default function App() {
     navigate,
   );
 
+  const activeViewResponse = viewResponse ?? data.lastGoodView;
   const filterBar =
     location.kind === "view" ? (
       <FilterBar
@@ -343,6 +328,7 @@ export default function App() {
         harnesses={harnesses}
         facets={data.facets}
         facetsError={data.facetsError}
+        taskScope={extractViewTaskScope(activeViewResponse?.data)}
         custom={custom}
         setCustom={setCustom}
         setRange={setRange}
@@ -407,7 +393,13 @@ export default function App() {
                 sessionResponse={sessionResponse}
               />
             </div>
-            {data.awaiting && <LoadingSkeleton />}
+            {data.awaiting && (
+              <LoadingSkeleton
+                hideKpis={
+                  location.kind === "view" && location.view.id === "overview"
+                }
+              />
+            )}
           </div>
         </main>
       </div>

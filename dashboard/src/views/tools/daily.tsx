@@ -1,9 +1,7 @@
 import { useState, type ReactNode } from "react";
 import {
-  ChartScopeBadge,
   DailyChart,
   DEFAULT_CEILING_MIN_N,
-  formatChartScope,
   idleBridges,
   stableRateCeiling,
 } from "../../charts";
@@ -272,7 +270,6 @@ function DailySyncTopBar({
   minRateN,
   hasBaseline,
   baseline,
-  totalExplicit,
   totalCalls,
   syncRow,
 }: {
@@ -280,7 +277,7 @@ function DailySyncTopBar({
   minRateN: number;
   hasBaseline: boolean;
   baseline: WindowBaselineLabels;
-  totalExplicit: number;
+  totalExplicit?: number;
   totalCalls: number;
   syncRow: Row | undefined;
 }) {
@@ -322,8 +319,7 @@ function DailySyncTopBar({
           <SyncDayReadout row={syncRow} />
         ) : (
           <span className="pm-readout-hint">
-            Scope: {formatChartScope(totalExplicit, "tool calls", totalCalls)} ·
-            hover any day to inspect
+            Hover or click any day to inspect
           </span>
         )}
       </div>
@@ -357,7 +353,6 @@ export function ToolsDailySection({
   const [syncDay, setSyncDay] = useState<string | null>(null);
   const rows = buildToolsDailyRows(daily);
   const scopeRow = scopeTotals ?? trend;
-  const unfilteredCalls = maybe(scopeRow?.["unfiltered_tool_calls"]);
   const toolPrior = maybe(trend?.["prior_rate"]);
   const envPrior = maybe(trend?.["prior_env_failure_rate"]);
   const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
@@ -372,9 +367,10 @@ export function ToolsDailySection({
     "env_failure_rate_n",
     { minN: ceilingMinN, minCeiling: 2, extraValues: [envPrior] },
   );
+  const totalTasks = sumField(rows, "tasks");
+  const unfilteredTasks = maybe(scopeRow?.["unfiltered_tasks"]);
   const totalCalls = sumField(rows, "tool_calls");
   const totalExplicit = sumField(rows, "failure_rate_n");
-  const callsScopePool = unfilteredCalls ?? totalCalls;
   const syncRow = syncDay
     ? rows.find((r) => String(r["day"] ?? "") === syncDay)
     : undefined;
@@ -392,13 +388,7 @@ export function ToolsDailySection({
         zone="series"
         dataQ="Q10"
         hideContributors
-        headerAction={
-          <ChartScopeBadge
-            filteredTotal={totalExplicit}
-            unfilteredTotal={callsScopePool}
-            unit="tool calls"
-          />
-        }
+        scope={{ filtered: totalTasks, unfiltered: unfilteredTasks }}
         chartGuide={dailyGuide(baseline)}
         infoExtra={
           <ul className="popover-bullets">
@@ -432,7 +422,7 @@ export function ToolsDailySection({
             }
             baseline={baseline}
             totalExplicit={totalExplicit}
-            totalCalls={callsScopePool}
+            totalCalls={totalCalls}
             syncRow={syncRow}
           />
           <div className="daily-track-stack">
@@ -466,7 +456,7 @@ export function ToolsDailySection({
               rows={rows}
               series={ENV_FAIL_SERIES}
               seriesKind="rate"
-              height={142}
+              height={148}
               max={envMax}
               fixed
               areaFill
@@ -492,7 +482,7 @@ export function ToolsDailySection({
               rows={rows}
               series={DAILY_CALLS_SERIES}
               seriesKind="volume"
-              height={88}
+              height={120}
               max={callsMax}
               fixed
               hideLegend
