@@ -109,6 +109,18 @@ function hasCredentialValue(val: ProtoAnyValue | undefined): boolean {
   return Array.isArray(nested) && nested.length > 0;
 }
 
+export const IDENTITY_STRIPPED_KEYS = new Set([
+  "user.email",
+  "user.account_id",
+  "user.account_uuid",
+  "user.id",
+  "organization.id",
+]);
+
+export function isIdentityStrippedKey(key: string): boolean {
+  return IDENTITY_STRIPPED_KEYS.has(key);
+}
+
 export function isCredentialAttrExposure(kv: ProtoKeyValue): boolean {
   return isCredentialKey(kv.key) && hasCredentialValue(kv.value);
 }

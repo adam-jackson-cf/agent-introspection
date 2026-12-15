@@ -156,7 +156,6 @@ const SUBCOMMAND_HEADS = new Set([
   "cargo",
   "claude",
   "clawpatch",
-  "codegraph",
   "codex",
   "defaults",
   "deno",

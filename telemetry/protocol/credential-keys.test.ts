@@ -1,7 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { isCredentialAttrExposure, isCredentialKey } from "./credential-keys";
-import { scrubOtlpLogsJson, scrubOtlpLogsProtobuf } from "./otlp-scrub";
-import { encodeExportLogsRequest } from "./otlp-proto";
+import {
+  IDENTITY_STRIPPED_KEYS,
+  isCredentialAttrExposure,
+  isCredentialKey,
+  isIdentityStrippedKey,
+} from "./credential-keys";
+import {
+  scrubOtlpLogsJson,
+  scrubOtlpLogsProtobuf,
+  scrubOtlpTracesJson,
+  scrubOtlpTracesProtobuf,
+} from "./otlp-scrub";
+import {
+  decodeExportTracesRequest,
+  encodeExportLogsRequest,
+  encodeExportTracesRequest,
+} from "./otlp-proto";
 
 describe("credential-keys classification and cred_attr exposure gating", () => {
   test("treats Codex boolean auth feature flags as benign metadata, not credentials", () => {
@@ -154,5 +168,128 @@ describe("credential-keys classification and cred_attr exposure gating", () => {
       promptExport: false,
     });
     expect(res.body.toString("utf8")).not.toContain(canary);
+  });
+
+  test("Claude Code producer identity span attrs are stripped without false-positive email exposure tags", () => {
+    for (const key of IDENTITY_STRIPPED_KEYS) {
+      expect(isIdentityStrippedKey(key)).toBe(true);
+    }
+    const attrs = [
+      {
+        key: "user.account_uuid",
+        value: { stringValue: "11111111-45b5-b2b9-d14ef8060e53" },
+      },
+      { key: "user.email", value: { stringValue: "dev@example.com" } },
+      {
+        key: "organization.id",
+        value: { stringValue: "062db356-517c-4925-ae96-222222222222" },
+      },
+      { key: "gen_ai.tool.name", value: { stringValue: "Bash" } },
+    ];
+    const jsonPayload = Buffer.from(
+      JSON.stringify({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "claude-code" } },
+              ],
+            },
+            scopeSpans: [
+              {
+                spans: [{ name: "claude_code.tool", attributes: attrs }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const jsonRes = scrubOtlpTracesJson(jsonPayload, {
+      hostId: "test-host",
+      promptExport: false,
+      directEnrich: true,
+    });
+    expect(jsonRes.stats.exposuresTagged).toBe(0);
+    expect(jsonRes.body.toString("utf8")).not.toContain("dev@example.com");
+    expect(jsonRes.body.toString("utf8")).not.toContain("x.exposure_kinds");
+
+    const protoPayload = encodeExportTracesRequest({
+      resourceSpans: [
+        {
+          resource: {
+            attributes: [
+              { key: "service.name", value: { stringValue: "claude-code" } },
+            ],
+            unknown: [],
+          },
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  name: "claude_code.interaction",
+                  attributes: attrs,
+                  unknown: [],
+                },
+              ],
+              unknown: [],
+            },
+          ],
+          unknown: [],
+        },
+      ],
+      unknown: [],
+    });
+    const protoRes = scrubOtlpTracesProtobuf(protoPayload, {
+      hostId: "test-host",
+      promptExport: false,
+      directEnrich: true,
+    });
+    expect(protoRes.stats.exposuresTagged).toBe(0);
+    expect(protoRes.body.toString("utf8")).not.toContain("dev@example.com");
+    const decoded = decodeExportTracesRequest(protoRes.body);
+    const spanAttrs =
+      decoded.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.attributes;
+    expect(spanAttrs.some((kv) => kv.key === "user.email")).toBe(false);
+    expect(spanAttrs.some((kv) => kv.key === "x.exposure_kinds")).toBe(false);
+  });
+
+  test("email in non-identity span attribute is still tagged and redacted", () => {
+    const jsonPayload = Buffer.from(
+      JSON.stringify({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "claude-code" } },
+              ],
+            },
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    name: "claude_code.tool",
+                    attributes: [
+                      {
+                        key: "error.message",
+                        value: { stringValue: "failed for leaked@corp.org" },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const res = scrubOtlpTracesJson(jsonPayload, {
+      hostId: "test-host",
+      promptExport: false,
+      directEnrich: true,
+    });
+    expect(res.stats.exposuresTagged).toBe(1);
+    expect(res.body.toString("utf8")).not.toContain("leaked@corp.org");
+    expect(res.body.toString("utf8")).toContain("x.exposure_kinds");
+    expect(res.body.toString("utf8")).toContain("email");
   });
 });

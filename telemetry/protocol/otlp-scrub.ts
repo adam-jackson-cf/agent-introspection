@@ -10,7 +10,11 @@
  * the developer laptop.
  */
 
-import { isCredentialAttrExposure, isCredentialKey } from "./credential-keys";
+import {
+  IDENTITY_STRIPPED_KEYS,
+  isCredentialAttrExposure,
+  isCredentialKey,
+} from "./credential-keys";
 import {
   classifyExposureTier,
   commandShape,
@@ -60,11 +64,7 @@ const ALWAYS_STRIPPED_KEYS = new Set([
   "input",
   "request_body",
   "response_body",
-  "user.email",
-  "user.account_id",
-  "user.account_uuid",
-  "user.id",
-  "organization.id",
+  ...IDENTITY_STRIPPED_KEYS,
   "sessionFile",
   "rolloutPath",
   "extensionPath",
@@ -766,7 +766,8 @@ function scanAttrsForSpanExposure(
 ): boolean {
   let hasCredAttr = false;
   for (const kv of attrs) {
-    if (kv.key.startsWith("x.exposure_")) continue;
+    if (kv.key.startsWith("x.exposure_") || IDENTITY_STRIPPED_KEYS.has(kv.key))
+      continue;
     if (isCredentialAttrExposure(kv)) hasCredAttr = true;
     const text = anyToString(kv.value);
     if (!text) continue;

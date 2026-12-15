@@ -123,7 +123,6 @@ SUBCOMMAND_HEADS = frozenset((
     "cargo",
     "claude",
     "clawpatch",
-    "codegraph",
     "codex",
     "defaults",
     "deno",
