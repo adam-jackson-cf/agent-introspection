@@ -1,4 +1,4 @@
-"""ClickHouse-backed cross-host spool and hook-freshness diagnostics for doctor."""
+"""ClickHouse-backed spool, hook-freshness, and harness-attribution diagnostics for doctor."""
 
 from __future__ import annotations
 
@@ -16,6 +16,10 @@ SPOOL_GAP_FLOOR: Final = 2
 SPOOL_GAP_FRACTION: Final = 0.02
 HOOK_OUTAGE_LAG_SECONDS: Final = 24 * 3600
 HOOK_FRESHNESS_WINDOW_DAYS: Final = 7
+ATTRIBUTION_WINDOW_DAYS: Final = 7
+ATTRIBUTION_MIN_TASKS_7D: Final = 10
+ATTRIBUTION_MIN_TASKS_24H: Final = 5
+ATTRIBUTION_WARN_RATIO: Final = 0.80
 _RELAY_CLI_PREFIX: Final = "relay-"
 
 _PIPELINE_RAW_SPOOL_SQL: Final = (
@@ -47,6 +51,22 @@ _HOOK_FRESHNESS_SQL: Final = (
     "WHERE producer IN ({producers}) "
     "GROUP BY producer"
     ") ORDER BY source, key FORMAT JSONEachRow"
+)
+
+_HARNESS_ATTRIBUTION_SQL: Final = (
+    "SELECT toString(harness) AS harness, "
+    "countIf(start_ts > now() - INTERVAL 1 DAY) AS tasks_24h, "
+    "countIf(start_ts > now() - INTERVAL 1 DAY "
+    "AND (bucket_class = 'unattributed' OR project_bucket = 'unattributed')) "
+    "AS unattributed_24h, "
+    "count() AS tasks_7d, "
+    "countIf(bucket_class = 'unattributed' OR project_bucket = 'unattributed') "
+    "AS unattributed_7d "
+    f"FROM {facts.DATABASE}.task_diagnostics_snapshot FINAL "
+    "WHERE start_ts > now() - INTERVAL {days} DAY "
+    "AND is_subagent = 0 AND harness != '' "
+    "GROUP BY harness "
+    "ORDER BY harness FORMAT JSONEachRow"
 )
 
 
@@ -311,3 +331,138 @@ def hook_freshness_check(run: facts.SqlRunner, *, config_path: Path | None = Non
         f"no active hook-harness outages in the last {HOOK_FRESHNESS_WINDOW_DAYS} days",
         producers=evaluated,
     )
+
+
+def _harness_profile_map() -> dict[str, str]:
+    registry = facts.load_registry()
+    known = profiles.load_profiles(registry)
+    return {
+        alias: profile.key
+        for profile in known
+        for alias in (*profile.registry_keys, *profile.service_names, profile.key)
+    }
+
+
+def _evaluate_harness_attribution(
+    row: Mapping[str, Any], profile_map: Mapping[str, str]
+) -> dict[str, Any] | None:
+    harness = str(row.get("harness") or "").strip()
+    if not harness:
+        return None
+    tasks_24h = _to_optional_int(row.get("tasks_24h")) or 0
+    unattributed_24h = _to_optional_int(row.get("unattributed_24h")) or 0
+    tasks_7d = _to_optional_int(row.get("tasks_7d")) or 0
+    unattributed_7d = _to_optional_int(row.get("unattributed_7d")) or 0
+    ratio_24h = (unattributed_24h / tasks_24h) if tasks_24h > 0 else 0.0
+    ratio_7d = (unattributed_7d / tasks_7d) if tasks_7d > 0 else 0.0
+    drop_24h = tasks_24h >= ATTRIBUTION_MIN_TASKS_24H and ratio_24h >= ATTRIBUTION_WARN_RATIO
+    drop_7d = tasks_7d >= ATTRIBUTION_MIN_TASKS_7D and ratio_7d >= ATTRIBUTION_WARN_RATIO
+    return {
+        "harness": harness,
+        "profile": profile_map.get(harness, ""),
+        "tasks_24h": tasks_24h,
+        "unattributed_24h": unattributed_24h,
+        "unattributed_ratio_24h": round(ratio_24h, 4),
+        "tasks_7d": tasks_7d,
+        "unattributed_7d": unattributed_7d,
+        "unattributed_ratio_7d": round(ratio_7d, 4),
+        "drop_24h": drop_24h,
+        "drop_7d": drop_7d,
+        "drop": drop_24h or drop_7d,
+    }
+
+
+def _format_attribution_drop(entry: Mapping[str, Any]) -> str:
+    harness = str(entry["harness"])
+    tasks_7d = int(entry["tasks_7d"])
+    unattr_7d = int(entry["unattributed_7d"])
+    pct_7d = float(entry["unattributed_ratio_7d"]) * 100.0
+    tasks_24h = int(entry["tasks_24h"])
+    unattr_24h = int(entry["unattributed_24h"])
+    pct_24h = float(entry["unattributed_ratio_24h"]) * 100.0
+    if entry["drop_7d"] and entry["drop_24h"]:
+        return (
+            f"{harness}: {unattr_7d}/{tasks_7d} ({pct_7d:.1f}%) unattributed in "
+            f"{ATTRIBUTION_WINDOW_DAYS}d ({unattr_24h}/{tasks_24h}, {pct_24h:.1f}% in 24h)"
+        )
+    if entry["drop_7d"]:
+        return (
+            f"{harness}: {unattr_7d}/{tasks_7d} ({pct_7d:.1f}%) unattributed in "
+            f"{ATTRIBUTION_WINDOW_DAYS}d"
+        )
+    return (
+        f"{harness}: {unattr_24h}/{tasks_24h} ({pct_24h:.1f}%) unattributed in 24h "
+        f"({unattr_7d}/{tasks_7d}, {pct_7d:.1f}% in {ATTRIBUTION_WINDOW_DAYS}d)"
+    )
+
+
+def _attribution_fix(drops: list[dict[str, Any]], config_path: Path | None) -> str:
+    affected_profiles = list(
+        dict.fromkeys(str(entry["profile"]) for entry in drops if entry["profile"])
+    )
+    base = "verify hook/plugin workdir emission and session attribution"
+    if not affected_profiles:
+        return base
+    reconfigure = " and ".join(
+        f"`{doctor_harness.cli_command(f'harness configure {key}', config_path)}`"
+        for key in affected_profiles
+    )
+    return f"{base}, and rerun {reconfigure}"
+
+
+def harness_attribution_check(run: facts.SqlRunner, *, config_path: Path | None = None) -> Check:
+    """Check per-harness root task project attribution in `task_diagnostics_snapshot`."""
+    sql = _HARNESS_ATTRIBUTION_SQL.format(days=ATTRIBUTION_WINDOW_DAYS)
+    try:
+        rows = _parse_rows(run(sql))
+    except (facts.FactsError, ValueError, KeyError) as exc:
+        return check("harness_attribution", "info", f"not checked: {type(exc).__name__}")
+    profile_map = _harness_profile_map()
+    evaluated = [
+        entry
+        for row in rows
+        if (entry := _evaluate_harness_attribution(row, profile_map)) is not None
+    ]
+    drops = [entry for entry in evaluated if entry["drop"]]
+    if drops:
+        reasons = "; ".join(_format_attribution_drop(entry) for entry in drops)
+        return check(
+            "harness_attribution",
+            "warn",
+            f"harness attribution drop: {reasons}",
+            _attribution_fix(drops, config_path),
+            drops=drops,
+            harnesses=evaluated,
+        )
+    if evaluated:
+        names = ", ".join(str(entry["harness"]) for entry in evaluated)
+        return check(
+            "harness_attribution",
+            "pass",
+            f"root task attribution healthy across {names}",
+            harnesses=evaluated,
+        )
+    return check(
+        "harness_attribution",
+        "pass",
+        f"no root tasks in task_diagnostics_snapshot in the last {ATTRIBUTION_WINDOW_DAYS} days",
+        harnesses=evaluated,
+    )
+
+
+def pipeline_health_checks(
+    run: facts.SqlRunner | None,
+    *,
+    no_run: str = "",
+    config_path: Path | None = None,
+) -> list[Check]:
+    """Run ClickHouse-backed pipeline health checks (hook freshness and harness attribution)."""
+    if run is None:
+        return [
+            check("hook_freshness", "info", f"not checked: {no_run}"),
+            check("harness_attribution", "info", f"not checked: {no_run}"),
+        ]
+    return [
+        hook_freshness_check(run, config_path=config_path),
+        harness_attribution_check(run, config_path=config_path),
+    ]

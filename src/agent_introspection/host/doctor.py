@@ -424,7 +424,7 @@ class _Doctor:
                 ("collector", self.collector_checks),
                 ("harnesses", self.harness_checks),
                 ("spool", self.spool_check),
-                ("hook_freshness", self._hook_freshness_check),
+                ("pipeline_health", self._pipeline_health_checks),
                 ("schedule", self.schedule_checks),
                 ("prompt_labels", self.labels_check),
                 ("dashboard", self.dashboard_check),
@@ -954,10 +954,10 @@ class _Doctor:
             **extra,
         )
 
-    def _hook_freshness_check(self) -> Check:
-        if self.run is None:
-            return check("hook_freshness", "info", f"not checked: {self.no_run}")
-        return doctor_pipeline.hook_freshness_check(self.run, config_path=self.options.config_path)
+    def _pipeline_health_checks(self) -> list[Check]:
+        return doctor_pipeline.pipeline_health_checks(
+            self.run, no_run=self.no_run, config_path=self.options.config_path
+        )
 
     def schedule_checks(self) -> list[Check]:
         status = self.probes.schedule_status()
