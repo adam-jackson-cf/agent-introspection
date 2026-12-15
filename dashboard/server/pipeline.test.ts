@@ -804,6 +804,10 @@ describe("pipeline calculations come from the server", () => {
     }
     expect(sent[0]).toContain("mapValues(attrs_string)");
     expect(sent[0]).toContain("k != 'x.targets' AND lengthUTF8(v) > 512");
+    expect(sent[0]).toContain(
+      "JSONExtractString(payload_json, 'failure_signature')) > 160",
+    );
+    expect(sent[0]).not.toContain("toUInt64(0),");
   });
 
   test("pipeline queries Jev decisions/judgments/failures, sidecar judges, probe runs, host parity, and decorates loaders/daily_rows", async () => {

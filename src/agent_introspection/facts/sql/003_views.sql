@@ -2430,7 +2430,19 @@ SELECT
             )
         )
     )) AS forbidden_keys,
-    toUInt64(0) AS long_status,
+    toUInt64(countIf(
+        lengthUTF8(JSONExtractString(body, 'failure_signature')) > 160
+        OR lengthUTF8(JSONExtractString(body, 'error_signature')) > 160
+        OR lengthUTF8(JSONExtractString(body, 'status_message')) > 160
+        OR lengthUTF8(JSONExtractString(body, 'payload', 'failure_signature')) > 160
+        OR lengthUTF8(JSONExtractString(body, 'payload', 'error_signature')) > 160
+        OR lengthUTF8(JSONExtractString(body, 'payload', 'status_message')) > 160
+        OR arrayExists(
+            k -> k NOT IN ('targets', 'prompt_text')
+                AND lengthUTF8(JSONExtractString(body, 'attrs', k)) > 512,
+            JSONExtractKeys(body, 'attrs')
+        )
+    )) AS long_status,
     toUInt64(countIf(
         timestamp >= toUInt64(toUnixTimestamp(toDateTime('2026-10-13 00:00:00', 'UTC'))) * 1000000000
         AND match(body, '/(Users|home)/[A-Za-z0-9._-]+|/root([/[:space:];:,"]|$)')

@@ -600,29 +600,25 @@ SELECT
             arrayFilter(t -> trimBoth(t) != '', targets)
         )
         AND (
-            bucket_class = 'eval_sandbox'
-            OR startsWith(toString(project_bucket), 'eval:')
-            OR (
+            (
+                empty(arrayFilter(t -> trimBoth(t) != '', targets))
+                OR arrayAll(
+                    t -> match(t, '(?i)(?:^|[/\\\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\\\]|$)')
+                        OR match(t, '(?i)(?:^|[/\\\\])(?:test_[^/\\\\]+\\.[^/\\\\]+|[^/\\\\]+(?:_test|\\.test|\\.spec|_spec)\\.[^/\\\\]+|conftest\\.py|[^/\\\\]*(?:fixture|canary|mock)[^/\\\\]*)$')
+                        OR match(t, '(?:^|[/\\\\])[^/\\\\]*(?:Tests?|Spec)\\.[^/\\\\]+$'),
+                    arrayFilter(t -> trimBoth(t) != '', targets)
+                )
+            )
+            AND (
                 (
-                    empty(arrayFilter(t -> trimBoth(t) != '', targets))
-                    OR arrayAll(
-                        t -> match(t, '(?i)(?:^|[/\\\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\\\]|$)')
-                            OR match(t, '(?i)(?:^|[/\\\\])(?:test_[^/\\\\]+\\.[^/\\\\]+|[^/\\\\]+(?:_test|\\.test|\\.spec|_spec)\\.[^/\\\\]+|conftest\\.py|[^/\\\\]*(?:fixture|canary|mock)[^/\\\\]*)$')
-                            OR match(t, '(?:^|[/\\\\])[^/\\\\]*(?:Tests?|Spec)\\.[^/\\\\]+$'),
-                        arrayFilter(t -> trimBoth(t) != '', targets)
+                    segment_count <= 1
+                    AND (
+                        notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
+                        OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
+                        OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
                     )
                 )
-                AND (
-                    (
-                        segment_count <= 1
-                        AND (
-                            notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
-                            OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
-                            OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
-                        )
-                    )
-                    OR is_fixture_match = 1
-                )
+                OR is_fixture_match = 1
             )
         ),
         'test_fixture_warning',

@@ -926,24 +926,24 @@ def test_themes_30d_fetches_56d_rollups_filters_zero_task_buckets_and_applies_ca
         theme_ids=("TH-04",),
         days=30,
         bucket_class="code_generation",
-        include_unattributed=True,
+        include_unattributed=False,
     )
     # Only active-repo has root tasks in the 30-day window; 0-task buckets are excluded.
     assert list(out["packets"]) == ["active-repo"]
     assert out["bucket_count"] == 1
     assert out["filters"]["bucket_class"] == "code_generation"
-    assert out["filters"]["include_unattributed"] is True
+    assert out["filters"]["include_unattributed"] is False
 
     # Rollup SQL fetched 56 days so AE-19 classified active-repo instead of insufficient_history.
     rollup_sql = next(
         q for q in captured if "FROM introspection.daily_anchor_rollups AS r FINAL" in q
     )
     assert "INTERVAL 55 DAY" in rollup_sql
-    assert "r.bucket_class IN ('code_repo', 'config_tooling', 'unattributed')" in rollup_sql
+    assert "r.bucket_class IN ('code_repo', 'config_tooling')" in rollup_sql
     assert out["packets"]["active-repo"][0]["ae19_gate"]["trend_state"] == "improving_resolved"
 
     task_sql = next(q for q in captured if "FROM introspection.task_diagnostics_snapshot" in q)
-    assert "bucket_class IN ('code_repo', 'config_tooling', 'unattributed')" in task_sql
+    assert "bucket_class IN ('code_repo', 'config_tooling')" in task_sql
 
 
 def test_themes_active_days_as_of_bounds_sql_and_prevents_future_leakage() -> None:

@@ -4155,11 +4155,14 @@ def test_diagnose_filters_clean_interactive_scope_alignment() -> None:
     for kwargs in (
         {"bucket": "unattributed", "bucket_class": "code_generation"},
         {"bucket_class": "sandbox_automation"},
-        {"bucket_class": "code_generation", "include_unattributed": True},
         {"bucket_class": "code_generation", "include_all_classes": True},
     ):
         where = _rollup_where(_FilterSpec(days=14, **kwargs))
         assert "is_clean_interactive = 1" not in where
+    unattr_rollup = _rollup_where(
+        _FilterSpec(days=14, bucket_class="code_generation", include_unattributed=True)
+    )
+    assert "(is_clean_interactive = 1 OR bucket_class = 'unattributed')" in unattr_rollup
 
 
 def test_session_discloses_predates_and_straddles_snapshot_horizon() -> None:

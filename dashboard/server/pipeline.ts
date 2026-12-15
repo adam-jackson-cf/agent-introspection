@@ -591,6 +591,8 @@ const HOOK_LONG_STATUS_PRED =
 const HOOK_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(attrs_string['workdir'], ${HOME_PATH}) OR match(attrs_string['targets'], ${HOME_PATH}) OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
 
 const CANONICAL_FORBIDDEN_PRED = `hasAny(arrayConcat(JSONExtractKeys(payload_json), JSONExtractKeys(payload_json, 'payload'), JSONExtractKeys(payload_json, 'attrs')), ${HOOK_FORBIDDEN_KEYS})`;
+const CANONICAL_LONG_STATUS_PRED =
+  "lengthUTF8(JSONExtractString(payload_json, 'failure_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'error_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'status_message')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'payload', 'failure_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'payload', 'error_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'payload', 'status_message')) > 160 OR arrayExists(k -> k NOT IN ('targets', 'prompt_text') AND lengthUTF8(JSONExtractString(payload_json, 'attrs', k)) > 512, JSONExtractKeys(payload_json, 'attrs'))";
 const CANONICAL_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(workdir, ${HOME_PATH}) OR match(payload_json, ${HOME_PATH}))`;
 
 const sanitizationTables = (windowed: boolean): string => {
@@ -599,15 +601,11 @@ const sanitizationTables = (windowed: boolean): string => {
   const spansWhere = windowed
     ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND ${harnessPred}`
     : `WHERE ${harnessPred}`;
-  const logsWhere = windowed
-    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND ${harnessPred}`
-    : `WHERE ${harnessPred}`;
+  const logsWhere = spansWhere;
   const hooksWhere = windowed
     ? `WHERE occurred_at >= ${START} AND occurred_at < ${END_PARAM} AND ${hookHarnessPred}`
     : `WHERE ${hookHarnessPred}`;
-  const canonicalWhere = windowed
-    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND ${harnessPred}`
-    : `WHERE ${harnessPred}`;
+  const canonicalWhere = spansWhere;
   const rawSanitizationWhere = windowed
     ? `WHERE ts >= ${START} AND ts < ${END_PARAM}`
     : "";
@@ -631,7 +629,7 @@ FROM introspection.hook_events FINAL
 ${hooksWhere}
 UNION ALL
 SELECT 'canonical_events', count(), countIf(${CANONICAL_FORBIDDEN_PRED}),
-    toUInt64(0),
+    countIf(${CANONICAL_LONG_STATUS_PRED}),
     countIf(${CANONICAL_HOME_PATH_PRED})
 FROM introspection.canonical_events FINAL
 ${canonicalWhere}

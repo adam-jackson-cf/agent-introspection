@@ -372,15 +372,11 @@ def _default_theme_hygiene(
     bucket_class: str,
     include_unattributed: bool,
 ) -> str:
-    if hygiene:
+    if hygiene or bucket_class not in ("", "code_generation", "prose_generation"):
         return hygiene
-    if (
-        bucket != "unattributed"
-        and not include_unattributed
-        and bucket_class in ("", "code_generation", "prose_generation")
-    ):
-        return "clean_interactive"
-    return ""
+    if bucket == "unattributed" or include_unattributed:
+        return "structural_clean"
+    return "clean_interactive"
 
 
 def theme_packets(  # ruff: ignore[too-many-parameters, too-many-locals]

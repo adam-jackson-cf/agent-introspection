@@ -9,6 +9,7 @@ from agent_introspection.diagnosis import _sql, theme_queries, theme_rollups, tr
 from agent_introspection.diagnosis.drift import _multivariate_drift_scan, drift as drift
 from agent_introspection.diagnosis.filters import (
     _bucket_class_clauses,
+    _default_hygiene,
     _DriftSpec,
     _FilterSpec,
     _pct,
@@ -625,15 +626,11 @@ def _summary_safety_daily(
     *,
     window_mode: str,
 ) -> tuple[list[dict[str, Any]], bool, list[dict[str, str]]]:
-    hygiene = (
-        "clean_interactive"
-        if (
-            spec.bucket != "unattributed"
-            and not spec.include_all_classes
-            and not spec.include_unattributed
-            and spec.bucket_class in (None, "", "code_generation", "prose_generation")
-        )
-        else ""
+    hygiene = _default_hygiene(
+        bucket=spec.bucket,
+        bucket_class=spec.bucket_class,
+        include_unattributed=spec.include_unattributed,
+        include_all_classes=spec.include_all_classes,
     )
     tspec = theme_queries._ThemeFilterSpec(
         days=max(spec.days, _TREND_LOOKBACK_DAYS),

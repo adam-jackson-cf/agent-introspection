@@ -518,10 +518,9 @@ def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise
     ]
     assert len(sql_patterns) == 7
     assert "segment_count <= 1" in tier_expr
-    assert (
-        "segment_count <= 1\n                        AND (\n                            notEmpty("
-        in tier_expr
-    )
+    assert "segment_count <= 1 AND ( notEmpty(" in " ".join(tier_expr.split())
+    assert "bucket_class = 'eval_sandbox'" not in tier_expr
+    assert "startsWith(toString(project_bucket), 'eval:')" not in tier_expr
     assert "OR is_fixture_match = 1" in tier_expr
     assert "x.exposure_fixture_kinds" in safety_stmt
     assert "kinds_count = 1" in safety_stmt
@@ -544,7 +543,7 @@ def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise
         bucket: tuple[str, str] = ("code_repo", "acme-app"),
     ) -> str:
         command_head, command_sub = command
-        bucket_class, project_bucket = bucket
+        _bucket_class, _project_bucket = bucket
         non_empty = [t for t in targets if t.strip()]
         has_sensitive = any(
             (env_re.search(t) and not env_example_re.search(t))
@@ -554,8 +553,6 @@ def test_safety_events_exposure_tier_mixed_and_sensitive_targets_stay_compromise
         )
         if has_sensitive:
             return "compromise"
-        if bucket_class == "eval_sandbox" or project_bucket.startswith("eval:"):
-            return "test_fixture_warning"
         all_fixture = all(
             fixture_dir_re.search(t) or fixture_file_re.search(t) or fixture_camel_re.search(t)
             for t in non_empty

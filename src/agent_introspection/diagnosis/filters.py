@@ -58,11 +58,51 @@ def _pct(numerator: float, denominator: float) -> float | None:
     return round(100.0 * numerator / denominator, 2)
 
 
+def _default_hygiene(
+    *,
+    bucket: str = "",
+    bucket_class: str = "",
+    include_unattributed: bool = False,
+    include_all_classes: bool = False,
+    hygiene: str = "",
+) -> str:
+    if hygiene:
+        return hygiene
+    if include_all_classes or bucket_class not in (None, "", "code_generation", "prose_generation"):
+        return ""
+    if bucket == "unattributed" or include_unattributed:
+        return "structural_clean"
+    return "clean_interactive"
+
+
+def _hygiene_filter_clause(
+    spec: _FilterSpec,
+    *,
+    alias: str,
+    allow_structural_clean_fallback: bool,
+) -> str | None:
+    if spec.include_all_classes or spec.bucket_class not in (
+        None,
+        "",
+        "code_generation",
+        "prose_generation",
+    ):
+        return None
+    if spec.bucket != "unattributed" and not spec.include_unattributed:
+        return f"{alias}is_clean_interactive = 1"
+    if allow_structural_clean_fallback:
+        return f"{alias}is_structural_clean = 1"
+    if spec.include_unattributed and spec.bucket != "unattributed":
+        return f"({alias}is_clean_interactive = 1 OR {alias}bucket_class = 'unattributed')"
+    return None
+
+
 def _bucket_class_clauses(
     spec: _FilterSpec,
     *,
     alias: str = "",
     require_clean_interactive: bool = False,
+    allow_structural_clean_fallback: bool = False,
 ) -> list[str]:
     clauses: list[str] = []
     if spec.bucket:
@@ -76,14 +116,14 @@ def _bucket_class_clauses(
         elif expanded:
             vals = ", ".join(facts.sql_string(cls) for cls in expanded)
             clauses.append(f"{alias}bucket_class IN ({vals})")
-    if (
-        require_clean_interactive
-        and spec.bucket != "unattributed"
-        and not spec.include_all_classes
-        and not spec.include_unattributed
-        and spec.bucket_class in (None, "", "code_generation", "prose_generation")
+    if require_clean_interactive and (
+        hygiene_clause := _hygiene_filter_clause(
+            spec,
+            alias=alias,
+            allow_structural_clean_fallback=allow_structural_clean_fallback,
+        )
     ):
-        clauses.append(f"{alias}is_clean_interactive = 1")
+        clauses.append(hygiene_clause)
     if not spec.bucket and not spec.bucket_class and not spec.include_all_classes:
         if spec.include_unattributed:
             excluded = ", ".join(
@@ -129,7 +169,14 @@ def _task_where(
     ]
     if structural_clean:
         clauses.append(f"{alias}is_structural_clean = 1")
-    clauses.extend(_bucket_class_clauses(spec, alias=alias, require_clean_interactive=True))
+    clauses.extend(
+        _bucket_class_clauses(
+            spec,
+            alias=alias,
+            require_clean_interactive=True,
+            allow_structural_clean_fallback=not structural_clean,
+        )
+    )
     if spec.model:
         clauses.append(f"{alias}model = {facts.sql_string(spec.model)}")
     return " AND ".join(clauses)
