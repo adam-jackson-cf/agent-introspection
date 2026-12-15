@@ -3,7 +3,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -38,7 +37,6 @@ import {
   buildRankedSearchResults,
   buildSupportBySignal,
   computeSummaryMetrics,
-  conceptAnchorId,
   CORE_CONCEPTS,
   countSignalAlignments,
   displayHarnessName,
@@ -48,7 +46,6 @@ import {
   humanizeRouteName,
   humanizeUnit,
   presentAlignmentKeys,
-  readGlossaryUrlState,
   summarizeExclusionReason,
   summarizeFormula,
   syncGlossaryUrlState,
@@ -59,10 +56,17 @@ import {
   type SearchMatchItem,
   type SummaryMetrics,
 } from "./catalog";
+import {
+  findSignalPage,
+  readResolvedGlossaryUrlState,
+  signalRowClassName,
+  SIGNALS_PAGE_SIZE,
+  useConceptHashDeepLink,
+  useSignalDeepLink,
+  type SignalDeepLink,
+} from "./deep-link";
 import { SignalLineageSection } from "./lineage";
 import "./styles.css";
-
-const SIGNALS_PAGE_SIZE = 20;
 
 type SortState = { key: string; descending: boolean } | null;
 
@@ -1002,6 +1006,7 @@ function SignalsTablePanel({
   alignmentFilter,
   viewFilter,
   selectedSignal,
+  deepLink,
   metrics,
   onAlignmentChange,
   onSelectLineage,
@@ -1012,14 +1017,24 @@ function SignalsTablePanel({
   alignmentFilter: string;
   viewFilter: string;
   selectedSignal: string | null;
+  deepLink: SignalDeepLink | null;
   metrics: SummaryMetrics;
   onAlignmentChange: (val: string) => void;
   onSelectLineage: (signalKey: string) => void;
   onClearFilters: () => void;
 }) {
   const [sort, setSort] = useState<SortState>(null);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() =>
+    deepLink ? new Set([deepLink.signal]) : new Set(),
+  );
+  const [page, setPage] = useState(
+    () =>
+      findSignalPage(
+        sortSignalsList(signals, supportBySignal, null),
+        deepLink?.signal ?? null,
+        SIGNALS_PAGE_SIZE,
+      ) ?? 0,
+  );
 
   const sorted = useMemo(
     () => sortSignalsList(signals, supportBySignal, sort),
@@ -1029,6 +1044,15 @@ function SignalsTablePanel({
   const safePage = Math.min(page, totalPages - 1);
   const startIdx = safePage * SIGNALS_PAGE_SIZE;
   const pageRows = sorted.slice(startIdx, startIdx + SIGNALS_PAGE_SIZE);
+
+  useSignalDeepLink({
+    sorted,
+    pageRows,
+    pageSize: SIGNALS_PAGE_SIZE,
+    deepLink,
+    setPage,
+    setExpanded,
+  });
 
   const keyAlignments = useMemo(
     () => presentAlignmentKeys(pageRows, supportBySignal),
@@ -1217,9 +1241,7 @@ function SignalsTablePanel({
                         return (
                           <Fragment key={def.signal}>
                             <tr
-                              className={
-                                isOpen ? "gl-row is-expanded" : "gl-row"
-                              }
+                              className={signalRowClassName(isOpen, isSelected)}
                             >
                               <td>
                                 <span id={def.signal} className="gl-term-cell">
@@ -2085,7 +2107,7 @@ function SearchResultsPanel({
                       return (
                         <Fragment key={item.id}>
                           <tr
-                            className={isOpen ? "gl-row is-expanded" : "gl-row"}
+                            className={signalRowClassName(isOpen, isSelected)}
                           >
                             <td>
                               <span className="gl-term-cell">
@@ -2197,55 +2219,6 @@ function SearchResultsPanel({
   );
 }
 
-function useConceptHashDeepLink(opts: {
-  activeTab: GlossaryTab;
-  setActiveTab: (tab: GlossaryTab) => void;
-  setSearch: (q: string) => void;
-  setViewFilter: (view: string) => void;
-  renderVersion: number;
-}) {
-  const { activeTab, setActiveTab, setSearch, setViewFilter, renderVersion } =
-    opts;
-  const [hashAnchor, setHashAnchor] = useState<string | null>(() =>
-    typeof window === "undefined"
-      ? null
-      : conceptAnchorId(window.location.hash),
-  );
-  const scrolledRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onHashChange = () => {
-      const target = conceptAnchorId(window.location.hash);
-      scrolledRef.current = null;
-      setHashAnchor(target);
-      if (target) {
-        setActiveTab("concepts");
-        setSearch("");
-        setViewFilter("");
-      }
-    };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-  }, [setActiveTab, setSearch, setViewFilter]);
-
-  useEffect(() => {
-    if (typeof document === "undefined" || !hashAnchor) return;
-    if (activeTab !== "concepts") {
-      setActiveTab("concepts");
-      return;
-    }
-    if (scrolledRef.current === hashAnchor) return;
-    const frame = window.requestAnimationFrame(() => {
-      const el = document.getElementById(hashAnchor);
-      if (!el) return;
-      scrolledRef.current = hashAnchor;
-      el.scrollIntoView({ behavior: "auto", block: "start" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeTab, hashAnchor, renderVersion, setActiveTab]);
-}
-
 export function Glossary({
   registry,
   initialTab,
@@ -2253,7 +2226,10 @@ export function Glossary({
   registry: Registry;
   initialTab?: GlossaryTab;
 }) {
-  const init = useMemo(() => readGlossaryUrlState(initialTab), [initialTab]);
+  const init = useMemo(
+    () => readResolvedGlossaryUrlState(initialTab),
+    [initialTab],
+  );
   const [activeTab, setActiveTab] = useState<GlossaryTab>(init.tab);
   const [search, setSearch] = useState<string>(init.q);
   const [viewFilter, setViewFilter] = useState<string>(init.view);
@@ -2262,6 +2238,9 @@ export function Glossary({
   );
   const [selectedSignal, setSelectedSignal] = useState<string | null>(
     init.signal,
+  );
+  const [deepLink, setDeepLink] = useState<SignalDeepLink | null>(() =>
+    init.signal ? { signal: init.signal, nonce: 1 } : null,
   );
   const [selectedHarness, setSelectedHarness] = useState<string>("");
 
@@ -2275,12 +2254,17 @@ export function Glossary({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
-      const next = readGlossaryUrlState(initialTab);
+      const next = readResolvedGlossaryUrlState(initialTab);
       setActiveTab(next.tab);
       setSearch(next.q);
       setViewFilter(next.view);
       setAlignmentFilter(next.alignment);
       setSelectedSignal(next.signal);
+      setDeepLink((cur) =>
+        next.signal
+          ? { signal: next.signal, nonce: (cur?.nonce ?? 0) + 1 }
+          : null,
+      );
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -2361,6 +2345,7 @@ export function Glossary({
   );
 
   const handleSelectLineage = (signalKey: string) => {
+    setDeepLink(null);
     if (selectedSignal === signalKey) {
       setSelectedSignal(null);
       return;
@@ -2464,6 +2449,7 @@ export function Glossary({
           alignmentFilter={alignmentFilter}
           viewFilter={viewFilter}
           selectedSignal={selectedSignal}
+          deepLink={deepLink}
           metrics={metrics}
           onAlignmentChange={setAlignmentFilter}
           onSelectLineage={handleSelectLineage}

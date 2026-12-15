@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { Row, ViewId } from "../../contracts";
 import {
   HarnessName,
@@ -44,24 +44,17 @@ export function readInitialLookupQuery(
   search?: string,
 ): string {
   if (override !== undefined) return override;
-  const rawSearch =
-    search !== undefined
-      ? search
-      : typeof window !== "undefined"
-        ? window.location.search
-        : "";
-  return (new URLSearchParams(rawSearch).get("q") ?? "").trim();
+  const raw =
+    search ?? (typeof window === "undefined" ? "" : window.location.search);
+  return (new URLSearchParams(raw).get("q") ?? "").trim();
 }
 
 function syncLookupQueryUrl(query: string) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   const trimmed = query.trim();
-  if (trimmed === "") {
-    url.searchParams.delete("q");
-  } else {
-    url.searchParams.set("q", trimmed);
-  }
+  if (trimmed) url.searchParams.set("q", trimmed);
+  else url.searchParams.delete("q");
   window.history.replaceState(null, "", url.pathname + url.search + url.hash);
 }
 
@@ -1329,6 +1322,12 @@ export function ToolsLookupSection({
   const [query, setQuery] = useState(() =>
     readInitialLookupQuery(initialQuery),
   );
+  useEffect(() => {
+    if (typeof window === "undefined" || initialQuery !== undefined) return;
+    const onPopState = () => setQuery(readInitialLookupQuery());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [initialQuery]);
   const [hostFilter, setHostFilter] = useState("");
   const [loopScope, setLoopScope] = useState<LoopScope>(initialLoopScope);
   const [showAll, setShowAll] = useState(false);

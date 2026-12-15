@@ -188,14 +188,32 @@ export function buildSignaturesHref(
   filters: Filters,
   toolQuery: string,
 ): string {
-  const base = viewHref("tools", filters);
-  const [path = "", existing = ""] = base.split("?", 2);
+  const [noHash = "", hash = ""] = viewHref("tools", filters).split("#", 2);
+  const [path = "", existing = ""] = noHash.split("?", 2);
   const params = new URLSearchParams(existing);
   params.set("tab", "lookup");
   const trimmed = toolQuery.trim();
   if (trimmed) params.set("q", trimmed);
+  else params.delete("q");
   const qs = params.toString();
-  return qs ? `${path}?${qs}` : path;
+  return `${qs ? `${path}?${qs}` : path}${hash ? `#${hash}` : ""}`;
+}
+
+export function openLookupRoute(
+  href: string,
+  filters: Filters,
+  navigate: (url: string, next: Filters, replace?: boolean) => void,
+): void {
+  navigate(href, filters);
+  if (typeof window === "undefined") return;
+  const Pop = typeof PopStateEvent === "function" ? PopStateEvent : Event;
+  window.dispatchEvent(new Pop("popstate"));
+  if (typeof document === "undefined" || !window.requestAnimationFrame) return;
+  window.requestAnimationFrame(() => {
+    const btn = document.getElementById("tools-tab-lookup");
+    if (btn?.isConnected && btn.getAttribute("aria-selected") !== "true")
+      btn.click();
+  });
 }
 
 function ViewSignaturesLink({ item }: { item: RankedToolItem }) {
@@ -212,10 +230,7 @@ function ViewSignaturesLink({ item }: { item: RankedToolItem }) {
         onClick={(event) => {
           if (!isPlainClick(event)) return;
           event.preventDefault();
-          navigate(href, filters);
-          if (typeof document !== "undefined") {
-            document.getElementById("tools-tab-lookup")?.click();
-          }
+          openLookupRoute(href, filters, navigate);
         }}
       >
         View signatures →
@@ -224,46 +239,30 @@ function ViewSignaturesLink({ item }: { item: RankedToolItem }) {
   );
 }
 
-function ToolRowDrawer({
-  item,
-  isMcp,
-}: {
-  item: RankedToolItem;
-  isMcp: boolean;
-}) {
+function ToolRowDrawer(props: { item: RankedToolItem; isMcp: boolean }) {
+  const { item, isMcp } = props;
+  const nameLabel = isMcp ? "Server identifier" : "Raw tool name";
+  const rows: [string, string, string?][] = [
+    [nameLabel, item.rawName || "—", item.rawName],
+    ["Affected tasks", `${fmtCount(item.failedTasks)} tasks`],
+    ["Outcome coverage", outcomeCoverageText(item)],
+  ];
+  if (isMcp) {
+    if (item.distinctTools !== null)
+      rows.push(["Distinct tools", fmtCount(item.distinctTools)]);
+    if (item.topToolLabel) rows.push(["Top failing tool", item.topToolLabel]);
+    if (item.toolBreakdown)
+      rows.push(["Per-tool breakdown", item.toolBreakdown, item.toolBreakdown]);
+  }
   return (
     <div className="tools-drawer">
       <dl className="tools-drawer-dl">
-        <div className="tools-drawer-item">
-          <dt>{isMcp ? "Server identifier" : "Raw tool name"}</dt>
-          <dd title={item.rawName}>{item.rawName || "—"}</dd>
-        </div>
-        <div className="tools-drawer-item">
-          <dt>Affected tasks</dt>
-          <dd>{fmtCount(item.failedTasks)} tasks</dd>
-        </div>
-        <div className="tools-drawer-item">
-          <dt>Outcome coverage</dt>
-          <dd>{outcomeCoverageText(item)}</dd>
-        </div>
-        {isMcp && item.distinctTools !== null && (
-          <div className="tools-drawer-item">
-            <dt>Distinct tools</dt>
-            <dd>{fmtCount(item.distinctTools)}</dd>
+        {rows.map(([dt, dd, title]) => (
+          <div key={dt} className="tools-drawer-item">
+            <dt>{dt}</dt>
+            <dd title={title}>{dd}</dd>
           </div>
-        )}
-        {isMcp && item.topToolLabel && (
-          <div className="tools-drawer-item">
-            <dt>Top failing tool</dt>
-            <dd>{item.topToolLabel}</dd>
-          </div>
-        )}
-        {isMcp && item.toolBreakdown && (
-          <div className="tools-drawer-item">
-            <dt>Per-tool breakdown</dt>
-            <dd title={item.toolBreakdown}>{item.toolBreakdown}</dd>
-          </div>
-        )}
+        ))}
       </dl>
       <ViewSignaturesLink item={item} />
     </div>

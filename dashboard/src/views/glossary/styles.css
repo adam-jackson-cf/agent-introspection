@@ -321,6 +321,15 @@
   border-bottom-color: transparent;
 }
 
+.gl-row.is-selected,
+.gl-row.is-selected:hover {
+  background: var(--color-selection);
+}
+
+.gl-row.is-selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
 .gl-row td {
   padding: 10px 10px;
   color: var(--color-text-2);
