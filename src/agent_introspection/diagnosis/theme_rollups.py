@@ -593,64 +593,52 @@ _POCKET_MIN_DEN = 10
 
 
 def _th07_portfolio_pair(d: Mapping[str, float]) -> tuple[float, float, int]:
-    if d["v2_followup_labelled_tasks"] > 0.0:
-        den = d["v2_followup_labelled_tasks"]
-        return (d["v2_assistant_correction_next_tasks"], den, round(den))
-    den = d["corrected_next_den"]
-    return (d["assistant_correction_next_tasks"], den, round(den))
+    if (den := d.get("v2_followup_labelled_tasks", 0.0)) > 0.0:
+        return (d.get("v2_assistant_correction_next_tasks", 0.0), den, round(den))
+    den = d.get("corrected_next_den", 0.0)
+    return (d.get("assistant_correction_next_tasks", 0.0), den, round(den))
 
 
 def _th09_portfolio_pair(d: Mapping[str, float]) -> tuple[float, float, int]:
-    tot_tok = d["input_tokens"] + d["output_tokens"]
-    tasks_n = round(d["tasks"])
+    tot_tok = d.get("input_tokens", 0.0) + d.get("output_tokens", 0.0)
+    tasks_n = round(d.get("tasks", 0.0))
     if tot_tok > 0.0:
-        return (d["errored_tokens"], tot_tok, tasks_n)
-    return (d["errored_cost_usd"], d["cost_usd"], tasks_n)
+        return (d.get("errored_tokens", 0.0), tot_tok, tasks_n)
+    return (d.get("errored_cost_usd", 0.0), d.get("cost_usd", 0.0), tasks_n)
 
 
 def _portfolio_theme_pair(d: Mapping[str, float], theme_id: str) -> tuple[float, float, int]:
-    tasks_n = round(d["tasks"])
+    g = d.get
+    tasks = g("tasks", 0.0)
+    tasks_n = round(tasks)
+    corr_den = g("corrected_next_den", 0.0)
+    del_tasks = g("delegated_tasks", 0.0)
+    corr_tasks = g("corrected_next_tasks", 0.0)
+    if theme_id == "TH-13":
+        if "_th13_den" in d:
+            return (g("_th13_num", 0.0), g("_th13_den", 0.0), tasks_n)
+        th13_num = (
+            g("th13_affected_calls", 0.0)
+            if g("_unified_th13", 0.0) > 0.0
+            else (
+                g("policy_blocked_calls", 0.0)
+                + g("gate_bypasses", 0.0)
+                + g("compromise_affected_calls", 0.0)
+            )
+        )
+        return (th13_num, max(g("tool_calls", 0.0), th13_num), tasks_n)
     pairs: dict[str, tuple[float, float, int]] = {
-        "TH-01": (d["abandoned_red_verify_tasks"], d["tasks"], tasks_n),
-        "TH-02": (
-            d["ignored_instruction_tasks"],
-            d["corrected_next_den"],
-            round(d["corrected_next_den"]),
-        ),
-        "TH-03": (d["failed_tool_calls"], d["explicit_outcome_calls"], tasks_n),
-        "TH-04": (d["errored_tasks"], d["tasks"], tasks_n),
-        "TH-05": (d["cache_cliff_tasks"], d["tasks"], tasks_n),
-        "TH-06": (
-            d["delegated_errored_tasks"],
-            d["delegated_tasks"],
-            round(d["delegated_tasks"]),
-        ),
+        "TH-01": (g("abandoned_red_verify_tasks", 0.0), tasks, tasks_n),
+        "TH-02": (g("ignored_instruction_tasks", 0.0), corr_den, round(corr_den)),
+        "TH-03": (g("failed_tool_calls", 0.0), g("explicit_outcome_calls", 0.0), tasks_n),
+        "TH-04": (g("errored_tasks", 0.0), tasks, tasks_n),
+        "TH-05": (g("cache_cliff_tasks", 0.0), tasks, tasks_n),
+        "TH-06": (g("delegated_errored_tasks", 0.0), del_tasks, round(del_tasks)),
         "TH-07": _th07_portfolio_pair(d),
         "TH-09": _th09_portfolio_pair(d),
-        "TH-10": (d["gate_bypass_tasks"], d["tasks"], tasks_n),
-        "TH-11": (d["env_failure_tasks"], d["tasks"], tasks_n),
-        "TH-12": (
-            d["unclassified_correction_tasks"],
-            d["corrected_next_tasks"],
-            round(d["corrected_next_tasks"]),
-        ),
-        "TH-13": (
-            (d.get("_th13_num", 0.0), d["_th13_den"], tasks_n)
-            if "_th13_den" in d
-            else (
-                th13_num := (
-                    d.get("th13_affected_calls", 0.0)
-                    if d.get("_unified_th13", 0.0) > 0.0
-                    else (
-                        d["policy_blocked_calls"]
-                        + d["gate_bypasses"]
-                        + d.get("compromise_affected_calls", 0.0)
-                    )
-                ),
-                max(d["tool_calls"], th13_num),
-                tasks_n,
-            )
-        ),
+        "TH-10": (g("gate_bypass_tasks", 0.0), tasks, tasks_n),
+        "TH-11": (g("env_failure_tasks", 0.0), tasks, tasks_n),
+        "TH-12": (g("unclassified_correction_tasks", 0.0), corr_tasks, round(corr_tasks)),
     }
     return pairs[theme_id]
 
@@ -736,13 +724,13 @@ def _merge_bucket_days(
             day_vals["_unified_th13"] = 1.0
     if safety_rows:
         _merge_safety_daily_into_by_day(by_day, safety_rows)
-    merged: dict[str, float] = defaultdict(float)
+    merged = _empty_rollup_acc()
     th13_num_total = 0.0
     th13_den_total = 0.0
     for day_vals in by_day.values():
         for key, val in day_vals.items():
             if key != "_unified_th13":
-                merged[key] += val
+                merged[key] = merged.get(key, 0.0) + val
         day_num, day_den, _ = _portfolio_theme_pair(day_vals, "TH-13")
         th13_num_total += day_num
         th13_den_total += day_den
@@ -750,7 +738,7 @@ def _merge_bucket_days(
         merged["_unified_th13"] = 1.0
     merged["_th13_num"] = th13_num_total
     merged["_th13_den"] = th13_den_total
-    return dict(merged)
+    return merged
 
 
 def _aggregate_rollups_by_bucket(
