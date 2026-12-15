@@ -24,6 +24,7 @@ import {
   readInitialFromView,
   splitTargetsList,
 } from "./model";
+import { syncTrajectoryWindow } from "./trajectory-window";
 
 const FILTERS: Filters = {
   start: "2026-11-25T00:00:00Z",
@@ -796,5 +797,42 @@ describe("Session view Lab Notebook UX", () => {
     expect(signalsHtml).toContain("ses-fl-started");
     expect(signalsHtml).toContain("ses-fl-started-cell");
     expect(signalsHtml).toContain('title="2026-11-30 10:30:00 UTC"');
+  });
+
+  test("syncTrajectoryWindow keeps explicit paging while selection is unchanged and reveals newly selected turns", () => {
+    const paged = syncTrajectoryWindow(
+      { start: 80, lastTotal: 160, lastSelected: 4 },
+      160,
+      4,
+    );
+    expect(paged.start).toBe(80);
+
+    const jumped = syncTrajectoryWindow(
+      { start: 0, lastTotal: 160, lastSelected: 4 },
+      160,
+      95,
+    );
+    expect(jumped.start).toBe(80);
+
+    const initialReveal = syncTrajectoryWindow(
+      { start: 0, lastTotal: -1, lastSelected: null },
+      200,
+      170,
+    );
+    expect(initialReveal.start).toBe(120);
+
+    const shrunk = syncTrajectoryWindow(
+      { start: 120, lastTotal: 200, lastSelected: null },
+      110,
+      null,
+    );
+    expect(shrunk.start).toBe(30);
+
+    const small = syncTrajectoryWindow(
+      { start: 80, lastTotal: 160, lastSelected: 4 },
+      40,
+      4,
+    );
+    expect(small.start).toBe(0);
   });
 });

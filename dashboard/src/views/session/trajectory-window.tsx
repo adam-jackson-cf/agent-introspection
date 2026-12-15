@@ -1,24 +1,90 @@
+import { useState } from "react";
+
 export const TRAJECTORY_WINDOW_SIZE = 80;
 
-export function resolveWindowStart(
+export type TrajectoryWindowState = {
+  start: number;
+  lastTotal: number;
+  lastSelected: number | null;
+};
+
+export function clampWindowStart(
   totalTurns: number,
   requestedStart: number,
-  selectedTurn: number | null,
 ): number {
   if (totalTurns <= TRAJECTORY_WINDOW_SIZE) return 0;
   const maxStart = Math.max(0, totalTurns - TRAJECTORY_WINDOW_SIZE);
-  if (
-    selectedTurn !== null &&
-    (selectedTurn < requestedStart ||
-      selectedTurn >= requestedStart + TRAJECTORY_WINDOW_SIZE)
-  ) {
-    return Math.min(
-      maxStart,
-      Math.floor(selectedTurn / TRAJECTORY_WINDOW_SIZE) *
-        TRAJECTORY_WINDOW_SIZE,
-    );
-  }
   return Math.max(0, Math.min(maxStart, requestedStart));
+}
+
+function windowStartForTurn(totalTurns: number, turnIdx: number): number {
+  const pageStart =
+    Math.floor(Math.max(0, turnIdx) / TRAJECTORY_WINDOW_SIZE) *
+    TRAJECTORY_WINDOW_SIZE;
+  return clampWindowStart(totalTurns, pageStart);
+}
+
+export function syncTrajectoryWindow(
+  state: TrajectoryWindowState,
+  totalTurns: number,
+  selectedTurn: number | null,
+): TrajectoryWindowState {
+  const clamped = clampWindowStart(totalTurns, state.start);
+  const changed =
+    selectedTurn !== state.lastSelected || totalTurns !== state.lastTotal;
+  const outsideWindow =
+    selectedTurn !== null &&
+    (selectedTurn < clamped ||
+      selectedTurn >= clamped + TRAJECTORY_WINDOW_SIZE);
+  const nextStart =
+    changed && outsideWindow
+      ? windowStartForTurn(totalTurns, selectedTurn)
+      : clamped;
+  return {
+    start: nextStart,
+    lastTotal: totalTurns,
+    lastSelected: selectedTurn,
+  };
+}
+
+export function useTrajectoryWindow(
+  totalTurns: number,
+  selectedTurn: number | null,
+) {
+  const [state, setState] = useState<TrajectoryWindowState>(() =>
+    syncTrajectoryWindow(
+      { start: 0, lastTotal: -1, lastSelected: null },
+      totalTurns,
+      selectedTurn,
+    ),
+  );
+  const synced = syncTrajectoryWindow(state, totalTurns, selectedTurn);
+  if (
+    synced.start !== state.start ||
+    synced.lastTotal !== state.lastTotal ||
+    synced.lastSelected !== state.lastSelected
+  ) {
+    setState(synced);
+  }
+  const onPrev = () =>
+    setState({
+      start: clampWindowStart(
+        totalTurns,
+        synced.start - TRAJECTORY_WINDOW_SIZE,
+      ),
+      lastTotal: totalTurns,
+      lastSelected: selectedTurn,
+    });
+  const onNext = () =>
+    setState({
+      start: clampWindowStart(
+        totalTurns,
+        synced.start + TRAJECTORY_WINDOW_SIZE,
+      ),
+      lastTotal: totalTurns,
+      lastSelected: selectedTurn,
+    });
+  return { start: synced.start, onPrev, onNext };
 }
 
 export function TrajectoryWindowBar({

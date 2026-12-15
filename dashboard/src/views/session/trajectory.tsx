@@ -2,9 +2,9 @@ import { Fragment, useMemo, useState } from "react";
 import type { Row } from "../../contracts";
 import { HoverTip, Panel, Section, ViewLink } from "../../components";
 import {
-  resolveWindowStart,
   TRAJECTORY_WINDOW_SIZE,
   TrajectoryWindowBar,
+  useTrajectoryWindow,
 } from "./trajectory-window";
 import {
   bucketClassLabel,
@@ -578,8 +578,10 @@ function TrajectorySvgChart({
   const railY = 164;
 
   const values = turns.map((t) => metricValueOf(t, metric));
-  const [windowStart, setWindowStart] = useState(0);
-  const start = resolveWindowStart(turns.length, windowStart, selectedTurn);
+  const { start, onPrev, onNext } = useTrajectoryWindow(
+    turns.length,
+    selectedTurn,
+  );
   const visibleTurns = turns.slice(start, start + TRAJECTORY_WINDOW_SIZE);
   const visibleValues = visibleTurns.map((t) => metricValueOf(t, metric));
   const ceil =
@@ -609,10 +611,8 @@ function TrajectorySvgChart({
         end={start + visibleTurns.length}
         total={turns.length}
         turnName={turnName}
-        onPrev={() =>
-          setWindowStart(Math.max(0, start - TRAJECTORY_WINDOW_SIZE))
-        }
-        onNext={() => setWindowStart(start + TRAJECTORY_WINDOW_SIZE)}
+        onPrev={onPrev}
+        onNext={onNext}
       />
       <svg
         className="ses-chart-svg"
