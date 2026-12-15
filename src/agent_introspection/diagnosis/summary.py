@@ -5,7 +5,13 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from agent_introspection.diagnosis import _sql, theme_queries, theme_rollups, trends
+from agent_introspection.diagnosis import (
+    _sql,
+    attribution_guard,
+    theme_queries,
+    theme_rollups,
+    trends,
+)
 from agent_introspection.diagnosis.drift import _multivariate_drift_scan, drift as drift
 from agent_introspection.diagnosis.filters import (
     _bucket_class_clauses,
@@ -569,30 +575,17 @@ FORMAT JSONEachRow
 """,
         )
         if driver_rows and "cliff_tokens" in driver_rows[0]:
-            r0 = driver_rows[0]
-            tot = _sql.as_int(r0.get("total_tokens"))
-            drivers = {
-                "tasks": _sql.as_int(r0.get("tasks")),
-                "total_tokens": tot,
-                "cliff_tokens": _sql.as_int(r0.get("cliff_tokens")),
-                "cliff_share_pct": _pct(_sql.as_int(r0.get("cliff_tokens")), tot),
-                "compaction_tokens": _sql.as_int(r0.get("compaction_tokens")),
-                "compaction_share_pct": _pct(_sql.as_int(r0.get("compaction_tokens")), tot),
-                "correction_tokens": _sql.as_int(r0.get("correction_tokens")),
-                "correction_share_pct": _pct(_sql.as_int(r0.get("correction_tokens")), tot),
-                "errored_tokens": _sql.as_int(r0.get("errored_tokens")),
-                "errored_share_pct": _pct(_sql.as_int(r0.get("errored_tokens")), tot),
-                "recovery_tokens": _sql.as_int(r0.get("recovery_tokens")),
-                "recovery_share_pct": _pct(_sql.as_int(r0.get("recovery_tokens")), tot),
-                "subagent_tokens": _sql.as_int(r0.get("subagent_tokens")),
-                "subagent_share_pct": _pct(_sql.as_int(r0.get("subagent_tokens")), tot),
-                "verification_tokens": _sql.as_int(r0.get("verification_tokens")),
-                "verification_share_pct": _pct(_sql.as_int(r0.get("verification_tokens")), tot),
-            }
+            r0, tot = driver_rows[0], _sql.as_int(driver_rows[0].get("total_tokens"))
+            drivers = {"tasks": _sql.as_int(r0.get("tasks")), "total_tokens": tot}
+            for k in (
+                *("cliff", "compaction", "correction", "errored"),
+                *("recovery", "subagent", "verification"),
+            ):
+                val = _sql.as_int(r0.get(f"{k}_tokens"))
+                drivers[f"{k}_tokens"], drivers[f"{k}_share_pct"] = val, _pct(val, tot)
         wt_rows = _sql.query_rows(
             run,
-            f"""
-SELECT
+            f"""SELECT
     if(d.task_type != '', toString(d.task_type), 'unlabelled') AS task_type,
     count() AS tasks,
     toUInt64(sum(d.input_tokens + d.output_tokens)) AS total_tokens
@@ -600,9 +593,7 @@ FROM {spec.database}.task_diagnostics_snapshot AS d
 WHERE {where}
 GROUP BY task_type
 ORDER BY total_tokens DESC, task_type ASC
-LIMIT 20
-FORMAT JSONEachRow
-""",
+LIMIT 20 FORMAT JSONEachRow""",
         )
         valid_wt = [r for r in wt_rows if "task_type" in r]
         wt_total = sum(_sql.as_int(r.get("total_tokens")) for r in valid_wt)
@@ -621,10 +612,7 @@ FORMAT JSONEachRow
 
 
 def _summary_safety_daily(
-    run: facts.SqlRunner,
-    spec: _FilterSpec,
-    *,
-    window_mode: str,
+    run: facts.SqlRunner, spec: _FilterSpec, *, window_mode: str
 ) -> tuple[list[dict[str, Any]], bool, list[dict[str, str]]]:
     hygiene = _default_hygiene(
         bucket=spec.bucket,
@@ -648,18 +636,13 @@ def _summary_safety_daily(
         unbounded_lookback=(window_mode == "active_days"),
     )
     available = not any(c.get("code") == "safety_daily_unavailable" for c in caveats)
-    rows = [row for bucket_rows in by_bucket.values() for row in bucket_rows]
-    return rows, available, caveats
+    return [row for rows in by_bucket.values() for row in rows], available, caveats
 
 
 def _collect_summary_sections(
-    run: facts.SqlRunner,
-    spec: _FilterSpec,
-    norm_mode: str,
-    as_of: dt.date | None,
+    run: facts.SqlRunner, spec: _FilterSpec, norm_mode: str, as_of: dt.date | None
 ) -> dict[str, Any]:
     overview_rows = _sql.query_rows(run, _summary_overview_sql(spec))
-    overview = _summary_overview(overview_rows[0] if overview_rows else {})
     harnesses = [_format_harness_row(r) for r in _sql.query_rows(run, _summary_harnesses_sql(spec))]
     daily_rows = _sql.query_rows(run, _summary_bucket_daily_sql(spec))
     trends_by_key, bucket_trends = _compute_bucket_trends(
@@ -675,7 +658,7 @@ def _collect_summary_sections(
     )
     drivers, work_types = _summary_cost_snapshot_breakdowns(run, spec)
     return {
-        "overview": overview,
+        "overview": _summary_overview(overview_rows[0] if overview_rows else {}),
         "harnesses": harnesses,
         "top_buckets": top_buckets,
         "bucket_trends": bucket_trends,
@@ -739,6 +722,15 @@ def summary(  # ruff: ignore[too-many-parameters]
             include_all_classes=include_all_classes,
         ),
     )
+    attr_caveats = attribution_guard.attribution_completeness_caveats(
+        run,
+        database=db,
+        days=spec.days,
+        harness=harness,
+        include_unattributed=include_unattributed or spec.bucket_class == "unattributed",
+        include_all_classes=include_all_classes,
+        bucket=bucket,
+    )
     return {
         "window_days": spec.days,
         "window_mode": norm_mode,
@@ -756,4 +748,5 @@ def summary(  # ruff: ignore[too-many-parameters]
         "highlights": _summary_highlights(
             sections["overview"], sections["bucket_trends"], drift_alerts, stop_hook_side_channel
         ),
+        **({"data_caveats": attr_caveats} if attr_caveats else {}),
     }

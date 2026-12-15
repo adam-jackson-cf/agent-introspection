@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from agent_introspection.diagnosis import _sql
+from agent_introspection.diagnosis import _sql, attribution_guard
 from agent_introspection.diagnosis.drift_sql import (
     _MULTIVARIATE_ROWS_PER_WINDOW,
     _drift_calls_sql,
@@ -285,27 +285,22 @@ def _index_drift_rows(
     cohorts: dict[tuple[str, str, str], dict[str, dict[str, dict[str, Any]]]] = defaultdict(
         lambda: defaultdict(dict)
     )
-    for row in task_rows:
-        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
-        cohorts[key][str(row["task_type"])][str(row["window"])] = row
     calls_by_cohort: dict[tuple[str, str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
-    for row in call_rows:
-        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
-        calls_by_cohort[key][str(row["window"])] = row
     daily_tasks: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in daily_task_rows:
-        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
-        daily_tasks[key].append(row)
     daily_calls: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in task_rows:
+        cohorts[str(row["model"]), str(row["harness"]), str(row.get("effort", ""))][
+            str(row["task_type"])
+        ][str(row["window"])] = row
+    for row in call_rows:
+        calls_by_cohort[str(row["model"]), str(row["harness"]), str(row.get("effort", ""))][
+            str(row["window"])
+        ] = row
+    for row in daily_task_rows:
+        daily_tasks[str(row["model"]), str(row["harness"]), str(row.get("effort", ""))].append(row)
     for row in daily_call_rows:
-        key = (str(row["model"]), str(row["harness"]), str(row.get("effort", "")))
-        daily_calls[key].append(row)
-    return _DriftIndex(
-        cohorts=cohorts,
-        calls_by_cohort=calls_by_cohort,
-        daily_tasks=daily_tasks,
-        daily_calls=daily_calls,
-    )
+        daily_calls[str(row["model"]), str(row["harness"]), str(row.get("effort", ""))].append(row)
+    return _DriftIndex(cohorts, calls_by_cohort, daily_tasks, daily_calls)
 
 
 def _matching_pca_signals(
@@ -525,7 +520,16 @@ def drift(  # ruff: ignore[too-many-parameters]
     models_out = [
         _build_drift_entry(key, index, alerts, by_effort=by_effort) for key in sorted(index.cohorts)
     ]
-    return {
+    attr_caveats = attribution_guard.attribution_completeness_caveats(
+        run,
+        database=cfg.database,
+        days=cfg.recent_days,
+        harness=harness,
+        include_unattributed=include_unattributed or cfg.bucket_class == "unattributed",
+        include_all_classes=include_all_classes,
+        bucket=bucket,
+    )
+    payload: dict[str, Any] = {
         "primary_detector": "pca_q_mewma",
         "windows": {"baseline_days": cfg.baseline_days, "recent_days": cfg.recent_days},
         "filters": {
@@ -542,3 +546,6 @@ def drift(  # ruff: ignore[too-many-parameters]
         "stop_hook_side_channel": stop_hook_side_channel,
         "models": models_out,
     }
+    if attr_caveats:
+        payload["data_caveats"] = attr_caveats
+    return payload

@@ -429,7 +429,7 @@ def test_longitudinal_rollups_used_when_days_exceeds_90() -> None:
         theme_ids=("TH-04",),
         days=90,
     )
-    assert not any("daily_anchor_rollups" in q for q in captured_90)
+    assert not any("daily_anchor_rollups" in q and "BY r.harness" not in q for q in captured_90)
 
 
 def test_task_tool_outcomes_sql_filters_by_project_bucket() -> None:
@@ -1646,7 +1646,7 @@ def test_theme_packets_non_portfolio_calendar_merges_safety_into_task_points() -
         theme_ids=("TH-13",),
         portfolio=False,
     )
-    assert not any("FROM introspection.daily_anchor_rollups" in q for q in captured)
+    assert not any("daily_anchor_rollups" in q and "BY r.harness" not in q for q in captured)
     gate = out["packets"]["acme-app"][0]["ae19_gate"]
     # Recent window: Dec 1 (2 policy blocks + 1 exposure = 3/100, 1 task)
     # plus Dec 2 clean day (0/50, 1 task) -> 3/150 across 2 recent tasks.

@@ -253,7 +253,7 @@ def test_summary_aggregates_rollups_ae19_trends_pca_alerts_and_gates_low_n() -> 
     ):
         assert any(phrase in h for h in out["highlights"])
 
-    rollup_sqls = [q for q in seen_sql if "daily_anchor_rollups" in q and "FINAL" in q]
+    rollup_sqls = [q for q in seen_sql if "daily_anchor_rollups" in q and "BY r.harness" not in q]
     assert len(rollup_sqls) == 4
     assert all("is_clean_interactive = 1" in q for q in rollup_sqls)
     assert all("'eval_sandbox'" in q and "'unattributed'" in q for q in rollup_sqls)
@@ -3558,11 +3558,11 @@ def test_diagnose_summary_and_drift_expand_codex_group_and_align_clean_cohort() 
     diagnose.summary(record_summary, days=30, harness="codex")
     codex_in = "harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')"
     assert all(codex_in in q for q in seen_summary)
-    rollup_sqls = [q for q in seen_summary if "daily_anchor_rollups" in q]
+    seen_r = [q for q in seen_summary if "daily_anchor_rollups" in q and "BY r.harness" not in q]
     task_sqls = [q for q in seen_summary if "task_diagnostics_snapshot" in q]
-    assert rollup_sqls
+    assert seen_r
     assert task_sqls
-    assert all("is_clean_interactive = 1" in q for q in rollup_sqls)
+    assert all("is_clean_interactive = 1" in q for q in seen_r)
     assert all("is_clean_interactive = 1" in q for q in task_sqls)
 
     seen_drift: list[str] = []

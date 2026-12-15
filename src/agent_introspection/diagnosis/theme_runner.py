@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_introspection.diagnosis import _sql, extract_bridges, themes
+from agent_introspection.diagnosis import _sql, attribution_guard, extract_bridges, themes
 from agent_introspection.diagnosis.theme_audits import (
     _audit_hook_otel_parity as _audit_hook_otel_parity,
     _audit_tool_completeness as _audit_tool_completeness,
@@ -605,6 +605,18 @@ def theme_packets(  # ruff: ignore[too-many-parameters, too-many-locals]
         trend_gate=themes.make_trend_gate(window_mode, as_of=observation_date),
         jev_runner=jev_runner,
     )
+    top_caveats: list[dict[str, Any]] = [
+        *safety_caveats,
+        *safety_daily_caveats,
+        *attribution_guard.attribution_completeness_caveats(
+            run,
+            database=db,
+            days=days,
+            harness=harness,
+            include_unattributed=include_unattributed or bucket_class == "unattributed",
+            bucket=bucket,
+        ),
+    ]
     result: dict[str, Any] = {
         "schema_version": themes.THEME_PACKET_SCHEMA_VERSION,
         "window_days": days,
@@ -628,34 +640,21 @@ def theme_packets(  # ruff: ignore[too-many-parameters, too-many-locals]
         "jev_enabled": jev_runner is not None,
         "bucket_count": len(packets),
         "packets": packets,
+        **({"data_caveats": [dict(c) for c in top_caveats]} if top_caveats else {}),
     }
-    top_caveats = [*safety_caveats, *safety_daily_caveats]
-    if top_caveats:
-        result["data_caveats"] = [dict(c) for c in top_caveats]
     if portfolio:
-        all_rollup_rows = [
-            row
-            for bname, rrows in rollups_by_bucket.items()
+        matched = {
+            b
+            for b in (*rollups_by_bucket, *safety_daily_by_bucket)
             if _bucket_matches_class_filter(
-                bname,
-                allowed_classes,
-                tasks_by_bucket,
-                rollups_by_bucket,
-                extracts_by_bucket,
+                b, allowed_classes, tasks_by_bucket, rollups_by_bucket, extracts_by_bucket
             )
-            for row in rrows
+        }
+        all_rollup_rows = [
+            row for b, rrows in rollups_by_bucket.items() if b in matched for row in rrows
         ]
         all_safety_daily_rows = [
-            row
-            for bname, srows in safety_daily_by_bucket.items()
-            if _bucket_matches_class_filter(
-                bname,
-                allowed_classes,
-                tasks_by_bucket,
-                rollups_by_bucket,
-                extracts_by_bucket,
-            )
-            for row in srows
+            row for b, srows in safety_daily_by_bucket.items() if b in matched for row in srows
         ]
         result["portfolio_theme_health"] = compute_portfolio_theme_health(
             all_rollup_rows,
