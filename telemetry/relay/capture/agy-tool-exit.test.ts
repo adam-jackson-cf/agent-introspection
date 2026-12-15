@@ -294,7 +294,14 @@ describe("AGY tool exit state bounding and resolution", () => {
 
     const spans = readToolSpans(cfg.stateDir);
     expect(spans).toHaveLength(2);
-    const failAttrs = spanAttrMap(spans[0]!);
+    const byCallId = new Map(
+      spans.map((sp) => {
+        const attrs = spanAttrMap(sp);
+        return [String(attrs["gen_ai.tool.call.id"] ?? ""), attrs] as const;
+      }),
+    );
+    const failAttrs = byCallId.get("tc-fail")!;
+    expect(failAttrs).toBeDefined();
     expect(failAttrs["agy.command.exit_code"]).toBe(1);
     expect(failAttrs["agy.tool.status"]).toBe("error");
     expect(String(failAttrs["agy.error.signature"])).toContain(
@@ -306,7 +313,8 @@ describe("AGY tool exit state bounding and resolution", () => {
     expect(String(failAttrs["agy.error.signature_hash"]).length).toBe(16);
     expect(failAttrs["x.exposure_kinds"]).toBeUndefined();
 
-    const okAttrs = spanAttrMap(spans[1]!);
+    const okAttrs = byCallId.get("tc-ok")!;
+    expect(okAttrs).toBeDefined();
     expect(okAttrs["agy.command.exit_code"]).toBe(0);
     expect(okAttrs["agy.tool.status"]).toBe("ok");
     expect(okAttrs["agy.error.signature"]).toBeUndefined();

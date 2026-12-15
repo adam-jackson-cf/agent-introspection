@@ -48,6 +48,15 @@ def test_delegation_views_avoid_double_counting_antigravity_calls_and_events() -
         codex_del_agg
     )
 
+    combined = topology.split("combined AS (")[1].split("GROUP BY harness, session_id")[0]
+    assert (
+        "if(sum(linked_child_sessions) > 0, sum(linked_child_sessions), sum(span_child_sessions))"
+        in combined
+    )
+    assert "sum(span_child_sessions) + sum(linked_child_sessions)" in combined
+    assert "spawned_child_sessions AS span_child_sessions" in combined
+    assert "spawned_child_sessions AS linked_child_sessions" in combined
+
     events = _view_sql("004_derived.sql", "delegation_events")
     codex_edges = events.split("codex_edges AS (")[1].split("codex_del_events AS (")[0]
     assert "WHERE harness != 'antigravity-cli'" in codex_edges

@@ -432,31 +432,47 @@ WITH
             min(first_ts) AS first_ts,
             max(last_ts) AS last_ts,
             toUInt64(sum(delegation_calls)) AS delegation_calls,
-            toUInt64(sum(spawned_child_sessions)) AS spawned_child_sessions,
+            toUInt64(if(
+                harness = 'antigravity-cli',
+                if(sum(linked_child_sessions) > 0, sum(linked_child_sessions), sum(span_child_sessions)),
+                sum(span_child_sessions) + sum(linked_child_sessions)
+            )) AS spawned_child_sessions,
             toUInt8(max(max_depth)) AS max_depth,
             toFloat64(if(sum(usage_cost_usd) > 0.0, sum(usage_cost_usd), sum(span_cost_usd))) AS subagent_cost_usd
         FROM (
             SELECT
                 harness, session_id, first_ts, last_ts,
-                delegation_calls, spawned_child_sessions, max_depth,
+                delegation_calls,
+                spawned_child_sessions AS span_child_sessions,
+                toUInt64(0) AS linked_child_sessions,
+                max_depth,
                 span_cost_usd, toFloat64(0.0) AS usage_cost_usd
             FROM span_del_agg
             UNION ALL
             SELECT
                 harness, session_id, first_ts, last_ts,
-                delegation_calls, spawned_child_sessions, max_depth,
+                delegation_calls,
+                toUInt64(0) AS span_child_sessions,
+                spawned_child_sessions AS linked_child_sessions,
+                max_depth,
                 span_cost_usd, toFloat64(0.0) AS usage_cost_usd
             FROM codex_del_agg
             UNION ALL
             SELECT
                 harness, session_id, first_ts, last_ts,
-                delegation_calls, spawned_child_sessions, max_depth,
+                delegation_calls,
+                spawned_child_sessions AS span_child_sessions,
+                toUInt64(0) AS linked_child_sessions,
+                max_depth,
                 span_cost_usd, toFloat64(0.0) AS usage_cost_usd
             FROM claude_hook_del_agg
             UNION ALL
             SELECT
                 harness, root_session_id AS session_id, first_ts, last_ts,
-                toUInt64(0) AS delegation_calls, toUInt64(0) AS spawned_child_sessions, toUInt8(1) AS max_depth,
+                toUInt64(0) AS delegation_calls,
+                toUInt64(0) AS span_child_sessions,
+                toUInt64(0) AS linked_child_sessions,
+                toUInt8(1) AS max_depth,
                 toFloat64(0.0) AS span_cost_usd, usage_cost_usd
             FROM subagent_usage
         )
