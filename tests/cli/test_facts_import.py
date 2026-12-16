@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent_introspection.cli import EXIT_CONFIG, EXIT_VALIDATION, main
-from agent_introspection.facts import store as facts, trace_import
+from agent_introspection.facts import trace_import
 from tests.support.cli_config import clickhouse_machine, config_file
 
 
@@ -68,20 +68,17 @@ def test_cli_import_discover_works_without_config_or_clickhouse(
 
 
 def test_cli_import_dry_run_and_live_import(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     trace = _seed_claude(tmp_path)
     cfg = config_file(tmp_path)
     queries: list[str] = []
-    refreshed: list[bool] = []
 
     def fake_sql(sql: str) -> str:
         queries.append(sql)
         if "FROM system.tables" in sql:
             return "\n".join(json.dumps({"name": t}) for t in ("spans", "logs", "hook_events"))
         return ""
-
-    monkeypatch.setattr(facts, "refresh_snapshots", lambda _run: refreshed.append(True))
 
     rc = main(
         [
@@ -107,7 +104,7 @@ def test_cli_import_dry_run_and_live_import(
     assert dry["mode"] == "dry_run"
     assert dry["totals"]["sessions_imported"] == 1
     assert not any(q.startswith("INSERT INTO") for q in queries)
-    assert not refreshed
+    assert not any(q.startswith("SYSTEM REFRESH VIEW") for q in queries)
 
     queries.clear()
     rc = main(
@@ -133,7 +130,7 @@ def test_cli_import_dry_run_and_live_import(
     assert live["mode"] == "import"
     assert live["totals"]["sessions_imported"] == 1
     assert any(q.startswith("INSERT INTO introspection.spans") for q in queries)
-    assert refreshed == [True]
+    assert any(q.startswith("SYSTEM REFRESH VIEW introspection.refresh_") for q in queries)
 
 
 def test_cli_import_rejects_bad_source_and_additional_machine(

@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from agent_introspection.facts import (
-    rollups,
     store as facts,
     trace_import,
     trace_import_agy,
@@ -187,9 +186,7 @@ def test_discover_sources_respects_overrides_no_defaults_and_window(tmp_path: Pa
     assert by_c["codex"]["roots"] == []
 
 
-def test_import_traces_dry_run_dedup_inserts_and_refresh(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_import_traces_dry_run_dedup_inserts_and_refresh(tmp_path: Path) -> None:
     make_claude_fixture(tmp_path)
     make_codex_fixture(tmp_path)
     make_omp_fixture(tmp_path)
@@ -197,8 +194,6 @@ def test_import_traces_dry_run_dedup_inserts_and_refresh(
 
     queries: list[str] = []
     existing_sids: set[str] = set()
-    refreshed: list[bool] = []
-    backfilled: list[tuple[object, object]] = []
 
     def fake_run(sql: str) -> str:
         queries.append(sql)
@@ -206,14 +201,9 @@ def test_import_traces_dry_run_dedup_inserts_and_refresh(
             return "\n".join(json.dumps({"name": t}) for t in ("spans", "logs", "hook_events"))
         if "SELECT DISTINCT sid" in sql:
             return "\n".join(json.dumps({"sid": s}) for s in sorted(existing_sids))
+        if "SELECT DISTINCT toString(d) AS day" in sql:
+            return json.dumps({"day": "2026-06-10"})
         return ""
-
-    def fake_backfill(_run: facts.SqlRunner, **kw: object) -> dict[str, int]:
-        backfilled.append((kw["start_date"], kw["end_date"]))
-        return {"days": 1}
-
-    monkeypatch.setattr(facts, "refresh_snapshots", lambda _run: refreshed.append(True))
-    monkeypatch.setattr(rollups, "backfill_daily_rollups", fake_backfill)
 
     dry = trace_import.import_traces(
         fake_run,
@@ -229,7 +219,7 @@ def test_import_traces_dry_run_dedup_inserts_and_refresh(
     assert dry["mode"] == "dry_run"
     assert dry["totals"]["sessions_imported"] == 4
     assert not any(q.startswith("INSERT INTO") for q in queries)
-    assert not refreshed
+    assert not any(q.startswith("SYSTEM REFRESH VIEW") for q in queries)
 
     queries.clear()
     live = trace_import.import_traces(
@@ -243,8 +233,9 @@ def test_import_traces_dry_run_dedup_inserts_and_refresh(
     assert any(q.startswith("INSERT INTO introspection.spans") for q in queries)
     assert any(q.startswith("INSERT INTO introspection.logs") for q in queries)
     assert any(q.startswith("INSERT INTO introspection.hook_events") for q in queries)
-    assert refreshed == [True]
-    assert backfilled == []
+    assert any(q.startswith("SYSTEM REFRESH VIEW introspection.refresh_") for q in queries)
+    assert live["refresh"]["archive_rollups"] is None
+    assert not any("SELECT DISTINCT toString(d) AS day" in q for q in queries)
 
     existing_sids.update({"sess-claude-1", "codex-sess-1", "omp-sess-1", "agy-child-1"})
     queries.clear()
@@ -260,7 +251,7 @@ def test_import_traces_dry_run_dedup_inserts_and_refresh(
 
     queries.clear()
     archive_now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
-    trace_import.import_traces(
+    archived = trace_import.import_traces(
         fake_run,
         trace_import.ImportOptions(
             home_dir=tmp_path,
@@ -271,7 +262,8 @@ def test_import_traces_dry_run_dedup_inserts_and_refresh(
             now=archive_now,
         ),
     )
-    assert len(backfilled) == 1
+    assert archived["refresh"]["archive_rollups"]["days_processed"] == 1
+    assert any("INSERT INTO introspection.daily_anchor_rollups" in q for q in queries)
 
 
 def test_import_traces_errors_when_tables_missing(tmp_path: Path) -> None:
@@ -352,3 +344,72 @@ def test_real_world_regressions_utf8_bytes_home_anchor_omp_changes_and_codex_dur
     sampling = [s for s in parsed.spans if s["name"] == "run_sampling_request"]
     assert len(sampling) == 1
     assert sampling[0]["duration_ns"] == 2_500_000_000
+
+
+def test_parse_codex_reconciles_fallback_and_explicit_usage_per_turn(tmp_path: Path) -> None:
+    trace = tmp_path / "codex-mixed.jsonl"
+    records = [
+        {
+            "timestamp": "2026-06-10T09:00:00.000Z",
+            "type": "session_meta",
+            "payload": {"id": "codex-mixed-1", "cwd": "/tmp/repo", "originator": "codex_cli_rs"},
+        },
+        {
+            "timestamp": "2026-06-10T09:00:01.000Z",
+            "type": "turn_context",
+            "payload": {"turn_id": "t-old", "model": "gpt-5.4"},
+        },
+        {
+            "timestamp": "2026-06-10T09:00:03.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "turn_id": "t-old",
+                "info": {
+                    "last_token_usage": {"input_tokens": 1000, "output_tokens": 120},
+                    "total_token_usage": {
+                        "input_tokens": 1000,
+                        "output_tokens": 120,
+                        "total_tokens": 1120,
+                    },
+                },
+            },
+        },
+        {
+            "timestamp": "2026-06-10T09:01:00.000Z",
+            "type": "turn_context",
+            "payload": {"turn_id": "t-new", "model": "gpt-5.4"},
+        },
+        {
+            "timestamp": "2026-06-10T09:01:02.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "turn_id": "t-new",
+                "info": {
+                    "last_token_usage": {"input_tokens": 999, "output_tokens": 99},
+                    "total_token_usage": {
+                        "input_tokens": 1999,
+                        "output_tokens": 219,
+                        "total_tokens": 2218,
+                    },
+                },
+            },
+        },
+        {
+            "timestamp": "2026-06-10T09:01:03.000Z",
+            "type": "token_usage_record",
+            "payload": {
+                "turn_id": "t-new",
+                "response_id": "resp-2",
+                "usage": {"input_tokens": 1200, "output_tokens": 240},
+            },
+        },
+    ]
+    trace.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    parsed = trace_import_codex.parse_codex_file(trace, rows.ParseOptions(host_name="devbox"))
+    assert parsed is not None
+    assert parsed.turns == 2
+    assert parsed.model_calls == 2
+    sse_logs = [log for log in parsed.logs if log["event_name"] == "codex.sse_event"]
+    assert [log["attrs_number"]["input_token_count"] for log in sse_logs] == [1000.0, 1200.0]

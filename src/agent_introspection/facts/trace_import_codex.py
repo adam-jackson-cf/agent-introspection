@@ -11,6 +11,7 @@ from typing import Any, Final
 from agent_introspection.facts import trace_import_rows as rows, trace_import_sanitize as san
 
 _HARNESS_GROUP: Final = "codex"
+_APP_SOURCES: Final = frozenset(("vscode", "app-server", "app_server"))
 
 
 @dataclass(slots=True)
@@ -85,11 +86,7 @@ def _resolve_codex_harness(originator: str, source: object) -> str:
     src = source.strip().lower() if isinstance(source, str) else ""
     if orig == "codex_exec" or src == "exec":
         return "codex_exec"
-    if any(k in orig for k in ("desktop", "app", "orca")) or src in (
-        "vscode",
-        "app-server",
-        "app_server",
-    ):
+    if any(k in orig for k in ("desktop", "app", "orca")) or src in _APP_SOURCES:
         return "codex-app-server"
     return "codex_cli_rs"
 
@@ -491,7 +488,9 @@ def _emit_usage_event(ctx: _CodexCtx, ev: _UsageEvent, idx: int) -> None:
 
 
 def _emit_turns(ctx: _CodexCtx) -> None:
-    for idx, ev in enumerate(ctx.explicit_usage or ctx.fallback_usage):
+    explicit_turns = {ev.turn_id for ev in ctx.explicit_usage}
+    fallback = [ev for ev in ctx.fallback_usage if ev.turn_id not in explicit_turns]
+    for idx, ev in enumerate(sorted([*ctx.explicit_usage, *fallback], key=lambda e: e.ts_ns)):
         _emit_usage_event(ctx, ev, idx)
     for turn in ctx.turns:
         model = turn.model or ctx.model
