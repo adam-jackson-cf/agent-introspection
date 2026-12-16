@@ -656,21 +656,23 @@ def build_exposure_snippet(
     """
     if not text:
         return ""
+    safe = redact_home_paths(text)
     earliest: re.Match[str] | None = None
     for kind, pattern in _EXPOSURE_KIND_RES:
-        match = _first_valid_exposure_match(kind, pattern, text)
+        match = _first_valid_exposure_match(kind, pattern, safe)
         if match is not None and (earliest is None or match.start() < earliest.start()):
             earliest = match
     if earliest is None:
         return ""
-    start = max(0, earliest.start() - radius)
-    end = min(len(text), earliest.end() + radius)
-    window = _CONTROL_WS_RE.sub(" ", text[start:end]).strip()
-    redacted = _apply_sql_diagnostic_redactions(window)
-    redacted = redact_core_secrets(redacted, include_emails=True)
-    redacted = redact_opaque_tokens(redacted)
-    redacted = redact_home_paths(redacted)
-    redacted = _CONTROL_WS_RE.sub(" ", redacted).strip()[:max_chars]
-    if not redacted or detect_exposure_kinds(redacted):
-        return REDACTED_CONTEXT_FALLBACK
-    return redacted
+    s, e = earliest.start(), earliest.end()
+    pre, hit, tail = (
+        redact_opaque_tokens(
+            redact_core_secrets(_apply_sql_diagnostic_redactions(p), include_emails=True)
+        )
+        for p in (safe[:s], safe[s:e], safe[s:])
+    )
+    joined = pre[max(0, len(pre) - radius) :] + tail[: len(hit) + radius]
+    redacted = _CONTROL_WS_RE.sub(" ", joined).strip()[:max_chars]
+    return (
+        REDACTED_CONTEXT_FALLBACK if not redacted or detect_exposure_kinds(redacted) else redacted
+    )

@@ -23,6 +23,7 @@
     "typeRoots": ["./dashboard/node_modules/@types"],
     "types": ["bun"],
     "paths": {
+      "fast-check": ["./dashboard/node_modules/fast-check"],
       "typescript": ["./dashboard/node_modules/typescript"]
     }
   },

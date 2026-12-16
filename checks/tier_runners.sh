@@ -77,7 +77,12 @@ run_covered_tests() (
   check_dashboard_coverage "$coverage_dir/lcov.info"
 )
 
-run_t1() { run_covered_tests "${t1_selection[@]}"; }
+run_t1() {
+  run_covered_tests "${t1_selection[@]}"
+  bun test --pass-with-no-tests --test-name-pattern __never_matches__ \
+    ./dashboard/server/pipeline.deferred.ts \
+    ./dashboard/server/reconciliation.deferred.ts
+}
 
 run_t2() {
   uv_run pytest -p no:cacheprovider "${t2_selection[@]}" "$@"

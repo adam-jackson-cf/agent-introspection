@@ -284,7 +284,7 @@ function deriveCodexToolAttrs(
     upsertAttr(attrs, "x.targets", { stringValue: JSON.stringify(targets) });
   }
   if (cmd) {
-    const shape = commandShape(cmd);
+    const shape = commandShape(redactHomePaths(redactCoreSecrets(cmd, true)));
     upsertAttr(attrs, "x.command_head", { stringValue: shape.head });
     upsertAttr(attrs, "x.command_sub", { stringValue: shape.sub });
     upsertAttr(attrs, "x.segments", { doubleValue: shape.segments });

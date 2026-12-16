@@ -92,31 +92,32 @@ export const maybe = (value: unknown): number | null => {
 export const allRow = (rows: Row[] | undefined, key = "harness"): Row =>
   (rows ?? []).find((row) => row[key] === "") ?? {};
 
+const isFin = (v: number | null): v is number =>
+  v !== null && Number.isFinite(v);
 export const fmtCount = (value: number | null) =>
-  value === null
+  !isFin(value)
     ? "—"
     : Math.abs(value) >= 10_000
       ? compact.format(value)
-      : whole.format(Math.round(value));
+      : whole.format(Math.round(value) || 0);
 export const fmtTokens = (value: number | null): string => fmtCount(value);
 export const fmtPct = (value: number | null, digits = 1) =>
-  value === null ? "—" : `${value.toFixed(digits)}%`;
+  !isFin(value) ? "—" : `${value.toFixed(digits)}%`;
 export const fmtPp = (value: number | null, digits = 1) =>
-  value === null ? "—" : `${value.toFixed(digits)} pp`;
+  !isFin(value) ? "—" : `${value.toFixed(digits)} pp`;
 export const ppDelta = (
   recent: number | null,
   prior: number | null,
   digits = 1,
 ): number | null => {
-  if (recent === null || prior === null) return null;
+  if (!isFin(recent) || !isFin(prior)) return null;
   return Number(recent.toFixed(digits)) - Number(prior.toFixed(digits));
 };
 export const fmtDecimal = (value: number | null, digits = 2): string =>
-  value === null ? "—" : value.toFixed(digits);
+  !isFin(value) ? "—" : value.toFixed(digits);
 export const fmtFlag = (value: unknown): string => {
   const parsed = maybe(value);
-  if (parsed === null) return "—";
-  return parsed === 1 ? "Yes" : "No";
+  return parsed === null ? "—" : parsed === 1 ? "Yes" : "No";
 };
 export const fmtProbabilityFlag = (value: unknown, threshold = 0.5): string => {
   const parsed = maybe(value);
@@ -124,7 +125,7 @@ export const fmtProbabilityFlag = (value: unknown, threshold = 0.5): string => {
   return parsed >= threshold ? `Yes (${Math.round(parsed * 100)}%)` : "No";
 };
 export const fmtSeconds = (value: number | null) => {
-  if (value === null) return "—";
+  if (!isFin(value)) return "—";
   if (value >= 3597) return `${(value / 3600).toFixed(1)} h`;
   if (value >= 59.5) return `${(value / 60).toFixed(1)} min`;
   return `${value.toFixed(value >= 9.95 ? 0 : 1)} s`;

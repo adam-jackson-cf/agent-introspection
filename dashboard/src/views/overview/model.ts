@@ -1,7 +1,7 @@
 import type { Filters, Row, TrendState } from "../../contracts";
 import { toTrendState } from "../../contracts";
 import type { ComparatorLabels } from "../../components";
-import { compareNullableNumber, fmtCount, maybe } from "../../format";
+import { compareNullableNumber, fmtCount, maybe, num } from "../../format";
 
 const DAY_MS = 86_400_000;
 const RATE_STEPS = [5, 10, 20, 30, 50, 75, 100] as const;
@@ -280,22 +280,21 @@ export function extractSparkPoints(row: Row): SparkPointData[] {
 
 export function buildDailyRateRows(daily: Row[]): Row[] {
   return daily.map((row) => {
-    const rawExplicit = row["explicit_outcome_calls"];
-    const explicitCalls = rawExplicit == null ? null : Number(rawExplicit);
-    const totalCalls = Number(row["tool_calls"] ?? 0);
+    const explicitCalls = maybe(row["explicit_outcome_calls"]);
+    const totalCalls = num(row["tool_calls"]);
     const hasAssistantRate = row["assistant_correction_rate"] !== undefined;
-    const assistantDen = Number(
-      row["assistant_correction_den"] ?? row["corrected_next_den"] ?? 0,
+    const assistantDen = num(
+      row["assistant_correction_den"] ?? row["corrected_next_den"],
     );
     return {
       ...row,
       failure_rate_n: explicitCalls ?? totalCalls,
-      verify_rate_n: Number(row["edited_source_tasks"] ?? 0),
+      verify_rate_n: num(row["edited_source_tasks"]),
       assistant_correction_rate: hasAssistantRate
         ? row["assistant_correction_rate"]
         : row["correction_rate"],
       assistant_correction_rate_n: assistantDen,
-      correction_rate_n: Number(row["corrected_next_den"] ?? 0),
+      correction_rate_n: num(row["corrected_next_den"]),
     };
   });
 }

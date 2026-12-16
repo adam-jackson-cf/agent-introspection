@@ -479,23 +479,26 @@ function findEarliestExposure(
   return earliest;
 }
 
+const scrubSnippetPart = (s: string): string =>
+  redactOpaqueTokens(redactCoreSecrets(s, true));
+
 export function buildExposureSnippet(
   text: string,
   maxChars = EXPOSURE_SNIPPET_MAX_CHARS,
   radius = EXPOSURE_SNIPPET_RADIUS,
 ): string {
   if (!text) return "";
-  const earliest = findEarliestExposure(text);
+  const safe = redactHomePaths(text);
+  const earliest = findEarliestExposure(safe);
   if (earliest === null) return "";
-  const start = Math.max(0, earliest.start - radius);
-  const end = Math.min(text.length, earliest.end + radius);
-  const windowText = text.slice(start, end).replace(CONTROL_WS_RE, " ").trim();
-  let redacted = redactCoreSecrets(windowText, true);
-  redacted = redactOpaqueTokens(redacted);
-  redacted = redactHomePaths(redacted);
-  redacted = redacted.replace(CONTROL_WS_RE, " ").trim().slice(0, maxChars);
-  if (!redacted || detectExposureKinds(redacted).length > 0) {
-    return REDACTED_CONTEXT_FALLBACK;
-  }
-  return redacted;
+  const s = earliest.start;
+  const pre = scrubSnippetPart(safe.slice(0, s));
+  const hit = scrubSnippetPart(safe.slice(s, earliest.end)).length;
+  const tail = scrubSnippetPart(safe.slice(s));
+  const win =
+    pre.slice(Math.max(0, pre.length - radius)) + tail.slice(0, hit + radius);
+  const out = win.replace(CONTROL_WS_RE, " ").trim().slice(0, maxChars);
+  return !out || detectExposureKinds(out).length > 0
+    ? REDACTED_CONTEXT_FALLBACK
+    : out;
 }
