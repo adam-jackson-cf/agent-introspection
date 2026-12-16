@@ -23,7 +23,11 @@ import {
 import { notifyUrlSync } from "../../navigation/arrival-focus";
 import { SafetyCausesTab } from "./causes-tab";
 import { SafetyDailyTab } from "./daily";
-import { SafetyFlaggedSessionsTab } from "./flagged-sessions";
+import {
+  SafetyFlaggedSessionsTab,
+  normalizeSessionDrillFilter,
+  type SessionDrillFilter,
+} from "./flagged-sessions";
 import { SafetyHighlights } from "./highlights";
 import { describeActiveSafetyScope, isSafetyScopeNarrowed } from "./model";
 import "./styles.css";
@@ -253,7 +257,7 @@ function SafetyTabBody({
   toolRefusalsMissing,
   unfilteredCalls,
   windowMode,
-  sessionSearch,
+  sessionFilter,
   focusTrigger,
   onOpenSessions,
 }: {
@@ -263,9 +267,9 @@ function SafetyTabBody({
   toolRefusalsMissing: SignalSupport[] | null;
   unfilteredCalls: number | null;
   windowMode: WindowMode;
-  sessionSearch: string;
+  sessionFilter: SessionDrillFilter;
   focusTrigger: number;
-  onOpenSessions: (query: string) => void;
+  onOpenSessions: (filter: string | SessionDrillFilter) => void;
 }) {
   if (activeTab === "trends") {
     const unfilteredTasks =
@@ -299,7 +303,7 @@ function SafetyTabBody({
   return (
     <SafetyFlaggedSessionsTab
       sessions={rowsOf(data, "sessions")}
-      initialQuery={sessionSearch}
+      initialFilter={sessionFilter}
       focusTrigger={focusTrigger}
     />
   );
@@ -337,7 +341,9 @@ export function Safety({
   const [activeTab, setActiveTab] = useState<SafetyTab>(() =>
     readInitialSafetyTab(initialTab),
   );
-  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionFilter, setSessionFilter] = useState<SessionDrillFilter>({
+    query: "",
+  });
   const [focusTrigger, setFocusTrigger] = useState(0);
   useSyncUrlParam("tab", ["trends", "causes", "sessions"] as const, (next) => {
     rememberedSafetyTab = next;
@@ -348,8 +354,8 @@ export function Safety({
     setActiveTab(tab);
     syncSafetyTabUrl(tab);
   };
-  const handleOpenSessions = (query: string) => {
-    setSessionSearch(query);
+  const handleOpenSessions = (next: string | SessionDrillFilter) => {
+    setSessionFilter(normalizeSessionDrillFilter(next));
     setFocusTrigger((n) => n + 1);
     rememberedSafetyTab = "sessions";
     setActiveTab("sessions");
@@ -422,7 +428,7 @@ export function Safety({
           toolRefusalsMissing={toolRefusalsMissing}
           unfilteredCalls={unfilteredCalls}
           windowMode={windowMode}
-          sessionSearch={sessionSearch}
+          sessionFilter={sessionFilter}
           focusTrigger={focusTrigger}
           onOpenSessions={handleOpenSessions}
         />

@@ -169,13 +169,24 @@ export function HeroDelta({
   );
 }
 
+function hasDefinedDailyFields(rows: Row[], keys: readonly string[]): boolean {
+  return rows.every((row) =>
+    keys.every((k) => {
+      const value = row[k];
+      return value !== undefined && value !== null;
+    }),
+  );
+}
+
 export function splitDailyRateDelta(
   daily: Row[],
   numKeys: string | string[],
   denKey: string,
 ): { recent: number | null; prior: number | null } {
-  if (daily.length < 4) return { recent: null, prior: null };
   const keys = Array.isArray(numKeys) ? numKeys : [numKeys];
+  if (daily.length < 4 || !hasDefinedDailyFields(daily, [...keys, denKey])) {
+    return { recent: null, prior: null };
+  }
   const mid = Math.floor(daily.length / 2);
   const sumSlice = (slice: Row[]) => {
     let n = 0;
@@ -196,8 +207,10 @@ export function splitDailyVolumeDelta(
   daily: Row[],
   valueKeys: string | string[],
 ): { recent: number | null; prior: number | null } {
-  if (daily.length < 4) return { recent: null, prior: null };
   const keys = Array.isArray(valueKeys) ? valueKeys : [valueKeys];
+  if (daily.length < 4 || !hasDefinedDailyFields(daily, keys)) {
+    return { recent: null, prior: null };
+  }
   const mid = Math.floor(daily.length / 2);
   const avgSlice = (slice: Row[]) => {
     if (slice.length === 0) return null;

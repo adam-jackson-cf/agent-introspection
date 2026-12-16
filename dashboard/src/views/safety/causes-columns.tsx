@@ -12,7 +12,11 @@ import {
   humanTaskType,
   SAFETY_COLORS,
 } from "./model";
-import { SessionCountButton } from "./trigger-legend";
+import {
+  buildToolDrillFilter,
+  SessionCountButton,
+  type SessionDrillFilter,
+} from "./trigger-legend";
 
 export type ToolSortMode =
   "total_events" | "secret_exposures" | "tool_refusals";
@@ -133,7 +137,7 @@ const fmtRefusals = (row: Row, missing: SignalSupport[] | null) =>
 
 export function buildProjectColumns(
   toolRefusalsMissing: SignalSupport[] | null,
-  onOpenSessions: (query: string) => void,
+  onOpenSessions: (filter: string | SessionDrillFilter) => void,
 ): RichColumn[] {
   return [
     {
@@ -226,7 +230,7 @@ export function buildToolColumns(
   toolSort: ToolSortMode,
   maxToolEvents: number,
   toolRefusalsMissing: SignalSupport[] | null,
-  onOpenSessions: (query: string) => void,
+  onOpenSessions: (filter: string | SessionDrillFilter) => void,
 ): RichColumn[] {
   return [
     {
@@ -271,24 +275,20 @@ export function buildToolColumns(
       numeric: true,
       headerTip:
         "Click any count to jump to Flagged sessions filtered to this tool or command.",
-      render: (row) => {
-        const label = formatToolCommandLabel(row);
-        const query = String(row["tool_name"] ?? "").trim() || label;
-        return (
-          <SessionCountButton
-            count={num(row["sessions"])}
-            label={label}
-            onClick={() => onOpenSessions(query)}
-          />
-        );
-      },
+      render: (row) => (
+        <SessionCountButton
+          count={num(row["sessions"])}
+          label={formatToolCommandLabel(row)}
+          onClick={() => onOpenSessions(buildToolDrillFilter(row))}
+        />
+      ),
     },
   ];
 }
 
 export function buildTaskColumns(
   toolRefusalsMissing: SignalSupport[] | null,
-  onOpenSessions: (query: string) => void,
+  onOpenSessions: (filter: string | SessionDrillFilter) => void,
 ): RichColumn[] {
   return [
     {
@@ -393,7 +393,7 @@ export function buildTaskColumns(
 
 export function buildModelColumns(
   toolRefusalsMissing: SignalSupport[] | null,
-  onOpenSessions: (query: string) => void,
+  onOpenSessions: (filter: string | SessionDrillFilter) => void,
 ): RichColumn[] {
   return [
     { key: "model", label: "Model" },

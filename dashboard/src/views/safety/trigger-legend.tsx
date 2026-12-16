@@ -1,11 +1,53 @@
+import type { Row } from "../../contracts";
 import { HoverTip } from "../../components";
 import { fmtCount } from "../../format";
 import {
+  formatToolCommandLabel,
   humanSafetyKind,
   kindColor,
   parseKindTags,
   SAFETY_COLORS,
 } from "./model";
+
+export type SessionDrillFilter = {
+  query: string;
+  toolKey?: string | undefined;
+  toolLabel?: string | undefined;
+};
+
+export function normalizeSessionDrillFilter(
+  input: string | SessionDrillFilter,
+): SessionDrillFilter {
+  return typeof input === "string" ? { query: input } : input;
+}
+
+export function buildToolDrillFilter(row: Row): SessionDrillFilter {
+  const toolName = String(row["tool_name"] ?? "").trim();
+  const commandHead = String(row["command_head"] ?? "").trim();
+  const label = formatToolCommandLabel(row);
+  const base = toolName || String(row["tool_label"] ?? "").trim() || label;
+  return {
+    query: "",
+    toolKey: `${base}\u001f${commandHead}`,
+    toolLabel: label,
+  };
+}
+
+export function matchesSessionToolFilter(
+  row: Row,
+  toolKey: string,
+  toolLabel: string,
+): boolean {
+  const keys = row["tool_keys"];
+  if (Array.isArray(keys)) {
+    return keys.some((entry) => String(entry) === toolKey);
+  }
+  const labels = row["tool_labels"];
+  if (Array.isArray(labels)) {
+    return labels.some((entry) => String(entry) === toolLabel);
+  }
+  return String(row["top_tool"] ?? "").trim() === toolLabel;
+}
 
 export const SAFETY_FAMILY_LEGEND = [
   {

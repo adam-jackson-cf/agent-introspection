@@ -460,3 +460,31 @@
     padding: 1px 5px;
   }
 }
+
+.safety-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--rounded-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--type-caption-size);
+  white-space: nowrap;
+}
+
+.safety-tool-chip-clear {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.safety-tool-chip-clear:hover {
+  color: var(--color-text);
+}

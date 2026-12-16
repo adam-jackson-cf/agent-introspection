@@ -13,6 +13,7 @@ import {
 } from "./causes-columns";
 import { SafetyMapVisuals } from "./map-visuals";
 import { formatToolCommandLabel, SAFETY_COLORS } from "./model";
+import type { SessionDrillFilter } from "./trigger-legend";
 
 const TOOL_SORT_OPTIONS: readonly { id: ToolSortMode; label: string }[] = [
   { id: "total_events", label: "Total" },
@@ -66,7 +67,7 @@ export function SafetyCausesTab({
   byTaskType: Row[];
   byModel: Row[];
   toolRefusalsMissing: SignalSupport[] | null;
-  onOpenSessions: (query: string) => void;
+  onOpenSessions: (filter: string | SessionDrillFilter) => void;
 }) {
   const [toolSort, setToolSort] = useState<ToolSortMode>("total_events");
   const panelSignals = toolRefusalsMissing

@@ -16,7 +16,15 @@ import {
   parseKindTags,
   type SafetyFamily,
 } from "./model";
-import { SafetyTriggerLegend, SafetyTriggerSwatches } from "./trigger-legend";
+import {
+  matchesSessionToolFilter,
+  normalizeSessionDrillFilter,
+  SafetyTriggerLegend,
+  SafetyTriggerSwatches,
+  type SessionDrillFilter,
+} from "./trigger-legend";
+
+export { normalizeSessionDrillFilter, type SessionDrillFilter };
 
 export type FamilyFilter = "all" | SafetyFamily | "fixture_warning";
 
@@ -168,26 +176,55 @@ const FAMILY_OPTIONS: readonly { id: FamilyFilter; label: string }[] = [
   { id: "sensitive_access", label: "Sensitive access" },
 ];
 
+function sessionToolLabels(row: Row): string {
+  const labels = row["tool_labels"];
+  return Array.isArray(labels) ? labels.map(String).join(" ") : "";
+}
+
+function resolveInitialToolFilter(
+  filter?: SessionDrillFilter | undefined,
+): { key: string; label: string } | null {
+  if (!filter?.toolKey) return null;
+  return { key: filter.toolKey, label: filter.toolLabel || filter.toolKey };
+}
+
 export function SafetyFlaggedSessionsTab({
   sessions,
   initialQuery = "",
+  initialFilter,
   focusTrigger = 0,
 }: {
   sessions: Row[];
   initialQuery?: string;
+  initialFilter?: SessionDrillFilter | undefined;
   focusTrigger?: number;
 }) {
+  const effectiveQuery = initialFilter ? initialFilter.query : initialQuery;
   const [family, setFamily] = useState<FamilyFilter>("all");
-  const [query, setQuery] = useState(initialQuery);
+  const [query, setQuery] = useState(effectiveQuery);
+  const [toolFilter, setToolFilter] = useState<{
+    key: string;
+    label: string;
+  } | null>(() => resolveInitialToolFilter(initialFilter));
   useEffect(() => {
-    setQuery(initialQuery);
-  }, [initialQuery, focusTrigger]);
-  useArrivalFocus(true, `${focusTrigger}:${initialQuery}`);
+    setQuery(effectiveQuery);
+    setToolFilter(resolveInitialToolFilter(initialFilter));
+  }, [effectiveQuery, initialFilter, focusTrigger]);
+  useArrivalFocus(
+    true,
+    `${focusTrigger}:${effectiveQuery}:${initialFilter?.toolKey ?? ""}`,
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sessions.filter((row) => {
       if (!matchesFamily(row, family)) return false;
+      if (
+        toolFilter &&
+        !matchesSessionToolFilter(row, toolFilter.key, toolFilter.label)
+      ) {
+        return false;
+      }
       if (!q) return true;
       const haystack = [
         row["project_bucket"],
@@ -199,13 +236,14 @@ export function SafetyFlaggedSessionsTab({
         row["kinds"],
         parseKindTags(row["kinds"]).map(humanSafetyKind).join(" "),
         row["top_tool"],
+        sessionToolLabels(row),
         row["session_id"],
       ]
         .map((v) => String(v ?? "").toLowerCase())
         .join(" ");
       return haystack.includes(q);
     });
-  }, [sessions, family, query]);
+  }, [sessions, family, query, toolFilter]);
 
   return (
     <Section zone="breakdown" dataQ="TH-13" hideContributors>
@@ -252,6 +290,21 @@ export function SafetyFlaggedSessionsTab({
                 </option>
               ))}
             </select>
+            {toolFilter && (
+              <span className="safety-tool-chip">
+                <span>
+                  Tool: <strong className="mono">{toolFilter.label}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="safety-tool-chip-clear"
+                  aria-label={`Clear tool filter ${toolFilter.label}`}
+                  onClick={() => setToolFilter(null)}
+                >
+                  ×
+                </button>
+              </span>
+            )}
           </div>
           <span className="safety-session-count">
             {filtered.length === sessions.length
