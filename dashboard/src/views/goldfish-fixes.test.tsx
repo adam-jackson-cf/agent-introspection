@@ -5,6 +5,7 @@ import { HeroDelta } from "../visualizations/hero-delta";
 import { buildToolColumns } from "./safety/causes-columns";
 import { rowTierBadge, SESSION_SAFETY_COLUMNS } from "./session/safety-drawer";
 import {
+  CopySessionCliButton,
   findTurnForTimestamp,
   formatUsageFooterSummary,
 } from "./session/session-actions";
@@ -125,6 +126,17 @@ describe("goldfish pass regressions", () => {
     );
     expect(text).toContain("12 delegated subagent sessions");
     expect(text).toContain("900M root + 900M subagent");
+  });
+
+  test("CopySessionCliButton emits positional diagnose session CLI syntax", () => {
+    const html = renderToStaticMarkup(
+      <CopySessionCliButton harness="claude-code" session="sess-123" />,
+    );
+    expect(html).toContain(
+      "agent-introspection diagnose session claude-code sess-123",
+    );
+    expect(html).not.toContain("--harness");
+    expect(html).not.toContain("--session");
   });
 
   test("HeroDelta shows compact baseline tag for fixed 14d vs 42d comparisons", () => {

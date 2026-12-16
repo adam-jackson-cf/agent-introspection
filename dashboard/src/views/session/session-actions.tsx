@@ -43,7 +43,7 @@ export function CopySessionCliButton({
   session: string;
 }) {
   const [copied, setCopied] = useState(false);
-  const cliCmd = `agent-introspection diagnose session --harness ${harness} --session ${session}`;
+  const cliCmd = `agent-introspection diagnose session ${harness} ${session}`;
   const onCopy = () => {
     void navigator?.clipboard?.writeText(cliCmd);
     setCopied(true);
