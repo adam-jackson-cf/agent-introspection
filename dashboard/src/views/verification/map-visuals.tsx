@@ -87,20 +87,22 @@ export function VerificationMapVisuals({
       detail: `${fmtCount(s.abandonedCount)} red · ${fmtCount(s.bypassCount)} bypasses`,
     }));
 
-  const firstId = points[0]?.id ?? stats[0]?.bucket ?? "";
-  const [selectedId, setSelectedId] = useState<string>(firstId);
+  const scopedProject = filters.project_bucket ?? "";
+  const [selectedId, setSelectedId] = useState<string>(() => scopedProject);
   const sel = resolveRadarProjectSelection({
     items: stats,
     getId: (s) => s.bucket,
     selectedId,
     globalProjectFilter: filters.project_bucket,
-    defaultId: firstId,
   });
   useEffect(() => {
+    setSelectedId(scopedProject);
+  }, [scopedProject]);
+  useEffect(() => {
     if (selectedId !== "" && !stats.some((s) => s.bucket === selectedId)) {
-      setSelectedId(sel.defaultId);
+      setSelectedId("");
     }
-  }, [sel.defaultId, selectedId, stats]);
+  }, [selectedId, stats]);
 
   const baseSpokes = buildVerifRadarSpokes(sel.anchor, stats);
   const spokes = sel.isAllMode

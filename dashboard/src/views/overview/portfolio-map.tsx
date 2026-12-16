@@ -461,11 +461,9 @@ export function OverviewPortfolioMapSection({
   const profiles = profileRows
     .map((r) => toProjectProfile(r, trendMap))
     .filter((p) => p.bucket !== "");
-  const [selectedKey, setSelectedKey] = useState<string>(
-    () => scopedBucket || profiles[0]?.bucket || "",
-  );
+  const [selectedKey, setSelectedKey] = useState<string>(() => scopedBucket);
   useEffect(() => {
-    if (scopedBucket) setSelectedKey(scopedBucket);
+    setSelectedKey(scopedBucket);
   }, [scopedBucket]);
   const sel = resolveRadarProjectSelection({
     items: profiles,

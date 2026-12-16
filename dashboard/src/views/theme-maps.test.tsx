@@ -111,9 +111,11 @@ describe("Theme map visual modules", () => {
     const html = render(<VerificationMapVisuals rows={rows} minRateN={20} />);
     expect(html).toContain("Verification map");
     expect(html).toContain("Project vs median");
-    expect(html).toContain("Selected project vs verification median");
+    expect(html).toContain("All projects median · 0–100");
     expect(html).toContain('aria-label="Inspect project on radar"');
-    expect(html).toContain("All projects (2)");
+    expect(html).toContain(
+      '<option value="" selected="">All projects (2)</option>',
+    );
     expect(html).not.toContain("Filter to agent-introspection");
     expect(html).toContain("Verified after edit");
     expect(html).toContain("Gate discipline");
@@ -150,7 +152,10 @@ describe("Theme map visual modules", () => {
     expect(html).toContain("Rule adherence");
     expect(html).toContain("Context recall");
     expect(html).toContain('aria-label="Inspect project on radar"');
-    expect(html).toContain("All projects (2)");
+    expect(html).toContain(
+      '<option value="" selected="">All projects (2)</option>',
+    );
+    expect(html).toContain("All projects median · 0–100");
     expect(html).not.toContain("Filter to agent-introspection");
   });
 
@@ -197,7 +202,10 @@ describe("Theme map visual modules", () => {
     expect(html).toContain("events/1k calls");
     expect(html).toContain("secret+PII");
     expect(html).toContain('aria-label="Inspect project on radar"');
-    expect(html).toContain("All projects (2)");
+    expect(html).toContain(
+      '<option value="" selected="">All projects (2)</option>',
+    );
+    expect(html).toContain("All projects median · 0–100");
     expect(html).not.toContain("Filter to agent-introspection");
   });
 

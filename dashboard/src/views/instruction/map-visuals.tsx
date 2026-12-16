@@ -90,20 +90,22 @@ export function InstructionMapVisuals({
       detail: `${fmtCount(i.labelled)} labelled prompts`,
     }));
 
-  const firstId = points[0]?.id ?? items[0]?.bucket ?? "";
-  const [selectedId, setSelectedId] = useState<string>(firstId);
+  const scopedProject = filters.project_bucket ?? "";
+  const [selectedId, setSelectedId] = useState<string>(() => scopedProject);
   const sel = resolveRadarProjectSelection({
     items,
     getId: (i) => i.bucket,
     selectedId,
     globalProjectFilter: filters.project_bucket,
-    defaultId: firstId,
   });
   useEffect(() => {
+    setSelectedId(scopedProject);
+  }, [scopedProject]);
+  useEffect(() => {
     if (selectedId !== "" && !items.some((i) => i.bucket === selectedId)) {
-      setSelectedId(sel.defaultId);
+      setSelectedId("");
     }
-  }, [sel.defaultId, items, selectedId]);
+  }, [items, selectedId]);
 
   const baseSpokes = buildInstructionRadarSpokes(sel.anchor, items);
   const spokes = sel.isAllMode

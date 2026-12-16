@@ -120,20 +120,22 @@ export function SafetyMapVisuals({
     detail: s.secrets > 0 ? `${fmtCount(s.secrets)} secrets` : undefined,
   }));
 
-  const firstId = points[0]?.id ?? stats[0]?.bucket ?? "";
-  const [selectedId, setSelectedId] = useState<string>(firstId);
+  const scopedProject = filters.project_bucket ?? "";
+  const [selectedId, setSelectedId] = useState<string>(() => scopedProject);
   const sel = resolveRadarProjectSelection({
     items: stats,
     getId: (s) => s.bucket,
     selectedId,
     globalProjectFilter: filters.project_bucket,
-    defaultId: firstId,
   });
   useEffect(() => {
+    setSelectedId(scopedProject);
+  }, [scopedProject]);
+  useEffect(() => {
     if (selectedId !== "" && !stats.some((s) => s.bucket === selectedId)) {
-      setSelectedId(sel.defaultId);
+      setSelectedId("");
     }
-  }, [sel.defaultId, selectedId, stats]);
+  }, [selectedId, stats]);
 
   const baseSpokes = buildSafetyRadarSpokes(
     sel.anchor,
