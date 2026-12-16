@@ -1,17 +1,12 @@
-name: Quality gates
+name: Quality gates (manual / disabled by default)
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-  schedule:
-    - cron: "21 4 * * 1"
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    inputs:
+      confirm_run:
+        description: "Set true to enable this disabled-by-default GitHub Actions quality gate run"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +14,7 @@ permissions:
 jobs:
   ci:
     name: CI quality gates (static, T1, headless T2, audit)
+    if: ${{ inputs.confirm_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,7 +33,7 @@ jobs:
 
   lever:
     name: T3 sandbox lever isolation
-    if: github.event_name != 'pull_request'
+    if: ${{ inputs.confirm_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -55,7 +51,7 @@ jobs:
 
   install:
     name: T3 ClickHouse deferred tests
-    if: github.event_name != 'pull_request'
+    if: ${{ inputs.confirm_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

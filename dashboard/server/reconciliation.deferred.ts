@@ -30,7 +30,7 @@ describe("T3 Algebraic Reconciliation Oracle, Memory Budget Gate & UX Journeys",
       now: () => fixedNow,
       port: 4173,
     });
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await execClickhouse("DROP DATABASE IF EXISTS introspection SYNC");

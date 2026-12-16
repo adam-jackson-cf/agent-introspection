@@ -2795,7 +2795,7 @@ SELECT r.harness AS harness, r.server_name AS server_name, r.transport_type AS t
     toString(max(r.ts)) AS last_seen,
     count() OVER () AS total_rows
 FROM raw AS r
-WHERE ${cleanSessionGuard("r.harness", "r.session_id")} AND (${BUCKET_UNSET} OR (r.harness, r.session_id) IN (SELECT harness, session_id FROM introspection.session_buckets_cache WHERE NOT ${BUCKET_UNSET} AND ${bucketScope()}))
+WHERE ${cleanSessionGuard("r.harness", "r.session_id")} AND (${BUCKET_UNSET} OR r.session_id IN (SELECT session_id FROM introspection.session_buckets_cache WHERE NOT ${BUCKET_UNSET} AND ${bucketScope()}))
 GROUP BY r.harness, r.server_name, r.transport_type, r.server_scope
 ORDER BY failed DESC, events DESC, r.server_name ASC
 LIMIT 30`,

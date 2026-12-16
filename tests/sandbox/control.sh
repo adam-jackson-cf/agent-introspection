@@ -323,12 +323,15 @@ step() {
 }
 
 check() {
-  local name=$1
+  local name=$1 out=""
   shift
-  if "$@" >/dev/null 2>&1; then
+  if out="$("$@" 2>&1)"; then
     printf '  ok    %s\n' "$name"
   else
     printf '  FAIL  %s\n' "$name"
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out" | sed 's/^/        /'
+    fi
     FAILED=$((FAILED + 1))
   fi
 }
@@ -364,19 +367,28 @@ wait_for_dashboard() {
 }
 
 dashboard_views_clean() {
-  local view window since now port
+  local view window since now port status=0
   port="$(dashboard_port)"
   since="$(date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   window="start=$since&end=$now"
   for view in overview verification instruction tools models context friction cost safety pipeline; do
-    curl -fsS -m 30 "http://127.0.0.1:$port/api/view?view=$view&$window" >"$ROOT/state/verify/view-$view.json" || return 1
-    python3 -I -c 'import json, sys; sys.exit(1 if json.load(open(sys.argv[1])).get("errors") else 0)' \
-      "$ROOT/state/verify/view-$view.json" || {
-      echo "view $view has errors" >&2
-      return 1
-    }
+    if ! curl -fsS -m 30 "http://127.0.0.1:$port/api/view?view=$view&$window" >"$ROOT/state/verify/view-$view.json"; then
+      echo "view $view request failed" >&2
+      status=1
+      continue
+    fi
+    if ! python3 -I -c '
+import json, sys
+errors = json.load(open(sys.argv[2])).get("errors")
+if errors:
+    print(f"view {sys.argv[1]} has errors: {json.dumps(errors, sort_keys=True)}", file=sys.stderr)
+    sys.exit(1)
+' "$view" "$ROOT/state/verify/view-$view.json"; then
+      status=1
+    fi
   done
+  return "$status"
 }
 
 cmd_verify() {

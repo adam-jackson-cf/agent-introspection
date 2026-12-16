@@ -29,6 +29,49 @@ _RMT_TABLE_RE = re.compile(
 )
 _BACKTICK_SQL_RE = re.compile(r"`([^`]{40,})`", re.DOTALL)
 _COUNTING_AGG_RE = re.compile(r"\b(?:count|countIf|sum|sumIf)\s*\(", re.IGNORECASE)
+_SESSION_BUCKETS_CACHE_SELECT_HARNESS_RE = re.compile(
+    r"\bSELECT\b"
+    r"(?:(?!\b(?:SELECT|FROM)\b)[\s\S])*?"
+    r"\bharness\b"
+    r"(?:(?!\b(?:SELECT|FROM)\b)[\s\S])*?"
+    r"\bFROM\s+(?:[\w${}.]+\.)?session_buckets_cache\b",
+    re.IGNORECASE,
+)
+_SESSION_BUCKETS_CACHE_QUALIFIED_HARNESS_RE = re.compile(
+    r"\bsession_buckets_cache\.harness\b",
+    re.IGNORECASE,
+)
+_SQL_KEYWORDS = frozenset({
+    "WHERE",
+    "ON",
+    "INNER",
+    "LEFT",
+    "RIGHT",
+    "FULL",
+    "CROSS",
+    "JOIN",
+    "GROUP",
+    "ORDER",
+    "LIMIT",
+    "HAVING",
+    "UNION",
+    "SETTINGS",
+    "FORMAT",
+    "FINAL",
+    "PREWHERE",
+    "GLOBAL",
+    "ANY",
+    "ALL",
+    "AND",
+    "OR",
+    "AS",
+    "SELECT",
+    "FROM",
+})
+_SESSION_BUCKETS_CACHE_ALIAS_RE = re.compile(
+    r"\b(?:[\w${}.]+\.)?session_buckets_cache\b(?:\s+FINAL)?(?:\s+AS)?\s+([A-Za-z_]\w*)\b",
+    re.IGNORECASE,
+)
 
 
 def _line_no(text: str, pos: int) -> int:
@@ -40,6 +83,60 @@ def _has_allow(text: str, pos: int, rule: str) -> bool:
     end = text.find("\n", pos)
     snippet = text[start : len(text) if end < 0 else end]
     return f"sql-lint: allow({rule})" in snippet
+
+
+def _sql_block_bounds(text: str, pos: int) -> tuple[int, int]:
+    start = max(text.rfind("`", 0, pos), text.rfind(";", 0, pos)) + 1
+    end_candidates = [idx for idx in (text.find("`", pos), text.find(";", pos)) if idx >= 0]
+    end = min(end_candidates) if end_candidates else len(text)
+    return start, end
+
+
+def _check_session_buckets_cache_harness(path: Path, text: str) -> Iterator[str]:
+    reported_lines: set[int] = set()
+    for match in _SESSION_BUCKETS_CACHE_SELECT_HARNESS_RE.finditer(text):
+        line = _line_no(text, match.start())
+        if line in reported_lines or _has_allow(
+            text, match.start(), "session-buckets-cache-schema"
+        ):
+            continue
+        reported_lines.add(line)
+        yield (
+            f"{path}:{line}: "
+            "introspection.session_buckets_cache has no harness column "
+            "(only session_id, project_bucket, bucket_class)"
+        )
+    for match in _SESSION_BUCKETS_CACHE_QUALIFIED_HARNESS_RE.finditer(text):
+        line = _line_no(text, match.start())
+        if line in reported_lines or _has_allow(
+            text, match.start(), "session-buckets-cache-schema"
+        ):
+            continue
+        reported_lines.add(line)
+        yield (
+            f"{path}:{line}: "
+            "introspection.session_buckets_cache has no harness column "
+            "(only session_id, project_bucket, bucket_class)"
+        )
+    for match in _SESSION_BUCKETS_CACHE_ALIAS_RE.finditer(text):
+        alias = match.group(1)
+        if alias.upper() in _SQL_KEYWORDS:
+            continue
+        block_start, block_end = _sql_block_bounds(text, match.start())
+        block = text[block_start:block_end]
+        alias_harness = re.search(rf"\b{re.escape(alias)}\.harness\b", block)
+        if alias_harness is None:
+            continue
+        abs_pos = block_start + alias_harness.start()
+        line = _line_no(text, abs_pos)
+        if line in reported_lines or _has_allow(text, abs_pos, "session-buckets-cache-schema"):
+            continue
+        reported_lines.add(line)
+        yield (
+            f"{path}:{line}: "
+            f"alias {alias!r} for introspection.session_buckets_cache has no harness column "
+            "(only session_id, project_bucket, bucket_class)"
+        )
 
 
 def _check_common_patterns(path: Path, text: str) -> Iterator[str]:
@@ -57,6 +154,7 @@ def _check_common_patterns(path: Path, text: str) -> Iterator[str]:
                 "divide failed_tool_calls by explicit_outcome_calls/EXPLICIT_OUTCOME_DEN, "
                 "not tool_calls"
             )
+    yield from _check_session_buckets_cache_harness(path, text)
 
 
 def _check_dashboard_views(path: Path, text: str) -> Iterator[str]:

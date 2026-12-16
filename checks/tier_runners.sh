@@ -188,5 +188,5 @@ run_install() {
     echo 'No deferred dashboard tests found' >&2
     return 1
   fi
-  bun test "${scanned[@]/#/./}"
+  bun test --timeout 180000 "${scanned[@]/#/./}"
 }
