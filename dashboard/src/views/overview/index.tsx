@@ -227,9 +227,25 @@ const DAILY_VOLUME_GUIDE = (
   </ul>
 );
 
-function CompactTrendBadge({ state }: { state: unknown }) {
+function CompactTrendBadge({
+  state,
+  recentRate,
+  priorRate,
+}: {
+  state: unknown;
+  recentRate?: number | null;
+  priorRate?: number | null;
+}) {
   const resolved = toTrendState(state);
-  const fullLabel = TREND_STATE_LABELS[resolved];
+  const fullLabel =
+    resolved === "episodic_spike" &&
+    recentRate != null &&
+    priorRate != null &&
+    recentRate < priorRate
+      ? "Episodic spike — recent daily burst inside a lower 14d average (expand row to inspect daily peaks)"
+      : resolved === "improving_resolved"
+        ? "Resolved — dropped ≥ 70% relative or ≥ 50% into the ≤ 5% low-noise band"
+        : TREND_STATE_LABELS[resolved];
   return (
     <span
       className={`trend-chip trend-chip-compact trend-${resolved}`}
@@ -291,6 +307,7 @@ function PocketLink({
           <span className="pocket-bucket">{bucket}</span>
         </ViewLink>
       </HoverTip>
+      {rate !== null && <span className="pocket-stat">{fmtPct(rate)}</span>}
     </span>
   );
 }
@@ -373,6 +390,9 @@ function PocketUniformBest({
           <span className="pocket-bucket">{bucket}</span>
         </ViewLink>
       </HoverTip>
+      {rateText && rateText !== "—" && (
+        <span className="pocket-stat">{rateText}</span>
+      )}
     </span>
   );
 }
@@ -501,6 +521,16 @@ function formatRecentSample(den: number | null, unit: string): string {
   return `${count} ${shortPocketUnit(unit)}`;
 }
 
+const observedThemeRate = (
+  row: Row,
+  numVal: number | null,
+  denVal: number | null,
+): number | null =>
+  maybe(row["recent_rate"]) ??
+  (numVal !== null && denVal !== null && denVal > 0
+    ? (100 * numVal) / denVal
+    : null);
+
 function buildThemeRow(
   row: Row,
   pocket: Row | undefined,
@@ -511,12 +541,11 @@ function buildThemeRow(
   const drillQuery = themeDrilldownQuery(String(row["theme_id"] ?? ""));
   const state = toTrendState(row["trend_state"]);
   const targetView: ViewId = meta.view ?? "overview";
+  const recentNum = maybe(row["recent_num"]);
   const recentDen = maybe(row["recent_den"]);
-  const recentText = formatThemeFraction(
-    maybe(row["recent_num"]),
-    recentDen,
-    meta.unit,
-  );
+  const observedRecentRate = observedThemeRate(row, recentNum, recentDen);
+  const priorRate = maybe(row["prior_rate"]);
+  const recentText = formatThemeFraction(recentNum, recentDen, meta.unit);
   const priorText = formatThemeFraction(
     maybe(row["prior_num"]),
     maybe(row["prior_den"]),
@@ -546,9 +575,15 @@ function buildThemeRow(
     ),
     state,
     stateColor: TREND_STATE_COLOR[state],
-    stateBadge: <CompactTrendBadge state={state} />,
-    recentRate: maybe(row["recent_rate"]),
-    priorRate: maybe(row["prior_rate"]),
+    stateBadge: (
+      <CompactTrendBadge
+        state={state}
+        recentRate={observedRecentRate}
+        priorRate={priorRate}
+      />
+    ),
+    recentRate: observedRecentRate,
+    priorRate,
     points: extractSparkPoints(row),
     unit: meta.unit,
     baseLabel: `of ${shortPocketUnit(meta.unit)}`,
@@ -556,12 +591,12 @@ function buildThemeRow(
     rateHoverNote: (
       <>
         <div>
-          <strong>{labels.recentLabel}:</strong>{" "}
-          {fmtPct(maybe(row["recent_rate"]))} ({recentText})
+          <strong>{labels.recentLabel}:</strong> {fmtPct(observedRecentRate)} (
+          {recentText})
         </div>
         <div>
-          <strong>{labels.priorLabel}:</strong>{" "}
-          {fmtPct(maybe(row["prior_rate"]))} ({priorText})
+          <strong>{labels.priorLabel}:</strong> {fmtPct(priorRate)} ({priorText}
+          )
         </div>
       </>
     ),
@@ -1548,6 +1583,16 @@ function FailureTrendsTabPanel({
             </div>
           ) : (
             <>
+              {expectedDayCount(filters) !== 15 && (
+                <div className="coverage-caveat-strip" role="status">
+                  <span className="coverage-caveat-label">Fixed baseline</span>
+                  <span>
+                    Failure trends always compare {recentUnit} vs. prior{" "}
+                    {priorUnit} ({comparatorText}) regardless of the top
+                    time-range preset.
+                  </span>
+                </div>
+              )}
               {themePocketErrors.length > 0 && showPockets && (
                 <div className="coverage-caveat-strip" role="status">
                   <span className="coverage-caveat-label">

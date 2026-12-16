@@ -733,7 +733,7 @@ view = "overview"
 title = "Longitudinal theme trends"
 question = "Are project buckets and diagnostic themes improving, flat, worsening, or spiking over time?"
 unit = "state"
-formula = "Calendar-day and active-day trend classification (`improving_resolved`, `improving_partial`, `persistent_flat`, `worsening_emerging`, `episodic_spike`, `insufficient_history`) from `daily_anchor_rollups` over clean interactive tasks."
+formula = "Calendar-day and active-day trend classification (Resolved, Improving, Stable, Worsening, Spike, and Low history) from daily anchor rollups over clean interactive tasks."
 requires = ["task_boundary"]
 [signal.support]
 codex = { route = "codex.turn", alignment = "aligned" }
@@ -1839,7 +1839,7 @@ requires = ["session_identity", "prompt_text"]
 codex = { route = "codex.tool_result", alignment = "aligned", note = "Scans user prompts plus both tool arguments and tool outputs prior to sanitization." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Scans user prompts plus tool inputs and error messages via hooks; full tool stdout is not scanned." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Scans user prompts plus tool inputs and error messages via hooks; full tool stdout is not scanned." }
-antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "Scans user prompts only; tool argument and output bodies are not emitted by this harness." }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "Scans user prompts and tool arguments prior to sanitization; full tool output bodies are not emitted by this harness." }
 
 [[signal]]
 id = "safety.pii_exposures"
@@ -1853,7 +1853,7 @@ requires = ["session_identity", "prompt_text"]
 codex = { route = "codex.tool_result", alignment = "aligned", note = "Scans user prompts plus both tool arguments and tool outputs (may include git author emails in diff/log outputs)." }
 oh-my-pi = { route = "hook.tool_call", alignment = "differs", note = "Scans user prompts plus tool inputs and error messages via hooks; full tool stdout is not scanned." }
 claude-code = { route = "hook.tool_call", alignment = "differs", note = "Scans user prompts plus tool inputs and error messages via hooks; full tool stdout is not scanned." }
-antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "Scans user prompts only; tool argument and output bodies are not emitted." }
+antigravity-cli = { route = "agy.user_prompt", alignment = "differs", note = "Scans user prompts and tool arguments prior to sanitization; full tool output bodies are not emitted." }
 
 [[signal]]
 id = "safety.tool_refusals"

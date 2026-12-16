@@ -202,9 +202,7 @@ function toProjectProfile(
   const cacheCliffVal = maybe(row["cache_cliff_rate"]);
   const erroredRate = num(row["errored_task_rate"]);
   const verifyScore =
-    verifyRate !== null
-      ? clamp(verifyRate - verifyIssue * 2.5, 0, 100)
-      : clamp(100 - verifyIssue * 5, 0, 100);
+    verifyRate !== null ? clamp(verifyRate - verifyIssue * 2.5, 0, 100) : null;
   return {
     bucket,
     tasks,
@@ -232,7 +230,9 @@ function toProjectProfile(
       verification:
         verifyRate !== null
           ? `${fmtPct(verifyRate, 0)} verified`
-          : `${fmtPct(verifyIssue)} issues`,
+          : verifyIssue > 0
+            ? `No code edits (${fmtPct(verifyIssue)} issues)`
+            : "No code edits",
       instruction: nullPct(ignoredInstr, "ignored", "No labels"),
       tools: nullPct(toolFailVal, "fail", "No data"),
       context: nullPct(cacheCliffVal, "cliffs", "No data"),

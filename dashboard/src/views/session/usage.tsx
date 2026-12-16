@@ -12,6 +12,7 @@ import {
   sentenceCase,
 } from "../../format";
 import { HeaderWithTip } from "../../visualizations/column-tips";
+import { formatUsageFooterSummary } from "./session-actions";
 import {
   buildModelUsageRows,
   buildTokenKindSlices,
@@ -785,11 +786,7 @@ export function SessionUsageTab({
               )}
             </div>
             <div className="ses-panel-foot">
-              <span>
-                {summary.hasUsageRows
-                  ? `Full-session usage totals (${plural(summary.usageOperations, "event")}) · Not filtered by turn`
-                  : "Derived from retained per-turn token totals (no usage-event rows)"}
-              </span>
+              <span>{formatUsageFooterSummary(usage, summary)}</span>
               <span>
                 {summary.usageReasoning > 0
                   ? "Cached input is a subset of input tokens; reasoning is a subset of output tokens."

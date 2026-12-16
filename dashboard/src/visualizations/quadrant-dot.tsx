@@ -23,26 +23,6 @@ function offscaleArrow(
 const diamondPoints = (cx: number, cy: number, r: number) =>
   `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`;
 
-function computeDotHitBox(
-  pt: PlacedQuadrantPoint,
-  displayLabel: boolean,
-  labelText: string,
-) {
-  const hitR = Math.max(12, pt.visual.radius + 5);
-  if (!displayLabel) return { hitX: pt.cx - hitR, hitW: hitR * 2, hitR };
-  const labelW = Math.max(24, labelText.length * 6.4);
-  if (pt.anchor === "end") {
-    const hitX = Math.min(pt.labelX - labelW, pt.cx - hitR);
-    return { hitX, hitW: pt.cx + hitR - hitX, hitR };
-  }
-  const hitX = pt.cx - hitR;
-  return {
-    hitX,
-    hitW: Math.max(pt.cx + hitR, pt.labelX + labelW) - hitX,
-    hitR,
-  };
-}
-
 function QuadrantMarkerShape({
   pt,
   active,
@@ -152,49 +132,53 @@ export function QuadrantDot({
   const labelText = pt.offscale
     ? `${offscaleArrow(pt, xSpec, ySpec)} ${pt.label}`
     : pt.label;
-  const { hitX, hitW, hitR } = computeDotHitBox(pt, displayLabel, labelText);
+  const hitR = Math.max(10, pt.visual.radius + 3);
+  const handleSelect = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    onSelect?.(pt.id);
+  };
 
   return (
-    <g
-      {...a11yProps}
-      data-offscale={pt.offscale ? "true" : undefined}
-      aria-label={`${pt.label}: ${fmtDotUnit(pt.tasks, unitLabel)}`}
-      onMouseEnter={() => onHover(pt.id)}
-      onMouseLeave={() => onHover(null)}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect?.(pt.id);
-      }}
-      onKeyDown={(e) => {
-        if (interactive && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onSelect?.(pt.id);
-        }
-      }}
-    >
-      <title>{formatDotTitle(pt, xSpec, ySpec, unitLabel)}</title>
-      <rect
-        x={hitX}
-        y={pt.cy - hitR}
-        width={hitW}
-        height={hitR * 2}
-        fill="transparent"
-      />
-      {selected && (
-        <circle
-          cx={pt.cx}
-          cy={pt.cy}
-          r={pt.visual.radius + 4}
-          fill="none"
-          stroke="var(--color-text)"
-          strokeWidth={1.6}
-          strokeDasharray="3 2"
-        />
-      )}
-      <QuadrantMarkerShape pt={pt} active={active} />
+    <>
+      <g
+        {...a11yProps}
+        data-offscale={pt.offscale ? "true" : undefined}
+        aria-label={`${pt.label}: ${fmtDotUnit(pt.tasks, unitLabel)}`}
+        onMouseEnter={() => onHover(pt.id)}
+        onMouseLeave={() => onHover(null)}
+        onClick={handleSelect}
+        onKeyDown={(e) => {
+          if (interactive && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onSelect?.(pt.id);
+          }
+        }}
+      >
+        <title>{formatDotTitle(pt, xSpec, ySpec, unitLabel)}</title>
+        <circle cx={pt.cx} cy={pt.cy} r={hitR} fill="transparent" />
+        {selected && (
+          <circle
+            cx={pt.cx}
+            cy={pt.cy}
+            r={pt.visual.radius + 4}
+            fill="none"
+            stroke="var(--color-text)"
+            strokeWidth={1.6}
+            strokeDasharray="3 2"
+          />
+        )}
+        <QuadrantMarkerShape pt={pt} active={active} />
+      </g>
       {displayLabel && (
-        <QuadrantDotLabel pt={pt} active={active} labelText={labelText} />
+        <g
+          className="qs-dot-group"
+          onMouseEnter={() => onHover(pt.id)}
+          onMouseLeave={() => onHover(null)}
+          onClick={handleSelect}
+        >
+          <QuadrantDotLabel pt={pt} active={active} labelText={labelText} />
+        </g>
       )}
-    </g>
+    </>
   );
 }

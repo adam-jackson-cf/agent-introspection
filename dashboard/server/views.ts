@@ -2472,8 +2472,8 @@ SELECT il.load_kind AS load_kind, il.target_name AS target_name,
     count() AS loads,
     uniqExactIf(il.session_id, il.session_id != '') AS sessions,
     arrayStringConcat(arraySort(groupUniqArray(il.harness)), ', ') AS harnesses,
-    toUInt64(sum(il.context_chars)) AS context_chars,
-    round(avg(il.context_chars), 1) AS avg_context_chars,
+    toUInt64(sum(il.context_chars)) AS context_chars, toUInt64(countIf(il.context_chars > 0)) AS chars_emitted_loads,
+    if(countIf(il.context_chars > 0) > 0, round(avgIf(il.context_chars, il.context_chars > 0), 1), NULL) AS avg_context_chars,
     toString(max(il.ts)) AS last_seen,
     count() OVER () AS total_rows
 FROM instruction_events AS il
@@ -4531,20 +4531,9 @@ const SESSION_TOOL_MATCH = `(session_id = {session:String} OR root_session_id = 
 
 const SESSION_USAGE_MATCH = `(
     session_id = {session:String}
-    OR session_id IN (
-        SELECT DISTINCT session_id
-        FROM ${TOOL_CALLS_TABLE}
-        WHERE harness = {harness:String} AND root_session_id = {session:String} AND session_id != ''
-    )
-    OR (
-        session_id = ''
-        AND trace_id != ''
-        AND trace_id IN (
-            SELECT DISTINCT trace_id
-            FROM ${USAGE_EVENTS_TABLE}
-            WHERE harness = {harness:String} AND session_id = {session:String} AND trace_id != ''
-        )
-    )
+    OR session_id IN (SELECT DISTINCT session_id FROM ${TOOL_CALLS_TABLE} WHERE harness = {harness:String} AND root_session_id = {session:String} AND session_id != '')
+    OR session_id IN (SELECT DISTINCT child_session_id FROM ${CODEX_SPAWN_SESSIONS_TABLE} WHERE harness = {harness:String} AND parent_session_id = {session:String} AND child_session_id != '')
+    OR (session_id = '' AND trace_id != '' AND trace_id IN (SELECT DISTINCT trace_id FROM ${USAGE_EVENTS_TABLE} WHERE harness = {harness:String} AND session_id = {session:String} AND trace_id != ''))
 )`;
 
 const SESSION_CALLS_FILTER = `harness = {harness:String} AND ${SESSION_TOOL_MATCH}
@@ -4623,7 +4612,9 @@ FROM ${TASK_DIAGNOSTICS_TABLE}
 WHERE harness = {harness:String} AND session_id = {session:String}
 ORDER BY start_ts`,
   usage: `SELECT model, effort, count() AS operations, sum(input_tokens) AS input, sum(cached_input) AS cached,
-    sum(output_tokens) AS output, sum(reasoning_tokens) AS reasoning
+    sum(output_tokens) AS output, sum(reasoning_tokens) AS reasoning,
+    toUInt64(sumIf(input_tokens + output_tokens, session_id != {session:String} AND session_id != '')) AS subagent_tokens,
+    uniqExactIf(session_id, session_id != {session:String} AND session_id != '') AS subagent_sessions
 FROM ${USAGE_EVENTS_TABLE} WHERE harness = {harness:String} AND ${SESSION_USAGE_MATCH}
 GROUP BY model, effort ORDER BY input DESC`,
   calls: `${SESSION_CALLS_SELECT} WHERE harness = {harness:String} AND ${SESSION_TOOL_MATCH} ORDER BY ts LIMIT ${SESSION_PAGE_SIZE}`,

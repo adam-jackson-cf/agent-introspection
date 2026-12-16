@@ -39,7 +39,7 @@ import { SessionHighlights, SessionIdentityStrip } from "./highlights";
 import { SessionTrajectoryTab } from "./trajectory";
 import { SessionUsageTab } from "./usage";
 import { SessionCallsTab, SessionSignalsTab } from "./events";
-import { SessionSafetyTab } from "./safety";
+import { findTurnForTimestamp, SessionSafetyTab } from "./safety";
 import "./styles.css";
 
 export type { SessionTab };
@@ -627,7 +627,12 @@ export function Session({
             onOffsetChange={safetyPage.setOffset}
             selectedTurnLabel={selectedTurnLabel}
             onClearTurn={() => selectTurn(null)}
-            onJumpCalls={() => selectTab("calls")}
+            onJumpCalls={(row) =>
+              selectTab(
+                "calls",
+                findTurnForTimestamp(tasks, row["at"], selectedTurnRef.current),
+              )
+            }
           />
         )}
       </div>

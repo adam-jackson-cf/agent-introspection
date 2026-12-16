@@ -86,6 +86,12 @@
   gap: 4px 6px;
 }
 
+.safety-trigger-label {
+  font-size: var(--type-caption-size);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
 .safety-rule-badges {
   display: inline-flex;
   align-items: center;

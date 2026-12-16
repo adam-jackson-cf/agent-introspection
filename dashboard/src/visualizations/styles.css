@@ -763,3 +763,9 @@
   font-size: 9px;
   line-height: 1;
 }
+
+.hero-delta-win {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.78;
+}

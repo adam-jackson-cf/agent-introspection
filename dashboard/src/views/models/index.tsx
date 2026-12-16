@@ -322,7 +322,14 @@ export function Models({
           "models.delegation",
           "task.delegations",
         ]}
-        extraNotes={["TTFT & retry events depend on harness emission"]}
+        extraNotes={
+          !filters.harness || filters.harness === "antigravity-cli"
+            ? [
+                "TTFT & retry events depend on harness emission",
+                "Antigravity CLI: ~96% of chat spans record <0.1s duration, skewing aggregate output tok/s",
+              ]
+            : ["TTFT & retry events depend on harness emission"]
+        }
       />
 
       <ModelsActivePanel

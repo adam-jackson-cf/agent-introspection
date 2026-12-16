@@ -16,6 +16,7 @@ import {
   SESSION_SAFETY_COLUMNS,
 } from "./safety-drawer";
 import "../safety/styles.css";
+export { findTurnForTimestamp } from "./session-actions";
 
 type FamilyFilter = "all" | SafetyFamily;
 type TierFilter = "all" | ExposureTier;
@@ -165,7 +166,7 @@ export function SessionSafetyTab({
   onOffsetChange?: ((next: number) => void) | undefined;
   selectedTurnLabel: string | null;
   onClearTurn: () => void;
-  onJumpCalls?: (() => void) | undefined;
+  onJumpCalls?: ((row: Row) => void) | undefined;
 }) {
   const [family, setFamily, isFamilyControlled] =
     useControlledFilter<FamilyFilter>(familyFilter, onFamilyFilterChange);
@@ -198,6 +199,23 @@ export function SessionSafetyTab({
         zone="breakdown"
         dataQ="TH-13"
         hideContributors
+        infoExtra={
+          <ul className="popover-bullets">
+            <li>
+              <strong>Pre-persistence redaction:</strong> detectors stamp
+              metadata tags before raw payloads are scrubbed, so zero raw secret
+              values are persisted or shown.
+            </li>
+            <li>
+              <strong>Tiers:</strong> <strong>Compromise</strong> marks genuine
+              secret candidates outside test paths;{" "}
+              <strong>Fixture warning</strong> marks test/sandbox matches;{" "}
+              <strong>Guardrail</strong> marks policy, approval, or sandbox
+              blocks; <strong>PII / email</strong> excludes routine home-path
+              rewrites.
+            </li>
+          </ul>
+        }
       >
         <div className="ui-filter-bar">
           <div className="ui-filter-inputs">

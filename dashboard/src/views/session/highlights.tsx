@@ -19,6 +19,7 @@ import {
   type OutcomeTier,
   type SessionSummary,
 } from "./model";
+import { CopySessionCliButton } from "./session-actions";
 
 function MetaRows({
   rows,
@@ -201,8 +202,12 @@ export function SessionIdentityStrip({
       <div className="ses-identity-item">
         <dt>Session</dt>
         <dd data-kind="id">
-          <code>{shortUuid7(response.session)}</code>
+          <code title={response.session}>{shortUuid7(response.session)}</code>
           <CopyIdButton value={response.session} />
+          <CopySessionCliButton
+            harness={response.harness}
+            session={response.session}
+          />
         </dd>
       </div>
       <div className="ses-identity-item">

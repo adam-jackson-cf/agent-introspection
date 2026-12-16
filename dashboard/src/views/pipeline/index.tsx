@@ -39,6 +39,28 @@ function sanitizationTrustNote(
     : `${fmtCount(violations)} sanitization violations in window`;
 }
 
+function trustWarningNotes(data: PipelineData): string[] {
+  const warnings: string[] = [];
+  const hookGapCount = rowsOf(data, "hook_otel_parity").filter((r) => {
+    const rate = maybe(r["parity_rate"]);
+    return String(r["harness"] ?? "") !== "" && rate !== null && rate < 90;
+  }).length;
+  if (hookGapCount > 0) {
+    warnings.push(
+      `${fmtCount(hookGapCount)} harness hook-OTel parity gap${hookGapCount === 1 ? "" : "s"}`,
+    );
+  }
+  const unexplainedCells = num(
+    rowsOf(data, "coverage_states").find((r) => r["state"] === "unexplained")?.[
+      "cells"
+    ],
+  );
+  if (unexplainedCells > 0) {
+    warnings.push(`${fmtCount(unexplainedCells)} unexplained coverage cells`);
+  }
+  return warnings;
+}
+
 function buildTrustSummary(
   data: PipelineData,
   errors: Record<string, string> = {},
@@ -71,6 +93,7 @@ function buildTrustSummary(
         : `${fmtCount(mismatches)} of ${fmtCount(parityRows.length)} harness parity checks mismatched`,
     );
   }
+  parts.push(...trustWarningNotes(data));
   parts.push(sanitizationTrustNote(data, errors, datasetStatus));
   return `Data trust summary: ${parts.join(" · ")}.`;
 }

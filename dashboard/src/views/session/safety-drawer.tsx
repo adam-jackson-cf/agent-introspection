@@ -57,6 +57,39 @@ function swatchColorForRow(row: Row): string {
     : familyColor(row["event_family"]);
 }
 
+export function rowTierBadge(row: Row): { label: string; className: string } {
+  const tier = rowExposureTier(row);
+  if (tier === "test_fixture_warning") {
+    return {
+      label: humanExposureTier(tier),
+      className: "safety-tier-badge safety-tier-badge-fixture",
+    };
+  }
+  const family = String(row["event_family"] ?? "");
+  if (family === "tool_refusal") {
+    return {
+      label: "Guardrail",
+      className: "safety-tier-badge safety-tier-badge-fixture",
+    };
+  }
+  if (family === "pii_exposure") {
+    return {
+      label: "PII / email",
+      className: "safety-tier-badge safety-tier-badge-fixture",
+    };
+  }
+  if (family === "sensitive_access") {
+    return {
+      label: "Sensitive",
+      className: "safety-tier-badge safety-tier-badge-fixture",
+    };
+  }
+  return {
+    label: humanExposureTier(tier),
+    className: "safety-tier-badge safety-tier-badge-compromise",
+  };
+}
+
 export const SESSION_SAFETY_COLUMNS: RichColumn[] = [
   {
     key: "at",
@@ -93,6 +126,7 @@ export const SESSION_SAFETY_COLUMNS: RichColumn[] = [
               aria-label={tip}
             />
           </HoverTip>
+          <span className="safety-trigger-label">{kindLabel}</span>
           {ruleId && (
             <span
               className="safety-rule-badge"
@@ -109,21 +143,11 @@ export const SESSION_SAFETY_COLUMNS: RichColumn[] = [
     key: "exposure_tier",
     label: "Tier",
     headerTip:
-      "Compromise = genuine exposure candidate outside test paths; Fixture warning = secret-like hit inside tests or eval sandboxes.",
-    sortValue: (row) => humanExposureTier(rowExposureTier(row)),
+      "Compromise = genuine secret candidate outside test paths; Fixture warning = test/sandbox hit; Guardrail = policy/approval/sandbox block; PII / email and Sensitive = hygiene or sensitive-path signals.",
+    sortValue: (row) => rowTierBadge(row).label,
     render: (row) => {
-      const tier = rowExposureTier(row);
-      return (
-        <span
-          className={
-            tier === "test_fixture_warning"
-              ? "safety-tier-badge safety-tier-badge-fixture"
-              : "safety-tier-badge safety-tier-badge-compromise"
-          }
-        >
-          {humanExposureTier(tier)}
-        </span>
-      );
+      const badge = rowTierBadge(row);
+      return <span className={badge.className}>{badge.label}</span>;
     },
   },
   {
@@ -189,26 +213,26 @@ export function SafetyEventDrawer({
   onJumpCalls,
 }: {
   row: Row;
-  onJumpCalls?: (() => void) | undefined;
+  onJumpCalls?: ((row: Row) => void) | undefined;
 }) {
   const snippet = String(row["snippet"] ?? "").trim();
   const targets = parseTargets(row);
   const ruleId = String(row["rule_id"] ?? "").trim();
   const detail = String(row["detail"] ?? "").trim();
-  const tier = rowExposureTier(row);
+  const tierBadge = rowTierBadge(row);
 
   return (
     <div className="exp-drawer-box">
       <div className="exp-drawer-head">
         <span>
           <strong>{humanSafetyFamily(row["event_family"])}</strong> ·{" "}
-          {humanSafetyKind(row["kind"])} ({humanExposureTier(tier)})
+          {humanSafetyKind(row["kind"])} ({tierBadge.label})
         </span>
         {onJumpCalls && (
           <button
             type="button"
             className="safety-scope-expand-btn"
-            onClick={onJumpCalls}
+            onClick={() => onJumpCalls(row)}
           >
             Inspect tool calls →
           </button>

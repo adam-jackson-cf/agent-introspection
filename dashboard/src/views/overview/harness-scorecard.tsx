@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   isHarness,
   type Harness,
@@ -501,7 +501,12 @@ export function OverviewHarnessScorecardSection({
       "harness"
     ] ?? "",
   );
-  const [inspected, setInspected] = useState<string>(() => defaultHarness);
+  const [inspected, setInspected] = useState<string>(
+    () => filters.harness || defaultHarness,
+  );
+  useEffect(() => {
+    if (filters.harness) setInspected(filters.harness);
+  }, [filters.harness]);
   const activeInspected = rows.some(
     (r) => String(r["harness"] ?? "") === inspected,
   )

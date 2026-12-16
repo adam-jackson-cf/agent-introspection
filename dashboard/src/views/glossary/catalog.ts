@@ -19,6 +19,7 @@ import {
 } from "../../format";
 import { enabledHarnesses, isHidden } from "../../harness-scope";
 import { SIGNAL_SUMMARIES } from "./summaries";
+import { SAFETY_CONCEPTS } from "./safety-concepts";
 
 export type GlossaryTab = "signals" | "concepts" | "excluded";
 
@@ -341,6 +342,7 @@ export const CORE_CONCEPTS: readonly ConceptTerm[] = [
     detail:
       "Excluded by default to keep project baselines clean; toggle Unattributed → Included in the top filter bar to audit all traffic.",
   },
+  ...SAFETY_CONCEPTS,
 ];
 
 export type AlignmentSpec = {

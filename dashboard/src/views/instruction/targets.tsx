@@ -429,6 +429,7 @@ type TargetItem = {
   loads: number;
   sessions: number;
   contextChars: number;
+  charsEmittedLoads: number;
   avgChars: number | null;
   harnesses: string;
   lastSeen: string;
@@ -448,6 +449,7 @@ export function toTargetItems(rows: Row[]): TargetItem[] {
       loads: num(row["loads"]),
       sessions: num(row["sessions"]),
       contextChars,
+      charsEmittedLoads: num(row["chars_emitted_loads"]),
       avgChars: contextChars > 0 ? maybe(row["avg_context_chars"]) : null,
       harnesses: formatHarnesses(row["harnesses"]),
       lastSeen: shortTime(row["last_seen"]),
@@ -512,7 +514,7 @@ function TargetDrawer({ item }: { item: TargetItem }) {
           <dt>Avg size / load</dt>
           <dd>
             {item.avgChars !== null
-              ? `${fmtCount(item.avgChars)} chars`
+              ? `${fmtCount(item.avgChars)} chars${item.charsEmittedLoads > 0 && item.charsEmittedLoads < item.loads ? ` (${fmtCount(item.charsEmittedLoads)} of ${fmtCount(item.loads)} loads emitted)` : ""}`
               : "Not emitted"}
           </dd>
         </div>

@@ -127,6 +127,14 @@ function buildDeltaTooltip(opts: {
   return `${opts.windowLabel}: ${cur} vs. ${pri} (${opts.amount}). ${dirNote}`;
 }
 
+function compactWindowTag(windowLabel: string): string | null {
+  const lower = windowLabel.toLowerCase();
+  if (lower.includes("14 active")) return "14d active";
+  if (lower.includes("14d")) return "14d vs 42d";
+  if (lower.includes("second half")) return "2nd half";
+  return null;
+}
+
 export function HeroDelta({
   current,
   prior,
@@ -150,8 +158,9 @@ export function HeroDelta({
     windowLabel,
     direction,
   });
+  const winTag = amount ? compactWindowTag(windowLabel) : null;
   const ariaLabel = amount
-    ? `Change ${amount} (${TONE_LABELS[tone]})`
+    ? `Change ${amount} (${TONE_LABELS[tone]}${winTag ? `, ${winTag}` : ""})`
     : "No prior baseline";
   return (
     <HoverTip align={align} underline={false} tip={tip}>
@@ -164,6 +173,7 @@ export function HeroDelta({
           {glyph}
         </span>
         {amount && <span className="hero-delta-val">{amount}</span>}
+        {winTag && <span className="hero-delta-win">({winTag})</span>}
       </span>
     </HoverTip>
   );

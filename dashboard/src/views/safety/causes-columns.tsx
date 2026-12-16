@@ -227,7 +227,7 @@ export function buildProjectColumns(
 }
 
 export function buildToolColumns(
-  toolSort: ToolSortMode,
+  _toolSort: ToolSortMode,
   maxToolEvents: number,
   toolRefusalsMissing: SignalSupport[] | null,
   onOpenSessions: (filter: string | SessionDrillFilter) => void,
@@ -240,12 +240,12 @@ export function buildToolColumns(
       render: (r) => <ToolLabelCell row={r} />,
     },
     {
-      key: toolSort,
+      key: "total_events",
       label: "Safety events",
-      sortValue: (r) => num(r[toolSort]),
+      sortValue: (r) => num(r["total_events"]),
       render: (r) => (
         <ToolEventBarCell
-          val={num(r[toolSort])}
+          val={num(r["total_events"])}
           maxVal={maxToolEvents}
           color={toolBarColor(r)}
         />

@@ -393,13 +393,7 @@ function PiiCard({
             ? {
                 key: "surfaces",
                 label: "Surfaces",
-                value: surfaceSplitValue(
-                  summary,
-                  "pii_prompt_exposures",
-                  "pii_tool_io_exposures",
-                  "pii_prompt_exposures",
-                  "pii_tool_io_exposures",
-                ),
+                value: `${surfaceSplitValue(summary, "pii_prompt_exposures", "pii_tool_io_exposures", "pii_prompt_exposures", "pii_tool_io_exposures")}${num(summary["otel_attr_exposures"]) > 0 ? ` · ${fmtCount(num(summary["otel_attr_exposures"]))} OTel attr` : ""}`,
               }
             : {
                 key: "sessions",
@@ -485,7 +479,7 @@ function RefusalCard({
   const topHarness = missing
     ? null
     : topRowBy(byHarness, "tool_refusals", "harness");
-  const breakdown = `${fmtCount(num(summary["policy_blocked"]))} pol · ${fmtCount(num(summary["approval_rejected"]))} rej · ${fmtCount(num(summary["sandbox_denied"]))} sbx`;
+  const breakdown = `${fmtCount(num(summary["policy_blocked"]))} policy · ${fmtCount(num(summary["approval_rejected"]))} rejected · ${fmtCount(num(summary["sandbox_denied"]))} sandbox`;
   return (
     <article
       className="highlight-card"
@@ -504,7 +498,7 @@ function RefusalCard({
       <CardTitle
         color={SAFETY_COLORS.refusal}
         label="Tool refusals & blocks"
-        tip="Combined count of policy blocks (pol), approval rejections (rej), and sandbox denials (sbx) across tool calls."
+        tip="Combined count of policy blocks, approval rejections, and sandbox denials across tool calls."
       />
       <div className="highlight-hero">
         {missing ? "N/A" : fmtCount(count)}

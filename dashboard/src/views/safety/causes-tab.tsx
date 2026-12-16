@@ -87,7 +87,7 @@ export function SafetyCausesTab({
   );
   const maxToolEvents = Math.max(
     1,
-    ...sortedTools.map((r) => num(r[toolSort])),
+    ...sortedTools.map((r) => num(r["total_events"])),
   );
 
   return (
