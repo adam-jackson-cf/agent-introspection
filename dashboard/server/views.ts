@@ -3060,14 +3060,14 @@ LIMIT 40`,
 ),
 session_meta AS (
     SELECT harness, session_id,
-        argMax(project_bucket, start_ts) AS project_bucket,
+        argMax(project_bucket, start_ts) AS latest_project_bucket,
         toUInt64(countIf(cache_cliff = 1)) AS cache_cliffs
     FROM ${TASK_DIAGNOSTICS_TABLE} FINAL
     WHERE ${inWindow("start_ts")} AND ${bucketScope()} AND ${cleanInteractiveScope()} AND is_subagent = 0 AND session_id != ''
     GROUP BY harness, session_id
 )
 SELECT s.harness AS harness, s.session_id AS session_id,
-    coalesce(m.project_bucket, '') AS project_bucket,
+    coalesce(m.latest_project_bucket, '') AS project_bucket,
     toUInt64(coalesce(m.cache_cliffs, 0)) AS cache_cliffs,
     s.models AS models, s.operations AS operations,
     s.input AS input, s.cached AS cached, s.creation AS creation,

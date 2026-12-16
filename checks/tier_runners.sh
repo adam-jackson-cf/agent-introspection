@@ -153,6 +153,7 @@ run_ci() {
   run_static
   run_covered_tests -m "not ($deferred_tier)"
   bun test telemetry/
+  uv_run python -m checks.clickhouse_local_smoke
   if ((offline == 0)) && [[ "${1:-}" != --skip-audit ]]; then
     bash checks/audit.sh
   fi

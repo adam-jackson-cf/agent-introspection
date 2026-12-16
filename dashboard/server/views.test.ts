@@ -1236,4 +1236,20 @@ describe("AE-19 verdict builders", () => {
       "toString(rule_id) AS rule_id",
     );
   });
+
+  test("context.uncached_sessions does not shadow project_bucket in session_meta WHERE", () => {
+    const sql = VIEW_QUERIES.context["uncached_sessions"]!;
+    const sessionMeta = sql
+      .split("session_meta AS (")[1]!
+      .split(")\nSELECT")[0]!;
+    expect(sessionMeta).toContain(
+      "argMax(project_bucket, start_ts) AS latest_project_bucket",
+    );
+    expect(sessionMeta).not.toContain(
+      "argMax(project_bucket, start_ts) AS project_bucket",
+    );
+    expect(sql).toContain(
+      "coalesce(m.latest_project_bucket, '') AS project_bucket",
+    );
+  });
 });

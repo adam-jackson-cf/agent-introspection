@@ -112,8 +112,45 @@ def test_collect_smoke_queries_extracts_views_dashboard_and_diagnosis() -> None:
         assert "FORMAT JSONEachRow" not in sql
 
 
-def test_validate_queries_reports_invalid_sql_and_explain_only(tmp_path: Path) -> None:
+def test_format_multiquery_batch_handles_json_each_row_and_regular_sql() -> None:
+    batch = smoke.format_multiquery_batch([
+        "   ",
+        "CREATE TABLE t (x UInt8) ENGINE = Memory;",
+        'INSERT INTO t FORMAT JSONEachRow\n{"x":1}\n{"x":2}',
+        "INSERT INTO t SELECT 3",
+        'INSERT INTO t format jsoneachrow\n{"x":4}',
+        "SELECT * FROM t FORMAT Null;",
+    ])
+    expected = (
+        "CREATE TABLE t (x UInt8) ENGINE = Memory;\n"
+        'INSERT INTO t FORMAT JSONEachRow\n{"x":1}\n{"x":2}\n\n'
+        "INSERT INTO t SELECT 3;\n"
+        'INSERT INTO t format jsoneachrow\n{"x":4}\n\n'
+        "SELECT * FROM t FORMAT Null;\n"
+    )
+    assert batch == expected
+    for line in batch.splitlines():
+        if line.startswith("{"):
+            assert not line.endswith(";")
+
+
+def test_validate_queries_batches_happy_path_and_falls_back_on_error(tmp_path: Path) -> None:
     executed: list[str] = []
+
+    def ok_exec(_db_dir: Path, sql: str) -> None:
+        executed.append(sql)
+
+    ok_queries = [("q1", "SELECT 1"), ("q2", "SELECT 2")]
+    assert smoke.validate_queries(ok_exec, tmp_path, ok_queries, explain_only=False) == []
+    assert len(executed) == 2
+    assert executed[0] == "EXPLAIN SELECT 1;\nEXPLAIN SELECT 2;\n"
+    assert executed[1] == "SELECT 1 FORMAT Null;\nSELECT 2 FORMAT Null;\n"
+
+    executed.clear()
+    assert smoke.validate_queries(ok_exec, tmp_path, ok_queries, explain_only=True) == []
+    assert len(executed) == 1
+
+    executed.clear()
 
     def fake_exec(_db_dir: Path, sql: str) -> None:
         executed.append(sql)
@@ -139,6 +176,8 @@ def test_validate_queries_reports_invalid_sql_and_explain_only(tmp_path: Path) -
     assert failures[1].name == "bad:exec_only"
     assert failures[1].stage == "execute"
     assert "Division by zero" in failures[1].error
+    # 1 explain batch + 3 explain fallbacks + 1 execute batch + 2 execute fallbacks
+    assert len(executed) == 7
 
     executed.clear()
     explain_only_failures = smoke.validate_queries(fake_exec, tmp_path, queries, explain_only=True)
@@ -166,7 +205,7 @@ def test_find_clickhouse_local_and_skip_vs_require_binary(
     assert "clickhouse local binary not found" in capsys.readouterr().err
 
 
-def test_main_runs_ddl_seed_and_queries_with_fake_executor(
+def test_main_runs_ddl_seed_and_queries_in_four_batched_calls(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     seen: list[str] = []
@@ -181,27 +220,44 @@ def test_main_runs_ddl_seed_and_queries_with_fake_executor(
     )
     assert rc == 0
     assert "checks.clickhouse_local_smoke: OK" in capsys.readouterr().out
+    assert len(seen) == 4
 
-    ddl_count = sum(1 for stmt in smoke.build_ddl_statements() if stmt.strip())
-    seed_count = sum(1 for stmt in smoke.build_seed_statements() if stmt.strip())
-    ddl_calls = seen[:ddl_count]
-    seed_calls = seen[ddl_count : ddl_count + seed_count]
-    query_calls = seen[ddl_count + seed_count :]
+    ddl_batch, seed_batch, explain_batch, exec_batch = seen
+    assert "CREATE DATABASE IF NOT EXISTS introspection;" in ddl_batch
+    assert "INSERT INTO introspection.spans FORMAT JSONEachRow\n" in seed_batch
+    assert seed_batch.count("FORMAT JSONEachRow") >= 4
+    assert "}\n\n" in seed_batch
+    for line in seed_batch.splitlines():
+        if line.startswith("{"):
+            assert not line.endswith(";")
 
-    assert any("CREATE DATABASE IF NOT EXISTS introspection" in sql for sql in ddl_calls)
-    assert any(sql.startswith("INSERT INTO introspection.spans") for sql in seed_calls)
-
-    json_seed_calls = [sql for sql in seed_calls if "FORMAT JSONEachRow" in sql]
-    assert len(json_seed_calls) >= 4
-    for sql in json_seed_calls:
-        assert sql.count("FORMAT JSONEachRow") == 1
-        assert not sql.rstrip().endswith(";")
-
-    assert any(sql.startswith("EXPLAIN SELECT") for sql in query_calls)
-    assert any(sql.endswith("FORMAT Null") for sql in query_calls)
+    assert explain_batch.startswith("EXPLAIN SELECT")
+    assert "FORMAT Null;\n" in exec_batch
 
 
-def test_run_batch_skips_empty_statements_and_reports_failing_statement(tmp_path: Path) -> None:
+def test_run_batch_fast_path_and_error_fallback(tmp_path: Path) -> None:
+    ok_executed: list[str] = []
+
+    def ok_exec(_db_dir: Path, sql: str) -> None:
+        ok_executed.append(sql)
+
+    assert (
+        smoke._run_batch(
+            ok_exec,
+            tmp_path,
+            [
+                "   ",
+                'INSERT INTO introspection.spans FORMAT JSONEachRow\n{"harness":"claude-code"}',
+                "SELECT 1",
+            ],
+            "seed",
+        )
+        == []
+    )
+    assert len(ok_executed) == 1
+    assert ok_executed[0].endswith("SELECT 1;\n")
+    assert '{"harness":"claude-code"}\n\nSELECT 1;\n' in ok_executed[0]
+
     executed: list[str] = []
 
     def fake_exec(_db_dir: Path, sql: str) -> None:
@@ -209,7 +265,7 @@ def test_run_batch_skips_empty_statements_and_reports_failing_statement(tmp_path
         if "BAD_STMT" in sql:
             raise RuntimeError("DB::Exception: Cannot parse input")
 
-    failure = smoke._run_batch(
+    failures = smoke._run_batch(
         fake_exec,
         tmp_path,
         [
@@ -220,14 +276,16 @@ def test_run_batch_skips_empty_statements_and_reports_failing_statement(tmp_path
         ],
         "seed",
     )
-    assert failure is not None
+    assert len(failures) == 1
+    failure = failures[0]
     assert failure.stage == "seed"
     assert failure.name == "seed[3]"
     assert "Cannot parse input" in failure.error
     assert "BAD_STMT" in failure.sql_preview
-    assert len(executed) == 2
-    assert executed[0].count("FORMAT JSONEachRow") == 1
-    assert not executed[0].endswith(";")
+    # 1 failed batch call + 3 individual fallback calls
+    assert len(executed) == 4
+    assert executed[1].count("FORMAT JSONEachRow") == 1
+    assert not executed[1].endswith(";")
 
 
 @pytest.mark.boundary

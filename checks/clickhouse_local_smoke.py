@@ -48,6 +48,7 @@ _VIEW_NAME_RE = re.compile(
 )
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+):([^}]+)\}")
 _TRAILING_FORMAT_RE = re.compile(r"\s+FORMAT\s+[A-Za-z0-9_]+\s*;?\s*$", re.IGNORECASE)
+_JSON_EACH_ROW_RE = re.compile(r"\bFORMAT\s+JSONEachRow\b", re.IGNORECASE)
 
 _DASHBOARD_EXPORTER_JS = r"""
 import { ANALYTICAL_VIEWS } from "./dashboard/src/contracts.ts";
@@ -391,6 +392,48 @@ def _preview_sql(sql: str, limit: int = 160) -> str:
     return compact if len(compact) <= limit else f"{compact[:limit]}..."
 
 
+def format_multiquery_batch(statements: Sequence[str]) -> str:
+    """Join SQL statements into a ClickHouse ``--multiquery`` script."""
+    parts: list[str] = []
+    for raw_stmt in statements:
+        stmt = raw_stmt.strip()
+        if not stmt:
+            continue
+        if _JSON_EACH_ROW_RE.search(stmt):
+            parts.append(f"{stmt}\n\n")
+        elif clean := stmt.rstrip(";").rstrip():
+            parts.append(f"{clean};\n")
+    return "".join(parts)
+
+
+def _run_labeled_batch(
+    executor: SqlExec,
+    db_dir: Path,
+    items: Sequence[tuple[str, str]],
+    stage: str,
+    render: Callable[[str], str] | None = None,
+) -> tuple[list[tuple[str, str]], list[SmokeFailure]]:
+    if not items:
+        return [], []
+    to_sql = render or (lambda sql: sql)
+    try:
+        executor(db_dir, format_multiquery_batch([to_sql(sql) for _, sql in items]))
+        return list(items), []
+    except RuntimeError as batch_exc:
+        passed: list[tuple[str, str]] = []
+        failures: list[SmokeFailure] = []
+        for name, sql in items:
+            try:
+                executor(db_dir, to_sql(sql))
+            except RuntimeError as exc:
+                failures.append(SmokeFailure(name, stage, str(exc), _preview_sql(sql)))
+            else:
+                passed.append((name, sql))
+        if not failures:
+            failures.append(SmokeFailure(stage, stage, str(batch_exc), _preview_sql(items[0][1])))
+        return passed, failures
+
+
 def validate_queries(
     executor: SqlExec,
     db_dir: Path,
@@ -398,36 +441,28 @@ def validate_queries(
     *,
     explain_only: bool = False,
 ) -> list[SmokeFailure]:
-    """Run ``EXPLAIN`` (and optional execution) on each query, collecting failures."""
-    failures: list[SmokeFailure] = []
-    for name, sql in queries:
-        clean = strip_trailing_format(sql)
-        try:
-            executor(db_dir, f"EXPLAIN {clean}")
-        except RuntimeError as exc:
-            failures.append(SmokeFailure(name, "explain", str(exc), _preview_sql(clean)))
-            continue
-        if explain_only:
-            continue
-        try:
-            executor(db_dir, f"{clean} FORMAT Null")
-        except RuntimeError as exc:
-            failures.append(SmokeFailure(name, "execute", str(exc), _preview_sql(clean)))
-    return failures
+    """Run ``EXPLAIN`` (and optional execution) in batches with per-query fallback."""
+    cleaned = [(name, strip_trailing_format(sql)) for name, sql in queries]
+    passed, explain_failures = _run_labeled_batch(
+        executor, db_dir, cleaned, "explain", lambda sql: f"EXPLAIN {sql}"
+    )
+    if explain_only or not passed:
+        return explain_failures
+    _, exec_failures = _run_labeled_batch(
+        executor, db_dir, passed, "execute", lambda sql: f"{sql} FORMAT Null"
+    )
+    return [*explain_failures, *exec_failures]
 
 
 def _run_batch(
     executor: SqlExec, db_dir: Path, statements: Sequence[str], stage: str
-) -> SmokeFailure | None:
-    for idx, raw_stmt in enumerate(statements, start=1):
-        stmt = raw_stmt.strip()
-        if not stmt:
-            continue
-        try:
-            executor(db_dir, stmt)
-        except RuntimeError as exc:
-            return SmokeFailure(f"{stage}[{idx}]", stage, str(exc), _preview_sql(stmt))
-    return None
+) -> list[SmokeFailure]:
+    items = [
+        (f"{stage}[{idx}]", stmt)
+        for idx, raw_stmt in enumerate(statements, start=1)
+        if (stmt := raw_stmt.strip())
+    ]
+    return _run_labeled_batch(executor, db_dir, items, stage)[1]
 
 
 def _run_in_dir(
@@ -437,18 +472,18 @@ def _run_in_dir(
     dashboard_extractor: Callable[[], dict[str, str]] | None,
 ) -> SmokeReport:
     ddl = build_ddl_statements()
-    ddl_failure = _run_batch(executor, db_dir, ddl, "ddl")
-    if ddl_failure is not None:
-        return SmokeReport(skipped=False, ddl_statements=len(ddl), failures=(ddl_failure,))
+    ddl_failures = _run_batch(executor, db_dir, ddl, "ddl")
+    if ddl_failures:
+        return SmokeReport(skipped=False, ddl_statements=len(ddl), failures=tuple(ddl_failures))
 
     seeds = build_seed_statements()
-    seed_failure = _run_batch(executor, db_dir, seeds, "seed")
-    if seed_failure is not None:
+    seed_failures = _run_batch(executor, db_dir, seeds, "seed")
+    if seed_failures:
         return SmokeReport(
             skipped=False,
             ddl_statements=len(ddl),
             seed_statements=len(seeds),
-            failures=(seed_failure,),
+            failures=tuple(seed_failures),
         )
 
     queries = collect_smoke_queries(
@@ -498,36 +533,12 @@ def run_smoke(
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Offline clickhouse local SQL schema & query smoke runner."
-    )
-    parser.add_argument(
-        "--require-binary",
-        action="store_true",
-        help="Fail instead of skipping when clickhouse local is not installed.",
-    )
-    parser.add_argument(
-        "--explain-only",
-        action="store_true",
-        help="Only run EXPLAIN on queries without executing them.",
-    )
-    parser.add_argument(
-        "--skip-dashboard",
-        action="store_true",
-        help="Skip extracting and checking dashboard server SQL queries.",
-    )
-    parser.add_argument(
-        "--only",
-        choices=("all", "views", "dashboard", "diagnosis"),
-        default="all",
-        help="Restrict validation to a single query group.",
-    )
-    parser.add_argument(
-        "--keep-dir",
-        type=Path,
-        default=None,
-        help="Optional persistent directory for the clickhouse local database.",
-    )
+    parser = argparse.ArgumentParser(description="Offline clickhouse local SQL smoke runner.")
+    parser.add_argument("--require-binary", action="store_true", help="Fail if binary is missing.")
+    parser.add_argument("--explain-only", action="store_true", help="Run EXPLAIN only.")
+    parser.add_argument("--skip-dashboard", action="store_true", help="Skip dashboard queries.")
+    parser.add_argument("--only", choices=("all", "views", "dashboard", "diagnosis"), default="all")
+    parser.add_argument("--keep-dir", type=Path, default=None, help="Persistent DB directory.")
     return parser.parse_args(argv)
 
 
