@@ -13,6 +13,8 @@ from agent_introspection.facts import (
     error_clustering,
     invariants as facts_invariants,
     store as facts,
+    trace_import,
+    trace_import_rows,
 )
 from agent_introspection.foundation import egress
 from agent_introspection.foundation.config import AppConfig, load_config
@@ -31,9 +33,46 @@ def _schedule_command(args: argparse.Namespace) -> dict[str, Any]:
     return handlers[args.schedule_command](args.scheduler)
 
 
+def _build_import_options(args: argparse.Namespace) -> trace_import.ImportOptions:
+    raw_harnesses: list[str] = list(args.harness or [])
+    sources = tuple(trace_import.parse_source_arg(item) for item in (args.source or []))
+    if raw_harnesses:
+        harnesses = tuple(
+            dict.fromkeys(trace_import_rows.normalize_harness_name(h) for h in raw_harnesses)
+        )
+    elif sources and args.no_defaults:
+        harnesses = tuple(dict.fromkeys(src.harness for src in sources))
+    else:
+        harnesses = trace_import_rows.SUPPORTED_HARNESSES
+    return trace_import.ImportOptions(
+        harnesses=harnesses,
+        sources=sources,
+        use_defaults=not bool(args.no_defaults),
+        days=args.days,
+        since=args.since,
+        until=args.until,
+        max_files_per_harness=max(0, int(args.max_files)),
+        host_name=args.host,
+        dry_run=bool(args.dry_run),
+        include_existing=bool(args.include_existing),
+        refresh=not bool(args.no_refresh),
+    )
+
+
+def _import_command(args: argparse.Namespace) -> dict[str, Any]:
+    options = _build_import_options(args)
+    if args.discover:
+        return trace_import.discover_sources(options)
+    config = app_config(args)
+    run = facts.runner(config, args.machine.clickhouse)
+    return trace_import.import_traces(run, options, progress=diagnostic)
+
+
 def facts_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.facts_command == "schedule":
         return _schedule_command(args)
+    if args.facts_command == "import":
+        return _import_command(args)
     config = app_config(args)
     run = facts.runner(config, args.machine.clickhouse)
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
@@ -237,3 +276,71 @@ def add_facts_parser(commands: Any) -> None:
         "--threshold", type=float, default=error_clustering.DEFAULT_SIMILARITY_THRESHOLD
     )
     cluster_parser.add_argument("--all-categories", action="store_true")
+    _add_import_parser(facts_parser)
+
+
+def _add_import_parser(facts_parser: Any) -> None:
+    imp = facts_parser.add_parser(
+        "import",
+        help="discover, preview, or import existing local harness trace files into ClickHouse",
+    )
+    imp.add_argument(
+        "--discover",
+        action="store_true",
+        help="inspect candidate trace directories and report file counts and date spans only",
+    )
+    imp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="parse selected trace files and report import counts without writing to ClickHouse",
+    )
+    imp.add_argument(
+        "--harness",
+        action="append",
+        default=[],
+        help="harness to include (repeatable: claude-code, codex, oh-my-pi, antigravity-cli)",
+    )
+    imp.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        help=(
+            "agreed source path as <harness>=<path> (repeatable; overrides defaults for harness)"
+        ),
+    )
+    imp.add_argument(
+        "--no-defaults",
+        action="store_true",
+        help="only use explicit --source paths and never fall back to default harness directories",
+    )
+    imp.add_argument(
+        "--days",
+        type=int,
+        default=trace_import.DEFAULT_DAYS,
+        help="lookback window in UTC days (default: 30; pass 0 for all history)",
+    )
+    imp.add_argument(
+        "--since", default=None, help="inclusive UTC start date (YYYY-MM-DD or ISO-8601)"
+    )
+    imp.add_argument(
+        "--until", default=None, help="inclusive UTC end date (YYYY-MM-DD or ISO-8601)"
+    )
+    imp.add_argument(
+        "--max-files",
+        type=int,
+        default=0,
+        help="optional cap on newest files imported per harness (0 = unlimited)",
+    )
+    imp.add_argument(
+        "--host", default=None, help="override host attribution tag (default: local host)"
+    )
+    imp.add_argument(
+        "--include-existing",
+        action="store_true",
+        help=("also re-import sessions already present in introspection.spans/logs (idempotent)"),
+    )
+    imp.add_argument(
+        "--no-refresh",
+        action="store_true",
+        help="skip snapshot and daily rollup refreshes after importing rows",
+    )
