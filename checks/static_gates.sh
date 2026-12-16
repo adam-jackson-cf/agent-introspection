@@ -11,6 +11,7 @@ static_checks=(
   mypy
   architecture
   sql_lint
+  sql_schema
   signal_refs
   render_harnesses
   telemetry_bundles
@@ -116,6 +117,7 @@ gate_mypy() {
 
 gate_architecture() { uv_run python -m checks.architecture "$@"; }
 gate_sql_lint() { uv_run python -m checks.sql_lint "$@"; }
+gate_sql_schema() { uv_run python -m checks.sql_schema "$@"; }
 gate_signal_refs() { uv_run python -m checks.signal_refs "$@"; }
 gate_render_harnesses() { uv_run python checks/render_harnesses.py --check; }
 gate_telemetry_bundles() { bun telemetry/build.ts --check; }
