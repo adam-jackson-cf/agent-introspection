@@ -1,5 +1,11 @@
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
+import {
+  checkApiViewErrorBanners,
+  checkBrokenRenderedValues,
+  checkDomSecretsAndHomePaths,
+  checkUrlTabSync,
+} from "./invariant-checks.ts";
 
 const CALENDAR_COPY_RE =
   /\b(?:Prior 42d|prior 42-day|14d vs\.? 42d|Trailing 14d)\b/;
@@ -260,6 +266,36 @@ const uiTextHygieneIssue = extract((state) => {
   return "";
 });
 
+function isViewLoading(doc: Document): boolean {
+  const text = doc.body?.innerText ?? "";
+  return text.includes("Loading the view") || text.includes("Loading session");
+}
+
+const secretOrHomePathIssue = extract((state) => {
+  if (state.document.readyState !== "complete") return "";
+  return checkDomSecretsAndHomePaths(state.document);
+});
+
+const brokenRenderedValueIssue = extract((state) => {
+  if (state.document.readyState !== "complete") return "";
+  return checkBrokenRenderedValues(state.document);
+});
+
+const urlTabSyncIssue = extract((state) => {
+  if (state.document.readyState !== "complete") return "";
+  if (isViewLoading(state.document)) return "";
+  return checkUrlTabSync(
+    state.window.location.search,
+    state.document,
+    state.window.location.pathname,
+  );
+});
+
+const apiViewErrorBannerIssue = extract((state) => {
+  if (state.document.readyState !== "complete") return "";
+  return checkApiViewErrorBanners(state.document);
+});
+
 export const noSiblingOverlap = always(
   () => siblingOverlapIssue.current === "",
 );
@@ -280,4 +316,16 @@ export const tableSortAndRollupInvariants = always(
 );
 export const noUiTextHygieneLeaks = always(
   () => uiTextHygieneIssue.current === "",
+);
+export const noRawSecretsOrHomePathsInDom = always(
+  () => secretOrHomePathIssue.current === "",
+);
+export const noBrokenRenderedValues = always(
+  () => brokenRenderedValueIssue.current === "",
+);
+export const urlTabMatchesActiveTab = always(
+  () => urlTabSyncIssue.current === "",
+);
+export const noApiViewErrorBanners = always(
+  () => apiViewErrorBannerIssue.current === "",
 );
